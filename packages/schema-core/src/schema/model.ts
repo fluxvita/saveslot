@@ -1,5 +1,5 @@
 // Inputs, results and errors of compiling the schema document that creates a slot
-// (docs/zh-CN/spec/03-data-model/07-schema-evolution.md «schema 文档格式»; the error codes are
+// (docs/zh-CN/spec/03-data-model/07-schema-evolution.md «Schema document format»; the error codes are
 // 04-contract «schema_draft» and 04-contract-types §9).
 
 import type {
@@ -19,7 +19,7 @@ import type {
 
 /** The detail codes the compiler reports (04-contract-types `ValidationDetailCode`, schema part). */
 export type SchemaDetailCode =
-  /** A linked table's time, fields or write-side key written (07 «外部只读表的改动»). */
+  /** A linked table's time, fields or write-side key written (07 «Changes to linked tables»). */
   | "linked_structure"
   | "reserved_name"
   | "duplicate_name"
@@ -39,11 +39,11 @@ export type SchemaDetailCode =
   | "out_of_bounds"
   | "duplicate_entry"
   | "timezone_unknown"
-  // A derived table's rule (11-restricted-sql.md «拒绝时报什么», derived rule column).
+  // A derived table's rule (11-restricted-sql.md «What is reported on rejection», derived rule column).
   | "rule_sql_rejected"
   | "nondeterministic_function"
   | "unit_inference_failed"
-  // A change to an existing slot (04-contract «schema_draft», «编译明细码»: the four that concern
+  // A change to an existing slot (04-contract «schema_draft», «Compile detail codes»: the four that concern
   // data).
   | "still_referenced"
   | "backfill_const_required"
@@ -59,7 +59,7 @@ export type SchemaDetailCode =
   | "name_renamed_away";
 
 /**
- * The rules of an alias (07 «schema 文档格式 · 别名»), in the order a finding takes the first
+ * The rules of an alias (07 «Schema document format · Aliases»), in the order a finding takes the first
  * broken.
  */
 export type AliasRule =
@@ -104,7 +104,7 @@ export interface SchemaDetail {
 export type CompileError =
   /** The document breaks the compilation rules: every finding, in document order. */
   | { readonly code: "validation_failed"; readonly details: readonly SchemaDetail[] }
-  /** A key v1 does not support (07 «改动分类与迁移手段», end). `param`: its position. */
+  /** A key v1 does not support (07 «Kinds of change and means of migration», end). `param`: its position. */
   | {
       readonly code: "not_in_this_version";
       readonly param: string;
@@ -133,7 +133,7 @@ export type CompileError =
 /** What compiling a change to an existing slot adds to the errors of a new slot's. */
 export type ChangeError =
   | CompileError
-  /** A field of the slot's current version the draft neither matched nor drops (07 «字段匹配规则»). */
+  /** A field of the slot's current version the draft neither matched nor drops (07 «Field matching rules»). */
   | {
       readonly code: "field_unmatched";
       readonly fields: readonly {
@@ -158,7 +158,7 @@ export type CompileWarning =
       readonly path: string;
     }
   | {
-      /** A derived table's group key comes from free text: it goes with the group when deleted (06 «派生行身份不带分组键值»). */
+      /** A derived table's group key comes from free text: it goes with the group when deleted (06 «The identity of a derived row does not carry the group key values»). */
       readonly code: "group_key_free_text";
       /** The derived table's name: what `schema_draft` gives (04-contract-types §7 `Warning`). */
       readonly table: string;
@@ -204,10 +204,10 @@ export interface CompileChangeInput {
   readonly nextTableNumber: number;
   /** The slot policy's `auto_apply` classes. */
   readonly autoApply: readonly string[];
-  /** Whether nobody but the submitter uses the table or field (07 «改名自动生效的前提是没有别人在用它»). */
+  /** Whether nobody but the submitter uses the table or field (07 «The precondition for a rename to take effect automatically is that nobody else is using it»). */
   readonly unused: (target: ChangeTarget) => boolean;
   /**
-   * Whether no `write.base` was ever logged for the table (07 «从未被写入的表上改结构»: a revoked,
+   * Whether no `write.base` was ever logged for the table (07 «Restructuring a table that was never written»: a revoked,
    * deleted, candidate or awaiting write counts as written; a read does not). Changes allowed only
    * on such a table compile as metadata, with no `migrate`, into a new, empty physical table.
    */
@@ -218,7 +218,7 @@ export interface CompileChangeInput {
    */
   readonly targetVersion: number;
   /**
-   * The names still resolvable in the slot (07 «别名»: the last 10 schema versions, the current
+   * The names still resolvable in the slot (07 «Aliases»: the last 10 schema versions, the current
    * one included): table names, and each table's field names by table ID. An alias may not be one.
    */
   /**
@@ -264,7 +264,7 @@ export type CompileChangeResult =
       readonly targetVersion: number;
       readonly warnings: readonly CompileWarning[];
       /**
-       * Constraints tightened without a `backfill` (07 «收紧约束»): the caller counts the positions
+       * Constraints tightened without a `backfill` (07 «Tightening a constraint»): the caller counts the positions
        * in effect that break the new definition, and refuses the draft when there are any.
        */
       readonly checks: readonly TightenedCheck[];
@@ -349,7 +349,7 @@ export interface DocDerivedTable {
 }
 
 /**
- * A linked table as written (07 «外部只读表的改动»): its name, description, aliases and link. Its
+ * A linked table as written (07 «Changes to linked tables»): its name, description, aliases and link. Its
  * time and fields are the provider's: a draft writing them, or a key only base tables take, is
  * found in `keys` and reported (`linked_structure`), never read.
  */
@@ -360,12 +360,12 @@ export interface DocLinkedTable {
   readonly description?: string;
   readonly aliases?: readonly string[];
   readonly keys: ReadonlySet<string>;
-  /** `refresh`: resolve the same target again (07 «外部只读表的改动 · 重新解析»); this draft only. */
+  /** `refresh`: resolve the same target again (07 «Changes to linked tables · Resolving again»); this draft only. */
   readonly link: { readonly provider: string; readonly target: string; readonly refresh?: boolean };
 }
 
 /**
- * What a provider resolved a linked table's target to (02-architecture «外部只读表的提供方»), checked
+ * What a provider resolved a linked table's target to (02-architecture «A provider of linked tables»), checked
  * by the caller before it compiles: fields, each with a unit the vocabulary has; an event table's
  * time field one of them.
  */
@@ -374,7 +374,7 @@ export interface LinkedTableResolution {
     readonly name: string;
     readonly type: Exclude<FieldType, "ref">;
     readonly description: string;
-    /** The provider's names of the field for people (07 «外部只读表的改动»); none: absent. */
+    /** The provider's names of the field for people (07 «Changes to linked tables»); none: absent. */
     readonly aliases?: readonly string[];
     readonly values?: readonly string[];
     readonly unit?: string;
@@ -390,7 +390,7 @@ export type DocAnyTable = DocTable | DocDerivedTable | DocLinkedTable;
 export interface DocSlot {
   readonly slot: string;
   readonly timezone: string;
-  /** The slot's description, when the document writes one (07 «schema 文档格式»). */
+  /** The slot's description, when the document writes one (07 «Schema document format»). */
   readonly description?: string;
   readonly tables: readonly DocAnyTable[];
 }

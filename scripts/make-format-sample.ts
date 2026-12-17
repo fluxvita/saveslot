@@ -8,7 +8,7 @@
 // The output directory defaults to packages/test-backend/fixtures/storage-format/<format>/<name>,
 // the name `local`, or for a server sample `server-<version>`, the release it is made from
 // (packages/saveslot's version; --name gives another), `-switch` added with --switch
-// (02-architecture §8 «控制面库的升级»). It must not hold a sample yet: a sample is made once and
+// (02-architecture §8 «The control database's upgrade»). It must not hold a sample yet: a sample is made once and
 // not replaced. --switch: the history goes on with a schema switch (format-sample.fixture.ts).
 // --revoked: it goes on with an entity of a state table with an entity key revoked whole.
 //

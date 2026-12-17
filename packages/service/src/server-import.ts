@@ -1,5 +1,5 @@
 // Import into an empty tenant, server mode (docs/zh-CN/spec/02-architecture.md §8 «格式版本、导出、导入
-// 与恢复» steps ①–⑥ and «重入», §5 «租户目录»; 04-contract.md §17 `import`).
+// 与恢复» steps ①–⑥ and «Re-entry», §5 «The tenant directory»; 04-contract.md §17 `import`).
 //
 // The import holds the tenant with the pool's `exclusive`, refusing (`importing`), from its first
 // step through ⑥: meanwhile the tenant's other requests get `unavailable` (`importing`) and a second
@@ -126,7 +126,7 @@ export function stagingDiscarder(o: {
       // The connection the directory is read on, the lock `server restore` takes alone held on it
       // (shared) by the server: the drop goes on only while that connection has stayed, and the
       // directory read again on it just before the drop still does not name the database
-      // (02-architecture §8 «格式版本、导出、导入与恢复»). A control database put back from a backup
+      // (02-architecture §8 «Format versions, export, import and restore»). A control database put back from a backup
       // while it was broken may have pointed the directory back at a database of the same name.
       // None held when it starts (broken, or retired at shutdown): it never goes on. A control
       // plane that cannot say is one whose connection is never replaced (0).
@@ -275,7 +275,7 @@ async function dropQuietly(
 /**
  * Runs the import holding the tenant across processes, when there are holders: the lock taken
  * first, then the mark written; at the end the mark cleared, if still this import's, then the lock
- * released (02-architecture §8 «格式版本、导出、导入与恢复»). The mark is cleared only when the
+ * released (02-architecture §8 «Format versions, export, import and restore»). The mark is cleared only when the
  * import left nothing to finish: it succeeded, or it failed with no anchor marker there (the tenant
  * as it was). Otherwise (④'s marker or a seal left, or the anchor not read) the mark stays and the
  * lock is released: the tenant is one whose holder ended, and the next use of it, in any process,
@@ -399,7 +399,7 @@ async function importHeld(
     const target = await open(ref, false);
     const tail = await target.read((tx) => readTail(tx));
     // An earlier import a failure or a crash left from ④ on: taken up as an opening takes it up
-    // (§8 «重入»), since an exclusive opens nothing. Retrying is safe: rolled back, the tenant is
+    // (§8 «Re-entry»), since an exclusive opens nothing. Retrying is safe: rolled back, the tenant is
     // empty and this import goes on; finished, the tenant is the imported one.
     const { taken } = await takeUpImport({
       store: target,

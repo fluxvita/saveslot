@@ -1,5 +1,5 @@
 // The ends a write's business time parameters give (docs/zh-CN/spec/03-data-model/05-time.md
-// «写状态：参数与默认»). Shared by judge that resolves them and apply that records a corroboration's
+// «Writing state: parameters and defaults»). Shared by judge that resolves them and apply that records a corroboration's
 // ends; the parameters' types are schema-core's, with the request that takes them.
 
 import type { BizPoint } from "@fluxvita/saveslot-contract-core";

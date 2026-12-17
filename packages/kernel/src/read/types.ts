@@ -128,7 +128,7 @@ export interface Marks {
   readonly revoked?: { readonly seq: Seq };
   /**
    * Read by record time: part of the data then has been deleted (03-data-model/03-deletion
-   * «版本表»): a value a removed contribution gave is not given.
+   * «Version table»): a value a removed contribution gave is not given.
    */
   readonly partially_deleted?: true;
   /**
@@ -139,7 +139,7 @@ export interface Marks {
   readonly premise_changed_total?: number;
   /** A derived row computed when read (04-contract §7): its value follows the evaluation time; no `ver`. */
   readonly computed_at_read?: true;
-  /** A linked table's row, fetched from its provider at read time: no `ver` (04-contract «读外部只读表»). */
+  /** A linked table's row, fetched from its provider at read time: no `ver` (04-contract «Reading linked tables»). */
   readonly linked?: true;
 }
 
@@ -254,7 +254,7 @@ export type ReadWarning =
     }
   /** A table named by a name it had in the last 10 schema versions (04-contract-types §7). */
   | { readonly code: "renamed"; readonly from: string; readonly to: string }
-  /** `sql` read an expression as another form (04-contract-types §7, 11-restricted-sql «时间»). */
+  /** `sql` read an expression as another form (04-contract-types §7, 11-restricted-sql «Time»). */
   | {
       readonly code: "sql_rewritten";
       readonly from: string;
@@ -277,7 +277,7 @@ export interface QueryReadResult {
   readonly rows: readonly Row[];
   /**
    * Read at a moment (a later page reads at its first page's), and a row of the table lies then in
-   * a stretch an executed deletion erased: such a row is not listed (03-deletion «删除执行时的版本表»).
+   * a stretch an executed deletion erased: such a row is not listed (03-deletion «The version table when a deletion is executed»).
    */
   readonly partially_deleted?: true;
   readonly warnings?: readonly ReadWarning[];
@@ -439,7 +439,7 @@ export interface ChangeEntry {
   >;
   /**
    * A side of a field here was given by a contribution a deletion removed (03-data-model/
-   * 03-deletion «版本表»): that side is not given; or an end of a stretch's `valid` is left out
+   * 03-deletion «Version table»): that side is not given; or an end of a stretch's `valid` is left out
    * (`ChangeInterval`).
    */
   readonly partially_deleted?: true;

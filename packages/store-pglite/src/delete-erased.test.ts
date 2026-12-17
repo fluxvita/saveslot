@@ -1,4 +1,4 @@
-// The version table when a deletion is carried out (03-deletion «删除执行时的版本表»; the decision
+// The version table when a deletion is carried out (03-deletion «The version table when a deletion is executed»; the decision
 // record version-table-after-erasure.md, its counterexamples one to four): each row the deletion
 // touches loses its cells over [o, c) on its version tables, the stretch recorded in
 // `erased_stretches`; a replay from an empty storage gives the same tables (K12), whatever the order
@@ -508,7 +508,7 @@ describe("the version table when a deletion is carried out (version-table-after-
   );
 });
 
-describe("a cell a tombstone closed at o (01-objects «版本标记 `ver`»)", () => {
+describe("a cell a tombstone closed at o (01-objects «The version mark ver»)", () => {
   it(
     "gives the confirmation E at o as a version only when E's results list the row with an outcome other than sources_changed",
     async () => {

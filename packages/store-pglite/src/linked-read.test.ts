@@ -1,4 +1,4 @@
-// Reading a linked table with `query` (04-contract «读外部只读表»; linked-tables decision §3), with
+// Reading a linked table with `query` (04-contract «Reading linked tables»; linked-tables decision §3), with
 // a provider standing in for one: the rows it gives, marked linked with no ver, filtered, ordered
 // and cut at the limit; the range asked (the default window, valid_during); what it filtered out;
 // its answers that are not rows as the contract's errors; a row of the wrong type as its defect; the

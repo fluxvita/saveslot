@@ -1,5 +1,5 @@
-// The deletions that fall due, carried out (02-architecture §L6 `maintenance`, «后台任务», §4
-// `openTenant` step 5; 03-deletion «删除登记»): `dueDeletions` plans by "now" against the due time;
+// The deletions that fall due, carried out (02-architecture §L6 `maintenance`, «Background tasks», §4
+// `openTenant` step 5; 03-deletion «deletion register»): `dueDeletions` plans by "now" against the due time;
 // `runDueDeletions` carries out each one still pending and due, its registry entry pending too, and
 // reports the rest. Two runs reaching the same deletion carry it out once. Fictional names.
 

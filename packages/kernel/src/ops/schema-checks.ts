@@ -1,5 +1,5 @@
 // A draft that tightens a constraint without a `backfill` (03-data-model/07-schema-evolution.md
-// «收紧约束»; 04-contract «schema_draft» `backfill_required`): the positions in effect that break the
+// «Tightening a constraint»; 04-contract «schema_draft» `backfill_required`): the positions in effect that break the
 // new definition, counted on the current version's business table, in the caller's transaction.
 // Only positions that exist count: a row not revoked; on a state table an entity's stretch, all of
 // which the business table holds. A row or entity counts once however many stretches break it.
@@ -135,7 +135,7 @@ export async function tightenViolations(
 /**
  * Where a check's field is in the draft document as submitted (`tables/<i>/fields/<j>`), as the
  * finding names it at submission: the document lists only the tables it changes, so the position in
- * the compiled definition is no position in it. Matched as the compiler matches (07 «字段匹配规则»):
+ * the compiled definition is no position in it. Matched as the compiler matches (07 «Field matching rules»):
  * by ID where the document gives one, else by the name it gives, which is the name after the change.
  * The compiled position when the document has no such field (a draft that compiled has it).
  */
@@ -171,7 +171,7 @@ export function tightenedWithout(current: CompiledSchema, next: CompiledSchema):
       if (g === undefined || f.backfill !== undefined) return;
       const a = g as { min?: string; max?: string; values?: readonly string[] };
       const b = f as { min?: string; max?: string; values?: readonly string[] };
-      // The old bounds as the new unit and precision have them (07 «收紧约束»), as compiling does.
+      // The old bounds as the new unit and precision have them (07 «Tightening a constraint»), as compiling does.
       const amin = a.min === undefined ? undefined : asNew(a.min, g, f);
       const amax = a.max === undefined ? undefined : asNew(a.max, g, f);
       const tighter =

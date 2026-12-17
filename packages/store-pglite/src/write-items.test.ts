@@ -1,4 +1,4 @@
-// Pending items through the write pipeline on PGlite (01-objects «待处理事项», «不过期：合并、取代与
+// Pending items through the write pipeline on PGlite (01-objects «Pending item», «不过期：合并、取代与
 // 刷新»; 09-event-format §5.8): the entries an item is opened with, and what a write that takes
 // effect on an open item's unit within its interval does to it: refresh it when the writer had not
 // read its current version, supersede it when it had. The reference comparison of the entries is
@@ -482,7 +482,7 @@ describe("an awaiting item kept in the log", () => {
       expect(await ofType(outside.seq, "item.refreshed")).toEqual([]);
       // Revoked inside, the later writes are hidden already and the stretch is revoked: undoing the
       // restore would write nothing and hide nothing more. The item is closed, superseded by that
-      // revoke (04-write-and-read «撤回某次写入（undo）»), not refreshed.
+      // revoke (04-write-and-read «Undoing a write (undo)»), not refreshed.
       const inside = await op({ intent: "revoke", ...span }, verAt(outside), OTHER);
       expect(await ofType(inside.seq, "item.refreshed")).toEqual([]);
       const [closed] = await ofType(inside.seq, "item.superseded");
@@ -766,7 +766,7 @@ describe("the entries an item is opened with", () => {
   );
 });
 
-describe("one request, one set of contents an item (01-objects «不过期»)", () => {
+describe("one request, one set of contents an item (01-objects «No expiry»)", () => {
   const fresh = (row: string, b: string, ver: string) => ({
     intent: "update",
     table: "rows",
@@ -925,7 +925,7 @@ describe("one request, one set of contents an item (01-objects «不过期»)", 
   );
 });
 
-describe("which item a candidate joins, and the items' spans (01-objects «目标与合并»)", () => {
+describe("which item a candidate joins, and the items' spans (01-objects «Targets and merging»)", () => {
   it(
     "candidates apart open items apart; one meeting both joins the earlier; its spans stay apart",
     async () => {
@@ -981,7 +981,7 @@ describe("which item a candidate joins, and the items' spans (01-objects «目�
   );
 });
 
-describe("the merge base (01-objects «冲突事项的内容»)", () => {
+describe("the merge base (01-objects «Contents of a conflict item»)", () => {
   it(
     "a later candidate seeing a newer version leaves it at the earliest seen; rebuilt from the log, a join's lowered one holds",
     async () => {
@@ -1129,7 +1129,7 @@ describe("receipts by field name", () => {
   );
 });
 
-describe("refreshes, round two (09-event-format §5.8 «一次请求里的事项内容»)", () => {
+describe("refreshes, round two (09-event-format §5.8 «Item content within one request»)", () => {
   it(
     "once refreshed, a write to another field, to another row, or not reaching it leaves it alone",
     async () => {
@@ -1974,7 +1974,7 @@ describe("who gave what a candidate met: the receipt's by and the item's effecti
     "a table with no required field: a stretch whose only contribution is a clear has a value, empty",
     async () => {
       // loose: b over [11-01, 11-10); OTHER clears b there. A clear is a contribution in effect
-      // (05-time «无值区间»): the entity still has a value there, every field empty, given by the
+      // (05-time «Intervals without a value»): the entity still has a value there, every field empty, given by the
       // clearing write.
       const a = await send({
         sv: 1,
@@ -2511,7 +2511,7 @@ describe("intervals open at the start, and the whole time, in the log (09 §5.7,
   );
 });
 
-describe("a state table with no required field: a clear is a contribution (05-time «无值区间»)", () => {
+describe("a state table with no required field: a clear is a contribution (05-time «Intervals without a value»)", () => {
   const loose = (op: Record<string, unknown>, actor = USER) =>
     send({ sv: 1, ops: [{ table: "loose", ...op }] }, { actor });
   const entityOf = (r: { ops: readonly { target: { entity?: string } }[] }) =>
@@ -2939,9 +2939,9 @@ describe("a candidate's effective, decoded from the cell's columns as the write 
   );
 });
 
-describe("a revert proposal awaiting confirmation: what it shows is what confirming it does (05-time «高影响写入»)", () => {
+describe("a revert proposal awaiting confirmation: what it shows is what confirming it does (05-time «High-impact writes»)", () => {
   // Reads by a third principal: a principal that read the item and then writes supersedes it
-  // (01-objects «不过期»), and these cases are about refreshing it.
+  // (01-objects «No expiry»), and these cases are about refreshing it.
   const THIRD = `ci_${"3".repeat(26)}`;
   /** A principal that writes without having read the item. */
   const FOURTH = `ci_${"4".repeat(26)}`;
@@ -3652,7 +3652,7 @@ describe("a revert proposal awaiting confirmation: what it shows is what confirm
   );
 });
 
-describe("a timeless table with no required field: a row stands on a non-empty value (03-deletion «重放规则»)", () => {
+describe("a timeless table with no required field: a row stands on a non-empty value (03-deletion «Replay rules»)", () => {
   const free = (op: Record<string, unknown>) => send({ sv: 1, ops: [{ table: "free", ...op }] });
   const eventCount = async () =>
     Number(
@@ -3722,7 +3722,7 @@ describe("a timeless table with no required field: a row stands on a non-empty v
   );
 });
 
-describe("a write-back leaving a stretch without a value hides a later write of another field (05-time «高影响写入» ④)", () => {
+describe("a write-back leaving a stretch without a value hides a later write of another field (05-time «High-impact writes» ④)", () => {
   // bX over [10-25, 11-01) and b0 over [11-10, 11-20); b1 fills the hole between; another
   // principal writes c = c4 over all of it (one value: no change point of its own). A write-back
   // of b without a value over [11-01, 11-10) erases none of b's change points (bX | none | b0),

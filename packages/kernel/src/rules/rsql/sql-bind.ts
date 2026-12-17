@@ -1,4 +1,4 @@
-// The tree that is printed and executed for a `sql` query (11-restricted-sql.md «处理步骤» 7–8).
+// The tree that is printed and executed for a `sql` query (11-restricted-sql.md «Processing steps» 7–8).
 //
 // The analysis (./sql-analyze.ts) binds every name the caller wrote by its own rules. Printing the
 // caller's names back would leave the database to resolve them again, by PostgreSQL's rules, and any
@@ -16,7 +16,7 @@
 //   is, on the side it comes from;
 // - ORDER BY, GROUP BY and DISTINCT ON that name an output column are written by position;
 // - a table is written by the slot's and the table's own names, as the schema has them;
-// - an expression `sql` reads as another form (11 «时间»: `CURRENT_DATE - INTERVAL '1 month'`, a
+// - an expression `sql` reads as another form (11 «Time»: `CURRENT_DATE - INTERVAL '1 month'`, a
 //   zoned date-time compared with a date …) is written as that form.
 //
 // A column reference with no binding is never printed: it is a fault of the analysis.
@@ -93,7 +93,7 @@ export interface Bindings {
   readonly resolved: ReadonlyMap<Expr, ResolvedColumn>;
   /**
    * An integer sum, which PostgreSQL gives as numeric: the executed text casts it back to bigint, so
-   * that a sum beyond 64 bits is an overflow, a runtime failure of the query (11 «确定性» 6).
+   * that a sum beyond 64 bits is an overflow, a runtime failure of the query (11 «Determinism» 6).
    */
   readonly widen: (e: Expr) => boolean;
   /** Expressions read as another form: the other form is bound and printed in their place. */

@@ -1,4 +1,4 @@
-// Properties of keymatch@1 (docs/zh-CN/spec/03-data-model/10-types-and-units.md «相近的键») on keys
+// Properties of keymatch@1 (docs/zh-CN/spec/03-data-model/10-types-and-units.md «Similar keys») on keys
 // mixing ASCII, CJK, full-width forms, combining marks, characters beyond the BMP and white space:
 // the distance is a metric over code points; comparing is symmetric; `fold` exactly when the folded
 // forms are equal; each level only with its lengths. (N need not be idempotent: case folding may

@@ -1,5 +1,5 @@
 // The control database's groups of tables, checked and upgraded the one way (02-architecture
-// §8 «控制面库的升级»). No group but the control plane's has an earlier format in this version, so
+// §8 «The control database's upgrade»). No group but the control plane's has an earlier format in this version, so
 // each case puts a made-up next format and its step in place of a group's own, as a tenant
 // storage's injected format upgrade does: every step records itself in a table of the test's, so
 // that a step done twice, or one not done, shows. On either backend; the two connections at once

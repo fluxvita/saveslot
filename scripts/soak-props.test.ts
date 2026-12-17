@@ -20,7 +20,7 @@ import {
   testsMs,
 } from "./soak-props.ts";
 
-const FAILED = ` FAIL  packages/reference/src/log.prop.test.ts > state table > «撤回还原»: after a cancellation, what grace-period writes did not cover is as the forced replay
+const FAILED = ` FAIL  packages/reference/src/log.prop.test.ts > state table > «Cancelling restores»: after a cancellation, what grace-period writes did not cover is as the forced replay
 Error: Property failed after 1083 tests
 { seed: 615083135, path: "1180:48:0:0:1:2", endOnFailure: true }
 Counterexample: [{"st":[{"t":"cancel","back":0}]},false]
@@ -28,36 +28,36 @@ Shrunk 5 time(s)
 
 Hint: Enable verbose mode in order to have the list of all failing values encountered during the run
  ❯ buildError node_modules/.pnpm/fast-check/lib/fast-check.js:2469:16
-   × state table > «撤回还原» 12ms
+   × state table > «Cancelling restores» 12ms
 { seed: 615083135, path: "1180:48:0:0:1:2", endOnFailure: true }
 `;
 
 describe("replayLines", () => {
   it("keeps the failure, the seed and path, and the counterexample, once each", () => {
     expect(replayLines(FAILED)).toEqual([
-      " FAIL  packages/reference/src/log.prop.test.ts > state table > «撤回还原»: after a cancellation, what grace-period writes did not cover is as the forced replay",
+      " FAIL  packages/reference/src/log.prop.test.ts > state table > «Cancelling restores»: after a cancellation, what grace-period writes did not cover is as the forced replay",
       "Error: Property failed after 1083 tests",
       '{ seed: 615083135, path: "1180:48:0:0:1:2", endOnFailure: true }',
       'Counterexample: [{"st":[{"t":"cancel","back":0}]},false]',
-      "   × state table > «撤回还原» 12ms",
+      "   × state table > «Cancelling restores» 12ms",
     ]);
   });
 
   it("keeps the same lines from a colored run, as Vitest writes them in CI, without the colors", () => {
     const E = "\u001b";
     const colored = [
-      `${E}[41m${E}[1m FAIL ${E}[22m${E}[49m packages/reference/src/log.prop.test.ts${E}[2m > ${E}[22mevent table${E}[2m > ${E}[22m«撤回还原»`,
+      `${E}[41m${E}[1m FAIL ${E}[22m${E}[49m packages/reference/src/log.prop.test.ts${E}[2m > ${E}[22mevent table${E}[2m > ${E}[22m«Cancelling restores»`,
       `${E}[31m${E}[1mError${E}[22m: Property failed after 460 tests`,
       '{ seed: -520325339, path: "498:57:56:57:57:57:57:57:57:57", endOnFailure: true }',
       'Counterexample: [{"st":[]}]',
-      `${E}[31m     ${E}[31m×${E}[31m «撤回还原» 1087ms${E}[39m`,
+      `${E}[31m     ${E}[31m×${E}[31m «Cancelling restores» 1087ms${E}[39m`,
     ].join("\n");
     expect(replayLines(colored)).toEqual([
-      " FAIL  packages/reference/src/log.prop.test.ts > event table > «撤回还原»",
+      " FAIL  packages/reference/src/log.prop.test.ts > event table > «Cancelling restores»",
       "Error: Property failed after 460 tests",
       '{ seed: -520325339, path: "498:57:56:57:57:57:57:57:57:57", endOnFailure: true }',
       'Counterexample: [{"st":[]}]',
-      "     × «撤回还原» 1087ms",
+      "     × «Cancelling restores» 1087ms",
     ]);
   });
 
@@ -263,7 +263,7 @@ describe("the soak, with stand-in runs", () => {
     expect(each).toEqual([
       {
         file: fail,
-        test: "state table > «撤回还原»: after a cancellation, what grace-period writes did not cover is as the forced replay",
+        test: "state table > «Cancelling restores»: after a cancellation, what grace-period writes did not cover is as the forced replay",
         round: 1,
         outcome: "failed",
         log,

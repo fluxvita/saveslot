@@ -1,9 +1,9 @@
 // The slots and tables a read can see, and the table a read names (04-contract §1; 03-data-model/
-// 04-write-and-read.md «可见范围»): names only within the visible range, without ASCII case,
+// 04-write-and-read.md «Visible scope»): names only within the visible range, without ASCII case,
 // qualified `slot.table` or bare when one visible slot has it; unknown names with the nearest
 // visible ones (aliases first, 04-contract-types §9). A name a table had in the last 10 schema
 // versions still names it when no visible table has it now (03-data-model/07-schema-evolution.md
-// «旧名字还认多久»): the read says so with `renamed`.
+// «How long an old name is still recognized»): the read says so with `renamed`.
 
 import type { CompiledSchema, CompiledTable, SlotId } from "@fluxvita/saveslot-contract-core";
 import {

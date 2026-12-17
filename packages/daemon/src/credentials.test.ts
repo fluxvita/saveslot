@@ -1,4 +1,4 @@
-// Local credentials against a real tenant (02-architecture §5 «身份»; 04-contract §12, §16; 06-cli
+// Local credentials against a real tenant (02-architecture §5 «Identity»; 04-contract §12, §16; 06-cli
 // §2, §3.2): init makes the session token and its hash; the session authenticates as the user; an
 // issued connection token authenticates as that connection with its scopes and slot range, read
 // from the tenant on every request; a revoked one is refused as `revoked`, after a restart too; an

@@ -166,7 +166,7 @@ const SAMPLES: Record<string, Sample> = {
       positions: [{ seq: 27, path: "fields/f3/0" }],
     },
   },
-  // A whole slot's deletion (§5.9 «整个 slot 的删除»): v = 2, a position by `upto`, no list.
+  // A whole slot's deletion (§5.9 «Deleting a whole slot»): v = 2, a position by `upto`, no list.
   "deletion.confirmed (whole slot)": {
     header: { ...head("deletion.confirmed", 70), v: 2 },
     blocks: {
@@ -549,7 +549,7 @@ describe("parseEvent: rules between the blocks of one deletion event", () => {
   });
 });
 
-describe("parseEvent: a whole slot's deletion (§5.9 «整个 slot 的删除»)", () => {
+describe("parseEvent: a whole slot's deletion (§5.9 «Deleting a whole slot»)", () => {
   const WC = "deletion.confirmed (whole slot)";
   const WE = "deletion.executed (whole slot)";
   const C = "deletion.confirmed";

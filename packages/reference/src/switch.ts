@@ -1,11 +1,11 @@
-// A schema switch in the reference evaluator (03-data-model/07-schema-evolution.md «确定性转换怎么重放»;
+// A schema switch in the reference evaluator (03-data-model/07-schema-evolution.md «How deterministic conversions are replayed»;
 // 09-event-format.md §5.5 `schema.switched`): at the switch the evaluation of a row or entity is
 // carried into the new version's shape item by item. Only values move: every item keeps its
 // status, interval, sources, corroboration and revert registrations; operations before the switch
 // were judged on the old version and are not judged again (a conversion may make two values equal,
 // which changes no status). Then a constant `backfill` gives a value where the converted row or
 // entity, as it exists, breaks the new definition of a field: no value where it is required, or a
-// value past a bound or not among the enum values (on a state table too, 07 «确定性转换怎么重放»).
+// value past a bound or not among the enum values (on a state table too, 07 «How deterministic conversions are replayed»).
 //
 // The conversions are a closed set, those a switch rebuilding a table has in this version: the
 // identity, a unit of the same dimension (value × old factor ÷ new factor), a precision (rounded to
@@ -33,7 +33,7 @@ export interface NumberShape {
 /** How one field's values cross the switch. */
 export type Conversion =
   | { readonly kind: "identity" }
-  /** A unit of the same dimension or a precision changed: converted, then rounded (10 «精度与舍入»). */
+  /** A unit of the same dimension or a precision changed: converted, then rounded (10 «Precision and rounding»). */
   | { readonly kind: "number"; readonly from: NumberShape; readonly to: NumberShape }
   /** The field is gone: its items and segments too. */
   | { readonly kind: "drop" };

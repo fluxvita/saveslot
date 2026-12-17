@@ -1,5 +1,5 @@
 // Dropping a tenant's database an import leaves behind (docs/zh-CN/spec/02-architecture.md §8
-// «格式版本、导出、导入与恢复» steps ② and ⑤, «重入»; §5 «租户目录»): its staging database, when the
+// «Format versions, export, import and restore» steps ② and ⑤, «Re-entry»; §5 «The tenant directory»): its staging database, when the
 // import is refused or rolled back, and the database it replaced, which held the genesis event only.
 //
 // A drop cannot be undone, so the name is checked against what the tenant's own databases can be

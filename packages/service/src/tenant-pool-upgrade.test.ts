@@ -1,5 +1,5 @@
 // A storage format upgrade that fails on opening, in the server mode's pool (02-architecture §8
-// «升级机制», its failures): remembered by tenant; until its back-off has passed, a use is refused
+// «The upgrade mechanism», its failures): remembered by tenant; until its back-off has passed, a use is refused
 // with the same error, without opening the storage or taking a place, and the first refused in each
 // wait is told; then the next use opens it again; the back-off doubles while it keeps failing and is
 // forgotten once the tenant opens, or once the directory names another storage for the tenant. A clock

@@ -1,5 +1,5 @@
-// The local service carries out the privacy deletions that fell due (02-architecture «后台任务»,
-// «物理删除按时执行», §4 `openTenant` step 5; 03-deletion «撤回与宽限期»): by its timer (option
+// The local service carries out the privacy deletions that fell due (02-architecture «Background tasks»,
+// «Physical erasure on time», §4 `openTenant` step 5; 03-deletion «Cancelling a deletion and the grace period»): by its timer (option
 // `dueDeletionsMs`) while it runs, and on opening, before it serves, for what fell due while it was
 // not running. "Now" is the service's clock. A deletion carried out adds its tombstone to the log.
 
@@ -63,7 +63,7 @@ const start = (home: string, at: () => string, dueDeletionsMs: number, lines: st
   });
 
 /**
- * How far the residue clean-up got (02-architecture §7 «物理删除按时执行»): the last tombstone it
+ * How far the residue clean-up got (02-architecture §7 «Physical erasure on time»): the last tombstone it
  * was done after, 0 when none was.
  */
 async function residueProgress(s: Awaited<ReturnType<typeof start>>): Promise<number> {

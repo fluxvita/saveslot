@@ -1,4 +1,4 @@
-// Writes by external key through the write path (03-data-model/04-write-and-read.md «按来源键写入»;
+// Writes by external key through the write path (03-data-model/04-write-and-read.md «Writing by external key»;
 // 04-contract §5.1, §5.4, §14; 09-event-format §4.2, §5.6, §5.7): locating by the key index, each
 // outcome with its receipt and events, the ops that enter no event (no source, an empty index in
 // `ops/<i>`, no event at all when none enters), the request key, the merge base of a candidate by
@@ -746,7 +746,7 @@ describe("the merge base of a candidate by key, by unit", () => {
 
 describe("a table gone since the request's version", () => {
   // A request at a version where the table had its key is not located by that version's key: the
-  // table dropped since, the write is refused as a whole table changed (07 «带旧 sv 的写入»),
+  // table dropped since, the write is refused as a whole table changed (07 «Writes that carry an old sv»),
   // nothing located, no row created. (A key dropped from a table kept — no_external_key by the
   // current definition — below.)
   it(
@@ -787,7 +787,7 @@ describe("a table gone since the request's version", () => {
   );
 });
 
-describe("the key dropped from a table written by key (04-write-and-read «写法与定位»)", () => {
+describe("the key dropped from a table written by key (04-write-and-read «How it is written and how rows are located»)", () => {
   // The rows keep their key fields' values; the table has no key now. A request at the version
   // that had it is judged by the current definition: no_external_key, nothing located, no row
   // created, though the key's row is there. By row it is written as usual.
@@ -843,7 +843,7 @@ describe("the key dropped from a table written by key (04-write-and-read «写�
   );
 });
 
-describe("creating a row by key without a required field (04-write-and-read «按来源键写入»)", () => {
+describe("creating a row by key without a required field (04-write-and-read «Writing by external key»)", () => {
   // A key no row holds makes an ordinary insert: `set` carries every required field, the key's
   // fields counting as given. One missing is refused before anything is recorded, with the error an
   // insert without it gets; hitting a row that holds the key, it is an update and need not be given.

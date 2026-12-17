@@ -83,7 +83,7 @@ export function eventsOfSteps(
   /** An op's interval sources (`valid_sources`), when not its own number. */
   intervalOf?: (op: number) => readonly number[],
 ): LoggedEvent[][] {
-  // The open conflict items in the order they were opened (01-objects «目标与合并»: a conflict
+  // The open conflict items in the order they were opened (01-objects «Targets and merging»: a conflict
   // joins the earliest open item of its unit whose interval meets its candidate items').
   const open: {
     item: ItemId;

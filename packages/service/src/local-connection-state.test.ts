@@ -1,5 +1,5 @@
 // A revocation or a change of range advances the high-water mark when it commits
-// (03-data-model/03-deletion.md «连接状态：恢复备份不让吊销与范围变化失效», the general rule): a real
+// (03-data-model/03-deletion.md «Connection state: a restore does not undo revocations and range changes», the general rule): a real
 // copy of the local tenant's storage taken before it, swapped in after a process that never closed
 // the tenant, is refused by the opening itself, and the anchor's connection state is left as the
 // change wrote it. Fictional names.

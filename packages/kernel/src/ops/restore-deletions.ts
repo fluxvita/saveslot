@@ -1,5 +1,5 @@
 // The restore flow's step 4: the deletion registry is the truth, and the log is made up from it
-// (docs/zh-CN/spec/03-data-model/03-deletion.md «恢复流程里以登记为准，补日志», «恢复时不在日志里»;
+// (docs/zh-CN/spec/03-data-model/03-deletion.md «In the restore procedure the register is authoritative and fills in the log», «Absent at restore»;
 // 02-architecture §8). Each entry is judged by the restore table, in the registry's order: what
 // the restored log says of the deletion, and whether any of its deleted source data is in it.
 //
@@ -27,7 +27,7 @@
 // Re-entry: the flow runs again under the "restore in progress" marker. Each step is found done
 // (the log has the confirmation or withdrawal now; the entry has the state and mark) or done again
 // with the same result: the confirmation worked out again is a function of the log and the
-// deleted sources (03-deletion «重入时重新生成的事件与首次相同»). An erasure's confirmation and
+// deleted sources (03-deletion «An event regenerated on re-entry is the same as the first time»). An erasure's confirmation and
 // tombstone commit together: a re-entry finds the deletion executed in the log, or not at all.
 
 import type { Instant, Seq } from "@fluxvita/saveslot-contract-core";
@@ -368,7 +368,7 @@ async function planAgain(tx: Tx, entry: DeletionEntry): Promise<DeletionPlan | u
  * The due time a confirmation worked out again gets. A `pending` entry keeps its own. An `intent`
  * entry gets a new grace period from `now`, the moment this restore writes it, unless this restore
  * (`restoreCount`) wrote it already: a re-entry then keeps the due time the registry holds
- * (03-deletion «到期时刻以登记里记下的为准»), whatever the log holds by then, and only one already past
+ * (03-deletion «The expiry instant is the one recorded in the register»), whatever the log holds by then, and only one already past
  * is given a new grace period from `now`, so that the confirmation is never appended overdue.
  */
 const dueAtOf = (
@@ -498,7 +498,7 @@ export interface RefusedAgain {
  *
  * The restore's own events come before step 4 in the flow and not here; working out a deletion
  * reads neither (`tenant.restored` is no write; the connection state is not read by a deletion's
- * replay, 03-deletion «补删不读主体的当前状态»), so what is refused here is what step 4 would refuse.
+ * replay, 03-deletion «Re-applying deletions does not read a principal's current state»), so what is refused here is what step 4 would refuse.
  */
 export async function trialDeletions(o: {
   readonly store: TenantStore;

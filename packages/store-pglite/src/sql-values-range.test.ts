@@ -1,4 +1,4 @@
-// The values `sql` gives (04-contract §1, 11-restricted-sql.md «类型», «确定性»): integers and decimals
+// The values `sql` gives (04-contract §1, 11-restricted-sql.md «Types», «Determinism»): integers and decimals
 // are always text; an integer sum is a 64-bit integer, so that a sum past 64 bits is a runtime
 // failure of the query and not a number the contract has no type for; a date outside 0001-01-01 to
 // 9999-12-31, which PostgreSQL computes (`0044-03-15 BC`, year 10000), is a runtime failure too.

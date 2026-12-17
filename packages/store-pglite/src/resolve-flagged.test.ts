@@ -1,4 +1,4 @@
-// A flagged item (03-data-model/01-objects.md «待处理事项», «各处理方式的执行语义»; 04-contract-types
+// A flagged item (03-data-model/01-objects.md «Pending item», «Execution semantics of each decision»; 04-contract-types
 // §4.8 `FlaggedDetail`): its detail, and its two decisions. `keep`: the data as it is, the flag
 // taken off. `revoke`: the flagged row revoked, a revoke as any other. Each case ends with the log
 // replayed into an empty storage. Fictional names.

@@ -1,5 +1,5 @@
 // Pending items (docs/zh-CN/spec/02-architecture.md §4 `pending`; 03-data-model/01-objects.md
-// «待处理事项»; 09-event-format.md §5.8): what the items on a row are now, whether a writer had
+// «Pending item»; 09-event-format.md §5.8): what the items on a row are now, whether a writer had
 // read an item's current version, and the entry blocks of an item event. What the entries hold is
 // computed from the row's state elsewhere (judge); the shapes here are the blocks'.
 
@@ -189,7 +189,7 @@ export async function openItemsOn(tx: ReadTx, table: string, row: string): Promi
 }
 
 /**
- * Whether the writer's own receipt gave it the item's current version (01-objects «不过期»): the
+ * Whether the writer's own receipt gave it the item's current version (01-objects «No expiry»): the
  * current version is the one a write of this connection, under the same task, opened, whose
  * receipt gave it whole with its item version, and no restore or import came since (the version
  * names the restore count: store/restore-point.ts). Reading the item is the other way (the caller

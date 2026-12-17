@@ -1,4 +1,4 @@
-// The local saveslot service process (docs/zh-CN/spec/02-architecture.md §7, §8; 06-cli.md §3 «分步做»,
+// The local saveslot service process (docs/zh-CN/spec/02-architecture.md §7, §8; 06-cli.md §3 «Step by step»,
 // §4.1, §8.1): one process per home, one tenant, its DB Worker and database instance opened when the
 // process starts and kept open until it stops. Nothing on a request path opens or closes the
 // database.
@@ -22,7 +22,7 @@
 //
 // Log lines go to stderr, one per line, with no user data and no paths.
 //
-// The test clock (02-architecture §11 «评测对实现的要求»; 06-cli §3 «分步做»): `evalClock`, the
+// The test clock (02-architecture §11 «What the evals require of the implementation»; 06-cli §3 «Step by step»): `evalClock`, the
 // moment to start at, given only by `--eval-clock`. Every "now" the process takes for the tenant
 // (requests, the reads it writes, closing, the MCP text) is that moment plus the real time since
 // the start, plus what `POST /v1/eval/clock` moved it forward by; log lines keep the system time.
@@ -131,7 +131,7 @@ export interface RunServiceOptions {
   readonly readsFlushMs?: number;
   /**
    * Interval of carrying out the deletions that fell due, in milliseconds (default 60000;
-   * 02-architecture «后台任务»). A deletion that fails is tried again at the next one.
+   * 02-architecture «Background tasks»). A deletion that fails is tried again at the next one.
    */
   readonly dueDeletionsMs?: number;
   /**
@@ -215,7 +215,7 @@ export interface RunningService {
   readonly credentials: Credentials | undefined;
 }
 
-/** Paths under the home (06-cli §3 «分步做»; 02-architecture §7). */
+/** Paths under the home (06-cli §3 «Step by step»; 02-architecture §7). */
 export const runDir = (home: string): string => join(home, "run");
 export const lockDir = runDir;
 export const pidFile = (home: string): string => join(runDir(home), "saveslot.pid");
@@ -233,7 +233,7 @@ export const lastFailureFile = (home: string): string => join(runDir(home), "las
 export const lastStartFile = (home: string): string => join(runDir(home), "last-start.json");
 /**
  * The files in the data directory that belong to no relation, as the last open of the storage
- * found them (02-architecture §8 «本机模式崩溃或写满留下的文件»): `{count, bytes, at}`, and, from an
+ * found them (02-architecture §8 «Files left by a crash or a full disk in local mode»): `{count, bytes, at}`, and, from an
  * open that was to upgrade until the service is ready, the backup next to the home against the
  * store (`backup`, local-backup.ts `BackupFound`). Overwritten at each open, 0600; `saveslot doctor`
  * reads it without opening the storage.
@@ -424,7 +424,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
   // The tenant's gate for an import, and the import in progress (a stop waits for it).
   const gate = new LocalTenantGate();
   // The residue clean-up after the execution of due deletions (02-architecture §7
-  // «物理删除按时执行»): a use of the tenant, as the execution is. No lock across processes: one
+  // «Physical erasure on time»): a use of the tenant, as the execution is. No lock across processes: one
   // process at a time has the home's tenant open. The tenant closed or replaced meanwhile (a stop,
   // an import): an error, tried again after the back-off; the next opening runs it anyway.
   const residue = new ResidueRunner({
@@ -1068,7 +1068,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         (e.code === "format_too_old" || e.code === "format_too_new");
       // An upgrade that failed: the step, and the database's SQLSTATE (53100: the disk is full),
       // or what the step's proof found different and where (its class and seq; 02-architecture §8
-      // «失败»); not its message, which may quote what the store holds.
+      // «Failure»); not its message, which may quote what the store holds.
       const upgradeFailed = e instanceof PgliteStoreError && e.code === "upgrade_failed";
       say("failed", {
         reason,

@@ -1,5 +1,5 @@
 // Each tool's result as text (docs/zh-CN/spec/05-surfaces.md §4, §6, §7), in English (05 §9
-// «语言»): the elements 05 §6 requires, the marks of 05 §4.2, the warnings and notices of 05 §4.3,
+// «Language»): the elements 05 §6 requires, the marks of 05 §4.2, the warnings and notices of 05 §4.3,
 // the next steps of 05 §7.
 //
 // What stands outside the boundary (05 §5): saveslot's wording; what the service itself made
@@ -490,14 +490,14 @@ function rowsOf(rows: readonly unknown[], historical = false): Line[] {
 const ofTotal = (shown: number, total: unknown): Part[] =>
   int(total) !== undefined ? t`${num(shown)} of ${num(int(total) as number)}` : t`${num(shown)}`;
 
-/** Why a result shows fewer than asked: cut at the result budget (05 §3 «结果预算»). */
+/** Why a result shows fewer than asked: cut at the result budget (05 §3 «Result budget»). */
 const cutAt = (r: R): Part[] =>
   isObj(r["truncated"]) ? t` (cut at the result limit of ${num(BUDGET)} bytes)` : [];
 
 /** In sql, the latest rows first. */
 const sqlLatest = (): Part[] => t`ORDER BY the date DESC with a condition on it`;
 
-/** How a read cut at the budget gets the latest rows instead (05 §3 «结果预算»). */
+/** How a read cut at the budget gets the latest rows instead (05 §3 «Result budget»). */
 const latestOf = (r: R, how: () => Part[]): Part[] =>
   isObj(r["truncated"]) ? t`; for the latest first, ${how()}` : [];
 
@@ -615,7 +615,7 @@ function warningDetail(w: R): Part[] | undefined {
     const table = w["table"] !== undefined ? t`${tableOf(w["table"])}: ` : [];
     return t`${table}${tableOf(w["from"])} was renamed to ${tableOf(w["to"])}`;
   }
-  // The caller's expression and what it was read as (11-restricted-sql «时间»): the first is the
+  // The caller's expression and what it was read as (11-restricted-sql «Time»): the first is the
   // caller's own text, both inside the boundary.
   if (c === "sql_rewritten") {
     if (w["from"] === undefined || w["to"] === undefined) return undefined;
@@ -853,7 +853,7 @@ function catalogField(fd: R): Line {
 }
 
 /**
- * A linked table's facts from its provider (05 §6 `slot_list`; 04-contract «读外部只读表»):
+ * A linked table's facts from its provider (05 §6 `slot_list`; 04-contract «Reading linked tables»):
  * ` · from its provider, about 132 rows · … to …`, hints asked just now; or that it cannot tell them
  * now. Nothing for another table.
  */
@@ -917,7 +917,7 @@ const DROP_TABLE_NOTE = t`Dropping a table (drop_tables) takes its records ${DRO
 
 /**
  * Who a result is rendered for, as far as its text depends on it: an empty catalog's next step
- * depends on whether the credential sees every slot and may change schemas (05 §9 «slot 清单» 4).
+ * depends on whether the credential sees every slot and may change schemas (05 §9 «Slot list» 4).
  */
 export interface RenderFor {
   /** Its slots are limited to some (a connection scoped to them). */
@@ -937,7 +937,7 @@ export interface RenderFor {
 
 /**
  * The next step when the credential sees no slot: the sentence `instructions` has in place of the
- * slot list (05 §9 «slot 清单» 4), word for word (reads.test.ts checks they are the same).
+ * slot list (05 §9 «Slot list» 4), word for word (reads.test.ts checks they are the same).
  * Also in the catalog's answer, since not every host gives the model the server's instructions.
  */
 export function noSlotsLine(who: RenderFor): Line {
@@ -960,7 +960,7 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
     return {
       json: true,
       lead: [
-        // For a credential that can submit a draft, how to change the schema (05 §5 «JSON 原文结果»).
+        // For a credential that can submit a draft, how to change the schema (05 §5 «A JSON source result»).
         who?.schema === true
           ? t`${tableOf(r["slot"])} · schema v${count(r["sv"])}: the full schema document and the slot's policy (read-only), as JSON. To change the schema, edit this document and submit it without the tags.`
           : t`${tableOf(r["slot"])} · schema v${count(r["sv"])}: the full schema document and the slot's policy (read-only), as JSON.`,
@@ -996,7 +996,7 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
       }
       const key = arr(tb["entity_key"]);
       if (key.length > 0) out.push(t`  entity key: ${join(key.map(fieldOf), t`, `)}`);
-      // The source key (05 §6 `slot_list` «来源键»), its fields as the table declares them.
+      // The source key (05 §6 `slot_list` «External key»), its fields as the table declares them.
       const source = arr(tb["external_key"]);
       if (source.length > 0) out.push(t`  source key: ${join(source.map(fieldOf), t` + `)}`);
       for (const f of arr(tb["fields"])) out.push(catalogField(obj(f)));
@@ -1089,7 +1089,7 @@ function oneEntity(rows: readonly unknown[]): unknown {
 }
 
 /**
- * What reading a linked table used (05 §6 `record_read`; 04-contract «读外部只读表»): the range
+ * What reading a linked table used (05 §6 `record_read`; 04-contract «Reading linked tables»): the range
  * asked of its provider, whether it was the default window, and what the provider filtered out for
  * this caller, its reason as outside text.
  */
@@ -2000,7 +2000,7 @@ function blockedBy(subject: Part[], deletions: unknown, expiresAt: unknown): Par
  */
 function choicesOf(r: R): Line[] {
   if (r["status"] !== "open") return [];
-  // Blocked: no decision for now, whatever the scope (04-contract «目标受一项仍待执行的删除影响的事项»).
+  // Blocked: no decision for now, whatever the scope (04-contract «An item whose target is affected by a deletion that is still pending»).
   if (isObj(r["blocked"])) {
     const b = obj(r["blocked"]);
     return [t`  No decision for now: ${blockedBy(t`its target`, b["deletions"], b["expires_at"])}`];
@@ -2396,7 +2396,7 @@ const keyText = (k: unknown): Part[] =>
     : [untrusted(String(k))];
 
 /**
- * How each field of a state-table write resolved (04-contract §5.2 «next_change 逐字段解析»; 05 §6
+ * How each field of a state-table write resolved (04-contract §5.2 «next_change is resolved per field»; 05 §6
  * `record_write`), beyond the interval its parts already show: a start taken as now, a
  * correction's stretch, the stretches without a value it filled, and the unchanged value where a
  * default end met the next change. Fields whose line would read the same share it.
@@ -2446,13 +2446,13 @@ function receiptOps(r: R): Line[] {
   for (const [at, o] of arr(r["ops"]).entries()) {
     const x = obj(o);
     if (!Object.hasOwn(x, "target")) {
-      // A replay's op by source key that entered no event (05 §6 «重放»).
+      // A replay's op by source key that entered no event (05 §6 «Replay»).
       out.push(
         t`op ${count(x["op_index"])}: unchanged or skipped then; its details were not recorded`,
       );
       continue;
     }
-    // By source key (05 §6 «按来源键写入»): an unchanged op is in the summary only; a skipped one
+    // By source key (05 §6 «Writing by source key»): an unchanged op is in the summary only; a skipped one
     // says why.
     if (x["outcome"] === "unchanged") continue;
     if (x["outcome"] === "skipped") {
@@ -2552,7 +2552,7 @@ const SIMILAR_MATCH = textsBy<"fold" | "affix" | "edit">({
 });
 
 /**
- * What an op declared on its premises (05 §6 `record_write` «写入的前提»; 04-contract-types §5.1
+ * What an op declared on its premises (05 §6 `record_write` «Premises of a write»; 04-contract-types §5.1
  * `OpResult.premises`), under the op: a clearing, a restatement, then each premise with what it
  * rests on and the version seen; one that had changed since it was read says the row now carries
  * "premise changed".
@@ -2927,7 +2927,7 @@ function schemaImpactLine(x: unknown, pad: "" | "  "): Line {
     const d = obj(y);
     return t`${tableOf(d["table"])} ${count(d["rows"])} rows`;
   });
-  // A migration's pause (08 «构建与切换（一个写事务）»): reads and writes of the tenant wait for it.
+  // A migration's pause (08 «Building and switching (one write transaction)»): reads and writes of the tenant wait for it.
   const pause =
     typeof impact["estimated_seconds"] === "number"
       ? t`; confirming pauses saveslot for about ${count(impact["estimated_seconds"])} s while the tables are rebuilt (estimated on the data as of the draft)`
@@ -4066,18 +4066,18 @@ function detailGuide(x: R): Line[] {
   const allowed = arr(x["allowed_values"]);
   if (allowed.length > 0) lines.push(t`    allowed: ${allowedOf(allowed)}`);
   if (x["reason"] === "not_required") lines.push(t`    the field it names needs required: true`);
-  // The rule an alias breaks (07 «schema 文档格式 · 别名»), in our words: not the alias itself.
+  // The rule an alias breaks (07 «Schema document format · Aliases»), in our words: not the alias itself.
   if (x["code"] === "alias_invalid") {
     const rule = ALIAS_RULES.get(String(x["reason"]));
     if (rule !== undefined) lines.push(t`    ${rule}`);
   }
-  // A name not of a name's form and a reserved name are one code (03-data-model/10 «名字»).
+  // A name not of a name's form and a reserved name are one code (03-data-model/10 «Names»).
   if (x["code"] === "reserved_name") {
     lines.push(
       t`    a name is letters, digits and underscores, a letter first, at most 63; a field is not named valid, valid_from, valid_to, row_id or entity_id; a slot is not named like a slot ID (sl_ and 16 letters or digits)`,
     );
   }
-  // A ref field's value (03-data-model/04 «引用字段（ref）»).
+  // A ref field's value (03-data-model/04 «Reference fields (ref)»).
   if (x["code"] === "ref_not_found") {
     lines.push(
       t`    the row or entity it names is not there, is revoked, or is out of this connection's range: locate it with record_read`,
@@ -4175,7 +4175,7 @@ const REASON_NEXT: ReadonlyMap<string, () => Part[]> = new Map([
 function errorLines(error: R, now: Date): Line[] {
   const c = error["code"];
   // preview_outdated's new preview, where it stands in the lines, to fall back to its totals when
-  // the whole refusal is over the budget (05 §3 «结果预算»).
+  // the whole refusal is over the budget (05 §3 «Result budget»).
   let outdated: { at: number; count: number; totals: Line } | undefined;
   const lines: Line[] = [
     t`Refused: ${codeIn(c, CODES)}${error["reason"] !== undefined ? t` (${codeIn(error["reason"], REASONS)})` : []}${error["param"] !== undefined ? t` · parameter ${untrusted(String(error["param"]))}` : []}`,
@@ -4415,7 +4415,7 @@ function errorLines(error: R, now: Date): Line[] {
   if (why !== undefined) lines.push(why);
   const next = c === "read_first" ? readFirstNext(error) : (ownNext(error) ?? said(NEXT, c));
   if (next !== undefined) lines.push(next);
-  // The refusal is measured as the text sent, the new preview in it included (05 §3 «结果预算»):
+  // The refusal is measured as the text sent, the new preview in it included (05 §3 «Result budget»):
   // over the budget, as a preview over it is refused, the new preview's totals only, and no
   // handle, so that nothing is carried out on a range not shown.
   if (outdated !== undefined && UTF8.encode(render(lines)).length > BUDGET) {

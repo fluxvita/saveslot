@@ -94,7 +94,7 @@ export const taskKnown = (seq: string): string =>
  * SQL: the operation that cancelled the deletion deletion event `e` (an alias of `events`) confirms,
  * NULL when `e` is no confirmation or its deletion was not cancelled. A confirmation's restatements
  * no longer count from that operation on (03-deletion, undo step 6: a block a cancelled deletion
- * gave is not counted afterwards; «版本表»); a cancellation's own restatements always count. The
+ * gave is not counted afterwards; «Version table»); a cancellation's own restatements always count. The
  * deletion is found by its confirmation among the cancelled ones, its cancellation by the events'
  * type and the `target` block's primary key: metadata, read off the content table itself.
  */
@@ -151,7 +151,7 @@ export const cellGiver = (v: string, withholding: boolean): string =>
 
 /**
  * SQL: the version-table cell `v` (an alias) holds a value a deletion removed (03-data-model/
- * 03-deletion «删除后的样子是一个新版本», «版本表»). Its value was given by one block, its
+ * 03-deletion «What it looks like after the deletion is a new version», «Version table»). Its value was given by one block, its
  * "giver": the latest `restated/<k>` naming the cell's item (`src_event`, `src_field`, `src_k`) on
  * a `deletion.confirmed` or `deletion.cancelled` up to the cell's operation (`rec_from`) — a
  * restatement keeps the item's `k`, 09 §5.9 — leaving out a confirmation whose deletion was
@@ -193,7 +193,7 @@ export const cellWithheld = (v: string, withholding: boolean, t: CompiledBaseTab
 /**
  * SQL, a state table's only: whether field cell `v` (an alias of `t`'s version table) is a stretch
  * of no value a revoke request caused that a deletion still pending took away (03-data-model/
- * 03-deletion «撤销分两种», «版本表»): a cell no contribution gave, over part of the interval of a
+ * 03-deletion «There are two kinds of revoke», «Version table»): a cell no contribution gave, over part of the interval of a
  * revoke request on its row recorded at or before it, in effect then (its `existence/<k>` applied,
  * and so the latest restatement of it that counts up to the cell), whose interval parameter
  * (`ops/<i>/valid`) or `span/existence/<k>` is listed by a deletion confirmed after the cell, and
@@ -243,7 +243,7 @@ const revokedNoValue = (v: string, t: CompiledBaseTable): string => {
 
 /**
  * SQL: where the ends of version-table cell `v` (an alias) came from, as a JSON object, for telling
- * whether an end a deletion removed is given (03-data-model/03-deletion «版本表», the decision on
+ * whether an end a deletion removed is given (03-data-model/03-deletion «Version table», the decision on
  * interval ends): the interval of the block that gave the cell (the latest restatement of its item
  * up to the cell that counts, as in `cellWithheld`, else the item's `span/<f>/<k>`; `span/existence/<k>` for a
  * revoke), `{"from", "to"}` with `to` absent when open; the modes the write head recorded for its
@@ -370,7 +370,7 @@ function inEffect<G extends { readonly op: unknown; readonly cancel_op: unknown 
  * An item that gives a row's existence a stretch without a cell of its own, as read by record time:
  * existence a write-back restored (`existence/<k>` with `restored`; 09 §5.9). `settle` gives it no
  * cell (only the revoke is registered as reverted over its interval), so an end it cuts in a revoke
- * cell has no cell to vote for it (03-deletion «版本表»: a write-back's interval is a resolved end,
+ * cell has no cell to vote for it (03-deletion «Version table»: a write-back's interval is a resolved end,
  * withheld when the interval block recording it is listed). `ends.listed`: that block is listed by
  * a deletion still pending confirmed after the giving was recorded.
  */
@@ -620,7 +620,7 @@ export async function underItems(
  * cancellation's restatement of it, in operation order (`inEffect`). Where a later write restored
  * existence over part of a revoke's gap, its cell is gone there, and a field the write did not set
  * keeps a cell no contribution gave, cut at the revoke's days: those days are the revoke's
- * (03-deletion «版本表», an end of a stretch cut by a revoke goes with that revoke's interval), so
+ * (03-deletion «Version table», an end of a stretch cut by a revoke goes with that revoke's interval), so
  * it votes on them beside the other ends there (read/ends.ts `cutVotes`). Its ends: stated as the head's
  * `ops/<i>/valid` gives them, `taken` when that block (the interval parameter, the revoke's content)
  * is listed by a deletion still pending confirmed after the giving, `listed` when the interval block

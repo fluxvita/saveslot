@@ -12,9 +12,9 @@
 //   login address with `state`, plus `prompt=login` when asked to sign in again and a validated
 //   `login_hint` when given: the platform returns to the address it is configured with. When an
 //   authorization request started it, the state keeps that request's OAuth client
-//   (02-architecture §12 «发起登录的客户端»).
+//   (02-architecture §12 «The client that started a login»).
 // - `POST /oauth/identity/client` answers the platform's server which OAuth client started a login
-//   (05-surfaces §15 «发起登录的客户端»): a form with exactly one `client_token`, of purpose
+//   (05-surfaces §15 «The client that started a login»): a form with exactly one `client_token`, of purpose
 //   `client`, whose `nonce` is the state, verified before the database is touched; its `jti` used
 //   once. The answer is `{"client_id": …}`, or `{}` when the state is unknown, expired, or kept no
 //   client: it says nothing of other logins. The state is not taken.
@@ -39,13 +39,13 @@
 //   login's, the order a disable keeps too. A disabled account is `account_inactive` (enabled
 //   again, it is issued as before); nothing but a disable stops its refreshes.
 // - A platform session or account the platform signed out is kept in `external_ended` for a while
-//   (02-architecture §12 «退出之后才到的声明»): an assertion of that session, or of that account
+//   (02-architecture §12 «Assertions that arrive after a sign-out»): an assertion of that session, or of that account
 //   issued no later than its end and the clock skew allowed, makes no login and no session. The
 //   login's return and a session from an assertion check it in the transaction that writes, under
 //   the account's advisory lock taken shared (a sign-out takes it alone); an account first seen is
 //   checked before its user is made too, without the lock, so that none is made for nothing.
 // - `POST /oauth/identity/logout` takes the platform's back-channel sign-out (05-surfaces §15
-//   «平台退出登录»): a form with exactly one `logout_token`, verified before the database is
+//   «Platform sign-out»): a form with exactly one `logout_token`, verified before the database is
 //   touched. In one transaction, under the account's advisory lock taken alone: its `jti` recorded
 //   (one seen before ends it there, answered 200); the account's row locked when it has a user; the
 //   platform session (`sid`) or the account (`sub` only) recorded as ended; the user's web logins
@@ -100,7 +100,7 @@ import { createServerTenant, creatingBusy, ServerTenantError } from "./server-te
 
 /**
  * `control_meta.external_format`: the external login's tables. 2 records the platform sessions and
- * accounts that have ended (`external_ended`, 02-architecture §12 «退出之后才到的声明»), stores a
+ * accounts that have ended (`external_ended`, 02-architecture §12 «Assertions that arrive after a sign-out»), stores a
  * `jti` with a prefix of its kind of token, and requires a login's platform session ID. 3 keeps the
  * OAuth client that started a login with its state (`external_states.client_id`).
  */
@@ -133,7 +133,7 @@ const STATE_CLIENT = "ALTER TABLE external_states ADD COLUMN client_id text";
 const INIT_LOCK = 0x5ab0e7a1;
 
 /**
- * The steps of the external login's tables' upgrade, in order (02-architecture §8 «控制面库的升级»).
+ * The steps of the external login's tables' upgrade, in order (02-architecture §8 «The control database's upgrade»).
  *
  * 1 → 2, one transaction: `external_ended`; the `jti`s already kept, all of identity assertions,
  * given that kind's prefix (not deleted: for two minutes they could still be replayed); every web
@@ -341,7 +341,7 @@ export async function openExternalLogin(
 /**
  * The key of the transaction-level advisory lock of an account of the platform, (issuer, account
  * ID): the first 8 bytes of a SHA-256 of the two, as a signed bigint. A sign-out takes it alone; the
- * login's return and a session from an assertion take it shared (02-architecture §12 «锁的次序»).
+ * login's return and a session from an assertion take it shared (02-architecture §12 «Lock order»).
  * Two accounts whose keys meet only wait for each other.
  */
 export function accountLockKey(issuer: string, subject: string): string {
@@ -654,7 +654,7 @@ export class ExternalIdentity implements IdentityProvider {
     };
   }
 
-  /** One sign-out, in the transaction given (02-architecture §12 «退出登录»). */
+  /** One sign-out, in the transaction given (02-architecture §12 «Signing out»). */
   async #signOut(tx: Tx, t: LogoutToken, now: number): Promise<"seen" | "unknown" | "ended"> {
     const issuer = this.#config.issuer;
     await tx.query("SELECT pg_advisory_xact_lock($1)", [accountLockKey(issuer, t.subject)]);
@@ -845,7 +845,7 @@ export class ExternalIdentity implements IdentityProvider {
     if ("refused" in a) return this.#failed(400, stateCookie);
     const claimed = await this.#claim(a, req.remote);
     if (claimed === "limited") return this.#failed(429, stateCookie);
-    // Its tenant waited past its turn among this process's creations (02-architecture §7 «连接»):
+    // Its tenant waited past its turn among this process's creations (02-architecture §7 «Connection»):
     // the sign-in is answered as busy, to try again in a moment; signing in again finishes it.
     if (claimed === "busy") return this.#failed(503, stateCookie, [["retry-after", "1"]]);
     if (typeof claimed === "string") return this.#failed(400, stateCookie);

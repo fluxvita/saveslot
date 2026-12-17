@@ -1,5 +1,5 @@
 // What a pending item holds and when a write reaches it (docs/zh-CN/spec/03-data-model/01-objects.md
-// «待处理事项», «不过期：合并、取代与刷新»; 09-event-format.md §5.8): pure functions over a row's
+// «Pending item», «No expiry: merging into, superseding and refreshing»; 09-event-format.md §5.8): pure functions over a row's
 // state. `write` puts them into the item events; `pending` keeps the items.
 //
 // - `unitEntries`: a unit's state on the item's interval at a position in the log, stretch by
@@ -248,9 +248,9 @@ function segmentsOf(state: RowState, x: Parameters<typeof overwrittenBy>[1], at:
 }
 
 /**
- * What taking a candidate would overwrite, when that would be high impact (01-objects «影响»: "if a
+ * What taking a candidate would overwrite, when that would be high impact (01-objects «Effect»: "if a
  * candidate would be high-impact when it takes effect"): its items put into effect after `at` would
- * erase a change point of the state as of `at` (05-time «高影响写入» ①, the same test the judge
+ * erase a change point of the state as of `at` (05-time «High-impact writes» ①, the same test the judge
  * makes of a write). Only state tables have change points.
  */
 export function candidateImpact(
@@ -282,7 +282,7 @@ export function candidateImpact(
 }
 
 /**
- * An awaiting item's impact recomputed as of `at` (01-objects «影响不会悄悄过期»): the stretches
+ * An awaiting item's impact recomputed as of `at` (01-objects «The effect does not quietly expire»): the stretches
  * its proposal would overwrite now, and of the writes it would take back (`reverted`, as given
  * before) those with something still in effect on the row.
  */
@@ -335,7 +335,7 @@ export function awaitingImpact(
     }
   }
   // The later writes whose result a reader would see change once the revert takes effect, in the
-  // undo's record or not (04-write-and-read «撤回某次写入（undo）»): taken back, hidden, or given
+  // undo's record or not (04-write-and-read «Undoing a write (undo)»): taken back, hidden, or given
   // up as the write-backs cover them. A write whose contribution is taken back while the result
   // stays the same is not listed; its items are the ones whose result changes.
   // What confirming does is the undo's own write-backs: an item refreshed judges the undo again
@@ -353,7 +353,7 @@ export function awaitingImpact(
 
 /**
  * Whether what is in effect on `unit` within `scope` differs between two positions of the log
- * (01-objects «不过期»: "changes" by the conflict criterion, on the item's unit only): an op of a
+ * (01-objects «No expiry»: "changes" by the conflict criterion, on the item's unit only): an op of a
  * request, from just before it to just after it. On a unit of fields, a field's state on some
  * stretch; on the unit "existence", whether some stretch went between having a value and not
  * (event and timeless tables: whether the row became revoked or not).

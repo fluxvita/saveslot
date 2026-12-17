@@ -1,5 +1,5 @@
-// An awaiting revert proposal shows what confirming it does (05-time «高影响写入»; 04-write-and-read
-// «撤回某次写入（undo）»; 09 §5.8 `scope_valid`, `impact`), over random histories on PGlite: undos
+// An awaiting revert proposal shows what confirming it does (05-time «High-impact writes»; 04-write-and-read
+// «Undoing a write (undo)»; 09 §5.8 `scope_valid`, `impact`), over random histories on PGlite: undos
 // of earlier writes (most without `acknowledge`, so that they await), writes and revokes that
 // refresh the items, and confirmations with the item version just read. On every confirmation:
 // - the item's interval comes from its confirmation judged now and its impact from its undo judged
@@ -213,7 +213,7 @@ type Cell = {
   /**
    * The cell gives no value: the stretch has none and this cell says who left it so (02-architecture
    * §8), or the cell is a write-back of "no value", which reads empty as a field never written does
-   * and gives no result (04-write-and-read «撤回某次写入（undo）»: listed by what a reader sees).
+   * and gives no result (04-write-and-read «Undoing a write (undo)»: listed by what a reader sees).
    */
   readonly noValue: boolean;
   readonly value: unknown;
@@ -889,7 +889,7 @@ describe.each(Object.keys(TABLES) as TableName[])(
             const afterCells = await cellsOf(table, id as string);
             // Later than the operation undone; when that operation is a proposal confirmed since,
             // than its confirmation, the write that took effect on this row (09 §5.7, `undo` of an
-            // operation that is itself a revert; 05-time «高影响写入» ④: the hidden write's
+            // operation that is itself a revert; 05-time «High-impact writes» ④: the hidden write's
             // operation is "操作号在被撤回的操作与本次回掉之间"). Only proposed, the proposal.
             const undoneAt =
               [...confirmed].find(([, proposal]) => proposal === at.undone)?.[0] ?? at.undone;

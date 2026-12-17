@@ -1,4 +1,4 @@
-// The server mode's configuration (docs/zh-CN/spec/06-cli.md §4.1 «服务器模式的配置», §6.2): read
+// The server mode's configuration (docs/zh-CN/spec/06-cli.md §4.1 «Server mode configuration», §6.2): read
 // from the environment only, never from a config.toml. Every variable is checked and every problem
 // is reported at once, in the order of that table; a problem names the variable and what is wrong
 // with it, never the value (a connection URL may hold a password); only an entry of
@@ -59,7 +59,7 @@ export interface DatabaseAt {
 
 export interface ServerConfig {
   /**
-   * The provider of linked tables (02-architecture §4 «外部只读表的提供方»), named `channels`: its
+   * The provider of linked tables (02-architecture §4 «A provider of linked tables»), named `channels`: its
    * internal address and the file holding the key both sides share. Absent: none configured.
    */
   readonly linkedProvider?: { readonly url: string; readonly keyFile: string };
@@ -108,13 +108,13 @@ export interface ServerConfig {
   readonly artifactUrl?: string;
   /**
    * A tenant's requests in flight in a process, at most (`SAVESLOT_TENANT_REQUESTS_MAX`, 16 when not
-   * set; 02-architecture §5 «限流与配额»). Absent (only where a configuration is built by hand, as
+   * set; 02-architecture §5 «Rate limiting and quotas»). Absent (only where a configuration is built by hand, as
    * in tests): the default.
    */
   readonly tenantRequestsMax?: number;
   /**
    * Whether each call writes its record on the standard output (`SAVESLOT_CALL_RECORDS`, `on` or
-   * `off`, off by default; 02-architecture §9 «调用记录»). Absent: off.
+   * `off`, off by default; 02-architecture §9 «Call record»). Absent: off.
    */
   readonly callRecords?: true;
   /**
@@ -132,7 +132,7 @@ export interface ServerConfig {
   readonly setupUrl?: string;
   /**
    * The file listing the apps the authorization page shows by name and icon
-   * (`SAVESLOT_KNOWN_APPS`, an absolute path; 05-surfaces §15 «认得出的应用»), read when the server
+   * (`SAVESLOT_KNOWN_APPS`, an absolute path; 05-surfaces §15 «Apps the deployment knows»), read when the server
    * starts. Absent: no app is shown as known.
    */
   readonly knownAppsFile?: string;
@@ -151,7 +151,7 @@ export interface ServerConfig {
    */
   readonly shutdown: { readonly drainSeconds: number; readonly timeoutSeconds: number };
   /**
-   * The open tenants of this process (02-architecture §7 «连接»): at most `maxOpen` at once, each
+   * The open tenants of this process (02-architecture §7 «Connection»): at most `maxOpen` at once, each
    * on its own connection; one unused for `idleSeconds` is closed.
    */
   readonly tenants: { readonly maxOpen: number; readonly idleSeconds: number };
@@ -165,7 +165,7 @@ export interface ServerConfig {
 }
 
 /**
- * The open tenants' defaults (06-cli §4.1 «服务器模式的配置»): 50 leaves room, within PostgreSQL's
+ * The open tenants' defaults (06-cli §4.1 «Server mode configuration»): 50 leaves room, within PostgreSQL's
  * default max_connections of 100, for one process with the connection budget, with room for the control
  * database, imports and operators; more processes take a lower value or a higher max_connections.
  */
@@ -175,7 +175,7 @@ export const DEFAULT_TENANTS = { maxOpen: 50, idleSeconds: 300 } as const;
 export const MAX_TENANT_CONNECTIONS = 10_000;
 export const MAX_TENANT_IDLE_SECONDS = 86_400;
 
-/** The shutdown's defaults, in seconds (06-cli §4.1 «服务器模式的配置»). */
+/** The shutdown's defaults, in seconds (06-cli §4.1 «Server mode configuration»). */
 export const DEFAULT_SHUTDOWN = { drainSeconds: 10, timeoutSeconds: 30 } as const;
 
 /** The longest a shutdown wait may be set to, in seconds: an hour. */
@@ -439,7 +439,7 @@ const LINKED_VARIABLES = [
 
 /**
  * A provider's internal address: http or https, no user, password, query or fragment (a call's
- * name is appended to its path, 02 «调用与形状»).
+ * name is appended to its path, 02 «Calls and shapes»).
  */
 function providerUrl(text: string): string {
   let u: URL;

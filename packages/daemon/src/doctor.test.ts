@@ -346,7 +346,7 @@ describe("doctor with the service", () => {
         }),
       });
       expect(r.status).toBe(200);
-      // Such a name can no longer be given (10 «名字»): one a store holds from before, made here
+      // Such a name can no longer be given (10 «Names»): one a store holds from before, made here
       // in the slot's row as such a store would have it.
       const name = "Sl_0123456789abcdef";
       const t = s.tenant;

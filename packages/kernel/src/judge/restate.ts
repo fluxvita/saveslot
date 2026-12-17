@@ -1,5 +1,5 @@
 // What a deletion's replay restates (docs/zh-CN/spec/09-event-format.md §5.9 `restated/<k>`;
-// 03-deletion «回掉的权威定义» step 6, indices): the items of the replay numbered against the blocks
+// 03-deletion «The authoritative definition of reverting» step 6, indices): the items of the replay numbered against the blocks
 // the log last gave, and the items whose judgement differs from those blocks.
 //
 // Pure. The blocks the log last gave are the caller's to work out (`LatestGiven`): for each
@@ -49,7 +49,7 @@ export interface GivenBlock {
   /**
    * An index only cancelled deletions gave (09 §5.7: a deletion numbered it, and every block that
    * gave it an interval since came from a deletion cancelled): it has no original interval, lands
-   * on nothing, and the cancellation restates it as dropped (09 §5.9 «哪些项要重述» item 4). Last
+   * on nothing, and the cancellation restates it as dropped (09 §5.9 «Which items are restated» item 4). Last
    * given as dropped here only for the cancellation's replay (`onlyCancelledGave`).
    */
   readonly unsaid?: true;
@@ -138,7 +138,7 @@ const byStart = (a: { valid: IntervalSet }, b: { valid: IntervalSet }) => {
 };
 
 /**
- * The indices of a replayed operation's items on one target (03-deletion «回掉的权威定义» step 6):
+ * The indices of a replayed operation's items on one target (03-deletion «The authoritative definition of reverting» step 6):
  * each index the log last gave stays on the first new item meeting its write-time block (an index
  * a deletion first gave: its block as last given); several landing on one item merge, the smallest
  * index stays; an index with no readable block left takes its number back; new items continue after
@@ -273,7 +273,7 @@ export function restatements(
       // deletion alone restates): given again as dropped, or a replay from an empty store falls
       // back to the item's block as written (09 §5.9 rule 2).
       // An index only cancelled deletions gave is said once, by the cancellation (09 §5.9
-      // «哪些项要重述» item 4): without deps, value or sources.
+      // «Which items are restated» item 4): without deps, value or sources.
       if (
         b.status === "dropped" &&
         b.unsaid !== true &&
@@ -326,7 +326,7 @@ export function restatements(
   );
 }
 
-// The blocks last given of a row (09 §5.7 «以最近一次为准») with a deletion's or a cancellation's
+// The blocks last given of a row (09 §5.7 «The latest one holds») with a deletion's or a cancellation's
 // restatements laid over, in log order: what the deletion replay reads as `LatestGiven` on a row
 // earlier deletions touched.
 

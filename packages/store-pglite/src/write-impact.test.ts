@@ -1,5 +1,5 @@
 // The impact of an awaiting undo names the later writes whose result a reader would see change
-// once it is confirmed (04-write-and-read «撤回某次写入（undo）»; 05-time «高影响写入» ④), in the
+// once it is confirmed (04-write-and-read «Undoing a write (undo)»; 05-time «High-impact writes» ④), in the
 // undo's record or not, and only those: a write whose contribution is taken back while what a
 // reader sees stays the same is not named.
 

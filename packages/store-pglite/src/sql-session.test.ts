@@ -1,5 +1,5 @@
-// The session a `sql` statement runs in (11-restricted-sql.md «处理步骤» 8; 02-architecture §7, §8
-// «固定的会话设置»): `standard_conforming_strings = on` because the printed string literals leave a
+// The session a `sql` statement runs in (11-restricted-sql.md «Processing steps» 8; 02-architecture §7, §8
+// «Fixed session settings»): `standard_conforming_strings = on` because the printed string literals leave a
 // backslash alone, `search_path` fixed because functions are printed without a schema, and, on a
 // backend that enforces one, a statement timeout. They are set for the transaction and gone after.
 

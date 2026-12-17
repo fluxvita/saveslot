@@ -1,5 +1,5 @@
 // A judged scenario written into a stored log, and the row or entity read back as judge's view
-// and the reference evaluator give it (02-architecture §11 «测试矩阵», «写入路径与参考一致»).
+// and the reference evaluator give it (02-architecture §11 «The test matrix», «The write path agrees with the reference»).
 // The same building and reading as apply-write.prop.test.ts, for the tests that compare another
 // path to the reference: one row (event or timeless table t1) or one entity (state table t2),
 // written after a decoy on another row and filler writes that move the log on to the `seq`s a

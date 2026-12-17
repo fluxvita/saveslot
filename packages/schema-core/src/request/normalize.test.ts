@@ -1,4 +1,4 @@
-// normalizeWrite: «判定顺序» step 1 of 03-data-model/04-write-and-read.md. What a request becomes
+// normalizeWrite: «Order of judgement» step 1 of 03-data-model/04-write-and-read.md. What a request becomes
 // (targets, intents, values, raw values, intervals, warnings, request key), and each refusal with
 // its code, reason and path (04-contract §1–§5, §14; 04-contract-types §5.1, §7, §9).
 
@@ -220,7 +220,7 @@ describe("an accepted request", () => {
   });
 });
 
-describe("values (04-contract §1; 10 «字段类型与取值范围», «精度与舍入», «单位词表»)", () => {
+describe("values (04-contract §1; 10 «Field types and value ranges», «Precision and rounding», «Unit vocabulary»)", () => {
   const value = (field: string, v: unknown, table = "expenses") =>
     fieldsOf(
       normalize(
@@ -620,7 +620,7 @@ describe("values (04-contract §1; 10 «字段类型与取值范围», «精度�
 
   it("an insert on a table with no required field gives some field a non-empty value: empty_row", () => {
     // Timeless, nothing required: an insert of only empty values would make no row (a clear does
-    // not keep one, 03-deletion «重放规则»). Said with the op and the table, among the others.
+    // not keep one, 03-deletion «Replay rules»). Said with the op and the table, among the others.
     const r = normalize({
       ops: [
         { intent: "insert", table: "kv", set: { text: null } },
@@ -642,7 +642,7 @@ describe("values (04-contract §1; 10 «字段类型与取值范围», «精度�
     expect(normalize(op({ intent: "update", table: "kv", row: ROW, set: { text: null } })).ok).toBe(
       true,
     );
-    // A state table: a clear is a value there (05-time «无值区间»).
+    // A state table: a clear is a value there (05-time «Intervals without a value»).
     expect(
       normalize(
         op({

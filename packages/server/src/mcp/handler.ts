@@ -8,8 +8,8 @@
 //   2. the credential: none or not good, 401 `unauthenticated` with `WWW-Authenticate`, as on HTTP;
 //   3. the body (POST): at most 1 MiB, cut off past the limit (413 `too_large`);
 //   4. a `tools/call` of a tool the credential has no scope for: 403 with
-//      `WWW-Authenticate: Bearer error="insufficient_scope", scope="<scope>"` (05 §1 «越权怎么报»).
-// Then the SDK, with a server whose tool list is the credential's (05 §1 «工具列表按 scope 裁剪»).
+//      `WWW-Authenticate: Bearer error="insufficient_scope", scope="<scope>"` (05 §1 «How an overstep is reported»).
+// Then the SDK, with a server whose tool list is the credential's (05 §1 «The tool list is trimmed by scope»).
 // The SDK sees no `Authorization` header: the credential reaches the tools as the principal it
 // was authenticated as.
 //
@@ -158,7 +158,7 @@ async function serverFor(caller: Caller, version: string): Promise<Server> {
   const names = new Set<ToolName>(listed.map((t) => t.name));
   const scoped = principal.visibility.kind === "scoped";
   // The slots it sees, by name and table count: read outside any operation, so no read is
-  // recorded (05 §9 «slot 清单» 7, §10.1 rule 1).
+  // recorded (05 §9 «Slot list» 7, §10.1 rule 1).
   const slots = () => slotList(tenant, principal.visibility);
   const instructions = caller.handshake
     ? instructionsFor(names, await slots(), { scoped })
@@ -380,7 +380,7 @@ async function call(
       error: withSegmentKeys(withExample(namedBack(errorBody(refused), paramOf), tool), args),
     };
   }
-  // Its record (02-architecture §9 «调用记录»): one a tool call, the one answered.
+  // Its record (02-architecture §9 «Call record»): one a tool call, the one answered.
   record?.(
     tool,
     t0,
@@ -526,7 +526,7 @@ export function withSegmentKeys(
 
 /**
  * The scope a `tools/call` in `body` needs and `principal` does not have, if any: a call of a
- * tool that exists but is not in the credential's list (05 §1 «越权怎么报»).
+ * tool that exists but is not in the credential's list (05 §1 «How an overstep is reported»).
  */
 /** The tools of every `tools/call` in `body` the credential may not make, in their order. */
 /** Each tool call in `body` that `principal` may not make, with its arguments. */
@@ -604,7 +604,7 @@ export function handleMcp(
         finish(sendUnauthenticated(req, res, resolved, metadata));
         return;
       }
-      // Its tenant held until this response ends (02-architecture §7 «连接»).
+      // Its tenant held until this response ends (02-architecture §7 «Connection»).
       releaseWithResponse(resolved, res);
       const who = resolved.principal;
       const bytes = req.method === "POST" ? await readBytes(req) : undefined;
@@ -634,7 +634,7 @@ export function handleMcp(
         (m) => (m as { method?: unknown } | undefined)?.method === "tools/call",
       ) as { params?: { name?: unknown } } | undefined;
       tool = TOOLS.find((t) => t.name === called?.params?.name)?.name;
-      // Each tool call's record, in the server mode (02-architecture §9 «调用记录»): its own ID,
+      // Each tool call's record, in the server mode (02-architecture §9 «Call record»): its own ID,
       // from when the call began to when its result was made.
       const source = resolved.source;
       const record =

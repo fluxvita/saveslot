@@ -1,5 +1,5 @@
-// Dropping a database an import leaves behind (02-architecture §8 «格式版本、导出、导入与恢复»,
-// «重入»): only the tenant's staging database or the one its import replaced, never the one its
+// Dropping a database an import leaves behind (02-architecture §8 «Format versions, export, import and restore»,
+// «Re-entry»): only the tenant's staging database or the one its import replaced, never the one its
 // directory names now; anything else refused with nothing dropped. Against a real server: a drop
 // cannot be undone, so what stays is checked on the server, not taken from the error.
 

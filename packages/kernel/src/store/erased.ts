@@ -1,5 +1,5 @@
 // The stretches of record time a tombstone erases from the rows it touches (03-deletion
-// «删除执行时的版本表»): which rows a deletion touches and from which operation, worked out from
+// «The version table when a deletion is executed»): which rows a deletion touches and from which operation, worked out from
 // metadata blocks only (the confirmation's `positions`, the events' `target`s and
 // `results/*/target`s), so that live and replayed stores agree; and the stretches recorded
 // (`erased_stretches`), for the tombstone's apply, the reads and the write path.

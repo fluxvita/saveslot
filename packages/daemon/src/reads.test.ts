@@ -1,4 +1,4 @@
-// The local tenant's buffered reads (02-architecture §7 «read_log 的持久性»), against a real store:
+// The local tenant's buffered reads (02-architecture §7 «Durability of read_log»), against a real store:
 // `flushLocalReads` writes them, and closing the tenant writes what is left before the storage
 // closes. (The daemon calls the first on a timer and the second when it stops.)
 

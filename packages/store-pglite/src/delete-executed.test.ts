@@ -1,5 +1,5 @@
 // Carrying out a privacy deletion: its tombstone, the kernel's part (09-event-format §5.9
-// «`deletion.executed`（墓碑）», §3.2 «删除一个块»; 03-deletion «删除之后», «删除登记»). Fixed cases:
+// «deletion.executed (tombstone)», §3.2 «Deleting a block»; 03-deletion «After deletion», «deletion register»). Fixed cases:
 // the blocks the deletion listed cleared and the tombstone recorded on them; its sources removed,
 // the deletion and its registry entry executed, the current state unchanged; the request keys,
 // item entries and a group's key mapping derived from the blocks cleared with them; a block an
@@ -225,7 +225,7 @@ describe("a deletion carried out", () => {
       );
       expect(entry?.state).toBe("executed");
       // 09 §5.9: "当前业务状态不变": the values. The mark `corrected` is read from the version
-      // table, and the correction's cell lies in the stretch erased (03-deletion «删除执行时的版本表»):
+      // table, and the correction's cell lies in the stretch erased (03-deletion «The version table when a deletion is executed»):
       // a replay from an empty storage never has it, so the mark goes on both sides.
       const after = (await query(s.store, ctx(), { table: "lunches" })).rows;
       expect(before).toEqual([expect.objectContaining({ marks: { corrected: true } })]);

@@ -321,7 +321,7 @@ describe("policy.set", () => {
   it(
     "a slot named like a slot ID is found by its name, by policy.get and policy.set alike; another slot's ID names no slot but the one named so",
     async () => {
-      // Such a name can no longer be given (10 «名字»): a slot so named is one a store holds from
+      // Such a name can no longer be given (10 «Names»): a slot so named is one a store holds from
       // before, made here in the slot's row as such a store would have it. `policy.get` and
       // `policy.set` take a name only (04-contract «slot»), and still find it by that name.
       const named = async (slot: string, table: string) => {

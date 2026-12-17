@@ -1,4 +1,4 @@
-// Printing a `sql` query's structured form (./ir.ts `Query`) as text (11-restricted-sql.md «处理步骤»
+// Printing a `sql` query's structured form (./ir.ts `Query`) as text (11-restricted-sql.md «Processing steps»
 // 7–8: what is executed is printed from the tree, never copied from what the caller wrote).
 //
 // This is the one printer of the tree: by default names are the logical ones (slots, tables, fields,

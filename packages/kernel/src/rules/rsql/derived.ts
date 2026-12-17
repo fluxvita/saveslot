@@ -1,5 +1,5 @@
 // Compiling a derived rule's restricted SQL (docs/zh-CN/spec/03-data-model/11-restricted-sql.md
-// «处理步骤» 1–6 for derived rules; 06-derived.md): the rule's ID-bound text, dependencies,
+// «Processing steps» 1–6 for derived rules; 06-derived.md): the rule's ID-bound text, dependencies,
 // recompute scope and time dependency (09-event-format §7 `rule`), and the inferred types, units and
 // precision of the derived table's fields. Pure: no storage, no events, no evaluation.
 //
@@ -97,7 +97,7 @@ function lineOfChar(sql: string, offset: number): number {
 
 const TIME_CLAUSE_NEXT = new Set(["as", "from", "between", "all"]);
 
-/** `FOR VALID_TIME` / `FOR SYSTEM_TIME` (11 «处理步骤» 2), found by the scanner outside strings and comments. Token offsets count bytes. */
+/** `FOR VALID_TIME` / `FOR SYSTEM_TIME` (11 «Processing steps» 2), found by the scanner outside strings and comments. Token offsets count bytes. */
 function timeClause(sql: string): void {
   let tokens: ReturnType<ReturnType<typeof rsqlParser>["scan"]>["tokens"];
   try {
@@ -145,7 +145,7 @@ const notSelect = (): never => {
 
 /**
  * One statement in the text: something besides white space and comments, and at most one `;`,
- * at its end (11 «语句形状»).
+ * at its end (11 «Statement shape»).
  */
 function oneStatement(sql: string): void {
   // The scanner refuses an empty text outright.
@@ -170,7 +170,7 @@ export interface Checked {
 
 function check(sql: string, input: DerivedRuleInput, naming: "names" | "ids"): Checked {
   const parser = rsqlParser();
-  // Text is well-formed Unicode: a lone surrogate would not survive printing (11 «处理步骤» 1).
+  // Text is well-formed Unicode: a lone surrogate would not survive printing (11 «Processing steps» 1).
   if (!sql.isWellFormed()) {
     throw new RsqlError({
       kind: "rejected",

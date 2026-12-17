@@ -1,5 +1,5 @@
 // The back-off of what the host tries again after a failure or a clean-up not done (02-architecture
-// §7 «物理删除按时执行», §8 «升级机制»): a minute first, doubled each time, an hour at most. A kernel
+// §7 «Physical erasure on time», §8 «The upgrade mechanism»): a minute first, doubled each time, an hour at most. A kernel
 // constant, so every host waits alike; the host keeps the time, the kernel reads no clock (K7).
 
 /** The first wait. */

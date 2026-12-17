@@ -1,4 +1,4 @@
-// The in-place upgrade of a store on a PostgreSQL server (02-architecture §8 «格式版本、导出、导入与恢复»;
+// The in-place upgrade of a store on a PostgreSQL server (02-architecture §8 «Format versions, export, import and restore»;
 // kernel store/upgrade.ts): opened by a version of a later format, a store is upgraded, its format
 // read again under the tenant's lock first, each step a write transaction under that lock whose
 // last statement sets the format. Most cases give the backend a format and steps of their own
@@ -338,7 +338,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
 
   // The kernel's step from format 5 to 6 proves the log unchanged; when the proof fails, the error
   // and the event say which class of mismatch and at which `seq`, never a value, and there is no
-  // SQLSTATE: it is not a statement that failed (02-architecture §8 «失败»).
+  // SQLSTATE: it is not a statement that failed (02-architecture §8 «Failure»).
   describe("the step from format 5 to 6, its proof that the log is unchanged failing", () => {
     it(
       "a header changed in the new table: upgrade_failed with the class and seq, no SQLSTATE, told without a value; left of format 5, upgraded at the next open",
@@ -388,7 +388,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
     );
   });
 
-  // The step's last part drops the old log tables (02-architecture §8 «5 → 6 这一步里日志的表»):
+  // The step's last part drops the old log tables (02-architecture §8 «The log's tables in the 5 → 6 step»):
   // another session that has read one holds a lock the drop waits for, under the tenant's lock; the
   // wait is bounded, and past it the step rolls back whole. An object that depends on an old table
   // fails the drop the same way.

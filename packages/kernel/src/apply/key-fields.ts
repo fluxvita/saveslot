@@ -1,4 +1,4 @@
-// A state table's natural key (03-data-model/05-time «按 entity_key 写入»): its fields and the token
+// A state table's natural key (03-data-model/05-time «Writing by entity_key»): its fields and the token
 // keys compare by. Apart from ./entity-keys.ts so that what plans changes may ask whether a table
 // keeps entity keys without importing what reads the store.
 

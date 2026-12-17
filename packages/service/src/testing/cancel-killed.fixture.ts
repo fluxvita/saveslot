@@ -1,5 +1,5 @@
 // A process that cancels a deletion on a local home and is killed between the tenant's committed
-// transaction and the registry's update to `cancelled` (03-deletion «撤回与宽限期»: the tenant's
+// transaction and the registry's update to `cancelled` (03-deletion «Cancelling a deletion and the grace period»: the tenant's
 // transaction first, then the registry). Run by ../local-deletion-registry.test.ts as
 // `node … <home> <deletion ID>`: it prints `ready` when the cancellation's transaction has
 // committed and the registry's `cancelled` write is about to happen, then waits to be killed.

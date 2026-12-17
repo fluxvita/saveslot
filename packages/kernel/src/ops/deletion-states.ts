@@ -1,5 +1,5 @@
 // A privacy deletion's state in each place (04-contract-types §4.8 `DeletionState`; 03-deletion
-// «预览与回执要写明的内容»: 逻辑删除 → 物理删除时间 → 备份; 02-architecture §7 «物理删除按时执行»),
+// «What the preview and the receipt must state»: 逻辑删除 → 物理删除时间 → 备份; 02-architecture §7 «Physical erasure on time»),
 // as the receipt gives it, worked out from the store as it is now:
 // - store: `logically_deleted` from the confirmation, `due` its expiry (`overdue` once past it and
 //   not executed; in local mode `deferred_to_next_start`, the erasure waiting for the next start

@@ -1,9 +1,9 @@
 // Business time intervals for the reference evaluator.
 //
-// Intervals are left-closed, right-open (05-time «三种表»). A point is an ISO date or instant
+// Intervals are left-closed, right-open (05-time «Three kinds of table»). A point is an ISO date or instant
 // string; both compare correctly as strings. `from: null` is "from the earliest", `to: null` is
 // "continues" (09 §1.2). Event and timeless tables have no business time: every item there has
-// the single indivisible interval ALL (03-deletion «回掉的权威定义», "⊤").
+// the single indivisible interval ALL (03-deletion «The authoritative definition of reverting», "⊤").
 
 import type { BizPoint } from "@fluxvita/saveslot-contract-core";
 

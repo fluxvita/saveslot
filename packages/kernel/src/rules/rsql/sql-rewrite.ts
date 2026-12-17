@@ -1,4 +1,4 @@
-// Steps 7 and 8 of 11-restricted-sql.md «处理步骤» for a `sql` query: the bound tree (./sql-bind.ts)
+// Steps 7 and 8 of 11-restricted-sql.md «Processing steps» for a `sql` query: the bound tree (./sql-bind.ts)
 // rewritten to what is executed, and printed. Nothing of the caller's text is here: the tree is the
 // analysis's, printed by ./sql-print.ts with the hooks below, so everything in the text is either
 // what the tree holds or what this file puts there.
@@ -15,7 +15,7 @@
 // - A parameter, `saveslot_now()`, `saveslot_today()` and each time operand become the call's
 //   values, passed as parameters of the statement and cast to the type the analysis gave them: the
 //   text holds no value of the caller's.
-// - A zoned date-time column compared with a date or a local date-time (11 «时间») becomes a
+// - A zoned date-time column compared with a date or a local date-time (11 «Time») becomes a
 //   comparison with the instants they stand for in the column's slot time zone, and saveslot_now()
 //   moved by an interval the instant it is: each worked out here, by saveslot, from the call's
 //   values (../../time/zone.ts), and passed as a parameter; none is worked out in the database.
@@ -91,7 +91,7 @@ export interface SqlCall {
   /** The point a state table is read at when it has no clause: the evaluation instant, or its day. */
   readonly current: (granularity: "date" | "instant", zone: string) => string;
   /**
-   * A date the call fixes (11 «时间»): a literal, `$n` or saveslot_today() in `zone`, moved by
+   * A date the call fixes (11 «Time»): a literal, `$n` or saveslot_today() in `zone`, moved by
    * whole days or months (a month end clamps). Throws what the call refuses.
    */
   readonly date: (d: CallDate, zone: string) => string;
@@ -147,7 +147,7 @@ export interface RewriteInput {
   readonly slots: readonly SqlSlot[];
   readonly call: SqlCall;
   /**
-   * The rows fetched for each linked table the statement reads (04-contract «读外部只读表»), by
+   * The rows fetched for each linked table the statement reads (04-contract «Reading linked tables»), by
    * table ID: each row by field ID, as a column of its type holds the value (a quantity's number, a
    * zoned date-time's instant).
    */
@@ -216,7 +216,7 @@ const castOf = (
   }
 };
 
-/** The divisor guarded: a division by zero is NULL, as the spec says (11 «处理步骤» 7). */
+/** The divisor guarded: a division by zero is NULL, as the spec says (11 «Processing steps» 7). */
 function guardDivisor(done: WeakSet<Expr>) {
   return (e: Expr): Expr | undefined => {
     if (done.has(e)) return undefined;
@@ -304,7 +304,7 @@ export function rewriteSql(input: RewriteInput): Rewritten {
     }
   };
 
-  /** A zoned comparison as the comparisons with instants it stands for (11 «时间»). */
+  /** A zoned comparison as the comparisons with instants it stands for (11 «Time»). */
   const zonedExpansion = (e: Expr & { k: "zoned_cmp" }): { expr: Expr; read: boolean } => {
     const loc = e.loc;
     const cmp = (op: string, at: Expr): Expr => ({ k: "op", op, args: [e.arg, at], loc });
@@ -426,7 +426,7 @@ export function rewriteSql(input: RewriteInput): Rewritten {
       // ends given as the slot's dates.
       const w = input.linkedWindows?.get(t.id);
       if (w === undefined || clause !== undefined) return text;
-      // The range read, recorded as a time clause's would be (04-contract «读外部只读表»).
+      // The range read, recorded as a time clause's would be (04-contract «Reading linked tables»).
       times.set(f, { slot: slot.slot as SlotId, read: { during: [w.from, w.to] } });
       const col = `"f_${timeField}"`;
       const type = byDay ? "date" : "timestamptz";
@@ -540,7 +540,7 @@ export function rewriteSql(input: RewriteInput): Rewritten {
   const hooks = (book: Book, withIdentity: boolean): PrintHooks => {
     const guard = guardDivisor(new WeakSet());
     // An integer sum is numeric in PostgreSQL: cast back to bigint, so that a sum beyond 64 bits is
-    // an overflow, a runtime failure of the query (11 «确定性» 6).
+    // an overflow, a runtime failure of the query (11 «Determinism» 6).
     const cast = new WeakSet<Expr>();
     return {
       table: (f) => tableText(f, book, withIdentity),

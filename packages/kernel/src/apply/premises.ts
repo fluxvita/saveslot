@@ -4,7 +4,7 @@
 // apply compares no values: whether a premise changed is decided once, online, and recorded in
 // `premise.changed`.
 //
-// The cover (09 §5.7 «覆盖»): a declaration covers its op's own items, every item of the op's
+// The cover (09 §5.7 «Cover»): a declaration covers its op's own items, every item of the op's
 // `write.base` on the target row (registered when that event is applied), and the items its op lists
 // in `premise_covers`. For one item and one premise target the latest declaration covering it is in
 // force: latest by (operation, op index), so an edge is written over only by a later one, whatever
@@ -136,7 +136,7 @@ export function planHeadPremises(
     for (const r of v as readonly Obj[]) {
       const item = itemOf(r);
       // The item is there, on this op's target row, and not after this op: of an earlier
-      // operation, or of an op before it in this request (§5.7 «覆盖»: what the row had at the
+      // operation, or of an op before it in this request (§5.7 «Cover»: what the row had at the
       // version seen and still has). apply compares no values, but writes no edge to an item the
       // op cannot cover.
       const e = covered.get(item.item_event);

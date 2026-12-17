@@ -682,7 +682,7 @@ describe("refused, nothing logged", () => {
   it(
     "a type changed on a table written, a migrate: not_in_this_version at the key, named in the message",
     async () => {
-      // Written: a change of type is taken only on a table never written (07 «从未被写入的表上改结构»;
+      // Written: a change of type is taken only on a table never written (07 «Restructuring a table that was never written»;
       // ./schema-never-written.test.ts).
       await write(s.store, ctx(), {
         sv: 1,

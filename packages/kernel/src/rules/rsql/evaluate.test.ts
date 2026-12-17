@@ -1,6 +1,6 @@
 // evaluateRule: the rewriting of a derived rule's bound text into a query over the physical tables
-// (03-data-model/11-restricted-sql.md «处理步骤» 7), the decoding of its rows (09-event-format §1.3;
-// 10-types-and-units «精度与舍入»), the rules this version does not evaluate, and the row checksum
+// (03-data-model/11-restricted-sql.md «Processing steps» 7), the decoding of its rows (09-event-format §1.3;
+// 10-types-and-units «Precision and rounding»), the rules this version does not evaluate, and the row checksum
 // (09 §5.13). Running the queries is tested on PGlite (store-pglite derived-eval.prop.test.ts).
 
 import { createHash } from "node:crypto";
@@ -423,7 +423,7 @@ describe("rowChecksum (09 §5.13)", () => {
   });
 });
 
-describe("a rule computed when read (06-derived «时间依赖»)", () => {
+describe("a rule computed when read (06-derived «Time dependence»)", () => {
   const LAST_7 =
     "SELECT sum(distance) AS total, count(*) AS n FROM runs WHERE date > saveslot_today() - 7";
   const schema = (sql: string, fields: readonly string[]) =>
@@ -517,7 +517,7 @@ describe("a rule computed when read (06-derived «时间依赖»)", () => {
   });
 });
 
-describe("narrowableShape: the affected groups only for shapes it knows (06-derived «刷新范围与写入准入»)", () => {
+describe("narrowableShape: the affected groups only for shapes it knows (06-derived «Refresh scope and admission of writes»)", () => {
   const count = { k: "agg", name: "count", star: true, distinct: false, loc: 0 };
   const col = (name: string) => ({ k: "col", parts: [name], loc: 0 });
   const known = {

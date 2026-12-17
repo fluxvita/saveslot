@@ -1,8 +1,8 @@
 // `sql` (docs/zh-CN/spec/04-contract.md §10 `sql`; 04-contract-types.md §4.4; 03-data-model/
 // 11-restricted-sql.md): the caller's statement checked and bound (rules/rsql `checkSql`), rewritten to
 // the physical tables and run in the caller's read transaction, the rows given back as an array per
-// row; and the read as `audit` records it (02-integrity-and-records «读取记录»; 04-write-and-read
-// «读取记录里记什么形状», «记多少条»).
+// row; and the read as `audit` records it (02-integrity-and-records «Read record»; 04-write-and-read
+// «What shape a read record keeps», «How many are recorded»).
 //
 // Not here: the surfaces (contract, service, HTTP, MCP, client and CLI). The cursor of the contract
 // is `position` here, unsigned: the service layer wraps it.
@@ -124,7 +124,7 @@ export interface SqlInput {
   readonly onDatabaseError?: (e: unknown) => void;
   /**
    * The rows fetched for each linked table the statement reads, by table ID (ops/read.ts fetched
-   * them outside the transaction: 04-contract «读外部只读表»).
+   * them outside the transaction: 04-contract «Reading linked tables»).
    */
   readonly linked?: ReadonlyMap<string, LinkedSqlFetch>;
   /**
@@ -377,7 +377,7 @@ function decodePosition(
 
 // --- former names -------------------------------------------------------------------------------
 
-/** Names the visible tables and fields had in the last 10 schema versions (11 «名字»). */
+/** Names the visible tables and fields had in the last 10 schema versions (11 «Names»). */
 async function formerNamesOf(
   tx: ReadTx,
   slots: readonly {
@@ -748,7 +748,7 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
   await tx.query("SELECT set_config('search_path', $1, true)", [saved]);
 
   const shown = fetched.slice(0, rowsPerPage);
-  // Linked tables read: one fetch a call, so no later page (04-contract «读外部只读表»).
+  // Linked tables read: one fetch a call, so no later page (04-contract «Reading linked tables»).
   const linked = [...(input.linked?.values() ?? [])];
   const result: SqlReadResult = {
     sv: Object.fromEntries([...analysis.slots.values()].map((s) => [s.name, s.sv])),
@@ -826,7 +826,7 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
 
 /**
  * The linked tables a statement reads, each with the range to ask its provider for (04-contract
- * «读外部只读表»): the union of its references' `FOR VALID_TIME FROM … TO …`, or, when none has
+ * «Reading linked tables»): the union of its references' `FOR VALID_TIME FROM … TO …`, or, when none has
  * one, the default window up to the evaluation time. Read before the fetch, outside the read
  * transaction that runs the statement; a statement the checks refuse gives none here and is
  * refused there.
@@ -899,7 +899,7 @@ export async function sqlLinkedRefs(tx: ReadTx, input: SqlInput): Promise<Linked
     } else one = { slot, table: t };
     byTable.set(t.id, [...(byTable.get(t.id) ?? []), one]);
   }
-  // One fetch a table: the union of its references' ranges (04-contract «读外部只读表»).
+  // One fetch a table: the union of its references' ranges (04-contract «Reading linked tables»).
   return [...byTable.values()].map((refs) => {
     const first = refs[0] as LinkedSqlRef;
     const direct = refs.find((r) => r.defaultWindowHours !== undefined && r.range !== undefined);
@@ -935,7 +935,7 @@ export async function sqlLinkedRefs(tx: ReadTx, input: SqlInput): Promise<Linked
       // whenever there is one (04-contract-types `LinkedRead`).
       ...(direct !== undefined ? { defaultWindowHours: direct.defaultWindowHours as number } : {}),
       // A reference with no time clause keeps (and is recorded with) its default window, whatever
-      // range the fetch took (11-restricted-sql «事件类的外部只读表»).
+      // range the fetch took (11-restricted-sql «An event linked table»).
       ...(direct?.range?.to !== undefined
         ? { window: windowOf(first, direct.range.from, direct.range.to) }
         : {}),

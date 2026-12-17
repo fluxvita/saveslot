@@ -1,7 +1,7 @@
 // `sources` (docs/zh-CN/spec/04-contract.md «sources»; 04-contract-types.md §4.6): the source data
 // of the visible slots, listed, searched or read one at a time.
 //
-// - Visible range (03-data-model/04-write-and-read «可见范围»): every source belongs to one slot;
+// - Visible range (03-data-model/04-write-and-read «Visible scope»): every source belongs to one slot;
 //   one of a slot the caller cannot see, or of a slot removed, is as one that does not exist
 //   (`not_found`, reason `source`, the same bytes either way). A `slot` filter naming no visible
 //   slot is `not_found` (`slot`). What a source produced is given only in the tables the caller
@@ -32,7 +32,7 @@
 // - A slot the caller sees only in part (some of its tables): none of its sources, in any mode,
 //   as if there were none (`get`: `not_found`, as above). A source's text may name any table.
 // - Recorded in the read log as `sources`: the mode and the opaque IDs (the slot filtered by, the
-//   source read); never the search text (04-write-and-read «读取记录里记什么形状»).
+//   source read); never the search text (04-write-and-read «What shape a read record keeps»).
 
 import type { ItemId, SlotId, SourceId } from "@fluxvita/saveslot-contract-core";
 import { canonicalize, isId, SOURCE_KINDS } from "@fluxvita/saveslot-contract-core";

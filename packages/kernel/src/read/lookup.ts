@@ -329,7 +329,7 @@ function fromWhere(p: Plan, s: Statement, period: Period | undefined): string {
   );
   const zone = p.at.visible.timezone;
   // A linked event table: the period goes after its name, the range asked of its provider
-  // (04-contract §10 `lookup` «外部只读表»; 11-restricted-sql «事件类的外部只读表»).
+  // (04-contract §10 `lookup` «Linked tables»; 11-restricted-sql «An event linked table»).
   const lf = t.kind === "linked" ? eventField(t) : undefined;
   if (period !== undefined && lf !== undefined) {
     const [a, b] =
@@ -424,7 +424,7 @@ function statements(p: Plan, groupable: boolean) {
 
 /**
  * The conditions of the matched values, by field ID, at most one per word (04-contract §10 `lookup`
- * «对词用四样»): a word that matched values of one field only gives that field's values; a word that
+ * «Words are matched against four things»): a word that matched values of one field only gives that field's values; a word that
  * matched values of two or more fields, or that also matched the table's name or an alias of it,
  * gives none (it still scored and qualified the table). A `text` value covering several words of
  * `about` counts as matched by each of them, and gives no condition if any of them gives none.
@@ -459,7 +459,7 @@ export function conditionsOf(matched: readonly WordMatch[]): Map<string, Set<str
   return out;
 }
 
-/** The latest first; ties by the row's or entity's ID (04-contract §10 `lookup` «答案»). */
+/** The latest first; ties by the row's or entity's ID (04-contract §10 `lookup` «The answer»). */
 function orderOf(t: CompiledTable): string {
   if (t.kind === "derived") {
     const key = t.rule.scope.kind === "group" ? t.rule.scope.key : [];
@@ -468,7 +468,7 @@ function orderOf(t: CompiledTable): string {
   }
   if (t.time.type === "state") return "valid_from DESC, entity_id";
   const ef = eventField(t);
-  // A linked table's rows have no IDs (11-restricted-sql «系统列»), and the provider's order has no
+  // A linked table's rows have no IDs (11-restricted-sql «System columns»), and the provider's order has no
   // column: by its occurrence time descending, else by its first field ascending (the first
   // column, the rows statement selecting every field in schema order); ties in no defined order.
   if (t.kind === "linked") return ef !== undefined ? `${ident(ef.name)} DESC` : "1";
@@ -565,7 +565,7 @@ async function planOf(tx: ReadTx, input: LookupInput): Promise<LookupOutput | Pl
     const m = match(a.about, withTexts);
     if (m.status === "ambiguous") {
       // Its candidates can show a `text` value taken from rows, so it is recorded as `catalog` is
-      // (data-model «读取记录里记什么形状»): one entry, the opaque IDs of the candidate tables and their
+      // (data-model «What shape a read record keeps»): one entry, the opaque IDs of the candidate tables and their
       // slots; no row versions. A read record's operation has no `lookup` (its statements are `sql`).
       const entry: ReadEntry = {
         read: input.newRead(),
@@ -642,7 +642,7 @@ async function planOf(tx: ReadTx, input: LookupInput): Promise<LookupOutput | Pl
       : isEvent
         ? t.fields.filter((f) => NUMERIC.has(f.type)).slice(0, MAX_SUMMARY_FIELDS)
         : [];
-  // Sums only on event tables (04-contract §10 `lookup` «答案»).
+  // Sums only on event tables (04-contract §10 `lookup` «The answer»).
   const summed = isEvent ? fields.filter((f) => NUMERIC.has(f.type)) : [];
   // A linked table without time is as a timeless one: nothing to apply the period to.
   const applied = t.kind !== "derived" && t.time.type !== "none";
@@ -721,7 +721,7 @@ export async function lookupInTx(tx: ReadTx, input: LookupInput): Promise<Lookup
   const { at } = chosen;
   const t = at.table;
 
-  // Each through `sql`, each under `sql`'s time limit (04-contract §10 `lookup` «答案»): the
+  // Each through `sql`, each under `sql`'s time limit (04-contract §10 `lookup` «The answer»): the
   // kernel reads no clock of its own here (K7), `sql` keeps the time of each.
   const entries: ReadEntry[] = [];
   const run = async (text: string, params: readonly unknown[], maxRows: number): Promise<Ran> => {

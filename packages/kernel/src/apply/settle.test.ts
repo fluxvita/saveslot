@@ -1,5 +1,5 @@
 // settle and the "reverted" registrations on hand-built items (09-event-format §5.7; 03-deletion
-// «重放规则», «回掉的权威定义»): the spec's example, and what judged logs never put apart (a no-value
+// «Replay rules», «The authoritative definition of reverting»): the spec's example, and what judged logs never put apart (a no-value
 // item over a value not registered, a revoke registered without a restore). The comparison with
 // judge and the reference evaluator is write/settle.prop.test.ts.
 

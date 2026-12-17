@@ -7,7 +7,7 @@
 // the field's) is given as null.
 //
 // Units, their conversion and rounding, and date-time text are the kernel's own (03-data-model/10
-// «精度与舍入», «单位词表»): the workspace's shared source, built into this package as ./shared/
+// «Precision and rounding», «Unit vocabulary»): the workspace's shared source, built into this package as ./shared/
 // (scripts/shared-sources.ts), the same files schema-core and contract-core build in.
 
 import { convertValue } from "./shared/convert-value.ts";

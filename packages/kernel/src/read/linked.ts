@@ -1,4 +1,4 @@
-// `query` of a linked table (docs/zh-CN/spec/04-contract.md «读外部只读表»; linked-tables decision
+// `query` of a linked table (docs/zh-CN/spec/04-contract.md «Reading linked tables»; linked-tables decision
 // §3): the rows its provider gave for this call, read by the compiled definition's types, filtered
 // by `where`, ordered and cut at `limit`. The fetch itself is the caller's (ops/read.ts), outside
 // any transaction: this module has no provider, only the rows.
@@ -56,7 +56,7 @@ import {
   type Values,
 } from "./types.ts";
 
-/** The default window, in hours, when no business time condition is given (08 «接口的数值与细则»): 30 days. */
+/** The default window, in hours, when no business time condition is given (08 «Numeric values and details of the interfaces»): 30 days. */
 export const LINKED_DEFAULT_WINDOW_HOURS = 720;
 const HOUR_MS = 3_600_000;
 
@@ -66,7 +66,7 @@ export function linkedWindowHours(t: CompiledLinkedTable): number {
 }
 
 /**
- * The default window's range (04-contract «读外部只读表»): the hours up to `now`; on a table whose
+ * The default window's range (04-contract «Reading linked tables»): the hours up to `now`; on a table whose
  * event time is a `date`, whole days of the slot's zone instead, as many as the hours make (rounded
  * up), today the last: from the start of the first to the start of tomorrow. The provider is asked
  * these ends and the kernel keeps the rows within them, the same pair.
@@ -109,7 +109,7 @@ function shiftDays(date: string, n: number): string {
 }
 
 /**
- * The range as the provider is asked it (02 «调用与形状», `read`): on a table whose event time is a
+ * The range as the provider is asked it (02 «Calls and shapes», `read`): on a table whose event time is a
  * `date`, each end written with the slot zone's offset at it, so that the provider, reading each
  * end's date in its own offset, gets the slot's day; other tables' ends as they are.
  */
@@ -179,7 +179,7 @@ export function linkedRange(params: Obj, named: NamedTable, now: Instant): Linke
   const t = named.table as CompiledLinkedTable;
   const zone = named.slot.timezone;
   // The evaluation time, as for any table (read/params.ts): with no time condition the default
-  // window ends there, as `sql`'s does at its `at` (04-contract «读外部只读表»).
+  // window ends there, as `sql`'s does at its `at` (04-contract «Reading linked tables»).
   let evaluated = now;
   if (has(params, "at")) {
     const v = get(params, "at");
@@ -486,7 +486,7 @@ export async function queryLinked(
       : {}),
     rows: [],
     fetchedRows: fetched.rows.length,
-    // Recorded at table level: a linked table's rows have no versions (decision §3 «读取记录»).
+    // Recorded at table level: a linked table's rows have no versions (decision §3 «Read record»).
     coarse: [tableId],
     // Its rows cannot be written with: only the slot version counts as read.
     lastRead: [{ kind: "sv", target: named.slot.slot, op: named.slot.sv, restoreCount: 0 }],

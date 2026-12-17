@@ -1,5 +1,5 @@
 // Inputs and outputs of normalizing a write request (docs/zh-CN/spec/04-contract-types.md §5.1
-// `write`, §7 warnings, §9 errors; 03-data-model/04-write-and-read.md «判定顺序» step 1).
+// `write`, §7 warnings, §9 errors; 03-data-model/04-write-and-read.md «The order of judgement» step 1).
 
 import type {
   CompiledSchema,
@@ -17,7 +17,7 @@ import type {
   TableId,
 } from "@fluxvita/saveslot-contract-core";
 
-// --- business time parameters (05-time «写状态：参数与默认»; the judge takes the same shapes) -------
+// --- business time parameters (05-time «Writing state: parameters and defaults»; the judge takes the same shapes) -------
 
 // The parameters themselves are time's: the request takes them, judge and apply read them.
 import type { FromParam, ToParam, ValidParam } from "../time/params.ts";
@@ -93,7 +93,7 @@ export type NormalizedTarget =
       readonly key: Readonly<Record<FieldId, NormalizedField>>;
     }
   | {
-      /** By external key (04-write-and-read «按来源键写入»): located by the kernel, no `ver`. */
+      /** By external key (04-write-and-read «Writing by external key»): located by the kernel, no `ver`. */
       readonly kind: "external_key";
       /** By key field ID, every field of the table's key: as `entity_key`'s. */
       readonly key: Readonly<Record<FieldId, NormalizedField>>;
@@ -101,7 +101,7 @@ export type NormalizedTarget =
 
 export interface NormalizedField {
   /**
-   * Normalized (10 «同值判据»): what same-value judgement compares. Text in NFC; decimals and integers
+   * Normalized (10 «Criteria for the same value»): what same-value judgement compares. Text in NFC; decimals and integers
    * in canonical form, rounded to the field's scale; a quantity converted to the field's unit; a
    * zoned date-time as its UTC instant with the zone name normalized (the runtime's spelling when
    * the written name differs from it only in case; the slot's zone when none was written).
@@ -118,7 +118,7 @@ export interface NormalizedField {
 }
 
 /**
- * One premise of an op (04-contract §5 «写入的前提»), as step 1 reads it: the target as written
+ * One premise of an op (04-contract §5 «The premises of a write»), as step 1 reads it: the target as written
  * (resolved at step 5), the fields by ID (none: the whole row), the version, and the business time
  * given (state tables only).
  */
@@ -188,7 +188,7 @@ export interface NormalizedOp {
    */
   readonly premises?: readonly NormalizedPremise[];
   /**
-   * The external key an update by `row` adds to its row (04-write-and-read «给没有来源键的行补键»),
+   * The external key an update by `row` adds to its row (04-write-and-read «Adding keys to rows that have none»),
    * by key field ID. An op by key has its key in `target` instead.
    */
   readonly externalKey?: Readonly<Record<FieldId, NormalizedField>>;

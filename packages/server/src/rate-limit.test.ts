@@ -1,4 +1,4 @@
-// The per-tenant limit on the surfaces (02-architecture §5 «限流与配额»; 05-surfaces §3, §14): on
+// The per-tenant limit on the surfaces (02-architecture §5 «Rate limiting and quotas»; 05-surfaces §3, §14): on
 // HTTP a request over the limit is 429 `rate_limited` with `Retry-After`, refused before its
 // tenant is lent; on MCP a tool call over it is the tool's error, in text; another tenant goes on;
 // with no limit, nothing is refused. The callers are a stand-in that counts the tenants it lends,

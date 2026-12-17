@@ -1,4 +1,4 @@
-// `query` on PGlite (04-contract §4, §7, §10 `query`; 04-contract-types §4.3; 05-time «查询»): rows
+// `query` on PGlite (04-contract §4, §7, §10 `query`; 04-contract-types §4.3; 05-time «Queries»): rows
 // written through `write`, read back by table kind, time, conditions, order and page; the marks;
 // each refusal; the read as recorded; and the fallback of a write taking `ver` from a query.
 

@@ -1,7 +1,7 @@
 // Cancelling a privacy deletion in its grace period: `resolve` `{id: pi_…, decision: "cancel"}` on a
 // `deletion` item (docs/zh-CN/spec/04-contract.md §6 «deletion · cancel», `resolve`;
-// 04-contract-types `ResolveReceipt.cancelled`; 03-data-model/03-deletion.md «撤回与宽限期»,
-// «删除登记»; 09-event-format §5.9 `deletion.cancelled`).
+// 04-contract-types `ResolveReceipt.cancelled`; 03-data-model/03-deletion.md «Cancelling a deletion and the grace period»,
+// «deletion register»; 09-event-format §5.9 `deletion.cancelled`).
 //
 // The deletion cancelled no longer counts: each row or entity it touched is replayed without it,
 // the other pending deletions still taken away (judge's `cancellationResult`), and the
@@ -10,7 +10,7 @@
 // opened superseded (`deletion_cancelled`), the candidates it dropped from open items put back
 // (`item.refreshed`, `entries_restored`), the items it only refreshed given again
 // (./deletion-items.ts `cancellationItemEventsOf`). The derived partitions the rows fall in before
-// and after get a derived write each (03-deletion «撤回删除与确认对称»).
+// and after get a derived write each (03-deletion «Cancelling a deletion is symmetric with confirming it»).
 //
 // The order (04-contract `resolve`): a deletion not there, or in a slot the caller does not see
 // whole, is `not_found`; cancelled already: the receipt again, `replayed: true`, rebuilt from the
@@ -84,7 +84,7 @@ export interface CancelledOut {
   }[];
   /**
    * The items put back undecided: those the deletion superseded, and open ones it took candidates
-   * out of that come back (03-deletion «预览与回执要写明的内容»: "列在恢复的事项里").
+   * out of that come back (03-deletion «What the preview and the receipt must state»: "列在恢复的事项里").
    */
   readonly restored: readonly string[];
   readonly kept_superseded: readonly { readonly item: string; readonly by: Seq }[];
@@ -93,7 +93,7 @@ export interface CancelledOut {
     readonly target: { readonly table: string; readonly row?: string; readonly entity?: string };
     readonly by: Seq;
   }[];
-  /** None in this version (04-contract «撤回时被重新判定的候选»). */
+  /** None in this version (04-contract «Candidates judged again at cancel time»). */
   readonly rejudged: readonly never[];
   /** The derived values the cancellation changes (first receipt; a replayed one: none). */
   readonly derived: readonly DerivedChange[];
@@ -496,7 +496,7 @@ const restoredOf = (rows: readonly CancelRow[]) =>
 /**
  * Of `rows`, those that exist as of operation `seq`, by the version table's cells open then (its
  * `rec_from` at or before, its `rec_to` after or none): an entity where some field cell is not a
- * no-value one (05-time «无值区间»: it has a value at some time); an event or timeless row likewise,
+ * no-value one (05-time «Intervals without a value»: it has a value at some time); an event or timeless row likewise,
  * and not revoked (no open `existence` cell marked revoked). As of one operation, whatever comes
  * after it: the first receipt and a replayed one read the same.
  */

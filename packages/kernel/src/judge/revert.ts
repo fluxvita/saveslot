@@ -1,5 +1,5 @@
 // Reverting: `undo` and `take_previous` at write time (docs/zh-CN/spec/03-data-model/03-deletion.md
-// «回掉的权威定义», the pseudocode; 04-write-and-read «回退到某个版本»; 05-time «高影响写入» ④;
+// «The authoritative definition of reverting», the pseudocode; 04-write-and-read «Reverting to a version»; 05-time «High-impact writes» ④;
 // 09-event-format §5.7 `revert`).
 //
 // One implementation of the pseudocode, steps 1–8, with C the items of the row now. The
@@ -119,7 +119,7 @@ function compute(state: RowState, r: Revert) {
 
   // Step 3: what covers each item, and its range. A revoke a take_candidate wrote supersedes an
   // earlier revoke where it lies: a person's decision on the item, written even where there was
-  // no value (03-deletion «重放规则 · 人的决定»), so undoing the earlier revoke does not bring the
+  // no value (03-deletion «Replay rules · Human decisions»), so undoing the earlier revoke does not bring the
   // row back under it.
   const takenRevoke = (x: Item) =>
     x.content.kind === "revoke" &&
@@ -300,8 +300,8 @@ function writeBackDeps(
 // undo
 
 /**
- * The record of an `undo` of operation `m` (03-deletion «回掉的权威定义» ①; 04-write-and-read
- * «撤回某次写入（undo）»): every (event, target) of m's base writes on this row as written,
+ * The record of an `undo` of operation `m` (03-deletion «The authoritative definition of reverting» ①; 04-write-and-read
+ * «Undoing a write (undo)»): every (event, target) of m's base writes on this row as written,
  * whatever their status then; when m is itself a revert, every target of its own record on m's
  * event; when m confirms a write, every target of that write as written, on m's event; with `include_later`, each later item in effect that supersedes an item in effect of m
  * and meets it (marked `later`).
@@ -333,7 +333,7 @@ export function undoEntries(
     } else if (rec.kind === "confirm") {
       // A confirmation of a write: its event on every target of the confirmed write as written,
       // whatever was awaiting at the confirmation, not only what it put into effect then (09 §5.7
-      // «回退记录里列哪些条目»). A target a deletion later puts into effect through the
+      // «What entries the revert record lists»). A target a deletion later puts into effect through the
       // confirmation is undone with it.
       const confirmed = state.records.flatMap((x) =>
         x.event === rec.target && "items" in x ? x.items : [],
@@ -361,7 +361,7 @@ export function undoEntries(
 }
 
 /**
- * The operation an undo of `m` takes back (09-event-format §5.7 «回退记录里列哪些条目»): `m`, or,
+ * The operation an undo of `m` takes back (09-event-format §5.7 «What entries the revert record lists»): `m`, or,
  * when nothing of `m` on this row is applied and `m` has exactly one awaiting revert on it that a
  * confirmation put into effect, that confirmation: its base write and revert record are the ones
  * taken, not the proposal's. With an applied item of its own, `m`'s own change is undone; the
@@ -407,7 +407,7 @@ export function judgeUndo(state: RowState, u: UndoInput): RevertOutcome & { befo
       },
     );
   }
-  // The first creation cannot be undone: revoke instead (04-write-and-read «第 n 次写入是什么»).
+  // The first creation cannot be undone: revoke instead (04-write-and-read «What write n is»).
   const created = state.records.find(
     (x) => x.kind === "write" && givesFirstCreation(state, x.event),
   );
@@ -464,7 +464,7 @@ export function judgeRevertOf(
   const afterAt: Limit = { upTo: o.op - 1, request: { op: o.op, below: o.index + 1 } };
 
   // Event and timeless tables: an undo of a revoked row is `revoked` when the row is still revoked
-  // once it is written (04-write-and-read «撤回某次写入（undo）»). An undo of the revoke itself, or
+  // once it is written (04-write-and-read «Undoing a write (undo)»). An undo of the revoke itself, or
   // one taking it back with `include_later` (④, awaiting), leaves the row existing. An undo of a
   // revoke in effect now (an item of it not covered, step 3) is accepted even when another revoke
   // keeps the row revoked: it registers what it takes back, so that revoke can be undone in turn.
@@ -499,7 +499,7 @@ export function judgeRevertOf(
   // High impact ④: a `later` entry with a non-empty range; a later field write in effect that the
   // write-backs hide (a hidden corroboration is a warning). They hide it where they write a revoke
   // back over it (undo only: a take_previous lists the same stretch's writes of its unit), or where
-  // they leave the entity without a value it had (05-time «无值区间»; a required field written back
+  // they leave the entity without a value it had (05-time «Intervals without a value»; a required field written back
   // without one): its value goes with the stretch's, though it is not in the record.
   const takesBack = [
     ...new Set(
@@ -525,7 +525,7 @@ export function judgeRevertOf(
         x.status === status &&
         (x.content.kind === "value" || x.content.kind === "no_value") &&
         !c.inR(x) &&
-        // A schema switch's constants are never listed in a revert (07 «确定性转换怎么重放»).
+        // A schema switch's constants are never listed in a revert (07 «How deterministic conversions are replayed»).
         x.schemaConst === undefined &&
         x.op > lower &&
         (("before" in pos &&
@@ -557,7 +557,7 @@ export function judgeRevertOf(
             x.status === "applied" &&
             x.schemaConst === undefined,
         );
-      // Undoing a revoke restores what it took away: not ① (05-time «高影响写入»).
+      // Undoing a revoke restores what it took away: not ① (05-time «High-impact writes»).
       const onlyRevokes = c.zai.every((y) => y.content.kind === "revoke");
       if (!onlyRevokes) {
         const after = state.with(c.asWritten, c.regs);
@@ -613,9 +613,9 @@ export function candidatesOf(state: RowState, unit: Unit, candidates: readonly S
 }
 
 /**
- * The merge base: the earliest version the candidates carried (01-objects «各处理方式的执行语义»).
+ * The merge base: the earliest version the candidates carried (01-objects «Execution semantics of each decision»).
  * A candidate of a write by external key carried its baseline position, the earliest over the
- * fields of `unit` it wrote (09-references-conflict-sync «冲突判据»): not the write's `seen`, the
+ * fields of `unit` it wrote (09-references-conflict-sync «Conflict criteria»): not the write's `seen`, the
  * earliest over all its fields.
  */
 export function mergeBaseOf(state: RowState, candidates: readonly Seq[], unit: Unit): OpNumber {
@@ -637,7 +637,7 @@ export function mergeBaseOf(state: RowState, candidates: readonly Seq[], unit: U
 
 /**
  * The (event, target)s with an item in effect after the merge base and before this resolution, in
- * the item's unit and interval: take_previous's revert record (03-deletion «回掉的权威定义» ①), and
+ * the item's unit and interval: take_previous's revert record (03-deletion «The authoritative definition of reverting» ①), and
  * take_candidate's covered writes (09 §5.8 `take`). On existence every target counts.
  */
 export function coveredSince(

@@ -1,6 +1,6 @@
 // A deletion's replay with other deletions pending, as the test fixture runs it in turn
 // (`DeletionSessionForTests`): rule 2 of the restatements by the deletion's own list of positions
-// (09 §5.9 rule 2, "cleared by this deletion"; 03-deletion «多项删除各自列全位置»).
+// (09 §5.9 rule 2, "cleared by this deletion"; 03-deletion «Each deletion lists all its positions on its own»).
 
 import type { Op, TableSchema } from "@fluxvita/saveslot-reference";
 import { EVENT as EVENT_SCHEMA, STATE as STATE_SCHEMA } from "@fluxvita/saveslot-reference/testing";

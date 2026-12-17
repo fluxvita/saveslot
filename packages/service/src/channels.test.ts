@@ -239,7 +239,7 @@ describe("channels.list, channels.tables", () => {
   );
 
   it(
-    "one channels.tables call, one schema_draft: every table of the channel added (04-contract «管理类操作»)",
+    "one channels.tables call, one schema_draft: every table of the channel added (04-contract «Administrative operations»)",
     async () => {
       const day = { name: "day", type: "date" as const, description: "the day" };
       const tableOf = (table: string, unit: string) => ({

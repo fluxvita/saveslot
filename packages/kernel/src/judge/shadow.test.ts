@@ -1,7 +1,7 @@
 // Shadows in a deletion's replay beyond the state table's field unit: an event table, the unit
 // existence, a field group, a shadow beside a same-valued real candidate, what lands on a shadow
-// resting on what cuts it, and the index a shadow is carried by (03-deletion «回掉的权威定义»
-// step 2, «搬运的值»; 09 §3.5 rule 1, §5.7 `carried`). Each against the reference evaluator.
+// resting on what cuts it, and the index a shadow is carried by (03-deletion «The authoritative definition of reverting»
+// step 2, «Carried values»; 09 §3.5 rule 1, §5.7 `carried`). Each against the reference evaluator.
 
 import type { BizPoint, FieldId } from "@fluxvita/saveslot-contract-core";
 import { evaluateLog, type Op, type TableSchema } from "@fluxvita/saveslot-reference";
@@ -218,7 +218,7 @@ describe("shadows beyond the state table's field unit, against the reference", (
   });
 
   // #35, having seen nothing, writes 2 on [10-01, 10-20): a real candidate of the same value in
-  // the item. Taking #30 lands on both, the "or" of 03 «搬运的值»; carried holds both.
+  // the item. Taking #30 lands on both, the "or" of 03 «Carried values»; carried holds both.
   it("a shadow beside a same-valued real candidate: the take lands on both", () => {
     const ops = [
       w(5, 0, { f2: "2" }),

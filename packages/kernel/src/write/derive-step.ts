@@ -1,5 +1,5 @@
 // Appending an operation and refreshing derived tables in its transaction (docs/zh-CN/spec/
-// 09-event-format.md §4.2 step 6; 06-derived.md «刷新范围与写入准入»; K5): the step `write`,
+// 09-event-format.md §4.2 step 6; 06-derived.md «Refresh scope and admission of writes»; K5): the step `write`,
 // the writes `resolve` triggers and `undo` share.
 //
 // The operation's events are appended and applied; derive computes the derived writes of its base
@@ -109,7 +109,7 @@ export async function appendWithDerived(tx: Tx, input: DeriveStepInput): Promise
   const changes = baseChanges(input.events);
   const query = async (sql: string, params: readonly unknown[]) =>
     tx.query<Record<string, unknown>>(sql, params as never);
-  // The groups the changed rows are in before the operation (06 «刷新范围与写入准入»): read before
+  // The groups the changed rows are in before the operation (06 «Refresh scope and admission of writes»): read before
   // its base events are applied; derivedWrites reads the groups after.
   const before =
     changes.length === 0

@@ -1,6 +1,6 @@
 // The compilation rules of a new slot's document, one by one: each rule accepts what it allows and
 // reports what it does not, with the detail code and the position (03-data-model/07-schema-evolution.md
-// «schema 文档格式»; 10-types-and-units.md; 04-contract «schema_draft»). Accepted cases also pass the
+// «Schema document format»; 10-types-and-units.md; 04-contract «schema_draft»). Accepted cases also pass the
 // strict parse of a `schema.compiled` event.
 
 import { describe, expect, it } from "vitest";
@@ -50,7 +50,7 @@ describe("names", () => {
     );
   });
 
-  it("a slot name of the shape of a slot ID, in any ASCII case, is refused (10 «名字»)", () => {
+  it("a slot name of the shape of a slot ID, in any ASCII case, is refused (10 «Names»)", () => {
     for (const name of [
       "sl_0123456789ABCDEF",
       "sl_0123456789abcdef",
@@ -174,7 +174,7 @@ describe("descriptions", () => {
   });
 });
 
-describe("aliases (07 «schema 文档格式 · 别名»)", () => {
+describe("aliases (07 «Schema document format · Aliases»)", () => {
   const tableAliases = (t: number, aliases: unknown) =>
     edit((d) => (d.tables[t].aliases = aliases));
   // `expenses` is table 0, its `note` field 3; `accounts` is table 1 (`name`, `limit`).
@@ -352,7 +352,7 @@ describe("aliases (07 «schema 文档格式 · 别名»)", () => {
     });
   });
 
-  // The old names of the last 10 schema versions count as names in the scope too (07 «别名»); a new
+  // The old names of the last 10 schema versions count as names in the scope too (07 «Aliases»); a new
   // slot has none, so only a change to an existing slot can show it.
   it.todo(
     "a table alias equal to a table's old name within 10 versions (waits on P4: change a slot)",
@@ -364,7 +364,7 @@ describe("aliases (07 «schema 文档格式 · 别名»)", () => {
     "an alias equal to a name older than 10 versions is allowed (waits on P4: change a slot)",
   );
   // Changing the aliases of an existing table or field is the change code `change_aliases`
-  // (07 «改动分类与迁移手段»), auto-applied as `description`; only a change to an existing slot can
+  // (07 «Kinds of change and means of migration»), auto-applied as `description`; only a change to an existing slot can
   // show it.
   it.todo(
     "change_aliases: adding, removing or replacing aliases of an existing table or field is one change, auto-applied (waits on P4: change a slot)",
@@ -742,7 +742,7 @@ describe("findings", () => {
   });
 });
 
-describe("how large a slot may be (08-open-questions «接口的数值与细则»)", () => {
+describe("how large a slot may be (08-open-questions «Numeric values and details of the interfaces»)", () => {
   const errorDetails = (r: ReturnType<typeof compile>) =>
     (
       errorOf(r) as unknown as {

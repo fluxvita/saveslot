@@ -1,4 +1,4 @@
-// The `saveslot` command (docs/zh-CN/spec/02-architecture.md §11, 06-cli §2 «与 HTTP、MCP 的关系»):
+// The `saveslot` command (docs/zh-CN/spec/02-architecture.md §11, 06-cli §2 «Relation to HTTP and MCP»):
 // it only dispatches. The service commands go to the `daemon` package, every other command to the
 // `cli` package; `setup`, which spans both, to the `cli` package with the `daemon` package's steps.
 

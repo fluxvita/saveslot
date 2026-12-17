@@ -1,4 +1,4 @@
-// Dynamic client registration (RFC 7591; docs/zh-CN/spec/05-surfaces.md §15 «动态客户端注册»): a host that
+// Dynamic client registration (RFC 7591; docs/zh-CN/spec/05-surfaces.md §15 «Dynamic client registration»): a host that
 // cannot publish a client document registers by posting its redirect URIs and its name, and gets a
 // client ID. Registering writes nothing: the ID carries what was registered, signed.
 //

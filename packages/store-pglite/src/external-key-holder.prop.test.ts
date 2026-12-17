@@ -1,5 +1,5 @@
-// At most one row per key (02-architecture §11 «测试矩阵», "同一键至多一行"; 03-data-model/
-// 04-write-and-read «持有者怎么定»), through the write path: random sequences of writes by external
+// At most one row per key (02-architecture §11 «The test matrix», "同一键至多一行"; 03-data-model/
+// 04-write-and-read «How the holder is decided»), through the write path: random sequences of writes by external
 // key, rows written by hand, keys added to them (transfers among them), revokes, a revoke and a key
 // added in one request, undoing a revoke, reverting with `include_later`, writes on a stale version
 // (candidates on existence), decisions on the items, and a switch rebuilding the table. After every
@@ -237,7 +237,7 @@ async function runSample(steps: readonly Step[], seen: Record<string, number>): 
     }
   };
 
-  /** The invariants of «持有者怎么定», read from storage. */
+  /** The invariants of «How the holder is decided», read from storage. */
   const check = async (where: string) => {
     const es = await entries();
     const stored = await s.store.read(
@@ -648,7 +648,7 @@ afterAll(async () => {
   await scratch?.close();
 }, 120_000);
 
-describe("at most one row per key (02-architecture «测试矩阵»)", () => {
+describe("at most one row per key (02-architecture «The test matrix»)", () => {
   it.each(FIXED.map((f) => [f.name, f] as const))("fixed: %s", async (_, f) => {
     const seen: Record<string, number> = {};
     await runSample(f.steps, seen);

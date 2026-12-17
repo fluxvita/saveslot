@@ -1,4 +1,4 @@
-// The tenant storage port (docs/zh-CN/spec/02-architecture.md §8 «租户存储»).
+// The tenant storage port (docs/zh-CN/spec/02-architecture.md §8 «Tenant storage»).
 // The kernel depends only on these interfaces; backends (PGlite, PostgreSQL) implement them.
 
 /** Where a tenant's storage lives. Given by the host; the kernel never hard-codes a path. */
@@ -40,7 +40,7 @@ export interface Tx extends ReadTx {
    * all: each statement's wait is bounded by what is left, none is begun once nothing is, and past
    * it the statement fails with SQLSTATE 55P03, the transaction left to roll back. The setting the
    * transaction had is what it has after. A store where no other process holds the locks (PGlite)
-   * has none: its caller runs the statements with `exec` (02-architecture §7 «删表有等待上限»).
+   * has none: its caller runs the statements with `exec` (02-architecture §7 «Dropping a table waits a bounded time»).
    */
   execBounded?(statements: readonly string[], ms: number): Promise<void>;
 }
@@ -91,7 +91,7 @@ export type PurgeOutcome =
     }
   | {
       readonly ok: false;
-      /** `signal` aborted: the step running finished, none after it ran (02 §7 «物理删除按时执行»). */
+      /** `signal` aborted: the step running finished, none after it ran (02 §7 «Physical erasure on time»). */
       readonly why: "stopped";
     }
   | {
@@ -156,7 +156,7 @@ export type ResidueGrant = "pg_maintain" | "pg_checkpoint" | "pg_switch_wal" | "
 
 /**
  * Whether this store can clean up residue in place, as checked at open (02-architecture §7
- * «启动时核对»): `in_place`, or not, with what is missing; then no clean-up is done on it.
+ * «A check at startup»): `in_place`, or not, with what is missing; then no clean-up is done on it.
  */
 export type ResidueMode =
   | "in_place"
@@ -181,12 +181,12 @@ export interface TenantStore {
    * A write transaction for the read records only (`read_log`, `read_log_rows`, `last_read`), and
    * for nothing else: it takes no tenant lock and checks no seal, so it neither waits for the
    * tenant's writes nor makes them wait; it checks the storage format as a read does
-   * (02-architecture §7 «read_log 的持久性»). Every other write goes through `write`. Present: a read's record is written before the read answers
+   * (02-architecture §7 «Durability of read_log»). Every other write goes through `write`. Present: a read's record is written before the read answers
    * (the server mode, PostgreSQL); absent: it is kept in the read buffer (the local mode, PGlite).
    */
   recordReads?<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
   /**
-   * Step ④ of an import, the server mode's (PostgreSQL; 02-architecture §8 «格式版本、导出、导入与恢复»):
+   * Step ④ of an import, the server mode's (PostgreSQL; 02-architecture §8 «Format versions, export, import and restore»):
    * one write transaction that takes the tenant's lock, checks the log holds the genesis event
    * only, and records the seal in `meta`. From its commit every write of the tenant is refused, in
    * any process, until the swap replaces the storage or `unseal` lifts it. `not_empty` when the log
@@ -205,7 +205,7 @@ export interface TenantStore {
   read<T>(fn: (tx: ReadTx) => Promise<T>): Promise<T>;
   /**
    * Removes plaintext residue after a physical deletion, in place (02-architecture §7
-   * «残留清理的做法»): rewrites `tables`, then the statistics, then the write-ahead log, each step
+   * «How residue is cleaned up»): rewrites `tables`, then the statistics, then the write-ahead log, each step
    * one statement from a list fixed in the backend. `tables` are this tenant's physical tables the
    * deletion touched; a name that is not one is refused. Not done (`ok: false`) is no failure:
    * something that could still see the deleted rows held on past a wait, or what the wait reads
@@ -234,14 +234,14 @@ export interface TenantStore {
   /**
    * Whether the store can still be used. `false` is final: this store object does not come back
    * (its connection is gone, or another opener took its storage over); it is only to be closed and
-   * the storage opened again (02-architecture §7 «连接»). Absent means usable.
+   * the storage opened again (02-architecture §7 «Connection»). Absent means usable.
    */
   readonly usable?: boolean;
   /**
    * Ends the store's connection at once, without waiting for the transactions in progress or in
    * line: they fail certainly not committed (`connection_lost`, a `COMMIT` already sent
    * `commit_unknown`), and the store is no longer usable. A server whose control database's
-   * connection broke cuts its tenants so (02-architecture §7 «控制面库断开»). Absent where there is
+   * connection broke cuts its tenants so (02-architecture §7 «Break of the control database»). Absent where there is
    * no such server (PGlite).
    */
   sever?(): void;

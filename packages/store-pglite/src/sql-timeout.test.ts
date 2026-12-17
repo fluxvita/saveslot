@@ -1,4 +1,4 @@
-// The time limit of a `sql` call (11-restricted-sql.md «处理步骤» 8; 02-architecture §7): the kernel
+// The time limit of a `sql` call (11-restricted-sql.md «Processing steps» 8; 02-architecture §7): the kernel
 // sets `statement_timeout` for the transaction on a backend that enforces one, and a statement the
 // database stops for it is `sql_timeout`.
 //

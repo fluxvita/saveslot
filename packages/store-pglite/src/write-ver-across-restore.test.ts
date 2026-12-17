@@ -1,5 +1,5 @@
-// A `ver` given out before an import, written after it (04-contract §15 «恢复备份或导入之后»;
-// 03-data-model/03-deletion.md «恢复次数»; 09-event-format §5.7 `ver`). Of one restore count less
+// A `ver` given out before an import, written after it (04-contract §15 «After a backup restore or an import»;
+// 03-data-model/03-deletion.md «Restore count»; 09-event-format §5.7 `ver`). Of one restore count less
 // and not past the restore point: judged by its own operation; past the point, or of an older count:
 // read at the point, its operation not checked against the row; of a newer count: not a version of
 // this row. The event records the ver as given, and reading the log back after another import

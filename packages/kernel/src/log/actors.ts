@@ -2,7 +2,7 @@
 // §5.2, §5.3): its kind, the name its last registration or rename up to there gave it, and its
 // state there. A write's receipt names principals as of its own operation, both when the write
 // first answers and when an idempotent replay rebuilds the receipt (03-data-model/04-write-and-read
-// «幂等重放的回执»), so this reads the log only and never the `principals` table, which holds the
+// «The receipt of an idempotent replay»), so this reads the log only and never the `principals` table, which holds the
 // state now.
 
 import type { ReadTx } from "../store/ports.ts";

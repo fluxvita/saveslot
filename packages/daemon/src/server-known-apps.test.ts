@@ -1,4 +1,4 @@
-// Reading the list of known apps when the server starts (05-surfaces §15 «认得出的应用»): a file
+// Reading the list of known apps when the server starts (05-surfaces §15 «Apps the deployment knows»): a file
 // that cannot be read or used refuses, naming the file and the entry. Fictional apps.
 
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";

@@ -1,4 +1,4 @@
-// `coveredOutsideO` (03-deletion «搬运的值»): where writes outside the cover set O cover a taken
+// `coveredOutsideO` (03-deletion «Carried values»): where writes outside the cover set O cover a taken
 // item in a deletion's replay. Cases a generated log rarely reaches.
 
 import type { BizPoint, FieldId } from "@fluxvita/saveslot-contract-core";

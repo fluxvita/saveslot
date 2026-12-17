@@ -1,4 +1,4 @@
-// A call's record (02-architecture §9 «调用记录»): its fields from how the call ended, a reason only
+// A call's record (02-architecture §9 «Call record»): its fields from how the call ended, a reason only
 // from the contract's list, and the writer that never holds a call up: a bound on what waits,
 // records dropped past it or when the output fails, the drops of a minute told once.
 

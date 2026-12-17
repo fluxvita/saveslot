@@ -297,7 +297,7 @@ jobs:
           [ "$SHARDS" = success ]
 
   # The kernel's tests on a real store, the PostgreSQL backend's own and the replay across the two
-  # backends, on a PostgreSQL server (02-architecture §11 «测试矩阵»: both backends). Nothing may be
+  # backends, on a PostgreSQL server (02-architecture §11 «The test matrix»: both backends). Nothing may be
   # skipped for want of the server: the script fails without the variable, and a test that needs
   # the server fails when it is not there. The server is a service of the job, its minor version
   # fixed; the cluster is made with the encoding and the locale the backend gives each tenant's
@@ -489,7 +489,7 @@ jobs:
       - if: steps.scope.outputs.run == 'true'
         run: pnpm test:postgres:connector-core
 
-  # The passphrase encryption of an export against the age command line (06-cli §4.8 «导出的口令加密»):
+  # The passphrase encryption of an export against the age command line (06-cli §4.8 «Password encryption of the export»):
   # age opens what saveslot writes, and saveslot opens what age writes, with the passphrase given
   # through age-plugin-batchpass. The test fails, not skips, without the two commands
   # (SAVESLOT_TEST_AGE_REQUIRED). age is a tool of this test, not shipped: taken from its release

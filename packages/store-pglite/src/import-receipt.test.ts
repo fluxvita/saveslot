@@ -1,4 +1,4 @@
-// An import and the item versions given out before it (03-data-model/03-deletion.md «恢复次数»:
+// An import and the item versions given out before it (03-data-model/03-deletion.md «Restore count»:
 // the current restore count is the latest restore or import event's; 04-contract §15
 // `restored`; 09-event-format §5.2 `tenant.imported`). A user who imports their own export stays
 // active; a receipt of theirs from before the import no longer binds an item, one from after it

@@ -1,5 +1,5 @@
 // A table's structure changed while it was never written (03-data-model/07-schema-evolution.md
-// «从未被写入的表上改结构»; 08 «物理做法»): its time type, granularity or entity key. Compiled as
+// «Restructuring a table that was never written»; 08 «The physical approach»): its time type, granularity or entity key. Compiled as
 // metadata, confirmed, switched at once into a new, empty physical table; old writes to the table
 // refused whole; the log replayed into an empty storage gives the same state. Written once (a write
 // revoked included): not in this version; written while the draft waits: the confirmation is
@@ -597,7 +597,7 @@ describe("the external key", () => {
         "external_key",
       );
       expect(await rows(`SELECT count(*)::int AS n FROM "t_${id}_v1"`)).toEqual([{ n: 1 }]);
-      // By key at the old version: judged by the current definition, which has no key (04-write-and-read «写法与定位»).
+      // By key at the old version: judged by the current definition, which has no key (04-write-and-read «How it is written and how rows are located»).
       const before = await tail();
       expect(
         await answer(() =>

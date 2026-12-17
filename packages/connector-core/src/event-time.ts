@@ -7,9 +7,9 @@
 //
 // - `zoned_datetime` with an offset: that instant; a zone name after it does not change it.
 // - `zoned_datetime` without an offset: its local time in the zone it names, or in the layout's
-//   time zone when it names none (04-contract «值的编码»: a time without a zone is in the slot's).
+//   time zone when it names none (04-contract «The encoding of values»: a time without a zone is in the slot's).
 // - `date`: the start of that day in the layout's time zone, as the service buckets an event by
-//   the calendar day of the slot's time zone (05-time «查询»).
+//   the calendar day of the slot's time zone (05-time «Queries»).
 //
 // A local time a zone skips (clocks set forward) is read with the offset before the change, so it
 // lands as far after the change as it was meant after the skipped hour's start; a local time a

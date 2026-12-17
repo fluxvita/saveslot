@@ -1,5 +1,5 @@
 // The linked tables a schema draft adds or re-points (docs/zh-CN/spec/03-data-model/
-// 07-schema-evolution.md «外部只读表的改动»; 02-architecture.md §4 «外部只读表的提供方»): found in
+// 07-schema-evolution.md «Changes to linked tables»; 02-architecture.md §4 «A provider of linked tables»): found in
 // the draft as it was sent, before the write transaction; the submitter's range checked for them;
 // their targets resolved with the providers once. A linked table listed as the slot has it (the
 // same provider and target), as `catalog` gives it, is no change and not resolved again, so a draft
@@ -46,7 +46,7 @@ export function linksToResolve(
     // Another kind of table made linked is not in this version: the compiler says so, and the
     // provider is not asked for it.
     if (was !== undefined && was.kind !== "linked") return;
-    // Unchanged is not resolved again, unless the draft asks to (`refresh`, 07 «重新解析»).
+    // Unchanged is not resolved again, unless the draft asks to (`refresh`, 07 «Resolving again»).
     if (
       was?.kind === "linked" &&
       was.link.provider === provider &&
@@ -67,7 +67,7 @@ export function linksToResolve(
 
 /**
  * Whether `document` adds or re-points a linked table, as the range check reads it (07 «外部只读表的
- * 改动» «谁能加、删、改指向»: before compiling, whatever else is wrong with the draft): an entry of
+ * 改动» «Who may add, drop or re-point»: before compiling, whatever else is wrong with the draft): an entry of
  * `kind: "linked"` that the slot does not have as it is, its `link` well formed or not, another
  * kind of table made linked included.
  */
@@ -120,7 +120,7 @@ export async function resolveDraftLinks(o: {
   readonly actor: string;
   readonly visibility: Visibility;
 }): Promise<ReadonlyMap<string, LinkedResolution>> {
-  // The range first, for every draft that adds or re-points one (07 «谁能加、删、改指向»), a link
+  // The range first, for every draft that adds or re-points one (07 «Who may add, drop or re-point»), a link
   // the compiler would refuse included: a limited submitter learns that before any other fault.
   if (o.visibility.kind !== "all" && addsOrRepointsLinked(o.document, o.current))
     throw new SchemaDraftError(

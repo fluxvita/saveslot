@@ -1,4 +1,4 @@
-// The conformance kit of the linked provider's interface (02-architecture «HTTP 接口的细则»,
+// The conformance kit of the linked provider's interface (02-architecture «The HTTP interface in detail»,
 // interface version 1): checks a provider at any base URL, as saveslot will call it, and says what
 // does not hold. A provider is set up for it with a scenario: a tenant and a caller, a target it
 // resolves for them and one it does not have, a channel it has and one it does not.
@@ -130,7 +130,7 @@ export function valueProblems(f: R, v: unknown, at: string): string[] {
 const instant = (s: string): number => Date.parse(s.replace(/\[[^\]]*\]$/, ""));
 
 /**
- * Whether a `date` is in a range of RFC 3339 moments (02 «调用与形状», `read`): on or after the date
+ * Whether a `date` is in a range of RFC 3339 moments (02 «Calls and shapes», `read`): on or after the date
  * of `from` and before the date of `to`, each read in its own offset. The provider does not know the
  * slot's time zone; the kernel turned the slot's days into these moments.
  */

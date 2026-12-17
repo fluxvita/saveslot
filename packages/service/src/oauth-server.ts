@@ -1,4 +1,4 @@
-// The authorization server's steps that are not HTTP (docs/zh-CN/spec/05-surfaces.md §15 «远程授权»;
+// The authorization server's steps that are not HTTP (docs/zh-CN/spec/05-surfaces.md §15 «Remote authorization»;
 // 04-contract.md §12): finding a client by its ID, issuing a code once the user has consented on
 // the authorization page, and redeeming the code at the token endpoint.
 //
@@ -89,7 +89,7 @@ export interface OAuthDeps {
   /** The bounds on fetching client documents; the process's own when not given. */
   readonly clientFetches?: ClientFetchLimits;
   /**
-   * Dynamic client registration's keys (05-surfaces §15 «动态客户端注册»): absent when the deployment turned it
+   * Dynamic client registration's keys (05-surfaces §15 «Dynamic client registration»): absent when the deployment turned it
    * off, and then a dynamically registered client ID is never taken.
    */
   readonly registration?: RegistrationKeys;

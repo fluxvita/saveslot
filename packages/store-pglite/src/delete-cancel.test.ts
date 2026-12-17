@@ -1,6 +1,6 @@
 // Cancelling a privacy deletion in its grace period: `resolve` `{decision: "cancel"}` on a
 // `deletion` item, the kernel's part (04-contract §6 «deletion · cancel», `resolve`;
-// 04-contract-types `ResolveReceipt.cancelled`; 03-deletion «撤回与宽限期», «删除登记»; 09 §5.9
+// 04-contract-types `ResolveReceipt.cancelled`; 03-deletion «Cancelling a deletion and the grace period», «deletion register»; 09 §5.9
 // `deletion.cancelled`), on logs the write path and the `delete` operation make. Fixed cases: the
 // row back as before the deletion, its sources present again, the registry entry cancelled; the
 // items the deletion superseded, opened or refreshed put back as they were; the order of the
@@ -856,7 +856,7 @@ describe("the order of the checks, and what the decision takes", () => {
   );
 
   it(
-    "an explicit idempotency key used for another request: refused, nothing appended (04-contract «幂等»)",
+    "an explicit idempotency key used for another request: refused, nothing appended (04-contract «Idempotency»)",
     async () => {
       const r1 = await w(
         [{ intent: "insert", table: "lunches", set: { amount: "12" } }],
@@ -1027,9 +1027,9 @@ describe("the shapes this version refuses", () => {
     async () => {
       // #10 45, a whole revoke at its version, 35 at #10's version (a candidate); #10's words
       // deleted. No write creates the row any longer and items of it remain, so a write at #10's
-      // version is judged (03-deletion «撤回与宽限期»), not refused as gone. It is an operation on
+      // version is judged (03-deletion «Cancelling a deletion and the grace period»), not refused as gone. It is an operation on
       // the row after the deletion: a cancellation of the deletion is then refused (07-scope
-      // «宽限期 24 小时、撤回（不核对事项版本）、宽限期内写入与重发»), the deletion still pending.
+      // «The grace period of 24 hours, cancelling (without checking the item version), writes and resends within the grace period»), the deletion still pending.
       const r1 = await w(
         [{ intent: "insert", table: "lunches", set: { amount: "45" } }],
         "lunch was 45",

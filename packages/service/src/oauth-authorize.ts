@@ -1,4 +1,4 @@
-// An authorization request (docs/zh-CN/spec/05-surfaces.md §15 «远程授权»; OAuth 2.1 §4.1; RFC
+// An authorization request (docs/zh-CN/spec/05-surfaces.md §15 «Remote authorization»; OAuth 2.1 §4.1; RFC
 // 7636; RFC 8707), checked in a fixed order:
 //   1. the client: saveslot's CLI, or a client document that can be fetched and passes its checks;
 //   2. the redirect URI, one the client lists, a loopback one at any port (the CLI: a loopback IP
@@ -108,7 +108,7 @@ function redirectAllowed(client: OAuthClient, uri: string): boolean {
   if (u.hash !== "" || uri.includes("#")) return false;
   // A loopback redirect has a port of its own, chosen by the app at run time (RFC 8252 §7.3): plain
   // HTTP, no user information, to a loopback IP literal or, for a client document, to `localhost`
-  // exactly (05 «远程授权»: clients list it so; reaching another host by it takes changing this
+  // exactly (05 «Remote authorization»: clients list it so; reaching another host by it takes changing this
   // machine's resolution, and the code is bound to PKCE). The CLI: an IP literal only.
   const plain = (x: URL) => x.protocol === "http:" && x.username === "" && x.password === "";
   if (client.builtIn) {

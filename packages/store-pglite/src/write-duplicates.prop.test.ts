@@ -1,4 +1,4 @@
-// Duplicate keys against a brute-force model (03-data-model/04-write-and-read.md «疑似重复»): random
+// Duplicate keys against a brute-force model (03-data-model/04-write-and-read.md «Suspected duplicates»): random
 // requests of inserts, updates and revokes on a timeless table with two key groups over a tiny
 // domain of values. The model keeps every row's values, whether it is revoked and its last
 // operation in effect; for each row a request creates, it works out the match by trying every row
@@ -73,7 +73,7 @@ const OWN = "made";
  * The ops of the request that makes a match. Live rows with a whole key group: the `pick`-th of
  * them, by the group asked first if it has it whole, else the other; the new row copies that group
  * and sets a field outside it to OWN. None: two rows with `c` OWN in one request, the second
- * matching the first (a request's earlier ops count, 04-write-and-read «疑似重复»).
+ * matching the first (a request's earlier ops count, 04-write-and-read «Suspected duplicates»).
  */
 function copyRequest(live: readonly ModelRow[], o: { pick: number; group: number }): Values[] {
   const whole = (r: ModelRow, g: readonly Field[]) =>
@@ -275,7 +275,7 @@ it(
               ? []
               : it.listed.filter((id) => {
                   const other = model.find((m) => m.id === id) as ModelRow;
-                  // Still matching on any group, as matching is (04-write-and-read «怎么算命中»).
+                  // Still matching on any group, as matching is (04-write-and-read «What counts as a hit»).
                   return (
                     !other.revoked &&
                     GROUPS.some((g) =>

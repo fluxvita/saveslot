@@ -1,4 +1,4 @@
-// Dynamic client registration (05-surfaces §15 «动态客户端注册»): what a registration takes and refuses,
+// Dynamic client registration (05-surfaces §15 «Dynamic client registration»): what a registration takes and refuses,
 // the signed client ID it gives, and when that ID is a client — signed with a key still held,
 // however long ago, or granted — and when it is not. Fictional clients and keys.
 

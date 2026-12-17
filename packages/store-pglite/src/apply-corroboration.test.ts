@@ -1,4 +1,4 @@
-// Corroborations on a state table, applied (05-time «用同样的值写», «佐证端点»; 02-architecture §8
+// Corroborations on a state table, applied (05-time «Writing with the same value», «Corroboration endpoint»; 02-architecture §8
 // `base_sources`): a corroboration's explicit ends are written once in `corroboration_ends`, the
 // default end not among them; they are blocking points while they count, so a later interval
 // resolved with a default end stops there and records the corroboration among its deps; a write
@@ -278,7 +278,7 @@ const verNow = async (store: PgliteTenantStore) =>
 
 const BASE = write(10, "5000", "10-01", "open");
 
-describe("a corroboration's explicit ends are written once (05-time «佐证端点»)", () => {
+describe("a corroboration's explicit ends are written once (05-time «Corroboration endpoint»)", () => {
   it(
     "the start and an explicit end; a default end, stopping at a real change, is not one",
     async () => {
@@ -392,7 +392,7 @@ describe("a corroboration never awaits: no decision carries one out", () => {
   );
 });
 
-describe("an end is a blocking point while it counts (05-time «用同样的值写»)", () => {
+describe("an end is a blocking point while it counts (05-time «Writing with the same value»)", () => {
   // 05-time's example: base [10-01, ∞) 5000; A says "5000 from 11-20"; B writes 3000 from 11-02
   // with no end, from the same version.
   it(
@@ -477,7 +477,7 @@ describe("when an end stops counting, and counts again", () => {
     async () => {
       // The undo's write-back is a value item of its own over [11-18, 11-25): it covers 11-20 as
       // the write it takes back did (the reference evaluator gives the same). So writing once and
-      // undoing differs from never writing; whether a write-back should cover is open (08 «P3 前»).
+      // undoing differs from never writing; whether a write-back should cover is open (08 «Before P3»).
       const store = await applied([
         BASE,
         A,

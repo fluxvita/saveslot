@@ -223,7 +223,7 @@ describe("a file that is right", () => {
     expect(r.summary.placeholders).toEqual([4]);
   });
   it("with a placeholder a deletion gives a block of its own (its impact summary)", () => {
-    // 03-deletion «由源数据派生出的内容»: the confirmation lists its own summary among its positions,
+    // 03-deletion «Content derived from source data»: the confirmation lists its own summary among its positions,
     // so an export in the grace period holds it as a placeholder of the event it is in.
     const own: NewEvent = {
       ...confirmed(2),

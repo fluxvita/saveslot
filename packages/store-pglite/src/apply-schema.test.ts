@@ -1,6 +1,6 @@
 // apply on PGlite for creating a slot, sources, request keys and pending items (09-event-format
 // §4.5, §5.4–§5.8; 02-architecture §8): a slot's physical tables come only from apply of its
-// compiled definition; and K12 (02-architecture §11 «测试矩阵»): replaying the whole log from an
+// compiled definition; and K12 (02-architecture §11 «The test matrix»): replaying the whole log from an
 // empty storage gives the state applied event by event, table by table, the physical tables'
 // shapes included. Fictional IDs and names.
 

@@ -1,7 +1,7 @@
 // Where a migration's constant `backfill` goes, worked out on the version switched from, for the
 // `schema.switched` that rebuilds the tables (09-event-format §5.5 `backfill_rows/<t>/<f>/<n>`,
-// `backfill/<t>/<f>/<n>`; 08-schema-migration «物理做法»; 07-schema-evolution «确定性转换怎么重放»,
-// «收紧约束»). `apply` fills where these blocks record, never where it would work out itself, so
+// `backfill/<t>/<f>/<n>`; 08-schema-migration «The physical approach»; 07-schema-evolution «How deterministic conversions are replayed»,
+// «Tightening a constraint»). `apply` fills where these blocks record, never where it would work out itself, so
 // they are written once, here, at the build.
 //
 // A field is filled where the row or entity exists and the field, as the new version defines it,
@@ -11,7 +11,7 @@
 //
 // - Event and timeless tables: the rows, by ID ascending, cut into blocks of at most 10,000.
 // - State tables: the stretches, by entity then start, adjacent ones run together. Each block's
-//   `deps` are the contributions giving its two ends (§5.5: 05-time «给出挡点的贡献», both sides,
+//   `deps` are the contributions giving its two ends (§5.5: 05-time «Contributions that give a stop point», both sides,
 //   covered ones too, on this field and on existence; at a value ↔ no value boundary also on the
 //   fields defining "has a value"; not followed through their own `deps`).
 

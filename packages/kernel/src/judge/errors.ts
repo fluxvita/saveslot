@@ -1,7 +1,7 @@
 // Errors of `judge`. The write pipeline maps them to the contract's error codes.
 
 export type JudgeErrorReason =
-  /** `corrected_span` where the field has no value at "now" (05-time «写状态：参数与默认»). */
+  /** `corrected_span` where the field has no value at "now" (05-time «Writing state: parameters and defaults»). */
   | "invalid_argument"
   /** The part taking effect falls where the entity has no value and lacks required fields. */
   | "validation_failed"

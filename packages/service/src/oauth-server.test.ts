@@ -1,5 +1,5 @@
 // The authorization server's tables and its code flow on a real database, on either backend
-// (02-architecture §11 «测试矩阵»; `pnpm test:postgres` runs this file on PostgreSQL): the tables made
+// (02-architecture §11 «The test matrix»; `pnpm test:postgres` runs this file on PostgreSQL): the tables made
 // once; client documents fetched, cached and fetched again; codes issued and redeemed once, with
 // every way a redemption is refused; the connection instance registered only when its code is
 // redeemed; one-time form tokens. Fictional IDs and clients.
@@ -1358,7 +1358,7 @@ describe("where a grant came from", () => {
   );
 });
 
-// What a sign-out voids (02-architecture «退出登录»): by (user, platform session), (user, web login)
+// What a sign-out voids (02-architecture «Signing out»): by (user, platform session), (user, web login)
 // or (user, all), the codes and device codes not yet redeemed are deleted and the user session
 // grants voided with their credentials and refresh tokens; a connection's grant, and anything of
 // another user's or another login's, stay.
@@ -1564,7 +1564,7 @@ describe.runIf(TEST_BACKEND === "postgres")("a code taken while its login signs 
 });
 
 // The sweep against a voiding on a second connection, the voiding held between marking its grant
-// and deleting the grant's credentials (02-architecture §12 «锁的次序»): the sweep locks the grants
+// and deleting the grant's credentials (02-architecture §12 «Lock order»): the sweep locks the grants
 // it is to delete before their credentials, the order a voiding keeps, so the two do not deadlock.
 // PGlite has one connection to a database.
 describe.runIf(TEST_BACKEND === "postgres")("the sweep while a grant is voided", () => {
@@ -1625,7 +1625,7 @@ describe.runIf(TEST_BACKEND === "postgres")("the sweep while a grant is voided",
 });
 
 // A credential of a grant written while a second connection voids that grant, the voiding's
-// transaction held open (02-architecture «写凭证时核授权»): the write waits for it and then sees the
+// transaction held open (02-architecture «The authorization is checked when a credential is written»): the write waits for it and then sees the
 // grant void, so no credential outlives its grant. PGlite has one connection to a database.
 describe.runIf(TEST_BACKEND === "postgres")(
   "a credential written while its grant is voided",
@@ -1687,7 +1687,7 @@ describe.runIf(TEST_BACKEND === "postgres")(
   },
 );
 
-// The upgrade from format 3 (02-architecture §8 «控制面库的升级»): every user session grant voided
+// The upgrade from format 3 (02-architecture §8 «The control database's upgrade»): every user session grant voided
 // with its tokens, a connection's kept, the codes in flight cleared, all counted.
 describe("the OAuth tables upgraded from format 3", () => {
   it(

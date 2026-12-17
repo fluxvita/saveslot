@@ -1,4 +1,4 @@
-// Where a request comes from (02-architecture §5 «身份»): the connection's address unless it is a
+// Where a request comes from (02-architecture §5 «Identity»): the connection's address unless it is a
 // trusted proxy's; then X-Forwarded-For from the right, past the trusted proxies, the leftmost when
 // all are trusted; a client's own header counts for nothing; addresses in one written form.
 // The trusted proxies are single addresses and CIDR ranges: "trusted" is "inside one of them".

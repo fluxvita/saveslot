@@ -1,4 +1,4 @@
-// The entity key index `entity_keys` through a deletion's life (02-architecture §8 «存储格式 v1», the
+// The entity key index `entity_keys` through a deletion's life (02-architecture §8 «Storage format v1», the
 // `entity_keys` row; decisions/table-indexes-format-6.md, its 2026-12-09 revision): its `last_ver` is
 // the entity's ver, a deletion confirmation or cancellation that changed the entity included, and it
 // is set again when one is recorded and when a tombstone erases a stretch of the entity; a tombstone
@@ -316,7 +316,7 @@ describe("entity_keys at states made by hand", () => {
     "a stretch erased from an entity whose confirmation gave it no version: its ver moves to c, and last_ver with it",
     async () => {
       // A row the deletion touched with `sources_changed` and a cell carried over c: the execution
-      // gives it the version c (03-deletion «删除执行时的版本表»). Not reached here through the public
+      // gives it the version c (03-deletion «The version table when a deletion is executed»). Not reached here through the public
       // operations (a second piece of evidence deleted takes the whole write; the same value written
       // again records nothing), so the erasure is made on a written entity directly.
       const dee = ((await w([contact("Dee", "400")], "Dee is at 400")) as Any).ops[0].target
@@ -397,7 +397,7 @@ describe("entity_keys at states made by hand", () => {
           `SELECT v.row_id FROM ${ver} v WHERE ${where} GROUP BY v.row_id HAVING max(${op}) IS NOT NULL`,
         );
         expect(grouped.rows.map((x: Any) => x.row_id)).not.toContain(dee);
-        // Its ver is the deletion (01-objects «版本标记 `ver`»): first.
+        // Its ver is the deletion (01-objects «The version mark ver»): first.
         expect(
           Number(
             (await one(tx, "SELECT last_ver FROM entity_keys WHERE entity_id = $1", [dee]))[

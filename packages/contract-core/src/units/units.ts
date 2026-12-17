@@ -1,4 +1,4 @@
-// The unit vocabulary `units@1` (docs/zh-CN/spec/03-data-model/10-types-and-units.md «单位词表»):
+// The unit vocabulary `units@1` (docs/zh-CN/spec/03-data-model/10-types-and-units.md «Unit vocabulary»):
 // the codes, their dimensions and factors, and the default scales, are the workspace's shared source
 // (`shared/contract-values/units.ts`, built into this package as ../shared/units.ts), so that
 // connector-core writes units exactly as they are here. The written forms, for suggesting a code,
@@ -13,11 +13,11 @@ export const unitOf: (code: string) => CompiledUnit | undefined = vocabulary.uni
 /** Every code of `units@1`. */
 export const unitCodes: () => readonly string[] = vocabulary.unitCodes;
 
-/** The default scale of a quantity field in `unit` (10 «精度与舍入»): a currency's minor unit, else 6. */
+/** The default scale of a quantity field in `unit` (10 «Precision and rounding»): a currency's minor unit, else 6. */
 export const defaultScale: (unit: CompiledUnit) => number = vocabulary.defaultScale;
 
 /**
- * Written forms of the units (10 «单位同义表»), used here only to suggest a code for a unit that is
+ * Written forms of the units (10 «Unit synonym table»), used here only to suggest a code for a unit that is
  * not one. Latin letters compare without case.
  */
 const SPELLINGS: Readonly<Record<string, readonly string[]>> = {
@@ -70,8 +70,8 @@ const SPELLINGS: Readonly<Record<string, readonly string[]>> = {
 const foldLatin = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
 /**
- * Full English spellings, singular, for suggesting a code only (10 «词表外的单位»). Not written
- * forms of `units@1`: a literal hit (10 «单位同义表») does not take them, so adding one changes no
+ * Full English spellings, singular, for suggesting a code only (10 «Units outside the vocabulary»). Not written
+ * forms of `units@1`: a literal hit (10 «Unit synonym table») does not take them, so adding one changes no
  * checker version.
  */
 const SUGGEST_ONLY: Readonly<Record<string, readonly string[]>> = {
@@ -121,7 +121,7 @@ function named(t: string, currencies = true): Set<string> {
 const CANDIDATES_MAX = 3;
 
 /**
- * Codes to suggest for a unit that is not in `units@1` (10 «词表外的单位»): codes equal to it
+ * Codes to suggest for a unit that is not in `units@1` (10 «Units outside the vocabulary»): codes equal to it
  * without case, codes one of whose written forms or full spellings it is; when none, the same for
  * it without a plural `s` or `es` (`kcals`, `kilometers`), currencies' codes left out. Nothing by edit distance: unit codes are
  * short, and one or two letters off is often another unit (`ml` and `mg`). Sorted, at most three;

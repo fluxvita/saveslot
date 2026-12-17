@@ -1,4 +1,4 @@
-// Fixed cases for high impact ① at a value ↔ no value boundary (05-time «高影响写入»): the
+// Fixed cases for high impact ① at a value ↔ no value boundary (05-time «High-impact writes»): the
 // boundary counts only on the fields that define "has a value" (the required fields); other
 // fields are compared only where the entity has a value. Fictional data.
 
@@ -89,7 +89,7 @@ describe("high impact ① at a value ↔ no value boundary", () => {
 });
 
 it("an optional field the filling write did not give is empty, not a hole: no change point", () => {
-  // 05-time «无值区间»: "An optional field that is not carried is empty." #21 revokes [11-01, 11-03);
+  // 05-time «Intervals without a value»: "An optional field that is not carried is empty." #21 revokes [11-01, 11-03);
   // #31 fills it with f2 only; #41 writes 1 from 11-01 on. Undoing #41 writes back 9 there and no
   // value after 11-03. f3 is empty on both sides of 11-03 (it appears in the log, on other days):
   // no change point of f3 is erased, so the undo is not high impact.

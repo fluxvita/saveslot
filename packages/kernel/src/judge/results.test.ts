@@ -389,7 +389,7 @@ describe("a stretch cut where a required field has no value (09 §3.5: the field
   });
 });
 
-describe("a no_value write-back's stretch (09 §5.9 «列哪些»: class 2, deps name it)", () => {
+describe("a no_value write-back's stretch (09 §5.9 «Which to list»: class 2, deps name it)", () => {
   it("restated by the deletion: listed as none, its deps naming the write-back", () => {
     // #15 f3=y from 11-01; #20 f3=x from 10-01 to the next change; #30 undoes #20: a no_value
     // write-back on f3. S15f3 deleted: #20's interval runs on, and the write-back with it.
@@ -440,7 +440,7 @@ describe("a no_value write-back's stretch (09 §5.9 «列哪些»: class 2, deps
   // version 0, opens a conflict; taking the previous writes back "no value" there (#34, as of op 0):
   // a gap of the entity. S1 deleted: #34 is restated (its deps change), still no value on
   // [11-01, 11-03), the same gap. In a replay from empty storage the write-back's interval block is
-  // cleared and the gap is given only by this event's results (09 §5.9 «列哪些», rule 2).
+  // cleared and the gap is given only by this event's results (09 §5.9 «Which to list», rule 2).
   const gapByWriteBack = () => {
     const g = (from: string, to?: string) => ({
       valid: {
@@ -524,7 +524,7 @@ describe("a no_value write-back's stretch (09 §5.9 «列哪些»: class 2, deps
     // [11-05, 11-09) and #30 undoes it: a no_value write-back on f3 there; #40 undoes #15: a
     // no_value write-back on f2, a gap from 11-03. The f3 write-back restated, the f2 one not: not
     // listed, since in a gap apply keeps no_value cells only for the fields that decide "has a
-    // value" (09 §5.9 «列哪些»), and f2's giver there is not restated.
+    // value" (09 §5.9 «Which to list»), and f2's giver there is not restated.
     const undo = (op: number, seen: number, target: number) =>
       ({
         kind: "undo",
@@ -633,7 +633,7 @@ describe("a no_value write-back's stretch (09 §5.9 «列哪些»: class 2, deps
     // #30 (a candidate: it had not seen #20) is in effect once #20's words are deleted, on
     // [11-03, 11-07), all under #70's revoke: every field there is given by the revoke before and
     // after, but apply keeps the revoked existence cell only over a field item in effect, and it
-    // now reaches back to 11-03 (09 §5.9 «列哪些», state tables).
+    // now reaches back to 11-03 (09 §5.9 «Which to list», state tables).
     const ops: Op[] = [
       w(10, 0, { f2: "1", f3: "a" }, { from: "11-05", ack: true }),
       w(20, 10, { f3: "b" }, { from: "11-05", to: "11-09" }),
@@ -709,7 +709,7 @@ describe("a no_value write-back's stretch (09 §5.9 «列哪些»: class 2, deps
   it("an entity there neither before nor after, a field's giver gone: listed", () => {
     // #10 gives f2 (required) and a pending deletion takes it: no value anywhere. This deletion
     // takes #20, the only giver of f3 on [11-07, 11-09). Apply stores no cell for f3 there, but the
-    // field's giver changed (09 §5.9 «列哪些»: the exemption for a row there neither before nor
+    // field's giver changed (09 §5.9 «Which to list»: the exemption for a row there neither before nor
     // after is an event or timeless table's only).
     const ops: Op[] = [
       w(10, 0, { f2: "1" }, { ack: true }),
@@ -725,7 +725,7 @@ describe("a no_value write-back's stretch (09 §5.9 «列哪些»: class 2, deps
     // #20 revokes the entity everywhere; #50 writes f2 on [11-03, 11-09) and #53 undoes it, a
     // write-back that only registers. S3, the words of #50 and #60, deleted: the write-back is
     // restated as dropped. Apply's cells stay the same, but such a restatement lists the entity
-    // (09 §5.9 «列哪些»: an uncovered write-back restated).
+    // (09 §5.9 «Which to list»: an uncovered write-back restated).
     const ops: Op[] = [
       w(10, 0, { f2: "1" }, { ack: true }),
       { kind: "revoke", op: 20, event: 21, seen: 10 } as Op,
@@ -957,7 +957,7 @@ describe("a stretch that becomes a gap, every field's stretches as they were", (
   // candidate (it met the revoke); #40 (seen #20) writes f2=1 from 11-01 to the next change,
   // filling the gap. Deleting S30 and S40 leaves [11-01, 11-07) a gap again: no field's stretch
   // changed where there still is one, but the entity differs, so it is listed and the gap given
-  // with `existence` (09 §5.9 «列哪些»).
+  // with `existence` (09 §5.9 «Which to list»).
   const ops: Op[] = [
     w(10, 0, { f2: "1", f3: "a" }),
     {

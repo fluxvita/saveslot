@@ -1,5 +1,5 @@
 // The kernel's indexes on a base table, from its compiled definition (02-architecture §8
-// «内核按 schema 建的索引»): which indexes, their definitions, their names.
+// «The kernel's indexes from the schema»): which indexes, their definitions, their names.
 
 import { createHash } from "node:crypto";
 import type { CompiledBaseTable } from "@fluxvita/saveslot-contract-core";

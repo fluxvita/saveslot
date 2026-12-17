@@ -2,7 +2,7 @@
 // and their parts in schema-core).
 // The allowed edges below are the whole rule set: anything not listed is forbidden.
 //
-// `reference` is the reference evaluator (§11 «测试矩阵»): a test oracle that must not depend on
+// `reference` is the reference evaluator (§11 «The test matrix»): a test oracle that must not depend on
 // the kernel's judging code. It may import only contract-core, and only test files may import it.
 
 /** Package → workspace packages it may import (§11 table "依赖" column). */
@@ -26,7 +26,7 @@ const PACKAGE_DEPS = {
   cli: ["client"],
   saveslot: ["cli", "daemon"],
   reference: ["contract-core"],
-  // The backend tests open their stores with: either of the two (§11 «测试矩阵»).
+  // The backend tests open their stores with: either of the two (§11 «The test matrix»).
   "test-backend": ["kernel", "store-pglite", "store-postgres"],
   // The TypeScript connector SDK is a caller of the service over HTTP, like a script: it imports no package.
   "connector-ts": [],
@@ -240,7 +240,7 @@ module.exports = {
     ...kernelSchemaCoreRules,
     {
       name: "test-only-package",
-      comment: `Only test files may import ${TEST_ONLY_PACKAGES.join(", ")} (§11 «测试矩阵»)`,
+      comment: `Only test files may import ${TEST_ONLY_PACKAGES.join(", ")} (§11 «The test matrix»)`,
       severity: "error",
       from: {
         path: "^packages/",

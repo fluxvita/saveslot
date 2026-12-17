@@ -1,4 +1,4 @@
-// Writing a ref field on PGlite (03-data-model/04-write-and-read «写入 ref 字段时»; «判定顺序» step 5;
+// Writing a ref field on PGlite (03-data-model/04-write-and-read «When a ref field is written»; «The order of judgement» step 5;
 // 04-contract `resolve`): the target must exist, be in the table the field names, not be revoked,
 // and, an entity, have a value over some stretch. Only what the write gives and takes effect is
 // checked; a corroboration, a candidate, an awaiting write are not, a decision taking one is.
@@ -210,7 +210,7 @@ const pay = (set: Record<string, unknown>) =>
   send({ sv: 1, ops: [{ intent: "insert", table: "payments", set: { memo: "m", ...set } }] });
 /**
  * A revoke carried out: one still referred to awaits confirmation (high impact ②, 05-time
- * «高影响写入»), confirmed here so that the target is revoked for the cases below.
+ * «High-impact writes»), confirmed here so that the target is revoked for the cases below.
  */
 async function carriedOut(r: Receipt & Record<string, unknown>) {
   const item = (r.pending ?? []).find((p) => p.type === "awaiting_confirmation");
@@ -263,7 +263,7 @@ beforeEach(async () => {
   });
 }, T);
 
-describe("a write's ref fields (04-write-and-read «写入 ref 字段时»)", () => {
+describe("a write's ref fields (04-write-and-read «When a ref field is written»)", () => {
   it(
     "a target that is there: written; null is not checked",
     async () => {

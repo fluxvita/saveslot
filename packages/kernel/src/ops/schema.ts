@@ -70,7 +70,7 @@ export interface SchemaDraftReceipt {
 
 /**
  * Whether the caller may create a slot: only one whose slot range is all slots (04-contract §10
- * `schema_draft`, «新建 slot»). The point where the service layer's scopes plug in later.
+ * `schema_draft`, «Creating a new slot»). The point where the service layer's scopes plug in later.
  */
 export function mayCreateSlot(visibility: Visibility): boolean {
   return visibility.kind === "all";

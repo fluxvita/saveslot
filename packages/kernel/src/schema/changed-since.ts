@@ -1,9 +1,9 @@
 // What changed incompatibly for old writes since a version (03-data-model/07-schema-evolution.md
-// «原则» 4; 04-contract §2 «什么算读到 sv»; 04-contract-types `schema_incompatible`): read off the
+// «Principles» 4; 04-contract §2 «What counts as having read sv»; 04-contract-types `schema_incompatible`): read off the
 // `changes` each switched version's `schema.compiled` recorded, never compiled again (09 §5.5: a
 // replay reads the recorded judgement). A change with `compatible_with_old_writes: false` on a field
 // refuses old writes to that field; one on a table (`drop_table`) refuses them to the whole table,
-// `"*"`, and so does a change made on a table never written (07 «从未被写入的表上改结构»: the table
+// `"*"`, and so does a change made on a table never written (07 «Restructuring a table that was never written»: the table
 // was restructured as a whole, a write's fields are not read by the earlier definition one by one).
 // Versions given up or still pending count for nothing.
 

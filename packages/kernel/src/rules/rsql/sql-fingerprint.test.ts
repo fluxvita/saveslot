@@ -1,4 +1,4 @@
-// The structural fingerprint of a `sql` query (./sql-fingerprint.ts; 04-write-and-read «读取记录里记什么形状»),
+// The structural fingerprint of a `sql` query (./sql-fingerprint.ts; 04-write-and-read «What shape a read record keeps»),
 // offline: names are IDs, constants and parameters are placeholders, an IN list is one, and nothing of
 // the caller's spelling is in it; what the reading depends on is.
 
@@ -69,7 +69,7 @@ describe("what the fingerprint is", () => {
   });
 });
 
-describe("what `sql` reads in a time zone (11 «时间»)", () => {
+describe("what `sql` reads in a time zone (11 «Time»)", () => {
   it("keeps the comparison as written, the values the call fixes as placeholders", () => {
     expect(fp("SELECT laps FROM runs WHERE started >= '2026-12-01'")).toBe(
       `SELECT "t1"."f6" FROM "sl_health"."t1" AS "t1" WHERE ("t1"."f8" >= $1)`,

@@ -1,4 +1,4 @@
-// The deletion registry reconciled with the log (03-deletion «删除登记：恢复备份不让删除复活», the
+// The deletion registry reconciled with the log (03-deletion «The deletion register: restoring a backup does not bring deletions back», the
 // second table), row by row, on a real store and a file anchor: `reconcileDeletionRegistry` corrects
 // the registry to the log, and a combination normal running cannot reach corrects nothing and names
 // each such deletion with both states. What the log says of a deletion is the `deletions` table
@@ -190,7 +190,7 @@ describe("a combination normal running cannot reach: nothing corrected, each one
   );
 });
 
-describe('the "absent at restore" mark (03-deletion «恢复时不在日志里»)', () => {
+describe('the "absent at restore" mark (03-deletion «Absent at restore»)', () => {
   /** A restore of the tenant as it is: its `tenant.restored` in the log; gives its count. */
   async function restored(): Promise<number> {
     const r = await restoreTenant({

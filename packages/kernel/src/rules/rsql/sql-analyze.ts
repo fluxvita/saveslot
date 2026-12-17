@@ -1,6 +1,6 @@
-// Steps 5 and 6 of 11-restricted-sql.md «处理步骤» for `sql` queries (S): names resolved against the
-// slots and tables the caller can see («名字»), `*` expanded to the visible fields, and types and
-// units inferred and checked («类型»), down to the type and unit of each output column.
+// Steps 5 and 6 of 11-restricted-sql.md «Processing steps» for `sql` queries (S): names resolved against the
+// slots and tables the caller can see («Names»), `*` expanded to the visible fields, and types and
+// units inferred and checked («Types»), down to the type and unit of each output column.
 //
 // Names resolve only against what the caller is given: the visible slots with their visible tables.
 // A name that is no table of those, for whatever reason (it does not exist, is not visible, is a
@@ -57,7 +57,7 @@ export type { ResolvedColumn, ResolvedTable, Rewrite };
 
 import type { SqlType } from "./whitelist.ts";
 
-/** ASCII case folding: names are unique without ASCII case (11 «名字 · 大小写与引号»). */
+/** ASCII case folding: names are unique without ASCII case (11 «Names · Case and quotes»). */
 const fold = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
 // --- what the caller gives ----------------------------------------------------------------------
@@ -75,7 +75,7 @@ export interface FormerNames {
 /**
  * A slot the caller can see, as `visibleSlots()` (../../read/slots.ts) gives it, with the tables it
  * can see in it: derived tables are in `tables`; whether one is visible follows from its
- * dependencies (11 «名字 · 可见范围»).
+ * dependencies (11 «Names · Visible range»).
  */
 export interface SqlSlot {
   readonly slot: string;
@@ -83,7 +83,7 @@ export interface SqlSlot {
   readonly timezone: string;
   readonly sv: number;
   readonly tables: readonly CompiledTable[];
-  /** Old names that still resolve (11 «名字»: the last 10 schema versions). */
+  /** Old names that still resolve (11 «Names»: the last 10 schema versions). */
   readonly formerNames?: FormerNames;
 }
 
@@ -141,7 +141,7 @@ export interface SqlAnalysis {
   /** The integer sums of `query` that the executed text casts to bigint (an overflow is a runtime failure). */
   readonly widened: ReadonlySet<Expr>;
   /**
-   * The expressions read as another form (11 «时间»), outermost first in the text, each reported to
+   * The expressions read as another form (11 «Time»), outermost first in the text, each reported to
    * the caller: `from` and `line` are set by the front end (./sql.ts), which has the text.
    */
   readonly rewrites: readonly SqlRewrite[];
@@ -312,7 +312,7 @@ class SqlAnalyzer extends ExprTyper {
     return this.zoneAt;
   }
 
-  /** A zoned date-time column of a slot's table by its slot time zone (11 «时间»). */
+  /** A zoned date-time column of a slot's table by its slot time zone (11 «Time»). */
   protected override zonedColumn(
     e: Expr | undefined,
   ): { zone: string } | "slotless" | "other" | undefined {
@@ -382,7 +382,7 @@ class SqlAnalyzer extends ExprTyper {
 
   /**
    * A derived table that is computed when read has its rule put in its place as a subquery (11
-   * «处理步骤» 7), and the references of that rule count too (11 «代价»): the limit is checked here,
+   * «Processing steps» 7), and the references of that rule count too (11 «Cost»): the limit is checked here,
    * before anything is expanded.
    */
   #expand(slot: SqlSlot, table: CompiledTable, loc: number): void {
@@ -587,7 +587,7 @@ class SqlAnalyzer extends ExprTyper {
       );
     // A qualified name is looked for in the innermost scope that has that qualifier, and only there:
     // PostgreSQL fixes the table by its name first, and without the column in it reads `q.f` as the
-    // function `f(q)`; it does not go on outwards (11 «名字»).
+    // function `f(q)`; it does not go on outwards (11 «Names»).
     let only: Scope | undefined;
     if (parts.length > 1) {
       const qual = parts.length === 2 ? parts[0] : parts[1];
@@ -655,7 +655,7 @@ class SqlAnalyzer extends ExprTyper {
         if (hits.length > 1) ambiguous();
         // A FROM item of this scope has an output column no name can reach (no AS): a name not found
         // here may have meant it, and PostgreSQL would bind it here, not outside. The two must not
-        // differ, so the search stops (11 «名字»).
+        // differ, so the search stops (11 «Names»).
         if (
           hits.length === 0 &&
           parts.length === 1 &&
@@ -738,7 +738,7 @@ class SqlAnalyzer extends ExprTyper {
   }
 
   #cte(c: Cte, frame: Map<string, CteInfo>, outer: Scope | undefined): void {
-    // Names are unique without ASCII case (11 «名字»): two CTEs of one WITH cannot share one.
+    // Names are unique without ASCII case (11 «Names»): two CTEs of one WITH cannot share one.
     if (frame.has(fold(c.name))) {
       reject(
         "rule_sql_rejected",
@@ -916,7 +916,7 @@ class SqlAnalyzer extends ExprTyper {
   /**
    * An output column is named for a query outside it only by AS or by being a plain column; every
    * other output (a function, a CASE, a subquery…) has no name another query can use, whatever the
-   * database would call it: the two would have to agree on it (11 «名字»).
+   * database would call it: the two would have to agree on it (11 «Names»).
    */
   #anon(t: Target): boolean {
     if (t.name !== undefined) return false;
@@ -1034,7 +1034,7 @@ class SqlAnalyzer extends ExprTyper {
       return e;
     }
     // A bare name is a column of this level's input, else an output column's name; it is not looked
-    // for outside (11 «名字»).
+    // for outside (11 «Names»).
     if (g.k === "col" && g.parts.length === 1) {
       const name = fold(g.parts[0] ?? "");
       const here = this.#scope;
@@ -1321,7 +1321,7 @@ class SqlAnalyzer extends ExprTyper {
 
   #timeClause(c: TimeClause, table: CompiledTable, ref: TableRef): void {
     // An event linked table: `FROM … TO …` is the range asked of its provider (04-contract
-    // «读外部只读表»); `AS OF` names a point no event is at, and a timeless one has no time.
+    // «Reading linked tables»); `AS OF` names a point no event is at, and a timeless one has no time.
     if (table.kind === "linked" && table.time.type === "event") {
       if (c.k !== "during")
         reject(
@@ -1723,11 +1723,11 @@ function outTy(t: Ty): Ty {
 
 /**
  * The tables of a slot the caller can see: the tables it names, with a derived table only if
- * everything it depends on is visible too (11 «名字 · 可见范围»).
+ * everything it depends on is visible too (11 «Names · Visible range»).
  */
 function visibleOf(s: SqlSlot): readonly CompiledTable[] {
   // A linked table is read like a base table: its rows come from its provider (04-contract
-  // «读外部只读表»).
+  // «Reading linked tables»).
   const ids = new Set(
     s.tables.filter((t) => t.kind === "base" || t.kind === "linked").map((t) => t.id as string),
   );
@@ -1822,7 +1822,7 @@ export function analyzeQuery(input: AnalyzeQueryInput): SqlAnalysis {
       );
     }
   }
-  // saveslot_today() needs one time zone to take the day in (11 «时间»).
+  // saveslot_today() needs one time zone to take the day in (11 «Time»).
   const [firstToday] = a.todayLocs;
   if (firstToday !== undefined) {
     const zones = new Set([...a.slotsRead.values()].map((s) => s.timezone));

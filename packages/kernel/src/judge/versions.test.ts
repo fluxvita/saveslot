@@ -1,4 +1,4 @@
-// Direct unit tests of `givesVersion` and `cellsOf` (02-architecture §8 «版本表»; 04-contract §2
+// Direct unit tests of `givesVersion` and `cellsOf` (02-architecture §8 «version table»; 04-contract §2
 // `ver`): each edge case where what is read stays the same (or has no value) while a version-table
 // cell either changes or stays as it was.
 

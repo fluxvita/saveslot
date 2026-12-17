@@ -1,6 +1,6 @@
 // The write receipt (docs/zh-CN/spec/04-contract-types.md §5.1 `WriteResult`), built from the
 // operation's events in the log. A fresh write and an idempotent replay build it the same way, so
-// the replay gives what the write gave (04-write-and-read «重发时返回什么»).
+// the replay gives what the write gave (04-write-and-read «What is returned on a resend»).
 //
 // Given here: the status, `sv`, `seq`, each op's target, intent, `ver` (the row's version as of the
 // operation), created entity, per-field result codes with the value written and, for a candidate
@@ -518,7 +518,7 @@ export interface WriteReceipt {
     readonly pending: number;
     readonly skipped?: number;
   };
-  /** A replay's parts the log cannot give back (04-contract §14 «重放返回什么»). */
+  /** A replay's parts the log cannot give back (04-contract §14 «What a replay returns»). */
   readonly omitted?: readonly (
     | "existing_keys"
     | "derived_values"
@@ -526,7 +526,7 @@ export interface WriteReceipt {
     | "deleted_content"
   )[];
   /**
-   * A replay whose original write a pending deletion lists (03-deletion «宽限期内重发»): nothing
+   * A replay whose original write a pending deletion lists (03-deletion «Resending during the grace period»): nothing
    * written again, nothing of it given back.
    */
   readonly original_deleted?: { readonly deletion: ItemId };
@@ -615,13 +615,13 @@ interface RawValid {
 }
 
 /**
- * A state-table op's `resolved` (04-contract §4 «next_change 逐字段解析»), from the log: how the
+ * A state-table op's `resolved` (04-contract §4 «next_change is resolved per field»), from the log: how the
  * interval was given (the head's raw `valid`), what each field's items came to (their spans, as a
  * whole), the stretch at the end (a default end, or a given one with something recorded after it;
  * the row right after the operation), and the stretches
  * without a value the write filled: where the entity had none right before this op under an
  * applied part, however it came to have none (before its first stretch, after an explicit end, a
- * revoke's hole; 05-time «无值区间»). "Right before this op" is the row rebuilt from its events
+ * revoke's hole; 05-time «Intervals without a value»). "Right before this op" is the row rebuilt from its events
  * before this op's `write.base`: the earlier ops of the same request count as applied, which the
  * version table cannot tell (it keeps the row as the whole operation left it). An entity this op
  * created had none to fill: no `filled`. None for a field without items
@@ -729,7 +729,7 @@ async function resolvedOf(
 }
 
 /**
- * Where a state entity has a value (05-time «无值区间») right before the event `seq`: the row
+ * Where a state entity has a value (05-time «Intervals without a value») right before the event `seq`: the row
  * rebuilt from its events before it, as a write rebuilds it to judge (`loadRow`). Only where each
  * piece has a value is used, which converting the records between versions does not change, so
  * the version they are read in (the table's here, a replay's included) does not matter.
@@ -759,7 +759,7 @@ async function valuedBeforeSeq(
   return canonical(state.pieces().filter((p) => state.hasValue(p, EVERYTHING)));
 }
 
-/** The row's version (01-objects «版本标记») as of operation `op`. */
+/** The row's version (01-objects «Version mark») as of operation `op`. */
 async function versAsOf(
   tx: ReadTx,
   table: CompiledBaseTable,
@@ -842,9 +842,9 @@ export async function readReceipt(
       : head?.["request"]
   ) as { sv: number; op_count: number } | undefined;
   if (head === undefined || request === undefined) return undefined;
-  // A replay is the receipt as it was (04-contract §14 «重放返回什么»): read in the definition in
+  // A replay is the receipt as it was (04-contract §14 «What a replay returns»): read in the definition in
   // effect at its operation, named by its request's version, as the first one was, though a switch
-  // since rebuilt a table (05-time «返回契约»).
+  // since rebuilt a table (05-time «The return contract»).
   const compiled = o.replayed
     ? await asAtOperation(tx, o.compiled.slot, op, request.sv)
     : o.compiled;
@@ -953,7 +953,7 @@ export async function readReceipt(
     const fields = new Map<string, FieldResult | StatePart[]>();
     const rowVer = verOf.get(`${t.table}/${rowId}`);
     // The op carried (or was given) a version that was not the row's current one when it was
-    // written: what of it applied met no conflict, and is merged (04-contract §5.4 «判定与回执»,
+    // written: what of it applied met no conflict, and is merged (04-contract §5.4 «Judgement and the receipt»,
     // 「applied」). "Current" is what the write recorded (09 §5.2 `ver.current`), judged once
     // there; only an explicit or fallback version is ever marked. Not for a revert, whose later
     // writes are judged otherwise, nor a decision's write (no ver).
@@ -964,7 +964,7 @@ export async function readReceipt(
       head[`ops/${i}/revert`] === undefined;
     // The row's cells as this request left them, for who gave what a candidate met (as the item's
     // details read them, ../pending/cells.ts; the same moment as `effective`, `current_ver` and the
-    // item's contents, 01-objects «不过期»): read once, and only when the op has a candidate.
+    // item's contents, 01-objects «No expiry»): read once, and only when the op has a candidate.
     const before =
       base !== undefined &&
       Object.values(base.blocks).some((b) => (b as { status?: string })?.status === "candidate")
@@ -1187,7 +1187,7 @@ export async function readReceipt(
     const key = t.by_entity_key ? await keyOf(tx, table, rowId as EntityId) : undefined;
     // A write by external key: what it came to (04-contract §5.4):
     // created, or updated when some field took effect (applied or corroborated), else pending.
-    // Any row holding an external key gives it (04-contract §1 «行»: with its ID, its key), as it
+    // Any row holding an external key gives it (04-contract §1 «Row»: with its ID, its key), as it
     // was at this operation: a replay's receipt is the first one again (04-contract §14).
     const externalKey = isState ? undefined : await externalKeyOf(tx, table, rowId, op);
     const outcome = !t.by_external_key
@@ -1327,7 +1327,7 @@ export async function readReceipt(
 
 /**
  * The receipt of a repeated request whose original write a pending deletion lists (03-data-model/
- * 03-deletion «宽限期内重发»; 04-contract §14 «重放返回什么»): the operation number and the schema
+ * 03-deletion «Resending during the grace period»; 04-contract §14 «What a replay returns»): the operation number and the schema
  * version it was written with (its head's `request`, metadata), `replayed`, and the deletion;
  * nothing of the write's content, its rows or its items (`omitted`: `deleted_content`).
  */
@@ -1409,7 +1409,7 @@ export async function externalKeyOf(
     const first = since.rows[0]?.v;
     if (first === null || first === undefined || Number(first) > asOf) return undefined;
   }
-  // The entry the row holds, or the one it yielded (04-write-and-read «持有者怎么定»), in one read.
+  // The entry the row holds, or the one it yielded (04-write-and-read «How the holder is decided»), in one read.
   const r = await tx.query<{ key_values: string; holder_row: string }>(
     "SELECT key_values, holder_row FROM external_keys WHERE table_id = $1 AND (holder_row = $2 OR yielded_row = $2)",
     [table.id, row],

@@ -1,5 +1,5 @@
 // The pure parts of `catalog`'s `list` hints and of `lookup`'s `text` values (04-contract §10
-// `catalog` «`list` 档的提示», `lookup`): the order of magnitude of rows at each boundary, and a
+// `catalog` «Hints at the list level», `lookup`): the order of magnitude of rows at each boundary, and a
 // value matching only when it appears whole in the words.
 
 import { describe, expect, it } from "vitest";

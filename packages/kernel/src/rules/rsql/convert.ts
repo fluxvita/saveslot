@@ -1,4 +1,4 @@
-// Step 4 of 11-restricted-sql.md «处理步骤» for derived rules: walks libpg_query's parse tree and
+// Step 4 of 11-restricted-sql.md «Processing steps» for derived rules: walks libpg_query's parse tree and
 // turns it into the rule's structured form (./ir.ts), refusing whatever is not in the whitelist.
 //
 // "Refuse what is not known" is this walker's own guarantee, not the parser's: every node is
@@ -53,7 +53,7 @@ import {
 type J = Record<string, unknown>;
 const isObj = (v: unknown): v is J => v !== null && typeof v === "object" && !Array.isArray(v);
 
-/** 11 «代价»: limits checked on the tree. */
+/** 11 «Cost»: limits checked on the tree. */
 export const LIMITS = {
   textBytes: 16 * 1024,
   nodes: 2000,
@@ -113,7 +113,7 @@ const INT64_MAX = 2n ** 63n - 1n;
 
 /** What the caller's text had beside the parse tree: the time clauses taken out of it by name position. */
 export interface ConvertOptions {
-  /** `FOR VALID_TIME` clauses by the byte offset of the table name they follow (11 «处理步骤» 2). */
+  /** `FOR VALID_TIME` clauses by the byte offset of the table name they follow (11 «Processing steps» 2). */
   readonly timeClauses?: ReadonlyMap<number, TimeClause>;
   /**
    * String literals are put into NFC, as stored text is (11 «Determinism» 3). Not for the bound text
@@ -128,12 +128,12 @@ export interface QueryFacts {
   readonly params: ReadonlyMap<number, number>;
   /** Time clauses not attached to a table reference (by name offset). */
   readonly unattached: readonly number[];
-  /** The table references written in the text (11 «代价»: the count is of references, not of tables). */
+  /** The table references written in the text (11 «Cost»: the count is of references, not of tables). */
   readonly tableRefs: number;
   /**
    * The calls of saveslot_now() and saveslot_today() the caller wrote in another spelling (`now()`,
    * `CURRENT_TIMESTAMP`, `CURRENT_DATE`), by node: each is reported as read in place of what was
-   * written (11 «时间»).
+   * written (11 «Time»).
    */
   readonly spelled: ReadonlyMap<Expr, string>;
 }
@@ -200,7 +200,7 @@ class Walker {
    * A name the caller writes (a column, an alias, a CTE, a window, a table). In S it is folded to
    * lower case here, so the analyzer and the printed text agree: PostgreSQL compares quoted names
    * exactly, the analyzer by ASCII case-folding, and one spelling for both is what makes them the same
-   * (11 «名字»: caller-chosen names are case-insensitive too).
+   * (11 «Names»: caller-chosen names are case-insensitive too).
    */
   id(b: J, key: string, loc: number | undefined): string {
     const v = this.str(b, key, loc);
@@ -350,7 +350,7 @@ class Walker {
         return this.#func(b, loc);
       case "SQLValueFunction": {
         // `sql` reads CURRENT_DATE and CURRENT_TIMESTAMP as saveslot_today() and saveslot_now()
-        // (11 «时间»); the rest of these, and a precision, are refused.
+        // (11 «Time»); the rest of these, and a precision, are refused.
         const op = b["op"];
         if (this.#c === "S" && (op === "SVFOP_CURRENT_DATE" || op === "SVFOP_CURRENT_TIMESTAMP")) {
           this.only(b, ["op", "typmod", "location"], loc, t);
@@ -480,7 +480,7 @@ class Walker {
         ) {
           return this.no(loc, "numeric other than numeric or numeric(p, s) with 0 ≤ s ≤ p ≤ 1000");
         }
-        // Scales are 0–12 (10 «精度与舍入»).
+        // Scales are 0–12 (10 «Precision and rounding»).
         if (s > 12)
           return reject("rule_sql_rejected", "type", loc, `numeric(${p}, ${s}): a scale above 12`);
         return { t: "numeric", precision: p, scale: s };
@@ -511,7 +511,7 @@ class Walker {
           "a cast to timestamptz",
         );
       case "interval": {
-        // S: a constant interval (11 «类型»); the analysis checks the string and where it stands.
+        // S: a constant interval (11 «Types»); the analysis checks the string and where it stands.
         if (this.#c !== "S")
           return reject(
             "rule_sql_rejected",
@@ -799,7 +799,7 @@ class Walker {
     }
     const fn = FUNCS.get(name);
     if (fn !== undefined && this.#admits(fn)) {
-      // `now()` is read as saveslot_now() (S, 11 «时间»).
+      // `now()` is read as saveslot_now() (S, 11 «Time»).
       if (fn.name === "now") {
         const e: Expr = { k: "func", name: "saveslot_now", args, loc: at };
         this.#spelled.set(e, "now");
@@ -912,7 +912,7 @@ class Walker {
     });
   }
 
-  /** LIMIT or OFFSET: a constant or `$n` (11 «语句形状»); the analysis checks its type. */
+  /** LIMIT or OFFSET: a constant or `$n` (11 «Statement shape»); the analysis checks its type. */
   #limitValue(v: unknown, loc: number | undefined): Expr {
     const e = this.expr(v, loc);
     if (
@@ -1636,7 +1636,7 @@ class Walker {
 const locOf = (b: J): number | undefined =>
   typeof b["location"] === "number" && b["location"] >= 0 ? b["location"] : undefined;
 
-/** The aggregates that can be used as window functions (11 «窗口函数»). */
+/** The aggregates that can be used as window functions (11 «Window functions»). */
 const WINDOW_AGGREGATES: ReadonlySet<string> = new Set(["count", "sum", "avg", "min", "max"]);
 
 /** PostgreSQL's `frameOptions` bits (nodes/parsenodes.h FRAMEOPTION_*). */

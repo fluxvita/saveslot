@@ -1,5 +1,5 @@
 // `schema`'s part (docs/zh-CN/spec/02-architecture.md §4): the schema document that creates a slot
-// (07-schema-evolution «schema 文档格式»). Imported as `@fluxvita/saveslot-schema-core/schema`.
+// (07-schema-evolution «Schema document format»). Imported as `@fluxvita/saveslot-schema-core/schema`.
 
 // One folding of names (../fold.ts), for the modules that reach it through `schema`.
 export { fold } from "../fold.ts";

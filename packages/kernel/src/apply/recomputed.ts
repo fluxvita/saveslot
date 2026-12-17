@@ -14,7 +14,7 @@ import type { RecomputedPartition } from "../rules/index.ts";
 /**
  * The partition given for the event's partition when it may be taken in place of recomputing: of
  * the event's derived table, rule, rule version and group key (JCS), for a rule that reads no
- * derived table. A rule may read a derived table of its slot (11-restricted-sql «派生规则»,
+ * derived table. A rule may read a derived table of its slot (11-restricted-sql «Derivation rule»,
  * refreshed in topological order): it would read one the derived writes before this one changed,
  * after refresh computed it. This version's refresh refuses such a rule; this does not count on it.
  */

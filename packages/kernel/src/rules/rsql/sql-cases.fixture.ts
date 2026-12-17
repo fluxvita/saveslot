@@ -1,4 +1,4 @@
-// The manual list of the `sql` front end (11-restricted-sql.md «怎么测», experiment 2): every
+// The manual list of the `sql` front end (11-restricted-sql.md «How it is tested», experiment 2): every
 // refusal the spec names, with the outcome each must get. The fixed tests (./sql.test.ts) run each
 // as written; the mutation tests (./sql.prop.test.ts) put each in other places and spellings and
 // require the same outcome.
@@ -24,7 +24,7 @@ const c = (where: Case["where"], want: string, sql: string, params?: readonly un
   ...(params !== undefined ? { params } : {}),
 });
 
-/** Not one SELECT at all (11 «语句形状 · 整条报 `not_select` 的»). */
+/** Not one SELECT at all (11 «Statement shape · What reports not_select as a whole»). */
 export const NOT_SELECT: readonly Case[] = [
   "INSERT INTO runs (laps) VALUES (1)",
   "UPDATE runs SET laps = 1",
@@ -82,7 +82,7 @@ export const NOT_SELECT: readonly Case[] = [
 ].map((s) => c("stmt", `${SR}/not_select`, s));
 
 /**
- * Refused inside a SELECT as a node or a form of one (11 «语句形状 · `SELECT` 之内报 `node` 的»).
+ * Refused inside a SELECT as a node or a form of one (11 «Statement shape · What reports node inside a SELECT»).
  */
 export const NODE_STMT: readonly Case[] = [
   c("stmt", `${SR}/node`, "SELECT 1 INTO x"),
@@ -155,7 +155,7 @@ export const NODE_STMT: readonly Case[] = [
   c("select", `${SR}/node`, "SELECT 1 FROM runs x (a, b, c, d, e, f, g, h, i, j, k, l, m)"),
 ];
 
-/** Expressions refused as nodes (11 «语句形状», «白名单 · 语法树节点»). */
+/** Expressions refused as nodes (11 «Statement shape», «The allowlist · Syntax tree nodes»). */
 export const NODE_EXPR: readonly Case[] = [
   "ARRAY[laps]",
   "ROW(laps, 1)",
@@ -199,7 +199,7 @@ export const NODE_EXPR: readonly Case[] = [
   "feeling IS DOCUMENT",
 ].map((s) => c("expr", `${SR}/node`, s));
 
-/** Expressions refused as functions, operators or casts (11 «确定性» 1–4 and the tables). */
+/** Expressions refused as functions, operators or casts (11 «Determinism» 1–4 and the tables). */
 export const FUNCTION_EXPR: readonly Case[] = [
   "now(1)",
   "random()",
@@ -344,7 +344,7 @@ export const FUNCTION_EXPR: readonly Case[] = [
   "feeling LIKE 'a' ESCAPE 'ab'",
 ].map((s) => c("expr", `${SR}/function`, s));
 
-/** Types and units that do not fit (11 «类型», «单位»). */
+/** Types and units that do not fit (11 «Types», «Units»). */
 export const TYPE_EXPR: readonly Case[] = [
   "distance + uphill",
   "distance > uphill",
@@ -377,7 +377,7 @@ export const TYPE_EXPR: readonly Case[] = [
   "CASE laps WHEN feeling THEN 1 END",
 ].map((s) => c("expr", `${SR}/type`, s));
 
-/** Tables and names that do not resolve, in the shapes a caller can reach for (11 «名字»). */
+/** Tables and names that do not resolve, in the shapes a caller can reach for (11 «Names»). */
 export const NAME_STMT: readonly Case[] = [
   "SELECT * FROM pg_class",
   "SELECT * FROM pg_catalog.pg_class",
@@ -428,7 +428,7 @@ export const NAME_STMT: readonly Case[] = [
   "SELECT 1 FROM runs a JOIN shoes b USING (laps)",
 ].map((s) => c("stmt", `${SR}/unknown_name`, s));
 
-/** `FOR SYSTEM_TIME`: record time is not in SQL (11 «时间»). */
+/** `FOR SYSTEM_TIME`: record time is not in SQL (11 «Time»). */
 export const SYSTEM_TIME: readonly Case[] = [
   "SELECT laps FROM runs FOR SYSTEM_TIME AS OF '2026-01-01'",
   "SELECT laps FROM runs FOR SYSTEM_TIME FROM '2026-01-01' TO '2026-02-01'",
@@ -511,7 +511,7 @@ export const TIME_CLAUSE: readonly Case[] = [
 
 /**
  * A zoned date-time with no slot time zone of its own (a subquery's output, a USING column) compared
- * with a date: not read in a zone (11 «时间»).
+ * with a date: not read in a zone (11 «Time»).
  */
 export const ZONED_STMT: readonly Case[] = [
   c(

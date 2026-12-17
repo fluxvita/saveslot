@@ -1,4 +1,4 @@
-// When the residue clean-up runs (02-architecture §7 «物理删除按时执行»): after an execution of due
+// When the residue clean-up runs (02-architecture §7 «Physical erasure on time»): after an execution of due
 // deletions that put tombstones, again at `nextAt` until done, one run per tenant at a time, and
 // none once going down. The backend's outcome is stood in for: what it does is its own tests'.
 

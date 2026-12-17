@@ -1,10 +1,10 @@
-// Duplicate keys (docs/zh-CN/spec/03-data-model/04-write-and-read.md «疑似重复»; 09-event-format.md
+// Duplicate keys (docs/zh-CN/spec/03-data-model/04-write-and-read.md «Suspected duplicates»; 09-event-format.md
 // §5.7 `duplicate`): a row created and in effect is compared, once, with the table's other rows.
 //
 // - Which tables: event and timeless tables declaring `duplicate_keys` (one or more groups).
 // - With what: the rows of the table now, not revoked, as in effect, the request's earlier ops
 //   included. Candidates and proposals are not values in effect, so they are not compared.
-// - A match: every field of a group the same value (10-types-and-units «同值判据»); a field empty
+// - A match: every field of a group the same value (10-types-and-units «Criteria for the same value»); a field empty
 //   on either side matches nothing. The first group of the schema's order that matches is `keys`.
 // - What is recorded: up to 10 matched rows, latest written first (the last operation in effect on
 //   each), the row ID breaking ties; with the contributions in effect on the group's fields of
@@ -16,7 +16,7 @@
 // request's earlier ops wrote, whose stored state is still the request's start: for them the
 // pipeline's own state of the row is read instead, never the stored row.
 //
-// Rows in a confirmed deletion are compared as it leaves them (04 «和谁比»): the apply of
+// Rows in a confirmed deletion are compared as it leaves them (04 «Compared with what»): the apply of
 // `deletion.confirmed` leaves the physical tables as they are after the deletion, so a row it takes
 // away is not there to match, and a row it gives other values matches by those.
 
@@ -155,7 +155,7 @@ async function storedMatches(
       params.push(value);
       const c = `b.${quote(col)}`;
       const p = `$${params.length}`;
-      // A text value is indexed by its SHA-256 (02-architecture §8 «内核按 schema 建的索引»): the
+      // A text value is indexed by its SHA-256 (02-architecture §8 «The kernel's indexes from the schema»): the
       // hash finds the index, the value itself decides.
       return text.has(col)
         ? `saveslot_text_sha256(${c}) = saveslot_text_sha256(${p}::text) AND ${c} = ${p}`

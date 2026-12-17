@@ -1,5 +1,5 @@
-// The literal checker `literal@1` (04-write-and-read «来源级别：声明级别与字面命中»;
-// 10-types-and-units «单位同义表»): each field type's hit, miss and not applicable, the bounds of a number token
+// The literal checker `literal@1` (04-write-and-read «Source level: declared level and literal match»;
+// 10-types-and-units «Unit synonym table»): each field type's hit, miss and not applicable, the bounds of a number token
 // and of a date, every writing of the synonym table, and the table itself held to the spec's.
 
 import { readFileSync } from "node:fs";
@@ -197,7 +197,7 @@ describe("every writing of the table", () => {
   });
 });
 
-describe("the table is the spec's (10-types-and-units «单位同义表»)", () => {
+describe("the table is the spec's (10-types-and-units «Unit synonym table»)", () => {
   const spec = readFileSync(
     new URL("../../../../docs/zh-CN/spec/03-data-model/10-types-and-units.md", import.meta.url),
     "utf8",

@@ -31,13 +31,13 @@ const spec = (
 /** The documents' queries. */
 export const DOCUMENTED: readonly Positive[] = [
   spec(
-    "11 «时间»",
+    "11 «Time»",
     "state table as of today",
     "SELECT b.category, b.amount\nFROM budgets FOR VALID_TIME AS OF saveslot_today() AS b",
     "category:text,amount:quantity:CNY",
   ),
   spec(
-    "11 «时间»",
+    "11 «Time»",
     "as of a day, thirty days back",
     "SELECT b.category FROM budgets FOR VALID_TIME AS OF saveslot_today() - 30 AS b",
     "category:text",
@@ -55,10 +55,10 @@ export const DOCUMENTED: readonly Positive[] = [
     "SELECT category, SUM(amount) FROM expenses GROUP BY category",
     "category:text,sum:quantity:CNY",
   ),
-  spec("11 «语句形状»", "no FROM", "SELECT saveslot_today()", "saveslot_today:date"),
-  spec("11 «时间»", "now", "SELECT saveslot_now()", "saveslot_now:unknown"),
+  spec("11 «Statement shape»", "no FROM", "SELECT saveslot_today()", "saveslot_today:date"),
+  spec("11 «Time»", "now", "SELECT saveslot_now()", "saveslot_now:unknown"),
   spec(
-    "11 «类型»",
+    "11 «Types»",
     "ref joined by row ID",
     "SELECT r.laps FROM runs r JOIN shoes s ON s.row_id = r.shoe",
     "laps:integer",
@@ -95,7 +95,7 @@ GROUP BY b.category, b.amount`,
     "month:date,total:quantity:CNY,days_recorded:integer,first_date:date,last_date:date",
   ),
   spec(
-    "11 «类型»",
+    "11 «Types»",
     "a sum that may be empty",
     "SELECT COALESCE(SUM(amount), 0) AS spent FROM expenses",
     "spent:quantity:CNY",
@@ -574,7 +574,7 @@ export const FORMS: readonly Positive[] = [
 export const POSITIVE: readonly Positive[] = [...DOCUMENTED, ...FORMS];
 
 /**
- * Queries `sql` reads in another form that the parser does not give back (11 «时间»): a zoned
+ * Queries `sql` reads in another form that the parser does not give back (11 «Time»): a zoned
  * date-time column compared with a date or a local date-time, saveslot_now() moved by an interval.
  * Accepted, with their columns, in every spelling; their analysed tree holds forms only the analysis
  * makes, so it is not printed and parsed back as the other positives are.

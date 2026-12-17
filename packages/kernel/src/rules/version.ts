@@ -1,4 +1,4 @@
-// The ruleset version (docs/zh-CN/spec/02-architecture.md §3 «判定的版本»,
+// The ruleset version (docs/zh-CN/spec/02-architecture.md §3 «Versions of judgement»,
 // docs/zh-CN/spec/09-event-format.md §1.6, §5.1).
 //
 // One integer for the kernel's mechanical judgements as a whole. Every operation's head event
@@ -21,7 +21,7 @@ export function isKnownRulesetVersion(version: number): boolean {
 
 /**
  * The restricted SQL whitelist versions this kernel evaluates (03-data-model/11-restricted-sql.md
- * «白名单的版本与变更»): a compiled definition's `rsql` and each rule's. `apply` stops on others
+ * «Allowlist versions and changes»): a compiled definition's `rsql` and each rule's. `apply` stops on others
  * (09-event-format §7).
  */
 export const KNOWN_RSQL_VERSIONS: ReadonlySet<string> = new Set(["rsql@1"]);
@@ -31,7 +31,7 @@ export function isKnownRsqlVersion(version: string): boolean {
 }
 
 /**
- * The literal checker versions this kernel knows (04-write-and-read «来源级别», with the unit
+ * The literal checker versions this kernel knows (04-write-and-read «Source level», with the unit
  * writings `units@1`): a head event's `ctx.literal_checker`. `apply` stops on others (09 §1.6).
  */
 export const KNOWN_LITERAL_CHECKERS: ReadonlySet<string> = new Set(["literal@1"]);
@@ -43,6 +43,6 @@ export function isKnownLiteralChecker(version: string): boolean {
 /**
  * The whitelist version this kernel compiles new definitions with (09-event-format §7 `rsql`): the
  * last version that changed derived rules or conversion expressions. A version that changes only
- * what `sql` takes does not change it (11 «白名单的版本与变更»; ./rsql/whitelist.ts).
+ * what `sql` takes does not change it (11 «Allowlist versions and changes»; ./rsql/whitelist.ts).
  */
 export const CURRENT_RSQL_VERSION = "rsql@1";

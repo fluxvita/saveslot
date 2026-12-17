@@ -1,5 +1,5 @@
 // A row's or entity's records as judge reads them after schema switches (07-schema-evolution
-// «确定性转换怎么重放»; 09-event-format §5.5 `schema.switched`): each item's content in the current
+// «How deterministic conversions are replayed»; 09-event-format §5.5 `schema.switched`): each item's content in the current
 // version's shape, and each switch's constant `backfill` on the row as a record of its own
 // (`SwitchRecord`). Events keep the shape of the version they were written in; a value written
 // before a switch is converted through every switch since. An item of a field dropped since stays

@@ -1,5 +1,5 @@
 // The local mode's backup before a storage format upgrade (02-architecture §8 «格式版本、导出、导入与
-// 恢复», «升级前的备份»): an upgrade cannot be undone (an older version refuses the newer format), so
+// 恢复», «The backup before an upgrade»): an upgrade cannot be undone (an older version refuses the newer format), so
 // before the first step the tenant's data directory and `<home>/control/` are copied next to the
 // home, as `<home name>.format-<from>-backup/`, with `data/` and `control/` in it.
 //
@@ -79,7 +79,7 @@ export interface StrayFilesOf {
 export const STRAY_FILES_RECLAIM_SHARE = 0.01;
 
 /**
- * The backup next to the home against the store at this open (the check of «已有备份时»): of this
+ * The backup next to the home against the store at this open (the check of «A backup already there»): of this
  * very state, of other data, or none there. One that matches says the files that belong to no
  * relation its data directory holds (its `backup.json`'s `stray`), when it records them: putting it
  * back reclaims only what the data directory holds beyond them.
@@ -203,7 +203,7 @@ export function localBackupBeforeUpgrade(
 }
 
 /**
- * Free space left for the upgrade itself, in data directories (02-architecture §8 «空间»): its new
+ * Free space left for the upgrade itself, in data directories (02-architecture §8 «Space»): its new
  * tables and indexes, the rows it rewrites, and its write-ahead log, which PGlite keeps for the whole
  * step (no checkpoint inside its one transaction); the old log tables are freed only at the commit.
  * Measured for the step from format 5 to 6 on a synthetic store of the log alone (60,000 events,

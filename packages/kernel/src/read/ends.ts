@@ -1,5 +1,5 @@
 // Which ends of a state entity's stretches, read by record time, came from content a deletion
-// still pending removed, and so are not given (03-data-model/03-deletion «版本表»; the decision on
+// still pending removed, and so are not given (03-data-model/03-deletion «Version table»; the decision on
 // interval ends of deleted content, §1, §2). Worked out on the stretches as merged, from the cells
 // in effect at the point read and where each cell's ends came from (`cellEnds`).
 //
@@ -111,7 +111,7 @@ function vote(
   // By the point, not the side: P is one day whether it starts this stretch or ends the one next
   // to it, so where either cell states it from content kept, it is given (a day kept content shows
   // already is not withheld again next to it); withheld only where every cell stating it has it
-  // withheld (03-deletion «版本表»).
+  // withheld (03-deletion «Version table»).
   // `bySide`: the stretch's own item decides where it states the end, for whether a stretch is
   // listed at all (the decision on interval ends, §1, §2).
   const stated: boolean[] = [];
@@ -145,7 +145,7 @@ function rowEndWithheld(
   }
   // `bySide` (whether the stretch is listed): where any field's own item has an end at P, those
   // fields alone decide, not a revoke's gap or the items with no cell; where none has, the point
-  // decides (03-deletion «版本表»).
+  // decides (03-deletion «Version table»).
   if (bySide) return votes.length > 0 ? votes.every((x) => x) : rowEndWithheld(t, cells, p, start);
   // Existence: a revoke's own end, where the stretch meets its gap; where the gap's end there is not
   // the revoke's own, the existence a write-back restored up to it (`restoreVotes`).
@@ -165,14 +165,14 @@ function rowEndWithheld(
  * The votes of the revoke requests of an interval in effect whose interval has an end at P
  * (`revokeItems`), beside the others: where a later write restored existence over a revoke's gap,
  * its cell is gone, and a field the write did not set is cut at P by the revoke. P is the revoke's
- * day (03-deletion «版本表»), given as its interval parameter and block are kept; as with the other
+ * day (03-deletion «Version table»), given as its interval parameter and block are kept; as with the other
  * ends at P, the point is withheld only where every one there is.
  */
 function cutVotes(cells: readonly EndCell[], p: string): boolean[] {
   // Only where the revoke left a cut at P: a field's cell outside its gap meets P there, its own
   // item has no end at P, and that item's event was recorded before the revoke's (in one request, an
   // op before the revoke's), so the revoke cut it
-  // (03-deletion «版本表», "a cut only in a field that write did not set"). A revoke that cut nothing
+  // (03-deletion «Version table», "a cut only in a field that write did not set"). A revoke that cut nothing
   // at P (over no existence, with no cell in the state read, or where a later write's cell meets
   // P only because another write's end is there) does not give the day.
   const fields = cells.filter((c) => c.field_id !== "existence");
@@ -298,7 +298,7 @@ function sideVote(
  * The votes of existence a write-back restored (`restored`) with an end at P: called only where a
  * revoke cell meets P with an end it does not state, the cut the revoke shows again past the
  * write-back. A write-back's interval is a resolved end: withheld when the block recording it is
- * listed (03-deletion «版本表»).
+ * listed (03-deletion «Version table»).
  */
 function restoreVotes(cells: readonly EndCell[], p: string | null): boolean[] {
   if (p === null) return [];

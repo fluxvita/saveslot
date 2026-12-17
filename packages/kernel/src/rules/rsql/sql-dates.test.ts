@@ -1,4 +1,4 @@
-// What `sql` reads in place of a refusal (11-restricted-sql.md «时间», «类型», «拒绝时报什么»), offline:
+// What `sql` reads in place of a refusal (11-restricted-sql.md «Time», «Types», «What is reported on rejection»), offline:
 // the forms read as another (a date's date_trunc, an interval on a date or on saveslot_now(),
 // CURRENT_DATE, a zoned date-time compared with a date or a local date-time), what the caller is
 // told of each, what stays refused and the one line it says, and that derived rules are as they were.

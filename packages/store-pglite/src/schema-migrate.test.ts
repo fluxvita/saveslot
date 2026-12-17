@@ -1,5 +1,5 @@
 // A migration that rebuilds tables, built and switched in one write transaction
-// (03-data-model/08-schema-migration.md «物理做法»: «构建与切换（一个写事务）», «失败与崩溃»;
+// (03-data-model/08-schema-migration.md «The physical approach»: «Building and switching (one write transaction)», «Failure and crash»;
 // 09-event-format §5.5; the decision record `schema-migration-one-transaction.md`): after a crash
 // that left it started, on opening (`resumeMigrations`, what the host calls before the tenant
 // serves); a write with the earlier `sv` between the confirmation and the build, carried over; a
@@ -885,7 +885,7 @@ describe("a build that fails: recorded in a write transaction of its own, the ea
     T,
   );
   // A write refused because an import in another process sealed the tenant (02-architecture §7
-  // «锁与格式核对»): only PostgreSQL seals, so the refusal is the store's error as it raises it.
+  // «Lock and format check»): only PostgreSQL seals, so the refusal is the store's error as it raises it.
   const sealedRefusal = () =>
     Object.assign(new Error("the tenant is sealed by an import in progress"), {
       code: "tenant_sealed",
@@ -1247,7 +1247,7 @@ describe("a key field of external_key on a table written, its constraint tighten
   );
 });
 
-describe("the same idempotency key with other content: the checks of step 1 first (04-write-and-read «判定顺序»)", () => {
+describe("the same idempotency key with other content: the checks of step 1 first (04-write-and-read «The order of judgement»)", () => {
   const first = {
     sv: 1,
     evidence: [{ kind: "user_message", text: "an easy run" }],
@@ -1375,7 +1375,7 @@ describe("a request sent again across a switch that dropped its field: its first
       const first: Any = await write(s.store, ctx(), request as never);
       expect(first.ops[0].ver).toBeDefined();
       const again: Any = await write(s.store, ctx(), request as never);
-      // Warnings are not given on a replay (04-contract §14 «重放返回什么»): the rest as it was.
+      // Warnings are not given on a replay (04-contract §14 «What a replay returns»): the rest as it was.
       const { warnings, ...rest } = first;
       expect(warnings).toBeDefined();
       expect(again.warnings).toBeUndefined();
@@ -1385,7 +1385,7 @@ describe("a request sent again across a switch that dropped its field: its first
     T,
   );
   it(
-    "its table dropped by a switch since: replayed as it was, the dropped table judged by its ID (04-write-and-read «可见范围»)",
+    "its table dropped by a switch since: replayed as it was, the dropped table judged by its ID (04-write-and-read «Visible scope»)",
     async () => {
       const first: Any = await write(s.store, ctx(), sent("k-dropped") as never);
       const [ids] = await one<{ slot: string; runs: string }>(
@@ -1537,7 +1537,7 @@ describe("a request sent again across a switch that dropped its field: its first
 });
 
 // Two processes opening one tenant at once, each taking up the migration a crash left started
-// (08-schema-migration «失败与崩溃»; 02-architecture §7 «锁与格式核对»): the build and switch are one
+// (08-schema-migration «Failure and crash»; 02-architecture §7 «Lock and format check»): the build and switch are one
 // write transaction, every write transaction takes the tenant's write lock first, and the second,
 // once it holds it, finds the migration over. On PostgreSQL only: PGlite has one connection to a
 // database.

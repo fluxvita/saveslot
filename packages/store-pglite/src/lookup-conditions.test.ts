@@ -1,4 +1,4 @@
-// `lookup`'s conditions through the whole call (04-contract §10 `lookup` «对词用四样»):
+// `lookup`'s conditions through the whole call (04-contract §10 `lookup` «Words are matched against four things»):
 // at most one per word. A word that is a value of one enum field gives that field's `IN` in the
 // statements; a word that is a value of two enum fields of the table gives none, and the call
 // still answers. `conditionsOf` alone is covered in the kernel; this holds that the statements use

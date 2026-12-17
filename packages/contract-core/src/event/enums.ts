@@ -204,7 +204,7 @@ export type ExistenceScope = (typeof EXISTENCE_SCOPES)[number];
 
 /**
  * §6.8 `deletion.confirmed` kind, also the `kind` of each deletion a whole-slot deletion lists:
- * `privacy`, a deletion by source data; `slot`, a whole slot with its records (§5.9 «整个 slot 的删除»).
+ * `privacy`, a deletion by source data; `slot`, a whole slot with its records (§5.9 «Deleting a whole slot»).
  */
 export const DELETION_KINDS = ["privacy", "slot"] as const;
 export type DeletionKind = (typeof DELETION_KINDS)[number];

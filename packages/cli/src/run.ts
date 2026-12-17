@@ -667,7 +667,7 @@ async function finishLines(
 
 /**
  * `saveslot connect <host> --profile <server profile>` for a host that connects by itself (06 §3.2
- * «服务器模式»): nothing is issued here. The host is given the server's remote MCP address, by its
+ * «Server mode»): nothing is issued here. The host is given the server's remote MCP address, by its
  * add command (run with `--apply`), an entry to paste, or the address for its own screen; it signs
  * in with OAuth, and the name and scopes are chosen on the authorization page.
  */

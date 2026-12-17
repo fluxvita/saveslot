@@ -1,4 +1,4 @@
-// Reading linked tables with `sql` (04-contract «读外部只读表»; 03-data-model «受限 SQL»), with a
+// Reading linked tables with `sql` (04-contract «Reading linked tables»; 03-data-model «Restricted SQL»), with a
 // provider standing in for one: each linked table fetched once a call, outside the transaction, the
 // union of its references' ranges asked; `FOR VALID_TIME FROM … TO …` the range pushed down, the
 // default window without one; joined with a slot's own table; the statement's limits over all its
@@ -497,7 +497,7 @@ describe("sql over a linked table", () => {
             slot: "many",
             base_version: null,
             timezone: "UTC",
-            // A slot holds at least one base table (07 «schema 文档格式»).
+            // A slot holds at least one base table (07 «Schema document format»).
             tables: [
               {
                 name: "notes",
@@ -628,7 +628,7 @@ describe("sql over a linked table", () => {
       await run("SELECT minutes FROM health.sleep");
       const reads = (await readsList(s.store, ctx(), {})) as Any;
       const mine = reads.reads.find((x: Any) => x.operation === "sql");
-      // With no time clause, the default window is the range read (04-contract «读外部只读表»).
+      // With no time clause, the default window is the range read (04-contract «Reading linked tables»).
       expect(mine).toMatchObject({
         table: "health.sleep",
         coarse: [{ table: "health.sleep" }],

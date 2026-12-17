@@ -1,4 +1,4 @@
-// apply of `schema.migration_started` (09-event-format §5.5; 08-schema-migration «状态机»), on
+// apply of `schema.migration_started` (09-event-format §5.5; 08-schema-migration «State machine»), on
 // hand-made operations: the migration's row, `started`, and nothing built; a log at odds with
 // itself stops apply. The path that logs the event (a confirmed draft rebuilding tables) is closed
 // in this version, so the event is written here by hand. Fictional names.

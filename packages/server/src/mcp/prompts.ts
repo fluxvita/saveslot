@@ -1,6 +1,6 @@
 // The prompts (05-surfaces «prompts»): `overview`, `pending` and `track`, each giving
 // one user message of fixed wording. A prompt is listed when the tool its text sends the model to
-// is in the credential's tool list (rule 3, and 05 §9 «按 scope 出现的句子»: prompts are composed as
+// is in the credential's tool list (rule 3, and 05 §9 «Sentences that appear by scope»: prompts are composed as
 // tool descriptions are): `track` needs `slot_create`, which needs `saveslot.schema`,
 // and is not listed while that tool is not.
 // No stored data goes into a prompt (rule 1): a `slot` argument is checked against the names the
@@ -71,7 +71,7 @@ const holdsLayout = (s: string): boolean =>
     return LAYOUT_RANGES.some(([a, b]) => cp >= a && cp <= b);
   });
 
-/** A slot name as names are (07-schema-evolution «名字»). */
+/** A slot name as names are (07-schema-evolution «Names»). */
 const SLOT_NAME = /^[A-Za-z][A-Za-z0-9_]{0,62}$/;
 
 const invalid = (message: string) => new ProtocolError(ProtocolErrorCode.InvalidParams, message);

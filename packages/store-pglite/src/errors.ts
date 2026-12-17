@@ -10,7 +10,7 @@ export class PgliteStoreError extends Error {
   readonly sqlState: string | undefined;
   /**
    * With `upgrade_failed`: what the step's proof that it changed nothing found different, its
-   * class and `seq` (02-architecture §8 «失败»); there is no SQLSTATE then.
+   * class and `seq` (02-architecture §8 «Failure»); there is no SQLSTATE then.
    */
   readonly mismatch: UpgradeMismatch | undefined;
 

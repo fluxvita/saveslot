@@ -1,4 +1,4 @@
-// Who is asking for an authorization (docs/zh-CN/spec/05-surfaces.md §15 «远程授权»): a client is
+// Who is asking for an authorization (docs/zh-CN/spec/05-surfaces.md §15 «Remote authorization»): a client is
 // either saveslot's own CLI, built in, a dynamically registered one (oauth-registration.ts), or a
 // client ID metadata document (CIMD) — the client ID is
 // an HTTPS URL on the client's own domain, and the document fetched from it says the client's name

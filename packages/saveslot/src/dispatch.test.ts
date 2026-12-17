@@ -1,4 +1,4 @@
-// The `saveslot` command line against a real service (02-architecture §11; 06-cli §3 «分步做», §4):
+// The `saveslot` command line against a real service (02-architecture §11; 06-cli §3 «Step by step», §4):
 // the service commands go to the daemon, the others to the CLI, which reads the slot it is asked
 // for as the user session.
 

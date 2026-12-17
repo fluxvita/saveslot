@@ -550,7 +550,7 @@ const giverStates = (
     /**
      * Whether `day` is an end the write stated itself for the item `field`/`k` of the write whose
      * `write.base` is `event`, its contribution not taken away by a deletion still pending confirmed
-     * after the cell was recorded (`recFrom`): 03-deletion «版本表», an end the write stated is
+     * after the cell was recorded (`recFrom`): 03-deletion «Version table», an end the write stated is
      * withheld only then; "Whether a contribution is present", its value source and the source of
      * its interval parameters. Stated: the head's `ops/<i>/valid` gives the day, mode `given`. A
      * carried value (an adopted candidate, a write-back) is not looked at here.
@@ -616,7 +616,7 @@ const giverStates = (
      * that block is listed by no deletion still pending confirmed after it, or `day` is an end the
      * write stated itself and its contribution is not taken away (`statedKept`). A revoke cell is
      * given where a field item in effect lies under it (apply/settle.ts); an end the write stated
-     * or a resolved one is given unless taken away or listed (03-deletion «版本表», "Who gave an
+     * or a resolved one is given unless taken away or listed (03-deletion «Version table», "Who gave an
      * end"). Read off the content table, not the implementation's readers.
      */
     const underKept = async (
@@ -723,7 +723,7 @@ const giverStates = (
         const states = body?.status !== "dropped" && (v?.from === day || v?.to === day);
         if (states && !pending) return true;
         // The block giving the cell is listed, but the day is an end the write stated itself and
-        // its contribution is not taken away: given (03-deletion «版本表», "Who gave an end").
+        // its contribution is not taken away: given (03-deletion «Version table», "Who gave an end").
         if (
           states &&
           (await statedKept(
@@ -739,7 +739,7 @@ const giverStates = (
           // A field item in effect lying under the revoke cell, its end there kept (`underKept`).
           if (await underKept(entity, at, c.at_to ? "to" : "from", day)) return true;
           // Just before the revoke's own operation, not a later one that recorded its cell again
-          // (03-deletion «版本表»: "the cells that gave that end just before the revoke").
+          // (03-deletion «Version table»: "the cells that gave that end just before the revoke").
           const own = (
             await tx.query<{ op: unknown }>("SELECT op FROM log_events WHERE seq = $1", [
               Number(c.src_event),
@@ -1440,7 +1440,7 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
       // A (deleted) 1 from 10-01; X (kept) 2 for 11-01..11-03; F (deleted) 3 over X; the whole
       // entity revoked; A and F deleted together, which records the revoke's cell again as
       // 11-01..11-03. The end 11-03 the revoke does not state goes with the cells just before the
-      // revoke (03-deletion «版本表»): F's, removed, so it is not given. X, kept, states the same
+      // revoke (03-deletion «Version table»): F's, removed, so it is not given. X, kept, states the same
       // day, but only as an item under the revoke, and its own entry gives the day already: this
       // withholds more, leaks nothing (08-open-questions, the cases the test for an end withholds
       // more).
@@ -1475,7 +1475,7 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
         vt: "2026-11-03",
       });
       // By the spec, worked out by hand: the revoke's cell ends at 11-03, an end it does not state;
-      // it goes with the cells that gave it just before the revoke (03-deletion «版本表»): F's,
+      // it goes with the cells that gave it just before the revoke (03-deletion «Version table»): F's,
       // an end F stated, its contribution taken away by d1: not given in d1's entry. X, kept, lies
       // under the revoke with the same end, but the items under it are looked at only where
       // nothing else gives the day. Just before d1, where the cell was recorded again, no cell
@@ -1525,7 +1525,7 @@ describe("changes gives no day as_of leaves out, at the entry's operation or the
     async () => {
       const x = await writtenBack();
       // By the spec, worked out by hand: 11-07 is where the written-back existence ends, a
-      // write-back's interval (03-deletion «版本表», a resolved end); its block has W among its
+      // write-back's interval (03-deletion «Version table», a resolved end); its block has W among its
       // deps and is listed by d, confirmed after it: not given. 11-05 is A's stated start, kept.
       const days = await changesSince(0);
       const entry = (op: number) => (days.changes as Any[]).find((e) => e.seq === op);
@@ -2073,7 +2073,7 @@ describe("changes: a revoke taken away, its gap since restored by a write of one
     "the revoke kept, the write that filled its gap deleted: its entry gives the revoke's days",
     async () => {
       // The revoke's words state 11-10 and 11-20 and are kept; the fill is removed. On the fill's
-      // own entry the revoke votes beside the other ends there (03-deletion «版本表»), so 11-20,
+      // own entry the revoke votes beside the other ends there (03-deletion «Version table»), so 11-20,
       // which only the revoke states there, is given.
       await revokedThenFilled("2026-11-20", "FILL 6000 from 11-05");
       const r = await changesSince(0);
@@ -2101,7 +2101,7 @@ describe("changes: an executed deletion's entry at c, another deletion pending",
     async () => {
       // 5000 from 10-01; a note from 10-15 (S1); 4000 for 11-10..11-20 (S2). S1 deleted, then S2;
       // the first deletion executed. Its entry at c gives the fields' stretches after it, each end
-      // judged as any entry's (03-deletion «版本表»): 11-10 and 11-20 only S2 states, and S2's
+      // judged as any entry's (03-deletion «Version table»): 11-10 and 11-20 only S2 states, and S2's
       // deletion is pending, so they are not given, as as_of at that operation leaves them out.
       const a = await w("5000 from october", {
         intent: "insert",
@@ -2148,7 +2148,7 @@ describe("changes: a revoke over no existence, a removed write starting at its d
   // then `amount` from 11-01, its words deleted, pending. 11-01 is that write's start: the `note`
   // cell no contribution gave starts there only because the write's existence does, and the revoke
   // cuts nothing there. So only removed content states 11-01, and the deletion's entry does not give
-  // it (03-deletion «版本表», "Who gave an end decides"; the decision on interval ends of deleted
+  // it (03-deletion «Version table», "Who gave an end decides"; the decision on interval ends of deleted
   // content, §1). Red now: after the deletion nothing meets 11-01, and the revoke's interval votes
   // there all the same (read/ends.ts `cutVotes`, through `sideVote`), so the side after gives it.
   it(
@@ -2200,7 +2200,7 @@ describe("changes: an executed deletion's entry at c, a field unchanged where an
     async () => {
       // 5000 and a note "x" from 11-05; the note "y" from 11-07 (kept); 4000 for 11-05..11-09
       // (DEL1), deleted and the deletion executed. At c `amount` is 5000 from 11-05 on: one
-      // stretch, as any entry gives a field's (04-contract «`changes` 与已执行的删除抹掉的段»). 11-07
+      // stretch, as any entry gives a field's (04-contract «changes and the stretches an executed deletion erased»). 11-07
       // is the note's change only; it is no end of `amount`'s.
       const a = await w("5000 and a note from 11-05", {
         intent: "insert",
@@ -2247,7 +2247,7 @@ describe("as_of: a stretch of kept content with only values of null", () => {
     async () => {
       // A table with no required field: a note from 10-01; the note cleared from 10-10, kept; a
       // tag for 10-05..10-20, removed. After 10-20 the stretch holds the kept clear's null and no
-      // tag: nothing in it is withheld, so it is listed (03-deletion «版本表»: only a stretch whose
+      // tag: nothing in it is withheld, so it is listed (03-deletion «Version table»: only a stretch whose
       // values are all withheld and whose own item's start is withheld is not listed). Its start,
       // stated only by the removed write, is left out.
       const a = await w("a note from october", {

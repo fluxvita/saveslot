@@ -1,5 +1,5 @@
-// The values of a `sql` call as the statement is given them (11-restricted-sql.md «名字 · 参数»,
-// «时间»): each parameter checked and converted by the type its use gave it, and the call's times:
+// The values of a `sql` call as the statement is given them (11-restricted-sql.md «Names · Parameters»,
+// «Time»): each parameter checked and converted by the type its use gave it, and the call's times:
 // the evaluation instant, its day in a zone, the operands of `FOR VALID_TIME`, and the instants a
 // zoned date-time column is compared with in place of a date or a local date-time (the start of a
 // day in the column's slot time zone, a wall-clock time there), each worked out with the time zone
@@ -60,7 +60,7 @@ export function convertParam(v: Scalar, t: ParamType, index: number): SqlValue {
       if (typeof v !== "string" || !validDate(v)) return bad("a date (YYYY-MM-DD)");
       return v;
     case "timestamptz": {
-      // Compared with a zoned date-time column only: a date is taken too (11 «时间»).
+      // Compared with a zoned date-time column only: a date is taken too (11 «Time»).
       if (t.orDate === true && typeof v === "string" && validDate(v)) return v;
       const p = typeof v === "string" ? parseDateTime(v, "UTC", false) : undefined;
       if (p === undefined || !p.ok || p.assumed) return bad("an instant with an offset");

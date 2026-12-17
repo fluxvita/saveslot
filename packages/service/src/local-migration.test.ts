@@ -1,5 +1,5 @@
 // Opening the local tenant takes up a migration a crash left started (02-architecture §4
-// `openTenant`; 08-schema-migration «失败与崩溃»): the confirmation logged, the process gone
+// `openTenant`; 08-schema-migration «Failure and crash»): the confirmation logged, the process gone
 // before the build; the next open builds and switches before the tenant serves. Fictional names.
 
 import { mkdtempSync, rmSync } from "node:fs";

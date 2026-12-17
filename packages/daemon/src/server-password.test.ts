@@ -1,4 +1,4 @@
-// A local account's new password from a file or the terminal (06-cli §4.1 «服务器自部署的运维命令»):
+// A local account's new password from a file or the terminal (06-cli §4.1 «Operations commands for self-hosted servers»):
 // the file read as the server's secret files are, its first line; the terminal asked twice; the
 // keystrokes of the prompt.
 

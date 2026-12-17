@@ -1,5 +1,5 @@
-// convertValue (10-types-and-units.md «精度与舍入», «单位词表»; 07-schema-evolution.md
-// «确定性转换怎么重放»): the one conversion of a value or a bound across a change of unit or precision.
+// convertValue (10-types-and-units.md «Precision and rounding», «Unit vocabulary»; 07-schema-evolution.md
+// «How deterministic conversions are replayed»): the one conversion of a value or a bound across a change of unit or precision.
 
 import type { CompiledUnit } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";

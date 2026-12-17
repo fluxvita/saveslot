@@ -1,5 +1,5 @@
 // The apps the authorization page shows by name and icon (`SAVESLOT_KNOWN_APPS`; 05-surfaces §15
-// «认得出的应用»): the file is read and checked when the server starts, and a list it cannot use
+// «Apps the deployment knows»): the file is read and checked when the server starts, and a list it cannot use
 // refuses the start, so a deployment never runs with part of it.
 
 import { readFile } from "node:fs/promises";

@@ -1,5 +1,5 @@
 // The indexes the kernel builds on a base table and its version table, from the compiled definition
-// alone (02-architecture §8 «存储格式 v1», «内核按 schema 建的索引»;
+// alone (02-architecture §8 «Storage format v1», «The kernel's indexes from the schema»;
 // docs/zh-CN/process/decisions/table-indexes-format-6.md §3). Every lookup the kernel makes by a
 // field's meaning (a time field, a group of duplicate keys, a `ref` field, the default order of a
 // timeless table, the stretch end of a state table, a version table's record interval) has its

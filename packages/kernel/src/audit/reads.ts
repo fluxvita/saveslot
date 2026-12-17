@@ -1,5 +1,5 @@
-// Read records (docs/zh-CN/spec/03-data-model/02-integrity-and-records.md «读取记录：read_log»;
-// 02-architecture.md §4 `audit`, §7 «read_log 的持久性», §8 `read_log`, `read_log_rows`, `last_read`).
+// Read records (docs/zh-CN/spec/03-data-model/02-integrity-and-records.md «The read record: read_log»;
+// 02-architecture.md §4 `audit`, §7 «Durability of read_log», §8 `read_log`, `read_log_rows`, `last_read`).
 //
 // A store with `recordReads` (the server mode) has each read written before it answers. Otherwise
 // reads are recorded in a buffer in the process that holds the tenant's storage, one buffer per open
@@ -25,7 +25,7 @@ import type {
 import { canonicalize, type JcsValue } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx, Tx } from "../store/ports.ts";
 
-/** A read's ID (01-objects «标识的写法»): `rd_` and 16 Crockford Base32 characters. */
+/** A read's ID (01-objects «How identifiers are written»): `rd_` and 16 Crockford Base32 characters. */
 export type ReadId = `rd_${string}`;
 export const READ_ID = /^rd_[0-9A-HJKMNP-TV-Z]{16}$/;
 
@@ -59,7 +59,7 @@ export interface ReadRow {
   readonly ver?: ReadVersion;
 }
 
-/** What a read counts as having read, for the fallback (04-contract §2 «什么算读到»). */
+/** What a read counts as having read, for the fallback (04-contract §2 «What counts as having read»). */
 export interface LastReadEntry {
   readonly kind: "ver" | "sv" | "item";
   /** Row or entity ID (`ver`), slot ID (`sv`), pending item ID (`item`). */
@@ -102,7 +102,7 @@ export interface ReadEntry {
   readonly slot?: SlotId;
   readonly sv?: number;
   readonly table?: TableId;
-  /** Structural fingerprint: no caller values (04-write-and-read «读取记录里记什么形状»). */
+  /** Structural fingerprint: no caller values (04-write-and-read «What shape a read record keeps»). */
   readonly shape?: string;
   /** The business time condition: the only caller-given value kept. */
   /** The business time the read asked about (04-contract-types §8.3 `ReadRecord.valid`). */
@@ -110,12 +110,12 @@ export interface ReadEntry {
   /** A source read in full. */
   readonly source?: SourceId;
   /**
-   * A derived table computed when read (02-integrity «纠错影响查询»): the version of its rule, and the
+   * A derived table computed when read (02-integrity «Querying the reads a correction affects»): the version of its rule, and the
    * evaluation time its rows were computed at (`at`; not the entry's "now", which `at` keeps).
    */
   readonly ruleVersion?: number;
   readonly evaluatedAt?: Instant;
-  /** A linked table read: the rows its provider gave (decision linked-tables §3 «读取记录»). */
+  /** A linked table read: the rows its provider gave (decision linked-tables §3 «Read record»). */
   readonly fetchedRows?: number;
   /** The read origin, for a read made for an Artifact. */
   readonly origin?: ReadOrigin;
@@ -280,7 +280,7 @@ export async function writeReads(tx: Tx, entries: readonly ReadEntry[]): Promise
   // connections recording reads of the same rows lock them in the same order, never in opposite
   // ones (a deadlock). Only forward: reads recorded by several processes may come in an order not
   // theirs, so the version last read is the one of the latest position (the restore count, then the
-  // operation), not of the latest record (02-architecture §7 «read_log 的持久性»).
+  // operation), not of the latest record (02-architecture §7 «Durability of read_log»).
   const last = entries
     .flatMap((e) =>
       e.lastRead.map((x) => ({ e, x, key: [e.actor, e.task ?? "", x.kind, x.target] })),
@@ -320,7 +320,7 @@ const later = (a: LastRead, b: LastRead): boolean =>
 
 /**
  * The version the actor last read of the target: of the buffered and the stored, the one of the
- * latest position (02-architecture §7 «read_log 的持久性»); of the same, the buffered.
+ * latest position (02-architecture §7 «Durability of read_log»); of the same, the buffered.
  */
 export async function lastRead(
   tx: ReadTx,

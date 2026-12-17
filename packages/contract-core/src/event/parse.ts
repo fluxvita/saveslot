@@ -369,7 +369,7 @@ export function parseEvent(
       op: (h["op"] as number | undefined) ?? (h["seq"] as number),
     });
   }
-  // §5.9 «整个 slot 的删除»: a confirmation or tombstone is at v = 2 exactly in its whole-slot form.
+  // §5.9 «Deleting a whole slot»: a confirmation or tombstone is at v = 2 exactly in its whole-slot form.
   if (type === "deletion.confirmed" || type === "deletion.executed") {
     const v = (header as Readonly<Record<string, Json>>)["v"];
     check(

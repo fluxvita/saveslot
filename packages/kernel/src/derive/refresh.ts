@@ -1,17 +1,17 @@
 // The derived refresh of one operation (docs/zh-CN/spec/03-data-model/06-derived.md «刷新范围与写入
-// 准入», 01-objects «行身份»; 09-event-format.md §4.2 step 6, §5.7 `write.derived`): which derived rows changed
+// 准入», 01-objects «Row identity»; 09-event-format.md §4.2 step 6, §5.7 `write.derived`): which derived rows changed
 // after this operation's base changes, as derived writes to append.
 //
 // derive does not read storage itself (02-architecture §4: it depends on rules and log only): the
 // caller passes its query function, run in the caller's transaction, after the operation's base
 // events are applied.
 //
-// Which partitions are recomputed (06 «刷新范围与写入准入»: the affected groups). A rule that can be
+// Which partitions are recomputed (06 «Refresh scope and admission of writes»: the affected groups). A rule that can be
 // narrowed (RuleEvaluation `narrowable`: one event or timeless table, no window function, no
 // subquery) is recomputed for the groups the changed rows are in before or after the operation,
 // and for no other: the caller gives the keys before (memberKeys, run before the base events are
 // applied), and the keys after are read here the same way. Any other rule, and any rule when the
-// keys before are not given, is recomputed whole («分析不出»). Either way the result is compared
+// keys before are not given, is recomputed whole («Cannot be analyzed»). Either way the result is compared
 // with the derived table:
 //
 // - a group key the table has no row for: a new row; its partition is the one the key was
@@ -108,7 +108,7 @@ export interface DerivedWritesInput {
   readonly recomputed?: Map<PartitionId, RecomputedPartition>;
   /**
    * A deletion's confirmation (and its cancellation): a write for every partition recomputed, its
-   * result changed or not (03-deletion «结果怎么落进日志»; 09 §5.7: "结果没变也有"). Otherwise only
+   * result changed or not (03-deletion «How the result lands in the log»; 09 §5.7: "结果没变也有"). Otherwise only
    * the partitions whose result changed.
    */
   readonly everyPartition?: boolean;
@@ -135,7 +135,7 @@ function refreshed(schema: CompiledSchema, changes: readonly BaseChange[]): Comp
   const out: CompiledDerivedTable[] = [];
   for (const t of schema.tables) {
     if (t.kind !== "derived") continue;
-    // Computed when read: no derived writes, whatever changed (06-derived «时间依赖»).
+    // Computed when read: no derived writes, whatever changed (06-derived «Time dependence»).
     if (computedAtRead(t)) continue;
     // A rule reads base tables only in this version (rules/rsql/analyze.ts refuses a derived one).
     for (const d of t.rule.depends_on) {
@@ -243,7 +243,7 @@ async function refreshTable(
     const key = r["group_key"];
     if (typeof id !== "string" || !id.startsWith("p_"))
       throw new Error("a partition without an ID");
-    // A key a deletion cleared once its block was removed (03-deletion «由源数据派生出的内容»):
+    // A key a deletion cleared once its block was removed (03-deletion «Content derived from source data»):
     // the partition has no mapping; the same key with rows again is a new partition.
     if (key === null) continue;
     if (typeof key !== "string") throw new Error(`partition ${id}: a key not of text`);
@@ -371,7 +371,7 @@ async function keysPending(
 }
 
 /**
- * The derived tables a switch fills (06-derived «schema 切换时怎么填»; 09 §4.5 «切换时的派生表»):
+ * The derived tables a switch fills (06-derived «How they are filled at a schema switch»; 09 §4.5 «Derived tables at a switch»):
  * the stored ones of the version switched to whose rule (ID and version) the version switched from
  * does not have, in the order their writes are appended. This version's rules read base tables
  * only, so dependency order is the schema's.
@@ -395,7 +395,7 @@ export interface FillWritesInput {
   readonly newPartitionId: () => PartitionId;
   /**
    * The mappings each table held before the switch, by table ID: group key (JCS) → partition ID.
-   * A group whose key the table held keeps its partition ID (06-derived «规则变了时»).
+   * A group whose key the table held keeps its partition ID (06-derived «When the rule changes»).
    */
   readonly held?: ReadonlyMap<string, ReadonlyMap<string, PartitionId>>;
   /** The `seq` of the `schema.switched` (09 §4.5: the `read_pos` of a switch's derived writes). */
@@ -412,7 +412,7 @@ export interface FillWritesInput {
  * table's rule evaluated whole on the current base data, one write per group that has a row, each
  * registering its partition with a `key` block (§5.7: every partition of a switch registers again;
  * a table new in the version, or made derived, has none held). A group whose key the table held a
- * mapping for before the switch keeps that partition ID (06-derived «规则变了时»); the others get
+ * mapping for before the switch keeps that partition ID (06-derived «When the rule changes»); the others get
  * new IDs in the order of their keys' text, as a refresh gives them; within a table, writes by
  * partition ID. A rule failing on the data throws RuleEvaluationError (the caller's to report). Run before
  * the switch is applied: the base tables it reads are the ones the switch keeps.

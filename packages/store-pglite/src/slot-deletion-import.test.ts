@@ -1,5 +1,5 @@
 // An export of a log holding a whole slot's deletion, and its import (09-event-format §8
-// `slot_deletions`, §5.2 `tenant.imported`; «整个 slot 的删除»): the manifest lists each whole-slot
+// `slot_deletions`, §5.2 `tenant.imported`; «Deleting a whole slot»): the manifest lists each whole-slot
 // deletion executed by its end, and each pending one whose slot it writes as placeholders, with
 // export format 2; the import applies none of a listed slot's events but its tombstone, the slots
 // gathered from every segment's manifest before anything is applied. What a manifest lists is

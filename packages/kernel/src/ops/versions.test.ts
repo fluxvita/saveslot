@@ -1,5 +1,5 @@
 // The versions `judge` judges by are the versions the kernel accepts in recorded events
-// (02-architecture §3 «判定的版本»): `judge` cannot import `rules`, so the two sets are checked here.
+// (02-architecture §3 «Versions of judgement»): `judge` cannot import `rules`, so the two sets are checked here.
 
 import { expect, it } from "vitest";
 import { JUDGE_RULESET_VERSIONS } from "../judge/index.ts";

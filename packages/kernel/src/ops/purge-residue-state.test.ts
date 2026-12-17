@@ -1,5 +1,5 @@
 // The residue of one privacy deletion, as the place `residue` of its states (04-contract-types
-// §4.8 `DeletionState`; 02-architecture §7 «物理删除按时执行»): listed only while there is residue
+// §4.8 `DeletionState`; 02-architecture §7 «Physical erasure on time»): listed only while there is residue
 // (from the execution until the clean-up after it is done), and from the confirmation where the
 // store cannot clean up in place.
 

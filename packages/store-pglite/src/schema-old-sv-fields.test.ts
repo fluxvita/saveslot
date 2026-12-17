@@ -1,5 +1,5 @@
 // A write at an earlier schema version, refused field by field (03-data-model/07-schema-evolution.md
-// «原则» 4; 04-contract §2; 04-contract-types `schema_incompatible`): what refuses it is read off the
+// «Principles» 4; 04-contract §2; 04-contract-types `schema_incompatible`): what refuses it is read off the
 // changes the versions since recorded. Changes compatible with old writes refuse nothing, whether the
 // version is given or taken by fallback. (The changes that refuse a field — a field dropped, a type
 // changed — switch only once a version can be built; their judgement is the pure

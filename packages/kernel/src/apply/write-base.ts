@@ -98,7 +98,7 @@ export function settleTable(t: CompiledBaseTable): SettleTable {
     kind: t.time.type === "state" ? "state" : t.time.type === "event" ? "event" : "timeless",
     fields: t.fields.map((f) => f.id),
     // A field given a constant `backfill` (added required, optional made required) is not a
-    // required one for existence (03-deletion «行 / 实体的存在»).
+    // required one for existence (03-deletion «Existence of a row or entity»).
     required: t.fields
       .filter((f) => f.required === true && !(f.backfill !== undefined && "const" in f.backfill))
       .map((f) => f.id),
@@ -192,7 +192,7 @@ export function itemsOf(
 }
 
 /**
- * A corroboration's explicit endpoints (05-time «佐证端点»): the start of its operation's interval,
+ * A corroboration's explicit endpoints (05-time «Corroboration endpoint»): the start of its operation's interval,
  * given or "now", and its end only when given, those of them that bound the item's interval; a
  * default end never. A function of the item's interval, the interval as written and "now" alone,
  * so that a deletion restating the item can work it out again from the restated item.
@@ -341,7 +341,7 @@ export const BASE_SOURCE_COLUMNS = [
   "given_path",
 ];
 
-/** A field value as the columns of its field take it (02-architecture §8 «业务表»). */
+/** A field value as the columns of its field take it (02-architecture §8 «business table»). */
 export function columnValues(t: CompiledBaseTable, f: FieldId, v: FieldValue): SqlValue[] {
   const def = t.fields.find((x) => x.id === f);
   const zoned = def?.type === "zoned_datetime";
@@ -409,7 +409,7 @@ export function settleRowChanges(
     ]),
   });
 
-  // Version cells (02-architecture §8 «版本表»): an open cell no longer current is closed at this
+  // Version cells (02-architecture §8 «version table»): an open cell no longer current is closed at this
   // operation, or dropped when this operation opened it (a later op of one operation overwrites);
   // a current cell not open yet is opened at this operation.
   const now = new Map(
@@ -578,7 +578,7 @@ export function planWriteBase(
       seq,
       ...(input.fresh === true ? { fresh: true as const } : {}),
     });
-    // Its key from this write's key field blocks (02-architecture §8 «存储格式 v1»).
+    // Its key from this write's key field blocks (02-architecture §8 «Storage format v1»).
     if (keyedTable(t)) changes.push({ kind: "entity_key", table: t, entity: rowId });
   }
 
@@ -607,7 +607,7 @@ export function planWriteBase(
   // An entry is only ever added: freezing it on `deletion.confirmed`, unfreezing it on
   // `deletion.cancelled` and recomputing its holder on `deletion.executed` (09 §5.9) belong to the
   // request that applies those events, which must do the recomputing with it.
-  // Only an `applied` item: a key field is never corroborated (04-write-and-read «三方比较», key
+  // Only an `applied` item: a key field is never corroborated (04-write-and-read «Three-way comparison», key
   // fields), and one that were would find the entry its applied item gave, the same row.
   const keyFields = t.time.type !== "state" ? t.external_key : undefined;
   if (
@@ -620,7 +620,7 @@ export function planWriteBase(
       throw inconsistent(seq, `${rowId} has a key field's item in effect, not its whole key`);
     // A transfer (09 §5.7 `key_from`) when the key field's item of this op is in effect here: the
     // entry moves from the revoked row. Its item removed (a tombstone, replayed from empty), there
-    // is no item in `mine` and no transfer (04-write-and-read «持有者怎么定»).
+    // is no item in `mine` and no transfer (04-write-and-read «How the holder is decided»).
     const key_values = canonicalize(key as JsonValue[]);
     changes.push(
       input.keyFrom !== undefined

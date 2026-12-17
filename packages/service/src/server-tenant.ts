@@ -1,4 +1,4 @@
-// A tenant of the server mode created (docs/zh-CN/spec/02-architecture.md §5 «租户目录», §8 «租户存储»,
+// A tenant of the server mode created (docs/zh-CN/spec/02-architecture.md §5 «The tenant directory», §8 «Tenant storage»,
 // §9): registered as `creating` in the control plane, its database made and its genesis written,
 // then `active`. Each step looks at what is there first, so a creation stopped at any point is
 // finished by calling it again; an owner with a tenant gets that tenant. The cell is checked against
@@ -8,7 +8,7 @@
 //
 // Two creations for one owner in this process take turns: the second finds the first's tenant.
 // Creations of different owners take turns too, one at a time in a process, so that a process
-// holds at most one connection to a tenant's database being created (02-architecture §7 «连接»,
+// holds at most one connection to a tenant's database being created (02-architecture §7 «Connection»,
 // the connection budget); one waiting longer than CREATION_WAIT_MS is refused with `busy`. Two
 // processes meet at the owner's unique row: both get the same tenant, and both may have its storage
 // open, their writes taking turns under the tenant's lock (§7); no opener takes it from another.

@@ -1,4 +1,4 @@
-// Evaluating a derived rule (docs/zh-CN/spec/03-data-model/11-restricted-sql.md «处理步骤» 7–8;
+// Evaluating a derived rule (docs/zh-CN/spec/03-data-model/11-restricted-sql.md «Processing steps» 7–8;
 // 06-derived.md): the rule's ID-bound text (09-event-format §7 `rule.sql`) rewritten into a query
 // over the physical tables, and the decoding of its result into derived rows. Pure: it gives SQL
 // and parameters; the caller runs them in its own transaction.
@@ -8,23 +8,23 @@
 // - The bound text is parsed and checked again (./derived.ts checkedBoundRule) and printed from
 //   the tree for evaluation (./print.ts `evaluate`): divisors in NULLIF, guarded quotients, and for
 //   a whole aggregate the count of its input rows.
-// - The logical table (06 «规则读的是逻辑表，逻辑表只含未撤销的行»: the rows not revoked) is a common table expression
+// - The logical table (06 «A rule reads logical tables, and a logical table contains only rows that are not revoked»: the rows not revoked) is a common table expression
 //   named by the table ID, put in front: `WITH "t1" AS (SELECT row_id, "f_f1" AS "f1", … FROM
 //   "t_t1_v1" WHERE NOT revoked)`. The bound text names only that table and its columns, never an
 //   alias or a table expression of its own (this version compiles neither WITH, JOIN nor subqueries),
 //   so nothing in it can shadow or be shadowed by that name.
 // - Results come back as text and are decoded here (09 §1.3), rounded to each field's precision
-//   (10-types-and-units «精度与舍入»). Quotients are computed to GUARD_SCALE places first (see
+//   (10-types-and-units «Precision and rounding»). Quotients are computed to GUARD_SCALE places first (see
 //   there for why that rounding equals rounding the exact quotient for stored values).
 // - A whole aggregate (no group key) with no input row has no derived row: it is an emptied
-//   partition, like a group that lost its last row (06 «刷新范围与写入准入»).
+//   partition, like a group that lost its last row (06 «Refresh scope and admission of writes»).
 //
 // - A rule computed when read (computedAtRead: it depends on today, or reads a state table with no
-//   time condition; 06 «时间依赖») is evaluated at the instant the call gives (RuleCall), never at
+//   time condition; 06 «Time dependence») is evaluated at the instant the call gives (RuleCall), never at
 //   the machine's clock: `saveslot_now()` is that instant and `saveslot_today()` its day in the
 //   slot's zone, both parameters of the statement; a state table is the segment of each entity
 //   holding that instant (that day, by date granularity), adjacent same-valued segments merged
-//   (../../store/segments.ts), as `sql` reads it (11 «时间»).
+//   (../../store/segments.ts), as `sql` reads it (11 «Time»).
 //
 // `saveslot_date` needs the internal date column, not yet built: it is refused when a slot is
 // created and is an internal error here.
@@ -58,7 +58,7 @@ export interface RuleQuery {
 }
 
 /**
- * The instant a rule computed when read is evaluated at (11 «何时求值»): `now` is the call's
+ * The instant a rule computed when read is evaluated at (11 «When it is evaluated»): `now` is the call's
  * evaluation instant (`at`, or the entry's instant), `today` its day in the slot's zone. Given by
  * the caller: evaluation never reads a clock.
  */
@@ -108,9 +108,9 @@ export interface RuleEvaluation {
   readonly base: TableId;
   /**
    * Whether a change to some rows of the base table can change only the groups those rows are in,
-   * before or after (06-derived «刷新范围与写入准入»: the affected groups): the rule reads one event
+   * before or after (06-derived «Refresh scope and admission of writes»: the affected groups): the rule reads one event
    * or timeless table, a row by itself, with no window function and no subquery, so a row's value
-   * goes into its own group and no other. Otherwise every group is recomputed («分析不出»).
+   * goes into its own group and no other. Otherwise every group is recomputed («Cannot be analyzed»).
    */
   readonly narrowable: boolean;
   /**
@@ -343,7 +343,7 @@ export type EvaluationRefusal =
   | { readonly kind: "decimal_key"; readonly field: FieldId };
 
 /**
- * A rule's evaluation failing on the data (11-restricted-sql «确定性» 6): a result this version
+ * A rule's evaluation failing on the data (11-restricted-sql «Determinism» 6): a result this version
  * cannot represent (a date outside 0001-01-01 – 9999-12-31, a decimal with more than 18 integer
  * digits; `field` is the field), or the evaluation query failing on the data in the database
  * (SQLSTATE class 22: a value out of range, a division the guard does not cover; `reason` is the
@@ -389,7 +389,7 @@ export async function evaluating<T>(step: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Integer digits a decimal or quantity value may have (10-types-and-units «字段类型与取值范围»). */
+/** Integer digits a decimal or quantity value may have (10-types-and-units «Field types and value ranges»). */
 const DECIMAL_INTEGER_DIGITS = 18;
 
 const internal = (what: string): never => {

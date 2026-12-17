@@ -1,6 +1,6 @@
 // Built from shared/contract-values/convert-value.ts by scripts/shared-sources.ts: edit that file, not this copy.
 // A number field's value carried from one definition to another (03-data-model/07-schema-evolution.md
-// «确定性转换怎么重放»; 10-types-and-units.md «精度与舍入», «单位词表»): converted from the old unit
+// «How deterministic conversions are replayed»; 10-types-and-units.md «Precision and rounding», «Unit vocabulary»): converted from the old unit
 // to the new one (same dimension: value × old factor ÷ new factor) and rounded to the new scale by
 // the new rounding, exactly. One implementation for every place a value or a bound crosses a
 // change: judging whether a draft tightens a bound, counting what breaks it, building a version.
@@ -8,7 +8,7 @@
 import { canonical, divide, integerDigits, multiply, rationalOf, round } from "./decimal.ts";
 import type { Unit } from "./unit.ts";
 
-/** 10 «字段类型与取值范围»: a decimal's integer part has at most 18 digits. */
+/** 10 «Field types and value ranges»: a decimal's integer part has at most 18 digits. */
 export const DECIMAL_INTEGER_DIGITS = 18;
 
 /** A number field's shape as far as its values go: its unit (a quantity) and its precision. */

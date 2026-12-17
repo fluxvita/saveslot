@@ -1,4 +1,4 @@
-// The filled schema document (03-data-model/07-schema-evolution.md «schema 文档格式»; 04-contract §10
+// The filled schema document (03-data-model/07-schema-evolution.md «Schema document format»; 04-contract §10
 // `catalog`), over documents varied from two that compile (field order, name case, descriptions,
 // optional fields, a derived field's declared precision):
 // 1. filling only adds what saveslot assigns or infers, where the caller did not write it, and
@@ -19,7 +19,7 @@ import { filledDocument } from "./fill.ts";
 
 beforeAll(() => loadRsql());
 
-/** 07 «例：新建 slot（v1 草稿）», with a derived table. */
+/** 07 «Example: creating a slot (the v1 draft)», with a derived table. */
 function health(): Doc {
   return {
     slot: "health",

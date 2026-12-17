@@ -1,4 +1,4 @@
-// Read records on PGlite (02-architecture §7 «read_log 的持久性», §8 `read_log`, `read_log_rows`,
+// Read records on PGlite (02-architecture §7 «Durability of read_log», §8 `read_log`, `read_log_rows`,
 // `last_read`): what writing a read leaves in the three tables, the latest version read per actor
 // and task, and the internal operation `flushReads` (written in its own transaction; put back into
 // the buffer when that fails).

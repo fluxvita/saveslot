@@ -1,7 +1,7 @@
 // `query` (docs/zh-CN/spec/04-contract.md §10 `query`; 04-contract-types.md §4.3), in the caller's
 // read transaction: the table named within the visible range, the parameters normalized, the rows
 // selected, marked, merged and ordered, one page given back; and the read as `audit` records it
-// (02-integrity-and-records «读取记录»; 04-write-and-read «读取记录里记什么形状»): the rows and
+// (02-integrity-and-records «Read record»; 04-write-and-read «What shape a read record keeps»): the rows and
 // versions of the page (one per entity on state tables), the fingerprint of the query without any
 // value, the business time read, and the `ver` / `sv` it counts as having read for the fallback.
 
@@ -467,7 +467,7 @@ export async function queryInTx(tx: ReadTx, input: QueryInput): Promise<QueryOut
     rows: page.map((r, i) => {
       const by = changers.get(r.ver);
       const d = detailed?.details[i];
-      // A ref summary that left out a value a removed contribution gave (03-deletion «版本表»).
+      // A ref summary that left out a value a removed contribution gave (03-deletion «Version table»).
       const partial = detailed?.partialRows.has(i) === true;
       return {
         ...r.row,

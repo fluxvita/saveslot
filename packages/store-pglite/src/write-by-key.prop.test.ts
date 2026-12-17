@@ -1,5 +1,5 @@
 // Writes by external key through the write path, step by step, against the reference evaluator's
-// sync model (03-data-model/04-write-and-read «按来源键写入»; 09-event-format §4.2). One row of a
+// sync model (03-data-model/04-write-and-read «Writing by external key»; 09-event-format §4.2). One row of a
 // timeless table, created by key; then syncs (evidence pointed at or not), a user's changes (on
 // the current version or a stale one), revokes, revokes undone at once, undos, and the three
 // resolutions of an open conflict (on the field or on existence), each step one request to the
@@ -110,7 +110,7 @@ const step: fc.Arbitrary<Step> = fc.oneof(
     }),
   },
   // On the version read, or on one before it (a stale revoke: a conflict on existence where the
-  // row changed since, 03-data-model «冲突判据»), as a user's change goes.
+  // row changed since, 03-data-model «Conflict criteria»), as a user's change goes.
   {
     weight: 1,
     arbitrary: fc.record({ t: fc.constant("revoke" as const), lag: fc.constantFrom(0, 0, 1) }),
@@ -463,13 +463,13 @@ async function runScenario(first: string, steps: readonly Step[], seen: Record<s
       // (its K, by its own record of which conflicts met a revoke), not the test's. Given only the
       // latest on existence, the reference closed that one and kept the item's others pending,
       // where a decision closes every candidate of its item (01-objects «take_candidate»: "The
-      // other candidates do not take effect"; «处理之后事项不重开»: "a candidate that was not taken
+      // other candidates do not take effect"; «An item is not reopened after handling»: "a candidate that was not taken
       // appears in no open item any more").
       const open = evaluateLog(TIMELESS, log).final.items.filter(
         (x) => x.status === "candidate" && !x.closed,
       );
       // The reference models no supersession, so the test supplies it: a write whose item a write
-      // that had read it overwrote is no longer a candidate in any item (01-objects «不过期»: "Has
+      // that had read it overwrote is no longer a candidate in any item (01-objects «No expiry»: "Has
       // read the current version of the item" → superseded; a closed item takes no decision), and
       // the decision on a later item does not close it. Left to the reference, its K would put it
       // in this item's conflict and close it with the rest, while the kernel keeps it in the

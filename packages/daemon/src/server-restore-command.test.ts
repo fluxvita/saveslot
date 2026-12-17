@@ -1,4 +1,4 @@
-// `saveslot server restore` (06-cli §4.1 «服务器自部署的运维命令», §6.2; 02-architecture §8) on a real
+// `saveslot server restore` (06-cli §4.1 «Operations commands for self-hosted servers», §6.2; 02-architecture §8) on a real
 // control database and tenants, on either backend (`pnpm test:postgres` runs this file on
 // PostgreSQL): the tenant named by its ID or by its local account's name, the flow run on it, and
 // each refusal with its exit code and nothing changed. A put-back database is a log that ends before the control
@@ -160,7 +160,7 @@ describe("saveslot server restore", () => {
   );
 
   it(
-    "raises the server generation by one: a server that reconnects after it does not serve on (02-architecture §7 «控制面库断开»)",
+    "raises the server generation by one: a server that reconnects after it does not serve on (02-architecture §7 «Break of the control database»)",
     async () => {
       const { tenant } = await putBack(c);
       const before = await serverGeneration(c.db);

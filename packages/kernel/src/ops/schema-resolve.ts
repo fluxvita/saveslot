@@ -5,7 +5,7 @@
 //   1. the request checked and normalized;
 //   2. the request key looked up in its window: a hit returns the original result;
 //   3. the item: none, or not visible → `not_found`. A slot's schema items are seen only with every
-//      table of the slot in range (04-write-and-read «可见范围»). Resolved the same way → the
+//      table of the slot in range (04-write-and-read «Visible scope»). Resolved the same way → the
 //      original result (`replayed`); resolved another way or superseded → `item_closed`;
 //   4. the decision is `confirm` or `reject`;
 //   5. the item version brought back (or taken by fallback) is the item's current one, else
@@ -149,7 +149,7 @@ async function draftOf(tx: ReadTx, item: string): Promise<Draft> {
 }
 
 /**
- * A confirmation judged again (04-contract `resolve` 5; 07 «确认时重新判断»), in the decision's
+ * A confirmation judged again (04-contract `resolve` 5; 07 «Judged again at confirmation»), in the decision's
  * transaction: a change compiled as for a table never written, on a table written since
  * (`table_written`: never written once is never so again, so the draft can never be confirmed);
  * a slot renamed to a name another slot took while the draft waited (`name_taken`; a draft
@@ -187,9 +187,9 @@ async function outdatedOnConfirm(
 }
 
 /**
- * The open items the switch supersedes (01-objects «schema 切换»; 09 §4.5 «迁移结束», §6.6
+ * The open items the switch supersedes (01-objects «Schema switch»; 09 §4.5 «A migration ends», §6.6
  * `schema_switched`): those on a field whose change in this switch a write at the earlier version
- * is refused by (`compatible_with_old_writes: false`, 07 «原则»: a renaming or a unit of the same
+ * is refused by (`compatible_with_old_writes: false`, 07 «Principles»: a renaming or a unit of the same
  * dimension is not one), and every item on a table the new version drops. A conflict or awaiting
  * item is on the fields of its unit (`item.created`'s `target.unit`; a unit on existence is on no
  * field); a flagged item, on the fields of the table's key groups. By item ID.
@@ -255,7 +255,7 @@ export async function itemsSuperseded(
 }
 
 /**
- * The declarations the switch changes (09 §5.10 «schema 切换里的 premise.changed»): those still
+ * The declarations the switch changes (09 §5.10 «premise.changed in a schema switch»): those still
  * "current" on a field the new version drops, the tables it drops included, one block per premise
  * target. A declaration of several fields changes when one of them goes; a whole-row declaration
  * changes with its table. Already "changed" ones stay as they are.
@@ -494,10 +494,10 @@ export async function resolveSchemaChangeInTx(tx: Tx, input: WriteInput): Promis
     const outdated = await outdatedOnConfirm(tx, draft, slot);
     if (outdated !== undefined) throw outdated;
     // A version rebuilding tables: constraints it tightens without a `backfill` are counted again,
-    // since the earlier version took writes while the draft waited (07 «确认时重新判断»); the build
+    // since the earlier version took writes while the draft waited (07 «Judged again at confirmation»); the build
     // counts them once more (./migration-build.ts). Then the confirmation starts its migration.
     // Only tables written are built from the log; one never written gets its new physical table
-    // empty in the switch (08 «物理做法»), and the draft switches at once.
+    // empty in the switch (08 «The physical approach»), and the draft switches at once.
     const written = await writtenTables(
       tx,
       slot.compiled.tables.map((t) => t.id),

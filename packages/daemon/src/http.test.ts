@@ -273,7 +273,7 @@ describe("HTTP's own", () => {
         param,
       ]);
     }
-    // A task and an explicit idempotency key, as on every write (04-contract «幂等»).
+    // A task and an explicit idempotency key, as on every write (04-contract «Idempotency»).
     const headers = { "x-task-id": "forget-the-taxi", "idempotency-key": "forget-1" };
     const done = await http({
       method: "POST",
@@ -1128,7 +1128,7 @@ describe("query keys of the caller's", () => {
   });
 });
 
-describe("writes by source key over HTTP (04-write-and-read «按来源键写入»; 05 §6)", () => {
+describe("writes by source key over HTTP (04-write-and-read «Writing by external key»; 05 §6)", () => {
   // A connector's table: timeless, keyed by (origin, external_id).
   const SYNCED = {
     ...LEDGER,

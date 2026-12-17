@@ -1,5 +1,5 @@
 // A tenant's uses in flight in this process, bounded (docs/zh-CN/spec/02-architecture.md §5
-// «限流与配额»; 06-cli §4.1 `SAVESLOT_TENANT_REQUESTS_MAX`). A tenant's storage takes one
+// «Rate limiting and quotas»; 06-cli §4.1 `SAVESLOT_TENANT_REQUESTS_MAX`). A tenant's storage takes one
 // transaction at a time (store-postgres: one connection, one queue), so a use past the bound would
 // only wait behind the others, each holding what it has read: it is refused at once,
 // `rate_limited` (`busy`) with `retry_after`, and nothing of it is done. Counted where a use of the

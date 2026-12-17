@@ -1,5 +1,5 @@
-// Flagged items as later writes change their rows (03-data-model/01-objects «不过期», the `flagged`
-// exception; 04-write-and-read «疑似重复»; 09 §5.8 `item.superseded` / `item.refreshed` with
+// Flagged items as later writes change their rows (03-data-model/01-objects «No expiry», the `flagged`
+// exception; 04-write-and-read «Suspected duplicates»; 09 §5.8 `item.superseded` / `item.refreshed` with
 // `matched_changed`). At the end of a request (or of a decision that writes), every open flagged
 // item whose flagged row, or one of whose listed rows, the operation wrote is judged again, as the
 // operation leaves them:
@@ -13,7 +13,7 @@
 // - every listed row still matching on the same contributions → nothing: a field outside the key
 //   groups changed, or a key field changed to a value still the same.
 //
-// "Matching" is on any of the table's key groups (04-write-and-read «怎么算命中»: any group
+// "Matching" is on any of the table's key groups (04-write-and-read «What counts as a hit»: any group
 // matching is a match), the group the item was flagged on first; `duplicate.keys` stays the group
 // it matched on when flagged. `by_event` is the `write.base` of the last op of the operation that
 // changed what the item would say (09 §5.8), op by op: a write of another field of the rows in a

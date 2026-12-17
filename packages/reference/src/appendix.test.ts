@@ -1,12 +1,12 @@
 // Fixed cases: the scenarios worked through by hand during design (pre-dev-w6-final-fixes
 // appendices A–I), one case per scenario, named after the appendix section. Expected results are
-// derived from the spec as it stands: 03-deletion «删除结果的定义», «重放规则» and «回掉的权威定义»;
+// derived from the spec as it stands: 03-deletion «Definition of the result of a deletion», «Replay rules» and «The authoritative definition of reverting»;
 // 05-time; 09 §5.7 and §5.9. Where an appendix's stated result predates a later rule, the case
 // follows the spec and says so in a comment.
 //
 // Modelling note: the appendices treat several writes and `undo`s as taking effect directly
-// although they erase recorded change points (high impact ①, 05-time «高影响写入»; for `undo`,
-// 04-write-and-read «回退到某个版本»): the appendices leave out the confirmation step. Those ops
+// although they erase recorded change points (high impact ①, 05-time «High-impact writes»; for `undo`,
+// 04-write-and-read «Reverting to a version»): the appendices leave out the confirmation step. Those ops
 // carry `acknowledge: ["overwrite"]` with an explicit current `ver` here (`ack(<current op>)`),
 // which is how such a write takes effect directly.
 //
@@ -334,7 +334,7 @@ describe("appendix B", () => {
   });
 
   it("B.3 (c), event table: revert, then the reverted write's evidence deleted", () => {
-    // Differs from the appendix (it keeps #52's item): 03-deletion «回掉的权威定义» step 7 drops it.
+    // Differs from the appendix (it keeps #52's item): 03-deletion «The authoritative definition of reverting» step 7 drops it.
     const schema: TableSchema = { kind: "event", required: ["f3"] };
     const ops: Op[] = [
       row(21, 23, { f3: ["45", ["S1"]] }),
@@ -428,7 +428,7 @@ describe("appendix D", () => {
   });
 
   it("D.2: two deletions with an undo in between", () => {
-    // Differs from the appendix ([11-02, 11-20)): 05-time «给出挡点的贡献» counts only earlier contributions.
+    // Differs from the appendix ([11-02, 11-20)): 05-time «Contributions that give a stop point» counts only earlier contributions.
     const afterFirst = evaluate(BUDGETS, d2, ["S15"]);
     expect(items(afterFirst, 18)).toEqual(['f2/0 applied [11-02, inf) "3000"']);
     expect(items(afterFirst, 42)).toEqual(['f2/0 applied [11-02, 11-20) "5000" carried #12/f2/0']);
@@ -447,7 +447,7 @@ describe("appendix D", () => {
   });
 
   describe("D.4: take_previous then a candidate deleted", () => {
-    // Differs from the appendix's "participants" wording: 03-deletion «回掉的权威定义» steps 1–2 and 7.
+    // Differs from the appendix's "participants" wording: 03-deletion «The authoritative definition of reverting» steps 1–2 and 7.
     const schema: TableSchema = { kind: "event", required: ["f2"] };
     const ops: Op[] = [
       row(33, 35, { f2: ["12", ["S0"]] }),
@@ -491,7 +491,7 @@ describe("appendix D", () => {
     // candidate 1; the item is resolved in the grace period; the deletion is cancelled. The
     // original item stays resolved; candidate 1 is judged on the state at the cancellation.
     // That is the rule the decision record grace-period-no-decisions.md sets aside for a later
-    // version; the first version refuses the grace-period decision (03-deletion «撤回与宽限期»),
+    // version; the first version refuses the grace-period decision (03-deletion «Cancelling a deletion and the grace period»),
     // so these run with `graceDecisions: "allowed"`. The first version's refusal of this
     // resolution is a fixed case of log.test.ts.
     const head = (c1: string, c1Explicit: boolean): Op[] => [
@@ -895,7 +895,7 @@ const hole = (fillTo: string, extra: Op[] = [], fillFrom = "11-08"): Op[] => [
 
 describe("appendix G", () => {
   it("G.1: undo of a write that filled a hole", () => {
-    // Differs from the appendix (`no_value`): 03-deletion «回掉的权威定义» step 6 writes back `uncovered`.
+    // Differs from the appendix (`no_value`): 03-deletion «The authoritative definition of reverting» step 6 writes back `uncovered`.
     const ev = evaluate(BUDGETS, hole("11-10"));
     expect(items(ev, 42)).toEqual(["f2/0 applied [11-08, 11-10) uncovered"]);
     expect(gaps(ev)).toBe("[-inf, 10-01) + [11-05, 11-15)");
@@ -972,7 +972,7 @@ describe("appendix G", () => {
 
 describe("appendix H", () => {
   it("H.1: the counterexample of this round", () => {
-    // Differs from the appendix (no write-back item): 03-deletion «回掉的权威定义» steps 5–7 add `uncovered`.
+    // Differs from the appendix (no write-back item): 03-deletion «The authoritative definition of reverting» steps 5–7 add `uncovered`.
     const ev = evaluate(BUDGETS, hole("11-10"));
     expect(gaps(ev)).toBe("[-inf, 10-01) + [11-05, 11-15)");
     const both = evaluate(BUDGETS, [...hole("11-10"), undo(50, 52, 20)]);

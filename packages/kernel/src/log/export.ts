@@ -13,7 +13,7 @@
 // a user session's choice) is its content written, and the manifest says `included`. Which blocks
 // are pending is read as the log's other readers read it (../store/readable-content.ts).
 //
-// Slots deleted whole (§8 `slot_deletions`, 09 §5.9 «整个 slot 的删除»): the manifest lists each
+// Slots deleted whole (§8 `slot_deletions`, 09 §5.9 «Deleting a whole slot»): the manifest lists each
 // whole-slot deletion executed by `upto`, and each one pending whose slot this file writes blocks
 // of as placeholders, so that an import knows before it applies anything which slots it does not
 // apply; with such a list the export format is 2.

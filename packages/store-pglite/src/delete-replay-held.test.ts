@@ -1,5 +1,5 @@
 // Which rows a deletion confirmation or cancellation is held to its results on, in a replay from
-// empty storage after deletions are carried out (03-deletion «删除执行时的版本表», "replay"): a
+// empty storage after deletions are carried out (03-deletion «The version table when a deletion is executed», "replay"): a
 // result block a deletion event gives a row is changed in the live log (a value it gives with its
 // sources; on a state table, its gaps; else its outcome, said deleted), and the replay must stop at
 // that event where the row is held, and must not where it is relaxed (a later deletion settles it
@@ -421,7 +421,7 @@ const cases: Record<string, Case> = {
   },
   // Both carried out: the second row has blocks the event's own tombstone cleared, and the event's
   // cleared restatement cannot tell its row, so the second row is relaxed too (the width the spec
-  // states, 03-deletion «删除执行时的版本表»: "(3) is wider than its reason in one place").
+  // states, 03-deletion «The version table when a deletion is executed»: "(3) is wider than its reason in one place").
   "a shared event, both carried out: the second row relaxed too": {
     setup: twoRows,
     deletes: [["G1a", "H0"], ["G1b"]],
@@ -470,7 +470,7 @@ const cases: Record<string, Case> = {
   },
   // An earlier deletion touching two rows, its restatement on the first cleared by a later one:
   // at an event between them touching only the second row, the second row is relaxed too when a
-  // block of it is cleared ahead (the width the spec states, 03-deletion «删除执行时的版本表»:
+  // block of it is cleared ahead (the width the spec states, 03-deletion «The version table when a deletion is executed»:
   // a cleared restatement cannot tell its row); with that event not carried out, it is held.
   "an earlier deletion on two rows, the event between on the second, both later ones carried out": {
     setup: async () => {

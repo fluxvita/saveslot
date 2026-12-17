@@ -1,4 +1,4 @@
-// Field groups (09-references-conflict-sync «冲突单元», «组值»; conflict criterion ⑤): the logs on
+// Field groups (09-references-conflict-sync «Conflict unit», «Group value»; conflict criterion ⑤): the logs on
 // a group whose judgement needs more than one field at a time, judged by the kernel, with the
 // statuses the reference evaluator gives (reference/src/testing/groups.fixture.ts).
 
@@ -34,7 +34,7 @@ describe("field groups, as the reference evaluator judges them", () => {
   });
 });
 
-// High impact ① at a value ↔ no value boundary (05-time «高影响写入»), what the judgement lists as
+// High impact ① at a value ↔ no value boundary (05-time «High-impact writes»), what the judgement lists as
 // erased when the write acknowledges the overwrite (its items take effect either way): nothing while
 // one defining field still changes across the boundary; every defining field when none does.
 describe("a value ↔ no value boundary's erasure, as listed", () => {
@@ -75,7 +75,7 @@ describe("a value ↔ no value boundary's erasure, as listed", () => {
   });
 });
 
-// A candidate's impact if taken (01-objects «影响», "if a candidate would be high-impact when it
+// A candidate's impact if taken (01-objects «Effect», "if a candidate would be high-impact when it
 // takes effect") by the same rule: two required fields; #11 (1, a) over [11-01, 11-09); #21 revokes
 // [11-05, 11-09); #31, having seen neither, writes (x, a) over [11-05, 11-09): a candidate. Taking
 // (2, a) fills the gap with f2 still changing at 11-05: no impact; taking (1, a) leaves both the
@@ -130,7 +130,7 @@ describe("a candidate's impact at a value ↔ no value boundary", () => {
   });
 });
 
-// The first creation on a table with no required field (03-deletion «首次创建标记»): the first
+// The first creation on a table with no required field (03-deletion «First-creation mark»): the first
 // write with a field in effect, a clearing too, whatever fields are written after it.
 describe("the first creation, no required field", () => {
   const d = (md: string) => `2026-${md}` as BizPoint;
@@ -160,7 +160,7 @@ describe("the first creation, no required field", () => {
   });
 });
 
-// 09 «组值», the example's two halves: W and L, from the same version, write one field of a group
+// 09 «Group value», the example's two halves: W and L, from the same version, write one field of a group
 // to the same value. On a state table the group values are equal, so W takes effect; on an event
 // table values are not compared, the unit changed after V is a conflict.
 describe("the group value where W and L write the same", () => {

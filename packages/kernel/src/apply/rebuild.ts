@@ -1,5 +1,5 @@
 // A base table rebuilt for a new schema version, by row (03-data-model/08-schema-migration.md
-// «物理做法»; 07-schema-evolution.md «确定性转换怎么重放»; 09-event-format.md §5.5
+// «The physical approach»; 07-schema-evolution.md «How deterministic conversions are replayed»; 09-event-format.md §5.5
 // `schema.switched`; the decision record `schema-change-p4.md` §2). One function, by row or
 // entity: `apply` calls it for every row at a `schema.switched` that rebuilds the table, and the
 // online build calls the same one batch by batch, so that "online build = replay from empty" does

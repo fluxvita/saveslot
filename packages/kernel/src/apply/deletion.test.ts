@@ -17,7 +17,7 @@ import {
 import { ApplyError, type Change } from "./model.ts";
 import type { OpenCell } from "./write-base.ts";
 
-// The versions a deletion gives the rows it changed (`deletion_version`, 01-objects «版本标记 `ver`»)
+// The versions a deletion gives the rows it changed (`deletion_version`, 01-objects «The version mark ver»)
 // are checked on their own below; the other changes, by position, without them.
 const notVersions = (cs: Change[]) => cs.filter((c) => c.kind !== "deletion_version");
 const planDeletionConfirmed = (...a: Parameters<typeof planConfirmed>) =>

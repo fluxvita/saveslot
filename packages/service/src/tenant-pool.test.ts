@@ -269,7 +269,7 @@ describe("TenantPool", () => {
   );
 
   it(
-    "a tenant whose store was severed, in use or idle, is opened again at its next use (02-architecture §7 «控制面库断开»)",
+    "a tenant whose store was severed, in use or idle, is opened again at its next use (02-architecture §7 «Break of the control database»)",
     async () => {
       const severed: string[] = [];
       // Every store opened, to be severed as a server severs them all at a break.
@@ -785,7 +785,7 @@ describe("TenantPool", () => {
     T,
   );
 
-  // 02-architecture §8 «重入», one case for each place an import can stop, each state made by the
+  // 02-architecture §8 «Re-entry», one case for each place an import can stop, each state made by the
   // kernel's own steps on real storages and the anchor read back after.
   describe("opening a tenant an import left", () => {
     const stagingOf = (e: TenantEntry) => `${databaseOf(e.id)}_staging`;
@@ -1036,7 +1036,7 @@ describe("TenantPool", () => {
   });
 });
 
-// Opening takes up a migration a crash left started (08-schema-migration «失败与崩溃»), before the
+// Opening takes up a migration a crash left started (08-schema-migration «Failure and crash»), before the
 // tenant serves; a lock of its own is not taken: the build's write transaction holds the tenant's.
 describe("TenantPool and a migration left started", () => {
   it(
@@ -1118,7 +1118,7 @@ describe("TenantPool and a migration left started", () => {
   );
 });
 
-// At most `maxOpen` tenants hold a connection (02-architecture §7 «连接»): the idle tenant unused for
+// At most `maxOpen` tenants hold a connection (02-architecture §7 «Connection»): the idle tenant unused for
 // longest is closed for a use that needs a place; with none idle, the use waits in line, first come
 // first served, and is refused with `pool_full` past its wait. Each case is built step by step:
 // uses held open by promises, closes held back or made to fail, never load.
@@ -1209,7 +1209,7 @@ describe("TenantPool: at most maxOpen tenants open", () => {
   );
 
   it(
-    "a use that waited for a place is told, with how long, the places held and the limit; one that got none too (02-architecture §9 «服务日志»)",
+    "a use that waited for a place is told, with how long, the places held and the limit; one that got none too (02-architecture §9 «The service log»)",
     async () => {
       const [a, b, c, d] = [
         await tenantOf(owner()),
@@ -1661,8 +1661,8 @@ describe("TenantPool: opening reconciles the deletion registry with the log", ()
   );
 });
 
-// The server's scan carries out the deletions due by `runDue` (02-architecture «后台任务», «物理删除按时执行»;
-// 03-deletion «撤回与宽限期»): each tenant is opened as a use does, a deletion not carried out is told, a tenant
+// The server's scan carries out the deletions due by `runDue` (02-architecture «Background tasks», «Physical erasure on time»;
+// 03-deletion «Cancelling a deletion and the grace period»): each tenant is opened as a use does, a deletion not carried out is told, a tenant
 // that does not open is told with no deletion, and none of it throws.
 describe("TenantPool.runDue: the deletions that fell due", () => {
   /** Due 24 hours after the confirmation at NOW. */
@@ -1890,7 +1890,7 @@ describe("TenantPool.runDue: the deletions that fell due", () => {
   );
 
   // Another process commits a revocation between the opening's read of the log's end and its read
-  // of the anchor, and advances the high water as it commits (03-deletion «连接状态»): an end read
+  // of the anchor, and advances the high water as it commits (03-deletion «Connection state»): an end read
   // before that mark is not a log that went back. One process here: the revocation runs on the
   // storage being opened, from the anchor's first read by the opening.
   it.each([

@@ -1,5 +1,5 @@
-// `judge` against the reference evaluator with nothing deleted (02-architecture §11 «测试矩阵»,
-// «写入路径与参考一致»). Random logs of writes, same-valued resends, revokes and people's decisions
+// `judge` against the reference evaluator with nothing deleted (02-architecture §11 «The test matrix»,
+// «The write path agrees with the reference»). Random logs of writes, same-valued resends, revokes and people's decisions
 // (confirm, reject, keep the effective value) are judged op by op; every step must leave the same
 // row or entity as the reference evaluator's write-time judgement, item by item, and what the
 // judgement says beyond the items (conflicts, awaiting or acknowledged, no-ops) must agree with the
@@ -7,10 +7,10 @@
 //
 // An op `judge` refuses never enters the log. The reference evaluator models no validation, so
 // each refusal is checked against it: a write lacking a required field is refused exactly when the
-// reference puts a part of it that takes effect into a gap (05-time «无值区间»), and nothing else is
+// reference puts a part of it that takes effect into a gap (05-time «Intervals without a value»), and nothing else is
 // refused. Each next op is also judged on the state rebuilt from the records after a JSON round
 // trip, and must get the same judgement: together with the comparison this is the write path's
-// half of 02-architecture «写入路径与参考一致». The logs have no multi-op requests; those are
+// half of 02-architecture «The write path agrees with the reference». The logs have no multi-op requests; those are
 // covered by fixed cases (judge.test.ts), as are `deps` and the overwritten stretches.
 
 import { evaluateLog, type Op, type TableSchema } from "@fluxvita/saveslot-reference";
@@ -134,7 +134,7 @@ const takesEffect = (schema: TableSchema, before: readonly Op[], o: Op) =>
 /**
  * A required field the write does not take into effect: not given, or given and judged no item in
  * effect or awaiting (a candidate): the check of a stretch with no value counts only the part about
- * to take effect (05-time «无值区间»).
+ * to take effect (05-time «Intervals without a value»).
  */
 const lacksRequired = (schema: TableSchema, before: readonly Op[], o: Op) => {
   if (o.kind !== "write") return false;
@@ -163,7 +163,7 @@ const roundTrip = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
  * - a later write (not a resend marking a field no-op) is given the required fields it lacks in
  *   about half the samples' writes, with a
  *   value the first write gives or another one: so a write fills a gap next to a stretch with both
- *   defining fields, one of them the same across the boundary or both (05-time «高影响写入»).
+ *   defining fields, one of them the same across the boundary or both (05-time «High-impact writes»).
  */
 const samplesOf = (schema: TableSchema, isState: boolean) =>
   schema.required.length < 2
@@ -196,7 +196,7 @@ const samplesOf = (schema: TableSchema, isState: boolean) =>
           }),
         }));
 
-/** The two fields of the generator judged together (01-objects «冲突单元»). */
+/** The two fields of the generator judged together (01-objects «Conflict unit»). */
 const GROUPS = [["f2", "f3"]] as const;
 
 const both = [
@@ -204,8 +204,8 @@ const both = [
   ["event", EVENT, false],
   ["state, group {f2, f3}", { ...STATE, groups: GROUPS }, true],
   ["event, group {f2, f3}", { ...EVENT, groups: GROUPS }, false],
-  // "Has a value" defined by two fields (05-time «无值区间»): a value ↔ no value boundary is theirs
-  // together («高影响写入»), and a write into a gap needs both.
+  // "Has a value" defined by two fields (05-time «Intervals without a value»): a value ↔ no value boundary is theirs
+  // together («High-impact writes»), and a write into a gap needs both.
   ["state, f2 and f3 required", { ...STATE, required: ["f2", "f3"] }, true],
   ["state, no required field", { ...STATE, required: [] }, true],
 ] as const;
@@ -253,7 +253,7 @@ describe.each(both)("%s table", (_, schema, isState) => {
       for (const x of steps) {
         const r = x.judgement.record;
         // A corroboration written to the next change, cut by a change since (05-time
-        // «用同样的值写»): a corroborated item beside one in effect or a candidate, one field.
+        // «Writing with the same value»): a corroborated item beside one in effect or a candidate, one field.
         if (
           r.kind === "write" &&
           (r.valid === undefined ||
@@ -512,7 +512,7 @@ describe.each(both)("%s table", (_, schema, isState) => {
     });
     if (process.env["JUDGE_STATS"]) console.log(schema.kind, JSON.stringify(seen));
     hits.check();
-    // A corroboration cut by a change since (05-time «用同样的值写») is reached, on state tables
+    // A corroboration cut by a change since (05-time «Writing with the same value») is reached, on state tables
     // only: at the default 1,500 samples about 2.5 a run on state tables (1 to 4 over ten seeds),
     // 0 on event tables in all ten (no default end there), so a check at the default would fail
     // about one run in twelve with nothing wrong.
@@ -551,7 +551,7 @@ describe.each(both)("%s table", (_, schema, isState) => {
     }
     // Merge bases and cover sets were compared (every take_candidate judged).
     expect({ takesCompared: takesCompared > 0 }).toEqual({ takesCompared: true });
-    // Built in, on a field group (09-references «组值», instant by instant): a write whose two fields
+    // Built in, on a field group (09-references «Group value», instant by instant): a write whose two fields
     // have seen intervals of their own, one of them stopping short of L's change. The samples
     // reach it seldom (a default end resolved field by field, on a group). Run after the floors
     // above are compared, so they count only what the generator reached.

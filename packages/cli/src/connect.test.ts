@@ -1641,7 +1641,7 @@ describe("policy set: the set worked out from the policy as it is, sent by the s
   });
 
   it("a name that is another slot's ID: the slot of that ID; the one so named by its own ID", async () => {
-    // A slot named like home's ID, from before such names were refused (10 «名字»): the string is
+    // A slot named like home's ID, from before such names were refused (10 «Names»): the string is
     // home's ID (04-contract «slot»). The other is found by its own ID and sent by its name, as
     // `policy.set` takes a name only.
     serve(ALL, [

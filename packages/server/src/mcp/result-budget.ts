@@ -1,4 +1,4 @@
-// The result budget's number (docs/zh-CN/spec/05-surfaces.md §3 «结果预算»), apart from how it is
+// The result budget's number (docs/zh-CN/spec/05-surfaces.md §3 «Result budget»), apart from how it is
 // applied (budget.ts), so that the tool descriptions and the result text can say it.
 
 import { RESULT_BUDGET, RESULT_BUDGET_TEXT } from "@fluxvita/saveslot-contract";

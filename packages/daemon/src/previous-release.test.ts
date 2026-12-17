@@ -1,6 +1,6 @@
 // The previous release and this build on one control database and one cell
 // (docs/zh-CN/process/decisions/server-more-than-one-process.md, decision 8; 02-architecture §8
-// «控制面库的升级»): this build changes the control database's format, so an upgrade from the
+// «The control database's upgrade»): this build changes the control database's format, so an upgrade from the
 // previous release stops every process first. What keeps the two apart, either way round:
 //
 // - the previous release running, this build refuses to start (the control format is older, and

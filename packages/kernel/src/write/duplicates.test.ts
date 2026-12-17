@@ -104,7 +104,7 @@ describe("a match", () => {
     expect(matchesGroup(g, mine({ f1: "2026-11-01" }), mine({ f1: "2026-11-01", f2: "x" }))).toBe(
       false,
     );
-    // Text is not folded (10 «同值判据»).
+    // Text is not folded (10 «Criteria for the same value»).
     expect(matchesGroup([F("f2")], mine({ f2: "Tea" }), mine({ f2: "tea" }))).toBe(false);
   });
 

@@ -1,5 +1,5 @@
 // Rewriting a checked `sql` query to what is executed (./sql-rewrite.ts; 11-restricted-sql.md
-// «处理步骤» 7–8), offline: the text and the statements of the read record, read as text and, where
+// «Processing steps» 7–8), offline: the text and the statements of the read record, read as text and, where
 // the structure is the point, as the parse tree of the text. What the database does with the text
 // is run in store-pglite (sql-*.test.ts).
 
@@ -244,7 +244,7 @@ describe("what this version does not read", () => {
   });
 });
 
-describe("a derived table computed when read (11 «改写»)", () => {
+describe("a derived table computed when read (11 «Rewrite»)", () => {
   /** `health` whose derived table `weekly` is the rule given, depending on today. */
   const withRule = (sql: string, fields: readonly string[]) =>
     health({ tables: derivedSchema(rule(sql, fields, "now")).tables });
@@ -414,7 +414,7 @@ describe("the statements of the read record", () => {
   });
 });
 
-describe("what `sql` reads as another form is executed as that form (11 «时间»)", () => {
+describe("what `sql` reads as another form is executed as that form (11 «Time»)", () => {
   it("date_trunc on a date: on its midnight with no time zone, and back to a date", () => {
     const { main } = rewrite(
       "SELECT date_trunc('month', date) AS m, date_trunc('week', date)::date AS w FROM runs",

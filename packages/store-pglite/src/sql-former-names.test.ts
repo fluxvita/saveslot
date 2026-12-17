@@ -1,4 +1,4 @@
-// The names a table and a field had in the last 10 schema versions (11-restricted-sql.md «名字»):
+// The names a table and a field had in the last 10 schema versions (11-restricted-sql.md «Names»):
 // they still resolve, and the call says so with a `renamed` warning. An older name, or a name of
 // a slot the call cannot see, does not resolve, and is refused as a name that is not there. The
 // earlier versions are made by hand: a retired version in `schema_versions` with the schema's

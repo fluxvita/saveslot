@@ -1,5 +1,5 @@
-// Exact decimal arithmetic for values (docs/zh-CN/spec/04-contract.md §1 «值的编码»;
-// 03-data-model/10-types-and-units.md «精度与舍入», «单位词表»): the caller's decimal text parsed by
+// Exact decimal arithmetic for values (docs/zh-CN/spec/04-contract.md §1 «The encoding of values»;
+// 03-data-model/10-types-and-units.md «Precision and rounding», «Unit vocabulary»): the caller's decimal text parsed by
 // the JSON number grammar, as an exact rational of BigInts; unit conversion as value × source factor
 // ÷ target factor; rounding to a scale, half up (away from zero at exactly half) or half even.
 // Nothing goes through floating point.
@@ -98,7 +98,7 @@ export function exceedsScale(a: Rational, scale: number): boolean {
 
 /**
  * The value rounded to `scale` decimal places: `half_up` away from zero at exactly half,
- * `half_even` to the even neighbour at exactly half (10 «精度与舍入»).
+ * `half_even` to the even neighbour at exactly half (10 «Precision and rounding»).
  */
 export function round(a: Rational, scale: number, mode: "half_up" | "half_even"): Rational {
   const scaled = a.num * pow10(scale);

@@ -1,12 +1,12 @@
 // A field value of a write request, checked and normalized against its compiled field
-// (docs/zh-CN/spec/04-contract.md §1 «值的编码»; 03-data-model/10-types-and-units.md «字段类型与
-// 取值范围», «精度与舍入», «单位词表», «同值判据»): the normalized value is what same-value
+// (docs/zh-CN/spec/04-contract.md §1 «The encoding of values»; 03-data-model/10-types-and-units.md «字段类型与
+// 取值范围», «Precision and rounding», «Unit vocabulary», «Criteria for the same value»): the normalized value is what same-value
 // judgement compares (unit converted, rounded, canonical text, NFC text, UTC instant); the raw value
 // is what the caller wrote, as the head event records it.
 //
 // Order for numbers: parse (grammar, then integer digits judged before expanding an exponent),
 // convert units exactly, round to the field's scale, then check the integer digits and the field's
-// min / max on the rounded value (10 «精度与舍入»: bounds use the rounded value).
+// min / max on the rounded value (10 «Precision and rounding»: bounds use the rounded value).
 //
 // A converted quantity reports `unit_converted` with the final value; `rounded` only when no
 // conversion happened (a converted value is generally not a terminating decimal to report).
@@ -37,7 +37,7 @@ import { decimalText } from "./number.ts";
 import { get, has, isObj, keysOf } from "./own.ts";
 import type { ExampleValue, WriteValidationDetail, WriteWarning } from "./types.ts";
 
-/** 10 «字段类型与取值范围»: a decimal's integer part has at most 18 digits. */
+/** 10 «Field types and value ranges»: a decimal's integer part has at most 18 digits. */
 const DECIMAL_INTEGER_DIGITS = 18;
 /** 64-bit signed (integer fields): 19 digits at most. */
 const INT64_MIN = -(2n ** 63n);
@@ -252,7 +252,7 @@ export function normalizeValue(f: CompiledBaseField, v: unknown, c: ValueContext
     }
     case "ref": {
       if (typeof v !== "string") return fail("type_mismatch");
-      // A temporary name: one an earlier op declares (04-contract «临时名 as»), kept as written
+      // A temporary name: one an earlier op declares (04-contract «The temporary name as»), kept as written
       // for the write path to resolve; any other names no row (ref_not_found, 04-contract §1).
       if (v.startsWith("@")) return c.names?.has(v.slice(1)) ? ok(v, v) : fail("ref_not_found");
       if (!isId("row", v) && !isId("entity", v)) return fail("type_mismatch");

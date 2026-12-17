@@ -1,5 +1,5 @@
-// Import into an empty tenant, server mode, on either backend (02-architecture §8 «格式版本、导出、导入与恢复»
-// steps ①–⑥ and «重入», §5 «租户目录», §11 "an import killed by force after each step and then opened
+// Import into an empty tenant, server mode, on either backend (02-architecture §8 «Format versions, export, import and restore»
+// steps ①–⑥ and «Re-entry», §5 «The tenant directory», §11 "an import killed by force after each step and then opened
 // again"; 04-contract §17 `import`).
 // The control plane is the real one on a test storage; a database of a cell is a storage of the
 // test backend (on PostgreSQL, a database of its own), and dropping one drops that storage (on
@@ -928,7 +928,7 @@ describe("the replaced database dropped after the answer, outside the exclusive"
 
   // Between the drop's read of the directory and the drop itself, the control database's connection
   // breaks and a restore, the lock had alone meanwhile, points the directory back at a database of
-  // the replaced one's name (02-architecture §8 «格式版本、导出、导入与恢复»). The drop is decided
+  // the replaced one's name (02-architecture §8 «Format versions, export, import and restore»). The drop is decided
   // again just before it, and not done.
   for (const how of ["the directory names it again", "the connection was replaced"] as const) {
     it(
@@ -1746,7 +1746,7 @@ const OAUTH_CLIENT: OAuthClient = {
 const VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 
-// Across processes (02-architecture §8 «格式版本、导出、导入与恢复», the import's hold): each process
+// Across processes (02-architecture §8 «Format versions, export, import and restore», the import's hold): each process
 // a pool of its own over a connection of its own to the control database, with its import holders
 // (./import-holders.ts). On PostgreSQL only: PGlite has one connection to a database, one session.
 describe.runIf(TEST_BACKEND === "postgres")("an import across processes", () => {
@@ -2260,7 +2260,7 @@ describe.runIf(TEST_BACKEND === "postgres")("an import across processes", () => 
   it(
     "a finisher whose process ends after it lifted the seal and before it cleared the marks: a third process finishes; nothing sealed is left",
     async () => {
-      // The holder's mark is cleared last (02-architecture §8 «跨进程的占有»). No case can single
+      // The holder's mark is cleared last (02-architecture §8 «The hold across processes»). No case can single
       // that order out: a finisher that cleared it first and stopped would leave the anchor's
       // marker, which the next opening takes up, and a seal with neither, which it lifts. The
       // order is one more guard, not the only one.

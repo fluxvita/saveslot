@@ -1,4 +1,4 @@
-// The contract cases every surface runs (02-architecture §11 «测试矩阵»: HTTP and MCP run the same
+// The contract cases every surface runs (02-architecture §11 «The test matrix»: HTTP and MCP run the same
 // contract tests): written against a driver that calls an operation as a credential and gives the
 // result or the error's code and detail, so that each adapter supplies only the driver. An
 // operation a surface does not have (on MCP, the management operations: 05-surfaces §1 «不进
@@ -349,7 +349,7 @@ export function contractSuite(
     });
   });
 
-  // A credential limited to some slots (04-contract §12; 03-data-model/04-write-and-read «可见范围»):
+  // A credential limited to some slots (04-contract §12; 03-data-model/04-write-and-read «Visible scope»):
   // it writes and decides whatever is in range as any other credential would; out of range is
   // what does not exist, to the byte. "home" is in its range; "away" is created after the
   // refusals of names it does not know were taken, so that the same requests can be compared
@@ -446,7 +446,7 @@ export function contractSuite(
   };
   /**
    * One awaiting item in `slot`: `by` undoes a correction together with the one made after it
-   * (`include_later`, high impact ④: 03-data-model/05-time «高影响写入»). Its ID.
+   * (`include_later`, high impact ④: 03-data-model/05-time «High-impact writes»). Its ID.
    */
   const awaitingIn = async (slot: string, by: string) => {
     const { session } = get();

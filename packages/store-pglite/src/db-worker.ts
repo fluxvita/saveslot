@@ -213,7 +213,7 @@ async function open(p: OpenParams): Promise<OpenResult> {
       );
     }
 
-    // Files that belong to no relation (02-architecture §8 «本机模式崩溃或写满留下的文件»):
+    // Files that belong to no relation (02-architecture §8 «Files left by a crash or a full disk in local mode»):
     // compared before this open's first write transaction, and before an upgrade's space check.
     // A diagnostic only: a failed comparison is reported (its error's code, no path), not the open's.
     const stray =
@@ -259,7 +259,7 @@ async function open(p: OpenParams): Promise<OpenResult> {
         ...(stray !== undefined ? { stray } : {}),
       };
     }
-    // Statistics before the store serves (02-architecture §7 «统计信息»): a failure is reported,
+    // Statistics before the store serves (02-architecture §7 «Statistics»): a failure is reported,
     // not thrown; the open goes on.
     let analyzed: OpenResult["analyzed"];
     try {
@@ -368,7 +368,7 @@ let formatKey = "";
 
 /**
  * The next step of the upgrade of the open store to `upgradeTo` (02-architecture §8
- * «格式版本、导出、导入与恢复»), one per request, so the main thread says which step it is on: in a
+ * «Format versions, export, import and restore»), one per request, so the main thread says which step it is on: in a
  * transaction of its own whose last statement sets the format, so a store stopped half way is of
  * the format of its last step done, and the next open goes on from there. After the last step,
  * ANALYZE, whatever the statistics say: new tables, columns and indexes need theirs.
@@ -403,7 +403,7 @@ async function upgrade(): Promise<UpgradeReply> {
     } catch (e) {
       // A SQLSTATE only for the database's own error: a step is kernel code, and what it throws
       // (its guard's refusal, its proof's mismatch, or any error with a `code` of its own) has
-      // none (02-architecture §8 «失败»); a proof's mismatch is passed on as it is.
+      // none (02-architecture §8 «Failure»); a proof's mismatch is passed on as it is.
       const w = toWire(e);
       throw new WorkerError(
         "upgrade_failed",
@@ -497,7 +497,7 @@ async function analyzeTables(pg: PGlite): Promise<void> {
 }
 
 /**
- * One step of the in-place residue clean-up (02-architecture §7 «残留清理的做法»), its statement
+ * One step of the in-place residue clean-up (02-architecture §7 «How residue is cleaned up»), its statement
  * fixed here; the main thread sends the steps in order, each once it has checked it still owns the
  * storage. Outside any transaction, between requests, as a checkpoint: refused with one open. A
  * statement that fails is thrown, and the main thread ends this worker (`worker_failed`): the

@@ -1,5 +1,5 @@
 // The depending row's own business time aligned to the premise target's granularity
-// (02-integrity «写入的前提» «按粒度对齐»): a day for an instant on a date table; that day's bounds
+// (02-integrity «The premises of a write» «Aligned by granularity»): a day for an instant on a date table; that day's bounds
 // for a date on an instant table; every day a stretch of instants meets, more rather than less.
 
 import type { BizPoint, CompiledBaseTable } from "@fluxvita/saveslot-contract-core";

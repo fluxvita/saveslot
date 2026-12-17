@@ -1,4 +1,4 @@
-// Resolving a pending item (docs/zh-CN/spec/04-contract.md `resolve`, §6; 01-objects «待处理事项»;
+// Resolving a pending item (docs/zh-CN/spec/04-contract.md `resolve`, §6; 01-objects «Pending item»;
 // 09-event-format §5.8 `item.resolved`), in the caller's transaction:
 //   1. the request checked and normalized;
 //   2. the request key looked up in its window: a hit returns the original result;
@@ -10,7 +10,7 @@
 //   6. `take_candidate` on an item with several candidates names one (`candidate_required`);
 //   7. the decision judged on the row's state; the events (`item.resolved`, its sources, the write
 //      it triggers) appended, with the other items on the row that write reaches settled as a write
-//      settles them (01-objects «不过期»), and applied;
+//      settles them (01-objects «No expiry»), and applied;
 //   8. the result, read back from the log.
 //
 // This version: a conflict item's `keep_effective`, `take_candidate`, `take_previous`; an awaiting
@@ -142,7 +142,7 @@ export interface ResolveReceipt {
   readonly warnings?: readonly ResolveWarning[];
 }
 
-/** `item_ver` taken by fallback (04-contract §2 «兜底»). */
+/** `item_ver` taken by fallback (04-contract §2 «Fallback»). */
 export interface ResolveWarning {
   readonly code: "item_ver_fallback";
   readonly item_ver: string;
@@ -285,7 +285,7 @@ export async function itemEvent(
 }
 
 /**
- * The item version the caller's own receipt gave whole (04-contract §2 «兜底»): the latest of its
+ * The item version the caller's own receipt gave whole (04-contract §2 «Fallback»): the latest of its
  * operations under the call's task that opened the item. `task_mismatch`: it did so only under
  * another task (or without one). Any item type: the operation is the one whose `item.created`
  * names the item.
@@ -428,7 +428,7 @@ async function readResolution(
 }
 
 /**
- * The item version a decision binds (04-contract §6; §2 «兜底»): the one brought back, or else the
+ * The item version a decision binds (04-contract §6; §2 «Fallback»): the one brought back, or else the
  * latest the caller read of the item or had whole in its own receipt, under the call's task (an
  * `item_ver_fallback` warning says which). None: read first (`read_first`). Not the item's current
  * version: `confirmation_mismatch`, without its detail (the ops entry adds it). Any item type.
@@ -548,7 +548,7 @@ export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveRec
     item.table !== null &&
     writable(input.visibility, slot.slot, item.table);
   // What the caller can see, for what a receipt lists (`premise_affected.rows`) and for refs: the
-  // tables in range, as the write path takes them (04-contract «名字只在可见范围内解析»).
+  // tables in range, as the write path takes them (04-contract «Names are resolved only within the visible range»).
   const inRange = tableInRange(await visibleSlotRows(tx, input.visibility));
   if (hit !== undefined) {
     // A decision taken on this item by this caller: out of range now when a user session narrowed
@@ -648,7 +648,7 @@ export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveRec
     | CompiledBaseTable
     | undefined;
   // An open item on a table the current version does not have: the switch dropping it supersedes
-  // its items (01-objects «schema 切换»), so the log is at odds with itself.
+  // its items (01-objects «Schema switch»), so the log is at odds with itself.
   if (table === undefined)
     throw new WriteError(
       "internal",
@@ -665,7 +665,7 @@ export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveRec
     shape,
     granularity: table.time.type === "state" ? table.time.granularity : "date",
   };
-  // A flagged item's decision (01-objects «各处理方式的执行语义»): not one of the row's tracked items.
+  // A flagged item's decision (01-objects «Execution semantics of each decision»): not one of the row's tracked items.
   const flagged = item.type === "flagged" ? (req.decision as "keep" | "revoke") : undefined;
   const work = await loadRow(tx, ctx, "id");
   const tracked = work.items.find((x) => x.item === item.id);
@@ -848,7 +848,7 @@ export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveRec
   // Confirming a revert proposal that would write nothing is not reached: an item whose undo, judged
   // again, has nothing to write back and nothing to hide is closed by the write that leaves it so,
   // in that write's transaction (../write/pipeline.ts `nothingToRevert`; 04-write-and-read
-  // «撤回某次写入（undo）»). Refused rather than recorded as an empty write.
+  // «Undoing a write (undo)»). Refused rather than recorded as an empty write.
   if (
     j?.record.kind === "confirm" &&
     j.record.revert !== undefined &&
@@ -859,7 +859,7 @@ export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveRec
     });
   }
   // A row that gave its key up exists again by no decision (04-write-and-read
-  // «给没有来源键的行补键»): confirming an undo that restores it, taking a candidate that would.
+  // «Adding keys to rows that have none»): confirming an undo that restores it, taking a candidate that would.
   if (
     judged !== undefined &&
     table.time.type !== "state" &&
@@ -870,7 +870,7 @@ export async function resolveInTx(tx: Tx, input: WriteInput): Promise<ResolveRec
     if (holder !== undefined) throw keyTransferred(undefined, holder);
   }
   if (judged !== undefined) work.state = judged.state;
-  // The intent the triggered write carries on (09 §6.1 «意图»): the taken candidate's write, the
+  // The intent the triggered write carries on (09 §6.1 «Intent»): the taken candidate's write, the
   // proposal's, or for `take_previous` the write of the latest entry its revert takes back; a
   // flagged item's revoke is a revoke.
   const r = j?.record;

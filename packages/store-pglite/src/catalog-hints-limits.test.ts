@@ -1,4 +1,4 @@
-// The limits of `catalog`'s `list` hints on PGlite (04-contract §10 `catalog`, «`list` 档的提示»), and
+// The limits of `catalog`'s `list` hints on PGlite (04-contract §10 `catalog`, «Hints at the list level»), and
 // the visible range they and `lookup`'s `text` values keep to: a table outside a scoped credential's
 // range gives neither a hint nor a match; at most 8 common values; a value over 40 code points
 // neither shown nor matched; only each table's latest 1,000 rows counted; the page's 6,000 code

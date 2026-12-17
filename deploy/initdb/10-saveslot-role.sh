@@ -1,6 +1,6 @@
 #!/bin/sh
 # Run once by the postgres image on an empty data directory: the role saveslot runs as, no superuser
-# (02-architecture §9 «自部署的前提»): owner of the control database, CREATEDB for the tenants'
+# (02-architecture §9 «Prerequisites for self-hosting»): owner of the control database, CREATEDB for the tenants'
 # databases. Its password is the secret's.
 #
 # Then what the in-place clean-up of plaintext residue needs (02-architecture §7 «Privileges residue

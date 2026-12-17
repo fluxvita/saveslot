@@ -1,6 +1,6 @@
 // `detail: "detailed"` (04-contract-types §4.1 `RowDetail`; 04-contract §10 `detail`): for the rows
 // of a page, the operation that last changed each and when it was recorded; each field read with
-// its literal result and source level (03-deletion «字段的来源级别»: "computed on the spot: among
+// its literal result and source level (03-deletion «The source level of a field»: "computed on the spot: among
 // the value sources of the field that are still there, the highest declared level among the
 // evidence portions that have a literal match is taken"), and a ref field with a summary of the row
 // it names; the premises are the rows' own (./rows.ts `premiseEntries`). A fixed number of
@@ -229,7 +229,7 @@ async function refSummaries(
     const cells = await cellsOfRows(tx, tb, ids, at, { withheld: o.asOf !== undefined });
     // Read by record time: a referenced row inside a stretch an executed deletion erased then has
     // no cell; no summary, and the referencing row is partially deleted (03-deletion
-    // «删除执行时的版本表»).
+    // «The version table when a deletion is executed»).
     if (o.asOf !== undefined) {
       const asOf = o.asOf;
       for (const [rid, st] of await erasedStretches(tx, tb.id, ids))
@@ -256,7 +256,7 @@ async function refSummaries(
       const out: Record<string, Values[string]> = Object.create(null);
       for (const f of tb.fields) {
         const c = live.find((x) => x.field_id === f.id && valued(x));
-        // A value a removed contribution gave then: not given (03-deletion «版本表»).
+        // A value a removed contribution gave then: not given (03-deletion «Version table»).
         if (c?.withheld === true) {
           partial.add(rid);
           continue;

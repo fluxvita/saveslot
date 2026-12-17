@@ -1,5 +1,5 @@
 // Fixed cases for writes by source key: the three-way comparison against the field's sync baseline
-// (04-write-and-read «按来源键写入», «三方比较»; 09-references-conflict-sync «冲突判据»), what each
+// (04-write-and-read «Writing by external key», «Three-way comparison»; 09-references-conflict-sync «Conflict criteria»), what each
 // op comes to (`outcome`), and what the evaluator does not model. Fictional data.
 //
 // One row of a timeless table: f1 required, f2 the field the cases are about. A write by key is a
@@ -66,7 +66,7 @@ const f2Of = (s: LogStep) => s.syncFields?.["f2" as FieldId];
 /** Created by key at #10 with 600; the cases append to it. */
 const created = sync(10, "600");
 
-describe("three-way comparison (04-write-and-read «三方比较», one row per line of its table)", () => {
+describe("three-way comparison (04-write-and-read «Three-way comparison», one row per line of its table)", () => {
   it("600 in effect, 600 sent: a no-op; the op leaves nothing", () => {
     const r = run([created, sync(20, "600")]);
     expect(r.steps[0]?.outcome).toBe("created");
@@ -174,7 +174,7 @@ describe("three-way comparison (04-write-and-read «三方比较», one row per 
   });
 });
 
-describe("the baseline is taken field by field (09-references-conflict-sync «冲突判据»)", () => {
+describe("the baseline is taken field by field (09-references-conflict-sync «Conflict criteria»)", () => {
   it("a sync contribution on f1 does not move f2's baseline position past a user's change to f2", () => {
     // #10 by key (f1 a, f2 600); #20 a user's 500 on f2; #30 by key (f1 b, f2 600): f1 in effect,
     // f2 a no-op (not a contribution); #40 by key (f1 b, f2 650): f2's baseline is still 600 at
@@ -199,7 +199,7 @@ describe("the baseline is taken field by field (09-references-conflict-sync «�
 
 describe("a key added to a row, and a revoked row", () => {
   it("a row written by hand, then given a key: the first sync compares with the value then", () => {
-    // 04-write-and-read «例» without the transfer (not in the first version): no sync
+    // 04-write-and-read «Example» without the transfer (not in the first version): no sync
     // contribution yet, so no baseline value; the version seen is the key added at #45.
     const log: LogEntry[] = [
       {

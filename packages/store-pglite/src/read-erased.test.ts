@@ -1,4 +1,4 @@
-// Reads after a deletion is executed (data-model 03-deletion «删除执行时的版本表»; 04-contract
+// Reads after a deletion is executed (data-model 03-deletion «The version table when a deletion is executed»; 04-contract
 // «`history`»): a row inside a stretch of record time an executed deletion erased is not listed when
 // read at a moment in it, and the result is marked `partially_deleted`.
 //
@@ -320,7 +320,7 @@ describe("a flagged item's detail, its version inside an erased stretch of its r
 
       const later = await w({ ops: [{ intent: "insert", table: "notes", set: { what: "else" } }] });
       await erase(await tableId("dups"), b.ops[0].target.row as string, opOf(b), opOf(later));
-      // 03-deletion «按一个时刻读»: `matched_values` in an item's details follows it.
+      // 03-deletion «Reading as of one moment»: `matched_values` in an item's details follows it.
       const after = await detail();
       expect(after.matched_values ?? {}).toEqual({});
       expect(after.partially_deleted).toBe(true);
@@ -820,7 +820,7 @@ describe("found in the author's review", () => {
         } as never);
         expect((await rows("SELECT row_id FROM erased_stretches")).length).toBe(1);
         // 04-contract §15: a position from before a deletion confirmation expires; so a later page
-        // never reads inside a stretch in this version (03-deletion «按一个时刻读»).
+        // never reads inside a stretch in this version (03-deletion «Reading as of one moment»).
         let thrown: Any;
         try {
           await q({ limit: 1, position: first.next_position });

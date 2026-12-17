@@ -1,5 +1,5 @@
 // A block a deletion in its grace period lists is read no more (09 §5.9; 03-data-model/03-deletion
-// «删除后的样子是一个新版本»): the read paths that take content from the log directly show none
+// «What it looks like after the deletion is a new version»): the read paths that take content from the log directly show none
 // of it. Each case reads a value first, then registers its blocks as pending (as a deletion's apply
 // registers its positions in `pending_blocks`) and reads again: the value is gone, and comes back
 // when the blocks are no longer pending (as on a cancellation). Fictional names.

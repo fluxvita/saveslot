@@ -45,7 +45,7 @@ export async function tableKeys(
     only === undefined ? [t.id] : [t.id, only],
   );
   // A key written before a schema switch is in the shape of its version: converted to the current
-  // one (07 «确定性转换怎么重放»), as every read of an item's value.
+  // one (07 «How deterministic conversions are replayed»), as every read of an item's value.
   const versions = r.rows.length === 0 ? [] : await versionsOfTable(tx, t.id);
   const now = versions.at(-1)?.sv;
   const shaped = (seq: number, f: FieldId, v: FieldValue): FieldValue => {
@@ -95,7 +95,7 @@ export async function keyOfWhole(
 async function snapshotWhole(tx: ReadTx, t: CompiledBaseTable) {
   const name = t.physical.table;
   const stored = await tableKeys(tx, t);
-  // Each entity's ver as reads define it (01-objects «版本标记 `ver`»: its cells' versions and the
+  // Each entity's ver as reads define it (01-objects «The version mark ver»: its cells' versions and the
   // deletions that changed it, cell or not), one entity at a time; 0 when nothing gives one.
   const { where } = versionOps("v", name);
   const at = new Map<string, number>();

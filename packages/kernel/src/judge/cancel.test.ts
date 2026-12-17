@@ -1,5 +1,5 @@
 // A deletion's cancellation with no write in its grace period (replay-deletion.ts
-// `cancellationResult`; 03-deletion «撤回与宽限期»; 09 §5.9 `deletion.cancelled`), on judged logs.
+// `cancellationResult`; 03-deletion «Cancelling a deletion and the grace period»; 09 §5.9 `deletion.cancelled`), on judged logs.
 
 import type { BizPoint } from "@fluxvita/saveslot-contract-core";
 import type { Op } from "@fluxvita/saveslot-reference";
@@ -252,7 +252,7 @@ describe("rule 3 feeds rule 2 (09 §5.9): a block resting on an item restated as
   });
 });
 
-describe("existence items put back touch the row (09 §5.9 «列哪些»)", () => {
+describe("existence items put back touch the row (09 §5.9 «Which to list»)", () => {
   // #10 f2=1 on [10-01, 10-10); #20 revokes [11-01, 11-05), where there is no value, its interval
   // from R20. Deleting R20 takes the revoke away; the row's values are the same either way.
   const rv = {
@@ -296,7 +296,7 @@ describe("existence items put back touch the row (09 §5.9 «列哪些»)", () =
 describe("a cancellation with a write in the grace period that saw what the deletion put in effect: kept effective", () => {
   // #10 f2=1; #20 (seen #10) f2=2; #30 (seen #10) f2=3: a candidate. A deletion of S20f2 at
   // operation 35 puts #30 in effect; #40, written in its grace period having seen 35, writes f3 and
-  // takes effect. Cancelling the deletion keeps #30 in effect, by #40 (03-deletion «撤回与宽限期»).
+  // takes effect. Cancelling the deletion keeps #30 in effect, by #40 (03-deletion «Cancelling a deletion and the grace period»).
   const ops = [...conflict, w(40, 35, { f3: "x" })];
   const { table, steps } = judged(STATE, ops, []);
   const records = steps.map((x) => x.judgement.record);
@@ -339,7 +339,7 @@ describe("a cancellation with a write in the grace period that saw what the dele
 
   it("the protection lasts: a later deletion replays #30 as already in effect, as the reference does", () => {
     // After the cancellation, a deletion of S40f3 (#40's f3): #30 still conflicts with #20, but
-    // it was kept in effect, so it stays in effect (03-deletion «删除结果的定义» deviation two).
+    // it was kept in effect, so it stays in effect (03-deletion «Definition of the result of a deletion» deviation two).
     const later = new Set(["41/f3"]);
     const kept30 = replayDeletion(
       table,
@@ -540,7 +540,7 @@ describe("a part going back pending as its original item's kind goes back to its
   // [11-01, 11-03) again (S1). A deletes S1, B deletes S5: #61 awaiting, 61:existence>awaiting
   // succeeding the conflict item. B cancelled: #61 a corroboration, not pending. A cancelled: its
   // part in effect goes back, a candidate again: of the original item's kind, so back in
-  // 61:existence, restored (03-deletion «因先前的删除才生效、本次将回到未决的写入»: «种类与原事项
+  // 61:existence, restored (03-deletion «Writes that took effect only because of an earlier deletion and will return to pending this time»: «种类与原事项
   // 相同的给出它回到的原事项（已被取代的恢复…）», kinds compared with the original item's).
   const ops = PART_BACK_OPS;
   const run = (a: string[], b: string[]) => {
@@ -637,7 +637,7 @@ describe("a part going back whose item is closed, or that is a member of a succe
 
   // After deleting S1 and S5 and cancelling S5 (61:existence and its awaiting successor both
   // superseded by deletion), the successor is closed for another reason before S1 is cancelled.
-  // Its candidate closes with it (03-deletion «撤回与宽限期»: «事项已关闭的（…被普通写入…或被别的
+  // Its candidate closes with it (03-deletion «Cancelling a deletion and the grace period»: «事项已关闭的（…被普通写入…或被别的
   // 删除、schema 切换）不放回，候选随它关闭»): 61:existence is not restored.
   for (const reason of ["schema_changed", "overwritten"]) {
     it(`the successor superseded (${reason}): closes with it, the original not restored`, () => {
@@ -986,7 +986,7 @@ describe("an awaiting write a confirmation decided is in no open item: one the d
   // awaiting too, and the confirmation decides it: its f3 in effect through the confirmation's
   // write (#34). W2 (operation 36, seen 35) writes f3 from 11-02. Cancelling the deletion puts #30's
   // f3 back as a candidate, out of every open item while W2 changed f3 over it: it may be kept
-  // superseded (03-deletion «撤回与宽限期»), which this version refuses. An awaiting write a
+  // superseded (03-deletion «Cancelling a deletion and the grace period»), which this version refuses. An awaiting write a
   // confirmation decided is not pending, as a candidate a resolution closed is not.
   const ops = [
     {

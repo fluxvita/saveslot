@@ -4,7 +4,7 @@
 //
 // A row (event or timeless table) is there, revoked when a revoke is in effect, or has no cell at
 // all. An entity (state table) has a value on a stretch of business time where a field cell there
-// is not marked `no_value` and no revoke is in effect (05-time «无值区间»); equal pieces run
+// is not marked `no_value` and no revoke is in effect (05-time «Intervals without a value»); equal pieces run
 // together.
 
 import type { CompiledBaseTable, FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";
@@ -52,7 +52,7 @@ export function segmentsOf(
     }
     // The entity has a value here when a field cell says so: apply writes every field's cell, not
     // marked no_value, where it has one (a clear and a field never written included), and only
-    // no_value cells or a revoke's where it has none (05-time «无值区间»).
+    // no_value cells or a revoke's where it has none (05-time «Intervals without a value»).
     const valued = here.some((c) => c.field_id !== "existence" && c.no_value !== true);
     if (!valued) continue;
     const last = out.at(-1);

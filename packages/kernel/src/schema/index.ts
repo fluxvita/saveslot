@@ -1,5 +1,5 @@
 // The versions of a slot and an item's content from one version's shape to another's
-// (07-schema-evolution «确定性转换怎么重放»), for the reads that answer in the current version.
+// (07-schema-evolution «How deterministic conversions are replayed»), for the reads that answer in the current version.
 
 // Reading and checking the document, its types and the unit vocabulary are schema-core's, which
 // callers outside the kernel share.

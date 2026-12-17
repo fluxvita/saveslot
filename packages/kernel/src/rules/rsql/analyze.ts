@@ -1,4 +1,4 @@
-// Steps 5 and 6 of 11-restricted-sql.md «处理步骤» for derived rules, and the analysis of
+// Steps 5 and 6 of 11-restricted-sql.md «Processing steps» for derived rules, and the analysis of
 // 06-derived.md: names resolved against the slot's tables (by name, or by ID for the bound text),
 // types and units inferred and checked, the grouping checked, and from that the rule's
 // dependencies, recompute scope, time dependency and the types, units and precision of its output.
@@ -39,10 +39,10 @@ import {
 import type { CallDate, CallValue, CmpOp, Expr, NowStep, RuleStatement } from "./ir.ts";
 import { CASTS, type SqlType } from "./whitelist.ts";
 
-/** ASCII case folding: names are unique without ASCII case (11 «名字 · 大小写与引号»). */
+/** ASCII case folding: names are unique without ASCII case (11 «Names · Case and quotes»). */
 const fold = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
-/** Scales are 0–12 (10 «精度与舍入»); inferred scales are capped there. */
+/** Scales are 0–12 (10 «Precision and rounding»); inferred scales are capped there. */
 const MAX_SCALE = 12;
 
 /** The type of an expression, with what inference needs beyond the SQL type. */
@@ -71,13 +71,13 @@ export interface Ty {
   readonly interval?: Interval;
 }
 
-/** An interval constant as `sql` takes it (11 «类型»): `'<n> <unit>'`. */
+/** An interval constant as `sql` takes it (11 «Types»): `'<n> <unit>'`. */
 export interface Interval {
   readonly n: number;
   readonly unit: "hour" | "day" | "week" | "month" | "year";
 }
 
-/** What `sql` reads in place of an expression the caller wrote (11 «时间»): reported to the caller. */
+/** What `sql` reads in place of an expression the caller wrote (11 «Time»): reported to the caller. */
 export interface Rewrite {
   /** The first and the last byte offsets of the caller's expression's nodes. */
   readonly start: number;
@@ -109,7 +109,7 @@ export interface ParamType {
   readonly loc: number;
   /**
    * `timestamptz` used only where a zoned date-time column is compared with it (S): a date is
-   * taken too, as the start of that day in the column's slot time zone (11 «时间»).
+   * taken too, as the start of that day in the column's slot time zone (11 «Time»).
    */
   readonly orDate?: true;
 }
@@ -162,7 +162,7 @@ export interface Analysis {
 
 /**
  * Where the printed text must differ from the tree so that PostgreSQL gives each value the type
- * the analysis gave it (64-bit integers; 11 «类型»).
+ * the analysis gave it (64-bit integers; 11 «Types»).
  */
 export interface PrintHints {
   /** Printed inside `CAST(… AS bigint)`: PostgreSQL types it int4, or numeric for sum(bigint). */
@@ -208,9 +208,9 @@ function sharedRounding(tys: readonly Ty[]): Rounding | undefined {
 }
 
 const DATE_LIT = /^\d{4}-\d{2}-\d{2}$/;
-/** Instant literal: must carry an offset (11 «类型 · 字面量»). */
+/** Instant literal: must carry an offset (11 «Types · Literals»). */
 const INSTANT_LIT = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})$/;
-/** A local date-time without an offset (11 «时间»): read in a zoned date-time column's slot time zone. */
+/** A local date-time without an offset (11 «Time»): read in a zoned date-time column's slot time zone. */
 const LOCAL_LIT = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/;
 
 /** Whether a string is a local date-time without an offset, every field in range. */
@@ -227,7 +227,7 @@ export function validLocal(s: string): boolean {
 
 const INTERVAL_LIT = /^\s*(-?[0-9]{1,10})\s+(hour|day|week|month|year)s?\s*$/i;
 
-/** An interval constant `sql` takes (11 «类型»), or undefined. */
+/** An interval constant `sql` takes (11 «Types»), or undefined. */
 export function parseInterval(s: string): Interval | undefined {
   const m = INTERVAL_LIT.exec(s);
   if (m === null) return undefined;
@@ -245,7 +245,7 @@ function validDate(s: string): boolean {
 /**
  * A LIKE pattern is a string constant (or NULL) in this version, checked here: PostgreSQL fails on
  * a pattern ending in its escape character, so a pattern read from data could fail on the data
- * (11 «确定性» 6). The escape is `\` unless ESCAPE says otherwise; ESCAPE '' has none.
+ * (11 «Determinism» 6). The escape is `\` unless ESCAPE says otherwise; ESCAPE '' has none.
  */
 function likePattern(e: Expr & { k: "like" }): void {
   const p = e.pattern;
@@ -310,7 +310,7 @@ const FIELD_SQL: Readonly<Record<CompiledBaseField["type"], SqlType>> = {
 };
 
 /**
- * The typing of expressions (11 «处理步骤» 6): shared by derived rules (`Analyzer`, one table) and
+ * The typing of expressions (11 «Processing steps» 6): shared by derived rules (`Analyzer`, one table) and
  * `sql` queries (./sql-analyze.ts, scopes of tables and subqueries). A subclass says which column
  * a reference names; this class infers and checks types and units.
  */
@@ -326,7 +326,7 @@ export abstract class ExprTyper {
   /** What each parameter was found to be (S). */
   readonly paramTypes = new Map<number, ParamType>();
   /**
-   * Expressions `sql` reads as another (S, 11 «时间»), by what is printed in their place: the bound
+   * Expressions `sql` reads as another (S, 11 «Time»), by what is printed in their place: the bound
    * tree is made with these (./sql-bind.ts).
    */
   readonly replaced = new Map<Expr, Expr>();
@@ -668,7 +668,7 @@ export abstract class ExprTyper {
   }
 
   /**
-   * Units of operands that must agree (11 «单位»): one code, literals taking the other side's; or
+   * Units of operands that must agree (11 «Units»): one code, literals taking the other side's; or
    * none inferable (a product or quotient of quantities), which carries on upward.
    */
   protected units(xs: readonly Ty[], loc: number): Pick<Ty, "unit" | "unitless"> {
@@ -705,14 +705,14 @@ export abstract class ExprTyper {
   }
 
   /**
-   * Operands that are compared with each other (11 «运算符», the comparison operators); `exprs`,
+   * Operands that are compared with each other (11 «Operators», the comparison operators); `exprs`,
    * the operands as written, name the caller's columns in a refusal.
    */
   protected comparable(xs: readonly Ty[], loc: number, exprs?: readonly Expr[]): void {
     this.unify(xs, loc, true, exprs);
   }
 
-  // --- what `sql` reads in place of a refusal (S, 11 «时间») ---------------------------------
+  // --- what `sql` reads in place of a refusal (S, 11 «Time») ---------------------------------
 
   /** The day of a zoned date-time: refused, with what to write instead. */
   #zonedDayRefused(arg: Expr | undefined, loc: number): never {
@@ -777,7 +777,7 @@ export abstract class ExprTyper {
   }
 
   /**
-   * A zoned date-time column compared with a date, a local date-time or `$n` (S, 11 «时间»): read as
+   * A zoned date-time column compared with a date, a local date-time or `$n` (S, 11 «Time»): read as
    * a comparison with the instants they stand for in the column's slot time zone, worked out when
    * the call is made. `exprs` are the operands as written, the column's first for BETWEEN.
    */
@@ -836,7 +836,7 @@ export abstract class ExprTyper {
     return r?.k === "at_call" && r.v.k === "now" ? r.v.steps : undefined;
   }
 
-  /** `+` or `-` with an interval (S): a date or saveslot_now() moved (11 «时间»), or a refusal. */
+  /** `+` or `-` with an interval (S): a date or saveslot_now() moved (11 «Time»), or a refusal. */
   #intervalOp(e: Expr & { k: "op" }, a: Ty, b: Ty): Ty {
     const { op, loc } = e;
     const [x, y] = e.args as [Expr, Expr];
@@ -961,7 +961,7 @@ export abstract class ExprTyper {
     const [cls] = [...classes];
     if (comparing && cls === "timestamp")
       reject("rule_sql_rejected", "type", loc, "a comparison of timestamps (cast back to date)");
-    // String literals take the other side's type, checked as that type (11 «类型 · 字面量»).
+    // String literals take the other side's type, checked as that type (11 «Types · Literals»).
     for (const x of xs) {
       if (x.t !== "unknown" || x.param !== undefined) continue;
       const lit = x.lit ?? "";
@@ -1043,7 +1043,7 @@ export abstract class ExprTyper {
   /**
    * An integer constant in a position where PostgreSQL takes only a 32-bit integer (the length of
    * `substr`, the digits of `round`, the days added to a date): printed bare. This version takes a
-   * constant only there (11 «函数», «运算符»).
+   * constant only there (11 «Functions», «Operators»).
    */
   protected int4(
     x: Expr | undefined,
@@ -1068,7 +1068,7 @@ export abstract class ExprTyper {
 
   /**
    * A parameter beside a number in arithmetic takes the number's type (S); in addition and the
-   * like also its unit, as a literal does (11 «单位»); a factor or divisor has none.
+   * like also its unit, as a literal does (11 «Units»); a factor or divisor has none.
    */
   protected adopt(xs: readonly Ty[], withUnit: boolean): readonly Ty[] {
     const [a, b] = xs;
@@ -1129,7 +1129,7 @@ export abstract class ExprTyper {
       if ((op === "+" || op === "-") && this.place === "S") return this.#intervalOp(e, a, b);
       return reject("rule_sql_rejected", "function", loc, INTERVAL_ALONE, undefined, "interval");
     }
-    // Dates: date ± integer, date − date (11 «运算符»). PostgreSQL adds only a 32-bit integer to a
+    // Dates: date ± integer, date − date (11 «Operators»). PostgreSQL adds only a 32-bit integer to a
     // date: this version takes an integer constant there.
     if (a.t === "date" || b.t === "date") {
       const [x, y] = e.args as [Expr, Expr];
@@ -1215,7 +1215,7 @@ export abstract class ExprTyper {
     }
   }
 
-  /** Units of a product or quotient (11 «单位», multiplication and division). */
+  /** Units of a product or quotient (11 «Units», multiplication and division). */
   protected product(a: Ty, b: Ty, divide: boolean): Pick<Ty, "unit" | "unitless"> {
     if (a.unitless || b.unitless) return { unitless: true };
     if (a.unit !== undefined && b.unit === undefined) return { unit: a.unit };
@@ -1237,7 +1237,7 @@ export abstract class ExprTyper {
     if (x.t === "timestamptz" && (to.t === "date" || (to.t === "timestamp" && this.place === "S")))
       return this.#zonedDayRefused(e.arg, loc);
     if (to.t === "interval" && this.place === "S") {
-      // A constant of one unit, where + or - takes it (11 «类型»).
+      // A constant of one unit, where + or - takes it (11 «Types»).
       if (!this.#intervalOk.has(e))
         return reject("rule_sql_rejected", "function", loc, INTERVAL_ALONE, undefined, "interval");
       if (x.t !== "unknown" || x.param !== undefined || e.arg.k !== "str")
@@ -1274,7 +1274,7 @@ export abstract class ExprTyper {
       this.transparentSet.add(e);
       return x;
     }
-    // The cast table is the whitelist's data (11 «类型转换»).
+    // The cast table is the whitelist's data (11 «Type conversions»).
     const from = x.t === "null" ? undefined : x.t;
     if (!CASTS.some((c) => c.from === from && c.to === to.t && c.contexts.includes(this.place))) {
       return x.t === "null"
@@ -1358,7 +1358,7 @@ export abstract class ExprTyper {
       case "trunc": {
         sig(n === 1 || n === 2);
         numericOnly(a);
-        // The number of digits is a constant; it gives the scale (10 «精度与舍入»).
+        // The number of digits is a constant; it gives the scale (10 «Precision and rounding»).
         const scale =
           n === 1 ? 0 : Math.max(0, Math.min(MAX_SCALE, this.int4(eb, loc, `${name}(x, n)`)));
         return {
@@ -1408,7 +1408,7 @@ export abstract class ExprTyper {
         const arg = e.args[1] as Expr;
         if (x.t === "timestamptz") return this.#zonedDayRefused(arg, loc);
         if (x.t === "date" && this.place === "S") {
-          // Read as on the date's midnight, no time zone in it, and back to a date (11 «函数»).
+          // Read as on the date's midnight, no time zone in it, and back to a date (11 «Functions»).
           this.#truncated.add(e);
           this.rewrite(e, {
             k: "cast",
@@ -1471,7 +1471,7 @@ export abstract class ExprTyper {
         return { t: "text", konst, agg };
       case "make_date": {
         // Three integers: constants within 32 bits, or other integer values; an impossible date
-        // fails when the query runs (11 «函数»).
+        // fails when the query runs (11 «Functions»).
         sig(n === 3 && xs.every((x) => x.t === "bigint"));
         e.args.forEach((x, i) => {
           if (x.k === "int")
@@ -1548,7 +1548,7 @@ export abstract class ExprTyper {
       case "sum":
         sig(numeric(x.t));
         // sum(bigint) is numeric in PostgreSQL: printed as CAST(sum(…) AS bigint), so that a sum
-        // beyond 64 bits is an overflow (11 «确定性» 6).
+        // beyond 64 bits is an overflow (11 «Determinism» 6).
         if (x.t === "bigint") this.widenSet.add(e);
         return {
           t: x.t as SqlType,
@@ -1718,7 +1718,7 @@ export class Analyzer extends ExprTyper {
     if (c.kind === "field") this.#deps.set(c.field.id, true);
   }
 
-  /** The output column a GROUP BY item names (11 «语句形状»: every key is an output column). */
+  /** The output column a GROUP BY item names (11 «Statement shape»: every key is an output column). */
   groupTarget(stmt: RuleStatement, g: RuleStatement["groupBy"][number]): number {
     if (g.k === "ordinal") {
       if (g.n < 1 || g.n > stmt.targets.length) {
@@ -1864,14 +1864,14 @@ export function children(e: Expr): readonly Expr[] {
   }
 }
 
-/** The output column's name: its AS name, or the name of a bare column (07 «文档结构 · 派生表»). */
+/** The output column's name: its AS name, or the name of a bare column (07 «Document structure · Derived table»). */
 function outputName(t: RuleStatement["targets"][number]): string | undefined {
   if (t.name !== undefined) return t.name;
   if (t.expr.k === "col") return t.expr.parts[t.expr.parts.length - 1];
   return undefined;
 }
 
-/** The derived field an output column becomes, with declarations applied (10 «精度与舍入»). */
+/** The derived field an output column becomes, with declarations applied (10 «Precision and rounding»). */
 function fieldOf(name: string, ty: Ty, decl: DeclaredField, loc: number): DerivedFieldResult {
   const bad = (what: string, suggestion?: string): never =>
     reject("rule_sql_rejected", "type", loc, `${name}: ${what}`, suggestion);
@@ -1879,7 +1879,7 @@ function fieldOf(name: string, ty: Ty, decl: DeclaredField, loc: number): Derive
     type: "text" | "boolean" | "date" | "integer" | "enum" | "ref",
   ): DerivedFieldResult => {
     const an = /^[aeiou]/.test(type) ? "an" : "a";
-    // A declared unit that contradicts the inferred one is a unit error (11 «拒绝时报什么»).
+    // A declared unit that contradicts the inferred one is a unit error (11 «What is reported on rejection»).
     if (decl.unit !== undefined)
       reject("unit_inference_failed", "type", loc, `${name}: ${an} ${type} column has no unit`);
     if (decl.type !== undefined || decl.scale !== undefined || decl.rounding !== undefined) {
@@ -1926,7 +1926,7 @@ function fieldOf(name: string, ty: Ty, decl: DeclaredField, loc: number): Derive
     }
   } else {
     unit = ty.unit;
-    // A declared unit that contradicts the inferred one is a unit error (11 «拒绝时报什么»).
+    // A declared unit that contradicts the inferred one is a unit error (11 «What is reported on rejection»).
     const badUnit = (what: string): never =>
       reject("unit_inference_failed", "type", loc, `${name}: ${what}`);
     if (decl.type === "decimal" && unit !== undefined)
@@ -2021,7 +2021,7 @@ export function analyze(stmt: RuleStatement, input: AnalyzeInput): Analysis {
       reject("rule_sql_rejected", "type", stmt.having.loc, "HAVING needs a boolean");
   }
 
-  // The outermost level is an aggregate: grouped, or a whole aggregate (06 «刷新范围与写入准入»).
+  // The outermost level is an aggregate: grouped, or a whole aggregate (06 «Refresh scope and admission of writes»).
   if (groupKey.length === 0 && !tys.some((t) => t.agg) && !havingTy?.agg) {
     throw new RsqlError({
       kind: "not_in_this_version",
@@ -2038,7 +2038,7 @@ export function analyze(stmt: RuleStatement, input: AnalyzeInput): Analysis {
   const dependsOn = a.dependsOn();
   if (dependsOn.length === 0) notYet(stmt.from.loc, "a rule that reads no field of its table");
 
-  // Time dependency (06 «时间依赖», 11 «时间»): now > bucketed > none. Bucketed: a group key is a
+  // Time dependency (06 «Time dependence», 11 «Time»): now > bucketed > none. Bucketed: a group key is a
   // date field, saveslot_date(<field>), or date_trunc(<unit>, …) of one of these.
   const table = a.table;
   const keyExprs = groupKey.map((i) => (stmt.targets[i] as { expr: Expr }).expr);

@@ -1,4 +1,4 @@
-// A slot's schema versions as a chain of table maps (07-schema-evolution «确定性转换怎么重放»):
+// A slot's schema versions as a chain of table maps (07-schema-evolution «How deterministic conversions are replayed»):
 // content written in one version reaches a later one through each switch in between, one version
 // at a time (a value written in version 1 read in version 3 goes 1 → 2 → 3). A switch that keeps a
 // table's physical table changes none of its values; one that rebuilds it maps it by

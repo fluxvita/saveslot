@@ -72,7 +72,7 @@ export const opOfCell = (c: RowCell): number | undefined =>
 
 /**
  * The fields whose values together decide whether a state entity has a value at a point
- * (03-data-model/05-time «无值区间»): the required ones without a constant backfill; none: any
+ * (03-data-model/05-time «Intervals without a value»): the required ones without a constant backfill; none: any
  * field's value does. The judgement takes them from here (../write `tableShape`); the readers of
  * the version table below do not: they read the cells apply wrote (`no_value`), and apply's settle
  * counts every required field, a constant backfill's included. The two differ only on a required
@@ -183,7 +183,7 @@ function pieceOf(
   // (On a required field with a constant backfill this follows settle, not `valuedFields`: see
   // there.)
   // The entity has a value where a field cell is not marked no_value: apply writes every field's
-  // cell where it has one, a cleared or never written field included (05-time «无值区间», a clear
+  // cell where it has one, a cleared or never written field included (05-time «Intervals without a value», a clear
   // is a contribution); where it has none, only the no_value cells of what left it so (an undo's
   // write-back), the giver; none at all where it was never written.
   if (!here.some((c) => c.field_id !== "existence" && c.no_value !== true)) {

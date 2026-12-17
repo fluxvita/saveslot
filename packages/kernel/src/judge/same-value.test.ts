@@ -90,7 +90,7 @@ describe("the judge's value comparison, old against new", () => {
   });
 
   it("reads an empty value as no contribution does, and no other value so", () => {
-    // 10-types-and-units «清空字段»: an empty value and no contribution both read empty, the same
+    // 10-types-and-units «Clearing a field»: an empty value and no contribution both read empty, the same
     // value. The token of no contribution is "none" (state.ts `token`).
     expect(valueToken(null)).toBe("none");
     for (const v of CORPUS) if (v !== null) expect(valueToken(v)).not.toBe("none");

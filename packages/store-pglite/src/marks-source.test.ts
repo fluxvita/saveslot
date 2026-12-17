@@ -1,4 +1,4 @@
-// Marks that name who gave a value (04-contract «标记»): `corrected` on a state entity's piece is
+// Marks that name who gave a value (04-contract «Flag»): `corrected` on a state entity's piece is
 // whether a correction gave the value read there, and `revoked.seq` the revoke's operation — both
 // from the contribution behind the cell (its `src_event`), not from when the cell was last cut,
 // which another write's cut changes. In query's first page, its later pages and history's as_of.

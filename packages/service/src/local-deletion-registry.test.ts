@@ -223,7 +223,7 @@ describe("opening the local tenant reconciles the deletion registry with the log
     async () => {
       const { home, t, entry } = await confirmedOnce();
       await closeLocalTenant(t);
-      // 02-architecture «打开存储时先补跑已到期的任务»: the grace period of 24 hours is over.
+      // 02-architecture «When storage is opened, tasks that are already due are run first»: the grace period of 24 hours is over.
       const later = "2026-11-11T08:00:01.000Z";
       const r = await openLocalTenant({ home, backend, now: () => later });
       if (!r.ok) throw new Error(`the tenant does not open: ${r.failure}`);

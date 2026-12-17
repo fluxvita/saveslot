@@ -1,4 +1,4 @@
-// `lookup`: from the words of `about` to one table (04-contract §10 `lookup` «对词用四样»). Pure and
+// `lookup`: from the words of `about` to one table (04-contract §10 `lookup` «Words are matched against four things»). Pure and
 // deterministic: the names of slots, tables and fields, the aliases of tables and fields, the
 // values of `enum` fields, and the values of counted `text` fields in the latest rows (read by the
 // caller, ./hints.ts `countedValues`) take part; no description is read, no model.

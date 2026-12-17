@@ -1,10 +1,10 @@
 // Built from shared/contract-values/zone.ts by scripts/shared-sources.ts: edit that file, not this copy.
 // Time zone arithmetic for business time (docs/zh-CN/spec/03-data-model/05-time.md: a date is the
-// slot time zone's natural day; 04-contract §1 «值的编码», §4 «日期与时刻的换算»): the day an
+// slot time zone's natural day; 04-contract §1 «The encoding of values», §4 «Conversion between dates and instants»): the day an
 // instant falls on in a zone, the instant a local date-time names in a zone, the start of a day.
 //
 // Provisional: computed with the runtime's `Intl` time zone data, so results can change with the
-// runtime's ICU version. The spec pins the time zone database to the saveslot version (11 «时间»;
+// runtime's ICU version. The spec pins the time zone database to the saveslot version (11 «Time»;
 // 02 §8 meta); pinning it is open, together with the time zone name check in the schema compiler.
 //
 // A local date-time that does not exist in the zone (skipped by a forward transition) resolves
@@ -17,7 +17,7 @@ const HOUR = 3_600_000;
 const FIRST_MS = Date.parse("0001-01-01T00:00:00.000Z");
 const LAST_MS = Date.parse("9999-12-31T23:59:59.999Z");
 
-/** A time zone name's shape: `UTC` or Area/Location (the slot time zone's rule, 07 «文档结构»). */
+/** A time zone name's shape: `UTC` or Area/Location (the slot time zone's rule, 07 «Document structure»). */
 const ZONE_SHAPE = /^(?:UTC|[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)+)$/;
 
 /**

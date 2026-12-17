@@ -52,7 +52,7 @@ type KeySpec = IntegerKey | BooleanKey;
 /** The largest whole number of seconds a timer takes (2^31 − 1 milliseconds). */
 const MAX_TIMER_SECONDS = Math.floor((2 ** 31 - 1) / 1000);
 
-/** Every key, in the order `config get` lists them (06 §4.2, §2 «CLI 怎么连 saveslot», §3). */
+/** Every key, in the order `config get` lists them (06 §4.2, §2 «How the CLI connects to saveslot», §3). */
 export const KEYS: ReadonlyMap<ConfigKey, KeySpec> = new Map<ConfigKey, KeySpec>([
   [
     "read_log.retention_days",

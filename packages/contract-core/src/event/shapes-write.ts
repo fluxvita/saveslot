@@ -297,7 +297,7 @@ export const WRITE_SHAPES: Record<string, ShapeChecker> = {
     }
     if ("key_from" in v) check(id("row", v["key_from"]), at, "key_from", issues);
     check(!(v["by_entity_key"] && v["by_external_key"]), at, "one way to locate", issues);
-    // A write by external key (04-write-and-read «按来源键写入»): an update or a correction of a
+    // A write by external key (04-write-and-read «Writing by external key»): an update or a correction of a
     // row (keys are on event and timeless tables only), never one given a key from another row
     // (`key_from` is an update by `row` adding a key).
     if (v["by_external_key"] === true) {
@@ -434,7 +434,7 @@ export const WRITE_SHAPES: Record<string, ShapeChecker> = {
     check(typeof v["include_later"] === "boolean", at, "include_later", issues);
   },
   // `ops/<i>/refs` (data): the temporary name the op declared (`as`), the caller's text, 1 to 64
-  // letters, digits, `_` and `-` (04-contract «临时名 as»).
+  // letters, digits, `_` and `-` (04-contract «The temporary name as»).
   Refs(v, at, issues) {
     if (!keys(v, at, ["as"], [], issues)) return;
     check(typeof v["as"] === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(v["as"]), at, "as", issues);
@@ -1014,7 +1014,7 @@ const premises: EventRule = (paths, blocks, issues, at) => {
   const declared = new Set<string>();
   const indices = new Map<string, number[]>();
   // An op's declarations, by target: one item has one declaration in force for one target, so an op
-  // declaring two on one target would lose one (02-integrity «写入的前提»). The blocks hold the
+  // declaring two on one target would lose one (02-integrity «The premises of a write»). The blocks hold the
   // targets as resolved IDs.
   const targets = new Map<string, string>();
   // In op and declaration order, numerically ("premises/2" before "premises/10").
@@ -1038,7 +1038,7 @@ const premises: EventRule = (paths, blocks, issues, at) => {
         const first = targets.get(t);
         check(first === undefined, p, `the target of ${first ?? ""} again`, issues);
         if (first === undefined) targets.set(t, p);
-        // Not the op's own target (02-integrity «能指向什么»: premise_self); both are resolved IDs.
+        // Not the op's own target (02-integrity «What it can point to»: premise_self); both are resolved IDs.
         if (isObject(op))
           check(
             !(
@@ -1092,9 +1092,9 @@ const premises: EventRule = (paths, blocks, issues, at) => {
     const target = blocks[`ops/${i}/target`];
     const intent = isObject(target) ? target["intent"] : undefined;
     // An op with premise blocks has its target; premises are not taken on a revoke or a revert
-    // (09 §5.7), and a clearing is an `update` (02-integrity «哪些 op 可以带»).
+    // (09 §5.7), and a clearing is an `update` (02-integrity «Which ops can carry it»).
     check(paths.has(`ops/${i}/target`), p, "no ops target for it", issues);
-    // An op by external key takes no premises, nor a clearing (02-integrity «哪些 op 可以带»).
+    // An op by external key takes no premises, nor a clearing (02-integrity «Which ops can carry it»).
     if (op[2] !== "premise_covers")
       check(
         !(isObject(target) && target["by_external_key"] === true),

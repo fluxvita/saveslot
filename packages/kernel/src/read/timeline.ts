@@ -234,7 +234,7 @@ export async function timelineInTx(
      FROM ${versions} v WHERE row_id = $1 AND rec_to IS NOT NULL`,
     [target.id],
   );
-  // Every value in the current version (05-time «返回契约»): a value an event wrote in an earlier
+  // Every value in the current version (05-time «The return contract»): a value an event wrote in an earlier
   // version's shape is converted to the current one's; a field the current version no longer has
   // is left out, the entry marked `dropped_fields`.
   const slotVers = await slotVersions(tx, target.named.slot.slot);
@@ -254,7 +254,7 @@ export async function timelineInTx(
     if (f === undefined) return undefined;
     const op = e.op;
     // An operation in (o, c] of a stretch an executed deletion erased: its before is not given
-    // (04-contract «`history`»; 03-deletion «删除执行时的版本表»).
+    // (04-contract «`history`»; 03-deletion «The version table when a deletion is executed»).
     if (stretches.some((x) => x.from < op && op <= x.to)) return undefined;
     // An earlier base write of the same request on the field, over this point: its value is the
     // one before (the version table keeps only the state after the whole operation).
@@ -288,7 +288,7 @@ export async function timelineInTx(
         (from === null ||
           ((x["vf"] as string) <= from && (x["vt"] === null || from < (x["vt"] as string)))),
     );
-    // A value a removed contribution gave: not given (03-deletion «版本表»).
+    // A value a removed contribution gave: not given (03-deletion «Version table»).
     if (c === undefined || c["withheld"] === true) return undefined;
     const v = decode(
       f,

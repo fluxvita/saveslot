@@ -44,7 +44,7 @@ export function tableShape(t: CompiledBaseTable): TableShape {
   return {
     kind: t.time.type === "state" ? "state" : t.time.type === "event" ? "event" : "timeless",
     fields: t.fields.map((f) => f.id),
-    // "Has a value" is judged on the required fields without a constant backfill (05-time «无值区间»).
+    // "Has a value" is judged on the required fields without a constant backfill (05-time «Intervals without a value»).
     // Apply's settle, and the readers of the version table after it, count every required field:
     // the two differ only on a required field with a constant backfill, which this version's schema
     // cannot create; to be made one with schema evolution (../pending `valuedFields`).
@@ -59,7 +59,7 @@ export function tableShape(t: CompiledBaseTable): TableShape {
 
 /**
  * Whether the caller may write `table` (its ID) of `slot`, or anything in `slot` when no table is
- * given: whatever is in its range (04-write-and-read «可见范围»: «写入», «待处理事项、resolve»). A
+ * given: whatever is in its range (04-write-and-read «Visible scope»: «Writes», «Pending items, resolve»). A
  * slot out of range, or a table its range does not list, is not writable, as it is not visible.
  */
 export function writable(visibility: Visibility, slot: string, table?: string): boolean {
@@ -87,7 +87,7 @@ export function todayIn(now: string, tz: string): string {
  * Whether a `ver` names a version of the row (04-contract `ver`: an operation not of this row or
  * entity is `not_this_target`), given where it reads (`seenOfVer`): one that reads its own
  * operation (this restore count, or one less and not past the restore point) must be one of the
- * row's versions (01-objects «版本标记»); one that reads at the restore point is not checked, its
+ * row's versions (01-objects «Version mark»); one that reads at the restore point is not checked, its
  * operation not being one of this timeline's.
  */
 export function verOfRow(

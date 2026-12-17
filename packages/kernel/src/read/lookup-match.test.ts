@@ -1,4 +1,4 @@
-// `lookup`'s matching (04-contract §10 `lookup` «对词用四样»; the decision record's §9): names,
+// `lookup`'s matching (04-contract §10 `lookup` «Words are matched against four things»; the decision record's §9): names,
 // aliases and `enum` values each; Han substrings, underscores, a trailing `s`; a field name alone
 // never answers; a tie does not guess and lists both. Fictional tables.
 

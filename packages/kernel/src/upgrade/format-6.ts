@@ -1,4 +1,4 @@
-// The step from storage format 5 to 6 (02-architecture §8 «格式版本、导出、导入与恢复»;
+// The step from storage format 5 to 6 (02-architecture §8 «Format versions, export, import and restore»;
 // docs/zh-CN/process/decisions/table-indexes-format-6.md §5; log-tables-in-an-upgrade.md §5). Its
 // parts come in a fixed order, each part of the one step, in one transaction; other changes add
 // parts of their own between and after these, so they are named here by what they do and where
@@ -10,7 +10,7 @@
 // - the kernel's functions (`saveslot_text_sha256`);
 // - `erased_stretches` (the decision record version-table-after-erasure.md §4): empty, as no
 //   tombstone was applied before format 6; before `last_ver`, whose definition reads it;
-// - `deletion_versions` (01-objects «版本标记 `ver`»: a deletion that changed a row by its metadata is
+// - `deletion_versions` (01-objects «The version mark ver»: a deletion that changed a row by its metadata is
 //   one of its versions, cell or not), filled from the log's deletion confirmations and
 //   cancellations; before `last_ver`, whose definition reads it;
 // - every physical base table's definition, then `last_ver` on timeless tables, then the kernel's
@@ -23,7 +23,7 @@
 //   whole-slot deletion. `ADD COLUMN … DEFAULT FALSE` does not depend on the rows, so a later part
 //   that inserts or deletes `pending_items` rows does not depend on it as long as it names its
 //   columns; one that recreates the table, or inserts by position, does;
-// - a whole slot's deletion (09-event-format «整个 slot 的删除»): `slots.frozen_by`,
+// - a whole slot's deletion (09-event-format «Deleting a whole slot»): `slots.frozen_by`,
 //   `deletions.slot_id` and `closed_by`, the table `deleted_slot_ids`, and `request_keys` keyed by
 //   key and operation; after the indexes;
 // - the source table rows of the items a deletion restated as having no value, written as `apply`
@@ -31,7 +31,7 @@
 // - `read_log.fetched_rows`, the rows a linked table's read was given: nullable, no backfill (a
 //   read before it read no linked table); after the parts above;
 // - the old `events` and `content` dropped, last, before the commit, in both modes (0.4.0 stops
-//   every process for its upgrade: no reader of them is left, 02-architecture §8 «升级机制»).
+//   every process for its upgrade: no reader of them is left, 02-architecture §8 «The upgrade mechanism»).
 //
 // Retired tables are among them: a table is built by the version that built it and aligned at each
 // switch that keeps it, so its definition is that of the latest version made current whose compiled
@@ -95,7 +95,7 @@ export async function physicalDefinitions(
  * The part after the indexes and the removal of a whole slot: the source table rows of each item
  * whose content a deletion confirmation or cancellation gives as `no_value` or `uncovered` (its
  * `given_seq`/`given_path` name a block with one of them and no `value`), as `apply` writes them
- * now (03-deletion «删除执行时的版本表», "replay"; 09 §5.9): such an item has no value sources, and
+ * now (03-deletion «The version table when a deletion is executed», "replay"; 09 §5.9): such an item has no value sources, and
  * the `sources` block it was written with is not read for it. A store of format 5 wrote them from
  * that block (0.3.0 confirms deletions and restates items so, and carries out none, so every block
  * is still there): the value sources (`value`, `schema_const`) go, the operation's sources come

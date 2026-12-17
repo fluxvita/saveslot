@@ -1,6 +1,6 @@
 // `history` `as_of` on a state entity when an end of a stretch came from content a deletion still
 // pending removed (the decision on interval ends of deleted content; 03-data-model/03-deletion
-// «版本表»; 04-contract `history`): the end is left out and the stretch marked; a stretch with
+// «Version table»; 04-contract `history`): the end is left out and the stretch marked; a stretch with
 // nothing left is not listed; a business time condition only a withheld end could decide does not
 // hit; the stretches whose start is withheld come after the others and page by an ordinal; the
 // result says something was left out. On real deletions; fictional names.
@@ -400,7 +400,7 @@ describe("an end from deleted content, read by record time", () => {
       await deleteSource("TWO 2000 from 12-01");
       const after2 = await asOf(entity, d1.seq);
       // The cell the first deletion recorded is given by its restatement, which the second lists:
-      // its value is withheld as well (03-deletion «版本表»), and its end with it.
+      // its value is withheld as well (03-deletion «Version table»), and its end with it.
       expect(shape(after2)).toContainEqual(["2026-11-10", "—", "·", true]);
       expect(daysIn(after2)).not.toContain("2026-12-01");
       expect(d.seq).toBeGreaterThan(0);
@@ -461,7 +461,7 @@ describe("an end from deleted content, read by record time", () => {
         false,
       ]);
       // The second deletion lists #3's interval block (deletion_seq > the cell's rec_from, d1):
-      // read as of d1, the end that cell gives is withheld (03-deletion «版本表»), #3's value kept.
+      // read as of d1, the end that cell gives is withheld (03-deletion «Version table»), #3's value kept.
       await deleteSource("TWO 2000 from 12-01");
       const after2 = await asOf(entity, d1.seq);
       expect(shape(after2)).toContainEqual(["2026-11-10", "—", "3000", true]);
@@ -755,8 +755,8 @@ describe("a revoke taken away, its gap since restored by a write of one field", 
   // A revoke with an interval and its own words; a later write of `amount` over its gap (it awaits
   // confirmation, being high impact, and is confirmed); the revoke's words then deleted, pending.
   // `note` keeps no value over the revoke's stretch, in a cell no contribution gives, and the
-  // revoke's own cell is gone. The revoke's days are its content (03-deletion «撤销分两种»): only
-  // it states them, so they are not given (03-deletion «版本表»: an end of a stretch cut by a revoke
+  // revoke's own cell is gone. The revoke's days are its content (03-deletion «There are two kinds of revoke»): only
+  // it states them, so they are not given (03-deletion «Version table»: an end of a stretch cut by a revoke
   // goes with that revoke's interval).
   const revokedThenFilled = async (
     fillTo: string,
@@ -808,7 +808,7 @@ describe("a revoke taken away, its gap since restored by a write of one field", 
     "the revoke kept, the write that filled its gap deleted: the revoke's days are given",
     async () => {
       // The revoke's own words state 11-10 and 11-20 and are kept; only the fill is removed. The
-      // revoke votes beside the other ends there (03-deletion «版本表»: a point is withheld only where
+      // revoke votes beside the other ends there (03-deletion «Version table»: a point is withheld only where
       // every end there is), so its days are given.
       const { entity, at } = await revokedThenFilled("2026-11-20", "FILL 6000 from 11-05");
       const r = await asOf(entity, at);
@@ -831,7 +831,7 @@ describe("a revoke taken away, its gap since restored by a write of one field", 
 });
 
 describe("a kept revoke of an interval, a removed write's end at its day", () => {
-  // The revoke's day is given only where the revoke cut a field there (03-deletion «版本表», "a cut
+  // The revoke's day is given only where the revoke cut a field there (03-deletion «Version table», "a cut
   // only in a field that write did not set"): a field's cell meeting the day whose item was
   // recorded before the revoke. A cell a later write left meeting the day, because a removed write
   // starts or ends there, is no cut of the revoke's.
@@ -940,7 +940,7 @@ describe("a kept revoke of an interval, a removed write's end at its day", () =>
 });
 
 describe("whether a removed write's stretch is listed, on a row of two fields", () => {
-  // It goes with the stretch's own item in each field (decision §1, §2; 03-deletion «版本表»): a
+  // It goes with the stretch's own item in each field (decision §1, §2; 03-deletion «Version table»): a
   // field with no cell of its own in the stretch does not vote, so another field's kept end at the
   // day does not list it.
   it(
@@ -1004,7 +1004,7 @@ describe("whether a removed write's stretch is listed, on a row of two fields", 
 describe("a revoke request's existence restated as dropped", () => {
   // A deletion's restatement of an item as `dropped` gives it no interval: the item is no longer a
   // contribution from that deletion on, and the giving before it closes there (09 §5.9
-  // `restated/<k>`; 03-deletion «版本表»). No operation restates a revoke request's existence so in
+  // `restated/<k>`; 03-deletion «Version table»). No operation restates a revoke request's existence so in
   // this version (its interval is the caller's, never resolved away; deleting its words deletes
   // it), so the restatement is laid onto a fixture deletion of another write on the entity: the
   // reads of ends must take the revoke as out of effect from there, not run its earlier giving on.
@@ -1080,7 +1080,7 @@ describe("a revoke request's existence restated as dropped", () => {
 
 describe("a revoke request and a write of the same request", () => {
   // The ops of one request share an operation; their `write.base` events follow the ops' order.
-  // A revoke cuts what was written before it, by event (03-deletion «版本表»): the update before it
+  // A revoke cuts what was written before it, by event (03-deletion «Version table»): the update before it
   // in the request is cut, and its day is given; an update after it is not cut.
   const many = (words: string, ops: Record<string, unknown>[]): Promise<Any> =>
     write(s.store, ctx(), {
@@ -1160,7 +1160,7 @@ describe("a revoke request and a write of the same request", () => {
 });
 
 describe("whether a stretch is listed: the fields whose own item has an end at its start decide", () => {
-  // 03-deletion «版本表»: a stretch whose values are all withheld and whose own item's start is
+  // 03-deletion «Version table»: a stretch whose values are all withheld and whose own item's start is
   // withheld is not listed, even where the stretch next to it gives that day from kept content; the
   // fields whose own item has an end at the start decide, not a revoke's gap or the items with no
   // cell; where no field's own item has one, the start judged by the point decides.
@@ -1385,7 +1385,7 @@ describe("a revoke and a write in one request: the order by event, not by operat
 });
 
 describe("whether a stretch is listed beside a revoke's cut gap: the items with no cell do not vote", () => {
-  // 03-deletion «版本表»: where a field's own item has an end at a stretch's start, only those fields
+  // 03-deletion «Version table»: where a field's own item has an end at a stretch's start, only those fields
   // decide whether it is listed; a revoke's gap next to it, existence a write-back restored, and the
   // field items lying under a revoke take no part. Here a kept revoke's cell ends at the removed
   // write's start, a day the revoke does not state itself (the removed write restores existence
@@ -1478,8 +1478,8 @@ describe("whether a stretch is listed beside a revoke's cut gap: the items with 
 describe("a field's no value a removed revoke caused (#651)", () => {
   // 5000 and a note from 10-01; a revoke over 11-10..11-20 (its words deleted later); 6000 over
   // 11-05..11-25 fills the gap, confirmed, and leaves `note` with no value over 11-10..11-20. That
-  // stretch of no value is the revoke's effect, content of it (03-deletion «撤销分两种»,
-  // «版本表»): with the revoke taken away by a deletion still pending, it is not given, and the row
+  // stretch of no value is the revoke's effect, content of it (03-deletion «There are two kinds of revoke»,
+  // «Version table»): with the revoke taken away by a deletion still pending, it is not given, and the row
   // is marked.
   const setUp = async (deleteRevoke = true) => {
     const a = await w("5000 and a note from october", {

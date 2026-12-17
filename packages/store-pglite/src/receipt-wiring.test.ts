@@ -690,7 +690,7 @@ describe("resolved.filled: every stretch without a value the write fills, howeve
     "before the entity's first stretch: filled",
     async () => {
       // The entity has a value from 11-05; [11-01, 11-05) is before its first stretch (05-time
-      // «无值区间»): writing it there fills it.
+      // «Intervals without a value»): writing it there fills it.
       const e = await put("entities", {
         intent: "insert",
         valid_from: "2026-11-05",
@@ -817,7 +817,7 @@ describe("resolved.filled: every stretch without a value the write fills, howeve
   );
 
   // One request, several ops on one entity: the ops before an op in the same request count as
-  // applied (04-contract §4 «无值区间»). The version table keeps only the row the whole operation
+  // applied (04-contract §4 «Interval without a value»). The version table keeps only the row the whole operation
   // left, so these are the cases a reading of it right before the operation gets wrong.
   const many = (ops: Record<string, unknown>[]): Promise<Any> =>
     write(s.store, ctxOf(USER), { sv: 1, ops } as never);
@@ -959,7 +959,7 @@ describe("resolved.filled: every stretch without a value the write fills, howeve
   it(
     "on an instant table: next_change and filled write instants as the interval does",
     async () => {
-      // Instants given with an offset come out in UTC with milliseconds (04-contract-types «时刻»):
+      // Instants given with an offset come out in UTC with milliseconds (04-contract-types «Instant»):
       // the interval, next_change's at and filled alike.
       const e = await put("moments", {
         intent: "insert",

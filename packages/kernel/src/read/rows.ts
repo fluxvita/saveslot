@@ -229,7 +229,7 @@ function marksOf(plan: QueryPlan, r: SelectedRow, facts: RowFacts): WorkMarks | 
     partially_deleted?: true;
   } = {};
   // Read by record time: a field read whose value then a removed contribution gave (03-deletion
-  // «版本表»: the place marked).
+  // «Version table»: the place marked).
   if (r.withheld?.some((f) => !plan.fieldsGiven || read.has(f)) === true) {
     out.partially_deleted = true;
   }
@@ -272,7 +272,7 @@ function marksOf(plan: QueryPlan, r: SelectedRow, facts: RowFacts): WorkMarks | 
     // A target inside an erased stretch at the time read: not revoked, but not readable then.
     if (typeof v === "string" && facts.erasedTargets?.has(v) === true) out.partially_deleted = true;
   }
-  // Changed premises: those covering a value on this segment (02-integrity «标记出现在哪一行»);
+  // Changed premises: those covering a value on this segment (02-integrity «On which row a flag appears»);
   // with `fields` given, only those covering a field read (04-contract §7).
   const byDecl = new Map<string, WorkPremise["covers"][number][]>();
   for (const c of facts.premises?.covers.get(r.id) ?? []) {
@@ -779,7 +779,7 @@ export function queryIdentity(plan: QueryPlan, given: { at: boolean }): string {
 }
 
 /**
- * The caller's range as a later page binds it (04-contract §15 «翻页»): all slots, or a digest of the
+ * The caller's range as a later page binds it (04-contract §15 «Paging»): all slots, or a digest of the
  * slots (and tables) it lists, as stored, not the slots it stands for now. A range of all slots
  * stays the same while slots are created and removed; a range changed by a user session
  * (`principal.scope_changed`) does not.

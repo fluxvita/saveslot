@@ -1,4 +1,4 @@
-// Properties of number normalization (04-contract §1; 10 «精度与舍入», «单位词表»), each against a
+// Properties of number normalization (04-contract §1; 10 «Precision and rounding», «Unit vocabulary»), each against a
 // reference computed by the definition in another way than the implementation:
 //
 // 1. Rounding: any decimal text (exponents included), any scale 0–12, half_up or half_even, gives

@@ -1,5 +1,5 @@
-// A whole slot's deletion against an oracle that does not use it (09-event-format «整个 slot 的删除»;
-// 02-architecture «物理删除后的事件», K12): two slots, S and K, written in a random interleaving
+// A whole slot's deletion against an oracle that does not use it (09-event-format «Deleting a whole slot»;
+// 02-architecture «Events after physical erasure», K12): two slots, S and K, written in a random interleaving
 // (inserts, updates, revocations, sometimes a schema change of S), sometimes an earlier whole-slot
 // deletion of S confirmed and cancelled in between (S written on after it), sometimes a deletion by
 // source in S, carried out at its due time before S is confirmed, or while S is frozen, or pending
@@ -358,7 +358,7 @@ async function run(sc: Scenario) {
   if (sc.bySource && first !== undefined) {
     // A deletion by source of the words that inserted one of S's rows. Pending when S is
     // confirmed, S's tombstone executes it with S; carried out before, or while S is frozen, by its
-    // own tombstone (03-deletion «删除执行时的版本表»: its stretches and versions, in S's tables).
+    // own tombstone (03-deletion «The version table when a deletion is executed»: its stretches and versions, in S's tables).
     // Every way, S's confirmation lists it and S's tombstone lists it as executed.
     const source = (
       await rowsOf<{ seq: unknown }>(

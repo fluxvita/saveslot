@@ -35,7 +35,7 @@
 // places; `tables[].mismatched` counts rows with at least one mismatch.
 //
 // What it cannot see: a `delete` that worked out the wrong result writes that result into the log,
-// and replaying the log gives it again (02-architecture §11 «记录与重算一致»).
+// and replaying the log gives it again (02-architecture §11 «The record agrees with recomputation»).
 
 import type { Seq } from "@fluxvita/saveslot-contract-core";
 import { applyEvents } from "../apply/apply.ts";

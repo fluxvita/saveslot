@@ -405,7 +405,7 @@ export async function refusal(run: Promise<unknown>): Promise<Record<string, unk
 /**
  * A tenant of one visible slot, `ledger` with the tables above, in a time zone with daylight saving
  * time (Europe/London: forward on 2026-03-29 at 01:00 UTC, back on 2026-10-25 at 01:00 UTC), for the
- * forms `sql` reads in a slot time zone (11-restricted-sql «时间»). The visits are at instants on
+ * forms `sql` reads in a slot time zone (11-restricted-sql «Time»). The visits are at instants on
  * either side of the start of a day on a transition day, and at the instants of a skipped and of a
  * repeated local time. Fictional data.
  */

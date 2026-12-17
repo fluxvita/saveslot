@@ -40,7 +40,7 @@ const SETTABLE_KEYS = [...KEYS]
 
 /**
  * Why a process had the server lock only shared: a server running, or another start at the same
- * moment, the two not told apart (02-architecture §9 «取不到独占就等»).
+ * moment, the two not told apart (02-architecture §9 «Not had alone, it waits»).
  */
 /** The control database's groups of tables, as an error names them. */
 const TABLES = {
@@ -141,7 +141,7 @@ export const TEXTS = {
   /** A data directory put elsewhere is not the user's alone (06 §3, §8.1). */
   startDataDirOpen:
     "error: the saveslot service did not start (data_dir_permissions): the data directory set with --data-dir is open to others, not yours, or a link. Make it a directory of yours with mode 0700 (chmod 700 on it; its path is data_dir in control/tenant.json under the home), then start again.",
-  /** The store is of another storage format (02-architecture §8 «格式版本、导出、导入与恢复»): what to do. */
+  /** The store is of another storage format (02-architecture §8 «Format versions, export, import and restore»): what to do. */
   startFormatTooOld:
     "error: the saveslot service did not start (format_too_old): the store was made by a development version of saveslot, in a storage format this one does not open and does not migrate. Initialize a new home with this version.",
   startFormatTooNew:
@@ -353,7 +353,7 @@ export const TEXTS = {
   doctorSlotNameLikeIdFix: "rename the slot: submit a schema draft with rename_to",
   doctorScale: (table: string, rows: number, level: string) =>
     `${table}: ${rows} rows, ${level === "beyond_tested" ? "beyond the largest size tested" : "over the comfortable line"}; saveslot is built for records at a person's pace: keep summaries, and the raw series where it comes from`,
-  // `saveslot server …` (06 §4.1 «服务器自部署的运维命令», «服务器模式的配置»). A text names a
+  // `saveslot server …` (06 §4.1 «Operations commands for self-hosted servers», «Server mode configuration»). A text names a
   // variable, never its value: a connection URL may hold a password.
   server: {
     usage:
@@ -525,7 +525,7 @@ export const TEXTS = {
       `error: the control database has the ${JSON.stringify(group)} tables, which this saveslot does not know: a later saveslot made them${since !== undefined ? ` (saveslot ${since} or later)` : ""}. Run that version or a later one on this database. Nothing was changed`,
     controlTablesOld: (tables: keyof typeof TABLES) =>
       `error: the control database's ${TABLES[tables]} tables are of an older format: run saveslot server start or saveslot server init first, with no other server running, which upgrade them. Nothing was done`,
-    /** A tenant's creation that waited past its turn (02-architecture §7 «连接»). */
+    /** A tenant's creation that waited past its turn (02-architecture §7 «Connection»). */
     creatingBusy:
       "error: another tenant was being created by this process, and this one waited too long for its turn. Nothing more was done; run the command again in a moment: it finishes what was begun.",
     /** A tenant's storage format upgrade failed (02-architecture §8): never the database's message. */

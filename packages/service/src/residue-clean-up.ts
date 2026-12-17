@@ -1,6 +1,6 @@
-// The residue clean-up as the host runs it (02-architecture §7 «物理删除按时执行», «残留清理的做法»):
+// The residue clean-up as the host runs it (02-architecture §7 «Physical erasure on time», «How residue is cleaned up»):
 // the kernel's internal operation `purgeResidue` (`runResidueCleanUp`), and, when it was not done,
-// the service log's `residue_cleanup_not_done` (§9 «服务日志»), naming why and, for a wait that ran
+// the service log's `residue_cleanup_not_done` (§9 «The service log»), naming why and, for a wait that ran
 // out, what held it, for the operator to find. Not done is no failure: the tenant serves, and the
 // clean-up is tried again (`nextAt`), and at the next open.
 //
