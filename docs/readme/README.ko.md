@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/217e8948-3428-4184-8462-6de2a40aa2c7" alt="SaveSlot — 이력은 바깥으로 자라며 변경은 감사 가능하게 남습니다. 두 개의 시간축이 원본 근거에 고정되고, 모든 사실은 출처까지 추적됩니다." width="100%">
+  <img src="https://github.com/user-attachments/assets/fbbf3610-f36a-4790-9be6-a90e0d20bfab" alt="SaveSlot — 이력은 바깥으로 자라며 변경은 감사 가능하게 남습니다. 두 개의 시간축이 원본 근거에 고정되고, 모든 사실은 출처까지 추적됩니다." width="480">
 </p>
 
 # saveslot

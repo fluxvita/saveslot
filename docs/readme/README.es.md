@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/217e8948-3428-4184-8462-6de2a40aa2c7" alt="SaveSlot — El historial crece hacia afuera y los cambios siguen siendo auditables. Dos líneas de tiempo ancladas a la evidencia. Cada hecho rastreado hasta su origen." width="100%">
+  <img src="https://github.com/user-attachments/assets/fbbf3610-f36a-4790-9be6-a90e0d20bfab" alt="SaveSlot — El historial crece hacia afuera y los cambios siguen siendo auditables. Dos líneas de tiempo ancladas a la evidencia. Cada hecho rastreado hasta su origen." width="480">
 </p>
 
 # saveslot

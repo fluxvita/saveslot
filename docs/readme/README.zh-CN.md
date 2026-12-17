@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/217e8948-3428-4184-8462-6de2a40aa2c7" alt="SaveSlot — 历史向外生长，变更全程可审计。双时间轴并行，锚定原话证据。每条事实皆可溯回源头。" width="100%">
+  <img src="https://github.com/user-attachments/assets/fbbf3610-f36a-4790-9be6-a90e0d20bfab" alt="SaveSlot — 历史向外生长，变更全程可审计。双时间轴并行，锚定原话证据。每条事实皆可溯回源头。" width="480">
 </p>
 
 # saveslot
