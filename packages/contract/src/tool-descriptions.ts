@@ -155,7 +155,7 @@ export const TOOL_DESCRIPTIONS = {
     ],
     effect: "read",
     returns: [
-      "each slot's description (what it records and not), time zone, common values and latest record from its data, and tables.",
+      "each slot's description (what it records and not), time zone, tables and common values.",
     ],
     facts: [
       [
@@ -203,7 +203,7 @@ export const TOOL_DESCRIPTIONS = {
     ],
     effect: "read",
     returns: [
-      "the table, fields and conditions matched by names, aliases, option values and recent values (not descriptions); the summary, groups, latest rows and the statements it ran",
+      "the table, fields and conditions matched by names, aliases, option and recent values (not descriptions); the summary, groups, latest rows and statements it ran",
       { text: ["(changed, for ", ref("record_sql"), ")"], needs: "record_sql" },
       ". Several tables tied: none picked, the candidates listed; call again with `about` as one's `slot.table`. None: the closest tables or the slots.",
     ],
