@@ -50,7 +50,7 @@
 // the service running; otherwise the service the runner started is stopped on every way out.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join, resolve } from "node:path";
@@ -64,6 +64,12 @@ import { anchored, cannotRunAnchored, nextAnchoredDays, usesAnchors } from "./an
 import { type RunnerArgs, runnerArgs } from "./args.ts";
 import { badChecks } from "./checks.ts";
 import { badLevels, LEVELS } from "./levels.ts";
+import {
+  type LinkedFixture,
+  linkedProblems,
+  type RunningProvider,
+  startLinkedProvider,
+} from "./linked-provider.ts";
 import { pairCalls, type StepCalls, toolCallsIn } from "./pair.ts";
 import { prompt as askPerson } from "./prompt.ts";
 import { cannotRun, dayOf, nextRunDays, offsetHolds, shiftVariant, todayIn } from "./shift.ts";
@@ -87,6 +93,8 @@ interface Variant {
     readonly slots: { name: string; template?: string; schema?: Obj; timezone?: string }[];
     readonly connections: { key: string; name: string; scopes: string[] }[];
     readonly seed?: Call[];
+    /** A provider of linked tables with the channels and tables given (./linked-provider.ts). */
+    readonly linked?: LinkedFixture;
   };
   readonly steps: (
     | { agent: string; new_session?: boolean; user: string }
@@ -97,6 +105,8 @@ interface Variant {
 
 /** Whether this run started the service, so that every way out stops it. */
 let started = false;
+/** The variant's provider of linked tables, when it has one; it ends with this process. */
+let provider: RunningProvider | undefined;
 let keepRunning = false;
 
 /** Stops the service, says why, and ends the process. */
@@ -562,6 +572,11 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
     }
   }
 
+  if (original.fixture.linked !== undefined) {
+    const bad = linkedProblems(original.fixture.linked);
+    if (bad.length > 0) fail(`a provider of linked tables it cannot serve:\n  ${bad.join("\n  ")}`);
+  }
+
   // --- the day it runs (./shift.ts) --------------------------------------------------------------
 
   const rules = original.fixture.slots.flatMap((s) =>
@@ -667,7 +682,17 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
     process.on(sig, () => fail("interrupted"));
   process.on("exit", () => stopService());
   started = true;
-  saveslot(["start", "--home", home, "--eval-clock", v.clock]);
+  // A connected source (fixture.linked): its provider, on a local port for this run, given to the
+  // service with its key (02-architecture §11; 06-cli «A provider of linked tables for an eval»).
+  // Local mode has none otherwise.
+  const linkedArgs: string[] = [];
+  if (v.fixture.linked !== undefined) {
+    provider = await startLinkedProvider(v.fixture.linked, randomBytes(24).toString("base64url"));
+    const keyFile = join(dir, "linked-provider.key");
+    writeFileSync(keyFile, `${provider.key}\n`, { mode: 0o600 });
+    linkedArgs.push("--eval-linked-provider", provider.url, "--eval-linked-key-file", keyFile);
+  }
+  saveslot(["start", "--home", home, "--eval-clock", v.clock, ...linkedArgs]);
   const session = readFileSync(sessionFile(home), "utf8").trim();
 
   for (const s of v.fixture.slots) {
@@ -732,6 +757,10 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
   if (fixtureOnly) {
     keepRunning = true;
     say(`the service keeps running on the test clock; stop it with: saveslot stop --home ${home}`);
+    if (provider !== undefined)
+      say(
+        "the provider of linked tables stops with this process: the channel tools answer unavailable from now on",
+      );
     process.exit(0);
   }
 
@@ -788,6 +817,11 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
   for (const p of paired.problems) say(`pairing: ${p}`);
   await host.end?.();
   stopService();
+  if (provider !== undefined) {
+    // What the service asked the provider, for the record (N assertions).
+    writeFileSync(join(dir, "linked-calls.json"), `${JSON.stringify(provider.got, null, 2)}\n`);
+    await provider.close();
+  }
   say(`The service is stopped; its home stays in ${home}.`);
 }
 
