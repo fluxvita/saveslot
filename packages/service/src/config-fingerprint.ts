@@ -23,6 +23,7 @@ export const FINGERPRINT_ITEMS = [
   "cell",
   "app_role",
   "web",
+  "api_aliases",
   "artifact_url",
   "web_help_url",
 ] as const;
@@ -52,6 +53,8 @@ export interface FingerprintInput {
   readonly appRole: string;
   /** `SAVESLOT_WEB` and `SAVESLOT_WEB_ORIGIN`: the viewer origin when it is on; absent: off. */
   readonly webOrigin?: string;
+  /** `SAVESLOT_API_ALIASES`, the hosts that serve only the token API; absent: none. */
+  readonly apiAliases?: readonly string[];
   /** `SAVESLOT_ARTIFACT_URL`; absent: not set. */
   readonly artifactUrl?: string;
   /** `SAVESLOT_WEB_HELP_URL`; absent: not set. */
@@ -85,6 +88,7 @@ export function fingerprintOf(c: FingerprintInput): ConfigFingerprint {
       cell: `${c.cell.by}:${sha256(c.cell.value)}`,
       app_role: sha256(c.appRole),
       web: sha256(c.webOrigin === undefined ? "off" : ["on", c.webOrigin]),
+      api_aliases: sha256(set(c.apiAliases ?? [])),
       artifact_url: sha256(c.artifactUrl ?? null),
       web_help_url: sha256(c.webHelpUrl ?? null),
     },
@@ -114,6 +118,7 @@ export function parseFingerprint(text: string): ConfigFingerprint | undefined {
   // A record made before the web viewer's settings: that version's processes all had the viewer
   // off, and neither address set.
   if (!("web" in it)) it = { ...it, web: sha256("off") };
+  if (!("api_aliases" in it)) it = { ...it, api_aliases: sha256(set([])) };
   if (!("artifact_url" in it)) it = { ...it, artifact_url: sha256(null) };
   if (!("web_help_url" in it)) it = { ...it, web_help_url: sha256(null) };
   if (Object.keys(it).sort().join(",") !== [...FINGERPRINT_ITEMS].sort().join(",")) {

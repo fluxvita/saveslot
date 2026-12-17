@@ -27,6 +27,7 @@ const FINGERPRINT_SETTING = {
   handle_keys: "the key IDs in SAVESLOT_HANDLE_KEY_FILE",
   cell: "the database server of SAVESLOT_CELL_DATABASE_URL",
   web: "SAVESLOT_WEB and SAVESLOT_WEB_ORIGIN",
+  api_aliases: "SAVESLOT_API_ALIASES",
   artifact_url: "SAVESLOT_ARTIFACT_URL",
   web_help_url: "SAVESLOT_WEB_HELP_URL",
 } as const;
