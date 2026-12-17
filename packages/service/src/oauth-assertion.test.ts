@@ -1,7 +1,8 @@
 // The console's session exchange on either backend (05-surfaces §15 «远程授权», RFC 7523): an
 // assertion the external login takes exchanged for a user session of 15 minutes under a grant of
 // `saveslot-console`, with no refresh token; the form checked before the provider is asked; the
-// request's source passed to the provider, which counts new users by it; an assertion not taken, a
+// request's source passed to the provider, which counts new users by it, or by the browser's source
+// the assertion carries, kept nowhere but in that count; an assertion not taken, a
 // user without a tenant or with one not active, and an account disabled between the assertion's
 // acceptance and the session's issue, each refused with nothing usable left. Fictional accounts;
 // the platform's side signs with fixed test keys.
@@ -63,9 +64,10 @@ async function tenantOf(owner: UserId, active = true): Promise<TenantId> {
   return id;
 }
 
-/** The external login, as the server has it: its tenants registered only. */
-const external = () =>
+/** The external login, as the server has it: its tenants registered only; its log to `log`. */
+const external = (log?: (event: string, fields: Readonly<Record<string, string>>) => void) =>
   new ExternalIdentity({
+    ...(log === undefined ? {} : { log }),
     logins,
     config: {
       issuer: TEST_ISSUER,
@@ -231,6 +233,63 @@ describe("an identity assertion exchanged at the token endpoint", () => {
       const other = account();
       await exchange(p, form({ assertion: sessionFor(other) }), "203.0.113.10");
       expect(await userOf(other)).toBeDefined();
+    },
+    T,
+  );
+
+  it(
+    "counts new users by the browser's source the assertion carries, and keeps it nowhere else",
+    async () => {
+      const logged: string[] = [];
+      const p = external((event, fields) => logged.push(JSON.stringify({ event, fields })));
+      // Written unlike its normal form, so that neither spelling may turn up anywhere.
+      const address = "2001:DB8:5EED:0::77";
+      const carrying = (sub: string) =>
+        sessionFor(sub, (c) => ({ ...c, name: "Ada L.", source_address: address }));
+      const sub = account();
+      const r = await exchange(p, form({ assertion: carrying(sub) }), "192.0.2.20");
+      const user = await userOf(sub);
+      expect(user).toBeDefined();
+
+      // Not in the response, the session, or any row of the control database, nor in the log.
+      const tables = await db.read((tx) =>
+        tx.query<{ name: string }>(
+          `SELECT table_name AS name FROM information_schema.tables
+             WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'`,
+        ),
+      );
+      expect(tables.rows.map((t) => t.name)).toEqual(
+        expect.arrayContaining([
+          "external_logins",
+          "external_users",
+          "oauth_grants",
+          "credentials",
+        ]),
+      );
+      const rows: string[] = [];
+      for (const { name } of tables.rows) {
+        const all = await db.read((tx) =>
+          tx.query<{ row: unknown }>(`SELECT row_to_json(t) AS row FROM "${name}" t`),
+        );
+        rows.push(...all.rows.map((x) => JSON.stringify(x.row)));
+      }
+      const credential = await cp.credential(tokenHash(r.access_token));
+      const everything = [JSON.stringify(r), JSON.stringify(credential), ...rows, ...logged]
+        .join("\n")
+        .toLowerCase();
+      expect(everything).toContain(user?.toLowerCase());
+      for (const spelling of [address, "2001:db8:5eed::77", "2001:db8:5eed:"]) {
+        expect([spelling, everything.includes(spelling.toLowerCase())]).toEqual([spelling, false]);
+      }
+
+      // Counted by it all the same: its /64 has used one of its new users, the request's source none.
+      for (let i = 1; i < NEW_USERS_PER_SOURCE; i++) {
+        await exchange(p, form({ assertion: carrying(account()) }), "192.0.2.20");
+      }
+      await expect(
+        exchange(p, form({ assertion: carrying(account()) }), "192.0.2.20"),
+      ).rejects.toMatchObject({ code: "invalid_grant" });
+      await exchange(p, form({ assertion: sessionFor(account()) }), "192.0.2.20");
     },
     T,
   );
