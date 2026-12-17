@@ -190,8 +190,16 @@ describe("a file that cannot be read", () => {
     ["truncated", JSON.stringify(good).slice(0, 40), /: not valid JSON$/],
     ["empty", "", /: not valid JSON$/],
     ["an array", "[]", /: not an object$/],
-    ["format 3", JSON.stringify({ ...good, format: 3 }), /: format is not 2$/],
-    ["no format", JSON.stringify({ generation: 1, tenants: {} }), /: format is not 2$/],
+    ["no format", JSON.stringify({ generation: 1, tenants: {} }), /: format$/],
+    ["format 0", JSON.stringify({ ...good, format: 0 }), /: format$/],
+    ["a negative format", JSON.stringify({ ...good, format: -3 }), /: format$/],
+    ["a format not a whole number", JSON.stringify({ ...good, format: 2.5 }), /: format$/],
+    ["a format as a string", JSON.stringify({ ...good, format: "3" }), /: format$/],
+    [
+      "a format past the safe integers",
+      `{"format":9007199254740993,"generation":1,"tenants":{}}`,
+      /: format$/,
+    ],
     ["an unknown key", JSON.stringify({ ...good, extra: "secret" }), /: an unknown key$/],
     ["a negative generation", JSON.stringify({ ...good, generation: -1 }), /: generation$/],
     ["tenants not an object", JSON.stringify({ ...good, tenants: [] }), /: tenants$/],
@@ -286,6 +294,39 @@ describe("a file that cannot be read", () => {
     expect(message.startsWith(`anchor file ${path}: `)).toBe(true);
     expect(message).toMatch(where);
     expect(message).not.toMatch(/secret|pi_/);
+    await expect(store.advanceHighWater(TENANT, 9)).rejects.toMatchObject({ code: "too_new" });
+    expect(fs.readFileSync(path, "utf8")).toBe(text);
+  });
+
+  // 02-architecture §8: a file whose format is a whole number above this version's was written by
+  // a newer saveslot: refused as newer whatever it holds, keys and values this version does not
+  // know included, and left as it is.
+  it.each<[string, string]>([
+    ["format 3", JSON.stringify({ ...good, format: 3 })],
+    [
+      "format 3 with a key this version does not know",
+      JSON.stringify({ ...good, format: 3, extra: "secret" }),
+    ],
+    [
+      "format 40 holding what this version cannot read",
+      JSON.stringify({ format: 40, generation: "secret", tenants: [] }),
+    ],
+  ])("%s: refused as newer, never read as damage", async (_, text) => {
+    const path = join(tempDir(), "anchor.json");
+    fs.writeFileSync(path, text);
+    const store = openFileAnchorStore(path);
+    const e = await store.read(TENANT).then(
+      () => undefined,
+      (x: unknown) => x,
+    );
+    expect(e).toMatchObject({ name: "AnchorStoreError", code: "too_new" });
+    const message = (e as Error).message;
+    expect(message).toMatch(
+      new RegExp(
+        `^anchor file ${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: format \\d+: written by a newer saveslot$`,
+      ),
+    );
+    expect(message).not.toMatch(/secret/);
     await expect(store.advanceHighWater(TENANT, 9)).rejects.toMatchObject({ code: "too_new" });
     expect(fs.readFileSync(path, "utf8")).toBe(text);
   });

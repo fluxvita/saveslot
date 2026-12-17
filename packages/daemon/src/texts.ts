@@ -146,9 +146,12 @@ export const TEXTS = {
     "error: the saveslot service did not start (format_too_old): the store was made by a development version of saveslot, in a storage format this one does not open and does not migrate. Initialize a new home with this version.",
   startFormatTooNew:
     "error: the saveslot service did not start (format_too_new): the store was made by a newer saveslot. Upgrade saveslot to open it.",
-  /** A deletion register entry a newer release wrote (02-architecture §8): nothing changed. */
+  /**
+   * The anchor file a newer release wrote (02-architecture §8): of a newer format, or with a
+   * deletion register entry this version does not know; nothing changed.
+   */
   startAnchorTooNew:
-    "error: the saveslot service did not start (anchor_too_new): the deletion register holds an entry a newer saveslot wrote. Upgrade saveslot to open it.",
+    "error: the saveslot service did not start (anchor_too_new): the anchor file (control/anchor.json) was written by a newer saveslot. Upgrade saveslot to open it; do not repair or delete the file.",
   /** The store's format upgraded at the start (02-architecture §8): each step, as it begins. */
   startUpgrading: (from: number, to: number, step: string | undefined) =>
     `Upgrading the store from storage format ${from} to ${to}${step !== undefined ? ` (step ${step})` : ""}; waiting for it to finish, however long it takes.`,
@@ -285,10 +288,14 @@ export const TEXTS = {
   doctorSyncedFix:
     "keep saveslot's data out of synced folders: a new home with saveslot init --data-dir elsewhere",
   doctorNotRunning: "the saveslot service is not running",
+  doctorNotRunningNewer: (reason: string) =>
+    `the saveslot service is not running: its last start failed (${reason}), as a newer saveslot wrote this home`,
   doctorReady: (pid: number) => `the saveslot service is ready (pid ${pid})`,
   doctorNotReady: (state: string, reason: string | undefined) =>
     `the saveslot service is ${state}${reason !== undefined ? ` (${reason})` : ""}`,
   doctorNotReadyFix: "see saveslot status and the service log, run/saveslot.log under the home",
+  doctorNewerFix:
+    "a newer saveslot wrote this home: upgrade saveslot to open it. Do not repair or delete control/anchor.json: it remembers deletions, and without it deleted content could come back",
   doctorVersion: (running: string, mine: string) =>
     `the saveslot service running is version ${running}; this saveslot is ${mine}`,
   doctorVersionFix: "saveslot stop, then saveslot start",
