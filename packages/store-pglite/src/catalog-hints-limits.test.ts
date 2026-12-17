@@ -38,7 +38,7 @@ const names: string[] = [];
 const slotIds = new Map<string, string>();
 const tableIds = new Map<string, string>();
 
-const ctx = (visibility: Visibility = { kind: "all" }) =>
+const ctx = (visibility: Visibility = { kind: "all" }, at?: string) =>
   createOpsContext({
     tenant: TENANT,
     actor: USER,
@@ -47,7 +47,7 @@ const ctx = (visibility: Visibility = { kind: "all" }) =>
     visibility: visibility as never,
     idempotency_window: 600_000,
     idempotency_key_window: 86_400_000,
-    now: `2026-11-05T03:${String(++minute % 60).padStart(2, "0")}:00.000Z`,
+    now: at ?? `2026-11-05T03:${String(++minute % 60).padStart(2, "0")}:00.000Z`,
     confirmation: null,
   });
 
@@ -356,6 +356,42 @@ describe("the work of one call", () => {
     },
     T,
   );
+
+  it(
+    "a list cut by the result's fit is read again in the call, and both readings share the bound",
+    async () => {
+      await settled();
+      // 6 slots of 4 tables, 24 to work out; named to come first on the default page.
+      const slots = ["aa1", "aa2", "aa3", "aa4", "aa5", "aa6"];
+      expect(slots.length * 4).toBeGreaterThan(HINTS_WORK_MAX);
+      for (const slot of slots) {
+        await addSlot(
+          slot,
+          ["a", "b", "c", "d"].map((t) => dated(t, { name: "kind", type: "enum", values: ["z"] })),
+        );
+        for (const t of ["a", "b", "c", "d"])
+          await insert(`${slot}.${t}`, [{ date: "2026-11-01", kind: "z" }]);
+      }
+      // The fit keeps one table fewer than the page holds, so the list is read a second time.
+      let fits = 0;
+      const fit = (r: unknown) => {
+        fits++;
+        if (fits > 1) return undefined;
+        const page = r as { slots: { tables: unknown[] }[] };
+        return page.slots.reduce((n, x) => n + x.tables.length, 0) - 1;
+      };
+      const before = hintsWorkedOut();
+      const cut = (await catalog(s.store, ctx(), {}, fit)) as unknown as Listed;
+      expect(fits).toBe(1);
+      expect(hintsWorkedOut() - before).toBe(HINTS_WORK_MAX);
+      const hinted = cut.slots.filter((x) => slots.includes(x.slot) && x.hints !== undefined);
+      expect(hinted.map((x) => x.slot)).toEqual(["aa1", "aa2", "aa3", "aa4"]);
+      // The rest are worked out by the next call.
+      await list();
+      expect(hintsWorkedOut() - before).toBe(slots.length * 4);
+    },
+    T,
+  );
 });
 
 describe("the page's limit", () => {
@@ -411,6 +447,77 @@ describe("hints kept until the slot is written", () => {
       expect(hintsWorkedOut()).toBe(written + 1);
       await one("places");
       expect(hintsWorkedOut()).toBe(written + 1);
+    },
+    T,
+  );
+
+  it(
+    "kept until the day changes: with no write, the next day's call works the latest out again",
+    async () => {
+      await addSlot("diary", [dated("days", { name: "mood", type: "enum", values: ["calm"] })]);
+      // Now is 2026-11-05 in Shanghai: the row of the 6th is not before today, the 1st's is.
+      await insert("diary.days", [
+        { date: "2026-11-01", mood: "calm" },
+        { date: "2026-11-06", mood: "calm" },
+      ]);
+      const on = async (at?: string) =>
+        ((await catalog(s.store, ctx(undefined, at), { slot: "diary" })) as unknown as Listed)
+          .slots[0]?.hints?.latest;
+      expect(await on()).toBe("2026-11-01");
+      const kept = hintsWorkedOut();
+      expect(await on()).toBe("2026-11-01");
+      expect(hintsWorkedOut()).toBe(kept);
+      expect(await on("2026-11-06T03:00:00.000Z")).toBe("2026-11-06");
+      expect(hintsWorkedOut()).toBe(kept + 1);
+    },
+    T,
+  );
+
+  it(
+    "a state table at instant granularity: kept until one of its segments starts or ends",
+    async () => {
+      await addSlot("pump", [
+        {
+          name: "mode",
+          kind: "base",
+          description: "a pump's mode over time",
+          time: { type: "state", granularity: "instant" },
+          fields: [
+            { name: "name", type: "text", required: true, description: "its name" },
+            { name: "mode", type: "enum", values: ["alpha", "beta"], description: "its mode" },
+          ],
+          entity_key: ["name"],
+        },
+      ]);
+      await catalog(s.store, ctx(), { level: "table", tables: ["pump.mode"] });
+      // alpha from the 1st; beta from 05:00 UTC on the 5th, 13:00 in Shanghai, the same day.
+      for (const [valid_from, mode] of [
+        ["2026-11-01T00:00:00.000Z", "alpha"],
+        ["2026-11-05T05:00:00.000Z", "beta"],
+      ] as const)
+        await write(s.store, ctx(), {
+          ops: [
+            {
+              intent: "update",
+              table: "pump.mode",
+              entity_key: { name: "tank" },
+              set: { mode },
+              valid_from,
+            },
+          ],
+        });
+      const on = async (at?: string) =>
+        ((await catalog(s.store, ctx(undefined, at), { slot: "pump" })) as unknown as Listed)
+          .slots[0]?.hints?.common;
+      expect(await on("2026-11-05T04:00:00.000Z")).toEqual(["alpha"]);
+      const kept = hintsWorkedOut();
+      expect(await on("2026-11-05T04:30:00.000Z")).toEqual(["alpha"]);
+      expect(hintsWorkedOut()).toBe(kept);
+      // Past the start of beta, with no write: the rows in effect are worked out again.
+      expect(await on("2026-11-05T06:00:00.000Z")).toEqual(["beta"]);
+      expect(hintsWorkedOut()).toBe(kept + 1);
+      expect(await on("2026-11-05T07:00:00.000Z")).toEqual(["beta"]);
+      expect(hintsWorkedOut()).toBe(kept + 1);
     },
     T,
   );

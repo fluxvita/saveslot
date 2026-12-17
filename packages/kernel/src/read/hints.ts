@@ -5,8 +5,9 @@
 //
 // What is worked out for a table is kept in this process until its slot is written: the key is the
 // slot's latest event in the log (and the tenant's latest restore or import, and the tenant's first
-// event, so two stores never share an entry), with the day in the slot's zone. A call works out
-// again only the tables of slots written since; the visible range is applied after, as before.
+// event, so two stores never share an entry), with the day in the slot's zone; a state table at
+// instant granularity is worked out again, too, once a segment of it starts or ends. A call works
+// out again only the tables of slots written since; the visible range is applied after, as before.
 //
 // The same rows and fields serve `lookup`'s matching of `text` values (04-contract §10 `lookup`):
 // `countedValues` gives every distinct value of the counted fields, not only the ones shown.
@@ -227,7 +228,15 @@ interface TableHints {
 
 /** At most this many tables' hints are kept, the least recently used dropped first. */
 export const HINTS_KEPT_MAX = 10_000;
-const kept = new Map<string, { readonly stamp: string; readonly hints: TableHints }>();
+const kept = new Map<
+  string,
+  {
+    readonly stamp: string;
+    readonly hints: TableHints;
+    /** A state table at instant granularity: the next start or end of a segment after the read, ms. */
+    readonly until?: number;
+  }
+>();
 let worked = 0;
 
 /** For tests: how many tables' hints were worked out (not taken from what was kept) so far. */
@@ -265,13 +274,38 @@ function keyOf(t: CompiledBaseTable, slot: string, stamp: string, now: Instant, 
   };
 }
 
-/** The kept hints of a table when its slot is unwritten and the day the same; none otherwise. */
-function keptHints(key: { id: string; full: string }): TableHints | undefined {
+/**
+ * The kept hints of a table when its slot is unwritten, the day the same and, for a state table at
+ * instant granularity, no segment has started or ended since they were worked out; none otherwise.
+ */
+function keptHints(key: { id: string; full: string }, now: Instant): TableHints | undefined {
   const have = kept.get(key.id);
   if (have === undefined || have.stamp !== key.full) return undefined;
+  if (have.until !== undefined && Date.parse(now) >= have.until) return undefined;
   kept.delete(key.id);
   kept.set(key.id, have);
   return have.hints;
+}
+
+/**
+ * For a state table at instant granularity, the first start or end of a segment after `now`, in ms:
+ * its rows in effect change there, though nothing is written (the day is in the key, and a table at
+ * date granularity changes only with the day). None for other tables, or when no segment changes.
+ */
+async function nextBoundary(
+  tx: ReadTx,
+  t: CompiledBaseTable,
+  now: Instant,
+): Promise<number | undefined> {
+  if (t.time.type !== "state" || t.time.granularity === "date") return undefined;
+  const { business } = physical(t);
+  const r = (
+    await tx.query<{ v: string | null }>(
+      `SELECT to_char(least((SELECT min(valid_from) FROM ${business} WHERE valid_from > $1::timestamptz), (SELECT min(valid_to) FROM ${business} WHERE valid_to > $1::timestamptz)), ${INSTANT_TEXT}) AS v`,
+      [now] as never,
+    )
+  ).rows[0]?.v;
+  return r == null ? undefined : Date.parse(r);
 }
 
 /** Works out one base table's hints and keeps them. */
@@ -290,8 +324,9 @@ async function workHints(
     counted: await workCounted(tx, t, now, zone),
     ...(latest !== undefined ? { latest } : {}),
   };
+  const until = await nextBoundary(tx, t, now);
   kept.delete(key.id);
-  kept.set(key.id, { stamp: key.full, hints });
+  kept.set(key.id, { stamp: key.full, hints, ...(until !== undefined ? { until } : {}) });
   if (kept.size > HINTS_KEPT_MAX) kept.delete(kept.keys().next().value as string);
   return hints;
 }
@@ -306,7 +341,7 @@ async function tableHints(
   zone: string,
 ): Promise<TableHints> {
   const key = keyOf(t, slot, stamp, now, zone);
-  return keptHints(key) ?? (await workHints(tx, t, key, now, zone));
+  return keptHints(key, now) ?? (await workHints(tx, t, key, now, zone));
 }
 
 /** The counted fields of a table of `slot` with every value, as `lookup` matches them; kept as the hints are. */
@@ -358,7 +393,7 @@ export async function slotHints(
   let later = false;
   for (const t of bases) {
     const key = keyOf(t, slot.slot, stamp, now, zone);
-    const have = keptHints(key);
+    const have = keptHints(key, now);
     if (have !== undefined) per.push(have);
     else if (work === undefined) per.push(await workHints(tx, t, key, now, zone));
     else if (work.left > 0) {

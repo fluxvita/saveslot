@@ -418,8 +418,8 @@ export const TEXTS = {
   hintsOmitted: (n: number) =>
     s(
       n === 1
-        ? "1 slot on this page has no hints listed this time; list again, or list that slot alone, to see them."
-        : `${n} slots on this page have no hints listed this time; list again, or list those slots alone, to see them.`,
+        ? "1 slot on this page has no hints listed this time; list again to see them."
+        : `${n} slots on this page have no hints listed this time; list again to see them.`,
     ),
   more: s("more:"),
   shownOf: (shown: number, total: number) => s(`${shown} of ${total} shown`),

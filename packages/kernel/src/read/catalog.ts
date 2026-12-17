@@ -41,6 +41,7 @@ import { draftDocument, ruleTextsOf, slotDocument } from "./documents.ts";
 import {
   HINTS_LATER,
   HINTS_WORK_MAX,
+  type HintsWork,
   hintStamps,
   hintsLength,
   PAGE_HINTS_MAX,
@@ -72,6 +73,11 @@ export interface CatalogInput {
   readonly read: ReadId;
   /** The lines of the scale hint; the ones the kernel ships when not given (./profile.ts). */
   readonly scaleBounds?: ScaleBounds;
+  /**
+   * What is left of the call's tables to work out for the hints (./hints.ts), shared by every
+   * reading of one call (a read cut by its fit runs again); a count of its own when not given.
+   */
+  readonly work?: HintsWork;
 }
 
 export interface CatalogListResult {
@@ -438,7 +444,7 @@ export async function catalogInTx(
     // `HINTS_WORK_MAX` tables not kept are worked out in this call; a slot with one left over is
     // counted in `hints_omitted` too, and later calls work out the rest.
     const hints = new Map<VisibleSlot, SlotHints>();
-    const work = { left: HINTS_WORK_MAX };
+    const work = input.work ?? { left: HINTS_WORK_MAX };
     let hintsOmitted = 0;
     let full = false;
     let used = 0;

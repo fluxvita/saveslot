@@ -105,6 +105,8 @@ describe("slot list (06 §4.3)", () => {
       `  ${TEXTS.hintsCommon} 「rent, Hema」 · ${TEXTS.hintsLatest} 2026-12-15 · ${TEXTS.hintsRows("1k+")}`,
     );
     expect(lines).toContain(String(TEXTS.hintsOmitted(2)));
+    // `saveslot slot list` takes no slot: the sentence asks for another list, not one of a slot.
+    for (const n of [1, 2]) expect(String(TEXTS.hintsOmitted(n))).not.toMatch(/alone/);
   });
 
   it("a page: how many of how many, and the command for the next", () => {
