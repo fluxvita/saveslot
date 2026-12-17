@@ -375,7 +375,7 @@ export const TOOL_TEXTS = {
     description: TOOL_DESCRIPTIONS.slot_create,
     params: {
       document: [
-        "The whole document: `slot` (ASCII letters, digits, `_`, a letter first), `base_version: null`, `timezone` (IANA; unknown: ask, never guess from language or this computer), `description`, `tables`.",
+        "The whole document: `slot` (ASCII letters, digits, `_`, a letter first), `base_version: null`, `timezone` (IANA; the user's local one your environment gives, not from language or a server clock; none: ask), `description`, `tables`.",
         'A table: `name`, `kind: "base"`, `description`, `time`, `fields`; `time` `{type: "event", field}` for happenings (`field` a required date), `{type: "state", granularity: "date"}` for values over time (`entity_key`: required fields naming one thing), or `{type: "none"}`.',
         `A field: \`name\`, \`type\` (${FIELD_TYPES.map((x) => `\`${x}\``).join(", ")}), \`description\`, \`required: true\` if always given; \`quantity\` has \`unit\`, \`enum\` \`values\`, \`ref\` \`ref: {table, target}\` (\`row\`, or \`entity\` of a state table).`,
         'Derived: `kind: "derived"`, `name`, `description`, `rule: {sql, time_dependency}`, `fields` (`name`, `description`); `sql` one SELECT on one base table, columns `AS <field>`; `time_dependency` `"bucketed"` if grouped by date, else `"none"`.',
