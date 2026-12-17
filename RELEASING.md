@@ -247,7 +247,7 @@ The image holds no credential; the workflow pushes with its own token, scoped to
 ## Prereleases
 
 - A prerelease is `<version>-rc.<n>` (Changesets pre mode, `changeset pre enter rc`). It is published
-  with the dist-tag `next`, never `latest`, and is not supported (see `SECURITY.md`). Like a release,
+  with the dist-tag `next`, never `latest`, and is not supported (see `.github/SECURITY.md`). Like a release,
   it is made from the release branch and tagged there.
 - While `.changeset/pre.json` exists the release workflow publishes nothing.
 - `0.1.0-rc.0` is published by a maintainer from their own machine, from the commit whose full check

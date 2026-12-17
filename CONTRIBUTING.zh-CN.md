@@ -42,7 +42,7 @@
 
 - 缺陷、任务与调研：Issues，选对应的模板。
 - 提问与设计讨论：Discussions。
-- 安全问题：见 [`SECURITY.zh-CN.md`](SECURITY.zh-CN.md)，不要公开提 Issue。
+- 安全问题：见 [`SECURITY.zh-CN.md`](.github/SECURITY.zh-CN.md)，不要公开提 Issue。
 
 公开之前，项目的 Issue 与改动记在一台内部服务器上。迁到 GitHub（2026-11-26）之后那边只读：Issue、讨论和补丁都到这里来，补丁以向 `main` 的拉取请求提交。
 

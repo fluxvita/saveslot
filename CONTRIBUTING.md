@@ -48,7 +48,7 @@ Each version has a GitHub milestone. What is on it is what that version promises
 
 - Bugs, tasks and research: Issues, using the matching template. Search for an open one on the same matter first.
 - Questions and design discussion: Discussions.
-- Security issues: see [`SECURITY.md`](SECURITY.md). Do not open a public issue.
+- Security issues: see [`SECURITY.md`](.github/SECURITY.md). Do not open a public issue.
 
 Before the project went public, its issues and changes were tracked on an internal server. Since the move to GitHub (2026-11-26) that tracker is read-only: issues, discussion and patches all come here, a patch as a pull request against `main`.
 

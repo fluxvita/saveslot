@@ -93,9 +93,9 @@ Both English (`docs/`) and Chinese (`docs/zh-CN/`) editions are maintained in lo
 
 ## Getting help and contributing
 
-- **Questions:** [Discussions](https://github.com/fluxvita/saveslot/discussions) · **Bugs & tasks:** [Issues](https://github.com/fluxvita/saveslot/issues) (see [`SUPPORT.md`](SUPPORT.md))
-- **Security:** report privately per [`SECURITY.md`](SECURITY.md)
-- **Contributing:** [`CONTRIBUTING.md`](CONTRIBUTING.md) · **Governance:** [`GOVERNANCE.md`](GOVERNANCE.md) · **Conduct:** [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)
+- **Questions:** [Discussions](https://github.com/fluxvita/saveslot/discussions) · **Bugs & tasks:** [Issues](https://github.com/fluxvita/saveslot/issues) (see [`SUPPORT.md`](.github/SUPPORT.md))
+- **Security:** report privately per [`SECURITY.md`](.github/SECURITY.md)
+- **Contributing:** [`CONTRIBUTING.md`](CONTRIBUTING.md) · **Governance:** [`GOVERNANCE.md`](docs/project/GOVERNANCE.md) · **Conduct:** [`CODE_OF_CONDUCT.md`](.github/CODE_OF_CONDUCT.md)
 
 ## Development
 
@@ -103,4 +103,4 @@ Start with the [development guide](docs/development.md) to set up, run checks, a
 
 ## License
 
-[Apache-2.0](LICENSE) for both code and documentation. Name and logo use is covered by [`TRADEMARKS.md`](TRADEMARKS.md).
+[Apache-2.0](LICENSE) for both code and documentation. Name and logo use is covered by [`TRADEMARKS.md`](docs/project/TRADEMARKS.md).

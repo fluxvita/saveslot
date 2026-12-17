@@ -286,7 +286,7 @@ PROP_RUNS=20000 pnpm vitest run packages/reference/src/log.prop.test.ts
 - 内部的主机名和地址；
 - 真实的个人数据（如果你拿自己的数据跑过代码）。
 
-疑似安全问题按 [`SECURITY.zh-CN.md`](../../SECURITY.zh-CN.md) 私下报告，不要公开提 Issue。
+疑似安全问题按 [`SECURITY.zh-CN.md`](../../.github/SECURITY.zh-CN.md) 私下报告，不要公开提 Issue。
 
 ## 提交改动
 

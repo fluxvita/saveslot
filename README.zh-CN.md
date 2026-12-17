@@ -93,9 +93,9 @@ saveslot 处于 1.0 之前，小版本间接口可能调整；支持本机模式
 
 ## 求助与参与
 
-- **提问：** [Discussions](https://github.com/fluxvita/saveslot/discussions) · **缺陷与任务：** [Issues](https://github.com/fluxvita/saveslot/issues)（见 [`SUPPORT.md`](SUPPORT.md)）
-- **安全问题：** 按 [`SECURITY.zh-CN.md`](SECURITY.zh-CN.md) 私下报告
-- **参与贡献：** [`CONTRIBUTING.zh-CN.md`](CONTRIBUTING.zh-CN.md) · **治理规则：** [`GOVERNANCE.md`](GOVERNANCE.md) · **行为准则：** [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)
+- **提问：** [Discussions](https://github.com/fluxvita/saveslot/discussions) · **缺陷与任务：** [Issues](https://github.com/fluxvita/saveslot/issues)（见 [`SUPPORT.md`](.github/SUPPORT.md)）
+- **安全问题：** 按 [`SECURITY.zh-CN.md`](.github/SECURITY.zh-CN.md) 私下报告
+- **参与贡献：** [`CONTRIBUTING.zh-CN.md`](CONTRIBUTING.zh-CN.md) · **治理规则：** [`GOVERNANCE.md`](docs/project/GOVERNANCE.md) · **行为准则：** [`CODE_OF_CONDUCT.md`](.github/CODE_OF_CONDUCT.md)
 
 ## 开发
 
@@ -103,4 +103,4 @@ saveslot 处于 1.0 之前，小版本间接口可能调整；支持本机模式
 
 ## 许可证
 
-代码与文档均采用 [Apache-2.0](LICENSE) 许可证。名字与标识的使用见 [`TRADEMARKS.zh-CN.md`](TRADEMARKS.zh-CN.md)。
+代码与文档均采用 [Apache-2.0](LICENSE) 许可证。名字与标识的使用见 [`TRADEMARKS.zh-CN.md`](docs/project/TRADEMARKS.zh-CN.md)。

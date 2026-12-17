@@ -20,4 +20,4 @@ labels: [bug]
 
 ## Notes
 
-<!-- Logs, workarounds, related issues. Never paste personal data or secrets. Security issues go to SECURITY.md, not here. -->
+<!-- Logs, workarounds, related issues. Never paste personal data or secrets. Security issues go to .github/SECURITY.md, not here. -->
