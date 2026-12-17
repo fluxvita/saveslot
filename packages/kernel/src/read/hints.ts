@@ -8,9 +8,12 @@
 // event, so two stores never share an entry), with the day in the slot's zone; a state table at
 // instant granularity is worked out again, too, once a segment of it starts or ends. A call works
 // out again only the tables of slots written since; the visible range is applied after, as before.
+// What is kept has bounds in entries and in estimated bytes, with a share for each tenant
+// (./hints-kept.ts); a table dropped from it is worked out again at its next call.
 //
 // The same rows and fields serve `lookup`'s matching of `text` values (04-contract §10 `lookup`):
-// `countedValues` gives every distinct value of the counted fields, not only the ones shown.
+// `countedValues` gives every distinct value of the counted fields, not only the ones shown, but
+// none over 40 code points: those are neither shown nor matched, so they are not kept.
 //
 // Which rows: each base table's latest 1,000 rows not revoked. Event tables by occurrence time
 // descending, timeless tables by latest change descending (their `ver`, kept as `last_ver`), the
@@ -29,6 +32,7 @@ import { column, INSTANT_TEXT, physical } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { mergedSegments } from "../store/segments.ts";
 import { containsPoint, dateInZone, nextDay, startOfDay } from "../time/index.ts";
+import { Kept, stringsBytes } from "./hints-kept.ts";
 import { profileOf } from "./profile.ts";
 import { cmpText } from "./rows.ts";
 import type { VisibleSlot } from "./slots.ts";
@@ -68,7 +72,11 @@ export interface ValueCount {
   readonly first: number;
 }
 
-/** A counted field of a table: its ID, type, and its values (NFC, non-empty), all of them. */
+/**
+ * A counted field of a table: its ID, type, and its values (NFC, non-empty) of at most `VALUE_MAX`
+ * code points. A longer one is never shown or matched, so it is not kept: it counts only toward
+ * whether the field is counted.
+ */
 export interface CountedField {
   readonly field: string;
   readonly type: "enum" | "text";
@@ -157,6 +165,7 @@ async function workCounted(
     const counts =
       f.type === "enum" ||
       (filled >= TEXT_MIN_FILLED && values.size <= TEXT_MAX_DISTINCT && values.size * 3 <= filled);
+    for (const v of [...values.keys()]) if (codePoints(v) > VALUE_MAX) values.delete(v);
     if (counts && values.size > 0)
       out.push({ field: f.id, type: f.type as "enum" | "text", values });
   });
@@ -228,15 +237,30 @@ interface TableHints {
 
 /** At most this many tables' hints are kept, the least recently used dropped first. */
 export const HINTS_KEPT_MAX = 10_000;
-const kept = new Map<
-  string,
-  {
-    readonly stamp: string;
-    readonly hints: TableHints;
-    /** A state table at instant granularity: the next start or end of a segment after the read, ms. */
-    readonly until?: number;
-  }
->();
+/** At most this many estimated bytes of them over every tenant of the process (./hints-kept.ts). */
+export const HINTS_KEPT_BYTES = 32 * 1024 * 1024;
+/** One tenant's share: past it, the tenant's own least recently used are dropped, not others'. */
+export const HINTS_TENANT_BYTES = HINTS_KEPT_BYTES / 4;
+
+interface KeptHints {
+  readonly stamp: string;
+  readonly hints: TableHints;
+  /** A state table at instant granularity: the next start or end of a segment after the read, ms. */
+  readonly until?: number;
+}
+
+const kept = new Kept<KeptHints>(
+  { entries: HINTS_KEPT_MAX, bytes: HINTS_KEPT_BYTES, tenantBytes: HINTS_TENANT_BYTES },
+  (k) =>
+    stringsBytes([k.stamp, k.hints.latest ?? ""]) +
+    k.hints.counted.reduce(
+      (n, f) => n + stringsBytes([f.field]) + stringsBytes(f.values.keys()),
+      0,
+    ),
+);
+
+/** For tests: the estimated bytes of the kept hints, over every tenant. */
+export const hintsKeptBytes = (): number => kept.bytes();
 let worked = 0;
 
 /** For tests: how many tables' hints were worked out (not taken from what was kept) so far. */
@@ -266,24 +290,29 @@ export async function hintStamps(
 const stampOf = async (tx: ReadTx, slot: string): Promise<string> =>
   (await hintStamps(tx, [slot])).get(slot) ?? "";
 
-/** Where a base table's hints are kept, and what they must have been kept under to be used. */
+/**
+ * Where a base table's hints are kept, and what they must have been kept under to be used. The
+ * tenant is told apart by its first event, the stamp's first part.
+ */
 function keyOf(t: CompiledBaseTable, slot: string, stamp: string, now: Instant, zone: string) {
+  const tenant = stamp.slice(0, stamp.indexOf("|"));
   return {
-    id: `${stamp.slice(0, stamp.indexOf("|"))}|${slot}|${t.id}|${physical(t).business}`,
+    tenant,
+    id: `${tenant}|${slot}|${t.id}|${physical(t).business}`,
     full: `${stamp}|${zone}|${dateInZone(Date.parse(now), zone)}`,
   };
 }
+
+type Key = ReturnType<typeof keyOf>;
 
 /**
  * The kept hints of a table when its slot is unwritten, the day the same and, for a state table at
  * instant granularity, no segment has started or ended since they were worked out; none otherwise.
  */
-function keptHints(key: { id: string; full: string }, now: Instant): TableHints | undefined {
+function keptHints(key: Key, now: Instant): TableHints | undefined {
   const have = kept.get(key.id);
   if (have === undefined || have.stamp !== key.full) return undefined;
   if (have.until !== undefined && Date.parse(now) >= have.until) return undefined;
-  kept.delete(key.id);
-  kept.set(key.id, have);
   return have.hints;
 }
 
@@ -312,7 +341,7 @@ async function nextBoundary(
 async function workHints(
   tx: ReadTx,
   t: CompiledBaseTable,
-  key: { id: string; full: string },
+  key: Key,
   now: Instant,
   zone: string,
 ): Promise<TableHints> {
@@ -325,9 +354,11 @@ async function workHints(
     ...(latest !== undefined ? { latest } : {}),
   };
   const until = await nextBoundary(tx, t, now);
-  kept.delete(key.id);
-  kept.set(key.id, { stamp: key.full, hints, ...(until !== undefined ? { until } : {}) });
-  if (kept.size > HINTS_KEPT_MAX) kept.delete(kept.keys().next().value as string);
+  kept.set(key.tenant, key.id, {
+    stamp: key.full,
+    hints,
+    ...(until !== undefined ? { until } : {}),
+  });
   return hints;
 }
 

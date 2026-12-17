@@ -19,7 +19,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { createSlotEvents, lookupInTx } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { HINTS_WORK_MAX, hintsWorkedOut } from "../../kernel/src/read/hints.ts";
+import { HINTS_WORK_MAX, hintsKeptBytes, hintsWorkedOut } from "../../kernel/src/read/hints.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 240_000;
@@ -228,6 +228,28 @@ describe("the caps of one slot's hints", () => {
         table: "places.trips",
       });
       expect((await lookup(over)).result.status).toBe("no_match");
+    },
+    T,
+  );
+
+  it(
+    "a value over 40 code points is not kept: a table of long values keeps no more than its fixed cost",
+    async () => {
+      // Two values of 1,000 code points, ten rows each: the field counts, and the values alone
+      // would take 4,000 estimated bytes.
+      const [a, b] = longValues("memo", 2, 1_000);
+      await addSlot("memos", [dated("notes", { name: "body", type: "text" })]);
+      await insert("memos.notes", [
+        ...Array.from({ length: 10 }, () => ({ date: "2026-11-01", body: a })),
+        ...Array.from({ length: 10 }, () => ({ date: "2026-11-02", body: b })),
+      ]);
+      const before = hintsKeptBytes();
+      expect((await settled()).slots.find((x) => x.slot === "memos")?.hints).toEqual({
+        latest: "2026-11-02",
+        rows_about: "10+",
+      });
+      expect(hintsKeptBytes() - before).toBeGreaterThan(0);
+      expect(hintsKeptBytes() - before).toBeLessThan(1_000);
     },
     T,
   );
