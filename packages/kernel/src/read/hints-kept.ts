@@ -1,18 +1,32 @@
 // Where the hints worked out for each table are kept in this process (./hints.ts): least recently
-// used first out, bounded by entries and by an estimate of their bytes over every tenant, and each
-// tenant held to a share of the bytes. A tenant past its share drops its own least recently used
-// entries, not another tenant's. So the memory does not depend on one tenant's data, and one tenant
-// takes at most its share: the other tenants keep their entries up to the bytes less that share.
+// used first out, bounded by an estimate of their bytes over every tenant, and each tenant held to a
+// share of those bytes. A tenant past its share drops its own least recently used entries, not
+// another tenant's. So the memory does not depend on one tenant's data, and one tenant takes at most
+// its share: the other tenants keep their entries up to the bytes less that share. There is no
+// bound on the number of entries: it would be over every tenant, so one tenant of many small tables
+// could push out the others' entries through it; every entry costs at least its fixed bytes, so the
+// bytes bound the count too.
+//
+// With more tenants than shares fit in the bytes, those at their share together still push the
+// least recently used tenant's entries out under the bytes over every tenant. The hints are worked
+// out again from the same rows, so an answer is the same; only the work is repeated.
 //
 // An entry over a tenant's share is not kept: it is worked out again at each call.
+//
+// The estimate is approximate: it counts the strings, not the objects and map slots holding them,
+// and charges two bytes a character where the engine may keep one. Measured against heap growth,
+// the real bytes are about 0.9 to 1.5 times the estimate, so the bound is on the order of the
+// stated bytes, not exact. What matters is that it grows with what a tenant keeps and is bounded.
 
-/** What the kept bytes of an entry are estimated from: its strings, as UTF-16, and a fixed cost each. */
+/**
+ * What the kept bytes of an entry are estimated from: its strings, as UTF-16, and a fixed cost
+ * each. The fixed costs are of the order of an object with its map slot (an entry) and of a string
+ * header with its slot (a string), so that many short strings are not counted as nearly free.
+ */
 export const ENTRY_BYTES = 256;
 export const STRING_BYTES = 64;
 
 export interface KeptLimits {
-  /** At most this many entries. */
-  readonly entries: number;
   /** At most this many estimated bytes over every tenant. */
   readonly bytes: number;
   /** At most this many estimated bytes for one tenant. */
@@ -86,7 +100,8 @@ export class Kept<V> {
         if (this.bytes(tenant) <= this.limits.tenantBytes) break;
         if (e.tenant === tenant && k !== id) this.delete(k);
       }
-    while (this.#entries.size > this.limits.entries || this.#bytes > this.limits.bytes)
+    // `size > 0`: should the count ever drift, this stops with nothing kept rather than loop.
+    while (this.#bytes > this.limits.bytes && this.#entries.size > 0)
       this.delete(this.#entries.keys().next().value as string);
   }
 }

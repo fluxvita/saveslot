@@ -8,7 +8,7 @@
 // event, so two stores never share an entry), with the day in the slot's zone; a state table at
 // instant granularity is worked out again, too, once a segment of it starts or ends. A call works
 // out again only the tables of slots written since; the visible range is applied after, as before.
-// What is kept has bounds in entries and in estimated bytes, with a share for each tenant
+// What is kept is bounded by its estimated bytes, with a share for each tenant
 // (./hints-kept.ts); a table dropped from it is worked out again at its next call.
 //
 // The same rows and fields serve `lookup`'s matching of `text` values (04-contract §10 `lookup`):
@@ -165,6 +165,7 @@ async function workCounted(
     const counts =
       f.type === "enum" ||
       (filled >= TEXT_MIN_FILLED && values.size <= TEXT_MAX_DISTINCT && values.size * 3 <= filled);
+    // Only after the field's qualification: the numbers count every value (04-contract §10).
     for (const v of [...values.keys()]) if (codePoints(v) > VALUE_MAX) values.delete(v);
     if (counts && values.size > 0)
       out.push({ field: f.id, type: f.type as "enum" | "text", values });
@@ -235,11 +236,17 @@ interface TableHints {
   readonly latest?: string;
 }
 
-/** At most this many tables' hints are kept, the least recently used dropped first. */
-export const HINTS_KEPT_MAX = 10_000;
-/** At most this many estimated bytes of them over every tenant of the process (./hints-kept.ts). */
+/**
+ * At most this many estimated bytes of the kept hints over every tenant of the process, the least
+ * recently used dropped first (./hints-kept.ts). Entries are typically a few KB, so this keeps
+ * several thousand tables' hints, in tens of MB of heap at most.
+ */
 export const HINTS_KEPT_BYTES = 32 * 1024 * 1024;
-/** One tenant's share: past it, the tenant's own least recently used are dropped, not others'. */
+/**
+ * One tenant's share: past it, the tenant's own least recently used are dropped, not others'. A
+ * quarter leaves room for a few tenants at once, and a single-tenant process still well over a
+ * thousand tables.
+ */
 export const HINTS_TENANT_BYTES = HINTS_KEPT_BYTES / 4;
 
 interface KeptHints {
@@ -250,7 +257,7 @@ interface KeptHints {
 }
 
 const kept = new Kept<KeptHints>(
-  { entries: HINTS_KEPT_MAX, bytes: HINTS_KEPT_BYTES, tenantBytes: HINTS_TENANT_BYTES },
+  { bytes: HINTS_KEPT_BYTES, tenantBytes: HINTS_TENANT_BYTES },
   (k) =>
     stringsBytes([k.stamp, k.hints.latest ?? ""]) +
     k.hints.counted.reduce(

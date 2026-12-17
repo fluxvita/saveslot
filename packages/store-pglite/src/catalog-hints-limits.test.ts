@@ -233,23 +233,56 @@ describe("the caps of one slot's hints", () => {
   );
 
   it(
-    "a value over 40 code points is not kept: a table of long values keeps no more than its fixed cost",
+    "a value over 40 code points is not kept: a table of long values keeps less than one of short",
     async () => {
       // Two values of 1,000 code points, ten rows each: the field counts, and the values alone
-      // would take 4,000 estimated bytes.
+      // would take 4,000 estimated bytes. A twin table of two short values keeps them, so it
+      // keeps more: the comparison does not depend on what an entry's fixed part costs.
       const [a, b] = longValues("memo", 2, 1_000);
       await addSlot("memos", [dated("notes", { name: "body", type: "text" })]);
       await insert("memos.notes", [
         ...Array.from({ length: 10 }, () => ({ date: "2026-11-01", body: a })),
         ...Array.from({ length: 10 }, () => ({ date: "2026-11-02", body: b })),
       ]);
-      const before = hintsKeptBytes();
+      const beforeLong = hintsKeptBytes();
       expect((await settled()).slots.find((x) => x.slot === "memos")?.hints).toEqual({
         latest: "2026-11-02",
         rows_about: "10+",
       });
-      expect(hintsKeptBytes() - before).toBeGreaterThan(0);
-      expect(hintsKeptBytes() - before).toBeLessThan(1_000);
+      const long = hintsKeptBytes() - beforeLong;
+
+      await addSlot("short", [dated("notes", { name: "body", type: "text" })]);
+      await insert("short.notes", [
+        ...Array.from({ length: 10 }, () => ({ date: "2026-11-01", body: "ma" })),
+        ...Array.from({ length: 10 }, () => ({ date: "2026-11-02", body: "mb" })),
+      ]);
+      const beforeShort = hintsKeptBytes();
+      const common = (await settled()).slots.find((x) => x.slot === "short")?.hints?.common;
+      expect([...(common ?? [])].sort()).toEqual(["ma", "mb"]);
+      const short = hintsKeptBytes() - beforeShort;
+
+      expect(long).toBeGreaterThan(0);
+      expect(long).toBeLessThan(short);
+    },
+    T,
+  );
+
+  it(
+    "whether a field counts is decided with its long values: 51 distinct, two of them long, do not",
+    async () => {
+      // 49 short values and 2 of 41 code points, three rows each: 51 distinct of 153 filled, one
+      // over the 50. Without the long ones it would be 49 of 147, and the field would count.
+      const short = Array.from({ length: 49 }, (_, i) => `tag${String(i).padStart(2, "0")}`);
+      const long = longValues("tag", 2, 41);
+      await addSlot("labels", [dated("tags", { name: "tag", type: "text" })]);
+      await insert(
+        "labels.tags",
+        [...short, ...long].flatMap((tag) =>
+          Array.from({ length: 3 }, () => ({ date: "2026-11-01", tag })),
+        ),
+      );
+      expect((await hintsOf("labels"))?.common).toBeUndefined();
+      expect((await lookup(short[0] as string)).result.status).toBe("no_match");
     },
     T,
   );
