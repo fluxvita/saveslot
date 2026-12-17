@@ -3,7 +3,7 @@
 // review (update them with `pnpm exec vitest run packages/server/src/mcp/prompts.test.ts -u`);
 // the slot list's limits; and what `prompts/get` refuses.
 
-import { renderAgentRules, wordsText } from "@fluxvita/saveslot-contract";
+import { AGENT_RULES, renderAgentRules, wordsText } from "@fluxvita/saveslot-contract";
 import type { ListedSlot, Scope } from "@fluxvita/saveslot-service";
 import { ProtocolError } from "@modelcontextprotocol/server";
 import { describe, expect, it } from "vitest";
@@ -626,7 +626,7 @@ describe("what the user asks for is done and told after; what is asked first (05
       "Precondition: the user asked for it or to record what fits no table, or it only adds linked tables (then tell them); your own or dropping a table with records (ask once; that covers its item): once they agree.",
     );
     expect(instructionsFor(listed, TWO, { scoped: false })).toContain(
-      "in one draft; submit at once (it holds no data) and say what you added; unsure: ask.",
+      "in one draft; submit, then say what you added; unsure: ask.",
     );
   });
 
@@ -654,10 +654,20 @@ describe("instructions and the rules' one source (06-cli §3.4 item 3)", () => {
     for (const k of Object.keys(TOOLSETS) as (keyof typeof TOOLSETS)[]) {
       for (const scoped of [false, true]) {
         const head = instructionsHead(tools(k), { scoped, listAtLeast: 0 });
-        const rules = renderAgentRules(tools(k), { range: scoped ? "scoped" : "all" });
+        // The glossary without `cursor`, which every parameter taking one explains (05 §9).
+        const rules = renderAgentRules(
+          tools(k),
+          { range: scoped ? "scoped" : "all" },
+          { ...AGENT_RULES, glossary: INSTRUCTIONS.glossary },
+        );
         // In order, each a paragraph of its own, right after the opening.
         expect(head.slice(1, 1 + rules.length), `${k} ${scoped}`).toEqual(rules);
+        expect(head.join("\n"), `${k} ${scoped}`).not.toContain("`cursor`");
       }
     }
+    // The skill and `help agent` keep it: nothing else there says how to pass a cursor.
+    expect(renderAgentRules(tools("every"), { range: "all" })[0]).toContain(
+      "no user content; `cursor`, passed back unchanged.",
+    );
   });
 });

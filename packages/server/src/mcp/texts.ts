@@ -20,6 +20,7 @@ import {
   AGENT_RULES,
   type Description,
   FIELD_TYPES,
+  GLOSSARY_CURSOR,
   type Text,
   TOOL_DESCRIPTIONS,
 } from "@fluxvita/saveslot-contract";
@@ -529,8 +530,11 @@ export const INSTRUCTIONS = {
   opening: [
     "saveslot is this user's long-term record, shared by all their agents: things that change over time, each value with its sources and history. When the user asks about their own records, numbers, progress or past and the answer may be in a slot listed below, check saveslot first and answer from what you find, not from the conversation.",
   ],
-  /** The glossary, the routing table and R1–R8: the contract package's, one source for all. */
-  glossary: AGENT_RULES.glossary,
+  /**
+   * The glossary, the routing table and R1–R8: the contract package's, one source for all. The
+   * glossary without `cursor`: every parameter that takes one says how (CURSOR).
+   */
+  glossary: AGENT_RULES.glossary.filter((p) => p !== GLOSSARY_CURSOR),
   routing: AGENT_RULES.routing,
   rules: AGENT_RULES.rules.map((r) => r.model),
   /** The paragraphs that stand in for rules or add to them, after the rules. */
@@ -555,12 +559,12 @@ export const INSTRUCTIONS = {
     ],
     [
       {
-        text: "Connected sources: one fitting a slot goes in whole, two of a kind both under other names, in one draft; submit at once (it holds no data) and say what you added; unsure: ask.",
+        text: "Connected sources: one fitting a slot goes in whole, two of a kind both under other names, in one draft; submit, then say what you added; unsure: ask.",
         needs: ["channel_list", "slot_change"],
         range: "all",
       },
       {
-        text: "Name a few unconnected sources that would help, with `connect_at`.",
+        text: "Name a few helpful unconnected sources, each with its `connect_at`.",
         needs: "channel_list",
       },
     ],

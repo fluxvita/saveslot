@@ -282,6 +282,12 @@ export interface RoutingEntry {
 }
 
 /**
+ * The glossary's `cursor`: in the skill and `help agent`, not in the server's `instructions`, where
+ * each tool parameter that takes a cursor says how to pass it (05-surfaces «Tool descriptions»).
+ */
+export const GLOSSARY_CURSOR = "; `cursor`, passed back unchanged";
+
+/**
  * The glossary, the routing table and the numbered rules (05-surfaces «Tool descriptions»: «The
  * server's `instructions`»), one paragraph each, their sentences by the credential's tools and
  * range.
@@ -290,7 +296,9 @@ export const AGENT_RULES = {
   glossary: [
     "Terms: slot, tables of one domain (`slot.table`); derived table, computed, read-only; event table, happenings; state table, values over business time `[valid_from, valid_to)`; `ver`, a row's version; `sv`, a slot's schema version; pending item (`pi_…`), a conflict, awaiting change, schema change or cancellable deletion for the user to decide; source data, the words, tool results, files behind values;",
     { text: "linked table, read-only rows from a connected source;", needs: "channel_list" },
-    "`task`, a short label, no user content; `cursor`, passed back unchanged.",
+    "`task`, a short label, no user content",
+    GLOSSARY_CURSOR,
+    ".",
   ] satisfies Text as Text,
   /**
    * The routing table: its entries, each shown when its tools are listed. When the longest text
