@@ -41,6 +41,7 @@ const UNUSED = [
   "high_water.events",
   "high_water.seconds",
   "http.loopback",
+  "update.check",
 ] as const;
 
 describe("parsing config.toml", () => {
@@ -58,6 +59,7 @@ describe("parsing config.toml", () => {
       { key: "http.loopback", value: false, source: "default", used: false },
       { key: "mcp.autostart", value: true, source: "default", used: true },
       { key: "upgrade.backup", value: true, source: "default", used: true },
+      { key: "update.check", value: false, source: "default", used: false },
       { key: "service.low_memory", value: true, source: "default", used: true },
     ]);
   });
@@ -218,6 +220,7 @@ describe("the configuration of a home", () => {
         "http.loopback = false  (default; not in use in this version)",
         "mcp.autostart = false  (config.toml)",
         "upgrade.backup = true  (default)",
+        "update.check = false  (default; not in use in this version)",
         "service.low_memory = true  (default)",
       ]);
       const b = io();
@@ -303,6 +306,11 @@ describe("the configuration of a home", () => {
   it("config set: a key not in use, a value not of its type or limits, a key unknown: 2, nothing written", async () => {
     for (const [args, says] of [
       [["read_log.retention_days", "60"], "read_log.retention_days: not supported in this version"],
+      // The notice of a newer saveslot is specified for later (06 §3.5): its key is known, not set.
+      [
+        ["update.check", "true"],
+        "update.check: not supported in this version, so it cannot be set",
+      ],
       [
         ["http.loopback", "on"],
         "http.loopback: not supported in this version, so it cannot be set",
