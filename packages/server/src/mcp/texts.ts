@@ -112,7 +112,7 @@ export const EVIDENCE_SAME: Text = [
 
 /** A row or entity of a table, as the history and undo tools take them. */
 const TARGET = {
-  row: ["`r_…`, or `entity` / `entity_key`."],
+  row: ["`r_…`; on state tables `entity` / `entity_key`."],
   entity: ["`e_…`."],
   // Said by `row`; the example is record_write's.
   entity_key: [],
@@ -172,7 +172,7 @@ export const TOOL_TEXTS = {
     params: {
       table: [...TABLE, "One table", { text: "(joins: record_sql)", needs: "record_sql" }, "."],
       where: [
-        'All must hold: `{field, op, value}`, `op` = != < <= > >= in contains is_null; a unit as `{value, unit}`; "or" by `in`',
+        'All must hold: `{field, op, value}`, `op` always given: = != < <= > >= in contains is_null; a unit as `{value, unit}`; "or" by `in`',
         { text: "or record_sql", needs: "record_sql" },
         ".",
       ],
@@ -319,7 +319,7 @@ export const TOOL_TEXTS = {
       ],
       ops: ["In order, on one slot."],
       premises: [
-        'Records in saveslot it was decided from (not `evidence`): `op`, `table`, `row`/`entity`/`entity_key`, `fields`, `ver`; on state tables `valid_at` or `valid_from`/`valid_to`. Only those used; for an aggregate, its base record. Marked "premise changed" but still holds: `update` without `set`, new premises. `{op, clear: true}` clears. A held-back write declares only its own fields\'.',
+        "Other records in saveslot it was decided from (not the op's own, not `evidence`): `op`, `table`, `row`/`entity`/`entity_key`, `fields`, `ver`; on state tables `valid_at` or `valid_from`/`valid_to`. Only those used; for an aggregate, its base record. Marked \"premise changed\" but still holds: `update` without `set`, new premises. `{op, clear: true}` clears. A held-back write declares only its own fields'.",
       ],
       idempotency_key: [...IDEMPOTENCY_KEY, "`replayed: true`: a repeat, nothing written."],
       task: TASK,
