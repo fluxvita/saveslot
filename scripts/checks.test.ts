@@ -35,6 +35,7 @@ import { checkJsonExamples, parseError } from "./check-json-examples.ts";
 import { titleProblem } from "./check-mr-title.ts";
 import {
   checkTranslations,
+  IN_LINE_COMMITS,
   lastChange,
   missingEnglish,
   NOT_YET,
@@ -267,6 +268,57 @@ describe("English documents", () => {
     );
     expect(lastChange(root, "docs/zh-CN/guide/01-what.md")).toBeGreaterThan(0);
     expect(lastChange(root, "docs/guide/01-what.md")).toBeUndefined(); // never committed
+  });
+
+  it("leaves out of the dating the commits checked to keep the editions aligned, and no later one", () => {
+    const root = tree({
+      "docs/zh-CN/guide/01-what.md": "# 1\n\n[English](../../guide/01-what.md) · 简体中文\n",
+      "docs/guide/01-what.md": "# 1\n\nEnglish · [简体中文](../zh-CN/guide/01-what.md)\n",
+    });
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" });
+    const commit = (m: string, at: number) =>
+      execFileSync(
+        "git",
+        ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", m],
+        // Files are dated by the committer's time.
+        {
+          cwd: root,
+          stdio: "pipe",
+          env: { ...process.env, GIT_COMMITTER_DATE: `@${at}`, GIT_AUTHOR_DATE: `@${at}` },
+        },
+      );
+    const zh = "docs/zh-CN/guide/01-what.md";
+    const change = (file: string, text: string, at: number) => {
+      writeFileSync(join(root, file), `${readFileSync(join(root, file), "utf8")}${text}`);
+      git("add", ".");
+      commit(text, at);
+      return git("rev-parse", "HEAD").trim();
+    };
+    git("init", "-q");
+    git("add", ".");
+    commit("both", 1_800_000_000);
+    const inLine = change(zh, "链接\n", 1_800_100_000);
+    const drift = (skip: readonly string[]) =>
+      checkTranslations(root, listMarkdownFiles(root), (f) => lastChange(root, f, skip)).drift;
+
+    expect(drift([])).toHaveLength(1);
+    expect(drift([inLine])).toEqual([]);
+    expect(lastChange(root, zh, [inLine])).toBe(1_800_000_000);
+    // A later change to either edition still counts.
+    change(zh, "更多\n", 1_800_200_000);
+    expect(drift([inLine]).map((d) => d.file)).toEqual(["docs/guide/01-what.md"]);
+    // Brought in line: both editions in one commit.
+    writeFileSync(join(root, zh), `${readFileSync(join(root, zh), "utf8")}对齐\n`);
+    change("docs/guide/01-what.md", "In line.\n", 1_800_300_000);
+    expect(drift([inLine])).toEqual([]);
+    change("docs/guide/01-what.md", "More.\n", 1_800_400_000);
+    expect(drift([inLine]).map((d) => d.file)).toEqual([zh]);
+    // Each entry of the list is a full commit id with a reason.
+    for (const c of IN_LINE_COMMITS) {
+      expect(c.commit).toMatch(/^[0-9a-f]{40}$/);
+      expect(c.why.length).toBeGreaterThan(0);
+    }
   });
 
   it("fails an English document that links the Chinese edition of a page that has an English one", () => {
