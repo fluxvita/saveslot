@@ -21,7 +21,7 @@
 // `--keep` after `smoke <line>` leaves its temporary directory for a look afterwards.
 
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { OWN_LINE_DATA, OWN_LINES, workspacePackages } from "./smoke-install.ts";
@@ -126,8 +126,8 @@ export function releaseNotes(
   return body === "" ? `${head}\n` : `${head}\n\n${body}\n`;
 }
 
-/** The published packages `changeset version` leaves alone to version `line` only. */
-export function ignoredFor(root: string, line: string): string[] {
+/** The published packages outside `line`: their versions and changesets are left for their lines. */
+export function outsideOf(root: string, line: string): string[] {
   const published = workspacePackages(root)
     .map((p) => p.manifest)
     .filter((m) => m.private !== true);
@@ -135,6 +135,114 @@ export function ignoredFor(root: string, line: string): string[] {
     return published.map((m) => m.name).filter((n) => lineOf(n) !== undefined);
   if (packageOf(line) === undefined) throw new Error(`no version line ${line}`);
   return published.map((m) => m.name).filter((n) => lineOf(n) !== line);
+}
+
+/**
+ * The packages outside `line` that `changeset version` can be told to ignore: Changesets refuses to
+ * ignore a package that a published package it versions depends on (not as a dev dependency), so a
+ * package the line depends on, and what depends on that, is held by its changesets instead
+ * (`holdsFor`). That it keeps its version is checked after the run.
+ */
+export function ignoredFor(root: string, line: string): string[] {
+  const outside = new Set(outsideOf(root, line));
+  const published = workspacePackages(root)
+    .map((p) => p.manifest)
+    .filter((m) => m.private !== true);
+  const ignored = new Set(outside);
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const m of published) {
+      if (ignored.has(m.name)) continue;
+      for (const field of ["dependencies", "peerDependencies", "optionalDependencies"] as const) {
+        const deps = (m as unknown as Record<string, Record<string, string> | undefined>)[field];
+        for (const dep of Object.keys(deps ?? {})) {
+          if (ignored.delete(dep)) changed = true;
+        }
+      }
+    }
+  }
+  return [...ignored].sort();
+}
+
+/** A changeset: the packages it names with their bumps, in order, and the text after its head. */
+export interface Changeset {
+  readonly packages: readonly (readonly [string, string])[];
+  readonly body: string;
+}
+
+/** Reads a changeset's text; throws on one without a head of `"package": bump` lines. */
+export function parseChangeset(text: string): Changeset {
+  const m = /^---\r?\n([\s\S]*?)\r?\n?---(\r?\n|$)/.exec(text);
+  if (m === null) throw new Error("no head between --- lines");
+  const packages: (readonly [string, string])[] = [];
+  for (const line of (m[1] as string).split(/\r?\n/)) {
+    if (line.trim() === "") continue;
+    const p = /^\s*(["']?)([^"':\s]+)\1\s*:\s*(\w+)\s*$/.exec(line);
+    if (p === null) throw new Error(`not a "package": bump line: ${line}`);
+    packages.push([p[2] as string, p[3] as string]);
+  }
+  return { packages, body: text.slice(m[0].length) };
+}
+
+/** A changeset's text with only the packages `keep` holds. */
+function changesetWith(c: Changeset, keep: (name: string) => boolean): string {
+  const head = c.packages.filter(([n]) => keep(n)).map(([n, b]) => `${JSON.stringify(n)}: ${b}\n`);
+  return `---\n${head.join("")}---\n${c.body}`;
+}
+
+/**
+ * How a changeset naming packages outside the line is held while `changeset version` runs for the
+ * line, by its file name under `.changeset/`: `during` is its text for the run (`undefined`: it is set
+ * aside), and `after` what is left of it for the other lines once the run has consumed it.
+ */
+export interface Hold {
+  readonly file: string;
+  readonly original: string;
+  readonly during: string | undefined;
+  readonly after: string;
+}
+
+/**
+ * The holds for the changesets `files` (file name under `.changeset/` → text) when `outside` are the
+ * packages of other lines: one naming only those is set aside; one naming both is run with the
+ * line's packages only, and leaves a changeset of the others' behind. Changesets naming none are
+ * not held.
+ */
+export function holdsFor(
+  files: Readonly<Record<string, string>>,
+  outside: ReadonlySet<string>,
+): Hold[] {
+  const holds: Hold[] = [];
+  for (const [file, original] of Object.entries(files)) {
+    let c: Changeset;
+    try {
+      c = parseChangeset(original);
+    } catch (err) {
+      throw new Error(`.changeset/${file}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    const out = c.packages.filter(([n]) => outside.has(n)).length;
+    if (out === 0) continue;
+    const others = changesetWith(c, (n) => outside.has(n));
+    holds.push({
+      file,
+      original,
+      during: out === c.packages.length ? undefined : changesetWith(c, (n) => !outside.has(n)),
+      after: others,
+    });
+  }
+  return holds;
+}
+
+/** The changesets waiting under `.changeset/`, by file name. */
+function readChangesets(root: string): Record<string, string> {
+  const base = join(root, ".changeset");
+  const out: Record<string, string> = {};
+  for (const f of readdirSync(base).sort()) {
+    if (f.startsWith(".") || !f.endsWith(".md") || /^(README|AGENTS|CLAUDE|GEMINI)\.md$/i.test(f))
+      continue;
+    out[f] = readFileSync(join(base, f), "utf8");
+  }
+  return out;
 }
 
 /**
@@ -191,11 +299,88 @@ function run(cmd: string, args: readonly string[], cwd: string, env = process.en
   return r.stdout;
 }
 
-function version(root: string, line: string): void {
-  const args = ["exec", "changeset", "version"];
-  for (const name of ignoredFor(root, line)) args.push("--ignore", name);
-  const r = spawnSync("pnpm", args, { cwd: root, stdio: "inherit" });
-  if (r.status !== 0) process.exit(r.status ?? 1);
+/** The version of each package of the workspace named in `names`. */
+function versionsOf(root: string, names: readonly string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const p of workspacePackages(root)) {
+    if (!names.includes(p.manifest.name)) continue;
+    const m = JSON.parse(readFileSync(join(root, p.dir, "package.json"), "utf8")) as {
+      version: string;
+    };
+    out.set(p.manifest.name, m.version);
+  }
+  return out;
+}
+
+/**
+ * `changeset version` for `line` only (`changeset` is its command, `[program, ...args]`): the
+ * packages of other lines are ignored where Changesets allows it, and their changesets held
+ * (`holdsFor`) and put back afterwards, so none of them changes version or loses a changeset; what
+ * the run consumed of a changeset naming both is left behind as one of the others' packages. Returns
+ * the exit status; throws, after putting the changesets back, if a package of another line changed
+ * version all the same.
+ */
+export function version(
+  root: string,
+  line: string,
+  changeset: readonly string[] = [
+    process.execPath,
+    resolve(import.meta.dirname, "../node_modules/@changesets/cli/bin.js"),
+  ],
+): number {
+  const outside = outsideOf(root, line);
+  const base = join(root, ".changeset");
+  const pre = join(base, "pre.json");
+  if (
+    line !== FIXED_LINE &&
+    existsSync(pre) &&
+    (JSON.parse(readFileSync(pre, "utf8")) as { mode?: unknown }).mode === "pre"
+  )
+    throw new Error(
+      `not in pre mode (.changeset/pre.json): ${line} would be versioned as a prerelease (RELEASING.md)`,
+    );
+  const holds = holdsFor(readChangesets(root), new Set(outside));
+  const before = versionsOf(root, outside);
+  // A copy outside the tree, should the run be stopped before the changesets are put back.
+  const kept = mkdtempSync(join(tmpdir(), "saveslot-release-line-"));
+  for (const h of holds) writeFileSync(join(kept, h.file), h.original);
+  if (holds.length > 0)
+    console.log(
+      `held for the run, put back after it (a copy in ${kept}): ${holds.map((h) => h.file).join(", ")}`,
+    );
+  let status: number;
+  try {
+    for (const h of holds) {
+      if (h.during === undefined) rmSync(join(base, h.file));
+      else writeFileSync(join(base, h.file), h.during);
+    }
+    const [program, ...args] = changeset;
+    const cmd = [...args, "version"];
+    for (const name of ignoredFor(root, line)) cmd.push("--ignore", name);
+    const r = spawnSync(program as string, cmd, { cwd: root, stdio: "inherit" });
+    status = r.status ?? 1;
+  } finally {
+    for (const h of holds) {
+      const at = join(base, h.file);
+      // Still there as it was run: not consumed (or set aside), so it is put back whole.
+      const unconsumed =
+        h.during === undefined || (existsSync(at) && readFileSync(at, "utf8") === h.during);
+      // Otherwise consumed (deleted; in pre mode moved to pre/ with the line's packages only).
+      writeFileSync(at, unconsumed ? h.original : h.after);
+    }
+  }
+  rmSync(kept, { recursive: true, force: true });
+  const after = versionsOf(root, outside);
+  const moved = outside.filter((n) => before.get(n) !== after.get(n));
+  if (moved.length > 0)
+    throw new Error(
+      `changeset version changed the version of packages of other lines: ${moved
+        .map((n) => `${n} ${before.get(n)} → ${after.get(n)}`)
+        .join(
+          ", ",
+        )}. The changesets are put back, but the tree is versioned in part: restore it (git restore) before looking into why`,
+    );
+  if (status !== 0) return status;
   const constant = VERSION_CONSTANTS[line];
   const name = packageOf(line);
   const p = workspacePackages(root).find((x) => x.manifest.name === name);
@@ -207,6 +392,7 @@ function version(root: string, line: string): void {
     writeFileSync(file, withVersion(readFileSync(file, "utf8"), constant.name, v));
     console.log(`${constant.file}: ${constant.name} = ${v}`);
   }
+  return 0;
 }
 
 function smoke(root: string, line: string, keep: boolean): number {
@@ -343,7 +529,7 @@ if (import.meta.main) {
   const root = resolve(import.meta.dirname, "..");
   const [command, line, arg] = process.argv.slice(2);
   try {
-    if (command === "version" && line !== undefined) version(root, line);
+    if (command === "version" && line !== undefined) process.exit(version(root, line));
     else if (command === "smoke" && line !== undefined)
       process.exit(smoke(root, line, process.argv.includes("--keep")));
     else if (command === "hide") hide(root);
