@@ -23,6 +23,7 @@ export * from "./marks.ts";
 export * from "./pending.ts";
 export * from "./read.ts";
 export * from "./schema.ts";
+export * from "./tool-descriptions.ts";
 export * from "./validation.ts";
 export * from "./write.ts";
 export * from "./write-tools.ts";

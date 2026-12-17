@@ -537,6 +537,7 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 | `SAVESLOT_ALLOWED_ORIGINS` | 可以在浏览器里跨源调用 `/v1/*`、`/oauth/token`、`/oauth/revoke` 的来源，逗号分隔（[`05-surfaces.md`](05-surfaces.md) §13）。每项写成浏览器在 `Origin` 里发的样子：协议、主机与可选的端口，小写，不写缺省端口，不带路径、不带末尾的 `/`；与请求的 `Origin` 原样比较，不支持通配。必须是 `https://`；只有主机是回环地址时才收 `http://`。有一项写法不合，整个变量按写法不对处理，报错写明是哪一项 | 空：不允许浏览器跨源调用 |
 | `SAVESLOT_WEB` | 网页查看界面（[`13-web-viewer/`](13-web-viewer/README.md)）：`on` 时在 `SAVESLOT_WEB_ORIGIN` 上提供查看界面与 `/web/…`，`off` 时都不提供。托管部署用自己的前端时关掉 | `off` |
 | `SAVESLOT_WEB_ORIGIN` | 查看界面的来源，写法同 `SAVESLOT_ALLOWED_ORIGINS` 的一项。必须与 `SAVESLOT_PUBLIC_URL` 的主机不同（[`13-web-viewer/01-origins.md`](13-web-viewer/01-origins.md) §1），相同时按写法不对处理；`SAVESLOT_WEB=on` 时必填，`off` 时不看 | 不设 |
+| `SAVESLOT_API_ALIASES` | 只提供令牌 API 的主机，给服务前面的同源代理用（[`13-web-viewer/01-origins.md`](13-web-viewer/01-origins.md) §1）：用逗号隔开的 DNS 主机名，每个可以带 `:端口`（不收通配，不收 IP 地址）。不论查看界面开不开，`Host` 是其中之一的请求只在 `/v1/…`、`/oauth/token`、`/oauth/revoke` 上应答，别处 421。不能重复，不能是 `SAVESLOT_PUBLIC_URL` 的主机，打开查看界面时也不能是 `SAVESLOT_WEB_ORIGIN` 的主机；不合时不启动。前端的来源仍要列在 `SAVESLOT_ALLOWED_ORIGINS` 里 | 不设 |
 | `SAVESLOT_ARTIFACT_URL` | Artifact 的查看地址的模板，含且只含一个 `{id}`，如 `https://app.example.com/artifacts/{id}`；契约里 Artifact 的 `link` 由它得出（[`13-web-viewer/01-origins.md`](13-web-viewer/01-origins.md) §2）。必须是 `https://`，只有主机是回环地址时才收 `http://`。托管部署用自己的前端时设它 | 不设：查看界面打开时用它的来源，关着时不给链接 |
 | `SAVESLOT_WEB_HELP_URL` | 查看界面里的帮助链接，例如部署方自己的说明页；经 `WebSession.help_url` 交给界面（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md) §5）。必须是 `https://`，只有主机是回环地址时才收 `http://` | 不设：界面里没有帮助链接 |
 | `SAVESLOT_RATE_LIMIT` | 按租户限流：每个租户每分钟最多的请求数，正整数；设为 0 与不设都是关 | 不设：关（自部署默认关，[`02-architecture.md`](02-architecture.md) §9） |
@@ -559,10 +560,10 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 | `SAVESLOT_HSTS` | 每个应答上 `Strict-Transport-Security` 的值（[`05-surfaces.md`](05-surfaces.md) 第 14 节「基线安全响应头」）：`max-age=<秒>`，要的话后面跟 `includeSubDomains`、`preload`，各至多一次，用 `;` 隔开，例如 `max-age=31536000; includeSubDomains`。它属于管着这个域名的人：浏览器收到后会在这段时间里只用 https 访问这个域名（含子域名，若写了 `includeSubDomains`），所以只在确定整个域名都走 https 时才设。公开地址是 `http://`（只在本机试用时允许）时设它算格式错误，因为浏览器不会从 http 上接受它。各进程不必一致，不在指纹里 | 不设：不发这个头 |
 | `SAVESLOT_HIDDEN_SKILLS` | 这个部署隐藏的官方 skill（[`04-contract.md`](04-contract.md)「`skills`」），按 id，用 `,` 隔开：用于部署所在的地方不提供的 skill。隐藏的不列出，读它报 `not_found`，与不存在的一样。没有哪个 skill 用的 id 什么也不隐藏。不设：不隐藏任何一个。一个部署的各进程要设成一样：它不在指纹里，各进程按自己的值回答 |
 
-**各进程相同的配置**：一个部署的各个进程必须用同一组设置：`SAVESLOT_TRUSTED_PROXIES`、`SAVESLOT_PUBLIC_URL`、`SAVESLOT_ALLOWED_ORIGINS`、`SAVESLOT_APP_ROLE`、`SAVESLOT_WEB`、`SAVESLOT_WEB_ORIGIN`、`SAVESLOT_ARTIFACT_URL` 与 `SAVESLOT_WEB_HELP_URL`，登录方式（用不用外部登录；用时它的签发方、登录地址与公钥的 `kid` 集合），`SAVESLOT_HANDLE_KEY_FILE` 里各把密钥的标识（不含密钥本身），以及租户库所在的 PostgreSQL 是哪一个。`server start` 把每一项各取一个 SHA-256（名单不计顺序与重复）作为配置指纹，与控制面库里记着的比对（[`02-architecture.md`](02-architecture.md) §5「控制面存储」；只记哈希，不记配置的值）。
+**各进程相同的配置**：一个部署的各个进程必须用同一组设置：`SAVESLOT_TRUSTED_PROXIES`、`SAVESLOT_PUBLIC_URL`、`SAVESLOT_ALLOWED_ORIGINS`、`SAVESLOT_APP_ROLE`、`SAVESLOT_WEB`、`SAVESLOT_WEB_ORIGIN`、`SAVESLOT_API_ALIASES`、`SAVESLOT_ARTIFACT_URL` 与 `SAVESLOT_WEB_HELP_URL`，登录方式（用不用外部登录；用时它的签发方、登录地址与公钥的 `kid` 集合），`SAVESLOT_HANDLE_KEY_FILE` 里各把密钥的标识（不含密钥本身），以及租户库所在的 PostgreSQL 是哪一个。`server start` 把每一项各取一个 SHA-256（名单不计顺序与重复）作为配置指纹，与控制面库里记着的比对（[`02-architecture.md`](02-architecture.md) §5「控制面存储」；只记哈希，不记配置的值）。
 - 库里没有：持有独占的「服务器在运行」锁的进程记下；没有独占这把锁的进程拒绝启动，退出码 5，报错写明要停下所有进程再启动。
 - 相同：照常启动。
-- 不同：持有独占的「服务器在运行」锁的进程改记新的，服务日志记 `config_fingerprint_changed`，只带变了的项名；没有独占这把锁的进程拒绝启动，退出码 5，报错写明哪几项不同，不写配置的值。改这组设置就要停下所有进程。
+- 不同：持有独占的「服务器在运行」锁的进程改记新的，服务日志记 `config_fingerprint_changed`，只带变了的项名；没有独占这把锁的进程拒绝启动，退出码 5，报错写明哪几项不同，不写配置的值。改这组设置就要停下所有进程。正在停的进程在退出之前（排空与关闭之后）一直持有这把锁，所以这期间改了设置的启动会被拒；报错写明这一点，让人等它退出。
 
 租户库所在的服务器按它的系统标识（`pg_control_system()` 的 `system_identifier`）认，换主机名也不变；服务器不给这个标识时（数据库角色没有权限 `42501`、没有这个函数 `42883`、不支持 `0A000`，一些托管或改版的 PostgreSQL 如此），改按去掉用户名与口令的地址（`主机:端口/维护库`）认：这几种都是服务器固定的答复，每次启动认法不变。指纹里这一项连同认法一起记，两个进程认法不同就算不同，报错说明两边的认法。`server start` 连不上这台服务器、或问到一半连接断了，退出码 7（可重试）；服务器以别的原因拒绝，退出码 5，报错写明 SQLSTATE。
 

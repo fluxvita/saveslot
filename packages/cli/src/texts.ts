@@ -6,13 +6,16 @@
 
 import {
   type CredentialError,
+  commandHelp,
   type ErrorCode,
   renderAgentRules,
   type Scope,
   type TransportError,
   toolsOfScopes,
 } from "@fluxvita/saveslot-client";
-import { TOOL_HELP } from "./tool-help.ts";
+
+/** Each command that has a tool: its fixed lines, from the tools' descriptions (#789). */
+const TOOL_HELP = commandHelp();
 
 declare const brand: unique symbol;
 /**

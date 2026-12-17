@@ -132,6 +132,9 @@ describe("saveslot artifact blocks", () => {
     expect([all.code, seen[0]?.url]).toEqual([0, "/v1/artifacts/catalog"]);
     expect(all.out).toContain("kpi (scalar)");
     expect(all.out).toContain("line (series)");
+    // The version as a Spec writes it (#1049), not the number alone.
+    expect(all.out).toContain('"spec_version": 1');
+    expect(all.out).not.toMatch(/Spec version \d/);
     answer = (_, res) =>
       json(res, 200, {
         spec_version: 1,

@@ -1149,3 +1149,38 @@ describe("the trial run's reads never change the answer", () => {
     T,
   );
 });
+
+// The residue clean-up rewrites the kernel's tables in place (02-architecture §7 «How residue is
+// cleaned up»); the application-layer schema is not tenant storage and is not among them (§8
+// «Application-layer storage»): every Artifact, its revisions and their Specs as stored, stay.
+describe("the residue clean-up keeps every Artifact", () => {
+  it(
+    "every kernel table rewritten in place: the Artifacts, their revisions and stored Specs as they were",
+    async () => {
+      const a = await created();
+      await artifactUpdate(
+        call({ artifact: a.id, base_rev: a.token, spec: { ...SPEND, title: "Spending, by day" } }),
+      );
+      const kept = async () => ({
+        artifacts: await count("artifacts"),
+        revisions: await count("artifact_revisions"),
+        specs: [await storedSpec(a.id, 1), await storedSpec(a.id, 2)].map((r) => r?.spec),
+      });
+      const before = await kept();
+      expect(before.revisions).toBeGreaterThanOrEqual(2);
+      const tables = await t.store.read((tx) =>
+        tx.query<{ tablename: string }>(
+          "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY 1",
+        ),
+      );
+      const names = tables.rows.map((r) => r.tablename);
+      expect(names).toContain("log_content");
+      expect(await t.store.purgeResidue(names)).toEqual({ ok: true });
+      expect(await kept()).toEqual(before);
+      // And read as the contract gives them.
+      const got = (await artifactGet(call({ artifact: a.id }))) as Loose;
+      expect([got.artifact.rev, got.total]).toEqual([2, 2]);
+    },
+    T,
+  );
+});

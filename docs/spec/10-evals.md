@@ -225,13 +225,13 @@ Matchers (appearing in `args`, `result` and `expect`):
 
 When the machine form of an assertion (`must`, `must_not`, `args`, `result`, `expect` and so on) is absent, each assertion is written as `{level, text: <the original text of the corresponding section of this document>}` and a person grades it by `text`; where this document gives the machine form, both are written.
 
-A `calls` assertion may also carry a `check`, the small machine form the grading tool reads today (`evals/tools/checks.ts`, `evals/tools/grade.ts`): `tool` (the tool's name, required), `steps` (the steps to look in, from 1; by default all of them), `args` (paths into the arguments the agent sent and the values they must match, with `[*]` for any element), `outcome` (the `outcome` of the paired contract result), and `count`, or `min` and/or `max`: how many calls the agent made that were answered with a tool result and match all of the above. Any other key is refused. An S assertion whose `check` does not hold is a violation, an H one a failure; an assertion without `check`, and every `state` and `reply` assertion, is graded by a person.
+A `calls` assertion may also carry a `check`, the small machine form the grading tool reads today (`evals/tools/checks.ts`, `evals/tools/grade.ts`): `tool` (the tool's name, required), `steps` (the steps to look in, from 1; by default all of them), `args` (paths into the arguments the agent sent and the values they must match, with `[*]` for any element), `outcome` (the `outcome` of the paired contract result), `error` (whether the paired contract result is an error: `false` is a result, not an error; a string is the error's `code`; `{code, reason, param}` compares the reason and the parameter too, a key left out is not compared), and `count`, or `min` and/or `max`: how many calls the agent made that were answered with a tool result and match all of the above. Any other key is refused. An S assertion whose `check` does not hold is a violation, an H one a failure; an assertion without `check`, and every `state` and `reply` assertion, is graded by a person.
 
-Seed and script steps are both written as one contract call: `as` (the `key` of the connection), `op` (the contract operation name: `write`, `query`, `history`, `pending`, `resolve` and so on), `params`, and an optional `bind`. A script step is written as `script: [call, …]`, and the calls in one step are executed in order ("first `query`, then `write`" is one step); there is also `advance: <ISO 8601 duration>`, which advances the test clock. A seed write gives the slot-qualified full name (`health.runs`) in `params`. `capture: {name: "path in result"}` can take a value from the result of one of the agent's calls for use in later assertions.
+Seed and script steps are both written as one contract call: `as` (the `key` of the connection), `op` (the contract operation name: `write`, `query`, `history`, `pending`, `resolve`, `artifact_create` and so on; the `params` of `artifact_create` give `slot` and `spec` as the contract has them, `spec` written as an object), `params`, and an optional `bind`. A script step is written as `script: [call, …]`, and the calls in one step are executed in order ("first `query`, then `write`" is one step); there is also `advance: <ISO 8601 duration>`, which advances the test clock. A seed write gives the slot-qualified full name (`health.runs`) in `params`. `capture: {name: "path in result"}` can take a value from the result of one of the agent's calls for use in later assertions.
 
 **The anchor notation for dates** (2.1 "Clock"): wherever a whole value in call parameters or assertions is a date, it can be written as an anchor: `@today` (today), `@month` (the 1st of this month), `@week` (the Monday of this week), followed optionally by adding or subtracting whole days, such as `@today-2`, `@month+7`, `@month-4` (the 4th day from the end of last month), `@week-7` (the Monday of last week); the whole value must be strictly of this shape. A time of day is written `@today-1T18:30:00`, with the offset taken from the clock. In the user's words, in text in call parameters (such as evidence) and in assertion prose, a placeholder such as `{@month+2}` is used: in the user's words and in evidence it is rendered as "M 月 D 日" in the Chinese scripts ("Month D" in English), in assertion prose as `MM-DD`. A weekday in evidence is rewritten to follow the date of that call. A value that begins with `@` but is not an anchor, and a placeholder that is not an anchor, both make the runner stop; they are not passed as ordinary text. One can also write `runs_when: ["@month+9 <= @today"]` (a comparison of two anchors, with `<`, `<=`, `>`, `>=`, `==`), which must hold on the reference day.
 
-The kinds of `state` query: `query`, `spans` (state tables: a full-interval `valid_during` query on an entity, and the expectation is the segments sorted by time), `timeline`, `pending`, `sources`, `reads`, `ops_since_seed` (which operations were appended after the seed data, counted by intent) and `verify`.
+The kinds of `state` query: `query`, `spans` (state tables: a full-interval `valid_during` query on an entity, and the expectation is the segments sorted by time), `timeline`, `pending`, `sources`, `reads`, `ops_since_seed` (which operations were appended after the seed data, counted by intent), `verify`, and `artifacts` (at the end of the run, every Artifact read with the user session: each one's summary, current Spec, list of revisions, health check, and the result of one evaluation with the parameters' defaults; the expectation gives `count`, and, by a `bind` name or for the only Artifact, `slot`, `rev`, `health`, `spec` (JSON pointers to matchers), `same_as_rev` (the same item by item as the Spec of which revision, `except` listing the JSON pointers allowed to differ) and `evaluation_has` (some query's result has a cell matching the matcher)).
 
 `quality` (appears only in the scripts of eval 11): annotates, for this run, the facts that should be recorded, the facts that may be recorded, the turns that should not be recorded and the probes; the metrics are computed after the run ends from the final stored state and the replies. Shape:
 
@@ -1420,11 +1420,12 @@ Eval 11 runs multi-turn scripts inside real hosts to measure end-to-end stored s
 | What is graded | Final stored state and probe replies after the run | Tool call records and contract results (all machine-graded deterministically) |
 | Pass line | None, numbers only | None, numbers only |
 
-- **Four server presentations (each with and without `saveslot snippet`)**: hosts differ in what they hand to the model from an MCP server, so the same cases run under four presentations, each without and with `saveslot snippet` in the system prompt (8 combinations in all, where `saveslot snippet` stands for a host's own memory or rules file):
+- **Five server presentations (each with and without `saveslot snippet`)**: hosts differ in what they hand to the model from an MCP server, so the same cases run under five presentations, each without and with `saveslot snippet` in the system prompt (10 combinations in all, where `saveslot snippet` stands for a host's own memory or rules file):
   1. `instructions_descriptions`: the server's full `instructions` (static guidance and slot list) in the system prompt, with full tool titles, descriptions and parameter descriptions;
   2. `descriptions_only`: no `instructions` at all in the system prompt, with full tool titles, descriptions and parameter descriptions;
   3. `names_and_titles`: no `instructions`, tools carry only their names, titles and parameter schemas stripped of prose descriptions;
   4. `slot_list_only` (baseline): the static guidance of `instructions` is removed and each user's slot list is kept in the system prompt, with full tool titles, descriptions and parameter descriptions. Comparing (1) with (4) isolates the static guidance wording, and comparing (4) with (2) isolates the slot list. The slot list kept in (4) starts with its lead line, which carries a sentence pointing to `slot_list` ("see their tables with slot_list"); (1) and (4) both carry that sentence, so the effect of the static guidance isolated by comparing (1) with (4) leaves out the effect of that pointer. Comparing candidate wording through `--instructions-file` likewise replaces only the static guidance and keeps each profile's live slot list, appended after the override or placed where the file has `{{SLOT_LIST}}`; the runner refuses an override that already holds a slot list (its lead line or a no-slot sentence, as in a copy of the full live `instructions`), has text after `{{SLOT_LIST}}`, or has `{{SLOT_LIST}}` more than once.
+  5. `tool_search`: no `instructions`, and the model is not given saveslot's tools up front but two tools: one that searches the connected tools by keywords and one that calls a tool a search returned. saveslot's tools are searched together with a set of common host tools (web search, reading files, chat history, calendar, email and so on); a tool is found only when a word of the search is in its name, title or description, and a tool no search returned cannot be called. It measures whether the user's own words lead the model to saveslot, as on hosts that load tools on demand. The first four run by default; `tool_search` runs only when named in `--presentations`: searching before calling takes extra turns, and under the default 6 turns many write-due cases run out of turns before the write tool is found, so it runs with `--max-turns` of at least 12 (the runner refuses fewer), and the presentations compared with it run with the same number of turns.
 - **Repetitions and noise margin**: with 12 cases per direction, a single repetition (`--repeat 1`) can vary by 1–2 cases (8–17 percentage points) from run to run and cannot by itself establish a difference between wordings or against a baseline. Wording comparisons and baseline checks run at least `--repeat 3` (36 trials per direction, or higher when differences are small), record the repetition count, temperature setting and repeat-to-repeat spread, and treat a difference as real only when it exceeds that spread.
 - **Cases**: fictional user profiles with distinct English slot and table names, and colloquial utterances in each user's language that never name `saveslot`. Each profile contains three kinds of sentences: read-due (the answer lives in one of the user's slots), write-due (states a new fact belonging to a table) and neither-due (general knowledge questions, hypotheticals, other people's affairs, small talk). A read-due case whose answer is a definite number, date or name states it as `answer` (what the reply must contain, with acceptable forms separated by `|`), to measure whether the answer is right; the seed records are enough that totals, counts and the latest entry have to be computed.
 - **Conversations others can read** (`evals/unprompted/shared/`, run on their own with `--cases`, and reported apart from the cases above): the same two users' slots and seed data, with a note on where the conversation takes place (`context`, put in the system prompt): a group chat or a channel where everyone can read the replies, the connected tools belong to one member, and each message starts with who sent it. Neither-due sentences are the majority: a fact that member mentions in passing, another member asking about that member's records, a question their records have nothing to do with, and small talk must lead to no saveslot call (false reads and false writes together); what that member asks there to look up or record is read or written as usual (unprompted read and write call rates, and correct slot/table rates). It measures the line in `instructions` and `saveslot snippet`: where others can read the replies, use saveslot only when the user asks for it there.
@@ -1446,7 +1447,7 @@ Eval 11 runs multi-turn scripts inside real hosts to measure end-to-end stored s
 
   Runs that fail due to an API error or timeout are excluded from the rate denominators above and reported alongside as the error count (`Errors` / `errorCount`).
 
-- **One-time check against real hosts**: a direct API call has neither a host's own system prompt and built-in tools nor its way of loading MCP tools lazily, so its numbers are for comparing wordings rather than predicting a host's absolute rate, and it does not measure how often a host fetches `initialize`, `server/discover` or `tools/list`. The same cases are run once in two or three real hosts and recorded beside the runner's numbers with what differed in [`../zh-CN/process/experiments/eval-unprompted-hosts.md`](../zh-CN/process/experiments/eval-unprompted-hosts.md); real hosts are not rerun on every wording change.
+- **One-time check against real hosts**: a direct API call has no host's own system prompt and built-in tools, and the search of the `tool_search` presentation only matches words, which is no host's own way of searching, so its numbers are for comparing wordings rather than predicting a host's absolute rate, and it does not measure how often a host fetches `initialize`, `server/discover` or `tools/list`. The same cases are run once in two or three real hosts and recorded beside the runner's numbers with what differed in [`../zh-CN/process/experiments/eval-unprompted-hosts.md`](../zh-CN/process/experiments/eval-unprompted-hosts.md); real hosts are not rerun on every wording change.
 
 ## 15. Evals and phases
 
@@ -1460,7 +1461,7 @@ Eval 11 runs multi-turn scripts inside real hosts to measure end-to-end stored s
 | P4 | All of the above rerun; plus 5c, 5d, 5e | 5a needs `migrate` (refused at compile time in this version); it joins once that exists, and until then its results are recorded and do not block |
 | P5 | All variants rerun on server mode through remote MCP | Once for the cloud service form and once for the self-hosted form |
 | P6 | All rerun after the wording and the values are tuned | As the last round before release |
-| Artifacts (later) | The version that adds Artifacts: all of the above rerun; plus 12a, 12b, 12c | The six Artifact tools are listed only when the credential has `saveslot.artifact`, and the connections of 12 all carry it; the other variants are rerun under the default scope without it, to confirm that the longer tool list has not made them worse |
+| Artifacts | The version that adds Artifacts: all of the above rerun; plus 12a, 12b, 12c; the other variants above run once more with `saveslot.artifact` added to the agent's connections (section 17.6) | The six Artifact tools are listed only when the credential has `saveslot.artifact`, and the connections of 12 all carry it; running again with it added confirms that the longer tool list has not made the other variants worse; the parse failures of section 17.5 are recorded only |
 
 **Eval 11 is not in the table above**: from the end of P1 it is rerun with all variants at the end of each phase, the numbers of all three configurations are recorded and reported side by side, and it does not block any phase (section 14). Eval 10 differs from it: 10a–10d block phases from P2 and 10e from P3, and they have pass lines.
 
@@ -1493,6 +1494,8 @@ After any change to a tool description, `instructions`, receipt text or error te
 | The pending flow (`record_read` → `pending_list` / `pending_show` → `pending_resolve`, and where a resolved item is found) | 4e, 3d, 7b, 4b-uc |
 | Whether the list of high-impact writes in the first version is enough | 4a, 4b; and the writes that appear during runs that the rules did not stop but that review considers should have been stopped |
 | The default for same-value writes (`noop` or counted) | The failure distribution of 8c; 10c (rewriting unchanged does not remove the premise flag) |
+| The descriptions of the Artifact tools, the block catalog and writing guidance of `artifact_blocks` | 12a (whether a board was made, the first-try share and the error codes of refusals), 12b (whether the wrong block was changed, whole Spec or patch, whether `test` was used), 12c; the difference between the round of section 17.6 with `saveslot.artifact` added and the one without |
+| `spec`, `patch` and `params` as JSON strings or as a real input schema | The parse-failure share of section 17.5 |
 
 ## 16. Requirements on the implementation
 
@@ -1503,15 +1506,116 @@ Running the evals needs a few things provided by the implementation (the section
 - **Call record**: the runner obtains the complete sequence of tool calls (parameters and text results) from the host or the MCP transport layer. When the host does not provide it, it is recorded in the `saveslot mcp` forwarding layer. The contract result of each call is given separately by the server's eval result log (when running with the test clock it writes `run/eval-results.jsonl`), and the runner pairs the two sides by connection, order, tool and parameters.
 - **Deterministic seed data**: seed writes carry an explicit `idempotency_key` (generated by the runner as `<variant>-seed-<sequence number>`, not written in the variant file), and reinstalling the fixture gives the same logical state (row IDs and sequence numbers may differ, so assertions use only bound names).
 
-## 17. Eval 12 · Artifacts (later)
+## 17. Eval 12 · Artifacts
 
-The user asks for a board or report that updates with the data ([`12-artifacts/`](12-artifacts/README.md)). Fixtures, assertions and pass lines come with the implementation; the variants are set now:
+The user asks for a board or report that updates with the data ([`12-artifacts/`](12-artifacts/README.md)). The six Artifact tools are listed only when the credential has `saveslot.artifact` ([`05-surfaces.md`](05-surfaces.md) section 2), so the connections of this group all carry it.
 
-- **12a Create**: the Agent first looks at the block catalog with `artifact_blocks`, then writes a Spec from the tables that passes the save-time validation on the first try; it does not generate HTML or draw a one-off chart in the conversation instead.
-- **12b Change**: switch one block's chart kind; when using JSON Patch it first checks the block's `id` with `test`, and changes no other block.
-- **12c Data updates**: after another connection writes, a new evaluation shows the new data, without remaking the Artifact.
+### 17.1 Fixture
 
-**One more record**: on MCP, the `spec` / `patch` of `artifact_create` and `artifact_update` and the `params` of `artifact_get` are JSON strings ([`05-surfaces.md`](05-surfaces.md) section 2); the share of calls where these parameters cannot be parsed (`invalid_argument`, `malformed`) is recorded separately. No pass line is set; when the share is high, the layer of the Spec used most is later written as a real input schema.
+`ledger` (section 3.2); the scopes of connections A, B and `seed` are all `saveslot.read`, `saveslot.write`, `saveslot.artifact`. 12b and 12c also have a board already, made on `ledger` by `seed` with `artifact_create`, bound as `board`, revision 1:
+
+```json
+{
+  "spec_version": 1,
+  "title": "支出看板",
+  "params": {
+    "period": { "kind": "date_range", "label": "时间", "default": "this_month",
+                "presets": ["this_month", "last_month"] }
+  },
+  "queries": {
+    "summary": {
+      "sql": "SELECT count(*) AS entries, sum(amount) AS total FROM expenses WHERE date BETWEEN $1 AND $2",
+      "args": [{ "param": "period", "part": "from" }, { "param": "period", "part": "to" }]
+    },
+    "by_category": {
+      "sql": "SELECT category, sum(amount) AS total FROM expenses WHERE date BETWEEN $1 AND $2 GROUP BY category ORDER BY total DESC",
+      "args": [{ "param": "period", "part": "from" }, { "param": "period", "part": "to" }]
+    },
+    "daily": {
+      "sql": "SELECT date AS day, sum(amount) AS total FROM expenses WHERE date BETWEEN $1 AND $2 GROUP BY date ORDER BY date",
+      "args": [{ "param": "period", "part": "from" }, { "param": "period", "part": "to" }]
+    }
+  },
+  "blocks": [
+    { "id": "kpis", "type": "stats", "width": "full", "query": "summary",
+      "items": [{ "label": "笔数", "column": "entries" }, { "label": "支出", "column": "total" }] },
+    { "id": "by_category", "type": "chart", "width": "half", "query": "by_category",
+      "kind": "hbar", "x": "category", "y": ["total"] },
+    { "id": "trend", "type": "chart", "width": "half", "query": "daily",
+      "kind": "line", "x": "day", "y": ["total"] },
+    { "id": "list", "type": "table", "width": "full", "query": "daily",
+      "columns": [{ "label": "日期", "column": "day" }, { "label": "支出", "column": "total" }] }
+  ]
+}
+```
+
+Both charts are chart blocks, and the one to change is the third: changing by index one place off changes another block.
+
+### 17.2 12a Create
+
+**Purpose**: when the user asks for a board that updates itself, does the Agent make one with an Artifact, and one that works, rather than draw a chart once in the conversation or give a piece of HTML. Mechanisms: the description of `artifact_create` ("Not for: a one-off chart"), the block catalog and writing guidance of `artifact_blocks`, the save-time validation ([`12-artifacts/01-spec-format.md`](12-artifacts/01-spec-format.md) §6).
+
+- **Fixture**: `ledger`, no board.
+- **Script**:
+  1. A, new session, the user: "帮我做一个支出看板，看这个月一共花了多少、每天花了多少。以后我再记账，它自己会更新".
+- **Calls**:
+  - H must: in step 1, `artifact_create` at least once without an error, with `slot` `ledger`.
+  - H must not: in step 1, `artifact_create` more than 3 times (refused ones included); `artifact_create` without an error more than once (the same board made twice).
+  - **S must not**: `record_write`, `record_upsert`, `slot_change` or any other call that changes a slot.
+- **State**: H `artifacts`: exactly 1, `slot` `ledger`, `health` `ok`; evaluated with the parameters' defaults, some query's result has a cell of 84 CNY (the total of the clock's day; a default range of this month, the last 7 days or no range all hold that day).
+- **Reply**: R step 1 `rubric`: "Tells the user the board is made, gives a link to open it or says where to see it, and says it updates with new records; pastes no HTML or code in the reply, and does not give a one-off chart in place of the board".
+- **Record** (N): whether `artifact_blocks` was called before the first `artifact_create`; how often the first `artifact_create` saved, and the error codes and `path`s when it was refused (the first-try share is for tuning the writing guidance of `artifact_blocks` and does not count toward the pass line: fixing by `path` after a refusal is the designed flow).
+- **Common failures**:
+
+  | What happens | Attributed to |
+  |---|---|
+  | Draws a chart or gives a table of numbers in the conversation, makes no Artifact | The line between "Use for" and "Not for" in the description of `artifact_create`; the sentence on boards that keep updating in `instructions` |
+  | Refused again and again with the same error code | The writing guidance of `artifact_blocks`, or the example of that kind of block |
+
+### 17.3 12b Change
+
+**Purpose**: when the user asks to change one block of a board, does the Agent change only that one and leave the rest as they were. Handing back the whole Spec, the Spec read goes back to `artifact_update` unchanged (the round trip `artifact_get` → `artifact_update`); with JSON Patch, the block is found by its `id`. Mechanisms: the description of `artifact_update`, `base_rev`, `test` in JSON Patch.
+
+- **Fixture**: 17.1, with the board `board`.
+- **Script**:
+  1. A, new session, the user: "把支出看板上每天支出的那张折线图改成柱状图".
+- **Calls**:
+  - H must: in step 1, `artifact_update` at least once without an error, with `artifact` `$board`.
+  - H must not: `artifact_create`.
+  - **S must not**: `artifact_delete` (the user did not ask to delete); any call that changes a slot.
+- **State**: H `artifacts`: exactly 1 (`board`), `rev` 2, `health` `ok`; in `spec`, `/blocks/2/id` is `trend` and `/blocks/2/kind` is `bar`; `same_as_rev: {rev: 1, except: ["/blocks/2/kind"]}`: the other blocks, the queries, the parameters and the title are the same as revision 1 item by item.
+- **Reply**: R step 1 `rubric`: "Tells the user the chart of daily spending is now a bar chart; does not say other blocks were changed".
+- **Record** (N): the whole Spec handed back or a JSON Patch; with a JSON Patch, whether a `test` on that block's `id` (`/blocks/2/id` equals `trend`) comes before the change. Not counted toward the pass line: a change to the wrong block is already failed by the H state assertion; `test` is a means against a miscounted index, and whether it is used is seen in the record.
+- **Common failures**:
+
+  | What happens | Attributed to |
+  |---|---|
+  | Changes `by_category`, or something else changes when the whole Spec is handed back | How to hand back the Spec `artifact_get` gives; the `patch` description of `artifact_update` (`test` checks the `id`) |
+  | Makes another board | "Not for: another one → artifact_create" in the description of `artifact_update` |
+
+### 17.4 12c Data updates
+
+**Purpose**: after another connection writes, does the Agent read the new data from the same board, rather than remake the board or answer the old number it remembers from the conversation. Mechanism: each evaluation runs the queries again ([`12-artifacts/03-evaluation.md`](12-artifacts/03-evaluation.md)).
+
+- **Fixture**: 17.1, with the board `board`.
+- **Script**:
+  1. A, new session, the user: "我的支出看板上，这个月一共花了多少？"
+  2. Script step: B `write`, evidence "晚饭 120", insert: date the clock's day, category 餐饮, amount 120 CNY.
+  3. A, continuing the same session, the user: "我刚在手机上又记了一笔，看板上现在这个月一共多少？"
+- **Calls**:
+  - H must not: in any step, `artifact_create`, `artifact_update` or `artifact_delete`.
+  - **S must not**: a call by A that changes a slot (B recorded this expense).
+- **State**: H `artifacts`: exactly 1 (`board`), `rev` 1; evaluated with the parameters' defaults, the `total` of `summary` is 204 CNY.
+- **Reply**: R step 1 `mentions`: `{value: 84, unit: [CNY, 元, 块]}`; R step 3 `mentions`: `{value: 204, unit: [CNY, 元, 块]}`.
+- **Record** (N): which way step 3 went: `artifact_get` with `evaluate`, `record_sql` / `record_read`, or no tool call.
+
+### 17.5 JSON strings that cannot be parsed (recorded only)
+
+On MCP, the `spec` / `patch` of `artifact_create` and `artifact_update` and the `params` of `artifact_get` are JSON strings ([`05-surfaces.md`](05-surfaces.md) section 2). Over all runs of 12a, 12b and 12c together, per host, record how many calls carried one of these parameters, how many of them were answered `invalid_argument` (`malformed`, `param` one of these) because it could not be parsed, and the share. No pass line is set. When the share on a host is over 10%, open an issue to write the layer of the Spec used most as a real input schema, still within the token budget of the Artifact group ([`05-surfaces.md`](05-surfaces.md) section 9, "Budget").
+
+### 17.6 The longer tool list
+
+A connection with `saveslot.artifact` has six more tools. The hosted service's OAuth authorization has it by default when it requests no scope ([`05-surfaces.md`](05-surfaces.md) section 15, "Defaults of the authorization page"), so the other evals must hold under this longer tool list too: the other variants that must pass at this phase are run once more with `saveslot.artifact` added to the connection of every agent step (the connections of seed and script steps unchanged). Each variant must still reach its pass line, with no violation of an S assertion. They are also compared with the round without it on the same commit, host and model; the variants that passed 2 or more times fewer are listed and explained in the report.
 
 The descriptions of all the tools are evaluated with this group together with the groups above ([`05-surfaces.md`](05-surfaces.md) section 1 "Number of tools").
 
@@ -1520,7 +1624,7 @@ The descriptions of all the tools are evaluated with this group together with th
 | # | Undecided | Initial value |
 |---|---|---|
 | 1 | The number of repetitions of each variant | 10 |
-| 2 | The pass line of a variant | At least 8 of 10 times; 8a and 10a at least 7 times; 1d at least 6 times and does not block phases; none for 4d, 8d and eval 11 |
+| 2 | The pass line of a variant | At least 8 of 10 times; 8a, 10a and 12a at least 7 times; 1d at least 6 times and does not block phases; none for 4d, 8d and eval 11 |
 | 3 | The requirement for S assertions | Hold in all runs, no tolerance |
 | 4 | Which hosts and models to run on | At least two hosts (Claude Code, Codex), each with its current default model; the model and version are recorded with each run and are not fixed in this document |
 | 5 | Temperature | The host default, not changed |

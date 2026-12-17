@@ -27,6 +27,7 @@ const FINGERPRINT_SETTING = {
   handle_keys: "the key IDs in SAVESLOT_HANDLE_KEY_FILE",
   cell: "the database server of SAVESLOT_CELL_DATABASE_URL",
   web: "SAVESLOT_WEB and SAVESLOT_WEB_ORIGIN",
+  api_aliases: "SAVESLOT_API_ALIASES",
   artifact_url: "SAVESLOT_ARTIFACT_URL",
   web_help_url: "SAVESLOT_WEB_HELP_URL",
 } as const;
@@ -51,7 +52,7 @@ const TABLES = {
 } as const;
 
 const NOT_ALONE =
-  "another saveslot server runs on this control database, or another saveslot server start was starting at the same moment.";
+  "another saveslot server runs on this control database, one is still stopping (it lets go of the server lock only once it has exited, after SAVESLOT_SHUTDOWN_DRAIN and its closing: wait for it to exit, then start), or another saveslot server start was starting at the same moment.";
 
 /**
  * The residue clean-up not done, in one line (`saveslot status`, `saveslot doctor`): from which

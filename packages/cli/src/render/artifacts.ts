@@ -63,7 +63,8 @@ export function artifactBlocks(r: ArtifactCatalogResult, oneType: boolean): Line
     ];
   }
   return [
-    t`Spec version ${count(r.spec_version)} · ${num(blocks.length)} kinds of block`,
+    // The version as a Spec writes it (#1049), not the number alone.
+    t`"spec_version": ${count(r.spec_version)} · ${num(blocks.length)} kinds of block`,
     ...blocks.map(
       (b) =>
         t`${name(String(b["type"] ?? ""))} (${code(String(b["shape"] ?? ""), SHAPES)}) ${untrusted(String(b["summary"] ?? ""))}`,

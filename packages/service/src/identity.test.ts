@@ -1,6 +1,8 @@
 // The identity provider's shared rules (02-architecture §12): where a login may return to, escaping,
 // a page's language, and how a cookie to set is written.
 
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   escapeHtml,
@@ -149,5 +151,55 @@ describe("the wider source an IPv6 request is also counted under", () => {
     expect(wideSourceKey("2001:db8:2::1")).toBe("2001:db8:2::/48");
     expect(wideSourceKey("192.0.2.7")).toBeUndefined();
     expect(wideSourceKey("::ffff:192.0.2.7")).toBeUndefined();
+  });
+});
+
+// Every cookie the service origin sets is host-only (13-web-viewer/01-origins §1, "Why an alias
+// keeps the origins apart"): a browser never sends it to a host that serves only the token API.
+// A `Domain` on any of them would undo that, so this fails rather than quietly open it.
+describe("the service origin's cookies carry no Domain", () => {
+  it("setCookieHeader writes none, over HTTP and HTTPS, even given one", () => {
+    for (const secure of [false, true]) {
+      for (const sameSite of [undefined, "Lax", "Strict"] as const) {
+        const header = setCookieHeader({
+          name: secure ? "__Host-saveslot_web" : "saveslot_login",
+          value: "v1",
+          maxAgeSeconds: 60,
+          path: "/",
+          secure,
+          ...(sameSite !== undefined ? { sameSite } : {}),
+          // A field the type does not have: never written.
+          ...({ domain: "example.com" } as object),
+        });
+        expect(header.toLowerCase()).not.toContain("domain");
+      }
+    }
+  });
+
+  it("every cookie the packages set goes through setCookieHeader, and no source writes a Domain", () => {
+    const packages = join(import.meta.dirname, "..", "..");
+    const files = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+        const p = join(dir, e.name);
+        if (e.isDirectory()) return e.name === "node_modules" || e.name === "dist" ? [] : files(p);
+        return /\.ts$/.test(e.name) && !/\.(test|fixture)\.ts$/.test(e.name) ? [p] : [];
+      });
+    const sources = readdirSync(packages)
+      .map((p) => join(packages, p, "src"))
+      .filter((d) => existsSync(d))
+      .flatMap(files);
+    expect(sources.length).toBeGreaterThan(100);
+    const offending: string[] = [];
+    for (const f of sources) {
+      const text = readFileSync(f, "utf8");
+      if (/\bDomain=/i.test(text)) offending.push(`${f}: Domain=`);
+      // A file that writes a Set-Cookie header writes its values with setCookieHeader; none but
+      // the one that defines it puts a cookie's attributes together itself.
+      if (/["'`]set-cookie["'`]/i.test(text) && !text.includes("setCookieHeader"))
+        offending.push(`${f}: set-cookie without setCookieHeader`);
+      if (!f.endsWith(join("service", "src", "identity.ts")) && /HttpOnly/.test(text))
+        offending.push(`${f}: a cookie put together by hand`);
+    }
+    expect(offending).toEqual([]);
   });
 });

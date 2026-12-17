@@ -1,5 +1,17 @@
 # @fluxvita/saveslot-skills
 
+## 0.2.0
+
+### Minor Changes
+
+- 2f25752: **The skills name the MCP tools of saveslot 0.5.** saveslot 0.5 renames its MCP tools (`group_action`, one job each), and the skills now name those tools only: `fitness-log` lists a person's connected sources with `channel_list`, a source's tables with `channel_tables`, and adds them in a `slot_create` or `slot_change` draft, where it named `saveslot_channels` and `saveslot_schema_draft`. Skills 0.1.x go with saveslot 0.4, and 0.2 and later with saveslot 0.5 and later (README, "Which saveslot version"): a host that upgrades its server to 0.5 upgrades this package with it. A test holds every tool name a skill gives to the current tool list.
+
+### Patch Changes
+
+- d39b6be: Recommend relevant data sources in the first Health Log setup reply. Give each source's connection address when available, otherwise point to the data sources page of the user's SaveSlot console.
+  
+  Show the template as Health Log in English and describe its coverage of meals, sleep, activity, weight and vital signs. Its published ID and links stay the same.
+
 ## 0.1.2
 
 ### Patch Changes

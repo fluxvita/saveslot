@@ -12,6 +12,7 @@ import {
   TOOL_SCOPES,
   toolsOfScopes,
   WRITE_TOOL_PARAMS,
+  wordsText,
 } from "@fluxvita/saveslot-contract";
 import type { Principal } from "@fluxvita/saveslot-service";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
@@ -658,7 +659,7 @@ group("descriptions in their fixed lines (05 §9 «Each tool's description»)", 
         const at = `${t.name} ${c.scopes.join(" ")}`;
         expect(lines[0], at).toMatch(/^[A-Z].*\.$/);
         expect(lines[1], at).toMatch(/^Use for: .+\.( Not for: .+ → .+\.)?$/);
-        expect(lines[2], at).toBe(`Effect: ${EFFECT[EFFECTS[t.name]]}`);
+        expect(lines[2], at).toBe(`Effect: ${wordsText(EFFECT[EFFECTS[t.name]])}`);
         const k = GATED.has(t.name) ? 4 : 3;
         if (GATED.has(t.name))
           expect(lines[3], at).toMatch(/^Precondition: the user has seen .+ agreed/);

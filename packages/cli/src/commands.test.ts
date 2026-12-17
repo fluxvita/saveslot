@@ -9,11 +9,18 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ALL_TOOLS, commandOf, renderAgentRules, TOOL_NAMES } from "@fluxvita/saveslot-client";
+import {
+  ALL_TOOLS,
+  commandHelp,
+  commandOf,
+  renderAgentRules,
+  TOOL_NAMES,
+} from "@fluxvita/saveslot-client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { CURRENT_OPTIONS, NO_TOOL, OLD_SPELLINGS, run, TAKES_YES } from "./run.ts";
 import { TEXTS } from "./texts.ts";
-import { TOOL_HELP } from "./tool-help.ts";
+
+const TOOL_HELP = commandHelp();
 
 const TOKEN = `slt_${"A".repeat(43)}`;
 const SESSION = `sls_${"S".repeat(43)}`;

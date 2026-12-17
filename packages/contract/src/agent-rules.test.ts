@@ -69,6 +69,8 @@ function marked(refs: ToolRef[]): AgentRules {
       ? w
       : w.map((x) => {
           if (typeof x === "string") return x;
+          // The rules are the same text in every voice: no voiced text in them.
+          if (!("tool" in x)) throw new Error("a voiced text in the rules");
           refs.push(x);
           return `⟦${refs.length - 1}⟧`;
         });
@@ -163,7 +165,9 @@ describe("the rules' one source", () => {
     expect(refs.length).toBeGreaterThan(0);
     for (const r of refs) {
       expect(TOOL_NAMES).toContain(r.tool);
-      expect(r.words.trim()).not.toBe("");
+      // The rules give the words on every reference (a tool description gives none).
+      expect(r.words, r.tool).toBeDefined();
+      expect((r.words ?? "").trim()).not.toBe("");
       expect(r.words).not.toMatch(/[a-z]+_[a-z_]+/);
     }
   });

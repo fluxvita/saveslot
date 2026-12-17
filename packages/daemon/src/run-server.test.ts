@@ -3653,6 +3653,34 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
     );
 
     it(
+      "a server still stopping holds the lock until it exits: a start with other settings meanwhile is refused, and after it starts (#1039)",
+      async () => {
+        const c = await controlDb();
+        const cfg = config();
+        await CursorKeys.createFile(cfg.handleKeyFile);
+        // A drain long enough to start another while it lasts.
+        const a = await processOn(c, { ...cfg, shutdown: { drainSeconds: 3, timeoutSeconds: 30 } });
+        const stopping = a.close();
+        const changed = { ...cfg, publicUrl: "https://elsewhere.example" };
+        try {
+          await expect(processOn(c, changed, { sharedWaitMs: 0 })).rejects.toBeInstanceOf(
+            ServerConfigRefused,
+          );
+        } finally {
+          await stopping;
+        }
+        // Exited: the lock let go, the new settings are recorded, and it serves.
+        const b = await processOn(c, changed);
+        try {
+          expect((await send(b, { path: "/ready" })).status).toBe(200);
+        } finally {
+          await b.close();
+        }
+      },
+      T,
+    );
+
+    it(
       "a start stopped inside a step of the control database's upgrade leaves it at the step before; the next start upgrades it and serves",
       async () => {
         const c = await controlDb();
@@ -6383,26 +6411,31 @@ describe("runServer: the scan for deletions that fell due", () => {
     T,
   );
 
-  it(
-    "the residue clean-up runs after the scan carried a deletion out, up to its tombstone",
-    async () => {
-      const { s, clock, warned, states, residueProgress } = await serverWithDeletion({
-        dueScanMs: 50,
-      });
-      try {
-        expect(await residueProgress()).toBe(0);
-        clock.at = DUE;
-        for (let i = 0; i < 200 && (await states())[0] !== "executed"; i++) await wait(50);
-        expect(await states()).toEqual(["executed"]);
-        for (let i = 0; i < 200 && (await residueProgress()) === 0; i++) await wait(50);
-        expect(await residueProgress()).toBeGreaterThan(0);
-        expect(warned.map(([e]) => e).filter((e) => e.startsWith("residue_cleanup_"))).toEqual([]);
-      } finally {
-        await s.close();
-      }
-    },
-    T,
-  );
+  it("the residue clean-up runs after the scan carried a deletion out, up to its tombstone", async () => {
+    const { s, clock, warned, states, residueProgress } = await serverWithDeletion({
+      dueScanMs: 50,
+    });
+    try {
+      expect(await residueProgress()).toBe(0);
+      clock.at = DUE;
+      for (let i = 0; i < 200 && (await states())[0] !== "executed"; i++) await wait(50);
+      expect(await states()).toEqual(["executed"]);
+      // Waited for the clean-up's outcome, not for a fixed time: on PostgreSQL it waits until no
+      // transaction on the whole instance older than its reference is left (02-architecture §7
+      // «How residue is cleaned up»), and the other test files run on the same instance meanwhile;
+      // each of its two waits runs out after a minute, logged as not done with what held it.
+      const residueLogged = () => warned.filter(([e]) => e.startsWith("residue_cleanup_"));
+      for (
+        const until = Date.now() + 150_000;
+        Date.now() < until && residueLogged().length === 0 && (await residueProgress()) === 0;
+      )
+        await wait(50);
+      expect(residueLogged()).toEqual([]);
+      expect(await residueProgress()).toBeGreaterThan(0);
+    } finally {
+      await s.close();
+    }
+  }, 180_000);
 
   it(
     "a scan whose read of the registry fails is told as deletion_scan_failed (the error's name only), the server goes on, and nothing is carried out",

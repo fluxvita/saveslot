@@ -3417,12 +3417,13 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
   );
 
   it.runIf(isState)(
-    "a corroboration a deletion made give the value, a write that missed the deletion: judged against it, a candidate (fixed sample)",
+    "a corroboration a deletion made give the value, a write that missed the deletion: the version seen current until it, applied (fixed sample)",
     async () => {
       // #10 1 from 10-01 (S1); #20 1 from 11-01 with its evidence pointed at, a corroboration.
-      // Deleting S1 leaves #20 giving 1 from 11-01: the replay judged #20 again. A write seen at #10
-      // sets x over 11-01..11-03: on the state the deletion leaves #20 gives 1 there, and the
-      // deletion changed it after #10 (L): a candidate, as the reference evaluator has it.
+      // Deleting S1 leaves #20 giving 1 from 11-01: the replay judged #20 again. #10's version was
+      // current until that deletion, so #20 counts only where its record has #20 give the value (R1
+      // of the decision record version-current-until-deletion): 1 there before and after. A write
+      // seen at #10 setting x over 11-01..11-03 is applied, in the store and the reference evaluator.
       const sent = await checkSample(
         [
           {
@@ -3450,7 +3451,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         [{ ver: 0, fields: ["f2"], value: "x", from: "2026-11-01", to: "2026-11-03" }],
       );
       expect(sent.map((x) => ({ ver: x.ver, results: x.results }))).toEqual([
-        { ver: 10, results: { f2: ["candidate"] } },
+        { ver: 10, results: { f2: ["applied"] } },
       ]);
     },
   );

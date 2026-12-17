@@ -153,7 +153,7 @@ describe("the Artifact tools over MCP", () => {
     async () => {
       const all = await call(session, "artifact_blocks", {});
       expect(all.isError).toBe(false);
-      expect(all.text).toMatch(/^Blocks \(Spec version 1\):\nhero \(scalar\): Page header/);
+      expect(all.text).toMatch(/^Spec: "spec_version": 1\. Blocks:\nhero \(scalar\): Page header/);
       expect(all.text).toContain("stats (scalar): 1-4 metric cards");
       expect(all.text).toContain("Writing guidance:");
       expect(all.text).not.toContain("untrusted-data");

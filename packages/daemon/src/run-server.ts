@@ -860,6 +860,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       cell,
       appRole,
       ...(config.web !== undefined ? { webOrigin: config.web.origin } : {}),
+      ...(config.apiAliases !== undefined ? { apiAliases: config.apiAliases } : {}),
       ...(config.artifactUrl !== undefined ? { artifactUrl: config.artifactUrl } : {}),
       ...(config.web?.helpUrl !== undefined ? { webHelpUrl: config.web.helpUrl } : {}),
     });
@@ -1174,6 +1175,10 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     };
     const externalOrigin = new URL(config.publicUrl).origin;
     const allowed: ReadonlySet<string> = new Set(config.allowedOrigins);
+    // The alias hosts as origins of the service's scheme, for `hostIs` (01-origins §1).
+    const aliasOrigins = (config.apiAliases ?? []).map(
+      (h) => `${new URL(config.publicUrl).protocol}//${h}`,
+    );
 
     // The responses in progress, and whether closing has reached its step 2. A response finished on a
     // keep-alive connection after `server.close()` keeps that connection open until the keep-alive
@@ -1227,14 +1232,24 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         // (421). With it off, `Host` is not looked at, as before.
         // The probes answer whatever the host, whatever the method that reached them.
         const probe = path === "/health" || path === "/ready";
+        // A host that serves only the token API (`SAVESLOT_API_ALIASES`, 01-origins §1), compared
+        // as the service origin is, with its scheme: held to it whether the viewer is on or off
+        // (never the service's or the viewer's host name, checked at start).
+        // The name with a trailing dot taken off, so that `app.example.com.` is the alias too.
+        const undotted = req.headers.host?.replace(/\.(?=:\d+$|$)/, "");
+        const alias = !probe && aliasOrigins.some((o) => hostIs(undotted, o));
         const side =
           config.web === undefined || probe
-            ? undefined
+            ? alias
+              ? "alias"
+              : undefined
             : hostIs(req.headers.host, config.web.origin)
               ? "viewer"
               : hostIs(req.headers.host, config.publicUrl)
                 ? "service"
-                : "neither";
+                : alias
+                  ? "alias"
+                  : "neither";
         // Two `Host` headers: which one names the origin is not for this service to guess, nor a
         // proxy in front of it to decide otherwise (RFC 9112 §3.2): refused, the viewer on.
         if (
@@ -1246,7 +1261,9 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           res.end();
           return;
         }
-        if (side === "neither") {
+        // On an alias, only what a bearer token authenticates: every page, `/mcp` and `/web/…` are
+        // the service origin's or the viewer's, and misdirected here (01-origins §1).
+        if (side === "neither" || (side === "alias" && !crossOriginPath(path))) {
           const text = "Misdirected Request\n";
           res.writeHead(421, {
             "content-type": "text/plain; charset=utf-8",
