@@ -177,7 +177,7 @@
         },
         "valid_at": {
           "type": "string",
-          "description": "State tables: a day or moment of business time, not \"what was recorded then\" (history_as_of). Not with `valid_from`."
+          "description": "State tables: a day or moment of business time, not \"what was recorded then\". Not with `valid_from`."
         },
         "valid_from": {
           "type": "string",

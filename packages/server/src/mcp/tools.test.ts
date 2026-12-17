@@ -103,6 +103,54 @@ function contractOf(operation: string): Set<string> {
   return new Set([...paramsOf("CommonParams"), ...paramsOf("PageParams"), ...own]);
 }
 
+group("a parameter said in full on one tool (05 §9)", () => {
+  // Another tool's same parameter points to it only when that tool is listed; else in full.
+  const param = (p: Principal, tool: ToolName, name: string): string => {
+    const tools = toolsFor(p, { linked: false });
+    const t = tools.find((x) => x.name === tool);
+    const d = t === undefined ? undefined : describe(t, new Set(tools.map((x) => x.name)));
+    const props = (d?.inputSchema as { properties?: Record<string, { description?: string }> })
+      ?.properties;
+    return props?.[name]?.description ?? "";
+  };
+  const as = (scopes: Principal["scopes"], scoped: boolean): Principal => ({
+    kind: "connection",
+    actor: `ci_${"1".repeat(16)}`,
+    scopes,
+    visibility: scoped ? { kind: "scoped", slots: [] } : { kind: "all" },
+  });
+  const rws: Principal["scopes"] = ["saveslot.read", "saveslot.write", "saveslot.schema"];
+
+  it("idempotency_key and sv of the other writes point to record_write when it is listed", () => {
+    for (const tool of ["record_undo", "record_upsert", "pending_resolve"] as const)
+      expect(param(as(rws, false), tool, "idempotency_key"), tool).toBe("As in record_write.");
+    expect(param(as(rws, false), "record_upsert", "sv")).toBe("As in record_write.");
+    expect(param(as(rws, false), "record_write", "idempotency_key")).toContain(
+      "Normally not given (same content, same write)",
+    );
+    // Without saveslot.write there is no record_write: pending_resolve says it in full.
+    const schemaOnly = as(["saveslot.read", "saveslot.schema"], false);
+    expect(param(schemaOnly, "pending_resolve", "idempotency_key")).toContain(
+      "Normally not given (same content, same write)",
+    );
+  });
+
+  it("slot_change's idempotency_key points to slot_create, listed wherever slot_change is", () => {
+    expect(param(as(rws, false), "slot_change", "idempotency_key")).toBe("As in slot_create.");
+    const all = ["saveslot.read", "saveslot.write", "saveslot.schema", "saveslot.delete"] as const;
+    for (let mask = 0; mask < 1 << all.length; mask++)
+      for (const scoped of [false, true]) {
+        const p = as(
+          all.filter((_, i) => (mask & (1 << i)) !== 0),
+          scoped,
+        );
+        const names = toolsFor(p, { linked: false }).map((t) => t.name);
+        if (names.includes("slot_change"))
+          expect(names, `${mask} ${scoped}`).toContain("slot_create");
+      }
+  });
+});
+
 group("each tool's parameters are its operation's", () => {
   it("the spec's interfaces are read (the parser finds what it is checked on)", () => {
     expect([...paramsOf("CommonParams")]).toEqual(["task"]);
