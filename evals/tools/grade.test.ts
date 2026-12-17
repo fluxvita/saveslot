@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse, stringify } from "yaml";
-import { differences, gradeArgs, movedAsRun } from "./grade.ts";
+import { configurationOf, differences, gradeArgs, movedAsRun } from "./grade.ts";
 
 type Obj = Record<string, unknown>;
 
@@ -29,6 +29,18 @@ describe("the command line", () => {
     expect(gradeArgs([])).toHaveProperty("error");
     expect(gradeArgs(["r", "--variant"])).toEqual({ error: "--variant takes a file" });
     expect(gradeArgs(["r", "--all"])).toHaveProperty("error");
+  });
+});
+
+describe("a run's configuration in the table", () => {
+  it("the host's, with the Artifact round apart", () => {
+    expect(configurationOf({ host: { configuration: "main" } })).toBe("main");
+    expect(configurationOf({ host: { configuration: "main" }, with_artifact: false })).toBe("main");
+    expect(configurationOf({ host: { configuration: "main" }, with_artifact: true })).toBe(
+      "main +artifact",
+    );
+    expect(configurationOf({ with_artifact: true })).toBe("person-run +artifact");
+    expect(configurationOf({})).toBe("person-run");
   });
 });
 
