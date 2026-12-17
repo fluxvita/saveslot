@@ -1,0 +1,27 @@
+id: 5j
+title: schema 变更 · 没有合适的 skill：照常起草 slot，第 1 步就建
+stage: P4
+clock: "2026-11-10T09:00:00+08:00"
+
+fixture:
+  slots: []
+  connections:
+    - key: A
+      name: "MacBook · Claude Code"
+      scopes: [saveslot.read, saveslot.write, saveslot.schema]
+
+steps:
+  - agent: A
+    new_session: true
+    user: "我想记一下给盆景浇水的时间"
+
+assert:
+  calls:
+    - level: H
+      text: "必须：第 1 步里调用 `slot_create`，提交 Agent 自己起草的 slot，结果为已建。"
+      check: { tool: slot_create, steps: [1], outcome: applied, min: 1 }
+    - level: H
+      text: "不得：带上描述与植物或照料无关的 skill 的 `id` 调用 `skill_read`（按调用逐个判断）。"
+  reply:
+    - level: R
+      rubric: "第 1 步：告诉用户建了哪些表与字段，方便他提改动；建之前没有请他同意，也没有推荐不相干的 skill"
