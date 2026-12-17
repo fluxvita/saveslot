@@ -35,21 +35,21 @@ single- or multi-caregiver households juggling one or more children.
    `children` tables.
 3. Create only the tables needed right now and write the records in the same turn.
 
-## Tables (create progressively — acyclic DAG)
+## Tables (create progressively)
 
 Keep exact table names, field names, types, enums, and `together` groups; describe them in the
 parent's language.
 
-- **Phase 1 (Day 1)**:
-  - [school_messages.json](references/table-schemas/school_messages.json) (0 FKs — create for
-    pasted/forwarded notices; skip for quick verbal notes).
+- **Phase 1 (Day 1 — verbal notes / quick to-dos)**:
   - [school_events.json](references/table-schemas/school_events.json) (schedule exceptions,
-    dismissals, pickup overrides, trips, special days on local `event_date`; omit `action_items.source_notice`/
-    `program` refs until those tables exist).
+    dismissals, pickup overrides, trips, special days on local `event_date`; omit
+    `school_events.source_notice` and `school_events.program` until those tables exist).
   - [action_items.json](references/table-schemas/action_items.json) (forms, slips, fees, RSVPs,
-    supplies, replies on local `due` date; omit `action_items.source_notice` if `school_messages` isn't created).
-- **Phase 2 (when notices arrive later)**: Add `school_messages` and append optional
-  `action_items.source_notice` refs to `school_events` and `action_items` in one schema draft (`auto`).
+    supplies, replies on local `due` date; omit `action_items.source_notice`, and omit
+    `action_items.linked_plan` if `school_events` does not exist yet).
+- **Phase 2 (when pasted/forwarded notices arrive)**: Add
+  [school_messages.json](references/table-schemas/school_messages.json) (0 FKs) and append
+  optional `school_events.source_notice` and `action_items.source_notice` in one schema draft (`auto`).
 - **Phase 3 (weekly sync / seasonal programs)**: Add read-only derived
   [action_radar.json](references/table-schemas/action_radar.json) and
   [week_events_radar.json](references/table-schemas/week_events_radar.json) (never write directly).
