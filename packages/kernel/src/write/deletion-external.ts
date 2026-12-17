@@ -213,10 +213,11 @@ export async function deletionExternalChanges(
 /**
  * Whether an item of any operation on the row stands in the source table otherwise than `records`
  * say (a deletion's replay judged it again: its status or its interval). On a row read as the log
- * last gave it (`row-as-given.ts`) the reading says whether, and this is not asked; on a row pending
- * deletions touch whose replay answers (`row-replay.ts`), it is asked of the replay's records, which
- * are as the source table holds them: none stands otherwise, and 07-scope-v1 §3.4 case (2) does not
- * refuse the write there.
+ * last gave it (`row-replay.ts`: where the pending deletions' replay cannot answer, or no pending
+ * deletion touches it) the reading says whether, and this is not asked; elsewhere, judging a write or
+ * a revoke that missed a deletion event listing such a row reads the state it saw, and is refused
+ * (07-scope-v1 §3.4, case (2)). On a row judged on the replay, `records` are the replay's, as the
+ * source table holds them: none.
  */
 export async function rejudgedOnRow(
   tx: ReadTx,

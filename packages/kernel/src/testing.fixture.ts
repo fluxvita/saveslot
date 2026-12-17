@@ -126,7 +126,7 @@ export {
   type LoggedEvent,
 } from "./write/log.fixture.ts";
 // A compiled table's shape, for tests that read a row's state back from the log.
-export { loadRow, onReplayLoadsForTests, type WriteInput, writeInTx } from "./write/pipeline.ts";
+export { loadRow, type WriteInput, writeInTx } from "./write/pipeline.ts";
 export { tableShape } from "./write/plan.ts";
 // A write's `premise_affected` with a visibility of its own (tests pin the rows not listed).
 export { premiseAffected } from "./write/premise-affected.ts";
@@ -139,5 +139,5 @@ export {
   asGivenDiffers,
   checkRowsAsGiven,
 } from "./write/row-as-given.fixture.ts";
-export { readOnReplayFirstForTests, readRowRecords } from "./write/row-as-given.ts";
+export { readRowRecords } from "./write/row-as-given.ts";
 export { judgeAsWrittenForTests, rowRecords } from "./write/row-replay.ts";

@@ -1,8 +1,9 @@
 // What the write path reads of a row a deletion touched, checked where no answer shows it: the
 // replay's first creation held to the register of first creations; a row only a cancellation
 // touched read as the log last gave it; the item layer reading the blocks a pending deletion lists,
-// as the judgement does; 07-scope-v1 §3.4 case (2) on a row pending deletions touch, answered as
-// on their replay first. Fictional names and values.
+// as the judgement does; 07-scope-v1 §3.4 case (2) on a row pending deletions touch, by whether
+// their replay answers; a schema switch after a confirmation that makes the replay refuse. Fictional
+// names and values.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,7 +22,6 @@ import {
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import {
   loadRow,
-  readOnReplayFirstForTests,
   readRowRecords,
   rowEvents,
   rowRecords,
@@ -210,7 +210,7 @@ it(
       return {
         replay: (await rowRecords(tx, ctx, row, asWritten)) !== undefined,
         touchedBy: r.given?.touchedBy.length ?? 0,
-        replayed: r.replayed === true,
+        replayed: r.replayed !== undefined,
       };
     });
     // Read as given, deletion events listing the row; no pending deletion, so no replay.
@@ -292,47 +292,42 @@ async function restatedPending(after: boolean) {
     const asWritten = await rowEvents(tx, c.table, row, { ownOpsOnly: true });
     return (await rowRecords(tx, c, row, asWritten)) !== undefined;
   });
-  const stale = (k: number, first: boolean) => {
-    readOnReplayFirstForTests(first);
-    return w([{ table: "rows", intent: "correct", row, ver: vers[k], set: { b: "7" } }], `S${k}`)
-      .then(
-        (x: Any) => ({ result: x.ops[0].fields.b.result }),
-        (x: Any) => ({ code: x.code, reason: x.detail?.reason, kind: x.detail?.kind }),
-      )
-      .finally(() => readOnReplayFirstForTests(false));
-  };
-  // Read as given, a restatement gave an item of the row a status other than its own block's.
+  const stale = (k: number) =>
+    w([{ table: "rows", intent: "correct", row, ver: vers[k], set: { b: "7" } }], `S${k}`).then(
+      (x: Any) => ({ result: x.ops[0].fields.b.result }),
+      (x: Any) => ({ code: x.code, reason: x.detail?.reason, kind: x.detail?.kind }),
+    );
+  // Read as given (where the replay does not answer), whether a restatement gave an item of the
+  // row a status other than its own block's; undefined where the row is read on the replay.
   const rejudged = await s.store.write(
     async (tx) => ((await loadRow(tx as never, await contextOf(tx, row), "ops/0")) as Any).rejudged,
   );
   return { replays, rejudged, stale };
 }
 
-for (const first of [false, true])
-  it(
-    `case (2) on a row pending deletions touch, their replay answering: judged, a candidate${first ? " (their replay first)" : ""}`,
-    async () => {
-      const { replays, rejudged, stale } = await restatedPending(false);
-      expect({ replays, rejudged }).toEqual({ replays: true, rejudged: true });
-      expect(await stale(2, first)).toEqual({ result: "candidate" });
-    },
-    T,
-  );
+it(
+  "case (2) on a row pending deletions touch, their replay answering: judged on it, a candidate",
+  async () => {
+    const { replays, rejudged, stale } = await restatedPending(false);
+    expect({ replays, rejudged }).toEqual({ replays: true, rejudged: undefined });
+    expect(await stale(2)).toEqual({ result: "candidate" });
+  },
+  T,
+);
 
-for (const first of [false, true])
-  it(
-    `case (2) on a row pending deletions touch, written again after them: their replay does not answer, refused${first ? " (their replay first)" : ""}`,
-    async () => {
-      const { replays, rejudged, stale } = await restatedPending(true);
-      expect({ replays, rejudged }).toEqual({ replays: false, rejudged: true });
-      expect(await stale(2, first)).toEqual({
-        code: "internal",
-        reason: "not_implemented",
-        kind: undefined,
-      });
-    },
-    T,
-  );
+it(
+  "case (2) on a row pending deletions touch, written again after them: their replay does not answer, read as given, refused",
+  async () => {
+    const { replays, rejudged, stale } = await restatedPending(true);
+    expect({ replays, rejudged }).toEqual({ replays: false, rejudged: true });
+    expect(await stale(2)).toEqual({
+      code: "internal",
+      reason: "not_implemented",
+      kind: undefined,
+    });
+  },
+  T,
+);
 
 const REFS = {
   name: "refs",

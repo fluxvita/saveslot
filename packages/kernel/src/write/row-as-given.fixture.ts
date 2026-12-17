@@ -8,11 +8,11 @@
 // proposal of an open item (`trackedItems` over `pending_items`) is a candidate or awaiting item of
 // the state not closed. A candidate of the state in no open item is no difference: a candidate
 // keeps that status once its item closes, and writes read open items from the item events.
-// Where pending deletions touch the row and their replay answers, the replay's state too: the
-// write path reads such a row as given in its place, which holds only if the two agree.
+// Where pending deletions touch the row and their replay answers, the replay too: its state is the
+// one read as given, and its records are the ones the write path judges on.
 
 import { constsOf, rowItems } from "../apply/row-items.ts";
-import { stateFromRecord } from "../judge/index.ts";
+import { type OpRecord, stateFromRecord } from "../judge/index.ts";
 import { EVERYTHING, effective, refKey } from "../judge/state.ts";
 import { stateCellsByGiver } from "../judge/versions.ts";
 import { openItemsOn } from "../pending/index.ts";
@@ -25,7 +25,7 @@ import { trackedItems } from "./pipeline.ts";
 import { tableShape } from "./plan.ts";
 import { rowEvents } from "./reads.ts";
 import { decodeRecords, type RowContext } from "./record.ts";
-import { recordsAsGiven } from "./row-as-given.ts";
+import { readRowRecords, recordsAsGiven } from "./row-as-given.ts";
 import { rowRecords } from "./row-replay.ts";
 import { recordsInShape } from "./switched.ts";
 
@@ -51,8 +51,9 @@ export interface AsGivenCheck {
   readonly refused?: string;
   /**
    * Where pending deletions touch the row and their replay answers (`rowRecords`), that replay's
-   * state against the one read as given: every item (status, content, and on a state table the
-   * interval) and, on a state table, the cells by giver. Absent where the replay does not answer.
+   * state against the one read as given (every item: status, content, and on a state table the
+   * interval; on a state table the cells by giver), and its records against those the write path
+   * judges on (`readRowRecords`). Absent where the replay does not answer.
    */
   readonly replay?: { readonly stored: string[]; readonly read: string[] } | "same";
 }
@@ -204,7 +205,11 @@ export async function checkRowsAsGiven(
       const read = stateCellsByGiver(state).map((c) => c.slice(0, 4));
       cells = diff(joined(held), joined(read));
     }
-    // The replay, where it answers: the same state, which the write path reads as given.
+    // The replay, where it answers: the state read as given is the replay's (each item and, on a
+    // state table, the cells by giver); and the records the write path judges on (`readRowRecords`)
+    // are the replay's, word for word. The records read as given are not: a resolution's decided
+    // candidates in blocks a pending deletion lists, a record all of whose contributions the
+    // deletions take, an undo's write-backs' `deps` on an event table.
     let replay: AsGivenCheck["replay"];
     if (mode === "given") {
       const r = await rowRecords(tx, ctx, id, asWritten);
@@ -219,7 +224,11 @@ export async function checkRowsAsGiven(
             .sort(),
           ...(isState ? joined(stateCellsByGiver(x).map((c) => c.slice(0, 4))) : []),
         ];
-        replay = diff(keys(rs), keys(state)) ?? "same";
+        const recs = (xs: readonly OpRecord[]) =>
+          xs.map((x) => `record ${canonicalJson(x)}`).sort();
+        const judged = (await readRowRecords(tx, ctx, id, asWritten)).records;
+        replay =
+          diff([...keys(rs), ...recs(r.records)], [...keys(state), ...recs(judged)]) ?? "same";
       }
     }
     const ev = await rowEvents(tx, table, id, { includePendingDeletionBlocks: true });
@@ -253,6 +262,21 @@ export async function checkRowsAsGiven(
     });
   }
   return out;
+}
+
+/** JSON with object keys sorted, so that two equal records give one string. */
+function canonicalJson(v: unknown): string {
+  const sorted = (x: unknown): unknown =>
+    Array.isArray(x)
+      ? x.map(sorted)
+      : x !== null && typeof x === "object"
+        ? Object.fromEntries(
+            Object.keys(x as object)
+              .sort()
+              .map((k) => [k, sorted((x as Record<string, unknown>)[k])]),
+          )
+        : x;
+  return JSON.stringify(sorted(v));
 }
 
 /** Cells `[field, from, to, what]` (`""` an open end), empty ones left out, adjacent ones joined. */
