@@ -938,6 +938,17 @@ describe("CLI argument parsing", () => {
     expect("error" in sixTurns ? sixTurns.error : "").toMatch(
       /^tool_search needs --max-turns 12 or more/,
     );
+    const elevenTurns = parseCliArgs([
+      "--model",
+      "x",
+      "--presentations",
+      "tool_search",
+      "--max-turns",
+      "11",
+    ]);
+    expect("error" in elevenTurns ? elevenTurns.error : "").toMatch(
+      /^tool_search needs --max-turns 12 or more/,
+    );
     const searching = parseCliArgs([
       "--model",
       "x",

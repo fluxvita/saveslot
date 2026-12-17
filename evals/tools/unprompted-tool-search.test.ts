@@ -76,6 +76,15 @@ describe("tool_search presentation", () => {
     expect(searchTools("web", corpus).map((t) => t.name)).toEqual(["web_search", "web_fetch"]);
   });
 
+  it("matches whole words, not parts of longer ones: a single letter or a stopword's part finds nothing", () => {
+    const corpus = [...SAVESLOT, ...HOST_TOOLS];
+    // The `s` of "user's" and a stopword are not searched by: every tool text has them.
+    expect(searchTools("s", corpus)).toEqual([]);
+    expect(searchTools("the user's", corpus).map((t) => t.name)).not.toContain("web_fetch");
+    expect(searchTools("rec", corpus)).toEqual([]);
+    expect(searchTools("record", corpus).map((t) => t.name)).toContain("record_read");
+  });
+
   it("puts the tools holding the most words first and returns at most the limit", () => {
     const corpus = [...SAVESLOT, ...HOST_TOOLS];
     expect(searchTools("read this user's records", corpus)[0]?.name).toBe("record_read");
@@ -99,6 +108,22 @@ describe("tool_search presentation", () => {
       params: { table: "ledger.expenses" },
     });
     expect(call.tool).toBe("record_read");
+    expect(inner.asked).toEqual(["record_read"]);
+  });
+
+  it("reads params given as a JSON string; anything else is told back, not sent empty", async () => {
+    const inner = fakeSaveslot();
+    const ex = deferredExecutor(SAVESLOT, inner);
+    await ex.callTool(SEARCH_TOOL, { query: "look up records" });
+    const call = await ex.callTool(CALL_TOOL, {
+      toolName: "record_read",
+      params: JSON.stringify({ table: "ledger.expenses" }),
+    });
+    expect(call.tool).toBe("record_read");
+    expect(inner.asked).toEqual(["record_read"]);
+    const bad = await ex.callTool(CALL_TOOL, { toolName: "record_read", params: "table=x" });
+    expect(bad.isError).toBe(true);
+    expect(bad.tool).toBe(CALL_TOOL);
     expect(inner.asked).toEqual(["record_read"]);
   });
 

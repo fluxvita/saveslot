@@ -2,8 +2,8 @@
 // (10-evals «Direct-API unprompted read/write eval»): the host does not hand the model its tools
 // up front. The model gets two tools, one that searches the connected tools by keywords and one
 // that calls a tool a search returned, and the saveslot tools are searched among a fixed set of
-// common host tools. A tool is found only when the words of the search are in its name, title or
-// description, so this measures whether the user's own words lead the model to saveslot.
+// common host tools. A tool is found only when the words of the search are whole words of its name,
+// title or description, so this measures whether the user's own words lead the model to saveslot.
 
 import type { ToolExecutor } from "./unprompted-harness.ts";
 import type { RecordedToolCall } from "./unprompted-metrics.ts";
@@ -117,21 +117,71 @@ export function searchTerms(query: string): string[] {
   return [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])];
 }
 
+/** Han, kana or Hangul: no spaces between words, so a search word is looked for inside a run. */
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
+/** An English word once more without a trailing `s`. */
+const singular = (w: string) => (w.length > 2 && w.endsWith("s") ? w.slice(0, -1) : w);
+
+/**
+ * Whether a search word is in a tool's text: as a whole word (once more without a trailing `s`
+ * on either side), or, for a run of Han, kana or Hangul, inside one of its runs. Not a substring
+ * of a longer word, so a stopword or a single letter (the `s` of "user's") does not find every tool.
+ */
+export function termIn(term: string, words: ReadonlySet<string>): boolean {
+  if (CJK.test(term)) return [...words].some((w) => w.includes(term));
+  if (words.has(term) || words.has(singular(term))) return true;
+  return [...words].some((w) => singular(w) === term);
+}
+
+/** English words too common to find a tool by; a search word of one letter is not used either. */
+export const STOPWORDS: ReadonlySet<string> = new Set(
+  "a an and are as at be by for from how i in is it its me my of on or the this that to was what when with you your".split(
+    " ",
+  ),
+);
+
+/** The search words a tool is looked for by: not a stopword, not a single letter or digit. */
+const usable = (t: string) => CJK.test(t) || (t.length > 1 && !STOPWORDS.has(t));
+
 /**
  * The tools a search finds: those whose name, title or description holds at least one of its
- * words, the ones holding the most first, then in the order given; at most `SEARCH_LIMIT`.
+ * usable words (`termIn`), the ones holding the most first, then in the order given; at most
+ * `SEARCH_LIMIT`.
  */
 export function searchTools(query: string, tools: readonly McpToolDef[]): McpToolDef[] {
-  const terms = searchTerms(query);
+  const terms = searchTerms(query).filter(usable);
   return tools
     .map((tool, order) => {
-      const text = [tool.name, tool.title ?? "", tool.description ?? ""].join(" ").toLowerCase();
-      return { tool, order, score: terms.filter((t) => text.includes(t)).length };
+      const words = new Set(
+        searchTerms([tool.name, tool.title ?? "", tool.description ?? ""].join(" ")),
+      );
+      return { tool, order, score: terms.filter((t) => termIn(t, words)).length };
     })
     .filter((s) => s.score > 0)
     .sort((a, b) => b.score - a.score || a.order - b.order)
     .slice(0, SEARCH_LIMIT)
     .map((s) => s.tool);
+}
+
+/**
+ * `call_tool`'s `params`: an object as given, or a JSON string holding one (some models send the
+ * arguments as a string); undefined for anything else, which the model is told about.
+ */
+export function paramsOf(raw: unknown): Record<string, unknown> | undefined {
+  const isObject = (v: unknown): v is Record<string, unknown> =>
+    v !== null && typeof v === "object" && !Array.isArray(v);
+  if (raw === undefined) return {};
+  if (isObject(raw)) return raw;
+  if (typeof raw === "string") {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (isObject(parsed)) return parsed;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
 }
 
 const record = (
@@ -173,17 +223,22 @@ export function deferredExecutor(
       }
       if (name === CALL_TOOL) {
         const toolName = String(args["toolName"] ?? "");
-        const raw = args["params"];
-        const params =
-          raw !== null && typeof raw === "object" && !Array.isArray(raw)
-            ? (raw as Record<string, unknown>)
-            : {};
+        const params = paramsOf(args["params"]);
         if (!found.has(toolName)) {
           // Recorded under call_tool, not the name asked for: a tool not found was not called.
           return record(
             name,
             args,
             `Unknown tool "${toolName}": find it with tool_search first.`,
+            true,
+          );
+        }
+        if (params === undefined) {
+          // Recorded under call_tool: arguments it could not read reached no tool.
+          return record(
+            name,
+            args,
+            "params must be a JSON object of the tool's arguments; call again with one.",
             true,
           );
         }
