@@ -235,24 +235,38 @@ describe("connect: issued, self-checked, the token on stdout once", () => {
     expect([...TEXTS.snippetPlace.keys()].sort()).toEqual([...SNIPPET_HOSTS].sort());
   });
 
-  // The host's text says what counts as agreement to a new slot as `instructions` and the tool's
-  // description do (06 §3.4 item 5;
-  // 05 §4.3 «The division of labor between `instructions` and tool descriptions»): the draft
-  // shown first, except an empty slot asked for outright and a template picked with its tables
-  // seen; a change asked first.
-  it("snippet: the draft shown before a slot is created, but for an empty slot asked for and a template picked and seen", async () => {
+  // The host's text says what is done when asked and told after, and what is asked first, as
+  // `instructions` and the tools' descriptions do (06 §3.4 item 3; 05 §4.3 «The division of labor
+  // between `instructions` and tool descriptions»): a slot, a table and a change that loses no data
+  // asked for are made and told after; not on a mention, a question or a supposition; a change of
+  // the agent's own, a dropped table with records and a plan asked to be seen first are asked
+  // first.
+  it("snippet: what is asked for is made and told after; a change of the agent's own, a dropped table with records and a plan asked for are asked first", async () => {
     const en = await cli(["snippet", "claude-code", "--lang", "en"]);
     expect(en.code).toBe(0);
-    expect(en.out).toContain("Before creating a slot, show me the draft (tables, fields, units)");
-    expect(en.out).toContain(
-      "an empty slot I ask for outright, or a template I picked and saw the tables of, is my go-ahead already: create it and tell me what you made",
-    );
+    // The rules as #719 settles them (R2, R3 in the user's voice): what is asked for is done and
+    // told after; no draft shown first.
+    for (const t of [
+      "Create a slot when I ask for one, or to keep records of something no slot of mine fits, not when I only mention it, ask about it or suppose it (when unsure, ask me)",
+      "when no table fits, add one and record it there.",
+      "Make a change to a slot that I ask for, then tell me what changed; ask me before a change of your own; show me a plan first when I ask for one.",
+      "my agreement counts only once you told me what it loses",
+    ])
+      expect(en.out).toContain(t);
+    expect(en.out).not.toContain("show me the draft");
     // The Chinese section: its own two lines, then the rules in Chinese.
     const zh = await cli(["snippet", "claude-code", "--lang", "zh-CN"]);
     expect(zh.code).toBe(0);
     expect(zh.out).toContain("我自己的事情");
-    expect(zh.out).toContain("新建 slot 前先把草稿（表、字段、单位）给我看");
-    expect(zh.out).not.toContain("Before creating a slot");
+    for (const t of [
+      "我要一个 slot，或要记录一类我现有 slot 都不合适的事情时，直接建",
+      "没有合适的表时，加一张表并记进去。",
+      "我要求的 slot 改动，直接做，做完告诉我改了什么",
+      "先告诉我会丢掉什么，我那之后的同意才算",
+    ])
+      expect(zh.out).toContain(t);
+    expect(zh.out).not.toContain("先把草稿");
+    expect(zh.out).not.toContain("Create a slot");
   });
 
   // The host's text says R5 as 05 §9 does, in the user's voice (rendered from the rules' source):
