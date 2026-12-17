@@ -89,7 +89,7 @@ const codePoints = (s: string) => [...s].length;
 
 /**
  * How far a table's rows are counted for the hints: one past the kernel's comfortable line
- * (02-architecture «容量边界与实测数值», `comfortable_rows`), so a table past it reads `100k+`
+ * (02-architecture «Capacity limits and measured values», `comfortable_rows`), so a table past it reads `100k+`
  * whatever its size, and costs no more to count than one at it.
  */
 export const HINT_COUNT_MAX = SCALE_BOUNDS.comfortable_rows + 1;
