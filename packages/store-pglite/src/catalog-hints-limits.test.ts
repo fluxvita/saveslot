@@ -1,0 +1,314 @@
+// The limits of `catalog`'s `list` hints on PGlite (04-contract §10 `catalog`, «`list` 档的提示»), and
+// the visible range they and `lookup`'s `text` values keep to: a table outside a scoped credential's
+// range gives neither a hint nor a match; at most 8 common values; a value over 40 code points
+// neither shown nor matched; only each table's latest 1,000 rows counted; the page's 6,000 code
+// points, past which the slots after are counted in `hints_omitted`. Fictional data.
+
+import {
+  appendOperation,
+  applyEvents,
+  catalog,
+  compileNewSlot,
+  createOpsContext,
+  createTenant,
+  eventsOf,
+  loadRsql,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { createSlotEvents, lookupInTx } from "@fluxvita/saveslot-kernel/testing";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+const T = 240_000;
+const TENANT = `tn_${"7".repeat(26)}`;
+const USER = `u_${"1".repeat(26)}`;
+const NOW = "2026-11-05T03:30:00.000Z";
+
+type Visibility =
+  | { kind: "all" }
+  | { kind: "scoped"; slots: { slot: string; tables?: { table: string }[] }[] };
+
+let s: ReusableStore;
+let minute = 0;
+let nextTable = 1;
+const names: string[] = [];
+const slotIds = new Map<string, string>();
+const tableIds = new Map<string, string>();
+
+const ctx = (visibility: Visibility = { kind: "all" }) =>
+  createOpsContext({
+    tenant: TENANT,
+    actor: USER,
+    trigger: null,
+    task: null,
+    visibility: visibility as never,
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: `2026-11-05T03:${String(++minute % 60).padStart(2, "0")}:00.000Z`,
+    confirmation: null,
+  });
+
+interface Listed {
+  slots: { slot: string; hints?: { common?: string[]; latest?: string; rows_about: string } }[];
+  hints_omitted?: number;
+}
+const list = async (visibility?: Visibility) =>
+  (await catalog(s.store, ctx(visibility), {})) as unknown as Listed;
+const hintsOf = async (slot: string, visibility?: Visibility) =>
+  (await list(visibility)).slots.find((x) => x.slot === slot)?.hints;
+const lookup = (about: string, visibility: Visibility = { kind: "all" }) =>
+  s.store.read((tx) =>
+    lookupInTx(tx, {
+      actor: USER as never,
+      task: null,
+      now: NOW as never,
+      visibility: visibility as never,
+      params: { about },
+      newRead: () => `rd_${String(++minute).padStart(16, "0")}` as never,
+    }),
+  );
+
+const dated = (table: string, field: { name: string; type: string; values?: string[] }) => ({
+  name: table,
+  kind: "base",
+  description: `one row per ${table}`,
+  time: { type: "event", field: "date" },
+  fields: [
+    { name: "date", type: "date", required: true, description: "the day" },
+    { description: "a value", ...field },
+  ],
+});
+
+async function addSlot(slot: string, tables: Record<string, unknown>[]): Promise<void> {
+  const document = { slot, base_version: null, timezone: "Asia/Shanghai", tables };
+  const slotId = `sl_${String(names.length + 1).padStart(16, "0")}`;
+  const compiled = compileNewSlot({
+    document: structuredClone(document),
+    slotId: slotId as never,
+    nextTableNumber: nextTable,
+    nextRuleNumber: 1,
+    existingSlotNames: [...names],
+  });
+  if (!compiled.ok) throw new Error(JSON.stringify(compiled.error));
+  nextTable += tables.length;
+  names.push(slot);
+  slotIds.set(slot, slotId);
+  for (const t of compiled.compiled.tables) tableIds.set(`${slot}.${t.name}`, t.id);
+  // The fixture's events are for one slot and one draft: each slot here gets its own IDs.
+  const draftId = `d_${String(names.length).padStart(16, "0")}`;
+  const events = createSlotEvents({
+    compiled: compiled.compiled as never,
+    changes: compiled.changes as never,
+  }).map((e) => {
+    const blocks = structuredClone(e.blocks) as { target?: { draft_id?: string } };
+    if (blocks.target?.draft_id !== undefined) blocks.target.draft_id = draftId;
+    return { ...e, slot: slotId, blocks };
+  }) as ReturnType<typeof createSlotEvents>;
+  (events[0] as { blocks: Record<string, unknown> }).blocks["draft"] = structuredClone(document);
+  await s.store.write(async (tx) => {
+    const op = await appendOperation(tx, {
+      actor: USER as never,
+      now: "2026-11-05T00:00:30.000Z" as never,
+      events,
+    });
+    await applyEvents(tx, eventsOf(op));
+  });
+}
+
+/** Inserts the rows 200 at a time, after reading the slot's tables as a write asks. */
+async function insert(table: string, rows: Record<string, unknown>[]): Promise<void> {
+  await catalog(s.store, ctx(), { level: "table", tables: [table] });
+  for (let i = 0; i < rows.length; i += 200)
+    await write(s.store, ctx(), {
+      ops: rows.slice(i, i + 200).map((set) => ({ intent: "insert", table, set })),
+    });
+}
+
+/** `n` distinct values of exactly `length` code points, the same letter repeated after a tag. */
+const longValues = (tag: string, n: number, length: number) =>
+  Array.from({ length: n }, (_, i) => `${tag}${String.fromCharCode(97 + i)}`.padEnd(length, "x"));
+
+beforeAll(async () => {
+  await loadRsql();
+  s = await openReusable("saveslot-catalog-hints-limits-", { buffered: true });
+  await s.reset();
+  await createTenant(s.store, ctx());
+}, T);
+afterAll(async () => {
+  await s?.close();
+}, T);
+
+describe("the visible range", () => {
+  it(
+    "a table outside a scoped credential's range gives no hint and no lookup match",
+    async () => {
+      await addSlot("shops", [
+        dated("visits", { name: "shop", type: "text" }),
+        dated("secret", { name: "shop", type: "text" }),
+      ]);
+      await insert(
+        "shops.visits",
+        Array.from({ length: 10 }, (_, i) => ({ date: `2026-11-0${1 + (i % 4)}`, shop: "Aldi" })),
+      );
+      await insert(
+        "shops.secret",
+        Array.from({ length: 10 }, (_, i) => ({ date: `2026-11-0${1 + (i % 4)}`, shop: "Lidl" })),
+      );
+      const scoped: Visibility = {
+        kind: "scoped",
+        slots: [
+          {
+            slot: slotIds.get("shops") as string,
+            tables: [{ table: tableIds.get("shops.visits") as string }],
+          },
+        ],
+      };
+      // Seen whole, both tables' values count: the scoped answers below are not empty by accident.
+      expect((await hintsOf("shops"))?.common).toEqual(["Aldi", "Lidl"]);
+      expect((await lookup("Lidl")).result).toMatchObject({
+        status: "answered",
+        table: "shops.secret",
+      });
+
+      expect((await hintsOf("shops", scoped))?.common).toEqual(["Aldi"]);
+      expect((await lookup("Lidl", scoped)).result.status).toBe("no_match");
+      expect((await lookup("Aldi", scoped)).result).toMatchObject({
+        status: "answered",
+        table: "shops.visits",
+      });
+    },
+    T,
+  );
+});
+
+describe("the caps of one slot's hints", () => {
+  it(
+    "at most 8 common values: of 9, the least common is left out",
+    async () => {
+      const kinds = Array.from({ length: 9 }, (_, i) => `k${i + 1}`);
+      await addSlot("tally", [dated("marks", { name: "kind", type: "enum", values: kinds })]);
+      // k1 9 times, k2 8 times … k9 once.
+      await insert(
+        "tally.marks",
+        kinds.flatMap((kind, i) =>
+          Array.from({ length: 9 - i }, () => ({ date: "2026-11-01", kind })),
+        ),
+      );
+      expect((await hintsOf("tally"))?.common).toEqual(kinds.slice(0, 8));
+    },
+    T,
+  );
+
+  it(
+    "a value of 40 code points is shown and matched, one of 41 neither",
+    async () => {
+      const [ok, over] = [
+        "Forty".padEnd(40, "o"), // 40
+        "Fortyone".padEnd(41, "o"), // 41
+      ];
+      await addSlot("places", [dated("trips", { name: "place", type: "text" })]);
+      await insert("places.trips", [
+        ...Array.from({ length: 10 }, () => ({ date: "2026-11-01", place: ok })),
+        ...Array.from({ length: 10 }, () => ({ date: "2026-11-02", place: over })),
+      ]);
+      expect((await hintsOf("places"))?.common).toEqual([ok]);
+      expect((await lookup(ok)).result).toMatchObject({
+        status: "answered",
+        table: "places.trips",
+      });
+      expect((await lookup(over)).result.status).toBe("no_match");
+    },
+    T,
+  );
+
+  it(
+    "only a table's latest 1,000 rows count: a value only in older rows is not common",
+    async () => {
+      await addSlot("history", [
+        dated("events", { name: "era", type: "enum", values: ["old", "new"] }),
+      ]);
+      await insert("history.events", [
+        ...Array.from({ length: 5 }, () => ({ date: "2025-01-01", era: "old" })),
+        ...Array.from({ length: 1_000 }, (_, i) => ({
+          date: `2026-10-${String(1 + (i % 28)).padStart(2, "0")}`,
+          era: "new",
+        })),
+      ]);
+      expect(await hintsOf("history")).toEqual({
+        common: ["new"],
+        latest: "2026-10-28",
+        rows_about: "1k+",
+      });
+    },
+    T,
+  );
+});
+
+describe("the latest record of a state table", () => {
+  it(
+    "a segment starting later today counts, as an event later today does",
+    async () => {
+      await addSlot("meter", [
+        {
+          name: "level",
+          kind: "base",
+          description: "a level over time",
+          time: { type: "state", granularity: "instant" },
+          fields: [
+            { name: "name", type: "text", required: true, description: "its name" },
+            { name: "amount", type: "integer", description: "how much" },
+          ],
+          entity_key: ["name"],
+        },
+      ]);
+      await catalog(s.store, ctx(), { level: "table", tables: ["meter.level"] });
+      // Now is 11:30 on 2026-11-05 in Shanghai; the second segment starts at 22:00 that day.
+      for (const [valid_from, amount] of [
+        ["2026-11-01T00:00:00.000Z", 1],
+        ["2026-11-05T14:00:00.000Z", 2],
+      ] as const)
+        await write(s.store, ctx(), {
+          ops: [
+            {
+              intent: "update",
+              table: "meter.level",
+              entity_key: { name: "tank" },
+              set: { amount },
+              valid_from,
+            },
+          ],
+        });
+      expect((await hintsOf("meter"))?.latest).toBe("2026-11-05");
+    },
+    T,
+  );
+});
+
+describe("the page's limit", () => {
+  it(
+    "past 6,000 code points of values, the slots after get no hints and are counted",
+    async () => {
+      // 20 slots of 8 values of 40 code points: 320 each, 18 fit (5,760), the 19th would not.
+      for (let n = 1; n <= 20; n++) {
+        const slot = `cap${String(n).padStart(2, "0")}`;
+        const values = longValues(slot, 8, 40);
+        await addSlot(slot, [dated("t", { name: "v", type: "enum", values })]);
+        await insert(
+          `${slot}.t`,
+          values.map((v) => ({ date: "2026-11-01", v })),
+        );
+      }
+      const page = await list();
+      const order = page.slots.map((x) => x.slot);
+      const at = (slot: string) => page.slots[order.indexOf(slot)];
+      for (let n = 1; n <= 18; n++)
+        expect(at(`cap${String(n).padStart(2, "0")}`)?.hints?.common).toHaveLength(8);
+      expect(at("cap19")).not.toHaveProperty("hints");
+      // Every slot after the first left out is left out too, rows or not.
+      const after = order.slice(order.indexOf("cap19"));
+      expect(after.every((x) => at(x)?.hints === undefined)).toBe(true);
+      expect(page.hints_omitted).toBe(after.length);
+    },
+    T,
+  );
+});

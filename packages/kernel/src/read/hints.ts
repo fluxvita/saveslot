@@ -201,10 +201,12 @@ async function latestOf(
       ).rows[0]?.v;
       return r ?? undefined;
     }
+    // Not after today, as for an event table: a segment starting later today counts.
+    const end = new Date(startOfDay(nextDay(today), zone)).toISOString();
     r = (
       await tx.query<{ v: string | null }>(
-        `SELECT to_char(max(valid_from), ${INSTANT_TEXT}) AS v FROM (${mergedSegments(t, business)}) AS "m" WHERE valid_from <= $1::timestamptz`,
-        [now] as never,
+        `SELECT to_char(max(valid_from), ${INSTANT_TEXT}) AS v FROM (${mergedSegments(t, business)}) AS "m" WHERE valid_from < $1::timestamptz`,
+        [end] as never,
       )
     ).rows[0]?.v;
     return r == null ? undefined : dateInZone(Date.parse(r), zone);

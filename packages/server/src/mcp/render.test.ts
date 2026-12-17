@@ -494,6 +494,8 @@ const OUTSIDE = new RegExp(
     // A lookup's period and summary (05 §6 record_lookup): dates and numbers the service worked out.
     "^period\\.(from|to)$",
     "^latest$",
+    // A slot's latest record in its hints (04-contract §10 `catalog`): a date the service worked out.
+    "^slots\\.\\d+\\.hints\\.latest$",
     "^slots\\.\\d+\\.tables\\.\\d+$",
     "^groups\\.\\d+\\.from$",
     "^(summary|groups\\.\\d+)\\.fields\\.\\d+\\.(sum|avg|min|max)$",
