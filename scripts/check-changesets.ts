@@ -9,10 +9,10 @@
 // `No changeset: <reason>`. Anything else passes.
 //
 // Every changeset the pull request adds or changes must also be one `changeset version` takes: it
-// names only packages of the workspace, no private package (they are not versioned here, and Changesets refuses a changeset that
-// mixes them with versioned ones), and only packages of one version line, the fixed group or a
-// package on its own line (RELEASING.md, "Packages on their own version line"), as the lines are
-// versioned apart.
+// names only the packages under packages/, no private package (they are not versioned here, and
+// Changesets refuses a changeset that mixes them with versioned ones), and only packages of one
+// version line, the fixed group or a package on its own line (RELEASING.md, "Packages on their own
+// version line"), as the lines are versioned apart.
 //
 // Usage: node scripts/check-changesets.ts
 // Reads the pull request's base, title and description from SAVESLOT_CI_BASE, SAVESLOT_CI_TITLE
@@ -101,8 +101,9 @@ export interface WorkspacePackage {
 
 /**
  * What is wrong with the changeset `file` (its text `text`), one line each: a package it names
- * that is not one of `packages`, a private package it names, and the version lines when it names packages of more than one (`lineOf` gives a package on
- * a line of its own its line; every other package is the fixed group's).
+ * that is not one of `packages` (those under packages/), a private package it names, and the
+ * version lines when it names packages of more than one (`lineOf` gives a package on a line of its
+ * own its line; every other package is the fixed group's).
  */
 export function changesetFileProblems(
   file: string,
@@ -119,7 +120,8 @@ export function changesetFileProblems(
   const problems: string[] = [];
   const known = new Set(packages.map((p) => p.name));
   for (const n of names) {
-    if (!known.has(n)) problems.push(`${file} names ${n}, which is not a package of the workspace`);
+    if (!known.has(n))
+      problems.push(`${file} names ${n}, which is not one of the packages under packages/`);
   }
   const isPrivate = new Set(packages.filter((p) => p.private).map((p) => p.name));
   for (const n of names) {

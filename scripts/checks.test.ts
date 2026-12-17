@@ -1130,7 +1130,7 @@ describe("changesets", () => {
 
     it("refuses one that names a package the workspace does not have, and counts no line for it", () => {
       expect(problems(text("krenel", "skills"))).toEqual([
-        ".changeset/x.md names @fluxvita/saveslot-krenel, which is not a package of the workspace",
+        ".changeset/x.md names @fluxvita/saveslot-krenel, which is not one of the packages under packages/",
       ]);
     });
 
