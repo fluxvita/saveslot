@@ -87,6 +87,14 @@ describe("one table, by what matched", () => {
     expect(b.matched).toEqual([{ term: "workouts", kind: "table" }]);
   });
 
+  it("the term is the word as written in about, not as folded", () => {
+    const b = answered("Workouts");
+    expect(b.matched).toEqual([{ term: "Workouts", kind: "table" }]);
+    expect(answered("RENT rent").matched).toEqual([
+      { term: "RENT", kind: "enum_value", field: "f2", value: "rent" },
+    ]);
+  });
+
   it("by a table alias", () => {
     expect(answered("spending this month").at.table.name).toBe("expenses");
   });

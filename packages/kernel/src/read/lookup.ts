@@ -1,7 +1,8 @@
 // `lookup` (docs/zh-CN/spec/04-contract.md §10 `lookup`): from a few of the user's words to one
 // table, and the answer from it in one call. The words are matched by ./lookup-match.ts, the
-// period read by ./lookup-period.ts; then at most three restricted SQL statements are written
-// (the summary, the groups, the latest rows) and run on the path of `sql` (./sql.ts), in the
+// period read by ./lookup-period.ts; then at most four restricted SQL statements are written
+// (the summary, the groups, the latest rows, and when nothing is in the period the latest record's
+// time) and run on the path of `sql` (./sql.ts), in the
 // same read transaction: the visible range, the whitelist, the rewriting, the time limit, the read
 // record and the marks are `sql`'s. Each statement is recorded as `sql` records it; the words of
 // `about` are not recorded. Handing a statement in `queries` to `sql` gives the same result.
@@ -21,7 +22,7 @@ import { type MatchTable, match, type Scored, type WordMatch } from "./lookup-ma
 import { PERIOD_FORMS, type Period, parsePeriod } from "./lookup-period.ts";
 import { resolveTable, type Visibility, type VisibleSlot, visibleSlots } from "./slots.ts";
 import { type LinkedSqlFetch, refuseFieldLevel, type SqlReadResult, sqlInTx } from "./sql.ts";
-import { type InputMarks, invalid, ReadError, type ReadWarning } from "./types.ts";
+import { type InputMarks, invalid, type ReadWarning } from "./types.ts";
 
 const LOOKUP_KEYS: ReadonlySet<string> = new Set(["about", "period", "group_by", "rows", "task"]);
 const GROUP_BY = ["day", "week", "month", "year"] as const;
@@ -489,6 +490,13 @@ interface Planned {
 async function planOf(tx: ReadTx, input: LookupInput): Promise<LookupOutput | Planned> {
   refuseFieldLevel(input.visibility);
   const a = asked(input.params, input.task);
+  // A period in no form is refused before the words are matched, whatever they come to: its form
+  // does not depend on the day (the table's zone, known only once it is taken, sets only the day).
+  if (
+    a.period !== undefined &&
+    parsePeriod(a.period, dateInZone(Date.parse(input.now), "UTC")) === undefined
+  )
+    throw periodError();
   const visible = await visibleSlots(tx, input.visibility);
   const tables: At[] = visible.flatMap((s) =>
     s.tables.map((table) => ({ slot: s.name, table, visible: s })),
@@ -554,10 +562,14 @@ async function planOf(tx: ReadTx, input: LookupInput): Promise<LookupOutput | Pl
   });
   const askedFields = t.fields.filter((f) => askedIds.has(f.id));
   const isEvent = t.kind !== "derived" && t.time.type === "event";
+  // No field matched: the numeric fields summarised, which only an event table has (04-contract-types
+  // §4.10 `LookupAnswered.fields`); none on another table.
   const fields =
     askedFields.length > 0
       ? askedFields
-      : t.fields.filter((f) => NUMERIC.has(f.type)).slice(0, MAX_SUMMARY_FIELDS);
+      : isEvent
+        ? t.fields.filter((f) => NUMERIC.has(f.type)).slice(0, MAX_SUMMARY_FIELDS)
+        : [];
   // Sums only on event tables (04-contract §10 `lookup` «答案»).
   const summed = isEvent ? fields.filter((f) => NUMERIC.has(f.type)) : [];
   // A linked table without time is as a timeless one: nothing to apply the period to.
@@ -602,15 +614,17 @@ async function planOf(tx: ReadTx, input: LookupInput): Promise<LookupOutput | Pl
 }
 
 /**
- * The summary statement when the table taken is a linked one: what `sql` names the linked tables
- * by, to fetch them before the read transaction runs it (ops/read.ts `lookup`).
+ * The summary statement when the table taken can read a linked one (a linked table, or a derived
+ * table, whose rule may be computed at read from one): what `sql` names the linked tables by, to
+ * fetch them before the read transaction runs it (ops/read.ts `lookup`). The other statements read
+ * the same table, so the same linked tables.
  */
 export async function lookupLinkedStatement(
   tx: ReadTx,
   input: LookupInput,
 ): Promise<{ readonly sql: string; readonly params: readonly unknown[] } | undefined> {
   const p = await planOf(tx, input);
-  if ("result" in p || p.chosen.at.table.kind !== "linked") return undefined;
+  if ("result" in p || p.chosen.at.table.kind === "base") return undefined;
   return { sql: p.st.summary.text, params: p.st.summary.s.params };
 }
 

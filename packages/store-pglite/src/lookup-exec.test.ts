@@ -176,6 +176,8 @@ describe("answered", () => {
     const today = await answered({ about: "budgets", rows: 0 });
     expect(today.time).toEqual({ type: "state", granularity: "date" });
     expect(today.summary).toEqual({ count: 1 });
+    // Its numeric field is not summarised, so it is not among the fields asked (§4.10 `fields`).
+    expect(today.fields).toEqual([]);
     await sameAsSql(today);
     const oct = await answered({ about: "budgets", period: "2026-10" });
     expect(oct.summary.count).toBe(1);
@@ -260,6 +262,14 @@ describe("not answered, and refused", () => {
     expect(e).toMatchObject({ code: "invalid_argument", reason: "malformed", param: "period" });
     expect(e["allowed_values"]).toContain("last N days");
     expect(e["example"]).toBeDefined();
+  });
+
+  it.each([
+    ["tied tables", "secrets rooms budgets"],
+    ["nothing close", "weather forecast"],
+  ])("a period in no form with %s: refused before the words are matched", async (_, about) => {
+    const e = await refusal(lookup({ about, period: "lately" }));
+    expect(e).toMatchObject({ code: "invalid_argument", reason: "malformed", param: "period" });
   });
 
   it("a table named that is not there", async () => {

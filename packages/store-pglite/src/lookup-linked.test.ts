@@ -225,4 +225,62 @@ describe("lookup over a linked table", () => {
     },
     T,
   );
+
+  it(
+    "a derived table computed at read from a linked one: its linked rows fetched as sql fetches them",
+    async () => {
+      await schemaDraft(
+        s.store,
+        ctx(),
+        {
+          document: {
+            slot: "nights",
+            base_version: null,
+            timezone: "Asia/Shanghai",
+            tables: [
+              {
+                name: "naps",
+                kind: "base",
+                description: "one row per nap",
+                time: { type: "none" },
+                fields: [{ name: "minutes", type: "integer", description: "how long" }],
+              },
+              sleepTable("watch/sleep"),
+              {
+                name: "sleep_total",
+                kind: "derived",
+                description: "all the nights, from the watch",
+                rule: {
+                  sql: "SELECT sum(minutes) AS minutes, count(*) AS nights FROM sleep",
+                  time_dependency: "now",
+                },
+                fields: [
+                  { name: "minutes", description: "minutes in all" },
+                  { name: "nights", description: "how many nights" },
+                ],
+              },
+            ],
+          },
+        },
+        { linked: providers },
+      );
+      asked.length = 0;
+      const r = await ask({ about: "nights.sleep_total" });
+      expect(r.status).toBe("answered");
+      expect(r.time).toEqual({ type: "derived" });
+      expect(r.summary.count).toBe(1);
+      expect(r.rows.rows).toEqual([["1255", "3"]]);
+      // Fetched once, before the statements, as `sql` of the same statement fetches it.
+      expect(asked).toHaveLength(1);
+      const again: Any = await sql(
+        s.store,
+        ctx(),
+        { sql: r.queries.rows.sql, params: r.queries.rows.params },
+        { linked: providers },
+      );
+      expect(again.rows).toEqual(r.rows.rows);
+      expect(r.linked).toEqual(again.linked);
+    },
+    T,
+  );
 });

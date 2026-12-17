@@ -72,6 +72,23 @@ export function wordsOf(text: string): string[] {
   return out;
 }
 
+/**
+ * The words of `about`, each with the word as written there (04-contract-types §4.10
+ * `LookupMatched.term`): split as `wordsOf` splits, then each folded on its own; the first
+ * spelling of a word kept when it comes again.
+ */
+export function termsOf(text: string): { readonly word: string; readonly term: string }[] {
+  const out = new Map<string, string>();
+  for (const part of text.split(/[^\p{L}\p{N}]+/u)) {
+    if (part === "") continue;
+    for (const m of part.matchAll(CJK_RUN)) {
+      const word = m[0].normalize("NFKC").toLowerCase();
+      if (!out.has(word)) out.set(word, m[0]);
+    }
+  }
+  return [...out].map(([word, term]) => ({ word, term }));
+}
+
 /** An English word once more without a trailing `s`. */
 const singular = (w: string) => (w.length > 2 && w.endsWith("s") ? w.slice(0, -1) : w);
 
@@ -121,19 +138,23 @@ function tableWords(t: CompiledTable): TableWords {
   return made;
 }
 
-/** The matches of one word on one table. */
-function matchesOn(word: string, t: TableWords, slot: readonly string[]): WordMatch[] {
+/** The matches of one word on one table; `term` is the word as written in `about`. */
+function matchesOn(
+  word: string,
+  term: string,
+  t: TableWords,
+  slot: readonly string[],
+): WordMatch[] {
   const out: WordMatch[] = [];
-  if (hits(word, t.name)) out.push({ term: word, kind: "table" });
-  if (t.aliases.some((a) => hits(word, a))) out.push({ term: word, kind: "table_alias" });
-  if (hits(word, slot)) out.push({ term: word, kind: "slot" });
+  if (hits(word, t.name)) out.push({ term, kind: "table" });
+  if (t.aliases.some((a) => hits(word, a))) out.push({ term, kind: "table_alias" });
+  if (hits(word, slot)) out.push({ term, kind: "slot" });
   for (const f of t.fields) {
-    if (hits(word, f.name)) out.push({ term: word, kind: "field", field: f.id });
+    if (hits(word, f.name)) out.push({ term, kind: "field", field: f.id });
     else if (f.aliases.some((a) => hits(word, a)))
-      out.push({ term: word, kind: "field_alias", field: f.id });
+      out.push({ term, kind: "field_alias", field: f.id });
     for (const v of f.values) {
-      if (hits(word, v.words))
-        out.push({ term: word, kind: "enum_value", field: f.id, value: v.value });
+      if (hits(word, v.words)) out.push({ term, kind: "enum_value", field: f.id, value: v.value });
     }
   }
   return out;
@@ -141,7 +162,7 @@ function matchesOn(word: string, t: TableWords, slot: readonly string[]): WordMa
 
 /** Scores every table by the words of `about`. */
 export function score<T extends MatchTable>(about: string, tables: readonly T[]): Scored<T>[] {
-  const words = [...new Set(wordsOf(about))];
+  const words = termsOf(about);
   const slotWords = new Map<string, readonly string[]>();
   return tables.map((at) => {
     let slot = slotWords.get(at.slot);
@@ -152,8 +173,8 @@ export function score<T extends MatchTable>(about: string, tables: readonly T[])
     const t = tableWords(at.table);
     const matched: WordMatch[] = [];
     let total = 0;
-    for (const w of words) {
-      const m = matchesOn(w, t, slot);
+    for (const { word, term } of words) {
+      const m = matchesOn(word, term, t, slot);
       if (m.length === 0) continue;
       matched.push(...m);
       // A word counts once on a table, by the best of what it matched there.

@@ -970,10 +970,10 @@ export async function lookup(
     visibility: ctx.visibility,
     newRead: newReadId,
   };
-  // A linked table taken: its rows fetched first, outside any transaction, as `sql` fetches them
-  // for the summary statement (the other two read the same table over the same range), then the
-  // statements run with them, the table and its definition checked again (04-contract §10
-  // `lookup` «外部只读表»).
+  // A linked table taken, or a derived one whose rule reads one: the linked rows fetched first,
+  // outside any transaction, as `sql` fetches them for the summary statement (the others read the
+  // same table over the same range), then the statements run with them, the table and its
+  // definition checked again (04-contract §10 `lookup` «外部只读表»).
   const statement = await store.read((tx) => lookupLinkedStatement(tx, { ...input, params }));
   const asSql =
     statement === undefined
