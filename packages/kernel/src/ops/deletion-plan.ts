@@ -65,7 +65,7 @@ import type { BlockAddress, OpRecord, Restatement, TableShape } from "../judge/i
 import { stateFromRecord, view } from "../judge/index.ts";
 import { removedByChange } from "../judge/others.ts";
 import { deletionResult, type ReplayOthers, replayDeletion } from "../judge/replay-deletion.ts";
-import { givenByRecords } from "../judge/restate.ts";
+import { givenByRecords, overlay } from "../judge/restate.ts";
 import type { RowState } from "../judge/state.ts";
 import { type BaseCitations, takenAway } from "../judge/taken.ts";
 import { readTail } from "../log/log.ts";
@@ -658,21 +658,45 @@ export async function planDeletionOf(
     try {
       const withOthers = inputs.pendingBefore.size > 0 || inputs.touchedBy.length > 0;
       // The list of positions is this deletion's alone, apart from the other pending ones
-      // (03-deletion «Each deletion lists all its positions on its own»): its own replay's restatements.
-      const alone = withOthers
-        ? replayDeletion(
-            shape,
-            records,
-            deleted,
-            [],
+      // (03-deletion «Each deletion lists all its positions on its own»): its own replay's
+      // restatements, against the row with no pending deletion. The blocks the log last gave without
+      // the pending deletions' restatements (`latestAlone`) are not that row: a cancellation made
+      // while another deletion was pending, or a write in its grace period, gave blocks with that
+      // deletion in effect. The replay with no deletion gives the row its blocks, the baseline.
+      const baseline = withOthers
+        ? overlay(
             inputs.latestAlone,
+            replayDeletion(
+              shape,
+              records,
+              new Set(),
+              [],
+              inputs.latestAlone,
+              new Set(),
+              inputs.keptEffective,
+              undefined,
+              undefined,
+              replayOthers,
+            ).restated,
             new Set(),
-            inputs.keptEffective,
-            undefined,
-            undefined,
-            replayOthers,
-          ).restated
+            records,
+          )
         : undefined;
+      const alone =
+        baseline !== undefined
+          ? replayDeletion(
+              shape,
+              records,
+              deleted,
+              [],
+              baseline,
+              new Set(),
+              inputs.keptEffective,
+              undefined,
+              undefined,
+              replayOthers,
+            ).restated
+          : undefined;
       // What its own list clears, the event restates as it is too (09 §5.9 rule 2): by a dep
       // deleted or restated alone, or a carried item deleted or restated alone as dropped.
       const byRef = new Map(
