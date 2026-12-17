@@ -36,7 +36,7 @@ const SETTLED: Record<ToolName, number> = {
   slot_describe: 170,
   slot_definition: 161,
   record_lookup: LOOKUP,
-  record_read: 571,
+  record_read: 574,
   record_sql: 302,
   history_show: 300,
   history_as_of: 336,
