@@ -300,11 +300,12 @@ ledger · schema v2 · Asia/Shanghai · 家里的日常支出与预算；不记�
   monthly_total（派生 · 只读）每月支出合计
 ```
 
-`slot_describe`：表的种类、时间类型、行数与业务时间范围、规模提示（外部只读表写提供方现在说的行数与时间范围，标明是它说的；它现在给不了时写明给不了）；每个字段的名字、类型、单位、精度（`decimal`、`quantity`：小数位数）、说明、是否必填与范围、别名；疑似重复判据、来源键、字段组；派生表的规则版本与依赖。说明与别名都是不可信文本，在边界里（例子里省略了标签）。
+`slot_describe`：表的种类、时间类型、行数与业务时间范围、规模提示（外部只读表写提供方现在说的行数与时间范围，标明是它说的；它现在给不了时写明给不了）；对有记录且不是外部只读表的每张表，另写一行说明删表会怎样（把它的 N 行移出当前读取；它们留在历史里，且这张表不能再恢复为当前表；删除要等用户确认）；每个字段的名字、类型、单位、精度（`decimal`、`quantity`：小数位数）、说明、是否必填与范围、别名；疑似重复判据、来源键、字段组；派生表的规则版本与依赖。说明与别名都是不可信文本，在边界里（例子里省略了标签）。
 
 ```
 health · schema v2 · Asia/Shanghai
 runs（基础 · 事件类，按 date）每次跑步一行 · 132 行 · 2026-03-02 至 2026-11-08
+  dropping it takes its 132 rows out of current reads; they stay in the history, and it cannot be made a current table again
   date        date        跑步当天（slot 时区的自然日）  必填
   distance    quantity km 6 位小数 距离  必填 ≥ 0  别名：里程、公里数
   …
@@ -319,7 +320,7 @@ weekly_mileage（派生 · 只读）每周跑量与记录覆盖，周一起算 �
 - **行数与业务时间范围**接在说明后面，写成"132 行 · 2026-03-02 至 2026-11-08"（`profile` 的 `rows` 与 `time_range`；口径见 04-contract §10 `catalog`）；没有时间范围的表（无时间表、派生表、空表）只写行数。事件类表的两端按 4.1 写，时刻按 slot 时区。状态类表的范围写法同 4.1 的区间：有一直延续的段（没有 `to`）写"2026-10-01 起"；按日的表写含端点的"2026-10-01 至 2026-11-19（含）"（`to` 不含，写出来的是前一天）；按时刻的表照写起止。
 - **规模提示**（概况的 `scale`）接在行数后面，只陈述事实：`large` 说行数较多、超过舒适线，这张表上的写入与派生刷新会比小表慢；`beyond_tested` 说行数已超出实测范围，写入、派生刷新与按时刻读可能明显变慢。两者都写出那条界线的行数，取内核自带的两条界线（architecture「容量边界与实测数值」），照 4.1 不加千分位。行数不超过舒适线时什么都不写。
 
-`slot_definition`：JSON 原文，包法见第 5 节；另起一段写 slot 策略（只读）。
+`slot_definition`：JSON 原文，包法见第 5 节；另起一段写 slot 策略（只读）。文档里至少有一张表时，还要写这一句："Dropping a table (drop_tables) takes its records out of current reads; they stay in the history, and it cannot be made a current table again. slot_describe gives each table's record count."
 
 **`record_read`**：第一行写表、slot、schema 版本、显示行数 / 总数。第二行写列名：行首（ID 与 `ver`、实体的键、派生行的分组键）之后各列依次是什么——状态类表先是区间，再是各字段，按行里给出的次序（请求了 `fields` 就是那几列，否则是全部字段）；字段名是受限的值，放在边界外（第 4 节）；没有行时不写这一行。之后每行写完整的 ID、`ver`、各字段的值、标记；各字段的值合在这一行的边界里，按 JSON 写，没有值写 `null`（第 5 节「按行的边界」）；行带 `changed_by` 时末尾写 `last changed by ‹名字›`（名字进不可信边界）。`history_as_of` 读出的行同样先写列名这一行。读外部只读表时，行后另写一句从提供方取了哪段时间（是不是缺省窗口、怎样换一段），以及提供方没给你看的时间段与原因（原因是外来文字，进不可信边界）。
 

@@ -816,6 +816,38 @@ describe("what 05 §6 asks for", () => {
     expect(x.filter((l) => l.includes("source key"))).toHaveLength(1);
   });
 
+  it("catalog table: a table with records says what dropping it does, once; none for none, no profile or linked (05 §6)", () => {
+    const s = sample("catalog_table");
+    const tables = s.result["tables"] as R[];
+    const first = tables[0] as R;
+    const rendered = (change: R) =>
+      renderResult(s.tool, {
+        ...s.result,
+        tables: [{ ...first, ...change }, ...tables.slice(1)],
+      });
+    const line =
+      "  dropping it takes its 3 rows out of current reads; they stay in the history, and it cannot be made a current table again";
+    const shown = rendered({ profile: { rows: 3 } });
+    expect(shown.split("\n").filter((l) => l === line)).toHaveLength(1);
+    expect(rendered({ profile: { rows: 1 } })).toContain(
+      "  dropping it takes its 1 row out of current reads",
+    );
+    expect(rendered({ profile: { rows: 0 } })).not.toContain("dropping it takes");
+    expect(rendered({})).not.toContain("dropping it takes");
+    expect(rendered({ kind: "linked", profile: { rows: 3 } })).not.toContain("dropping it takes");
+  });
+
+  it("catalog schema: one fixed note on dropping a table when the document has tables (05 §6)", () => {
+    const s = sample("catalog_schema");
+    const note =
+      "Dropping a table (drop_tables) takes its records out of current reads; they stay in the history, and it cannot be made a current table again. slot_describe gives each table's record count.";
+    expect(renderResult(s.tool, s.result).split("\n")).toContain(note);
+    const doc = s.result["document"] as R;
+    expect(renderResult(s.tool, { ...s.result, document: { ...doc, tables: [] } })).not.toContain(
+      "Dropping a table",
+    );
+  });
+
   it("a new entity with keys written alike: their own line first, why, and how to put it right", () => {
     const receipts = JSON.parse(
       readFileSync(new URL("./receipts.samples.json", import.meta.url), "utf8"),
@@ -849,7 +881,10 @@ describe("what 05 §6 asks for", () => {
   it("catalog schema: the JSON as written, whole, in one boundary", () => {
     const x = text("catalog_schema").split("\n");
     expect(x[1]).toContain("ledger · schema v1");
-    const json = /^<untrusted-data-([0-9a-f]{16})>(.*)<\/untrusted-data-\1>$/.exec(x[2] ?? "")?.[2];
+    const jsonLine = x.find((l) => l.startsWith("<untrusted-data-"));
+    const json = /^<untrusted-data-([0-9a-f]{16})>(.*)<\/untrusted-data-\1>$/.exec(
+      jsonLine ?? "",
+    )?.[2];
     expect(JSON.parse(json ?? "null")).toEqual(SAMPLES["catalog_schema"]?.result);
   });
 

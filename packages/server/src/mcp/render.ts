@@ -907,6 +907,15 @@ function profileOf(tb: R): Part[] {
 }
 
 /**
+ * What dropping a table does to its records, shared by slot_describe and slot_definition so the
+ * two texts cannot drift apart (05 §6; 03-data-model 07 «Who confirms dropping a table»).
+ */
+const DROP_CONSEQUENCE = t`out of current reads; they stay in the history, and it cannot be made a current table again`;
+
+/** The fixed note slot_definition gives when the schema document has at least one table (05 §6). */
+const DROP_TABLE_NOTE = t`Dropping a table (drop_tables) takes its records ${DROP_CONSEQUENCE}. slot_describe gives each table's record count.`;
+
+/**
  * Who a result is rendered for, as far as its text depends on it: an empty catalog's next step
  * depends on whether the credential sees every slot and may change schemas (05 §9 «slot 清单» 4).
  */
@@ -947,6 +956,7 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
       Array.isArray(r["slots"]),
   );
   if (r["level"] === "schema") {
+    const doc = obj(r["document"]);
     return {
       json: true,
       lead: [
@@ -954,6 +964,7 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
         who?.schema === true
           ? t`${tableOf(r["slot"])} · schema v${count(r["sv"])}: the full schema document and the slot's policy (read-only), as JSON. To change the schema, edit this document and submit it without the tags.`
           : t`${tableOf(r["slot"])} · schema v${count(r["sv"])}: the full schema document and the slot's policy (read-only), as JSON.`,
+        ...(arr(doc["tables"]).length > 0 ? [DROP_TABLE_NOTE] : []),
       ],
     };
   }
@@ -977,6 +988,12 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
       out.push(
         t`${tableOf(tb["table"])} (${kind}) ${stored(String(tb["description"] ?? ""))}${aliasesOf(tb["aliases"])}${ruled}${profileOf(tb)}${linkFactsOf(tb)}`,
       );
+      const rows = obj(tb["profile"])["rows"];
+      if (tb["kind"] !== "linked" && typeof rows === "number" && rows > 0) {
+        out.push(
+          t`  dropping it takes its ${count(rows)} ${rows === 1 ? t`row` : t`rows`} ${DROP_CONSEQUENCE}`,
+        );
+      }
       const key = arr(tb["entity_key"]);
       if (key.length > 0) out.push(t`  entity key: ${join(key.map(fieldOf), t`, `)}`);
       // The source key (05 §6 `slot_list` «来源键»), its fields as the table declares them.
