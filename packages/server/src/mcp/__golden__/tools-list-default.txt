@@ -99,7 +99,7 @@
   {
     "name": "record_lookup",
     "title": "Answer from this user's records (start here)",
-    "description": "Answers a question about this user's records from a few of their words.\nUse for: a number, a total or average over a period, the latest few, asked in the user's words; no table name needed. Not for: the row to change (no `ver` here) → record_read; joins, or its statement changed → record_sql.\nEffect: Read-only.\nReturns: the table, fields and conditions matched by names, aliases and option values (not descriptions or rows); the summary, groups, latest rows and the statements it ran (changed, for record_sql). Several tables tied: none picked, the candidates listed; call again with `about` as one's `slot.table`. None: the closest tables or the slots.",
+    "description": "Answers a question about this user's records from a few of their words.\nUse for: a number, a total or average over a period, the latest few, asked in the user's words; no table name needed. Not for: the row to change (no `ver` here) → record_read; joins, or its statement changed → record_sql.\nEffect: Read-only.\nReturns: the table, fields and conditions matched by names, aliases, option values and recent values (not descriptions); the summary, groups, latest rows and the statements it ran (changed, for record_sql). Several tables tied: none picked, the candidates listed; call again with `about` as one's `slot.table`. None: the closest tables or the slots.",
     "inputSchema": {
       "type": "object",
       "properties": {

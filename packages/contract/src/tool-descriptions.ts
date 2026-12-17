@@ -203,7 +203,7 @@ export const TOOL_DESCRIPTIONS = {
     ],
     effect: "read",
     returns: [
-      "the table, fields and conditions matched by names, aliases and option values (not descriptions or rows); the summary, groups, latest rows and the statements it ran",
+      "the table, fields and conditions matched by names, aliases, option values and recent values (not descriptions); the summary, groups, latest rows and the statements it ran",
       { text: ["(changed, for ", ref("record_sql"), ")"], needs: "record_sql" },
       ". Several tables tied: none picked, the candidates listed; call again with `about` as one's `slot.table`. None: the closest tables or the slots.",
     ],
