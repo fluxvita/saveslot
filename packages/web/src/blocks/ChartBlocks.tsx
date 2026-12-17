@@ -16,7 +16,7 @@ import {
 } from "../i18n.ts";
 import {
   buildEChartsTheme,
-  computeNiceYAxis,
+  computeCartesianYAxis,
   echarts,
   escapeRichText,
   highlightColor,
@@ -539,36 +539,13 @@ function CartesianChartBox({
         return formatValue(raw, xMeta, { compact: true, locale, includeYear });
       });
 
-      const allNums: number[] = [];
-      let maxStackedOrSingle = 0;
-      for (const r of rows) {
-        let stackSum = 0;
-        for (const ys of ySpecs) {
-          const v = r[ys.column];
-          if (v !== null && v !== undefined && v !== "" && !Number.isNaN(Number(v))) {
-            const num = Number(v);
-            allNums.push(num);
-            if (kind === "stacked_bar") stackSum += Math.max(0, num);
-            else maxStackedOrSingle = Math.max(maxStackedOrSingle, Math.abs(num));
-          }
-        }
-        if (kind === "stacked_bar") maxStackedOrSingle = Math.max(maxStackedOrSingle, stackSum);
-      }
-      for (const bn of resolvedBand.rangeNums) {
-        maxStackedOrSingle = Math.max(maxStackedOrSingle, Math.abs(bn));
-      }
-
-      let niceY: { min: number; max: number; interval: number } | null = null;
-      if (isLineOrArea) {
-        const rangeNums = [...allNums, ...resolvedBand.rangeNums];
-        if (rangeNums.length > 0) {
-          niceY = computeNiceYAxis(Math.min(...rangeNums), Math.max(...rangeNums));
-        }
-      }
-
-      const axisMax = Math.max(
-        maxStackedOrSingle,
-        niceY !== null ? Math.max(Math.abs(niceY.max), Math.abs(niceY.min)) : 0,
+      const cartesianKind =
+        kind === "line" || kind === "area" || kind === "stacked_bar" ? kind : "bar";
+      const { niceY, axisMax } = computeCartesianYAxis(
+        cartesianKind,
+        rows,
+        ySpecs.map((ys) => ys.column),
+        resolvedBand.rangeNums,
       );
       const yAxisFmt = makeValueAxisFormatter(axisMax, primaryColMeta, locale);
 

@@ -1,4 +1,4 @@
-/* Artifact Block Renderer Styles — Montra Light + Neutral Charcoal Dark, 390px zero-overflow. */
+/* Artifact Block Renderer Styles — Frameless Dawn Warm Mist (Light + Dark), 390px zero-overflow. */
 
 .num {
   font-variant-numeric: tabular-nums;
@@ -1162,6 +1162,10 @@
 .ss-funnel-val {
   opacity: 0.92;
 }
+[data-theme="dark"] .ss-funnel-bar {
+  color: #15161a;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
 .ss-funnel-zero-wrap {
   display: flex;
   align-items: center;
@@ -1252,7 +1256,10 @@
 }
 .ss-board-card-meta {
   display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
   justify-content: space-between;
+  gap: 3px 8px;
   font-size: 11.5px;
   color: var(--ss-ink-3);
 }
@@ -1349,6 +1356,9 @@
   padding: 0 6px;
   white-space: nowrap;
   overflow: hidden;
+}
+[data-theme="dark"] .ss-span-seg {
+  color: #15161a;
 }
 .ss-span-detail {
   background: var(--ss-row);

@@ -161,6 +161,76 @@ export function computeNiceYAxis(
   };
 }
 
+export interface CartesianYBounds {
+  readonly niceY: { readonly min: number; readonly max: number; readonly interval: number } | null;
+  readonly axisMax: number;
+}
+
+/**
+ * Computes Y-axis range and tick bounds for Cartesian charts (`line`, `area`, `bar`, `stacked_bar`).
+ * For `stacked_bar`, positive and negative values are summed separately per row so stacked bars
+ * never clip above or below when fitting a reference `band`.
+ */
+export function computeCartesianYAxis(
+  kind: "line" | "area" | "bar" | "stacked_bar",
+  rows: readonly QueryRow[],
+  yColumns: readonly string[],
+  bandRangeNums: readonly number[],
+): CartesianYBounds {
+  const isLineOrArea = kind === "line" || kind === "area";
+  const allNums: number[] = [];
+  let maxPositive = 0;
+  let minNegative = 0;
+  let maxAbsValue = 0;
+
+  for (const r of rows) {
+    let posStack = 0;
+    let negStack = 0;
+    for (const col of yColumns) {
+      const v = r[col];
+      if (v !== null && v !== undefined && v !== "" && !Number.isNaN(Number(v))) {
+        const num = Number(v);
+        allNums.push(num);
+        if (kind === "stacked_bar") {
+          if (num >= 0) posStack += num;
+          else negStack += num;
+        } else {
+          maxPositive = Math.max(maxPositive, num);
+          minNegative = Math.min(minNegative, num);
+          maxAbsValue = Math.max(maxAbsValue, Math.abs(num));
+        }
+      }
+    }
+    if (kind === "stacked_bar") {
+      maxPositive = Math.max(maxPositive, posStack);
+      minNegative = Math.min(minNegative, negStack);
+      maxAbsValue = Math.max(maxAbsValue, posStack, Math.abs(negStack));
+    }
+  }
+
+  for (const bn of bandRangeNums) {
+    maxAbsValue = Math.max(maxAbsValue, Math.abs(bn));
+  }
+
+  let niceY: { min: number; max: number; interval: number } | null = null;
+  if (isLineOrArea) {
+    const rangeNums = [...allNums, ...bandRangeNums];
+    if (rangeNums.length > 0) {
+      niceY = computeNiceYAxis(Math.min(...rangeNums), Math.max(...rangeNums));
+    }
+  } else if (bandRangeNums.length > 0) {
+    const barMax = Math.max(0, maxPositive, ...bandRangeNums);
+    const barMin = Math.min(0, minNegative, ...bandRangeNums);
+    niceY = computeNiceYAxis(barMin, barMax);
+  }
+
+  const axisMax = Math.max(
+    maxAbsValue,
+    niceY !== null ? Math.max(Math.abs(niceY.max), Math.abs(niceY.min)) : 0,
+  );
+  return { niceY, axisMax };
+}
+
 export type ResolvedBand =
   | { readonly kind: "none"; readonly rangeNums: readonly number[] }
   | {
