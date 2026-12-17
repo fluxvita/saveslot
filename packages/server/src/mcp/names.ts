@@ -14,6 +14,7 @@ export type ResultKind =
   | "catalog"
   | "query"
   | "sql"
+  | "lookup"
   | "history"
   | "sources"
   | "pending"
@@ -36,6 +37,7 @@ export const RESULT_KIND: Readonly<Record<ToolName, ResultKind>> = {
   slot_definition: "catalog",
   record_read: "query",
   record_sql: "sql",
+  record_lookup: "lookup",
   history_show: "history",
   history_as_of: "history",
   history_changes: "history",

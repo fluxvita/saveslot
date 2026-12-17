@@ -20,6 +20,7 @@ import {
   listConnections,
   logEnd,
   logVerify,
+  lookup,
   NothingKept,
   type NoticeRefs,
   type OpsContext,
@@ -119,8 +120,9 @@ function noticeRefs(operation: Operation, params: Obj, result: unknown): NoticeR
     case "query":
     case "history":
       return { tables: strs([params["table"]]) };
-    // The slots it read, by name: the result's `sv` has each.
-    case "sql": {
+    // The slots it read, by name: the result's `sv` has each (a lookup that answered).
+    case "sql":
+    case "lookup": {
       const sv = field(result, "sv");
       return { slots: sv !== null && typeof sv === "object" ? Object.keys(sv) : [] };
     }
@@ -634,6 +636,7 @@ export const READ_ONLY_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "query",
   "history",
   "sql",
+  "lookup",
   "pending",
   "policy.get",
   // Not channels.list nor channels.tables: they are mostly a call to the provider of linked
@@ -763,6 +766,12 @@ export async function runOperation(o: {
             ...(fit !== undefined ? { fit } : {}),
             // A statement the database refused: its SQLSTATE in the service's warnings, never the
             // database's text (it can quote the statement's values).
+            onDatabaseError: (e) => o.warn("sql_database_error", { code: sqlStateOf(e) ?? "" }),
+            ...(o.tenant.linked !== undefined ? { linked: o.tenant.linked } : {}),
+          });
+        case "lookup":
+          return lookup(store, ctx, params, {
+            ...(fit !== undefined ? { fit } : {}),
             onDatabaseError: (e) => o.warn("sql_database_error", { code: sqlStateOf(e) ?? "" }),
             ...(o.tenant.linked !== undefined ? { linked: o.tenant.linked } : {}),
           });

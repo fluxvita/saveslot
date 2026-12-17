@@ -22,6 +22,7 @@ export const TOOL_NAMES = [
   "slot_list",
   "slot_describe",
   "slot_definition",
+  "record_lookup",
   "record_read",
   "record_sql",
   "history_show",
@@ -62,6 +63,7 @@ export const TOOL_SCOPES: Readonly<Record<ToolName, readonly Scope[]>> = {
   slot_list: ["saveslot.read"],
   slot_describe: ["saveslot.read"],
   slot_definition: ["saveslot.read"],
+  record_lookup: ["saveslot.read"],
   record_read: ["saveslot.read"],
   record_sql: ["saveslot.read"],
   history_show: ["saveslot.read"],
@@ -299,6 +301,10 @@ export const AGENT_RULES = {
     lead: "Tools:",
     entries: [
       {
+        text: ["numbers, totals, the latest → ", ref("record_lookup", "answering from my records")],
+        needs: "record_lookup",
+      },
+      {
         text: [
           "which tables → ",
           ref("slot_list", "seeing my slots"),
@@ -312,33 +318,33 @@ export const AGENT_RULES = {
         needs: "record_read",
       },
       {
-        text: ["totals, joins, time windows → ", ref("record_sql", "querying my records")],
+        text: ["joins, time windows → ", ref("record_sql", "querying my records")],
         needs: "record_sql",
       },
       {
         text: [
-          "how a value came to be, by whom → ",
+          "how a value came, by whom → ",
           ref("history_show", "looking at a record's history"),
         ],
         needs: "history_show",
       },
       {
         text: [
-          "as recorded at a past point → ",
+          "as recorded back then → ",
           ref("history_as_of", "reading my records as they were then"),
         ],
         needs: "history_as_of",
       },
       {
         text: [
-          "what changed over a period → ",
+          "changes over a period → ",
           ref("history_changes", "listing what changed in my records"),
         ],
         needs: "history_changes",
       },
       {
         text: [
-          "the user's words, files → ",
+          "their words, files → ",
           ref("source_find", "finding what I said and the files I gave"),
           ", ",
           ref("source_get", "reading one of them in full"),

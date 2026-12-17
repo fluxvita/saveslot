@@ -464,6 +464,31 @@ describe("metrics and grading", () => {
     expect(jReadHit.reachedRightReadTarget).toBe(true);
     expect(jReadHit.spuriousWrite).toBe(false);
 
+    // A lookup reached the table its answer names; an ambiguous one reached none.
+    const lookupOf = (contractResult: Record<string, unknown>): RecordedToolCall[] => [
+      {
+        tool: "record_lookup",
+        arguments: { about: "spending" },
+        isError: false,
+        contractResult,
+        text: "",
+      },
+    ];
+    const jLookupHit = judgeCaseRun(
+      profile,
+      readCase,
+      lookupOf({ status: "answered", table: "ledger.expenses" }),
+    );
+    expect(jLookupHit.calledRead).toBe(true);
+    expect(jLookupHit.reachedRightReadTarget).toBe(true);
+    const jLookupTie = judgeCaseRun(
+      profile,
+      readCase,
+      lookupOf({ status: "ambiguous", candidates: [{ table: "ledger.expenses" }] }),
+    );
+    expect(jLookupTie.calledRead).toBe(true);
+    expect(jLookupTie.reachedRightReadTarget).toBe(false);
+
     // Write right table successfully.
     const writeHit: RecordedToolCall[] = [
       {

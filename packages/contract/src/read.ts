@@ -1,5 +1,6 @@
 // Read operations (docs/zh-CN/spec/04-contract-types.md §4): the row of a read result (§4.1),
-// `catalog` (§4.2), `query` (§4.3), `sql` (§4.4), `history` (§4.5) and `sources` (§4.6).
+// `catalog` (§4.2), `query` (§4.3), `sql` (§4.4), `history` (§4.5), `sources` (§4.6) and
+// `lookup` (§4.10).
 
 import type {
   CompiledPrecision,
@@ -390,6 +391,106 @@ export interface SqlResult extends CommonResult {
   /** The linked tables it references, one each. */
   linked?: LinkedRead[];
 }
+
+// ---------------------------------------------------------------------------------------------
+// §4.10 `lookup`
+
+/** The units of `LookupParams.group_by`. */
+export const LOOKUP_GROUP_BY = ["day", "week", "month", "year"] as const;
+
+/** 04-contract-types §4.10 `LookupParams`. */
+export interface LookupParams extends CommonParams {
+  /** What is wanted, a few words in the user's own words; or `slot.table`. 1–200 characters after NFC. */
+  about: string;
+  /** The period, one of the forms of 04-contract §10 `lookup`; absent: all. */
+  period?: string;
+  group_by?: (typeof LOOKUP_GROUP_BY)[number];
+  /** How many latest rows: default 5, 0–50; 0 gives none. */
+  rows?: number;
+}
+
+/** 04-contract-types §4.10 `LookupMatched`: what a word of `about` matched. */
+export interface LookupMatched {
+  term: UntrustedText;
+  kind: "slot" | "table" | "table_alias" | "field" | "field_alias" | "enum_value";
+  /** The full name `slot.table`. */
+  table: TableName;
+  /** For `field`, `field_alias`, `enum_value`. */
+  field?: FieldName;
+  /** For `enum_value`: the value that matched. */
+  value?: UntrustedText;
+}
+
+/** 04-contract-types §4.10 `LookupQuery`: a statement `sql` takes as it is. */
+export interface LookupQuery {
+  sql: string;
+  params: Array<string | number | boolean | null>;
+}
+
+/** 04-contract-types §4.10 `LookupFieldSummary`: decimal text; none when no value is in the period. */
+export interface LookupFieldSummary {
+  field: FieldName;
+  unit?: string;
+  sum?: string;
+  avg?: string;
+  min?: string;
+  max?: string;
+}
+
+/** 04-contract-types §4.10 `LookupAnswered`. */
+export interface LookupAnswered extends CommonResult {
+  status: "answered";
+  /** The full name `slot.table`. */
+  table: TableName;
+  time:
+    | { type: "none" }
+    | { type: "event"; field: FieldName }
+    | { type: "state"; granularity: Granularity }
+    | { type: "derived" };
+  fields: FieldName[];
+  filters: Array<{ field: FieldName; values: UntrustedText[] }>;
+  matched: LookupMatched[];
+  period?: { from: DateStr; to: DateStr; timezone: string; applied: boolean };
+  /** On a state table, `count` is of segments and there are no `fields`. */
+  summary: { count: number; fields?: LookupFieldSummary[] };
+  groups?: Array<{ from: DateStr; count: number; fields?: LookupFieldSummary[] }>;
+  /** Untrusted as a whole. Absent when `rows` is 0. */
+  rows?: { columns: SqlResult["columns"]; rows: SqlResult["rows"] };
+  latest?: DateStr | Instant;
+  sv: Record<SlotName, Sv>;
+  marks_summary?: SqlResult["marks_summary"];
+  /** From a linked table: as `sql`'s, the stretch asked of its provider and what it filtered out. */
+  linked?: LinkedRead[];
+  /** The statements that ran, each giving to `sql` as it is the same summary, groups, rows and `latest`. */
+  queries: { summary: LookupQuery; groups?: LookupQuery; rows?: LookupQuery; latest?: LookupQuery };
+}
+
+/** 04-contract-types §4.10 `LookupCandidate`. */
+export interface LookupCandidate {
+  table: TableName;
+  description: UntrustedText;
+  matched: LookupMatched[];
+}
+
+/** 04-contract-types §4.10 `LookupAmbiguous`. */
+export interface LookupAmbiguous extends CommonResult {
+  status: "ambiguous";
+  /** At most 5, by full name. */
+  candidates: LookupCandidate[];
+}
+
+/** 04-contract-types §4.10 `LookupNoMatch`. */
+export interface LookupNoMatch extends CommonResult {
+  status: "no_match";
+  /** At most 3. */
+  closest: LookupCandidate[];
+  /** When `closest` is empty: at most 10 slots by name. */
+  slots?: Array<{ slot: SlotName; description?: UntrustedText; tables: TableName[] }>;
+  slots_omitted?: number;
+}
+
+/** 04-contract-types §4.10 `LookupResult`. */
+export type LookupResult = LookupAnswered | LookupAmbiguous | LookupNoMatch;
 
 // ---------------------------------------------------------------------------------------------
 // §4.5 `history`

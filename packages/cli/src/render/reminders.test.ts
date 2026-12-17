@@ -54,6 +54,12 @@ const WARNINGS: Record<Warning["code"], Warning> = {
   ver_fallback: { code: "ver_fallback", op: 0, ver: VER, read: ID("rd") } as Warning,
   sv_fallback: { code: "sv_fallback", sv: 3, from_write: 41 } as Warning,
   item_ver_fallback: { code: "item_ver_fallback", item_ver: ID("iv") } as Warning,
+  period_not_applied: { code: "period_not_applied", table: "sleep.notes" } as Warning,
+  group_by_unavailable: {
+    code: "group_by_unavailable",
+    table: "health.workouts",
+    field: "started",
+  } as Warning,
   renamed: { code: "renamed", op: 0, table: "health.runs", from: "km", to: "distance" } as Warning,
   multi_segment_unmapped: {
     code: "multi_segment_unmapped",

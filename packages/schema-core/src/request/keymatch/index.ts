@@ -117,10 +117,23 @@ export function nfkc(cps: readonly number[]): number[] {
   return out;
 }
 
+/** Steps ① and ② of N(s): NFKC, then simple case folding; as code points, White_Space kept. */
+function foldCaseCodePoints(s: string): number[] {
+  return nfkc([...s].map((c) => c.codePointAt(0) as number)).map((cp) => fold.get(cp) ?? cp);
+}
+
+/**
+ * Steps ① and ② of N(s) as a string: NFKC, then simple case folding, on ./data.ts's Unicode
+ * version; White_Space is kept, for callers that split the text into words themselves (`lookup`,
+ * 04-contract §10).
+ */
+export function foldCase(s: string): string {
+  return String.fromCodePoint(...foldCaseCodePoints(s));
+}
+
 /** N(s): NFKC, simple case folding, White_Space removed; as code points. */
 export function foldKey(s: string): number[] {
-  const cps = nfkc([...s].map((c) => c.codePointAt(0) as number));
-  return cps.map((cp) => fold.get(cp) ?? cp).filter((cp) => !space.has(cp));
+  return foldCaseCodePoints(s).filter((cp) => !space.has(cp));
 }
 
 /** Levenshtein distance over code points: insert, delete, substitute 1 each; no transposition. */

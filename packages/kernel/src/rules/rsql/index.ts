@@ -33,7 +33,7 @@ export {
 } from "./evaluate.ts";
 export type { CallDate, NowStep, TimeOperand } from "./ir.ts";
 export { isLinkedView, linkedRuleTable, linkedRuleTables } from "./linked-rule.ts";
-export { isRsqlLoaded, loadRsql } from "./load.ts";
+export { isRsqlLoaded, loadRsql, rsqlParser } from "./load.ts";
 export {
   checkSql,
   readSql,

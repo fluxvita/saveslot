@@ -562,6 +562,9 @@ const WARNINGS = textsBy<Warning["code"]>({
     t`a query's aggregate matches a derived table, or recurs in other Artifacts of the slot: a derived table can hold it`,
   insight_literal_number: () =>
     t`an insight's body has a number outside {{…}}: refer to it as {{query.column}} instead`,
+  period_not_applied: () => t`the table has no date, so the period was not applied`,
+  group_by_unavailable: () =>
+    t`the table cannot be grouped by period in this version: only the summary is given`,
 });
 
 /** Where a fallback version came from (04-contract-types §7 `FallbackOrigin`). */
@@ -651,6 +654,11 @@ function warningDetail(w: R): Part[] | undefined {
       ? t`${where}${from} does not exist in its time zone (the clock skips it); taken as ${to}`
       : t`${where}${from} occurs twice in its time zone (the clock goes back); the earlier was taken: ${to}`;
   }
+  // 05 §4.3: `sleep.notes has no date, so the period was not applied: all of it is given`.
+  if (c === "period_not_applied" && w["table"] !== undefined)
+    return t`${tableOf(w["table"])} has no date, so the period was not applied: all of it is given`;
+  if (c === "group_by_unavailable" && w["table"] !== undefined)
+    return t`${tableOf(w["table"])} cannot be grouped by period in this version: only the summary is given`;
   if (c === "time_truncated") {
     return t`${untrusted(String(w["param"] ?? ""))}: the table records by day; ${timeOf(w["from"])} was taken as ${timeOf(w["to"])}`;
   }
@@ -1032,7 +1040,7 @@ function oneEntity(rows: readonly unknown[]): unknown {
  * asked of its provider, whether it was the default window, and what the provider filtered out for
  * this caller, its reason as outside text.
  */
-function linkedOf(x: unknown, of: "query" | "sql" = "query"): Line[] {
+function linkedOf(x: unknown, of: "query" | "sql" | "lookup" = "query"): Line[] {
   if (!isObj(x)) return [];
   const range = obj(x["range"]);
   // sql (05 §6 `record_sql`): which table, and another range asked after its name; fetched
@@ -1041,7 +1049,9 @@ function linkedOf(x: unknown, of: "query" | "sql" = "query"): Line[] {
   const another =
     of === "sql"
       ? t`add FOR VALID_TIME FROM … TO … after the table's name`
-      : t`pass valid_from and valid_to`;
+      : of === "lookup"
+        ? t`give period`
+        : t`pass valid_from and valid_to`;
   const asked =
     x["whole"] === true
       ? t`all of it, with no time range (fetched whole for a derived table computed from it)`
@@ -1273,6 +1283,172 @@ function sql(r: R, now: Date): Table {
         : []),
       ...remindersOf(r, now),
     ],
+  };
+}
+
+// --- saveslot_lookup (05 §6) ----------------------------------------------------------------------
+
+/** A decimal the service computed; untrusted when it is not one. */
+const decOf = (x: unknown): Part => as(String(x ?? ""), num);
+
+/** What a word matched: "food → category = food", "spending → a table alias". */
+function matchOf(m: R): Part[] {
+  const term = untrusted(String(m["term"] ?? ""));
+  switch (m["kind"]) {
+    case "table":
+      return t`${term} → the table name`;
+    case "table_alias":
+      return t`${term} → a table alias`;
+    case "slot":
+      return t`${term} → the slot name`;
+    case "field":
+      return t`${term} → the field ${fieldOf(m["field"])}`;
+    case "field_alias":
+      return t`${term} → an alias of ${fieldOf(m["field"])}`;
+    case "enum_value":
+      return t`${term} → ${fieldOf(m["field"])} = ${untrusted(String(m["value"] ?? ""))}`;
+    default:
+      return [term];
+  }
+}
+
+const matchedOf = (xs: unknown): Part[] => join(arr(xs).map(obj).map(matchOf), t`; `);
+
+/** "3 rows · duration total 165 min · average 55 min · lowest 40 min · highest 70 min". */
+function summaryOf(s: R, state: boolean): Part[] {
+  const n = int(s["count"]) ?? 0;
+  const head = state
+    ? t`${num(n)} ${n === 1 ? t`segment` : t`segments`}`
+    : t`${num(n)} ${n === 1 ? t`row` : t`rows`}`;
+  const parts: Part[][] = [head];
+  for (const f of arr(s["fields"]).map(obj)) {
+    const unit = str(f["unit"]);
+    const u = unit !== undefined ? t` ${untrusted(unit)}` : [];
+    for (const [k, label] of [
+      ["sum", () => t`total`],
+      ["avg", () => t`average`],
+      ["min", () => t`lowest`],
+      ["max", () => t`highest`],
+    ] as const) {
+      if (f[k] === undefined) continue;
+      parts.push(
+        k === "sum"
+          ? t`${fieldOf(f["field"])} ${label()} ${decOf(f[k])}${u}`
+          : t`${label()} ${decOf(f[k])}${u}`,
+      );
+    }
+  }
+  return join(parts, t` · `);
+}
+
+/** A candidate table: its name, description, the words that matched, and how to call again. */
+const candidateOf = (c: R): Line =>
+  t`${tableOf(c["table"])}: ${untrusted(String(c["description"] ?? ""))}${
+    arr(c["matched"]).length > 0 ? t` (matched: ${matchedOf(c["matched"])})` : []
+  } · about: "${tableOf(c["table"])}"`;
+
+/**
+ * A statement that ran, and its parameters, both inside the boundary: the statement holds names a
+ * renderer cannot tell from words put in its place.
+ */
+const statementOf = (label: string, q: unknown): Line[] => {
+  const x = obj(q);
+  if (typeof x["sql"] !== "string") return [];
+  return [
+    t`${label === "summary" ? t`SQL (summary)` : label === "groups" ? t`SQL (groups)` : label === "rows" ? t`SQL (rows)` : t`SQL (latest)`}: ${untrusted(x["sql"])}`,
+    t`Parameters: ${untrusted(JSON.stringify(arr(x["params"])))}`,
+  ];
+};
+
+/**
+ * `saveslot_lookup` (05 §6): by `status`, none of them an error. Answered: the table and the
+ * period, the words matched, the summary, the groups, the latest rows (as `saveslot_sql`'s table),
+ * then the statements that ran.
+ */
+function lookup(r: R, now: Date): Line[] | Table {
+  if (r["status"] === "ambiguous") {
+    return [
+      t`More than one table matched; call again with \`about\` as one of them:`,
+      ...arr(r["candidates"]).map(obj).map(candidateOf),
+      ...remindersOf(r, now),
+    ];
+  }
+  if (r["status"] === "no_match") {
+    const closest = arr(r["closest"]).map(obj);
+    const slots = arr(r["slots"]).map(obj);
+    const omitted = int(r["slots_omitted"]);
+    return [
+      t`No table matched.`,
+      ...(closest.length > 0
+        ? [t`Closest:`, ...closest.map(candidateOf)]
+        : [
+            t`This user's slots:`,
+            ...slots.map(
+              (s) =>
+                t`${tableOf(s["slot"])}${
+                  s["description"] !== undefined ? t` (${untrusted(String(s["description"]))})` : []
+                }: ${join(arr(s["tables"]).map(tableOf), t`, `)}`,
+            ),
+            ...(omitted !== undefined && omitted > 0 ? [t`${num(omitted)} more slots`] : []),
+          ]),
+      ...remindersOf(r, now),
+    ];
+  }
+  need(r["status"] === "answered" && isObj(r["summary"]) && isObj(r["queries"]));
+  const p = obj(r["period"]);
+  const when = isObj(r["period"])
+    ? t`${timeOf(p["from"])} to ${timeOf(p["to"])} (${untrusted(String(p["timezone"] ?? ""))})${
+        p["applied"] === false ? t`, not applied` : []
+      }`
+    : t`all of it`;
+  const state = obj(r["time"])["type"] === "state";
+  const summary = obj(r["summary"]);
+  const n = int(summary["count"]) ?? 0;
+  const lead: Line[] = [t`${tableOf(r["table"])} · ${when}`];
+  if (arr(r["matched"]).length > 0) lead.push(t`Matched: ${matchedOf(r["matched"])}`);
+  lead.push(...sqlMarksOf(r["marks_summary"]));
+  if (n === 0) {
+    lead.push(
+      r["latest"] !== undefined
+        ? t`No records in this period; the latest one is ${timeOf(r["latest"])}.`
+        : t`No records.`,
+    );
+  } else lead.push(summaryOf(summary, state));
+  const groups = arr(r["groups"]).map(obj);
+  if (groups.length > 0) {
+    lead.push(t`By period:`);
+    for (const g of groups) lead.push(t`${timeOf(g["from"])}: ${summaryOf(g, false)}`);
+  }
+  lead.push(...arr(r["linked"]).flatMap((x) => linkedOf(x, "lookup")));
+  const q = obj(r["queries"]);
+  const tail: Line[] = [
+    ...statementOf("summary", q["summary"]),
+    ...statementOf("groups", q["groups"]),
+    ...statementOf("rows", q["rows"]),
+    ...statementOf("latest", q["latest"]),
+    t`Changed, a statement goes to record_sql to ask further.`,
+    ...remindersOf(r, now),
+  ];
+  const rows = obj(r["rows"]);
+  if (!Array.isArray(rows["rows"]) || !Array.isArray(rows["columns"])) return [...lead, ...tail];
+  const columns = arr(rows["columns"]).map(obj);
+  const list = arr(rows["rows"]);
+  need(list.every((x) => Array.isArray(x) && x.length === columns.length));
+  const cut = isObj(r["truncated"]);
+  lead.push(
+    cut
+      ? t`Latest ${num(list.length)} rows (fewer shown to fit):`
+      : t`Latest ${num(list.length)} rows:`,
+  );
+  return {
+    table: true,
+    lead,
+    header: columns.map((c) => {
+      const unit = str(c["unit"]);
+      return unit !== undefined ? `${String(c["name"])} (${unit})` : String(c["name"]);
+    }),
+    rows: list as readonly (readonly unknown[])[],
+    tail,
   };
 }
 
@@ -3632,6 +3808,7 @@ const RENDER: ReadonlyMap<ResultKind, Renderer> = new Map<ResultKind, Renderer>(
   ["catalog", catalog],
   ["query", query],
   ["sql", sql],
+  ["lookup", lookup],
   ["history", history],
   ["sources", sources],
   ["pending", pending],

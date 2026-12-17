@@ -86,6 +86,7 @@ export const httpDriver =
       query: { method: "POST", path: "/v1/query", body: true },
       history: { method: "POST", path: "/v1/history", body: true },
       sql: { method: "POST", path: "/v1/sql", body: true },
+      lookup: { method: "POST", path: "/v1/lookup", body: true },
       pending: { method: "GET", path: id !== undefined ? `/v1/pending/${id}` : "/v1/pending" },
       sources: {
         method: "GET",

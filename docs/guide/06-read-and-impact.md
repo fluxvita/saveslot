@@ -14,13 +14,14 @@ The examples continue with the same ledger.
 
 On the read side, saveslot's role is **supplying data**: letting the agent see clearly what data there is, query out the result it wants, and fetch it cheaply. It does not guess the agent's intent, and it does not pick "the data relevant to the task" for the agent.
 
-There are five read operations:
+There are six read operations:
 
 | Operation | What it answers |
 |---|---|
 | `catalog` | Which slots, tables and fields there are, and what the units are |
 | `query` | The rows of a table that match a condition |
 | `sql` | Complex queries such as joins and aggregations |
+| `lookup` | A question in the user's own words: finds the table and gives the summary, the latest rows and the SQL it ran (from 0.5.0) |
 | `history` | How a row became what it is now; what it was at some moment in the past |
 | `sources` | What the original words were; what data they produced |
 
@@ -114,6 +115,14 @@ Three reasons:
 3. **A write is "proposing a change", not "changing the table directly".** It may take effect, may become a candidate, may go to awaiting confirmation. A table can be changed only by `apply`. The semantics of a SQL write is to change directly, the opposite of this model.
 
 Reads do not have these problems: a read does not change state, and only needs to be safe and deterministic.
+
+### The answer in one call: `lookup`
+
+Most of the time an agent wants the answer to a question such as "how much did I spend on food this month" or "how have I been sleeping lately". Going through the catalog, a query and SQL takes several calls, and is easy to get wrong. `lookup` makes it one call: the agent puts a few of the user's words in `about` and the period in `period` (fixed forms such as `this month`, `last 14 days`, `2026-11`, read in the user's time zone), and saveslot finds one table and gives the count and the sum, average, minimum and maximum of its numeric fields, optionally grouped by day, week, month or year, with the latest few rows.
+
+- **It does not guess**: it matches words only against table names, field names, aliases and option values; it reads no descriptions and runs no model, and the same data and parameters always give the same result. At least one word has to match a table name, a table alias or an option value; a field name alone does not count. It answers only when exactly one table matches best; when several tie, it lists them and asks the agent to call again with `slot.table`; when nothing matches, it lists the closest tables or the slots this user has.
+- **It says what it used**: the result says which table, which fields and which conditions it used, which two dates the period became, and the SQL it ran. To change one thing and ask again, hand that SQL to `sql`.
+- It runs on the path of `sql`: the visible range, the allowlist, the time limit and the read record are those of `sql`; each statement it runs is recorded as `sql` records it, and the user's words are not recorded. A linked table is read as `sql` reads one: the period becomes its `FOR VALID_TIME FROM … TO …`, and without one its default window is read and said.
 
 ## 5. History: `history`
 

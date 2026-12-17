@@ -1,22 +1,32 @@
 // The length of the tool list (05-surfaces «Tool descriptions»: "Budget"): counted as the compact
 // JSON of `{name, description, input_schema}` with o200k_base, at most 6,570 tokens for the scopes
-// the command line issues by default (read, write, schema) and 8,150 for every scope (the OAuth
-// default when authorization asks for none), the six Artifact tools within it at most 1,000 of
-// their own; and each tool within its own cap: its size once its text was settled, plus 10%. A
-// tool's size is the largest any credential is given, and the list's the largest with a provider
-// of linked tables configured or not. When what must be said goes over, something else is
-// compressed: the caps are not raised (05 §9).
+// the command line issues by default (read, write, schema), 6,870 with a provider of linked tables,
+// and 8,150 for every scope (the OAuth default when authorization asks for none), the six Artifact
+// tools within it at most 1,000 of their own, each of the three grown by `record_lookup`'s settled
+// size; and each tool within its own cap: its size once its text was settled, plus 10%. A tool's
+// size is the largest any credential is given, and the list's the largest with a provider of
+// linked tables configured or not. When what must be said goes over, something else is
+// compressed. The three caps were each grown by `record_lookup`'s 363 tokens, a revision of the
+// agent interface decision §8 recorded there (05 §9): one new tool, not existing text grown
+// longer, so it is not compressed out of the other tools.
 
 import type { Principal, Scope } from "@fluxvita/saveslot-service";
 import { encode } from "gpt-tokenizer/encoding/o200k_base";
 import { expect, describe as group, it } from "vitest";
 import { describe, type ToolName, toolsFor } from "./tools.ts";
 
-/** The most for the default scopes of the command line, and for every scope (05 §9). */
-const DEFAULT_MAX = 6_570;
+/**
+ * `record_lookup`'s size when its text was settled, with a provider of linked tables configured (354
+ * without one; the larger is taken): 0.5.0 adds it, and each of the three caps grows by it (05 §9
+ * Budget). Not existing text grown longer: one new tool, which saves calls in a read.
+ */
+const LOOKUP = 363;
+/** The most for the default scopes of the command line (05 §9). */
+const DEFAULT_MAX = 6_570 + LOOKUP;
 /** The default scopes where a provider of linked tables adds its two channel tools. */
-const DEFAULT_LINKED_MAX = 6_870;
-const EVERY_MAX = 8_150;
+const DEFAULT_LINKED_MAX = 6_870 + LOOKUP;
+/** Every scope, the OAuth default when authorization asks for none (05 §9). */
+const EVERY_MAX = 8_150 + LOOKUP;
 /** The six Artifact tools together, with every scope (05 §9 «Budget» of the Artifact tools). */
 const ARTIFACT_MAX = 1_000;
 
@@ -25,6 +35,7 @@ const SETTLED: Record<ToolName, number> = {
   slot_list: 187,
   slot_describe: 170,
   slot_definition: 161,
+  record_lookup: LOOKUP,
   record_read: 571,
   record_sql: 302,
   history_show: 300,
