@@ -10,6 +10,7 @@ import { build, FILES, readFiles, render } from "../../../../../scripts/gen-keym
 import {
   distance,
   distanceWithin,
+  foldCase,
   foldKey,
   matchFolded,
   matchKey,
@@ -224,5 +225,28 @@ describe("keys of several fields", () => {
       distance: 1,
     });
     expect(matchKey([t("q4 推广", "Q4推广"), t("房贷", "房租")])).toBeUndefined();
+  });
+});
+
+// foldCase: steps ① and ② alone, White_Space kept (what `lookup` splits into words).
+describe("foldCase", () => {
+  it("NFKC first: full-width and the ligature fi", () => {
+    expect(foldCase("\uFF21")).toBe("a");
+    expect(foldCase("\uFB01")).toBe("fi");
+  });
+  it("simple case folding: final sigma to sigma", () => {
+    expect(foldCase("\u03C2")).toBe("\u03C3");
+  });
+  it("Cherokee folds to its capitals, which stay", () => {
+    expect(foldCase("\uAB70")).toBe("\u13A0");
+    expect(foldCase("\u13A0")).toBe("\u13A0");
+  });
+  it("only simple mappings: \u0130 and \u00DF stay as they are", () => {
+    expect(foldCase("\u0130")).toBe("\u0130");
+    expect(foldCase("\u00DF")).toBe("\u00DF");
+  });
+  it("White_Space kept, unlike foldKey", () => {
+    expect(foldCase("A b")).toBe("a b");
+    expect(str(foldKey("A b"))).toBe("ab");
   });
 });
