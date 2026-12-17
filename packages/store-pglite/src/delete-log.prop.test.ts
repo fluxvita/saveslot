@@ -3718,6 +3718,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     // The counts are of the random examples only: what the fixed samples above counted is cleared.
     for (const k of Object.keys(seen)) seen[k as keyof typeof seen] = 0;
     for (const k of Object.keys(refused)) delete refused[k];
+    const replayedBefore = asGivenSeen.replayed;
     try {
       await fc.assert(
         fc.asyncProperty(
@@ -3781,9 +3782,18 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       }).toEqual({ short: [], seed: SEED, counts });
     }
     // Rows pending deletions touch whose replay answers, held by the shared as-given check to that
-    // replay (its state as given, its records as the write path judges on them).
-    expect({ replayChecked: asGivenSeen.replayed > 0, counts }).toEqual({
+    // replay (its state as given, its records as the write path judges on them), by the random
+    // examples. At the default seed and 60 runs they reach 2 such checks on the state table and 6
+    // on the event table; below 2 and 4 the samples no longer reach those rows: pick another seed
+    // for the default (PROP_SEED) or widen the generator. Other seeds may reach none on one table
+    // (2718, 101 and 909 do), so they are not held to a floor.
+    const checked = asGivenSeen.replayed - replayedBefore;
+    const least = SEED === 20261127 && RUNS >= 60 ? (isState ? 2 : 4) : 0;
+    expect({ replayChecked: checked >= least, checked, least, seed: SEED, counts }).toEqual({
       replayChecked: true,
+      checked,
+      least,
+      seed: SEED,
       counts,
     });
     // An interval's own source deleted, a revoke's among them (state tables have intervals): at the
