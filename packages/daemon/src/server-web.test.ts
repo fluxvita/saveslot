@@ -862,6 +862,14 @@ describe("the web viewer's routes, server mode", () => {
       expect(await target(`//${VIEWER_HOST}:99999/web/session`, VIEWER_HOST)).toBe(404);
       expect(await target("//evil.example/", SERVICE_HOST)).toBe(404);
       expect(await target(`//${VIEWER_HOST}/web/session`, VIEWER_HOST)).toBe(404);
+      // Paths whose tail a handler would match if it read the target again by itself: each is
+      // still not found, never `/mcp`, `/v1/…` or `/oauth/…` (and the checks only those paths get).
+      for (const t of [
+        "//evil.example/mcp",
+        "//evil.example/v1/slots",
+        "//evil.example/oauth/authorize",
+      ])
+        expect(await target(t, SERVICE_HOST), t).toBe(404);
       // Asterisk form, only for OPTIONS.
       expect(await target("*", SERVICE_HOST)).toBe(400);
       expect(
