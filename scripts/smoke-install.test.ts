@@ -21,6 +21,8 @@ import {
   publishedRangeProblems,
   REPOSITORY,
   releaseProblems,
+  VERSION_CONSTANTS,
+  versionWrittenIn,
   viewerProblems,
 } from "./smoke-install.ts";
 
@@ -108,9 +110,44 @@ describe("release set", () => {
     )
       .split("\0")
       .filter((f) => f !== "");
-    const named = files.filter((f) => readFileSync(join(REPO, f), "utf8").includes(`"${version}"`));
+    const named = versionWrittenIn(
+      files.map((path) => ({ path, text: readFileSync(join(REPO, path), "utf8") })),
+      version,
+    );
     // Read it from the package's package.json (as daemonVersion() does) instead.
     expect(named).toEqual([]);
+  });
+
+  it("the current version written down is named, but for a constant listed with its reason, and only there", () => {
+    const files = [
+      {
+        path: "packages/service/src/web-sessions.ts",
+        text: 'export const T = { since: "9.8.0" };',
+      },
+      { path: "packages/cli/src/a.test.ts", text: 'expect(v).toBe("9.8.0");' },
+      // The listed name, in another file.
+      { path: "packages/service/src/other.ts", text: 'const since = "9.8.0";' },
+      // Another constant in the listed file.
+      { path: "packages/service/src/web-sessions.ts", text: 'since: "9.8.0", version: "9.8.0"' },
+      // The version as a part of another: not it.
+      { path: "packages/cli/src/b.test.ts", text: 'expect(v).toBe("9.8.0-rc.1");' },
+    ];
+    expect(versionWrittenIn(files, "9.8.0")).toEqual([
+      "packages/cli/src/a.test.ts",
+      "packages/service/src/other.ts",
+      "packages/service/src/web-sessions.ts",
+    ]);
+    // With no list, the listed constant is named too.
+    expect(versionWrittenIn(files.slice(0, 1), "9.8.0", [])).toEqual([
+      "packages/service/src/web-sessions.ts",
+    ]);
+    // Each listed constant says why, and is there to be passed over.
+    for (const c of VERSION_CONSTANTS) {
+      expect(c.why.length, c.file).toBeGreaterThan(20);
+      expect(readFileSync(join(REPO, c.file), "utf8"), c.file).toMatch(
+        new RegExp(`\\b${c.name}\\s*[:=]\\s*"\\d+\\.\\d+\\.\\d+"`),
+      );
+    }
   });
 
   it("passes a published entry and internal package in one fixed group", () => {
