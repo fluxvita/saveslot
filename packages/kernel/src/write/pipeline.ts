@@ -208,6 +208,7 @@ import { type Referrer, referrersOf } from "./referrers.ts";
 import { givenItems, refProblems, type StoredTargets, tableInRange } from "./refs.ts";
 import { findWriteRequest, requestKeyOf } from "./request-key.ts";
 import { exemptions, readRowRecords } from "./row-as-given.ts";
+import { pendingRowEvents, rowRecords } from "./row-replay.ts";
 import { evidenceSource, placeEvidence } from "./sources.ts";
 import { recordsInShape } from "./switched.ts";
 
@@ -400,6 +401,11 @@ export interface RowWork {
    * than its own block's (07-scope-v1 §3.4 case (2)).
    */
   readonly rejudged?: boolean;
+  /**
+   * Pending deletions touch the row and their replay takes it as input (`pendingRowEvents`): case
+   * (2) then turns on whether that replay answers.
+   */
+  readonly pending?: true;
 }
 
 /** The entry groups of an item (09 §5.8), and those each kind of item event gives whole. */
@@ -1397,6 +1403,20 @@ async function existsWithoutPending(tx: ReadTx, ctx: RowContext): Promise<boolea
 }
 
 /**
+ * Whether 07-scope-v1 §3.4 case (2) holds on the row as loaded (`work`): a restatement gave an item a
+ * status or an interval other than its own block's, except where pending deletions touch the row and
+ * their replay answers (`rowRecords`), where the replay's records are held to the source table
+ * instead. The replay is run here only, and only once the row is otherwise refused.
+ */
+async function caseTwo(tx: ReadTx, work: RowWork, id: string): Promise<boolean> {
+  if (work.pending === true && work.rejudged === true) {
+    const replayed = await rowRecords(tx, work.ctx, id, work.events);
+    if (replayed !== undefined) return rejudgedOnRow(tx, id, replayed.records);
+  }
+  return work.rejudged ?? (await rejudgedOnRow(tx, id, work.state.records));
+}
+
+/**
  * A row or entity as a request finds it: its state rebuilt from its events, and its open items
  * with what they hold (conflicts and proposals; a flagged item on it is judged again at the
  * request's end, ./flagged.ts).
@@ -1463,30 +1483,31 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
     }
   }
   const asWritten = await rowEvents(tx, ctx.table, id, { ownOpsOnly: true });
-  // A row pending deletions touched: judged on the state their replay leaves, as `apply` stores it
-  // (./row-replay.ts). Elsewhere (a deletion carried out, a cancellation, a row written again after
-  // a deletion, where that replay does not answer), the row as the log last gave it
-  // (./row-as-given.ts): the same judgements `apply` stored.
+  // A row a deletion touched (carried out, pending, cancelled, or written again after one): judged
+  // as the log last gave it (./row-as-given.ts), the judgements `apply` stored; on a row pending
+  // deletions touch, that is the state their replay leaves (09-event-format §5.7).
   const read = await readRowRecords(tx, ctx, id, asWritten);
-  const replayed = read.replayed;
+  // Where pending deletions touch the row and their replay takes it as input: its events with the
+  // blocks they list, which the item layer reads, as the judgement on that state does.
+  const pending = await pendingRowEvents(tx, ctx, id, asWritten);
   // In the current version's shape, with the constants schema switches gave it.
   const state = stateFromRecord(ctx.shape, await recordsInShape(tx, ctx.table, id, read.records));
-  if (replayed !== undefined || (read.given?.touchedBy.length ?? 0) > 0)
+  if (read.replayed === true || (read.given?.touchedBy.length ?? 0) > 0)
     await heldToSource(tx, ctx, id, asWritten, state, param);
-  // The replay's first creation and the register of first creations agree (03-deletion
+  // The state's first creation and the register of first creations agree (03-deletion
   // «First-creation mark (recomputed)»: the deletion records the change, `apply` registers it).
-  if (replayed !== undefined && (view(state).created !== undefined) !== (origin === ctx.table)) {
+  if (pending !== undefined && (view(state).created !== undefined) !== (origin === ctx.table)) {
     throw new WriteError(
       "internal",
       `${id}: the replay's first creation and the register of first creations disagree`,
       { reason: "inconsistent" },
     );
   }
-  // Gone now with its first creation still there (a revoke the replay puts in effect), and there
-  // with every pending deletion taken out: removed whole by them, refused as above, naming them
-  // (03-deletion «Cancelling a deletion and the grace period»; the reference evaluator refuses it
-  // alike).
-  if (replayed !== undefined && origin === ctx.table && !view(state).exists) {
+  // Gone now with its first creation still there (a revoke a pending deletion puts in effect), and
+  // there with every pending deletion taken out: removed whole by them, refused as above, naming
+  // them (03-deletion «Cancelling a deletion and the grace period»; the reference evaluator refuses
+  // it alike).
+  if (pending !== undefined && origin === ctx.table && !view(state).exists) {
     const touched = (await readPendingTargets(tx)).on(ctx.table, id);
     if (touched !== undefined && (await existsWithoutPending(tx, ctx)))
       throw new WriteError("not_found", "no such row or entity", {
@@ -1495,12 +1516,12 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
         deletions: [...touched.deletions],
       });
   }
-  const events = replayed?.own ?? asWritten;
+  const events = pending?.own ?? asWritten;
   const open = await openItemsOn(tx, ctx.table, id);
   const items = withProposals(
     state,
     trackedItems(
-      replayed?.items ?? asWritten,
+      pending?.items ?? asWritten,
       new Map(open.map((x) => [x.id, x.versionOp as OpNumber])),
       new Set(open.filter((x) => x.otherWriter).map((x) => x.id)),
     ),
@@ -1518,6 +1539,7 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
     createdHere: false,
     items,
     ...(read.given !== undefined ? { rejudged: read.given.rejudged } : {}),
+    ...(pending !== undefined ? { pending: true as const } : {}),
   };
 }
 
@@ -2889,18 +2911,16 @@ async function writeIn(
           },
         );
       }
-      // So is one, a write or a revoke, on a row read as the log last gave it an operation of
-      // which a deletion's replay judged again (a status or an interval other than its own
-      // block's), whatever the outcome of the deletions it missed (07-scope-v1 §3.4, case (2)):
-      // judging reads the state it saw, the current one where it finds no-ops, and could answer
-      // otherwise than on the state it missed. On a row judged on the pending deletions' replay the
-      // records are the replay's, and none stands otherwise. The deletions named are every one
-      // whose events list the row, as in every case of this refusal (`missedDeletions`).
+      // So is one, a write or a revoke, on a row an operation of which a deletion's replay judged
+      // again (a status or an interval other than its own block's), whatever the outcome of the
+      // deletions it missed (07-scope-v1 §3.4, case (2)): judging reads the state it saw, the
+      // current one where it finds no-ops, and could answer otherwise than on the state it missed.
+      // Except on a row pending deletions touch whose replay answers in this version: there the
+      // state read is that replay's, and an item stands otherwise than its records say only where
+      // the source table has it so (`rejudgedOnRow`). The deletions named are every one whose
+      // events list the row, as in every case of this refusal (`missedDeletions`).
       const listed = await missedDeletions(tx, id, seen, op);
-      if (
-        listed.length > 0 &&
-        (work.rejudged ?? (await rejudgedOnRow(tx, id, work.state.records)))
-      ) {
+      if (listed.length > 0 && (await caseTwo(tx, work, id))) {
         // Read as given because a deletion already carried out touched it: that kind.
         const executed = await executedTouching(
           tx,

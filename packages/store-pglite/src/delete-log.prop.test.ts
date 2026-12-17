@@ -59,6 +59,7 @@ import {
   deletedContributions,
   judgeAsWrittenForTests,
   judged,
+  readOnReplayFirstForTests,
   SLOT,
   scenario,
   shape,
@@ -1392,6 +1393,11 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
      */
     staleFixed: 0,
     staleBothOff: 0,
+    /**
+     * Stale writes sent on rows pending deletions touch: each answered as on the reading before this
+     * one (their replay first, `readOnReplayFirstForTests`), the row it leaves or its refusal.
+     */
+    staleAsReplayFirst: 0,
     /** Item refs in the item events stale writes appended, and those not an item of the reference. */
     itemRefs: 0,
     itemRefsMissing: 0,
@@ -1410,20 +1416,21 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
   const compare = compareOn(schema, unknownPaths);
 
   /**
-   * Write `params` on the old reading (`judgeAsWrittenForTests`), in a transaction rolled back:
-   * the row it leaves (`storeSide`), or its refusal. Its own item IDs and read buffer, so the
-   * write sent after it is as without it.
+   * Write `params` on another reading (`reading`: `judgeAsWrittenForTests`, the old one, by
+   * default), in a transaction rolled back: the row it leaves (`storeSide`), or its refusal. Its own
+   * item IDs and read buffer, so the write sent after it is as without it.
    */
   const asWrittenTrial = async (
     store: PgliteTenantStore,
     params: Record<string, unknown>,
+    reading: (on: boolean) => void = judgeAsWrittenForTests,
   ): Promise<{ view: ReturnType<typeof readable>; items: string[] } | { refused: string }> => {
     const rollback = Symbol("rollback");
     let out: { view: ReturnType<typeof readable>; items: string[] } | { refused: string } = {
       refused: "none",
     };
     let trialItems = 0;
-    judgeAsWrittenForTests(true);
+    reading(true);
     try {
       await store.write(async (tx) => {
         try {
@@ -1450,7 +1457,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     } catch (e) {
       if (e !== rollback) throw e;
     } finally {
-      judgeAsWrittenForTests(false);
+      reading(false);
     }
     return out;
   };
@@ -1578,6 +1585,13 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     // judging on the pending deletions' replay), in a transaction rolled back: the row it leaves,
     // or its refusal. The log's numbers are the ones the write below takes.
     const old = await asWrittenTrial(store, params);
+    // And on the reading before rows pending deletions touch were read as given (their replay
+    // first): the same answer, the row it leaves or its refusal, on every stale write.
+    const replayFirst = await asWrittenTrial(store, params, readOnReplayFirstForTests);
+    const asReplayFirst = (got: unknown) => {
+      expect({ ver, got }).toEqual({ ver, got: replayFirst });
+      seen.staleAsReplayFirst++;
+    };
     let receipt: Json;
     try {
       receipt = await store.write((tx) =>
@@ -1600,6 +1614,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       expectNoGuard(e);
       if (!(e instanceof WriteError)) throw e;
       const reason = String((e.detail as { reason?: unknown }).reason);
+      asReplayFirst({ refused: `${e.code} ${reason}` });
       if (reason === "not_implemented") {
         // No write refused that the old reading took (07-scope-v1 §3.4: refusals are listed).
         expect({ ver, notImplemented: true, old }).toEqual({
@@ -1689,6 +1704,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     // what judging on the deletions' replay fixed (counted).
     const wanted = referenceSide(schema, evaluateLog(schema, [...entries, entry], forced).final);
     const fresh = await store.read((tx) => storeSide(tx, isState));
+    asReplayFirst(fresh);
     const newAgrees = isDeepStrictEqual(fresh, wanted);
     const oldAgrees = !("refused" in old) && isDeepStrictEqual(old, wanted);
     expect({ ver, op, old, oldAgreesNewNot: oldAgrees && !newAgrees }).toEqual({
@@ -3779,6 +3795,12 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         counts,
       }).toEqual({ short: [], seed: SEED, counts });
     }
+    // Every sample that sent a stale write compared each one with the reading before rows pending
+    // deletions touch were read as given (their replay first).
+    expect({ compared: seen.staleAsReplayFirst >= seen.stale && seen.stale > 0, counts }).toEqual({
+      compared: true,
+      counts,
+    });
     // An interval's own source deleted, a revoke's among them (state tables have intervals): at the
     // default 60 runs about a third of the deletions, eight a revoke's.
     if (isState && RUNS >= 60)

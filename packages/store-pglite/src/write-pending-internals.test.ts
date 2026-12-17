@@ -1,7 +1,8 @@
 // What the write path reads of a row a deletion touched, checked where no answer shows it: the
 // replay's first creation held to the register of first creations; a row only a cancellation
-// touched read as written; the item layer reading the blocks a pending deletion lists, as the
-// judgement does. Fictional names and values.
+// touched read as the log last gave it; the item layer reading the blocks a pending deletion lists,
+// as the judgement does; 07-scope-v1 §3.4 case (2) on a row pending deletions touch, answered as
+// on their replay first. Fictional names and values.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,7 +19,14 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { loadRow, rowEvents, rowRecords, tableShape } from "@fluxvita/saveslot-kernel/testing";
+import {
+  loadRow,
+  readOnReplayFirstForTests,
+  readRowRecords,
+  rowEvents,
+  rowRecords,
+  tableShape,
+} from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -50,6 +58,7 @@ afterAll(async () => {
 let dir: string;
 beforeEach(async () => {
   await s.reset();
+  minute = 0;
   dir = mkdtempSync(join(tmpdir(), "saveslot-write-pending-internals-anchor-"));
   return () => rmSync(dir, { recursive: true, force: true });
 });
@@ -160,7 +169,7 @@ it(
 );
 
 it(
-  "a row only cancellations touched, their restatements naming its items: read as written, not on a replay",
+  "a row only cancellations touched, their restatements naming its items: read as the log last gave it, no replay answering; a stale write answered alike either way",
   async () => {
     // The history of write-restated-pending's event row: an undo's write-back the deletions restate.
     const { w, del, cancel } = await setup(ROWS);
@@ -194,12 +203,33 @@ it(
         ).rows[0] as Any,
     );
     expect(restated.n).toBeGreaterThan(0);
-    const replayed = await s.store.read(async (tx) => {
+    const read = await s.store.read(async (tx) => {
       const ctx = await contextOf(tx, row);
       const asWritten = await rowEvents(tx, ctx.table, row, { ownOpsOnly: true });
-      return rowRecords(tx, ctx, row, asWritten);
+      const r = await readRowRecords(tx, ctx, row, asWritten);
+      return {
+        replay: (await rowRecords(tx, ctx, row, asWritten)) !== undefined,
+        touchedBy: r.given?.touchedBy.length ?? 0,
+        replayed: r.replayed === true,
+      };
     });
-    expect(replayed).toBeUndefined();
+    // Read as given, deletion events listing the row; no pending deletion, so no replay.
+    expect({ ...read, touchedBy: read.touchedBy > 0 }).toEqual({
+      replay: false,
+      touchedBy: true,
+      replayed: false,
+    });
+    // A write with the first version, which missed both deletions and both cancellations.
+    const out = await w(
+      [{ table: "rows", intent: "correct", row, ver: r1.ops[0].ver, set: { b: "3" } }],
+      "C50 three",
+    ).then(
+      (x: Any) => ({ result: x.ops[0].fields.b.result }),
+      (x: Any) => ({ code: x.code, reason: x.detail?.reason, kind: x.detail?.kind }),
+    );
+    // A candidate: the value changed after that version (C10 to C30, the undo), as on the log as
+    // written, which the cancellations leave as it was.
+    expect(out).toEqual({ result: "candidate" });
   },
   T,
 );
@@ -229,3 +259,77 @@ it(
   },
   T,
 );
+
+/**
+ * The event row of write-restated-pending: an undo's write-back the deletions of C10 and C20
+ * restate, both pending; with `after`, a write on the row after them. The row's versions, in order.
+ */
+async function restatedPending(after: boolean) {
+  const { w, del } = await setup(ROWS);
+  const r1 = await w([{ table: "rows", intent: "insert", set: { day: "2026-11-01" } }], "C00");
+  const row = r1.ops[0].target.row as string;
+  let ver = r1.ops[0].ver as string;
+  const vers = [ver];
+  const set = async (b: string, text: string, more: object = {}) => {
+    const r = await w([{ table: "rows", intent: "correct", row, ver, set: { b }, ...more }], text);
+    ver = r.ops[0].ver;
+    vers.push(ver);
+    return r;
+  };
+  await set("2", "C10 two");
+  await set("1", "C20 one");
+  await set("2", "C30 two");
+  const r4 = await set("1", "C40 one", { acknowledge: ["overwrite"] });
+  await w([{ table: "rows", intent: "correct", row, ver, revert: { undo: r4.seq } }], "undo C40");
+  await del("C10 two");
+  await del("C20 one");
+  if (after) {
+    const [cur]: Any = (await query(s.store, ctx(), { table: "rows" })).rows;
+    await w([{ table: "rows", intent: "correct", row, ver: cur.ver, set: { b: "9" } }], "after");
+  }
+  const replays = await s.store.read(async (tx) => {
+    const c = await contextOf(tx, row);
+    const asWritten = await rowEvents(tx, c.table, row, { ownOpsOnly: true });
+    return (await rowRecords(tx, c, row, asWritten)) !== undefined;
+  });
+  const stale = (k: number, first: boolean) => {
+    readOnReplayFirstForTests(first);
+    return w([{ table: "rows", intent: "correct", row, ver: vers[k], set: { b: "7" } }], `S${k}`)
+      .then(
+        (x: Any) => ({ result: x.ops[0].fields.b.result }),
+        (x: Any) => ({ code: x.code, reason: x.detail?.reason, kind: x.detail?.kind }),
+      )
+      .finally(() => readOnReplayFirstForTests(false));
+  };
+  // Read as given, a restatement gave an item of the row a status other than its own block's.
+  const rejudged = await s.store.write(
+    async (tx) => ((await loadRow(tx as never, await contextOf(tx, row), "ops/0")) as Any).rejudged,
+  );
+  return { replays, rejudged, stale };
+}
+
+for (const first of [false, true])
+  it(
+    `case (2) on a row pending deletions touch, their replay answering: judged, a candidate${first ? " (their replay first)" : ""}`,
+    async () => {
+      const { replays, rejudged, stale } = await restatedPending(false);
+      expect({ replays, rejudged }).toEqual({ replays: true, rejudged: true });
+      expect(await stale(2, first)).toEqual({ result: "candidate" });
+    },
+    T,
+  );
+
+for (const first of [false, true])
+  it(
+    `case (2) on a row pending deletions touch, written again after them: their replay does not answer, refused${first ? " (their replay first)" : ""}`,
+    async () => {
+      const { replays, rejudged, stale } = await restatedPending(true);
+      expect({ replays, rejudged }).toEqual({ replays: false, rejudged: true });
+      expect(await stale(2, first)).toEqual({
+        code: "internal",
+        reason: "not_implemented",
+        kind: undefined,
+      });
+    },
+    T,
+  );

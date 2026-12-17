@@ -139,4 +139,5 @@ export {
   asGivenDiffers,
   checkRowsAsGiven,
 } from "./write/row-as-given.fixture.ts";
+export { readOnReplayFirstForTests, readRowRecords } from "./write/row-as-given.ts";
 export { judgeAsWrittenForTests, rowRecords } from "./write/row-replay.ts";

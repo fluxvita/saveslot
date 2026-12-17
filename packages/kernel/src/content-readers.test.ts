@@ -76,10 +76,12 @@ const PENDING_REPLAYS: readonly string[] = [
   // A write to a row gone whole: whether it exists with every pending deletion taken out, which
   // decides whether `not_found` names them; only existence is read, nothing is returned.
   "kernel/src/write/pipeline.ts existsWithoutPending",
-  // A write to a row pending deletions touched: judged on the state their replay
-  // leaves, as `apply` stores it; the replay of the row as a deletion's plan replays it for the
-  // state before it, every contribution, those pending deletions list included.
-  "kernel/src/write/row-replay.ts rowRecords",
+  // A row pending deletions touched, as a write reads it: the item layer reads the blocks they
+  // list, as the judgement on the state they leave does; and their replay of the row, as a
+  // deletion's plan replays it for the state before it (every contribution, those pending
+  // deletions list included), where 07-scope-v1 §3.4 case (2) turns on whether it answers, or the
+  // row as the log last gave it is refused.
+  "kernel/src/write/row-replay.ts pendingReadOf",
   // Tests only: the rows deletion events list, read as the log last gave them, against storage;
   // the open items' candidates as the write path's item layer reads them, listed blocks included.
   "kernel/src/write/row-as-given.fixture.ts checkRowsAsGiven",

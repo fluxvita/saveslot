@@ -192,7 +192,9 @@ it(
         item_ver: d.item.item_ver,
       } as never);
       expect(done.schema).toEqual({ switched: true, sv: 2 });
-      expect(reads).toBe(1);
+      // At most once, not per entity: the build reads rows as the log last gave them, which asks
+      // for the pending deletions only where their replay is asked.
+      expect(reads).toBeLessThanOrEqual(1);
 
       // A deletion confirmed after the build (of a row the switch left alone: a deletion on a row
       // holding a schema constant is refused in this version): a transaction after it sees it.

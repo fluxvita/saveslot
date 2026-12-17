@@ -26,7 +26,7 @@ import {
   restatementBlocks,
   type StoredEvent,
 } from "./record.ts";
-import { type RowRecords, rowRecords } from "./row-replay.ts";
+import { rowRecords } from "./row-replay.ts";
 
 export interface AsGiven {
   readonly records: readonly OpRecord[];
@@ -229,19 +229,32 @@ const priorPerTx = new WeakMap<ReadTx, Map<string, PriorLog>>();
 /** The records a write path reader judges a row on, and how they were read. */
 export interface RowRead {
   readonly records: readonly OpRecord[];
-  /** Read by the pending deletions' replay (`rowRecords`). */
-  readonly replayed?: RowRecords;
-  /** Read as the log last gave it, where that replay does not answer. */
+  /** Read as the log last gave it; absent where read on the pending deletions' replay instead. */
   readonly given?: AsGiven;
+  /**
+   * Read on the pending deletions' replay (`rowRecords`): pending deletions touch the row, the
+   * reading as given refuses it (a deletion opened or merged an item on it, or gave an item its
+   * candidates again; 07-scope-v1 §3.4), and the replay answers.
+   */
+  readonly replayed?: true;
+}
+
+/** Tests only: read a row pending deletions touch on their replay first, as before reading it as given. */
+let replayFirstForTests = false;
+export function readOnReplayFirstForTests(on: boolean): void {
+  replayFirstForTests = on;
 }
 
 /**
- * A row's records as the write path judges it: where pending deletions touched it and their replay
- * answers, that replay's (`rowRecords`); elsewhere, the row as the log last gave it
- * (`recordsAsGiven`), the same before and after a deletion is carried out, and on a row written
- * again after a deletion. `events`: the row's own events as the caller reads them; `before`: the row
- * as of just before that event. A row this reading cannot settle is refused `not_implemented`
- * (`executed_deletion_on_row` where a carried-out deletion touched it).
+ * A row's records as the write path judges it: as the log last gave it (`recordsAsGiven`), the same
+ * before and after a deletion is carried out, on a row written again after a deletion, and on one
+ * pending deletions touch, where it is the state their replay leaves (09-event-format §5.7: a
+ * deletion confirmation restates what its replay judged again; `rowRecords` is that replay, which
+ * tests hold this to). Where that reading refuses a row pending deletions touch (the item events
+ * this version does not decode, 07-scope-v1 §3.4) and their replay answers, the replay's records.
+ * `events`: the row's own events as the caller reads them; `before`: the row as of just before that
+ * event. A row neither reading settles is refused `not_implemented` (`executed_deletion_on_row`
+ * where a carried-out deletion touched it).
  */
 export async function readRowRecords(
   tx: ReadTx,
@@ -250,8 +263,10 @@ export async function readRowRecords(
   events: readonly StoredEvent[],
   before?: number,
 ): Promise<RowRead> {
-  const replayed = await rowRecords(tx, ctx, id, events, before);
-  if (replayed !== undefined) return { records: replayed.records, replayed };
+  if (replayFirstForTests) {
+    const replayed = await rowRecords(tx, ctx, id, events, before);
+    if (replayed !== undefined) return { records: replayed.records, replayed: true };
+  }
   const own = events.filter((e) => before === undefined || (e.header.seq as number) < before);
   const first = own[0]?.header.seq;
   // No deletion confirmation or cancellation lists the row (a position in one of its events, a
@@ -264,7 +279,14 @@ export async function readRowRecords(
     return { records, given: { records, touchedBy: [], rejudged: false } };
   }
   const prior = await priorOf(tx, first as number, before);
-  const refuse = async (message: string, detail: Record<string, unknown> = {}): Promise<never> => {
+  const refuse = async (
+    message: string,
+    detail: Record<string, unknown> = {},
+  ): Promise<RowRead> => {
+    // Where pending deletions touch the row and their replay answers, that replay's state, which
+    // is the one they leave (03-deletion «撤回与宽限期»).
+    const replayed = await rowRecords(tx, ctx, id, events, before);
+    if (replayed !== undefined) return { records: replayed.records, replayed: true };
     const executed = await executedTouching(
       tx,
       own.map((e) => e.header.seq as number),
