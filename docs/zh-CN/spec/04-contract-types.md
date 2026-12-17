@@ -456,7 +456,7 @@ interface CatalogList extends CommonResult, PageResult {
     hints?: {
       common?: UntrustedText[];                  // 常见取值，至多 8 个，按出现次数降序；没有计入的字段时不给
       latest?: DateStr;                          // 最近一条：不晚于今天的最晚业务时间，slot 时区的日期；没有事件类、状态类表的行时不给
-      rows_about: "<10" | "10+" | "100+" | "1k+" | "10k+" | "100k+" | "1M+";   // 可见基础表的行数之和的数量级
+      rows_about: "<10" | "10+" | "100+" | "1k+" | "10k+" | "100k+";   // 可见基础表的行数之和的数量级
     };
     /** aliases：表的别名，没有时不给。别名不参与名字解析（04-contract 第 10 节 catalog）。 */
     /** profile：只在 include_profiles 时给，与 CatalogTables 的 profile 相同；外部只读表、读时计算的派生表没有。 */

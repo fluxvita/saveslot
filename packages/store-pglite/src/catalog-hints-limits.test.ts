@@ -4,7 +4,8 @@
 // neither shown nor matched; only each table's latest 1,000 rows counted; the page's 6,000 code
 // points, past which the slots after are counted in `hints_omitted`; at most `HINTS_WORK_MAX`
 // tables worked out in one call, the slots with tables left over counted in `hints_omitted` until a
-// later call works them out. Fictional data.
+// later call works them out; a table's rows counted no further than one past the comfortable line.
+// Fictional data.
 
 import {
   appendOperation,
@@ -19,7 +20,13 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { createSlotEvents, lookupInTx } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { HINTS_WORK_MAX, hintsKeptBytes, hintsWorkedOut } from "../../kernel/src/read/hints.ts";
+import {
+  HINT_COUNT_MAX,
+  HINTS_WORK_MAX,
+  hintRowsCounted,
+  hintsKeptBytes,
+  hintsWorkedOut,
+} from "../../kernel/src/read/hints.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 240_000;
@@ -473,6 +480,61 @@ describe("the page's limit", () => {
       const after = order.slice(order.indexOf("cap19"));
       expect(after.every((x) => at(x)?.hints === undefined)).toBe(true);
       expect(page.hints_omitted).toBe(after.length);
+    },
+    T,
+  );
+});
+
+/**
+ * Copies a table's one row until it holds `rows`, each copy with its own row ID, in one statement:
+ * rows a test needs only counted, not written through operations.
+ */
+async function fill(table: string, rows: number): Promise<void> {
+  const id = tableIds.get(table) as string;
+  await s.store.write(async (tx) => {
+    const name = (
+      await tx.query<{ table_name: string }>(
+        `SELECT table_name FROM information_schema.tables WHERE table_name ~ $1 AND table_name !~ '__ver$'`,
+        [`^t_${id}_v[0-9]+$`] as never,
+      )
+    ).rows[0]?.table_name as string;
+    const cols = (
+      await tx.query<{ column_name: string }>(
+        `SELECT column_name FROM information_schema.columns WHERE table_name = $1 AND column_name <> 'row_id'`,
+        [name] as never,
+      )
+    ).rows.map((r) => `"${r.column_name}"`);
+    await tx.query(
+      `INSERT INTO "${name}" (row_id, ${cols.join(", ")}) SELECT row_id || '_' || g, ${cols.join(", ")} FROM "${name}", generate_series(1, ${rows - 1}) AS g`,
+    );
+  });
+}
+
+describe("the rows counted", () => {
+  const one = async (slot: string) =>
+    ((await catalog(s.store, ctx(), { slot })) as unknown as Listed).slots[0]?.hints;
+
+  it(
+    "a table past the comfortable line reads 100k+, its count stopping one past the line; a smaller one is counted whole",
+    async () => {
+      const past = HINT_COUNT_MAX + 499;
+      await addSlot("huge", [dated("log", { name: "kind", type: "enum", values: ["x"] })]);
+      await insert("huge.log", [{ date: "2026-11-01", kind: "x" }]);
+      await fill("huge.log", past);
+      await addSlot("small", [dated("log", { name: "kind", type: "enum", values: ["x"] })]);
+      await insert("small.log", [{ date: "2026-11-01", kind: "x" }]);
+      await fill("small.log", 2_000);
+
+      const before = hintRowsCounted();
+      const huge = await one("huge");
+      expect(huge?.rows_about).toBe("100k+");
+      expect(huge?.common).toEqual(["x"]);
+      // A whole count would have read all of them: it stopped one past the line.
+      expect(hintRowsCounted() - before).toBe(HINT_COUNT_MAX);
+
+      const mid = hintRowsCounted();
+      expect((await one("small"))?.rows_about).toBe("1k+");
+      expect(hintRowsCounted() - mid).toBe(2_000);
     },
     T,
   );

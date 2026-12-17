@@ -3,7 +3,7 @@
 // value matching only when it appears whole in the words.
 
 import { describe, expect, it } from "vitest";
-import { rowsAbout } from "./hints.ts";
+import { HINT_COUNT_MAX, rowsAbout } from "./hints.ts";
 import { textValueAt } from "./lookup-match.ts";
 
 const words = (about: string) =>
@@ -13,7 +13,7 @@ const words = (about: string) =>
     .map((term) => ({ word: term.toLowerCase(), term }));
 
 describe("rows_about", () => {
-  it("below 10, then the power of 10 not above the count, a million and above alike", () => {
+  it("below 10, then the power of 10 not above the count, up to 100k+, a million alike", () => {
     expect(
       [0, 9, 10, 99, 100, 999, 1_000, 9_999, 10_000, 100_000, 1_000_000, 5e7].map(rowsAbout),
     ).toEqual([
@@ -27,9 +27,19 @@ describe("rows_about", () => {
       "1k+",
       "10k+",
       "100k+",
-      "1M+",
-      "1M+",
+      "100k+",
+      "100k+",
     ]);
+  });
+});
+
+describe("how far the rows are counted", () => {
+  // `100k+` says a table past the line has at least 100,000 rows: with the line lowered, a count
+  // stopped at it would read `100k+` for fewer. Lowering it means changing what `rows_about` says
+  // past the line (04-contract §10 «`list` 档的提示») as well.
+  it("one past the comfortable line, which is at least 100,000", () => {
+    expect(HINT_COUNT_MAX - 1).toBeGreaterThanOrEqual(100_000);
+    expect(rowsAbout(HINT_COUNT_MAX)).toBe("100k+");
   });
 });
 

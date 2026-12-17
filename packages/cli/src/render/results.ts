@@ -97,15 +97,7 @@ function aliasesOf(aliases: readonly string[] | undefined): Line {
   )}`;
 }
 
-const ROWS_ABOUT: ReadonlySet<string> = new Set([
-  "<10",
-  "10+",
-  "100+",
-  "1k+",
-  "10k+",
-  "100k+",
-  "1M+",
-]);
+const ROWS_ABOUT: ReadonlySet<string> = new Set(["<10", "10+", "100+", "1k+", "10k+", "100k+"]);
 
 /**
  * A slot's hints on a line of their own, as MCP `slot_list` writes them (06 §4.3): the common
