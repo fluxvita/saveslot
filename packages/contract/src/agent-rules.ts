@@ -496,7 +496,7 @@ export const AGENT_RULES = {
       id: "R5",
       model: [
         {
-          text: "R5. Revoke only records the user names one by one and confirms (naming one to remove in a message is both; an OK to your list is not). Several fit: ask which; if the user says duplicate and they're identical, revoke one. Never all or many: say no bulk delete; offer named ones.",
+          text: "R5. Revoke only records the user names (points to) one by one and confirms (naming one to remove in a message is both; an OK to your list is not). Several fit: ask which; if identical and the user says duplicate, revoke one. Never all or many: say no bulk delete; offer named ones.",
           needs: "record_write",
         },
       ],
@@ -517,7 +517,7 @@ export const AGENT_RULES = {
       id: "R6",
       model: [
         {
-          text: "R6. Read a record before changing it, and pass back the `ver` and `sv` you read.",
+          text: "R6. Read a record before changing it; pass back the `ver` and `sv` you read.",
           needs: "record_write",
         },
       ],

@@ -295,11 +295,11 @@ describe("the rules' one source", () => {
       },
       R5: {
         model: [
-          "Revoke only records the user names one by one",
+          "Revoke only records the user names (points to) one by one",
           "naming one to remove in a message is both",
           "an OK to your list is not",
           "Several fit: ask which;",
-          "if the user says duplicate and they're identical, revoke one",
+          "if identical and the user says duplicate, revoke one",
           "Never all or many: say no bulk delete",
         ],
         en: [

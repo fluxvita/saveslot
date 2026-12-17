@@ -545,7 +545,7 @@ export const INSTRUCTIONS = {
         range: "all",
       },
       {
-        text: "Name a few unconnected sources that would help, each with its `connect_at`.",
+        text: "Name a few helpful unconnected sources, each with its `connect_at`.",
         needs: "channel_list",
       },
     ],
