@@ -501,6 +501,31 @@ describe("a schema draft's receipt over the budget (05 §3)", () => {
   it("one that fits is left as it is", () => {
     expect(budgetFor("slot_create", 100_000).finish(created)).toBe(created);
   });
+
+  it("a waiting change whose changes were left out is never confirmed as one that loses no data", () => {
+    // A drop of a table with records among many changes: shortened, the changes go, and with them
+    // what said one loses data. The receipt then asks as for one that does (05 §4.3, R3).
+    const r: R = {
+      ...created,
+      target_sv: 2,
+      outcome: "pending",
+      item: { id: "pi_47G7WJXFA1PQC58N", item_ver: "1" },
+      changes: [
+        { target: { table: "visits" }, change: "drop_table", destructive: true },
+        ...Array.from({ length: 200 }, (_, i) => ({
+          target: { table: `t_${i}` },
+          change: "add_table",
+        })),
+      ],
+    };
+    const budget = sizeOfText(renderResult("slot_change", { ...r, changes: [] })) + 200;
+    const out = budgetFor("slot_change", budget).finish(r);
+    expect(out["omitted"]).toContain("changes");
+    const text = renderResult("slot_change", out);
+    expect(text).not.toContain("If the user asked for these changes, confirm it");
+    expect(text).toContain("the user agrees to it only after being told what goes");
+    expect(text).toContain("pending_show pi_47G7WJXFA1PQC58N");
+  });
 });
 
 describe("the budget's number", () => {

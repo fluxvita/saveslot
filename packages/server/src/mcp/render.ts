@@ -2913,8 +2913,12 @@ function migrationLines(x: unknown): Line[] {
  * many records), whether that was before the draft was submitted or after: they are asked once.
  * A yes before being told, or not to this, is not agreement. A dropped table's records leave
  * current reads; they are not deleted (07-schema-evolution «Who confirms dropping a table»).
+ * A receipt shortened to fit leaves its changes out, and with them what says one loses data: then
+ * it asks as for one that does, and names where the changes are read.
  */
-function schemaAsk(changes: unknown, id: unknown): Line {
+function schemaAsk(changes: unknown, id: unknown, omitted: readonly unknown[] = []): Line {
+  if (omitted.includes("changes"))
+    return t`Its changes are left out here: read them with pending_show ${idOf(id)}. Until then, take them as losing data: the user agrees to it only after being told what goes (a dropped table: which, and how many records it has). Tell them in this reply and ask; once they agree: pending_resolve ${idOf(id)} confirm (or reject).`;
   return arr(changes).some((x) => obj(x)["destructive"] === true)
     ? t`A change above loses data: the user agrees to it only after being told what goes (a dropped table: which, and how many records it has; they no longer appear in current reads, and it cannot be made current again). If they already agreed after being told exactly this, confirm now: pending_resolve ${idOf(id)} confirm. Otherwise tell them in this reply and ask; a yes before they were told, or one that does not answer it, is not agreement. Once they agree: pending_resolve ${idOf(id)} confirm (or reject). After it, say the records left current reads, not that they were deleted.`
     : t`If the user asked for these changes, confirm it and tell them after: pending_resolve ${idOf(id)} confirm. Otherwise tell them the changes above in this reply and ask them; once they agree: confirm (or reject).`;
@@ -2989,7 +2993,7 @@ function schemaChange(
     );
   } else {
     out.push(
-      t`Not in effect; the slot stays as it is until the draft is confirmed. ${schemaAsk(r["changes"], obj(r["item"])["id"])}`,
+      t`Not in effect; the slot stays as it is until the draft is confirmed. ${schemaAsk(r["changes"], obj(r["item"])["id"], omitted)}`,
     );
   }
   out.push(
