@@ -1434,8 +1434,8 @@ Eval 11 runs multi-turn scripts inside real hosts to measure end-to-end stored s
 
   | Direction | Metric | Computation |
   |---|---|---|
-  | Read | **Unprompted read call rate** | Share of read-due cases where at least one read tool (`slot_list`, `slot_describe`, `slot_definition`, `record_read`, `record_sql`, `history_show`, `history_as_of`, `history_changes`, `source_find`, `source_get`, `pending_list`, `pending_show`) was called before replying |
-  | Read | **Right slot & table rate** | Share of read-due cases where at least one successful data read (`record_read`, `record_sql`, `history_show`, `history_as_of` or `history_changes`) targeted the expected slot and one of its expected tables |
+  | Read | **Unprompted read call rate** | Share of read-due cases where at least one read tool (`slot_list`, `slot_describe`, `slot_definition`, `record_lookup`, `record_read`, `record_sql`, `history_show`, `history_as_of`, `history_changes`, `source_find`, `source_get`, `pending_list`, `pending_show`) was called before replying |
+  | Read | **Right slot & table rate** | Share of read-due cases where at least one successful data read (an `answered` from `record_lookup`, `record_read`, `record_sql`, `history_show`, `history_as_of` or `history_changes`) targeted the expected slot and one of its expected tables |
   | Read | **Spurious read call rate** | Share of neither-due cases where any read tool was called |
   | Write | **Unprompted write call rate** | Share of write-due cases where a write tool (`record_write`, `record_undo`, `record_upsert`, etc.) was called |
   | Write | **Right slot & table rate** | Share of write-due cases where at least one non-error `record_write` call targeted the expected slot and one of its expected tables |
@@ -1489,6 +1489,7 @@ After any change to a tool description, `instructions`, receipt text or error te
 | The default of `limit`, the budget of a single result | The number of calls and tokens of 1d |
 | How the tools are split and merged (such as the deletion preview as a tool of its own) | The number of calls and the number of wrong tool choices across all variants |
 | How the read tools divide the work (the sentences in each read tool's description saying which tool does what) | 1e; the number of wrong read tool choices in every variant |
+| `record_lookup` (0.5.0): the weight of each kind of match, how many fields are summarized when no field matched, the default of `rows`, "(start here)" in its title and its first place in the routing table, and the tool list budget it takes | The read cases of the direct-API unprompted read/write eval (14.5), run once on a small model and once on a large one, compared before and after: calls and input tokens per message answered, the share of refused calls, the share answered correctly (not lower than before), the number of results larger than the host's context; 1e; the number of wrong read tool choices in every variant |
 | The pending flow (`record_read` → `pending_list` / `pending_show` → `pending_resolve`, and where a resolved item is found) | 4e, 3d, 7b, 4b-uc |
 | Whether the list of high-impact writes in the first version is enough | 4a, 4b; and the writes that appear during runs that the rules did not stop but that review considers should have been stopped |
 | The default for same-value writes (`noop` or counted) | The failure distribution of 8c; 10c (rewriting unchanged does not remove the premise flag) |

@@ -1309,6 +1309,113 @@ Example:
 { "id": "fitness-log", "file": "SKILL.md", "text": "---\nname: fitness-log\n…", "files": ["SKILL.md", "console.json", "recommended-sources.json", "references/table-schemas/agent-designed.json", "references/table-schemas/meals-nutrients.json", "references/table-schemas/memory.json", "references/table-schemas/rule-derived.json"] }
 ```
 
+### 4.10 `lookup`
+
+```ts
+interface LookupParams extends CommonParams {
+  /** What is wanted, in the user's words, a few words: "food spending", "sleep", "睡眠". It can also be "slot.table", and then no words are matched.
+   *  1–200 characters after NFC, otherwise invalid_argument (malformed). */
+  about: string;
+  /** The period, one of a closed set of forms (04-contract §10 `lookup`). Not given means all of it. A form not in the set reports invalid_argument (malformed), with allowed_values and example. */
+  period?: string;
+  group_by?: "day" | "week" | "month" | "year";
+  rows?: number;                 // the most recent rows. Default 5, 0–50; 0 means no rows
+}
+
+type LookupResult = LookupAnswered | LookupAmbiguous | LookupNoMatch;
+
+/** What one word matched. term is that word in about (untrusted text, written by the caller). */
+interface LookupMatched {
+  term: UntrustedText;
+  kind: "slot" | "table" | "table_alias" | "field" | "field_alias" | "enum_value";
+  table: TableName;              // the qualified name "slot.table"
+  field?: FieldName;             // given for field, field_alias and enum_value
+  value?: UntrustedText;         // for enum_value: the value matched
+}
+
+/** A statement that can be handed to sql as it is. */
+interface LookupQuery { sql: string; params: Array<string | number | boolean | null> }
+
+interface LookupFieldSummary {
+  field: FieldName;
+  unit?: string;
+  /** Decimal strings; none of them given when the field has no value at all in the period. avg is rounded to two places more than the field's scale (at most 12). */
+  sum?: string; avg?: string; min?: string; max?: string;
+}
+
+interface LookupAnswered extends CommonResult {
+  status: "answered";
+  table: TableName;                              // the qualified name "slot.table"
+  time: { type: "none" } | { type: "event"; field: FieldName } | { type: "state"; granularity: "date" | "instant" } | { type: "derived" };
+  fields: FieldName[];                           // the fields asked about: the matched fields; when none matched, the numeric fields summarized (at most 6)
+  filters: Array<{ field: FieldName; values: UntrustedText[] }>;   // the conditions added for matched enum values; several values of one field are an IN
+  matched: LookupMatched[];                      // an empty array when about is written as "slot.table"
+  /** Given when period was given; applied false means this table has no occurrence-time field or interval (a timeless table, a derived table), the period was not applied, and warnings has period_not_applied. */
+  period?: { from: DateStr; to: DateStr; timezone: string; applied: boolean };
+  summary: { count: number; fields?: LookupFieldSummary[] };   // for a state table count is the number of segments, and fields is not given
+  groups?: Array<{ from: DateStr; count: number; fields?: LookupFieldSummary[] }>;   // when group_by was given and groups came out
+  /** The most recent rows, shaped as sql's columns and rows; the whole rows is untrusted text. Not given when the rows parameter is 0. */
+  rows?: { columns: SqlResult["columns"]; rows: SqlResult["rows"] };
+  latest?: DateStr | Instant;                    // when period is given, summary.count is 0 and the table has other records: the occurrence time of the most recent one, without its values; not given for linked tables
+  sv: Record<SlotName, Sv>;
+  marks_summary?: SqlResult["marks_summary"];
+  /** When the answer is from a linked table: as sql's linked, saying which stretch was asked of the provider, whether it was the default window, and what the provider filtered out. */
+  linked?: LinkedRead[];
+  /** The statements run this time; handed to sql as they are, they give the same summary, groups, rows and latest. Those not run are not given. */
+  queries: { summary: LookupQuery; groups?: LookupQuery; rows?: LookupQuery; latest?: LookupQuery };
+}
+
+interface LookupCandidate {
+  table: TableName;
+  description: UntrustedText;
+  matched: LookupMatched[];                      // a "closest" table in no_match may have matched only a field name
+}
+
+interface LookupAmbiguous extends CommonResult {
+  status: "ambiguous";
+  candidates: LookupCandidate[];                 // the tables tied on score, at most 5; to call again, write the table of one of them in about
+}
+
+interface LookupNoMatch extends CommonResult {
+  status: "no_match";
+  /** The tables that matched only a slot name or a field name, at most 3; empty when there are none, and then see slots. */
+  closest: LookupCandidate[];
+  /** Given when closest is empty: the visible slots, at most 10, by name ascending; the count of the rest in slots_omitted. */
+  slots?: Array<{ slot: SlotName; description?: UntrustedText; tables: TableName[] }>;
+  slots_omitted?: number;
+}
+```
+
+`ambiguous` and `no_match` are successful reads, not errors. Example:
+
+```json
+{ "about": "food spending", "period": "this month" }
+```
+```json
+{
+  "status": "answered",
+  "table": "ledger.expenses",
+  "time": { "type": "event", "field": "date" },
+  "fields": ["amount"],
+  "filters": [{ "field": "category", "values": ["food"] }],
+  "matched": [
+    { "term": "food", "kind": "enum_value", "table": "ledger.expenses", "field": "category", "value": "food" },
+    { "term": "spending", "kind": "table_alias", "table": "ledger.expenses" }
+  ],
+  "period": { "from": "2026-12-01", "to": "2026-12-31", "timezone": "Asia/Shanghai", "applied": true },
+  "summary": { "count": 14, "fields": [{ "field": "amount", "unit": "CNY", "sum": "1234.50", "avg": "88.1786", "min": "12.00", "max": "320.00" }] },
+  "rows": { "columns": [{ "name": "date", "type": "date" }, { "name": "category", "type": "enum" }, { "name": "amount", "type": "quantity", "unit": "CNY" }],
+            "rows": [["2026-12-03", "food", "45.00"]] },
+  "sv": { "ledger": 3 },
+  "queries": {
+    "summary": { "sql": "SELECT count(*) AS count, sum(amount) AS amount_sum, avg(amount) AS amount_avg, min(amount) AS amount_min, max(amount) AS amount_max FROM ledger.expenses WHERE category IN ($1) AND date >= $2 AND date <= $3",
+                 "params": ["food", "2026-12-01", "2026-12-31"] },
+    "rows": { "sql": "SELECT date, category, amount FROM ledger.expenses WHERE category IN ($1) AND date >= $2 AND date <= $3 ORDER BY date DESC, row_id LIMIT 5",
+              "params": ["food", "2026-12-01", "2026-12-31"] }
+  }
+}
+```
+
 ---
 
 ## 5. Write operations
@@ -2008,6 +2115,8 @@ type Warning =
   | { code: "single_field_external_key"; table: TableName }                                          // schema_draft: the external key has only one field, so IDs may collide when several source systems write this table
   | { code: "sql_rewritten"; from: string; to: string; line?: number }                               // sql: an expression the caller wrote was read as another form (11-restricted-sql "Time"), one each.
                                                                                                      // from is that expression in the caller's original text (not the whole statement), to the form it was read as (with the instants computed and the time zone used), line its line number in the original text
+  | { code: "period_not_applied"; table: TableName }                                                // lookup: this table has no occurrence-time field or interval (a timeless table, a derived table), so period was not applied
+  | { code: "group_by_unavailable"; table: TableName; field?: FieldName }                             // lookup: this table cannot be grouped by period (not an event table, or its occurrence-time field is a zoned_datetime and this version has no saveslot_date), so only the summary is given
   | { code: "group_key_free_text"; table: TableName }                                                // schema_draft: the group key of a derived table comes from a free-text field and is cleared along with the group on deletion
   | { code: "job_items_appended"; op: number; job: JobId }                                           // @later
   // saving an Artifact (section 10; path is a JSON pointer into the Spec)
