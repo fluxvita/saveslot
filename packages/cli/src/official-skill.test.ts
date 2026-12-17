@@ -345,7 +345,18 @@ describe("the official skill's files", () => {
   it("a path inside the skill: relative, no empty, . or .. part, not the manifest", () => {
     for (const p of ["SKILL.md", "console.json", "references/table-schemas/memory.json", ".x/y"])
       expect(safeSkillPath(p)).toBe(true);
-    for (const p of ["", "/a", "a//b", "../a", "a/..", "./a", "a\\b", "a\nb", MANIFEST])
+    for (const p of [
+      "",
+      "/a",
+      "a//b",
+      "../a",
+      "a/..",
+      "./a",
+      "a\\b",
+      "a\nb",
+      MANIFEST,
+      MANIFEST.toUpperCase(),
+    ])
       expect(safeSkillPath(p)).toBe(false);
   });
 
@@ -355,7 +366,7 @@ describe("the official skill's files", () => {
       expect(isOfficialId(id)).toBe(false);
   });
 
-  it("an answer for another file, or a file and a directory of one name: refused", async () => {
+  it("an answer for another file, two paths of one name in any case, or a file and a directory: refused", async () => {
     const read = (files: string[], other?: string) => async (p: { id: string; file?: string }) => ({
       id: p.id,
       file: other ?? p.file ?? "SKILL.md",
@@ -368,6 +379,16 @@ describe("the official skill's files", () => {
     await expect(officialSkillFiles(read(["SKILL.md", "a", "a/b"]), "s", "1.0.0")).rejects.toThrow(
       SkillAnswerBad,
     );
+    for (const files of [
+      ["SKILL.md", "Guide.md", "guide.md"],
+      ["SKILL.md", "skill.md"],
+      ["SKILL.md", "A", "a/b"],
+      ["SKILL.md", "\u00e9.md", "e\u0301.md"],
+    ])
+      await expect(officialSkillFiles(read(files), "s", "1.0.0")).rejects.toThrow(SkillAnswerBad);
+    await expect(
+      officialSkillFiles(read(["SKILL.md", "Guide.md", "guide.md"]), "s", "1.0.0"),
+    ).rejects.toThrow("guide.md: another path in the list is the same file");
     const ok = await officialSkillFiles(read(["SKILL.md", "a"]), "s", "1.0.0");
     expect([...ok.keys()]).toEqual(["SKILL.md", "a"]);
   });
