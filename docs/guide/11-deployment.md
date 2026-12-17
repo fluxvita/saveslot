@@ -178,6 +178,7 @@ What can be done with the command line:
 | Issue, view and revoke credentials for agents | `saveslot connect`, `saveslot connection list / revoke`; to issue a token for an agent with a shell: `saveslot connect shell` |
 | Print the text for the host's long-term memory or rules file and the connecting message; write it into the host's file, or take it out | `saveslot snippet`, `saveslot snippet <host> --write`, `saveslot snippet <host> --remove` |
 | Install or remove saveslot's skill in a host's skill directory | `saveslot skill install <host>`, `saveslot skill uninstall <host>` |
+| List the official skills; install or remove one in a host's skill directory | `saveslot skill read`, `saveslot skill install <host> --skill <id>`, `saveslot skill uninstall <host> --skill <id>` |
 | Handle pending items | `saveslot pending list`, `saveslot pending show`, `saveslot pending resolve` |
 | Delete and cancel within the grace period (preview, confirm, apply a preview's handle, cancel) | `saveslot deletion preview`, `saveslot deletion apply`, `saveslot deletion cancel` |
 | Query data, see history | `saveslot record read`, `saveslot record sql`, `saveslot history show`, `saveslot source find` |

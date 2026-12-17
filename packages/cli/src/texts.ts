@@ -149,8 +149,9 @@ export const TEXTS = {
       "                            reminder text and connecting message for a host; --write puts the",
       "                            ## saveslot section in the host's instruction file, --remove takes it out",
       "  skill [--path]            saveslot's skill (--path: its directory in this installation)",
-      "  skill install | uninstall <claude-code|codex> [--yes] [--force]",
-      "                            saveslot's skill in the host's skill directory",
+      "  skill install | uninstall <claude-code|codex> [--skill <id>] [--yes] [--force]",
+      "                            saveslot's skill, or with --skill an official one (skill read",
+      "                            lists them), in the host's skill directory",
       "  artifact blocks [<block type>]   the kinds of block; with a type, its JSON Schema and an example",
       "  artifact list [--slot s]  the Artifacts: ID, title, slot, revision, health",
       "  artifact get <ar_…> [--rev n] [--eval [--param name=value]…]",
@@ -1164,7 +1165,7 @@ export const TEXTS = {
     "the ## saveslot section and the skill were not written: stdin is no terminal to ask on (--yes agrees to them)",
   ),
   skillArgs: s(
-    "saveslot skill takes no host (--path for its directory); skill install and skill uninstall take one: claude-code or codex",
+    "saveslot skill takes no host (--path for its directory); skill install and skill uninstall take one: claude-code or codex (and --skill <id> for an official skill)",
   ),
   skillMissing: s("this installation of saveslot has no skill directory"),
   skillWillInstall: s("saveslot will install its skill into"),
@@ -1181,10 +1182,24 @@ export const TEXTS = {
   skillIsLink: s("it is a symbolic link: saveslot does not follow it or replace it"),
   skillForeign: s("it holds a skill of that name that saveslot did not install: left as it is"),
   skillNotDir: s("it is not a directory: left as it is"),
-  skillEdited: (host: string) =>
+  skillEdited: (host: string, id?: string) =>
     s(
-      `it holds saveslot's skill, edited since it was installed: left as it is (saveslot skill uninstall ${host} --force removes it)`,
+      `it holds ${id === undefined ? "saveslot's skill" : `the skill ${id}`}, edited since it was installed: left as it is (saveslot skill uninstall ${host}${id === undefined ? "" : ` --skill ${id}`} --force removes it)`,
     ),
+  skillIdBad: s(
+    "--skill takes an official skill's id, as saveslot skill read lists them (saveslot's own skill is installed without --skill)",
+  ),
+  officialWillInstall: (id: string) => s(`saveslot will install the skill ${id} into`),
+  officialWillUpdate: (id: string) => s(`saveslot will update the skill ${id} in`),
+  officialInstalled: (id: string) => s(`installed the skill ${id} into`),
+  officialUpdated: (id: string) => s(`updated the skill ${id} in`),
+  officialSame: (id: string) => s(`the skill ${id} is up to date in`),
+  officialFailed: (id: string) => s(`could not install the skill ${id} into`),
+  officialAnswerBad: (id: string) =>
+    s(`the service's answer for the skill ${id} cannot be installed; nothing was written:`),
+  officialRemoveAsk: (id: string) => s(`Remove the skill ${id}?`),
+  officialRemoved: (id: string) => s(`removed the skill ${id} from`),
+  officialNone: (id: string) => s(`the skill ${id} is not installed in`),
   skillOlder: (host: string, dir: string, was: string, now: string) =>
     s(
       `the saveslot skill in ${dir} is from saveslot ${was}, older than this one (${now}): saveslot skill install ${host} updates it`,

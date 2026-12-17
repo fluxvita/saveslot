@@ -178,6 +178,7 @@ $ saveslot connect http --name "手环 · 连接器" --slots health
 | 给 Agent 签发、查看、吊销凭证 | `saveslot connect`、`saveslot connection list / revoke`；给有 shell 的 Agent 签发令牌：`saveslot connect shell` |
 | 打印放进宿主长期记忆或规则文件的文案与接入收尾话术；把它写进宿主的文件，或取出来 | `saveslot snippet`、`saveslot snippet <宿主> --write`、`saveslot snippet <宿主> --remove` |
 | 在宿主的 skill 目录里安装或删除 saveslot 的 skill | `saveslot skill install <宿主>`、`saveslot skill uninstall <宿主>` |
+| 列出官方 skill；在宿主的 skill 目录里安装或删除其中一个 | `saveslot skill read`、`saveslot skill install <宿主> --skill <id>`、`saveslot skill uninstall <宿主> --skill <id>` |
 | 处理待处理事项 | `saveslot pending list`、`saveslot pending show`、`saveslot pending resolve` |
 | 删除与宽限期内撤回（预览、确认、按预览的句柄执行、撤回） | `saveslot deletion preview`、`saveslot deletion apply`、`saveslot deletion cancel` |
 | 查数据、看历史 | `saveslot record read`、`saveslot record sql`、`saveslot history show`、`saveslot source find` |
