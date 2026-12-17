@@ -756,6 +756,12 @@ function referencingRows(t: TrackedItem) {
 }
 
 /** An awaiting item's proposal entries: each value its items give, a span of their interval each. */
+/** Tests only: write proposal entries as v0.4 to 0.5.0-rc.1 did, with their own item as their only dep. */
+let proposalOwnDepsOnly = false;
+export function proposalOwnDepsOnlyForTests(on: boolean): void {
+  proposalOwnDepsOnly = on;
+}
+
 function proposedOf(state: RowState, t: TrackedItem) {
   return t.refs.flatMap((r) => {
     const x = state.items.find((y) => y.event === r.event && y.target === r.target && y.k === r.k);
@@ -765,7 +771,7 @@ function proposedOf(state: RowState, t: TrackedItem) {
     // One entry a span of the proposal's interval. Its `deps` are every contribution its value and
     // interval ends come from (09 §5.8): the proposal's own item, what it carries (an undo's
     // write-back carries the value it writes back), and what gave its interval its ends.
-    const deps = uniqueRefs([r, ...(x.carried ?? []), ...x.deps]);
+    const deps = proposalOwnDepsOnly ? [r] : uniqueRefs([r, ...(x.carried ?? []), ...x.deps]);
     return (state.isState ? x.valid : [WHOLE]).map((v) => ({
       field,
       value,

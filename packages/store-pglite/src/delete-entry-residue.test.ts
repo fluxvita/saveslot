@@ -19,6 +19,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { proposalOwnDepsOnlyForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -311,3 +312,133 @@ for (const shape of ["redelete", "pending-only"] as const)
     },
     T,
   );
+
+/**
+ * Entries an older version wrote (a proposal's own item as its only dep), given under a deletion D0
+ * that is then cancelled; D1, written by this version, deletes what such an entry holds and is
+ * carried out. The entry rests on D1's contribution only by the block D0's cancelled restatement
+ * gave its item: no block given now says so. `marker` is what the entry holds that D1 deletes.
+ */
+const OLD_CANCELLED = [
+  { name: "carry", writes: "carry", d0: "P from the tenth", d1: "Q from october", marker: "qval" },
+  { name: "span end", writes: "span", d0: "src-two", d1: "src-four", marker: "2026-11-15" },
+  { name: "span three", writes: "span", d0: "src-three", d1: "src-eight", marker: '"eight"' },
+] as const;
+
+for (const c of OLD_CANCELLED)
+  it(
+    `old entries given under a deletion later cancelled (${c.name}): once D1 is carried out, no entry holds what it deleted`,
+    async () => {
+      proposalOwnDepsOnlyForTests(true);
+      let built: Awaited<ReturnType<typeof buildSpan>>;
+      try {
+        built = c.writes === "span" ? await buildSpan() : await buildCarry();
+        const d0: Any = await built.del(c.d0);
+        expect((await readable(c.marker)).some((b) => / proposed\/\d+$/.test(b))).toBe(true);
+        await built.cancel(d0.deletion.id);
+      } finally {
+        proposalOwnDepsOnlyForTests(false);
+      }
+      const d1: Any = await built.del(c.d1);
+      await built.execute(d1.deletion.id);
+      expect(await readable(c.marker)).toEqual([]);
+      await scratch.reset();
+      expect((await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches).toEqual(
+        [],
+      );
+      rmSync(built.dir, { recursive: true, force: true });
+    },
+    T,
+  );
+
+/** The carry history of `build` (Q, P, Y and an undo of Y awaiting), with no deletion yet. */
+async function buildCarry() {
+  const dir = mkdtempSync(join(tmpdir(), "saveslot-entry-residue-anchor-"));
+  const anchor = openFileAnchorStore(join(dir, "anchor.json"));
+  await createTenant(s.store, ctx());
+  await schemaDraft(s.store, ctx(), {
+    document: {
+      slot: "home",
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "budget",
+          kind: "base",
+          description: "the budget over time",
+          time: { type: "state", granularity: "date" },
+          fields: [{ name: "f2", type: "text", description: "f2" }],
+        },
+      ],
+    },
+  });
+  let k = 0;
+  const say = (op: Any, text: string): Promise<Any> =>
+    write(s.store, ctx(), {
+      sv: 1,
+      idempotency_key: `k${++k}`,
+      evidence: [{ kind: "user_message", text }],
+      ops: [op],
+    });
+  const q = await say(
+    {
+      intent: "insert",
+      table: "budget",
+      valid_from: "2026-10-01",
+      valid_to: "open",
+      set: { f2: "qval" },
+    },
+    "Q from october",
+  );
+  const entity = q.ops[0].target.entity as string;
+  let ver = q.ops[0].ver as string;
+  const update = async (f2: string, from: string, to: string, text: string) => {
+    const r = await say(
+      {
+        intent: "update",
+        table: "budget",
+        entity,
+        ver,
+        valid_from: from,
+        valid_to: to,
+        set: { f2 },
+      },
+      text,
+    );
+    ver = r.ops[0].ver;
+    return r;
+  };
+  await update("pval", "2026-10-10", "open", "P from the tenth");
+  const y = await update("yval", "2026-10-20", "2026-10-25", "Y for five days");
+  const undo = await say(
+    { intent: "update", table: "budget", entity, ver, revert: { undo: y.seq } },
+    "not Y after all",
+  );
+  const sourceOf = async (text: string) =>
+    (
+      (
+        await s.store.read((tx) =>
+          tx.query(
+            "SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq WHERE c.path = 'text' AND c.body LIKE $1",
+            [`%${text}%`],
+          ),
+        )
+      ).rows[0] as Any
+    ).source_id as string;
+  let h = 0;
+  const del = async (text: string): Promise<Any> => {
+    const { binding } = (await previewDeletion(s.store, {
+      sources: [await sourceOf(text)],
+    })) as Any;
+    return confirmDeletion(s.store, anchor, ctx(), { binding, handle: `dc_${++h}` });
+  };
+  const cancel = (id: string) =>
+    resolve(s.store, ctx(), { id, decision: "cancel" } as never, { anchor } as never);
+  const execute = (id: string) =>
+    executeDeletion(s.store, anchor, {
+      tenant: TENANT as never,
+      id,
+      now: "2026-11-30T09:00:00.000Z" as never,
+    });
+  return { dir, undo, del, cancel, execute };
+}

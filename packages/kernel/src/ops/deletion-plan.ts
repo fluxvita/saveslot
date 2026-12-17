@@ -80,7 +80,12 @@ import { WriteError } from "../write/errors.ts";
 import { replayShape } from "../write/plan.ts";
 import { everConfirmsOthers, proposalPolicies, readSlots, rowEvents } from "../write/reads.ts";
 import { actorsOf } from "../write/receipt.ts";
-import { decodeRecords, type RowContext, type StoredEvent } from "../write/record.ts";
+import {
+  decodeDeletionRecords,
+  decodeRecords,
+  type RowContext,
+  type StoredEvent,
+} from "../write/record.ts";
 import { type ItemEventsOut, itemEventsOf, itemsFromLog, type LogItem } from "./deletion-items.ts";
 
 /** The kinds of deletion this version refuses (see the file's head). */
@@ -787,7 +792,14 @@ export async function planDeletionOf(
         });
       }
     }
-    for (const x of itemsResting(records, inputs.latest, deleted, restatedAlone)) resting.add(x);
+    // Every restatement any deletion or cancellation gave the row's items, cancelled ones' too: an
+    // entry an older version wrote rests on what its item was given then (`itemsResting`).
+    const rowSeqs = new Set(events.map((e) => e.header.seq as number));
+    const everGiven = decodeDeletionRecords(ctx, prior.events).flatMap((r) =>
+      "restated" in r ? r.restated.filter((x) => rowSeqs.has(x.item.event)) : [],
+    );
+    for (const x of itemsResting(records, inputs.latest, deleted, restatedAlone, everGiven))
+      resting.add(x);
     rows.push({
       table,
       shape,

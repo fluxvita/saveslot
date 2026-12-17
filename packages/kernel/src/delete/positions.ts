@@ -95,6 +95,8 @@ export interface PositionIndex {
    * indices only cancelled deletions gave (`onlyCancelled`).
    */
   readonly deps: readonly DepHit[];
+  /** `proposed/<k>` blocks with one dep only (`"<seq> <path>"`), as v0.4 to 0.5.0-rc.1 wrote them. */
+  readonly soleDep?: ReadonlySet<string>;
   /**
    * The indices only cancelled deletions gave (09 §5.7: not written by the operation, every block
    * that gave an interval a cancelled deletion's `restated/<k>`), by `${event}/${target}/${k}`,
@@ -125,11 +127,12 @@ export interface PositionsInput {
   /** §5.9 «those that become invalid as a consequence»: given by the caller until the rule is set. */
   readonly invalidated?: readonly BlockAddress[];
   /**
-   * Items (`<event>/<target>/<k>`) whose value or interval ends rest on a contribution taken away
-   * or on an item this deletion restates on its own (`itemsResting`). An awaiting item's
-   * `proposed/<k>` entry names only the proposal's own item in its `deps` where an earlier version
-   * wrote it, not the contributions its value and ends come from (09 §5.8): such an entry is listed
-   * when the item it names is one of these, as rule 1 lists a block by its `deps`.
+   * Items (`<event>/<target>/<k>`) any block ever given for which rests, by its value or its
+   * interval ends, on a contribution taken away or on an item this deletion restates on its own
+   * (`itemsResting`). Compatibility with logs v0.4 to 0.5.0-rc.1 wrote: their `proposed/<k>`
+   * entries name only the proposal's own item in `deps`, not the contributions the value and ends
+   * come from (09 §5.8), so such an entry (`PositionIndex.soleDep`) is listed when the item it
+   * names is one of these. An entry of this version names them itself and is listed by its `deps`.
    */
   readonly resting?: ReadonlySet<string>;
 }
@@ -144,6 +147,8 @@ export function itemsResting(
   latest: LatestGiven,
   deleted: ReadonlySet<string>,
   restated: readonly Restatement[],
+  /** Every restatement any deletion or cancellation event gave the row's items, cancelled ones' too. */
+  everGiven: readonly Restatement[] = [],
 ): Set<string> {
   const re = new Set(restated.map((r) => itemKey(r.item.event, r.item.target, r.item.k)));
   const rests = (xs: readonly ItemRef[]) =>
@@ -156,6 +161,9 @@ export function itemsResting(
   }
   for (const [et, bs] of latest)
     for (const b of bs) if (rests([...(b.carried ?? []), ...b.deps])) out.add(`${et}/${b.k}`);
+  for (const r of everGiven)
+    if (rests([...(r.carried ?? []), ...r.deps]))
+      out.add(itemKey(r.item.event, r.item.target, r.item.k));
   return out;
 }
 
@@ -275,6 +283,7 @@ export function positionsOf(input: PositionsInput): BlockAddress[] {
     else if (
       d.kind === "deps" &&
       /^proposed\/\d+$/.test(d.path) &&
+      index.soleDep?.has(`${d.seq} ${d.path}`) === true &&
       input.resting?.has(itemKey(d.event, d.target, d.k)) === true
     )
       add(d.seq, d.path);
@@ -511,6 +520,21 @@ export async function readPositionIndex(
     kind: r.dep_kind,
   }));
 
+  // The `proposed/<k>` blocks among those with one dep only: written before entries named where
+  // their value and ends come from.
+  const proposalBlocks = [
+    ...new Set(deps.filter((d) => /^proposed\/\d+$/.test(d.path)).map((d) => `${d.seq} ${d.path}`)),
+  ];
+  const soleDep = new Set<string>();
+  if (proposalBlocks.length > 0) {
+    const r = await tx.query<{ seq: unknown; path: string; n: unknown }>(
+      `SELECT d.seq, d.path, count(*) AS n FROM block_deps d
+       WHERE (d.seq::text || ' ' || d.path) = ANY($1)
+       GROUP BY d.seq, d.path`,
+      [proposalBlocks as never],
+    );
+    for (const x of r.rows) if (Number(x.n) === 1) soleDep.add(`${Number(x.seq)} ${x.path}`);
+  }
   return {
     sourceBlocks,
     eventPaths,
@@ -520,6 +544,7 @@ export async function readPositionIndex(
     bases: input.bases,
     heads,
     deps,
+    soleDep,
     ...(onlyCancelled.size > 0 ? { onlyCancelled } : {}),
   };
 }

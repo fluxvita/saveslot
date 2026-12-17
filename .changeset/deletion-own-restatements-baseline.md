@@ -9,7 +9,7 @@ A deletion no longer lists blocks it has nothing to do with, and no longer misse
 - carrying it out could erase the row's point-in-time history: `history` as of a moment before the deleted write returned no rows;
 - in the mirror case it left blocks resting on what it deleted.
 
-An awaiting item's proposal entries now name every contribution their value and interval ends come from. A deletion also lists an entry whose item rests on what it deletes, including entries written by earlier versions that named only the proposal itself. Before, an entry an earlier deletion had refreshed could keep a deleted value readable after the deletion was carried out.
+An awaiting item's proposal entries now name every contribution their value and interval ends come from, and a deletion lists them by that. Entries written by earlier versions name only the proposal itself: a deletion lists such an entry when any entry ever given for its item rests on what it deletes, including entries given under a deletion that was later cancelled. Before, an entry an earlier deletion had refreshed could keep a deleted value or interval end readable after the deletion was carried out.
 
 Current values were not affected.
 

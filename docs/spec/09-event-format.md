@@ -236,6 +236,8 @@ There are only two rules:
 
 This way, content in the log that is computed from some contribution can always be found and deleted when that contribution is deleted; the blocks of a deletion event itself also carry `deps`, and later deletions clear them the same way.
 
+Logs written before 0.5.0 have `proposed/<k>` entries (§5.8) whose `deps` name only the proposal's own item, not the contributions the value and interval endpoints come from. For compatibility, a deletion lists such an entry when any block given for that item, including blocks given under deletions later cancelled, rests by its value or interval endpoints on a contribution this deletion deletes or restates.
+
 ---
 
 ## 4. The events of one operation and their order
