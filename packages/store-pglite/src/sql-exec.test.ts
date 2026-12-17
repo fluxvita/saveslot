@@ -534,7 +534,7 @@ describe("the call itself", () => {
   });
 });
 
-describe("forms read as others (11 «时间»), in a slot time zone with daylight saving time", () => {
+describe("forms read as others (11 «Time»), in a slot time zone with daylight saving time", () => {
   let z: ReusableStore;
   beforeAll(async () => {
     z = await openReusable("saveslot-sqldates-", { buffered: true });

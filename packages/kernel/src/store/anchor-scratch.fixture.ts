@@ -1,5 +1,5 @@
 // A file anchor store in a new temporary directory, for tests whose calls take an anchor store
-// they do not look into (a revocation, a change of range: 03-deletion «连接状态»).
+// they do not look into (a revocation, a change of range: 03-deletion «Connection state»).
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -1,4 +1,4 @@
-// `premiseDelta` against a direct reading of 02-integrity «写入的前提» «什么算前提变了», day by day: a
+// `premiseDelta` against a direct reading of 02-integrity «The premises of a write» «What counts as a changed premise», day by day: a
 // premise changed on a day of its scope exactly when, on a declared field, the value that day is not
 // the value seen, or a revoke is on either side that day (any difference in existence, on the whole
 // row). Neither `targetDelta` nor `sameValue` is used by the oracle: values come from a small set

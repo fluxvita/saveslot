@@ -1,5 +1,5 @@
 // Two deletions of one row confirmed and cancelled in turn (09 §5.9 `deletion.cancelled` `apply`
-// with another deletion pending; 03-deletion «撤回与宽限期»), on three rows: a timeless row
+// with another deletion pending; 03-deletion «Cancelling a deletion and the grace period»), on three rows: a timeless row
 // corrected twice, a timeless row whose correction is undone (an item carried back), a state
 // entity over three writes. Each sequence ends in the state its counterpart reaches: a deletion
 // confirmed then cancelled leaves the state as before it; with another pending, as that one alone

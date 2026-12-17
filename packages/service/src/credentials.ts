@@ -1,5 +1,5 @@
-// The local credentials (docs/zh-CN/spec/02-architecture.md §5 «控制面存储»; 06-cli.md §2
-// «用户会话凭证», §3.2): `control/credentials.json` holds the hash of the user session token and,
+// The local credentials (docs/zh-CN/spec/02-architecture.md §5 «Control-plane storage»; 06-cli.md §2
+// «The user session credential», §3.2): `control/credentials.json` holds the hash of the user session token and,
 // for each connection instance token, its hash and the principal it stands for — nothing else (the
 // scopes and slot ranges are the tenant log's). The session token itself is in
 // `credentials/session`, for the CLI.
@@ -20,7 +20,7 @@ export const credentialsDir = (home: string): string => join(home, "credentials"
 export const sessionFile = (home: string): string => join(credentialsDir(home), "session");
 
 const HASH = /^[0-9a-f]{64}$/;
-/** 01-objects «标识的写法»: `ci_` and 26 Crockford base-32 characters. */
+/** 01-objects «How identifiers are written»: `ci_` and 26 Crockford base-32 characters. */
 const CONNECTION_ID = /^ci_[0-9A-HJKMNP-TV-Z]{26}$/;
 
 /** `control/credentials.json` is not of its form. */

@@ -1,5 +1,5 @@
-// Derived rules evaluated on PGlite (03-data-model/11-restricted-sql.md «处理步骤» 7–8, «精度与
-// 舍入»; 06-derived.md «规则读的是逻辑表，逻辑表只含未撤销的行»). The queries evaluateRule gives run over physical tables
+// Derived rules evaluated on PGlite (03-data-model/11-restricted-sql.md «Processing steps» 7–8, «精度与
+// 舍入»; 06-derived.md «A rule reads logical tables, and a logical table contains only rows that are not revoked»). The queries evaluateRule gives run over physical tables
 // laid out as apply lays them (`t_<table>_v<n>`: row_id, revoked, `f_<field>` columns):
 //
 // A. Rewriting keeps the meaning, for every generated rule of this version's subset: the query over
@@ -64,7 +64,7 @@ const COLUMN: Readonly<Record<string, string>> = {
   zoned_datetime: "timestamptz",
 };
 
-/** Data-dependent evaluation errors (11 «确定性» 6): division by zero, overflow, a date out of range. */
+/** Data-dependent evaluation errors (11 «Determinism» 6): division by zero, overflow, a date out of range. */
 const DATA_ERRORS = new Set(["22012", "22003", "22008"]);
 /** The instant a rule computed when read is evaluated at here, and its day in the slot's zone. */
 const AT_READ = { now: "2026-11-20T02:00:00.000Z", today: "2026-11-20" };
@@ -152,7 +152,7 @@ async function attempt(
 }
 
 /**
- * Decoding the rows refused for a value its field cannot hold (11-restricted-sql «处理步骤» 6: a
+ * Decoding the rows refused for a value its field cannot hold (11-restricted-sql «Processing steps» 6: a
  * decimal with more than 18 integer digits, which the database computes and saveslot cannot hold):
  * a data error of the rule on these rows, as the database's are (`rule_eval_failed`,
  * `number_out_of_range`). Anything else is thrown on.

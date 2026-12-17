@@ -1,5 +1,5 @@
-// A deletion written into the log and read back, three ways (03-deletion «删除结果的定义»,
-// «多项删除各自列全位置»; 09-event-format §3.5, §5.9): judged scenarios are written into storage
+// A deletion written into the log and read back, three ways (03-deletion «Definition of the result of a deletion»,
+// «Each deletion lists all its positions on its own»; 09-event-format §3.5, §5.9): judged scenarios are written into storage
 // operation by operation, then one to three of the sources their writes cite are deleted in turn,
 // each by the delete operation's two steps (`planDeletionOf`, `appendDeletion`), which append and
 // apply. After each deletion:
@@ -19,7 +19,7 @@
 // contributions on both sides. Indices are compared.
 //
 // After a deletion, in about half the samples, one deletion still pending is cancelled by the
-// cancellation's own entry (`cancelDeletion`, 03-deletion «撤回与宽限期»), and the reference given
+// cancellation's own entry (`cancelDeletion`, 03-deletion «Cancelling a deletion and the grace period»), and the reference given
 // the same cancellation: the same three ways agree again, the items held among them (an item a
 // cancellation put back is open to every later deletion and cancellation); sent again, the receipt
 // gives the same rows, and a row's `ver` is there exactly when the reference has the row.
@@ -123,7 +123,7 @@ let newItems = 0;
 /**
  * A write sent after the deletions with a `ver` from before at least one deletion event on the
  * row (a confirmation or a cancellation), through the write path: it missed those events, which
- * are L of the conflict criterion (09-references-conflict-sync «冲突判据»).
+ * are L of the conflict criterion (09-references-conflict-sync «Conflict criteria»).
  */
 interface StaleWrite {
   /**
@@ -473,7 +473,7 @@ async function forcedWholeOf(
 }
 
 /**
- * The criterion of a deletion as a change of a row (01-objects «版本标记 `ver`»), against the version
+ * The criterion of a deletion as a change of a row (01-objects «The version mark ver»), against the version
  * table, at confirmation or cancellation `seq` (the run's "event" table is the store's timeless one,
  * `time: none`, which the reference models with the event table's rules): a row its results list with an outcome other than `sources_changed`
  * opened or closed a cell there; a row they do not list moved none, but for a row of an event or
@@ -568,7 +568,7 @@ interface EndCellRow {
 /**
  * Whether a giver still kept states the end `day` (a date, or `null` for an open end) of `ENTITY`
  * in the state as recorded at one of `ats` (`changes`: the entry's operation, then the one before;
- * `as_of`: the operation read), by the rules of 03-deletion «版本表» ("Who gave an end decides"),
+ * `as_of`: the operation read), by the rules of 03-deletion «Version table» ("Who gave an end decides"),
  * read off the version table and the content table, not the implementation's readers. `ids`: the
  * fields of a field's entry (`changes`), or `all` for a row's end (existence, `as_of`'s stretches).
  * A field's own cells meeting the day decide for it; only where they are cut short there (none of
@@ -605,7 +605,7 @@ const giverStates = (
 
 /**
  * Whether the fields' own items starting at `day` (a stretch's start) give it, as recorded at `at`:
- * 03-deletion «版本表», "whether a stretch is listed is still judged by its own item: a stretch
+ * 03-deletion «Version table», "whether a stretch is listed is still judged by its own item: a stretch
  * whose values are all withheld and whose own item's start is withheld is not listed, even where
  * the stretch next to it gives that day from kept content". For each field, its cell starting at
  * `day` whose item's interval starts there (a cell no contribution gave, from a deletion's results:
@@ -649,7 +649,7 @@ function giversOf(tx: ReadTx, day: string | null) {
   /**
    * Whether `day` is an end the write stated itself for the item `field`/`k` of the write whose
    * `write.base` is `event`, its contribution not taken away by a deletion still pending confirmed
-   * after the cell was recorded (`recFrom`): 03-deletion «版本表», "an end the write stated is
+   * after the cell was recorded (`recFrom`): 03-deletion «Version table», "an end the write stated is
    * withheld when that item's contribution was taken away by a deletion still pending confirmed
    * after the record"; "Whether a contribution is present", its value source and the source of
    * its interval parameters. Stated: the head's `ops/<i>/valid` gives the day, mode `given` (an
@@ -715,7 +715,7 @@ function giversOf(tx: ReadTx, day: string | null) {
    * latest restatement of its item, `restated/<k>` on a deletion or a cancellation, up to the
    * operation read, else the item's own `span/<target>/<k>`). Up to the read, not up to the cell:
    * a deletion may restate the item's interval with the cell's bounds, opening no cell, and that
-   * restatement is then what records the end (03-deletion «版本表», "Who gave an end decides": a
+   * restatement is then what records the end (03-deletion «Version table», "Who gave an end decides": a
    * resolved end "when the interval block recording it is listed"); not past the read, where a
    * later restatement would give an end the state read does not have. It gives the day when that block states it
    * (and is not `dropped`); kept when the block is listed by no deletion still pending, or the day
@@ -771,7 +771,7 @@ function giversOf(tx: ReadTx, day: string | null) {
   };
   /**
    * A cell no contribution gave, recorded by a deletion's confirmation or cancellation from its
-   * `results`: 03-deletion «版本表», "a cell a deletion's confirmation or cancellation recorded
+   * `results`: 03-deletion «Version table», "a cell a deletion's confirmation or cancellation recorded
    * from its `results`, which no contribution gave, has its ends counted as resolved, and they are
    * not given when any block of that event's `results` for this row and target (a field or
    * existence) is listed by a later deletion still pending". Its ends are its own bounds.
@@ -802,7 +802,7 @@ function giversOf(tx: ReadTx, day: string | null) {
    * Existence a write-back restored (`existence/<k>` with `restored` on a `write.base`: an adopted
    * candidate, a return to the merge base), which has no cell: its latest giving up to `at` (its
    * own `span/existence/<k>`, or a deletion's or cancellation's restatement of it), `applied`,
-   * with an end at `day`. 03-deletion «版本表»: "an end cut by existence a later write-back
+   * with an end at `day`. 03-deletion «Version table»: "an end cut by existence a later write-back
    * restored goes with that write-back's interval, judged by the block recording it"; a
    * write-back's interval is a resolved end, withheld when "the interval block recording it is
    * listed by such a deletion".
@@ -861,7 +861,7 @@ function giversOf(tx: ReadTx, day: string | null) {
   };
   /**
    * The field items lying under the revoke cell `c` (in effect at `at`, no cell of their own
-   * there), with their end at `day` on the side of the cell's own end there: 03-deletion «版本表»,
+   * there), with their end at `day` on the side of the cell's own end there: 03-deletion «Version table»,
    * "an end that no other cell or item gives, which only a field item lying under a revoke gives,
    * goes with that item, as an end it stated or a resolved one" (a revoke of an interval holds
    * cells where "a field item in effect lay under it"). Called only where nothing else gives the
@@ -944,7 +944,7 @@ function giversOf(tx: ReadTx, day: string | null) {
     ).rows,
   ];
   /**
-   * Existence's end at `day` on the side recorded at `at` (a row's end: 03-deletion «版本表», "a
+   * Existence's end at `day` on the side recorded at `at` (a row's end: 03-deletion «Version table», "a
    * row's end only when every field's end on it is withheld"): any cell meeting the day that gives
    * it, of a field or a revoke, or a cell a deletion's results recorded. A revoke cell meeting the
    * day with an end it does not state ("an end of a revoke that the revoke does not state itself")
@@ -955,7 +955,7 @@ function giversOf(tx: ReadTx, day: string | null) {
    */
   /**
    * A field cell meeting the day where its item has no end there, cut by a revoke's interval
-   * (03-deletion «版本表», decision §1: "when what is adjacent is a gap left by a revoke, by that
+   * (03-deletion «Version table», decision §1: "when what is adjacent is a gap left by a revoke, by that
    * revoke's interval"), its gap since recorded over by another operation: "an end left by a
    * revoke whose cell a later write restoring existence has recorded over ... goes with that
    * revoke request's own interval (a revoke request in effect at the read whose interval states
@@ -1043,7 +1043,7 @@ function giversOf(tx: ReadTx, day: string | null) {
         out = either(out, cut);
         // A field's cell cut there by existence a write-back restored, the revoke's cell that met
         // the day since recorded over (a later write restoring existence on the gap's other side):
-        // the end goes with that write-back's interval all the same (03-deletion «版本表», "an end
+        // the end goes with that write-back's interval all the same (03-deletion «Version table», "an end
         // cut by existence a later write-back restored goes with that write-back's interval").
         if (c.field_id !== "existence") {
           const back = await restoredGiving(at);
@@ -1153,7 +1153,7 @@ async function changesDaysInAsOf(
     const checked = new Set<string>();
     for (const row of (r.rows ?? []) as Json[]) {
       // A stretch with no value given (a value withheld, its key absent, and every other field
-      // without one, null) is listed only with a start of its own given (03-deletion «版本表»):
+      // without one, null) is listed only with a start of its own given (03-deletion «Version table»):
       // never with no start, and not where the fields' own items starting there all have it
       // withheld, whatever the stretch next to it gives. Where no field has an own item starting
       // there, the start by the point decides, checked below.
@@ -1958,7 +1958,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       }
       // Writes that missed a deletion event: each sent with a version of the row from before the
       // last deletion event on it, through the write path, judged with every deletion event after
-      // that version as L of the conflict criterion (09-references-conflict-sync «冲突判据»); the
+      // that version as L of the conflict criterion (09-references-conflict-sync «Conflict criteria»); the
       // reference evaluator given the same write in log order. Then the same three ways agree.
       for (const [k, s] of stale.entries()) {
         const out = await sendStale(store, entries, s, k);
@@ -1994,7 +1994,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       // The first deletion carried out, on either table: the log replayed from empty and exported
       // then imported gives the same tables (02-architecture K12), the other deletions still
       // pending (their blocks held as placeholders). On a state table with another pending, the
-      // days both reads give are checked again (03-deletion «版本表»; the entries at the erased
+      // days both reads give are checked again (03-deletion «Version table»; the entries at the erased
       // stretch's ends included).
       if (carryOutAny ? done.length >= 1 : isState && done.length >= 2) {
         const first = done[0] as { id: string; seq: number };
@@ -2079,7 +2079,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       // its end 11-09 then #70's start. Deletion D1 of S10 restates #60's interval as ending
       // 11-09 (its deps #31 and #51, kept): the bounds unchanged, no cell opened. Deletion D2 of
       // S6's #70 words closes [11-09, ∞). Read at D2, [11-01, 11-09) ends at 11-09 by D1's
-      // restatement, which no pending deletion lists: given (03-deletion «版本表», "Who gave an
+      // restatement, which no pending deletion lists: given (03-deletion «Version table», "Who gave an
       // end decides"). The restatement read is the latest up to the read: up to the cell (#70)
       // misses D1's and fails at D2; with no bound, D1's is read at the reads before D1 too, and
       // fails at #69.
@@ -2170,7 +2170,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       // dropped, with no interval; D1 cancelled; deletion D2 of S20 lists #3's interval block. The
       // cell #3 has from the cancellation on is given by #3's own block, not D1's restatement
       // (03-deletion, undo step 6), and its end 11-01 is not given while D2 is pending
-      // (03-deletion «版本表»: the block giving the interval listed by such a deletion).
+      // (03-deletion «Version table»: the block giving the interval listed by such a deletion).
       await cancelledSample();
       const store = main.store;
       const types = await store.read(async (tx) =>
@@ -2268,7 +2268,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       // The cell the cancellation records for B's [10-01, 11-01) is item 11/f2/0's. A restatement
       // of it on D1's confirmation, and D2 listing 11's `fields/f2/0`: the cell's giver is 11's own
       // block (D1's restatement does not count from the cancellation on), listed by D2, pending and
-      // confirmed after the cell: its value is withheld (03-deletion «版本表»).
+      // confirmed after the cell: its value is withheld (03-deletion «Version table»).
       await cancelledSample();
       const { d1, cancelled, d2 } = await deletionEvents();
       await restateB(d1, 1);
@@ -2321,7 +2321,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       // 11-03..11-07, f3 cut at 11-03; f2 from 11-01 (#50). #10 deleted and cancelled, the revoke's
       // source deleted and cancelled, #50 deleted. At that deletion `as_of` gives 11-03 (f3 "a" to
       // no value): only the revoke states it, kept, and the f3 cell ending there was recorded again
-      // by the cancellation, not by the revoke (03-deletion «版本表», "a revoke request in effect at
+      // by the cancellation, not by the revoke (03-deletion «Version table», "a revoke request in effect at
       // the read whose interval states the day"). The check looked for the revoke at the cell's
       // own operation only.
       await checkSample(
@@ -2533,7 +2533,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       // 1:1:1:3:9:9:9:9:9:9): f2 "9" from 10-01 (#10, S6), "3" over 11-01..11-11 (#20, S6), "1"
       // over 11-09..11-11 (#30, S1), then an undo of #30 (#40); a deletion of a source by the pick.
       // With the deletion pending, `as_of` at operation 41 listed a stretch with no value given
-      // (f2 withheld, f3 with no value), its own item's start withheld: 03-deletion «版本表», "a
+      // (f2 withheld, f3 with no value), its own item's start withheld: 03-deletion «Version table», "a
       // stretch whose values are all withheld and whose own item's start is withheld is not listed,
       // even where the stretch next to it gives that day from kept content". The check of the days
       // looked at the ends of the stretches listed only, not at whether a stretch is listed.
@@ -2596,7 +2596,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       // (#40, #50); f2 11-03..11-07 (#60); a deletion of a source by the pick. With the deletion
       // pending, `as_of` at operation 61 gave 11-07 as a start where only removed content states
       // it, the revoke's end voting there though the cell breaking off at 11-07 came after the
-      // revoke (03-deletion «版本表»: the cut must be the revoke's). Red when `cutVotes` leaves
+      // revoke (03-deletion «Version table»: the cut must be the revoke's). Red when `cutVotes` leaves
       // out the order of events.
       await checkSample(
         [
@@ -2855,7 +2855,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       // [11-01, 11-03). D2 deletes S30: #3 is gone, #4 dropped. D3 deletes S20 and lists D1's
       // restatement of #3 without restating #3, absent then. Cancelling D2 brings #3 back over
       // [11-01, ...) (no next change with S10 and S20 deleted), the same as its block as written;
-      // the cancellation restates it even so (09 §5.9 «哪些项要重述» item 1), or the store would
+      // the cancellation restates it even so (09 §5.9 «Which items are restated» item 1), or the store would
       // read D1's [11-01, 11-03).
       await checkSample(returningOps(), [] as never, [0, 592855937, 78835632], 0);
     },
@@ -2869,7 +2869,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       // #3; D4 deletes S29, then D2 is cancelled (#3 still away, by D4); D5 deletes S50, then D4 is
       // cancelled: #3 comes back over [11-01, ...), its block last given D1's, which D3 lists. D3
       // was confirmed before D4 took #3 away; the cancellation restates #3 all the same (09 §5.9
-      // «哪些项要重述» item 1).
+      // «Which items are restated» item 1).
       await checkSample(
         returningOps([
           {
@@ -2896,7 +2896,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       // D4 deletes S19 and lists D1's restatement of #3, then D2 is cancelled; D5 deletes S50, then
       // D3 is cancelled: #3 comes back. D2's restatement of #3, later than D1's and not listed,
       // does not count, D2 being cancelled: the block that last gave #3 is D1's, which D4 lists,
-      // so D3's cancellation restates #3 (09 §5.9 «哪些项要重述» item 1). D6 deletes S29 and lists
+      // so D3's cancellation restates #3 (09 §5.9 «Which items are restated» item 1). D6 deletes S29 and lists
       // that restatement, as the block model expects.
       await checkSample(
         returningOps([
@@ -2927,7 +2927,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     },
   );
 
-  // Writes that missed a deletion event (09-references-conflict-sync «冲突判据», L's interval):
+  // Writes that missed a deletion event (09-references-conflict-sync «Conflict criteria», L's interval):
   // each deletion confirmation or cancellation after the version a write saw is L, over where it
   // changed each field's value, or the whole unit where a block of its results for that field is
   // listed by a deletion in the current deleted set. The store and the reference evaluator agree
@@ -3872,7 +3872,7 @@ function requestOf(o: Op, first: boolean, isState: boolean): Record<string, unkn
   );
   if ((o as { keepSources?: true }).keepSources) {
     // Its own sources: one evidence segment each, a source an earlier request recorded cited by
-    // `source_ref`; each field and the interval (`valid`) pointed at theirs (04-contract «按字段指明»).
+    // `source_ref`; each field and the interval (`valid`) pointed at theirs (04-contract «Pointing by field»).
     const names = [
       ...new Set([
         ...Object.values(o.fields).flatMap((x) => [...(x?.sources ?? [])]),
@@ -4448,7 +4448,7 @@ describe("fixed histories through the delete operation's entry", () => {
     }) as unknown as Op;
 
   it("the source of a revoke's interval deleted: the revoke goes, the value is back (state table)", async () => {
-    // 03-deletion «区间参数»: a revoke over an interval has its interval as its only content.
+    // 03-deletion «Interval parameters»: a revoke over an interval has its interval as its only content.
     const r = await runFixed({
       schema: STATE,
       ops: [
@@ -4477,7 +4477,7 @@ describe("fixed histories through the delete operation's entry", () => {
   });
 
   it("the source of an interval alone deleted, not the value's: the write goes (state table)", async () => {
-    // 03-deletion «区间参数»: the interval's source deleted, the write has no contribution on the
+    // 03-deletion «Interval parameters»: the interval's source deleted, the write has no contribution on the
     // entity at all, though its value's source is still there.
     const r = await runFixed({
       schema: STATE,
@@ -5180,7 +5180,7 @@ describe("fixed histories through the delete operation's entry", () => {
     // an insert from 11-05 (#1); a revoke 11-03..11-09 (#2); a write 11-01..11-07 seen at #1, a
     // candidate (#3); its candidate taken on existence (#4); #1 deleted. The deletion's existence
     // entry gives 11-07 (the start of the revoke's stretch): the revoke cell from 11-07 is cut there by the existence #4 restored,
-    // whose interval is kept (03-deletion «版本表», "an end cut by existence a later write-back
+    // whose interval is kept (03-deletion «Version table», "an end cut by existence a later write-back
     // restored goes with that write-back's interval"). In the property's sample `as_of` gave it at
     // neither operation; here it does, so the giver is asked directly as well. The f2 cell #4
     // adopted states 11-07 too, and the check accepts the day by that cell (`cellGiving`); the case
@@ -5223,7 +5223,7 @@ describe("fixed histories through the delete operation's entry", () => {
     // 11-07, the fields #1's, running on into the revoke's cell from 11-07; an unrelated write
     // (#5) deleted. At #4 `as_of` gives 11-07: no field's cell has an end there, the revoke's cell
     // from 11-07 does not state it, and just before the revoke nothing ends there; only the
-    // written-back existence does, which has no cell (03-deletion «版本表», "an end cut by
+    // written-back existence does, which has no cell (03-deletion «Version table», "an end cut by
     // existence a later write-back restored goes with that write-back's interval"). Its block is
     // listed by no deletion: given, and the check accepts it only through `restoredGiving`.
     const r = await runFixed({
@@ -5265,7 +5265,7 @@ describe("fixed histories through the delete operation's entry", () => {
     // existence back over the gap 11-01..11-03 and leaves f3 there without a value. #1's words
     // deleted. At #6 `as_of` ends a stretch at 11-03, where f3 goes from no value to #1's: no
     // field's item has an end there, and the revoke's cell that had one was recorded over by #6.
-    // Only the existence #4 wrote back gives it (03-deletion «版本表», "an end cut by existence a
+    // Only the existence #4 wrote back gives it (03-deletion «Version table», "an end cut by existence a
     // later write-back restored goes with that write-back's interval"); its block is listed by no
     // deletion: given, and the check accepts it only through `restoredGiving` from the field's
     // cell cut there.

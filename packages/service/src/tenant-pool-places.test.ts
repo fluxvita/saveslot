@@ -1,4 +1,4 @@
-// The tenant pool's places (02-architecture §7 «连接»), each case built step by step on fake timers
+// The tenant pool's places (02-architecture §7 «Connection»), each case built step by step on fake timers
 // with a backend whose opens and closes the case settles (tenant-pool-schedule.fixture.ts). After
 // each case the pool's invariants hold. The seeded schedules over the same world are in
 // tenant-pool.prop.test.ts.
@@ -157,7 +157,7 @@ describe("the places of open tenants", () => {
 });
 
 // A request's tenant held from its authentication to the end of its operation (02-architecture §7
-// «连接»): two uses, never one nested use, and the tenant not idle between them.
+// «Connection»): two uses, never one nested use, and the tenant not idle between them.
 describe("a request's hold on its tenant", () => {
   /** A request's first use (its authentication) that takes the hold inside it. */
   async function authenticated(p: ReturnType<typeof poolIn>, tenant: string) {
@@ -253,7 +253,7 @@ describe("a request's hold on its tenant", () => {
   });
 });
 
-// An open tenant lent only while it is good (02-architecture §7 «连接»): its connection not gone, and
+// An open tenant lent only while it is good (02-architecture §7 «Connection»): its connection not gone, and
 // its database the one the directory names; else closed and opened again by the use.
 describe("an open tenant opened again", () => {
   /** The connection a use was lent. */

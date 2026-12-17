@@ -2,7 +2,7 @@
 // and `undefined`, text the store cannot hold, time zone names, instants and dates outside
 // 0001–9999, offsets, decimal text length, plain numbers, duplicates, file_ref lengths, `nearest`
 // with aliases, and raw values of the head event's shape (04-contract §1, §3, §5.1, §14;
-// 04-contract-types §9; 09-event-format §1.3; 10 «字段类型与取值范围», «同值判据»).
+// 04-contract-types §9; 09-event-format §1.3; 10 «Field types and value ranges», «Criteria for the same value»).
 
 import { parseEvent } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";

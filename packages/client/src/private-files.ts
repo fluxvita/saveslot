@@ -1,5 +1,5 @@
 // Files only this user may read: `profiles.json` in the home, a server profile's credentials in
-// `credentials/` (06-cli §2 «用户会话凭证»). The rules of `credentials/session` (./credentials.ts):
+// `credentials/` (06-cli §2 «The user session credential»). The rules of `credentials/session` (./credentials.ts):
 // the directories 0700 and the files 0600, this user's, none a symbolic link, checked on every
 // read and before every write; a file is opened without following a link and checked on the open
 // descriptor. A write goes to a temporary file of its own in the same directory, opened

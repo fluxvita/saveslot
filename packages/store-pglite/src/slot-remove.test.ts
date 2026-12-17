@@ -349,7 +349,7 @@ describe("what removing does", () => {
   );
 });
 
-// Dropping a removed slot's tables (02-architecture §7 «删表有等待上限»): a live removal hands its
+// Dropping a removed slot's tables (02-architecture §7 «Dropping a table waits a bounded time»): a live removal hands its
 // drop statements to the store with one bound, which the store times; the kernel reads no clock. The
 // store here records them and runs them as they are.
 describe("dropping a removed slot's tables", () => {

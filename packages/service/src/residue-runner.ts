@@ -1,4 +1,4 @@
-// When the residue clean-up runs, for a host (02-architecture §7 «物理删除按时执行»): after the
+// When the residue clean-up runs, for a host (02-architecture §7 «Physical erasure on time»): after the
 // execution of due deletions put tombstones in a tenant (`afterDue`, called once `runDue` returns
 // with any executed), and again at the time a clean-up not done asks for (`nextAt`), until one is
 // done. One run per tenant at a time: in this process by itself, and across processes by the lock
@@ -169,7 +169,7 @@ export class ResidueRunner {
    * The clean-up of `tenant` now. A run of it already under way in this process: this one is made
    * once that one ends (its plan may have been read before the tombstones this one is for).
    * Another process holding the lock: tried again after a back-off, as a clean-up not done is
-   * (02-architecture §7 «物理删除按时执行»). An error (a statement, the store's opening, the lock)
+   * (02-architecture §7 «Physical erasure on time»). An error (a statement, the store's opening, the lock)
    * is a fault, not "not done": logged without the database's words (`residue_cleanup_failed`,
    * with the store's code and the SQLSTATE), kept for `/health` as failed, and tried again after
    * the back-off of a clean-up not done, doubling while it keeps failing.

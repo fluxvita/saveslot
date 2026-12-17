@@ -1,4 +1,4 @@
-// The per-tenant request limit (02-architecture §5 «限流与配额»): a bucket of `burst` requests,
+// The per-tenant request limit (02-architecture §5 «Rate limiting and quotas»): a bucket of `burst` requests,
 // refilled at `limit` a minute; each tenant its own; refused as `rate_limited` (`quota`) with the whole
 // seconds to wait; buckets that filled up again dropped.
 

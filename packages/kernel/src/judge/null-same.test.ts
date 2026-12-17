@@ -1,6 +1,6 @@
-// An empty value written where there is none is the same value (10-types-and-units «清空字段»:
+// An empty value written where there is none is the same value (10-types-and-units «Clearing a field»:
 // "Explicitly writing `null` on insertion has the same value as 'there was no value before'"; the
-// same-value table, «同值判据»: "empty and empty are the same"; 04-write-and-read /
+// same-value table, «Criteria for the same value»: "empty and empty are the same"; 04-write-and-read /
 // 05-time: the same value with no evidence pointed at is a no-op, with evidence a corroboration).
 // What is compared is what is read: no contribution and an empty one both read empty. Each case
 // against the reference evaluator.
@@ -169,7 +169,7 @@ describe("state table: an empty value across where the write makes the entity ex
         ? r.items.filter((x) => x.target === "f3").map((x) => [x.status, x.valid])
         : [];
     // Not the same as its version on [11-01, ∞) (x there): an ordinary write over its whole
-    // interval (05-time «用同样的值写»: only a write the same as its version is split, against the
+    // interval (05-time «Writing with the same value»: only a write the same as its version is split, against the
     // current value), as before; on [10-01, 11-01) that makes its empty f3 a contribution too.
     expect(f3).toEqual([["applied", [{ from: d("10-01"), to: null }]]]);
     const ref = evaluateLog(STATE, ops)
@@ -247,7 +247,7 @@ describe("state table: the same value now, where the entity was revoked after th
   // evidence. As seen, f3 had no contribution where the entity existed: the same value. Now the
   // entity has no value there and #20 does not make it exist (no required field given, none with
   // a value now): the value was changed since the version seen, so the part is an ordinary write
-  // and meets the revoke (05-time «用同样的值写»), as a non-empty value written the same would.
+  // and meets the revoke (05-time «Writing with the same value»), as a non-empty value written the same would.
   const revoke: Op = {
     kind: "revoke",
     op: 15,

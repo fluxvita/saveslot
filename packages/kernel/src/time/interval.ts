@@ -1,5 +1,5 @@
 // Business time intervals and their basic operations (docs/zh-CN/spec/02-architecture.md §4,
-// module `time`; docs/zh-CN/spec/03-data-model/05-time.md «三种表»).
+// module `time`; docs/zh-CN/spec/03-data-model/05-time.md «Three kinds of table»).
 //
 // An interval is left-closed and right-open. A point is an ISO date or an ISO instant; one table
 // uses one of the two, and within one kind the string order is the time order. `from: null` is

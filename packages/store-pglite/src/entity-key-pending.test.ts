@@ -1,5 +1,5 @@
 // `history` located by `entity_key` (04-contract-types §1.5) when the key was held only by content a
-// deletion still pending removed (03-data-model/03-deletion «版本表»): it answers as for a key
+// deletion still pending removed (03-data-model/03-deletion «Version table»): it answers as for a key
 // never held, the whole error the same, so a guess cannot tell the key was there; a key other
 // content still holds is found as ever; after a cancellation, found again. Fictional names.
 

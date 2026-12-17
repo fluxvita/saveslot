@@ -1,5 +1,5 @@
 // The first steps of opening a tenant (docs/zh-CN/spec/02-architecture.md §4 `openTenant`, §8
-// «格式版本、导出、导入与恢复»): before the tenant serves, in this order,
+// «Format versions, export, import and restore»): before the tenant serves, in this order,
 //
 // 1. an import in progress (the anchor's import marker): the import's re-entry comes first. With the
 //    import's event in the log (the swap happened) the host finishes the import (`finishImport`);

@@ -1,5 +1,5 @@
 // Derived tables added on a slot with data, or made from a base table never written
-// (03-data-model/06-derived.md «schema 切换时怎么填»; 09-event-format.md §4.5 «切换时的派生表»;
+// (03-data-model/06-derived.md «How they are filled at a schema switch»; 09-event-format.md §4.5 «Derived tables at a switch»;
 // 04-contract «resolve» step 5): the switch fills them in its own operation, one `write.derived`
 // per group right after `schema.switched`, each with its `key`, `read_pos` the switch; a rule
 // failing on the data refuses the draft when submitted (`rule_sql_rejected`) and the confirmation
@@ -66,7 +66,7 @@ const whole = {
   fields: [{ name: "total", description: "how far in all" }],
 };
 // A value whose square is past a 64-bit integer: a rule squaring it fails on the data (11
-// «求值不因数据出错»).
+// «Evaluation does not fail because of data»).
 const BIG = "9223372036854775000";
 const squared = (name: string) => ({
   ...daily(name),
@@ -297,7 +297,7 @@ describe("a derived table added on a slot with data", () => {
 
 describe("a derived table reading a base table the same draft adds", () => {
   // The new base table has no rows, and its physical table is made only when the switch applies:
-  // the fill reads it empty (06-derived «schema 切换时怎么填»).
+  // the fill reads it empty (06-derived «How they are filled at a schema switch»).
   const NOTES = {
     name: "notes",
     kind: "base",
@@ -358,7 +358,7 @@ describe("a derived table reading a base table the same draft adds", () => {
 
 describe("a derived table added by a draft that rebuilds a written table", () => {
   // A field added to `runs`, which has rows: the confirmation starts a migration, and the derived
-  // table is filled in the migration's switch, on the rebuilt table (08 «构建与切换（一个写事务）»).
+  // table is filled in the migration's switch, on the rebuilt table (08 «Building and switching (one write transaction)»).
   const withNote = {
     ...RUNS,
     fields: [...RUNS.fields, { name: "note", type: "text", description: "a note" }],

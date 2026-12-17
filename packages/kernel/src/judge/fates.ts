@@ -1,5 +1,5 @@
-// The item layer of a deletion (03-deletion «删除结果的定义» deviation two, «推论» «删除不增加未决事项»,
-// «预览与回执要写明的内容»; 09 §5.9 `superseded_items`, §5.8 `item.refreshed`, `item.created`):
+// The item layer of a deletion (03-deletion «Definition of the result of a deletion» deviation two, «Corollaries» «A deletion does not add pending items»,
+// «What the preview and the receipt must state»; 09 §5.9 `superseded_items`, §5.8 `item.refreshed`, `item.created`):
 // what becomes of each (event, target) that is pending on one side of the deletion, and from that,
 // which items are superseded, restored, refreshed or opened to succeed one.
 //
@@ -41,7 +41,7 @@ export interface ItemsGiven {
 
 /**
  * What becomes of an (event, target) whose pending membership this deletion changes (03-deletion
- * «删除不增加未决事项»); one in the same open item before and after, or in a closed item on both
+ * «A deletion does not add pending items»); one in the same open item before and after, or in a closed item on both
  * sides, has none. `item` is the item it is in now (`ItemsGiven.of`).
  * - `removed`: in an open item before; none of its items is left on the target.
  * - `now_effective`: in an open item before, in effect after.
@@ -161,7 +161,7 @@ const revertedWhole = (s: RowState, x: RowState["items"][number]) =>
 
 /**
  * Where a pending (event, target) goes after a deletion or cancellation, by its kind after
- * (03-deletion «因先前的删除才生效、本次将回到未决的写入»: «种类与原事项相同的给出它回到的原事项
+ * (03-deletion «Writes that took effect only because of an earlier deletion and will return to pending this time»: «种类与原事项相同的给出它回到的原事项
  * …；种类不同的…已有的同种类接替事项，或新开的»; kinds compared with the original item's): its
  * original item when of that kind; else the item it is in now when of that kind (a successor);
  * else none (a new item succeeds the original).
@@ -223,7 +223,7 @@ export function itemsResult(
     if (b !== undefined && isOpen(cur)) memberOf.set(key, id);
     const member = memberOf.has(key);
     // How a stand closes it: a person's decision, or a supersession for another reason than a
-    // deletion. Neither puts a candidate back (03-deletion «撤回与宽限期»: «事项已关闭的…不放回，
+    // deletion. Neither puts a candidate back (03-deletion «Cancelling a deletion and the grace period»: «事项已关闭的…不放回，
     // 候选随它关闭»).
     const closedBy = (x: { standing: ItemStanding }) =>
       x.standing.kind === "resolved"
@@ -231,7 +231,7 @@ export function itemsResult(
         : x.standing.kind === "superseded" && x.standing.reason !== "deleted"
           ? ("closed_with_supersession" as const)
           : undefined;
-    // Where it is pending after (03-deletion «因先前的删除才生效、本次将回到未决的写入»: kinds are
+    // Where it is pending after (03-deletion «Writes that took effect only because of an earlier deletion and will return to pending this time»: kinds are
     // compared with the original item's): `destination`. A part going back with no item of its
     // kind (a candidate whose conflict a deletion cleared, still of high impact: awaiting) is
     // succeeded below, as any pending of another kind.
@@ -299,7 +299,7 @@ export function itemsResult(
   }
 
   // Items: an open one every pending member of which leaves, with none coming in, is superseded;
-  // some leaving or coming in, refreshed: the item stays pending (03-deletion «推论»: a candidate
+  // some leaving or coming in, refreshed: the item stays pending (03-deletion «Corollaries»: a candidate
   // taking effect while others of its item stay pending). A new item succeeds each original item
   // one to one.
   const superseded: string[] = [];
@@ -343,7 +343,7 @@ export function itemsResult(
       succeeds: id,
       kind: as,
       // A conflict's unit is the conflict unit (a group as a whole, 09-references-conflict-sync
-      // «冲突单元»); an awaiting item's, the fields of its proposal.
+      // «Conflict unit»); an awaiting item's, the fields of its proposal.
       unit: onExistence
         ? "existence"
         : {

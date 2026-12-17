@@ -1,4 +1,4 @@
-// The server mode's configuration fingerprint (06-cli §4.1 «各进程相同的配置»): the settings
+// The server mode's configuration fingerprint (06-cli §4.1 «Settings every process shares»): the settings
 // every process of a deployment must share, each hashed, recorded as `control_meta`'s
 // `config_fingerprint`. A process starting compares its own with the one recorded: one holding the
 // server lock alone writes or rewrites it (the deployment was stopped for the change), any other is

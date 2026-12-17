@@ -1,7 +1,7 @@
 // The read operations `query`, `history`, `catalog`, `pending`, `sources` and `reads.list` (docs/zh-CN/spec/04-contract-types.md §4.2, §4.3, §4.5, §4.6, §4.8, §8.3): the call context and the
 // parameters into `read`, in one read transaction of the tenant store; the read is recorded once it
 // succeeded and before it is returned: written at once where the store has `recordReads`, else in
-// its read buffer (`keepRead`; 02-architecture §7 «read_log 的持久性»). A caller may keep
+// its read buffer (`keepRead`; 02-architecture §7 «Durability of read_log»). A caller may keep
 // less of a read than was asked for (`Fit`): what is recorded is then what it keeps.
 
 import type {
@@ -127,7 +127,7 @@ async function measured<R, E>(
   });
 }
 
-/** A linked table's limits a fetch (04-contract «读外部只读表»; 08 «接口的数值与细则»). */
+/** A linked table's limits a fetch (04-contract «Reading linked tables»; 08 «Numeric values and details of the interfaces»). */
 export const LINKED_ROWS_MAX = 5_000;
 export const LINKED_BYTES_MAX = 8 * 1024 * 1024;
 /** All linked tables of one `sql` statement together. */
@@ -138,7 +138,7 @@ const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
- * The rows of a linked table for this call (04-contract «读外部只读表»): asked of its provider once,
+ * The rows of a linked table for this call (04-contract «Reading linked tables»): asked of its provider once,
  * outside any transaction (a tenant's reads and writes take turns in one queue, and a fetch is a
  * network call). The provider's answers that are not rows are the contract's errors.
  */
@@ -158,7 +158,7 @@ async function fetchLinked(
     throw new ReadError("unavailable", "no provider of linked tables is configured", {
       reason: "linked_not_configured",
     });
-  // Anything the provider throws is its defect, nothing of it passed on (02 «提供方给回的东西内核用不了»).
+  // Anything the provider throws is its defect, nothing of it passed on (02 «What a provider gives back that the kernel cannot use»).
   let a: Awaited<ReturnType<typeof provider.read>>;
   try {
     a = await provider.read({
@@ -214,7 +214,7 @@ async function fetchLinked(
   }
   const bytes = Buffer.byteLength(JSON.stringify(a.rows), "utf8");
   // Cut by the provider at the rows or bytes asked for (one row more than the limit, the byte
-  // limit): more than the limits, never given as a complete answer (04-contract «读外部只读表»).
+  // limit): more than the limits, never given as a complete answer (04-contract «Reading linked tables»).
   if (a.truncated !== undefined || a.rows.length > LINKED_ROWS_MAX || bytes > LINKED_BYTES_MAX)
     throw new ReadError("too_large", "the linked table's rows are over the limits", {
       reason: "linked",
@@ -348,7 +348,7 @@ async function queryDerivedOverLinked(
     fit,
   );
   await keepRead(store, entry);
-  // One fetch a call: no later page (04-contract «读外部只读表»).
+  // One fetch a call: no later page (04-contract «Reading linked tables»).
   const { next_position: _, ...whole } = result as QueryReadResult & { next_position?: string };
   return whole as QueryReadResult;
 }
@@ -371,7 +371,7 @@ export async function query(
   opts: { readonly linked?: LinkedProviders } = {},
 ): Promise<QueryReadResult> {
   // A linked table: its definition read first, its rows fetched outside any transaction, then
-  // read in one with the definition checked again (04-contract «读外部只读表»).
+  // read in one with the definition checked again (04-contract «Reading linked tables»).
   const named0 = isObj(params)
     ? await store
         .read(async (tx) => {
@@ -451,7 +451,7 @@ export async function query(
     async (tx, p) => {
       // Resolved again in this transaction: a definition changed since the first look may make
       // the table one whose rows are fetched first (a linked table, or a derived table now over
-      // one): handle_expired, as any definition changed after the fetch (04-contract «读外部只读表»).
+      // one): handle_expired, as any definition changed after the fetch (04-contract «Reading linked tables»).
       if (isObj(params)) {
         const slots = await visibleSlots(tx, ctx.visibility);
         if (slots.some((s) => s.compiled.tables.some((t) => t.kind === "linked"))) {
@@ -527,7 +527,7 @@ export async function readsList(
   params: unknown,
 ): Promise<ReadsListResult> {
   // The reads so far are written first, in a transaction of their own, as before a write: the
-  // list is then of the table alone, numbered as written (02-architecture §7 «read_log 的持久性»).
+  // list is then of the table alone, numbered as written (02-architecture §7 «Durability of read_log»).
   await flushReads(store, createOpsContext({ ...ctx, actor: "system", trigger: "flushReads" }));
   return store.read((tx) => readsListInTx(tx, { actor: ctx.actor, now: ctx.now, params }));
 }
@@ -581,7 +581,7 @@ export async function catalog(
 }
 
 /**
- * The catalog facts of the linked tables a `catalog` of tables gives (04-contract «读外部只读表»):
+ * The catalog facts of the linked tables a `catalog` of tables gives (04-contract «Reading linked tables»):
  * asked of each provider once, for all its tables in the result, after the read and outside any
  * transaction. Whatever does not answer them (no provider, not reached in its time bound, too old,
  * at fault) marks them unavailable; `catalog` is never refused or held up for them.
@@ -803,7 +803,7 @@ export async function sql(
     ...(sessionRoleOf(store) !== undefined ? { role: sessionRoleOf(store) as string } : {}),
   };
   // The linked tables it reads: named first, fetched outside any transaction, once each, then
-  // the statement run with their rows, the definitions checked again (04-contract «读外部只读表»).
+  // the statement run with their rows, the definitions checked again (04-contract «Reading linked tables»).
   const refs = await store.read((tx) => sqlLinkedRefs(tx, { ...base, params }));
   const linked = new Map<string, LinkedSqlFetch>();
   let rows = 0;
@@ -814,7 +814,7 @@ export async function sql(
       ...(r.defaultWindowHours !== undefined ? { defaultWindowHours: r.defaultWindowHours } : {}),
     };
     // Read for a derived table computed from it: too_large names that table too, as `query` of it
-    // does (04-contract «读外部只读表»; `too_large` in 04-contract-types).
+    // does (04-contract «Reading linked tables»; `too_large` in 04-contract-types).
     const forRule = r.derived !== undefined ? { derived: r.derived } : {};
     let f: LinkedFetch;
     try {

@@ -54,7 +54,7 @@ export interface OpenParams {
 
 /**
  * Files in the database directory that belong to no relation of the database (02-architecture §8
- * «磁盘满», «本机模式崩溃或写满留下的文件»): a step, a migration rebuilding a table or the residue
+ * «A full disk», «Files left by a crash or a full disk in local mode»): a step, a migration rebuilding a table or the residue
  * clean-up rewriting one that crashed, or a disk that filled while writing the WAL, can leave a new
  * table's files that crash recovery does not remove. Their number and their total size.
  */
@@ -79,7 +79,7 @@ export interface CreateParams {
 }
 
 /**
- * One step of the in-place residue clean-up (02-architecture §7 «残留清理的做法»). The statement of
+ * One step of the in-place residue clean-up (02-architecture §7 «How residue is cleaned up»). The statement of
  * each is fixed in the DB Worker; a table is named, never SQL.
  */
 export type MaintainStep =

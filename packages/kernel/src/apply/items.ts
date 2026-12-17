@@ -174,7 +174,7 @@ export function planItem(
       const target = t as Obj;
       const id = target["item"] as string;
       // The hash the decision confirmed, computed when the event was appended, is that of the item's
-      // entries as applied (§5.8 «追加时算、落账时核对»). Removed with an entry it covered, it is not
+      // entries as applied (§5.8 «computed at append time and checked at apply time»). Removed with an entry it covered, it is not
       // checked.
       const given = present["confirmation"] as Obj | undefined;
       const now = input.item?.confirmation;

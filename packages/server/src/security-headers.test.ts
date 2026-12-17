@@ -1,4 +1,4 @@
-// The baseline security headers (05-surfaces §14 «基线安全响应头»), on a real HTTP server.
+// The baseline security headers (05-surfaces §14 «Baseline security headers»), on a real HTTP server.
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";

@@ -1,4 +1,4 @@
-// A version's events in the shape of the next version (07-schema-evolution «确定性转换怎么重放»;
+// A version's events in the shape of the next version (07-schema-evolution «How deterministic conversions are replayed»;
 // 09-event-format §5.9 for the deletion blocks). One family of pure functions: an item of a base
 // write, a stretch of a deletion result, a restated judgement. Each changes only values, and only
 // values that are there: `null`, `no_value` and `uncovered` pass as they are; sources, intervals,
@@ -39,7 +39,7 @@ export type FieldMap =
 /**
  * A table between two versions: each field of the old version, the fields the new one adds, and
  * the fields it keeps whose constraint this switch tightens with a constant `backfill` (07
- * «收紧约束»: the constant goes where a value, converted, still breaks the new constraint).
+ * «Tightening a constraint»: the constant goes where a value, converted, still breaks the new constraint).
  */
 export interface TableMap {
   readonly fields: ReadonlyMap<FieldId, FieldMap>;

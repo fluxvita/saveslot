@@ -1,5 +1,5 @@
 // Dynamic client registration over real HTTP on the loopback, on a real control database and
-// tenant (05-surfaces §15 «动态客户端注册»): the endpoint and what it answers, its bounds, the metadata
+// tenant (05-surfaces §15 «Dynamic client registration»): the endpoint and what it answers, its bounds, the metadata
 // that names it, the authorization page for such a client — where its code goes as its identity,
 // its name as its claim, what it asked for ticked — consent to a working credential, the client known by
 // its grant once the key it was signed with is gone, the bound on a user's clients, and the
@@ -289,7 +289,7 @@ describe("the registration endpoint", () => {
   );
 
   it(
-    "the name logged with a refusal has no control character, and at most 64 characters (02-architecture §9 «服务日志»)",
+    "the name logged with a refusal has no control character, and at most 64 characters (02-architecture §9 «The service log»)",
     async () => {
       const refusedAs = async (client_name: string) => {
         warned.length = 0;

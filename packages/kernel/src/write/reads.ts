@@ -341,7 +341,7 @@ export async function rowTable(tx: ReadTx, row: string): Promise<string | undefi
 const taskOf = taskOfOperation("e.seq");
 
 /**
- * The operations of `actor` under the same task as the call (04-contract «兜底»: a call with a
+ * The operations of `actor` under the same task as the call (04-contract «Fallback»: a call with a
  * task counts only what it wrote under that task; a call without one only what it wrote without).
  */
 const byCaller = (actorArg: string, taskArg: string) =>
@@ -354,7 +354,7 @@ export type Fallback<T> =
   | { readonly reason: "task_mismatch"; readonly readTask: string | null };
 
 /**
- * `ver` taken from the caller's own write receipts (04-write-and-read «版本标记应带回»): the latest
+ * `ver` taken from the caller's own write receipts (04-write-and-read «The version mark should be passed back»): the latest
  * operation of this connection, under the call's task, that changed the row's version table. Without
  * one, `task_mismatch` when it wrote the row under another task (or without one), `no_read`
  * otherwise; reads would be the other source, not kept in this version.
@@ -454,7 +454,7 @@ export async function readUnderAnotherTask(
   return x === undefined ? undefined : { task: x.task === "" ? null : x.task };
 }
 
-/** The operations of the row's versions (01-objects «版本标记»: not `schema_switch`). */
+/** The operations of the row's versions (01-objects «Version mark»: not `schema_switch`). */
 export async function rowVersions(tx: ReadTx, verTable: string, row: string): Promise<Set<number>> {
   const r = await tx.query<{ v: unknown }>(
     `SELECT v.rec_from AS v FROM "${verTable}" v WHERE v.row_id = $1 AND ${versionOpsApart("v", verTable).opened.where}
@@ -467,7 +467,7 @@ export async function rowVersions(tx: ReadTx, verTable: string, row: string): Pr
 
 /**
  * The operations of the row's versions in every physical table its table has had (01-objects
- * «版本标记»: not `schema_switch`): whether a `ver` is one of the row's. A switch that drops a field
+ * «Version mark»: not `schema_switch`): whether a `ver` is one of the row's. A switch that drops a field
  * leaves the versions only that field's cells made in the retired tables, and a `ver` given from
  * before it is still the row's (04-contract §2). Which one is current is the current table's.
  */
@@ -493,7 +493,7 @@ export async function rowVersionsEver(
 
 /**
  * The deletion confirmations and cancellations after operation `after` and before `before` that
- * changed the row or entity, with their deletion IDs, by operation (01-objects «版本标记 `ver`»):
+ * changed the row or entity, with their deletion IDs, by operation (01-objects «The version mark ver»):
  * those whose `results/<k>/target` lists it with an outcome other than `sources_changed`. The other
  * four outcomes each change a given field's giver or interval; `sources_changed` is either a giver
  * swapped or a restatement as it was, the value the same either way. Read from metadata only (a
@@ -502,7 +502,7 @@ export async function rowVersionsEver(
  * confirmation does not count, though `apply` may change the values left on the row.
  *
  * `listed`: every one whose results list the row, `sources_changed` included: whether an operation
- * in an erased stretch is one of the row's versions (01-objects «版本标记 `ver`», a `ver` inside the
+ * in an erased stretch is one of the row's versions (01-objects «The version mark ver», a `ver` inside the
  * stretch), not whether it changed the row.
  */
 export async function deletionChanges(
@@ -562,7 +562,7 @@ export async function deletionChanges(
 }
 
 /**
- * Whether the row or entity changed after operation `seen` (01-objects «版本标记 `ver`»: a `ver` is
+ * Whether the row or entity changed after operation `seen` (01-objects «The version mark ver»: a `ver` is
  * current when nothing changed the row after it): one of its versions after `seen` that is not a
  * deletion confirmation or cancellation, or a deletion confirmation or cancellation after `seen`
  * that changed it (`deletionChanges`), a version or not. A deletion that did not change it may
@@ -578,7 +578,7 @@ export async function rowChangedSince(
   const after = [...versions].filter((v) => v > seen);
   // A deletion that changed it counts whether or not it opened cells: a confirmation in its grace
   // period leaves the version table as it was, and whether it changed the row is read from its
-  // metadata alone, the same before and after its execution (01-objects «版本标记 `ver`»).
+  // metadata alone, the same before and after its execution (01-objects «The version mark ver»).
   if (after.length === 0)
     return (await deletionChanges(tx, row, seen, Number.MAX_SAFE_INTEGER)).length > 0;
   const deletions = new Set(

@@ -1,5 +1,5 @@
 // A deletion's confirmation as L of the conflict criterion for a write in its grace period
-// (09-references-conflict-sync «冲突判据», L's interval; `ExternalChange`), when written and in a
+// (09-references-conflict-sync «Conflict criteria», L's interval; `ExternalChange`), when written and in a
 // later deletion's replay, against the reference evaluator.
 
 import type { BizPoint, FieldId, Seq } from "@fluxvita/saveslot-contract-core";
@@ -176,7 +176,7 @@ describe("D among L: a revoke, an event table, the current version", () => {
     // #10 f2=1 from 10-01; #15 f2=2 from 11-01; #20 f3=x. D deletes S20: it changes only f3, but
     // gives the row a new version. #40, having seen #20 with `acknowledge`, writes f2=3 from
     // 10-01: it takes away the change point 11-01 of its version (high impact ①), with no conflict
-    // on f2. Its version is not current any more, so the overwrite awaits (05-time «高影响写入»).
+    // on f2. Its version is not current any more, so the overwrite awaits (05-time «High-impact writes»).
     const ops: Op[] = [
       w(10, 0, "1", "10-01", "S10"),
       w(15, 10, "2", "11-01", "S15"),

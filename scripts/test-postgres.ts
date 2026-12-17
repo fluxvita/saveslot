@@ -1,5 +1,5 @@
 // Runs on PostgreSQL the tests that open their stores through the test backend
-// (02-architecture §11 «测试矩阵»: the kernel's tests run on both backends), store-postgres's own,
+// (02-architecture §11 «The test matrix»: the kernel's tests run on both backends), store-postgres's own,
 // the server mode's control plane (service), whose database is PostgreSQL in that mode, and
 // connector-core's tests that need a server.
 //

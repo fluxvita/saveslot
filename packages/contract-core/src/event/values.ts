@@ -1,5 +1,5 @@
 // Value encodings of event format v1 (docs/zh-CN/spec/09-event-format.md §1.2–§1.4) and the
-// identifier shapes of docs/zh-CN/spec/03-data-model/01-objects.md «标识的写法».
+// identifier shapes of docs/zh-CN/spec/03-data-model/01-objects.md «How identifiers are written».
 //
 // Identifier and value types are template literal types rather than nominal brands: they reject
 // wrong prefixes and JSON numbers where strings are required at compile time, while the spec's
@@ -161,13 +161,13 @@ export type JsonObject = { readonly [key: string]: JsonValue };
 // Runtime shape predicates
 
 const CROCKFORD = "[0-9A-HJKMNP-TV-Z]";
-/** The `n` of a short ID: from 1, no leading zeros, at most 9 digits (01-objects «标识的写法»). */
+/** The `n` of a short ID: from 1, no leading zeros, at most 9 digits (01-objects «How identifiers are written»). */
 const SHORT_NUMBER = "[1-9][0-9]{0,8}";
 
 /**
- * Full syntax of each identifier kind (01-objects.md «标识的写法»). Short IDs (`t<n>`, `f<n>`,
+ * Full syntax of each identifier kind (01-objects.md «How identifiers are written»). Short IDs (`t<n>`, `f<n>`,
  * `r<n>`): `n` is a decimal integer from 1 without leading zeros, at most 9 digits, so physical
- * table names stay well within PostgreSQL's 63-byte identifiers (01-objects «标识的写法»).
+ * table names stay well within PostgreSQL's 63-byte identifiers (01-objects «How identifiers are written»).
  */
 export const ID_PATTERNS = {
   tenant: new RegExp(`^tn_${CROCKFORD}{26}$`),
@@ -199,7 +199,7 @@ const SLOT_ID_SHAPE = new RegExp(ID_PATTERNS.slot.source, "i");
 
 /**
  * Whether a name has the shape of a slot ID without ASCII case (03-data-model/10-types-and-units
- * «名字»): `sl_` and 16 Crockford characters. A slot name is compared without case, so a name of
+ * «Names»): `sl_` and 16 Crockford characters. A slot name is compared without case, so a name of
  * that shape in any case is refused when a slot is created or renamed: a `slot` parameter taking
  * a name or a `slot_id` tells them apart by shape.
  */

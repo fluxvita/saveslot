@@ -1,4 +1,4 @@
-// A secret the server mode's deployer keeps in a file (06-cli §4.1 «服务器模式的配置»: the handle key
+// A secret the server mode's deployer keeps in a file (06-cli §4.1 «Server mode configuration»: the handle key
 // file, and the other key files configured the same way): read, never written, so it may be a
 // read-only mount. Not a control file: a mount's owner and links are the platform's (a Kubernetes
 // secret volume is a link owned by root), so it is followed through links and its owner is not

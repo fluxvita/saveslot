@@ -1,5 +1,5 @@
 // The registry of the stores a server has open, cut at a break of the control database
-// (02-architecture §7 «控制面库断开»): every store open is severed, whoever opened it; no tenant is
+// (02-architecture §7 «Break of the control database»): every store open is severed, whoever opened it; no tenant is
 // opened while broken; an opening that spans the break is severed and refused.
 
 import type { TenantPoolOptions } from "@fluxvita/saveslot-service";

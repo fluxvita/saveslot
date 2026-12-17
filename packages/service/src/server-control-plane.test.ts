@@ -1,5 +1,5 @@
 // The server mode's control plane on a real database, on either backend (02-architecture §11
-// «测试矩阵»; `pnpm test:postgres` runs this file on PostgreSQL): its tables made once, the tenant
+// «The test matrix»; `pnpm test:postgres` runs this file on PostgreSQL): its tables made once, the tenant
 // directory and the credentials, and the anchor store — the kernel's conformance cases, and that
 // each of its writes commits on its own, whatever a tenant's transaction does. Fictional IDs.
 
@@ -173,7 +173,7 @@ const hasHolder = async (db: TenantStore): Promise<boolean> =>
     )
   ).rows.length === 1;
 
-// The server generation (02-architecture §7 «控制面库断开»): a row of control_meta, from 0, raised by
+// The server generation (02-architecture §7 «Break of the control database»): a row of control_meta, from 0, raised by
 // one each time the "server is running" lock is taken alone; a server that reconnects after a break
 // compares it with the one it kept.
 describe("the server generation", () => {
@@ -215,7 +215,7 @@ describe("the server generation", () => {
   );
 });
 
-describe("the control database's upgrade (02-architecture §8 «控制面库的升级»)", () => {
+describe("the control database's upgrade (02-architecture §8 «The control database's upgrade»)", () => {
   it(
     "format 1 is refused as to be upgraded first, unless upgrading; upgraded, its rows are kept and it is this version's format",
     async () => {

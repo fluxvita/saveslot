@@ -1,4 +1,4 @@
-// The MCP call record (docs/zh-CN/spec/02-architecture.md §11 «评测对实现的要求»; 06-cli §4.1):
+// The MCP call record (docs/zh-CN/spec/02-architecture.md §11 «What the evals require of the implementation»; 06-cli §4.1):
 // `saveslot mcp --record <file>`, for evaluations only. The bridge writes every message it reads
 // from the host and every message it writes back, in order, so that the run's whole tool call
 // sequence (the arguments sent and the text given back) is kept even when the host does not

@@ -1,5 +1,5 @@
 // Privacy deletion on a table a derived table reads, against the reference evaluator (03-data-model/
-// 03-deletion «由源数据派生出的内容», 09-event-format §5.7; reference's derived.ts). Random meals on
+// 03-deletion «Content derived from source data», 09-event-format §5.7; reference's derived.ts). Random meals on
 // three days, corrections of their energy, sometimes a switch to a rule keeping only meals over
 // 100, and deletions of some of the sources, run through the operations on a real store. After each
 // deletion:

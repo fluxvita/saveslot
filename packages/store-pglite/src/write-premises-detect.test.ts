@@ -1,5 +1,5 @@
 // The detection of premises through the write pipeline on PGlite (03-data-model/02-integrity-and-
-// records «写入的前提» «检测»; 09-event-format §5.10 `premise.changed`): which declarations an
+// records «The premises of a write» «Detection»; 09-event-format §5.10 `premise.changed`): which declarations an
 // operation marks and takes back, with what reason and since, where the event goes in the
 // operation, that nothing of the operation stays when it fails, and that the log the pipeline
 // wrote gives the same premise tables replayed into an empty store.

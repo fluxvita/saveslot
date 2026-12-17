@@ -1,4 +1,4 @@
-// The service log's event lines (docs/zh-CN/spec/02-architecture.md §9 «服务日志»): one JSON object
+// The service log's event lines (docs/zh-CN/spec/02-architecture.md §9 «The service log»): one JSON object
 // a line on standard error, its `event`, `v` and `at` first. The fields are names, codes, counts
 // and durations only, as each event's caller gives them.
 

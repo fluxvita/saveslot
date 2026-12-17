@@ -1,5 +1,5 @@
 // Resolving the targets of the linked tables a draft adds or re-points (docs/zh-CN/spec/
-// 02-architecture.md §4 «外部只读表的提供方»): once, at submission,
+// 02-architecture.md §4 «The provider of linked tables»): once, at submission,
 // outside the write transaction, before the draft is compiled; the compiler takes the result as
 // input and never asks the provider itself, and a confirmation later does not ask again.
 //
@@ -96,7 +96,7 @@ export class LinkedResolutionMalformed extends Error {
   override readonly name = "LinkedResolutionMalformed";
   readonly problem: LinkedProblem;
   constructor(problem: LinkedProblem) {
-    // The fixed code only: never the provider's text (02 «提供方给回的东西内核用不了»).
+    // The fixed code only: never the provider's text (02 «What a provider gives back that the kernel cannot use»).
     super(`the provider's resolution: ${problem}`);
     this.problem = problem;
   }
@@ -106,7 +106,7 @@ const TIME_TYPES = new Set(["date", "zoned_datetime"]);
 
 /**
  * The longest reason a provider's refusal is passed on with, in code points: outside text, cut
- * there and said to be cut (02-architecture §4 «外部只读表的提供方»).
+ * there and said to be cut (02-architecture §4 «The provider of linked tables»).
  */
 export const PROVIDER_REASON_MAX = 512;
 
@@ -193,7 +193,7 @@ export async function resolveLinks(o: {
       continue;
     }
     // A provider that throws, or answers what the port has no outcome for, is at fault: its error
-    // is never passed on as it is, its text being outside content (02 «提供方给回的东西内核用不了»).
+    // is never passed on as it is, its text being outside content (02 «What a provider gives back that the kernel cannot use»).
     let a: Awaited<ReturnType<typeof provider.resolve>>;
     try {
       a = await provider.resolve({
@@ -204,7 +204,7 @@ export async function resolveLinks(o: {
       });
     } catch {
       // Anything a provider throws is its defect, and nothing of it travels on: not its message,
-      // its stack, its name nor any code it carries (02 «提供方给回的东西内核用不了»). What a
+      // its stack, its name nor any code it carries (02 «What a provider gives back that the kernel cannot use»). What a
       // provider client has to say about itself (its key refused) is an answer of the port.
       throw new LinkedResolutionMalformed("provider_error");
     }

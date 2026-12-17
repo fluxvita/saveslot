@@ -1,5 +1,5 @@
-// Who still refers to a row or entity (03-data-model/04-write-and-read.md «引用字段»: «高影响 ② 怎么数
-// "仍被引用"»; 05-time «高影响写入» ②): the rows whose ref fields' values in effect point at it, as
+// Who still refers to a row or entity (03-data-model/04-write-and-read.md «Reference fields»: «高影响 ② 怎么数
+// "仍被引用"»; 05-time «High-impact writes» ②): the rows whose ref fields' values in effect point at it, as
 // the store holds them, with what this request did to them laid over.
 //
 // A referrer is a row of the slot, other than the target, not revoked, with a ref field naming the

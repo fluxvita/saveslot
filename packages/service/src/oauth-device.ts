@@ -1,5 +1,5 @@
 // The device authorization grant for the CLI's sign-in (RFC 8628; docs/zh-CN/spec/05-surfaces.md §15
-// «远程授权», 06-cli.md §2 `saveslot login --device`): the CLI asks for a device code and a user
+// «Remote authorization», 06-cli.md §2 `saveslot login --device`): the CLI asks for a device code and a user
 // code, the user enters the user code on the verification page of a browser where they are signed
 // in and approves, and the CLI, polling the token endpoint, gets a user session and a refresh token,
 // as the browser sign-in would give.
@@ -207,7 +207,7 @@ export async function redeemDeviceCode(
   }
   // A sign-out of the approving login voids the grant at any moment; one that committed after the
   // session was written deleted it, so the token does not go out (as a code's redemption reads its
-  // grant again: 02-architecture «写凭证时核授权»).
+  // grant again: 02-architecture «The authorization is checked when a credential is written»).
   if ((await deps.store.grant(grant))?.voidedAt !== undefined) {
     await deps.store.voidGrant(grant, now);
     throw new TokenError("invalid_grant", "the login that approved the sign-in has ended");

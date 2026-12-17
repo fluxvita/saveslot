@@ -1,4 +1,4 @@
-// The segments of a state table as a reader sees them (11-restricted-sql.md «时间» «SQL 看到的段»;
+// The segments of a state table as a reader sees them (11-restricted-sql.md «Time» «Segments as SQL sees them»;
 // kernel `mergedSegments`): adjacent segments of one entity that hold the same values are one.
 // Physical tables are built here by hand, so that every cut is the one the case says (a write makes
 // cuts of its own, not ones a case can pick), and the generator is run on PGlite.

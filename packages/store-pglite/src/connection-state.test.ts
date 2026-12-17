@@ -1,5 +1,5 @@
 // The connection state in the anchor store, on PGlite with the file anchor store (03-data-model/
-// 03-deletion.md «连接状态：恢复备份不让吊销与范围变化失效»; 02-architecture §8 the restore flow;
+// 03-deletion.md «Connection state: a restore does not undo revocations and range changes»; 02-architecture §8 the restore flow;
 // 09-event-format §5.3): a revocation and a change of range write it before their event, the
 // opening corrects it from the log, and a restore of an older copy of the tenant's storage puts
 // back what the copy lacks, once however often the flow is taken up. Fictional IDs and names.

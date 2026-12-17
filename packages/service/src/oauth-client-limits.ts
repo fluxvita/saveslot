@@ -1,4 +1,4 @@
-// The bounds on fetching client documents (docs/zh-CN/spec/05-surfaces.md §15 «远程授权»): a client
+// The bounds on fetching client documents (docs/zh-CN/spec/05-surfaces.md §15 «Remote authorization»): a client
 // ID is an address the server fetches, and a request does not need a sign-in to make it fetch one.
 // So the fetches a cache miss makes are bounded, in this process: per source within a window,
 // and in how many run at once. A source is counted as login failures are (identity.ts

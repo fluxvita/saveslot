@@ -77,7 +77,7 @@ function sourcesOf(o: Op): string[] {
 /**
  * Indices compared except on the write-backs of an undo that awaited when written: the log gave its
  * proposal blocks (09 §5.8), which a replay putting it in effect numbers against (03-deletion
- * «回掉的权威定义» step 6), while the reference keeps a proposal in the revert's result only and
+ * «The authoritative definition of reverting» step 6), while the reference keeps a proposal in the revert's result only and
  * numbers its write-backs from 0. Status, interval and value are still compared.
  */
 const indexedBut = (records: readonly OpRecord[]) => {
@@ -103,7 +103,7 @@ const itemKeys = (
     .map(
       (x) =>
         // The reference names "no value at all" noValue, the kernel no_value (09 §5.7). With the
-        // index (03-deletion «回掉的权威定义» step 6): the reference's clearing by ends plays no
+        // index (03-deletion «The authoritative definition of reverting» step 6): the reference's clearing by ends plays no
         // part in where indices land, with one exception after a cancellation, where `withIndex`
         // leaves an index out (see the first deletion cancelled, in `compare`).
         `${x.event}/${x.target}${withIndex(x) ? `#${x.k}` : ""} ${x.status} ${JSON.stringify(x.valid)} ${JSON.stringify(x.content).replace('"kind":"noValue"', '"kind":"no_value"')}`,
@@ -149,7 +149,7 @@ const timelines = (fields: Readonly<Record<string, unknown>>, names: readonly st
     ]),
   );
 
-/** The two fields of the generator judged together (01-objects «冲突单元»). */
+/** The two fields of the generator judged together (01-objects «Conflict unit»). */
 const GROUPS = [["f2", "f3"]] as const;
 
 const both = [
@@ -226,13 +226,13 @@ function compare(
   const gone = deletedContributions(kept, deleted, isState);
   const replayed = replayDeletion(table, records, gone);
   const { state } = replayed;
-  // What the event says of the row (09 §5.9 «列哪些», `outcome`), against the reference's states
+  // What the event says of the row (09 §5.9 «Which to list», `outcome`), against the reference's states
   // before and after: every piece of a field whose value or giver changed is in a listed stretch
   // with the value the reference gives now; `deleted` exactly when the row existed before only.
   {
     const given = itemsByRecords(new RowState(table, records));
     const res = deletionResult(table, records, gone, new Set(), given, () => []);
-    // The item layer (03-deletion «删除不增加未决事项»): every (event, target) pending after was
+    // The item layer (03-deletion «A deletion does not add pending items»): every (event, target) pending after was
     // pending when written (`itemsResult` refuses one with no item given); a fate exactly where its
     // pending membership changes. On the items as the records give them, and on two variants the
     // records alone do not make: a conflict unit's candidates of several writes in one item, and an
@@ -241,7 +241,7 @@ function compare(
       const r = g === given ? res : deletionResult(table, records, gone, new Set(), g, () => []);
       itemsHold(r.before, r.replay.state, records, g, r.items);
     }
-    // The deps of each listed stretch are complete (09 §3.5, §5.9 «段的定义»): deleting one more
+    // The deps of each listed stretch are complete (09 §3.5, §5.9 «Definition of a segment»): deleting one more
     // contribution related to its value or ends (an item on its field, on existence or on a field
     // deciding "has a value", with an end where the stretch has one, or the stretch's giver) leaves
     // the stretch as it is, unless its deps hold that contribution or one the deletion restates.
@@ -314,7 +314,7 @@ function compare(
     }
   }
   // The restatements, laid over the blocks the log last gave (here the records as written) less
-  // the deleted ones, give the replay's items (09 §5.9 «以最近一次为准»): nothing restated is
+  // the deleted ones, give the replay's items (09 §5.9 «The latest one holds»): nothing restated is
   // missed, nothing restated that the replay does not have.
   expect(
     withoutDropped(overlay(givenByRecords(records), replayed.restated, gone, records), isState),
@@ -326,7 +326,7 @@ function compare(
       (r) => named(r.item) || r.deps.some(named) || (r.carried ?? []).some(named),
     ),
   ).toEqual([]);
-  // The order of deletions does not matter (03-deletion «推论»), checked the way a log has it: the
+  // The order of deletions does not matter (03-deletion «Corollaries»), checked the way a log has it: the
   // first deletion's restatements laid over the blocks as written (dropped kept) are the latest
   // blocks for the second; the replay of both, numbered against them, gives the items (indices
   // included) and values the reference evaluator gives with the two deletion events in that order.
@@ -349,7 +349,7 @@ function compare(
         itemsHold(two.before, two.replay.state, records, between, two.items);
         const end = advance(between, two.items);
         // The order of deletions does not matter to the open items either (03-deletion
-        // «删除不增加未决事项»: the original item is the one when written).
+        // «A deletion does not add pending items»: the original item is the one when written).
         const once = advance(
           given,
           deletionResult(table, records, gone, new Set(), given, () => []).items,
@@ -426,7 +426,7 @@ function compare(
           indexedBut(records),
         ),
       ).toEqual(itemKeys(two.items, indexedBut(records)));
-      // The first deletion cancelled, with no write between (03-deletion «撤回与宽限期»): the
+      // The first deletion cancelled, with no write between (03-deletion «Cancelling a deletion and the grace period»): the
       // state is the second's alone, as the reference evaluator gives it; the blocks without the
       // first's (09 §5.7) with the cancellation's restatements laid over give its replay's items
       // (rule 3: an item whose last block was the first deletion's is restated); and the open
@@ -706,7 +706,7 @@ const graceCover = {
   // count whole, 688 only the approximation, 660 only the kernel's blocks. The reference lists by
   // ends; it does not list the segments given by items this deletion restates, nor those meeting
   // an existence item deleted or restated, nor take the givers of a gap's ends (09 §5.9
-  // «列哪些»). Which blocks are on a list is checked on real logs by the deletion encoding's
+  // «Which to list»). Which blocks are on a list is checked on real logs by the deletion encoding's
   // property (nothing removed that should stay, nothing left that should go).
   /** Units the reference evaluator's approximation by ends counts whole, also in `forcedWhole`. */
   endsAgree: 0,
@@ -758,7 +758,7 @@ function overwritten(g: ItemsGiven): ItemsGiven {
 }
 
 /**
- * A write in the grace period of deletion `a` (09-references «冲突判据»: `a` among its L), then
+ * A write in the grace period of deletion `a` (09-references «Conflict criteria»: `a` among its L), then
  * deletion `b`, against the reference evaluator with the same log: the write as judged with `a`
  * as L, and the state after `b`'s replay, `a`'s record taken as changed over the whole unit
  * where it rests on what `b` deletes or restates (09 §3.5 rule 1). The L of `a` is worked out the way the
@@ -818,7 +818,7 @@ function graceWrite(
       ),
     );
     // A stretch with no value (`null`) is the field having none, as where nothing gives it: the
-    // value did not change between the two (09-references «冲突判据» ②, by the effective value).
+    // value did not change between the two (09-references «Conflict criteria» ②, by the effective value).
     return x === undefined || x.value === null ? "none" : JSON.stringify(x.value);
   };
   for (const f of fields) {
@@ -833,7 +833,7 @@ function graceWrite(
     );
     if (c.length > 0) changed.set(f as FieldId, canonical(c as never));
   }
-  // It changed the entity (a new version, 03-deletion «重放规则» ver row): a value, whether it
+  // It changed the entity (a new version, 03-deletion «Replay rules» ver row): a value, whether it
   // exists, or the judgement of any item (its index, status or interval).
   const sig = (st: RowState) =>
     JSON.stringify(st.items.map((x) => [x.event, x.target, x.k, x.status, x.valid]).sort());
@@ -882,7 +882,7 @@ function graceWrite(
   if (wOf(judgedW.state.items).includes("candidate")) graceCover.candidate++;
   // Then `b`: where `a`'s record (its blocks, by their deps) rests on what `b` deletes or restates,
   // it is on `b`'s list of positions (09 §3.5 rule 1) and counts as changing the whole unit
-  // (09-references «冲突判据», L's interval). Worked out here from the kernel's blocks, as
+  // (09-references «Conflict criteria», L's interval). Worked out here from the kernel's blocks, as
   // the caller will from the log, and given to both sides: the reference evaluator, which has no
   // real deps, takes it instead of its approximation by ends (`forcedWhole`).
   const withW = [...records, judgedW.judgement.record];
@@ -1214,7 +1214,7 @@ function itemsHold(
   }
   // The item a new one succeeds: superseded or refreshed by this deletion, kept superseded after
   // an earlier one, or still open with other members pending (only refreshed by an earlier one):
-  // 03-deletion «删除不增加未决事项», the kind changed.
+  // 03-deletion «A deletion does not add pending items», the kind changed.
   const earlier = [...given.items]
     .filter(
       ([, x]) =>
@@ -1361,7 +1361,7 @@ describe("two deletions on one row, the first cancelled (a property counterexamp
 describe("a group value past a field's seen interval (a property counterexample)", () => {
   // The state table with group {f2, f3}, seed -1881329432 of the property above. #61 writes f2 to
   // the next change, its seen version taken before #41 and #51. The group value takes #61's value
-  // for a field only where that field's own seen interval reaches (09-references «冲突判据»);
+  // for a field only where that field's own seen interval reaches (09-references «Conflict criteria»);
   // elsewhere V's. Taking #61's value for f2 everywhere merged a write the kernel judged a conflict.
   it("the deletion's replay leaves what the reference evaluator gives", () => {
     const ops = [
@@ -1435,9 +1435,9 @@ describe("a corroboration's changed part on a group in conflict (a property coun
   // The state table with group {f2, f3}, seed -1743775818 of the property above; `second` gives
   // #21 and #51 f3 = "m" from sources of their own, and the deletion takes M20. #51, seen #11,
   // writes f2 = 9 with evidence and f3 to the next change: f2 corroborates on [11-01, 11-03) and
-  // the part #31 changed, [11-03, ∞), is judged as a write (05-time «用同样的值写»). The group
+  // the part #31 changed, [11-03, ∞), is judged as a write (05-time «Writing with the same value»). The group
   // conflicts with #41, so that part is a candidate over its seen interval (09-references
-  // «冲突判据» ⑤, «所见区间»), when written and in the replay.
+  // «Conflict criteria» ⑤, «The interval seen»), when written and in the replay.
   it("the deletion's replay leaves what the reference evaluator gives", () => {
     const ops = [
       {
@@ -1573,7 +1573,7 @@ describe("a grace-period write and the cancellation, after an undo that awaited 
   // include_later and awaits when written, its write-backs on f2 numbered 0 to 3 by its proposal
   // blocks. Deleting S6 (#21, #41, #71), a write during the grace period and the cancellation
   // put #91 in effect with five write-backs on f2. The kernel keeps 3 on the stretch its proposal
-  // block gave, [11-09, 11-11), and numbers [11-07, 11-09) 4 (03-deletion «回掉的权威定义» step
+  // block gave, [11-09, 11-11), and numbers [11-07, 11-09) 4 (03-deletion «The authoritative definition of reverting» step
   // 6); the reference numbers them from 0 by start, 3 and 4 the other way. Status, interval and
   // value agree; the indices of an undo that awaited when written are not compared, as in every
   // other comparison here (`indexedBut`).
@@ -1639,7 +1639,7 @@ describe("an undo of a confirmation lists every target of the confirmed write (a
   // #21) writes (9, b) over [11-01, 11-11): f2 is a candidate against #31 and #51, f3 awaiting (①,
   // the f3 change at 11-03 erased). #63 confirms it: f3 takes effect, f2 stays a candidate. #65
   // undoes #63. Its record is #64 on every target #61 wrote, f2 and f3, not only f3, which the
-  // confirmation put into effect then (09 §5.7 «回退记录里列哪些条目»).
+  // confirmation put into effect then (09 §5.7 «What entries the revert record lists»).
   const schema = { ...STATE, required: ["f2", "f3"] as FieldId[] };
   const span = (from: string, to: string) => ({
     from: { mode: "given", value: from },
@@ -1817,7 +1817,7 @@ describe("a write in a deletion's grace period, the deletion giving the entity a
   // #40 f2 = 1 from 11-01; #50 f2 = 1 over [10-01, 11-01), awaiting behind #40. Deleting #40's words
   // gives the entity a value over [10-01, 11-01) only: the deletion's L there, not over the whole
   // time. A write in its grace period from 11-02 does not meet it and takes effect, as the
-  // reference evaluator gives it (09-references «冲突判据», L's interval). Seed -1057634552.
+  // reference evaluator gives it (09-references «Conflict criteria», L's interval). Seed -1057634552.
   it("the write's judgement as the reference evaluator gives it", () => {
     const ops = [
       {
@@ -2346,7 +2346,7 @@ describe("a take_candidate's landing does not depend on which deletion's blocks 
   // State table, seed -192474642 of the reverts property. #61 writes f2 = 1 from 11-01 on (S4), a
   // candidate against #41 (2 on [11-05, 11-07)) and the revoke #31; #64 takes it. Deleting S2 (#51,
   // #81) alone, #64 lands on [11-05, 11-07). Deleting S2, then S1, then cancelling the deletion of
-  // S1 must leave the same (03-deletion «推论», 撤回还原, 顺序无关); the replay of that cancellation
+  // S1 must leave the same (03-deletion «Corollaries», 撤回还原, 顺序无关); the replay of that cancellation
   // reads #61's interval from the block the deletion of S2 restated, and #64 landed on
   // [11-03, 11-07) instead.
 
@@ -2394,7 +2394,7 @@ describe("a take_candidate's landing does not depend on which deletion's blocks 
 
 describe.each(both)("%s table, the blocks last given", (_, schema, isState) => {
   // An item's interval is read from its write-time block while its ends are still given in the
-  // replay; only an end lost makes it read from the block last given (03-deletion «回掉的权威定义»:
+  // replay; only an end lost makes it read from the block last given (03-deletion «The authoritative definition of reverting»:
   // the interval last given is for numbering). So where no end is lost, the state of a replay does
   // not depend on which blocks were last given: here those an earlier deletion of another source
   // restated. Where an end is lost it may (both the kernel and the reference evaluator read the

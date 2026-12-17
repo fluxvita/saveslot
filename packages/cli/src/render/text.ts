@@ -4,7 +4,7 @@
 //
 // Outside the boundary only, each checked by its shape, never trusted by the field it came from:
 // IDs as the kernel writes them, versions, paging handles, deletion confirmation handles, slot /
-// table / field names as the spec allows them (07-schema-evolution «名字»), profile names as 06 §2
+// table / field names as the spec allows them (07-schema-evolution «Names»), profile names as 06 §2
 // allows them, a device sign-in's user code, canonical decimal numbers where the renderer says a
 // number stands, JSON numbers, booleans and null, UTC moments the service recorded, and contract
 // codes from a set the renderer gives. A value of another shape goes inside, whatever it looks

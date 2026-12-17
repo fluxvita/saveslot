@@ -5,7 +5,7 @@
 //   operation, in their state now. Listing items does not count as reading them.
 // - The detail (`id`): the item's contents from its latest entries (../pending/detail.ts), its
 //   version, the decisions open to it, and how it closed. Reading an open item's detail counts as
-//   reading its version (04-contract §2 «什么算读到 item_ver»); a closed one's is given, not counted.
+//   reading its version (04-contract §2 «What counts as having read item_ver»); a closed one's is given, not counted.
 // - `deletion` items (./deletion-item.ts) are the deletions', listed with the others by their
 //   confirmation, `overdue` past their expiry and not carried out; within the range only with
 //   every table of their slot in it.
@@ -161,7 +161,7 @@ export function placeOf(
   const table = slot.tables.find((t) => t.id === x.target_table);
   if (table !== undefined) return { slot, table };
   // A closed item on a table a switch dropped since: judged by its table ID, the drop changing
-  // nothing of who sees it (04-write-and-read «可见范围»), and read in its version, which has the
+  // nothing of who sees it (04-write-and-read «Visible scope»), and read in its version, which has the
   // table (`itemPlace`). An open item is on a table of the current version.
   const dropped =
     x.state !== "open" &&
@@ -675,7 +675,7 @@ async function detailOf(
   const versionOp = Number(x.version_op);
   const open = x.state === "open";
   // An open item whose target a pending deletion affects takes no decision now (04-contract
-  // «目标受一项仍待执行的删除影响的事项»).
+  // «An item whose target is affected by a deletion that is still pending»).
   const blocked =
     open && x.type !== "schema_change" && x.target_table !== null && x.target_row !== null
       ? (await readPendingTargets(tx)).on(x.target_table, x.target_row)
@@ -783,7 +783,7 @@ async function sideOf(
   const t = table as CompiledBaseTable;
   const cells = await rowCellsAsOf(tx, t, e.row as string, op, o);
   // Read by record time: a row inside a stretch an executed deletion erased has no cell then, and
-  // the side says so (03-deletion «删除执行时的版本表»).
+  // the side says so (03-deletion «The version table when a deletion is executed»).
   const erased =
     o.withheld === true &&
     inErasedStretch(
@@ -906,7 +906,7 @@ async function conflictOf(tx: ReadTx, e: ItemEntries, n: N, table: Table, versio
     throw new ReadError("internal", "a conflict item without a merge base");
   }
   // The merge base is a past operation: its cells as recorded then, less what a deletion still
-  // pending removed (03-data-model/03-deletion «版本表»): such a field is left out of the values
+  // pending removed (03-data-model/03-deletion «Version table»): such a field is left out of the values
   // and `previous` is marked. Not the state at that place in the replay, which `take_previous`
   // writes back: with the mark, the two may differ.
   const base = await sideOf(tx, e, n, table, e.mergeBase, { withheld: true });
@@ -1023,7 +1023,7 @@ async function schemaChangeOf(tx: ReadTx, item: string) {
       submitted.draft_id,
     ])
   ).rows[0]?.state;
-  // A failed build: the value it fails on, worked out again now (08 «失败与崩溃»), named as the
+  // A failed build: the value it fails on, worked out again now (08 «Failure and crash»), named as the
   // version migrated from has it.
   const failed = m === "failed" ? await migrationFailure(tx, submitted.draft_id) : undefined;
   const failedTable = earlier.tables.find((t) => t.id === failed?.table);
@@ -1068,7 +1068,7 @@ function currentOf(n: N, side: Awaited<ReturnType<typeof sideOf>>) {
   };
 }
 
-/** Whether a side read with `withheld` left a value out (03-data-model/03-deletion «版本表»). */
+/** Whether a side read with `withheld` left a value out (03-data-model/03-deletion «Version table»). */
 const partialOf = (side: Awaited<ReturnType<typeof sideOf>>): boolean =>
   side.erased ||
   (side.kind === "state"

@@ -1,4 +1,4 @@
-// The service commands `init`, `start`, `stop`, `status`, `config` and `service` (docs/zh-CN/spec/06-cli.md §3 «分步做»
+// The service commands `init`, `start`, `stop`, `status`, `config` and `service` (docs/zh-CN/spec/06-cli.md §3 «Step by step»
 // and its steps 2–3, §4.1, §6.2). They manage the local service process; none is a contract
 // operation. The entry package dispatches to `serviceCommand`.
 //
@@ -90,7 +90,7 @@ export interface CommandIO {
   readonly err: (line: string) => void;
 }
 
-/** The service's log in the background (06-cli §3 «分步做»). */
+/** The service's log in the background (06-cli §3 «Step by step»). */
 export const logFile = (home: string): string => join(runDir(home), "saveslot.log");
 
 /**

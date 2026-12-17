@@ -1,5 +1,5 @@
-// `floz` and `ug` of the unit vocabulary units@1 (03-data-model/10-types-and-units.md «单位词表»,
-// «精度与舍入»), deterministic: a write in each unit converts exactly within its dimension and
+// `floz` and `ug` of the unit vocabulary units@1 (03-data-model/10-types-and-units.md «Unit vocabulary»,
+// «Precision and rounding»), deterministic: a write in each unit converts exactly within its dimension and
 // rounds at the field's scale; another dimension is refused (`unit_dimension`); a code outside the
 // vocabulary is refused with the new codes as candidates (`unit_unknown`).
 

@@ -1,4 +1,4 @@
-// The in-place upgrade of a local store (02-architecture §8 «格式版本、导出、导入与恢复»;
+// The in-place upgrade of a local store (02-architecture §8 «Format versions, export, import and restore»;
 // kernel store/upgrade.ts): opened by a version of a later format, a store is upgraded step by step
 // before it is returned, each step in a transaction of its own whose last statement sets the format.
 // The kernel has no step yet (format 5 is the only one); these cases give the backend a format and

@@ -1,5 +1,5 @@
 // The write pipeline on PGlite against judge and the record mapping (02-architecture §11;
-// 04-write-and-read «判定顺序», «一次写入的事件构成»). The comparison's judged scenarios (writes, revokes,
+// 04-write-and-read «The order of judgement», «The events that make up one write»). The comparison's judged scenarios (writes, revokes,
 // undos; decisions are `resolve`, a later operation) are sent to the pipeline as write requests,
 // one request a step. Each request must append what the record mapping encodes of judge's
 // judgement of the same op on the same log: the same events at the same seqs, the same blocks.
@@ -758,7 +758,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         );
         // A confirmation judge finds nothing to write back for (every entry covered by later
         // writes, `skipped`): the pipeline closed the item as nothing_to_revert in the transaction
-        // of the write that left it so (04-write-and-read «撤回某次写入（undo）»), which the record
+        // of the write that left it so (04-write-and-read «Undoing a write (undo)»), which the record
         // mapping does not model. The confirmation is refused as item_closed, closed by the op that
         // covers the entries; the step appends nothing. Any other refusal still fails.
         // Whether the item is still open is the spec's test, judged on the state before the step,
@@ -1202,7 +1202,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
   });
 
   // A confirmed include_later undo writes back "no value" on a field the first undo of the same
-  // write already left without one: same value, a new giver (02-architecture §8 «版本表»;
+  // write already left without one: same value, a new giver (02-architecture §8 «version table»;
   // 04-contract §2 `ver`: "the value did not change but the cell is now given by this
   // operation"). The confirmation is a version; a later write naming the first undo's version
   // names one that is no longer current.

@@ -1,5 +1,5 @@
 // The check of an export file as an import reads it (docs/zh-CN/spec/02-architecture.md §8
-// «格式版本、导出、导入与恢复» step ①; 09-event-format §3.3, §8; 04-contract-types §9
+// «Format versions, export, import and restore» step ①; 09-event-format §3.3, §8; 04-contract-types §9
 // `import_rejected`). The same checks as `log.verify`, on the file instead of the stored log, line
 // by line as the file comes in: the first problem stops the import.
 //
@@ -28,7 +28,7 @@
 //   always has is there;
 // - each segment holds as many events as its manifest says, ending at its `upto`, the header there
 //   hashing to its `upto_hash` (the last header has no next `prev_hash` to check it);
-// - a whole slot's deletion (09 §5.9 «整个 slot 的删除»; §8 `slot_deletions`): a block its tombstone
+// - a whole slot's deletion (09 §5.9 «Deleting a whole slot»; §8 `slot_deletions`): a block its tombstone
 //   cleared, or a placeholder of its confirmation, is a data block of an event of its slot up to
 //   its `upto` (it lists no positions); at the end of each segment, what its manifest lists matches
 //   the file up to there (`incomplete` otherwise): each entry's confirmation, slot and `upto`, an
@@ -159,7 +159,7 @@ export interface ExportFileSummary {
   readonly placeholders: readonly Seq[];
   /**
    * The slots deleted whole (§8 `slot_deletions`, the union over the segments): a replay applies
-   * none of their events but their tombstones (§5.9 «整个 slot 的删除»).
+   * none of their events but their tombstones (§5.9 «Deleting a whole slot»).
    */
   readonly deletedSlots: ReadonlySet<string>;
 }
@@ -677,7 +677,7 @@ export class ExportFileReader {
             throw this.atBlock(at, `the block is not among what the deletion at ${b.of} holds`);
           return;
         }
-        // A deletion lists blocks of its own (the impact summary, 03-deletion «由源数据派生出的内容»):
+        // A deletion lists blocks of its own (the impact summary, 03-deletion «Content derived from source data»):
         // a placeholder may name the event it is in, settled by `resolves` below.
         if (b.of < seq) throw this.atBlock(at, "a placeholder of a deletion before it");
         add(this.awaitingConfirmation, b.of, at, waiting);

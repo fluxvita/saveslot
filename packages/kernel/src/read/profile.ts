@@ -1,5 +1,5 @@
 // The profile of a table in `catalog` at the `table` level (docs/zh-CN/spec/04-contract.md §10
-// `catalog`, the profile, «规模提示»; 04-contract-types.md §4.2 `profile`): its row count, the
+// `catalog`, the profile, «Scale hint»; 04-contract-types.md §4.2 `profile`): its row count, the
 // range of its business time, and the scale hint. Worked out when read, from the current data:
 // nothing is stored, nothing goes into an event, and the hint is no mark on the data.
 //
@@ -16,7 +16,7 @@ import { column, INSTANT_TEXT, physical } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { mergedSegments } from "../store/segments.ts";
 
-/** The two lines of 02-architecture «容量边界与实测数值»: rows, per table. */
+/** The two lines of 02-architecture «Capacity limits and measured values»: rows, per table. */
 export interface ScaleBounds {
   readonly comfortable_rows: number;
   readonly tested_rows: number;
@@ -24,7 +24,7 @@ export interface ScaleBounds {
 
 /**
  * The lines this version ships: the placeholder first values the spec gives for the PGlite
- * backend, until experiment 9 measures them (02-architecture «容量边界与实测数值»; 08-open-questions).
+ * backend, until experiment 9 measures them (02-architecture «Capacity limits and measured values»; 08-open-questions).
  */
 export const SCALE_BOUNDS: ScaleBounds = { comfortable_rows: 100_000, tested_rows: 1_000_000 };
 
@@ -78,7 +78,7 @@ export async function profileOf(
       const text = (e: string) =>
         f.type === "date" ? `${e}::text` : `to_char(${e}, ${INSTANT_TEXT})`;
       // Three statements: `min` and `max` each read one end of the time index (02-architecture §8
-      // «内核按 schema 建的索引»); in one statement with `count(*)` they read the whole table.
+      // «The kernel's indexes from the schema»); in one statement with `count(*)` they read the whole table.
       const one = async (e: string) =>
         (await tx.query<{ v: unknown }>(`SELECT ${e} AS v FROM ${business} WHERE NOT revoked`))
           .rows[0]?.v;

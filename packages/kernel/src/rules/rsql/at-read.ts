@@ -1,5 +1,5 @@
-// The one test of whether a derived table is computed when read (06-derived «时间依赖»; 11-restricted-sql
-// «何时求值»). Every entry that reads a derived table asks here, so that none of them reads the empty
+// The one test of whether a derived table is computed when read (06-derived «Time dependence»; 11-restricted-sql
+// «When it is evaluated»). Every entry that reads a derived table asks here, so that none of them reads the empty
 // physical table such a table still has and quietly answers "no rows".
 
 import type { TimeDependency } from "@fluxvita/saveslot-contract-core";

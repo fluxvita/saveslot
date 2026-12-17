@@ -1,4 +1,4 @@
-// The internal operation `purgeResidue` (02-architecture §4 «契约操作与内部操作», §7 «物理删除按时执行»):
+// The internal operation `purgeResidue` (02-architecture §4 «Contract operations and internal operations», §7 «Physical erasure on time»):
 // which tables it hands the backend for the tombstones after the progress, that the progress moves
 // only when the backend says done, the back-off while it is not done, and the shutdown rule.
 //

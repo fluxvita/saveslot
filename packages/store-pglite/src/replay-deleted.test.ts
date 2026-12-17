@@ -1,5 +1,5 @@
 // A request sent again whose original write a pending deletion lists (03-data-model/03-deletion
-// «宽限期内重发»; 04-contract §14 «重放返回什么»): not written again, and its receipt gives nothing
+// «Resending during the grace period»; 04-contract §14 «What a replay returns»): not written again, and its receipt gives nothing
 // of the original but its operation number, the deletion (`original_deleted`) and `omitted:
 // ["deleted_content"]`, for a server-computed request key and an explicit idempotency key alike
 // (the latter without comparing the content's fingerprint). Sent once more, the same receipt. A

@@ -1,4 +1,4 @@
-// `saveslot server init` and `start` (06-cli §4.1 «服务器自部署的运维命令», «服务器模式的配置», §6.2) on
+// `saveslot server init` and `start` (06-cli §4.1 «Operations commands for self-hosted servers», «Server mode configuration», §6.2) on
 // a real control database, on either backend (`pnpm test:postgres` runs this file on PostgreSQL):
 // the key file and the tables made once (the identity provider's chosen by the settings), nothing
 // changed the second time, `start` running until it is stopped, and each refusal with its exit code
@@ -370,7 +370,7 @@ describe("saveslot server init: a control database of an older format (06-cli §
   );
 });
 
-// The server generation (02-architecture §7 «控制面库断开»): raised by server init each time it gets
+// The server generation (02-architecture §7 «Break of the control database»): raised by server init each time it gets
 // the "server is running" lock alone, first, before any group is upgraded or made; not while a
 // server holds it. A new database, with no control tables yet, has none to raise.
 describe("saveslot server init: the server generation", () => {
@@ -431,7 +431,7 @@ describe("saveslot server init: the server generation", () => {
   );
 });
 
-// The control database's groups of tables (02-architecture §8 «控制面库的升级»; 06-cli §4.1):
+// The control database's groups of tables (02-architecture §8 «The control database's upgrade»; 06-cli §4.1):
 // no group but the control plane's has an earlier format in this version, so each case puts a
 // made-up next format and its step in place of a group's own.
 describe("saveslot server: the control database's groups of tables, an older or unknown format", () => {
@@ -774,7 +774,7 @@ describe("saveslot server start", () => {
       const r = { ...(await run), out };
       expect(r.code).toBe(0);
       // On standard error only the steps of going down, as event lines (02-architecture §9
-      // «服务日志»), in order; nothing else.
+      // «The service log»), in order; nothing else.
       const events = r.err
         .split("\n")
         .filter((l) => l !== "")
@@ -862,7 +862,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")("saveslot server start: the connect
     async () => {
       const name = pg.name();
       // Opening again is held back until the lock is taken from outside (02-architecture §7
-      // «控制面库断开»): the server then finds it held alone, and gives up. Init and start open it
+      // «Break of the control database»): the server then finds it held alone, and gives up. Init and start open it
       // once each; any later opening is the server getting back to it.
       let opened = 0;
       let reopen = false;

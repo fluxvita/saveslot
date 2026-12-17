@@ -1,5 +1,5 @@
-// Importing an export whose log holds a deletion (02-architecture §8 «格式版本、导出、导入与恢复»
-// steps ③ and ⑥; 03-data-model/03-deletion «删除之后», 导入到空租户; 09-event-format §5.2
+// Importing an export whose log holds a deletion (02-architecture §8 «Format versions, export, import and restore»
+// steps ③ and ⑥; 03-data-model/03-deletion «After deletion», 导入到空租户; 09-event-format §5.2
 // `tenant.imported`). A source tenant confirms a privacy deletion; its export is imported into an
 // empty tenant with the file anchor store.
 //
@@ -250,7 +250,7 @@ describe("an export holding a pending deletion, imported into an empty tenant", 
   /**
    * `file` imported: at ③ the import's event, then a tombstone for the deletion its placeholders
    * stand for (`deletion.executed`, trigger `import`, reason `import_placeholder`; 09-event-format
-   * §5.2, 03-deletion «删除之后»), as the source's deletion carried out when due would leave it.
+   * §5.2, 03-deletion «After deletion»), as the source's deletion carried out when due would leave it.
    */
   async function importedWithTombstone(file: string[]) {
     const t = await target();
@@ -524,7 +524,7 @@ describe("an export holding a deletion carried out, imported into an empty tenan
       expect(r).toMatchObject({ finished: true, highWater: ev.seq });
 
       // The deletion executed in the log; step ⑥ registers only the deletions the log still has
-      // pending (02-architecture §8 «格式版本、导出、导入与恢复», ⑥), so none. The stretch as the
+      // pending (02-architecture §8 «Format versions, export, import and restore», ⑥), so none. The stretch as the
       // source has it.
       const logged = await deletionsOf(t.dir.current);
       expect(logged).toEqual(await deletionsOf(src));

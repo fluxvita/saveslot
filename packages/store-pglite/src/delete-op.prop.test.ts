@@ -1,6 +1,6 @@
 // The deletion as the `delete` operation works it out and appends it (../kernel ops/deletion-plan.ts
 // `planDeletionOf`, ops/deletion.ts `appendDeletion`), against judge's deletion replay
-// (03-deletion «删除结果的定义»; 09-event-format §5.9): judged scenarios are written into storage as
+// (03-deletion «Definition of the result of a deletion»; 09-event-format §5.9): judged scenarios are written into storage as
 // in apply-deletion.prop.test.ts, then one or two of the sources their writes cite are deleted.
 //
 // - The plan's replay of the row is judge's replay of the same records with the same deleted set;
@@ -411,7 +411,7 @@ const CARRIED_DROPPED = {
  * by an earlier deletion still pending (applied with it); this deletion brings #81 back to pending
  * as awaiting, another kind than its original item's. The conflict's other members are applied
  * after: it is superseded, and #81 gets a new awaiting item succeeding it one to one
- * (03-deletion «删除结果的定义», «推论»).
+ * (03-deletion «Definition of the result of a deletion», «Corollaries»).
  */
 const RETURNS_AS_ANOTHER_KIND = {
   ops: [
@@ -525,7 +525,7 @@ let newItems = 0;
  * writing back "no value" on [11-05, 11-11) (none was there before #30). Deleting #30's words (pick 41: the second source cited, alone) leaves #50's record
  * nothing to take back: its write-back is restated as dropped, and the stretch it gave "no value"
  * is given by nothing. Its giver changed, so the row is listed, though no stretch is there after
- * (09 §5.9 «列哪些»).
+ * (09 §5.9 «Which to list»).
  */
 const NO_VALUE_GONE = {
   ops: [
@@ -878,7 +878,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         } else if (Object.keys(p.after?.values ?? {}).length === 0) seen.emptyKept++;
       }
     }
-    // A row not listed reads the same after (09 §5.9 «列哪些»): its values, givers and gaps. A field
+    // A row not listed reads the same after (09 §5.9 «Which to list»): its values, givers and gaps. A field
     // empty all along with no giver reads as one the view does not name (the view names a field
     // only when an item gives it or it defines existence): left out on both sides.
     if (!made.listed) {
@@ -972,7 +972,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       }
       throw e;
     }
-    // The item layer against its members (03-deletion «推论», 09 §5.8): by the replay's statuses
+    // The item layer against its members (03-deletion «Corollaries», 09 §5.8): by the replay's statuses
     // after, a member stays when still pending of its item's kind (candidate / awaiting). An item
     // none of whose members stays is superseded; one some of whose members leave stays open and is
     // refreshed; each item a member of which turns from a candidate to awaiting is succeeded by a
@@ -1004,8 +1004,8 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       let opens = 0;
       for (const [id, it] of membersBefore) {
         const kind = it.type === "conflict" ? "candidate" : "awaiting";
-        // A new item succeeds an original item one to one (03-deletion «删除结果的定义» deviation
-        // two, «推论»): for its members pending of the other kind after (a conflict this deletion
+        // A new item succeeds an original item one to one (03-deletion «Definition of the result of a deletion» deviation
+        // two, «Corollaries»): for its members pending of the other kind after (a conflict this deletion
         // supersedes turned to awaiting), and for those an earlier deletion took out of it that
         // come back pending of the other kind, unless an earlier deletion opened them an item of
         // that kind already (they stay there).
@@ -1025,7 +1025,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         if (!it.open) continue;
         const stays = it.members.filter((m) => pendingAs(m, kind));
         // A member an earlier deletion took out of the item, pending of its kind again: it goes
-        // back into the item (03-deletion «因先前的删除才生效、本次将回到未决的写入»), which stays open
+        // back into the item (03-deletion «Writes that took effect only because of an earlier deletion and will return to pending this time»), which stays open
         // and is refreshed. Refused in this version (`items_restored`): not reached here.
         const back = it.ever.filter((m) => !it.members.includes(m) && pendingAs(m, kind));
         const stillOpen = stays.length > 0 || back.length > 0;
@@ -1656,7 +1656,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
   // #71 comes back as written (2026-11-01 .. 2026-11-07), its judgement unchanged; but its block
   // as written is one the other pending deletion lists (through its deps, as it restates #51), and
   // that deletion clears it when carried out. So the cancellation restates #71 whatever its
-  // judgement (09 §5.9 «哪些项要重述» item 1), with the interval its replay gives and the version
+  // judgement (09 §5.9 «Which items are restated» item 1), with the interval its replay gives and the version
   // table holds. Found by the property (seed -1288913286, path "6:0:0:0:0:0:0:0:1:4:4:4:33"),
   // where the model of several deletions did not restate it.
   it.runIf(isState)(

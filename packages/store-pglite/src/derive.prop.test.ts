@@ -1,5 +1,5 @@
 // Derived writes through the write pipeline, the log and apply, on PGlite (06-derived.md «刷新范围与写入
-// 准入», 01-objects «行身份»; 09-event-format.md §4.2 step 6, §5.7 `write.derived`). A slot with derived tables
+// 准入», 01-objects «Row identity»; 09-event-format.md §4.2 step 6, §5.7 `write.derived`). A slot with derived tables
 // over `runs` is created by its schema events; then, step by step, a write request inserts, updates,
 // revokes or restores a row of runs, and the pipeline appends the derived writes to the same
 // operation. After each step:
@@ -861,7 +861,7 @@ afterAll(() => {
  * Each step applied to runs directly; then the derived writes worked out two ways on the same
  * state, with partition IDs from the same point: from the groups the changed row was in before
  * and is in after (memberKeys before the change, as the pipeline does), and from every group
- * (06 «分析不出»). They must be the same list. The narrowed ones are applied, and the next step
+ * (06 «Cannot be analyzed»). They must be the same list. The narrowed ones are applied, and the next step
  * goes on from there. Steps that touch no row are skipped.
  */
 async function narrowedAgainstWhole(steps: readonly (Step | readonly Step[])[]): Promise<void> {
@@ -950,7 +950,7 @@ const upd = (row: number, cells: Readonly<Record<string, Cell>>): Step => ({
 const rev = (row: number): Step => ({ k: "revoke", row });
 const res = (row: number): Step => ({ k: "restore", row });
 
-describe("the affected groups give the derived writes every group gives (06 «刷新范围与写入准入»)", () => {
+describe("the affected groups give the derived writes every group gives (06 «Refresh scope and admission of writes»)", () => {
   it("random inserts, updates, revokes and restores, some operations of several rows", async () => {
     const operation = fc.oneof(
       { weight: 3, arbitrary: step },
@@ -1130,7 +1130,7 @@ const offByOne = (p: RecomputedPartition): RecomputedPartition => ({
   }),
 });
 
-describe("apply takes the partition the live write recomputed (06-derived «刷新范围与写入准入»)", () => {
+describe("apply takes the partition the live write recomputed (06-derived «Refresh scope and admission of writes»)", () => {
   it("as recomputed: applied, with and without the recheck", async () => {
     expect(await given({ recheck: false })).toBe("applied");
     expect(await given({ recheck: true })).toBe("applied");

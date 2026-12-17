@@ -1,9 +1,9 @@
 // A provider of linked tables over the internal HTTP interface (docs/zh-CN/spec/02-architecture.md
-// §4 «外部只读表的提供方»): the kernel's `LinkedProvider` port, for a provider the deployment
+// §4 «The provider of linked tables»): the kernel's `LinkedProvider` port, for a provider the deployment
 // configures by its address and the key both sides share.
 //
 // - Every request carries the key (`Authorization: Bearer`), and is bounded in time (5 s at first,
-//   08-open-questions «接口的数值与细则»): no answer in that time, a connection refused, a 5xx or a
+//   08-open-questions «Numeric values and details of the interfaces»): no answer in that time, a connection refused, a 5xx or a
 //   429 is unreachable, with the provider's `Retry-After` (1 s to 1 h) or 30 s. A key refused (401,
 //   403) is the deployment's misconfiguration: an internal error, named in the service log.
 // - Capabilities: asked once per provider in this process (`GET /capabilities`) and kept 10 minutes;
@@ -92,7 +92,7 @@ const optStr = (v: unknown): string | undefined => (v === undefined ? undefined 
 /**
  * A name the provider is given back as it is (a channel, a table, a target, where to connect): not
  * cut, as a cut one would name something else; longer than 512 code points or empty, the
- * provider's defect (02 «调用与形状»).
+ * provider's defect (02 «Calls and shapes»).
  */
 const ident = (v: unknown): string => {
   const s = str(v);
@@ -310,7 +310,7 @@ export class HttpLinkedProvider implements LinkedProvider {
     } catch {
       return { kind: "unreachable", retry_after: DEFAULT_RETRY_AFTER };
     }
-    // The key refused: the deployment's configuration, said as the port's answer (02 «服务间凭证»).
+    // The key refused: the deployment's configuration, said as the port's answer (02 «The credential between the services»).
     if (res.status === 401 || res.status === 403) {
       await res.body?.cancel();
       return { kind: "key_refused" };

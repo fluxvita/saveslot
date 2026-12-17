@@ -1,4 +1,4 @@
-// A provider's resolution held to the schema document's rules (02 «提供方给回的东西内核用不了»):
+// A provider's resolution held to the schema document's rules (02 «What a provider gives back that the kernel cannot use»):
 // one case per rule, each starting from a resolution that passes and breaking one thing.
 
 import { describe, expect, it } from "vitest";

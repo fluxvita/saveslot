@@ -1,5 +1,5 @@
 // Reconciling the deletion registry with the log in normal opening
-// (docs/zh-CN/spec/03-data-model/03-deletion.md «删除登记：恢复备份不让删除复活», the first table):
+// (docs/zh-CN/spec/03-data-model/03-deletion.md «The deletion register: restoring a backup does not bring deletions back», the first table):
 // the log is the truth, the registry is corrected. Pure: the caller reads the registry's entries
 // and what the log says of each deletion, and applies the actions returned, in the order of the
 // spec's total rule — the registry never has less to delete than the committed log.
@@ -10,7 +10,7 @@
 //
 // `cancelled` / `executed` with no such deletion in the log is what the restore flow leaves when the
 // restored log had none of it, and it marks the entry with that restore's count (03-deletion
-// «恢复时不在日志里»): consistent while the log still has that `tenant.restored`, impossible once
+// «Absent at restore»): consistent while the log still has that `tenant.restored`, impossible once
 // the log went back to before it, or without the mark.
 
 import type { DeletionEntry, DeletionEntryState, DeletionId } from "../store/anchor.ts";

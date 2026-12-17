@@ -1,4 +1,4 @@
-// A server profile's user session (06-cli §2 «用户会话凭证»): `credentials/<profile>.json`,
+// A server profile's user session (06-cli §2 «The user session credential»): `credentials/<profile>.json`,
 // written by `saveslot login`, read by every command run with that profile, removed by
 // `saveslot logout`. The `local` profile has `credentials/session` instead (./credentials.ts).
 //

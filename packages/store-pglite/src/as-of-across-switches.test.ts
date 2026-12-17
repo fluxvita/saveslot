@@ -1,8 +1,8 @@
 // `history` `as_of` across schema switches that rebuild a written table, with real drafts and
-// confirmations (03-data-model/05-time «返回契约»; 08 «物理做法»): a position in each version is
+// confirmations (03-data-model/05-time «The return contract»; 08 «The physical approach»): a position in each version is
 // answered from that version's physical table, with its names and its `sv`; and a caller seeing
 // part of the slot sees no more of a version before the switch than of the current one
-// (04-write-and-read «可见范围»). Fictional data.
+// (04-write-and-read «Visible scope»). Fictional data.
 
 import {
   catalog,

@@ -1,5 +1,5 @@
 // The derived writes of a deletion's confirmation, and of its cancellation (03-data-model/
-// 03-deletion «结果怎么落进日志»; 09-event-format §4.4, §5.7): appended in the same operation after
+// 03-deletion «How the result lands in the log»; 09-event-format §4.4, §5.7): appended in the same operation after
 // its other events, one for every derived partition an affected row falls in before or after, its
 // result changed or not. They are what brings a replay from nothing, once the tombstones are
 // applied, back to the derived tables as they are live.
@@ -139,7 +139,7 @@ export interface DerivedListed {
 }
 
 /**
- * The derived blocks a deletion lists (09 §5.7 «key 块什么时候列入位置列表», `checksum`):
+ * The derived blocks a deletion lists (09 §5.7 «When a key block is listed in the position list», `checksum`):
  * - for each `write.derived` whose read set holds a contribution taken away (a deleted contribution
  *   on a table it reads, at or before its `read_pos`): its `checksum`, and its `key` unless that
  *   holds its partition's mapping (one a switch superseded, or a later registration);
@@ -232,7 +232,7 @@ export async function derivedPositions(
     // partition: nothing registers it again, so it is not kept for a group with rows again.
     if (holders.get(partition) !== seq || gone.has(partition)) add(seq, "key");
   }
-  // The holding key of a group with no rows after the deletion (03-deletion «由源数据派生出的内容»:
+  // The holding key of a group with no rows after the deletion (03-deletion «Content derived from source data»:
   // "持有它的那一次的来源被删除、且分组已没有行时清除"), when the deletion takes away a contribution on
   // a table the holder reads (condition 2, at any position: `readsTaken`) and the holder's read set
   // holds one taken away, by it (`reached`) or by an earlier deletion not withdrawn (condition 3:

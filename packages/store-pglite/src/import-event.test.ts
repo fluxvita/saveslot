@@ -1,5 +1,5 @@
-// The import's event on storage (02-architecture §8 «格式版本、导出、导入与恢复» step ③;
-// 09-event-format §5.2 `tenant.imported`; 03-data-model/03-deletion.md «恢复次数»): appended after
+// The import's event on storage (02-architecture §8 «Format versions, export, import and restore» step ③;
+// 09-event-format §5.2 `tenant.imported`; 03-data-model/03-deletion.md «Restore count»): appended after
 // the imported log's last event, it links to it; it disables every principal registered before it
 // and still active (`system` aside; a revoked one stays revoked), registers the importing user as
 // active, also one the imported log registered, and makes the target's ID the current tenant ID

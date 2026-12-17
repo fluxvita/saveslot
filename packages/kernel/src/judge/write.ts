@@ -1,6 +1,6 @@
-// Judging a write or a revoke (docs/zh-CN/spec/03-data-model/04-write-and-read.md «判定顺序»;
-// 05-time «用同样的值写» «高影响写入» «无值区间» «状态类表上的撤销»; 09-references-conflict-sync
-// «冲突判据» «撤销与并发修改»).
+// Judging a write or a revoke (docs/zh-CN/spec/03-data-model/04-write-and-read.md «The order of judgement»;
+// 05-time «Writing with the same value» «High-impact writes» «Intervals without a value» «Revoking on state tables»; 09-references-conflict-sync
+// «Conflict criteria» «Revoke and concurrent changes»).
 
 import type {
   BizPoint,
@@ -76,7 +76,7 @@ interface Part {
   readonly deps: readonly ItemRef[];
   /**
    * The part of a corroboration written with a default end that changed since the seen version
-   * (05-time «用同样的值写»): judged as the write was written. A candidate as it stands, beside
+   * (05-time «Writing with the same value»): judged as the write was written. A candidate as it stands, beside
    * the corroborations `same` gives; merged, the write's interval is resolved on the current state
    * and cut there into what is still the same (corroborations) and what changed (in effect).
    */
@@ -179,13 +179,13 @@ export interface ReplayOptions {
    */
   readonly decided: ReadonlySet<Target>;
   /**
-   * A person rejected the write (03-deletion «重放规则 · 冲突消失之后»): the rejection is of the
+   * A person rejected the write (03-deletion «Replay rules · After a conflict disappears»): the rejection is of the
    * whole write, so no target of it takes effect but those protected by deviation two.
    */
   readonly rejected: boolean;
   /**
    * Targets a person's conflict resolution listed among the candidates it decided (deviation one,
-   * 01-objects «处理之后事项不重开»): a candidate in every replay, whether or not the conflict is
+   * 01-objects «An item is not reopened after handling»): a candidate in every replay, whether or not the conflict is
    * still there, so the resolution's record still closes it. The value: whether the candidate was
    * in an item on existence (it met a revoke), as recorded when written. Absent: none.
    */
@@ -214,7 +214,7 @@ export function judgeWrite(state: RowState, w: WriteInput, replay?: ReplayOption
   const n = w.op;
   const { seenAt, curAt, afterAt } = positions(seenOf(w), n, w.index);
   const fields = (Object.keys(w.fields) as FieldId[]).sort();
-  // A write by external key hitting a row (09-references-conflict-sync «冲突判据», the paragraph
+  // A write by external key hitting a row (09-references-conflict-sync «Conflict criteria», the paragraph
   // on writes by external key): each field's version seen is its own sync baseline position, and
   // its same-value step compares with the baseline value. Every other write: one version seen.
   const sync =
@@ -230,13 +230,13 @@ export function judgeWrite(state: RowState, w: WriteInput, replay?: ReplayOption
   // Where this write itself makes the entity begin to exist (state tables): on a piece without a
   // value at the position compared, every field that defines "has a value" is given by it (not
   // empty) or has a value there already (with none, any field it gives). There an optional field
-  // written empty is as one not given: read as empty, not as no value (10-types-and-units «清空字段»:
+  // written empty is as one not given: read as empty, not as no value (10-types-and-units «Clearing a field»:
   // "Explicitly writing `null` on insertion has the same value as 'there was no value before'").
   // Elsewhere a piece without a value stays one (a write of optional fields alone does not fill
   // it). Judged at the position compared, as the token is: the version seen for the same-value
-  // step, the current one for whether a corroboration still holds (05-time «用同样的值写»: a part
+  // step, the current one for whether a corroboration still holds (05-time «Writing with the same value»: a part
   // changed since the version seen is an ordinary write). The fields are those of existence
-  // (`valued`, 05-time «无值区间»), the ones a token of "no value" reads.
+  // (`valued`, 05-time «Intervals without a value»), the ones a token of "no value" reads.
   const givenRes = new Map<string, Resolved | null>();
   const givenOn = (g: FieldId, s: Interval, at: Limit) => {
     const x = w.fields[g];
@@ -370,7 +370,7 @@ export function judgeWrite(state: RowState, w: WriteInput, replay?: ReplayOption
   // `ver` and conflicts (step 4), by conflict unit: a conflict anywhere in the unit makes every
   // part W judges there a candidate, as a whole (conflict criterion ⑤). Corroborated parts above
   // stay as they are. A conflict with a revoke targets existence (09-references-conflict-sync
-  // «撤销与并发修改»).
+  // «Revoke and concurrent changes»).
   const conflicts: Conflict[] = [];
   const units = new Map<string, Part[]>();
   for (const p of ordinary) {
@@ -429,7 +429,7 @@ export function judgeWrite(state: RowState, w: WriteInput, replay?: ReplayOption
         // only one of the two is ever there: the interval ends at the field's next blocking
         // point, so the value is one all along it, the same as the write's or not. It is kept as
         // a cut, not as a test of the one value, so that it stays right if what blocks a default
-        // end changes (a corroboration's ends, 08 «P3 前»).
+        // end changes (a corroboration's ends, 08 «Before P3»).
         const now = resolve(state, w.valid, p.f, curAt, w.now);
         if (now === null) continue;
         const v = valueToken(p.input.value);
@@ -478,7 +478,7 @@ export function judgeWrite(state: RowState, w: WriteInput, replay?: ReplayOption
     );
     // A value change point of a field, by field; a value ↔ no value boundary on the fields that
     // define "has a value" together: gone only when none of them differs across it any more, and
-    // then gone for every one of them (05-time «高影响写入», `erasedOf`).
+    // then gone for every one of them (05-time «High-impact writes», `erasedOf`).
     erased = state.table.fields
       .map((f) => {
         const seenPoints = new Set(state.impactPoints(f, seenAt));
@@ -492,7 +492,7 @@ export function judgeWrite(state: RowState, w: WriteInput, replay?: ReplayOption
     }
   }
   const awaiting = erased.length > 0 && !acknowledged;
-  // A target protected by deviation two never awaits (03-deletion «重放规则 · 已生效的保持生效»).
+  // A target protected by deviation two never awaits (03-deletion «Replay rules · Those that have taken effect stay in effect»).
   for (const d of applied) {
     const protects = replay?.protect.has(d.target) === true;
     // Decided by a person, or of a rejected write: awaiting, whatever its impact now.
@@ -504,7 +504,7 @@ export function judgeWrite(state: RowState, w: WriteInput, replay?: ReplayOption
   const warnings = awaiting || !state.isState ? [] : coveredCorroborations(state, applied, curAt);
   const items = numbered(drafts);
   // A write is one candidate in one item: every part of it that met a revoke goes to the one
-  // conflict on existence (09-references-conflict-sync «撤销与并发修改»; 09 §5.8 "the same
+  // conflict on existence (09-references-conflict-sync «Revoke and concurrent changes»; 09 §5.8 "the same
   // `write.base` is at most one candidate in the same item").
   const onExistence = conflicts.filter((c) => c.unit === "existence");
   if (onExistence.length > 1) {
@@ -589,7 +589,7 @@ function changersOf(
 }
 
 /**
- * The group value of W on a piece (09-references-conflict-sync «冲突判据»): W's value for the
+ * The group value of W on a piece (09-references-conflict-sync «Conflict criteria»): W's value for the
  * fields of the unit it writes there, the seen version's value for the others; where the seen
  * version has no value, those are empty, as W's write leaves the entity there. The current group
  * value (`groupAt`) is as it is: no value there is the entity not being there.
@@ -622,7 +622,7 @@ function groupAt(state: RowState, unit: readonly FieldId[], seg: Interval, at: L
 
 /**
  * The operations after the seen version (other requests) that W's part conflicts with
- * (09-references-conflict-sync «冲突判据» ②③).
+ * (09-references-conflict-sync «Conflict criteria» ②③).
  */
 /** The deletion events of an op's input after the version it saw, before the op. */
 const externalSince = (
@@ -703,7 +703,7 @@ function conflictingOps(
       out.push(m);
     }
   }
-  // Deletion events after the version seen (L of the conflict criterion, 09-references «冲突判据»):
+  // Deletion events after the version seen (L of the conflict criterion, 09-references «Conflict criteria»):
   // where their record says they changed the unit, or over the whole unit when that record is on
   // a deletion's list of positions; judged as an explicit interval.
   for (const e of externalSince(w, seen)) {
@@ -738,7 +738,7 @@ function conflictingOps(
 
 /**
  * The part taking effect that falls where the entity has no value must carry every required
- * field (05-time «无值区间»): the check runs after the conflict judgement and only on the part about
+ * field (05-time «Intervals without a value»): the check runs after the conflict judgement and only on the part about
  * to take effect, so a field the write gives that is a candidate or awaiting gives nothing there.
  */
 function checkGaps(state: RowState, applied: readonly Draft[], curAt: Limit): void {
@@ -750,7 +750,7 @@ function checkGaps(state: RowState, applied: readonly Draft[], curAt: Limit): vo
 
 /**
  * The parts taking effect that fall where the entity has no value must give every required field
- * (05-time «无值区间»): `validation_failed` otherwise, with each missing field and where (`gaps`).
+ * (05-time «Intervals without a value»): `validation_failed` otherwise, with each missing field and where (`gaps`).
  */
 export function checkGapsOf(
   state: RowState,
@@ -778,11 +778,11 @@ export interface GapEntry {
 
 /**
  * `acknowledge: ["overwrite"]` takes a high impact write into effect only with an explicit `ver`
- * that is current: nothing was applied after it (05-time «高影响写入»).
+ * that is current: nothing was applied after it (05-time «High-impact writes»).
  */
 function acknowledges(state: RowState, w: WriteInput): boolean {
   if (w.acknowledge !== true || !w.seenExplicit) return false;
-  // A corroboration makes no version (05-time «用同样的值写»): only applied items make it stale,
+  // A corroboration makes no version (05-time «Writing with the same value»): only applied items make it stale,
   // and a deletion or cancellation that changed the row or entity (it gave it a new version).
   const seen = seenOf(w);
   return (
@@ -844,7 +844,7 @@ export function overwrittenBy(state: RowState, d: Draft, curAt: Limit): Overwrit
 
 /**
  * A write in effect covering a corroboration with another value, without erasing a change point
- * (05-time «用同样的值写»): `overwrote_corroborated`.
+ * (05-time «Writing with the same value»): `overwrote_corroborated`.
  */
 function coveredCorroborations(
   state: RowState,
@@ -899,9 +899,9 @@ export function judgeRevoke(state: RowState, r: RevokeInput, replay?: ReplayOpti
     return none; // Revoking a revoked row again is a no-op.
   }
   // A revoke changes existence, which meets every conflict unit (09-references-conflict-sync
-  // «撤销与并发修改»). Deletion events after the version seen count where their record says they
+  // «Revoke and concurrent changes»). Deletion events after the version seen count where their record says they
   // changed a field (L's interval), and wholly where their record of the existence unit is listed
-  // by a pending deletion: that unit then counts as changed whole («冲突判据», L's interval).
+  // by a pending deletion: that unit then counts as changed whole («Conflict criteria», L's interval).
   const withOps = [
     ...state
       .opsBetween(seenOf(r), n)
@@ -921,8 +921,8 @@ export function judgeRevoke(state: RowState, r: RevokeInput, replay?: ReplayOpti
   const conflict =
     (withOps.length > 0 || replay?.resolved?.has("existence") === true) &&
     replay?.protect.has("existence") !== true;
-  // High impact ② (05-time «高影响写入»): revoking a row still referenced awaits confirmation; a
-  // stale revoke is a candidate first (09-references-conflict-sync «既版本对不上、又是高影响»). Who refers to it is the write
+  // High impact ② (05-time «High-impact writes»): revoking a row still referenced awaits confirmation; a
+  // stale revoke is a candidate first (09-references-conflict-sync «Both a version mismatch and high-impact»). Who refers to it is the write
   // path's to find (other rows); a whole revoke only on a state table. (A conflict makes it a
   // candidate below whatever this says.)
   const awaiting =

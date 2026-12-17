@@ -1,5 +1,5 @@
 // Reads that name a table by parameter resolve a name the table had in the last 10 schema versions
-// (07-schema-evolution «旧名字还认多久»; 04-contract «名字按版本解析»): `catalog` at the table
+// (07-schema-evolution «How long an old name is still recognized»; 04-contract «Names are resolved by version»): `catalog` at the table
 // level, `query`, `history`, and the table a call's `schema_updated` notices look at. The table it
 // names now comes back, with a `renamed` warning; a current name comes first. Fictional names.
 

@@ -1,5 +1,5 @@
 // A block a deletion in its grace period lists is read no more from the confirmation on (09 §5.9;
-// 03-data-model/03-deletion «删除后的样子是一个新版本»). The log's content is read through one
+// 03-data-model/03-deletion «What it looks like after the deletion is a new version»). The log's content is read through one
 // definition that hides such a block (store/readable-content.ts: `READABLE_CONTENT`, which
 // `readEvents` uses too). This scans the kernel's non-test source for SQL reading the
 // `log_content` table itself (format 5's `content` is read by the step to format 6 alone), and

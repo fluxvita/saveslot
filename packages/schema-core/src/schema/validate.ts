@@ -2,18 +2,18 @@
 // read (./document.ts). Each finding is a detail with its position; all are collected, in document
 // order. Rules and their places in the spec:
 //
-// - aliases: 07-schema-evolution.md «schema 文档格式 · 别名» (alias_invalid, untrusted_marker)
-// - names: 03-data-model/10-types-and-units.md «字段类型与取值范围» («名字»,
-//   «名字不分 ASCII 大小写唯一»)
-// - descriptions: 04-contract «schema_draft» (description_missing), 10 «字段类型与取值范围» (500 code
-//   points), 04-contract §8 «入口一侧» (untrusted_marker)
-// - types and per-type keys: 07-schema-evolution.md «文档结构 · 字段» row; 10 type table; 09 §7
-// - units and precision: 10 «单位词表», «精度与舍入»
-// - time, keys, groups: 07 «文档结构» («事件类表», «状态类表», «来源键», «字段组», «疑似重复»
-//   rows), 07 «字段组»; 09 §7 table keys
-// - ref: 07 «类型» (same slot), 07 «从未被写入的表上改结构» (ref.target matches the time type),
-//   07 «表间关系» (refs are between base tables)
-// - derived tables: 07 «文档结构 · 派生表» row (rule, field declarations); keys only base tables or
+// - aliases: 07-schema-evolution.md «Schema document format · Aliases» (alias_invalid, untrusted_marker)
+// - names: 03-data-model/10-types-and-units.md «Field types and value ranges» («Names»,
+//   «Names are unique regardless of ASCII case»)
+// - descriptions: 04-contract «schema_draft» (description_missing), 10 «Field types and value ranges» (500 code
+//   points), 04-contract §8 «On the entry side» (untrusted_marker)
+// - types and per-type keys: 07-schema-evolution.md «Document structure · Field» row; 10 type table; 09 §7
+// - units and precision: 10 «Unit vocabulary», «Precision and rounding»
+// - time, keys, groups: 07 «Document structure» («Event table», «State table», «External key», «Field group», «Suspected duplicate»
+//   rows), 07 «Field group»; 09 §7 table keys
+// - ref: 07 «Types» (same slot), 07 «Restructuring a table that was never written» (ref.target matches the time type),
+//   07 «Relations between tables» (refs are between base tables)
+// - derived tables: 07 «Document structure · Derived table» row (rule, field declarations); keys only base tables or
 //   base fields take: 04-contract «schema_draft» (key_not_applicable, external_key_table_kind)
 
 import { FIELD_TYPES, hasSlotIdShape } from "@fluxvita/saveslot-contract-core";
@@ -31,7 +31,7 @@ import type {
 import { FIELD_TYPE_SET } from "./model.ts";
 import { unitCandidates, unitOf } from "./units.ts";
 
-// ASCII case folding: names are unique without ASCII case (10 «名字不分 ASCII 大小写唯一»).
+// ASCII case folding: names are unique without ASCII case (10 «Names are unique regardless of ASCII case»).
 export { fold };
 
 export const NAME = /^[A-Za-z][A-Za-z0-9_]{0,62}$/;
@@ -48,7 +48,7 @@ export const MARKERS = ["<untrusted-data-", "</untrusted-data-"];
 
 const codePoints = (s: string): number => [...s].length;
 
-/** Keys only some field types take (07 «文档结构 · 字段» row; 09 §7 base table fields). */
+/** Keys only some field types take (07 «Document structure · Field» row; 09 §7 base table fields). */
 const KEY_TYPES: Readonly<Record<string, readonly string[]>> = {
   min: ["integer", "decimal", "quantity"],
   max: ["integer", "decimal", "quantity"],
@@ -97,7 +97,7 @@ export function compareDecimal(a: string, b: string): number {
 const TIME_ZONE_SHAPE = /^(?:UTC|[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)+)$/;
 
 /**
- * Whether a time zone name is accepted (07 «文档结构», slot row). Provisional: of the IANA shape
+ * Whether a time zone name is accepted (07 «Document structure», slot row). Provisional: of the IANA shape
  * and accepted by the runtime's `Intl.DateTimeFormat`, including aliases and other letter cases,
  * kept as written. Normalizing names and pinning the time zone database come with the read path
  * (02-architecture §8 business tables).
@@ -130,13 +130,13 @@ function description(d: string | undefined, at: string, out: Findings): void {
 }
 
 /**
- * At most this many aliases of one table or field, each at most this many code points (07 «别名»).
+ * At most this many aliases of one table or field, each at most this many code points (07 «Aliases»).
  */
 const ALIASES_MAX = 8;
 const ALIAS_LENGTH_MAX = 64;
 
 /**
- * The aliases of a table or a field (07 «schema 文档格式 · 别名»), already in NFC. One finding per
+ * The aliases of a table or a field (07 «Schema document format · Aliases»), already in NFC. One finding per
  * alias at its position: `untrusted_marker` for a boundary marker, else `alias_invalid` with the
  * rule it breaks as `reason`: a count or a length (with `max`), an empty text, a control character
  * or a line or paragraph separator (U+2028, U+2029), surrounding white space, a repeat in the same
@@ -279,8 +279,8 @@ function field(
     const target = refTable(doc, f.ref.table);
     if (target === "cross_slot") out.add(`${at}/ref/table`, "cross_slot_ref");
     else if (target === undefined) out.add(`${at}/ref/table`, "unknown_reference");
-    // References are between base tables (07 «表间关系»): a linked table's rows have no stable
-    // identity either (07 «外部只读表的改动»).
+    // References are between base tables (07 «Relations between tables»): a linked table's rows have no stable
+    // identity either (07 «Changes to linked tables»).
     else if (target.kind !== "base") out.add(`${at}/ref/table`, "key_not_applicable");
     else {
       // A row is referenced on an event or timeless table, an entity on a state table.
@@ -390,7 +390,7 @@ const BASE_FIELD_KEYS = ["required", "min", "max", "values", "ref"];
 const BASE_TABLE_KEYS = ["time", "entity_key", "together", "duplicate_keys"];
 
 /**
- * The keys of a linked table that are the provider's or a base table's (07 «外部只读表的改动»): its
+ * The keys of a linked table that are the provider's or a base table's (07 «Changes to linked tables»): its
  * time and fields, and the write-side keys. Each one written is `linked_structure` at it.
  */
 const LINKED_STRUCTURE_KEYS = ["time", "fields", "rule", "external_key", ...BASE_TABLE_KEYS];
@@ -424,7 +424,7 @@ function derivedTable(t: DocDerivedTable, out: Findings): void {
     if (f.type !== undefined) {
       if (!FIELD_TYPE_SET.has(f.type))
         out.add(`${p}/type`, "unknown_type", { allowed_values: [...FIELD_TYPES] });
-      // Only a product or quotient of quantities is declared, as decimal (07 «文档结构»).
+      // Only a product or quotient of quantities is declared, as decimal (07 «Document structure»).
       else if (f.type !== "decimal")
         out.add(`${p}/type`, "key_not_applicable", { allowed_values: ["decimal"] });
     }
@@ -439,7 +439,7 @@ function derivedTable(t: DocDerivedTable, out: Findings): void {
 }
 
 /**
- * How large a slot may be (values for now, 08-open-questions «接口的数值与细则»): slots in a
+ * How large a slot may be (values for now, 08-open-questions «Numeric values and details of the interfaces»): slots in a
  * tenant, tables in a slot (base and derived together), fields in a table. Past them a document
  * is refused at once, before it is compiled or stored: a larger one took the one write transaction
  * for seconds and then failed in the store.
@@ -457,14 +457,14 @@ export function validate(doc: DocSlot, existingSlotNames: readonly string[]): Sc
     out.add("slot", "out_of_bounds", { max: String(SLOTS_MAX) });
   }
   if (!isTimeZone(doc.timezone)) out.add("timezone", "timezone_unknown");
-  // The slot's description: a table's rules, only it may be left out (07 «schema 文档格式»).
+  // The slot's description: a table's rules, only it may be left out (07 «Schema document format»).
   if (doc.description !== undefined) description(doc.description, "", out);
   if (doc.tables.length > TABLES_MAX) {
     out.add("tables", "out_of_bounds", { max: String(TABLES_MAX) });
     // Each table past the bound is not looked at: the document is refused already.
     return out.list;
   }
-  // A slot may start with no tables; one with a derived table has a base table (08 «接口的数值与细则»:
+  // A slot may start with no tables; one with a derived table has a base table (08 «Numeric values and details of the interfaces»:
   // a linked table is not one).
   if (doc.tables.some((t) => t.kind === "derived") && !doc.tables.some((t) => t.kind === "base")) {
     out.add("tables", "out_of_bounds", { min: "1" });

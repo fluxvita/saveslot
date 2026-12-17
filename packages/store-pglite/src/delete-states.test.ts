@@ -1,5 +1,5 @@
 // A privacy deletion's state in each place, as its receipt gives it (04-contract-types §4.8
-// `DeletionState`; 03-deletion «预览与回执要写明的内容»; 02-architecture §7 «物理删除按时执行»):
+// `DeletionState`; 03-deletion «What the preview and the receipt must state»; 02-architecture §7 «Physical erasure on time»):
 // the store logically deleted until its tombstone, physically deleted from then; the backups
 // retained, not managed, with no expiry; the residue only while there is some, or from the
 // confirmation where the store cannot clean up in place; local mode's deferral to the next start;

@@ -1,4 +1,4 @@
-// The credential a local client runs with (docs/zh-CN/spec/06-cli.md §2 «用户会话凭证», §8.2, §8.3).
+// The credential a local client runs with (docs/zh-CN/spec/06-cli.md §2 «The user session credential», §8.2, §8.3).
 //
 // - `SAVESLOT_TOKEN` set: that connection instance's token, and nothing else. The variable exists
 //   so that an agent or a script runs under its own connection, within its scope; a value that is
@@ -192,7 +192,7 @@ export async function resolveCredential(o: {
 
 /**
  * `SAVESLOT_TOKEN` when the variable is set at all: a connection instance token, or a
- * `CredentialError` that says what it holds instead (06-cli §2 «凭连接实例令牌运行»). Undefined
+ * `CredentialError` that says what it holds instead (06-cli §2 «Running with a connection token»). Undefined
  * when it is not set: only then is the user session used.
  */
 export function tokenVariable(

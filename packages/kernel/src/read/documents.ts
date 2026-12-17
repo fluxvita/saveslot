@@ -1,6 +1,6 @@
 // A slot's schema document, from its current version's compiled definition (../schema/document-of.ts),
 // and the rule texts of its derived tables as drafts wrote them (docs/zh-CN/spec/03-data-model/
-// 07-schema-evolution.md «schema 文档格式»). The drafts of a slot are not its document: a draft
+// 07-schema-evolution.md «Schema document format»). The drafts of a slot are not its document: a draft
 // changing a slot lists only the tables it changes.
 
 import type { CompiledSchema, JsonValue, SlotId } from "@fluxvita/saveslot-contract-core";

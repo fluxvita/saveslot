@@ -130,7 +130,7 @@ export const structuralPath = (path: string): string =>
     .join("/");
 
 /**
- * A tenant store's connection gone under a use (02-architecture §7 «连接»), by the store's code: the
+ * A tenant store's connection gone under a use (02-architecture §7 «Connection»), by the store's code: the
  * error itself, or the one it was raised over. `connection_lost`: the transaction certainly did
  * not commit; `commit_unknown`: its COMMIT was sent and no answer came, so it may have.
  */
@@ -143,7 +143,7 @@ export function lostConnectionOf(e: unknown): "connection_lost" | "commit_unknow
 }
 
 /**
- * A tenant's storage refusing this process (02-architecture §7 «进程、单写者、串行写»), by the
+ * A tenant's storage refusing this process (02-architecture §7 «Processes, the single writer, serial writes»), by the
  * store's code: `format_too_new`, the storage of a newer format than this version knows (another
  * version upgraded it), the error itself or the one a read's record failed over; `tenant_sealed`,
  * a write refused while an import is in progress.
@@ -224,7 +224,7 @@ export function missingRelation(e: unknown): string | undefined {
 
 /**
  * Whether `e` is a slot's physical table not there: one another process dropped under a read
- * whose snapshot still had the slot (02-architecture §7 «读到别的进程刚删掉的表»). Told by the
+ * whose snapshot still had the slot (02-architecture §7 «A read that meets a table another process dropped»). Told by the
  * table's name in the message, whatever its language. Any other table not there is a defect, not
  * this.
  */
@@ -238,7 +238,7 @@ const LOCK_NOT_AVAILABLE = "55P03";
 
 /**
  * A read-only operation that met its tenant's connection gone, or a table another process dropped
- * (02-architecture §7 «读到别的进程刚删掉的表»), nothing given yet: the caller's use lends the tenant
+ * (02-architecture §7 «A read that meets a table another process dropped»), nothing given yet: the caller's use lends the tenant
  * once more (opened again when its store is no longer usable) and runs it again, once
  * (server-callers.ts).
  */
@@ -272,7 +272,7 @@ export function contractError(
   o: { readonly tenant?: string } = {},
 ): ContractError {
   if (e instanceof ContractError) return e;
-  // The tenant's storage refused this process (02-architecture §7 «进程、单写者、串行写»): of a
+  // The tenant's storage refused this process (02-architecture §7 «Processes, the single writer, serial writes»): of a
   // newer format than this version knows, the process is being replaced (`outdated`), and a retry,
   // on a new connection, may reach another; sealed by an import in progress, a write waits for it. Before a read not recorded: a
   // record refused for the format refuses its read as the read itself would be.
@@ -289,7 +289,7 @@ export function contractError(
       reason: "importing",
     });
   }
-  // A read whose record could not be written is not given (02-architecture §7 «read_log 的持久性»):
+  // A read whose record could not be written is not given (02-architecture §7 «Durability of read_log»):
   // the caller tries again, and reading again is right. Also when the record's COMMIT went
   // unanswered: the caller has nothing, and a record that may be there is harmless. Before the
   // lost connection below: an error raised over one is this, not a write's. What failed, by name
@@ -323,8 +323,8 @@ export function contractError(
     });
   }
   // A read that met a table another process dropped, again on its second try; a removal whose
-  // tables were not dropped within their wait (02-architecture §7 «读到别的进程刚删掉的表»,
-  // «删表有等待上限»): nothing was changed, and to retry is the answer.
+  // tables were not dropped within their wait (02-architecture §7 «A read that meets a table another process dropped»,
+  // «Dropping a table waits a bounded time»): nothing was changed, and to retry is the answer.
   const state = sqlStateIn(e);
   const gone = slotTableGone(e);
   if (gone || state === LOCK_NOT_AVAILABLE) {

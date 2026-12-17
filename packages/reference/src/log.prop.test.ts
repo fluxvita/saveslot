@@ -1,5 +1,5 @@
 // Property tests over logs with deletions interleaved with operations (02-architecture §11,
-// «删除的性质»): no kernel.
+// «Properties of deletion»): no kernel.
 
 import { appendFileSync } from "node:fs";
 import type { BizPoint, FieldId, Seq } from "@fluxvita/saveslot-contract-core";
@@ -46,7 +46,7 @@ fc.configureGlobal({
 /**
  * Decisions and `undo` in the grace period on a row a pending deletion affects, allowed: the rule
  * the decision record grace-period-no-decisions.md sets aside for a later version ("之后要放开时"),
- * not the first version's spec, which refuses them (03-deletion «撤回与宽限期»). Only the
+ * not the first version's spec, which refuses them (03-deletion «Cancelling a deletion and the grace period»). Only the
  * evaluator's own cases pass it; nothing here is compared with the kernel.
  */
 const ALLOWED = { graceDecisions: "allowed" } as const;
@@ -389,7 +389,7 @@ const deletionAfterConflict: fc.Arbitrary<Step[]> = fc
  * Random steps, then a write in effect (S2), a write with an older version over the same days
  * that does not acknowledge (S5, a candidate), a deletion of S2 that removes the conflict's cause,
  * and its cancellation: the candidate's item, superseded by the deletion, comes back with its kind
- * unchanged (the restored branch of «删除不增加未决事项»).
+ * unchanged (the restored branch of «A deletion does not add pending items»).
  */
 const restoreAfterCancel: fc.Arbitrary<Step[]> = fc
   .tuple(
@@ -420,7 +420,7 @@ const restoreAfterCancel: fc.Arbitrary<Step[]> = fc
  * Whether a person decided on the row (a resolution, a confirmation or rejection, an undo) after
  * deletion `id` while it touched the row: in the first version a decision on a row a pending
  * deletion affects is refused, so a log cancelling `id` after one is not one the kernel records
- * (03-deletion «撤回与宽限期»). The generators leave such cancellations out.
+ * (03-deletion «Cancelling a deletion and the grace period»). The generators leave such cancellations out.
  */
 function decisionInGracePeriod(log: readonly LogEntry[], id: string): boolean {
   const at = log.findIndex((e) => e.kind === "deletion" && e.id === id);
@@ -675,7 +675,7 @@ const both = [
 const etKey = (x: { event: number; target: string }) => `${x.event}/${x.target}`;
 
 /**
- * The deletion orders compared for «顺序无关», after a log ending at operation `last`: disjoint
+ * The deletion orders compared for «Order does not matter», after a log ending at operation `last`: disjoint
  * sets, none pending, each deleted once and not cancelled in the end. With three sets, four of
  * the six orders; with `redo`, also orders that first delete a set, cancel that deletion and
  * delete the set again later; and all sets deleted at once. Undefined when fewer than two sets
@@ -962,7 +962,7 @@ function noEndpointLeak(full: readonly LogEntry[], run: LogEvaluation): void {
 }
 
 /**
- * «撤回还原» (03-deletion «推论»): delete `pi_d` (the last entry of `withD`), then the grace-period
+ * «Cancelling restores» (03-deletion «Corollaries»): delete `pi_d` (the last entry of `withD`), then the grace-period
  * entries, then cancel at `cancelOp`; the part grace-period writes did not cover must be as the
  * replay of `prefix` and the grace-period entries without the deletion, with the writes the
  * cancellation kept in effect forced in effect and those it kept superseded forced out. Compared:
@@ -1007,7 +1007,7 @@ function checkCancelRestores(
   const kept = cancelStep?.keptEffective ?? [];
   const cancelled = run.final;
   // People's decisions in the grace period, as the run recorded them (what each decided): the
-  // baseline executes them on those items (03-deletion «撤回与宽限期»: they stay after the
+  // baseline executes them on those items (03-deletion «Cancelling a deletion and the grace period»: they stay after the
   // cancellation; a decision is as recorded in every replay).
   const decidedInGrace = new Map<number, readonly string[]>();
   for (const st of run.steps) {
@@ -1016,13 +1016,13 @@ function checkCancelRestores(
     }
   }
   // Candidates the cancellation put back keep the judgement it gave them on the state at the
-  // cancellation (03-deletion «撤回与宽限期»), in every replay after it: the baseline too. That
+  // cancellation (03-deletion «Cancelling a deletion and the grace period»), in every replay after it: the baseline too. That
   // judgement is checked against the state at the cancellation below.
   const putBack = (cancelStep?.putBack ?? []).map((x) => ({ ...x, at: cancelOp }));
   // The re-judgement itself, against the state at the cancellation (the run's last step), not
   // through what the evaluator recorded: a put-back candidate the same as the value in effect
   // over its whole interval is a corroboration with evidence pointed at, a no-op without;
-  // otherwise a candidate (03-deletion «撤回与宽限期»). Its interval is the one it resolves to at
+  // otherwise a candidate (03-deletion «Cancelling a deletion and the grace period»). Its interval is the one it resolves to at
   // its own write number after the cancellation: read from the same log with it forced to stay a
   // candidate (a candidate, a no-op and a put-back corroboration give no value, so nothing else
   // changes).
@@ -1089,7 +1089,7 @@ function checkCancelRestores(
     const kind = d.kind === "resolve" ? "candidate" : "awaiting";
     const ofKey = cancelled.items.filter((x) => keys.includes(`${x.event}/${x.target}`));
     const still = ofKey.filter((x) => x.status !== "dropped");
-    // The sameness rule comes first (05-time «同值的基准是写入方所见的版本»; 03-deletion «同值判断»):
+    // The sameness rule comes first (05-time «The baseline for the same value is the version seen by the writer»; 03-deletion «Same-value judgement»):
     // a decided item the same as the version its write saw, over its whole range, is no change —
     // a corroboration with evidence pointed at, a no-op without; only an item still a change is
     // the one the decision closed. The seen version is recomputed apart: the log up to it, with
@@ -1117,13 +1117,13 @@ function checkCancelRestores(
       const all: LogEntry[] = [...withD, ...graceAll, { kind: "cancel", op: cancelOp, id: "pi_d" }];
       const cancelledIds = new Set(all.flatMap((e) => (e.kind === "cancel" ? [e.id] : [])));
       // The state as of operation `at` in the replay after the cancellation, as 03-deletion
-      // «重放规则» reads it (the «同值判断» row: the seen version as it is after the deletions; and
-      // «撤回»: a cancelled deletion no longer counts as deleted) — not 05-time's write-time view:
+      // «Replay rules» reads it (the «Same-value judgement» row: the seen version as it is after the deletions; and
+      // «Cancelling a deletion»: a cancelled deletion no longer counts as deleted) — not 05-time's write-time view:
       // the log up to `at` with the deletions in force now where they are (one confirmed before a
       // write changes how the writes between are judged), a cancelled deletion as never made, and
       // the deletions confirmed after `at` that are in force now (a deletion reaches back).
       // Fields a write left no value on when written stay no-ops in every replay (03-deletion,
-      // deviation one: «写入时没有留下值的部分保持原样»), as the run judged them.
+      // deviation one: «the part that left no value when it was written stays as it is»), as the run judged them.
       const asWritten = all.map((e) => {
         if (e.kind !== "write") return e;
         const st = run.steps.find((x) => x.entry === e && !x.refused);
@@ -1162,7 +1162,7 @@ function checkCancelRestores(
       };
       const seenState = stateAt(seenAt);
       // A corroboration also needs the value still the same just before the write (05-time
-      // «用同样的值写»): a part changed since the seen version is judged as an ordinary write.
+      // «Writing with the same value»): a part changed since the seen version is judged as an ordinary write.
       const nowState = stateAt(o.op - 1);
       const range = union(...xs.filter((x) => !isEmpty(x.valid)).map((x) => x.valid));
       const seenSegs = seenState.fields[target as FieldId] ?? [];
@@ -1242,7 +1242,7 @@ function checkCancelRestores(
   );
   const excluded = new Set<string>();
   // A decision taken in the grace period is judged on the state after the deletion, and stays
-  // in effect after the cancellation (03-deletion «撤回与宽限期»). The baseline may refuse it
+  // in effect after the cancellation (03-deletion «Cancelling a deletion and the grace period»). The baseline may refuse it
   // (a take_candidate whose required field has no value there without the deletion): what it
   // closed is then the grace period's doing, covered like the parts its writes cover.
   const refusedInBase = baseRun.steps
@@ -1294,11 +1294,11 @@ function checkCancelRestores(
 
 describe.each(both)("%s table", (_, schema, state) => {
   it("successive deletions: A then B = B then A = {A, B} at once, after any log", () => {
-    // 02-architecture §11 «顺序无关». The log before the deletions keeps its own deletions,
+    // 02-architecture §11 «Order independence». The log before the deletions keeps its own deletions,
     // cancellations and grace-period writes. Two or three sets (about 0.17 of the samples run
     // have three), in several orders; in about 0.4, also orders that delete a set, cancel that
     // deletion and delete it again later (its restatements stay among the items' interval blocks,
-    // 03-deletion «回掉的权威定义» step 6).
+    // 03-deletion «The authoritative definition of reverting» step 6).
     // Half the samples come from `cutSteps`, which reach original items landing in one segment
     // at a deletion confirmation, where they merge (09 §5.7); that share is checked apart (state
     // table only).
@@ -1348,7 +1348,7 @@ describe.each(both)("%s table", (_, schema, state) => {
             }
             if (segmentStats.merged > mergedBefore) merges.hit();
             counts.mergePath += segmentStats.merged - mergedBefore;
-            // Carrying the deletions out as they come (03-deletion «到期物理删除»: the state
+            // Carrying the deletions out as they come (03-deletion «Physical erasure at expiry»: the state
             // does not change; a later deletion's replay reads what is left) gives the same
             // values; indices may differ (09 §5.7: they follow the blocks left readable).
             for (const { ds, units } of compared) {
@@ -1576,7 +1576,7 @@ describe.each(both)("%s table", (_, schema, state) => {
   it("successive deletions, carried out or not: an earlier write judged on a record resting on a deleted contribution (seed -516159584)", () => {
     // #71 (f2 1, f3 b) is a candidate on f3 when written, judged again in every replay. An
     // earlier deletion's record of its change rests on a contribution S5 deletes; whether that
-    // deletion is carried out or not, #71 is judged on the same (09-references «冲突判据»: by the
+    // deletion is carried out or not, #71 is judged on the same (09-references «Conflict criteria»: by the
     // deleted set). Carried out, it used to be judged otherwise.
     if (!state) return;
     const sets = {
@@ -1661,7 +1661,7 @@ describe.each(both)("%s table", (_, schema, state) => {
   });
 
   it("successive deletions: the same further operations after either order give the same result", () => {
-    // 03-deletion «推论» «顺序无关»: writes carrying the current ver, and operations judged without
+    // 03-deletion «Corollaries» «Order does not matter»: writes carrying the current ver, and operations judged without
     // a ver (undo, take_previous and the other decisions), appended after each of the deletion
     // orders of the property above (two or three sets, with and without deleting again after a
     // cancellation) give the same state and items. A write with an old ver may be judged
@@ -1727,14 +1727,14 @@ describe.each(both)("%s table", (_, schema, state) => {
   });
 
   it("a cancelled deletion leaves no trace: delete A, cancel A, delete B = delete B (either cancel point)", () => {
-    // 03-deletion «撤回与宽限期»: a cancelled deletion no longer counts as deleted, so it must not
+    // 03-deletion «Cancelling a deletion and the grace period»: a cancelled deletion no longer counts as deleted, so it must not
     // change what a later deletion gives, including how items are numbered (step 6). No grace-period
     // writes in between: nothing is kept in effect.
     // Unless the cancellation keeps an item superseded, which a write made while a candidate was
     // taken out by any pending deletion can cause, an earlier one in the log too, cancelled since:
     // "the result depends only on the deleted set" holds only when there were no writes during
     // the grace period and cancelling left no kept-in-effect or kept-superseded cases
-    // (03-deletion «撤回与宽限期»). Such an order is not compared, and counted (`cancelKeeps`); the
+    // (03-deletion «Cancelling a deletion and the grace period»). Such an order is not compared, and counted (`cancelKeeps`); the
     // fixed case below holds one.
     // Measured share of hits: about 0.66 (state) and 0.64 (event).
     const hits = new Hits(0.35);
@@ -1778,7 +1778,7 @@ describe.each(both)("%s table", (_, schema, state) => {
   });
 
   it("taking a candidate changes no value a write outside its cover set gives", () => {
-    // 01-objects «各处理方式的执行语义» take_candidate; 03-deletion «搬运的值»: a take_candidate
+    // 01-objects «Execution semantics of each decision» take_candidate; 03-deletion «Carried values»: a take_candidate
     // records its merge base and cover set O; a write in effect after the merge base and before
     // the resolution, not in O and not a candidate of the item, keeps giving its value where it
     // gives one, under any deletions. Checked against the same log with the resolution replaced
@@ -1906,7 +1906,7 @@ describe.each(both)("%s table", (_, schema, state) => {
               continue;
             }
             // Removed by a deletion pending when the take was judged and back since: the take wins
-            // there (03-deletion «撤回与宽限期»: a take is a write in the grace period).
+            // there (03-deletion «Cancelling a deletion and the grace period»: a take is a write in the grace period).
             const back = union(
               ...(tc.restorable ?? [])
                 .filter((r) => r.key === `${x.event}/${x.target}`)
@@ -2128,7 +2128,7 @@ describe.each(both)("%s table", (_, schema, state) => {
       // putting it in effect, and on an event table a unit has one item (a candidate there is in
       // the item, put back if removed and frozen as judged), so the only such write is one a
       // deletion pending when the take was judged removed and that is back after the
-      // cancellation — which does not cover the take (03-deletion «撤回与宽限期»). Built in: the
+      // cancellation — which does not cover the take (03-deletion «Cancelling a deletion and the grace period»). Built in: the
       // check meets it and the take gives the value.
       {
         const ew = (op: number, v: string, src: string, seen: number, extra: object = {}) =>
@@ -2158,7 +2158,7 @@ describe.each(both)("%s table", (_, schema, state) => {
           { kind: "cancel", op: 60, id: "pi_7" },
         ];
         // The take falls in pi_7's grace period on the row it affects: refused in the first
-        // version (03-deletion «撤回与宽限期»), taken under the rule set aside for later
+        // version (03-deletion «Cancelling a deletion and the grace period»), taken under the rule set aside for later
         // (`graceDecisions: "allowed"`), which is what reaches the restorable values.
         const allowed: typeof evaluateLog = (sc, l, o = {}) =>
           evaluateLog(sc, l, { ...o, graceDecisions: "allowed" });
@@ -2401,7 +2401,7 @@ describe.each(both)("%s table", (_, schema, state) => {
     ] as LogEntry[]);
     // The comparison keeps the item's candidates closed (a keep_effective listing them): a
     // candidate a resolution listed stays the candidate it closed in every replay (01-objects
-    // «处理之后事项不重开»), and writes between it and the resolution are judged against that.
+    // «An item is not reopened after handling»), and writes between it and the resolution are judged against that.
     // With no candidates listed, the comparison has the candidate in effect and judges those
     // writes otherwise. Two such logs, each failing the other direction when the comparison listed
     // none (state table):
@@ -2487,15 +2487,15 @@ describe.each(both)("%s table", (_, schema, state) => {
     }
   });
 
-  it("«撤回还原»: after a cancellation, what grace-period writes did not cover is as the forced replay", () => {
-    // 03-deletion «推论» «撤回还原»: the part not covered by grace-period writes equals the replay
+  it("«Cancelling restores»: after a cancellation, what grace-period writes did not cover is as the forced replay", () => {
+    // 03-deletion «Corollaries» «Cancelling restores»: the part not covered by grace-period writes equals the replay
     // in which the deletion was never confirmed, the writes recorded as kept in effect take
     // effect at their own write numbers, and writes whose items were kept superseded do not take
     // effect. Compared: field values outside grace-period coverage, and the judgement and openness
     // of every item of the operations before the deletion. Other deletions may be pending
     // throughout; grace-period steps include restatements and decisions. Candidates the
     // cancellation put back are left out of the item comparison: their judgement at the
-    // cancellation is a rule of its own (03-deletion «撤回与宽限期»). So are the candidates of a
+    // cancellation is a rule of its own (03-deletion «Cancelling a deletion and the grace period»). So are the candidates of a
     // grace-period decision the replay refuses: the decision stays in effect, so what it closed
     // is covered by the grace period (the fixed case below).
     // Measured share of hits: about 0.89 on both tables.
@@ -2552,7 +2552,7 @@ describe.each(both)("%s table", (_, schema, state) => {
   });
 
   it("an accepted undo of a revert leaves none of that revert's write-back items giving a value", () => {
-    // 03-deletion «回掉的权威定义» step 1: the undo covers every write-back item of the revert on
+    // 03-deletion «The authoritative definition of reverting» step 1: the undo covers every write-back item of the revert on
     // this row, also those first given by a later deletion's restatement. Where a later write
     // covers one, that write gives the value. Besides random logs, a skeleton reaches the case:
     // W; X covering W (wholly or partly); undo W (no write-back where X covers it); undo that
@@ -2571,7 +2571,7 @@ describe.each(both)("%s table", (_, schema, state) => {
     // An undo of a revert with no write-back is rejected, so on the event table (X covers W
     // whole) only the skeletons deleting X before the second undo reach the check.
     // Run twice. In the first version (the default) an undo on a row a pending deletion affects
-    // is refused (03-deletion «撤回与宽限期»), so the second undo with X's deletion pending is
+    // is refused (03-deletion «Cancelling a deletion and the grace period»), so the second undo with X's deletion pending is
     // not accepted. Under the rule the decision record grace-period-no-decisions.md sets aside
     // for later (`graceDecisions: "allowed"`) it is, which is how the undo of a revert regains
     // write-backs through a pending deletion (`undoOfRevertRegained`).
@@ -2669,7 +2669,7 @@ describe.each(both)("%s table", (_, schema, state) => {
     // write-backs before the deletion; the deletion may be cancelled, or followed by deleting y's
     // own source. Original items landing in one segment merge into one (the smallest index). At a
     // cancellation the items only the cancelled deletion gave are not originals (03-deletion
-    // «回掉的权威定义» step 6), and the segment is one item, as never deleted. Checked: no segment
+    // «The authoritative definition of reverting» step 6), and the segment is one item, as never deleted. Checked: no segment
     // endpoint comes from a deleted source, and after the cancellation the values equal the replay
     // in which nothing was deleted.
     if (!state) return;
@@ -2777,10 +2777,10 @@ describe.each(both)("%s table", (_, schema, state) => {
   });
 
   it("an include_later undo neither confirmed nor in effect when written changes nothing later writes provide", () => {
-    // 05-time «高影响写入» ④, 09 §5.7: revert statuses are decided in operation order, each as if
+    // 05-time «High-impact writes» ④, 09 §5.7: revert statuses are decided in operation order, each as if
     // in effect. An include_later undo that took back later writes awaits confirmation; if a
     // deletion later puts it in effect without a confirmation, a later item it registers already
-    // provides nothing where it is registered (03-deletion «回掉的权威定义» step 5): it is
+    // provides nothing where it is registered (03-deletion «The authoritative definition of reverting» step 5): it is
     // superseded there by a later write, or registered there by an earlier revert. The
     // registration itself is not ruled out: apply does not compute coverage. Samples: some writes; on the state table sometimes a revoke inside the
     // target's interval; the target write; up to three later writes over it and, mostly, an undo
@@ -3035,7 +3035,7 @@ describe.each(both)("%s table", (_, schema, state) => {
   });
 
   it("deletion events add no pending items beyond the kinds the corollary names", () => {
-    // 03-deletion «推论» «删除不增加未决事项»: each new pending item after a deletion is an awaiting
+    // 03-deletion «Corollaries» «A deletion does not add pending items»: each new pending item after a deletion is an awaiting
     // item converted from a conflict item this deletion superseded, or comes from the same
     // write's earlier pending item: superseded by an earlier deletion (not closed by a decision
     // since) and back to pending now with its kind unchanged, the original item is restored; with
@@ -3150,12 +3150,12 @@ it("cancellations keep writes in effect in the sampled logs", () => {
   expect(counts.keptEffective).toBeGreaterThan(0);
 });
 
-it("«撤回还原»: a grace-period decision the replay without the deletion refuses", () => {
+it("«Cancelling restores»: a grace-period decision the replay without the deletion refuses", () => {
   // Fixed log of a sampled case. Op 90 takes the previous value over [11-07, 11-09), so the
   // required f2 has no value there. Deleting S5 removes the candidate op 90 decided on, so f2
   // has a value throughout and the grace-period take_candidate at op 110 is accepted. Without
   // the deletion it is refused (`missing_required`). After the cancellation it stays in effect
-  // (03-deletion «撤回与宽限期»): candidate 81 is closed in one run and open in the other, and
+  // (03-deletion «Cancelling a deletion and the grace period»): candidate 81 is closed in one run and open in the other, and
   // the comparison leaves it out.
   const given = (from: string, to?: string) => ({
     from: { mode: "given" as const, value: from as BizPoint },
@@ -3291,12 +3291,12 @@ it("«撤回还原»: a grace-period decision the replay without the deletion re
   expect((ev.fields["f3"] ?? []).some((x) => covers(x.valid, seg))).toBe(false);
 });
 
-it("«撤回还原»: a put-back candidate judged again where the forced replay puts it in effect", () => {
+it("«Cancelling restores»: a put-back candidate judged again where the forced replay puts it in effect", () => {
   // Fixed log of a sampled case. Ops 20, 40 and 50 carry stale versions: 21, 41 and 51 are
   // candidates. Deleting S4 removes 31 and 51; 41 takes effect through it. In the grace period,
   // 71 takes candidate 21 on the version after the deletion, so the cancellation keeps 41 in
   // effect. 51's item was resolved in the grace period: put back, it is judged again on the state
-  // at the cancellation (03-deletion «撤回与宽限期»): 3 against 1 on [11-03, 11-05), a candidate
+  // at the cancellation (03-deletion «Cancelling a deletion and the grace period»): 3 against 1 on [11-03, 11-05), a candidate
   // of a conflict item of its own. In the forced replay 41 in effect moves 51's `next_change` end
   // to 11-05, where nothing changed since its version: judged anew, it would take effect there, 3.
   // The cancellation's judgement is the definition, and the forced replay keeps it
@@ -3391,10 +3391,10 @@ it("«撤回还原»: a put-back candidate judged again where the forced replay 
   expect(item51(base)).toEqual({ status: "candidate", closed: false, valid: [seg] });
 });
 
-describe("«撤回还原»: a put-back candidate the same as the value at the cancellation", () => {
+describe("«Cancelling restores»: a put-back candidate the same as the value at the cancellation", () => {
   // The log of the case above, with a grace-period write of 3 over [11-01, 11-05): at the
   // cancellation 51's interval, [11-03, 11-05) (41 kept in effect moves its default end there),
-  // has 3 in effect, 51's value. Put back, 51 is no change there (03-deletion «撤回与宽限期»): a
+  // has 3 in effect, 51's value. Put back, 51 is no change there (03-deletion «Cancelling a deletion and the grace period»): a
   // corroboration with evidence pointed at, a no-op without. The forced replay keeps that, and
   // the re-judgement is checked against the state at the cancellation.
   const given = (from: string, to?: string) => ({
@@ -3467,12 +3467,12 @@ describe("«撤回还原»: a put-back candidate the same as the value at the ca
   });
 });
 
-it("«撤回还原»: a put-back candidate kept a candidate in the forced replay too (event table)", () => {
+it("«Cancelling restores»: a put-back candidate kept a candidate in the forced replay too (event table)", () => {
   // Issue #65's counterexample, written out. #11 (2, S4); #21 (3, stale: a candidate); #31 f3;
   // #41 (3); #51 (2, explicit, stale: a candidate); #81 (2, explicit) and #91 (2). Deleting S3 and
   // S4 removes #11, #31 and #51. In the grace period #111 keeps the effective value against #91,
   // and #121 writes 1. The cancellation keeps #21 in effect, and puts #51 back: judged on the
-  // state there, still a candidate (03-deletion «撤回与宽限期»). Judged anew instead, with #21 in
+  // state there, still a candidate (03-deletion «Cancelling a deletion and the grace period»). Judged anew instead, with #21 in
   // effect at its own number #41 is no change of value and #51 has no L and takes effect; #81 and
   // #91 follow. The forced replay keeps the cancellation's judgement (`forcedRejudged`), and
   // everything the grace period did not cover is then as after the cancellation.
@@ -3542,7 +3542,7 @@ describe("state table: a revert covers by (event, target)", () => {
   const pair = fc.tuple(fc.nat({ max: DAYS.length - 2 }), fc.nat({ max: DAYS.length - 1 }));
 
   it("the part of an undone write that takes effect through a deletion is undone too", () => {
-    // 03-deletion «删除结果的定义», deviation one: a person's undo takes back the operation on its
+    // 03-deletion «Definition of the result of a deletion», deviation one: a person's undo takes back the operation on its
     // targets, not only the items in effect when it was written. Skeleton: random steps; C (SC)
     // changes f2; M, with the ver from before C, writes f2 (a candidate: C changed it) and f3 (in
     // effect); undo M (accepted: f3 is in effect); then, mostly, delete SC, so M's f2 takes
@@ -3613,7 +3613,7 @@ describe("state table: a revert covers by (event, target)", () => {
   });
 
   it("an include_later undo leaves the values outside D(x) as they were", () => {
-    // 03-deletion «回掉的权威定义» step 2; 04-write-and-read «回退»: a later write taken back with
+    // 03-deletion «The authoritative definition of reverting» step 2; 04-write-and-read «Revert»: a later write taken back with
     // the undone operation is taken back only where it supersedes the undone operation's items
     // in effect. Skeleton: random steps; M (SM); X (SX), a later write over part of M and maybe
     // beyond; undo M with include_later, confirmed; sometimes a deletion. Checked: outside the
@@ -3760,7 +3760,7 @@ it("the generator reaches revokes, two-field writes and resolutions on existence
   expect(counts.resolvesOnExistence / counts.extended).toBeGreaterThan(0.005);
 });
 
-describe("«撤回还原»: a grace-period decision is executed in the baseline as recorded", () => {
+describe("«Cancelling restores»: a grace-period decision is executed in the baseline as recorded", () => {
   // Found by the property (seed 1238607428). #21 is a candidate against #11, resolved by
   // take_previous; #51 (1 from 11-01) is a candidate against #41 when written. Deleting S2
   // removes #41: #51 erases the change point it saw, awaiting confirmation; a person confirms (or
@@ -4387,9 +4387,9 @@ describe("«撤回还原»: a grace-period decision is executed in the baseline 
 });
 
 describe("logs left out: a decision on a row a pending deletion affects, then a cancellation", () => {
-  // Seed 689568591 of «撤回还原» (event table): pi_d deletes S5, which #81 cites; in its grace
+  // Seed 689568591 of «Cancelling restores» (event table): pi_d deletes S5, which #81 cites; in its grace
   // period a keep_effective on the row, then pi_d is cancelled. In the first version that
-  // decision is refused (03-deletion «撤回与宽限期»), so the log is not one the kernel records;
+  // decision is refused (03-deletion «Cancelling a deletion and the grace period»), so the log is not one the kernel records;
   // the generators leave such cancellations out, and the evaluator's results on it are not
   // checked. Writes in the grace period stay in.
   const ev = (op: number, value: string, src: string, seen: number, explicit = false) =>
@@ -4444,7 +4444,7 @@ describe("state table: a cancelled deletion leaves no trace, by what a later one
     // of #50 (the cancellation of a deletion of S3) on f3 rests on #30's f3. Deleting S3 takes #60
     // away and #70 takes effect. Deleting S5 as well (#40's corroboration) makes the deletion of S3
     // restate #30's f3 in its event; once that is cancelled, its list of positions is its own
-    // (03-deletion «多项删除各自列全位置»): without S5 it does not restate #30's f3, so #50's record
+    // (03-deletion «Each deletion lists all its positions on its own»): without S5 it does not restate #30's f3, so #50's record
     // is not on it and #70 still takes effect.
     const given = (value: string) => ({ mode: "given" as const, value: value as BizPoint });
     const log: LogEntry[] = [
@@ -4523,7 +4523,7 @@ describe("a cancellation keeping an item superseded through a write in an earlie
   // #21's interval. #90 cancels pi_40: #21 is a candidate again. Deleting S1 then takes #31 away,
   // so #21 takes effect and its item is superseded; cancelling that deletion keeps it superseded:
   // without it #21 is pending (①), and #81 changed existence where #21 lies while a pending
-  // deletion had taken #21 out, whichever deletion that was (②, 03-deletion «撤回与宽限期»). So
+  // deletion had taken #21 out, whichever deletion that was (②, 03-deletion «Cancelling a deletion and the grace period»). So
   // deleting S1 and cancelling it is not the same as never deleting it here, as the spec says.
   const given = (v: string) => ({ mode: "given", value: v });
   const log = [

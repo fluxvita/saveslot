@@ -1,4 +1,4 @@
-// Resolving pending items on PGlite (04-contract `resolve`, §6; 01-objects «待处理事项»; 09-event-format
+// Resolving pending items on PGlite (04-contract `resolve`, §6; 01-objects «Pending item»; 09-event-format
 // §5.8 `item.resolved`): each decision of this version, the order of the checks with each refusal,
 // the item version bound and taken by fallback, a repeat by request key and by the same decision,
 // and the other items on the row the triggered write reaches.
@@ -904,7 +904,7 @@ describe("what the confirmation covers (09 §5.8)", () => {
   );
 });
 
-describe("the other items on the row (01-objects «不过期»)", () => {
+describe("the other items on the row (01-objects «No expiry»)", () => {
   it(
     "a triggered write not reaching another item (a stretch apart): the other item is left alone",
     async () => {

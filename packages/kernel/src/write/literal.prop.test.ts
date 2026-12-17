@@ -1,4 +1,4 @@
-// The literal checker's number tokens, at random (04-write-and-read «来源级别»: a number compared by
+// The literal checker's number tokens, at random (04-write-and-read «Source level»: a number compared by
 // value, not by how it is written): a value written in evidence any way the checker takes
 // (thousands separators, leading and trailing zeros, fullwidth digits), among words and other
 // numbers, is a hit; evidence with only other numbers is a miss.

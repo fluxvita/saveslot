@@ -2,10 +2,10 @@
 // transport»): the opening, the glossary, the routing table and the numbered rules, chosen by the
 // credential's tools and range, then the slots it can see, by name and table count. Given in the result of `initialize` (2025-11-25) and of `server/discover` (2026-07-28).
 //
-// The slot names are the only user content in it (05 §5 «slot、表、字段的名字是受限的值»): a slot
+// The slot names are the only user content in it (05 §5 «The names of slots, tables and fields are restricted values»): a slot
 // the user's session created goes in as a name part, checked against the name shape like any name
 // in a result, never as a string put together by hand; one a connection instance created goes in
-// inside the boundary (05 §9 «slot 清单» 2), its name chosen by an agent that may have been put up
+// inside the boundary (05 §9 «Slot list» 2), its name chosen by an agent that may have been put up
 // to it. The lines before the list say what the tags hold. No table name, description, alias or
 // row goes in.
 
@@ -22,7 +22,7 @@ import { compose, INSTRUCTIONS, shown, type Text } from "./texts.ts";
  */
 export const SLOT_LIST_MAX = 400;
 
-/** A slot name longer than this is not listed, and counts as not listed (05 §9 «slot 清单» 3). */
+/** A slot name longer than this is not listed, and counts as not listed (05 §9 «Slot list» 3). */
 const NAME_MAX = 32;
 
 const length = (s: string) => Array.from(s).length;
@@ -40,7 +40,7 @@ const notListedLine = (n: number): Line =>
     : t`${num(n)} more slots are not listed; see them with slot_list.`;
 
 /**
- * The slot list (05 §9 «slot 清单»): the lead, then a line per slot (the user's own first, then
+ * The slot list (05 §9 «Slot list»): the lead, then a line per slot (the user's own first, then
  * those a connection created, each in name order), within
  * SLOT_LIST_MAX code points; the slots past it, and those with a name longer than NAME_MAX, are
  * counted in a last line. With no slot to see, the sentence for the credential instead.

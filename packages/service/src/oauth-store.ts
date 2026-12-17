@@ -1,5 +1,5 @@
 // The authorization server's tables in the control database (docs/zh-CN/spec/02-architecture.md §5
-// «控制面存储»; 05-surfaces.md §15 «远程授权»): client documents fetched (a cache), grants, codes not
+// «Control-plane storage»; 05-surfaces.md §15 «Remote authorization»): client documents fetched (a cache), grants, codes not
 // yet redeemed, refresh tokens, device codes, the consent page's one-time form tokens, and the
 // tokens of the confirmation page for the user in person (05-surfaces «Confirmation page for the
 // user in person»). Server mode only. Who
@@ -37,7 +37,7 @@ async function inserting<T>(what: string, write: () => Promise<T>): Promise<T> {
 /**
  * The OAuth tables' format: `control_meta`'s `oauth_format`. 4 records where a grant, a code and a
  * device code came from: the web login (`login`) and its platform session (`login_sid`), so that a
- * sign-out finds what a login issued (02-architecture §5 `oauth_grants`, §12 «身份提供者»). 5 adds
+ * sign-out finds what a login issued (02-architecture §5 `oauth_grants`, §12 «Identity provider»). 5 adds
  * `confirmations`, the tokens of the confirmation page for the user in person (02-architecture
  * `confirmations`; 05-surfaces «Confirmation page for the user in person»).
  */
@@ -163,7 +163,7 @@ ${[...SOURCE_COLUMNS, ...SOURCE_INDEXES, SOURCE_CHECK, ...CONFIRMATIONS].join(";
 const INIT_LOCK = 0x5361_7665_4f41_7531n; // "SaveOAu1"
 
 /**
- * The steps of the OAuth tables' upgrade, in order (02-architecture §8 «控制面库的升级»).
+ * The steps of the OAuth tables' upgrade, in order (02-architecture §8 «The control database's upgrade»).
  *
  * 3 → 4, one transaction: the source columns and their indexes; then every user session grant not
  * voided is voided (it has no recorded source, and a sign-out could not find it), with its refresh
@@ -521,7 +521,7 @@ function scopesOf(text: string): Scope[] {
 /**
  * The deletion of what a voided grant issued: its refresh tokens and its credentials, in statements
  * after the one that marked it, so that a credential whose write the marking waited for is seen
- * (02-architecture «写凭证时核授权»). How many credentials went.
+ * (02-architecture «The authorization is checked when a credential is written»). How many credentials went.
  */
 async function deleteIssued(tx: Tx, grant: string): Promise<number> {
   await tx.query("DELETE FROM oauth_refresh_tokens WHERE grant_id = $1", [grant]);
@@ -540,7 +540,7 @@ export type EndedLogins =
   | { readonly all: true };
 
 /**
- * What a sign-out voids, in the caller's transaction (02-architecture «退出登录»): of `user`'s, the
+ * What a sign-out voids, in the caller's transaction (02-architecture «Signing out»): of `user`'s, the
  * codes not yet redeemed, the device codes not yet taken and the viewer's one-time codes that came
  * from the logins `ended`, then the user session grants not voided that came from them, with their
  * credentials and refresh tokens, then the viewer's web sessions; how many grants were voided, how
@@ -723,7 +723,7 @@ export class OAuthStore {
   /**
    * Whether a client ID has a grant still in use at `now`: not voided, with a refresh token not
    * used and not expired. A dynamically registered client that has one is known without its
-   * signature (05-surfaces §15 «动态客户端注册»).
+   * signature (05-surfaces §15 «Dynamic client registration»).
    */
   async clientGranted(clientId: string, now: string): Promise<boolean> {
     const r = await this.#db.read((tx) =>
@@ -784,7 +784,7 @@ export class OAuthStore {
   /**
    * Records a credential of a grant only while the grant is not voided: false when it is, and
    * nothing is written. The grant's row is locked shared in the same transaction (02-architecture
-   * «写凭证时核授权»): a voiding that commits first is seen, and one under way waits for this write and
+   * «The authorization is checked when a credential is written»): a voiding that commits first is seen, and one under way waits for this write and
    * then deletes what it wrote. A replayed code or a sign-out voids a grant at any moment of a
    * redemption; a credential written after that would outlive the voiding.
    */
@@ -1282,7 +1282,7 @@ export class OAuthStore {
       // The grants this sweep is to delete, locked before any of their credentials and refresh
       // tokens is: the order a voiding keeps (the grant, then what it issued), so a sweep and a
       // voiding of the same grant wait for each other in turn rather than deadlock
-      // (02-architecture «锁的次序»).
+      // (02-architecture «Lock order»).
       await tx.query(
         `SELECT g.id FROM oauth_grants g
            WHERE g.kind = 'session' AND g.created_at <= $1

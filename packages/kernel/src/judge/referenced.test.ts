@@ -1,4 +1,4 @@
-// High impact ② in judging (05-time «高影响写入» ②): a revoke whose target the write path found
+// High impact ② in judging (05-time «High-impact writes» ②): a revoke whose target the write path found
 // still referred to (`RevokeInput.referenced`) awaits confirmation; stale, it is a candidate first;
 // on a state table only a revoke of the whole entity. In a deletion's replay (03-deletion «高影响
 // （重算）»): undecided, refused (a replay does not see other rows); decided, it awaits as written

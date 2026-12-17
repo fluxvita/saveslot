@@ -1,5 +1,5 @@
-// Who a request of the server mode comes from (docs/zh-CN/spec/02-architecture.md §5 «身份»,
-// «权限»; 04-contract.md §12, §16 `unauthenticated`): the `Authorization` header's token → its hash →
+// Who a request of the server mode comes from (docs/zh-CN/spec/02-architecture.md §5 «Identity»,
+// «Permissions»; 04-contract.md §12, §16 `unauthenticated`): the `Authorization` header's token → its hash →
 // the control plane's credential (routing only) → expired is refused there, before any tenant is
 // opened → the tenant owner's account state from the identity provider (disabled refused as
 // `account_disabled`, unknown as `invalid`, the tenant still not opened) → the tenant, lent by the pool → the principal's state, scopes and slot range from the

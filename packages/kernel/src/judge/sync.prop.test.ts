@@ -1,5 +1,5 @@
 // `judge` against the reference evaluator on writes by external key (04-write-and-read «按来源键
-// 写入»; 09-references-conflict-sync «冲突判据», the paragraph on writes by external key). One row
+// 写入»; 09-references-conflict-sync «Conflict criteria», the paragraph on writes by external key). One row
 // of a timeless table, created by key or written by hand and given its key; then syncs (values,
 // evidence pointed at or not), a user's changes (on the current version or a stale one), revokes,
 // undos and the three resolutions of an open conflict, in any order. No deletions: a log with both

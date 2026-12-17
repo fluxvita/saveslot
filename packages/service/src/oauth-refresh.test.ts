@@ -1,5 +1,5 @@
 // Refresh tokens and the revocation endpoint on a real database, on either backend (02-architecture
-// §11 «测试矩阵»; `pnpm test:postgres` runs this file on PostgreSQL): a redemption gives a refresh
+// §11 «The test matrix»; `pnpm test:postgres` runs this file on PostgreSQL): a redemption gives a refresh
 // token; exchanging it gives the same principal a new pair and uses it up; a used one presented
 // again revokes the connection as `system` and voids the grant (log first, then void, and what
 // holds when stopped in between); two exchanges at once; expiries, the client, the principal's
@@ -631,7 +631,7 @@ describe("a used refresh token presented again (a replay)", () => {
       expect(more).toEqual([]);
       expect(h).toMatchObject({ actor: "system", trigger: "oauth_refresh_replay" });
       // Through the pool's anchor store, the control plane's: the connection state a restore puts
-      // back from (03-deletion «连接状态»), and the high water mark at the revocation.
+      // back from (03-deletion «Connection state»), and the high water mark at the revocation.
       const anchor = await bed.cp.anchors.read(TENANT);
       expect(anchor.principals.find((e) => e.principal === s.principal)).toMatchObject({
         state: "revoked",

@@ -20,7 +20,7 @@
 // `purpose`. So neither kind passes for the other.
 //
 // A client token (the platform's server asking which OAuth client started a login, 05-surfaces §15
-// «发起登录的客户端») shares the checks up to `exp`, `iat` and `nbf`, then: not a logout token;
+// «The client that started a login») shares the checks up to `exp`, `iat` and `nbf`, then: not a logout token;
 // `purpose` `client`; `nonce` the login's state and `jti`, strings of 1 to 128 characters with no
 // control character. `sub`, `sid` and `name` are not read: it names no account. An assertion's
 // purposes are not `client`, so none passes for another.
@@ -225,7 +225,7 @@ export function verifyAssertion(
   const jti = own(claims, "jti");
   if (!text(jti)) return refused("jti");
   // Required: what a login issues is found by its platform session when the platform signs out
-  // (02-architecture §12 «身份提供者»).
+  // (02-architecture §12 «Identity provider»).
   const sid = own(claims, "sid");
   if (!text(sid)) return refused("sid");
 
@@ -239,7 +239,7 @@ export function verifyAssertion(
   return { subject: sub, sid, jti, exp, iat, name };
 }
 
-/** The logout token's claims, or why it is refused (02-architecture §12 «退出令牌»). */
+/** The logout token's claims, or why it is refused (02-architecture §12 «The logout token»). */
 export function verifyLogoutToken(token: string, o: Verifying): LogoutToken | Refused {
   const c = verifyCommon(token, o);
   if ("refused" in c) return c;
@@ -270,7 +270,7 @@ export function verifyLogoutToken(token: string, o: Verifying): LogoutToken | Re
   return { subject: sub, ...(sid === undefined ? {} : { sid }), jti, exp, iat };
 }
 
-/** The client token's claims, or why it is refused (02-architecture §12 «客户端令牌»). */
+/** The client token's claims, or why it is refused (02-architecture §12 «The client token»). */
 export function verifyClientToken(token: string, o: Verifying): ClientToken | Refused {
   const c = verifyCommon(token, o);
   if ("refused" in c) return c;

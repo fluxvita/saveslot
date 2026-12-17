@@ -1,4 +1,4 @@
-// Every static text of the authorization pages (docs/zh-CN/spec/05-surfaces.md §15 «远程授权»), here
+// Every static text of the authorization pages (docs/zh-CN/spec/05-surfaces.md §15 «Remote authorization»), here
 // and nowhere else, in English and in Chinese: a page is in Chinese when the browser's first
 // language starts with `zh`, in English otherwise. No text holds a token; what a client says of
 // itself, a user's name and a connection's name are passed in and escaped where the page is made.

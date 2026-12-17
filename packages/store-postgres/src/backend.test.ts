@@ -846,7 +846,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
   // A write takes the tenant's lock first and reads after it. Its transaction is READ COMMITTED
   // whatever the database's default, so each statement after the wait sees what was committed
   // during it; at REPEATABLE READ the snapshot would be the lock statement's, from before the wait.
-  // The in-place residue clean-up (02-architecture §7 «残留清理的做法», «残留清理在 PostgreSQL 上需要的权限»).
+  // The in-place residue clean-up (02-architecture §7 «How residue is cleaned up», «Privileges residue cleanup needs on PostgreSQL»).
   // That it leaves no deleted text on disk is experiment 7's: these tests cannot read the server's
   // files. Here: what it returns, what it waits for, what it refuses.
   describe("purgeResidue", () => {
@@ -2495,7 +2495,7 @@ describe.skipIf(cell === undefined)("against a server", () => {
   });
 
   // Statements run with one bound on their lock waits (Tx.execBounded; 02-architecture §7
-  // «删表有等待上限»): each statement's lock_timeout what is left, none begun once nothing is, the
+  // «Dropping a table waits a bounded time»): each statement's lock_timeout what is left, none begun once nothing is, the
   // setting put back. Other sessions hold the tables' locks.
   describe("execBounded", () => {
     /** A session of its own holding `table` in ACCESS SHARE until `release`. */

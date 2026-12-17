@@ -1,5 +1,5 @@
 // The one-line refusals that name the form restricted SQL does take, with the caller's own column
-// (11-restricted-sql.md «拒绝时报什么»): a model that reads the refusal can write the accepted form
+// (11-restricted-sql.md «What is reported on rejection»): a model that reads the refusal can write the accepted form
 // next. Where `sql` (S) reads a form in place of refusing it and a derived rule (D) does not, the
 // form named differs by place.
 

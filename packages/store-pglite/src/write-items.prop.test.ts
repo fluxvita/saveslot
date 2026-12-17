@@ -1,5 +1,5 @@
 // Pending item entries and what a write does to open items, against the reference evaluator
-// (01-objects «待处理事项», «不过期：合并、取代与刷新»; 09-event-format §5.8). The comparison's
+// (01-objects «Pending item», «No expiry: merging into, superseding and refreshing»; 09-event-format §5.8). The comparison's
 // judged scenarios go through the write pipeline as write requests, one a step. For each item event
 // a step appends:
 // - `current/<k>` gives the unit's values on the item's interval as the reference evaluator gives
@@ -807,7 +807,7 @@ interface Tracked {
   readonly type: "conflict" | "awaiting_confirmation";
   /**
    * An awaiting undo: the event of the undo. Its interval follows the state (04-write-and-read
-   * «撤回某次写入（undo）»): what confirming it would write back now, from the reference evaluator.
+   * «Undoing a write (undo)»): what confirming it would write back now, from the reference evaluator.
    */
   readonly origin?: number;
 }

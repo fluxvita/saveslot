@@ -1,4 +1,4 @@
-// Local credentials' tokens (docs/zh-CN/spec/04-contract.md §12; 06-cli.md §2 «用户会话凭证», §3.2):
+// Local credentials' tokens (docs/zh-CN/spec/04-contract.md §12; 06-cli.md §2 «The user session credential», §3.2):
 // a user session token (`sls_`) and connection instance tokens (`slt_`). A token is its prefix and
 // 32 random bytes in base64url, 43 characters. The control plane keeps only its SHA-256: a token has
 // 256 bits of entropy, so a fast hash leaves nothing to guess.

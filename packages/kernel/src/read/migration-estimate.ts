@@ -1,5 +1,5 @@
 // How long a draft's migration would hold the tenant (04-contract-types `SchemaImpact`
-// `estimated_seconds`; 08-schema-migration «构建与切换（一个写事务）»: the tenant's reads and
+// `estimated_seconds`; 08-schema-migration «Building and switching (one write transaction)»: the tenant's reads and
 // writes queue while it runs). Shown before the change is confirmed, so the user knows what
 // confirming does; the decision record `schema-migration-one-transaction.md` says where.
 //

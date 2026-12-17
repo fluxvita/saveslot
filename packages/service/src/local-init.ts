@@ -1,5 +1,5 @@
-// Initializing a local home and rotating its user session (docs/zh-CN/spec/06-cli.md §2 «用户会话凭证»,
-// §3 «分步做», §4.1 `saveslot init`): the service-side steps the CLI's `init` runs. Both take the
+// Initializing a local home and rotating its user session (docs/zh-CN/spec/06-cli.md §2 «The user session credential»,
+// §3 «Step by step», §4.1 `saveslot init`): the service-side steps the CLI's `init` runs. Both take the
 // home's lock themselves (`run/saveslot.lock`, the lock the service process holds while it runs)
 // and refuse with `service_running` when they cannot: a running service keeps the credentials in
 // memory and writes them back, so a change behind its back would be undone.

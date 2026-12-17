@@ -1,4 +1,4 @@
-// The linked tables a schema draft adds or re-points (07-schema-evolution «外部只读表的改动»):
+// The linked tables a schema draft adds or re-points (07-schema-evolution «Changes to linked tables»):
 // which are resolved (added, or with another target than the slot has), the submitter's range,
 // and how a failed resolution is given to the caller. Fictional names.
 
@@ -159,7 +159,7 @@ describe("resolveDraftLinks", () => {
       }),
     ],
   ])(
-    "%s, by a connection with a limited range: insufficient_scope first, before the compiler's fault (07 «谁能加、删、改指向»)",
+    "%s, by a connection with a limited range: insufficient_scope first, before the compiler's fault (07 «Who may add, drop or re-point»)",
     async (_, table) => {
       asked.length = 0;
       const e = await errorOf(

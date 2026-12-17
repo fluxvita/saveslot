@@ -51,7 +51,7 @@ export class ApplyError extends Error {
 }
 
 /**
- * A rebuild at a switch that could not be made (08-schema-migration «失败与崩溃»): a value that does
+ * A rebuild at a switch that could not be made (08-schema-migration «Failure and crash»): a value that does
  * not convert (`build`), or a rebuilt table that does not match its `tables/<t>` (`verify`). An
  * `ApplyError` like any other to a caller replaying the log; a migration's build records it as
  * `schema.migration_failed` (`build_failed`, `verify_failed`).
@@ -230,7 +230,7 @@ export type Change =
   /**
    * Physical tables dropped, one statement each: with `ApplyOptions.dropWaitMs`, through the
    * store's `execBounded`, waiting at most that long in all for the reads using them (other
-   * processes' on PostgreSQL); else one `exec` each (02-architecture §7 «删表有等待上限»).
+   * processes' on PostgreSQL); else one `exec` each (02-architecture §7 «Dropping a table waits a bounded time»).
    */
   | { readonly kind: "drop"; readonly statements: readonly string[] }
   | {
@@ -298,7 +298,7 @@ export type Change =
     }
   /**
    * A confirmed draft's migration begun (09 §5.5 `schema.migration_started`): its row only. The slot
-   * stays at its version; nothing is built (08 «状态机»: a table being built is local state).
+   * stays at its version; nothing is built (08 «State machine»: a table being built is local state).
    */
   | {
       readonly kind: "migration_start";
@@ -383,7 +383,7 @@ export type Change =
       readonly deletion_kind: string;
       readonly due_at: string;
       readonly confirmed_seq: Seq;
-      /** A whole slot's deletion: its slot (09 §5.9 «整个 slot 的删除»). */
+      /** A whole slot's deletion: its slot (09 §5.9 «Deleting a whole slot»). */
       readonly slot_id?: string;
     }
   /** A deletion cancelled (`deletions`). */
@@ -408,7 +408,7 @@ export type Change =
   /**
    * A row or entity a tombstone touches: its cells of record time [o, c) erased on each physical
    * version table of its table (retired ones included), the stretch recorded, a timeless table's
-   * `last_ver` set again (03-deletion «删除执行时的版本表»).
+   * `last_ver` set again (03-deletion «The version table when a deletion is executed»).
    */
   | {
       readonly kind: "stretch_erase";
@@ -427,7 +427,7 @@ export type Change =
   /** The slot back as before the confirmation; apply stops when another deletion froze it. */
   | { readonly kind: "slot_unfreeze"; readonly slot: string; readonly deletion: string }
   /**
-   * A whole slot's tombstone (09 §5.9 «整个 slot 的删除»): everything of the slot in the
+   * A whole slot's tombstone (09 §5.9 «Deleting a whole slot»): everything of the slot in the
    * materialized state deleted, its tables (`tables`, every version's) by ID and its events by
    * `events.slot`; apply stops when the slot is there and `deletion` is not what froze it, and
    * when the deletion's row is there and the tombstone does not name its confirmation as the row
@@ -497,7 +497,7 @@ export type Change =
     }
   /**
    * A timeless table's row: its `last_ver` set again from its version table, after its cells
-   * changed (02-architecture §8 «存储格式 v1»: the operation of the row's `ver`, by the one
+   * changed (02-architecture §8 «Storage format v1»: the operation of the row's `ver`, by the one
    * definition reads use). Nothing when the row is not there.
    */
   | { readonly kind: "last_ver"; readonly table: string; readonly row_id: string }
@@ -587,7 +587,7 @@ export type Change =
       readonly holder_row: string;
     }
   /**
-   * The key index: a key transferred (04-write-and-read «持有者怎么定»; 09 §5.7 `key_from`): the
+   * The key index: a key transferred (04-write-and-read «How the holder is decided»; 09 §5.7 `key_from`): the
    * entry the revoked row `yielded_row` holds now names `holder_row`, and the revoked row has
    * yielded it.
    */
@@ -608,7 +608,7 @@ export type Change =
   /**
    * A deletion's confirmation: the rows of derived physical tables no version reads any more (a
    * rule changed, a derived table dropped) whose rule read an affected table, emptied: a derived
-   * value of a past moment is computed again, never read from them (08 «物理做法»), so they hold
+   * value of a past moment is computed again, never read from them (08 «The physical approach»), so they hold
    * nothing but what may rest on deleted content (K11).
    */
   | { readonly kind: "derived_rows_clear"; readonly tables: readonly string[] }
@@ -655,7 +655,7 @@ export type Change =
   | { readonly kind: "block_deps"; readonly rows: readonly BlockDepRow[] }
   /** Premise declarations (§5.7). */
   | { readonly kind: "premise_decls"; readonly rows: readonly PremiseDeclRow[] }
-  /** Premise cover: an edge written over when it is there (§5.7 «覆盖»). */
+  /** Premise cover: an edge written over when it is there (§5.7 «Cover»). */
   | { readonly kind: "premise_edges"; readonly rows: readonly PremiseEdgeRow[] }
   /** Declarations' states (§5.10). */
   | { readonly kind: "premise_state"; readonly rows: readonly PremiseStateChange[] };

@@ -1,5 +1,5 @@
-// A change of type on a table never written (03-data-model/07-schema-evolution.md «从未被写入的表上改结构»;
-// 08 «物理做法»): compiled as metadata with no `migrate`, confirmed, switched at once into a new,
+// A change of type on a table never written (03-data-model/07-schema-evolution.md «Restructuring a table that was never written»;
+// 08 «The physical approach»): compiled as metadata with no `migrate`, confirmed, switched at once into a new,
 // empty physical table; old writes to the table refused whole. What counts as written: any
 // `write.base` of the table, a revoked one included; a read does not. Written while the draft
 // waits: the confirmation is refused (`draft_outdated`, `table_written`). Fictional names.
@@ -186,7 +186,7 @@ describe("a table never written", () => {
       expect(fresh.map((x) => [x["f_f1"], Number(x["f_f2"])])).toEqual([["x", 5]]);
       expect(await rows(`SELECT count(*)::int AS n FROM "t_${id}_v1"`)).toEqual([{ n: 0 }]);
       // As of before the switch: the earlier version's physical table, empty, answers (08
-      // «物理做法»): that version, no row.
+      // «The physical approach»): that version, no row.
       const row = now.ops[0].target.row;
       expect(
         await history(s.store, ctx("r"), { table: "pairs", row, mode: "as_of", as_of: before }),
@@ -195,13 +195,13 @@ describe("a table never written", () => {
         await history(s.store, ctx("r"), { table: "pairs", row, mode: "as_of", as_of: now.seq }),
       ).toMatchObject({ sv: 2, rows: [{ values: { a: "x", b: "5" } }] });
       const read = await query(s.store, ctx("r"), { table: "pairs" });
-      // An integer is returned as a string (04-contract «值的编码»).
+      // An integer is returned as a string (04-contract «The encoding of values»).
       expect(read.rows.map((x: Any) => x.values)).toEqual([{ a: "x", b: "5" }]);
       expect(await rows("SELECT row_count FROM counts WHERE table_id = $1", [id])).toEqual([
         { row_count: expect.anything() },
       ]);
 
-      // An old write to the table is refused whole (07 «带旧 sv 的写入»), to the other table not.
+      // An old write to the table is refused whole (07 «Writes that carry an old sv»), to the other table not.
       expect(await answer(() => insertPair())).toMatchObject({
         code: "schema_incompatible",
         param: "ops/0/table",
@@ -240,7 +240,7 @@ describe("a table never written", () => {
           },
         ],
       });
-      // An optional field added is automatic; the table needs no build (08 «物理做法»).
+      // An optional field added is automatic; the table needs no build (08 «The physical approach»).
       expect(r).toMatchObject({ outcome: "applied", sv: 2 });
       expect(await rows("SELECT current_sv FROM slots")).toEqual([{ current_sv: 2 }]);
       expect(
@@ -383,7 +383,7 @@ const DAILY = {
   ],
 };
 
-describe("a table never written that a derived rule reads (07 «依赖方»)", () => {
+describe("a table never written that a derived rule reads (07 «Dependent side»)", () => {
   const changing = async (energy: Record<string, unknown>) => {
     await draft({
       slot: "diet",

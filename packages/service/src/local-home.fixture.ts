@@ -1,4 +1,4 @@
-// A local home for tests, as `saveslot init` makes it (06-cli §3 «分步做»): the home and
+// A local home for tests, as `saveslot init` makes it (06-cli §3 «Step by step»): the home and
 // `control/` at 0700, the tenant storage with its genesis event, `control/credentials.json`,
 // `control/tenant.json`. No anchor
 // file: a tenant never written reads as the empty anchor. Fictional IDs.

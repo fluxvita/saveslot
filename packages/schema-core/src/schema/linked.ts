@@ -1,5 +1,5 @@
 // A provider's resolution of a linked table's target, checked before anything is compiled or
-// logged (02-architecture «外部只读表的提供方», «提供方给回的东西内核用不了»; 07 «外部只读表的改动»):
+// logged (02-architecture «The provider of linked tables», «What a provider gives back that the kernel cannot use»; 07 «Changes to linked tables»):
 // the provider is outside, its answer untyped input. It is held to the rules a schema document's
 // fields are held to (names, folding, reserved names, lengths, counts, types, scales, enum values,
 // descriptions), and to the interface's (an event or timeless time, a bounded structure version, a
@@ -31,9 +31,9 @@ export type LinkedResolutionProblem =
   | "structure_version"
   | "default_window";
 
-/** The longest structure version kept, in code points (08 «接口的数值与细则»). */
+/** The longest structure version kept, in code points (08 «Numeric values and details of the interfaces»). */
 export const STRUCTURE_VERSION_MAX = 256;
-/** An enum's values: as a document's (07 «schema 文档格式»). */
+/** An enum's values: as a document's (07 «Schema document format»). */
 const ENUM_VALUES_MAX = 200;
 const ENUM_VALUE_MAX = 64;
 
@@ -57,7 +57,7 @@ const FIELD_KEYS: ReadonlySet<string> = new Set([
   "unit",
   "scale",
 ]);
-/** A field's aliases: as a document's field's (07 «schema 文档格式 · 别名»). */
+/** A field's aliases: as a document's field's (07 «Schema document format · Aliases»). */
 const ALIASES_MAX = 8;
 const ALIAS_LENGTH_MAX = 64;
 

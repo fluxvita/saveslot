@@ -1,4 +1,4 @@
-// The server mode's control plane (docs/zh-CN/spec/02-architecture.md §5 «控制面存储»: a PostgreSQL
+// The server mode's control plane (docs/zh-CN/spec/02-architecture.md §5 «Control-plane storage»: a PostgreSQL
 // database of its own, apart from every tenant's): the tenant directory and routing, the
 // credentials, and the anchor store (§8) of every tenant. The tables and what their columns mean
 // are in §5; the SQL is here.
@@ -7,7 +7,7 @@
 // database): the service holds no driver (§11). Each call of the anchor store is one write
 // transaction of the control database, committed before the call returns, and never part of a
 // transaction of a tenant's storage: a deletion entry is on disk before the tenant transaction that
-// confirms the deletion commits (§8 «持久性要求»).
+// confirms the deletion commits (§8 «Durability requirement»).
 
 import {
   type Anchor,
@@ -72,9 +72,9 @@ export interface ControlDb {
  * The control database's format: `control_meta`'s `format`. 2 adds `tenants.import_holder` (the
  * import holding the tenant, §8) and `control_meta`'s `config_fingerprint` row (§9); 3 indexes
  * `credentials` by the authorization a credential came from (voiding one deletes them by it); 4
- * adds `control_meta`'s `server_generation` row (§7 «控制面库断开»), indexes `anchor_deletions`
- * by the due time of the entries still pending (the due-time scan, 02-architecture «后台任务»), and
- * adds `anchor_principals`, the anchor's connection state (03-deletion «连接状态»). 5 adds
+ * adds `control_meta`'s `server_generation` row (§7 «Break of the control database»), indexes `anchor_deletions`
+ * by the due time of the entries still pending (the due-time scan, 02-architecture «Background tasks»), and
+ * adds `anchor_principals`, the anchor's connection state (03-deletion «Connection state»). 5 adds
  * `anchor_artifacts` and `anchor_artifact_deletions`, the Artifact deletion register
  * (12-artifacts/04-lifecycle §2), both empty: it only adds. Format 5 is not released yet: what this
  * version adds to the control tables goes into its step, as only a released format keeps a sample
@@ -135,7 +135,7 @@ export const OLDEST_CONTROL_FORMAT = 1;
 
 /**
  * The steps of the control plane's tables' upgrade, in order: the `n`th takes format
- * `OLDEST_CONTROL_FORMAT + n` to the next (02-architecture §8 «控制面库的升级»). A step only adds:
+ * `OLDEST_CONTROL_FORMAT + n` to the next (02-architecture §8 «The control database's upgrade»). A step only adds:
  * it changes and drops nothing an older version reads, and rewrites no table.
  */
 export const CONTROL_UPGRADE_STEPS: readonly UpgradeStep[] = [
@@ -333,7 +333,7 @@ export async function initControlPlane(
 }
 
 /**
- * Raises the server generation by one and gives its new value (02-architecture §7 «控制面库断开»):
+ * Raises the server generation by one and gives its new value (02-architecture §7 «Break of the control database»):
  * done by every holder that takes the "server is running" lock alone, as soon as it has it, before
  * it upgrades or records anything (a starting server, `server restore`, `server init`). A server
  * whose control database's connection broke serves on, once connected again, only while the
@@ -505,7 +505,7 @@ export class ServerControlPlane implements ServerControl {
   }
 
   /**
-   * The tenants with a deletion due by `now` in their registry (02-architecture «后台任务»: the
+   * The tenants with a deletion due by `now` in their registry (02-architecture «Background tasks»: the
    * server's scan opens them to carry it out), by the index of pending entries' due times.
    */
   async tenantsWithDueDeletions(now: string): Promise<TenantId[]> {

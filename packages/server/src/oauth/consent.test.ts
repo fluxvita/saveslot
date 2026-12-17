@@ -520,7 +520,7 @@ describe("signed in", () => {
     "the page's forms may go to this service and to the origin of the request's redirect URI only",
     async () => {
       // A browser checks the redirect after the answer against form-action too (05
-      // «授权页、验证页与它们的错误页的响应头»): without the redirect URI's origin the client never
+      // «The response headers of the authorization page, the verification page and their error pages»): without the redirect URI's origin the client never
       // gets its code. Only the origin, or the scheme, is written: never the rest of the URI.
       for (const [uri, source] of [
         ["http://127.0.0.1:61433/callback", "http://127.0.0.1:61433"],

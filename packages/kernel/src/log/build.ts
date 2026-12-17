@@ -1,5 +1,5 @@
 // Building one operation's events before they are appended (docs/zh-CN/spec/09-event-format.md
-// §1.5, §2, §3, §4.1; 02-architecture §7 «记录时刻»). Pure: given the log's tail and the events of
+// §1.5, §2, §3, §4.1; 02-architecture §7 «The recorded instant»). Pure: given the log's tail and the events of
 // one operation, it assigns `seq`, `op`, `at` and `prev_hash`, checks the header rules and the path
 // vocabulary, and returns the rows to store. Nothing here reads storage.
 //
@@ -259,7 +259,7 @@ function prepareBlocks(e: NewEvent, i: number): PreparedBlock[] {
   return out;
 }
 
-/** The recorded time: max(now, the previous event's `at`) (02-architecture §7 «记录时刻»). */
+/** The recorded time: max(now, the previous event's `at`) (02-architecture §7 «The recorded instant»). */
 export function recordedAt(now: Instant, tail: LogTail | undefined): Instant {
   // The fixed-width UTC form sorts as text.
   return tail !== undefined && tail.at > now ? tail.at : now;

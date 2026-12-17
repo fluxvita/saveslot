@@ -70,7 +70,7 @@ export const newDraftId = (): DraftId => `d_${randomCrockford(16)}`;
 /**
  * A slot ID never used in the tenant: not a slot's now, nor a removed slot's (its versions stay,
  * process/decisions/remove-empty-slot.md §4), nor a wholly deleted slot's (`deleted_slot_ids`,
- * 09-event-format «整个 slot 的删除»), so that the log's events of a slot always mean it.
+ * 09-event-format «Deleting a whole slot»), so that the log's events of a slot always mean it.
  */
 export async function unusedSlotId(tx: ReadTx): Promise<`sl_${string}`> {
   for (;;) {
@@ -95,7 +95,7 @@ export const highest = (ids: readonly string[], prefix: string) =>
  * The slot names in use, and the next free table and rule numbers of the tenant (any version): above
  * every number a compiled version holds, and above the numbering floor, the highest numbers the
  * wholly deleted slots used (`deleted_slot_ids`; their compiled versions are cleared with them;
- * 09-event-format «整个 slot 的删除»). Numbers compare by their numeric part (`highest`).
+ * 09-event-format «Deleting a whole slot»). Numbers compare by their numeric part (`highest`).
  */
 export async function numbering(tx: ReadTx) {
   const names = await tx.query<{ name: string }>("SELECT name FROM slots");
@@ -147,7 +147,7 @@ export class FillFailed extends Error {
 
 /**
  * The `write.derived` events with which a switch from `from` to `to` fills derived tables
- * (06-derived «schema 切换时怎么填»; 09 §4.5 «切换时的派生表»): appended right after the
+ * (06-derived «How they are filled at a schema switch»; 09 §4.5 «Derived tables at a switch»): appended right after the
  * `schema.switched` whose `seq` is `switchedSeq`, in the same operation. Computed before anything is
  * appended, on the base data as it is (the switch keeps the base tables they read). Throws
  * FillFailed when a rule fails on the data: the caller's to report. `recomputed` is each partition
@@ -161,7 +161,7 @@ export class FillFailed extends Error {
 /**
  * The mappings the derived tables a switch from `from` to `to` fills held before it, by table ID:
  * group key (JCS) → partition ID. Only a derived table of the slot whose rule changed holds any; a
- * group of the same key keeps its partition ID (06-derived «规则变了时»). Read before the switch is
+ * group of the same key keeps its partition ID (06-derived «When the rule changes»). Read before the switch is
  * applied, which no longer holds them (09 §5.5).
  */
 export async function heldMappings(

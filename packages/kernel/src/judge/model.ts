@@ -39,7 +39,7 @@ export interface TableShape {
   /** Every base field of the table. */
   readonly fields: readonly FieldId[];
   /**
-   * The fields that define "has a value" (05-time «无值区间»): the required fields without a
+   * The fields that define "has a value" (05-time «Intervals without a value»): the required fields without a
    * constant `backfill`. Existence, gaps and the value ↔ no value boundaries of high impact ① are
    * judged on them.
    */
@@ -48,12 +48,12 @@ export interface TableShape {
   readonly required: readonly FieldId[];
   /**
    * Conflict groups (`together`): fields judged as one conflict unit. A field in no group is a
-   * unit of its own (09-references-conflict-sync «冲突判据»).
+   * unit of its own (09-references-conflict-sync «Conflict criteria»).
    */
   readonly groups: readonly (readonly FieldId[])[];
   /**
    * The external key's fields (event and timeless tables): given only by the write that gives the
-   * row its key, never in a revert record (04-write-and-read «给没有来源键的行补键»: "a revert
+   * row its key, never in a revert record (04-write-and-read «Adding keys to rows that have none»: "a revert
    * cannot touch the key").
    */
   readonly keyFields?: readonly FieldId[];
@@ -66,7 +66,7 @@ export interface TableShape {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Raw parameters (09 §5.7 `ops/<i>/valid`; 05-time «写状态：参数与默认»).
+// Raw parameters (09 §5.7 `ops/<i>/valid`; 05-time «Writing state: parameters and defaults»).
 
 export type { FromParam, ToParam, ValidParam } from "../time/index.ts";
 
@@ -83,7 +83,7 @@ interface OpBase {
   readonly index: number;
   /** The `seq` of this op's `write.base` event on this row or entity. */
   readonly event: Seq;
-  /** The ruleset version the operation is judged by (04-write-and-read «规则版本与策略版本»). */
+  /** The ruleset version the operation is judged by (04-write-and-read «Rule version and policy version»). */
   readonly ruleset: number;
   /**
    * The slot's policy version when the operation was judged (`ctx.policy_version`, 09 §5.7):
@@ -94,7 +94,7 @@ interface OpBase {
 
 /**
  * A deletion's confirmation or cancellation as L of the conflict criterion
- * (09-references-conflict-sync «冲突判据», L's interval): by field, where it changed the value, as
+ * (09-references-conflict-sync «Conflict criteria», L's interval): by field, where it changed the value, as
  * its own record says (its `results` blocks against the state before it, in the log), never worked
  * out again; `"whole"` where its block on the field's unit is on the list of positions of a
  * deletion in the current deleted set (the record no longer to be trusted: changed over the whole
@@ -105,12 +105,12 @@ export interface ExternalChange {
   readonly changed: ReadonlyMap<FieldId, IntervalSet | "whole">;
   /**
    * It changed the row or entity at all — a value, or the judgement of any item — and so gave it a
-   * new version (03-deletion «重放规则», ver row): a `ver` before it is not current.
+   * new version (03-deletion «Replay rules», ver row): a `ver` before it is not current.
    */
   readonly changedEntity: boolean;
   /**
    * The event's record of the row's existence (`results/<k>/existence`) is listed by a pending
-   * deletion: the existence unit counts as changed whole (09-references «冲突判据», L's interval),
+   * deletion: the existence unit counts as changed whole (09-references «Conflict criteria», L's interval),
    * which a revoke, meeting every unit, meets.
    */
   readonly existenceListed?: true;
@@ -119,7 +119,7 @@ export interface ExternalChange {
 interface SeenVersion {
   /**
    * The version the op saw (`ver`): an operation number before `op`. The ops of the same request
-   * before this one are seen as well (04-write-and-read «同一请求里的多个 op»).
+   * before this one are seen as well (04-write-and-read «Several ops in one request»).
    */
   readonly seen: OpNumber;
   /** `ver` was given explicitly, not taken from the read log. */
@@ -147,7 +147,7 @@ interface SeenVersion {
 }
 
 /**
- * Where an op's seen state ends (05-time «同值的基准是写入方所见的版本»: `ver` current is the
+ * Where an op's seen state ends (05-time «The baseline for the same value is the version seen by the writer»: `ver` current is the
  * current state): its `ver`, or, when that was current, everything before the op (the earlier ops
  * of its request too, by `positions`). Also the lower bound of what it did not see.
  */
@@ -177,12 +177,12 @@ export interface WriteInput extends OpBase, SeenVersion {
   /** `acknowledge: ["overwrite"]`. */
   readonly acknowledge?: boolean;
   /**
-   * A write by external key (04-write-and-read «按来源键写入»; event and timeless tables): its
+   * A write by external key (04-write-and-read «Writing by external key»; event and timeless tables): its
    * items are sync contributions. Hitting a row (`creates` absent), each field is judged on its
    * own sync baseline (./sync.ts), worked out here: `seen` and `seenExplicit` are not read, and the
    * record keeps the positions. `keyFields`: the table's key fields, never among `fields` when it
    * hits a row (no-ops, left out by the caller). `inherited`: the row holds a key transferred from
-   * a revoked row (09-references-conflict-sync «冲突判据»), by field the value of that row's latest
+   * a revoked row (09-references-conflict-sync «Conflict criteria»), by field the value of that row's latest
    * sync contribution: the baseline value of a field this row has no sync contribution on yet.
    */
   readonly sync?: {
@@ -198,7 +198,7 @@ export interface RevokeInput extends OpBase, SeenVersion {
   readonly valid?: { readonly from: FromParam; readonly to: ToParam };
   readonly now: BizPoint;
   /**
-   * High impact ② (05-time «高影响写入»): the row or entity is still referenced by another row's
+   * High impact ② (05-time «High-impact writes»): the row or entity is still referenced by another row's
    * ref field, as the write path found it (other rows; this judge sees one). On a state table only
    * for a revoke of the whole entity (no `valid`). Not given in a replay.
    */
@@ -239,7 +239,7 @@ export interface KeepEffectiveInput extends OpBase {
 }
 
 /**
- * `undo`: take back operation `target` on this row or entity (04-write-and-read «撤回某次写入（undo）»).
+ * `undo`: take back operation `target` on this row or entity (04-write-and-read «Undoing a write (undo)»).
  * `ver` is optional; `seen` counts only for `acknowledge`.
  */
 export interface UndoInput extends OpBase, SeenVersion {
@@ -306,7 +306,7 @@ export interface RevertEntry {
 }
 
 /**
- * A revert (03-deletion «回掉的权威定义»): the record R, where the values are taken from, and the
+ * A revert (03-deletion «The authoritative definition of reverting»): the record R, where the values are taken from, and the
  * skipped entries (`undo` only, for history and receipts).
  */
 export interface RevertSpec {
@@ -339,7 +339,7 @@ export interface RecordedItem {
   readonly deps: readonly ItemRef[];
   /**
    * A candidate of a field in an item whose unit is existence: the write met a revoke in between
-   * (09-references-conflict-sync «撤销与并发修改»).
+   * (09-references-conflict-sync «Revoke and concurrent changes»).
    */
   readonly onExistence?: true;
   /** A schema switch's constant (`SwitchRecord`): the version switched to, and the field in it. */
@@ -366,8 +366,8 @@ export interface WriteRecord extends RecordBase, SeenVersion {
   /**
    * A write on a state table whose `ops/<i>/valid` is not there to read: removed by a deletion, or
    * a pending deletion's placeholder on import. Its corroborations then have no explicit ends
-   * (09 §5.7 «佐证端点»), never "now" in their place; and its writing being unknown, it
-   * is judged as an explicit interval, never a default end (09-references «冲突判据»). Only from
+   * (09 §5.7 «Corroboration endpoints»), never "now" in their place; and its writing being unknown, it
+   * is judged as an explicit interval, never a default end (09-references «Conflict criteria»). Only from
    * decoding the log.
    */
   readonly validGone?: true;
@@ -396,7 +396,7 @@ export interface ConfirmRecord extends RecordBase {
   readonly items: readonly RecordedItem[];
   /**
    * Confirming an awaiting undo: the revert as listed at the confirmation (04-write-and-read
-   * «撤回某次写入（undo）», 09 §5.8); its write-backs are `items`.
+   * «Undoing a write (undo)», 09 §5.8); its write-backs are `items`.
    */
   readonly revert?: RevertSpec;
 }
@@ -428,7 +428,7 @@ export interface RejectRecord extends RecordBase {
 }
 
 /**
- * A conflict resolution's K as judged (03-deletion «回掉的权威定义» step 2): the (event, target)
+ * A conflict resolution's K as judged (03-deletion «The authoritative definition of reverting» step 2): the (event, target)
  * of every candidate item in the item on its unit at that point. A deletion's replay takes these as
  * recorded: never by index, never by the event as a whole.
  */
@@ -459,7 +459,7 @@ export interface TakeCandidateRecord extends RecordBase {
    * State tables, a take on a field unit: the revokes it filled, by event (09 §5.8 `take.filled`):
    * in effect when it was judged and meeting the stretch taken, less where reverts registered
    * them. Listed by which, never by interval: a deletion's replay judges a revoke and the taken
-   * item by the revoke as a whole (03-deletion «搬运的值»). Empty: none (the block is absent).
+   * item by the revoke as a whole (03-deletion «Carried values»). Empty: none (the block is absent).
    */
   readonly filled: readonly Seq[];
   readonly items: readonly RecordedItem[];
@@ -476,7 +476,7 @@ export type OpRecord =
   | SwitchRecord;
 
 /**
- * A schema switch's constant `backfill` on the row or entity (09 §5.5, 07 «确定性转换怎么重放»):
+ * A schema switch's constant `backfill` on the row or entity (09 §5.5, 07 «How deterministic conversions are replayed»):
  * applied items of the switch's own event, as its blocks record them, never judged. They do not
  * count as a change after a version seen (the switch does not change `ver`), and a value a revert
  * gives back from one is written as a schema constant, not carried.
@@ -574,7 +574,7 @@ export interface CancellationRecord extends DeletionLogBase {
   readonly restoredItems: readonly string[];
   readonly keptSuperseded: readonly { readonly item: string; readonly byEvent: Seq }[];
   /**
-   * Writes kept in effect, by (event, target): the unit of the decision (03-deletion «撤回与宽限期»).
+   * Writes kept in effect, by (event, target): the unit of the decision (03-deletion «Cancelling a deletion and the grace period»).
    * The indices the event lists are for the receipt only and are not kept.
    */
   readonly keptEffective: readonly {
@@ -657,7 +657,7 @@ export type AckStretch = {
   | { readonly noValue: true; readonly value?: never; readonly op?: never }
 );
 
-/** A conflict of one op on one unit (09-references-conflict-sync «冲突判据»). */
+/** A conflict of one op on one unit (09-references-conflict-sync «Conflict criteria»). */
 export interface Conflict {
   readonly unit: Unit;
   /** The operations after the seen version it conflicts with. */
@@ -678,7 +678,7 @@ export interface Judgement {
   readonly conflicts: readonly Conflict[];
   /**
    * High impact ①: per field, change points of the seen version still there before the write and
-   * gone after it (05-time «高影响写入»). Non-empty with the write awaiting, or acknowledged.
+   * gone after it (05-time «High-impact writes»). Non-empty with the write awaiting, or acknowledged.
    */
   readonly erased: readonly { readonly field: FieldId; readonly at: readonly BizPoint[] }[];
   /** The stretches the write overwrites, listed when it is high impact. */
@@ -694,10 +694,10 @@ export interface Judgement {
   /** The write was high impact and took effect by `acknowledge` (09 §5.7 `ack/<j>`). */
   readonly acknowledged: boolean;
   readonly warnings: readonly CoveredCorroboration[];
-  /** The write counts as the first creation of the row or entity (03-deletion «首次创建标记»). */
+  /** The write counts as the first creation of the row or entity (03-deletion «First-creation mark»). */
   readonly created: boolean;
   /**
-   * High impact ④ of an `undo` (05-time «高影响写入»): the later operations it takes back (an
+   * High impact ④ of an `undo` (05-time «High-impact writes»): the later operations it takes back (an
    * entry marked `later` with a non-empty range), and the later field items in effect a
    * write-back revoke hides.
    */

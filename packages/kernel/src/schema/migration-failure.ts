@@ -1,4 +1,4 @@
-// Which recorded value a table rebuild cannot convert (08 «失败与崩溃»): the check the
+// Which recorded value a table rebuild cannot convert (08 «Failure and crash»): the check the
 // migration's build fails on, and the same check worked out again, read only, for an item whose
 // migration failed (04-contract-types `MigrationStatus`). Nothing of it is in the log of events:
 // read again, it goes by the log as it is then, so a value deleted since is no longer the one named.
@@ -47,7 +47,7 @@ export async function versionOf(
 }
 
 /**
- * Of `tables`, those with a `write.base` in the log: written, in the sense of 07 «从未被写入的表上改结构»
+ * Of `tables`, those with a `write.base` in the log: written, in the sense of 07 «Restructuring a table that was never written»
  * (a write revoked, deleted, left a candidate or awaiting confirmation still counts; a read does
  * not). It is never undone: a table written stays written.
  */
@@ -63,7 +63,7 @@ export async function writtenTables(tx: ReadTx, tables: readonly string[]): Prom
 /**
  * The tables a switch from `current` to `next` builds from the log (`rebuilt_tables`, 09 §5.5): those
  * kept with a new physical table that were written. A table never written gets its new physical
- * table empty, in the switch itself (08 «物理做法»), and needs no migration.
+ * table empty, in the switch itself (08 «The physical approach»), and needs no migration.
  */
 export function tablesToBuild(
   current: CompiledSchema,

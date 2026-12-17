@@ -9,10 +9,10 @@
 //   with every table of the slot in range.
 // Not in this version: the value examples of the fields and `described_by` (P2), migration status
 // (no migrations yet). A table has its profile (./profile.ts). Aliases
-// (07 «schema 文档格式 · 别名») are given where a table or field has them: `list` the tables',
+// (07 «Schema document format · Aliases») are given where a table or field has them: `list` the tables',
 // `table` the tables' and the fields', `schema` in the document as submitted. They are not names.
 // The read is recorded (`operation: catalog`), counting as reading the `sv` of each slot it shows
-// (04-contract §2 «什么算读到 sv»).
+// (04-contract §2 «What counts as having read sv»).
 
 import type {
   CompiledBaseField,
@@ -84,7 +84,7 @@ export interface CatalogListResult {
 }
 
 /**
- * What the provider of a linked table tells of its rows for `catalog` (02 «调用与形状», `catalog`;
+ * What the provider of a linked table tells of its rows for `catalog` (02 «Calls and shapes», `catalog`;
  * linked-tables decision §3): hints, not data, the earliest and latest business time as UTC
  * instants; or that it cannot tell them now (not configured, not reached in time, too old, or at
  * fault).
@@ -468,7 +468,7 @@ export async function catalogInTx(
         ...(profile !== undefined ? { profile } : {}),
       });
     }
-    // Each table named by a former name, in the order asked (07-schema-evolution «旧名字还认多久»).
+    // Each table named by a former name, in the order asked (07-schema-evolution «How long an old name is still recognized»).
     const warnings: ReadWarning[] = named.flatMap((n) =>
       n.renamed === undefined ? [] : [{ code: "renamed" as const, ...n.renamed }],
     );
@@ -478,7 +478,7 @@ export async function catalogInTx(
     const s = slotNamed(get(params, "slot"), slots);
     // A slot's schema document, its current one or a draft's, is the slot's schema as a whole:
     // given only with every table of it in range, else the slot is as not there (04-write-and-read
-    // «可见范围»). Not the visible tables only: a derived rule's text names the tables it reads.
+    // «Visible scope»). Not the visible tables only: a derived rule's text names the tables it reads.
     if (!wholeSlot(s))
       throw new ReadError("not_found", "no such slot", { reason: "slot", param: "slot" });
     shown = [s];
@@ -520,7 +520,7 @@ export async function catalogInTx(
     // The self-check of a newly issued connection: by the task alone, as reported (06-cli §3.2).
     ...(task === SELFCHECK_TASK ? { selfcheck: true as const } : {}),
     ...(shown.length === 1 && one !== undefined ? { slot: one.slot, sv: one.sv } : {}),
-    // The level and the opaque IDs read, no names (04-write-and-read «读取记录里记什么形状»).
+    // The level and the opaque IDs read, no names (04-write-and-read «What shape a read record keeps»).
     shape: canonicalize({
       level,
       slots: shown.map((x) => x.slot as string).sort(),

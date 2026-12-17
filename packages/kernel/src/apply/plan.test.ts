@@ -291,7 +291,7 @@ describe("planEvent: what this phase stops on, never skips", () => {
     expect(reason(evs[1] as ApplyEvent)).toBe("inconsistent: no compiled version 2");
   });
 
-  it("a switch where a kept table has a new physical table, not rebuilt: built empty (08 «物理做法»)", () => {
+  it("a switch where a kept table has a new physical table, not rebuilt: built empty (08 «The physical approach»)", () => {
     // Version 2: t4 restructured while never written (its key now an integer), a new physical
     // table of this version; the other tables kept as built in version 1.
     const v2 = {
@@ -1189,7 +1189,7 @@ describe("planEvent: a switch from an earlier version that rebuilds nothing", ()
     });
   });
 
-  it("a slot renamed to another slot's name, case aside: inconsistent (07 «确认时重新判断»)", () => {
+  it("a slot renamed to another slot's name, case aside: inconsistent (07 «Judged again at confirmation»)", () => {
     const renamed = { ...V2, name: "budget" } as CompiledSchema;
     const changes = [{ change: "rename_slot", target: { slot: true } }];
     expect(reason(switched(), inputs(renamed, { changes, otherNames: ["Budget"] }))).toBe(

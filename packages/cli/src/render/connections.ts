@@ -104,7 +104,7 @@ const vscodeNotes = (token: boolean): Line[] => [
 ];
 
 /**
- * What a host connecting to a server is given (06 §3.2 «服务器模式»): its add command, an entry to
+ * What a host connecting to a server is given (06 §3.2 «Server mode»): its add command, an entry to
  * paste, or the address for its own screen; no token in any of them: the host signs in itself.
  * Cursor signs in by dynamic registration, which a server may turn off: it is also told how to
  * issue a static token with `connect http` on `profile` then.

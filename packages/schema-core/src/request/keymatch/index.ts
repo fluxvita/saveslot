@@ -1,5 +1,5 @@
 // keymatch@1: when two keys are written alike (docs/zh-CN/spec/03-data-model/10-types-and-units.md
-// «相近的键»). A hint, not a judgement: nothing here enters the log.
+// «Similar keys»). A hint, not a judgement: nothing here enters the log.
 //
 // The fold N(s): Unicode NFKC, then simple case folding (CaseFolding C and S), then every
 // White_Space code point removed — on the Unicode data of ./data.ts (17.0.0), never the runtime's
@@ -211,7 +211,7 @@ export function matchText(a: string, b: string): { match: Match; distance: numbe
 }
 
 /**
- * How two keys of several fields compare (10-types-and-units «多字段的键»): a field not `text` the
+ * How two keys of several fields compare (10-types-and-units «Keys with several fields»): a field not `text` the
  * same value (`equal`, by the same-value criterion), each `text` field the same as written or alike
  * at some level, at least one not the same as written; the key's level the widest of its fields',
  * its distance theirs summed. Undefined: not alike (a key without a `text` field never is).

@@ -367,7 +367,7 @@ export interface SchemaChangeRecord {
   readonly destructive: boolean;
   readonly auto: boolean;
   /**
-   * Compiled as on a table never written (07 «从未被写入的表上改结构»): it holds only while the table
+   * Compiled as on a table never written (07 «Restructuring a table that was never written»): it holds only while the table
    * stays so. Present (always `true`, with `class: "metadata"`) only on such a change; confirming
    * judges it again, and old writes to the table are refused whole after it.
    */
@@ -1002,7 +1002,7 @@ export interface ConfirmationBlock {
 
 /**
  * `deletion.confirmed` `target` (meta). `kind: "evidence"` is reserved (§10). A whole slot's
- * deletion (`kind: "slot"`, §5.9 «整个 slot 的删除») has no `sources` (an empty array) and has `upto`:
+ * deletion (`kind: "slot"`, §5.9 «Deleting a whole slot») has no `sources` (an empty array) and has `upto`:
  * its position is every block of every event of the header's `slot` with `seq <= upto`.
  */
 export interface DeletionConfirmedTarget {
@@ -1016,7 +1016,7 @@ export interface DeletionConfirmedTarget {
 
 /**
  * `max_ids` (meta, a whole slot's deletion): the highest table and rule IDs the slot used, `null`
- * for none (§5.9 «整个 slot 的删除»; §1.4).
+ * for none (§5.9 «Deleting a whole slot»; §1.4).
  */
 export interface MaxIdsBlock {
   readonly table: TableId | null;

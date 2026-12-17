@@ -310,7 +310,7 @@ describe("slot_create and slot_change: a new slot (P1)", () => {
     expect(text).toContain("  timezone: timezone_unknown");
     expect(text).toContain("  tables/0/time/field: unknown_reference");
 
-    // Any case of a name taken (07 «名字»).
+    // Any case of a name taken (07 «Names»).
     const taken = await draft(token.maker, { document: doc("Diet") });
     expect(textOf(taken)).toContain("  slot: duplicate_name");
 

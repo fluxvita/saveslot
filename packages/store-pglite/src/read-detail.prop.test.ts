@@ -1,5 +1,5 @@
 // `detail: "detailed"`: a field's literal result and level against a model (04-contract §10
-// `detail`; 03-deletion «字段的来源级别»). Random requests on a timeless table: rows created, their
+// `detail`; 03-deletion «The source level of a field»). Random requests on a timeless table: rows created, their
 // value changed, or the same value written again with evidence (a corroboration, which counts
 // while the value stands); each with evidence segments a user's or an agent's, naming the value
 // or not, or with none (the request itself, `na`). The model keeps, per row, the evidence of the
@@ -91,7 +91,7 @@ function modelOf(items: readonly (readonly Segment[])[]) {
 
 /**
  * Fixed samples, every run (counted among the runs): a hit, a miss, an `na`; and a corroboration
- * of a value changed away and back again, which still counts (01-objects «出处项»: "corroboration
+ * of a value changed away and back again, which still counts (01-objects «Origin item»: "corroboration
  * proves this value, not that it did not change during that time"). Each reached by construction,
  * not by chance.
  */
@@ -144,7 +144,7 @@ describe("detail: detailed, a field's literal result and level, against a model"
         // `items`: the evidence of the write giving the value now; `corroborations`: every
         // corroboration with its value. A corroboration counts while the value is its value again
         // (not reverted): the rule `delta/sources.ts` gives the origin items, as the marks of
-        // premises take them; the spec (01-objects «出处项») says "the corroboration items that
+        // premises take them; the spec (01-objects «Origin item») says "the corroboration items that
         // still count" and no more.
         const rows: {
           row: string;

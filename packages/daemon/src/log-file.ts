@@ -1,5 +1,5 @@
 // The service's own log file when it runs in the background (docs/zh-CN/spec/06-cli.md §3
-// «分步做»: `run/saveslot.log`): one line per event, appended, 0600. Past `maxBytes` after a line
+// «Step by step»: `run/saveslot.log`): one line per event, appended, 0600. Past `maxBytes` after a line
 // is written, the file is rotated: the oldest kept copy goes, each kept copy moves one down
 // (`saveslot.log.1` → `saveslot.log.2`), the file becomes `saveslot.log.1`, and a new one is
 // opened. Rotation happens only here, after a line of the service's own: what Node writes to

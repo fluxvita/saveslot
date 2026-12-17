@@ -1,4 +1,4 @@
-// Printing a checked rule as text (11-restricted-sql.md «处理步骤» 5: the ID-bound text kept as
+// Printing a checked rule as text (11-restricted-sql.md «Processing steps» 5: the ID-bound text kept as
 // `rule.sql`, 09-event-format §7). The text is printed from the structured form, never copied from
 // what the caller wrote:
 //
@@ -10,14 +10,14 @@
 // - every compound expression is parenthesized, so the parser reads it back as the same tree;
 // - values PostgreSQL would type as 32-bit integers (integer constants, `length`, `strpos`,
 //   date − date) and `sum` of integers (numeric there) are printed inside `CAST(… AS bigint)`, so
-//   that every integer is 64-bit as the analysis assumes (11 «类型»); constants in positions taking
+//   that every integer is 64-bit as the analysis assumes (11 «Types»); constants in positions taking
 //   only a 32-bit integer stay bare.
 //
 // The text is parsed and checked again whenever the rule is evaluated; tests check that printing
 // and parsing back gives the same rule.
 //
 // For evaluation (./evaluate.ts) the same tree is printed with `evaluate` set: the kernel's
-// rewriting (11 «处理步骤» 7) after the checks, so its output is not checked against the whitelist
+// rewriting (11 «Processing steps» 7) after the checks, so its output is not checked against the whitelist
 // again. Divisors of `/`, `%` and `mod()` become `NULLIF(divisor, 0)`; the dividend of `/` and the
 // argument of `avg` are cast to `numeric(1000, 45)`, so that PostgreSQL computes the quotient to at
 // least 45 decimal places (GUARD_SCALE); a whole aggregate gets the count of its input rows as an

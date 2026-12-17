@@ -1,4 +1,4 @@
-// Property tests on the reference evaluator alone (02-architecture §11, «删除的性质»): no kernel.
+// Property tests on the reference evaluator alone (02-architecture §11, «Properties of deletion»): no kernel.
 
 import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
@@ -115,7 +115,7 @@ function survivingDates(ops: readonly Op[], deleted: ReadonlySet<SourceKey>): Se
 
 describe.each(both)("%s table", (_, schema, state) => {
   it("a deletion that removes nothing, at any point of the log, leaves the replay unchanged", () => {
-    // 02-architecture §11 «不多删», with the deletion between operations: a deletion event that
+    // 02-architecture §11 «No excess deletion», with the deletion between operations: a deletion event that
     // changed nothing is no change for the operations after it.
     // Measured share of hits: 1 (every sample).
     const hits = new Hits(0.95);
@@ -141,7 +141,7 @@ describe.each(both)("%s table", (_, schema, state) => {
   });
 
   it("the result does not depend on how the deleted set is listed", () => {
-    // Not yet «顺序无关» itself (delete A, then B): that is a property of logs (log.prop.test.ts).
+    // Not yet «Order does not matter» itself (delete A, then B): that is a property of logs (log.prop.test.ts).
     // Measured share of hits: about 0.83 on both tables.
     const hits = new Hits(0.7);
     fc.assert(
@@ -160,7 +160,7 @@ describe.each(both)("%s table", (_, schema, state) => {
   });
 
   it("a field judged a no-op at write time stays a no-op under any deletion", () => {
-    // 03-deletion «删除结果的定义», deviation one; 02-architecture §11 «无操作保持无操作».
+    // 03-deletion «Definition of the result of a deletion», deviation one; 02-architecture §11 «A no-op stays a no-op».
     // Measured share of hits: about 0.67 (state) and 0.71 (event).
     const hits = new Hits(0.55);
     fc.assert(
@@ -208,7 +208,7 @@ describe.each(both)("%s table", (_, schema, state) => {
   });
 
   it("a deletion adds no pending items", () => {
-    // 03-deletion «推论» «删除不增加未决事项»: every new pending item is an awaiting item converted
+    // 03-deletion «Corollaries» «A deletion does not add pending items»: every new pending item is an awaiting item converted
     // from a conflict item this deletion superseded, or the same write's pending item changed
     // kind (awaiting ↔ conflict), the original superseded by this deletion, a new item replacing
     // it one for one. Items an earlier deletion superseded need deletions interleaved with
@@ -255,7 +255,7 @@ describe.each(both)("%s table", (_, schema, state) => {
   });
 
   it("a deletion removes nothing that does not depend on the deleted sources", () => {
-    // 02-architecture §11 «不多删»: a deleted set no op cites leaves the result unchanged.
+    // 02-architecture §11 «No excess deletion»: a deleted set no op cites leaves the result unchanged.
     // Measured share of hits: 1 (every sample).
     const hits = new Hits(0.95);
     fc.assert(
@@ -274,7 +274,7 @@ describe.each(both)("%s table", (_, schema, state) => {
   });
 
   it("no value and no endpoint in the result derives from a deleted source", () => {
-    // 02-architecture §11 «不漏删»: every value's sources (through carried references) are
+    // 02-architecture §11 «No missed deletion»: every value's sources (through carried references) are
     // intact, and every segment or gap endpoint is a date some surviving op said itself.
     // Measured share of hits: about 0.53 on both tables.
     const hits = new Hits(0.4);
@@ -309,7 +309,7 @@ describe.each(both)("%s table", (_, schema, state) => {
   });
 
   it("what was in effect stays in effect: a deletion turns no effective item pending", () => {
-    // 03-deletion «删除结果的定义», deviation two (corroborations included). The assertion fires
+    // 03-deletion «Definition of the result of a deletion», deviation two (corroborations included). The assertion fires
     // only on a violation; a hit is a sample in which the deletion removed some item and an item
     // wholly in effect at write time is still there.
     // Measured share of hits: about 0.76 (state) and 0.70 (event).
@@ -350,7 +350,7 @@ describe.each(both)("%s table", (_, schema, state) => {
   });
 
   it("a revert never falls back to the reverted value", () => {
-    // 03-deletion «回掉的权威定义» step 3: "In no case does it fall back to the value of the reverted item
+    // 03-deletion «The authoritative definition of reverting» step 3: "In no case does it fall back to the value of the reverted item
     // itself." Two checks, each a hit: a segment given by a revert's write-back item carries its
     // value from no write the revert lists; and a segment given by an item registered as reverted
     // lies outside its registrations. On an event table an item is registered as a whole and gives

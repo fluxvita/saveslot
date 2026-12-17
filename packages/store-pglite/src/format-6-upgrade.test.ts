@@ -1,5 +1,5 @@
 // The step from storage format 5 to 6 on a store with data (docs/zh-CN/process/decisions/
-// table-indexes-format-6.md §5 "怎么验"; 02-architecture §8 «内核按 schema 建的索引»): a text value
+// table-indexes-format-6.md §5 "怎么验"; 02-architecture §8 «The kernel's indexes from the schema»): a text value
 // near the limit in a group of duplicate keys, a step that fails half way, and a switch that changes
 // `duplicate_keys` on a table already written, and an open item carried over. Fictional data.
 //
@@ -458,7 +458,7 @@ describe("the step from format 5 to 6 on a store with data", () => {
 
 describe("a tombstone in a format 5 log", () => {
   it(
-    "refused: upgrade_failed, the store left at format 5 with nothing of the step (02-architecture §8 «升级机制»)",
+    "refused: upgrade_failed, the store left at format 5 with nothing of the step (02-architecture §8 «The upgrade mechanism»)",
     async () => {
       const { dir, s } = await made([MEALS]);
       await w(s, [meal({ day: "2026-11-01", note: "noodles" })]);
@@ -729,7 +729,7 @@ describe("deletion_versions", () => {
           handle: `dc_${++k}`,
         })) as Any;
       };
-      // A state entity changed by a deletion that opens no cell (01-objects «版本标记 `ver`»): an
+      // A state entity changed by a deletion that opens no cell (01-objects «The version mark ver»): an
       // insert (S), revoked whole, refilled, the revoke's undo changing nothing; S deleted. That
       // deletion leaves the values as they were, so its outcome is `sources_changed` (09 §5.9); an
       // earlier version recorded it as `resegmented`, telling an item of no value apart from
@@ -854,7 +854,7 @@ describe("deletion_versions", () => {
 
 // Part 8 of the step: a store of format 5 whose deletions restated items as having no value. 0.3.0
 // wrote such an item's source rows from the `sources` block it was written with; `apply` now reads
-// none for it (03-deletion «删除执行时的版本表», "replay"). The store is made by this build, those
+// none for it (03-deletion «The version table when a deletion is executed», "replay"). The store is made by this build, those
 // items' rows written back as 0.3.0 wrote them, and it is taken back to format 5.
 describe("a store of format 5 whose deletions restated items as having no value", () => {
   const LUNCH = {

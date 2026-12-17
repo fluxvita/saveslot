@@ -1,4 +1,4 @@
-// Fetching a client ID metadata document (docs/zh-CN/spec/05-surfaces.md §15 «远程授权»): the
+// Fetching a client ID metadata document (docs/zh-CN/spec/05-surfaces.md §15 «Remote authorization»): the
 // authorization server makes an HTTPS request to a URL a stranger chose, so the request is held in:
 // - the host is resolved once, every address it resolves to is checked, and the connection goes to
 //   the address checked (the TLS name and `Host` stay the host's), so a second answer from DNS

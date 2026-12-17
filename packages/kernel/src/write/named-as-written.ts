@@ -1,4 +1,4 @@
-// The definition a write's receipt names things by (04-contract §2 «名字按版本解析»): the definition
+// The definition a write's receipt names things by (04-contract §2 «Names are resolved by version»): the definition
 // in effect, under the names of the request's version.
 
 import type { CompiledSchema } from "@fluxvita/saveslot-contract-core";

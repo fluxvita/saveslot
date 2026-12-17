@@ -1,5 +1,5 @@
 // `saveslot server user add | list | disable | enable | passwd` (docs/zh-CN/spec/06-cli.md §4.1
-// «服务器自部署的运维命令»): the deployer's commands for the built-in local accounts, on the control
+// «Operations commands for self-hosted servers»): the deployer's commands for the built-in local accounts, on the control
 // database, through the local accounts' own operations (service's local-accounts.ts). There is no
 // sign-up: an account is made here or by `server init --user`.
 //
@@ -363,7 +363,7 @@ export async function serverUser(
 
 /**
  * `user disable|enable --subject <sub> [--issuer <iss>]` with the external login configured: the
- * account's state only (02-architecture §12 «扩展点» `userState`); nothing revoked, nothing written
+ * account's state only (02-architecture §12 «Extension points» `userState`); nothing revoked, nothing written
  * to its log. Exit codes as for the local accounts: 4 for an account not there, 5 for the external
  * login's tables missing or of another format, 7 for the control database out of reach.
  */

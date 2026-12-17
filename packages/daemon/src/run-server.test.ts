@@ -1016,7 +1016,7 @@ describe("runServer: a trusted proxy range", () => {
   );
 });
 
-// The request ID and the request line (02-architecture §9 «服务日志»; 05-surfaces §14): taken from
+// The request ID and the request line (02-architecture §9 «The service log»; 05-surfaces §14): taken from
 // X-Request-Id only from a trusted proxy and only in its shape, else made; echoed on every answer;
 // in the request line (record "request", v, at) and in the call record.
 describe("runServer: the request ID", () => {
@@ -1308,7 +1308,7 @@ describe("runServer: origins a deployment lists", () => {
   });
 });
 
-// Remote MCP end to end (05-surfaces §14, §15 «远程授权»), through the server itself: a host that
+// Remote MCP end to end (05-surfaces §14, §15 «Remote authorization»), through the server itself: a host that
 // knows only the MCP endpoint's address finds the authorization server from the 401, reads both
 // metadata documents, sends its user through the local accounts' login and the authorization page
 // with PKCE, redeems the code, then initializes, lists the tools, reads and writes (a new slot); a
@@ -1701,7 +1701,7 @@ describe("runServer: remote MCP, end to end", () => {
   it(
     "a host that asks for no scope: all five ticked, and the connection it gets can make slots",
     async () => {
-      // As ChatGPT starts its authorization: no `scope` parameter (05 §15 «授权页的默认值»).
+      // As ChatGPT starts its authorization: no `scope` parameter (05 §15 «Defaults of the authorization page»).
       const asm = (await (
         await fetch(`${base}/.well-known/oauth-authorization-server`)
       ).json()) as { authorization_endpoint: string; token_endpoint: string };
@@ -2988,7 +2988,7 @@ describe("runServer: closing in three steps", () => {
     (JSON.parse((await send(s, { path: "/health" })).body) as { state: string }).state;
 
   it(
-    "each step done is told (02-architecture §9 «服务日志»): drain, in_flight, close, how long each took and the requests still open",
+    "each step done is told (02-architecture §9 «The service log»): drain, in_flight, close, how long each took and the requests still open",
     async () => {
       const { s, events } = await serverWithUser({
         drainMs: 50,
@@ -4273,7 +4273,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
   },
 );
 
-// A tenant's connection that went away (02-architecture §7 «连接»): the next use opens the tenant
+// A tenant's connection that went away (02-architecture §7 «Connection»): the next use opens the tenant
 // again instead of failing until the tenant is closed for being idle. PostgreSQL only, which can end
 // a connection from outside. The tenants' databases are the run's (named for it, dropped with it).
 describe.skipIf(TEST_BACKEND !== "postgres")("runServer: a tenant's connection gone", () => {
@@ -4348,7 +4348,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: a tenant's connection g
   );
 });
 
-// A tenant's connection gone under a use (02-architecture §7 «连接»): the store learns it only when
+// A tenant's connection gone under a use (02-architecture §7 «Connection»): the store learns it only when
 // the socket's end comes in, so a use can be lent it in between and meet it at its first statement.
 // The wrapping backend holds that moment: its stores report usable until they have failed once.
 // Certainly not committed (`connection_lost`): unavailable (busy), and a read-only operation is run
@@ -4926,7 +4926,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: the server generation",
   );
 });
 
-// A break of the control database's connection (02-architecture §7 «控制面库断开»): the server cuts
+// A break of the control database's connection (02-architecture §7 «Break of the control database»): the server cuts
 // its tenants and takes nothing new while it opens the database again, takes the lock shared again,
 // checks the server generation, and serves on; or gives up and stops (exit 7 by its host). The
 // connection is cut from another session (`pg_terminate_backend` on the one holding the lock);
@@ -5558,7 +5558,7 @@ describe("runServer: a storage newer than this version", () => {
   );
 });
 
-// The call records (02-architecture §9 «调用记录»): with SAVESLOT_CALL_RECORDS on, one line a call
+// The call records (02-architecture §9 «Call record»): with SAVESLOT_CALL_RECORDS on, one line a call
 // that passed authentication, on the server's output (here a sink of the test's); each /v1 call's ID
 // in `Saveslot-Call`, on or off. Nothing of the request in any record: names, task, key and values
 // carry a marker no record may hold.
@@ -5687,7 +5687,7 @@ describe("runServer: call records", () => {
           restores: 0,
         });
         // The request lines are told from the call records by `record` (02-architecture §9
-        // «服务日志»): each is "request".
+        // «The service log»): each is "request".
         expect(x.logged.length).toBeGreaterThan(0);
         expect(x.logged.every((l) => l["record"] === "request")).toBe(true);
         expect(JSON.stringify(r)).not.toContain(MARK);
@@ -6111,7 +6111,7 @@ describe("runServer: call records", () => {
   });
 });
 
-// Telling the cell's server apart (06-cli §4.1 «各进程相同的配置»): what a failure is answered as.
+// Telling the cell's server apart (06-cli §4.1 «Settings every process shares»): what a failure is answered as.
 describe("runServer: the cell's server told apart", () => {
   class Asked extends PostgresBackend {
     readonly answer: () => Promise<never>;
@@ -6147,7 +6147,7 @@ describe("runServer: the cell's server told apart", () => {
 });
 
 // Two processes on one tenant, one removing a slot while the other reads it (02-architecture §7
-// «读到别的进程刚删掉的表», «删表有等待上限»): the reading process's store holds its read
+// «A read that meets a table another process dropped», «Dropping a table waits a bounded time»): the reading process's store holds its read
 // transaction at a statement on the slot's physical table, before it runs or after. PostgreSQL only:
 // PGlite has one connection to a database.
 describe.skipIf(TEST_BACKEND !== "postgres")("runServer: a slot removed by another process", () => {
@@ -6291,8 +6291,8 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: a slot removed by anoth
   );
 });
 
-// The server's scan for deletions that fell due (02-architecture «后台任务», «物理删除按时执行»;
-// 03-deletion «撤回与宽限期»): `testing.dueScanMs` is its interval, "now" is the server's clock.
+// The server's scan for deletions that fell due (02-architecture «Background tasks», «Physical erasure on time»;
+// 03-deletion «Cancelling a deletion and the grace period»): `testing.dueScanMs` is its interval, "now" is the server's clock.
 describe("runServer: the scan for deletions that fell due", () => {
   /** One user with one confirmed deletion (at NOW); `at` is the server's clock. */
   async function serverWithDeletion(
@@ -6370,7 +6370,7 @@ describe("runServer: the scan for deletions that fell due", () => {
       ).rows.map((r) => r.state);
     /**
      * How far the residue clean-up got in the tenant's storage open last (02-architecture §7
-     * «物理删除按时执行»): the last tombstone it was done after; 0 when none was, or it is closed.
+     * «Physical erasure on time»): the last tombstone it was done after; 0 when none was, or it is closed.
      */
     const residueProgress = async () => {
       const store = t.opened.at(-1);

@@ -200,7 +200,7 @@ const holeSkeleton = fc
 /**
  * Two candidates of one item with different versions: #21 and #31 change f2; #41 (ver 10) and #51
  * (ver 20) conflict with them. A take_previous on both goes back to the earliest version (01-objects
- * «各处理方式的执行语义»: the merge base). Random steps follow.
+ * «Execution semantics of each decision»: the merge base). Random steps follow.
  */
 const candidatesSkeleton = (state: boolean) =>
   fc
@@ -241,7 +241,7 @@ const candidatesSkeleton = (state: boolean) =>
     });
 
 /**
- * A shadow (03-deletion «回掉的权威定义» step 2): #11 writes 2; #21, having seen it, 0; #31,
+ * A shadow (03-deletion «The authoritative definition of reverting» step 2): #11 writes 2; #21, having seen it, 0; #31,
  * having seen #21, 1; #41, having seen #21 too, 2 again: a candidate against #31, optionally with
  * #51 (seen #21) of 2 or 3 in the same item. #61 takes #41 or takes the previous. Deleting S20
  * leaves #41 the same as its seen version (#11's 2) with no evidence pointed at: no item, a
@@ -449,7 +449,7 @@ const refusedTakeSkeleton = (state: boolean) =>
 
 /**
  * A stale write of both fields meeting a revoke: one candidate on existence with both items
- * (09-references-conflict-sync «撤销与并发修改»), often decided on afterwards. Random steps follow.
+ * (09-references-conflict-sync «Revoke and concurrent changes»), often decided on afterwards. Random steps follow.
  */
 const twoFieldsSkeleton = (state: boolean) =>
   fc.tuple(fc.nat({ max: 1 }), fc.array(writeStep, { maxLength: 3 })).map(([a, tail]) => {
@@ -487,7 +487,7 @@ const twoFieldsSkeleton = (state: boolean) =>
   });
 
 /**
- * A stale write giving both fields after a change of one (09-references-conflict-sync «冲突单元»):
+ * A stale write giving both fields after a change of one (09-references-conflict-sync «Conflict unit»):
  * #20 changes f2 only; #30, having seen #10, writes f2 and f3. With f2 and f3 in a group the
  * conflict is the group's and both are candidates (conflict criterion ⑤); without, only f2.
  * Decisions on the item follow at random, with random steps.
@@ -716,7 +716,7 @@ function withoutVer(o: Op, drop: boolean): Op {
 /** The unit of the item a candidate item belongs to, as the reference names it. */
 /**
  * The open conflict items of a unit, as the pipeline groups the candidates still open there
- * (01-objects «目标与合并»): by write, in log order, a write's candidates joining the earliest item
+ * (01-objects «Targets and merging»): by write, in log order, a write's candidates joining the earliest item
  * whose interval meets theirs (on state tables), or opening one.
  */
 function itemsOfUnit(state: RowState, unit: UnitName): { events: number[]; spans: IntervalSet }[] {
@@ -747,7 +747,7 @@ const unitKeyOf = (u: UnitName): string =>
 
 /**
  * The unit of the item a candidate item belongs to, as the reference names it: existence when it
- * met a revoke; else its field's group (01-objects «冲突单元») when the field is in one, or the
+ * met a revoke; else its field's group (01-objects «Conflict unit») when the field is in one, or the
  * field.
  */
 export const unitOf = (
@@ -890,7 +890,7 @@ export function judged(
   ops.forEach((o, i) => {
     if (o.kind === "resolve") {
       // A skeleton's resolution, on one item of its unit as the items are now: the candidates still
-      // open there, grouped as the pipeline groups them (01-objects «目标与合并»: a write's
+      // open there, grouped as the pipeline groups them (01-objects «Targets and merging»: a write's
       // candidates join the earliest item whose interval meets theirs, or open one). A
       // take_candidate goes to the item holding the candidate taken; another decision to the
       // earliest item. (A dropped `ver` may have changed which writes conflict.)
@@ -957,7 +957,7 @@ export function judged(
         const x = open[d.pick % Math.max(1, open.length)];
         if (x === undefined) return;
         const unit = unitOf(x, table.groups);
-        // A decision on the item holding the candidate picked (01-objects «目标与合并»).
+        // A decision on the item holding the candidate picked (01-objects «Targets and merging»).
         const candidates = resolving
           ? (itemsOfUnit(state, unit).find((i) => i.events.includes(x.event))?.events ?? [x.event])
           : [x.event];
@@ -989,7 +989,7 @@ export function judged(
 /**
  * The (event, target) the deleted source data take away (as the caller works out from
  * `base_sources`): a field whose value sources include one; every target of a write or revoke
- * whose interval's sources include one (03-deletion «区间参数»). A write on a state table that maps
+ * whose interval's sources include one (03-deletion «Interval parameters»). A write on a state table that maps
  * no evidence to its interval has all its evidence as the interval's sources; a revoke without
  * `valid_sources` has none.
  */

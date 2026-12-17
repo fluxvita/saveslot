@@ -1,5 +1,5 @@
 # The saveslot server mode as a container image (docs/zh-CN/spec/02-architecture.md §9, self-hosting;
-# 06-cli.md §4.1, `saveslot server …` and «服务器模式的配置»). Build it with deploy/build-image.sh
+# 06-cli.md §4.1, `saveslot server …` and «Server mode configuration»). Build it with deploy/build-image.sh
 # from the repository root. The image holds no key, password or connection string: all of them come
 # from the environment when the container runs. TLS ends at the deployer's reverse proxy (§9); the
 # process listens on plain HTTP.

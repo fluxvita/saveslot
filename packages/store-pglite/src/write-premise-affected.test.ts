@@ -533,7 +533,7 @@ describe("premise_affected", () => {
           },
         ],
       })) as Receipt & { pending: { id: string; item_ver: string }[] };
-      // "releases" in range, "tasks" (where the marked row is) not (04-contract «名字只在可见范围内解析»).
+      // "releases" in range, "tasks" (where the marked row is) not (04-contract «Names are resolved only within the visible range»).
       const releasesOnly = {
         kind: "scoped",
         slots: [{ slot: COMPILED.slot, tables: [{ table: "t1" }] }],

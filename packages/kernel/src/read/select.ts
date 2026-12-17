@@ -1,5 +1,5 @@
 // The rows a query selects, from the business table of the current version (02-architecture §8:
-// `t_<table>_v<n>`; 03-data-model/05-time.md «查询»), and what each needs beside its values: its
+// `t_<table>_v<n>`; 03-data-model/05-time.md «Queries»), and what each needs beside its values: its
 // `ver` and the operation that revoked it, from the version table; whether it was ever corrected;
 // the flags of open pending items on it.
 //
@@ -34,7 +34,7 @@ export interface SelectedRow {
   readonly values: Readonly<Record<string, FieldValue>>;
   /**
    * Read by record time: the fields whose value then a contribution no longer readable gave (not
-   * given; the row marked `partially_deleted`, 03-data-model/03-deletion «版本表»).
+   * given; the row marked `partially_deleted`, 03-data-model/03-deletion «Version table»).
    */
   readonly withheld?: readonly string[];
 }
@@ -80,7 +80,7 @@ export interface PremiseFacts extends PremisesOn {
 export type FormerTable = Omit<CompiledBaseTable, "physical">;
 
 /**
- * The changed premises the values of rows `ids` rest on (02-integrity «标记出现在哪一行»), on the
+ * The changed premises the values of rows `ids` rest on (02-integrity «On which row a flag appears»), on the
  * cells in effect at operation `at` (a later page's position) or now; the declarations' state is
  * always the one now. `all`: every declaration in effect, changed or not (`detail: "detailed"`,
  * `RowDetail.premises`); the marks still take the changed ones only.
@@ -125,7 +125,7 @@ export async function premiseFacts(
 /**
  * The rows of table `t` (among `ids`; none given: all its rows not revoked, as a read of the whole
  * table reads them) whose values now rest on a changed premise, with what each changed declaration
- * covers there (02-integrity «标记出现在哪一行»): the same reading as a row's marks
+ * covers there (02-integrity «On which row a flag appears»): the same reading as a row's marks
  * (`premiseFacts`), for the counts of derived rows and of `sql` (04-contract §7). The candidates
  * are the rows the changed declarations were made on (`premise_decls.dep_row`): a declaration
  * covers only items of its own row (its write's, and the row's own in effect at the version it

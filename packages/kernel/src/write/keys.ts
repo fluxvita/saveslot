@@ -1,15 +1,15 @@
-// Entities of a state table by their natural key (03-data-model/05-time «按 entity_key 写入»;
+// Entities of a state table by their natural key (03-data-model/05-time «Writing by entity_key»;
 // 04-contract §5.1). An entity's key is what the `write.base` that created it gave its key fields:
 // every entity of a table with `entity_key` is created by key (an insert is refused there), key
 // fields cannot change, and `row_origins` names the creating event. The version table is not a
 // source of keys (an entity created and revoked by one request lays no key cell, the cells being
 // those of the operation's end).
 //
-// Keys compare by their values' tokens: the values are normalized (10 «同值判据»), so equal tokens
+// Keys compare by their values' tokens: the values are normalized (10 «Criteria for the same value»), so equal tokens
 // are the same value (decimals rounded to the field's scale, quantities in the field's unit, text in
 // NFC, a zoned date-time as its instant and zone).
 //
-// Keys are read from the entity key index `entity_keys` (02-architecture §8 «存储格式 v1»), which
+// Keys are read from the entity key index `entity_keys` (02-architecture §8 «Storage format v1»), which
 // `apply` keeps from the blocks of each creating event as the store holds them: locating by a key
 // goes by the hash of its token, the latest written by `last_ver`, so neither grows with the
 // table. A deletion still pending is judged here, as the blocks are read everywhere else
@@ -181,7 +181,7 @@ export async function existingKeys(
 }
 
 /**
- * Entities compared for `similar_keys`, the most recently written first (10 «比较范围», initial
+ * Entities compared for `similar_keys`, the most recently written first (10 «Comparison range», initial
  * value).
  */
 export const SIMILAR_SCOPE = 5000;
@@ -310,7 +310,7 @@ function foldedOf(s: string, cache: KeyCache): readonly number[] {
 }
 
 /**
- * The table's keys written like `key` (10-types-and-units «相近的键», `keymatch@1`): of its entities,
+ * The table's keys written like `key` (10-types-and-units «Similar keys», `keymatch@1`): of its entities,
  * the most recently written `SIMILAR_SCOPE`, revoked ones included and marked; at most
  * `SIMILAR_MAX`, by level, distance, latest write, entity ID. None for a key without a `text` field.
  *

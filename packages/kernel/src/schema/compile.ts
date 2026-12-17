@@ -1,14 +1,14 @@
 // Compiling the schema document that creates a slot (docs/zh-CN/spec/03-data-model/07-schema-evolution.md
-// «schema 文档格式»; the compiled definition is 09-event-format.md §7, the changes §5.5).
+// «Schema document format»; the compiled definition is 09-event-format.md §7, the changes §5.5).
 //
 // Pure: the slot ID and the next free table and rule numbers come from the caller. The result is
 // the definition of version 1 and the changes (`create_slot`, then `add_table` or
 // `add_derived_table` per table); every change of a new slot applies directly, so the outcome is
-// `applied` (07 «改动分类与迁移手段», the row creating a slot). Reading and checking the document and
+// `applied` (07 «Kinds of change and means of migration», the row creating a slot). Reading and checking the document and
 // compiling its base tables need no restricted SQL compiler, and are in `schema-core`
 // (`checkNewSlotDocument`, `compileTable`), which callers outside the kernel use too.
 //
-// Derived tables (07 «文档结构 · 派生表» row; 06-derived.md): each rule is compiled by the
+// Derived tables (07 «Document structure · Derived table» row; 06-derived.md): each rule is compiled by the
 // restricted SQL compiler (../rules) against the slot's compiled base tables, after the document's
 // own rules pass; the derived fields' types, units and precision are what it infers. A document
 // with a derived table needs the parser loaded (`loadRsql()`); one without does not.
@@ -58,7 +58,7 @@ import {
   linkedRuleTables,
 } from "../rules/index.ts";
 
-/** Short IDs have at most 9 digits (01-objects «标识的写法»). */
+/** Short IDs have at most 9 digits (01-objects «How identifiers are written»). */
 const MAX_SHORT_NUMBER = 999_999_999;
 
 /** A derived table's rule compiled, or why not. */
@@ -226,7 +226,7 @@ export function compileNewSlot(input: CompileNewSlotInput): CompileResult {
     sv: 1,
     // Kept as written (provisional; see isTimeZone).
     timezone: doc.timezone,
-    // Goes with `create_slot`, not a change of its own (07 «schema 文档格式»).
+    // Goes with `create_slot`, not a change of its own (07 «Schema document format»).
     ...(doc.description !== undefined ? { description: doc.description } : {}),
     tables: tablesOut,
   } as CompiledSchema;
@@ -241,7 +241,7 @@ export function compileNewSlot(input: CompileNewSlotInput): CompileResult {
     { target: { slot: true }, change: "create_slot", ...created },
     ...doc.tables.map((t) => ({
       target: { table: tableIds.get(t) },
-      // A linked table is added as a base table is (07 «外部只读表的改动»: `add_table`).
+      // A linked table is added as a base table is (07 «Changes to linked tables»: `add_table`).
       change: t.kind === "derived" ? "add_derived_table" : "add_table",
       ...created,
     })),
@@ -262,7 +262,7 @@ export function compileNewSlot(input: CompileNewSlotInput): CompileResult {
 /**
  * The warnings a slot's compiled schema gives (04-contract-types §7 `Warning`, by table name), in
  * table order: a base table keyed by one field from outside, and a derived table whose group key
- * comes from free text (06 «派生行身份不带分组键值»: it goes with the group when deleted). A function of the
+ * comes from free text (06 «The identity of a derived row does not carry the group key values»: it goes with the group when deleted). A function of the
  * compiled schema only, which the log keeps.
  */
 export function compiledWarnings(

@@ -1,5 +1,5 @@
-// A whole slot's deletion in the log, as apply takes it (09-event-format «整个 slot 的删除»; 02-architecture
-// «物理删除后的事件»): the confirmation freezes the slot, the cancellation unfreezes it, the tombstone
+// A whole slot's deletion in the log, as apply takes it (09-event-format «Deleting a whole slot»; 02-architecture
+// «Events after physical erasure»): the confirmation freezes the slot, the cancellation unfreezes it, the tombstone
 // clears the slot's data blocks and takes everything of it out of the materialized state, leaving
 // the tenant-level four: the deletions' rows, the slot ID as used and the numbering floor. No
 // operation writes these events yet, so the tests append them by hand. Fictional IDs and data.
@@ -285,7 +285,7 @@ describe("a whole slot's deletion, applied", () => {
     "a data block whose checksum the store keeps as text (upper case, from format 5): the tombstone clears it whole, no checksum text left",
     async () => {
       // `checksum_text` holds a checksum the kernel did not write as 64 lowercase hex characters
-      // (02-architecture §8 «存储格式 v1»): an upgraded or imported store can hold one. Clearing a
+      // (02-architecture §8 «Storage format v1»): an upgraded or imported store can hold one. Clearing a
       // block empties its value with both checksum columns, as a tombstone by source does.
       const diary = await slotId("diary");
       await note("a quiet morning");

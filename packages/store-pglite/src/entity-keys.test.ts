@@ -1,4 +1,4 @@
-// The entity key index `entity_keys` on PGlite (02-architecture §8 «存储格式 v1»;
+// The entity key index `entity_keys` on PGlite (02-architecture §8 «Storage format v1»;
 // docs/zh-CN/process/decisions/table-indexes-format-6.md §3 "内核自己的表", §5 "怎么验"): after each
 // kind of change `apply` makes to it, locating by key, `existing_keys` and `similar_keys` answer as
 // the whole-table reading they replace (the reference, ../../kernel/src/write/keys-whole.fixture.ts),

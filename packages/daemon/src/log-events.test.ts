@@ -1,4 +1,4 @@
-// The service log's events are a fixed list (02-architecture §9 «服务日志»): every event the server's
+// The service log's events are a fixed list (02-architecture §9 «The service log»): every event the server's
 // code can write is in the spec's tables, and every event the tables list is one the code writes.
 // The code is scanned, not run: the event names come as string literals in the calls that write
 // them, and the few calls whose name is not a literal are listed here with where their names come
@@ -115,7 +115,7 @@ function codeEvents(): Set<string> {
   return found;
 }
 
-/** The event names a spec edition's «服务日志» section lists in its tables' first column. */
+/** The event names a spec edition's «The service log» section lists in its tables' first column. */
 function specEvents(file: string, heading: string): Set<string> {
   const text = readFileSync(join(ROOT, file), "utf8");
   const at = text.indexOf(heading);
@@ -136,7 +136,7 @@ function specEvents(file: string, heading: string): Set<string> {
   );
 }
 
-describe("the service log's events (02-architecture §9 «服务日志»)", () => {
+describe("the service log's events (02-architecture §9 «The service log»)", () => {
   const zh = specEvents("docs/zh-CN/spec/02-architecture.md", "### 服务日志（服务器模式）");
   const en = specEvents("docs/spec/02-architecture.md", "### Service log (server mode)");
 

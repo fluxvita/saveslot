@@ -131,7 +131,7 @@ function cell() {
  * Makes the sample: two local accounts, each with the sample's history in a tenant of its own. The
  * external login's tables are made too, as in a deployment that changed its identity provider, and
  * the web viewer's, as in one that turned the viewer on, so that the sample holds a format of each
- * group (02-architecture §8 «控制面库的升级»).
+ * group (02-architecture §8 «The control database's upgrade»).
  */
 async function makeSample(out: string): Promise<ServerSampleExpected> {
   const d = deployment();
@@ -232,7 +232,7 @@ async function readSample(dir: string): Promise<void> {
   expect(await tableFormatsIn(store)).toEqual(sample.table_formats);
   const server = await serve(store, d.backend);
   // Remote authorization's format 4 voids every user session made before it, which has no recorded
-  // source (02-architecture §8 «控制面库的升级»): a sample older than that is read with a new one.
+  // source (02-architecture §8 «The control database's upgrade»): a sample older than that is read with a new one.
   const sessionsVoided = (sample.table_formats.oauth ?? 4) < 4;
   for (const t of sample.tenants) {
     let session = t.session;
@@ -359,7 +359,7 @@ describe.skipIf(!ON_POSTGRES)("a sample of the current storage format, server mo
 const KEPT = sampledFormats("server");
 
 // Every format this version upgrades, of every group of the control database's tables, has a kept
-// sample holding it, which the upgrade is tested from (02-architecture §8 «控制面库的升级»).
+// sample holding it, which the upgrade is tested from (02-architecture §8 «The control database's upgrade»).
 it("each format a group of the control database's tables is upgraded from has a kept sample", () => {
   const formats = tableFormats();
   const missing: string[] = [];
@@ -387,7 +387,7 @@ describe.skipIf(!ON_POSTGRES || KEPT.length === 0)(
     );
 
     // A control database upgraded from a sample has the tables this version makes: the same
-    // columns, constraints and indexes as one made new (02-architecture §8 «控制面库的升级»).
+    // columns, constraints and indexes as one made new (02-architecture §8 «The control database's upgrade»).
     it.each(KEPT)(
       "$name: upgraded, its control database's tables are those this version makes",
       async ({ name }) => {

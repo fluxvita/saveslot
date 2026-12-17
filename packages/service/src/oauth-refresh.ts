@@ -1,4 +1,4 @@
-// Refresh tokens and revocation (docs/zh-CN/spec/05-surfaces.md §15 «远程授权»; 02-architecture.md
+// Refresh tokens and revocation (docs/zh-CN/spec/05-surfaces.md §15 «Remote authorization»; 02-architecture.md
 // §4 `revokeOnRefreshReplay`; 09-event-format.md §5.3): exchanging a refresh token for a new access
 // token and a new refresh token (`grant_type=refresh_token`), and the revocation endpoint (RFC 7009).
 //

@@ -170,7 +170,7 @@ describe("rule 4's first exception at a cancellation (09 §5.9)", () => {
   });
 });
 
-// 09 §5.9 «哪些项要重述» item 1, at a cancellation: D_A (seq 20) restates the write's item over
+// 09 §5.9 «Which items are restated» item 1, at a cancellation: D_A (seq 20) restates the write's item over
 // [11-01, 11-03); D_B (seq 30) deletes the write's contribution on f2; D_C, pending, lists D_A's
 // block without giving the item again. Cancelling D_B brings the item back, and its block last
 // given in the log is D_A's, which D_C lists: the cancellation restates it whatever its judgement,

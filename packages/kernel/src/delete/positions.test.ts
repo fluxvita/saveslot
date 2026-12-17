@@ -1,5 +1,5 @@
 // A deletion's positions (09 §5.9 `positions`, §3.5 rule 1) and what deleted sources take
-// away (03-deletion «来源», «区间参数»), case by case. The dependency index is the one apply makes
+// away (03-deletion «Source», «Interval parameters»), case by case. The dependency index is the one apply makes
 // of the blocks (`blockDeps`), never written by hand.
 
 import type { JsonValue } from "@fluxvita/saveslot-contract-core";
@@ -60,7 +60,7 @@ const SELF = 100;
 const paths = (xs: { seq: number; path: string }[]) => xs.map((x) => `${x.seq} ${x.path}`);
 
 describe("what deleted sources take away", () => {
-  it("a field goes when any of its value sources does («且»); another field of the write stays", () => {
+  it("a field goes when any of its value sources does («and»); another field of the write stays", () => {
     const b = base({
       event: 23,
       op: 21,
@@ -315,7 +315,7 @@ describe("a deletion's positions", () => {
     expect(paths(got)).toEqual(["100 summary"]);
   });
 
-  it("the invalidated, as the caller gives them (§5.9 «随之失效的»: the rule is not set yet)", () => {
+  it("the invalidated, as the caller gives them (§5.9 «those that become invalid as a consequence»: the rule is not set yet)", () => {
     const got = positionsOf({
       sources: [22],
       deleted: new Set(),

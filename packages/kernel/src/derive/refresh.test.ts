@@ -1,5 +1,5 @@
 // derivedWrites over a fake query function: which derived writes one operation's base changes give
-// (06-derived.md «刷新范围与写入准入», 01-objects «行身份»; 09-event-format.md §4.2 step 6, §5.7
+// (06-derived.md «Refresh scope and admission of writes», 01-objects «Row identity»; 09-event-format.md §4.2 step 6, §5.7
 // `write.derived`). Running the queries on a database is tested in store-pglite
 // (derive.prop.test.ts).
 
@@ -290,7 +290,7 @@ describe("derivedWrites", () => {
   });
 
   it("a partition whose key a deletion cleared has no mapping: not registered, nothing to write for it", async () => {
-    // 03-deletion «由源数据派生出的内容»: once its holding block is removed the mapping is gone; a
+    // 03-deletion «Content derived from source data»: once its holding block is removed the mapping is gone; a
     // group with that key again is a new partition, registered by its own `key` block.
     const query: Query = async (sql) => {
       if (sql.includes("FROM partitions"))

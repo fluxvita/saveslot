@@ -189,7 +189,7 @@ describe("the slot parameter", () => {
         { intent: "insert", table: "ledger.lunch", set: { note: "noodles", amount: 18 } },
       ]);
       const id = (await list({ limit: 1 })).sources[0]?.id as string;
-      // A name such a store may hold from before these names were refused (10 «名字»), and no
+      // A name such a store may hold from before these names were refused (10 «Names»), and no
       // slot's ID.
       const named = `sl_${"9".repeat(16)}`;
       await s.store.write((tx) =>

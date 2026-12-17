@@ -1,10 +1,10 @@
 // What a credential can see of the tenant's slots (04-contract §12; 03-data-model/04-write-and-read
-// «可见范围»): every slot, or some slots and, in them, some tables. Shared by reads and writes, so
-// that both resolve names within the same range (04-contract «名字只在可见范围内解析»).
+// «Visible scope»): every slot, or some slots and, in them, some tables. Shared by reads and writes, so
+// that both resolve names within the same range (04-contract «Names are resolved only within the visible range»).
 
 import type { CompiledTable, SlotId, TableId } from "@fluxvita/saveslot-contract-core";
 
-/** The call context's visibility (02-architecture §4 «`ops` 的调用上下文»). */
+/** The call context's visibility (02-architecture §4 «The calling context of ops»). */
 export type Visibility =
   | { readonly kind: "all" }
   | {

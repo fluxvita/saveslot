@@ -1,5 +1,5 @@
 // What a privacy deletion would do, worked out on the state now (docs/zh-CN/spec/03-data-model/
-// 03-deletion.md «预览与回执要写明的内容», «删除结果的定义»; 09-event-format §5.9): the (event, target)
+// 03-deletion.md «What the preview and the receipt must state», «Definition of the result of a deletion»; 09-event-format §5.9): the (event, target)
 // contributions its sources take away, each affected row's or entity's replay, the positions it
 // lists, and the impact summary its confirmation handle binds. Read only, in one read transaction;
 // the preview and the confirmation both start here, so what is confirmed is what was previewed
@@ -16,7 +16,7 @@
 // - `executed_deletion_on_row`: a deletion carried out touched an affected row (not applied yet);
 // - `pending_items_touched`: an open item of a type other than a conflict or an awaiting
 //   confirmation (a `flagged` item) has an entry block on the list of positions (its supersession or
-//   refresh, 03-deletion «删除结果的定义», is not made yet);
+//   refresh, 03-deletion «Definition of the result of a deletion», is not made yet);
 // - `awaiting_not_a_write`: an awaiting item the deletion would open is a revert's or a revoke's
 //   proposal (its `impact.reverted` / `referrers` are not worked out) (./deletion-items.ts);
 // - `items_restored`, `succeeded_as_conflict`: members or candidates go back to their original
@@ -35,7 +35,7 @@
 //   `revoke_conflict_cleared`, `revoke_noop_now_effective`: on a table that may be referred to, a
 //   revoke that takes effect in the replay where, when written, it was a candidate whose conflict
 //   the deletion clears, or a no-op (the row revoked already). A revoke awaits only for high
-//   impact ②, so an awaiting one is the kind above (03-deletion «高影响（重算）»: who
+//   impact ②, so an awaiting one is the kind above (03-deletion «High-impact (recomputed)»: who
 //   refers to it is other rows', which the replay of the affected rows does not see). The replay
 //   refuses the shapes on the row itself; the referrer on another row is refused here.
 // - On a slot that turned `undo_revoke_others` on (decision record undo-of-another-writer-by-
@@ -319,7 +319,7 @@ async function otherItemsTouched(
 /**
  * The open items awaiting a revoke of high impact ② (`referencing_row` impact entries) one of whose
  * referrers is among `rows`: the deletion would change who refers to the revoked row, which the
- * replay of the affected rows does not see (03-deletion «高影响（重算）», this version's limit).
+ * replay of the affected rows does not see (03-deletion «High-impact (recomputed)», this version's limit).
  */
 async function awaitingReferredBy(tx: ReadTx, rows: ReadonlySet<string>): Promise<string[]> {
   if (rows.size === 0) return [];
@@ -658,7 +658,7 @@ export async function planDeletionOf(
     try {
       const withOthers = inputs.pendingBefore.size > 0 || inputs.touchedBy.length > 0;
       // The list of positions is this deletion's alone, apart from the other pending ones
-      // (03-deletion «多项删除各自列全位置»): its own replay's restatements.
+      // (03-deletion «Each deletion lists all its positions on its own»): its own replay's restatements.
       const alone = withOthers
         ? replayDeletion(
             shape,

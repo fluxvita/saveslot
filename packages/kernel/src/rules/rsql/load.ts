@@ -1,5 +1,5 @@
 // Loading the parser of restricted SQL (docs/zh-CN/spec/03-data-model/11-restricted-sql.md
-// «处理步骤»): libpg_query's PostgreSQL 18 parser, compiled to WASM (the npm package libpg-query,
+// «Processing steps»): libpg_query's PostgreSQL 18 parser, compiled to WASM (the npm package libpg-query,
 // pinned to one patch version). `rsql@1` is the whitelist of ./whitelist.ts together with this
 // pinned grammar.
 //

@@ -1,5 +1,5 @@
 // A provider's resolution held to the rules saveslot holds it to before it compiles a linked table
-// (02-architecture «外部只读表的提供方»; linked-tables decision §3): the rules a schema document's
+// (02-architecture «The provider of linked tables»; linked-tables decision §3): the rules a schema document's
 // fields are held to (names, folding, reserved names, lengths, counts, types, units, scales, enum
 // values, descriptions), and the interface's own (an event or timeless time, a bounded structure
 // version, a window of whole hours). The kernel's check is schema-core's `linkedResolutionProblem`;
@@ -56,14 +56,14 @@ export const RESOLUTION_PROBLEMS: Readonly<Record<ResolutionProblem, string>> = 
   default_window: "a default window that is not a whole number of hours, at least 1",
 };
 
-/** The most fields a table has (07 «schema 文档格式»). */
+/** The most fields a table has (07 «Schema document format»). */
 const FIELDS_MAX = 200;
 /** A field's description, in code points. */
 const DESCRIPTION_MAX = 500;
 /** An enum's values, and one value's length in code points. */
 const ENUM_VALUES_MAX = 200;
 const ENUM_VALUE_MAX = 64;
-/** The longest structure version kept, in code points (08 «接口的数值与细则»). */
+/** The longest structure version kept, in code points (08 «Numeric values and details of the interfaces»). */
 const STRUCTURE_VERSION_MAX = 256;
 const NAME = /^[A-Za-z][A-Za-z0-9_]{0,62}$/;
 /** Field names reserved by the write and query parameters and restricted SQL's system columns. */

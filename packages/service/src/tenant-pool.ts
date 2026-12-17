@@ -4,7 +4,7 @@
 // after its buffered reads are written and its high water moved up to the log's end (§8).
 //
 // A storage format upgrade that fails on opening (`upgrade_failed`: a statement of the step, or its
-// proof) is remembered by tenant, with the storage it failed on, in this process only (§8 «升级机制»,
+// proof) is remembered by tenant, with the storage it failed on, in this process only (§8 «The upgrade mechanism»,
 // its failures): until the back-off (`nextRetryDelay`) has passed, a use of that tenant is refused
 // with the same error, before it takes a place and without opening the storage, and the first refused
 // in each wait is told (`onUpgradeBackoff`). Then the next use opens it again, and with it the step;
@@ -43,9 +43,9 @@
 // first, and reads the row again under it: an import that began after the row was read may be the
 // one it would roll back. With neither, it changes nothing and takes no lock. A write refused as
 // sealed while the row names no holder marks the open tenant to be opened again by the next use,
-// which lifts that seal (02-architecture §8 «跨进程的占有»).
+// which lifts that seal (02-architecture §8 «The hold across processes»).
 //
-// Opening takes up an import a crash left (§8 «重入»), as the kernel's `openTenant` decides it: with
+// Opening takes up an import a crash left (§8 «Re-entry»), as the kernel's `openTenant` decides it: with
 // the anchor's import marker, the import's event in the log says it was swapped in, and the import
 // is finished (`finishImport`); without it, the staging database is discarded and the marker cleared
 // (`abortImportOnOpen`); then the decision is taken again. Once finished, the staging database the
@@ -79,14 +79,14 @@
 // tenant's record is the same object for as long as the pool runs, across every close and opening:
 // what holds it (`hold`) holds the tenant, however often it is opened again.
 //
-// An open tenant is lent only while it is good (02-architecture §7 «连接»): its storage still usable
+// An open tenant is lent only while it is good (02-architecture §7 «Connection»): its storage still usable
 // (`usable`; a connection gone does not come back), and its database the one the directory names
 // now. Otherwise the use closes it and opens it again, as an exclusive would, the uses on the old
 // one first done; reported (`onReopen`). An opening that cannot reach the database is refused with
 // `open_failed`, a retry later; the next use tries once more, nothing tries again on its own.
 //
-// At most `maxOpen` tenants hold a database connection at once (02-architecture §7 «连接»;
-// 01-positioning «技术选型»): open, opening, closing, or kept unclosed after a close that failed. A use
+// At most `maxOpen` tenants hold a database connection at once (02-architecture §7 «Connection»;
+// 01-positioning «Technology choices»): open, opening, closing, or kept unclosed after a close that failed. A use
 // that needs a tenant opened takes a place first. With none free it waits in line, first come first
 // served: the tenant unused for longest among those idle (open, no use, no exclusive, not closing)
 // is closed for it, as an idle tenant is (reads written, high water moved up); with none idle, it
@@ -130,7 +130,7 @@ import { type ImportHold, type ImportHolders, ImportHoldLost } from "./import-ho
 import { closeLocalTenant } from "./local-tenant.ts";
 import type { ResidueRunner } from "./residue-runner.ts";
 
-/** Why an open tenant is closed and opened again for a use (02-architecture §7 «连接»). */
+/** Why an open tenant is closed and opened again for a use (02-architecture §7 «Connection»). */
 export type ReopenReason = "connection" | "database" | "sealed";
 
 /** A tenant lent by the pool, as the local mode's `LocalTenant`. */
@@ -147,7 +147,7 @@ export interface TenantPoolOptions {
   readonly control: ControlPlane;
   readonly backend: StorageBackend;
   /**
-   * A tenant's uses in flight in this process, bounded (02-architecture §5 «限流与配额»;
+   * A tenant's uses in flight in this process, bounded (02-architecture §5 «Rate limiting and quotas»;
    * `SAVESLOT_TENANT_REQUESTS_MAX`): the server mode's; absent, none.
    */
   readonly admission?: TenantAdmission;
@@ -164,14 +164,14 @@ export interface TenantPoolOptions {
   /** Tests only: how long a use waits for a place (OPEN_WAIT_MS otherwise). */
   readonly openWaitMs?: number;
   /**
-   * The server mode's import holders (02-architecture §8 «格式版本、导出、导入与恢复»): a tenant whose
+   * The server mode's import holders (02-architecture §8 «Format versions, export, import and restore»): a tenant whose
    * directory row names an import holder is refused (`importing`) while another session holds its
    * lock, and finished by the re-entry rules when none does. Absent: the mark is not looked at
    * (one process, the local mode's pool or a test's).
    */
   readonly holders?: ImportHolders;
   /**
-   * Told that an opening lifted a seal no import accounts for (02-architecture §8 «跨进程的占有»):
+   * Told that an opening lifted a seal no import accounts for (02-architecture §8 «The hold across processes»):
    * the storage sealed with neither the anchor's import marker nor a holder's mark, as an import
    * whose hold was lost between its confirmation and its seal leaves it. The tenant's ID only.
    */
@@ -184,7 +184,7 @@ export interface TenantPoolOptions {
   /**
    * A use that waited in line for a place among the open tenants: whether it got one (else it was
    * refused, `pool_full`), how long it waited (milliseconds), the places held then and the limit
-   * (02-architecture §9 «服务日志»). Not told when a place was free at once.
+   * (02-architecture §9 «The service log»). Not told when a place was free at once.
    */
   readonly onWaited?: (
     tenant: TenantId,
@@ -241,7 +241,7 @@ export interface TenantPoolOptions {
   readonly onCloseFailure?: (tenant: TenantId, what: CloseFailure, error: unknown) => void;
   /**
    * Drops an import's staging database of the tenant and clears it from the directory; nothing
-   * when it is gone. Called when the tenant opens and an import left one (§8 «重入»).
+   * when it is gone. Called when the tenant opens and an import left one (§8 «Re-entry»).
    */
   readonly discardStaging: (tenant: TenantId, staging: string) => Promise<void>;
   /**
@@ -265,12 +265,12 @@ export interface TenantPoolOptions {
    */
   readonly onRegistryDeferred?: (tenant: TenantId, error: unknown) => void;
   /**
-   * Told when a deletion due on opening was not carried out (02-architecture «物理删除按时执行»: it stays
+   * Told when a deletion due on opening was not carried out (02-architecture «Physical erasure on time»: it stays
    * pending, overdue, and is tried again): its ID and why. Standard error otherwise.
    */
   readonly onDeletionDeferred?: (tenant: TenantId, deletion: string, reason: string) => void;
   /**
-   * The residue clean-up (02-architecture §7 «物理删除按时执行»): told after an execution of due
+   * The residue clean-up (02-architecture §7 «Physical erasure on time»): told after an execution of due
    * deletions by the scan that put tombstones (`afterDue`), and after every opening (`opened`: the
    * tombstones its own execution put, or one not done before tried again on opening). Not waited
    * for: its outcome is no failure of the execution or the opening. Absent: none runs (tests).
@@ -288,7 +288,7 @@ export interface TenantPoolOptions {
   ) => void;
   /**
    * Told when the build of a migration taken up on opening failed: its ID and what failed (IDs and
-   * the kind, no value; 08 «失败与崩溃»). Standard error otherwise.
+   * the kind, no value; 08 «Failure and crash»). Standard error otherwise.
    */
   readonly onMigrationFailed?: (
     tenant: TenantId,
@@ -383,7 +383,7 @@ interface Slot {
    * A write on the storage lent was refused as sealed (`tenant_sealed`), seen where the storage
    * writes (`watchingSeal`), whatever the use made of the refusal: the next use whose row names no
    * import holding the tenant opens it again, and the opening lifts a seal no import accounts for
-   * (02-architecture §8 «跨进程的占有»). The server mode only (`holders`).
+   * (02-architecture §8 «The hold across processes»). The server mode only (`holders`).
    */
   sealedSeen?: boolean | undefined;
   /** It holds one of the `maxOpen` places: from before it is opened until its connection is gone. */
@@ -596,7 +596,7 @@ export class TenantPool {
     } = {},
   ): Promise<T> {
     this.#refuseClosed();
-    // A tenant's uses in flight in this process, bounded (02-architecture §5 «限流与配额»): past
+    // A tenant's uses in flight in this process, bounded (02-architecture §5 «Rate limiting and quotas»): past
     // the bound, refused at once (`rate_limited`, `busy`) rather than waiting behind the others,
     // a request's authentication included, which reads the tenant before anything else.
     let leave: (() => void) | undefined;
@@ -731,7 +731,7 @@ export class TenantPool {
   /**
    * Keeps the tenant from counting as idle until the function given back is called (once; a second
    * call does nothing): a request's authentication takes it inside its use, so that its tenant is
-   * not closed for another before its operation's use begins (02-architecture §7 «连接»). Only
+   * not closed for another before its operation's use begins (02-architecture §7 «Connection»). Only
    * inside a use of the tenant. It opens nothing and takes no place; an exclusive still closes the
    * tenant, and `closeAll` does not wait for it.
    */
@@ -961,7 +961,7 @@ export class TenantPool {
 
   /**
    * Carries out the deletions due by `now` in each of `tenants` (the server's scan, 02-architecture
-   * «后台任务»), opening each as a use does. Its opening carries them out already (step 5); a tenant
+   * «Background tasks»), opening each as a use does. Its opening carries them out already (step 5); a tenant
    * open already gets them here. One not carried out stays pending (overdue) and is reported; the
    * next scan tries again. Never throws: a tenant that fails to open is reported and the rest go on;
    * the pool closing (the process stopping) ends the run, unreported.
@@ -977,7 +977,7 @@ export class TenantPool {
     for (const tenant of tenants) {
       try {
         // The service's own use, not a request's: not counted against the tenant's bound, so that
-        // due deletions are not put off while it is busy (02-architecture §5 «限流与配额»).
+        // due deletions are not put off while it is busy (02-architecture §5 «Rate limiting and quotas»).
         const r = await this.use(
           tenant,
           (t) => runDueDeletions(t.store, t.anchor, { tenant, now }),
@@ -1017,7 +1017,7 @@ export class TenantPool {
             );
           },
           // The service's own upkeep, not a request's: not counted against the tenant's bound, so
-          // a busy tenant does not keep its expired records (02-architecture §5 «限流与配额»).
+          // a busy tenant does not keep its expired records (02-architecture §5 «Rate limiting and quotas»).
           { background: true, internal: true },
         );
       } catch (e) {
@@ -1186,7 +1186,7 @@ export class TenantPool {
 
   /** Opens the tenant as the directory routes it now, and checks that it serves. */
   /**
-   * A tenant whose row names an import holder (02-architecture §8 «格式版本、导出、导入与恢复»): another
+   * A tenant whose row names an import holder (02-architecture §8 «Format versions, export, import and restore»): another
    * session holds the lock, `importing`; none does, the import's process ended: this one takes the
    * lock (another finder having it, `importing`, not waited for), finishes the import by the
    * re-entry rules under the tenant's exclusive, clears the mark last, and releases the lock.
@@ -1216,7 +1216,7 @@ export class TenantPool {
    * Runs `fn`, which holds a holder connection of the pool's own (an opening that finishes an
    * import or lifts a seal; a use that finishes one whose holder ended), only while no other such
    * runs in this process: at most one connection to the control database beyond the process's
-   * fixed ones (02-architecture §7 «连接»). Another meanwhile is refused at once (`importing`, to
+   * fixed ones (02-architecture §7 «Connection»). Another meanwhile is refused at once (`importing`, to
    * retry), not queued: finishing may wait for a database's drop. Released however `fn` ends. A
    * hold lost meanwhile (`ImportHoldLost`) is answered `importing` too. Finishing waits for the
    * tenant's uses to drain, as any `exclusive` does, with no time limit of its own.
@@ -1232,7 +1232,7 @@ export class TenantPool {
     try {
       return await fn();
     } catch (e) {
-      // The lock went while finishing (02-architecture §8 «跨进程的占有»): this use stops there and
+      // The lock went while finishing (02-architecture §8 «The hold across processes»): this use stops there and
       // is answered as one meeting an import, to retry; whoever holds the lock now finishes it.
       if (e instanceof ImportHoldLost) {
         throw new TenantPoolError("importing", "the tenant is being imported into");
@@ -1381,7 +1381,7 @@ export class TenantPool {
         // Across processes, what the opening would take up or lift may be a live import's: one
         // that began after the row above was read. Nothing to take up and nothing sealed, the
         // opening changes nothing; else it takes the holder lock first, and looks at the row again
-        // under it (02-architecture §8 «跨进程的占有»).
+        // under it (02-architecture §8 «The hold across processes»).
         const a = await control.anchors.read(tenant);
         const sealedNow = store.unseal !== undefined && (await sealed(store));
         if (a.importInProgress === undefined && !sealedNow) {
@@ -1496,7 +1496,7 @@ export class TenantPool {
         executed = due;
       }
       // A migration a crash left started: built and switched, or its failure recorded, before the
-      // tenant serves (08-schema-migration «失败与崩溃»). Its write transactions take the tenant's
+      // tenant serves (08-schema-migration «Failure and crash»). Its write transactions take the tenant's
       // write lock, not a lock of their own.
       for (const r of await resumeMigrations(store, { now: this.#now() }))
         if (r.outcome === "deferred" || r.outcome === "failed") this.#reportMigration(tenant, r);
@@ -1567,7 +1567,7 @@ export class TenantPool {
             });
       noteSessionRole(lent, role);
       // The residue clean-up after the tombstones this opening put, or one not done before tried
-      // again on opening (02-architecture §7 «物理删除按时执行»). Not waited for: its use of the
+      // again on opening (02-architecture §7 «Physical erasure on time»). Not waited for: its use of the
       // tenant waits for this opening to end.
       void this.options.residue?.opened(tenant, executed);
       return {
@@ -1585,7 +1585,7 @@ export class TenantPool {
   }
 
   /**
-   * The opening's re-entry on `store` (§8 «重入»): an import a crash or a failure left taken up, a
+   * The opening's re-entry on `store` (§8 «Re-entry»): an import a crash or a failure left taken up, a
    * staging database with no marker discarded, and a seal no import accounts for lifted. In the
    * server mode, only under the holder lock, with no holder's mark in the row read under it.
    */
@@ -1668,7 +1668,7 @@ async function sealed(store: TenantStore): Promise<boolean> {
 }
 
 /**
- * Takes up an import a crash or a failure left (02-architecture §8 «重入»), as the kernel's
+ * Takes up an import a crash or a failure left (02-architecture §8 «Re-entry»), as the kernel's
  * `openTenant` decides it, on the tenant's storage as the directory routes it now: with the
  * anchor's import marker and the import's event in the log, the import is finished
  * (`finishImport`); with the marker and no event, the staging database is discarded
@@ -1698,7 +1698,7 @@ export async function takeUpImport(o: {
           : await o.store.read((tx) => importEventInLog(tx)),
       restoreInProgress: a.restoreInProgress,
       // Read after the anchor, never before it: another process's revocation or change of range
-      // advances the high water as it commits (03-deletion «连接状态»), and a mark read first is
+      // advances the high water as it commits (03-deletion «Connection state»), and a mark read first is
       // never above an end read after it.
       logEnd: await logEndOf(o.store),
       highWater: a.highWater,

@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 // The write pipeline (docs/zh-CN/spec/02-architecture.md §4 L5 `write`;
-// 03-data-model/04-write-and-read.md «写入请求», «判定顺序», «一次写入的事件构成»), in the caller's
+// 03-data-model/04-write-and-read.md «The write request», «The order of judgement», «The events that make up one write»), in the caller's
 // transaction:
-//   1. the slot of the request, then the request validated and normalized (step 1 of «判定顺序»);
+//   1. the slot of the request, then the request validated and normalized (step 1 of «The order of judgement»);
 //   2. the request key looked up in its window: a hit returns the original receipt (step 2);
 //   3. `sv` and each op's `ver`, given or taken from the caller's own earlier writes;
 //   4. each op on its row or entity: the state rebuilt from the row's events, judged by `judge`
@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 //      applied;
 //   6. the receipt, read back from the log.
 //
-// An op by `entity_key` (05-time «按 entity_key 写入») writes the entity holding the key, or creates
+// An op by `entity_key` (05-time «Writing by entity_key») writes the entity holding the key, or creates
 // it: the key goes into the op's `set`, so a stretch without a value gets its key fields too, and a
 // key field given otherwise is refused (`key_field_changed`).
 //
@@ -20,7 +20,7 @@ import { createHash } from "node:crypto";
 // Duplicate keys (./duplicates.ts, ./flagged.ts): a row created and in effect is compared once and
 // may open a flagged item; at the request's end, flagged items whose rows it wrote are judged again
 // (superseded or refreshed, `matched_changed`), those it opened given its end state.
-// Pending items (01-objects «待处理事项», «不过期»; 09 §5.8 «一次请求里的事项内容»): an op's
+// Pending items (01-objects «Pending item», «No expiry»; 09 §5.8 «Item content within one request»): an op's
 // conflicts join the open item of their unit whose interval meets theirs, or open one; a write of
 // high impact opens an awaiting item. Their contents are the request's end state: the item events
 // get their entries after the last op; an open item some op reached is then superseded when the
@@ -224,7 +224,7 @@ export interface WriteInput {
   readonly windows: { readonly requestKey: number; readonly idempotencyKey: number };
   readonly visibility: Visibility;
   readonly params: unknown;
-  /** New identifiers (01-objects «标识的写法»), from the caller. */
+  /** New identifiers (01-objects «How identifiers are written»), from the caller. */
   readonly newId: (kind: "row" | "entity" | "source" | "item" | "partition") => string;
   /** The open store's buffered reads: the fallback looks there before the stored ones. */
   readonly reads: ReadBuffer;
@@ -242,7 +242,7 @@ export const RULESET = 1;
 export type { FallbackOrigin, ReceiptWarning };
 
 /**
- * The version a request left out (04-contract §2 «兜底»): the latest this connection read, under
+ * The version a request left out (04-contract §2 «Fallback»): the latest this connection read, under
  * the call's task, counting a version its own write receipt gave as read too. So the newer of the
  * last read and the own write's (the read on a tie: read after the write, it is no older). Neither:
  * `task_mismatch` when it read or wrote the target under another task (or without one), `no_read`
@@ -347,7 +347,7 @@ export interface TrackedItem {
   readonly here: boolean;
   /** Joined by a candidate of this request. */
   mergedHere: boolean;
-  /** The last `write.base` of this request that reached it (01-objects «不过期 · 改到»). */
+  /** The last `write.base` of this request that reached it (01-objects «No expiry · changes»). */
   reachedBy?: Seq;
   /**
    * State tables, an item open when the request began: its interval then. A write reaches the item
@@ -589,7 +589,7 @@ export function trackedItems(
 }
 
 /**
- * Whether the writer had read the item's version as the request began (01-objects «不过期»): its
+ * Whether the writer had read the item's version as the request began (01-objects «No expiry»): its
  * own receipt gave it whole when its write opened the item, or it read it (the version it last
  * read, under the same task, is the item's then, with the restore count now). The item's current
  * version: a proposer whose proposal was refreshed since by another's write, and who has not read
@@ -646,7 +646,7 @@ function hypotheticalOp(state: RowState, upTo: number): OpNumber {
 /**
  * The judgement confirming an awaiting revert proposal (an `undo`) would make on the state now: the
  * same the confirmation makes (the revert listed again as of then, 04-write-and-read «撤回某次写入
- * （undo）»), so that the item shows what confirming it does (05-time «高影响写入»). Undefined for any
+ * （undo）»), so that the item shows what confirming it does (05-time «High-impact writes»). Undefined for any
  * other item, or where the confirmation would be refused now.
  */
 function confirmNow(state: RowState, t: TrackedItem, upTo?: OpNumber): Judgement | undefined {
@@ -677,7 +677,7 @@ function confirmNow(state: RowState, t: TrackedItem, upTo?: OpNumber): Judgement
  * not judge high impact (it does not say what would be overwritten, ①). The two list the same revert
  * entries (awaiting-revert.prop checks it).
  */
-/** A state entity has a value at some point (05-time «无值区间»: every required field has one). */
+/** A state entity has a value at some point (05-time «Intervals without a value»: every required field has one). */
 const valuedSomewhere = (state: RowState): boolean =>
   state.pieces().some((p) => state.hasValue(p, EVERYTHING));
 
@@ -688,7 +688,7 @@ export function scopeFor(state: RowState, t: TrackedItem): IntervalSet {
 }
 
 /**
- * Where a write of the request reaches an item (01-objects «不过期 · 改到»): its interval as the
+ * Where a write of the request reaches an item (01-objects «No expiry · changes»): its interval as the
  * request began together with its interval now. A revert proposal's interval follows the state, so
  * each half guards one way it moves:
  * - the interval as the request began: a write that leaves the proposal nothing to do empties it;
@@ -793,7 +793,7 @@ function awaitingImpactNow(state: RowState, t: TrackedItem, at: Limit) {
   if (!isUndoProposal(state, t)) {
     const base = proposalImpact(state, t.refs, t.reverted, at);
     if (t.removes !== true) return base;
-    // A revoke: the stretches in effect in its range now (§3 «撤销»).
+    // A revoke: the stretches in effect in its range now (§3 «Revoke»).
     const valid = state.items
       .filter((x) =>
         t.refs.some((r) => r.event === x.event && r.target === x.target && r.k === x.k),
@@ -804,7 +804,7 @@ function awaitingImpactNow(state: RowState, t: TrackedItem, at: Limit) {
   const again = undoNow(state, t, at);
   if (again === undefined) return [];
   if (t.removes !== true) return awaitingImpact(state, again);
-  // An undo: what of its target is still in effect, then the later writes (§3 «撤回»).
+  // An undo: what of its target is still in effect, then the later writes (§3 «Cancellation»).
   const opened = state.records.find((r) => r.event === t.origin);
   const n = opened?.kind === "undo" ? opened.revert.before : undefined;
   return n === undefined ? awaitingImpact(state, again) : removedByUndo(state, again, n, at);
@@ -1000,7 +1000,7 @@ export function judgeFailure(e: JudgeError, at: FailedAt): WriteError {
   }
 }
 
-/** A premise refused at step 5, as the write's error (04-contract §5 «写入的前提» «校验»). */
+/** A premise refused at step 5, as the write's error (04-contract §5 «The premises of a write» «Validation»). */
 function premiseFailure(r: PremiseRefusal): WriteError {
   if (r.code === "not_this_target") {
     return new WriteError("invalid_argument", "the ver is not a version of the premise's target", {
@@ -1101,7 +1101,7 @@ function knownRows(rows: ReadonlyMap<string, RowWork>) {
  * such a row gives, in effect or not: a superset, what is found again is compared.
  */
 /**
- * High impact ② at the end of a request or a resolution (05-time «高影响写入» ②, its end: the
+ * High impact ② at the end of a request or a resolution (05-time «High-impact writes» ②, its end: the
  * referrers change, "and the item's effect is refreshed accordingly"): the targets its ref values
  * named before or after it, and those of the rows it revoked or brought back. An open
  * `referenced_row` item on one has its referrers found again (as of the end, the request's own rows
@@ -1244,7 +1244,7 @@ async function keyHolder(
 
 /**
  * Whether a row holding a key got it when it was created by that key (04-write-and-read
- * «给没有来源键的行补键»: only such a row yields its key), not by a later op giving it the key. Read
+ * «Adding keys to rows that have none»: only such a row yields its key), not by a later op giving it the key. Read
  * without the version table (the decision on the version table after erasure, §7, sixth point: a
  * tombstone may have moved its earliest cell to a confirmation): the `write.base` `row_origins`
  * records as creating it was an op by external key (its head's `ops/<i>/target`), and that write
@@ -1287,7 +1287,7 @@ async function createdWithKey(tx: ReadTx, table: CompiledBaseTable, row: string)
 
 /**
  * The row holding the key a row yielded (the key index's `yielded_row`, 04-write-and-read
- * «持有者怎么定»), if it yielded one.
+ * «How the holder is decided»), if it yielded one.
  */
 export async function yieldedTo(
   tx: ReadTx,
@@ -1341,7 +1341,7 @@ const valuesOf = (key: Readonly<Record<FieldId, NormalizedField>>) =>
 const EXISTING_KEYS = 10;
 
 /**
- * Whether the row or entity exists with every pending deletion taken out (03-deletion «撤回与宽限期»):
+ * Whether the row or entity exists with every pending deletion taken out (03-deletion «Cancelling a deletion and the grace period»):
  * its contributions read with the blocks pending deletions list, without the events of deletion
  * and cancellation operations; the blocks deletions carried out cleared stay out. Not the full
  * replay the spec defines: the judgements are the write-time ones. Where a carried-out deletion
@@ -1410,7 +1410,7 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
   const origin = await rowTable(tx, id);
   if (origin !== ctx.table) {
     // Removed whole by deletions still pending: absent now, present with every pending deletion
-    // taken out; then every one touching its contributions, by operation (03-deletion «撤回与宽限期»,
+    // taken out; then every one touching its contributions, by operation (03-deletion «Cancelling a deletion and the grace period»,
     // 04-contract-types `not_found` `deletions`). Absent now is read off `row_origins` (`rowTable`):
     // a deletion's replay gives a row's first creation again by existence (`recreated/*`; apply drops
     // the origin of a row no write creates any longer), so the two agree. Otherwise the ordinary
@@ -1420,7 +1420,7 @@ export async function loadRow(tx: Tx, given: RowContext, param: string): Promise
       touched !== undefined && (await existsWithoutPending(tx, ctx)) ? touched : undefined;
     // No write creates it any longer, but items of it remain (a revoke, a candidate): it is not
     // gone, and a write to it is judged as usual, whether the deletions that took its creation are
-    // pending or carried out (03-deletion «撤回与宽限期»: `not_found` only where it exists without
+    // pending or carried out (03-deletion «Cancelling a deletion and the grace period»: `not_found` only where it exists without
     // the pending deletions but not with them, or where no item of it remains; the criterion
     // depends only on the deleted set and which of it is pending).
     // A row a carried-out deletion cleared blocks of cannot be decoded in this version: refused,
@@ -1712,7 +1712,7 @@ function registeredUndone(state: RowState, t: TrackedItem, at: Limit): OpNumber[
 
 /**
  * A revert proposal that, judged again on the state now, has nothing to write back and no write to
- * hide (04-write-and-read «撤回某次写入（undo）»): in place of refreshing it, it is closed,
+ * hide (04-write-and-read «Undoing a write (undo)»): in place of refreshing it, it is closed,
  * superseded by the write that left it so. It then can no longer be confirmed or rejected, and does
  * not come back when a later write gives it something to do again. A writer that had read the item
  * supersedes it as overwritten instead: that closes it without a refresh, so there is no refresh to
@@ -1736,11 +1736,11 @@ const closedEmpty = (slot: NonNullable<NewEvent["slot"]>, item: ItemId, by: Seq)
 });
 
 /**
- * The pending items as of the request's end (01-objects «不过期»; 09 §5.8 «一次请求里的事项内容»):
+ * The pending items as of the request's end (01-objects «No expiry»; 09 §5.8 «Item content within one request»):
  * the request's item events get their entries; an open item some op reached is superseded when the
  * writer had read it as the request began (not one this request joined), refreshed otherwise; an
  * open item on a row the request wrote that no op reached is refreshed when its entries,
- * recomputed, changed (their impact does not go stale, 01-objects «影响»). Each item gets one of
+ * recomputed, changed (their impact does not go stale, 01-objects «Effect»). Each item gets one of
  * these at most. Appends to `log_events`; returns how many it appended.
  */
 export async function settleItems(
@@ -1841,7 +1841,7 @@ export async function settleItems(
 }
 
 /**
- * The slot as version `then` names it (07 «旧名字还认多久»: a write resolves names by the request's
+ * The slot as version `then` names it (07 «How long an old name is still recognized»: a write resolves names by the request's
  * `sv`, then goes by IDs): each table and field of that version under its name then, with the
  * current version's definition. A table that version has and the current one does not (dropped
  * since) keeps its earlier definition, for the request to be refused as written to a dropped table.
@@ -1917,19 +1917,19 @@ async function writeIn(
   unflagged?: ReadonlySet<number>,
 ): Promise<WriteReceipt> {
   const { actor, now } = input;
-  // Names resolve within what the caller can see (04-contract «名字只在可见范围内解析»): a slot,
+  // Names resolve within what the caller can see (04-contract «Names are resolved only within the visible range»): a slot,
   // table or field out of range is answered as one that does not exist, with the nearest names
   // and the candidates taken from what is visible only.
   const visible = await visibleSlotRows(tx, input.visibility);
   // A request sent again: its first receipt, before the request is resolved against the current
-  // definition (04-write-and-read «重发时返回什么»), so that a request whose fields a schema switch
+  // definition (04-write-and-read «What is returned on a resend»), so that a request whose fields a schema switch
   // dropped since still gets it.
   if (nothing === undefined) {
     const replay = await replayBeforeResolving(tx, input, visible);
     if (replay !== undefined) return replay;
   }
   // The request's version on each slot: its `sv` as given, else the caller's by fallback on that
-  // slot (04-contract §2); names resolve by it (07 «旧名字还认多久»: the caller's names come from the
+  // slot (04-contract §2); names resolve by it (07 «How long an old name is still recognized»: the caller's names come from the
   // version it read). Taken before the request is normalized, from its parameters as sent; a
   // malformed `sv` or `task` is refused in normalizing. A slot only ever at one version needs none.
   const raw = isObj(input.params) ? input.params : {};
@@ -1992,7 +1992,7 @@ async function writeIn(
   );
   if (!which.ok) throw requestFailure(which.error);
   // The slot and its tables are in range (`visible`): a credential writes whatever it can see
-  // (04-write-and-read «可见范围 · 写入»).
+  // (04-write-and-read «Visible scope · Writes»).
   const slot = visible.find((s) => s.name === which.slot) as SeenSlot;
   // The slot as the request names it: its version's names, else the current ones.
   const naming: CompiledSchema = versionNames.get(slot.slot) ?? {
@@ -2004,7 +2004,7 @@ async function writeIn(
   const receiptNames: CompiledSchema = versionNamesWhole.get(slot.slot) ?? slot.compiled;
   const today = todayIn(now, slot.timezone);
   // What changed incompatibly since the request's version, field by field or as a whole table, as
-  // the versions switched to since recorded it (07 «原则» 4). A slot only ever at one version, or a
+  // the versions switched to since recorded it (07 «Principles» 4). A slot only ever at one version, or a
   // request at the current one, has nothing since: not read.
   const switched =
     withRetired.has(slot.slot) && (explicitSv === undefined || explicitSv < slot.sv)
@@ -2064,7 +2064,7 @@ async function writeIn(
   }[] = [];
 
   // Step 2: the request key in its window. With premises, the version each rests on is part of
-  // it, a fallback's as resolved now (04-contract §14 «例外一»): a restatement sent again after its
+  // it, a fallback's as resolved now (04-contract §14 «Exception one»): a restatement sent again after its
   // premise changed is not the first one again.
   const premiseVers = await premiseVersForKey(
     tx,
@@ -2092,14 +2092,14 @@ async function writeIn(
       : { ...req.requestKey, content: canonicalize([req.requestKey.content, premiseVers]) },
   );
   // A request of writes by external key only has no request key of its own (04-write-and-read
-  // «幂等»: the key makes it idempotent, the same contents again are `unchanged`); an explicit
+  // «Idempotency»: the key makes it idempotent, the same contents again are `unchanged`); an explicit
   // idempotency key is used as ever.
   const byKeyOnly = req.ops.every((o) => o.target.kind === "external_key");
   const keyed = !byKeyOnly || req.requestKey.idempotencyKey !== undefined;
   const found = keyed ? await findWriteRequest(tx, rk, now, input.windows) : undefined;
   if (found !== undefined) await inRangeOrRefused(tx, found.op, input.params, visible);
   // The original write a pending deletion lists: not written again, nothing of it given back
-  // (03-deletion «宽限期内重发»).
+  // (03-deletion «Resending during the grace period»).
   if (found?.deletion !== undefined) return deletedReceipt(tx, found.op, found.deletion);
   const hit = found?.op;
   if (hit !== undefined) {
@@ -2184,13 +2184,13 @@ async function writeIn(
       : req.ops.filter((o) => o.evidence === undefined && nothing?.has(o.index) !== true);
   // Keys this request added to rows, by row: the index learns them only once applied.
   const keysAddedHere = new Map<string, string>();
-  // Rows this request transferred a key from (04-write-and-read «给没有来源键的行补键»), each with
+  // Rows this request transferred a key from (04-write-and-read «Adding keys to rows that have none»), each with
   // the row it went to: the index learns it only once applied.
   const keysYieldedHere = new Map<string, string>();
   // Writes by key: what each came to; those that left nothing (this time).
   const outcomes = new Map<number, KeyedOutcome>();
   const leftNothing = new Set<number>();
-  // Temporary names (`as`, 04-contract «临时名 as»), as the ops declaring them bind them, in order:
+  // Temporary names (`as`, 04-contract «The temporary name as»), as the ops declaring them bind them, in order:
   // the row or entity; none when that op was skipped. A later op's "@name" resolves here.
   const bound = new Map<
     string,
@@ -2208,7 +2208,7 @@ async function writeIn(
     apiCallOps.map((o, k) => [o.index, (op + 1 + evidence.fresh.length + k) as Seq]),
   );
   const nSources = evidence.fresh.length + apiCallOps.length;
-  // The text each segment's values are checked against (`literal@1`, 04-write-and-read «来源级别»):
+  // The text each segment's values are checked against (`literal@1`, 04-write-and-read «Source level»):
   // a new segment's text, a file reference's excerpt; for a `source_ref`, the source it names. An
   // api_call has none. Each segment is indexed once, when a field first needs it.
   const textOf = new Map<Seq, string | undefined>();
@@ -2573,7 +2573,7 @@ async function writeIn(
         keyOfCreated.set(byKey, { table: table.id, key });
       }
     }
-    // By external key (04-write-and-read «写法与定位»): the table's key as defined now (a request
+    // By external key (04-write-and-read «How it is written and how rows are located»): the table's key as defined now (a request
     // at an earlier version where the table had one is not located by it), the row its
     // key index entry names, or a new row. The same key twice in a request was refused.
     const external = o.target.kind === "external_key" ? o.target.key : undefined;
@@ -2631,7 +2631,7 @@ async function writeIn(
     // An `undo` of a row or entity a pending deletion affects (04-contract «宽限期内不能撤回受影响的行
     // 上的写入»): refused, the whole request with it; after the deletion runs or is cancelled, as usual.
     // A row or entity pending deletions removed whole is `not_found` first, as for any write to it
-    // (03-deletion «撤回与宽限期»): it no longer exists for the caller (`loadRow` below).
+    // (03-deletion «Cancelling a deletion and the grace period»): it no longer exists for the caller (`loadRow` below).
     if (o.kind === "undo" && !isNew && (await rowTable(tx, id)) === table.id) {
       pendingTargets ??= await readPendingTargets(tx);
       const blocked = pendingTargets.on(table.id, id);
@@ -2663,7 +2663,7 @@ async function writeIn(
       if (isNew) fresh.add(id);
       rows.set(id, work);
     }
-    // A key added to a row (04-write-and-read «给没有来源键的行补键»): the row holds it already
+    // A key added to a row (04-write-and-read «Adding keys to rows that have none»): the row holds it already
     // (the same: nothing to add; another: `key_field_changed`), or the key's state decides — held by
     // no row: added; by a row not revoked: `external_key_in_use`; by a revoked row created with it:
     // transferred (`key_from`); by a revoked row given it: `external_key_not_transferable`. A revoke
@@ -2673,7 +2673,7 @@ async function writeIn(
     let addsKey = false;
     let keyFrom: string | undefined;
     if (o.externalKey !== undefined) {
-      // The row first (04-write-and-read «给没有来源键的行补键»: "the row is unrevoked"): a revoked
+      // The row first (04-write-and-read «Adding keys to rows that have none»: "the row is unrevoked"): a revoked
       // row is `revoked`, whatever the key's state, as any update naming it.
       const at: Limit = { upTo: (op - 1) as OpNumber, request: { op, below: o.index } };
       const revokedBy = work.state.revokedBy(at);
@@ -2730,7 +2730,7 @@ async function writeIn(
                   )
                 ).rows[0]?.revoked === true;
           if (revoked) {
-            // Not transferred again (04-write-and-read «给没有来源键的行补键», "不连环转移"): the
+            // Not transferred again (04-write-and-read «Adding keys to rows that have none», "不连环转移"): the
             // holder got the key by a transfer, or was given it.
             if (entry?.yielded_row !== null || !(await createdWithKey(tx, table, holder))) {
               throw new WriteError("invalid_argument", "the external key cannot be transferred", {
@@ -2754,7 +2754,7 @@ async function writeIn(
       addsKey = true;
     }
     // Hitting a revoked row (an earlier op of this request's revoke too): skipped, nothing judged,
-    // recorded or kept (04-write-and-read «被撤销的行不复活»).
+    // recorded or kept (04-write-and-read «Revoked rows do not come back»).
     if (external !== undefined && !createsByExternalKey) {
       const before: Limit = { upTo: (op - 1) as OpNumber, request: { op, below: o.index } };
       // One revoke in effect on a row at a time (revoking a revoked row is refused); the latest,
@@ -2855,8 +2855,8 @@ async function writeIn(
       });
     }
     // The deletion confirmations and cancellations after the version seen are L of the conflict
-    // criterion (09-references-conflict-sync «冲突判据» ②, L's interval), read from the log for this
-    // row or entity. An undo does no `ver` conflict judgement (04-write-and-read «撤回某次写入（undo）»).
+    // criterion (09-references-conflict-sync «Conflict criteria» ②, L's interval), read from the log for this
+    // row or entity. An undo does no `ver` conflict judgement (04-write-and-read «Undoing a write (undo)»).
     const judgesMissed =
       !isNew && !work.createdHere && external === undefined && o.kind !== "undo" && !seenCurrent;
     // A version seen before a deletion confirmation or cancellation that changed the row or entity,
@@ -2933,7 +2933,7 @@ async function writeIn(
       request: { op, below: o.index },
     };
     // Key fields: in a write by key the key joins `set`; given in `set`, a key field must be the
-    // entity's key (05-time «按 entity_key 写入 · 键字段不可改»), by the same value tokens.
+    // entity's key (05-time «Writing by entity_key · A key field cannot be changed»), by the same value tokens.
     let fields = o.fields;
     const keyed = isState ? keyFields(table) : [];
     if (o.kind === "write" && keyed.length > 0) {
@@ -2968,7 +2968,7 @@ async function writeIn(
       }
       fields = merged;
     }
-    // An external key (04-write-and-read «按来源键写入 · 键字段只能经 external_key 给出»): a key
+    // An external key (04-write-and-read «Writing by external key · Key fields can only be given through external_key»): a key
     // field in the `set` of a write by row is the key the row holds, by the same value, or
     // `key_field_changed` (a row without a key included). The row's key: one an earlier op of this
     // request added (`keysAddedHere`; the index learns it only once applied), else its entry in
@@ -3013,7 +3013,7 @@ async function writeIn(
             Object.entries(fields ?? {}).filter(([f]) => !keyIds.includes(f as FieldId)),
           );
     }
-    // Creating the row by external key is an ordinary insert (04-write-and-read «按来源键写入»):
+    // Creating the row by external key is an ordinary insert (04-write-and-read «Writing by external key»):
     // its `set`, with the key's fields, carries every required field, or it is refused as an insert
     // leaving one out is (`required_missing`, by the request's normalization), nothing recorded.
     // Normalization cannot say it there: only the key index tells a row created from one hit.
@@ -3034,7 +3034,7 @@ async function writeIn(
       }
     }
 
-    // A restatement or a clearing (an update without `set`, 02-integrity «覆盖、取代与清除»): no
+    // A restatement or a clearing (an update without `set`, 02-integrity «Covering, superseding and clearing»): no
     // judgement, no write.base, the row's ver unchanged. Its row must be there (`revoked` as any
     // update's).
     if (o.kind === "write" && o.fields === undefined && o.premises !== undefined) {
@@ -3161,7 +3161,7 @@ async function writeIn(
       ...(exempt !== undefined && exempt.size > 0 ? { exempt } : {}),
     };
     const nowPoint = (granularity === "date" ? today : now) as never;
-    // High impact ② (05-time «高影响写入»): a revoke of a row, or of a whole entity, still referred
+    // High impact ② (05-time «High-impact writes»): a revoke of a row, or of a whole entity, still referred
     // to by other rows, as the store holds them with the ops before this one laid over.
     const referrers =
       o.kind === "revoke" && (!isState || o.valid === undefined)
@@ -3173,7 +3173,7 @@ async function writeIn(
             at: { upTo: (op - 1) as OpNumber, request: { op, below: o.index } },
           })
         : [];
-    // A key transferred to the row hit (09-references-conflict-sync «冲突判据»): the revoked row it
+    // A key transferred to the row hit (09-references-conflict-sync «Conflict criteria»): the revoked row it
     // came from gives the baseline values of the fields this row has no sync contribution on.
     let inherited: Partial<Record<FieldId, FieldValue>> | undefined;
     if (external !== undefined && !isNew && yieldedBy !== undefined) {
@@ -3310,7 +3310,7 @@ async function writeIn(
     // change a candidate or awaiting: 04-contract §2 `ver`) does not make it the latest written: the
     // stored entities rank by their latest version, and this one keeps its place among them.
     const changed = isState && givesVersion(work.state, judged);
-    // A row that gave its key up exists again by no write (04-write-and-read «给没有来源键的行补键»):
+    // A row that gave its key up exists again by no write (04-write-and-read «Adding keys to rows that have none»):
     // an undo of its revoke, an include_later taking the revoke back with it.
     if (!isState && work.state.revoked(EVERYTHING) && !judged.state.revoked(EVERYTHING)) {
       const holder = keysYieldedHere.get(id) ?? (await yieldedTo(tx, table.id, id));
@@ -3341,7 +3341,7 @@ async function writeIn(
       }
     }
     // Conflicts join the open item of the same unit whose interval meets theirs, the earliest of
-    // several (01-objects «目标与合并»); one meeting none opens an item.
+    // several (01-objects «Targets and merging»); one meeting none opens an item.
     // The version a candidate carried: its write's seen; a write by key's, the earliest baseline
     // position over the unit's fields (09 §5.8 `merge_base_op`, from `ops/<i>/baseline`).
     const carried = (unit: (typeof j.conflicts)[number]["unit"]): OpNumber => {
@@ -3459,7 +3459,7 @@ async function writeIn(
         // own, so the request's evidence (or its api_call) is all of it; a revoke has no value
         // either, and its evidence not taken as the interval's source is (all of it for a revoke
         // of the whole row or entity), so that every segment of it is pointed at and «why it was
-        // revoked» reads back (03-deletion «来源»: control, not data).
+        // revoked» reads back (03-deletion «Source»: control, not data).
         const interval = new Set(validSources ?? []);
         const opSources =
           o.kind === "undo"
@@ -3481,7 +3481,7 @@ async function writeIn(
     // with the op's evidence (03-deletion); the IDs it resolved to are in the ref values.
     if (o.as !== undefined) headBlocks[`ops/${o.index}/refs`] = { as: o.as };
     const ownBase = enc.base !== undefined ? (next as Seq) : undefined;
-    // Duplicate keys (04-write-and-read «疑似重复»; ./duplicates.ts): a row this op created and
+    // Duplicate keys (04-write-and-read «Suspected duplicates»; ./duplicates.ts): a row this op created and
     // that is in effect is compared once. Created, not inserted: what the judgement says
     // (`j.created`), so a row created by key (an update or a correction) is compared too.
     const duplicate =
@@ -3509,7 +3509,7 @@ async function writeIn(
       if (work.bases === undefined) work.bases = [];
       work.bases.push({ index: o.index, seq: baseSeq });
       // The items it opens or joins; their entries come at the end of the request (rule: an item's
-      // contents are the request's end state, 01-objects «不过期»).
+      // contents are the request's end state, 01-objects «No expiry»).
       enc.items.forEach((it, n) => {
         const conflict = conflictItems[n];
         const id = conflict !== undefined ? conflict.item : awaitingItem;
@@ -3695,7 +3695,7 @@ async function writeIn(
   next += flaggedEvents.length;
 
   // Sources: the request's evidence, or each op's request as an `api_call` (04-write-and-read
-  // «不变量：每次写入都有源数据»), without the values of its no-op fields.
+  // «Invariant: every write has source data»), without the values of its no-op fields.
   const rawOps = (input.params as { ops: JsonValue[] }).ops;
   const sources: NewEvent[] = [
     ...evidence.fresh.map((ev) => evidenceSource(ev, slot.slot, input.newId("source"))),
@@ -3806,7 +3806,7 @@ async function writeIn(
     }
   }
   // Request-level evidence no op cites (an op naming none cites every segment): stored as sources
-  // all the same, the source of no value (04-contract §3 «证据»).
+  // all the same, the source of no value (04-contract §3 «Evidence»).
   // Cited by an op that entered an event: one cited only by ops that left nothing is unreferenced.
   const cited = new Set(
     req.ops
@@ -3825,7 +3825,7 @@ async function writeIn(
   const skipped = [...outcomes].filter(([, x]) => x.outcome === "skipped").map(([i]) => i);
   if (skipped.length > 0)
     warnings.push({ code: "external_key_skipped", ops: skipped.sort((a, b) => a - b) });
-  // The recorded time was held at the log's end (02-architecture §7 «记录时刻»): the entry's clock
+  // The recorded time was held at the log's end (02-architecture §7 «The recorded instant»): the entry's clock
   // is behind it. Whole seconds, rounded up, so that a clock behind at all never reads 0.
   if (prepared.at !== now) {
     warnings.push({
@@ -3942,7 +3942,7 @@ function inlineNotStored(
 
 /**
  * A request sent again is replayed only while the slot its original write is in stays in the
- * caller's range (04-contract §5.4 «重放之前先核可见范围»): a connection whose range was narrowed
+ * caller's range (04-contract §5.4 «The visible range is checked before replaying»): a connection whose range was narrowed
  * since gets no receipt of a slot that no longer exists for it. It is refused as a table that does
  * not exist, and its names are not resolved again within the current range (a bare table name could
  * now be another slot's table of that name), so nothing more is written under its request key.
@@ -3978,17 +3978,17 @@ async function inRangeOrRefused(
 
 /**
  * The first receipt of a request sent again, found before the request is resolved against the
- * current definition (04-write-and-read «重发时返回什么»; 04-contract §14): its request key worked
+ * current definition (04-write-and-read «What is returned on a resend»; 04-contract §14): its request key worked
  * out from the request as sent (`requestContent`, as normalizing does; an explicit idempotency key
  * by itself). Only when the original write's slot and every table it wrote are within what the
- * caller can see (04-contract «名字只在可见范围内解析»): a caller that cannot see them gets no
+ * caller can see (04-contract «Names are resolved only within the visible range»): a caller that cannot see them gets no
  * receipt of theirs, and goes on to be refused as before. Not for a request with premises and no
- * explicit key: its key takes the versions its premises rest on (04-contract §14 «例外一»), which
+ * explicit key: its key takes the versions its premises rest on (04-contract §14 «Exception one»), which
  * need its tables resolved; such a request is looked up after normalizing, as before.
  */
 /**
  * Whether the caller's range covers table `table` of slot `slot` by its ID (04-write-and-read
- * «可见范围»): every slot, a range at the slot level, or a range listing the table.
+ * «Visible scope»): every slot, a range at the slot level, or a range listing the table.
  */
 function rangeCovers(visibility: WriteInput["visibility"], slot: string, table: string): boolean {
   if (visibility.kind === "all") return true;
@@ -4043,7 +4043,7 @@ async function replayBeforeResolving(
   // Only the same request answers here. The same explicit key with other content
   // (`idempotency_key_reuse`), and a hit whose content a pending deletion holds (its fingerprint is
   // not compared), are left to the lookup after normalizing, so that the checks of step 1 come first
-  // (04-write-and-read «判定顺序»).
+  // (04-write-and-read «The order of judgement»).
   let found: Awaited<ReturnType<typeof findWriteRequest>>;
   try {
     found = await findWriteRequest(tx, rk, input.now, input.windows);
@@ -4064,7 +4064,7 @@ async function replayBeforeResolving(
   const seen = visible.find((s) => s.slot === slotId);
   if (seen === undefined) return undefined;
   // A table of the slot now is visible as the caller's range has it; one a switch dropped since,
-  // by its table ID, which the drop does not change (04-write-and-read «可见范围»): seen with a
+  // by its table ID, which the drop does not change (04-write-and-read «Visible scope»): seen with a
   // range at the slot level, or listed in a range of tables.
   const sees = (t: string): boolean =>
     seen.tables.some((x) => x.id === t) ||

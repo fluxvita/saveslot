@@ -1,4 +1,4 @@
-// The kernel's log module on the PGlite backend (02-architecture §4 `log`, §11 «测试矩阵»: kernel
+// The kernel's log module on the PGlite backend (02-architecture §4 `log`, §11 «The test matrix»: kernel
 // tests run on each backend). Append, read back, clear by position, and `verify` against tampering
 // done directly in the tables. Fictional IDs and data.
 

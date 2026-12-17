@@ -1,5 +1,5 @@
 // The reference's derived side on fixed logs (derived.ts): a rule's groups, the mappings a log
-// leaves, and the derived blocks a deletion lists (03-deletion «由源数据派生出的内容»; 09 §5.7).
+// leaves, and the derived blocks a deletion lists (03-deletion «Content derived from source data»; 09 §5.7).
 
 import { describe, expect, it } from "vitest";
 import {

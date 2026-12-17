@@ -7,7 +7,7 @@
 //   Chinese.
 // - The form carries a token of its own, bound to a browser: an HMAC of the form cookie
 //   (`SameSite=Strict`) the page set and the token's expiry, under a key derived from the handle
-//   key file (02-architecture §5 «句柄签名密钥»), shared by every process of the deployment: a form
+//   key file (02-architecture §5 «Handle signing key»), shared by every process of the deployment: a form
 //   one process gave is taken by another. The token names the key it was made with; a key of the
 //   file verifies, the current one signs, so a key added to the file and made current leaves the
 //   forms already out good. It is good until it expires and only together with that cookie, so a
@@ -28,7 +28,7 @@
 //   changed or the account disabled since the check answers as a wrong password, and leaves nothing.
 // - A user session is issued from a web login only while the login lasts and the account is active:
 //   the account's row locked, then the login's, as every path that changes them does.
-// - A logout ends the login and voids what it issued (02-architecture «退出登录»): in one
+// - A logout ends the login and voids what it issued (02-architecture «Signing out»): in one
 //   transaction, the account's row locked, the login deleted, then the authorization server's
 //   voiding by (user, login): its codes, device codes and user session grants.
 // - A name without an account, a wrong password and a disabled account fail alike, with one message;

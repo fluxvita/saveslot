@@ -1,5 +1,5 @@
 // The item layer of a privacy deletion's confirmation (docs/zh-CN/spec/03-data-model/03-deletion.md
-// «删除结果的定义» deviation two, «预览与回执要写明的内容»; 09-event-format §4.4, §5.8, §5.9
+// «Definition of the result of a deletion» deviation two, «What the preview and the receipt must state»; 09-event-format §4.4, §5.8, §5.9
 // `superseded_items`, §6.6): which pending item each (event, target) of an affected row is in, read
 // from the row's item events, and the item events the deletion writes after its own, from judge's
 // item layer (judge/fates.ts `itemsResult`).
@@ -517,7 +517,7 @@ const notCancelled = (message: string, detail: Record<string, unknown> = {}) =>
   });
 
 /**
- * The item events of one row a cancellation touches (03-deletion «撤回与宽限期»; 09 §5.8, §5.9),
+ * The item events of one row a cancellation touches (03-deletion «Cancelling a deletion and the grace period»; 09 §5.8, §5.9),
  * from judge's item layer of the cancellation (`layer`, before: with the deletion cancelled; after:
  * without it), worked out on the state after (`after`):
  *

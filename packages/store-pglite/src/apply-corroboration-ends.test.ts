@@ -1,5 +1,5 @@
 // The explicit ends apply writes for a corroboration (02-architecture §8 `base_sources`
-// `corroboration_ends`; 09-event-format §5.7 «佐证端点»; 05-time «佐证端点»), wired request by
+// `corroboration_ends`; 09-event-format §5.7 «Corroboration endpoints»; 05-time «Corroboration endpoint»), wired request by
 // request: each op its own `ops/<i>/valid`, `today` or `now` by the table's granularity, an end
 // given without a start, a correction's span, every source's row, and none on a table without
 // business time. Requests are judged by judge and encoded by the record mapping, one write.head

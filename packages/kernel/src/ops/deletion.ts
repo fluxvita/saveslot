@@ -1,9 +1,9 @@
 // The `deletion_preview` and `delete` operations, the kernel's part (docs/zh-CN/spec/04-contract-
-// types.md §4.7, §5.4; 03-data-model/03-deletion.md «预览与回执要写明的内容», «删除登记»; 02-architecture
+// types.md §4.7, §5.4; 03-data-model/03-deletion.md «What the preview and the receipt must state», «deletion register»; 02-architecture
 // §5 the `dc_` handle, §8 the anchor store; 09-event-format §4.4, §5.9).
 //
 // The preview works the deletion out (./deletion-plan.ts) and returns what the confirmation
-// handle binds: the deletion's ID, allocated at the preview (04-contract «删除 ID 在预览时预分配»),
+// handle binds: the deletion's ID, allocated at the preview (04-contract «The deletion ID is pre-allocated at preview time»),
 // the slot and sources, the impact summary's hash, the log's tail and the restore count. The
 // service layer signs that as `dc_…` and checks its signature, principal and expiry; the kernel
 // checks the rest when it is confirmed, in this order:
@@ -87,7 +87,7 @@ import { deletionStatesOf, type PlaceState } from "./deletion-states.ts";
 import { randomCrockford } from "./ids.ts";
 import { residueStatus } from "./purge-residue.ts";
 
-/** The grace period of a privacy deletion (03-deletion «撤回与宽限期»: 24 hours). */
+/** The grace period of a privacy deletion (03-deletion «Cancelling a deletion and the grace period»: 24 hours). */
 export const GRACE_MS = 24 * 60 * 60 * 1000;
 
 /** What a confirmation handle binds (02-architecture §5), besides the tenant and principal. */
@@ -165,7 +165,7 @@ const LIST_LIMIT = 50;
 /** The preview (04-contract-types §4.7 `DeletionPreviewResult`): the lists this version works out; the handle is the service's. */
 /**
  * What a deletion does not delete (04-contract «deletion_preview» `not_deleted`; 03-deletion
- * «预览与回执要写明的内容»): the kinds no deletion ever removes, each time, and the external files
+ * «What the preview and the receipt must state»): the kinds no deletion ever removes, each time, and the external files
  * the deleted sources refer to, when they do.
  */
 export interface NotDeleted {
@@ -203,7 +203,7 @@ async function notDeletedOf(tx: ReadTx, ids: readonly string[]): Promise<NotDele
 const RECEIPT_ROWS = 200;
 
 /**
- * The metadata a deletion keeps (03-deletion «删除后保留的元数据»): the event headers, which row and
+ * The metadata a deletion keeps (03-deletion «Metadata kept after deletion»): the event headers, which row and
  * whether it existed, who did what with which intent.
  */
 const RETAINED_METADATA = ["event_headers", "row_existence", "actors_and_intents"] as const;
@@ -414,7 +414,7 @@ function previewOf(
     }
   });
   const byFirst = <T extends { seq?: Seq; item?: unknown }>(xs: T[]) => xs.slice(0, LIST_LIMIT);
-  // The derived values the deletion changes (03-deletion «预览与回执要写明的内容»: "重算多少个派生
+  // The derived values the deletion changes (03-deletion «What the preview and the receipt must state»: "重算多少个派生
   // 值"), counted as a write's receipt counts them; and the groups whose key it clears (their
   // holding `key` block listed: emptied by it, or empty before it) where the key is text.
   const derivedChanges = derivedChangesOf(plan.derived ?? [], plan.schema, "").length;
@@ -870,7 +870,7 @@ export async function confirmDeletion(
     readonly handle: string;
     /** The handle verified but past its expiry: refused after a replay is answered. */
     readonly expired?: boolean;
-    /** The caller's explicit idempotency key (04-contract «幂等»). */
+    /** The caller's explicit idempotency key (04-contract «Idempotency»). */
     readonly idempotencyKey?: string;
     /** Local mode (`local_deferred`, `deferred_to_next_start`). */
     readonly local?: boolean;
@@ -1206,7 +1206,7 @@ async function touchesDerived(tx: ReadTx, plan: DeletionPlan): Promise<boolean> 
 }
 
 /**
- * `plan` with its derived side (03-deletion «结果怎么落进日志»; 09 §5.7): when a derived table reads
+ * `plan` with its derived side (03-deletion «How the result lands in the log»; 09 §5.7): when a derived table reads
  * an affected row's table, the deletion is appended and applied under a savepoint, its derived
  * writes worked out by the confirmation's own code (`appendDeletion`), and all of it rolled back:
  * the log's tail, its rows and every table as they were. The positions then gain the derived

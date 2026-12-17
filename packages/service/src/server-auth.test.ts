@@ -193,7 +193,7 @@ describe("authenticateServer", () => {
         },
         release: expect.any(Function),
       });
-      // Its tenant held from the authentication until the request lets it go (02 §7 «连接»).
+      // Its tenant held from the authentication until the request lets it go (02 §7 «Connection»).
       expect(holds()).toBe(before + 1);
       if ("release" in caller) caller.release();
       expect(holds()).toBe(before);

@@ -1,6 +1,6 @@
 // The same statements on PGlite and through this backend give the same JavaScript values: the
 // kernel reads them as they are, so replay on the two is the same only if these are
-// (02-architecture §8, §11 «测试矩阵»). Values are compared with their prototypes, not by `==`.
+// (02-architecture §8, §11 «The test matrix»). Values are compared with their prototypes, not by `==`.
 
 import { PGlite } from "@electric-sql/pglite";
 import { SESSION_SETTINGS, type SqlValue } from "@fluxvita/saveslot-kernel";

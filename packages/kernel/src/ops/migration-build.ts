@@ -1,8 +1,8 @@
 // A migration's build and switch, in one write transaction (03-data-model/08-schema-migration.md
-// «状态机», «物理做法»: «构建与切换（一个写事务）», «失败与崩溃»; 09-event-format §5.5
+// «State machine», «The physical approach»: «Building and switching (one write transaction)», «Failure and crash»; 09-event-format §5.5
 // `schema.switched`, `schema.migration_failed`; the decision record
 // `schema-migration-one-transaction.md`). The internal operation `migrationStep`
-// (02-architecture §4 «契约操作与内部操作») runs it for one migration, named by its ID: right after
+// (02-architecture §4 «Contract operations and internal operations») runs it for one migration, named by its ID: right after
 // the confirmation that started it, and again on opening a tenant left with it started.
 //
 // The build and switch, in a write transaction of their own:
@@ -11,7 +11,7 @@
 // 2. a trial switch under a savepoint: the operation appended with the `tables/<t>` blocks cleared
 //    (a block not there is not checked), applied, each rebuilt table's rows counted and checksummed
 //    (09 §5.13), and the derived tables the switch fills computed on the rebuilt tables
-//    (06-derived «schema 切换时怎么填»; a rule failing on the data fails the build), then rolled
+//    (06-derived «How they are filled at a schema switch»; a rule failing on the data fails the build), then rolled
 //    back to the savepoint;
 // 3. the switch: the same operation with the counts and checksums, and the fill's `write.derived`
 //    right after `schema.switched`, appended and applied; `apply` rebuilds by the same code
@@ -117,7 +117,7 @@ export type MigrationStepResult =
       readonly to: number;
       readonly reason: "build_failed" | "verify_failed";
       /**
-       * What failed, for the host's log (08 «失败与崩溃»: the detail is in the service log): IDs and
+       * What failed, for the host's log (08 «Failure and crash»: the detail is in the service log): IDs and
        * the kind of failure, never a value. Not in the log of events; a failure read back has none.
        */
       readonly detail?: string;
@@ -137,7 +137,7 @@ class MigrationFailed extends Error {
 
 /**
  * Errors of the store that are not the build failing: the next opening takes it up again. A write
- * refused because an import seals the tenant (`tenant_sealed`, 02-architecture §7 «锁与格式核对»)
+ * refused because an import seals the tenant (`tenant_sealed`, 02-architecture §7 «Lock and format check»)
  * says nothing of the data either.
  */
 const NOT_THE_BUILD = new Set([
@@ -163,7 +163,7 @@ export function sqlStateOf(e: unknown): string | undefined {
 }
 
 /**
- * What an error out of a migration's build is (08-schema-migration «失败与崩溃»): the build failing,
+ * What an error out of a migration's build is (08-schema-migration «Failure and crash»): the build failing,
  * recorded with this reason; or `retry`, which propagates and leaves the migration started for the
  * next opening. Pure.
  */
@@ -263,7 +263,7 @@ async function buildAndSwitch(
     from.compiled.tables.map((t) => t.id),
   );
   // A table the draft changed as never written that was written since the confirmation: what was
-  // compiled for it no longer holds (07 «从未被写入的表上改结构»).
+  // compiled for it no longer holds (07 «Restructuring a table that was never written»).
   const asNeverWritten = new Set(
     to.changes.flatMap((c) =>
       c.as_never_written === true && typeof c.target["table"] === "string"
@@ -278,8 +278,8 @@ async function buildAndSwitch(
         `table ${t}, changed as never written, was written`,
       );
   // A constraint tightened without a `backfill`: the confirmation counted the positions breaking it
-  // (07 «确认时重新判断»), and the earlier version took writes after it too. Counted again, on the
-  // version switched from, by the same criterion (08 «失败与崩溃»).
+  // (07 «Judged again at confirmation»), and the earlier version took writes after it too. Counted again, on the
+  // version switched from, by the same criterion (08 «Failure and crash»).
   const broken = await brokenBy(
     tx,
     from.compiled,
@@ -293,7 +293,7 @@ async function buildAndSwitch(
     );
   const rebuilt = tablesToBuild(from.compiled, to.compiled, written);
   // Every value written on a rebuilt table converts to the new version: candidates, awaiting and
-  // rejected values included, which are in no cell (08 «失败与崩溃»). Reading a row's records later
+  // rejected values included, which are in no cell (08 «Failure and crash»). Reading a row's records later
   // converts them all (write/switched.ts `recordsInShape`), and takes one that does not as the log
   // at odds with itself; so it fails the build here, by the same criterion as the cells.
   await valuesConvert(tx, m.slot, { sv: m.from, compiled: from.compiled }, to, rebuilt);
@@ -448,7 +448,7 @@ export async function migrationStep(
   store: TenantStore,
   o: { readonly id: string; readonly now: string; readonly testing?: MigrationStepTesting },
 ): Promise<MigrationStepResult> {
-  // The build is counted before it starts, in a transaction of its own (08 «失败与崩溃»), so that a
+  // The build is counted before it starts, in a transaction of its own (08 «Failure and crash»), so that a
   // build the process does not come back from counts too. At the limit, no build: the failure.
   const count = await store.write((tx) => countBuild(tx, o.id));
   if (count === "limit") return store.write((tx) => recordFailure(tx, o.id, "build_failed", o.now));
@@ -480,7 +480,7 @@ export async function migrationStep(
 /**
  * The store's own errors that give a build's count back: the connection, a newer storage format, or
  * the tenant sealed by an import (which replaces its database anyway). The service stopping keeps it: local mode has no statement timeout, so a build that looks hung is
- * stopped by the user, and not counting that would never reach the limit (08 «失败与崩溃»).
+ * stopped by the user, and not counting that would never reach the limit (08 «Failure and crash»).
  */
 const GIVEN_BACK = new Set([
   "connection_failed",
@@ -490,7 +490,7 @@ const GIVEN_BACK = new Set([
   "tenant_sealed",
 ]);
 
-/** How many builds of one migration may be counted before it fails (08 «失败与崩溃»). */
+/** How many builds of one migration may be counted before it fails (08 «Failure and crash»). */
 export const RETRY_LIMIT = 3;
 
 const countKey = (id: string) => `migration_retry:${id}`;
@@ -543,7 +543,7 @@ export function migrationStanding(store: TenantStore, id: string): Promise<Migra
  * 崩溃»): every migration a confirmation started and a crash left neither switched nor failed is
  * built and switched now, or its failure recorded. The host calls it when the tenant is to serve,
  * before any call reaches it. Each write transaction takes the tenant's write lock (02-architecture
- * §7 «锁与格式核对»), so two processes opening the same tenant do not build twice: the second finds
+ * §7 «Lock and format check»), so two processes opening the same tenant do not build twice: the second finds
  * the migration over and leaves it. An error that is not the build failing does not keep the tenant
  * from serving: the migration is `deferred` (the host logs it, with no error text) and stays started.
  */

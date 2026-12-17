@@ -1,4 +1,4 @@
-// Who a request comes from (docs/zh-CN/spec/02-architecture.md §5 «身份», «权限»; 04-contract.md §12,
+// Who a request comes from (docs/zh-CN/spec/02-architecture.md §5 «Identity», «Permissions»; 04-contract.md §12,
 // §16 `unauthenticated`): the `Authorization` header's token → its hash → the principal, then the
 // principal's state, scopes and slot range read from the tenant (`principals`) on every request, so
 // a revocation holds from the next request on, without a restart.

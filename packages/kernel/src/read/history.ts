@@ -1,5 +1,5 @@
 // `history` (docs/zh-CN/spec/04-contract.md §4 `as_of`, §10 `history`; 04-contract-types.md §4.5;
-// 03-data-model/05-time.md «记录时间一侧»): the parameters by mode, the target, and `as_of` — a row
+// 03-data-model/05-time.md «The recorded-time side»): the parameters by mode, the target, and `as_of` — a row
 // or entity as the version table held it after every operation numbered up to S. `timeline` is in
 // ./timeline.ts.
 //
@@ -259,7 +259,7 @@ export async function historyTarget(
     if (!r.ok) throw invalid("malformed", `entity_key/${k}`);
     // Compare each stored key value, decoded from all its columns (a zoned date-time has two: the
     // instant and the zone), with the one given. Not a cell whose value a deletion still pending
-    // removed (03-data-model/03-deletion «版本表»): a key that only deleted content held answers
+    // removed (03-data-model/03-deletion «Version table»): a key that only deleted content held answers
     // as one never held, else a guess could tell it was.
     const columns = selectOf(f);
     const cells = await tx.query<Record<string, string | null>>(
@@ -514,7 +514,7 @@ async function versionAsOf(
 /** The schema version of the slot after operation `s`. */
 async function svAsOf(tx: ReadTx, slot: string, s: number, current: number): Promise<number> {
   // The version in effect after operation `s`: the last one switched to in an operation up to it
-  // (08 «状态机»: a version takes effect at its switch, not at its compilation; a confirmed draft
+  // (08 «State machine»: a version takes effect at its switch, not at its compilation; a confirmed draft
   // is compiled in one operation and switched in a later one).
   // Before the slot's first version took effect: its first version (04-contract `history` as_of: the
   // answer says the sv of the time; there was none, and the rows are none either).
@@ -533,7 +533,7 @@ async function svAsOf(tx: ReadTx, slot: string, s: number, current: number): Pro
 
 /**
  * The slot's name and the table as a version defines them, for reading and naming what was there
- * (05-time «返回契约»; 08 «物理做法»: by that version's compiled definition, from its physical
+ * (05-time «The return contract»; 08 «The physical approach»: by that version's compiled definition, from its physical
  * tables, the retired ones once a switch rebuilt the table or restructured it while never
  * written): `then`, that version's definition; `now`, the slot's name and the table as the current
  * version has them. A table not in that version had no row then and is named as now; a definition
@@ -679,7 +679,7 @@ export async function asOfInTx(
       if (typeof id !== "string" || !READ_ID.test(id)) throw invalid("malformed", "as_of/read");
       found = await findRead(tx, input.reads, id as ReadId);
       // A read out of the visible range is one that does not exist (04-contract §10;
-      // 04-write-and-read «可见范围»): a read of a table not visible, or of a slot not visible.
+      // 04-write-and-read «Visible scope»): a read of a table not visible, or of a slot not visible.
       // A read of any visible table, in any slot, or of no table, gives its position.
       const slots = found === undefined ? [] : await visibleSlots(tx, input.visibility);
       const slot = found?.slot == null ? undefined : slots.find((x) => x.slot === found?.slot);
@@ -739,7 +739,7 @@ export async function asOfInTx(
     if (condition.during !== undefined) during = [condition.during[0], condition.during[1]];
   }
 
-  // Answered by the version in effect then (05-time «返回契约»; 08 «物理做法», the retired
+  // Answered by the version in effect then (05-time «The return contract»; 08 «The physical approach», the retired
   // tables): its `sv`, its names, its fields, and its physical tables, which are the retired ones
   // once a switch rebuilt the table. A row that version has not is not found there.
   const sv = await svAsOf(tx, target.named.slot.slot, point.seq, target.named.slot.sv);
@@ -758,7 +758,7 @@ export async function asOfInTx(
     to?: string | null;
   }[] = [];
   // A row inside a stretch an executed deletion erased (o ≤ X < c) has no cell at X: it is not
-  // listed, and the result says something was left out (data-model 03-deletion «删除执行时的版本表»).
+  // listed, and the result says something was left out (data-model 03-deletion «The version table when a deletion is executed»).
   const erased = inErasedStretch(
     (await erasedStretches(tx, src.id, [target.id])).get(target.id) ?? [],
     point.seq,
@@ -819,7 +819,7 @@ export async function asOfInTx(
         // Nothing left: no value given and no start of its own, only an end that would draw the
         // removed write's range again (§1, §2): judged by the stretch's own item, not by the point,
         // since its start given by a neighbour would still show where the removed write began. A
-        // kept null is a value given: something must be withheld (03-deletion «版本表»).
+        // kept null is a value given: something must be withheld (03-deletion «Version table»).
         if (
           ownFromWithheld &&
           s.withheld.length > 0 &&
@@ -891,7 +891,7 @@ export async function asOfInTx(
                 ? { corrected: true as const }
                 : {}),
               ...(dangling.length > 0 ? { dangling_ref: dangling } : {}),
-              // A value or an end a removed contribution gave then: not given (03-deletion «版本表»).
+              // A value or an end a removed contribution gave then: not given (03-deletion «Version table»).
               ...(s.withheld.length > 0 || fromWithheld || toWithheld || refErased(s.values)
                 ? { partially_deleted: true as const }
                 : {}),
@@ -905,7 +905,7 @@ export async function asOfInTx(
       let withheld = false;
       for (const f of src.fields) {
         const c = cells.find((x) => x.field_id === f.id);
-        // A value a removed contribution gave then: not given (03-deletion «版本表»).
+        // A value a removed contribution gave then: not given (03-deletion «Version table»).
         if (c?.withheld === true) withheld = true;
         else values[f.id] = c === undefined ? null : cellValue(f, c);
       }
@@ -952,7 +952,7 @@ export async function asOfInTx(
       restoreCount: restore,
     });
     for (const [i, r] of rows.entries()) {
-      // A ref summary that left out a value a removed contribution gave (03-deletion «版本表»).
+      // A ref summary that left out a value a removed contribution gave (03-deletion «Version table»).
       const marks = d.partialRows.has(i)
         ? { marks: { ...r.marks, partially_deleted: true as const } }
         : {};

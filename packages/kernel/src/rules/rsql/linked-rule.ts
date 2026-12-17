@@ -1,4 +1,4 @@
-// A linked table as a derived rule reads it (06-derived «时间依赖»; 04-contract «读外部只读表»): its
+// A linked table as a derived rule reads it (06-derived «Time dependence»; 04-contract «Reading linked tables»): its
 // compiled fields and time, seen as a base table's so that the rule is analyzed and printed as any
 // other, with no physical table. Its rows are fetched from its provider when the rule is evaluated
 // (always at read: the rule is `time_dependency: "now"`) and given to the evaluation as a parameter

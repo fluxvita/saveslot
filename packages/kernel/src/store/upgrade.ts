@@ -1,4 +1,4 @@
-// The in-place upgrade of a storage format (02-architecture §8 «格式版本、导出、导入与恢复»;
+// The in-place upgrade of a storage format (02-architecture §8 «Format versions, export, import and restore»;
 // docs/zh-CN/process/decisions/data-compatibility.md): a store written by a released version is
 // opened by any later one, its format upgraded where it is, one step at a time. The steps are here,
 // in the kernel; the backends run them when they open a store, each step in a transaction of its
@@ -6,7 +6,7 @@
 
 import type { Tx } from "./ports.ts";
 
-/** The backend a step runs on: a step may differ by it (02-architecture §8 «升级机制»). */
+/** The backend a step runs on: a step may differ by it (02-architecture §8 «The upgrade mechanism»). */
 export type UpgradeBackend = "pglite" | "postgres";
 
 /** What a step is given besides its transaction. */
@@ -58,7 +58,7 @@ export function sqlStep(s: SqlUpgradeStep): UpgradeStep {
 }
 
 /**
- * What a step's proof found different (02-architecture §8 «失败», «对升级机制的要求»): which kind
+ * What a step's proof found different (02-architecture §8 «Failure», «Requirements for the upgrade mechanism»): which kind
  * of thing (`class`, the step's own vocabulary, e.g. ../upgrade/log-tables.ts `LogProofClass`) and
  * at which event (`seq`; null when the difference is not at one event). Never a value.
  */
@@ -70,7 +70,7 @@ export interface UpgradeMismatch {
 /**
  * A step refused by the guard, one that found itself on the wrong backend, or one whose proof that
  * it changed nothing failed (`mismatch`): a fault of this version or of the store, not the
- * database's. It carries no SQLSTATE (02-architecture §8 «失败»). The backends pass `mismatch` on
+ * database's. It carries no SQLSTATE (02-architecture §8 «Failure»). The backends pass `mismatch` on
  * with their `upgrade_failed`.
  */
 export class UpgradeStepError extends Error {

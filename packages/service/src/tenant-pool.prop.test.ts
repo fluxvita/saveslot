@@ -1,4 +1,4 @@
-// The tenant pool's places under seeded schedules (02-architecture §7 «连接»): uses and exclusives
+// The tenant pool's places under seeded schedules (02-architecture §7 «Connection»): uses and exclusives
 // begun and ended, opens and closes settled or failed, opens refused as a full database, time moved
 // on, in an order a seed draws; after each step the pool's invariants (tenant-pool-schedule.fixture.ts),
 // and at the end every use settled, `closeAll` returning, and no connection, place, line or timer

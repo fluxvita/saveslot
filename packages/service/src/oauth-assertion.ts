@@ -1,5 +1,5 @@
 // The hosted console's session exchange (RFC 7523 §2.1, the `jwt-bearer` grant; docs/zh-CN/spec/
-// 05-surfaces.md §15 «远程授权»): the console sends the platform's identity assertion to the token
+// 05-surfaces.md §15 «Remote authorization»): the console sends the platform's identity assertion to the token
 // endpoint and gets a user session of 15 minutes, with no refresh token: for another, it asks the
 // platform for a new assertion and exchanges that.
 //

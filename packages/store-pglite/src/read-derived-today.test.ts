@@ -1,4 +1,4 @@
-// Derived tables computed when read on PGlite (06-derived.md «时间依赖»; 11-restricted-sql.md «何时求值»;
+// Derived tables computed when read on PGlite (06-derived.md «Time dependence»; 11-restricted-sql.md «When it is evaluated»;
 // 04-contract.md §4 `at`, §7 `computed_at_read`, §15): rules depending on today, and a rule reading a
 // state table with no time condition. The rows are computed at `at` (its day in the slot's zone for
 // today), carry `computed_at_read` and no `ver`; a write gives them no derived write; a later page is

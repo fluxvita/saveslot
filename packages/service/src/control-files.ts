@@ -1,5 +1,5 @@
 // Files of the local control plane and of the credentials directory (docs/zh-CN/spec/02-architecture.md
-// §5 «本机控制面用文件»; 06-cli.md §2, §8.2): owned by the user running saveslot, files at 0600 and
+// §5 «The local control plane uses files»; 06-cli.md §2, §8.2): owned by the user running saveslot, files at 0600 and
 // their directories at 0700, never symbolic links, checked on every read and before every write;
 // written to a temporary file in the same directory, fsynced, renamed over the file, then the
 // directory fsynced. Only the service process (or `init` and `rotateSession`, holding the home's

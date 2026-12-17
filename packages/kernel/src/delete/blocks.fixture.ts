@@ -221,7 +221,7 @@ export class BlockModel {
     // an item's last given block is never one of them. An item this cancellation brings back
     // whose block last given (the cancelled deletions' not counted, its block as written when no
     // restatement counts) is one another pending deletion lists is restated whatever its
-    // judgement (09 §5.9 «哪些项要重述» item 1).
+    // judgement (09 §5.9 «Which items are restated» item 1).
     const listed = this.listedByPending(id);
     const last = new Map<string, string>();
     for (const b of this.blocks)

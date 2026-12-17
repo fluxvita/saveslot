@@ -1,4 +1,4 @@
-// The local mode's control plane (docs/zh-CN/spec/02-architecture.md §5 «控制面存储», «本机控制面用
+// The local mode's control plane (docs/zh-CN/spec/02-architecture.md §5 «Control-plane storage», «本机控制面用
 // 文件»): files under `<home>/control`. `control/tenant.json` is the tenant directory, with its one
 // tenant; `control/anchor.json` the anchor store (§8); `control/credentials.json` the credentials,
 // held by the `Credentials` the service loads once the tenant is open, and given to this here.
@@ -21,12 +21,12 @@ import type {
 } from "./control-plane.ts";
 import { sameHash } from "./tokens.ts";
 
-/** 01-objects «标识的写法»: a prefix and 26 Crockford base-32 characters. */
+/** 01-objects «How identifiers are written»: a prefix and 26 Crockford base-32 characters. */
 const CROCKFORD_26 = "[0-9A-HJKMNP-TV-Z]{26}";
 const TENANT_ID = new RegExp(`^tn_${CROCKFORD_26}$`);
 const USER_ID = new RegExp(`^u_${CROCKFORD_26}$`);
 
-/** Paths under the service's home directory (06-cli §3 «分步做»). */
+/** Paths under the service's home directory (06-cli §3 «Step by step»). */
 export const controlDir = (home: string): string => join(home, "control");
 export const tenantFile = (home: string): string => join(controlDir(home), "tenant.json");
 export const anchorFile = (home: string): string => join(controlDir(home), "anchor.json");

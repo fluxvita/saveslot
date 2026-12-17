@@ -1,5 +1,5 @@
-// Temporary names (`as`) through the write path (04-contract «临时名 as», §1 `ref`; 03-data-model/
-// 04-write-and-read «按来源键写入» «可以带临时名 as»; 09 §5.2 `ops/<i>/refs`): an insert or an op by
+// Temporary names (`as`) through the write path (04-contract «The temporary name as», §1 `ref`; 03-data-model/
+// 04-write-and-read «Writing by external key» «A temporary name as may be carried»; 09 §5.2 `ops/<i>/refs`): an insert or an op by
 // key declares a name, a later op of the request writes it in a ref field as "@name", the ID the
 // name is bound to recorded in the value; a name skipped with its op binds nothing.
 

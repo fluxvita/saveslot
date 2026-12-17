@@ -1,4 +1,4 @@
-// Derived tables refreshed by the write pipeline on PGlite (K5; 06-derived.md «刷新范围与写入准入»;
+// Derived tables refreshed by the write pipeline on PGlite (K5; 06-derived.md «Refresh scope and admission of writes»;
 // 09-event-format.md §4.2 step 6, §5.7 `write.derived`; 04-contract.md §5.4, §14): a write, each
 // decision of `resolve` that writes, and `undo` change a table a rule reads, and the derived tables
 // are refreshed in the same operation; the receipt gives the derived changes the first time and
@@ -424,7 +424,7 @@ describe("a write to a table a rule reads refreshes its derived tables in the sa
   it(
     "no refusal for admission: a request of many ops into a table rules read, and many such requests, all saved",
     async () => {
-      // No write is refused for admission, whatever the request's size (04-contract §5.4 «写入准入»):
+      // No write is refused for admission, whatever the request's size (04-contract §5.4 «Admission of writes»):
       // past a few affected groups a rule is recomputed whole (derive/refresh.ts NARROWED_KEYS_MAX).
       for (let k = 0; k < 3; k++) {
         const ops = Array.from({ length: 200 }, (_, i) => ({

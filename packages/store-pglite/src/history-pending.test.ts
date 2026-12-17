@@ -1,5 +1,5 @@
 // Reads by record time of a row a deletion took something from (03-data-model/03-deletion.md
-// «删除后的样子是一个新版本», «版本表»): the version table keeps the earlier versions, but what a
+// «What it looks like after the deletion is a new version», «Version table»): the version table keeps the earlier versions, but what a
 // removed contribution gave there is not readable while the deletion is pending (and, for a
 // value the write's own block gave, once it is carried out); that place is marked
 // `partially_deleted`. `history`'s `as_of` and `changes`, and a
@@ -523,7 +523,7 @@ describe("history changes: the side a removed contribution gave is not given, th
       const revoked = entryAt(r, b.seq);
       // The second stretch's end, Nov 7, only the deleted words state: no cell or item kept gives
       // it (the existence from Nov 7 is cut there by that revoke), so it is left out (03-deletion
-      // «版本表»); its start, Nov 4, the kept revoke states as its end, so it is given.
+      // «Version table»); its start, Nov 4, the kept revoke states as its end, so it is given.
       expect(revoked.fields["*"]).toEqual([
         { before: true, after: false, valid: nov("01", "04", "03") },
         { before: true, valid: { valid_from: "2026-11-04" } },
@@ -969,7 +969,7 @@ describe("the block that gave a cell its value, and the deletions confirmed afte
 
 // A deletion event's record of its change is not to be trusted where a deletion in the current
 // deleted set lists a block of it: the unit counts as changed whole (03-data-model/09-references-
-// conflict-sync «冲突判据», L's interval). 5000 from 10-01 (A); 3000 for 12-01..12-20 (B); 7000 from
+// conflict-sync «Conflict criteria», L's interval). 5000 from 10-01 (A); 3000 for 12-01..12-20 (B); 7000 from
 // 12-25 (C). D1 deletes B: its change is over 12-01..12-20 only, and its results carry the 7000
 // stretch resting on C's item. D2 deletes C, which lists that block of D1's results; D2 itself
 // changes 12-25 on only. A write that saw the version before D1 writes 4000 over 11-01..11-10, far
@@ -1055,7 +1055,7 @@ describe("a missed deletion whose record a later deletion lists: changed whole",
 // Where a deletion leaves the entity with no value, its record of a field rests on no field item
 // in effect there (09-event-format §5.9 "Which to list": the gaps of "existence" give it), so a
 // later deletion of such an item does not list it, and a write that missed both is judged by the
-// intervals they recorded (03-data-model/09-references-conflict-sync «冲突判据», L's interval).
+// intervals they recorded (03-data-model/09-references-conflict-sync «Conflict criteria», L's interval).
 // 1 from 10-01 creates the entity (A); note 1 for 11-01..11-03 (B); 9 from 11-07 (D). Delete A:
 // no value before 11-07. Delete B. Cancel the first deletion. A write with A's version sets the
 // note from 11-11, which no deletion changed.
@@ -1445,7 +1445,7 @@ describe("a write that missed a deletion whose replay judged again a later write
 
 // A revoke that missed a pending deletion whose record of the entity's existence another pending
 // deletion lists: the existence unit counts as changed whole (03-data-model/09-references-conflict-
-// sync «冲突判据», L's interval), and a revoke meets every unit: it is judged against that change, a
+// sync «Conflict criteria», L's interval), and a revoke meets every unit: it is judged against that change, a
 // candidate. 1 from 10-01 (A, S1); revoked from 12-01 (R); 3 from 12-10
 // (C, S4), cutting R's gap short; 2 from 11-01 (B, S3). D1 deletes S3: its results give the
 // entity's gaps, the one C cuts short among them. D2 deletes S4: it lists D1's existence block. A
@@ -1525,7 +1525,7 @@ describe("a revoke that missed a deletion whose existence record a pending delet
 
 // The same history, a write instead of a revoke: D2 lists only D1's existence block (C cut R's gap
 // short; D1's field segments rest on A and R), which makes no field unit changed whole
-// (03-data-model/09-references-conflict-sync «冲突判据», L's interval). A write of the amount over
+// (03-data-model/09-references-conflict-sync «Conflict criteria», L's interval). A write of the amount over
 // 10-05..10-08 with B's version is far from D1's change (11-01..11-20) and D2's (from 12-10):
 // applied.
 describe("a write that missed a deletion only whose existence record a pending deletion lists", () => {

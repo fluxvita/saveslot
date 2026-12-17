@@ -1,5 +1,5 @@
 // Connection instance tokens of the server mode (docs/zh-CN/spec/04-contract.md §12, §16;
-// 02-architecture.md §5 «身份», «控制面存储»): as in the local mode (local-connections.ts), issuing
+// 02-architecture.md §5 «Identity», «Control-plane storage»): as in the local mode (local-connections.ts), issuing
 // makes a token, records its hash in the control plane, then registers the connection in the
 // tenant's log; revoking registers the revocation and keeps the hash, so the token is refused as
 // `revoked`, not as unknown. The token is returned once and kept nowhere.

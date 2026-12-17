@@ -1,5 +1,5 @@
 // A process that confirms a deletion on a local home and is killed between the tenant's committed
-// transaction and the registry's update to `pending` (03-deletion «删除登记：恢复备份不让删除复活»:
+// transaction and the registry's update to `pending` (03-deletion «The deletion register: restoring a backup does not bring deletions back»:
 // the registry `intent` first, then the tenant's transaction, then `pending`). Run by
 // ../local-deletion-registry.test.ts as `node … <home> <source ID>`: it prints `ready` when the
 // confirmation's transaction has committed and the registry's `pending` write is about to happen,

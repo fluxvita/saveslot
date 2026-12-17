@@ -1,5 +1,5 @@
 // Files in the data directory that belong to no relation (02-architecture §8 «本机模式崩溃或写满
-// 留下的文件», «空间»; 06-cli §3 step 7): found at each open of the storage and written to
+// 留下的文件», «Space»; 06-cli §3 step 7): found at each open of the storage and written to
 // run/stray-files.json; the upgrade's own room leaves them out, and a space check that fails with
 // them there names them; `saveslot doctor` reports them from that file, with the way to reclaim
 // them past 1% of the data directory or after a failure for want of space.

@@ -1,6 +1,6 @@
 // compileChange: a draft that changes an existing slot — the matching of tables and fields, the
 // changes it classifies and their policy class, the definition of the next version, the errors and
-// their order (03-data-model/07-schema-evolution.md «schema 文档格式», «改动分类与迁移手段»;
+// their order (03-data-model/07-schema-evolution.md «Schema document format», «Kinds of change and means of migration»;
 // 04-contract «schema_draft»). Fictional names, the ledger of ./documents.fixture.ts as version 1.
 
 import type {
@@ -307,7 +307,7 @@ describe("changes that touch the catalog only", () => {
     expect(codes(loosened)).toEqual(["loosen_constraint"]);
     expect(table(loosened, "expenses")?.fields[2]).toMatchObject({ min: "5", max: "200" });
     expect(codes(draft((f) => (f.min = 5)))).toEqual(["loosen_constraint"]);
-    // One bound looser and the other tighter is both; a tighter one is checked (07 «收紧约束»).
+    // One bound looser and the other tighter is both; a tighter one is checked (07 «Tightening a constraint»).
     const both = ok(
       draft((f) => {
         f.min = 5;
@@ -523,7 +523,7 @@ describe("the definition of the next version", () => {
   });
 });
 
-describe("changes that rebuild a table (08 «物理做法»; 07 «改动分类与迁移手段»)", () => {
+describe("changes that rebuild a table (08 «The physical approach»; 07 «Kinds of change and means of migration»)", () => {
   beforeAll(() => loadRsql());
   const on = (f: (e: Doc) => void, o: Partial<Omit<CompileChangeInput, "document">> = {}) =>
     run(
@@ -691,7 +691,7 @@ describe("changes that rebuild a table (08 «物理做法»; 07 «改动分类�
     expect(field(w, "f3")).toMatchObject({ backfill: { const: { value: "5", unit: "CNY" } } });
   });
 
-  describe("a bound across a change of unit or precision: compared as the new unit has it (07 «收紧约束»)", () => {
+  describe("a bound across a change of unit or precision: compared as the new unit has it (07 «Tightening a constraint»)", () => {
     /** Version 1 with field f4 a quantity as given; a draft changing it. */
     const across = (f4: Doc, change: (f: Doc) => void) => {
       const d = ledger();
@@ -830,7 +830,7 @@ describe("changes that rebuild a table (08 «物理做法»; 07 «改动分类�
 });
 
 /**
- * A change the first version does not take (07 «确定性转换怎么重放»: they need a `migrate`): what,
+ * A change the first version does not take (07 «How deterministic conversions are replayed»: they need a `migrate`): what,
  * where, and the reason (`table_written`: allowed on a table never written; none: on no table).
  */
 const later = (r: CompileChangeResult) => {
@@ -879,7 +879,7 @@ describe("on a table written: a type or dimension changed, a migrate, a backfill
   });
 });
 
-describe("on a table never written: a type or dimension changed compiles as metadata (07 «从未被写入的表上改结构»)", () => {
+describe("on a table never written: a type or dimension changed compiles as metadata (07 «Restructuring a table that was never written»)", () => {
   const expenses = (r: CompileChangeResult) => table(r, "expenses") as unknown as Doc;
   const on = (f: (e: Doc) => void, o: Parameters<typeof run>[1] = {}) =>
     run(
@@ -1058,7 +1058,7 @@ describe("on a table never written: a type or dimension changed compiles as meta
   });
 });
 
-describe("on a table never written: its time type, granularity and entity key (07 «从未被写入的表上改结构»)", () => {
+describe("on a table never written: its time type, granularity and entity key (07 «Restructuring a table that was never written»)", () => {
   const byName = (name: string) => v1().tables.find((t) => t.name === name) as CompiledBaseTable;
   /** The record of a change compiled as on a table never written, `auto` as given. */
   const restructured = (target: ChangeTarget, change: string, auto = false) => ({
@@ -1150,7 +1150,7 @@ describe("on a table never written: its time type, granularity and entity key (0
     });
   });
 
-  it("the entity key: taken away, changed; a new physical table though its shape is the same (08 «物理做法»)", () => {
+  it("the entity key: taken away, changed; a new physical table though its shape is the same (08 «The physical approach»)", () => {
     const accounts = byName("accounts");
     const gone = ok(
       run(
@@ -1524,7 +1524,7 @@ describe("on a table never written: a field to or from ref, or its target (chang
     });
   });
 
-  it("the referrer changed in the same draft as the table it points at (07 «依赖方»)", () => {
+  it("the referrer changed in the same draft as the table it points at (07 «Dependent side»)", () => {
     const draft = listing(["expenses", "accounts"], (d) => {
       d.tables[0].fields[8].ref.target = "row";
       d.tables[1].time = { type: "none" };
@@ -1553,7 +1553,7 @@ describe("on a table never written: a field to or from ref, or its target (chang
   });
 });
 
-describe("the external key (07 «来源键»)", () => {
+describe("the external key (07 «External key»)", () => {
   /** Version 1 with settings keyed by `key`. */
   const keyed = () => {
     const d = ledger();
@@ -1711,7 +1711,7 @@ describe("what is not compiled yet is named by its change code", () => {
       x.tables[0].fields[3].unit = unit;
       return run(x, { current: start.compiled });
     };
-    // The same dimension compiles: converted from the old unit, with no migrate (07 «确定性转换怎么重放»).
+    // The same dimension compiles: converted from the old unit, with no migrate (07 «How deterministic conversions are replayed»).
     const same = ok(draft("mi"));
     expect(same.changes).toEqual([
       expect.objectContaining({ target: { table: "t1", field: "f4" }, change: "change_unit" }),
@@ -2245,7 +2245,7 @@ describe("findings between two tables, and what a drop list names", () => {
       });
     });
 
-    it("a table never written: a field its rule reads changes type, the rule compiled again (07 «依赖方»)", () => {
+    it("a table never written: a field its rule reads changes type, the rule compiled again (07 «Dependent side»)", () => {
       const withRule = withTotals();
       const doc = documentOf(withRule, 1, (id) => texts.get(id));
       doc["tables"] = (doc["tables"] as Doc[]).filter((t) => t.name === "settings");
@@ -2467,7 +2467,7 @@ describe("findings between two tables, and what a drop list names", () => {
   });
 });
 
-describe("derived tables on a slot with data (06-derived «schema 切换时怎么填»)", () => {
+describe("derived tables on a slot with data (06-derived «How they are filled at a schema switch»)", () => {
   beforeAll(() => loadRsql());
   const BY_DAY = "SELECT date AS d, sum(pieces) AS n FROM expenses GROUP BY date";
   const derived = (name: string, sql: string) => ({

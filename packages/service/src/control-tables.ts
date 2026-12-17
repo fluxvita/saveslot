@@ -1,5 +1,5 @@
 // The control database's groups of tables, each with a format of its own in `control_meta`,
-// checked and upgraded the one way (02-architecture §8 «控制面库的升级»): the control plane's, the
+// checked and upgraded the one way (02-architecture §8 «The control database's upgrade»): the control plane's, the
 // authorization server's, the local accounts', the external login's and the web viewer's. A group
 // a deployment has not made (no format recorded) is left out; one of a format this version does not
 // know refuses everything before anything is changed, and so does a group this version does not

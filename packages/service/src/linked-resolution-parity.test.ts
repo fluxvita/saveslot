@@ -1,5 +1,5 @@
 // The conformance kit holds a provider's resolution to the rules the kernel compiles one by
-// (02-architecture «外部只读表的提供方», the interface): the kit restates them, as the contract package
+// (02-architecture «The provider of linked tables», the interface): the kit restates them, as the contract package
 // may import only contract-core. Here, where both are reachable, the two are given the same cases
 // and must give the same verdict on each: the same problem, or none.
 

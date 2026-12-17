@@ -145,7 +145,7 @@ const NO_SLOTS_LINES: readonly string[] = [
 
 /**
  * Splits a live server `instructions` string into its static guidance prefix and the trailing
- * per-user slot list (05-surfaces §9 «slot 清单»).
+ * per-user slot list (05-surfaces §9 «Slot list»).
  */
 export function splitServerInstructions(instructions: string): {
   readonly staticGuidance: string;

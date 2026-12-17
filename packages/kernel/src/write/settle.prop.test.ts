@@ -1,4 +1,4 @@
-// apply's `settle` against judge's view and the reference evaluator (02-architecture §11 «测试矩阵»):
+// apply's `settle` against judge's view and the reference evaluator (02-architecture §11 «The test matrix»):
 // three implementations of "which item is in effect at a point" held together. Each step of the
 // judged scenarios is settled from the items in effect after it (with their registrations), and
 // must give the values, the items giving them, the gaps and the existence that judge's `view` and
@@ -158,7 +158,7 @@ describe.each(both)("%s table", (_, schema, isState) => {
             const nowCells = cellKeys(settled);
             if (prevCells !== undefined) {
               // A new version is a cell this step opens (04-contract §2 `ver`; 02-architecture §8
-              // «版本表»): `ver` is the latest `rec_from` among the open cells.
+              // «version table»): `ver` is the latest `rec_from` among the open cells.
               const before = prevCells;
               expect({
                 step: n,

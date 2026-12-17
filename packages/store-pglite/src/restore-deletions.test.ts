@@ -1,5 +1,5 @@
-// The restore flow's step 4 on a real store and a file anchor (03-deletion «恢复流程里以登记为准，补日志»,
-// «恢复时不在日志里»; 02-architecture §8): the registry kept by the live tenant, and the tenant's
+// The restore flow's step 4 on a real store and a file anchor (03-deletion «In the restore procedure the register is authoritative and fills in the log»,
+// «Absent at restore»; 02-architecture §8): the registry kept by the live tenant, and the tenant's
 // database put back from a backup, made here by copying the live log up to the backup's end into
 // a second store and applying it. Each row of the restore table this version does, re-entry, and
 // a second restore. Fictional names.
@@ -417,7 +417,7 @@ describe("a confirmation the backup lacks", () => {
   );
 });
 
-describe("nothing of the deletion in the backup (03-deletion «恢复时不在日志里»)", () => {
+describe("nothing of the deletion in the backup (03-deletion «Absent at restore»)", () => {
   it.each(["pending", "intent", "cancelled"] as const)(
     "registry %s: no event; the entry takes the mark of this restore, and the next opening is quiet",
     async (state) => {

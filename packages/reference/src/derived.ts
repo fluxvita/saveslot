@@ -1,5 +1,5 @@
 // Derived tables in the reference evaluator, for privacy deletion (03-data-model/03-deletion
-// «由源数据派生出的内容», the row on group keys: "参考求值器照这一行实现"; 09-event-format §5.7
+// «Content derived from source data», the row on group keys: "参考求值器照这一行实现"; 09-event-format §5.7
 // `write.derived`). Three pure functions, each written from the specification's text, not from the
 // kernel's code:
 //
@@ -165,7 +165,7 @@ export interface DerivedWritten {
 
 /**
  * The derived blocks a deletion lists, as `<seq> <path>`, read off 09 §5.7 and 03-deletion
- * «由源数据派生出的内容» sentence by sentence:
+ * «Content derived from source data» sentence by sentence:
  *
  * - `checksum`: "读集里有贡献被删除时列入" (§5.7 `checksum`): the write read, on a table in `reads`
  *   at or before `read_pos`, a contribution taken away;

@@ -1,4 +1,4 @@
-// Reference evaluator for replay, revert and privacy deletion (02-architecture §11 «测试矩阵»).
+// Reference evaluator for replay, revert and privacy deletion (02-architecture §11 «The test matrix»).
 // A test oracle only: it must not depend on the kernel's judging code.
 
 export * from "./derived.ts";

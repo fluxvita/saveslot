@@ -1,5 +1,5 @@
 // Import into an empty tenant, the steps into the staging storage, on storage (02-architecture §8
-// «格式版本、导出、导入与恢复» steps ① and ②; 09-event-format §3.3, §8): a file written from a
+// «Format versions, export, import and restore» steps ① and ②; 09-event-format §3.3, §8): a file written from a
 // stored log is checked and replayed into an empty storage, which then holds the same log byte for
 // byte and the same materialized state; a file apply cannot replay is refused as `replay_failed`;
 // each block lands in its state. Runs on each backend. Fictional IDs and data.

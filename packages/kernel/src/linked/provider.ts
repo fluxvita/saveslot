@@ -4,7 +4,7 @@
 // implementation; a deployment gives one by name (`LinkedProviders`), or none.
 //
 // The kernel reads no clock (K7): an answer is awaited as it comes. Bounding how long that takes
-// (5 s at first, 08-open-questions «接口的数值与细则») is the implementation's, which answers
+// (5 s at first, 08-open-questions «Numeric values and details of the interfaces») is the implementation's, which answers
 // `unreachable` once it has waited that long.
 
 import type { FieldType, PrincipalId, TenantId } from "@fluxvita/saveslot-contract-core";
@@ -73,7 +73,7 @@ export interface LinkedUnsupported {
 }
 
 /**
- * The provider refused the deployment's key: its configuration, not the caller's (02 «服务间凭证»).
+ * The provider refused the deployment's key: its configuration, not the caller's (02 «The credential between the services»).
  * A provider client says so by this answer, never by throwing: anything thrown is the provider's
  * defect (`provider_error`).
  */
@@ -106,7 +106,7 @@ export interface LinkedFiltered {
 
 /**
  * A provider's answer to a read, in the structure version recorded at resolve (linked-tables
- * decision §3 «读时按登记的结构版本»):
+ * decision §3 «Reading by the structure version recorded»):
  * - `rows`: in that version, with what was filtered out for the caller, and whether it was cut;
  * - `structure_unavailable`: that version can no longer be served; the provider's current one;
  * - `target_not_found`: the target is gone (the channel disconnected, say): not retryable;
@@ -151,7 +151,7 @@ export interface LinkedChannelTable extends LinkedResolution {
 }
 
 /**
- * What the provider tells of one target for `catalog` (02 «调用与形状», `catalog`): hints, not data,
+ * What the provider tells of one target for `catalog` (02 «Calls and shapes», `catalog`): hints, not data,
  * possibly from its short-lived cache; or that it cannot tell them now (a target it does not have
  * among them).
  */

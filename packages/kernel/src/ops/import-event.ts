@@ -1,11 +1,11 @@
-// The import's event (docs/zh-CN/spec/02-architecture.md §8 «格式版本、导出、导入与恢复» step ③;
+// The import's event (docs/zh-CN/spec/02-architecture.md §8 «Format versions, export, import and restore» step ③;
 // 09-event-format §5.2 `tenant.imported`): appended at the end of the imported log in the staging
 // storage, after the last imported event, and applied in the same transaction.
 //
 // Its actor is the importing user, whom it registers; it carries no `ctx`, `task` or request key.
 // A new node ID names the events after it (§2.2); the restore count is the export's plus one, so
 // item versions and `ver`s given out before the import are told apart (03-data-model/03-deletion.md
-// «恢复次数»); `imported_upto` is the last imported event, the import point. The manifest is outside
+// «Restore count»); `imported_upto` is the last imported event, the import point. The manifest is outside
 // input: its restore count must be a non-negative integer below 2^31 − 1 (the count plus one is
 // stored as a 32-bit integer) and equal to the imported log's own current restore count, or the
 // manifest does not describe the log it came with and nothing is appended. The import ID is not
@@ -13,7 +13,7 @@
 //
 // Then, for each deletion the file holds as placeholders (`placeholders`, ascending), its tombstone
 // (`deletion.executed`, trigger `import`, reason `import_placeholder`; 09-event-format §5.2,
-// 03-deletion «删除之后»), placed after the event: the deletion is carried out at the target, its
+// 03-deletion «After deletion»), placed after the event: the deletion is carried out at the target, its
 // content never having come, and cannot be cancelled there. Which deletions are placeholders is
 // judged by the file's blocks (09 §5.2, `ExportFileReader`), not by the manifest's
 // `pending_deletions`: segments may differ (§8), and the manifest is under no checksum. A file that
@@ -86,7 +86,7 @@ export class ImportEventError extends Error {
  * The staging log must end where the manifest says (`upto`, its header hashing to `upto_hash`),
  * whatever its last event is: an export of a tenant that was imported may end in that import's
  * event. Anything else is `internal`, nothing appended: step ③ runs once on a staging storage of
- * its own (§8 «重入»: a crash before ⑤ discards it, after ⑤ only ⑥ runs).
+ * its own (§8 «Re-entry»: a crash before ⑤ discards it, after ⑤ only ⑥ runs).
  */
 export async function appendImportEvent(
   staging: TenantStore,
@@ -133,7 +133,7 @@ export async function appendImportEvent(
     // source. A whole slot's is refused.
     const held: { seq: Seq; id: string }[] = [];
     for (const placeholder of [...(o.placeholders ?? [])].sort((x, y) => x - y)) {
-      // A whole slot's confirmation names its `upto` (09 §5.9 «整个 slot 的删除»); its slot's events
+      // A whole slot's confirmation names its `upto` (09 §5.9 «Deleting a whole slot»); its slot's events
       // are not applied at import, so the deletions table does not hold it.
       const target = (
         await tx.query<{ body: string | null }>(

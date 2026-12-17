@@ -1,6 +1,6 @@
 // A derived table's rule changed on a slot with data (03-data-model/06-derived.md «schema
-// 切换时怎么填», «规则变了时»; 09-event-format.md §4.5, §5.5, §5.7; 07-schema-evolution.md
-// `change_rule`, «依赖方»): the change waits for confirmation (`change_rule`); confirmed, the switch
+// 切换时怎么填», «When the rule changes»; 09-event-format.md §4.5, §5.5, §5.7; 07-schema-evolution.md
+// `change_rule`, «Dependent side»): the change waits for confirmation (`change_rule`); confirmed, the switch
 // fills the table under the new rule in its own operation, one `write.derived` per group right
 // after `schema.switched`, each with its `key`; a group whose key the table held a mapping for
 // before the switch keeps its `partition_id`, every other gets a new one, and a group the new rule

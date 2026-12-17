@@ -1,4 +1,4 @@
-// The audience of a token issued by an authorization (docs/zh-CN/spec/05-surfaces.md §15 «远程授权»;
+// The audience of a token issued by an authorization (docs/zh-CN/spec/05-surfaces.md §15 «Remote authorization»;
 // RFC 8707): it is good only for the address it was issued for, the external address configured
 // then. Checked once a credential is found and not expired, before its tenant is opened. A grant
 // voided is no grant: a token of it that a write in flight let through is refused here.

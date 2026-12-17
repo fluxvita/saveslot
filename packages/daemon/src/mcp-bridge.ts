@@ -1,4 +1,4 @@
-// `saveslot mcp`: the stdio bridge an MCP host starts (docs/zh-CN/spec/06-cli.md §2 «谁用、做什么»,
+// `saveslot mcp`: the stdio bridge an MCP host starts (docs/zh-CN/spec/06-cli.md §2 «Who uses it and for what»,
 // §3 step 3, §4.1, §8.1; 05-surfaces §11). It forwards each JSON-RPC message the host writes on
 // stdin to the local service's `/mcp` (Streamable HTTP, stateless) and writes what comes back to
 // stdout, one message per line. The MCP adapter lives in the service; the bridge does not

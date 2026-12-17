@@ -1,5 +1,5 @@
 // Writing a ref field: the target as the write finds it (03-data-model/04-write-and-read.md
-// «引用字段», «写入 ref 字段时»; «判定顺序» step 5, the checks on the current state).
+// «Reference fields», «When a ref field is written»; «The order of judgement» step 5, the checks on the current state).
 //
 // Only what the operation gives and takes effect is checked: every applied item giving a ref field
 // a value, written directly or written back by a revert (`undo`, `take_previous`, a confirmed undo),
@@ -125,14 +125,14 @@ async function targetProblem(
   const known = c.known(id);
   const stored = known === undefined ? await storedTarget(tx, c, id) : undefined;
   const table = known?.table ?? stored?.table;
-  // Not visible is answered as not there (04-contract «不存在与不可见报同一个错误»): a target in a
+  // Not visible is answered as not there (04-contract «Nonexistent and invisible report the same error»): a target in a
   // table out of range, as one that does not exist.
   if (table === undefined || !c.visible(table)) return "ref_not_found";
   if (table !== named) return "ref_wrong_table";
   const state = known?.state ?? stored?.state;
   if (state === undefined) return "ref_not_found";
   if (state.isState) {
-    // An entity with no value over any stretch is not there (05-time «无值区间»).
+    // An entity with no value over any stretch is not there (05-time «Intervals without a value»).
     return state.pieces().some((p) => state.hasValue(p, c.at)) ? undefined : "ref_not_found";
   }
   return state.revoked(c.at) ? "ref_not_found" : undefined;

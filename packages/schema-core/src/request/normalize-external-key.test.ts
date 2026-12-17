@@ -1,4 +1,4 @@
-// normalizeWrite on `external_key` (03-data-model/04-write-and-read «按来源键写入», «给没有来源键的行补
+// normalizeWrite on `external_key` (03-data-model/04-write-and-read «Writing by external key», «给没有来源键的行补
 // 键»; 04-contract §5.1): an op by key and a key added to a row, read and normalized at step 1, and
 // each refusal with its code, reason and path. Locating, the key index and the three-way comparison
 // are the write pipeline's; a key field in an update by `row` is checked there against the row.

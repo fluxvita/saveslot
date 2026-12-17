@@ -1,5 +1,5 @@
 // Built from shared/contract-values/units.ts by scripts/shared-sources.ts: edit that file, not this copy.
-// The unit vocabulary `units@1` (docs/zh-CN/spec/03-data-model/10-types-and-units.md «单位词表»):
+// The unit vocabulary `units@1` (docs/zh-CN/spec/03-data-model/10-types-and-units.md «Unit vocabulary»):
 // a fixed list of codes, each with its dimension and its factor to the dimension's base unit.
 // Currencies and temperatures are each a dimension of their own and have no factor.
 
@@ -61,7 +61,7 @@ export function unitCodes(): readonly string[] {
   return [...UNITS.keys()];
 }
 
-/** The default scale of a quantity field in `unit` (10 «精度与舍入»): a currency's minor unit, else 6. */
+/** The default scale of a quantity field in `unit` (10 «Precision and rounding»): a currency's minor unit, else 6. */
 export function defaultScale(unit: Unit): number {
   return unit.dimension.startsWith("currency:") ? (CURRENCY_MINOR_UNITS[unit.code] ?? 6) : 6;
 }

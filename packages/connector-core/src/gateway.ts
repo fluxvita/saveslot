@@ -308,7 +308,7 @@ function checkTables(tables: unknown): TableDocument[] {
 
 /**
  * A draft on a layout made. It lists the tables it adds or changes, each whole; a table it does not
- * list stays as it is (07-schema-evolution «schema 文档格式»). A table listed that the layout has
+ * list stays as it is (07-schema-evolution «Schema document format»). A table listed that the layout has
  * must be as the layout has it, with optional fields added; a table it does not have is added.
  * Nothing else is taken: a field or table dropped or renamed, a type, unit, key or time changed, a
  * required field added, all `not_in_this_version`, and the layout stays as it was.

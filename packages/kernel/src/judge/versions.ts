@@ -5,7 +5,7 @@
 //
 // A step gives a new version exactly when it opens a cell in the row's version table: a value, or
 // where a value comes from, that the cells did not hold before (04-contract §2 `ver`;
-// 02-architecture §8 «版本表»). A step that only closes cells gives none: on a state table, a
+// 02-architecture §8 «version table»). A step that only closes cells gives none: on a state table, a
 // take_previous taking a stretch back to no item, where neither a no-value item nor a revoke
 // explains it, leaves no cell there. Whether the step's record has an item in effect does not
 // decide it: an undo writing back what an earlier undo already wrote back has one, and leaves every
@@ -40,7 +40,7 @@ const covers = (valid: readonly Piece[], s: Piece) =>
   );
 
 /**
- * A state table's cells as the version table settles them (02-architecture §8 «版本表»; matching
+ * A state table's cells as the version table settles them (02-architecture §8 «version table»; matching
  * apply/settle.ts): where the entity has a value, every field has a cell (its value and giver, or
  * empty with its no-value giver or none); where it has none, only the fields defining "has a value"
  * count — a no-value item emptying one gives that field a no-value cell, and the latest revoke

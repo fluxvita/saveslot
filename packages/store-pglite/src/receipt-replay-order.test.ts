@@ -1,4 +1,4 @@
-// A replayed receipt gives what the first one gave, in the same order (04-contract §14 «重放返回什么»):
+// A replayed receipt gives what the first one gave, in the same order (04-contract §14 «What a replay returns»):
 // both are rebuilt from the log (kernel write/receipt.ts `readReceipt`), and a receipt's objects
 // take their key order from the order its operation's blocks are read in, so that read is ordered
 // by sequence number and path (write/reads.ts `BLOCKS_OF_EVENTS_SQL`), as the log's own read is.

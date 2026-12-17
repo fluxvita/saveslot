@@ -207,7 +207,7 @@ describe("an operation's effect, beside its result", () => {
   );
 });
 
-// Writes by external key (03-data-model «按来源键写入»): a value the user changed and then the source
+// Writes by external key (03-data-model «Writing by external key»): a value the user changed and then the source
 // changed again is a candidate (a pending write, a conflict item); the same values sent again
 // change nothing and append nothing. The item resolved by taking the candidate triggers a write.
 describe("by external key: a pending write, a write that appends nothing, a resolution and its repeat", () => {

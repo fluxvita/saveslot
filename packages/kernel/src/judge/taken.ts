@@ -1,13 +1,13 @@
 // What deleted source data take away (docs/zh-CN/spec/03-data-model/03-deletion.md «来源：值来源与
-// 操作来源», «区间参数»; 09-event-format §5.7 `sources/<f>/<k>`, `valid_sources`): the (event,
+// 操作来源», «Interval parameters»; 09-event-format §5.7 `sources/<f>/<k>`, `valid_sources`): the (event,
 // target) contributions a privacy deletion of some `source.recorded` events removes.
 //
 // - A field's contribution goes when any of its value sources is deleted: one write's sources of
-//   one field are needed together (03-deletion «同一次写入里一个字段引用多段证据是"且"»). Only direct sources
+//   one field are needed together (03-deletion «When one field of one write cites several pieces of evidence it is "and"»). Only direct sources
 //   count; a value carried from another contribution goes, or not, in the replay, by what it
 //   carries.
 // - Every target of a write or revoke goes when any source of its interval (`valid_sources`) is
-//   deleted (03-deletion «来源：值来源与操作来源»: "When the source of the interval is deleted,
+//   deleted (03-deletion «Provenance: value source and operation source»: "When the source of the interval is deleted,
 //   this write has no contribution on that entity as a whole"): a revoke over an interval has its
 //   interval as its only content.
 // - Operation sources (`op_sources`) take nothing away: they only satisfy K4 and the audit.

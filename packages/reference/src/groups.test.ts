@@ -1,4 +1,4 @@
-// Conflict groups (09-references-conflict-sync «冲突单元», «组值»; conflict criterion ⑤): the
+// Conflict groups (09-references-conflict-sync «Conflict unit», «Group value»; conflict criterion ⑤): the
 // fields of a group are judged together for conflicts; the same-value step stays field by field.
 
 import type { BizPoint } from "@fluxvita/saveslot-contract-core";
@@ -104,9 +104,9 @@ describe("a corroboration's changed part on a group in conflict (a property coun
   // f2 = 9 from 10-01 on. #31 changes f2 to 1 from 11-03 on and #41 f3 to 1 on [11-01, 11-03), both
   // after V. #51, seen V, writes f2 = 9 with evidence and f3 = m from 11-01 to the next change. f2
   // is the same as in V over its seen interval [11-01, ∞): a corroboration where the current value
-  // is still 9, and the part #31 changed, [11-03, ∞), is judged as a write (05-time «用同样的值写»).
+  // is still 9, and the part #31 changed, [11-03, ∞), is judged as a write (05-time «Writing with the same value»).
   // The group conflicts with #41, so every part of #51 judged on it is a candidate over its seen
-  // interval (09-references «冲突判据» ⑤, «所见区间»), the changed part of f2 included. Merged, f2's
+  // interval (09-references «Conflict criteria» ⑤, «The interval seen»), the changed part of f2 included. Merged, f2's
   // interval would be resolved on the current state, [11-01, 11-03), and have no changed part.
   const next = (
     op: number,

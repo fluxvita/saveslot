@@ -6,19 +6,19 @@
 // The same structure also holds a `sql` query (S): the forms only S admits are the `param`, `sublink`
 // and `win` expressions and the `Query` tree below; a derived rule's `RuleStatement` keeps its
 // one-table shape. `zoned_cmp` and `at_call` are never parsed: the analysis of a `sql` query puts
-// them in the place of what it reads as another form (11 «时间»).
+// them in the place of what it reads as another form (11 «Time»).
 //
 // `loc` is a byte offset into the text the rule was parsed from (for line numbers).
 
 export type Loc = number;
 
-/** A cast target (11 «类型转换»); `numeric` may carry precision and scale. */
+/** A cast target (11 «Type conversions»); `numeric` may carry precision and scale. */
 export type CastTarget =
   | { readonly t: "numeric"; readonly precision?: number; readonly scale?: number }
   | { readonly t: "bigint" }
   | { readonly t: "date" }
   | { readonly t: "timestamp" }
-  /** `INTERVAL '…'` and casts of a string constant to interval (S only, 11 «类型»). */
+  /** `INTERVAL '…'` and casts of a string constant to interval (S only, 11 «Types»). */
   | { readonly t: "interval" };
 
 export type BoolTest =
@@ -127,7 +127,7 @@ export type Expr =
     }
   /**
    * A zoned date-time column compared with a value the call fixes (S, made by the analysis in place
-   * of the comparison the caller wrote; 11 «时间»): a date stands for the start of that day in the
+   * of the comparison the caller wrote; 11 «Time»): a date stands for the start of that day in the
    * column's slot time zone, a local date-time for that wall-clock time there. The instants are
    * worked out by saveslot when the query is rewritten (./sql-rewrite.ts), never in the database.
    */
@@ -260,7 +260,7 @@ export interface StarTarget {
 
 export type SelectItem = Target | StarTarget;
 
-/** The operand of `FOR VALID_TIME`: a value fixed for the call (11 «时间»), plus whole days. */
+/** The operand of `FOR VALID_TIME`: a value fixed for the call (11 «Time»), plus whole days. */
 export interface TimeOperand {
   readonly base:
     | { readonly k: "param"; readonly n: number }

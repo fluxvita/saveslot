@@ -1,5 +1,5 @@
 // Write requests: checking and normalizing before anything depends on the tenant's state
-// (docs/zh-CN/spec/03-data-model/04-write-and-read.md «判定顺序» step 1).
+// (docs/zh-CN/spec/03-data-model/04-write-and-read.md «The order of judgement» step 1).
 
 // Names, values, business time and the write request's checks are schema-core's, which callers
 // outside the kernel share.

@@ -1,4 +1,4 @@
-// Derived rules' bound text run on PGlite (03-data-model/11-restricted-sql.md «类型», «确定性»): the
+// Derived rules' bound text run on PGlite (03-data-model/11-restricted-sql.md «Types», «Determinism»): the
 // compiler's types are the types PostgreSQL gives. For every generated rule of this version's
 // subset that compiles, its ID-bound text (09-event-format §7 `rule.sql`) is executed against tables
 // laid out by the fields' physical column types:
@@ -8,7 +8,7 @@
 //    inferred (integer → int8, decimal and quantity → numeric, date, text for text, enum and ref,
 //    boolean);
 // 2. on rows holding edge values (NULLs, 64-bit extremes, empty and non-ASCII text, far dates), it
-//    evaluates without error, except the evaluation errors 11 «确定性» 6 names as data-dependent:
+//    evaluates without error, except the evaluation errors 11 «Determinism» 6 names as data-dependent:
 //    division by zero (rewritten to NULL with the physical text, not done here), 64-bit and numeric
 //    overflow, a date out of range.
 //
@@ -62,7 +62,7 @@ const OID: Readonly<Record<string, number>> = {
   boolean: 16,
 };
 
-/** Data-dependent evaluation errors (11 «确定性» 6): division by zero, overflow, a date out of range. */
+/** Data-dependent evaluation errors (11 «Determinism» 6): division by zero, overflow, a date out of range. */
 const DATA_ERRORS = new Set(["22012", "22003", "22008"]);
 
 const runs = TABLES.find((t) => t.id === "t1") as (typeof TABLES)[number];

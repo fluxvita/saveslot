@@ -1,4 +1,4 @@
-// The channel management operations (linked-tables decision §4; 04-contract «管理类操作», its
+// The channel management operations (linked-tables decision §4; 04-contract «Administrative operations», its
 // rows `channels.list` and `channels.tables`): the account's channels, and a channel's tables with the `target` to add each
 // as a linked table, from the provider of linked tables. They manage, they read no data. A user
 // session or a connection whose range is every slot, with saveslot.read: a connection with a
@@ -36,7 +36,7 @@ function providerOf(t: ServedTenant, ctx: OpsContext): LinkedProvider {
 
 /**
  * A call of the provider's: anything it throws is its defect, and nothing of it travels on (02
- * «提供方给回的东西内核用不了»): `provider_error`, with the kernel's fixed message.
+ * «What a provider gives back that the kernel cannot use»): `provider_error`, with the kernel's fixed message.
  */
 async function asked<A>(call: () => Promise<A>): Promise<A> {
   try {
@@ -55,7 +55,7 @@ function refusal(
     | { readonly outcome: "answer_shape" },
 ): never {
   // The deployment's key refused, or an answer not of the interface's shape: the deployment's or
-  // the provider's defect, `internal` with the problem in the service log (02 «服务间凭证»).
+  // the provider's defect, `internal` with the problem in the service log (02 «The credential between the services»).
   if (a.outcome === "key_refused" || a.outcome === "answer_shape")
     throw new LinkedResolutionMalformed(a.outcome);
   if (a.outcome === "unreachable")
@@ -97,7 +97,7 @@ function tableOut(
 ) {
   return {
     ...x,
-    // Ready made: a draft's linked table copies it as its `link` (04-contract «管理类操作»).
+    // Ready made: a draft's linked table copies it as its `link` (04-contract «Administrative operations»).
     link: { provider: PROVIDER, target: x.target },
     registered: registered
       .filter((r) => r.provider === PROVIDER && r.target === x.target)

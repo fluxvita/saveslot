@@ -1,5 +1,5 @@
 // The values a `sql` call works out for the date forms it reads (03-data-model/11-restricted-sql.md
-// «时间»), with saveslot's own time zone arithmetic (../time/zone.ts): the start of a day in a
+// «Time»), with saveslot's own time zone arithmetic (../time/zone.ts): the start of a day in a
 // zone, a local date-time there, saveslot_now() moved by calendar days. In America/New_York, whose
 // clocks change at 02:00 local time: 2026-03-08 has 23 hours, 2026-11-01 has 25. Cases taken over
 // from a reference implementation of the same issue, written to the rules this version keeps.

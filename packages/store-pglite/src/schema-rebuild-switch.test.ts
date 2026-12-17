@@ -1,5 +1,5 @@
 // A `schema.switched` that rebuilds tables, applied on a log the write path makes (09-event-format
-// §5.5; 03-data-model/08-schema-migration «物理做法»; 07-schema-evolution «确定性转换怎么重放»;
+// §5.5; 03-data-model/08-schema-migration «The physical approach»; 07-schema-evolution «How deterministic conversions are replayed»;
 // the decision record schema-change-p4.md §2). Confirming such a draft is not open yet, so the
 // switch is appended to the log as a migration would write it. Fixed cases: a unit changed, a field
 // dropped and one added on an event-less table; a precision lowered and a required field added with
@@ -1354,7 +1354,7 @@ describe("a switch rebuilding tables", () => {
         },
         2,
       );
-      // It erases the change point at 11-15: high impact ① (04-write-and-read «撤回某次写入（undo）»),
+      // It erases the change point at 11-15: high impact ① (04-write-and-read «Undoing a write (undo)»),
       // proposing the constant back.
       expect(un.ops[0].fields.owner[0]).toMatchObject({ result: "awaiting", after: "me" });
       const item = un.pending[0].id as string;
@@ -1432,7 +1432,7 @@ describe("a switch rebuilding tables", () => {
         2,
       );
       // The stretch exists (the dropped field kept it): the write does not fill a stretch without a
-      // value (05-time «无值区间»), as apply sees it too.
+      // value (05-time «Intervals without a value»), as apply sees it too.
       expect(r.ops[0].fields.a[0].result).toBe("applied");
       expect(r.ops[0].resolved.a).not.toHaveProperty("filled");
       await replaysTheSame();
@@ -2057,7 +2057,7 @@ async function switchedTo2(
   return { h, sw };
 }
 
-describe("history across a rebuilding switch: in the current version (05-time «返回契约»)", () => {
+describe("history across a rebuilding switch: in the current version (05-time «The return contract»)", () => {
   it(
     "timeline: each entry's values in the current version, a dropped field left out and marked",
     async () => {

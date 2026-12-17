@@ -1,5 +1,5 @@
 // Which fields of a target differ between two states, and how (docs/zh-CN/spec/03-data-model/
-// 02-integrity-and-records.md «写入的前提 · 检测», the same-value criterion).
+// 02-integrity-and-records.md «The premises of a write · Detection», the same-value criterion).
 
 import type { FieldId, FieldValue } from "@fluxvita/saveslot-contract-core";
 import { sameValue } from "./same-value.ts";

@@ -1016,7 +1016,7 @@ describe("saveslot deletion --help", () => {
   });
 });
 
-// The same commands with a server profile (06-cli §3.2 «服务器模式»): the transport is the
+// The same commands with a server profile (06-cli §3.2 «Server mode»): the transport is the
 // profile's, the requests and their bodies the same; the server's own checks (a session holding
 // saveslot.delete) are the server package's tests'.
 describe("saveslot delete with a server profile", () => {

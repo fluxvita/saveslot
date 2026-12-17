@@ -1,5 +1,5 @@
 // The front end of the read-only `sql` operation (docs/zh-CN/spec/03-data-model/11-restricted-sql.md
-// «处理步骤» 1–6, context S): the caller's text, its parameters and the slots it can see in; out come
+// «Processing steps» 1–6, context S): the caller's text, its parameters and the slots it can see in; out come
 // a typed refusal, or the query as a checked tree with names resolved, `*` expanded and the type
 // of each result column. Rewriting the tree to the physical tables, running it and the read record
 // (steps 7–9) are not here. Pure: no storage, no clock.
@@ -117,7 +117,7 @@ function scanWords(sql: string): Token[] | undefined {
 
 /**
  * One statement in the text: something besides white space and comments, and at most one `;`, at
- * its end (11 «语句形状»).
+ * its end (11 «Statement shape»).
  */
 function oneStatement(sql: string, words: readonly Token[] | undefined): void {
   const none = () => stop("not_select", undefined, "a sql query is exactly one SELECT statement");
@@ -147,7 +147,7 @@ interface Taken {
 }
 
 /**
- * `FOR VALID_TIME …` and `FOR SYSTEM_TIME` (11 «处理步骤» 2), found by the scanner outside strings
+ * `FOR VALID_TIME …` and `FOR SYSTEM_TIME` (11 «Processing steps» 2), found by the scanner outside strings
  * and comments: the first is cut out of the text (replaced by white space of the same size, line
  * breaks kept) and remembered with the table name it follows; the second is refused.
  */
@@ -328,7 +328,7 @@ interface Read {
 
 function read(sql: string): Read {
   const parser = rsqlParser();
-  // Text is well-formed Unicode: a lone surrogate would not survive printing (11 «处理步骤» 1).
+  // Text is well-formed Unicode: a lone surrogate would not survive printing (11 «Processing steps» 1).
   if (!sql.isWellFormed()) throw stop("syntax", undefined, "the text is not well-formed Unicode");
   // PostgreSQL text cannot hold NUL (the parser reads the text as a C string and would stop at it).
   const nul = sql.indexOf("\0");
@@ -443,7 +443,7 @@ function placed(sql: string, words: readonly Token[] | undefined, rs: readonly S
     .sort((a, b) => a.start - b.start);
 }
 
-/** `$1 … $n`, from `$1` on without gaps, as many as `params` has (11 «名字 · 参数»). */
+/** `$1 … $n`, from `$1` on without gaps, as many as `params` has (11 «Names · Parameters»). */
 function checkParams(used: ReadonlyMap<number, number>, given: number): number {
   const n = used.size === 0 ? 0 : Math.max(...used.keys());
   if (n > LIMITS.params) throw stop("limit", used.get(n), `a parameter above $${LIMITS.params}`);
@@ -482,7 +482,7 @@ function failure(sql: string, e: unknown): SqlOutcome {
 }
 
 /**
- * Steps 1–4 of 11 «处理步骤» alone: the text against the whitelist for S, offline (no slots, no
+ * Steps 1–4 of 11 «Processing steps» alone: the text against the whitelist for S, offline (no slots, no
  * names). The query as a tree, or the refusal. For tests of the whitelist and of printing.
  */
 export function readSql(
@@ -501,7 +501,7 @@ export function readSql(
 }
 
 /**
- * Steps 1–6 of 11 «处理步骤» for a `sql` query: the text checked against the whitelist for S, its
+ * Steps 1–6 of 11 «Processing steps» for a `sql` query: the text checked against the whitelist for S, its
  * names resolved against `slots`, its types and units checked. Throws when loadRsql() has not
  * completed; every problem of the query itself is in the result.
  */

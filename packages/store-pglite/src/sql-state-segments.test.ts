@@ -1,5 +1,5 @@
 // The segments of a state table as `sql` shows them, set against `query`, which is the reference for
-// what the table holds (11-restricted-sql.md «时间» «SQL 看到的段»): an interval with no value is never a
+// what the table holds (11-restricted-sql.md «Time» «Segments as SQL sees them»): an interval with no value is never a
 // row, and segments that were cut physically but hold the same values are one segment, with the
 // same endpoints, in both. The cases are built by hand: a revoke over an interval, and the physical
 // table cut by raw statements (a write makes cuts of its own, not ones a case can pick).

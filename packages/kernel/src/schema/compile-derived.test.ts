@@ -1,5 +1,5 @@
-// compileNewSlot with derived tables (03-data-model/07-schema-evolution.md «文档结构 · 派生表» row,
-// «例：新建 slot（v1 草稿）»; 09-event-format §7 `rule`, §5.5 `add_derived_table`; 06-derived.md):
+// compileNewSlot with derived tables (03-data-model/07-schema-evolution.md «Document structure · Derived table» row,
+// «Example: creating a slot (the v1 draft)»; 09-event-format §7 `rule`, §5.5 `add_derived_table`; 06-derived.md):
 // the compiled derived table, rule and field IDs, declarations, the warning for free-text group
 // keys, the form and rules of derived tables and their fields, refs to them, and how a rule's
 // errors come out among the document's.
@@ -16,7 +16,7 @@ const ok = (r: ReturnType<typeof compile>) => {
   return r;
 };
 
-/** 07 «例：新建 slot（v1 草稿）», whole. */
+/** 07 «Example: creating a slot (the v1 draft)», whole. */
 function health(): Doc {
   return {
     slot: "health",
@@ -217,7 +217,7 @@ describe("the compiled derived table", () => {
         description: "the x",
       },
     ]);
-    // A NULL operand leaves the scale to the declaration (10 «精度与舍入»).
+    // A NULL operand leaves the scale to the declaration (10 «Precision and rounding»).
     const scale = ok(
       compile(withRule("SELECT sum(distance + NULL) AS x FROM runs", [f("x", { scale: 3 })])),
     );

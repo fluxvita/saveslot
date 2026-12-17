@@ -1,5 +1,5 @@
 // apply of `deletion.confirmed` against judge's deletion replay (09-event-format §5.9 `apply`;
-// 03-deletion «结果怎么落进日志»): judged scenarios are written into storage as in
+// 03-deletion «How the result lands in the log»): judged scenarios are written into storage as in
 // apply-write.prop.test.ts, then one or two of the sources their writes cite are deleted. The event
 // is made as the `delete` operation will make it: what the sources take away and the positions by
 // the kernel's `delete` module, the results, restatements and first creations by judge's replay,
@@ -396,7 +396,7 @@ const OPTIONAL_GONE = {
  * A state entity on which a deletion brings a field item into effect under a revoke (#30, a
  * candidate until #20's words are deleted): every field there is given by the revoke before and
  * after, but the revoked existence cell, kept only over a field item in effect, now reaches back to
- * 11-03. Listed (09 §5.9 «列哪些», state tables); unlisted, apply stopped on the cell.
+ * 11-03. Listed (09 §5.9 «Which to list», state tables); unlisted, apply stopped on the cell.
  */
 const UNDER_REVOKE = {
   ops: [
@@ -537,7 +537,7 @@ const BACK_TO_ITS_OWN = {
  * take_previous resolves it, writing existence back. Deleting the stale write's words restates
  * the write-back as dropped and lists the row; cancelling the deletion puts the write-back back
  * without restating it (09 §5.9 rule 3 takes interval blocks), and the cancellation still lists
- * the row (09 §5.9 «列哪些»). Found by the property (seed 365570185).
+ * the row (09 §5.9 «Which to list»). Found by the property (seed 365570185).
  */
 const DROPPED_BACK = {
   ops: [
@@ -757,7 +757,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       seen.refused++;
       return;
     }
-    // A row the results do not list reads the same before and after (09 §5.9 «列哪些»).
+    // A row the results do not list reads the same before and after (09 §5.9 «Which to list»).
     if (!made.listed) {
       expect({ ops, decisions, pick, after: plain(view(made.replay.replay.state)) }).toEqual({
         ops,
@@ -786,7 +786,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     const id = isState ? ENTITY : ROW;
     // A row the results do not list keeps its cells: the deletion opens none (a restatement giving
     // the content they hold renews nothing). But for the one exception apply leaves unchecked (09
-    // §5.9 «列哪些»): an event or timeless row that exists neither before nor after (revoked, its
+    // §5.9 «Which to list»): an event or timeless row that exists neither before nor after (revoked, its
     // values kept), settled as the source table leaves it.
     const existsOnce = view(made.replay.before).exists || view(made.replay.replay.state).exists;
     if (!made.listed && (isState || existsOnce)) {

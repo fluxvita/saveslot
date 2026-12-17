@@ -1,4 +1,4 @@
-// Replay across the two backends (02-architecture §11 «测试矩阵», «重放对拍»; §8 the "Replay comparison"
+// Replay across the two backends (02-architecture §11 «The test matrix», «Replay comparison»; §8 the "Replay comparison"
 // column; K12). A random history is written through the write pipeline into a store on one backend;
 // its log is then given, from the first event, to `apply` on an empty store of the other backend;
 // and the tables §8 marks as compared must be the same row by row, with the same columns. Both
@@ -111,7 +111,7 @@ const RULES = [
 ] as const;
 
 /**
- * A timeless table that declares an external key (04-write-and-read «按来源键写入»): rows synced by
+ * A timeless table that declares an external key (04-write-and-read «Writing by external key»): rows synced by
  * key, rows written by hand given a key, keys transferred from a revoked row.
  */
 const MEALS = {
@@ -766,7 +766,7 @@ async function replay(from: TenantStore, into: TenantStore): Promise<number> {
 const SPARE_DELETION = `pi_${"S".repeat(16)}`;
 
 /**
- * A second slot, written, then deleted whole (09 §5.9 «整个 slot 的删除»): its confirmation, with an
+ * A second slot, written, then deleted whole (09 §5.9 «Deleting a whole slot»): its confirmation, with an
  * idempotency key, and its tombstone appended by hand, as no operation writes them yet. In the
  * grace period the log is read through `readEvents` (the frozen slot's blocks pending); the
  * tombstone runs the purge and the clearing of its blocks on this backend.

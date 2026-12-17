@@ -1,4 +1,4 @@
-// A derived table read by `sql` (11-restricted-sql.md «处理步骤», 04-write-and-read «记多少条»): the
+// A derived table read by `sql` (11-restricted-sql.md «Processing steps», 04-write-and-read «How many are recorded»): the
 // stored one is read from its table `d_<id>_v<n>`, its rows are recorded by the partition each
 // came from (a derived row has no version of its own), and what the statement could not reach of
 // the base tables it was computed from stays out of the result.

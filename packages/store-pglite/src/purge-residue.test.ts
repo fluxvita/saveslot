@@ -1,4 +1,4 @@
-// The in-place residue clean-up on PGlite (02-architecture §7 «残留清理的做法»): after it, a byte
+// The in-place residue clean-up on PGlite (02-architecture §7 «How residue is cleaned up»): after it, a byte
 // search of the store's directory finds none of the deleted text; with any one step left out, it
 // finds some (each step has its control, as in experiment 7).
 

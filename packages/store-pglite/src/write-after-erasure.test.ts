@@ -1,4 +1,4 @@
-// The write side after a deletion is carried out (03-deletion «删除执行时的版本表»; the decision
+// The write side after a deletion is carried out (03-deletion «The version table when a deletion is executed»; the decision
 // record version-table-after-erasure.md §7): a `ver` that was the row's before the deletion ran gets
 // the same answer after it, though the row's cells over [o, c) are gone; where the answer may
 // differ (exception one, the fallback, a premise) it is written in each case. Each case is run
@@ -1062,7 +1062,7 @@ describe("a write in the stretch whose blocks on the row were all removed is no 
           ),
         );
       const [before, after] = await twice(build, probe);
-      // 01-objects «版本标记 `ver`»: "When the deleted statement only corroborated a row with the
+      // 01-objects «The version mark ver»: "When the deleted statement only corroborated a row with the
       // same value, that write's blocks on the row are all removed and it is not a change".
       expect(before).toEqual({ ops: [{ fields: { amount: "applied" } }] });
       expect(after).toEqual(before);
@@ -1171,7 +1171,7 @@ describe("two deletions' stretches overlap", () => {
         before: { state: "changed", since: 10, reason: "update" },
         inside: { state: "changed", since: x.c2, reason: "deleted" },
       });
-      // 02-integrity «所见版本落在已执行的删除抹掉的段里»: changed from c, here the end of both
+      // 02-integrity «A version seen inside a stretch an executed deletion erased»: changed from c, here the end of both
       // stretches (c2): c1 lies in the second, where the row has no cell.
       expect(after).toEqual({
         before: { state: "changed", since: x.c2, reason: "deleted" },
@@ -1193,7 +1193,7 @@ describe("a deletion that changed an entity without a cell: its confirmation is 
    * coincides with a cell moved). So the log an earlier version wrote for this
    * history is put in the stored state: its result target says `resegmented`, and the entity has the
    * deletion version apply records for it. No
-   * cell is opened or closed before the execution. 01-objects «版本标记 `ver`»: the confirmation c is
+   * cell is opened or closed before the execution. 01-objects «The version mark ver»: the confirmation c is
    * one of its versions all the same.
    */
   async function resegmented() {
@@ -1320,7 +1320,7 @@ describe("a deletion that changed an entity without a cell: its confirmation is 
         timeline: `v${x.c}.0`,
       });
       // After the execution: c as before; as of the operation before c, inside the stretch,
-      // nothing (03-deletion «删除执行时的版本表»).
+      // nothing (03-deletion «The version table when a deletion is executed»).
       expect(after).toMatchObject({
         query: `v${x.c}.0`,
         asOfC: [`h${x.c}.0`],

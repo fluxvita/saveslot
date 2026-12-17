@@ -1,5 +1,5 @@
 // The residue clean-up not done, as `saveslot status` and `saveslot doctor` say it from the
-// service's `/health` (06-cli §4.1; 02-architecture §7 «物理删除按时执行»: a reminder, not a failure).
+// service's `/health` (06-cli §4.1; 02-architecture §7 «Physical erasure on time»: a reminder, not a failure).
 
 import { describe, expect, it } from "vitest";
 import { residueFinding } from "./doctor.ts";

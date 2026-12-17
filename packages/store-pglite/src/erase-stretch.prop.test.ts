@@ -1,5 +1,5 @@
 // The stretch step as SQL (`eraseStretchIn`) against its pure form (`eraseStretch`), on the same
-// generated cells (03-deletion «删除执行时的版本表», "applying it"): of one row, on a version table
+// generated cells (03-deletion «The version table when a deletion is executed», "applying it"): of one row, on a version table
 // of its own built in a transaction rolled back, with business intervals as a state table has them
 // and without. Each field and business start holds a run of record intervals that do not overlap,
 // the last one open or closed; o < c anywhere around them.

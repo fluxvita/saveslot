@@ -322,7 +322,7 @@ export interface Client {
    */
   export(p?: ExportParams): Promise<ExportStream>;
   /**
-   * Loads an export into the empty tenant (04-contract «管理类操作» `import`): `body` is the export's
+   * Loads an export into the empty tenant (04-contract «Administrative operations» `import`): `body` is the export's
    * plain bytes, its continuations one after another; streamed as it comes. A `body` that fails on
    * the way is not sent whole: the request is destroyed, and its error is thrown.
    */

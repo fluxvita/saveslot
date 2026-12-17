@@ -1,4 +1,4 @@
-// The server mode's call records (02-architecture §9 «调用记录»;
+// The server mode's call records (02-architecture §9 «Call record»;
 // docs/zh-CN/process/decisions/server-call-records.md): one line of JSON for each call that passed
 // authentication, a `/v1` request or an MCP tool call, with no content: who (tenant, actor, how
 // its credential came to be), what (surface, operation, route), how it ended (outcome, the
@@ -55,7 +55,7 @@ export interface CallRecord {
   readonly record: "call";
   readonly v: number;
   readonly call: string;
-  /** The ID of the request the call came in (02-architecture §9 «服务日志»), when it has one. */
+  /** The ID of the request the call came in (02-architecture §9 «The service log»), when it has one. */
   readonly request?: string;
   readonly at: string;
   readonly ms: number;

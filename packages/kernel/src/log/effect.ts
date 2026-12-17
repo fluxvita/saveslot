@@ -1,5 +1,5 @@
 // What an operation did to its tenant's log, for the server mode's call records
-// (docs/zh-CN/process/decisions/server-call-records.md; 02-architecture §9 «调用记录»): appended a
+// (docs/zh-CN/process/decisions/server-call-records.md; 02-architecture §9 «Call record»): appended a
 // head event (its operation number), replayed an earlier result (that operation's number), or
 // appended nothing. Kept beside the operation's result, never in it: no contract result and no
 // type outside the kernel carries it. `effectOf` reads it back from the result the operation

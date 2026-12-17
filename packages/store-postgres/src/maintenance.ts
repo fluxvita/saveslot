@@ -1,5 +1,5 @@
-// The cell's maintenance database, at most two connections a process (02-architecture §7 «连接»;
-// 06-cli §4.1 «服务器模式的配置», the connection budget): one for creating databases, one for
+// The cell's maintenance database, at most two connections a process (02-architecture §7 «Connection»;
+// 06-cli §4.1 «Server mode configuration», the connection budget): one for creating databases, one for
 // dropping them, each a turn taken first come first served, whatever the number of first sign-ins,
 // imports or drops at once.
 //

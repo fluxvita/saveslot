@@ -1,5 +1,5 @@
 // A conflict item's `previous` (04-contract-types `ConflictDetail.previous`) when a deletion still
-// pending removed the value at its merge base (03-data-model/03-deletion «版本表»): the merge base
+// pending removed the value at its merge base (03-data-model/03-deletion «Version table»): the merge base
 // as recorded then, less that value, which is left out and `previous` marked `partially_deleted`;
 // before the deletion and after a cancellation, as ever. Fictional names.
 

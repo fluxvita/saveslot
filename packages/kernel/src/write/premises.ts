@@ -1,5 +1,5 @@
 // An op's premises at the write (docs/zh-CN/spec/03-data-model/02-integrity-and-records.md «写入的
-// 前提»; 04-contract §5; 09-event-format §5.7 the premise blocks): 04-write-and-read «判定顺序» step 5, the checks on
+// 前提»; 04-contract §5; 09-event-format §5.7 the premise blocks): 04-write-and-read «The order of judgement» step 5, the checks on
 // the current state, and what the head records of each declaration.
 //
 // - The target: its table's row or entity (by ID or by key), there and visible (`not_found`), not
@@ -14,7 +14,7 @@
 //   being the target before this request (a change by an op of this request is the detection's).
 //   Changed: `since` is the first operation of the last stretch of versions all differing from the
 //   one seen, so that a late declaration reads as one made at the version seen and judged op by op
-//   since; its reason is that operation's (02-integrity «什么算前提变了»). A target revoked: changed,
+//   since; its reason is that operation's (02-integrity «What counts as a changed premise»). A target revoked: changed,
 //   reason `revoke`.
 // - The range: `whole` on a row; `given`; `row_time`, the depending row's own business time (the
 //   op's interval, or its time field), aligned to the target's granularity; else `from_now`.
@@ -51,7 +51,7 @@ import {
 import { entitiesByKey } from "./keys.ts";
 import { deletionChanges, rowTable, rowVersions, rowVersionsEver } from "./reads.ts";
 
-/** How many declarations in force may point at one target (02-integrity «上限»). */
+/** How many declarations in force may point at one target (02-integrity «Limits»). */
 let fanInLimit = 1000;
 /** Tests only: a small limit, to reach it. */
 export function premiseFanInLimitForTests(n: number): void {
@@ -96,7 +96,7 @@ export interface PremiseRefusal {
   readonly detail?: Readonly<Record<string, unknown>>;
 }
 
-/** The fallback a premise without `ver` takes: the pipeline's (04-contract §2 «兜底»). */
+/** The fallback a premise without `ver` takes: the pipeline's (04-contract §2 «Fallback»). */
 export type VerFallback = (
   target: string,
   verTable: string,
@@ -160,14 +160,14 @@ async function targetOf(
     id = held[0];
   } else if (p.target.kind === "name") id = undefined;
   else id = p.target.kind === "row" ? p.target.row : p.target.entity;
-  // Not there, or a row of another table: the same answer (04-contract «不存在与不可见报同一个错误»).
+  // Not there, or a row of another table: the same answer (04-contract «Nonexistent and invisible report the same error»).
   if (id === undefined || (await rowTable(tx, id)) !== t.id)
     return { code: "not_found", reason: t.time.type === "state" ? "entity" : "row", param: at };
   return id;
 }
 
 /**
- * The version each premise of the request rests on, for its request key (04-contract §14 «例外一»):
+ * The version each premise of the request rests on, for its request key (04-contract §14 «Exception one»):
  * given, or what the fallback gives now. One that cannot be resolved yet (no such target, no
  * fallback) is left out: the request is refused at step 5 all the same. In request order.
  */
@@ -219,7 +219,7 @@ export interface RecordedHere {
  * void there), the stored ones, then this request's earlier ops', then `mine` on the items it
  * covers. A declaration counts while some item still has it. What it supersedes, and what an
  * earlier op of the request superseded or cleared, does not count; a declaration whose depending
- * row is revoked, or whose write has not taken effect, still does (02-integrity «上限»).
+ * row is revoked, or whose write has not taken effect, still does (02-integrity «Limits»).
  */
 export async function fanInAfter(
   tx: ReadTx,
@@ -283,7 +283,7 @@ function scopeOf(r: ResolvedPremise, t: CompiledBaseTable, ctx: PremiseContext):
   return { ...fields, range: { from, to: null } };
 }
 
-/** The reason of the operation that changed a premise (02-integrity «什么算前提变了»). */
+/** The reason of the operation that changed a premise (02-integrity «What counts as a changed premise»). */
 export async function reasonOf(
   tx: ReadTx,
   t: CompiledBaseTable,
@@ -349,7 +349,7 @@ export async function resolvePremises(
     const at = `ops/${ctx.index}/premises/${j}`;
     const t = ctx.tableOf(p.table) as CompiledBaseTable;
     // A row or entity an earlier op of this request created, by name or by key (02-integrity
-    // «能指向什么 · 本请求里新建的行»; 08 «as 与临时名»): seen as at the request's end, its version
+    // «What it can point to · A row newly created in this request»; 08 «as and temporary names»): seen as at the request's end, its version
     // this operation's own (`same_request`). A name an op hitting a row by key bound: that row,
     // as any row given by ID. One bound to no row of this table (its op skipped, another table):
     // not there.
@@ -486,13 +486,13 @@ async function stateWhenWritten(
     return { ...r, state: "changed", reason: "deleted", since: since as OpNumber };
   }
   // Seen before a stretch: the row's versions inside one have no cells to read the values at
-  // (01-objects «版本标记 `ver`»: changes outside the stretch are told from the cells as before);
+  // (01-objects «The version mark ver»: changes outside the stretch are told from the cells as before);
   // the values after it are read at the versions after it, its end c one of them when it is.
   const later = [...versions]
     .filter((v) => v > from && stretchOf(stretches, v) === undefined)
     .sort((a, b) => a - b);
   // A deletion confirmation or cancellation that lists the row only as `sources_changed` is not a
-  // change of it (01-objects «版本标记 `ver`»), even where the values left on a row revoked before
+  // change of it (01-objects «The version mark ver»), even where the values left on a row revoked before
   // and after it differ (02-integrity: a version seen that is the revoke itself stays current).
   if (later.length > 0) {
     const deletions = new Set(
@@ -516,7 +516,7 @@ async function stateWhenWritten(
   // `changesIn`): its values are read where they are readable again, at the end of the stretches
   // holding it (`readableAfter`: c, or a later c where two deletions' stretches overlap), and the
   // change is taken to start there, as for a version seen inside one (02-integrity
-  // «所见版本落在已执行的删除抹掉的段里»).
+  // «A version seen inside a stretch an executed deletion erased»).
   for (const op of await changesIn(tx, t.id, id, stretches, from)) {
     const end = readableAfter(stretches, op);
     if (end !== undefined && !later.includes(end)) later.push(end);
@@ -540,7 +540,7 @@ async function stateWhenWritten(
 }
 
 /**
- * The depending row's own business time (02-integrity «状态类表上的目标不给业务时间时，范围取什么»), aligned to
+ * The depending row's own business time (02-integrity «What range is taken when a target on a state table gives no valid time»), aligned to
  * the target's granularity: a point (an event row's time field) or a stretch (a state table's
  * interval), with `deps` when another contribution gave it. None: from now on.
  */
@@ -622,7 +622,7 @@ export function pointOf(v: unknown): BizPoint | undefined {
 }
 
 /**
- * The origin items of an item (01-objects «出处项»; 02-integrity «标记出现在哪一行» step 1):
+ * The origin items of an item (01-objects «Origin item»; 02-integrity «On which row a flag appears» step 1):
  * itself, or, when it carries a value from others (a write-back of a revert, a taken candidate with
  * the same-valued candidates of its item, a return to the merge base), every item it carries from,
  * each followed to its end. In item order.

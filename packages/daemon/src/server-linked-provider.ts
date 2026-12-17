@@ -1,5 +1,5 @@
 // The provider of linked tables the server talks to (`SAVESLOT_LINKED_PROVIDER_URL` and
-// `SAVESLOT_LINKED_PROVIDER_KEY_FILE`; 02-architecture §4 «外部只读表的提供方»): the key is read when
+// `SAVESLOT_LINKED_PROVIDER_KEY_FILE`; 02-architecture §4 «The provider of linked tables»): the key is read when
 // the server starts, and a key it cannot use refuses the start. In this version one provider, named
 // `channels`.
 
@@ -33,7 +33,7 @@ export async function readLinkedProvider(
   if (at === undefined) return undefined;
   let key: string;
   try {
-    // As every secret file of the server (06-cli «服务器模式的配置»): a regular file, open to no
+    // As every secret file of the server (06-cli «Server mode configuration»): a regular file, open to no
     // one but its owner's group, read without waiting on a pipe. One line ending at the end of the
     // file is the file's, not the key's.
     key = (await readSecretFile(at.keyFile)).replace(/\r?\n$/, "");

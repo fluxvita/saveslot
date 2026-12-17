@@ -1,5 +1,5 @@
 // Tasks that fall due (docs/zh-CN/spec/02-architecture.md §L6 `maintenance`, §4 `openTenant` step 5,
-// «后台任务»; 03-data-model/03-deletion.md «删除登记»): in this version, privacy deletions whose grace
+// «Background tasks»; 03-data-model/03-deletion.md «deletion register»): in this version, privacy deletions whose grace
 // period is over, carried out by their tombstone (./deletion-execute.ts).
 //
 // `dueDeletions` is the plan: given a transaction and "now", the pending deletions due by then; it
@@ -15,7 +15,7 @@
 // left) has the run reconcile the registry (./deletion-registry.ts), and is reported when that does
 // not settle it: else the server's scan, which reads the registry, would find the tenant at every
 // run and nothing be done or told. A failure is reported and the rest go on: the deletion stays
-// pending, read as overdue, and the next run tries again (02-architecture «物理删除按时执行»).
+// pending, read as overdue, and the next run tries again (02-architecture «Physical erasure on time»).
 
 import type { TenantId } from "@fluxvita/saveslot-contract-core";
 import type { AnchorStore } from "../store/anchor.ts";
@@ -30,8 +30,8 @@ export interface DueDeletion {
 }
 
 /**
- * The pending deletions due by `now` (03-deletion «撤回与宽限期»: `now` against the due time). A
- * whole slot's deletion is left out: its tombstone (09-event-format «整个 slot 的删除») is not
+ * The pending deletions due by `now` (03-deletion «Cancelling a deletion and the grace period»: `now` against the due time). A
+ * whole slot's deletion is left out: its tombstone (09-event-format «Deleting a whole slot») is not
  * written at its due time in this version, and `executeDeletion` refuses one.
  */
 export async function dueDeletions(tx: ReadTx, now: string): Promise<DueDeletion[]> {

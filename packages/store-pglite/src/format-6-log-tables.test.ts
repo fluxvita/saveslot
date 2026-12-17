@@ -1,5 +1,5 @@
 // The log's own tables in the step from format 5 to 6 (02-architecture §8 "5 → 6 这一步里日志的表",
-// «对升级机制的要求», «失败»; docs/zh-CN/process/decisions/log-tables-in-an-upgrade.md "怎么验"): a
+// «Requirements for the upgrade mechanism», «Failure»; docs/zh-CN/process/decisions/log-tables-in-an-upgrade.md "怎么验"): a
 // store of format 5 with a deletion in its grace period, upgraded, says what it said (verify,
 // export, replay); one with mismatches is upgraded and carries them over as they were; and each
 // fault made in the new tables (or in the step's filtered reader) fails the step with its class

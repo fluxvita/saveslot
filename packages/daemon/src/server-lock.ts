@@ -98,7 +98,7 @@ export async function awaitServerLock(
 /**
  * Takes the lock shared on `db`'s connection if no other session holds it alone; whether it did.
  * What a server does once connected again after a break of its control database's connection
- * (02-architecture §7 «控制面库断开»): others running hold it shared too, and do not stand in the way.
+ * (02-architecture §7 «Break of the control database»): others running hold it shared too, and do not stand in the way.
  */
 export async function tryShareServerLock(db: ControlDatabase): Promise<boolean> {
   const r = await db.write((tx) =>

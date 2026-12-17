@@ -1,4 +1,4 @@
-// The list of known apps (05-surfaces §15 «认得出的应用»): what the file must be, and which host of a
+// The list of known apps (05-surfaces §15 «Apps the deployment knows»): what the file must be, and which host of a
 // request is looked up. Fictional apps and hosts.
 
 import type { OAuthClient } from "@fluxvita/saveslot-service";

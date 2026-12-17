@@ -1,4 +1,4 @@
-// Derived rules over linked tables (06-derived «时间依赖»; 04-contract «读外部只读表»), with a
+// Derived rules over linked tables (06-derived «Time dependence»; 04-contract «Reading linked tables»), with a
 // provider standing in for one: such a rule is computed when read (`time_dependency: "now"`), never
 // stored; reading it fetches the linked table whole (a rule asks its provider for no time range in
 // this version), outside the transaction, and evaluates the rule over those rows, the rule's own
@@ -498,8 +498,8 @@ describe("a derived rule over a linked table", () => {
   );
 });
 
-// 07 «外部只读表的改动»: re-pointed or resolved again, the derived rules reading the table follow
-// «依赖方» in the draft, as for a base table whose fields change.
+// 07 «Changes to linked tables»: re-pointed or resolved again, the derived rules reading the table follow
+// «Dependent side» in the draft, as for a base table whose fields change.
 describe("a linked table read by derived rules, re-pointed or resolved again", () => {
   const WITHOUT_MINUTES: LinkedResolution = {
     ...SLEEP,

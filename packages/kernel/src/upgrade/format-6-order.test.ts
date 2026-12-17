@@ -1,4 +1,4 @@
-// The order of the step from storage format 5 to 6 (02-architecture §8 «5 → 6 这一步里日志的表»):
+// The order of the step from storage format 5 to 6 (02-architecture §8 «The log's tables in the 5 → 6 step»):
 // the log's tables are replaced first, and the old ones are dropped last, before the commit, under
 // a bound on the wait for another session's lock. Nothing after the replacement reads the old
 // tables, so a drop moved earlier would pass every test that upgrades a store; this one runs the

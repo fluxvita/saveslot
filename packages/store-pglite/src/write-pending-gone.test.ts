@@ -1,5 +1,5 @@
 // A write to a row the pending deletions left revoked whole, and that is there with them taken
-// out: `not_found` naming them (03-deletion «撤回与宽限期»: refused where the row exists without the
+// out: `not_found` naming them (03-deletion «Cancelling a deletion and the grace period»: refused where the row exists without the
 // pending deletions but not with them; 04-contract-types `not_found` `deletions`), also where the
 // row's first creation is still there and the revoke the deletion's replay puts in effect is why
 // it is gone. Fictional names and values.

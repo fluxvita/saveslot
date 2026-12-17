@@ -1,5 +1,5 @@
 // `verify` over the stored log (docs/zh-CN/spec/03-data-model/02-integrity-and-records.md
-// «完整性与溯源»; 09-event-format §1.5, §3.3, §5.2; 04-contract-types §8.4 `LogVerifyResult`).
+// «Integrity and provenance»; 09-event-format §1.5, §3.3, §5.2; 04-contract-types §8.4 `LogVerifyResult`).
 // Pure: the caller feeds the event rows in `seq` order and the content rows in any order.
 //
 // What it reports:
@@ -19,7 +19,7 @@
 //   slot from the header; table, row or entity and referenced event from the `target` block):
 //   events whose stored columns differ, listed apart and not counted as breaks — the derived index
 //   is what is wrong, and it can be recomputed from the header and `target` (02-integrity-and-records
-//   «完整性与溯源»). Positions only.
+//   «Integrity and provenance»). Positions only.
 // - Required blocks (09 §5: the paths every event of its type has): a missing one is a mismatch at
 //   that position. When `target` is missing the event's index columns are not checked. A missing
 //   optional block cannot be found: nothing in the header says which blocks an event has.
@@ -81,7 +81,7 @@ export interface StoredBlockRow {
   readonly removed_by: Seq | null;
   /**
    * Its event's header `slot` and type: a block a whole slot's tombstone cleared is checked by
-   * them (09 §5.9 «整个 slot 的删除»), having no position of its own.
+   * them (09 §5.9 «Deleting a whole slot»), having no position of its own.
    */
   readonly event_slot: string | null;
   readonly event_type: string;
@@ -176,7 +176,7 @@ export class LogVerifier {
   private readonly indexMismatch: { seq: Seq }[] = [];
   /** Tombstone `seq` → the positions it lists, as `seq/path`. */
   private readonly tombstones = new Map<Seq, Set<string>>();
-  /** A whole slot's tombstone `seq` → its slot and `upto` (09 §5.9 «整个 slot 的删除»). */
+  /** A whole slot's tombstone `seq` → its slot and `upto` (09 §5.9 «Deleting a whole slot»). */
   private readonly slotTombstones = new Map<Seq, { readonly slot: string; readonly upto: Seq }>();
   /** A wholly deleted slot → the highest `upto` its tombstones name. */
   private readonly slotUpto = new Map<string, Seq>();
@@ -273,7 +273,7 @@ export class LogVerifier {
       return;
     }
     // A data block of a wholly deleted slot, up to the tombstone's `upto`, still held: the
-    // tombstone left it uncleared (09 §5.9 «整个 slot 的删除»).
+    // tombstone left it uncleared (09 §5.9 «Deleting a whole slot»).
     const upto = row.event_slot === null ? undefined : this.slotUpto.get(row.event_slot);
     if (upto !== undefined && row.seq <= upto && !isMetaBlock(row.event_type, row.path))
       this.mismatches.push({ seq: row.seq, path: row.path });

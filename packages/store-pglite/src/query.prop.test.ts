@@ -1,5 +1,5 @@
-// `query` on PGlite against judge's view (02-architecture §11 «测试矩阵»; 04-contract §4, §10
-// `query`; 05-time «查询»). The judged scenarios of the write comparison (apply-write.prop) are
+// `query` on PGlite against judge's view (02-architecture §11 «The test matrix»; 04-contract §4, §10
+// `query`; 05-time «Queries»). The judged scenarios of the write comparison (apply-write.prop) are
 // applied operation by operation; after each step `query` must give what judge's view of the row
 // or entity gives:
 // - state tables: the entity's segments where it has a value (pieces of the same values run
@@ -610,7 +610,7 @@ describe.each([
               reach(expected.length === 0 ? `${r.kind}: nothing` : r.kind);
             }
           }
-          // history as_of each operation gives that step's view (05-time «记录时间一侧»).
+          // history as_of each operation gives that step's view (05-time «The recorded-time side»).
           const ctx = createOpsContext({
             tenant: TENANT,
             actor: USER,

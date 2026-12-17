@@ -1,9 +1,9 @@
 // A receipt's `premise_affected` (04-contract §5.1; 04-contract-types §5.1 `PremiseAffected`;
-// 02-integrity «写入的前提»): the dependent rows on which this operation made a mark appear, and
+// 02-integrity «The premises of a write»): the dependent rows on which this operation made a mark appear, and
 // those on which it took one away.
 //
 // Rows, not declarations: a declaration this operation marked counts for its dependent row when the
-// mark shows there right after the operation (02-integrity «标记出现在哪一行»: it covers an origin
+// mark shows there right after the operation (02-integrity «On which row a flag appears»: it covers an origin
 // item of a value the row has then); one taken back counts when it showed right before. The receipt
 // is the same whether given now or rebuilt from the log later (04-contract §14), so both are read
 // as of the operation, not as of now: the row's cells and their origin items at that version
@@ -43,7 +43,7 @@ export interface PremiseAffected {
   }[];
 }
 
-/** The rows `premise_affected.rows` lists (02-integrity «上限»). */
+/** The rows `premise_affected.rows` lists (02-integrity «Limits»). */
 export const PREMISE_AFFECTED_SHOWN = 20;
 
 const key = (op: unknown, i: unknown, j: unknown) => `${op}/${i}/${j}`;

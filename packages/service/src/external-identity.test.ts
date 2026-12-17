@@ -1097,7 +1097,7 @@ let sids = 0;
 const sid = () => `sess-ended-${++sids}`;
 
 // Assertions the platform signed before a sign-out, arriving after it (02-architecture §12
-// «退出之后才到的声明»): a recorded platform session refuses its assertions; a recorded account
+// «Assertions that arrive after a sign-out»): a recorded platform session refuses its assertions; a recorded account
 // refuses those issued no later than its end and the clock skew allowed; a record past its keeping
 // refuses nothing. An account first seen is not made a user when its record is there.
 describe("assertions arriving after a sign-out", () => {
@@ -1320,7 +1320,7 @@ describe.runIf(TEST_BACKEND === "postgres")("a session issued while the account 
   );
 });
 
-// The upgrade from format 1 (02-architecture §8 «控制面库的升级»): the ended sessions' table, the
+// The upgrade from format 1 (02-architecture §8 «The control database's upgrade»): the ended sessions' table, the
 // jtis kept given the identity assertions' prefix, every web login deleted, `sid` then required.
 describe("the external login's tables upgraded from format 1", () => {
   it(
@@ -1377,7 +1377,7 @@ describe("the external login's tables upgraded from format 1", () => {
   );
 });
 
-// The upgrade from format 2 (02-architecture §8 «控制面库的升级»): the states' client column, empty
+// The upgrade from format 2 (02-architecture §8 «The control database's upgrade»): the states' client column, empty
 // in the states already kept, which still sign in.
 describe("the external login's tables upgraded from format 2", () => {
   it(
@@ -1434,7 +1434,7 @@ describe("the external login's tables upgraded from format 2", () => {
   );
 });
 
-// Which OAuth client started a login (05-surfaces §15 «发起登录的客户端»; 02-architecture §12): the
+// Which OAuth client started a login (05-surfaces §15 «The client that started a login»; 02-architecture §12): the
 // platform's server posts a client token naming the login's state; the answer is the client the
 // authorization request named, or `{}` for a state unknown, expired or naming none, alike; the
 // state is not taken; a token is used once, and one that does not check is 400.
@@ -1617,7 +1617,7 @@ describe("the client that started a login", () => {
   );
 });
 
-// The platform's sign-out (05-surfaces §15 «平台退出登录»; 02-architecture §12 «退出登录»): a logout
+// The platform's sign-out (05-surfaces §15 «Platform sign-out»; 02-architecture §12 «Signing out»): a logout
 // token posted as a form; with `sid`, that platform session's web logins and user session grants
 // end, with `sub` only, all of the account's; either way the session or account is recorded so that
 // assertions arriving later make nothing. A token seen before does nothing; an account the server
@@ -1970,7 +1970,7 @@ describe("the platform's sign-out", () => {
     T,
   );
 
-  // A sign-out and what it races, on two connections (02-architecture §12 «锁的次序», «退出之后才到的
+  // A sign-out and what it races, on two connections (02-architecture §12 «Lock order», «退出之后才到的
   // 声明»; the decision record's "how it is verified"): each side stopped inside its transaction at a
   // statement, with the locks it took before it held. PGlite has one connection to a database.
   describe.runIf(TEST_BACKEND === "postgres")("racing other writes", () => {

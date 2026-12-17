@@ -346,7 +346,7 @@ export function runHostCommand(
 export const mcpUrl = (server: string): string => `${server}/mcp`;
 
 /**
- * The host's command to add a server's remote MCP (06 §3.2 «服务器模式»), with no token in it:
+ * The host's command to add a server's remote MCP (06 §3.2 «Server mode»), with no token in it:
  * the host signs in itself with OAuth. Hosts without a command: undefined. Not tried against the
  * hosts yet; claude-code's is as 06 §3.2 writes it. VS Code's writes `{"type": "http", "url": …}`
  * (1.147.0, checked); whether it then signs in by itself is not.

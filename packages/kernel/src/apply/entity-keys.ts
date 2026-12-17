@@ -1,4 +1,4 @@
-// The entity key index `entity_keys` (02-architecture §8 «存储格式 v1»;
+// The entity key index `entity_keys` (02-architecture §8 «Storage format v1»;
 // docs/zh-CN/process/decisions/table-indexes-format-6.md §3 "内核自己的表"): one row an entity of a
 // state table with `entity_key`, so that locating an entity by its key and listing the most
 // recently written keys do not read every entity of the table.
@@ -88,7 +88,7 @@ export async function keyVersionsOf(tx: ReadTx, table: string): Promise<KeyVersi
  * the key fields' `fields/<f>/…` blocks of each one's creating event as `log_content` holds them, the
  * first block of a field giving its value (a key field has one value over the entity's time). A
  * value written before a schema switch is converted to the shape of the slot's latest version
- * (07 «确定性转换怎么重放»), as every read of an item's value; one that does not convert throws
+ * (07 «How deterministic conversions are replayed»), as every read of an item's value; one that does not convert throws
  * `KeyConversionError`.
  */
 export async function storedKeys(
@@ -234,7 +234,7 @@ export async function setEntityLastVer(
  * After a tombstone cleared `positions` (../log `clearBlocks`), in the same transaction: the key
  * of every entity whose creating event had a key field's block cleared is computed again from what
  * is stored, so the table holds no text the tombstone cleared, as a replay from an empty store
- * gives it (02-architecture §8 «存储格式 v1», the `entity_keys` row). The applying of
+ * gives it (02-architecture §8 «Storage format v1», the `entity_keys` row). The applying of
  * `deletion.executed` must call it with the blocks it clears, and take a `KeyConversionError` it
  * throws (a stored key that does not convert) as the log at odds, `inconsistent`, as `keyed` in
  * ./apply.ts does; a table with no definition is a fault of the store, thrown as it is.

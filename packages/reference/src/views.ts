@@ -13,7 +13,7 @@ export function showIv(valid: IvSet): string {
 
 /**
  * The field's values as the query layer shows them by default: adjacent segments with the same
- * value merged regardless of who gives them (05-time «查询»). Gaps are left out.
+ * value merged regardless of who gives them (05-time «Queries»). Gaps are left out.
  */
 export function timeline(ev: Evaluation, f: FieldId): string[] {
   const out: { from: Point | null; to: Point | null; value: FieldValue }[] = [];
@@ -64,8 +64,8 @@ export function itemsOf(ev: Evaluation, event: number): string[] {
 }
 
 /**
- * An evaluation without restatement bookkeeping, for order independence (03-deletion «推论»
- * «顺序无关»): state and items are compared, restatement indices and `dropped` entries are not.
+ * An evaluation without restatement bookkeeping, for order independence (03-deletion «Corollaries»
+ * «Order does not matter»): state and items are compared, restatement indices and `dropped` entries are not.
  * Items lose their index `k`, and so do references to items (`carried`, a segment's giver). A
  * revert's record (by event and target) is compared in no particular order.
  */

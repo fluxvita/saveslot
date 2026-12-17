@@ -115,7 +115,7 @@ export function rowAfterSql(
   return `ROW(${keys.map((k) => k.expr).join(", ")}) > ROW(${values.join(", ")})`;
 }
 
-/** The SQL type a field's column orders as (03-data-model/11-restricted-sql.md «类型»). */
+/** The SQL type a field's column orders as (03-data-model/11-restricted-sql.md «Types»). */
 export function sqlKeyType(f: CompiledBaseField): SqlKeyType {
   switch (f.type) {
     case "integer":

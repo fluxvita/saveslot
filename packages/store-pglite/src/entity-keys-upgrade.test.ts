@@ -1,6 +1,6 @@
 // The entity key index `entity_keys` filled by the step from storage format 5 to 6
 // (docs/zh-CN/process/decisions/table-indexes-format-6.md §5 "步骤的形状", "怎么验"; 02-architecture
-// §8 «格式版本、导出、导入与恢复»), on PGlite and, in the PostgreSQL run, on PostgreSQL: the rows as
+// §8 «Format versions, export, import and restore»), on PGlite and, in the PostgreSQL run, on PostgreSQL: the rows as
 // a replay builds them and lookups as the whole-table reading, for a table written and revoked, a
 // table rebuilt by a switch with a keyed table it retired (each row from the latest physical table
 // of its table), and more entities than two chunks of the fill. Fictional data.

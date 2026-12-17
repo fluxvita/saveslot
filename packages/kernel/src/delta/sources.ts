@@ -1,5 +1,5 @@
-// The origin items of a row's or entity's field cells (01-objects «出处项»; 02-integrity
-// «标记出现在哪一行» step 1), from the sources table: what `stateAt` gives as a field's source, and
+// The origin items of a row's or entity's field cells (01-objects «Origin item»; 02-integrity
+// «On which row a flag appears» step 1), from the sources table: what `stateAt` gives as a field's source, and
 // what the marks of premises are found on.
 
 import type {
@@ -130,7 +130,7 @@ export interface SourceOptions {
   /**
    * A corroboration's value as written (`fields/<f>/<k>` of event `event`) in the shape of the
    * current version, to compare with the cell's: given by a caller that knows the slot's schema
-   * switches (07 «确定性转换怎么重放»); absent, the value is compared as written.
+   * switches (07 «How deterministic conversions are replayed»); absent, the value is compared as written.
    */
   readonly held?: (event: number, field: FieldId, value: FieldValue) => FieldValue;
 }

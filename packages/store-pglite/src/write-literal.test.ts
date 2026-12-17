@@ -1,4 +1,4 @@
-// Literal checks of a write on PGlite (04-write-and-read «来源级别：声明级别与字面命中»; 09 §5.7
+// Literal checks of a write on PGlite (04-write-and-read «Source level: declared level and literal match»; 09 §5.7
 // `literal/<field>/<k>`): which items have the block, a segment a source in the order of the
 // item's sources, and the text each is checked against: a new segment's text, a file
 // reference's excerpt, the text of a source a `source_ref` names; nothing for an api_call or a

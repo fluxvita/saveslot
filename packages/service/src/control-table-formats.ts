@@ -1,4 +1,4 @@
-// The groups of the control database's tables together (02-architecture §8 «控制面库的升级»),
+// The groups of the control database's tables together (02-architecture §8 «The control database's upgrade»),
 // as the host checks and upgrades them, with a way for tests to put another format and other steps
 // in place of a group's (no group but the control plane's has an earlier format yet, so a test of
 // the mechanism makes one up, as a tenant storage's `formatUpgrade` does).

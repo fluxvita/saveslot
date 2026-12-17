@@ -275,7 +275,7 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
     out.push(
       t`  impact (an estimate made when the draft was submitted): ${untrusted(JSON.stringify(x["impact"] ?? {}))}`,
     );
-    // A migration's pause (08 «构建与切换（一个写事务）»): reads and writes of the tenant wait for it.
+    // A migration's pause (08 «Building and switching (one write transaction)»): reads and writes of the tenant wait for it.
     const seconds = obj(x["impact"])["estimated_seconds"];
     if (typeof seconds === "number")
       out.push(

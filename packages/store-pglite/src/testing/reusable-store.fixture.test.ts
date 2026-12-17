@@ -3,7 +3,7 @@
 // same store on both. Compared: the database's structure (schemas, relations, columns, indexes,
 // views, functions, types), every table's rows, every sequence's position, and the store's read
 // buffer. Each kind of state a reset could leave is shown, on a store of its own, to be seen by
-// that comparison and to be gone after a reset. On either backend (02-architecture §11 «测试矩阵»).
+// that comparison and to be gone after a reset. On either backend (02-architecture §11 «The test matrix»).
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

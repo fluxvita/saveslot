@@ -1,5 +1,5 @@
-// Privacy deletion on a base table a derived table reads (03-data-model/03-deletion «结果怎么落进日志»,
-// «由源数据派生出的内容»; 09-event-format §4.4, §5.7): the confirmation appends a derived write for
+// Privacy deletion on a base table a derived table reads (03-data-model/03-deletion «How the result lands in the log»,
+// «Content derived from source data»; 09-event-format §4.4, §5.7): the confirmation appends a derived write for
 // every partition an affected row falls in before or after, its result changed or not; it lists the
 // `key` block holding the mapping of a group with no rows after it (emptied by it, or empty before
 // it) when it takes from a table the holder reads and the holder's read set holds a contribution
@@ -555,7 +555,7 @@ describe("a deletion on a table a derived table reads", () => {
   it(
     "a group emptied whose holding key was registered from rows the deletion leaves: that key not listed",
     async () => {
-      // 03-deletion «由源数据派生出的内容»: cleared when the holding write's sources are deleted and
+      // 03-deletion «Content derived from source data»: cleared when the holding write's sources are deleted and
       // the group empties. Alpha registered the group, was revoked; beta filled it again (no key);
       // beta's source deleted: the group empties, but alpha's key rests on nothing deleted.
       const a = (await meal("2026-11-05", 500, "alpha 500 on the fifth")) as Any;
@@ -577,7 +577,7 @@ describe("a deletion on a table a derived table reads", () => {
   it(
     "a group emptied by a later deletion, its holder's source deleted by an earlier one: the key listed then",
     async () => {
-      // 03-deletion «由源数据派生出的内容»: the holder's source deleted and the group emptied by a
+      // 03-deletion «Content derived from source data»: the holder's source deleted and the group emptied by a
       // deletion, not both by the same one. Alpha registered the group; beta joined it; alpha's
       // source deleted (the group keeps beta: the checksum listed, the key kept); beta's source
       // deleted: the group empties, and alpha's key rests on a source deleted.
@@ -663,7 +663,7 @@ describe("a deletion on a table a derived table reads", () => {
       await revoke(b);
       // C's source deleted: the group is emptied by the deletion, and its holder's read set holds
       // a contribution an earlier deletion not withdrawn took away: its key is listed
-      // (03-deletion «由源数据派生出的内容»; 09 §5.7).
+      // (03-deletion «Content derived from source data»; 09 §5.7).
       const { receipt } = await deleteSaid("C 1 on the third");
       expect(await daily()).toEqual([]);
       expect(await derivedListed((receipt as Any).seq as number)).toContainEqual([holder, "key"]);
@@ -972,7 +972,7 @@ describe("a deletion on a table a derived table reads, cancelled", () => {
       // Alpha registered the group and was revoked; beta filled it again (no key). Alpha's source
       // deleted, that deletion cancelled: its blocks are pending no more (apply drops its
       // `pending_blocks`), so when beta's source deleted empties the group, alpha's key rests on
-      // nothing deleted (03-deletion «由源数据派生出的内容»).
+      // nothing deleted (03-deletion «Content derived from source data»).
       const a = (await meal("2026-11-05", 500, "alpha 500 on the fifth")) as Any;
       const fifth = (await partitionOf("2026-11-05")) as string;
       const [holder] = await writesOf(fifth);

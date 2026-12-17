@@ -20,7 +20,7 @@ afterAll(async () => {
 describe("storage format v1 on PGlite", () => {
   it("the kernel's text hash: immutable, strict, its search_path pg_catalog, its calls named in pg_catalog", async () => {
     // An index may call it (immutable); no function of the same name elsewhere stands in for those
-    // it calls (02-architecture §8 «内核按 schema 建的索引»). The upgrade to format 6 runs the same DDL.
+    // it calls (02-architecture §8 «The kernel's indexes from the schema»). The upgrade to format 6 runs the same DDL.
     const r = await db.query<{
       provolatile: string;
       proisstrict: boolean;

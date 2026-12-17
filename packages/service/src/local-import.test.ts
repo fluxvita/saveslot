@@ -1,5 +1,5 @@
 // Import into the local tenant, on a real home and real stores (02-architecture §8 «格式版本、导出、导
-// 入与恢复» steps ①–⑥ and «重入»; 04-contract §17 `import`): the file replayed into a staging directory
+// 入与恢复» steps ①–⑥ and «Re-entry»; 04-contract §17 `import`): the file replayed into a staging directory
 // next to the data directory and swapped in by two renames; each step stopped and the tenant
 // opened again ends empty (and imports again) or complete; a body cut midway leaves the tenant
 // empty; a request authenticated before an import is not served after it. Fictional data.

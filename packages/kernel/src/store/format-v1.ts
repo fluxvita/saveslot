@@ -1,5 +1,5 @@
 // Storage format v1: the kernel's own tables in a tenant's storage
-// (docs/zh-CN/spec/02-architecture.md §8 «存储格式 v1»). One DDL script shared by both backends.
+// (docs/zh-CN/spec/02-architecture.md §8 «Storage format v1»). One DDL script shared by both backends.
 //
 // The spec lists each table's primary key, key columns and maintainer; the remaining columns here
 // are the implementation's. Until the first public release of local mode the format is not frozen:
@@ -35,7 +35,7 @@
  */
 export const STORAGE_FORMAT_VERSION = 7;
 
-/** Where a table's state comes from (§3 «日志是唯一事实来源»). */
+/** Where a table's state comes from (§3 «The log is the only source of truth»). */
 export type StateClass = "fact" | "materialized" | "local";
 
 export interface KernelTable {
@@ -49,7 +49,7 @@ export interface KernelTable {
 const T = 'TEXT COLLATE "C"';
 
 /**
- * Fixed session settings (§8 «固定的会话设置»). Applied on every connection by the backend.
+ * Fixed session settings (§8 «Fixed session settings»). Applied on every connection by the backend.
  * The database encoding must be UTF8 (checked at open; it cannot be set per session).
  */
 export const SESSION_SETTINGS = [
@@ -58,7 +58,7 @@ export const SESSION_SETTINGS = [
   "SET datestyle = 'ISO, YMD'",
   "SET intervalstyle = 'iso_8601'",
   "SET extra_float_digits = 3",
-  // String literals printed into restricted SQL keep backslashes as they are (11 «处理步骤» 8).
+  // String literals printed into restricted SQL keep backslashes as they are (11 «Processing steps» 8).
   "SET standard_conforming_strings = on",
 ] as const;
 
@@ -73,7 +73,7 @@ export const ERASED_STRETCHES_DDL = `CREATE TABLE erased_stretches (
 
 /**
  * A row's or entity's versions given by a deletion confirmation or a cancellation that changed it by
- * its metadata (01-objects «版本标记 `ver`»: its `results/<k>/target` lists the row with an outcome
+ * its metadata (01-objects «The version mark ver»: its `results/<k>/target` lists the row with an outcome
  * other than `sources_changed`), whether or not it opened or closed a cell of it: such an operation
  * is one of the row's versions (./version-ops.ts). By table ID, not physical table; IDs and
  * operation numbers only.
@@ -110,11 +110,11 @@ export const ENTITY_KEYS_DDL: readonly string[] = [
 
 export const KERNEL_TABLES: readonly KernelTable[] = [
   // ---- (a) facts ----
-  // The log's own tables (§8 «存储格式 v1»: `log_events`, `log_content`). An event header hash and a
+  // The log's own tables (§8 «Storage format v1»: `log_events`, `log_content`). An event header hash and a
   // block checksum are stored as 32 bytes when they are 64 lowercase hex characters (all the kernel
   // writes), else as their text in the nullable column beside (corruption, an old defect): read
   // back, both give the same text (log-columns.ts), so what export writes and what verify reports
-  // do not depend on the column (§8 «存储格式 v1», «哈希与校验和的写法»). The step from format 5 has
+  // do not depend on the column (§8 «Storage format v1», «How hashes and checksums are stored»). The step from format 5 has
   // its own copy of this DDL (../upgrade/log-tables.ts).
   {
     name: "log_events",
@@ -194,7 +194,7 @@ CREATE INDEX log_events_target_event ON log_events (target_event);`,
   current_sv INTEGER,
   policy_seq BIGINT,
   policy_version INTEGER,
-  -- The whole-slot deletion that froze it, while that deletion is pending (09 §5.9 «整个 slot 的删除»)
+  -- The whole-slot deletion that froze it, while that deletion is pending (09 §5.9 «Deleting a whole slot»)
   frozen_by ${T}
 );`,
   },
@@ -291,7 +291,7 @@ CREATE INDEX block_deps_dep ON block_deps (dep_event, dep_field, dep_k);`,
   },
   {
     // The blocks a pending deletion lists (09 §5.9 `positions`): read no more from its confirmation
-    // on (09 §3.3 «待删除»), cleared by its tombstone, readable again when it is cancelled and no
+    // on (09 §3.3 «Pending deletion»), cleared by its tombstone, readable again when it is cancelled and no
     // other pending deletion lists them. One row a deletion and block.
     name: "pending_blocks",
     class: "materialized",
@@ -436,7 +436,7 @@ CREATE INDEX request_keys_at ON request_keys (at);`,
   due_at ${T} NOT NULL,
   confirmed_seq BIGINT NOT NULL,
   -- A whole-slot deletion's slot, and on each deletion its tombstone lists, that slot and the
-  -- whole-slot deletion that closed it (09 §5.9 «整个 slot 的删除», §5.12)
+  -- whole-slot deletion that closed it (09 §5.9 «Deleting a whole slot», §5.12)
   slot_id ${T},
   closed_by ${T}
 );
@@ -549,7 +549,7 @@ CREATE INDEX premise_edges_target ON premise_edges (target);`,
   {
     name: "read_log",
     class: "local",
-    // One row per read (03-data-model/02-integrity-and-records.md «读取记录»): what it read, the
+    // One row per read (03-data-model/02-integrity-and-records.md «Read record»): what it read, the
     // shape of its query, and its business time condition. No values; the condition is the only
     // caller-given value kept (impact queries need it).
     ddl: `CREATE TABLE read_log (
@@ -569,11 +569,11 @@ CREATE INDEX premise_edges_target ON premise_edges (target);`,
   shape ${T},                       -- structural fingerprint of the query; no user values
   valid ${T},                       -- business time condition (JCS)
   source_id ${T},                   -- a source read in full
-  -- A derived table computed when read (02-integrity «纠错影响查询»): the version of its rule and the
+  -- A derived table computed when read (02-integrity «Querying the reads a correction affects»): the version of its rule and the
   -- evaluation time (at, which may differ from the entry's "now"). NULL on any other read.
   rule_version INTEGER,
   evaluated_at ${T},
-  -- A linked table read (04-contract «读外部只读表»): the rows its provider gave. NULL on any other
+  -- A linked table read (04-contract «Reading linked tables»): the rows its provider gave. NULL on any other
   -- read. As the step from format 5 adds it (../upgrade/format-6.ts).
   fetched_rows BIGINT,
   -- The read origin (12-artifacts/03-evaluation «Read records and read origin»): an object the

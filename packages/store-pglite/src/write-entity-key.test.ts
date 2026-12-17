@@ -1,5 +1,5 @@
-// Writing by `entity_key` on PGlite, case by case (03-data-model/05-time «按 entity_key 写入»;
-// 04-contract §5.1, §14 «重放返回什么»; 09-event-format §5.7): the entity holding the key is
+// Writing by `entity_key` on PGlite, case by case (03-data-model/05-time «Writing by entity_key»;
+// 04-contract §5.1, §14 «What a replay returns»; 09-event-format §5.7): the entity holding the key is
 // written, or created; the key joins the op's `set`; key fields cannot change; a receipt of a
 // creation lists the table's keys before it, which a replay leaves out.
 
@@ -1118,7 +1118,7 @@ describe("keys that are not text", () => {
   );
 });
 
-describe("similar_keys (10-types-and-units «相近的键», keymatch@1)", () => {
+describe("similar_keys (10-types-and-units «Similar keys», keymatch@1)", () => {
   const made = async (category: string) => {
     const r = await one(budget(category, { amount: "1" }));
     return { entity: r.ops[0]?.target.entity as string, ver: r.ops[0]?.ver as string };
@@ -1372,7 +1372,7 @@ describe("similar_keys (10-types-and-units «相近的键», keymatch@1)", () =>
   it.each([false, true])(
     "changing an optional field on a no-value stretch gives no version (together=%s)",
     async (together) => {
-      // 02-architecture §8 «版本表»: on a stretch where a state entity has no value, only the fields
+      // 02-architecture §8 «version table»: on a stretch where a state entity has no value, only the fields
       // defining "has a value" (here category and amount) have cells; changing an optional field
       // (note) there leaves the version table unchanged, so the ranking agrees whether sent alone
       // or in the same request as a new key.

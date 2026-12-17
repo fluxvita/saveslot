@@ -1,4 +1,4 @@
-// The error classes whose names the service log may carry (02-architecture §9 «调用记录», «服务日志»):
+// The error classes whose names the service log may carry (02-architecture §9 «Call record», «The service log»):
 // the kernel's, the service's and the stores' own, and JavaScript's and the database driver's
 // standard ones. Any other name is logged as `other`: a provider of linked tables runs in the same
 // process and may throw an error named anything, and its text never reaches the log. A test reads

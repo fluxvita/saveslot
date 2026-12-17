@@ -1,5 +1,5 @@
 // The whitelist of restricted SQL, version `rsql@2` (docs/zh-CN/spec/03-data-model/11-restricted-sql.md
-// «白名单»), as data: every node, function, aggregate, window function, operator and type cast, with
+// «The allowlist»), as data: every node, function, aggregate, window function, operator and type cast, with
 // the contexts it is allowed in (S = `sql`, D = derived rules, M = transformation expressions).
 //
 // The compiler reads this data: a node, function, aggregate, operator or cast is admitted in a
@@ -10,14 +10,14 @@
 
 export type Context = "S" | "D" | "M";
 
-/** The whitelist version `sql` runs with (11 «白名单的版本与变更»). */
+/** The whitelist version `sql` runs with (11 «Allowlist versions and changes»). */
 export const RSQL_VERSION = "rsql@2";
 
 /**
  * The version compiled definitions record (a derived rule's `rule.rsql`): the last version that
  * changed what derived rules (D) and conversion expressions (M) take. `rsql@2` adds items of S
  * only, so a definition compiled now records `rsql@1`, and a kernel that knows only `rsql@1` still
- * reads it (11 «白名单的版本与变更»).
+ * reads it (11 «Allowlist versions and changes»).
  */
 export const COMPILED_RSQL_VERSION = "rsql@1";
 
@@ -33,7 +33,7 @@ const SD = ["S", "D"] as const;
 const SM = ["S", "M"] as const;
 const SDM = ["S", "D", "M"] as const;
 
-/** «语法树节点»: 33 kinds. */
+/** «Syntax tree nodes»: 33 kinds. */
 export const NODES: readonly Entry[] = [
   { name: "RawStmt", contexts: SDM },
   { name: "SelectStmt", contexts: SDM },
@@ -72,7 +72,7 @@ export const NODES: readonly Entry[] = [
   { name: "List", contexts: SDM },
 ];
 
-/** «函数»: 25 functions (synonyms and SQL-syntax spellings not counted). */
+/** «Functions»: 25 functions (synonyms and SQL-syntax spellings not counted). */
 export const FUNCTIONS: readonly Entry[] = [
   { name: "abs", contexts: SDM },
   { name: "round", contexts: SDM },
@@ -102,7 +102,7 @@ export const FUNCTIONS: readonly Entry[] = [
   { name: "saveslot_date", contexts: SD },
 ];
 
-/** «聚合函数»: `count` (with `*`, a value or DISTINCT), `sum`, `avg`, `min`, `max`, `bool_and`, `bool_or`. */
+/** «Aggregate functions»: `count` (with `*`, a value or DISTINCT), `sum`, `avg`, `min`, `max`, `bool_and`, `bool_or`. */
 export const AGGREGATES: readonly Entry[] = [
   { name: "count", contexts: SD },
   { name: "sum", contexts: SD },
@@ -113,7 +113,7 @@ export const AGGREGATES: readonly Entry[] = [
   { name: "bool_or", contexts: SD },
 ];
 
-/** «窗口函数»: the five aggregates with OVER, and seven window functions. */
+/** «Window functions»: the five aggregates with OVER, and seven window functions. */
 export const WINDOW_FUNCTIONS: readonly Entry[] = [
   { name: "rank", contexts: SD },
   { name: "dense_rank", contexts: SD },
@@ -124,7 +124,7 @@ export const WINDOW_FUNCTIONS: readonly Entry[] = [
   { name: "last_value", contexts: S },
 ];
 
-/** «运算符», by the symbol in the parse tree (`!=` arrives as `<>`, LIKE as `~~`). */
+/** «Operators», by the symbol in the parse tree (`!=` arrives as `<>`, LIKE as `~~`). */
 export const OPERATORS: readonly Entry[] = [
   { name: "=", contexts: SDM },
   { name: "<>", contexts: SDM },
@@ -143,7 +143,7 @@ export const OPERATORS: readonly Entry[] = [
 ];
 
 /**
- * Value types of restricted SQL («类型»); `timestamp` only from `date::timestamp`, `interval` only
+ * Value types of restricted SQL («Types»); `timestamp` only from `date::timestamp`, `interval` only
  * as a constant added to or taken from a date or saveslot_now() (S).
  */
 export type SqlType =
@@ -156,7 +156,7 @@ export type SqlType =
   | "timestamp"
   | "interval";
 
-/** «类型转换»: source → target, per context. `unknown` is a string literal. */
+/** «Type conversions»: source → target, per context. `unknown` is a string literal. */
 export const CASTS: readonly {
   readonly from: SqlType | "unknown";
   readonly to: SqlType;
@@ -177,7 +177,7 @@ export const CASTS: readonly {
 ];
 
 /**
- * Names refused because their result is not determined by their input (11 «确定性» 1): reported as
+ * Names refused because their result is not determined by their input (11 «Determinism» 1): reported as
  * `nondeterministic_function`, not as an unknown function.
  */
 export const NONDETERMINISTIC_FUNCTIONS: ReadonlySet<string> = new Set([
@@ -196,7 +196,7 @@ export const NONDETERMINISTIC_FUNCTIONS: ReadonlySet<string> = new Set([
   "gen_random_uuid",
 ]);
 
-/** Window functions whose result depends on the order of tied rows (11 «窗口函数»). */
+/** Window functions whose result depends on the order of tied rows (11 «Window functions»). */
 export const ORDER_DEPENDENT_WINDOW: ReadonlySet<string> = new Set([
   "row_number",
   "lag",

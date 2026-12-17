@@ -1,5 +1,5 @@
 // The request key of a caller-initiated operation and its lookup (docs/zh-CN/spec/04-contract.md
-// «幂等»; 09-event-format §5.1 `request_key`, `idempotency`): an explicit idempotency key, or a key
+// «Idempotency»; 09-event-format §5.1 `request_key`, `idempotency`): an explicit idempotency key, or a key
 // computed from the caller, the task and the request's canonical content. A key found within its
 // window names the operation that already did the request: the caller returns that operation's
 // result instead of doing it again. Used by every operation that takes these keys.
@@ -82,7 +82,7 @@ export async function deletionOfRequest(tx: ReadTx, op: OpNumber): Promise<strin
 }
 
 /**
- * A write's lookup (03-data-model/03-deletion «宽限期内重发»): as `findRequest`, but a hit whose
+ * A write's lookup (03-data-model/03-deletion «Resending during the grace period»): as `findRequest`, but a hit whose
  * request key a pending deletion lists gives that deletion, before the fingerprint of an explicit
  * idempotency key is compared (the pending content takes no part in the comparison).
  */

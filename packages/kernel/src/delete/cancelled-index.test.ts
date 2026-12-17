@@ -1,5 +1,5 @@
-// Indices only cancelled deletions gave (09 §5.7 分项与编号, §5.9 «哪些项要重述» item 4, §3.5 rule 1;
-// 03-deletion «回掉的权威定义» step 6): the four fixed cases of the decision record on them. Each
+// Indices only cancelled deletions gave (09 §5.7 分项与编号, §5.9 «Which items are restated» item 4, §3.5 rule 1;
+// 03-deletion «The authoritative definition of reverting» step 6): the four fixed cases of the decision record on them. Each
 // says what is compared on either side: the kernel's numbering against the reference evaluator's
 // where no list of positions is approximated, the kernel's alone where the reference's list
 // (approximated by ends) differs.
@@ -368,7 +368,7 @@ describe("an index only a cancelled deletion gave (fixed cases)", () => {
   });
 
   it("3b. another deletion still pending removes the (event, target) whole: the dropped waits for its cancellation", () => {
-    // 09 §5.9 «哪些项要重述» item 4, second exception. D1 deletes S1 and numbers #51/f2/1; D2 deletes
+    // 09 §5.9 «Which items are restated» item 4, second exception. D1 deletes S1 and numbers #51/f2/1; D2 deletes
     // S4, which takes #51/f2 away whole. Cancelling D1 while D2 is pending: the pair is not a
     // contribution, no item is numbered there, so no dropped. Cancelling D2 too: the pair is a
     // contribution again and every block that gave #1 came from a cancelled deletion, so this

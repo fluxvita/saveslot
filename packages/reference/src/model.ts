@@ -1,12 +1,12 @@
 // Input and output model of the reference evaluator.
 //
 // The evaluator is a pure function of "the write events of one row or entity + the set of deleted
-// source data" (02-architecture §11 «测试矩阵», bullet «参考求值器与性质测试»). Its input is a
+// source data" (02-architecture §11 «The test matrix», bullet «The reference evaluator and property tests»). Its input is a
 // minimal model of the request side of the log: what the caller said (the raw parameters of
 // `write.head`, 09 §5.7) and what people decided (`undo`, item resolutions). Everything saveslot
 // judges mechanically (statuses, resolved intervals, revert ranges, write-back items) is the
 // evaluator's output, never its input, because the definition recomputes it (03-deletion
-// «两条原则» ②). Mapping to the event format v1 (09):
+// «Two principles» ②). Mapping to the event format v1 (09):
 //
 // | Model                         | Event format v1                                                     |
 // |-------------------------------|---------------------------------------------------------------------|
@@ -20,7 +20,7 @@
 // | `WriteOp.validSources`        | `valid_sources` (absent: all evidence of the op)                    |
 // | `WriteOp.noop`                | `ops/<i>/noop` (no value is recorded for these fields)              |
 // | `acknowledge`                 | `ops/<i>/acknowledge` `["overwrite"]`; counts only with an explicit |
-// |                               | current ver (`seen`) (05-time «高影响写入»)                          |
+// |                               | current ver (`seen`) (05-time «High-impact writes»)                          |
 // | `RevokeOp`                    | an op with intent revoke: `existence/0` + `span/existence/0`        |
 // | `UndoOp`                      | `ops/<i>/revert` `{undo_op, include_later}`                         |
 // | `ResolveOp`                   | `item.resolved` with `decision`; the item is given by its           |
@@ -35,9 +35,9 @@
 // | `ExecuteEvent`                | `deletion.executed` (`target.deletion`)                             |
 // | `ItemResult.closed`           | the item is resolved, rejected, or `kept_superseded` (09 §5.9)      |
 //
-// Writes by source key (`external_key`, 04-write-and-read «按来源键写入») are modelled on event and
+// Writes by source key (`external_key`, 04-write-and-read «Writing by external key») are modelled on event and
 // timeless tables: `WriteOp.byKey` is such an op, judged against the field's sync baseline
-// (09-references-conflict-sync «冲突判据», last part), and `LogStep.outcome` says what it came to.
+// (09-references-conflict-sync «Conflict criteria», last part), and `LogStep.outcome` says what it came to.
 // Key fields are not modelled (they take no part in the baseline or in revert records). A key
 // transferred from a revoked row is modelled on the row given it only: `WriteOp.keyFrom` carries the
 // revoked row's latest sync values, its baseline values where this row has no sync of its own. A log
@@ -65,10 +65,10 @@ export type TableKind = "state" | "event" | "timeless";
 
 export interface TableSchema {
   readonly kind: TableKind;
-  /** Required fields (03-deletion «重放规则», «行 / 实体的存在»). */
+  /** Required fields (03-deletion «Replay rules», «Existence of a row or entity»). */
   readonly required: readonly FieldId[];
   /**
-   * Field groups judged together (09-references-conflict-sync «冲突单元», «组值»): a write
+   * Field groups judged together (09-references-conflict-sync «Conflict unit», «Group value»): a write
    * conflicts on a group when an operation after its version changed any field of the group and
    * the group value differs (conflict criterion ⑤: then every part of the write judged on the
    * group is a candidate); the same-value step stays field by field. A write's candidates on a
@@ -90,7 +90,7 @@ export type ValidParam = { readonly from: FromParam; readonly to: ToParam } | "c
 
 export interface FieldInput {
   readonly value: FieldValue;
-  /** The evidence this field cites; all are needed together (03-deletion «贡献»). */
+  /** The evidence this field cites; all are needed together (03-deletion «Contribution»). */
   readonly sources: readonly SourceKey[];
   /** `evidence_by_field` explicitly pointed at evidence for this field (corroboration). */
   readonly explicit?: boolean;
@@ -130,7 +130,7 @@ export interface WriteOp extends OpBase {
   readonly keyAdded?: true;
   /**
    * The key added was transferred from a revoked row (09 §5.7 `key_from`): by field, the value of
-   * that row's latest sync contribution (09-references-conflict-sync «冲突判据»), the baseline value
+   * that row's latest sync contribution (09-references-conflict-sync «Conflict criteria»), the baseline value
    * of a field this row has no sync contribution on. `keyAdded` only.
    */
   readonly keyFrom?: { readonly baseline: Readonly<Partial<Record<FieldId, FieldValue>>> };
@@ -145,7 +145,7 @@ export interface RevokeOp extends OpBase {
   /** Sources of the interval (the user's words); absent means the revoke has no evidence. */
   readonly validSources?: readonly SourceKey[];
   /**
-   * High impact ② (05-time «高影响写入»): the target is still referred to by another row, as the
+   * High impact ② (05-time «High-impact writes»): the target is still referred to by another row, as the
    * write path found it when written (other rows: given, not modelled here).
    */
   readonly referenced?: true;
@@ -168,7 +168,7 @@ export interface ResolveOp extends OpBase {
   /** Events of the writes whose candidates make up the conflict item. */
   readonly candidates: readonly Seq[];
   /**
-   * The conflict unit: a field, a field group (fields judged together, 01-objects «冲突单元»), or
+   * The conflict unit: a field, a field group (fields judged together, 01-objects «Conflict unit»), or
    * "existence" for items targeting the row or entity.
    */
   readonly unit: FieldId | readonly FieldId[] | "existence";
@@ -205,7 +205,7 @@ export interface CancelEvent {
 /**
  * A pending deletion carried out at its expiry (`deletion.executed`, 09 §5.9): the content on its
  * list of positions is removed for good. The state does not change; it can no longer be
- * cancelled; a later deletion's replay reads what is left (03-deletion «到期物理删除»).
+ * cancelled; a later deletion's replay reads what is left (03-deletion «Physical erasure at expiry»).
  */
 export interface ExecuteEvent {
   readonly kind: "execute";
@@ -275,7 +275,7 @@ export interface RevertEntry {
   readonly later?: true;
 }
 
-/** Why a resolution was rejected: what the same write would get (04-write-and-read «判定顺序»). */
+/** Why a resolution was rejected: what the same write would get (04-write-and-read «The order of judgement»). */
 /**
  * Why a resolution was rejected when judged; `invalid`: a candidate listed has no open candidate
  * item on the unit, or the one taken is not listed (as the kernel's `invalid`).
@@ -312,11 +312,11 @@ export interface Evaluation {
     /**
      * What deletions pending when it was judged removed and that was in effect without them, by
      * `<event>/<target>`, with the intervals then: back after a cancellation, it does not cover
-     * the take there (03-deletion «撤回与宽限期»).
+     * the take there (03-deletion «Cancelling a deletion and the grace period»).
      */
     readonly restorable?: readonly { readonly key: string; readonly valid: IvSet }[];
   }[];
-  /** The write that counts as the first creation (03-deletion «首次创建标记»). */
+  /** The write that counts as the first creation (03-deletion «First-creation mark»). */
   readonly created: Seq | undefined;
 }
 
@@ -325,7 +325,7 @@ export interface LogStep {
   readonly entry: LogEntry;
   /**
    * The entry was refused and did not enter the log: a request citing a source pending deletion
-   * or writing to a row or entity pending deletions removed whole (03-deletion «撤回与宽限期»), or
+   * or writing to a row or entity pending deletions removed whole (03-deletion «Cancelling a deletion and the grace period»), or
    * a deletion of a source already pending deletion.
    */
   readonly refused: boolean;
@@ -337,7 +337,7 @@ export interface LogStep {
   readonly notFound?: readonly string[];
   /**
    * A decision (`resolve`, `confirm`, `reject`) or an `undo` refused as `invalid_argument`
-   * (`pending_deletion_target`): pending deletions affect the row or entity (03-deletion «撤回与宽限期»:
+   * (`pending_deletion_target`): pending deletions affect the row or entity (03-deletion «Cancelling a deletion and the grace period»:
    * the replay with the current deleted set and the one without any pending deletion differ on
    * it). The pending deletions touching its contributions, by operation number.
    */
@@ -353,7 +353,7 @@ export interface LogStep {
   /**
    * A cancellation: writes whose judgement changed because of the writes kept in effect (the
    * cancellation's replay against the same replay without them): statuses before and after, and
-   * the kept writes behind it (03-deletion «预览与回执要写明的内容»).
+   * the kept writes behind it (03-deletion «What the preview and the receipt must state»).
    */
   readonly knockOn?: readonly {
     readonly event: Seq;
@@ -378,7 +378,7 @@ export interface LogStep {
    */
   readonly decided?: readonly string[];
   /**
-   * A write by source key (`WriteOp.byKey`): what it came to (04-write-and-read «写法与定位»).
+   * A write by source key (`WriteOp.byKey`): what it came to (04-write-and-read «How it is written and how rows are located»).
    * `unchanged` (every field a no-op) and `skipped` (the row is revoked) leave nothing: the op
    * does not enter the log, and `state` is the one before it.
    */
@@ -400,7 +400,7 @@ export type SyncOutcome = "created" | "updated" | "unchanged" | "pending" | "ski
 export interface SyncFieldResult {
   readonly status: "applied" | "corroborated" | "candidate" | "awaiting" | "noop";
   /**
-   * The field's sync baseline (09-references-conflict-sync «冲突判据»): the value of its latest
+   * The field's sync baseline (09-references-conflict-sync «Conflict criteria»): the value of its latest
    * sync contribution (absent when it has none) and the operation of its latest one in effect, or
    * the operation the row got its key from.
    */
@@ -417,7 +417,7 @@ export interface LogEvaluation {
   readonly removed: readonly string[];
   /**
    * By field, the value of the row's latest sync contribution (09-references-conflict-sync
-   * «冲突判据»): what a row given this row's key by transfer takes as its baseline values
+   * «Conflict criteria»): what a row given this row's key by transfer takes as its baseline values
    * (`WriteOp.keyFrom`). A field without one is not there.
    */
   syncValues(fields: readonly FieldId[]): Partial<Record<FieldId, FieldValue>>;

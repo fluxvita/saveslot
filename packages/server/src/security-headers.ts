@@ -1,4 +1,4 @@
-// The baseline security headers of every server mode response (05-surfaces §14 «基线安全响应头»): what a
+// The baseline security headers of every server mode response (05-surfaces §14 «Baseline security headers»): what a
 // web security assessment looks for, given by the server itself, not left to the proxy in front of
 // it. A header a route sets itself is never overwritten: the pages of the authorization server
 // carry their own content security policy and referrer policy, and keep them.

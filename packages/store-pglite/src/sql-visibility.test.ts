@@ -1,4 +1,4 @@
-// What a `sql` call can see (04-write-and-read «可见范围»; 11-restricted-sql.md «名字»): every table
+// What a `sql` call can see (04-write-and-read «Visible scope»; 11-restricted-sql.md «Names»): every table
 // the statement names must be within the call's range, and what is outside it is, to the caller,
 // what does not exist: the same refusal, the same words, and nothing of it in the candidates or the
 // result. Field-level visibility is not in this version: a call carrying it is refused whole and

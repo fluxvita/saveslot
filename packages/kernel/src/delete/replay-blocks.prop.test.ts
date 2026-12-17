@@ -179,7 +179,7 @@ describe("fixed cases", () => {
     // "4" from 10-15 to the next change, [10-15, 11-01) as written, resting on #3. D0 deletes S4
     // (#4). D1 deletes S1 (#1): #2 takes effect and #3 is restated; D1 lists #4's block as written
     // through its dep on #3, without restating #4, away then. Cancelling D0 brings #4 back with the
-    // judgement of that block, and restates it all the same (09 §5.9 «哪些项要重述» item 1): carried
+    // judgement of that block, and restates it all the same (09 §5.9 «Which items are restated» item 1): carried
     // out, D1 clears the block, and a replay from an empty store reads #4 from the cancellation.
     const g = (from: string, to: "open" | "next") => ({
       valid: {

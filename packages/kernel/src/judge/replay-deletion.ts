@@ -1,4 +1,4 @@
-// The deletion replay (docs/zh-CN/spec/03-data-model/03-deletion.md «删除结果的定义», «重放规则»):
+// The deletion replay (docs/zh-CN/spec/03-data-model/03-deletion.md «Definition of the result of a deletion», «Replay rules»):
 // the state of a row or entity as if the deleted contributions had never been, the operations
 // of its log judged again in order, with two deliberate deviations — people's decisions are
 // executed as recorded (deviation one), and a write that was in effect stays in effect (deviation
@@ -7,18 +7,18 @@
 // Pure: the caller works out which (event, target) the deleted source data take away (from
 // `base_sources`, by position) and passes them in, and the blocks the log last gave (restate.ts,
 // `LatestGiven`); nothing here reads the store. Each replayed operation's items are numbered
-// against those blocks (03-deletion «回掉的权威定义» step 6), and the replay returns what it
+// against those blocks (03-deletion «The authoritative definition of reverting» step 6), and the replay returns what it
 // restates (09 §5.9 `restated/<k>`, rules 1 and 2; rule 3 is a cancellation's).
 //
 // Covered: writes, revokes, people's confirmations and rejections of awaiting writes and undos,
 // reverts (`undo`, `take_previous`, the confirmation of an awaiting undo): their record R and
 // value position as recorded, their ranges and write-backs worked out again on the replay's state
-// (03-deletion «回掉的权威定义»); `keep_effective` as recorded; `take_candidate` with its merge
+// (03-deletion «The authoritative definition of reverting»); `keep_effective` as recorded; `take_candidate` with its merge
 // base, cover set and filled revokes as recorded, where it lands worked out again (03-deletion
-// «搬运的值»). A candidate a conflict resolution decided stays that candidate in every replay, the
+// «Carried values»). A candidate a conflict resolution decided stays that candidate in every replay, the
 // conflict there or not (deviation one), so the resolution's record still closes it; one the same
 // as its seen version with no evidence pointed at leaves no item, its shadow counts in the
-// resolution's K (`kOf`; 03-deletion «回掉的权威定义» step 2). Refused with
+// resolution's K (`kOf`; 03-deletion «The authoritative definition of reverting» step 2). Refused with
 // `not_implemented`, naming the kind, never judged as an ordinary write: an undecided awaiting
 // undo no longer of high impact (high impact ④ judged again) that would take effect on a row still
 // revoked once it is written (`undo on a revoked row`; one that would not takes effect at its own
@@ -107,7 +107,7 @@ function holdsOthers(state: RowState, record: OpRecord, others: ReplayOthers | u
 }
 
 /**
- * Deviation two by the write on a target (03-deletion «删除结果的定义»): the targets on which every
+ * Deviation two by the write on a target (03-deletion «Definition of the result of a deletion»): the targets on which every
  * item of the write was in effect when written. Read from the write's own record: its status
  * blocks go only with its own sources, so this is the same before and after any tombstone.
  */
@@ -174,7 +174,7 @@ function resolvedOf(records: readonly OpRecord[]): Map<number, Map<Target, boole
 
 /**
  * A confirmation or rejection executed as recorded on the replay's state: the write's items
- * awaiting there (05-time «高影响写入»; 03-deletion «重放规则 · 冲突消失之后»: a confirmation is of
+ * awaiting there (05-time «High-impact writes»; 03-deletion «Replay rules · After a conflict disappears»: a confirmation is of
  * the write's high impact, it puts in effect, at its own operation, whatever of the write awaits
  * now). Nothing awaiting any more: the decision leaves nothing.
  */
@@ -192,10 +192,10 @@ function decide(state: RowState, r: ConfirmRecord | RejectRecord) {
 }
 
 /**
- * A revert executed on the replay's state (03-deletion «回掉的权威定义»: R and the value position
+ * A revert executed on the replay's state (03-deletion «The authoritative definition of reverting»: R and the value position
  * as recorded, never listed again; ranges, write-backs and registrations worked out again; the
  * write-backs are applied, not judged again for high impact: deviation one for a person's undo,
- * confirmation or `take_previous`, and «高影响» "a revert that took effect directly" … "stays in
+ * confirmation or `take_previous`, and «High-impact» "a revert that took effect directly" … "stays in
  * effect by deviation 2"). `seen`, `acknowledge` and the skipped entries stay as recorded.
  */
 function revertAgain(
@@ -231,9 +231,9 @@ function revertAgain(
   const out = judgeRevertOf(state, r, r.revert.entries, { before }, null, false);
   if (r.status === "applied") return { ...r, items: out.items };
   // Awaiting: the proposal, for a person's decision recorded after it. Undecided, it awaits only
-  // while of high impact in the replay; one no longer is (④, 03-deletion «高影响») takes effect at
+  // while of high impact in the replay; one no longer is (④, 03-deletion «High-impact») takes effect at
   // its own number, and at that moment the row is checked as when written: still revoked once it
-  // is written, it does not take effect (03-deletion «回掉的权威定义» step 4), which is not opened
+  // is written, it does not take effect (03-deletion «The authoritative definition of reverting» step 4), which is not opened
   // here and has a kind of its own.
   if (!decided) {
     const again = (refuseRevoked: boolean) =>
@@ -274,7 +274,7 @@ function revertAgain(
         throw e;
       }
       // No longer of high impact and the row not revoked once it is written: it takes effect at its
-      // own number, and its item is superseded (03-deletion «高影响（重算）»), as an awaiting
+      // own number, and its item is superseded (03-deletion «High-impact (recomputed)»), as an awaiting
       // revoke does.
       return { ...r, status: "applied", items: now.items };
     }
@@ -283,7 +283,7 @@ function revertAgain(
 }
 
 /**
- * K of a conflict resolution in the replay (03-deletion «回掉的权威定义» step 2): of the
+ * K of a conflict resolution in the replay (03-deletion «The authoritative definition of reverting» step 2): of the
  * (event, target)s it recorded (`decided`), the items that are candidates in the replay, or that
  * were candidates when written and are the same as the value before them now (a corroboration):
  * only being deleted takes one out. A recorded one stays a candidate whether or not its conflict
@@ -310,7 +310,7 @@ function kOf(
     if (deleted(d.event, d.target)) continue;
     if (k.some((x) => x.event === d.event && x.target === d.target)) continue;
     // The same as its seen version now with no evidence pointed at: no item, its shadow counts
-    // (03-deletion «回掉的权威定义» step 2: "a c that became the same value in the replay (no
+    // (03-deletion «The authoritative definition of reverting» step 2: "a c that became the same value in the replay (no
     // longer a change) still counts").
     const sh = shadows.find((x) => x.event === d.event && x.target === d.target);
     const w = records.find((x) => x.event === d.event);
@@ -353,8 +353,8 @@ function kOf(
 }
 
 /**
- * A take_candidate executed as recorded on the replay's state (03-deletion «搬运的值»,
- * «重放规则 · 人的决定»): K as the replay has it; the merge base, the cover set O and the filled
+ * A take_candidate executed as recorded on the replay's state (03-deletion «Carried values»,
+ * «Replay rules · Human decisions»): K as the replay has it; the merge base, the cover set O and the filled
  * revokes as recorded; where it lands worked out again, less what writes outside O cover; the
  * checks on the current state made when it was judged not made again.
  */
@@ -400,7 +400,7 @@ function takeAgain(
 
 /**
  * A confirmation of an awaiting undo, executed as recorded: the revert as listed at the
- * confirmation (its own R), the confirmation's operation the n (03-deletion «回掉的权威定义» step
+ * confirmation (its own R), the confirmation's operation the n (03-deletion «The authoritative definition of reverting» step
  * 4), its write-backs worked out again on the replay's state.
  */
 function confirmUndoAgain(state: RowState, r: ConfirmRecord): ConfirmRecord {
@@ -502,7 +502,7 @@ const refusedRevokes = (blocked: readonly Blocked[]) =>
  * The records of a row's or entity's operations, judged again as if the contributions in
  * `deleted` (by `contributionKey`) had never been. Returns the state after the replay, each
  * operation's record as judged in it (an operation nothing of which is left has no record), its
- * items numbered against the blocks the log last gave (03-deletion «回掉的权威定义» step 6), and the
+ * items numbered against the blocks the log last gave (03-deletion «The authoritative definition of reverting» step 6), and the
  * restatements (09 §5.9 `restated/<k>`, rules 1 and 2). `external`: the deletion and
  * cancellation events in the log as L of the conflict criterion (`ExternalChange`): a write or
  * revoke after one (in a grace period) is judged with those after its version seen among its L.
@@ -543,7 +543,7 @@ function replayIn(
   /**
    * The (event, target) recorded as kept effective by cancellations in the log (09 §5.9
    * `kept_effective`), the caller's from the log: already in effect, as if so when written
-   * (03-deletion «删除结果的定义» deviation two; «撤回与宽限期»: the protection lasts).
+   * (03-deletion «Definition of the result of a deletion» deviation two; «Cancelling a deletion and the grace period»: the protection lasts).
    */
   keptEffective: ReadonlySet<string> = new Set(),
   /** Blocks this deletion's own list of positions clears besides (`restatements`). */
@@ -601,7 +601,7 @@ function replayIn(
   // as the candidate's, as the reference's write-time status of a stretch does). A stretch meeting
   // none of its items as recorded — the part a deletion extended (a default end whose blocking
   // point is gone) — takes the write's status on the target: an extension of a candidate still
-  // belongs to its item (03-deletion «回掉的权威定义» step 2).
+  // belongs to its item (03-deletion «The authoritative definition of reverting» step 2).
   // An item's interval is read from its write-time block while every end of it is still given in
   // this replay: by the write itself, or by another item of the replay that may give it (its
   // target, existence, a required field). Only an end lost that way makes it read from the last
@@ -738,7 +738,7 @@ function replayIn(
     // A revoke that awaited confirmation when written for high impact ②: who referred to its
     // target is other rows', which a replay does not see. Decided, it awaits as written and its
     // decision is executed as recorded (deviation one); undecided, whether it is still of high
-    // impact is the deletion phase's to judge (03-deletion «高影响（重算）»): refused, never judged
+    // impact is the deletion phase's to judge (03-deletion «High-impact (recomputed)»): refused, never judged
     // as effective. One awaiting for `other_writer` (`ReplayOthers.referenced` does not list it) is
     // judged again here.
     const awaitingWritten = r.kind === "revoke" && r.items.some((x) => x.status === "awaiting");
@@ -821,7 +821,7 @@ function replayIn(
     // A revoke that was a no-op when written (the row revoked already: no existence item), in effect
     // in the replay: as with a candidate whose conflict the deletion clears, whether it awaits for
     // its referrers (high impact ②) needs other rows', which a replay does not see (03-deletion
-    // «高影响（重算）»). On a table that may be referred to, refused.
+    // «High-impact (recomputed)»). On a table that may be referred to, refused.
     if (
       r.kind === "revoke" &&
       !r.items.some((x) => x.target === "existence") &&
@@ -916,7 +916,7 @@ function replayIn(
 /**
  * The deletion and cancellation events as L for a replay whose deleted set is the one given
  * (`ExternalChange`): an event's unit counts as changed whole when its record is on the list of
- * positions of a deletion in that set (09-references «冲突判据», L's interval). The caller's, from
+ * positions of a deletion in that set (09-references «Conflict criteria», L's interval). The caller's, from
  * the log.
  */
 export type ExternalFor = (deleted: ReadonlySet<string>) => readonly ExternalChange[];
@@ -995,7 +995,7 @@ export function deletionResult(
  * What an event says of a row or entity, from the state before it and its replay: `results` and
  * the outcome, and the item layer. `changed`: the contributions this event deletes or puts back;
  * their existence items, with the existence items and write-backs that only register restated,
- * touch the row (09 §5.9 «列哪些»).
+ * touch the row (09 §5.9 «Which to list»).
  */
 function resultOf(
   table: TableShape,
@@ -1080,7 +1080,7 @@ export interface KeptEffective {
 
 /**
  * A cancellation of a deletion in its grace period, with what its event says of the row or entity
- * (03-deletion «撤回与宽限期»; 09 §5.9 `deletion.cancelled`): the deletion cancelled no longer
+ * (03-deletion «Cancelling a deletion and the grace period»; 09 §5.9 `deletion.cancelled`): the deletion cancelled no longer
  * counts, the definition is worked out again (the replay without it), and the event gives the
  * row's `results`, the restatements (rules 1, 2 and 3), `recreated`, `kept_effective` and the item
  * layer.
@@ -1151,7 +1151,7 @@ export function cancellationResult(
   // The grace period of the deletion cancelled: its baseline writes (kept in effect).
   const grace = records.filter((r) => r.op > log.cancelledOp);
   // Operations while the row was taken out of the pending set by any pending deletion, this one
-  // or another (03-deletion «撤回与宽限期», kept superseded ②): the refusal looks at these, so
+  // or another (03-deletion «Cancelling a deletion and the grace period», kept superseded ②): the refusal looks at these, so
   // the order of cancellations does not matter.
   const covered = records.filter((r) => r.op > log.coveredSince);
   // Pending: in an open item. A candidate a person's resolution closed, or an awaiting write a
@@ -1168,7 +1168,7 @@ export function cancellationResult(
     );
   const keptEffective = keptBy(records, before, without.state, grace, log);
   // Kept superseded can only hold for what this deletion took out of the pending set and did not
-  // keep in effect (03-deletion «撤回与宽限期»): with an operation after the deletion, refused.
+  // keep in effect (03-deletion «Cancelling a deletion and the grace period»): with an operation after the deletion, refused.
   if (covered.length > 0) {
     const was = pending(before);
     const keptKeys = new Set(keptEffective.map((x) => contributionKey(x.event, x.target)));
@@ -1204,7 +1204,7 @@ export function cancellationResult(
   // Put back without a contribution put back: an existence item, or a write-back that only
   // registers, the deletion cancelled restated as dropped (its interval empty there). The
   // cancellation does not restate it (09 §5.9 rule 3 takes interval blocks, not a dropped one),
-  // so it is not among the restatements either; it touches the row all the same (09 §5.9 «列哪些»).
+  // so it is not among the restatements either; it touches the row all the same (09 §5.9 «Which to list»).
   const had = new Set(before.items.map((x) => `${x.event}/${x.target}/${x.k}`));
   const restatedNow = new Set(
     replay.restated.map((r) => `${r.item.event}/${r.item.target}/${r.item.k}`),

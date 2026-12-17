@@ -161,7 +161,7 @@ export interface PlanInputs {
   readonly cancellation?: CancellationInput;
   /** A `deletion.executed`: the deletion it carries out and what its blocks gave. */
   readonly execution?: ExecutionInput;
-  /** A whole slot's tombstone: the slot's tables and their drops (09 §5.9 «整个 slot 的删除»). */
+  /** A whole slot's tombstone: the slot's tables and their drops (09 §5.9 «Deleting a whole slot»). */
   readonly slotTombstone?: SlotTombstoneInput;
 }
 
@@ -306,7 +306,7 @@ function depOf(r: Obj): { dep_event: Seq; dep_field: string; dep_k: number } {
 }
 
 /**
- * The block dependency index of an event (§5.12 «块依赖索引», §3.5): each present data block's
+ * The block dependency index of an event (§5.12 «the block dependency index», §3.5): each present data block's
  * `deps`; the `carried` contributions of `sources/*` entries, and of the `sources` in a deletion
  * event's `results/…` and `restated/<k>`; the item a `restated/<k>` restates. Removed blocks
  * depend on nothing.
@@ -481,7 +481,7 @@ function planOther(
 
 /**
  * How long a live removal's drop of a slot's tables waits in all for the reads using them, other
- * processes' included (02-architecture §7 «删表有等待上限»): past it the removal is given up, nothing
+ * processes' included (02-architecture §7 «Dropping a table waits a bounded time»): past it the removal is given up, nothing
  * changed. The store times it (`Tx.execBounded`); the kernel reads no clock (K7).
  */
 export const DROP_WAIT_MS = 5_000;
@@ -759,7 +759,7 @@ async function readDerived(
       [tableId, canonicalize(keyBlock["values"] as JsonValue)],
     );
     keyTakenBy = taken.rows[0]?.partition_id;
-    // partition_id is unique in the tenant (01-objects «标识的写法»), not only in its table.
+    // partition_id is unique in the tenant (01-objects «How identifiers are written»), not only in its table.
     const other = await tx.query<{ derived_table_id: string }>(
       "SELECT derived_table_id FROM partitions WHERE partition_id = $1 AND derived_table_id <> $2",
       [partition, tableId],
@@ -1170,7 +1170,7 @@ async function readExecution(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<Exe
 }
 
 /**
- * The physical tables of base tables `ids` that are still there (03-deletion «删除执行时的版本表»:
+ * The physical tables of base tables `ids` that are still there (03-deletion «The version table when a deletion is executed»:
  * every physical version table of the table, retired ones included): each table's `physical.table`
  * in every version of its slot current or retired, whose tables exist. By table ID, sorted.
  */
@@ -1212,7 +1212,7 @@ async function physicalTablesOf(
 
 /**
  * What the blocks cleared ahead say of a row at a deletion confirmation or cancellation, in a replay
- * from empty storage (03-deletion «删除执行时的版本表», "replay"). A block is cleared ahead when the
+ * from empty storage (03-deletion «The version table when a deletion is executed», "replay"). A block is cleared ahead when the
  * tombstone that cleared it is later in the log than this event (`removed_by` greater than `seq`):
  * when the event was first applied the block was there. Addresses, `removed_by` and metadata blocks
  * only (`results/<k>/target`, `positions`, a cancellation's `target`); never a tombstone's own
@@ -1394,7 +1394,7 @@ async function readCancellation(tx: ReadTx, ev: ApplyEvent, p: Parsed): Promise<
 }
 
 /**
- * What a whole slot's tombstone reads (09 §5.9 «整个 slot 的删除»): the compiled definition of every
+ * What a whole slot's tombstone reads (09 §5.9 «Deleting a whole slot»): the compiled definition of every
  * version of the slot, for its table IDs and the drops of their physical tables. None when the
  * slot is not in the materialized state (a replay that did not apply its events, a restore whose
  * log never had it). Its compiled definitions are data blocks of the slot, read as they are.
@@ -1417,7 +1417,7 @@ async function readSlotTombstone(tx: ReadTx, slot: string): Promise<SlotTombston
 
 /**
  * Each item of a row in effect as the log last gives it without a cancelled deletion's blocks (09
- * §5.9 `deletion.cancelled`; 03-deletion «结果怎么落进日志»; 09-event-format «以最近一次为准»): the latest of its own
+ * §5.9 `deletion.cancelled`; 03-deletion «How the result lands in the log»; 09-event-format «The latest one holds»): the latest of its own
  * blocks and the `restated/<k>` of the deletion and cancellation events before this one, the
  * cancellation applied now and every cancelled deletion left out. Items not in effect so are not in the map; where an
  * item's content is, `contentGiven` says.
@@ -1630,7 +1630,7 @@ async function readRow(
     };
   }
   // Each item in the current version's shape: one written before a schema switch is converted
-  // through each switch since (07 «确定性转换怎么重放»); one of a field dropped since stays, for
+  // through each switch since (07 «How deterministic conversions are replayed»); one of a field dropped since stays, for
   // existence only.
   const slot = ev.header["slot"] as string;
   const shaped = itemsInShape(
@@ -1720,7 +1720,7 @@ async function headEventOf(
 const headOf = async (tx: ReadTx, op: number) => (await headEventOf(tx, op)).head;
 
 /**
- * A caller's write or revoke on a state table (05-time «佐证端点»): its interval as written (the
+ * A caller's write or revoke on a state table (05-time «Corroboration endpoint»): its interval as written (the
  * head's `ops/<i>/valid`) and "now" (its `ctx`, `today` or `now` by the table's granularity), as
  * judge reads them. Undefined for any other `write.base`: a revert's write-backs (it has
  * `revert`), a decision's write (its head is no `write.head`), or a table without time; and when
@@ -1902,7 +1902,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       const ids = c.slots === null ? [] : (JSON.parse(c.slots) as string[]);
       // A wholly deleted slot stays named in a range (its ID is never used again): one deleted
       // already (`deleted_slot_ids`), or one a replay leaves unapplied (`deletedSlots`, its slot
-      // never made), is as good as a slot here (09 «整个 slot 的删除»).
+      // never made), is as good as a slot here (09 «Deleting a whole slot»).
       const others = ids.filter((id) => opts.deletedSlots?.has(id) !== true);
       if (others.length > 0) {
         // Every slot of the range is in the log and not removed: a `slot.removed` deletes its row
@@ -2013,7 +2013,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
         await tx.query("DELETE FROM counts WHERE table_id = $1", [t]);
         await tx.query("DELETE FROM erased_stretches WHERE table_id = $1", [t]);
         await tx.query("DELETE FROM deletion_versions WHERE table_id = $1", [t]);
-        // Kept for the rule's sake (02-architecture §8 «存储格式 v1»): only a slot no write ever
+        // Kept for the rule's sake (02-architecture §8 «Storage format v1»): only a slot no write ever
         // reached is removed (ops/slots.ts `assertEmpty`), so no table of it, current or retired,
         // has a row here.
         await tx.query("DELETE FROM entity_keys WHERE table_id = $1", [t]);
@@ -2051,7 +2051,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
           [c.sv, c.name, c.timezone, c.slot],
           `no slot ${c.slot}`,
         );
-        // The migration that built it is over (08 «状态机»).
+        // The migration that built it is over (08 «State machine»).
         if (c.migration !== undefined)
           await one(
             tx,
@@ -2101,7 +2101,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       return;
     case "migration_start":
       // The slot at the version it starts from, the draft pending at the one it goes to, and no
-      // other migration of the slot running (08 «状态机»: one change at a time); else the log is at
+      // other migration of the slot running (08 «State machine»: one change at a time); else the log is at
       // odds with itself.
       await one(
         tx,
@@ -2119,7 +2119,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       return;
     case "migration_fail":
       // A migration started and not over, of this slot; its version, still pending, failed with it
-      // (08 «状态机»: the earlier version stays current, nothing else changed).
+      // (08 «State machine»: the earlier version stays current, nothing else changed).
       await one(
         tx,
         seq,
@@ -2238,7 +2238,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       );
       return;
     case "slot_freeze": {
-      // 09 §5.9 «整个 slot 的删除»: frozen from the confirmation on; a slot not in the materialized
+      // 09 §5.9 «Deleting a whole slot»: frozen from the confirmation on; a slot not in the materialized
       // state (not replayed, or never in a restored log) has nothing to freeze.
       const r = await tx.query<{ frozen_by: string | null }>(
         "SELECT frozen_by FROM slots WHERE id = $1",
@@ -2440,7 +2440,7 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
           : [c.row_id, x.field, x.rec_from];
         const rec = c.state ? "$4" : "$3";
         // A cell this operation opened is overwritten in place: the version table keeps one
-        // version per cell and operation (02-architecture §8 «版本表»).
+        // version per cell and operation (02-architecture §8 «version table»).
         if (x.rec_from === c.op) {
           await tx.query(
             `DELETE FROM "${c.table}" WHERE row_id = $1 AND field_id = $2${at} AND rec_from = ${rec}`,
@@ -2676,7 +2676,7 @@ export interface ApplyOptions {
   /**
    * The partitions the caller recomputed for the `write.derived` events among these, by partition
    * ID, on the state those events are applied on: only a live write's derived step gives them
-   * (06-derived «刷新范围与写入准入»), right after computing its derived writes. Apply takes one
+   * (06-derived «Refresh scope and admission of writes»), right after computing its derived writes. Apply takes one
    * in place of recomputing when its table, rule, rule version and key are the event's and the rule
    * reads no derived table (./recomputed.ts).
    */
@@ -2690,7 +2690,7 @@ export interface ApplyOptions {
   /**
    * A replay's wholly deleted slots (`wholeSlotTombstones`, or an export's manifest): their events
    * are checked on the chain by whoever appended them and not applied, but for each one's own
-   * tombstone, which needs nothing but its own metadata (09 §5.9 «整个 slot 的删除»). Only a replay
+   * tombstone, which needs nothing but its own metadata (09 §5.9 «Deleting a whole slot»). Only a replay
    * gives it; a live write never meets an event of such a slot after its tombstone.
    */
   readonly deletedSlots?: ReadonlySet<string>;
@@ -2797,7 +2797,7 @@ export async function applyEvents(
 }
 
 /**
- * The read records of a wholly deleted slot (09 «整个 slot 的删除»; 03-data-model «读取记录»): a read of
+ * The read records of a wholly deleted slot (09 «Deleting a whole slot»; 03-data-model «Read record»): a read of
  * this slot only goes whole, with its rows, the last-read entries it gave and its possibly-affected
  * mark; a read of other slots too keeps all but this slot's rows. Last-read entries naming the
  * slot, its rows or entities, or its items go as well. Run first: the slot's rows and items are
@@ -2834,7 +2834,7 @@ async function purgeReads(tx: Tx, slot: string, tables: readonly string[]): Prom
 
 /**
  * A whole slot's tombstone against its deletion's row, where the row is there (a live apply; a
- * replay never applied the confirmation, 09 §5.9 «整个 slot 的删除»): the tombstone names the
+ * replay never applied the confirmation, 09 §5.9 «Deleting a whole slot»): the tombstone names the
  * confirmation's `seq`, `due_at` and `target.upto`, or apply stops. A lower `upto` would leave
  * blocks of the slot uncleared; another `seq` or `due_at` would leave the row as the confirmation
  * set it, where a replay writes the tombstone's, and the two would differ.
@@ -2871,7 +2871,7 @@ async function sameConfirmation(
 }
 
 /**
- * Deletes everything of a wholly deleted slot from the materialized state (09 §5.9 «整个 slot 的删除»):
+ * Deletes everything of a wholly deleted slot from the materialized state (09 §5.9 «Deleting a whole slot»):
  * the rows keyed by its slot ID, by one of its tables (`tables`, every version's, IDs unique in the
  * tenant), or by one of its events (`events.slot`). Its rows in `deletions` stay; the tombstone
  * sets them (`deletion_close`).

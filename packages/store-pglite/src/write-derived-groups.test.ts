@@ -1,5 +1,5 @@
 // The derived refresh through the write pipeline, narrowed to the affected groups (06-derived.md
-// «刷新范围与写入准入»), on what the other files do not reach: a rule whose WHERE fails on the new
+// «Refresh scope and admission of writes»), on what the other files do not reach: a rule whose WHERE fails on the new
 // data fails the write as the recomputation does (validation_failed, rule_eval_failed), though the
 // groups of the changed rows are worked out first; and a timeless table, whose rows have no time.
 

@@ -1,4 +1,4 @@
-// The internal HTTP interface of a provider of linked tables (02-architecture «HTTP 接口的细则»):
+// The internal HTTP interface of a provider of linked tables (02-architecture «The HTTP interface in detail»):
 // its JSON Schemas, a check of a value against them, and the conformance kit that checks a
 // provider at any base URL. Its fake provider, for tests, is the `./linked-provider/fake` export.
 

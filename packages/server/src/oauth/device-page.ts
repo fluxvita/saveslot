@@ -1,4 +1,4 @@
-// The device code's verification page (docs/zh-CN/spec/05-surfaces.md §15 «远程授权»; RFC 8628
+// The device code's verification page (docs/zh-CN/spec/05-surfaces.md §15 «Remote authorization»; RFC 8628
 // §3.3): `GET /oauth/device/verify` shows the user who is signed in a form for the code their
 // terminal shows, `POST` takes it with the answer. It says plainly that it signs the saveslot CLI
 // in, and only an explicit approve does.

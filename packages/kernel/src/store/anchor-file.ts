@@ -1,4 +1,4 @@
-// The anchor store in a file (docs/zh-CN/spec/02-architecture.md §8 «锚点存储», §5 «控制面存储»:
+// The anchor store in a file (docs/zh-CN/spec/02-architecture.md §8 «Anchor storage», §5 «Control-plane storage»:
 // local mode keeps it in `control/anchor.json`; §11: the kernel ships this implementation, for its
 // tests and for hosts that embed it with a path of their choosing).
 //
@@ -8,8 +8,8 @@
 // Format: one JSON object, `{"format": 2, "generation": <n>, "tenants": {<tenant>: <Anchor>}}`.
 // Each tenant's value has exactly the keys of the port's `Anchor`. Format 1 (0.1.0 to 0.3.x) has
 // no `principals`: it is read as having none, and the next write stores format 2 (the opening's
-// correction then makes the connection state from the log; 03-deletion «连接状态»). The file holds no user content:
-// IDs, states, instants, seqs and opaque block positions only (03-deletion «删除登记»).
+// correction then makes the connection state from the log; 03-deletion «Connection state»). The file holds no user content:
+// IDs, states, instants, seqs and opaque block positions only (03-deletion «deletion register»).
 //
 // Durability: every write goes to a temporary file in the same directory, which is fsynced, renamed
 // over the file and followed by an fsync of the directory; the promise resolves after all of that

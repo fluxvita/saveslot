@@ -1,5 +1,5 @@
 // Slot and table definitions, as a connector declares them, and their schema-document form
-// (docs/zh-CN/spec/03-data-model/07-schema-evolution.md «schema 文档格式»).
+// (docs/zh-CN/spec/03-data-model/07-schema-evolution.md «Schema document format»).
 //
 // Only what the service accepts today is here. Aliases come later (07-scope-v1). Of the changes to
 // an existing slot, the SDK makes only those a slot that grows needs: new tables and new optional
@@ -72,7 +72,7 @@ export interface TableDefinition {
    * Event and timeless tables: the fields that identify a record in the system it comes from
    * (1–4 `text`, `enum` or `integer` fields, none in `together`), e.g. `["origin", "external_id"]`.
    * Records of such a table are written by this key: the first time a key is written it adds a
-   * row, after that it updates that row (04-write-and-read «按来源键写入»).
+   * row, after that it updates that row (04-write-and-read «Writing by external key»).
    */
   readonly externalKey?: readonly string[];
 }

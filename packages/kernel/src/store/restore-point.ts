@@ -1,5 +1,5 @@
 // The current restore count and the latest restore or import (03-data-model/03-deletion.md
-// «恢复次数»; 09-event-format §5.2 `tenant.restored`, `tenant.imported`): the one way to take them.
+// «Restore count»; 09-event-format §5.2 `tenant.restored`, `tenant.imported`): the one way to take them.
 // The current restore count is the latest restore or import event's, 0 when there is none; the
 // restore point that event gives is `restored_to` for a restore, `imported_upto` for an import.
 // The read path, the write path, a receipt's count in `resolve` and whether a writer's receipt
@@ -57,7 +57,7 @@ export async function restorePoint(
   };
 }
 
-/** The current restore count (01-objects «版本标记»). */
+/** The current restore count (01-objects «Version mark»). */
 export async function restoreCount(tx: ReadTx): Promise<number> {
   return (await restorePoint(tx)).restoreCount;
 }
@@ -94,8 +94,8 @@ export function restoreAt(history: readonly RestorePoint[], seq: number): Restor
 
 /**
  * Where a `ver` (an operation and the restore count it was given under) is taken to have read, as
- * of the restore count and point `at` in force (04-contract §15 «恢复备份或导入之后»; 03-deletion
- * «恢复次数»). Of the current count: its own operation. One less and not past the restore point:
+ * of the restore count and point `at` in force (04-contract §15 «After a backup restore or an import»; 03-deletion
+ * «Restore count»). Of the current count: its own operation. One less and not past the restore point:
  * its own operation too (the two timelines are the same up to the point), `own`. Otherwise — one
  * less and past the point, or older still — the restore point is what it read; `own` false: its
  * operation is not one of this timeline's to check. A count newer than the current one: undefined,

@@ -1,5 +1,5 @@
 // A row or entity as a write judges it, where pending deletions touched it: the
-// state the deletions' replay leaves, as `apply` stores it (03-data-model/03-deletion «撤回与宽限期»:
+// state the deletions' replay leaves, as `apply` stores it (03-data-model/03-deletion «Cancelling a deletion and the grace period»:
 // writes in the grace period are carried out as usual on the state after the deletion;
 // 09-references-conflict-sync «Conflict criteria» ①: the version seen is taken as it looks after the
 // deletions confirmed and not cancelled at the time of the write). The deletion events after the

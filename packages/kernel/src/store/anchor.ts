@@ -1,5 +1,5 @@
-// The anchor store port (docs/zh-CN/spec/02-architecture.md §8 «锚点存储»;
-// entries: docs/zh-CN/spec/03-data-model/03-deletion.md «删除登记», «连接状态：恢复备份不让吊销与范围
+// The anchor store port (docs/zh-CN/spec/02-architecture.md §8 «Anchor storage»;
+// entries: docs/zh-CN/spec/03-data-model/03-deletion.md «deletion register», «连接状态：恢复备份不让吊销与范围
 // 变化失效»).
 //
 // The anchor store keeps what must be remembered after a tenant's storage is replaced as a whole:
@@ -61,7 +61,7 @@ export interface DeletionEntry {
   /** The content blocks the deletion removes at expiry. */
   readonly positions: readonly BlockPosition[];
   /**
-   * The "absent at restore" mark (03-deletion «恢复时不在日志里»): the restore count of the restore that
+   * The "absent at restore" mark (03-deletion «Absent at restore»): the restore count of the restore that
    * found no such deletion in the restored log and left this entry `cancelled` or `executed`. An
    * open takes `cancelled` / `executed` with no such deletion in the log as consistent only when the
    * log has the `tenant.restored` of this count. Written only by the restore flow; absent on every
@@ -70,7 +70,7 @@ export interface DeletionEntry {
   readonly absentAtRestore?: number;
   /**
    * The restore that wrote this entry while confirming an `intent` entry again (03-deletion
-   * «恢复流程里以登记为准，补日志»): its restore count, with the due time it gave. A re-entry of the same
+   * «In the restore procedure the register is authoritative and fills in the log»): its restore count, with the due time it gave. A re-entry of the same
    * restore keeps that due time while it has not passed. Written only by the restore flow, and gone
    * once the entry is `pending`.
    */
@@ -82,7 +82,7 @@ export const PRINCIPAL_STATES = ["active", "revoked", "disabled"] as const;
 export type PrincipalState = (typeof PRINCIPAL_STATES)[number];
 
 /**
- * One connection instance's latest state (03-deletion «连接状态»): kept for every connection the log
+ * One connection instance's latest state (03-deletion «Connection state»): kept for every connection the log
  * has a `principal.revoked` or `principal.scope_changed` of. No name, no content.
  */
 export interface PrincipalEntry {

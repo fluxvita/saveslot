@@ -1,4 +1,4 @@
-// The identity provider (docs/zh-CN/spec/02-architecture.md §12 «身份提供者»): who a person in a
+// The identity provider (docs/zh-CN/spec/02-architecture.md §12 «Identity provider»): who a person in a
 // browser is, for the server mode's pages that need one (the OAuth authorization page, the device
 // code page). Those pages depend on this interface only. The self-hosted server's built-in local
 // accounts are one implementation (local-identity.ts); the hosted service's external login is
@@ -174,7 +174,7 @@ export interface IdentityProvider {
    * Sends a browser with no person to sign in, coming back to `returnTo` (a path of this service,
    * checked by `safeReturnTo`). `client` is the OAuth client of the authorization request that
    * started it, when one did; the external login keeps it for the platform (02-architecture §12
-   * «发起登录的客户端»), the local accounts do not read it. `promptLogin` and `loginHint` ask an
+   * «The client that started a login»), the local accounts do not read it. `promptLogin` and `loginHint` ask an
    * external login provider to re-authenticate or preselect an account; local accounts ignore them.
    */
   beginLogin(
@@ -183,7 +183,7 @@ export interface IdentityProvider {
     o?: BeginLoginOptions,
   ): Promise<IdentityResponse>;
   /**
-   * Ends this browser's login, as its sign-out does (02-architecture «退出登录»): the login deleted
+   * Ends this browser's login, as its sign-out does (02-architecture «Signing out»): the login deleted
    * and what it issued voided, in one transaction; nothing when the browser has none. Gives the
    * cookies that clear it from the browser. The authorization page's "use another account" calls
    * it before sending the browser to sign in again (05-surfaces §15).
@@ -292,7 +292,7 @@ export class UserSessionError extends Error {
  * A user session written for `user` in the transaction given, which has taken the provider's locks:
  * its token. Its grant, when it has one, is locked last, shared, and must not be voided (else
  * `login_ended`): a voiding that commits first is seen here, and one that comes later waits for this
- * transaction and then deletes the session (02-architecture «写凭证时核授权»). The user's tenant must
+ * transaction and then deletes the session (02-architecture «The authorization is checked when a credential is written»). The user's tenant must
  * be active (else `unknown_user`, `tenant_not_active`); the session is a row of the control plane's
  * `credentials`, in the same database.
  */
