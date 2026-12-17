@@ -29,18 +29,19 @@ not from memory.
 
 - `pending_list` lists the items, `pending_show` one item's detail: show the user the current value,
   the proposal or the candidates, and what each would change, one item at a time.
-- Resolve an item only as the user decides it once they have seen it (what they said before it
-  appeared is not agreement), with a way its detail lists; an item marked as the user's own is
-  theirs to confirm: hand them the command or its `confirm_url`, or `reject` it if they do not want
-  it.
+- Resolve an item as the user decides it, with a way its detail lists. A change they asked for
+  that loses no data: confirm it and tell them after. One that loses data: only once they agree
+  after being told what it loses. An item marked as the user's own is theirs to confirm: hand them
+  the command or its `confirm_url`, or `reject` it if they do not want it.
 
 ## Drafting a new slot
 
 - First check with `slot_list` whether a table the user has already fits.
-- Otherwise draft the tables, fields and units, a one-sentence description (what it records and
-  not) and the time zone (ask if unknown; never guess), show the draft, and create it once they
-  agree; an empty slot asked for outright, or a template they picked and saw the tables of, is
-  agreement already. It takes effect at once.
+- Otherwise, when they ask for a slot or to keep records of something no slot fits (not on a
+  mention, a question or a supposition; unsure: ask), draft the tables, fields and units, a
+  one-sentence description (what it records and not) and the time zone (ask if unknown; never
+  guess), and create it. It takes effect at once: then tell them its tables, fields and units, so
+  they can ask for changes. Show a plan first only when they ask to see one.
 
 ## Terms, tools and rules
 
