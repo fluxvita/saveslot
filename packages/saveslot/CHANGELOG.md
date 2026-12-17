@@ -1,5 +1,91 @@
 # @fluxvita/saveslot
 
+## 0.5.0-rc.0
+
+### Minor Changes
+
+- 8d71a1b: `catalog` at the `list` level gives each slot `hints`, worked out when read from its data: `common`, its common values (at most 8, from the latest 1,000 rows of each visible base table: every `enum` field, and a `text` field whose values repeat, such as a payee or a place); `latest`, the latest record not after today; and `rows_about`, the order of magnitude of its rows. Nothing is stored and no row version is read. The hints of a page total at most 6,000 characters, and `hints_omitted` counts the slots past that. MCP `slot_list` and `saveslot slot list` show them on a line under each slot; `slot_list`'s description says so.
+  
+  `lookup` matches words against the values of those counted `text` fields too (`text_value`): a value matches when it appears whole in `about`, and gives a condition as an `enum` value does. A payee or a place the user names now finds the table it is in.
+- 774a1e1: `saveslot help agent` and `saveslot skill` print their output between a first and an end line (`[saveslot:start] <name> <version>: …` and `[saveslot:end] <name> <version>`), so an agent whose host cut the output to a preview knows it read only part and reads the whole again. The lines are not in `--json` output or in the skill's files. `saveslot skill --out <dir> [--host <host>]` writes the files `skill install` installs, without the manifest, into a directory that does not exist or is empty, for plugin repositories to take in their build.
+- 55624f4: The CLI's commands are named "group action" and correspond one to one with the MCP tools: `saveslot record read` and `record sql` (were `query` and `sql`), `history show` (was `history <table> <row>`) and `history as-of <table> [<row or entity>] <point>` (was `history <table> <row> --as-of`), `source find [<words>]` and `source get` (were `sources …`), `slot describe` (was `slot show`), `slot templates` (was `schema templates`), `slot definition [-o <file>]`, `slot change <file>`, `deletion preview`, `deletion apply` and `deletion cancel` (were `delete …`), `channel list` and `channel tables`, and `connection list`, `revoke`, `rename` and `slots` (were `connections …`).
+  
+  **The old spellings still work in 0.5.x**: each runs as its new command and says the new spelling on standard error. The next minor version removes them, so scripts that use them break then: `query`, `sql`, `sources`, `history <table> <row>`, `slot show`, `schema templates`, `schema get`, `schema draft` (as `slot change` when the document carries a slot ID, `slot create` otherwise), `connections …` and `delete …`.
+  
+  - `saveslot record write`, `record undo` and `record upsert` take the MCP tool's JSON arguments (`--args '<json>'`, or `--args -` from standard input), turned into the contract's `write` by the same code as the tool's, and send it over HTTP; the receipt is written in the CLI's words with its next steps as commands, and `--json` gives the contract's receipt. They run only with a connection instance's token in `SAVESLOT_TOKEN`; without it they exit 6 and say to run `saveslot connect shell`.
+  - `saveslot connect shell --name <name> [--scope …] [--slots …]` issues a connection instance for an Agent that has a shell, prints its token once, and says to set it as that Agent's `SAVESLOT_TOKEN` in the environment the host gives the Agent, not in the user's own login shell.
+  - The commands only the user session runs (`connect`, `connect shell`, `connection …`, `slot remove`, `policy set`, `reads`, `verify`, `export`, `import`) refuse while `SAVESLOT_TOKEN` is set (exit 6) and say to unset it.
+  - `saveslot <group> --help` (and `saveslot <group> <action> --help`) gives, after the group's usage lines, what each of its commands that is an MCP tool's does, in the fixed lines of that tool's description (`Use for:`, `Not for:`, `Effect:`, `Precondition:`, `Returns:`), the tools named as commands.
+  - `saveslot help agent` prints the glossary, the routing table and the numbered rules, from the same source as the server's `instructions`, with the commands written in the CLI's form.
+  - `--yes` is taken by `setup`, `connect`, `slot remove`, `connection slots`, `connection revoke`, `policy set`, `pending resolve`, `deletion apply`, `deletion cancel`, `export` and `import` only; any other command given it is a usage error.
+  
+  The client has `write`, `channels` and `channelTables`. The contract package has the write tools' argument conversion and refusals (`writeToolCall`), which the server's MCP tools use too.
+- 524df28: Connecting Claude Code or Codex now ends with saveslot's text and skill in place. `saveslot setup` and `saveslot connect <host>` show, in the one consent of connecting, the host's user-level instruction file (`~/.claude/CLAUDE.md`, or `AGENTS.md` in `$CODEX_HOME` or `~/.codex`) with the whole `## saveslot` section, and the skill directory (`~/.claude/skills/saveslot/`, or `skills/saveslot/` in Codex's home, never `~/.agents/skills/`) with its files, and write them once agreed; `--yes` agrees where no one can be asked. An existing `## saveslot` section is replaced in place, up to the next heading of the same or a higher level (a `#` in a code block is not a heading), and the rest of the file is left as it is; a section saveslot did not write, or one edited since, is shown whole as what would be replaced, and answering no keeps it. saveslot keeps the path and hash of what it last wrote to each file in `host-files.json` under the home. The file is written through a temporary file and a rename, through a symbolic link to the file it points to; a write that fails does not fail connecting, and the connecting message is printed as before.
+  
+  The `## saveslot` section is rendered from the rules' one source in the contract package, in the user's voice: the two lines before the rules, then every numbered rule, with no tool name. It follows the connection's scopes and slot range: a read-only connection's has no write rules, and one without `saveslot.schema` or limited to some slots none of the sentences on creating a slot. `saveslot snippet` prints the default connection's, and its Chinese edition has the rules in English, as their source has them. The contract package gives `TOOL_SCOPES` and `toolsOfScopes`, the tools the server lists to a set of scopes.
+  
+  New commands: `saveslot snippet <host> --write` and `--remove` (only a section that is what saveslot last wrote; otherwise the difference is shown and nothing removed); `saveslot skill [--path]`; `saveslot skill install <host>` and `saveslot skill uninstall <host> [--force]`. The skill's single source is `skills/saveslot/` in the repository, its rules rendered from the contract package word for word as the server's `instructions` has them, and it is published with the `@fluxvita/saveslot` package. An installed skill carries a manifest (every entry's path and hash, and the installing version, which is also in its `SKILL.md` header); only a directory that has saveslot's manifest and matches it exactly is replaced or removed, the replacement leaving either the old directory or the new one; symbolic links inside it are never followed, and a skill directory that is itself a link is refused. `saveslot status` and `saveslot doctor` say when an installed skill is older than this saveslot.
+- 0fe0a7f: A schema draft whose linked table names a provider the deployment does not configure, while it configures another, is refused with `validation_failed` and the new detail code `link_provider_unknown` at `tables/<i>/link/provider`, carrying `providers`, the names configured (`channels` in this version). Before, it was answered `unavailable` `linked_not_configured`, which read as a service not ready and gave no `path`. A deployment with no provider at all still answers `unavailable` `linked_not_configured`, and so does a registered linked table whose provider is no longer configured, read or refreshed. The MCP text of the new detail names the configured names and says to copy each table's `link` as `channel_tables` gives it; `linked_not_configured` now says the provider needed is not configured (none at all, or a registered table's gone), and that it is for whoever runs the saveslot to set it up. `LinkedProviders`, which a deployment gives the kernel, carries the names configured (built with `linkedProviders`).
+- 240f579: Two warnings say how a local time without an offset was read when its zone's clock skips it or shows it twice: `local_time_shifted` (taken later by the length of the gap) and `local_time_ambiguous` (the earlier taken), each with `from`, the text as written, and `to`, the value taken. They are given for a `zoned_datetime` value written with a zone name only or with neither zone nor offset, for a write's time points (`valid_from`, `valid_to`, a premise's `valid_at` and `valid_during`), and for a query's time points and comparison values; on a table with day granularity a skipped time is said only when the shift moves it to another day. The rule itself is unchanged, and a time written with an offset gives neither. Over MCP and in the CLI each is a line of its own.
+- eb50964: A new read operation, `lookup` (MCP `record_lookup`, `POST /v1/lookup`, `saveslot record lookup <about>`): a few of the user's words in `about` and a period in `period` (`this month`, `last 14 days`, `2026-11`, …) give, in one call, the table they name, the count and the sum, average, minimum and maximum of its numeric fields, optionally grouped by day, week, month or year, and the latest rows. Words are folded as `keymatch@1` folds them (NFKC and simple case folding; the new `foldCase` in `schema-core`) and matched only against table names, aliases, field names and `enum` values (a field or slot name alone never answers), with no model: the same data and parameters give the same result. Tables tied on score come back as `ambiguous`, nothing matched as `no_match` with the closest tables or the slots in range; neither is an error. A matched value gives a condition only when its word matched values of one field and not the table's name or an alias, at most one condition per word. The result says which table, fields and conditions were used and gives the SQL it ran; handed to `sql`, each statement gives the same rows. Each statement runs and is recorded as `sql` runs and records it. A linked table is read as `sql` reads one: `period` becomes its `FOR VALID_TIME FROM … TO …`, without one its default window, said in `linked`. Two new warnings: `period_not_applied` and `group_by_unavailable`.
+  
+  The server's `instructions` now point a number, a total or the latest few at `record_lookup`, which takes "(start here)" from `slot_list`'s title; `record_read`'s title is now "Read this user's records row by row".
+- 4e24988: MCP has the six Artifact tools: `artifact_blocks`, `artifact_list`, `artifact_get`, `artifact_create`, `artifact_update` and `artifact_delete`. They are listed only to a connection with `saveslot.artifact`, the three reads too. The scope is issued as any scope is: on the command line when asked for, and over OAuth when a client asks for it or for no scope, the authorization page preselecting it, labelled "Make, change and delete live boards and reports". The six tools' descriptions and input schemas take at most 1,000 tokens together. A Spec, a JSON Patch and an evaluation's parameters are given as JSON text, and a Spec's text is stored as it was sent. `artifact_get` gives the Spec whole inside one untrusted boundary, and an evaluation's queries as `record_sql` gives its rows, cut one by one at the result limit. A deletion's preview and receipt, and a schema change's receipt, name the boards they touch. With `saveslot.artifact` the server's instructions say when to make a board, in one short line where the paragraph would not fit, and not at all only where that would not fit either. `artifact_list` and `artifact_get` take no `limit`, `artifact_update` and `artifact_delete` no `idempotency_key`, and `artifact_create` and `artifact_update` no `note` over MCP. `saveslot <command> --help` shows the Artifact commands' lines.
+- 7476da4: The rows `record_read` reads and the rows of `history_as_of` put one untrusted boundary around each row's values instead of one around each string: the cells are written as JSON, as in `record_sql`'s table (strings quoted, `null`, numbers and `true` / `false` as they are, a quantity as `"5 km"`), so a bar or a line end in a value cannot make a cell or a row, and an empty value and the string `"—"` are told apart. The row's ID, `ver`, a state table's interval and saveslot's flags stay outside the boundary; an untrusted fragment of a flag (a proposed value, the name after `last changed by`) has a boundary of its own beside the row's; a value shown in part has its note after the row's closing tag, naming the column. Boundary numbers are 64-bit (16 hex digits), still one per result. The CLI's piped output follows the same rules for `saveslot record read` and `saveslot history as-of`, with a line naming the columns; its terminal output is unchanged.
+- 273b659: An agent does what the user clearly asks for and tells them afterwards. Asked for a slot, or to keep records of a kind of thing no slot fits (an empty slot, one from a template or one the agent drafts), it creates the slot and then says what it created: the slot, its tables and its fields with their units, so the user can ask for changes. When the user states something to record and no table fits, it adds the table in the same turn and records it there. A structural change the user asks for that loses no data, such as a rename, it submits and confirms itself, then says so. It asks first only for a change of its own, for dropping a table that has records (saying which table and how many records it has, which then no longer appear in current reads), and when the user asks to see a plan first; a remark, a question or a supposition creates no slot and no table. A source the user has connected that fits a slot goes in at once, in a draft that only adds linked tables (it holds no data, and dropping it loses none), and the user is told afterwards what was added.
+  
+  R2 and R3 of the server's `instructions`, the `Precondition:` of `slot_create` and `slot_change`, the line for a user with no slots, the receipt and the detail of a schema change that waits, the help of `saveslot slot create` and `saveslot slot change`, the `## saveslot` host text and saveslot's skill say so.
+
+### Patch Changes
+
+- Updated dependencies [9743982]
+- Updated dependencies [4e24988]
+- Updated dependencies [4e24988]
+- Updated dependencies [4e24988]
+- Updated dependencies [4e24988]
+- Updated dependencies [4e24988]
+- Updated dependencies [4e24988]
+- Updated dependencies [4e24988]
+- Updated dependencies [8d71a1b]
+- Updated dependencies [4e24988]
+- Updated dependencies [4e24988]
+- Updated dependencies [bafb091]
+- Updated dependencies [774a1e1]
+- Updated dependencies [55624f4]
+- Updated dependencies [524df28]
+- Updated dependencies [fcfcfe9]
+- Updated dependencies [4e24988]
+- Updated dependencies [385cf79]
+- Updated dependencies [ccb0421]
+- Updated dependencies [aec92ff]
+- Updated dependencies [aec92ff]
+- Updated dependencies [73e8aba]
+- Updated dependencies [edebc0b]
+- Updated dependencies [0fe0a7f]
+- Updated dependencies [240f579]
+- Updated dependencies [eb50964]
+- Updated dependencies [4e24988]
+- Updated dependencies [bb70025]
+- Updated dependencies [49e22b3]
+- Updated dependencies [010baa2]
+- Updated dependencies [4e24988]
+- Updated dependencies [6dc0f2f]
+- Updated dependencies [ee105e4]
+- Updated dependencies [44ac473]
+- Updated dependencies [5afc428]
+- Updated dependencies [61d2923]
+- Updated dependencies [4e24988]
+- Updated dependencies [7476da4]
+- Updated dependencies [904ae7d]
+- Updated dependencies [4e24988]
+- Updated dependencies [4e24988]
+- Updated dependencies [4e24988]
+- Updated dependencies [4e24988]
+- Updated dependencies [4e24988]
+- Updated dependencies [273b659]
+  - @fluxvita/saveslot-daemon@0.5.0-rc.0
+  - @fluxvita/saveslot-cli@0.5.0-rc.0
+
 ## 0.4.3
 
 ### Patch Changes
