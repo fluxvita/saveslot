@@ -267,11 +267,11 @@ describe("doctor: an installed skill older than this saveslot (06 §3.5 «Versio
       join(dir, ".saveslot-manifest.json"),
       JSON.stringify({ saveslot: "0.4.0", files: {} }),
     );
-    expect(await doctorHosts({ env: h.env, entry, userHome: h.home, version: "0.5.0" })).toEqual([
+    expect(await doctorHosts({ env: h.env, entry, userHome: h.home, version: "9.8.0" })).toEqual([
       {
         verdict: "remind",
         item: "host Claude Code",
-        says: TEXTS.skillOlder("claude-code", dir, "0.4.0", "0.5.0"),
+        says: TEXTS.skillOlder("claude-code", dir, "0.4.0", "9.8.0"),
         fix: "saveslot skill install claude-code",
       },
     ]);
