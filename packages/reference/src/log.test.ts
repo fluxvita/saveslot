@@ -5202,3 +5202,39 @@ describe("a candidate whose item a later write overwrote", () => {
     ]);
   });
 });
+
+// #725: the deletion property's counterexample (seed 20261127, the stale step), as a fixed case.
+// A write that is both a version mismatch and high-impact is handled as a conflict first (05-time
+// «High-impact writes»): the field that meets a change since its version seen is a candidate, the
+// rest awaits confirmation, not the whole op.
+describe("a write both a version mismatch and high-impact: the conflict first (#725)", () => {
+  it("f3, meeting the deletion's and its cancellation's change, a candidate; f2 awaiting confirmation", () => {
+    const log: LogEntry[] = [
+      // #10 sets f2 1 from 10-01.
+      put(10, 11, "1", ["s1"], "10-01", "open"),
+      // Its source deleted, the deletion cancelled.
+      del(12, "pi_a", ["s1"]),
+      cancel(14, "pi_a"),
+      // A write with the version of #10 sets f2 and f3 to 1 over 09-01..11-01: it fills the stretch
+      // before the entity's start (high-impact), and f3 meets the change of the deletion and of its
+      // cancellation (a version mismatch).
+      {
+        kind: "write",
+        op: 16,
+        event: 17,
+        seen: 10,
+        valid: {
+          from: { mode: "given", value: d("09-01") },
+          to: { mode: "given", value: d("11-01") },
+        },
+        fields: { f2: { value: "1", sources: ["s16"] }, f3: { value: "1", sources: ["s16"] } },
+        acknowledge: ["overwrite"],
+      },
+    ];
+    const items = evaluateLog(STATE, log).final.items.filter((x) => x.event === 17);
+    expect(items.map((x) => [x.target, x.status])).toEqual([
+      ["f2", "awaiting"],
+      ["f3", "candidate"],
+    ]);
+  });
+});
