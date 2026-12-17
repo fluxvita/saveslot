@@ -18,6 +18,7 @@ import { get, has, isObj, keysOf } from "../request/index.ts";
 import { rsqlParser } from "../rules/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { dateInZone, nextDay, startOfDay } from "../time/index.ts";
+import { countedValues } from "./hints.ts";
 import { type MatchTable, match, type Scored, type WordMatch } from "./lookup-match.ts";
 import { PERIOD_FORMS, type Period, parsePeriod } from "./lookup-period.ts";
 import { resolveTable, type Visibility, type VisibleSlot, visibleSlots } from "./slots.ts";
@@ -434,7 +435,9 @@ export function conditionsOf(matched: readonly WordMatch[]): Map<string, Set<str
     if (ms.some((x) => x.kind === "table" || x.kind === "table_alias")) continue;
     const values = ms.filter(
       (x): x is WordMatch & { field: string; value: string } =>
-        x.kind === "enum_value" && x.field !== undefined && x.value !== undefined,
+        (x.kind === "enum_value" || x.kind === "text_value") &&
+        x.field !== undefined &&
+        x.value !== undefined,
     );
     const [first] = values;
     if (first === undefined || values.some((x) => x.field !== first.field)) continue;
@@ -535,7 +538,16 @@ async function planOf(tx: ReadTx, input: LookupInput): Promise<LookupOutput | Pl
   const direct = named(a.about, visible);
   if (direct !== undefined) chosen = { at: direct, matched: [] };
   else {
-    const m = match(a.about, tables);
+    // The counted `text` fields' values in the latest rows, by the rule of `catalog`'s hints
+    // (./hints.ts): read without versions, so nothing is recorded for them, matched or not.
+    const withTexts: At[] = [];
+    for (const at of tables) {
+      const texts = (await countedValues(tx, at.table, input.now, at.visible.timezone))
+        .filter((f) => f.type === "text")
+        .map((f) => ({ field: f.field, values: [...f.values.keys()] }));
+      withTexts.push(texts.length > 0 ? { ...at, texts } : at);
+    }
+    const m = match(a.about, withTexts);
     if (m.status === "ambiguous") {
       return { result: { status: "ambiguous", candidates: m.tied.map(candidateOf) }, entries: [] };
     }

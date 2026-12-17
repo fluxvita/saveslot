@@ -12,17 +12,32 @@ import { foldCase } from "../request/index.ts";
 /** What a word matched (04-contract-types §4.10 `LookupMatched`), by IDs inside the kernel. */
 export interface WordMatch {
   readonly term: string;
-  readonly kind: "slot" | "table" | "table_alias" | "field" | "field_alias" | "enum_value";
-  /** The field's ID, for `field`, `field_alias`, `enum_value`. */
+  readonly kind:
+    | "slot"
+    | "table"
+    | "table_alias"
+    | "field"
+    | "field_alias"
+    | "enum_value"
+    | "text_value";
+  /** The field's ID, for `field`, `field_alias`, `enum_value`, `text_value`. */
   readonly field?: string;
-  /** For `enum_value`: the value as declared. */
+  /** For `enum_value`: the value as declared; for `text_value`: the value as stored (NFC). */
   readonly value?: string;
+}
+
+/** The distinct values of a counted `text` field in the latest rows (./hints.ts `countedValues`). */
+export interface TextValues {
+  readonly field: string;
+  readonly values: readonly string[];
 }
 
 /** A table that can be matched: the slot's name and the table as compiled. */
 export interface MatchTable {
   readonly slot: string;
   readonly table: CompiledTable;
+  /** Its counted `text` fields' values (04-contract §10 `lookup`); none: not read, or none. */
+  readonly texts?: readonly TextValues[];
 }
 
 /** A table with the words that matched it, and its score. */
@@ -44,12 +59,18 @@ export const WEIGHTS: Readonly<Record<WordMatch["kind"], number>> = {
   table: 4,
   table_alias: 4,
   enum_value: 3,
+  text_value: 3,
   field: 2,
   field_alias: 2,
   slot: 1,
 };
 
-const QUALIFYING: ReadonlySet<WordMatch["kind"]> = new Set(["table", "table_alias", "enum_value"]);
+const QUALIFYING: ReadonlySet<WordMatch["kind"]> = new Set([
+  "table",
+  "table_alias",
+  "enum_value",
+  "text_value",
+]);
 
 /** Han, kana and Hangul: compared as substrings, a run at a time. */
 const CJK_RUN =
@@ -86,6 +107,40 @@ export function termsOf(text: string): { readonly word: string; readonly term: s
     }
   }
   return [...out].map(([word, term]) => ({ word, term }));
+}
+
+/** The words of `about` in order, each with the word as written there; repeats kept. */
+function sequenceOf(text: string): { readonly word: string; readonly term: string }[] {
+  const out: { word: string; term: string }[] = [];
+  for (const part of text.split(/[^\p{L}\p{N}]+/u)) {
+    if (part === "") continue;
+    for (const m of part.matchAll(CJK_RUN)) out.push({ word: foldCase(m[0]), term: m[0] });
+  }
+  return out;
+}
+
+/** A value of a `text` field longer than this, in code points, is not matched (./hints.ts). */
+const TEXT_VALUE_MAX = 40;
+
+/**
+ * Where a `text` value appears whole in `about` (04-contract §10 `lookup`): its words consecutive
+ * among `about`'s, a run of Han, kana or Hangul as a substring of `about`'s run. Not the other way
+ * round, and a value of one character is not used. The `about` words it covers, or none.
+ */
+export function textValueAt(
+  value: string,
+  about: readonly { readonly word: string; readonly term: string }[],
+): readonly { readonly word: string; readonly term: string }[] | undefined {
+  const n = [...value.trim()].length;
+  if (n <= 1 || [...value].length > TEXT_VALUE_MAX) return undefined;
+  const vw = wordsOf(value);
+  if (vw.length === 0) return undefined;
+  const same = (a: string, v: string) => (CJK.test(v) && CJK.test(a) ? a.includes(v) : a === v);
+  for (let i = 0; i + vw.length <= about.length; i++) {
+    if (vw.every((v, k) => same((about[i + k] as { word: string }).word, v)))
+      return about.slice(i, i + vw.length);
+  }
+  return undefined;
 }
 
 /** An English word once more without a trailing `s`. */
@@ -163,6 +218,9 @@ function matchesOn(
 export function score<T extends MatchTable>(about: string, tables: readonly T[]): Scored<T>[] {
   const words = termsOf(about);
   const slotWords = new Map<string, readonly string[]>();
+  const sequence = tables.some((at) => (at.texts?.length ?? 0) > 0) ? sequenceOf(about) : [];
+  // The first spelling of a word, as `termsOf` keeps it: a text value's term is its words'.
+  const termOf = new Map(words.map(({ word, term }) => [word, term]));
   return tables.map((at) => {
     let slot = slotWords.get(at.slot);
     if (slot === undefined) {
@@ -170,15 +228,26 @@ export function score<T extends MatchTable>(about: string, tables: readonly T[])
       slotWords.set(at.slot, slot);
     }
     const t = tableWords(at.table);
-    const matched: WordMatch[] = [];
-    let total = 0;
+    const byTerm = new Map<string, WordMatch[]>();
     for (const { word, term } of words) {
       const m = matchesOn(word, term, t, slot);
-      if (m.length === 0) continue;
-      matched.push(...m);
-      // A word counts once on a table, by the best of what it matched there.
-      total += Math.max(...m.map((x) => WEIGHTS[x.kind]));
+      if (m.length > 0) byTerm.set(term, m);
     }
+    for (const f of at.texts ?? []) {
+      for (const value of f.values) {
+        const covered = textValueAt(value, sequence);
+        if (covered === undefined) continue;
+        const term = covered.map((x) => termOf.get(x.word) ?? x.term).join(" ");
+        byTerm.set(term, [
+          ...(byTerm.get(term) ?? []),
+          { term, kind: "text_value", field: f.field, value },
+        ]);
+      }
+    }
+    const matched = [...byTerm.values()].flat();
+    // A word counts once on a table, by the best of what it matched there.
+    let total = 0;
+    for (const m of byTerm.values()) total += Math.max(...m.map((x) => WEIGHTS[x.kind]));
     return { at, matched, score: total, qualifies: matched.some((x) => QUALIFYING.has(x.kind)) };
   });
 }

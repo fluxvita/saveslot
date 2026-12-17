@@ -152,7 +152,9 @@ export const TOOL_DESCRIPTIONS = {
       },
     ],
     effect: "read",
-    returns: ["each slot's description (what it records and not), time zone and tables."],
+    returns: [
+      "each slot's description (what it records and not), time zone, common values and latest record from its data, and tables.",
+    ],
     facts: [
       [
         {
