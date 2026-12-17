@@ -1375,6 +1375,35 @@ describe("the shapes this version refuses, before anything is appended", () => {
   };
 
   it(
+    "an awaiting item a deletion opened, in its grace period, with the source table holding the entity otherwise: a write on it is refused, the entity read on the replay held to that table",
+    async () => {
+      const { entity, span } = await budgetAwaiting();
+      // The reading as given refuses this entity (an item the deletion opened), so it is read on
+      // the pending deletion's replay; a store gone wrong holds one of its items otherwise.
+      await s.store.write((tx) =>
+        tx.query(
+          `UPDATE base_sources SET status = 'candidate' WHERE ctid = (
+             SELECT ctid FROM base_sources WHERE row_id = $1 AND n = 0 AND status = 'applied'
+             ORDER BY event_seq LIMIT 1)`,
+          [entity] as never,
+        ),
+      );
+      const [row]: Any = (await query(s.store, ctx(), { table: "budget" })).rows;
+      const at = await tail();
+      const e = await thrown(() =>
+        w([{ ...span("2026-12-05", "2026-12-10", "1"), ver: row?.ver }], "one in december"),
+      );
+      expect({ code: e?.code, reason: e?.detail?.reason, message: e?.message }).toEqual({
+        code: "internal",
+        reason: "not_implemented",
+        message: expect.stringContaining("differs from what the source table holds"),
+      });
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
     "an awaiting item a deletion opened, in its grace period: no decision (pending_deletion_target), blocked in its detail and the list",
     async () => {
       const { entity, span, receipt, opened } = await budgetAwaiting();

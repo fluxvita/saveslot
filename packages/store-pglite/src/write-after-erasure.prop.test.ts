@@ -2012,4 +2012,6 @@ describe("a deletion that touched a revoked row without listing it, inside a lat
 // quarter of what the default seed compares, for other seeds and run counts.
 it("the rows as given were compared with storage on enough rows", () => {
   expect(asGivenSeen.rows).toBeGreaterThanOrEqual(400);
+  // Rows pending deletions touch whose replay answers, held to the reading as given.
+  expect(asGivenSeen.replayed).toBeGreaterThan(0);
 });

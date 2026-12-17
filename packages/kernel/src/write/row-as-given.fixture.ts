@@ -8,9 +8,11 @@
 // proposal of an open item (`trackedItems` over `pending_items`) is a candidate or awaiting item of
 // the state not closed. A candidate of the state in no open item is no difference: a candidate
 // keeps that status once its item closes, and writes read open items from the item events.
+// Where pending deletions touch the row and their replay answers, the replay too: its state is the
+// one read as given, and its records are the ones the write path judges on.
 
 import { constsOf, rowItems } from "../apply/row-items.ts";
-import { stateFromRecord } from "../judge/index.ts";
+import { type OpRecord, stateFromRecord } from "../judge/index.ts";
 import { EVERYTHING, effective, refKey } from "../judge/state.ts";
 import { stateCellsByGiver } from "../judge/versions.ts";
 import { openItemsOn } from "../pending/index.ts";
@@ -23,7 +25,8 @@ import { trackedItems } from "./pipeline.ts";
 import { tableShape } from "./plan.ts";
 import { rowEvents } from "./reads.ts";
 import { decodeRecords, type RowContext } from "./record.ts";
-import { recordsAsGiven } from "./row-as-given.ts";
+import { readRowRecords, recordsAsGiven } from "./row-as-given.ts";
+import { rowRecords } from "./row-replay.ts";
 import { recordsInShape } from "./switched.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: rows read as JSON
@@ -46,6 +49,13 @@ export interface AsGivenCheck {
    * layer does not decode (a deletion gave an item its candidates again). No difference.
    */
   readonly refused?: string;
+  /**
+   * Where pending deletions touch the row and their replay answers (`rowRecords`), that replay's
+   * state against the one read as given (every item: status, content, and on a state table the
+   * interval; on a state table the cells by giver), and its records against those the write path
+   * judges on (`readRowRecords`). Absent where the replay does not answer.
+   */
+  readonly replay?: { readonly stored: string[]; readonly read: string[] } | "same";
 }
 
 const iv = (v: readonly { from: unknown; to: unknown }[]) =>
@@ -65,6 +75,7 @@ export const asGivenDiffers = (c: AsGivenCheck): boolean =>
   c.items !== undefined ||
   c.registrations !== undefined ||
   c.cells !== undefined ||
+  (c.replay !== undefined && c.replay !== "same") ||
   (c.openNotRead?.length ?? 0) > 0;
 
 /**
@@ -194,6 +205,32 @@ export async function checkRowsAsGiven(
       const read = stateCellsByGiver(state).map((c) => c.slice(0, 4));
       cells = diff(joined(held), joined(read));
     }
+    // The replay, where it answers: the state read as given is the replay's (each item and, on a
+    // state table, the cells by giver); and the records the write path judges on (`readRowRecords`)
+    // are the replay's, word for word. The records read as given are not: a resolution's decided
+    // candidates in blocks a pending deletion lists, a record all of whose contributions the
+    // deletions take, an undo's write-backs' `deps` on an event table.
+    let replay: AsGivenCheck["replay"];
+    if (mode === "given") {
+      const r = await rowRecords(tx, ctx, id, asWritten);
+      if (r !== undefined) {
+        const rs = stateFromRecord(shape, await recordsInShape(tx, table as never, id, r.records));
+        const keys = (x: typeof state) => [
+          ...x.items
+            .map(
+              (y) =>
+                `${refKey(y)} ${y.status}${isState ? ` ${iv(y.valid)}` : ""} ${JSON.stringify(y.content)}`,
+            )
+            .sort(),
+          ...(isState ? joined(stateCellsByGiver(x).map((c) => c.slice(0, 4))) : []),
+        ];
+        const recs = (xs: readonly OpRecord[]) =>
+          xs.map((x) => `record ${canonicalJson(x)}`).sort();
+        const judged = (await readRowRecords(tx, ctx, id, asWritten)).records;
+        replay =
+          diff([...keys(rs), ...recs(r.records)], [...keys(state), ...recs(judged)]) ?? "same";
+      }
+    }
     const ev = await rowEvents(tx, table, id, { includePendingDeletionBlocks: true });
     const open = await openItemsOn(tx, table, id);
     const tracked = trackedItems(
@@ -220,10 +257,26 @@ export async function checkRowsAsGiven(
       ...(items !== undefined ? { items } : {}),
       ...(registrations !== undefined ? { registrations } : {}),
       ...(cells !== undefined ? { cells } : {}),
+      ...(replay !== undefined ? { replay } : {}),
       openNotRead: [...openRefs].filter((x) => !stateOpen.has(x)).sort(),
     });
   }
   return out;
+}
+
+/** JSON with object keys sorted, so that two equal records give one string. */
+function canonicalJson(v: unknown): string {
+  const sorted = (x: unknown): unknown =>
+    Array.isArray(x)
+      ? x.map(sorted)
+      : x !== null && typeof x === "object"
+        ? Object.fromEntries(
+            Object.keys(x as object)
+              .sort()
+              .map((k) => [k, sorted((x as Record<string, unknown>)[k])]),
+          )
+        : x;
+  return JSON.stringify(sorted(v));
 }
 
 /** Cells `[field, from, to, what]` (`""` an open end), empty ones left out, adjacent ones joined. */
