@@ -291,7 +291,7 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 
 **`slot_list`、`slot_describe`、`slot_definition`**
 
-`slot_list`：每个 slot 一段，写 slot 名、schema 版本、时区，slot 有说明时接在时区后面（不可信文本，在边界里；例子里省略了标签）；slot 有提示（`hints`，04-contract §10 `catalog`「`list` 档的提示」）时，在这一段第一行之后另起一行写"常见：…"（`common`，各值之间用顿号，整串在边界里）、"最近一条：2026-12-15"（`latest`）、"约 1k+ 行"（`rows_about`），没有的项不写；每张表一行，写表名、基础 / 派生、一句话说明，有别名时接着写"别名：…"。本页有 slot 这次没给提示时（`hints_omitted`：提示总长到了上限，或还有表留给之后的调用去算），末尾写一句有几个 slot 这次没列提示，再列一次、或单独列这些 slot 就能看到，它们的表照常列出。只列本次调用可见的 slot 与表。一个 slot 也看不到时，列表换成第 9 节「slot 清单」第 4 条按凭证选的那一句，与 `instructions` 里的那一句说的相同：不是每个宿主都把 `instructions` 交给模型，空目录的结果自己要写出下一步。
+`slot_list`：每个 slot 一段，写 slot 名、schema 版本、时区，slot 有说明时接在时区后面（不可信文本，在边界里；例子里省略了标签）；slot 有提示（`hints`，04-contract §10 `catalog`「`list` 档的提示」）时，在这一段第一行之后另起一行写"常见：…"（`common`，各值之间用 `, ` 隔开；某个值含逗号或双引号时写成 JSON 字符串，如 `"Hema, Shanghai", rent`，让一个值总读作一项；整串在边界里）、"最近一条：2026-12-15"（`latest`）、"约 1k+ 行"（`rows_about`），没有的项不写；每张表一行，写表名、基础 / 派生、一句话说明，有别名时接着写"别名：…"。本页有 slot 这次没给提示时（`hints_omitted`：提示总长到了上限，或还有表留给之后的调用去算），末尾写一句有几个 slot 这次没列提示，再列一次、或单独列这些 slot 就能看到，它们的表照常列出。只列本次调用可见的 slot 与表。一个 slot 也看不到时，列表换成第 9 节「slot 清单」第 4 条按凭证选的那一句，与 `instructions` 里的那一句说的相同：不是每个宿主都把 `instructions` 交给模型，空目录的结果自己要写出下一步。
 
 ```
 ledger · schema v2 · Asia/Shanghai · 家里的日常支出与预算；不记投资
