@@ -26,6 +26,15 @@ export {
 export { historyInTx } from "./history-op.ts";
 export * from "./linked.ts";
 export {
+  LOOKUP_DEFAULT_ROWS,
+  LOOKUP_MAX_ROWS,
+  type LookupInput,
+  type LookupOutput,
+  type LookupReadResult,
+  lookupInTx,
+  lookupLinkedStatement,
+} from "./lookup.ts";
+export {
   deletionOverdueNotices,
   type LastSv,
   lastReadSv,

@@ -2743,5 +2743,181 @@
         { "kind": "operation_labels" }
       ]
     }
+  },
+  "lookup-answered": {
+    "tool": "record_lookup",
+    "result": {
+      "status": "answered",
+      "table": "ledger.expenses",
+      "time": { "type": "event", "field": "date" },
+      "fields": ["amount"],
+      "filters": [{ "field": "category", "values": ["food"] }],
+      "matched": [
+        {
+          "term": "food",
+          "kind": "enum_value",
+          "table": "ledger.expenses",
+          "field": "category",
+          "value": "food"
+        },
+        { "term": "spending", "kind": "table_alias", "table": "ledger.expenses" }
+      ],
+      "period": {
+        "from": "2026-12-01",
+        "to": "2026-12-31",
+        "timezone": "Asia/Shanghai",
+        "applied": true
+      },
+      "summary": {
+        "count": 2,
+        "fields": [
+          {
+            "field": "amount",
+            "unit": "CNY",
+            "sum": "57.5",
+            "avg": "28.75",
+            "min": "12.5",
+            "max": "45"
+          }
+        ]
+      },
+      "groups": [
+        {
+          "from": "2026-12-01",
+          "count": 1,
+          "fields": [
+            {
+              "field": "amount",
+              "unit": "CNY",
+              "sum": "12.5",
+              "avg": "12.5",
+              "min": "12.5",
+              "max": "12.5"
+            }
+          ]
+        },
+        {
+          "from": "2026-12-03",
+          "count": 1,
+          "fields": [
+            { "field": "amount", "unit": "CNY", "sum": "45", "avg": "45", "min": "45", "max": "45" }
+          ]
+        }
+      ],
+      "rows": {
+        "columns": [
+          { "name": "date", "type": "date" },
+          { "name": "category", "type": "enum" },
+          { "name": "amount", "type": "quantity", "unit": "CNY" },
+          { "name": "note", "type": "text" }
+        ],
+        "rows": [["2026-12-03", "food", "45", "Café lunch"], ["2026-12-01", "food", "12.5", null]]
+      },
+      "sv": { "ledger": 3 },
+      "marks_summary": {
+        "disputed": 0,
+        "awaiting": 0,
+        "flagged": 0,
+        "premise_changed": 0,
+        "items": []
+      },
+      "queries": {
+        "summary": {
+          "sql": "SELECT count(*) AS count, sum(amount) AS amount_sum, round(avg(amount), 4) AS amount_avg, min(amount) AS amount_min, max(amount) AS amount_max FROM ledger.expenses WHERE category IN ($1) AND date >= $2 AND date <= $3",
+          "params": ["food", "2026-12-01", "2026-12-31"]
+        },
+        "groups": {
+          "sql": "SELECT date AS period, count(*) AS count, sum(amount) AS amount_sum, round(avg(amount), 4) AS amount_avg, min(amount) AS amount_min, max(amount) AS amount_max FROM ledger.expenses WHERE category IN ($1) AND date >= $2 AND date <= $3 GROUP BY 1 ORDER BY 1",
+          "params": ["food", "2026-12-01", "2026-12-31"]
+        },
+        "rows": {
+          "sql": "SELECT date, category, amount, note FROM ledger.expenses WHERE category IN ($1) AND date >= $2 AND date <= $3 ORDER BY date DESC, row_id LIMIT 5",
+          "params": ["food", "2026-12-01", "2026-12-31"]
+        }
+      }
+    }
+  },
+  "lookup-answered-empty": {
+    "tool": "record_lookup",
+    "result": {
+      "status": "answered",
+      "table": "health.notes",
+      "time": { "type": "none" },
+      "fields": [],
+      "filters": [],
+      "matched": [],
+      "period": {
+        "from": "2026-11-20",
+        "to": "2026-12-03",
+        "timezone": "Asia/Shanghai",
+        "applied": false
+      },
+      "summary": { "count": 0 },
+      "sv": { "health": 2 },
+      "queries": {
+        "summary": { "sql": "SELECT count(*) AS count FROM health.notes", "params": [] }
+      },
+      "warnings": [{ "code": "period_not_applied", "table": "health.notes" }]
+    }
+  },
+  "lookup-answered-latest": {
+    "tool": "record_lookup",
+    "result": {
+      "status": "answered",
+      "table": "health.workouts",
+      "time": { "type": "event", "field": "date" },
+      "fields": [],
+      "filters": [],
+      "matched": [{ "term": "workouts", "kind": "table", "table": "health.workouts" }],
+      "period": {
+        "from": "2026-11-01",
+        "to": "2026-11-30",
+        "timezone": "Asia/Shanghai",
+        "applied": true
+      },
+      "summary": { "count": 0 },
+      "latest": "2026-10-02",
+      "sv": { "health": 2 },
+      "queries": {
+        "summary": {
+          "sql": "SELECT count(*) AS count FROM health.workouts WHERE date >= $1 AND date <= $2",
+          "params": ["2026-11-01", "2026-11-30"]
+        },
+        "latest": { "sql": "SELECT max(date) AS latest FROM health.workouts", "params": [] }
+      }
+    }
+  },
+  "lookup-ambiguous": {
+    "tool": "record_lookup",
+    "result": {
+      "status": "ambiguous",
+      "candidates": [
+        {
+          "table": "health.workouts",
+          "description": "one row per workout",
+          "matched": [{ "term": "workout", "kind": "table", "table": "health.workouts" }]
+        },
+        {
+          "table": "travel.workouts",
+          "description": "workouts on the road",
+          "matched": [{ "term": "workout", "kind": "table", "table": "travel.workouts" }]
+        }
+      ]
+    }
+  },
+  "lookup-no-match": {
+    "tool": "record_lookup",
+    "result": {
+      "status": "no_match",
+      "closest": [],
+      "slots": [
+        {
+          "slot": "health",
+          "description": "workouts and how I feel",
+          "tables": ["health.workouts", "health.notes"]
+        },
+        { "slot": "ledger", "tables": ["ledger.expenses"] }
+      ]
+    }
   }
 }

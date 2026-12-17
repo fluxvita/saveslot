@@ -365,7 +365,7 @@ export interface DocLinkedTable {
 }
 
 /**
- * What a provider resolved a linked table's target to (02-architecture «The provider of linked tables»), checked
+ * What a provider resolved a linked table's target to (02-architecture «A provider of linked tables»), checked
  * by the caller before it compiles: fields, each with a unit the vocabulary has; an event table's
  * time field one of them.
  */

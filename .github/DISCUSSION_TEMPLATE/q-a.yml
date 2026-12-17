@@ -3,7 +3,7 @@ body:
     attributes:
       value: |
         Ask anything about using saveslot. Search first: the answer may be here already, or in the [guide](https://github.com/fluxvita/saveslot/tree/main/docs/guide) and the [integration guide](https://github.com/fluxvita/saveslot/blob/main/docs/integration/README.md).
-        Something that does not work as documented is a [bug report](https://github.com/fluxvita/saveslot/issues/new/choose); a security issue is never posted in public ([SECURITY.md](https://github.com/fluxvita/saveslot/blob/main/SECURITY.md)).
+        Something that does not work as documented is a [bug report](https://github.com/fluxvita/saveslot/issues/new/choose); a security issue is never posted in public ([SECURITY.md](https://github.com/fluxvita/saveslot/blob/main/.github/SECURITY.md)).
   - type: input
     id: version
     attributes:

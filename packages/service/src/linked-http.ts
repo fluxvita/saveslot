@@ -1,5 +1,5 @@
 // A provider of linked tables over the internal HTTP interface (docs/zh-CN/spec/02-architecture.md
-// §4 «The provider of linked tables»): the kernel's `LinkedProvider` port, for a provider the deployment
+// §4 «A provider of linked tables»): the kernel's `LinkedProvider` port, for a provider the deployment
 // configures by its address and the key both sides share.
 //
 // - Every request carries the key (`Authorization: Bearer`), and is bounded in time (5 s at first,

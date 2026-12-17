@@ -3,11 +3,14 @@
 // terminal, and without either not done (8); only saveslot's own section and directory touched.
 
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -53,7 +56,7 @@ async function cli(
       },
       stdoutIsTTY: false,
       stderrIsTTY: false,
-      ...(o.skill === false ? {} : { skill: { dir: SOURCE, version: "0.5.0" } }),
+      ...(o.skill === false ? {} : { skill: { dir: SOURCE, version: "9.8.0" } }),
       ...(o.answers !== undefined
         ? {
             stdinIsTTY: true,
@@ -192,13 +195,80 @@ describe("skill", () => {
     const user = temp();
     const body = await cli(["skill"], { user });
     expect(body.code).toBe(0);
-    expect(body.out).toBe(readFileSync(join(SOURCE, "SKILL.md"), "utf8"));
+    // Between the first and the end line (06 §3.5); the files carry neither.
+    expect(body.out).toBe(
+      `${TEXTS.agentOutStart("skill", "9.8.0")}\n\n${readFileSync(join(SOURCE, "SKILL.md"), "utf8")}\n[saveslot:end] skill 9.8.0\n`,
+    );
+    expect(JSON.parse((await cli(["skill", "--json"], { user })).out).skill).toBe(
+      readFileSync(join(SOURCE, "SKILL.md"), "utf8"),
+    );
     const path = await cli(["skill", "--path"], { user });
     expect(path.out).toBe(`${SOURCE}\n`);
     const none = await cli(["skill"], { user, skill: false });
     expect(none.code).toBe(1);
     expect(none.err).toContain(TEXTS.skillMissing);
     expect((await cli(["skill", "claude-code"], { user })).code).toBe(2);
+  });
+
+  it("--out: the files skill install installs, without the manifest, only into an empty directory", async () => {
+    const user = temp();
+    const out = join(user, "build", "skill");
+    const r = await cli(["skill", "--out", out, "--host", "codex"], { user });
+    expect([r.code, r.out]).toEqual([0, `${TEXTS.skillWritten} ${out}\n`]);
+    const installed = await cli(["skill", "install", "codex", "--yes"], { user });
+    expect(installed.code).toBe(0);
+    const dir = join(user, ".codex", "skills", "saveslot");
+    for (const f of readdirSync(out, { recursive: true }) as string[])
+      if (statSync(join(out, f)).isFile())
+        expect(readFileSync(join(out, f), "utf8"), f).toBe(readFileSync(join(dir, f), "utf8"));
+    expect(readdirSync(out)).not.toContain(MANIFEST);
+    expect(readFileSync(join(out, "SKILL.md"), "utf8")).not.toContain("[saveslot:");
+    // Not empty now: nothing written, exit 5; the files stay as they were.
+    writeFileSync(join(out, "SKILL.md"), "mine");
+    const again = await cli(["skill", "--out", out], { user });
+    expect([again.code, again.err]).toEqual([5, `${out}: ${TEXTS.skillOutNotEmpty}\n`]);
+    expect(readFileSync(join(out, "SKILL.md"), "utf8")).toBe("mine");
+    // Neither a file, nor a link (to an empty directory or to nothing): left alone, exit 5.
+    const file = join(user, "a-file");
+    writeFileSync(file, "mine");
+    const emptyDir = join(user, "empty");
+    mkdirSync(emptyDir);
+    const linked = join(user, "linked");
+    symlinkSync(emptyDir, linked);
+    const dangling = join(user, "dangling");
+    symlinkSync(join(user, "nowhere"), dangling);
+    for (const target of [file, linked, dangling]) {
+      const r = await cli(["skill", "--out", target], { user });
+      expect([r.code, r.err], target).toEqual([5, `${target}: ${TEXTS.skillOutNotEmpty}\n`]);
+    }
+    expect(readFileSync(file, "utf8")).toBe("mine");
+    expect(readdirSync(emptyDir)).toEqual([]);
+    expect(existsSync(join(user, "nowhere"))).toBe(false);
+    // Under a parent saveslot may not write in: a permission error, exit 1, not a bug.
+    if (process.getuid?.() !== 0) {
+      const locked = join(user, "locked");
+      mkdirSync(locked, { mode: 0o500 });
+      try {
+        const r = await cli(["skill", "--out", join(locked, "skill"), "--json"], { user });
+        expect(r.code).toBe(1);
+        expect(JSON.parse(r.out)).toEqual({
+          dir: join(locked, "skill"),
+          written: false,
+          why: "denied",
+        });
+      } finally {
+        chmodSync(locked, 0o700);
+      }
+      expect(readdirSync(locked)).toEqual([]);
+    }
+    for (const bad of [
+      ["skill", "--out", ""],
+      ["skill", "--host", "codex"],
+      ["skill", "--out", out, "--host", "cursor"],
+      ["skill", "--out", out, "--path"],
+      ["skill", "--out", out, "--host", "codex", "--host", "claude-code"],
+    ])
+      expect((await cli(bad, { user })).code, bad.join(" ")).toBe(2);
   });
 
   it("install: the directory and its files shown, asked, written with a manifest", async () => {
@@ -210,8 +280,8 @@ describe("skill", () => {
     expect(asked[0]).toContain(`${TEXTS.skillWillInstall} ${dir}:`);
     expect(asked[0]).toContain("    SKILL.md");
     expect(r.out).toBe(`${TEXTS.skillInstalled} ${dir}\n`);
-    expect(JSON.parse(readFileSync(join(dir, MANIFEST), "utf8")).saveslot).toBe("0.5.0");
-    expect(readFileSync(join(dir, "SKILL.md"), "utf8")).toContain('saveslot-version: "0.5.0"');
+    expect(JSON.parse(readFileSync(join(dir, MANIFEST), "utf8")).saveslot).toBe("9.8.0");
+    expect(readFileSync(join(dir, "SKILL.md"), "utf8")).toContain('saveslot-version: "9.8.0"');
     const again = await cli(["skill", "install", "claude-code"], { user });
     expect([again.code, again.out]).toEqual([0, `${TEXTS.skillSame} ${dir}\n`]);
   });

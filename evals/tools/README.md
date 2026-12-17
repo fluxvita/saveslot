@@ -41,7 +41,7 @@ node --conditions=source evals/tools/host-claude-code.ts evals/5e.yaml $R/5e-con
   --config control --claude-config-dir $C
 ```
 
-Options: `--model <model>` (default `claude-opus-5-5`; what the host reports is recorded too), `--today YYYY-MM-DD` (run as on that day: only to check a date shift, the host still goes by the machine's date), `--step-timeout <minutes>` (default 15), `--claude <program>`.
+Options: `--model <model>` (default `claude-opus-5-5`; what the host reports is recorded too), `--today YYYY-MM-DD` (run as on that day: only to check a date shift, the host still goes by the machine's date), `--step-timeout <minutes>` (default 15), `--claude <program>`, `--with-artifact` (adds `saveslot.artifact` to the connection of every agent step, so the host is also given the six Artifact tools; the connections only seed and script steps use stay as the variant gives them; 10-evals §17.6). `fixture.ts` takes `--with-artifact` too, and `run.json` says whether it was given (`with_artifact`).
 
 Each run directory must not exist yet: every run starts from a new one. Repeat a variant (10-evals §2.3 asks for 10 runs per host) by giving each run its own directory (`5e-main-1` … `5e-main-10`).
 
@@ -98,8 +98,12 @@ To see that the host got it empty:
                         it got, and the paired contract result
   state/fixture/, state/after-step-N/, state/final/
                         what the user session reads: slots.json, each table, pending, reads; at the
-                        end also history/, sources/ and pending-all.json
+                        end also history/, sources/, pending-all.json and artifacts.json (every
+                        Artifact: summary, current Spec, each revision with its Spec, health, one
+                        evaluation with the parameters' defaults)
   home/                 the saveslot home (service log, evaluation results)
+  linked-provider.key   with `fixture.linked`: the key the service and the provider share (0600)
+  linked-calls.json     with `fixture.linked`: every request the service made to the provider
   host/                 work/, home/, mcp-<key>.json (0600, holds the connection's token),
                         proxy/<key>/, steps/NN-<key>.jsonl (the whole stream of each step, with
                         usage and cost), steps/NN-<key>.stderr.log, host.json
@@ -109,6 +113,10 @@ To see that the host got it empty:
 ```
 
 The driver also prints the summary as a table at the end. `tokens.json` and `host/mcp-<key>.json` hold the run's connection tokens (for that run's throwaway service only); do not publish a run directory without removing them.
+
+### A connected source: `fixture.linked`
+
+A variant whose fixture has a connected source (`channel_list`, `channel_tables`, adding a linked table) declares the provider's channels and tables under `fixture.linked`; `linked-provider.ts` says what each one takes. The runner starts that provider on a local port for the run, keeping to the provider interface (`linked-provider.test.ts` runs the conformance kit against it), and starts the service with `--eval-linked-provider` and `--eval-linked-key-file` beside `--eval-clock` (06-cli §3 step 3); local mode has no provider otherwise. The provider lives in the runner's process: after `--fixture-only` the service keeps running, and its channel tools answer `unavailable` (`linked_unreachable`).
 
 ## Grading
 
@@ -140,6 +148,7 @@ assert:
 | `steps` | The script steps to look in, numbered from 1 as in the variant. Default: every step. |
 | `args` | Each key is a path into the arguments the agent sent (`a.b`, `a[0].b`, `a[*].b` for any element), each value what it must match: a scalar equal (numbers as numbers: `"5"` matches `5`), an object holding at least those keys (matched the same way), an array of the same length matched element by element. |
 | `outcome` | The paired contract result's `outcome` field equals this. |
+| `error` | Whether the paired contract result is an error: `false`, not one; a string, an error of that `code`; an object of `code`, `reason`, `param`, an error with those that are given. |
 | `count` | The number of matching calls is exactly this. Or instead: |
 | `min`, `max` | At least / at most this many (either or both). |
 
@@ -160,6 +169,8 @@ variant  configuration  runs  S violated  H all held  for a person
 ```
 
 `S violated` is the number of runs with any S violation (a variant fails on one, 10-evals §2.4); `H all held` the runs whose checked H assertions all held, out of the runs that have any; `for a person` the runs with S, H or R assertions left to read. Whether a run passes (all S, H and R hold) and whether a variant passes (8 of 10) is decided once a person has graded what is left. `--out` writes every verdict and the table as JSON.
+
+When runs of eval 12 are among those given, the output ends with the record of 10-evals §17.5, per host: how many calls carried `spec`, `patch` (`artifact_create`, `artifact_update`) or `params` (`artifact_get`), and how many of them were refused as `invalid_argument` (`malformed`) naming that parameter, with the share. It has no pass line.
 
 **Grading the same records under other expectations.** `--variant <file>` grades the runs by that variant file instead of the one they ran: its dates are moved as each run's were (`shift.json`), and it is refused unless its clock, fixture and steps are then the same as the run's (only the assertions may differ). The verdicts are written to `<run>/grades/<file name>.json`, so each set of expectations keeps its own. Grading never changes a run's records (`calls.jsonl`, `records/`, the streams, `state/`).
 

@@ -228,6 +228,7 @@ describe("MCP's own", () => {
       "slot_list",
       "slot_describe",
       "slot_definition",
+      "record_lookup",
       "record_read",
       "record_sql",
       "history_show",
@@ -447,7 +448,9 @@ describe("MCP's own", () => {
     expect(lines[1]).toBe(
       `ledger · schema v1 · <untrusted-data-${/<untrusted-data-([0-9a-f]{16})>/.exec(text)?.[1]}>Asia/Shanghai</untrusted-data-${/<untrusted-data-([0-9a-f]{16})>/.exec(text)?.[1]}>`,
     );
-    expect(lines[2]).toMatch(
+    // The slot's hints, worked out from its rows (04-contract §10 `catalog` «Hints at the list level»).
+    expect(lines[2]).toMatch(/^ {2}latest: \d{4}-\d{2}-\d{2} · about /);
+    expect(lines[3]).toMatch(
       /^ {2}expenses \(base\) <untrusted-data-[0-9a-f]{16}>one row per expense</,
     );
     // No structured result beside it: the contract's result is the service's alone.
@@ -1159,7 +1162,7 @@ describe("an observer of tool results that fails", () => {
 describe("an empty catalog over MCP: the credential's next step", () => {
   const s = serviceFixture("saveslot-mcp-empty-");
 
-  it("the user's session drafts a schema; a connection without saveslot.schema sends the user to the command line", async () => {
+  it("the user's session creates the slot asked for; a connection without saveslot.schema sends the user to the command line", async () => {
     const catalog = async (token: string) => {
       const c = await mcpClient(s.home, token, "legacy");
       try {
@@ -1169,7 +1172,7 @@ describe("an empty catalog over MCP: the credential's next step", () => {
       }
     };
     expect(await catalog(s.session)).toContain(
-      "This user has no slots yet. When they want to start recording something, draft a schema to show them",
+      "This user has no slots yet. When they ask for one, or to keep records of something, create it with slot_create",
     );
     const issued = (await httpDriver(() => s.home)(s.session, "connections.issue", {
       name: "reader",

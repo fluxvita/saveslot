@@ -9,6 +9,7 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { type Api, handleApi } from "./api.ts";
+import { requestTarget } from "./request-host.ts";
 import { sendWebError } from "./web.ts";
 import { serveWebFile, VIEWER_API_HEADERS, VIEWER_HEADERS } from "./web-files.ts";
 
@@ -53,21 +54,29 @@ export async function listenLocalViewer(o: {
   let api: Api | undefined;
   const handler = (req: IncomingMessage, res: ServerResponse): void => {
     void (async () => {
-      const host = req.headers.host;
-      // One `Host`, one of the three forms with this port: which of two names the origin is not
-      // for the listener to guess (400); any other is a rebound name or another port (421).
-      if (hostCount(req) > 1) {
+      // The host the request names: `Host`, or an absolute-form target's authority, which wins
+      // over it (RFC 9112 §3.2.2). One `Host`, one of the three forms with this port: which of two
+      // names the origin is not for the listener to guess (400), nor a target it cannot be the
+      // origin of (400); any other is a rebound name or another port (421).
+      const target = requestTarget(req);
+      if (hostCount(req) > 1 || target === null) {
         res.writeHead(400, { "content-length": 0 });
         res.end();
         return;
       }
+      const { host, path } = target;
       if (host === undefined || !hosts.has(host.toLowerCase())) {
         misdirected(res);
         return;
       }
       for (const [k, v] of Object.entries(VIEWER_HEADERS)) res.setHeader(k, v);
       const origin = req.headers.origin;
-      const path = new URL(req.url ?? "/", "http://x").pathname;
+      // A path that begins `//`: no route has one (./request-host.ts).
+      if (path.startsWith("//")) {
+        res.writeHead(404, { "content-length": 0 });
+        res.end();
+        return;
+      }
       const web = path === "/web" || path.startsWith("/web/");
       if (origin !== undefined && !origins.includes(origin)) {
         if (web) for (const [k, v] of Object.entries(VIEWER_API_HEADERS)) res.setHeader(k, v);

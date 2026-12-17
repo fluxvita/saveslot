@@ -1,4 +1,4 @@
-// A provider of linked tables over HTTP (02-architecture §4 «The provider of linked tables»), against a local
+// A provider of linked tables over HTTP (02-architecture §4 «A provider of linked tables»), against a local
 // server standing in for one: the key on every request; capabilities asked once and kept 10
 // minutes, asked again at once when a call is not known, at most once until they expire, and read
 // by a list of what this process knows; the time bound, 5xx, 429 and Retry-After as unreachable; a

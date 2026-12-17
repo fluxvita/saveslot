@@ -12,10 +12,12 @@ import {
   checkProblems,
   counted,
   countHolds,
+  type ErrorCheck,
   type GradedRun,
   gradeRun,
   matches,
   type PairedCall,
+  parseFailures,
   table,
   valuesAt,
 } from "./checks.ts";
@@ -33,13 +35,16 @@ describe("the form of a check", () => {
     expect(checkProblems({ tool: "t", min: 1 })).toEqual([]);
     expect(checkProblems({ tool: "t", min: 1, max: 2, steps: [1, 2] })).toEqual([]);
     expect(checkProblems({ tool: "t", max: 0, args: { a: 1 }, outcome: "applied" })).toEqual([]);
+    for (const error of [false, "invalid_argument", { code: "invalid_argument", param: "spec" }]) {
+      expect(checkProblems({ tool: "t", min: 1, error })).toEqual([]);
+    }
     expect(badChecks(sample)).toEqual([]);
   });
 
   it("refused: unknown keys, no tool, no count, count with min, bad numbers and steps", () => {
     expect(checkProblems("t")).toEqual(["check is an object"]);
     expect(checkProblems({ tool: "t", count: 0, at_least: 1 })).toEqual([
-      "unknown key at_least (the keys are tool, steps, args, outcome, count, min, max)",
+      "unknown key at_least (the keys are tool, steps, args, outcome, error, count, min, max)",
     ]);
     expect(checkProblems({ count: 0 })).toEqual(["tool is a tool's name"]);
     expect(checkProblems({ tool: "t" })).toEqual(["one of count, min, max"]);
@@ -59,6 +64,11 @@ describe("the form of a check", () => {
       "args is an object of paths",
     ]);
     expect(checkProblems({ tool: "t", count: 1, outcome: 1 })).toEqual(["outcome is a string"]);
+    for (const error of [true, "", {}, { code: 1 }, { code: "x", path: "/a" }]) {
+      expect(checkProblems({ tool: "t", count: 1, error })).toEqual([
+        "error is false, an error code, or an object of code, reason, param",
+      ]);
+    }
   });
 
   it("only on a calls assertion; each problem with its path", () => {
@@ -144,6 +154,37 @@ describe("what a check counts", () => {
     expect(c({ args: { "document.slot": "reading" }, min: 1 })).toHaveLength(2);
     expect(c({ args: { "document.slot": "health" }, count: 0 })).toHaveLength(0);
     expect(counted({ tool: "saveslot_write", count: 0 }, calls)).toHaveLength(0);
+  });
+
+  it("error: no error, an error's code, or its code, reason and parameter", () => {
+    const artifact = [
+      call({ step: 1, tool: "artifact_create", result: { artifact: { id: "a_1" }, rev: 1 } }),
+      call({
+        step: 1,
+        tool: "artifact_create",
+        isError: true,
+        result: { error: { code: "invalid_argument", reason: "malformed", param: "spec" } },
+      }),
+      call({
+        step: 1,
+        tool: "artifact_create",
+        isError: true,
+        result: { error: { code: "invalid_argument", reason: "missing", param: "slot" } },
+      }),
+      call({
+        step: 1,
+        tool: "artifact_create",
+        isError: true,
+        result: { error: { code: "busy" } },
+      }),
+    ];
+    const c = (error: ErrorCheck) => counted({ tool: "artifact_create", error, min: 0 }, artifact);
+    expect(c(false)).toHaveLength(1);
+    expect(c("invalid_argument")).toHaveLength(2);
+    expect(c("busy")).toHaveLength(1);
+    expect(c({ code: "invalid_argument", reason: "malformed" })).toHaveLength(1);
+    expect(c({ reason: "malformed", param: "spec" })).toHaveLength(1);
+    expect(c({ param: "patch" })).toHaveLength(0);
   });
 
   it("steps named and the calls have none: nothing a machine can say", () => {
@@ -243,4 +284,58 @@ it("each tool call's step, from its index on its connection", () => {
   ];
   expect([0, 1, 2, 3].map((i) => stepOf(steps, "A", i))).toEqual([1, 1, 4, undefined]);
   expect(stepOf(steps, "B", 0)).toBe(2);
+});
+
+describe("JSON text that could not be parsed (10-evals §17.5)", () => {
+  const malformed = (param: string) => ({
+    error: { code: "invalid_argument", reason: "malformed", param },
+  });
+  it("per host: the Artifact calls carrying spec, patch or params, and those refused for it", () => {
+    const rows = parseFailures([
+      {
+        host: "claude-code",
+        calls: [
+          call({
+            tool: "artifact_create",
+            arguments: { slot: "ledger", spec: "{" },
+            isError: true,
+            result: malformed("spec"),
+          }),
+          call({
+            tool: "artifact_create",
+            arguments: { slot: "ledger", spec: "{}" },
+            result: { rev: 1 },
+          }),
+          call({
+            tool: "artifact_update",
+            arguments: { artifact: "a", patch: "[" },
+            isError: true,
+            result: malformed("patch"),
+          }),
+          // Refused, but for another reason or another parameter.
+          call({
+            tool: "artifact_update",
+            arguments: { artifact: "a", patch: "[]" },
+            isError: true,
+            result: malformed("base_rev"),
+          }),
+          call({
+            tool: "artifact_get",
+            arguments: { artifact: "a", params: "{}" },
+            isError: true,
+            result: { error: { code: "not_found" } },
+          }),
+          // Carrying none of them, or not an Artifact tool, or no tool result: not counted.
+          call({ tool: "artifact_get", arguments: { artifact: "a" } }),
+          call({ tool: "record_sql", arguments: { sql: "select 1", params: [] } }),
+          call({ tool: "artifact_create", arguments: { spec: "{" }, error: { code: -32602 } }),
+        ],
+      },
+      { host: "codex", calls: [] },
+    ]);
+    expect(rows).toEqual([
+      { host: "claude-code", carried: 5, unparsable: 2 },
+      { host: "codex", carried: 0, unparsable: 0 },
+    ]);
+  });
 });

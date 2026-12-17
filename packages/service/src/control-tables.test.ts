@@ -33,7 +33,7 @@ import {
   initControlPlane,
   openControlPlane,
 } from "./server-control-plane.ts";
-import { initWebTables, WEB_FORMAT } from "./web-sessions.ts";
+import { initWebTables, WEB_FORMAT, WEB_TABLES } from "./web-sessions.ts";
 
 const T = 120_000;
 const root = mkdtempSync(join(tmpdir(), "saveslot-control-tables-"));
@@ -324,7 +324,7 @@ describe("a group of tables this version does not know", () => {
             tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = 'web_since'"),
           )
         ).rows,
-      ).toEqual([{ value: "0.5.0" }]);
+      ).toEqual([{ value: WEB_TABLES.since }]);
       const f = tableFormats({
         oauth: {
           current: OAUTH_FORMAT + 1,

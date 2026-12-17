@@ -44,7 +44,7 @@
 | 操作 | `extract_claim`、`extract_submit` |
 | 错误 | `lease_expired`、`referenced` |
 | slot 策略 | 冲突期间按来源级别裁定（第一版只有 `keep_current`）；额外的高影响表 / 字段；按事项类型与处理方式整类限定"某类处理只接受用户会话的确认"的开关（`user_session_only`；由判定推出、只给用户会话的那一类由 `undo_revoke_others` 管，见 contract §6） |
-| 概况 | `catalog` 的表概况第一版只有行数、业务时间范围与规模提示 `scale`（`table` 档的 `profile`）；没有"最近一次写入时间"。字段的取值示例（`examples`，最近 K 个不同取值）与 `described_by` 第一版不给 |
+| 概况 | `catalog` 的表概况第一版只有行数、业务时间范围与规模提示 `scale`（`table` 档的 `profile`）；没有"最近一次写入时间"。`table` 档逐字段的取值示例（`examples`，最近 K 个不同取值）与 `described_by` 第一版不给；`list` 档按 slot 给的提示（`hints`，常见取值、最近一条、行数量级）不是它，见 4.2 |
 
 **这一版尚未提供（第一版里有）**：这一版只提供第一版的一部分（[`07-scope-v1.md`](07-scope-v1.md) 第 7 节）。下面这些在第一版的设计范围内，本文照写，这一版里调用它们报 `not_in_this_version`。与上表分开：上表是第一版不做的，下表是第一版做、这一版暂未提供的。
 
@@ -450,10 +450,20 @@ interface CatalogList extends CommonResult, PageResult {
     slot: SlotName; slot_id: SlotId; sv: Sv; timezone: string;
     description?: UntrustedText;                 // slot 的说明（schema 文档 slot 一级的 description）；没有时不给
     migration?: MigrationStatus;                 // 迁移进行中时
+    /** 从这个 slot 的数据算出的提示（04-contract 第 10 节 catalog「list 档的提示」），不写进库；按表留到它的 slot 下一次被写入、slot 时区换天，或 `instant` 粒度的状态类表有一段开始或结束。
+     *  只数可见的基础表；一行都没有时不给；本页提示超出上限后的 slot、这次还有表留给之后的调用去算的 slot 也不给（见 hints_omitted）。
+     *  一个 slot 的表分在几页时，只在它出现的第一页给。 */
+    hints?: {
+      common?: UntrustedText[];                  // 常见取值，至多 8 个，按出现次数降序；没有计入的字段时不给
+      latest?: DateStr;                          // 最近一条：不晚于今天的最晚业务时间，slot 时区的日期；没有事件类、状态类表的行时不给
+      rows_about: "<10" | "10+" | "100+" | "1k+" | "10k+" | "100k+";   // 可见基础表的行数之和的数量级；每张表至多数到 comfortable_rows 再多一行，100k+ 是最高一档
+    };
     /** aliases：表的别名，没有时不给。别名不参与名字解析（04-contract 第 10 节 catalog）。 */
     /** profile：只在 include_profiles 时给，与 CatalogTables 的 profile 相同；外部只读表、读时计算的派生表没有。 */
     tables: Array<{ table: TableName; kind: "base" | "derived" | "linked"; description: UntrustedText; aliases?: UntrustedText[]; profile?: CatalogTables["tables"][number]["profile"] }>;
   }>;
+  /** 本页有几个 slot 没给 hints：提示的总长到了上限，或它还有表留给之后的调用去算；都给了时不给。 */
+  hints_omitted?: number;
 }
 
 interface CatalogTables extends CommonResult {
@@ -540,6 +550,7 @@ interface MigrationStatus {
   "slots": [{
     "slot": "ledger", "slot_id": "sl_4KTZ…", "sv": 2, "timezone": "Asia/Shanghai",
     "description": "家里的日常支出与预算；不记投资",
+    "hints": { "common": ["房租", "基金", "外卖", "盒马"], "latest": "2026-12-15", "rows_about": "1k+" },
     "tables": [
       { "table": "expenses", "kind": "base", "description": "每笔支出一行" },
       { "table": "budgets", "kind": "base", "description": "各类别的月度预算" },
@@ -1311,6 +1322,113 @@ interface SkillsFileResult extends CommonResult {
 { "id": "fitness-log", "file": "SKILL.md", "text": "---\nname: fitness-log\n…", "files": ["SKILL.md", "console.json", "recommended-sources.json", "references/table-schemas/agent-designed.json", "references/table-schemas/meals-nutrients.json", "references/table-schemas/memory.json", "references/table-schemas/rule-derived.json"] }
 ```
 
+### 4.10 `lookup`
+
+```ts
+interface LookupParams extends CommonParams {
+  /** 要什么，用用户的说法，几个词："food spending"、"sleep"、"睡眠"。也可以是 "slot.table"，这时不对词。
+   *  NFC 之后 1–200 个字符，否则 invalid_argument（malformed）。 */
+  about: string;
+  /** 时段，封闭的一组写法（04-contract §10 `lookup`）。不给是全部。写法不对报 invalid_argument（malformed），附 allowed_values 与 example。 */
+  period?: string;
+  group_by?: "day" | "week" | "month" | "year";
+  rows?: number;                 // 最近几行。默认 5，0–50；0 是不要行
+}
+
+type LookupResult = LookupAnswered | LookupAmbiguous | LookupNoMatch;
+
+/** 一个词对上了什么。term 是 about 里的那个词（text_value 时是取值盖住的那一段），照 about 里写的样子，不经规范化（不可信文本，调用方写的）。 */
+interface LookupMatched {
+  term: UntrustedText;
+  kind: "slot" | "table" | "table_alias" | "field" | "field_alias" | "enum_value" | "text_value";
+  table: TableName;              // "slot.table" 全称
+  field?: FieldName;             // field、field_alias、enum_value、text_value 时给
+  value?: UntrustedText;         // enum_value、text_value 时：对上的那个取值
+}
+
+/** 一条可以原样交给 sql 的语句。 */
+interface LookupQuery { sql: string; params: Array<string | number | boolean | null> }
+
+interface LookupFieldSummary {
+  field: FieldName;
+  unit?: string;
+  /** 十进制字符串；时段内这个字段一个值都没有时都不给。avg 按字段的 scale 多两位舍入（至多 12 位）。 */
+  sum?: string; avg?: string; min?: string; max?: string;
+}
+
+interface LookupAnswered extends CommonResult {
+  status: "answered";
+  table: TableName;                              // "slot.table" 全称
+  time: { type: "none" } | { type: "event"; field: FieldName } | { type: "state"; granularity: "date" | "instant" } | { type: "derived" };
+  fields: FieldName[];                           // 问的字段：对上的字段；没对上时是汇总的数值字段（至多 6 个），不逐字段汇总的表（状态类、无时间、派生表）上为空
+  filters: Array<{ field: FieldName; values: UntrustedText[] }>;   // 对上 enum 或计入的 text 字段的取值加的条件；同一字段的几个取值是 IN
+  matched: LookupMatched[];                      // about 写成 "slot.table" 时为空数组
+  /** 给了 period 时给出；applied 为 false 表示这张表没有发生时间字段或区间（无时间表、派生表），时段没用上，warnings 里有 period_not_applied。 */
+  period?: { from: DateStr; to: DateStr; timezone: string; applied: boolean };
+  summary: { count: number; fields?: LookupFieldSummary[] };   // 状态类表的 count 是段数，不给 fields
+  groups?: Array<{ from: DateStr; count: number; fields?: LookupFieldSummary[] }>;   // 给了 group_by 且分得了组时
+  /** 最近的几行，形状同 sql 的 columns 与 rows；整个 rows 是不可信文本。rows 参数为 0 时不给。 */
+  rows?: { columns: SqlResult["columns"]; rows: SqlResult["rows"] };
+  latest?: DateStr | Instant;                    // 给了 period、summary.count 为 0、表里另有记录时：最近一条的发生时间，不带值；外部只读表不给
+  sv: Record<SlotName, Sv>;
+  marks_summary?: SqlResult["marks_summary"];
+  /** 答的是外部只读表时：同 sql 的 linked，写明向提供方要了哪段、是不是缺省窗口、提供方过滤掉了什么。 */
+  linked?: LinkedRead[];
+  /** 这次跑的语句，原样交给 sql 得到同样的汇总、分组、行与 latest；没跑的不给。 */
+  queries: { summary: LookupQuery; groups?: LookupQuery; rows?: LookupQuery; latest?: LookupQuery };
+}
+
+interface LookupCandidate {
+  table: TableName;
+  description: UntrustedText;
+  matched: LookupMatched[];                      // no_match 里的"最接近的"可以只对上了字段名
+}
+
+interface LookupAmbiguous extends CommonResult {
+  status: "ambiguous";
+  candidates: LookupCandidate[];                 // 得分并列的表，至多 5 张；再调一次时 about 写其中一张的 table
+}
+
+interface LookupNoMatch extends CommonResult {
+  status: "no_match";
+  /** 只对上了 slot 名或字段名的表，至多 3 张；一张都没有时为空，看 slots。 */
+  closest: LookupCandidate[];
+  /** closest 为空时给：可见的 slot，至多 10 个，按名字升序；超出的计数在 slots_omitted。 */
+  slots?: Array<{ slot: SlotName; description?: UntrustedText; tables: TableName[] }>;
+  slots_omitted?: number;
+}
+```
+
+`ambiguous`、`no_match` 是读成功了，不是报错。例：
+
+```json
+{ "about": "food spending", "period": "this month" }
+```
+```json
+{
+  "status": "answered",
+  "table": "ledger.expenses",
+  "time": { "type": "event", "field": "date" },
+  "fields": ["amount"],
+  "filters": [{ "field": "category", "values": ["food"] }],
+  "matched": [
+    { "term": "food", "kind": "enum_value", "table": "ledger.expenses", "field": "category", "value": "food" },
+    { "term": "spending", "kind": "table_alias", "table": "ledger.expenses" }
+  ],
+  "period": { "from": "2026-12-01", "to": "2026-12-31", "timezone": "Asia/Shanghai", "applied": true },
+  "summary": { "count": 14, "fields": [{ "field": "amount", "unit": "CNY", "sum": "1234.50", "avg": "88.1786", "min": "12.00", "max": "320.00" }] },
+  "rows": { "columns": [{ "name": "date", "type": "date" }, { "name": "category", "type": "enum" }, { "name": "amount", "type": "quantity", "unit": "CNY" }],
+            "rows": [["2026-12-03", "food", "45.00"]] },
+  "sv": { "ledger": 3 },
+  "queries": {
+    "summary": { "sql": "SELECT count(*) AS count, sum(amount) AS amount_sum, round(avg(amount), 4) AS amount_avg, min(amount) AS amount_min, max(amount) AS amount_max FROM ledger.expenses WHERE category IN ($1) AND date >= $2 AND date <= $3",
+                 "params": ["food", "2026-12-01", "2026-12-31"] },
+    "rows": { "sql": "SELECT date, category, amount FROM ledger.expenses WHERE category IN ($1) AND date >= $2 AND date <= $3 ORDER BY date DESC, row_id LIMIT 5",
+              "params": ["food", "2026-12-01", "2026-12-31"] }
+  }
+}
+```
+
 ---
 
 ## 5. 写操作
@@ -2009,6 +2127,8 @@ type Warning =
   | { code: "external_key_resync"; rows: TargetRef[]; rows_total: number }                           // deletion_preview、delete、到期关闭的 deletion 事项详情：受影响的行有来源键，
                                                                                                      // 物理删除后 saveslot 不记得这个键，连接器再同步同一条记录时会作为新行重新出现。rows 最多 50 行
   | { code: "single_field_external_key"; table: TableName }                                          // schema_draft：来源键只有一个字段，多个来源系统写这张表时 ID 可能相撞
+  | { code: "period_not_applied"; table: TableName }                                                // lookup：这张表没有发生时间字段或区间（无时间表、派生表），period 没用上
+  | { code: "group_by_unavailable"; table: TableName; field?: FieldName }                             // lookup：这张表不能按时段分组（不是事件类表，或发生时间字段是 zoned_datetime、这一版没有 saveslot_date），只给了汇总
   | { code: "group_key_free_text"; table: TableName }                                                // schema_draft：派生表的分组键来自自由文本字段，删除时随分组一起清除
   | { code: "sql_rewritten"; from: string; to: string; line?: number }                               // sql：调用方写的一个表达式被读作另一种写法（11-restricted-sql「时间」），每个一条。
                                                                                                      // from 是调用方原文里的这个表达式（不是整条语句），to 是读成的写法（含算出的时刻与所用的时区），line 是原文行号
@@ -2472,7 +2592,7 @@ type ValidationDetailCode =
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"`（`all_slots`：这项操作需要范围为全部 slot 的凭证——限定了 slot 范围的凭证新建 slot。只对可见的目标报，不泄露范围外的东西） |
 | `rate_limited` | `quota` / `busy`（同一租户已有一次对拍或导入在跑，或服务器模式下它在这个进程里在途的使用已到上限）/ `min_interval`（`artifact.evaluate` 带 `if_none_match`：同一调用方、Artifact、参数 30 秒内再来） | `retry_after` |
 | `handle_expired` | `expired` / `restored` / `executed` / `derived_changed`（翻页期间派生表被刷新过，从首页重读）/ `deletion_changed`（首页之后有删除被确认或撤回，从首页重读）/ `scope_changed`（首页之后调用方的可见范围变了：连接实例的 slot 范围被放宽或收窄，从首页重读）/ `format_changed`（位置是这一版之前的格式：`history` 的 `as_of` 在状态类表上的位置多了一个键，所有位置多了调用方的范围；从首页重读，范围没变也一样）/ `definition_changed`（读外部只读表时，取数之后 slot 的 schema 版本或这张表的定义变了：照原请求重读即可，不用改请求） | `deletion?: ItemId`（已执行过的 `dc_`） |
-| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written`（只对从未被写入的表放开的改动用在写入过的表上）/ `not_implemented`（这一版的实现还走不到的情形：参数本身合法，不是留给后续版本的参数） | `param?`、`value?`（`reason` 为 `value` 且那个取值是契约里该参数的固定取值之一时带；调用方随手写的字符串不带）、`operation?`；`deletions?: ItemId[]`（写入带回的所见版本之后有删除确认或撤回删除、因 [`07-scope-v1.md`](07-scope-v1.md) §3.4 的三种情形之一被拒时：其中算目标改动的（逐行结果列了目标、结局不是 `sources_changed`）删除已执行：这些删除；目标上有操作被删除的重放改判过：列了目标的所有删除（结局为 `sources_changed` 的也算）；漏看的事件在哪里改了值已无从得知（记录时间被抹掉，或记录有块被已执行的删除清掉）：那条事件的删除；都按操作号排序。除此之外只漏看了待执行或已撤回的删除的写入，照它们判，不报这个错）；`kind?: string`（`reason` 为 `not_implemented` 时这一版还走不到的是哪一种情形，取值见 [`07-scope-v1.md`](07-scope-v1.md) §7 隐私删除与撤回删除两段）；`item?: ItemId` 与 `items?: ItemId[]`（删除整次被拒、错误对象的 `kind` 为 `revoke_awaiting_now_effective` 时：要先处理的待确认撤销，`items` 列出这一行上的全部、`item` 是第一个，见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节） |
+| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written`（只对从未被写入的表放开的改动用在写入过的表上）/ `not_implemented`（这一版的实现还走不到的情形：参数本身合法，不是留给后续版本的参数） | `param?`、`value?`（`reason` 为 `value` 且那个取值是契约里该参数的固定取值之一时带；调用方随手写的字符串不带）、`operation?`；`deletions?: ItemId[]`（写入带回的所见版本之后有删除确认或撤回删除、因 [`07-scope-v1.md`](07-scope-v1.md) §3.4 的三种情形之一被拒时：三种情形都给同一个列表，即所见版本之后有确认或撤回事件、其逐行结果列了目标的每个删除，不论结局（`sources_changed` 也算），按它第一条这样的事件的操作号排序；是哪种情形看错误的 `kind` 与文案，不看这个列表。除此之外只漏看了待执行或已撤回的删除的写入，照它们判，不报这个错）；`kind?: string`（`reason` 为 `not_implemented` 时这一版还走不到的是哪一种情形，取值见 [`07-scope-v1.md`](07-scope-v1.md) §7 隐私删除与撤回删除两段）；`item?: ItemId` 与 `items?: ItemId[]`（删除整次被拒、错误对象的 `kind` 为 `revoke_awaiting_now_effective` 时：要先处理的待确认撤销，`items` 列出这一行上的全部、`item` 是第一个，见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节） |
 | `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` / `linked_not_configured`（一个外部只读表提供方都没配，或已登记的外部只读表的提供方不再配置，不可重试）/ `linked_unreachable`（提供方取不到或超时）/ `linked_unsupported`（提供方的接口版本不支持这次调用，不可重试） | `retry_after?`（`linked_unreachable` 时必有；`linked_not_configured`、`linked_unsupported` 不带） |
 | `internal` | — | `incident: string`（供排查的编号，不含内容） |
 | `import_rejected` | `unsupported_format` / `not_from_start` / `segment_order` / `chain_broken` / `checksum_mismatch` / `incomplete` / `replay_failed` | `seq?`、`path?`（只给位置，不回显内容）；`kind?`：`unsupported_format` 时一定有，`newer_version` / `unrecognized`；`replay_failed` 时只在这一版有意不接的形状上有，`pending_deletion_placeholder`（[`04-contract.md`](04-contract.md)） |

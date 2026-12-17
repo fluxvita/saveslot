@@ -38,6 +38,45 @@ describe("schema drafts as text (golden)", () => {
 describe("schema drafts as text: what the samples do not show", () => {
   const created = (SAMPLES["schema-draft-created"] as { result: R }).result;
 
+  it("a waiting change the user asked for that loses no data is confirmed by the caller; one that loses data is told and confirmed once they agree (05 §4.3 «Exception», 10-evals 5d, 5n)", () => {
+    const pending = (SAMPLES["schema-draft-change-pending"] as { result: R }).result;
+    const id = ((pending["item"] as R)["id"] as string) ?? "";
+    const kept = text({ tool: "slot_change", result: pending });
+    expect(kept).toContain(
+      `If the user asked for these changes, confirm it and tell them after: pending_resolve ${id} confirm.`,
+    );
+    expect(kept).not.toContain("is not agreement");
+    const changes = [
+      {
+        target: { table: "weights" },
+        change: "drop_table",
+        class: "metadata",
+        compatible_with_old_writes: false,
+        destructive: true,
+        auto: false,
+      },
+    ];
+    const lost = text({ tool: "slot_change", result: { ...pending, changes } });
+    expect(lost).toContain(
+      "A change above loses data: the user agrees to it only after being told what goes (a dropped table: which, and how many records it has).",
+    );
+    // Asked before submitting and agreed after being told which table and how many records (05
+    // §4.3): confirmed now, not asked twice (10-evals 5n); a yes before being told, or not to
+    // this, is not agreement.
+    expect(lost).toContain(
+      `If they already agreed after being told which table and how many records, confirm now, telling them as you do that its records no longer appear in current reads and it cannot be made current again: pending_resolve ${id} confirm.`,
+    );
+    expect(lost).toContain(
+      "Otherwise tell them in this reply and ask; a yes before they were told, or one that does not answer it, is not agreement.",
+    );
+    expect(lost).toContain(`Once they agree: pending_resolve ${id} confirm (or reject).`);
+    expect(lost).toContain(
+      "After it, say the records left current reads, not that they were deleted.",
+    );
+    expect(lost).not.toContain("what they said before this draft");
+    expect(lost).not.toContain("If the user asked for these changes");
+  });
+
   it("a change rebuilding a written table: the impact says how long confirming pauses saveslot, about", () => {
     const pending = (SAMPLES["schema-draft-change-pending"] as { result: R }).result;
     const impact = { ...(pending["impact"] as R), estimated_seconds: 12 };

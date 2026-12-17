@@ -1,5 +1,5 @@
 // Resolving the targets of the linked tables a draft adds or re-points (docs/zh-CN/spec/
-// 02-architecture.md §4 «The provider of linked tables»): once, at submission,
+// 02-architecture.md §4 «A provider of linked tables»): once, at submission,
 // outside the write transaction, before the draft is compiled; the compiler takes the result as
 // input and never asks the provider itself, and a confirmation later does not ask again.
 //
@@ -106,7 +106,7 @@ const TIME_TYPES = new Set(["date", "zoned_datetime"]);
 
 /**
  * The longest reason a provider's refusal is passed on with, in code points: outside text, cut
- * there and said to be cut (02-architecture §4 «The provider of linked tables»).
+ * there and said to be cut (02-architecture §4 «A provider of linked tables»).
  */
 export const PROVIDER_REASON_MAX = 512;
 

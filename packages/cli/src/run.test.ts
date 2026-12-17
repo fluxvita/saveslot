@@ -584,6 +584,80 @@ describe("sql", () => {
   });
 });
 
+describe("record lookup", () => {
+  const ANSWERED = {
+    status: "answered",
+    table: "ledger.expenses",
+    time: { type: "event", field: "date" },
+    fields: ["amount"],
+    filters: [],
+    matched: [{ term: "spending", kind: "table_alias", table: "ledger.expenses" }],
+    period: { from: "2026-12-01", to: "2026-12-31", timezone: "Asia/Shanghai", applied: true },
+    summary: { count: 2, fields: [{ field: "amount", unit: "CNY", sum: "57.5" }] },
+    sv: { ledger: 1 },
+    queries: { summary: { sql: "SELECT count(*) AS count FROM ledger.expenses", params: [] } },
+  };
+  const AMBIGUOUS = {
+    status: "ambiguous",
+    candidates: [
+      { table: "health.workouts", description: "one row per workout", matched: [] },
+      { table: "travel.workouts", description: "workouts on the road", matched: [] },
+    ],
+  };
+
+  it("the words as one about, --period, --group-by, --rows; the answer as text", async () => {
+    answer = (_req, res) => json(res, 200, ANSWERED);
+    seen.length = 0;
+    bodies.length = 0;
+    const r = await cli([
+      "record",
+      "lookup",
+      "food",
+      "spending",
+      "--period",
+      "this month",
+      "--group-by",
+      "week",
+      "--rows",
+      "0",
+    ]);
+    expect(r.code).toBe(0);
+    expect(seen.map((x) => `${x.method} ${x.url}`)).toEqual(["POST /v1/lookup"]);
+    expect(bodies[0]).toEqual({
+      about: "food spending",
+      period: "this month",
+      group_by: "week",
+      rows: 0,
+    });
+    expect(r.out).toContain("ledger.expenses · 2026-12-01 to 2026-12-31");
+    expect(r.out).toContain("2 rows · amount total 57.5");
+    expect(r.out).toContain("saveslot record sql");
+  });
+
+  it("ambiguous is an answer: exit 0, each candidate with the command to ask for it", async () => {
+    answer = (_req, res) => json(res, 200, AMBIGUOUS);
+    const r = await cli(["record", "lookup", "workout"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("saveslot record lookup health.workouts");
+    expect(r.out).toContain("saveslot record lookup travel.workouts");
+  });
+
+  it.each([
+    [["record", "lookup"], TEXTS.lookupMissing],
+    [["record", "lookup", "sleep", "--rows", "51"], TEXTS.lookupRowsInvalid],
+    [["record", "lookup", "sleep", "--rows", "five"], TEXTS.lookupRowsInvalid],
+    [["record", "lookup", "sleep", "--limit", "5"], TEXTS.lookupNoLimit],
+    [["record", "lookup", "sleep", "--cursor", "c_1"], TEXTS.lookupNoLimit],
+  ])("%j: 2, nothing sent", async (argv, text) => {
+    answer = (_req, res) => json(res, 200, ANSWERED);
+    seen.length = 0;
+    const r = await cli(argv);
+    expect(r.code).toBe(2);
+    expect(r.err).toBe(`${TEXTS.usageError(text)}\n`);
+    expect(seen).toEqual([]);
+  });
+});
+
 describe("history", () => {
   const TIMELINE = {
     mode: "timeline",

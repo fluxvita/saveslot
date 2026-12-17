@@ -97,6 +97,22 @@ function aliasesOf(aliases: readonly string[] | undefined): Line {
   )}`;
 }
 
+const ROWS_ABOUT: ReadonlySet<string> = new Set(["<10", "10+", "100+", "1k+", "10k+", "100k+"]);
+
+/**
+ * A slot's hints on a line of their own, as MCP `slot_list` writes them (06 §4.3): the common
+ * values (inside), the latest record, the order of magnitude of rows; the ones absent left out.
+ */
+function hintsOf(h: CatalogList["slots"][number]["hints"]): Line {
+  if (h === undefined) return [];
+  const parts: Line[] = [];
+  if (h.common !== undefined && h.common.length > 0)
+    parts.push(t`${words(TEXTS.hintsCommon)} ${untrusted(h.common.join(", "))}`);
+  if (h.latest !== undefined) parts.push(t`${words(TEXTS.hintsLatest)} ${bizTime(h.latest)}`);
+  if (ROWS_ABOUT.has(h.rows_about)) parts.push([words(TEXTS.hintsRows(h.rows_about))]);
+  return join(parts, t` · `);
+}
+
 /** `saveslot slot list` (06 §4.3): each slot with its schema version; each table, derived ones marked. */
 export function catalogList(r: CatalogList): Line[] {
   const out: Line[] = [];
@@ -109,12 +125,15 @@ export function catalogList(r: CatalogList): Line[] {
     out.push(
       t`${name(s.slot)} · ${words(TEXTS.schemaVersion)}${num(s.sv)} · ${untrusted(s.timezone)}${described}${migrating}`,
     );
+    const hints = hintsOf(s.hints);
+    if (hints.length > 0) out.push(t`  ${hints}`);
     for (const x of s.tables) {
       shown++;
       const kind = x.kind === "derived" ? t` (${words(TEXTS.derived)})` : [];
       out.push(t`  ${table(x.table)}${kind}  ${untrusted(x.description)}${aliasesOf(x.aliases)}`);
     }
   }
+  if ((r.hints_omitted ?? 0) > 0) out.push([words(TEXTS.hintsOmitted(r.hints_omitted ?? 0))]);
   out.push(...paging(r, shown, (cursor) => t`saveslot slot list --cursor ${cursor}`));
   out.push(...warningsAndNotices(r));
   return out;

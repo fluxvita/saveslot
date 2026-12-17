@@ -1,5 +1,5 @@
 // A provider's resolution held to the rules saveslot holds it to before it compiles a linked table
-// (02-architecture «The provider of linked tables»; linked-tables decision §3): the rules a schema document's
+// (02-architecture «A provider of linked tables»; linked-tables decision §3): the rules a schema document's
 // fields are held to (names, folding, reserved names, lengths, counts, types, units, scales, enum
 // values, descriptions), and the interface's own (an event or timeless time, a bounded structure
 // version, a window of whole hours). The kernel's check is schema-core's `linkedResolutionProblem`;

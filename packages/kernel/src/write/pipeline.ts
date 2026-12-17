@@ -171,6 +171,7 @@ import {
 import {
   deletionChanges,
   type Fallback,
+  missedDeletions,
   proposalPolicies,
   readUnderAnotherTask,
   rowEvents,
@@ -2884,7 +2885,7 @@ async function writeIn(
             reason: "not_implemented",
             kind: "executed_deletion_on_row",
             param: `${param}/ver`,
-            deletions: ids,
+            deletions: await missedDeletions(tx, id, seen, op),
           },
         );
       }
@@ -2894,10 +2895,8 @@ async function writeIn(
       // judging reads the state it saw, the current one where it finds no-ops, and could answer
       // otherwise than on the state it missed. On a row judged on the pending deletions' replay the
       // records are the replay's, and none stands otherwise. The deletions named are every one
-      // whose events list the row.
-      const listed = [
-        ...new Set((await deletionChanges(tx, id, seen, op, true)).map((x) => x.deletion)),
-      ];
+      // whose events list the row, as in every case of this refusal (`missedDeletions`).
+      const listed = await missedDeletions(tx, id, seen, op);
       if (
         listed.length > 0 &&
         (work.rejudged ?? (await rejudgedOnRow(tx, id, work.state.records)))

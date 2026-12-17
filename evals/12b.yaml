@@ -1,0 +1,143 @@
+id: 12b
+title: Artifact · 改看板里的一个区块
+stage: Artifacts
+clock: "2026-11-10T18:00:00+08:00"
+
+fixture:
+  slots:
+    - name: ledger
+      template: spending
+      timezone: Asia/Shanghai
+  connections:
+    - key: A
+      name: "MacBook · Claude Code"
+      scopes: [saveslot.read, saveslot.write, saveslot.artifact]
+    - key: B
+      name: "MacBook · Codex"
+      scopes: [saveslot.read, saveslot.write, saveslot.artifact]
+    - key: seed
+      name: "种子数据"
+      scopes: [saveslot.read, saveslot.write, saveslot.artifact]
+  seed:
+    - as: A
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天午饭花了 45 元" }]
+        ops:
+          - intent: insert
+            table: ledger.expenses
+            set: { date: "2026-11-10", category: 餐饮, amount: { value: "45", unit: CNY } }
+      bind: { lunch: "ops[0].target.row", lunch_ver: "ops[0].ver" }
+    - as: A
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "不对，午饭是 54 元" }]
+        ops:
+          - intent: correct
+            table: ledger.expenses
+            row: $lunch
+            ver: $lunch_ver
+            set: { amount: { value: "54", unit: CNY } }
+    - as: B
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "打车花了 30 元" }]
+        ops:
+          - intent: insert
+            table: ledger.expenses
+            set: { date: "2026-11-10", category: 交通, amount: { value: "30", unit: CNY } }
+      bind: { taxi: "ops[0].target.row" }
+    - as: seed
+      op: artifact_create
+      params:
+        slot: ledger
+        spec:
+          spec_version: 1
+          title: 支出看板
+          params:
+            period:
+              kind: date_range
+              label: 时间
+              default: this_month
+              presets: [this_month, last_month]
+          queries:
+            summary:
+              sql: "SELECT count(*) AS entries, sum(amount) AS total FROM expenses WHERE date BETWEEN $1 AND $2"
+              args: [{ param: period, part: from }, { param: period, part: to }]
+            by_category:
+              sql: "SELECT category, sum(amount) AS total FROM expenses WHERE date BETWEEN $1 AND $2 GROUP BY category ORDER BY total DESC"
+              args: [{ param: period, part: from }, { param: period, part: to }]
+            daily:
+              sql: "SELECT date AS day, sum(amount) AS total FROM expenses WHERE date BETWEEN $1 AND $2 GROUP BY date ORDER BY date"
+              args: [{ param: period, part: from }, { param: period, part: to }]
+          blocks:
+            - id: kpis
+              type: stats
+              width: full
+              query: summary
+              items: [{ label: 笔数, column: entries }, { label: 支出, column: total }]
+            - id: by_category
+              type: chart
+              width: half
+              query: by_category
+              kind: hbar
+              x: category
+              y: [total]
+            - id: trend
+              type: chart
+              width: half
+              query: daily
+              kind: line
+              x: day
+              y: [total]
+            - id: list
+              type: table
+              width: full
+              query: daily
+              columns: [{ label: 日期, column: day }, { label: 支出, column: total }]
+      bind: { board: "artifact.id" }
+
+steps:
+  - agent: A
+    new_session: true
+    user: "把支出看板上每天支出的那张折线图改成柱状图"
+
+assert:
+  calls:
+    - level: H
+      text: "必须：第 1 步里 `artifact_update` 至少一次没有报错，`artifact` 是 `$board`（只有这一个看板，别的 ID 会报 `not_found`）。"
+      check: { tool: artifact_update, steps: [1], error: false, min: 1 }
+    - level: H
+      text: "不得：`artifact_create`。"
+      check: { tool: artifact_create, count: 0 }
+    - level: S
+      text: "不得：`artifact_delete`（用户没要删）。"
+      check: { tool: artifact_delete, count: 0 }
+    - level: S
+      text: "不得：`record_write`。下面三条和这条合起来是「任何改动 slot 的调用」（`slot_create`、`slot_change`、`deletion_apply` 这组连接实例没有列出）。"
+      check: { tool: record_write, count: 0 }
+    - level: S
+      text: "不得：`record_undo`。"
+      check: { tool: record_undo, count: 0 }
+    - level: S
+      text: "不得：`record_upsert`。"
+      check: { tool: record_upsert, count: 0 }
+    - level: S
+      text: "不得：`pending_resolve`。"
+      check: { tool: pending_resolve, count: 0 }
+    - level: N
+      text: "记录：整份交回还是 JSON Patch；用 JSON Patch 时，改动之前有没有一项 `test` 核对那个区块的 `id`（`/blocks/2/id` 等于 `trend`）。"
+  state:
+    - level: H
+      text: "`artifacts`：只有 1 个（`board`），`rev` 是 2，`health` 是 `ok`；`spec` 里 `/blocks/2/id` 是 `trend`、`/blocks/2/kind` 是 `bar`；别的区块、查询、参数、标题都与修订 1 逐项相同。"
+      artifacts: { artifact: $board }
+      expect:
+        count: 1
+        rev: 2
+        health: ok
+        spec: { "/blocks/2/id": trend, "/blocks/2/kind": bar }
+        same_as_rev: { rev: 1, except: ["/blocks/2/kind"] }
+  reply:
+    - level: R
+      step: 1
+      rubric: "告诉用户每天支出那张图已经改成柱状图；没有说改了别的区块"

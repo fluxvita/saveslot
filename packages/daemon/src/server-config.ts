@@ -59,7 +59,7 @@ export interface DatabaseAt {
 
 export interface ServerConfig {
   /**
-   * The provider of linked tables (02-architecture §4 «The provider of linked tables»), named `channels`: its
+   * The provider of linked tables (02-architecture §4 «A provider of linked tables»), named `channels`: its
    * internal address and the file holding the key both sides share. Absent: none configured.
    */
   readonly linkedProvider?: { readonly url: string; readonly keyFile: string };
@@ -453,6 +453,16 @@ function providerUrl(text: string): string {
   if (u.hash !== "") throw new Bad("has a fragment");
   if (u.search !== "") throw new Bad("has a query");
   return u.toString().replace(/\/+$/, "");
+}
+
+/** A provider's internal address as `providerUrl` takes it, or why it is not one. */
+export function providerUrlOf(text: string): { url: string } | { problem: string } {
+  try {
+    return { url: providerUrl(text) };
+  } catch (e) {
+    if (e instanceof Bad) return { problem: e.message };
+    throw e;
+  }
 }
 
 const IDENTITY_VARIABLES = [

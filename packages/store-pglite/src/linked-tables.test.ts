@@ -1,5 +1,5 @@
 // Linked tables in a slot's schema (03-data-model/01-objects «Row identity»; 07-schema-evolution
-// «Changes to linked tables»; 09-event-format §5.5, §7; 02-architecture §4 «The provider of linked tables»), through
+// «Changes to linked tables»; 09-event-format §5.5, §7; 02-architecture §4 «A provider of linked tables»), through
 // `schema_draft` with a provider standing in for one: added from the provider's resolution, the
 // definition in the log with no physical table, `compiler` 3 and `v` 3; the document `catalog`
 // gives, submitted again, no change and no provider asked; a field, its description included, the

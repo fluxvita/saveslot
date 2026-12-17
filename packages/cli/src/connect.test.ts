@@ -235,24 +235,65 @@ describe("connect: issued, self-checked, the token on stdout once", () => {
     expect([...TEXTS.snippetPlace.keys()].sort()).toEqual([...SNIPPET_HOSTS].sort());
   });
 
-  // The host's text says what counts as agreement to a new slot as `instructions` and the tool's
-  // description do (06 §3.4 item 5;
-  // 05 §4.3 «The division of labor between `instructions` and tool descriptions»): the draft
-  // shown first, except an empty slot asked for outright and a template picked with its tables
-  // seen; a change asked first.
-  it("snippet: the draft shown before a slot is created, but for an empty slot asked for and a template picked and seen", async () => {
+  // The host's text says what is done when asked and told after, and what is asked first, as
+  // `instructions` and the tools' descriptions do (06 §3.4 item 3; 05 §4.3 «The division of labor
+  // between `instructions` and tool descriptions»): a slot, a table and a change that loses no data
+  // asked for are made and told after; not on a mention, a question or a supposition; a change of
+  // the agent's own, a dropped table with records and a plan asked to be seen first are asked
+  // first.
+  it("snippet: what is asked for is made and told after; a change of the agent's own, a dropped table with records and a plan asked for are asked first", async () => {
     const en = await cli(["snippet", "claude-code", "--lang", "en"]);
     expect(en.code).toBe(0);
-    expect(en.out).toContain("Before creating a slot, show me the draft (tables, fields, units)");
-    expect(en.out).toContain(
-      "an empty slot I ask for outright, or a template I picked and saw the tables of, is my go-ahead already: create it and tell me what you made",
-    );
+    // The rules as #719 settles them (R2, R3 in the user's voice): what is asked for is done and
+    // told after; no draft shown first.
+    for (const t of [
+      "Create a slot when I ask for one, or to keep records of something no slot of mine fits, not when I only mention it, ask about it or suppose it (when unsure, ask me)",
+      "when no table fits, add one and record it there.",
+      "Make a change to a slot that I ask for, then tell me what changed; ask me before a change of your own; show me a plan first when I ask for one.",
+      "my agreement counts only once you told me what it loses",
+    ])
+      expect(en.out).toContain(t);
+    expect(en.out).not.toContain("show me the draft");
     // The Chinese section: its own two lines, then the rules in Chinese.
     const zh = await cli(["snippet", "claude-code", "--lang", "zh-CN"]);
     expect(zh.code).toBe(0);
     expect(zh.out).toContain("我自己的事情");
-    expect(zh.out).toContain("新建 slot 前先把草稿（表、字段、单位）给我看");
-    expect(zh.out).not.toContain("Before creating a slot");
+    for (const t of [
+      "我要一个 slot，或要记录一类我现有 slot 都不合适的事情时，直接建",
+      "没有合适的表时，加一张表并记进去。",
+      "我要求的 slot 改动，直接做，做完告诉我改了什么",
+      "先告诉我会丢掉什么，我那之后的同意才算",
+    ])
+      expect(zh.out).toContain(t);
+    expect(zh.out).not.toContain("先把草稿");
+    expect(zh.out).not.toContain("Create a slot");
+  });
+
+  // The host's text says R5 as 05 §9 does, in the user's voice (rendered from the rules' source):
+  // a record named and asked to remove in the same message is confirmed; one the agent brought up
+  // counts only when the user refers to it; words that fit several are asked about, except
+  // identical duplicates the user points out. Removing or reversing any of these fails here.
+  it("snippet: R5, named and asked in the same message, a general OK, several that fit, a duplicate", async () => {
+    const en = await cli(["snippet", "claude-code", "--lang", "en"]);
+    expect(en.code).toBe(0);
+    for (const said of [
+      "Revoke only records I name one by one and have confirmed (listing a whole table is not naming them).",
+      "A record I name and ask to remove in the same message is named and confirmed: revoke it without asking me again.",
+      'A record you bring up (listed, or offered to revoke) counts as named only when I refer to that record itself; a general "confirm", "OK" or "go ahead" does not;',
+      "when my words fit more than one record, ask me which first, except when I point out a duplicate and the records that fit are the same in content: then remove one of them, without asking.",
+      "When I ask to remove everything or many at once, do not: tell me there is no bulk delete, and offer to revoke the ones I name.",
+    ])
+      expect(en.out).toContain(said);
+    const zh = await cli(["snippet", "claude-code", "--lang", "zh-CN"]);
+    expect(zh.code).toBe(0);
+    for (const said of [
+      "只撤销我逐条点名、并确认了的记录（把一张表的全部记录列出来不算点名）。",
+      "我在同一条消息里点名一条并要删掉它，就算点名且已确认：直接撤销，不用再让我确认。",
+      "你提起的记录（你列出来的、提议撤销的），只有我指到那一条本身才算点名，一句笼统的“确认”“好的”“可以”不算；",
+      "我的话对得上不止一条时，先问我是哪一条，除非我说的是记重了、对得上的几条内容相同：那就撤掉其中一条，不用问。",
+      "我要删掉全部或一次删掉许多条时，不要去做：告诉我没有批量删除，并提出可以撤销我点名的那几条。",
+    ])
+      expect(zh.out).toContain(said);
   });
 
   it("each host's setup: a command, a configuration to paste, or the token and the socket", async () => {
@@ -1102,7 +1143,37 @@ describe("runHostCommand and onPath", () => {
     });
     expect(await hostEntry(script("has-not", "exit 1"), {})).toEqual({ kind: "no" });
     expect(await hostEntry(script("hangs", "/bin/sleep 30"), {}, 300)).toEqual({ kind: "unknown" });
+    const agyList = script(
+      "agy-list",
+      [
+        'printf "%s\\n" "NAME              TYPE   STATUS   COMMAND/URL"',
+        'printf "%s\\n" "saveslot-old      stdio  enabled  /usr/local/bin/saveslot mcp"',
+        'printf "%s\\n" "my-saveslot       http   enabled  https://api.saveslot.ai/mcp"',
+        'printf "%s\\n" "other             stdio  enabled  npx saveslot mcp"',
+        'if [ -n "$HAS_EXACT" ]; then printf "%s\\n" "saveslot          stdio  enabled  /usr/local/bin/saveslot mcp"; fi',
+      ].join("\n"),
+    );
+    expect(await hostEntry(agyList, {}, 5000, undefined, "list")).toEqual({ kind: "no" });
+    expect(await hostEntry(agyList, { HAS_EXACT: "1" }, 5000, undefined, "list")).toEqual({
+      kind: "yes",
+      out: "saveslot          stdio  enabled  /usr/local/bin/saveslot mcp",
+    });
   }, 15_000);
+
+  it("opencode local connect prints the command with notes, and --apply is refused (2)", async () => {
+    service();
+    const r = await cli(["connect", "opencode", "--name", "laptop · OpenCode"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(
+      `  opencode mcp add --global --env SAVESLOT_TOKEN=${NEW} saveslot -- ${entry} mcp\n`,
+    );
+    expect(r.out).toContain(TEXTS.opencodeReplaces);
+    expect(r.out).toContain(TEXTS.opencodeFileMode);
+
+    const applied = await cli(["connect", "opencode", "--name", "laptop · OpenCode", "--apply"]);
+    expect(applied.code).toBe(2);
+    expect(applied.err).toContain(TEXTS.applyNotHere);
+  });
 
   it("much on both pipes: read and dropped, no stall", async () => {
     const host = script(

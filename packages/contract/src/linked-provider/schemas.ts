@@ -1,5 +1,5 @@
 // The internal HTTP interface between saveslot and a provider of linked tables
-// (docs/zh-CN/spec/02-architecture.md «The provider of linked tables», «The HTTP interface in detail»), interface version 1: one
+// (docs/zh-CN/spec/02-architecture.md «A provider of linked tables», «The HTTP interface in detail»), interface version 1: one
 // JSON Schema (draft 2020-12) for each call's request and each call's answer. A provider is checked
 // against them by the conformance kit (conformance.ts); saveslot's own client reads answers by the
 // same shapes.

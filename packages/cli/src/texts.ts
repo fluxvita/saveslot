@@ -32,6 +32,8 @@ export const gap = (n: number): Static => s(" ".repeat(Math.max(0, Math.trunc(n)
 const HOST_NAMES: ReadonlyMap<string, string> = new Map([
   ["claude-code", "Claude Code"],
   ["codex", "Codex"],
+  ["antigravity", "Antigravity"],
+  ["opencode", "OpenCode"],
   ["cursor", "Cursor"],
   ["claude-desktop", "Claude Desktop"],
   ["vscode", "VS Code"],
@@ -108,6 +110,8 @@ export const TEXTS = {
       "        not covered: changing someone else's value to another; a connection's own privacy deletion (do not give it saveslot.delete)",
       "        --schema-changes user-confirms: a schema change awaiting confirmation that takes something away or changes it (dropping a table or a field, changing a field's type, a derived rule losing an output column; written or not) waits for the user's own confirmation, whoever proposed it",
       "        not covered: changes that only add; changes that take effect without confirmation (--allow, --deny); an Agent that can run this command line can confirm as the user",
+      "  record lookup <about> [--period <period>] [--group-by day|week|month|year] [--rows <n>]",
+      "        a few of the user's words, or slot.table; the summary, the latest rows and the SQL it ran",
       "  record read <table> [--where 'field<op>value']… [--where-json <json>] [--order f[:desc]] [--fields a,b]",
       "        quote a condition with < or > in it, or the shell takes it as a redirection",
       "  record sql '<SELECT …>' [--param <value>]… [--max-rows <n>] [--at <moment>]",
@@ -134,10 +138,10 @@ export const TEXTS = {
       "                            the whole log as NDJSON; --encrypt: an age file under a passphrase",
       "  import <file>… [--passphrase-file p] [--yes]",
       "                            an export, loaded into an empty saveslot",
-      "  setup [--template t]… [--host claude-code|codex]… [--scope …] [--timezone z] [--yes]",
+      "  setup [--template t]… [--host claude-code|codex|antigravity]… [--scope …] [--timezone z] [--yes]",
       "                            first use: init, start, a slot, and the hosts found",
       "  connect <host> --name <name> [--scope +schema | -write | read,write…] [--slots <slot>,…] [--apply] [--yes]",
-      "        hosts: claude-code, codex, cursor, claude-desktop, vscode, generic, http",
+      "        hosts: claude-code, codex, antigravity, opencode, cursor, claude-desktop, vscode, generic, http",
       "  connect shell --name <name> [--scope …] [--slots <slot>,…]",
       "        a connection instance for an Agent with a shell: its token, for SAVESLOT_TOKEN",
       "  connection list           the connection instances, revoked ones too",
@@ -148,9 +152,10 @@ export const TEXTS = {
       "  snippet [<host>] [--lang en|zh-CN] [--write | --remove] [--yes]",
       "                            reminder text and connecting message for a host; --write puts the",
       "                            ## saveslot section in the host's instruction file, --remove takes it out",
-      "  skill [--path]            saveslot's skill (--path: its directory in this installation)",
-      "  skill install | uninstall <claude-code|codex> [--yes] [--force]",
-      "                            saveslot's skill in the host's skill directory",
+      "  skill [--path | --out <dir> [--host <host>]]  saveslot's skill (--path: its directory here; --out: its files written to dir)",
+      "  skill install | uninstall <claude-code|codex> [--skill <id>] [--yes] [--force]",
+      "                            saveslot's skill, or with --skill an official one (skill read",
+      "                            lists them), in the host's skill directory",
       "  artifact blocks [<block type>]   the kinds of block; with a type, its JSON Schema and an example",
       "  artifact list [--slot s]  the Artifacts: ID, title, slot, revision, health",
       "  artifact get <ar_…> [--rev n] [--eval [--param name=value]…]",
@@ -408,6 +413,16 @@ export const TEXTS = {
   rowsAffected: s("rows affected:"),
   derived: s("derived, read-only"),
   migrating: s("migrating"),
+  hintsCommon: s("common:"),
+  hintsLatest: s("latest:"),
+  /** `rows_about`, one of its fixed values (04-contract-types §4.2). */
+  hintsRows: (about: string) => s(`about ${about} rows`),
+  hintsOmitted: (n: number) =>
+    s(
+      n === 1
+        ? "1 slot on this page has no hints listed this time; list again to see them."
+        : `${n} slots on this page have no hints listed this time; list again to see them.`,
+    ),
   more: s("more:"),
   shownOf: (shown: number, total: number) => s(`${shown} of ${total} shown`),
 
@@ -674,6 +689,11 @@ export const TEXTS = {
   artifactParamForm: s("--param takes name=value, such as --param period=last_30_days"),
   artifactParamTwice: s("--param names each parameter once"),
   sqlMissing: s("give one SELECT, quoted: saveslot record sql '<SELECT …>' [--param <value>]…"),
+  lookupMissing: s(
+    "give a few words, or slot.table: saveslot record lookup <about> [--period <period>]",
+  ),
+  lookupRowsInvalid: s("--rows takes a whole number from 0 to 50"),
+  lookupNoLimit: s("lookup takes --rows, not --limit or --cursor"),
   maxRowsInvalid: s("--max-rows takes a whole number from 1"),
   sqlNoLimit: s("sql takes --max-rows, not --limit"),
   orderBad: s("--order takes a field, with :asc or :desc after it if wanted"),
@@ -715,12 +735,12 @@ export const TEXTS = {
 
   // connect, connections, snippet (06 §3.2, §3.4, §4.9)
   connectArgs: s(
-    "give the host: saveslot connect claude-code|codex|cursor|claude-desktop|vscode|generic|http --name <name>",
+    "give the host: saveslot connect claude-code|codex|antigravity|opencode|cursor|claude-desktop|vscode|generic|http --name <name>",
   ),
   nameMissing: s('give the connection instance a name: --name "<device> · <host>"'),
   slotsBad: s("--slots takes slot names, comma separated: --slots health,ledger"),
   applyNotHere: s(
-    "--apply runs a host's add command: claude-code and codex have one; for vscode, run the command connect prints yourself; for the others, paste what it prints",
+    "--apply runs a host's add command: claude-code, codex and antigravity have one; for vscode and opencode, run the command connect prints yourself; for the others, paste what it prints",
   ),
   scopeBad: s("--scope takes scope names, comma separated: +schema, -write, or read,write,schema"),
   scopeMixed: s(
@@ -774,6 +794,15 @@ export const TEXTS = {
   vscodeFileMode: s(
     'note: it writes the token into VS Code\'s user mcp.json, which other users of this computer can read. Make the file yours only afterwards: chmod 600 "$HOME/Library/Application Support/Code/User/mcp.json" on macOS, chmod 600 ~/.config/Code/User/mcp.json on Linux.',
   ),
+  opencodeReplaces: s(
+    "note: opencode mcp add replaces an entry named saveslot in OpenCode without asking.",
+  ),
+  opencodeFileMode: s(
+    "note: OpenCode writes the token into ~/.config/opencode/opencode.json (0644) and logs the command arguments to ~/.local/share/opencode/log/opencode.log (0644), which other users of this computer can read. Make both files yours only afterwards (chmod 600).",
+  ),
+  antigravityFileMode: s(
+    "note: agy mcp add writes the token into ~/.gemini/config/mcp_config.json (0644), which other users of this computer can read. Make the file yours only afterwards: chmod 600 ~/.gemini/config/mcp_config.json.",
+  ),
   pasteHttp: s("Send the token as Authorization: Bearer <token> on the socket:"),
   pasteGeneric: s("An MCP client's server entry:"),
   socketWord: s("socket"),
@@ -782,6 +811,9 @@ export const TEXTS = {
   remoteSignsIn: s(
     "No token here: the host signs in itself. It opens the server's authorization page, where you name this connection and choose its scopes; it sees every slot.",
   ),
+  remoteLoginStep: s("Then open SaveSlot's authorization page in your browser:"),
+  remoteLoginOpening: s("opening SaveSlot in your browser to authorize — press Authorize there"),
+  remoteLoginFollowUp: s("To authorize in your browser, run:"),
   cursorServerFallback: (profile: string) =>
     s(
       `If this server turned dynamic client registration off, Cursor cannot sign in: issue it a static token instead, saveslot connect http --profile ${profile} --name <name>, and add it to the entry as the header Authorization: Bearer <token>.`,
@@ -817,7 +849,7 @@ export const TEXTS = {
   doneSignedIn: s("signed in"),
   setupServerAfter: (profile: string) =>
     s(
-      `Each host asks you to authorize it on first use. To run saveslot's other commands with this server: saveslot profile use ${profile}`,
+      `Any host not yet authorized will ask you to authorize it on first use. To run saveslot's other commands with this server: saveslot profile use ${profile}`,
     ),
   profileArgs: s("give the profile: saveslot profile use <profile>"),
   profileListArgs: s("profile list takes no arguments"),
@@ -1164,8 +1196,17 @@ export const TEXTS = {
     "the ## saveslot section and the skill were not written: stdin is no terminal to ask on (--yes agrees to them)",
   ),
   skillArgs: s(
-    "saveslot skill takes no host (--path for its directory); skill install and skill uninstall take one: claude-code or codex",
+    "saveslot skill takes --path alone, or --out <dir> with --host claude-code or codex if you like; skill install and skill uninstall take one host: claude-code or codex (and --skill <id> for an official skill)",
   ),
+  skillOutNotEmpty: s("it is not an empty directory: nothing was written to it"),
+  skillOutDenied: s("the file system does not let saveslot write there (permission)"),
+  skillWritten: s("wrote saveslot's skill to"),
+  /** The first and the end line of what `help agent` and `skill` print (06 §3.5). */
+  agentOutStart: (name: string, version: string) =>
+    s(
+      `[saveslot:start] ${name} ${version}: ends with [saveslot:end]; without it you have read only part, so read the whole output in parts.`,
+    ),
+  agentOutEnd: (name: string, version: string) => s(`[saveslot:end] ${name} ${version}`),
   skillMissing: s("this installation of saveslot has no skill directory"),
   skillWillInstall: s("saveslot will install its skill into"),
   skillWillUpdate: s("saveslot will update its skill in"),
@@ -1181,10 +1222,24 @@ export const TEXTS = {
   skillIsLink: s("it is a symbolic link: saveslot does not follow it or replace it"),
   skillForeign: s("it holds a skill of that name that saveslot did not install: left as it is"),
   skillNotDir: s("it is not a directory: left as it is"),
-  skillEdited: (host: string) =>
+  skillEdited: (host: string, id?: string) =>
     s(
-      `it holds saveslot's skill, edited since it was installed: left as it is (saveslot skill uninstall ${host} --force removes it)`,
+      `it holds ${id === undefined ? "saveslot's skill" : `the skill ${id}`}, edited since it was installed: left as it is (saveslot skill uninstall ${host}${id === undefined ? "" : ` --skill ${id}`} --force removes it)`,
     ),
+  skillIdBad: s(
+    "--skill takes an official skill's id, as saveslot skill read lists them (saveslot's own skill is installed without --skill)",
+  ),
+  officialWillInstall: (id: string) => s(`saveslot will install the skill ${id} into`),
+  officialWillUpdate: (id: string) => s(`saveslot will update the skill ${id} in`),
+  officialInstalled: (id: string) => s(`installed the skill ${id} into`),
+  officialUpdated: (id: string) => s(`updated the skill ${id} in`),
+  officialSame: (id: string) => s(`the skill ${id} is up to date in`),
+  officialFailed: (id: string) => s(`could not install the skill ${id} into`),
+  officialAnswerBad: (id: string) =>
+    s(`the service's answer for the skill ${id} cannot be installed; nothing was written:`),
+  officialRemoveAsk: (id: string) => s(`Remove the skill ${id}?`),
+  officialRemoved: (id: string) => s(`removed the skill ${id} from`),
+  officialNone: (id: string) => s(`the skill ${id} is not installed in`),
   skillOlder: (host: string, dir: string, was: string, now: string) =>
     s(
       `the saveslot skill in ${dir} is from saveslot ${was}, older than this one (${now}): saveslot skill install ${host} updates it`,
@@ -1390,14 +1445,14 @@ export const TEXTS = {
   setupUsage: (templates: readonly string[]) =>
     s(
       [
-        "usage: saveslot setup [--template <template>]… [--timezone <zone>] [--host claude-code|codex]… [--scope <scopes>] [--yes]",
+        "usage: saveslot setup [--template <template>]… [--timezone <zone>] [--host claude-code|codex|antigravity]… [--scope <scopes>] [--yes]",
         "",
         "  Sets saveslot up in one go: initialises it, starts the service, makes a slot when there is none,",
         "  and connects the hosts found on this machine, asking once before it changes any host.",
         "",
         `  --template <template>  a slot from a template (repeatable): ${templates.join(", ")}`,
         "  --timezone <zone>      the time zone of the slots --template makes (an IANA name)",
-        "  --host <host>          a host to connect (repeatable): claude-code, codex",
+        "  --host <host>          a host to connect (repeatable): claude-code, codex, antigravity",
         "  --scope <scopes>       the connections' scopes (default: saveslot.read saveslot.write saveslot.schema)",
         "  --yes                  ask nothing: what is not given is not done (no --template: no slot;",
         "                         no --host: no host connected)",

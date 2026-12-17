@@ -19,6 +19,7 @@ import { erasedStretches, inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
 import type { Interval, IntervalSet } from "../time/interval.ts";
 import { WriteError } from "./errors.ts";
+import { missedDeletions } from "./reads.ts";
 
 /** A field's value as the state shows it on a piece of business time; no value there is its own. */
 const GAP = "\u0000gap";
@@ -123,16 +124,17 @@ async function untrusted(
 }
 
 /**
- * A write that missed deletion event `seq` whose change can no longer be told: refused as a write
- * that missed a carried-out deletion is (07-scope-v1 §3.4), the deletion named.
+ * A write that missed a deletion event whose change can no longer be told: refused as a write
+ * that missed a carried-out deletion is (07-scope-v1 §3.4), naming every deletion whose events
+ * after the version seen list the row, as every case of this refusal does (`missedDeletions`).
  */
-async function refuseMissed(tx: ReadTx, seq: number, param: string): Promise<never> {
-  const target = await tx.query<{ body: string | null }>(
-    "SELECT body FROM log_content WHERE seq = $1 AND path = 'target'",
-    [seq],
-  );
-  const b = target.rows[0]?.body;
-  const deletion = b === null || b === undefined ? undefined : JSON.parse(b)["deletion"];
+async function refuseMissed(
+  tx: ReadTx,
+  row: string,
+  seen: number,
+  op: number,
+  param: string,
+): Promise<never> {
   throw new WriteError(
     "internal",
     "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
@@ -140,7 +142,7 @@ async function refuseMissed(tx: ReadTx, seq: number, param: string): Promise<nev
       reason: "not_implemented",
       kind: "executed_deletion_on_row",
       param: `${param}/ver`,
-      ...(typeof deletion === "string" ? { deletions: [deletion] } : {}),
+      deletions: await missedDeletions(tx, row, seen, op),
     },
   );
 }
@@ -180,13 +182,13 @@ export async function deletionExternalChanges(
     // then is not in this version (07-scope-v1 §3.4), and the write is refused.
     // A `sources_changed` event changed no value and is told without the state before it.
     if (x.outcome !== "sources_changed" && inErasedStretch(erased, at))
-      await refuseMissed(tx, seq, param);
+      await refuseMissed(tx, row, seen, op, param);
     const listed = await untrusted(tx, seq, row);
     // No history known reaches this with the cases before it passing: to clear a block of this
     // event's record, a deletion carried out deletes or restates a contribution it rests on, and
     // so either changed the row (case (1)) or judged an operation on it again (case (2)). Kept so
     // that a block cleared is never read as the change.
-    if (listed.cleared) await refuseMissed(tx, seq, param);
+    if (listed.cleared) await refuseMissed(tx, row, seen, op, param);
     // The values did not change (09-event-format §5.9 `outcome` `sources_changed`): no interval,
     // told from the event's metadata alone.
     const changed: Map<FieldId, IntervalSet | "whole"> =

@@ -562,6 +562,9 @@ const WARNINGS = textsBy<Warning["code"]>({
     t`a query's aggregate matches a derived table, or recurs in other Artifacts of the slot: a derived table can hold it`,
   insight_literal_number: () =>
     t`an insight's body has a number outside {{…}}: refer to it as {{query.column}} instead`,
+  period_not_applied: () => t`the table has no date, so the period was not applied`,
+  group_by_unavailable: () =>
+    t`the table cannot be grouped by period in this version: only the summary is given`,
 });
 
 /** Where a fallback version came from (04-contract-types §7 `FallbackOrigin`). */
@@ -651,6 +654,11 @@ function warningDetail(w: R): Part[] | undefined {
       ? t`${where}${from} does not exist in its time zone (the clock skips it); taken as ${to}`
       : t`${where}${from} occurs twice in its time zone (the clock goes back); the earlier was taken: ${to}`;
   }
+  // 05 §4.3: `sleep.notes has no date, so the period was not applied: all of it is given`.
+  if (c === "period_not_applied" && w["table"] !== undefined)
+    return t`${tableOf(w["table"])} has no date, so the period was not applied: all of it is given`;
+  if (c === "group_by_unavailable" && w["table"] !== undefined)
+    return t`${tableOf(w["table"])} cannot be grouped by period in this version: only the summary is given`;
   if (c === "time_truncated") {
     return t`${untrusted(String(w["param"] ?? ""))}: the table records by day; ${timeOf(w["from"])} was taken as ${timeOf(w["to"])}`;
   }
@@ -899,6 +907,15 @@ function profileOf(tb: R): Part[] {
 }
 
 /**
+ * What dropping a table does to its records, shared by slot_describe and slot_definition so the
+ * two texts cannot drift apart (05 §6; 03-data-model 07 «Who confirms dropping a table»).
+ */
+const DROP_CONSEQUENCE = t`out of current reads; they stay in the history, and it cannot be made a current table again`;
+
+/** The fixed note slot_definition gives when the schema document has at least one table (05 §6). */
+const DROP_TABLE_NOTE = t`Dropping a table (drop_tables) takes its records ${DROP_CONSEQUENCE}. slot_describe gives each table's record count.`;
+
+/**
  * Who a result is rendered for, as far as its text depends on it: an empty catalog's next step
  * depends on whether the credential sees every slot and may change schemas (05 §9 «Slot list» 4).
  */
@@ -928,7 +945,7 @@ export function noSlotsLine(who: RenderFor): Line {
     return t`There are no slots in what this connection can see. A new slot is made by the user on the command line with saveslot slot create, or through a connection that can see every slot and change schemas.`;
   }
   return who.schema
-    ? t`This user has no slots yet. When they want to start recording something, draft a schema to show them, and submit it with slot_create only after they agree: it takes effect at once. An empty slot they ask for outright, or a template they picked and saw the tables of, you may create at once.`
+    ? t`This user has no slots yet. When they ask for one, or to keep records of something, create it with slot_create (not on a mention, question or supposition; unsure: ask), then tell them its tables, fields and units: it takes effect at once. Show a plan first if they ask for one.`
     : t`This user has no slots yet; they make one on the command line with saveslot slot create.`;
 }
 
@@ -939,6 +956,7 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
       Array.isArray(r["slots"]),
   );
   if (r["level"] === "schema") {
+    const doc = obj(r["document"]);
     return {
       json: true,
       lead: [
@@ -946,6 +964,7 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
         who?.schema === true
           ? t`${tableOf(r["slot"])} · schema v${count(r["sv"])}: the full schema document and the slot's policy (read-only), as JSON. To change the schema, edit this document and submit it without the tags.`
           : t`${tableOf(r["slot"])} · schema v${count(r["sv"])}: the full schema document and the slot's policy (read-only), as JSON.`,
+        ...(arr(doc["tables"]).length > 0 ? [DROP_TABLE_NOTE] : []),
       ],
     };
   }
@@ -969,6 +988,12 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
       out.push(
         t`${tableOf(tb["table"])} (${kind}) ${stored(String(tb["description"] ?? ""))}${aliasesOf(tb["aliases"])}${ruled}${profileOf(tb)}${linkFactsOf(tb)}`,
       );
+      const rows = obj(tb["profile"])["rows"];
+      if (tb["kind"] !== "linked" && typeof rows === "number" && rows > 0) {
+        out.push(
+          t`  dropping it takes its ${count(rows)} ${rows === 1 ? t`row` : t`rows`} ${DROP_CONSEQUENCE}`,
+        );
+      }
       const key = arr(tb["entity_key"]);
       if (key.length > 0) out.push(t`  entity key: ${join(key.map(fieldOf), t`, `)}`);
       // The source key (05 §6 `slot_list` «External key»), its fields as the table declares them.
@@ -994,6 +1019,8 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
     out.push(
       t`${tableOf(slot["slot"])} · schema v${count(slot["sv"])} · ${untrusted(String(slot["timezone"] ?? ""))}${described}`,
     );
+    const hints = hintsOf(slot["hints"]);
+    if (hints.length > 0) out.push(t`  ${hints}`);
     for (const x of arr(slot["tables"])) {
       const tb = obj(x);
       const kind =
@@ -1007,9 +1034,35 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
       );
     }
   }
+  const omitted = int(r["hints_omitted"]) ?? 0;
+  if (omitted > 0)
+    out.push(
+      omitted === 1
+        ? t`1 slot on this page has no hints listed this time; list again, or list that slot alone, to see them.`
+        : t`${num(omitted)} slots on this page have no hints listed this time; list again, or list those slots alone, to see them.`,
+    );
   // With no credential to go by, the bare fact; on MCP the credential's next step (05 §6).
   if (out.length === 0) out.push(who === undefined ? t`No slots yet.` : noSlotsLine(who));
   return [...out, ...pageOf(r, tablesIn(r), () => t`tables`), ...remindersOf(r, now)];
+}
+
+/** The orders of magnitude of a slot's rows (04-contract-types §4.2 `hints.rows_about`). */
+const ROWS_ABOUT: ReadonlySet<string> = new Set(["<10", "10+", "100+", "1k+", "10k+", "100k+"]);
+
+/**
+ * A slot's hints on a line of their own (05 §6 `slot_list`): `common: …` (the values joined, the
+ * whole string inside the boundary), `latest: <date>`, `about 1k+ rows`; the ones there are none of
+ * left out. Empty when the slot has no hints.
+ */
+function hintsOf(x: unknown): Part[] {
+  if (!isObj(x)) return [];
+  const parts: Part[][] = [];
+  const common = arr(x["common"]).map((v) => String(v));
+  if (common.length > 0) parts.push(t`common: ${untrusted(common.join(", "))}`);
+  if (typeof x["latest"] === "string") parts.push(t`latest: ${time(x["latest"])}`);
+  if (typeof x["rows_about"] === "string")
+    parts.push(t`about ${ownWords(x["rows_about"], ROWS_ABOUT)} rows`);
+  return join(parts, t` · `);
 }
 
 // --- query and history --------------------------------------------------------------------------
@@ -1032,7 +1085,7 @@ function oneEntity(rows: readonly unknown[]): unknown {
  * asked of its provider, whether it was the default window, and what the provider filtered out for
  * this caller, its reason as outside text.
  */
-function linkedOf(x: unknown, of: "query" | "sql" = "query"): Line[] {
+function linkedOf(x: unknown, of: "query" | "sql" | "lookup" = "query"): Line[] {
   if (!isObj(x)) return [];
   const range = obj(x["range"]);
   // sql (05 §6 `record_sql`): which table, and another range asked after its name; fetched
@@ -1041,7 +1094,9 @@ function linkedOf(x: unknown, of: "query" | "sql" = "query"): Line[] {
   const another =
     of === "sql"
       ? t`add FOR VALID_TIME FROM … TO … after the table's name`
-      : t`pass valid_from and valid_to`;
+      : of === "lookup"
+        ? t`give period`
+        : t`pass valid_from and valid_to`;
   const asked =
     x["whole"] === true
       ? t`all of it, with no time range (fetched whole for a derived table computed from it)`
@@ -1273,6 +1328,173 @@ function sql(r: R, now: Date): Table {
         : []),
       ...remindersOf(r, now),
     ],
+  };
+}
+
+// --- saveslot_lookup (05 §6) ----------------------------------------------------------------------
+
+/** A decimal the service computed; untrusted when it is not one. */
+const decOf = (x: unknown): Part => as(String(x ?? ""), num);
+
+/** What a word matched: "food → category = food", "spending → a table alias". */
+function matchOf(m: R): Part[] {
+  const term = untrusted(String(m["term"] ?? ""));
+  switch (m["kind"]) {
+    case "table":
+      return t`${term} → the table name`;
+    case "table_alias":
+      return t`${term} → a table alias`;
+    case "slot":
+      return t`${term} → the slot name`;
+    case "field":
+      return t`${term} → the field ${fieldOf(m["field"])}`;
+    case "field_alias":
+      return t`${term} → an alias of ${fieldOf(m["field"])}`;
+    case "enum_value":
+    case "text_value":
+      return t`${term} → ${fieldOf(m["field"])} = ${untrusted(String(m["value"] ?? ""))}`;
+    default:
+      return [term];
+  }
+}
+
+const matchedOf = (xs: unknown): Part[] => join(arr(xs).map(obj).map(matchOf), t`; `);
+
+/** "3 rows · duration total 165 min · average 55 min · lowest 40 min · highest 70 min". */
+function summaryOf(s: R, state: boolean): Part[] {
+  const n = int(s["count"]) ?? 0;
+  const head = state
+    ? t`${num(n)} ${n === 1 ? t`segment` : t`segments`}`
+    : t`${num(n)} ${n === 1 ? t`row` : t`rows`}`;
+  const parts: Part[][] = [head];
+  for (const f of arr(s["fields"]).map(obj)) {
+    const unit = str(f["unit"]);
+    const u = unit !== undefined ? t` ${untrusted(unit)}` : [];
+    for (const [k, label] of [
+      ["sum", () => t`total`],
+      ["avg", () => t`average`],
+      ["min", () => t`lowest`],
+      ["max", () => t`highest`],
+    ] as const) {
+      if (f[k] === undefined) continue;
+      parts.push(
+        k === "sum"
+          ? t`${fieldOf(f["field"])} ${label()} ${decOf(f[k])}${u}`
+          : t`${label()} ${decOf(f[k])}${u}`,
+      );
+    }
+  }
+  return join(parts, t` · `);
+}
+
+/** A candidate table: its name, description, the words that matched, and how to call again. */
+const candidateOf = (c: R): Line =>
+  t`${tableOf(c["table"])}: ${untrusted(String(c["description"] ?? ""))}${
+    arr(c["matched"]).length > 0 ? t` (matched: ${matchedOf(c["matched"])})` : []
+  } · about: "${tableOf(c["table"])}"`;
+
+/**
+ * A statement that ran, and its parameters, both inside the boundary: the statement holds names a
+ * renderer cannot tell from words put in its place.
+ */
+const statementOf = (label: string, q: unknown): Line[] => {
+  const x = obj(q);
+  if (typeof x["sql"] !== "string") return [];
+  return [
+    t`${label === "summary" ? t`SQL (summary)` : label === "groups" ? t`SQL (groups)` : label === "rows" ? t`SQL (rows)` : t`SQL (latest)`}: ${untrusted(x["sql"])}`,
+    t`Parameters: ${untrusted(JSON.stringify(arr(x["params"])))}`,
+  ];
+};
+
+/**
+ * `saveslot_lookup` (05 §6): by `status`, none of them an error. Answered: the table and the
+ * period, the words matched, the summary, the groups, the latest rows (as `saveslot_sql`'s table),
+ * then the statements that ran.
+ */
+function lookup(r: R, now: Date): Line[] | Table {
+  if (r["status"] === "ambiguous") {
+    return [
+      t`More than one table matched; call again with \`about\` as one of them:`,
+      ...arr(r["candidates"]).map(obj).map(candidateOf),
+      ...remindersOf(r, now),
+    ];
+  }
+  if (r["status"] === "no_match") {
+    const closest = arr(r["closest"]).map(obj);
+    const slots = arr(r["slots"]).map(obj);
+    const omitted = int(r["slots_omitted"]);
+    return [
+      t`No table matched.`,
+      ...(closest.length > 0
+        ? [t`Closest:`, ...closest.map(candidateOf)]
+        : [
+            t`This user's slots:`,
+            ...slots.map(
+              (s) =>
+                t`${tableOf(s["slot"])}${
+                  s["description"] !== undefined ? t` (${untrusted(String(s["description"]))})` : []
+                }: ${join(arr(s["tables"]).map(tableOf), t`, `)}`,
+            ),
+            ...(omitted !== undefined && omitted > 0 ? [t`${num(omitted)} more slots`] : []),
+          ]),
+      ...remindersOf(r, now),
+    ];
+  }
+  need(r["status"] === "answered" && isObj(r["summary"]) && isObj(r["queries"]));
+  const p = obj(r["period"]);
+  const when = isObj(r["period"])
+    ? t`${timeOf(p["from"])} to ${timeOf(p["to"])} (${untrusted(String(p["timezone"] ?? ""))})${
+        p["applied"] === false ? t`, not applied` : []
+      }`
+    : t`all of it`;
+  const state = obj(r["time"])["type"] === "state";
+  const summary = obj(r["summary"]);
+  const n = int(summary["count"]) ?? 0;
+  const lead: Line[] = [t`${tableOf(r["table"])} · ${when}`];
+  if (arr(r["matched"]).length > 0) lead.push(t`Matched: ${matchedOf(r["matched"])}`);
+  lead.push(...sqlMarksOf(r["marks_summary"]));
+  if (n === 0) {
+    lead.push(
+      r["latest"] !== undefined
+        ? t`No records in this period; the latest one is ${timeOf(r["latest"])}.`
+        : t`No records.`,
+    );
+  } else lead.push(summaryOf(summary, state));
+  const groups = arr(r["groups"]).map(obj);
+  if (groups.length > 0) {
+    lead.push(t`By period:`);
+    for (const g of groups) lead.push(t`${timeOf(g["from"])}: ${summaryOf(g, false)}`);
+  }
+  lead.push(...arr(r["linked"]).flatMap((x) => linkedOf(x, "lookup")));
+  const q = obj(r["queries"]);
+  const tail: Line[] = [
+    ...statementOf("summary", q["summary"]),
+    ...statementOf("groups", q["groups"]),
+    ...statementOf("rows", q["rows"]),
+    ...statementOf("latest", q["latest"]),
+    t`Changed, a statement goes to record_sql to ask further.`,
+    ...remindersOf(r, now),
+  ];
+  const rows = obj(r["rows"]);
+  if (!Array.isArray(rows["rows"]) || !Array.isArray(rows["columns"])) return [...lead, ...tail];
+  const columns = arr(rows["columns"]).map(obj);
+  const list = arr(rows["rows"]);
+  need(list.every((x) => Array.isArray(x) && x.length === columns.length));
+  const cut = isObj(r["truncated"]);
+  lead.push(
+    cut
+      ? t`Latest ${num(list.length)} rows (fewer shown to fit):`
+      : t`Latest ${num(list.length)} rows:`,
+  );
+  return {
+    table: true,
+    lead,
+    header: columns.map((c) => {
+      const unit = str(c["unit"]);
+      return unit !== undefined ? `${String(c["name"])} (${unit})` : String(c["name"]);
+    }),
+    rows: list as readonly (readonly unknown[])[],
+    tail,
   };
 }
 
@@ -2731,6 +2953,24 @@ function migrationLines(x: unknown): Line[] {
 }
 
 /**
+ * What to do about a schema change that waits (05 §4.3, R3 of `instructions`): one the user asked
+ * for that loses no data is confirmed by the caller, who tells them after; one that loses data
+ * (`destructive`) is confirmed once the user agrees after being told what goes (which table, how
+ * many records), whether that was before the draft was submitted or after: they are asked once.
+ * A yes before being told, or not to this, is not agreement. A dropped table's records leave
+ * current reads; they are not deleted (07-schema-evolution «Who confirms dropping a table»).
+ * A receipt shortened to fit leaves its changes out, and with them what says one loses data: then
+ * it asks as for one that does, and names where the changes are read.
+ */
+function schemaAsk(changes: unknown, id: unknown, omitted: readonly unknown[] = []): Line {
+  if (omitted.includes("changes"))
+    return t`Its changes are left out here: read them with pending_show ${idOf(id)}. Until then, take them as losing data: the user agrees to it only after being told what goes (a dropped table: which, and how many records it has). Tell them in this reply and ask; once they agree: pending_resolve ${idOf(id)} confirm (or reject).`;
+  return arr(changes).some((x) => obj(x)["destructive"] === true)
+    ? t`A change above loses data: the user agrees to it only after being told what goes (a dropped table: which, and how many records it has). If they already agreed after being told which table and how many records, confirm now, telling them as you do that its records no longer appear in current reads and it cannot be made current again: pending_resolve ${idOf(id)} confirm. Otherwise tell them in this reply and ask; a yes before they were told, or one that does not answer it, is not agreement. Once they agree: pending_resolve ${idOf(id)} confirm (or reject). After it, say the records left current reads, not that they were deleted.`
+    : t`If the user asked for these changes, confirm it and tell them after: pending_resolve ${idOf(id)} confirm. Otherwise tell them the changes above in this reply and ask them; once they agree: confirm (or reject).`;
+}
+
+/**
  * A `schema_change` item's detail (04-contract-types §4.8 `SchemaChangeDetail`; 05 §4): its
  * draft and the version it compiles to, each change as the draft's receipt writes it, the impact
  * as estimated when the draft was submitted, and how it ended. Where the slot's document as the
@@ -2750,11 +2990,10 @@ function schemaChangeItem(r: R, now: Date): Line[] {
   ];
   if (open) {
     out.push(t`  Not in effect; the slot is unchanged.`);
-    // Left to the user in person (`user_session_only`): said by `choicesOf`, not asked here.
+    // Left to the user in person (`user_session_only`): said by `choicesOf`, not asked or
+    // confirmed here; otherwise what is asked or confirmed by whether the change loses data.
     if (arr(r["decisions"]).length > 0 && !arr(r["user_session_only"]).includes("confirm"))
-      out.push(
-        t`  Tell the user the changes above in this reply and ask them; what they said before this item appeared is not agreement to it. Once they agree: pending_resolve ${idOf(r["id"])} confirm (or reject).`,
-      );
+      out.push(t`  ${schemaAsk(r["changes"], r["id"])}`);
     out.push(...choicesOf(r));
   }
   return [...out, ...remindersOf(r, now)];
@@ -2800,7 +3039,7 @@ function schemaChange(
     );
   } else {
     out.push(
-      t`Not in effect; the slot stays as it is until the draft is confirmed. Tell the user the changes above in this reply and ask them; what they said before this draft is not agreement to it. Once they agree: pending_resolve ${idOf(obj(r["item"])["id"])} confirm (or reject).`,
+      t`Not in effect; the slot stays as it is until the draft is confirmed. ${schemaAsk(r["changes"], obj(r["item"])["id"], omitted)}`,
     );
   }
   out.push(
@@ -3632,6 +3871,7 @@ const RENDER: ReadonlyMap<ResultKind, Renderer> = new Map<ResultKind, Renderer>(
   ["catalog", catalog],
   ["query", query],
   ["sql", sql],
+  ["lookup", lookup],
   ["history", history],
   ["sources", sources],
   ["pending", pending],

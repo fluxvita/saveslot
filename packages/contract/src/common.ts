@@ -248,6 +248,8 @@ export type Warning =
   | { code: "external_key_skipped"; ops: number[] }
   | { code: "external_key_resync"; rows: TargetRef[]; rows_total: number }
   | { code: "single_field_external_key"; table: TableName }
+  | { code: "period_not_applied"; table: TableName }
+  | { code: "group_by_unavailable"; table: TableName; field?: FieldName }
   | { code: "group_key_free_text"; table: TableName }
   // saving an Artifact (section 10; path is a JSON pointer into the Spec)
   | { code: "query_empty"; path: string }
@@ -284,6 +286,8 @@ export const WARNING_CODES = [
   "external_key_skipped",
   "external_key_resync",
   "single_field_external_key",
+  "period_not_applied",
+  "group_by_unavailable",
   "group_key_free_text",
   "sql_rewritten",
   "query_empty",

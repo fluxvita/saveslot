@@ -2,8 +2,10 @@
 
 The official saveslot skills. Each is a standard [Agent Skill](https://agentskills.io) package that
 tells an agent how to set up and keep one kind of record in a Slot: what to record, the tables to
-make, and how to talk the person through it. Every host (a hosted console, Agent plugins, later the
-CLI) installs this package and serves the same copy, instead of keeping its own.
+make, and how to talk the person through it. Every host (a hosted console, Agent plugins, the
+saveslot service) installs this package and serves the same copy, instead of keeping its own. The
+saveslot CLI bundles none: `saveslot skill install <host> --skill <id>` reads one from the service
+and installs it in the host's skill directory.
 
 It holds:
 

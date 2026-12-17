@@ -1,5 +1,5 @@
 // The provider of linked tables the server talks to (`SAVESLOT_LINKED_PROVIDER_URL` and
-// `SAVESLOT_LINKED_PROVIDER_KEY_FILE`; 02-architecture §4 «The provider of linked tables»): the key is read when
+// `SAVESLOT_LINKED_PROVIDER_KEY_FILE`; 02-architecture §4 «A provider of linked tables»): the key is read when
 // the server starts, and a key it cannot use refuses the start. In this version one provider, named
 // `channels`.
 
@@ -30,7 +30,18 @@ export async function readLinkedProvider(
   o: { readonly fetch?: typeof fetch } = {},
 ): Promise<LinkedProviders | undefined> {
   const at = config.linkedProvider;
-  if (at === undefined) return undefined;
+  return at === undefined ? undefined : await linkedProviderAt(at, o);
+}
+
+/**
+ * The provider at `url`, its key read from `keyFile`: the server's, and an evaluation run's in
+ * local mode (`saveslot start --eval-linked-provider`, 02-architecture §11). Throws
+ * `LinkedKeyRefused` for a key it cannot use.
+ */
+export async function linkedProviderAt(
+  at: { readonly url: string; readonly keyFile: string },
+  o: { readonly fetch?: typeof fetch } = {},
+): Promise<LinkedProviders> {
   let key: string;
   try {
     // As every secret file of the server (06-cli «Server mode configuration»): a regular file, open to no

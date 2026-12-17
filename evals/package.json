@@ -12,5 +12,8 @@
     "@fluxvita/saveslot-service": "workspace:*",
     "@fluxvita/saveslot-store-pglite": "workspace:*",
     "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@fluxvita/saveslot-contract": "workspace:*"
   }
 }

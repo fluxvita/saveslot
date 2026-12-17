@@ -60,13 +60,16 @@ import {
   type Host,
   issueAndAdd,
   issueChecked,
+  LOGIN_TIMEOUT_MS,
   mcpUrl,
   onPath,
   parseScopes,
   parseSlots,
   remoteAddCommand,
+  remoteLoginCommand,
   revokeQuietly,
   runHostCommand,
+  runInteractiveHostCommand,
   writes,
 } from "./connect.ts";
 import { describeError, timezoneHint } from "./errors.ts";
@@ -81,6 +84,7 @@ import {
   skillRefusal,
 } from "./finish.ts";
 import { applyRemove, hostFilePath, isWritableHost, lineDiff, planRemove } from "./host-file.ts";
+import { isOfficialId, officialSkillFiles, SkillAnswerBad } from "./official-skill.ts";
 import { logVerified, readsList, verifyFound } from "./render/admin.ts";
 import { channelsText } from "./render/channels.ts";
 import {
@@ -106,6 +110,7 @@ import { policyShown } from "./render/policy.ts";
 import {
   asOfResult,
   changesResult,
+  lookupResult,
   queryResult,
   sqlResult,
   timelineResult,
@@ -135,13 +140,16 @@ import {
 } from "./render/text.ts";
 import { writeReceipt } from "./render/writes.ts";
 import {
+  applyInstall,
   applyUninstall,
   type InstallPlan,
   isSkillHost,
+  planInstallOf,
   planUninstall,
   SkillChanged,
   type SkillHost,
   skillTarget,
+  writeSkillOut,
 } from "./skill.ts";
 import { TEMPLATES, templateDocument } from "./templates.ts";
 import { hostText, type Static, TEXTS } from "./texts.ts";
@@ -149,6 +157,7 @@ import { hostText, type Static, TEXTS } from "./texts.ts";
 /** The options some commands have; any other command given one is a usage error. */
 const OWN_OPTIONS = {
   print: { type: "boolean" },
+  skill: { type: "string" },
   template: { type: "string", multiple: true },
   file: { type: "string" },
   timezone: { type: "string" },
@@ -192,6 +201,9 @@ const OWN_OPTIONS = {
   "base-rev": { type: "string" },
   patch: { type: "string" },
   "max-rows": { type: "string" },
+  period: { type: "string" },
+  "group-by": { type: "string" },
+  rows: { type: "string" },
   at: { type: "string" },
   output: { type: "string", short: "o" },
   "after-seq": { type: "string" },
@@ -212,6 +224,7 @@ const OWN_OPTIONS = {
   args: { type: "string" },
   write: { type: "boolean" },
   path: { type: "boolean" },
+  out: { type: "string" },
 } as const;
 type OwnValue = string | string[] | boolean;
 
@@ -278,6 +291,8 @@ export interface CliIO {
   readonly entry?: string;
   /** saveslot's skill in this installation, and this saveslot's version (06 §3.5). */
   readonly skill?: SkillSource;
+  /** This saveslot's version, for the first and the end line of `help agent` and `skill` (06 §3.5). */
+  readonly version?: string;
   /** Tests only: how long `connect --apply` lets the host's command run (60 s otherwise). */
   readonly hostTimeoutMs?: number;
   /** Tests only: stands in for login's `signIn` (./login.ts) where `setup --profile` signs in. */
@@ -673,10 +688,17 @@ async function remoteConnect(
   }
   const url = mcpUrl(server);
   const command = remoteAddCommand(host, url);
+  const loginCommand = remoteLoginCommand(host);
   const exe =
     apply && command !== undefined ? await onPath(command[0] as string, env["PATH"]) : undefined;
   if (apply && exe === undefined) throw new Failed(TEXTS.applyNotFound, 1);
-  const json = { host, server, url, ...(command !== undefined ? { command } : {}) };
+  const json = {
+    host,
+    server,
+    url,
+    ...(command !== undefined ? { command } : {}),
+    ...(loginCommand !== undefined ? { login_command: loginCommand } : {}),
+  };
   // The scopes are chosen on the authorization page: the text is the default scopes'.
   const text = hostText("en", DEFAULT_SCOPES, "all");
   const finish = await finishAgreed(o, host, io, env, text);
@@ -693,11 +715,33 @@ async function remoteConnect(
   const ran = [exe as string, ...(command as string[]).slice(1)];
   const applied = await runHostCommand(ran, env, io.hostTimeoutMs, () => {});
   const ok = applied.kind === "done";
+  const loginRan =
+    ok && loginCommand !== undefined ? [exe as string, ...loginCommand.slice(1)] : undefined;
+  let authorized: boolean | undefined;
+  if (loginRan !== undefined && io.stdinIsTTY === true && io.stderrIsTTY === true) {
+    const loggedIn = await runInteractiveHostCommand(
+      loginRan,
+      env,
+      io.hostTimeoutMs ?? LOGIN_TIMEOUT_MS,
+      undefined,
+      o.json ? (chunk) => io.err(chunk.toString("utf8")) : undefined,
+    );
+    authorized = loggedIn.kind === "done";
+  }
+  const followUp: Line[] =
+    loginRan !== undefined && authorized !== true
+      ? [[words(TEXTS.remoteLoginFollowUp)], t`  ${shellLine(loginRan)}`]
+      : [];
   return {
-    json: { ...json, applied: ok },
+    json: {
+      ...json,
+      applied: ok,
+      ...(authorized !== undefined ? { authorized } : {}),
+    },
     lines: [
       [words(ok ? TEXTS.appliedTo(host) : TEXTS.applyFailedOut)],
       t`  ${shellLine(ran)}`,
+      ...followUp,
       ...(ok ? await finishLines(o, host, io, text, finish) : []),
     ],
     ...(finish.notes.length > 0 && ok ? { errLines: finish.notes } : {}),
@@ -2126,23 +2170,67 @@ function skillSource(io: CliIO): SkillSource {
   return io.skill;
 }
 
-/** `saveslot skill [--path]` (06 §3.5): the skill's body, or its directory in the package. */
-async function skillCommand(o: Options, _c: () => Promise<Client>, io: CliIO): Promise<Output> {
-  if (o.args.length > 0) throw new UsageError(TEXTS.skillArgs);
-  const source = skillSource(io);
-  if (ownFlag(o, "path")) return { json: { path: source.dir }, lines: [], plain: source.dir };
-  const body = await readFile(join(source.dir, "SKILL.md"), "utf8");
-  return { json: { skill: body }, lines: [], plain: body.replace(/\n$/, "") };
+/**
+ * The plain output of `help agent` and `skill` between its first and its end line (06 §3.5), so a
+ * reader whose host cut the output knows it read only part. Not on `--json`.
+ */
+function between(name: string, io: CliIO, body: string): string {
+  const v = io.version ?? io.skill?.version ?? "unknown";
+  return `${TEXTS.agentOutStart(name, v)}\n\n${body}\n\n${TEXTS.agentOutEnd(name, v)}`;
 }
 
-/** The one host `skill install` and `skill uninstall` take, and its skill directory. */
-function skillHostOf(o: Options, env: Env): { host: SkillHost; dir: string } {
+/**
+ * `saveslot skill [--path | --out <dir> [--host <host>]]` (06 §3.5): the skill's body, its
+ * directory in the package, or the files `skill install` installs written to an empty directory.
+ */
+async function skillCommand(o: Options, _c: () => Promise<Client>, io: CliIO): Promise<Output> {
+  const out = ownString(o, "out");
+  const hosts = ownList(o, "host");
+  const path = ownFlag(o, "path");
+  if (
+    o.args.length > 0 ||
+    hosts.length > 1 ||
+    (hosts.length === 1 && (out === undefined || !isSkillHost(hosts[0] as string))) ||
+    (path && out !== undefined) ||
+    out === ""
+  )
+    throw new UsageError(TEXTS.skillArgs);
+  const source = skillSource(io);
+  if (path) return { json: { path: source.dir }, lines: [], plain: source.dir };
+  if (out !== undefined) {
+    const dir = resolve(out);
+    const written = await writeSkillOut(source.dir, source.version, dir);
+    if (written === "not_empty" || written === "denied")
+      return {
+        json: { dir, written: false, why: written },
+        lines: [],
+        errLines: [
+          t`${untrusted(dir)}: ${words(written === "denied" ? TEXTS.skillOutDenied : TEXTS.skillOutNotEmpty)}`,
+        ],
+        exit: written === "denied" ? 1 : 5,
+      };
+    return {
+      json: { dir, written: true, files: written },
+      lines: [t`${words(TEXTS.skillWritten)} ${untrusted(dir)}`],
+    };
+  }
+  const body = await readFile(join(source.dir, "SKILL.md"), "utf8");
+  return { json: { skill: body }, lines: [], plain: between("skill", io, body.replace(/\n$/, "")) };
+}
+
+/**
+ * The one host `skill install` and `skill uninstall` take, the official skill's id `--skill` gives
+ * (none: saveslot's own skill), and the skill's directory, named after it.
+ */
+function skillHostOf(o: Options, env: Env): { host: SkillHost; id?: string; dir: string } {
   const [host, ...extra] = o.args;
   if (host === undefined || extra.length > 0 || !isSkillHost(host))
     throw new UsageError(TEXTS.skillArgs);
-  const dir = skillTarget(host, env);
+  const id = ownString(o, "skill");
+  if (id !== undefined && !isOfficialId(id)) throw new UsageError(TEXTS.skillIdBad);
+  const dir = skillTarget(host, env, id);
   if (dir === undefined) throw new Failed(TEXTS.snippetNoHome, 1);
-  return { host, dir };
+  return { host, dir, ...(id !== undefined ? { id } : {}) };
 }
 
 /**
@@ -2151,11 +2239,12 @@ function skillHostOf(o: Options, env: Env): { host: SkillHost; dir: string } {
  */
 async function skillInstallCommand(
   o: Options,
-  _c: () => Promise<Client>,
+  client: () => Promise<Client>,
   io: CliIO,
   env: Env,
 ): Promise<Output> {
-  const { host, dir } = skillHostOf(o, env);
+  const { host, id, dir } = skillHostOf(o, env);
+  if (id !== undefined) return officialInstall(o, client, io, env, { host, id, dir });
   const source = skillSource(io);
   const plan = (await planFinish(host, env, o.home, [], source, { file: false })) as FinishPlan;
   const s = plan.skill as InstallPlan;
@@ -2177,8 +2266,9 @@ async function skillInstallCommand(
 }
 
 /**
- * `saveslot skill uninstall <host> [--yes] [--force]` (06 §3.5): removes saveslot's own skill
- * directory, unedited; `--force` an edited one that has saveslot's manifest; never one without.
+ * `saveslot skill uninstall <host> [--skill <id>] [--yes] [--force]` (06 §3.5): removes saveslot's
+ * own skill directory (or the official skill's), unedited; `--force` an edited one that has
+ * saveslot's manifest; never one without. It does not connect.
  */
 async function skillUninstallCommand(
   o: Options,
@@ -2186,19 +2276,22 @@ async function skillUninstallCommand(
   io: CliIO,
   env: Env,
 ): Promise<Output> {
-  const { host, dir } = skillHostOf(o, env);
+  const { host, id, dir } = skillHostOf(o, env);
+  const named = id !== undefined ? { skill: id } : {};
   const force = ownFlag(o, "force");
   const plan = await planUninstall(dir, force);
   if (plan.kind === "none")
     return {
-      json: { host, dir, removed: false },
-      lines: [t`${words(TEXTS.skillNone)} ${untrusted(dir)}`],
+      json: { host, ...named, dir, removed: false },
+      lines: [
+        t`${words(id !== undefined ? TEXTS.officialNone(id) : TEXTS.skillNone)} ${untrusted(dir)}`,
+      ],
     };
   if (plan.kind === "refused")
     return {
-      json: { host, dir, removed: false, why: plan.why },
+      json: { host, ...named, dir, removed: false, why: plan.why },
       lines: [],
-      errLines: [t`${untrusted(dir)}: ${words(skillRefusal(plan.why, host))}`],
+      errLines: [t`${untrusted(dir)}: ${words(skillRefusal(plan.why, host, id))}`],
       exit: 5,
     };
   await agreed(
@@ -2206,7 +2299,7 @@ async function skillUninstallCommand(
     io,
     env,
     [t`${untrusted(dir)}:`, ...plan.files.map((f) => t`  ${untrusted(f)}`)],
-    TEXTS.skillRemoveAsk,
+    id !== undefined ? TEXTS.officialRemoveAsk(id) : TEXTS.skillRemoveAsk,
     TEXTS.snippetNoTerminal,
   );
   try {
@@ -2214,15 +2307,97 @@ async function skillUninstallCommand(
   } catch (e) {
     if (!(e instanceof SkillChanged)) throw e;
     return {
-      json: { host, dir, removed: false, why: e.why },
+      json: { host, ...named, dir, removed: false, why: e.why },
       lines: [],
-      errLines: [t`${untrusted(dir)}: ${words(skillRefusal(e.why, host))}`],
+      errLines: [t`${untrusted(dir)}: ${words(skillRefusal(e.why, host, id))}`],
       exit: 1,
     };
   }
   return {
-    json: { host, dir, removed: true },
-    lines: [t`${words(TEXTS.skillRemoved)} ${untrusted(dir)}`],
+    json: { host, ...named, dir, removed: true },
+    lines: [
+      t`${words(id !== undefined ? TEXTS.officialRemoved(id) : TEXTS.skillRemoved)} ${untrusted(dir)}`,
+    ],
+  };
+}
+
+/**
+ * `saveslot skill install <host> --skill <id> [--yes]` (06 §3.5 «An official skill»): the skill
+ * read from the service (`SKILL.md` and its list of files, then each file), shown and agreed
+ * first, and installed as saveslot's own is, in a directory named after the id.
+ */
+async function officialInstall(
+  o: Options,
+  client: () => Promise<Client>,
+  io: CliIO,
+  env: Env,
+  at: { readonly host: SkillHost; readonly id: string; readonly dir: string },
+): Promise<Output> {
+  const { host, id, dir } = at;
+  const { version } = skillSource(io);
+  const named = { host, skill: id, dir };
+  let files: ReadonlyMap<string, string>;
+  try {
+    const c = await client();
+    files = await officialSkillFiles((p) => c.skills(p), id, version);
+  } catch (e) {
+    if (!(e instanceof SkillAnswerBad)) throw e;
+    return {
+      json: { ...named, installed: false },
+      lines: [],
+      errLines: [t`${words(TEXTS.officialAnswerBad(id))} ${untrusted(e.message)}`],
+      exit: 1,
+    };
+  }
+  const plan = await planInstallOf(dir, files, version);
+  if (plan.kind === "refused")
+    return {
+      json: { ...named, installed: false, why: plan.why },
+      lines: [],
+      errLines: [t`${untrusted(dir)}: ${words(skillRefusal(plan.why, host, id))}`],
+      exit: 5,
+    };
+  if (plan.kind === "same")
+    return {
+      json: { ...named, installed: true, version },
+      lines: [t`${words(TEXTS.officialSame(id))} ${untrusted(dir)}`],
+    };
+  await agreed(
+    o,
+    io,
+    env,
+    [
+      plan.kind === "install"
+        ? t`  ${words(TEXTS.officialWillInstall(id))} ${untrusted(dir)}:`
+        : t`  ${words(TEXTS.officialWillUpdate(id))} ${untrusted(dir)} (${words(TEXTS.skillFrom)} ${untrusted(plan.from ?? "")}):`,
+      ...[...plan.files.keys()].map((f) => t`    ${untrusted(f)}`),
+    ],
+    TEXTS.skillInstallAsk,
+    TEXTS.snippetNoTerminal,
+  );
+  try {
+    await applyInstall(plan, version);
+  } catch (e) {
+    if (e instanceof SkillChanged)
+      return {
+        json: { ...named, installed: false, why: e.why },
+        lines: [],
+        errLines: [t`${untrusted(dir)}: ${words(skillRefusal(e.why, host, id))}`],
+        exit: 1,
+      };
+    const reason = (e as NodeJS.ErrnoException).code ?? (e as Error).message;
+    return {
+      json: { ...named, installed: false },
+      lines: [],
+      errLines: [t`${words(TEXTS.officialFailed(id))} ${untrusted(dir)} (${untrusted(reason)})`],
+      exit: 1,
+    };
+  }
+  return {
+    json: { ...named, installed: true, version },
+    lines: [
+      t`${words(plan.kind === "install" ? TEXTS.officialInstalled(id) : TEXTS.officialUpdated(id))} ${untrusted(dir)}`,
+    ],
   };
 }
 
@@ -2230,10 +2405,14 @@ async function skillUninstallCommand(
  * `saveslot help agent` (06 §3.5): the glossary, the routing table and the numbered rules, from
  * the contract package's one source, with the commands in the CLI's form. It does not connect.
  */
-const helpAgentCommand = command([], async (o) => {
+const helpAgentCommand = command([], async (o, _c, io) => {
   if (o.args.length > 0) throw new UsageError(TEXTS.helpAgentArgs);
   const paragraphs = renderAgentRules(ALL_TOOLS, { range: "all", voice: "commands" });
-  return { json: { paragraphs }, lines: [], plain: paragraphs.join("\n\n") };
+  return {
+    json: { paragraphs },
+    lines: [],
+    plain: between("help-agent", io, paragraphs.join("\n\n")),
+  };
 });
 
 /**
@@ -2462,9 +2641,9 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
     userOnly(command(["add", "remove", "all", "yes"], slotsCommand, undefined, TEXTS.slotsUnknown)),
   ],
   ["snippet", command(["lang", "write", "remove", "yes"], snippetCommand)],
-  ["skill", command(["path"], skillCommand)],
-  ["skill install", command(["yes"], skillInstallCommand)],
-  ["skill uninstall", command(["yes", "force"], skillUninstallCommand)],
+  ["skill", command(["path", "out", "host"], skillCommand)],
+  ["skill install", command(["skill", "yes"], skillInstallCommand)],
+  ["skill uninstall", command(["skill", "yes", "force"], skillUninstallCommand)],
   ["pending", pendingListCommand],
   ["pending list", pendingListCommand],
   [
@@ -2674,6 +2853,29 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
       },
       detailNotYet,
     ),
+  ],
+  [
+    "record lookup",
+    command(["period", "group-by", "rows"], async (o, client) => {
+      // The words as given, several arguments as one (`saveslot record lookup food spending`).
+      const about = o.args.join(" ").trim();
+      if (about === "") throw new UsageError(TEXTS.lookupMissing);
+      if (o.limit !== undefined || o.cursor !== undefined)
+        throw new UsageError(TEXTS.lookupNoLimit);
+      const rows = ownString(o, "rows");
+      if (rows !== undefined && !(/^(0|[1-9][0-9]?)$/.test(rows) && Number(rows) <= 50))
+        throw new UsageError(TEXTS.lookupRowsInvalid);
+      const period = ownString(o, "period");
+      const groupBy = ownString(o, "group-by");
+      const r = await (await client()).lookup({
+        about,
+        ...(period !== undefined ? { period } : {}),
+        ...(groupBy !== undefined ? { group_by: groupBy as never } : {}),
+        ...(rows !== undefined ? { rows: Number(rows) } : {}),
+      });
+      // ambiguous and no_match are answers, exit code 0 (06 §4.4).
+      return { json: r, lines: lookupResult(r) };
+    }),
   ],
   [
     "record sql",

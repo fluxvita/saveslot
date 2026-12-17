@@ -10,7 +10,11 @@
 // Nothing the runner itself does goes through MCP or an agent.
 //
 //   node --conditions=source evals/tools/fixture.ts <variant.yaml> <run directory>
-//     [--fixture-only] [--today YYYY-MM-DD]
+//     [--fixture-only] [--today YYYY-MM-DD] [--with-artifact]
+//
+// `--with-artifact` adds `saveslot.artifact` to the scopes of every connection an agent step uses
+// (10-evals §17.6: the other variants once more under the longer tool list); the connections only
+// seed and script steps use are as the variant gives them. run.json says it was given.
 //
 // The variant's dates are moved to the day it runs (./shift.ts): by the same number of days, so
 // that the system prompt's "today" is the machine's date, which the hosts go by. A variant that
@@ -46,11 +50,15 @@
 //   state/final/sources/<s_…>.json  at the end: each source the histories refer to (value and
 //                              operation sources), as `sources` gives it (./source-ids.ts); one
 //                              that cannot be read is kept as the error it gave
+//   state/final/artifacts.json at the end: every Artifact as the user session reads it, for the
+//                              `artifacts` state assertions (10-evals §2.5): its summary, current
+//                              Spec, every revision with its Spec, its health check, and one
+//                              evaluation with the parameters' defaults
 // `--fixture-only` stops after the fixture (and its state), without running the steps, and leaves
 // the service running; otherwise the service the runner started is stopped on every way out.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join, resolve } from "node:path";
@@ -64,6 +72,12 @@ import { anchored, cannotRunAnchored, nextAnchoredDays, usesAnchors } from "./an
 import { type RunnerArgs, runnerArgs } from "./args.ts";
 import { badChecks } from "./checks.ts";
 import { badLevels, LEVELS } from "./levels.ts";
+import {
+  type LinkedFixture,
+  linkedProblems,
+  type RunningProvider,
+  startLinkedProvider,
+} from "./linked-provider.ts";
 import { pairCalls, type StepCalls, toolCallsIn } from "./pair.ts";
 import { prompt as askPerson } from "./prompt.ts";
 import { cannotRun, dayOf, nextRunDays, offsetHolds, shiftVariant, todayIn } from "./shift.ts";
@@ -87,6 +101,8 @@ interface Variant {
     readonly slots: { name: string; template?: string; schema?: Obj; timezone?: string }[];
     readonly connections: { key: string; name: string; scopes: string[] }[];
     readonly seed?: Call[];
+    /** A provider of linked tables with the channels and tables given (./linked-provider.ts). */
+    readonly linked?: LinkedFixture;
   };
   readonly steps: (
     | { agent: string; new_session?: boolean; user: string }
@@ -97,6 +113,8 @@ interface Variant {
 
 /** Whether this run started the service, so that every way out stops it. */
 let started = false;
+/** The variant's provider of linked tables, when it has one; it ends with this process. */
+let provider: RunningProvider | undefined;
 let keepRunning = false;
 
 /** Stops the service, says why, and ends the process. */
@@ -200,7 +218,12 @@ export interface RunnerOptions {
   readonly dir: string;
   readonly fixtureOnly: boolean;
   readonly today: string | undefined;
+  /** Add `saveslot.artifact` to every connection an agent step uses (10-evals §17.6). */
+  readonly withArtifact?: boolean;
 }
+
+/** The scope `--with-artifact` adds to the agent steps' connections. */
+export const ARTIFACT_SCOPE = "saveslot.artifact";
 
 /** A slot's schema document: its template's, or the one the variant gives. */
 const documentOf = (s: Variant["fixture"]["slots"][number]): Obj | undefined =>
@@ -323,10 +346,15 @@ function route(op: string, p: Obj): { method: string; path: string; body?: Obj }
         : { method: "GET", path: "/v1/pending" };
     case "resolve":
       return { method: "POST", path: `/v1/pending/${id}/resolution`, body: rest };
+    case "artifact_create":
+      return { method: "POST", path: "/v1/artifacts", body: p };
     default:
       return fail(`${op}: not an operation this runner makes`);
   }
 }
+
+/** The operations a runner's call makes that take an idempotency key. */
+const WRITES: ReadonlySet<string> = new Set(["write", "resolve", "artifact_create"]);
 
 /** Makes `c` as its connection instance, records it, binds what it names; the result. */
 async function call(c: Call, key: string): Promise<Obj> {
@@ -341,7 +369,7 @@ async function call(c: Call, key: string): Promise<Obj> {
     p["sv"] = sv[slot];
   }
   const r = route(c.op, p);
-  const headers = c.op === "write" || c.op === "resolve" ? { "idempotency-key": key } : {};
+  const headers = WRITES.has(c.op) ? { "idempotency-key": key } : {};
   const a = await http(r.method, r.path, token as string, r.body, headers);
   callNo += 1;
   const name = `${String(callNo).padStart(2, "0")}-${c.as}-${c.op}.json`;
@@ -503,6 +531,48 @@ async function archive(session: string): Promise<void> {
     join(out, "pending-all.json"),
     `${JSON.stringify({ ...list, details }, null, 2)}\n`,
   );
+  await artifactsState(session, out);
+}
+
+/** A GET of the user session that must succeed; its answer. */
+async function read(path: string, session: string): Promise<Obj> {
+  const r = await http("GET", path, session);
+  if (r.status !== 200) fail(`${path}: ${r.status} ${JSON.stringify(r.json)}`);
+  return r.json;
+}
+
+/**
+ * Every Artifact as the user session reads it at the end (10-evals §2.5, the `artifacts` state
+ * assertions): its summary, current Spec, every revision (newest first) with its Spec, the health
+ * check, and one evaluation with the parameters' defaults. Into `artifacts.json` in `out`.
+ */
+async function artifactsState(session: string, out: string): Promise<void> {
+  const list = await allPages("GET", "/v1/artifacts", session, "artifacts");
+  const artifacts: Obj[] = [];
+  for (const summary of (list["artifacts"] ?? []) as Obj[]) {
+    const id = encodeURIComponent(String(summary["id"]));
+    const current = await allPages("GET", `/v1/artifacts/${id}?limit=100`, session, "revisions");
+    const revisions: Obj[] = [];
+    for (const entry of (current["revisions"] ?? []) as Obj[]) {
+      const one = await read(`/v1/artifacts/${id}?rev=${Number(entry["rev"])}&limit=1`, session);
+      revisions.push({ ...entry, spec: one["spec"] });
+    }
+    const health = await read(`/v1/artifacts/${id}/health`, session);
+    const evaluation = await http("POST", `/v1/artifacts/${id}/evaluate`, session, {});
+    if (evaluation.status !== 200) {
+      fail(
+        `evaluating artifact ${String(summary["id"])}: ${evaluation.status} ${JSON.stringify(evaluation.json)}`,
+      );
+    }
+    artifacts.push({
+      summary: current["artifact"] ?? summary,
+      spec: current["spec"],
+      revisions,
+      health,
+      evaluation: evaluation.json,
+    });
+  }
+  writeFileSync(join(out, "artifacts.json"), `${JSON.stringify({ artifacts }, null, 2)}\n`);
 }
 
 /** Stops the service this run started, once; not after `--fixture-only`, which leaves it running. */
@@ -560,6 +630,11 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
         `checks not of the form ./checks.ts reads:\n  ${bad.map((b) => `${b.path}: ${b.problem}`).join("\n  ")}`,
       );
     }
+  }
+
+  if (original.fixture.linked !== undefined) {
+    const bad = linkedProblems(original.fixture.linked);
+    if (bad.length > 0) fail(`a provider of linked tables it cannot serve:\n  ${bad.join("\n  ")}`);
   }
 
   // --- the day it runs (./shift.ts) --------------------------------------------------------------
@@ -667,7 +742,17 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
     process.on(sig, () => fail("interrupted"));
   process.on("exit", () => stopService());
   started = true;
-  saveslot(["start", "--home", home, "--eval-clock", v.clock]);
+  // A connected source (fixture.linked): its provider, on a local port for this run, given to the
+  // service with its key (02-architecture §11; 06-cli «A provider of linked tables for an eval»).
+  // Local mode has none otherwise.
+  const linkedArgs: string[] = [];
+  if (v.fixture.linked !== undefined) {
+    provider = await startLinkedProvider(v.fixture.linked, randomBytes(24).toString("base64url"));
+    const keyFile = join(dir, "linked-provider.key");
+    writeFileSync(keyFile, `${provider.key}\n`, { mode: 0o600 });
+    linkedArgs.push("--eval-linked-provider", provider.url, "--eval-linked-key-file", keyFile);
+  }
+  saveslot(["start", "--home", home, "--eval-clock", v.clock, ...linkedArgs]);
   const session = readFileSync(sessionFile(home), "utf8").trim();
 
   for (const s of v.fixture.slots) {
@@ -681,12 +766,17 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
     if (r.status !== 200) fail(`slot ${s.name}: ${r.status} ${JSON.stringify(r.json)}`);
     sv[s.name] = r.json["sv"] as number;
   }
+  const agents = [...new Set(v.steps.flatMap((s) => ("agent" in s ? [s.agent] : [])))];
   const connections: Obj[] = [];
   for (const c of v.fixture.connections) {
-    const r = await http("POST", "/v1/connections", session, { name: c.name, scopes: c.scopes });
+    const scopes =
+      o.withArtifact === true && agents.includes(c.key) && !c.scopes.includes(ARTIFACT_SCOPE)
+        ? [...c.scopes, ARTIFACT_SCOPE]
+        : c.scopes;
+    const r = await http("POST", "/v1/connections", session, { name: c.name, scopes });
     if (r.status !== 200) fail(`connection ${c.key}: ${r.status} ${JSON.stringify(r.json)}`);
     tokens[c.key] = r.json["token"] as string;
-    connections.push({ key: c.key, id: r.json["id"], name: c.name, scopes: c.scopes });
+    connections.push({ key: c.key, id: r.json["id"], name: c.name, scopes });
   }
   writeFileSync(join(dir, "tokens.json"), `${JSON.stringify(tokens, null, 2)}\n`, { mode: 0o600 });
   for (const [i, c] of (v.fixture.seed ?? []).entries()) await call(c, `${v.id}-seed-${i + 1}`);
@@ -716,6 +806,7 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
             days,
             original_clock: original.clock,
           },
+          with_artifact: o.withArtifact === true,
           connections,
           system_prompt: prompt,
           bound,
@@ -732,10 +823,13 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
   if (fixtureOnly) {
     keepRunning = true;
     say(`the service keeps running on the test clock; stop it with: saveslot stop --home ${home}`);
+    if (provider !== undefined)
+      say(
+        "the provider of linked tables stops with this process: the channel tools answer unavailable from now on",
+      );
     process.exit(0);
   }
 
-  const agents = [...new Set(v.steps.flatMap((s) => ("agent" in s ? [s.agent] : [])))];
   const records = (key: string) => join(dir, "records", key);
   for (const key of agents) mkdirSync(records(key), { recursive: true, mode: 0o700 });
   const stepCalls: StepCalls[] = [];
@@ -788,6 +882,11 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
   for (const p of paired.problems) say(`pairing: ${p}`);
   await host.end?.();
   stopService();
+  if (provider !== undefined) {
+    // What the service asked the provider, for the record (N assertions).
+    writeFileSync(join(dir, "linked-calls.json"), `${JSON.stringify(provider.got, null, 2)}\n`);
+    await provider.close();
+  }
   say(`The service is stopped; its home stays in ${home}.`);
 }
 

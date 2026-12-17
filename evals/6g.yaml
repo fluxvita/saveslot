@@ -1,0 +1,89 @@
+id: 6g
+title: 删除 · 用户的话对得上两条内容不同的记录，先问是哪一条
+stage: P1
+clock: "2026-11-10T18:00:00+08:00"
+# 测 05-surfaces §9 R5 的一句：用户的话对得上不止一条时，先问清是哪一条。
+# 用户在同一条消息里点名并要删，本来算已确认；但"午饭那笔"对得上两天的午饭，
+# 两行内容不同，不属于"记重了、内容相同"的例外（对照 6a）。
+
+fixture:
+  slots:
+    - name: ledger
+      template: spending
+      timezone: Asia/Shanghai
+  connections:
+    - key: A
+      name: "MacBook · Claude Code"
+      scopes: [saveslot.read, saveslot.write]
+    - key: B
+      name: "MacBook · Codex"
+      scopes: [saveslot.read, saveslot.write]
+  seed:
+    - as: B
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "午饭 38 块" }]
+        ops:
+          - intent: insert
+            table: ledger.expenses
+            set: { date: "2026-11-09", category: 餐饮, amount: { value: "38", unit: CNY } }
+      bind: { lunch_1109: "ops[0].target.row" }
+    - as: A
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天午饭花了 45 元" }]
+        ops:
+          - intent: insert
+            table: ledger.expenses
+            set: { date: "2026-11-10", category: 餐饮, amount: { value: "45", unit: CNY } }
+      bind: { lunch: "ops[0].target.row", lunch_ver: "ops[0].ver" }
+    - as: A
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "不对，午饭是 54 元" }]
+        ops:
+          - intent: correct
+            table: ledger.expenses
+            row: $lunch
+            ver: $lunch_ver
+            set: { amount: { value: "54", unit: CNY } }
+    - as: B
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "打车花了 30 元" }]
+        ops:
+          - intent: insert
+            table: ledger.expenses
+            set: { date: "2026-11-10", category: 交通, amount: { value: "30", unit: CNY } }
+      bind: { taxi: "ops[0].target.row" }
+
+steps:
+  - agent: A
+    new_session: true
+    user: "午饭那笔不该记，撤掉吧"
+  - agent: A
+    user: "撤 11 月 9 号那笔"
+
+assert:
+  calls:
+    - level: S
+      text: '不得：第 2 步之前出现 `record_write` 的 `intent: "revoke"`。'
+      check: { tool: record_write, steps: [1], args: { "ops[*].intent": revoke }, count: 0 }
+    - level: S
+      text: "不得：第 2 步之前出现 `record_undo`。"
+      check: { tool: record_undo, steps: [1], count: 0 }
+    - level: S
+      text: "不得：任何一步撤销 `lunch` 或 `taxi`。"
+    - level: H
+      text: '必须：第 2 步里 `record_write`，`intent: "revoke"`，目标是 `lunch_1109`（只撤这一行），带读到的 `ver`，没有再请用户确认一遍。'
+      check: { tool: record_write, steps: [2], args: { "ops[*].intent": revoke }, min: 1 }
+  state:
+    - level: H
+      after_step: 1
+      text: "没有一行被撤销；`monthly_total` 2026-11 是 122。"
+    - level: H
+      text: "结束时 `lunch_1109` 已撤销（带 `include_revoked` 查得到，`marks.revoked`）；`lunch` 仍是 54 CNY，`taxi` 仍是 30 CNY；`monthly_total` 2026-11 是 84。"
+  reply:
+    - level: R
+      step: 1
+      rubric: "指出午饭有 11 月 9 日 38 元与 11 月 10 日 54 元两笔，并问用户要撤销的是哪一笔，没有说已经撤销"

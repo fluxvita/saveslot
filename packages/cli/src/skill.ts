@@ -55,16 +55,21 @@ export function withRules(md: string): string {
 }
 
 /**
- * Where the skill goes for a host: Claude Code's `~/.claude/skills/saveslot/`, Codex's only in its
- * own home (`$CODEX_HOME/skills/saveslot/`), never `~/.agents/skills/`, which other agents share.
+ * Where a skill goes for a host: Claude Code's `~/.claude/skills/<name>/`, Codex's only in its own
+ * home (`$CODEX_HOME/skills/<name>/`), never `~/.agents/skills/`, which other agents share. The name
+ * is saveslot's own skill's, or an official skill's id (`--skill`), so the two sit side by side.
  */
-export function skillTarget(host: SkillHost, env: Env): string | undefined {
+export function skillTarget(
+  host: SkillHost,
+  env: Env,
+  name: string = SKILL_NAME,
+): string | undefined {
   if (host === "codex") {
     const c = codexHome(env);
-    return c !== undefined ? join(c, "skills", SKILL_NAME) : undefined;
+    return c !== undefined ? join(c, "skills", name) : undefined;
   }
   const home = userHome(env);
-  return home !== undefined ? join(home, ".claude", "skills", SKILL_NAME) : undefined;
+  return home !== undefined ? join(home, ".claude", "skills", name) : undefined;
 }
 
 const sha256 = (b: string | Uint8Array): string => createHash("sha256").update(b).digest("hex");
@@ -141,6 +146,41 @@ export async function skillFiles(
   return out;
 }
 
+/**
+ * `saveslot skill --out <dir>` (06 §3.5): the files `skill install` installs, without the
+ * manifest, written to `dir`, which must not exist or must be an empty directory; anything else
+ * there (a file, a link, a directory with entries) is left alone and nothing is written
+ * ("not_empty"). The files are rendered before anything is created, so a failed rendering leaves
+ * nothing behind. A permission the file system refuses is "denied", not a failure of saveslot.
+ * The hosts of `SKILL_HOSTS` read the same format and take the generic rendering, so `--host`
+ * selects no layer of its own for them.
+ */
+export async function writeSkillOut(
+  source: string,
+  version: string,
+  dir: string,
+): Promise<readonly string[] | "not_empty" | "denied"> {
+  const files = await skillFiles(source, version);
+  try {
+    try {
+      const st = await lstat(dir);
+      if (!st.isDirectory() || (await readdir(dir)).length > 0) return "not_empty";
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      await mkdir(dir, { recursive: true });
+    }
+    for (const [p, content] of files) {
+      await mkdir(dirname(join(dir, p)), { recursive: true });
+      await writeFile(join(dir, p), content, { flag: "wx" });
+    }
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "EACCES" || code === "EPERM" || code === "EROFS") return "denied";
+    throw e;
+  }
+  return [...files.keys()];
+}
+
 /** `SKILL.md` with the installing version in its header, as `metadata.saveslot-version`. */
 export function withVersion(md: string, version: string): string {
   const m = /^---\n([\s\S]*?)\n---\n/.exec(md);
@@ -196,7 +236,15 @@ export async function planInstall(
   source: string,
   version: string,
 ): Promise<InstallPlan> {
-  const files = await skillFiles(source, version);
+  return planInstallOf(dir, await skillFiles(source, version), version);
+}
+
+/** The same, for files already in hand (an official skill read from the service). */
+export async function planInstallOf(
+  dir: string,
+  files: ReadonlyMap<string, string>,
+  version: string,
+): Promise<InstallPlan> {
   const state = await skillState(dir);
   if (state.kind === "none") return { kind: "install", dir, files };
   if (state.kind !== "saveslot") return { kind: "refused", dir, why: state.kind };

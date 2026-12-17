@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type AnchorStore,
+  cancelDeletion,
   confirmDeletion,
   createOpsContext,
   createTenant,
@@ -93,6 +94,11 @@ const deleteSaid = async (text: string, by = U): Promise<Any> => {
   const { binding } = await previewDeletion(s.store, { sources: [await sourceId(text)] });
   return confirmDeletion(s.store, anchor, ctx(by), { binding, handle: `dc_${++handles}` });
 };
+const cancel = (id: string) =>
+  cancelDeletion(s.store, anchor, ctx(), {
+    id,
+    request: { content: JSON.stringify({ id, decision: "cancel" }) },
+  });
 const execute = (id: string) =>
   executeDeletion(s.store, anchor, { tenant: TENANT as never, id, now: now() });
 
@@ -1468,6 +1474,118 @@ describe("a write that missed a deletion carried out: what the refusal names, an
       const [before, after] = await twice(build, probe);
       expect(before).toEqual({ ops: [{ fields: { amount: "candidate" } }] });
       expect(after).toEqual({ error: "internal", reason: "not_implemented" });
+    },
+    T,
+  );
+
+  it(
+    "refused: the deletions named are every one listing the row after the version seen, one that changed nothing included",
+    async () => {
+      // #7 a lunch, 12 (S0); #10 the amount 15 (S1); #13 the amount 15 again, its evidence pointed
+      // at (S2): a corroboration; #16 the place, the park (S3). D1 deletes S1: #13 gives the 15
+      // now, the row's outcome `sources_changed` (the case above). D2 deletes S3, the place gone,
+      // and is carried out. A
+      // write with #7's version missed both: refused (07-scope-v1 §3.4), naming D1 and D2 by their
+      // operation numbers (04-contract-types `deletions`: one list for every case of the refusal),
+      // not only the deletion that changed the row.
+      await fresh();
+      const r7 = await w(
+        [{ intent: "insert", table: "lunches", set: { amount: "12" } }],
+        "a lunch, said by S0",
+      );
+      const row = r7.ops[0].target.row as string;
+      const r10 = await w(
+        [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { amount: "15" } }],
+        "it cost 15, said by S1",
+      );
+      await w(
+        [
+          {
+            intent: "update",
+            table: "lunches",
+            row,
+            ver: r10.ops[0].ver,
+            set: { amount: "15" },
+            evidence_by_field: { amount: [0] },
+          },
+        ],
+        "15 indeed, said by S2",
+      );
+      await w(
+        [{ intent: "update", table: "lunches", row, ver: r10.ops[0].ver, set: { place: "park" } }],
+        "at the park, said by S3",
+      );
+      const d1 = await deleteSaid("it cost 15, said by S1");
+      const outcome = await rows(
+        `SELECT body FROM log_content WHERE seq = $1 AND path LIKE 'results/%/target'`,
+        [d1.seq],
+      );
+      expect(outcome.map((x) => JSON.parse(String(x["body"])).outcome)).toEqual([
+        "sources_changed",
+      ]);
+      const d2 = await deleteSaid("at the park, said by S3");
+      await execute(d2.deletion.id);
+      const e = await w(
+        [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { amount: "20" } }],
+        "20",
+      ).then(
+        () => undefined,
+        (x: Any) => x,
+      );
+      expect({ code: e?.code, detail: e?.detail }).toEqual({
+        code: "internal",
+        detail: {
+          reason: "not_implemented",
+          kind: "executed_deletion_on_row",
+          param: "ops/0/ver",
+          deletions: [d1.deletion.id, d2.deletion.id],
+        },
+      });
+    },
+    T,
+  );
+
+  it(
+    "refused: a deletion cancelled after the version seen is named too, by its first event",
+    async () => {
+      // #7 a lunch, 12 (S0); #10 the amount 15 (S1); #13 the place, the park (S2). D1 deletes S1
+      // and is cancelled; D2 deletes S2 and is carried out. A write with #7's version missed D1's
+      // confirmation and cancellation, both listing the row, and D2: refused, naming D1 then D2
+      // (04-contract-types `deletions`: a confirmation or a cancellation after the version seen).
+      await fresh();
+      const r7 = await w(
+        [{ intent: "insert", table: "lunches", set: { amount: "12" } }],
+        "a lunch, said by S0",
+      );
+      const row = r7.ops[0].target.row as string;
+      await w(
+        [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { amount: "15" } }],
+        "it cost 15, said by S1",
+      );
+      await w(
+        [{ intent: "update", table: "lunches", row, set: { place: "park" } }],
+        "at the park, said by S2",
+      );
+      const d1 = await deleteSaid("it cost 15, said by S1");
+      await cancel(d1.deletion.id);
+      const d2 = await deleteSaid("at the park, said by S2");
+      await execute(d2.deletion.id);
+      const e = await w(
+        [{ intent: "update", table: "lunches", row, ver: r7.ops[0].ver, set: { amount: "20" } }],
+        "20",
+      ).then(
+        () => undefined,
+        (x: Any) => x,
+      );
+      expect({ code: e?.code, detail: e?.detail }).toEqual({
+        code: "internal",
+        detail: {
+          reason: "not_implemented",
+          kind: "executed_deletion_on_row",
+          param: "ops/0/ver",
+          deletions: [d1.deletion.id, d2.deletion.id],
+        },
+      });
     },
     T,
   );

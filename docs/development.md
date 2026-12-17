@@ -286,7 +286,7 @@ Test data in this repository is fictional, so test output is normally safe to sh
 - internal host names and addresses;
 - any real personal data, if you ran the code against data of your own.
 
-Report a suspected security problem privately, as [`SECURITY.md`](../SECURITY.md) describes, not in a public issue.
+Report a suspected security problem privately, as [`SECURITY.md`](../.github/SECURITY.md) describes, not in a public issue.
 
 ## Submit the change
 

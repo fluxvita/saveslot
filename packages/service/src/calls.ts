@@ -46,6 +46,7 @@ export const OPERATIONS = {
   query: { scope: "saveslot.read", paged: true },
   history: { scope: "saveslot.read", paged: true },
   sql: { scope: "saveslot.read", paged: true },
+  lookup: { scope: "saveslot.read" },
   pending: { scope: "saveslot.read", paged: true },
   // A management operation that any credential with saveslot.read may call (04-contract «policy.get»).
   "policy.get": { scope: "saveslot.read", management: true },

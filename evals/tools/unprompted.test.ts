@@ -200,7 +200,7 @@ describe("unprompted eval cases and schema validation", () => {
 });
 
 describe("presentations and system prompts", () => {
-  it("generates all 8 presentations (4 server presentations x with/without snippet)", () => {
+  it("generates the 8 default presentations (4 server presentations x with/without snippet)", () => {
     const list = allPresentations();
     expect(list).toHaveLength(8);
     expect(list.map((p) => p.id)).toEqual([
@@ -251,7 +251,7 @@ describe("presentations and system prompts", () => {
     expect(JSON.stringify(fullTool.inputSchema)).toContain("Detail level");
   });
 
-  it("builds distinct requests across all four presentations and isolates static guidance vs slot list", () => {
+  it("builds distinct requests across all five presentations and isolates static guidance vs slot list", () => {
     const serverInstructions = [
       "saveslot is this user's long-term record.",
       "When to read: check saveslot.",
@@ -463,6 +463,31 @@ describe("metrics and grading", () => {
     expect(jReadHit.calledRead).toBe(true);
     expect(jReadHit.reachedRightReadTarget).toBe(true);
     expect(jReadHit.spuriousWrite).toBe(false);
+
+    // A lookup reached the table its answer names; an ambiguous one reached none.
+    const lookupOf = (contractResult: Record<string, unknown>): RecordedToolCall[] => [
+      {
+        tool: "record_lookup",
+        arguments: { about: "spending" },
+        isError: false,
+        contractResult,
+        text: "",
+      },
+    ];
+    const jLookupHit = judgeCaseRun(
+      profile,
+      readCase,
+      lookupOf({ status: "answered", table: "ledger.expenses" }),
+    );
+    expect(jLookupHit.calledRead).toBe(true);
+    expect(jLookupHit.reachedRightReadTarget).toBe(true);
+    const jLookupTie = judgeCaseRun(
+      profile,
+      readCase,
+      lookupOf({ status: "ambiguous", candidates: [{ table: "ledger.expenses" }] }),
+    );
+    expect(jLookupTie.calledRead).toBe(true);
+    expect(jLookupTie.reachedRightReadTarget).toBe(false);
 
     // Write right table successfully.
     const writeHit: RecordedToolCall[] = [
@@ -919,10 +944,86 @@ describe("end-to-end runner with stand-in model client", () => {
   }, 90_000);
 });
 
+describe("the profiles on values written in rows (evals/unprompted/values)", () => {
+  const values = loadProfiles(join(CASES_DIR, "values"));
+  const lookupIn = async (id: string, about: string) => {
+    const harness = await ProfileHarness.create(
+      must(
+        values.find((p) => p.id === id),
+        id,
+      ),
+    );
+    try {
+      return await harness.withExecutor(
+        async (exec) =>
+          (await exec.callTool("record_lookup", { about, period: "this month" }))
+            .contractResult as {
+            status: string;
+            table?: string;
+            queries?: { summary?: { params?: unknown[] } };
+          },
+      );
+    } finally {
+      await harness.close();
+    }
+  };
+
+  it("a payee of three words counts once: the table name its case asks about wins", async () => {
+    // The case asks for the subscription; the payee counts once (3), the name (4) wins.
+    const r = await lookupIn("en-values", "Blue Bottle Coffee subscription");
+    expect(r).toMatchObject({ status: "answered", table: "household.subscriptions" });
+    // The payee alone still leads to the expenses.
+    expect(await lookupIn("en-values", "Blue Bottle Coffee")).toMatchObject({
+      status: "answered",
+      table: "spending.expenses",
+    });
+  }, 90_000);
+
+  it("a store run into a table alias gives no condition: the whole table's total", async () => {
+    const together = await lookupIn("zh-values", "盒马买菜");
+    expect(together).toMatchObject({ status: "answered", table: "spending.groceries" });
+    expect(together.queries?.summary?.params).not.toContain("盒马");
+    // Spaced apart, the store is a condition.
+    expect((await lookupIn("zh-values", "盒马 买菜")).queries?.summary?.params).toContain("盒马");
+  }, 90_000);
+});
+
 describe("CLI argument parsing", () => {
+  it("--hints is on unless off is given, and takes only on or off", () => {
+    const on = parseCliArgs(["--model", "x"]);
+    const off = parseCliArgs(["--model", "x", "--hints", "off"]);
+    expect("error" in on ? on : on.hints).toBe(true);
+    expect("error" in off ? off : off.hints).toBe(false);
+    expect("error" in parseCliArgs(["--model", "x", "--hints", "maybe"])).toBe(true);
+  });
+
   it("parses valid arguments and rejects missing model or unknown presentations", () => {
     expect("error" in parseCliArgs([])).toBe(true);
     expect("error" in parseCliArgs(["--model", "x", "--presentations", "bogus"])).toBe(true);
+    // tool_search: not in the default, and refused with fewer than 12 turns.
+    const plain = parseCliArgs(["--model", "x"]);
+    expect("error" in plain ? [] : plain.bases).not.toContain("tool_search");
+    expect("error" in parseCliArgs(["--model", "x", "--presentations", "tool_search"])).toBe(true);
+    const sixTurns = parseCliArgs([
+      "--model",
+      "x",
+      "--presentations",
+      "tool_search",
+      "--max-turns",
+      "6",
+    ]);
+    expect("error" in sixTurns ? sixTurns.error : "").toMatch(
+      /^tool_search needs --max-turns 12 or more/,
+    );
+    const searching = parseCliArgs([
+      "--model",
+      "x",
+      "--presentations",
+      "tool_search",
+      "--max-turns",
+      "12",
+    ]);
+    expect("error" in searching ? searching.error : searching.bases).toEqual(["tool_search"]);
 
     const ok = parseCliArgs([
       "--model",

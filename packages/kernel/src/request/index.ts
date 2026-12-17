@@ -28,6 +28,8 @@ export {
   decimalText,
   echoName,
   echoPath,
+  // keymatch@1's steps ① and ②, for `read`'s `lookup` (04-contract §10 `lookup` «Words are matched against four things»).
+  foldCase,
   get,
   has,
   instantText,

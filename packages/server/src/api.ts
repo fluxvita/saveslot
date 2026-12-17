@@ -368,6 +368,7 @@ const ROUTES: readonly Route[] = [
   route("POST", "/v1/query", "query", { operation: "query", body: true }),
   route("POST", "/v1/history", "history", { operation: "history", body: true }),
   route("POST", "/v1/sql", "sql", { operation: "sql", body: true }),
+  route("POST", "/v1/lookup", "lookup", { operation: "lookup", body: true }),
   route("GET", "/v1/pending", "pending", { operation: "pending" }),
   route("GET", "/v1/pending/{}", "pending_item", {
     operation: "pending",

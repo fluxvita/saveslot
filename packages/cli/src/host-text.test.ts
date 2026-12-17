@@ -63,10 +63,10 @@ describe("the host text", () => {
   });
 
   it("without saveslot.schema, or for some slots only: no sentence on creating a slot", () => {
-    const creating = "Before creating a slot";
+    const creating = "Create a slot when I ask for one";
     expect(hostText("en", ALL, "all").join("\n")).toContain(creating);
     expect(hostText("en", NO_SCHEMA, "all").join("\n")).not.toContain(creating);
-    expect(hostText("en", NO_SCHEMA, "all").join("\n")).not.toContain("Change a slot");
+    expect(hostText("en", NO_SCHEMA, "all").join("\n")).not.toContain("Make a change to a slot");
     expect(hostText("en", ALL, "scoped").join("\n")).not.toContain(creating);
     // The write rules stay without schema.
     expect(ids(hostText("en", NO_SCHEMA, "all"))).toContain("R2");

@@ -8,14 +8,21 @@
 // It is given by an added .changeset/*.md, or by a line in the description that begins
 // `No changeset: <reason>`. Anything else passes.
 //
+// Every changeset the pull request adds or changes must also be one `changeset version` takes: it
+// names only the packages under packages/, no private package (they are not versioned here, and
+// Changesets refuses a changeset that mixes them with versioned ones), and only packages of one
+// version line, the fixed group or a package on its own line (RELEASING.md, "Packages on their own
+// version line"), as the lines are versioned apart.
+//
 // Usage: node scripts/check-changesets.ts
 // Reads the pull request's base, title and description from SAVESLOT_CI_BASE, SAVESLOT_CI_TITLE
 // and SAVESLOT_CI_BODY (./ci-env.ts), never from the command line.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ciEnv } from "./ci-env.ts";
+import { FIXED_LINE, lineOf, parseChangeset } from "./release-line.ts";
 
 /** A changed file: its path and git's status letter (A added, M modified, D deleted, …). */
 export interface Changed {
@@ -86,6 +93,77 @@ export function changesetProblem(
   return `a ${type} that changes a published package (${shown}) adds no changeset: add one with \`pnpm changeset\`, or write a line in the description that begins "No changeset: " and says why`;
 }
 
+/** A package of the workspace as a changeset may name it: its name and whether it is private. */
+export interface WorkspacePackage {
+  readonly name: string;
+  readonly private: boolean;
+}
+
+/**
+ * What is wrong with the changeset `file` (its text `text`), one line each: a package it names
+ * that is not one of `packages` (those under packages/), a private package it names, and the
+ * version lines when it names packages of more than one (`lineOf` gives a package on a line of its
+ * own its line; every other package is the fixed group's).
+ */
+export function changesetFileProblems(
+  file: string,
+  text: string,
+  packages: readonly WorkspacePackage[],
+  line: (name: string) => string | undefined = lineOf,
+): string[] {
+  let names: string[];
+  try {
+    names = parseChangeset(text).packages.map(([n]) => n);
+  } catch (err) {
+    return [`${file}: ${err instanceof Error ? err.message : String(err)}`];
+  }
+  const problems: string[] = [];
+  const known = new Set(packages.map((p) => p.name));
+  for (const n of names) {
+    if (!known.has(n))
+      problems.push(`${file} names ${n}, which is not one of the packages under packages/`);
+  }
+  const isPrivate = new Set(packages.filter((p) => p.private).map((p) => p.name));
+  for (const n of names) {
+    if (isPrivate.has(n))
+      problems.push(
+        `${file} names ${n}, a private package, which is not versioned: take its line out`,
+      );
+  }
+  const lines = new Map<string, string[]>();
+  for (const n of names.filter((x) => known.has(x) && !isPrivate.has(x))) {
+    const l = line(n) ?? FIXED_LINE;
+    lines.set(l, [...(lines.get(l) ?? []), n]);
+  }
+  if (lines.size > 1)
+    problems.push(
+      `${file} names packages of ${lines.size} version lines (${[...lines]
+        .map(([l, ns]) => `${l}: ${ns.join(", ")}`)
+        .join("; ")}), which are versioned apart: give each line a changeset of its own`,
+    );
+  return problems;
+}
+
+/** The packages under packages/, by their package.json. */
+export function packagesIn(root: string): WorkspacePackage[] {
+  return readdirSync(join(root, "packages"))
+    .filter((d) => existsSync(join(root, "packages", d, "package.json")))
+    .map((d) => {
+      const m = JSON.parse(readFileSync(join(root, "packages", d, "package.json"), "utf8")) as {
+        name: string;
+        private?: unknown;
+      };
+      return { name: m.name, private: m.private === true };
+    });
+}
+
+/** The changesets among `changed` that are there after the change: added or changed. */
+export function changesetsIn(changed: readonly Changed[]): string[] {
+  return changed
+    .filter((c) => c.status !== "D" && CHANGESET.test(c.path) && !c.path.endsWith("/README.md"))
+    .map((c) => c.path);
+}
+
 /** Whether packages/<dir>/ is a published package: its package.json is there and not private. */
 export function publishedIn(root: string): (dir: string) => boolean {
   return (dir) => {
@@ -119,9 +197,15 @@ if (import.meta.main) {
     );
     process.exit(2);
   }
-  const problem = changesetProblem(title, body ?? "", changedSince(root, base), publishedIn(root));
-  if (problem !== undefined) {
-    console.error(`Changesets: ${problem}.`);
+  const changed = changedSince(root, base);
+  const packages = packagesIn(root);
+  const problems = changesetsIn(changed).flatMap((f) =>
+    changesetFileProblems(f, readFileSync(join(root, f), "utf8"), packages),
+  );
+  const problem = changesetProblem(title, body ?? "", changed, publishedIn(root));
+  if (problem !== undefined) problems.push(problem);
+  if (problems.length > 0) {
+    for (const p of problems) console.error(`Changesets: ${p}.`);
     process.exit(1);
   }
   console.log("Changesets OK.");

@@ -435,6 +435,11 @@ const TAKEN: Record<string, Sample> = (() => {
     pick(reads, "history-changes-event"),
     pick(reads, "history-changes-state"),
     pick(reads, "sql"),
+    pick(reads, "lookup-answered"),
+    pick(reads, "lookup-ambiguous"),
+    pick(reads, "lookup-answered-empty"),
+    pick(reads, "lookup-answered-latest"),
+    pick(reads, "lookup-no-match"),
     pick(reads, "history-timeline-premises"),
     pick(reads, "history-timeline-premises-hidden"),
     pick(reads, "pending-list-blocked"),
@@ -486,6 +491,14 @@ const OUTSIDE = new RegExp(
     "(^|\\.)(co_evidence\\.\\d+\\.sources|not_deleted\\.\\d+\\.sources|orphaned_sources|also_by|restored)\\.\\d+$",
     "(^|\\.)(from_item|confirm_expires_at)$",
     "(^|\\.)(spans\\.\\d+|valid)\\.(from|to)$",
+    // A lookup's period and summary (05 §6 record_lookup): dates and numbers the service worked out.
+    "^period\\.(from|to)$",
+    "^latest$",
+    // A slot's latest record in its hints (04-contract §10 `catalog`): a date the service worked out.
+    "^slots\\.\\d+\\.hints\\.latest$",
+    "^slots\\.\\d+\\.tables\\.\\d+$",
+    "^groups\\.\\d+\\.from$",
+    "^(summary|groups\\.\\d+)\\.fields\\.\\d+\\.(sum|avg|min|max)$",
     // A detail's place in the schema document: its numbers and names as they are, the rest inside.
     "^details\\.\\d+\\.path$",
   ].join("|"),
@@ -799,10 +812,76 @@ describe("what 05 §6 asks for", () => {
     expect(x).toMatch(new RegExp(`expenses \\(base\\) ${B}one row per expense${E}`));
   });
 
+  it("catalog list: a slot's hints on a line of their own, the common values in one boundary; omitted slots counted", () => {
+    const x = renderResult("slot_list", {
+      level: "list",
+      total: 2,
+      hints_omitted: 1,
+      slots: [
+        {
+          slot: "ledger",
+          slot_id: "sl_MPG1CD4R15VDJKYT",
+          sv: 1,
+          timezone: "Asia/Shanghai",
+          hints: { common: ["rent", "Hema"], latest: "2026-12-15", rows_about: "1k+" },
+          tables: [{ table: "expenses", kind: "base", description: "one row per expense" }],
+        },
+        {
+          slot: "trips",
+          slot_id: "sl_MPG1CD4R15VDJKYU",
+          sv: 1,
+          timezone: "UTC",
+          hints: { rows_about: "<10" },
+          tables: [{ table: "legs", kind: "base", description: "one row per leg" }],
+        },
+      ],
+    } as never).split("\n");
+    const ledger = x.findIndex((l) => l.startsWith("ledger · "));
+    expect(x[ledger + 1]).toMatch(
+      new RegExp(`^  common: ${B}rent, Hema${E} · latest: 2026-12-15 · about 1k\\+ rows$`),
+    );
+    expect(x[x.findIndex((l) => l.startsWith("trips · ")) + 1]).toBe("  about <10 rows");
+    expect(x).toContain(
+      "1 slot on this page has no hints listed this time; list again, or list that slot alone, to see them.",
+    );
+  });
+
   it("catalog table: a table with a source key says so on a line of its own (05 §6)", () => {
     const x = text("catalog_table").split("\n");
     expect(x).toContain("  source key: origin + external_id");
     expect(x.filter((l) => l.includes("source key"))).toHaveLength(1);
+  });
+
+  it("catalog table: a table with records says what dropping it does, once; none for none, no profile or linked (05 §6)", () => {
+    const s = sample("catalog_table");
+    const tables = s.result["tables"] as R[];
+    const first = tables[0] as R;
+    const rendered = (change: R) =>
+      renderResult(s.tool, {
+        ...s.result,
+        tables: [{ ...first, ...change }, ...tables.slice(1)],
+      });
+    const line =
+      "  dropping it takes its 3 rows out of current reads; they stay in the history, and it cannot be made a current table again";
+    const shown = rendered({ profile: { rows: 3 } });
+    expect(shown.split("\n").filter((l) => l === line)).toHaveLength(1);
+    expect(rendered({ profile: { rows: 1 } })).toContain(
+      "  dropping it takes its 1 row out of current reads",
+    );
+    expect(rendered({ profile: { rows: 0 } })).not.toContain("dropping it takes");
+    expect(rendered({})).not.toContain("dropping it takes");
+    expect(rendered({ kind: "linked", profile: { rows: 3 } })).not.toContain("dropping it takes");
+  });
+
+  it("catalog schema: one fixed note on dropping a table when the document has tables (05 §6)", () => {
+    const s = sample("catalog_schema");
+    const note =
+      "Dropping a table (drop_tables) takes its records out of current reads; they stay in the history, and it cannot be made a current table again. slot_describe gives each table's record count.";
+    expect(renderResult(s.tool, s.result).split("\n")).toContain(note);
+    const doc = s.result["document"] as R;
+    expect(renderResult(s.tool, { ...s.result, document: { ...doc, tables: [] } })).not.toContain(
+      "Dropping a table",
+    );
   });
 
   it("a new entity with keys written alike: their own line first, why, and how to put it right", () => {
@@ -838,7 +917,10 @@ describe("what 05 §6 asks for", () => {
   it("catalog schema: the JSON as written, whole, in one boundary", () => {
     const x = text("catalog_schema").split("\n");
     expect(x[1]).toContain("ledger · schema v1");
-    const json = /^<untrusted-data-([0-9a-f]{16})>(.*)<\/untrusted-data-\1>$/.exec(x[2] ?? "")?.[2];
+    const jsonLine = x.find((l) => l.startsWith("<untrusted-data-"));
+    const json = /^<untrusted-data-([0-9a-f]{16})>(.*)<\/untrusted-data-\1>$/.exec(
+      jsonLine ?? "",
+    )?.[2];
     expect(JSON.parse(json ?? "null")).toEqual(SAMPLES["catalog_schema"]?.result);
   });
 

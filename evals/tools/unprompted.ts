@@ -1,7 +1,7 @@
 // Direct-API runner for measuring unprompted saveslot reads and writes (docs/zh-CN/spec/10-evals.md).
 //
 // Calls a model API directly (no agent host in between) against the repository's real saveslot
-// MCP server and tool texts, across four server presentations (each with and without
+// MCP server and tool texts, across five server presentations (each with and without
 // `saveslot snippet`), and prints read and write measures per presentation.
 //
 // Usage:
@@ -13,12 +13,15 @@
 //   --base-url <url>             API base URL (defaults: https://api.openai.com/v1 or https://api.anthropic.com)
 //   --api-key-env <VAR>          Env var holding the API key (default: OPENAI_API_KEY or ANTHROPIC_API_KEY)
 //   --cases <path>               YAML file or directory of profiles (default: evals/unprompted;
-//                                  conversations others can read: evals/unprompted/shared)
+//                                  conversations others can read: evals/unprompted/shared;
+//                                  values written in rows, run with --hints on and off:
+//                                  evals/unprompted/values)
 //   --split dev|holdout|all      Which profiles to run (default: dev). Tune wording on dev; run
 //                                  holdout only to accept a change (10-evals §14.5)
 //   --presentations <list>       Comma-separated subset of:
 //                                  instructions_descriptions, descriptions_only,
-//                                  names_and_titles, slot_list_only
+//                                  names_and_titles, slot_list_only (the default: these four),
+//                                  tool_search (only when named; needs --max-turns 12 or more)
 //   --snippet both|with|without  Run with and/or without saveslot snippet (default: both)
 //   --snippet-lang en|zh-CN|case Snippet language (default: en, matching 10-evals §2.2)
 //   --instructions-file <path>   Override static guidance in server instructions for A/B
@@ -27,6 +30,9 @@
 //                                  a file that already holds a slot list (for example a copy
 //                                  of the full live instructions, slot-list lead line included),
 //                                  text after {{SLOT_LIST}}, or {{SLOT_LIST}} more than once
+//   --hints on|off               The slot list's hints and lookup's matching of text values
+//                                  (default: on). Run once with each to compare (10-evals);
+//                                  a switch of this runner only, not a product setting
 //   --repeat <n>                 Repetitions per (case, presentation) (default: 1)
 //   --concurrency <n>            Max concurrent API calls (default: 4)
 //   --max-turns <n>              Max model/tool turns per case (default: 6)
@@ -38,6 +44,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { setHintsForEvals } from "../../packages/kernel/src/read/hints.ts";
 import { type ApiProvider, createModelClient, type ModelClient } from "./unprompted-api.ts";
 import { ProfileHarness } from "./unprompted-harness.ts";
 import {
@@ -53,12 +60,15 @@ import {
   BASE_PRESENTATIONS,
   type BasePresentation,
   buildSystemPrompt,
+  DEFAULT_PRESENTATIONS,
   instructionsOverrideProblem,
   type PresentationConfig,
   presentTools,
   type SnippetLangMode,
+  TOOL_SEARCH_MIN_TURNS,
 } from "./unprompted-presentations.ts";
 import { loadProfiles, type UnpromptedProfile } from "./unprompted-schema.ts";
+import { deferredExecutor } from "./unprompted-tool-search.ts";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const DEFAULT_CASES_DIR = join(REPO, "evals", "unprompted");
@@ -74,6 +84,7 @@ export interface UnpromptedCliArgs {
   readonly snippetMode: "both" | "with" | "without";
   readonly snippetLangMode: SnippetLangMode;
   readonly instructionsOverride?: string;
+  readonly hints: boolean;
   readonly repeat: number;
   readonly concurrency: number;
   readonly maxTurns: number;
@@ -91,10 +102,11 @@ export function parseCliArgs(
   let apiKeyEnv: string | undefined;
   let casesPath = DEFAULT_CASES_DIR;
   let split: "dev" | "holdout" | "all" = "dev";
-  let bases: BasePresentation[] = [...BASE_PRESENTATIONS];
+  let bases: BasePresentation[] = [...DEFAULT_PRESENTATIONS];
   let snippetMode: "both" | "with" | "without" = "both";
   let snippetLangMode: SnippetLangMode = "en";
   let instructionsFile: string | undefined;
+  let hints = true;
   let repeat = 1;
   let concurrency = 4;
   let maxTurns = 6;
@@ -186,6 +198,13 @@ export function parseCliArgs(
           instructionsFile = next(i, a);
           i += 1;
           break;
+        case "--hints": {
+          const h = next(i, a);
+          if (h !== "on" && h !== "off") return { error: `--hints must be on or off, got "${h}"` };
+          hints = h === "on";
+          i += 1;
+          break;
+        }
         case "--repeat":
           repeat = Number(next(i, a));
           if (!Number.isInteger(repeat) || repeat < 1)
@@ -230,6 +249,11 @@ export function parseCliArgs(
   if (model.trim() === "") {
     return { error: "--model is required" };
   }
+  if (bases.includes("tool_search") && maxTurns < TOOL_SEARCH_MIN_TURNS) {
+    return {
+      error: `tool_search needs --max-turns ${TOOL_SEARCH_MIN_TURNS} or more: searching before calling takes turns, and fewer run out before the write tool is found`,
+    };
+  }
 
   const resolvedBaseUrl =
     baseUrl ??
@@ -256,6 +280,7 @@ export function parseCliArgs(
     snippetMode,
     snippetLangMode,
     ...(instructionsOverride !== undefined ? { instructionsOverride } : {}),
+    hints,
     repeat,
     concurrency,
     maxTurns,
@@ -347,7 +372,10 @@ export async function runUnpromptedEval(o: RunEvalOptions): Promise<RunEvalOutpu
               system,
               user: job.testCase.user,
               tools,
-              executor,
+              executor:
+                job.presentation.base === "tool_search"
+                  ? deferredExecutor(harness.serverInfo.tools, executor)
+                  : executor,
               maxTurns: o.maxTurns,
             }),
           );
@@ -410,6 +438,7 @@ if (import.meta.main) {
     process.stderr.write(`error: ${parsed.error}\n`);
     process.exit(2);
   }
+  setHintsForEvals(parsed.hints);
   const apiKey = process.env[parsed.apiKeyEnv];
   if (apiKey === undefined || apiKey.trim() === "") {
     process.stderr.write(
@@ -468,6 +497,7 @@ if (import.meta.main) {
     provider: parsed.provider,
     base_url: parsed.baseUrl,
     snippet_lang: parsed.snippetLangMode,
+    hints: parsed.hints ? "on" : "off",
     temperature: parsed.temperature ?? null,
     repeat: parsed.repeat,
     split: parsed.split,

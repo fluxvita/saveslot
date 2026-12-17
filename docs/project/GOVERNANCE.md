@@ -1,6 +1,6 @@
 # Governance
 
-saveslot is developed by FluxVita Corporation in the open, under [Apache-2.0](LICENSE). This page says who decides
+saveslot is developed by FluxVita Corporation in the open, under [Apache-2.0](../../LICENSE). This page says who decides
 what, and how someone takes part in deciding.
 
 ## Roles
@@ -14,7 +14,7 @@ what, and how someone takes part in deciding.
 
 - **Ordinary changes** (fixes, features within the spec, docs, tests) are decided in the pull request.
   One maintainer's approval, every review thread resolved and every check passing are enough
-  ([`CONTRIBUTING.md`](CONTRIBUTING.md)). A maintainer does not approve their own pull request.
+  ([`CONTRIBUTING.md`](../../CONTRIBUTING.md)). A maintainer does not approve their own pull request.
 - **Changes to the spec** (`docs/zh-CN/spec/` and `docs/spec/`) are reviewed like code, in the same pull request as the
   behaviour they change.
 - **Incompatible changes** to the event format, the kernel invariants or the operation contract start with
@@ -35,7 +35,7 @@ asks to step down, is moved to the emeritus list in `MAINTAINERS.md`.
 
 ## Conduct
 
-Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md). Reports go to
+Everyone taking part follows the [Code of Conduct](../../.github/CODE_OF_CONDUCT.md). Reports go to
 [opensource@saveslot.ai](mailto:opensource@saveslot.ai) and are handled by the maintainers.
 
 ## Changing this document

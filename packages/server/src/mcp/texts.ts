@@ -20,6 +20,8 @@ import {
   AGENT_RULES,
   type Description,
   FIELD_TYPES,
+  GLOSSARY_CURSOR,
+  GLOSSARY_TASK,
   type Text,
   TOOL_DESCRIPTIONS,
 } from "@fluxvita/saveslot-contract";
@@ -75,17 +77,33 @@ export const IDEMPOTENCY_KEY: Text = [
   "Normally not given (same content, same write); a new one for a record that really happened again.",
 ];
 
+/**
+ * A parameter of another tool that is the same as one of `tool`'s: said in full on `tool`, and
+ * here only as a pointer to it when `tool` is listed too (05 §9: a shape shared by several tools
+ * is written in full in one place).
+ */
+const sameAs = (tool: ToolName, full: Text): Text => [
+  { text: `As in ${tool}.`, needs: tool },
+  ...full.map((p) => (typeof p === "string" ? { text: p, without: tool } : p)),
+];
+
+/** `idempotency_key` of the write tools other than record_write, which says it in full. */
+export const IDEMPOTENCY_SAME: Text = sameAs("record_write", IDEMPOTENCY_KEY);
+
 /** `idempotency_key` of `slot_create` and `slot_change`: what a repeat of a draft gives. */
 export const DRAFT_IDEMPOTENCY_KEY: Text = [
   "Normally not given (the same document again in this task: the first receipt); reused with another document: refused.",
 ];
+
+/** `sv` of the writes: the schema version read. */
+export const SV: Text = ["The `sv` read; if left out, your last read's under this task."];
 
 /** `idempotency_key` of the Artifact writes: the same request again gives the first receipt. */
 export const ARTIFACT_IDEMPOTENCY_KEY: Text = ["Normally not given."];
 
 /** `evidence` of the tools other than record_write, which says it in full. */
 export const EVIDENCE_SAME: Text = [
-  { text: "As `evidence` of record_write.", needs: "record_write" },
+  { text: "As in record_write.", needs: "record_write" },
   {
     text: 'The user\'s words as `{kind: "user_message", text}`, as said.',
     without: "record_write",
@@ -94,7 +112,7 @@ export const EVIDENCE_SAME: Text = [
 
 /** A row or entity of a table, as the history and undo tools take them. */
 const TARGET = {
-  row: ["`r_…`, or `entity` / `entity_key`."],
+  row: ["`r_…`; on state tables `entity` / `entity_key`."],
   entity: ["`e_…`."],
   // Said by `row`; the example is record_write's.
   entity_key: [],
@@ -107,7 +125,7 @@ const TABLE: Text = ["`slot.table`, or the bare name if no other slot has it."];
 
 export const TOOL_TEXTS = {
   slot_list: {
-    title: "See what this user keeps records of (start here)",
+    title: "See what this user keeps records of",
     description: TOOL_DESCRIPTIONS.slot_list,
     params: {
       slot: ["Only this slot."],
@@ -133,29 +151,44 @@ export const TOOL_TEXTS = {
       task: TASK,
     },
   },
+  record_lookup: {
+    title: "Answer from this user's records (start here)",
+    description: TOOL_DESCRIPTIONS.record_lookup,
+    params: {
+      about: ["The user's few words (not a question, no period), or `slot.table`."],
+      period: [
+        "`today`, `yesterday`, `this|last week|month|year`, `last N days|weeks|months`, `YYYY`, `YYYY-MM`, `YYYY-MM-DD`, `YYYY-MM-DD..YYYY-MM-DD`; in the slot's zone, weeks from Monday. None: all",
+        { text: "(a linked table: its default window)", needs: "channel_list" },
+        ".",
+      ],
+      group_by: ["Groups besides the summary; event tables only."],
+      rows: ["Latest rows; default 5, 0: summary only."],
+      task: TASK,
+    },
+  },
   record_read: {
-    title: "Look up this user's records",
+    title: "Read this user's records row by row",
     description: TOOL_DESCRIPTIONS.record_read,
     params: {
       table: [...TABLE, "One table", { text: "(joins: record_sql)", needs: "record_sql" }, "."],
       where: [
-        'All must hold: `{field, op, value}`, `op` = != < <= > >= in contains is_null; a unit as `{value, unit}`; "or" by `in`',
+        'All must hold: `{field, op, value}`, `op` always given: = != < <= > >= in contains is_null; a unit as `{value, unit}`; "or" by `in`',
         { text: "or record_sql", needs: "record_sql" },
         ".",
       ],
       order: ["`[{field, dir: asc|desc}]`; default by kind (event tables latest first)."],
       fields: ["Only these."],
       valid_at: [
-        'State tables: a day or moment of business time, not "what was recorded then"',
-        { text: "(history_as_of)", needs: "history_as_of" },
-        ". Not with `valid_from`.",
+        'State tables: a day or moment of business time, not "what was recorded then". Not with `valid_from`.',
       ],
       valid_from: [
         "Business time from (included): a state table's overlapping segments, an event table's happenings.",
       ],
       valid_to: ["Its end, excluded; open if not given."],
-      clip: ["`true` cuts segments at the ends."],
-      coalesce: ["`false`: every boundary; by default equal neighbours merge."],
+      clip: ["Only with `valid_from`, on a state table: `true` cuts segments at the ends."],
+      coalesce: [
+        "Only with `valid_from`, on a state table: `false` gives every boundary; by default equal neighbours merge.",
+      ],
       at: ['The moment taken as "today"; normally not given.'],
       include_revoked: ["`true` adds revoked rows, marked."],
       limit: LIMIT,
@@ -276,7 +309,7 @@ export const TOOL_TEXTS = {
     title: "Save, update, correct or revoke this user's records",
     description: TOOL_DESCRIPTIONS.record_write,
     params: {
-      sv: ["The `sv` read; if left out, your last read's under this task."],
+      sv: SV,
       evidence: [
         'For all ops. User\'s words `{kind: "user_message", text}` verbatim, not rewritten or summarized; `tool_result`, your inference `agent_note`, with `text`; a file `file_ref`: `name`, `mime`, `size`, `sha256`, `origin`?, `excerpt`? (files only). `stated_at` only if the words give that time or you know it.',
         { text: 'A stored source: `{kind: "source_ref", id}`.', later: "P2" },
@@ -286,9 +319,7 @@ export const TOOL_TEXTS = {
       ],
       ops: ["In order, on one slot."],
       premises: [
-        'Records in saveslot it was decided from (not `evidence`): `op` (the index of its op), `table`, `row`/`entity`/`entity_key`, `fields`, `ver`; on state tables `valid_at` or `valid_from`/`valid_to`. Only those used; for an aggregate, its base record. A row later marked "premise changed" that still holds: `update` it without `set`, with new premises',
-        { text: "(history_show shows the change)", needs: "history_show" },
-        ". `{op, clear: true}` clears. A held-back write declares only its own fields'.",
+        "Other records in saveslot it was decided from (not the op's own, not `evidence`): `op`, `table`, `row`/`entity`/`entity_key`, `fields`, `ver`; on state tables `valid_at` or `valid_from`/`valid_to`. Only those used; for an aggregate, its base record. Marked \"premise changed\" but still holds: `update` without `set`, new premises. `{op, clear: true}` clears. A held-back write declares only its own fields'.",
       ],
       idempotency_key: [...IDEMPOTENCY_KEY, "`replayed: true`: a repeat, nothing written."],
       task: TASK,
@@ -305,7 +336,7 @@ export const TOOL_TEXTS = {
         "`true` only when the user asks: later writes are undone too, after confirmation.",
       ],
       evidence: EVIDENCE_SAME,
-      idempotency_key: IDEMPOTENCY_KEY,
+      idempotency_key: IDEMPOTENCY_SAME,
       task: TASK,
     },
   },
@@ -317,9 +348,9 @@ export const TOOL_TEXTS = {
       records: [
         "Each `{key, set, intent, evidence_refs, acknowledge}`: `key` with every source-key field; `set` field → value; `intent` `update` (default) or `correct` (the source was wrong); `evidence_refs` indexes into `evidence` (none: all); `acknowledge` as in record_write, without `ver`.",
       ],
-      sv: ["The `sv` read; if left out, your last read's under this task."],
+      sv: sameAs("record_write", SV),
       evidence: EVIDENCE_SAME,
-      idempotency_key: IDEMPOTENCY_KEY,
+      idempotency_key: IDEMPOTENCY_SAME,
       task: TASK,
     },
   },
@@ -337,7 +368,7 @@ export const TOOL_TEXTS = {
       candidate: ["With several candidates: the index taken."],
       note: ["Why; stored as a source, deletable later."],
       evidence: EVIDENCE_SAME,
-      idempotency_key: IDEMPOTENCY_KEY,
+      idempotency_key: IDEMPOTENCY_SAME,
       task: TASK,
     },
   },
@@ -346,7 +377,7 @@ export const TOOL_TEXTS = {
     description: TOOL_DESCRIPTIONS.slot_create,
     params: {
       document: [
-        "The whole document: `slot` (ASCII letters, digits, `_`, a letter first), `base_version: null`, `timezone` (IANA; unknown: ask, never guess from language or this computer), `description`, `tables`.",
+        "The whole document: `slot` (ASCII letters, digits, `_`, a letter first), `base_version: null`, `timezone` (IANA; the user's local one your environment gives, not from language or a server clock; none: ask), `description`, `tables`.",
         'A table: `name`, `kind: "base"`, `description`, `time`, `fields`; `time` `{type: "event", field}` for happenings (`field` a required date), `{type: "state", granularity: "date"}` for values over time (`entity_key`: required fields naming one thing), or `{type: "none"}`.',
         `A field: \`name\`, \`type\` (${FIELD_TYPES.map((x) => `\`${x}\``).join(", ")}), \`description\`, \`required: true\` if always given; \`quantity\` has \`unit\`, \`enum\` \`values\`, \`ref\` \`ref: {table, target}\` (\`row\`, or \`entity\` of a state table).`,
         'Derived: `kind: "derived"`, `name`, `description`, `rule: {sql, time_dependency}`, `fields` (`name`, `description`); `sql` one SELECT on one base table, columns `AS <field>`; `time_dependency` `"bucketed"` if grouped by date, else `"none"`.',
@@ -368,7 +399,7 @@ export const TOOL_TEXTS = {
         },
         "Otherwise as in slot_create.",
       ],
-      idempotency_key: DRAFT_IDEMPOTENCY_KEY,
+      idempotency_key: sameAs("slot_create", DRAFT_IDEMPOTENCY_KEY),
       task: TASK,
     },
   },
@@ -514,8 +545,11 @@ export const INSTRUCTIONS = {
   opening: [
     "saveslot is this user's long-term record, shared by all their agents: things that change over time, each value with its sources and history. When the user asks about their own records, numbers, progress or past and the answer may be in a slot listed below, check saveslot first and answer from what you find, not from the conversation.",
   ],
-  /** The glossary, the routing table and R1–R8: the contract package's, one source for all. */
-  glossary: AGENT_RULES.glossary,
+  /**
+   * The glossary, the routing table and R1–R8: the contract package's, one source for all. The
+   * glossary without `task` and `cursor`: every parameter that takes one says it (TASK, CURSOR).
+   */
+  glossary: AGENT_RULES.glossary.filter((p) => p !== GLOSSARY_TASK && p !== GLOSSARY_CURSOR),
   routing: AGENT_RULES.routing,
   rules: AGENT_RULES.rules.map((r) => r.model),
   /** The paragraphs that stand in for rules or add to them, after the rules. */
@@ -540,12 +574,12 @@ export const INSTRUCTIONS = {
     ],
     [
       {
-        text: "Connected sources: one fitting a slot goes in whole, in one draft; two of a kind both, under different names; ask only when unsure; submit once the user agrees (R3).",
+        text: "Connected sources: one fitting a slot goes in whole, two of a kind both under other names, in one draft; submit, then say what you added; unsure: ask.",
         needs: ["channel_list", "slot_change"],
         range: "all",
       },
       {
-        text: "Name a few unconnected sources that would help, each with its `connect_at`.",
+        text: "Name a few helpful unconnected sources, each with its `connect_at`.",
         needs: "channel_list",
       },
     ],
@@ -573,7 +607,7 @@ export const INSTRUCTIONS = {
   /** In place of the list when the credential sees no slot (05 §9 «The slot list» 4). */
   noSlots: {
     schema:
-      "This user has no slots yet. When they want to start recording something, draft a schema to show them, and submit it with slot_create only after they agree: it takes effect at once. An empty slot they ask for outright, or a template they picked and saw the tables of, you may create at once.",
+      "This user has no slots yet. When they ask for one, or to keep records of something, create it with slot_create (not on a mention, question or supposition; unsure: ask), then tell them its tables, fields and units: it takes effect at once. Show a plan first if they ask for one.",
     noSchema:
       "This user has no slots yet; they make one on the command line with saveslot slot create.",
     scoped:
@@ -612,7 +646,7 @@ export const PROMPTS = {
       what === undefined
         ? "I want to start recording something new: first ask me what it is."
         : `I want to start recording: ${what}.`,
-    all: "Check with slot_list whether one of the existing tables fits; if none does, draft a schema (tables, fields, units) to show me, and submit it with slot_create only after I agree.",
+    all: "Check with slot_list whether one of the existing tables fits; if none does, create a slot for it with slot_create (tables, fields, units), then tell me what you created so I can ask for changes.",
     // While existing slots cannot be changed, a connection that does not see every slot cannot
     // add a table anywhere (05 §10.1 notes the wording for when they can).
     scoped:

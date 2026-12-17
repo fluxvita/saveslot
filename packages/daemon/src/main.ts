@@ -16,7 +16,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { ConfigInvalid, readConfig } from "./config.ts";
 import { rotatingLog } from "./log-file.ts";
-import { type RunServiceOptions, runService } from "./service.ts";
+import { type EvalLinked, type RunServiceOptions, runService } from "./service.ts";
 import { TEXTS } from "./texts.ts";
 
 /** This package's version: what `GET /health` reports and `saveslot start` compares. */
@@ -32,6 +32,7 @@ export async function foregroundOptions(
   home: string,
   evalClock?: string,
   noUpgradeBackup?: boolean,
+  evalLinked?: EvalLinked,
 ): Promise<RunServiceOptions> {
   const config = await readConfig(home);
   return {
@@ -41,6 +42,7 @@ export async function foregroundOptions(
     // `--no-upgrade-backup` for this start, or `upgrade.backup = false` for every start.
     upgradeBackup: config.upgradeBackup && noUpgradeBackup !== true,
     ...(evalClock !== undefined ? { evalClock } : {}),
+    ...(evalLinked !== undefined ? { evalLinked } : {}),
   };
 }
 
@@ -48,6 +50,8 @@ export async function foregroundOptions(
 export interface ForegroundArgs {
   home?: string | undefined;
   "eval-clock"?: string | undefined;
+  "eval-linked-provider"?: string | undefined;
+  "eval-linked-key-file"?: string | undefined;
   "no-upgrade-backup"?: boolean | undefined;
   log?: string | undefined;
   supervised?: boolean | undefined;
@@ -56,12 +60,15 @@ export interface ForegroundArgs {
 export function foregroundArgs(argv: readonly string[]): ForegroundArgs {
   return parseArgs({
     args: [...argv],
-    // `--eval-clock`: the test clock, for evaluations only (02-architecture §11).
+    // `--eval-clock`: the test clock, for evaluations only (02-architecture §11); with it,
+    // `--eval-linked-provider` and `--eval-linked-key-file`: a provider of linked tables.
     // `--no-upgrade-backup`: no backup before a storage format upgrade, this start (06-cli §3).
     // `--log`: the file the service writes its own lines to, rotating it (`saveslot start`).
     options: {
       home: { type: "string" },
       "eval-clock": { type: "string" },
+      "eval-linked-provider": { type: "string" },
+      "eval-linked-key-file": { type: "string" },
       "no-upgrade-backup": { type: "boolean" },
       log: { type: "string" },
       supervised: { type: "boolean" },
@@ -77,7 +84,17 @@ export const foregroundHome = (values: ForegroundArgs): string =>
 
 /** What the foreground service runs with, from its arguments and the home's config.toml. */
 export const foregroundOptionsOf = (values: ForegroundArgs): Promise<RunServiceOptions> =>
-  foregroundOptions(foregroundHome(values), values["eval-clock"], values["no-upgrade-backup"]);
+  foregroundOptions(
+    foregroundHome(values),
+    values["eval-clock"],
+    values["no-upgrade-backup"],
+    values["eval-linked-provider"] !== undefined || values["eval-linked-key-file"] !== undefined
+      ? {
+          url: values["eval-linked-provider"] ?? "",
+          keyFile: values["eval-linked-key-file"] ?? "",
+        }
+      : undefined,
+  );
 
 /** Runs the service in the foreground; resolves with the exit code once it has stopped. */
 export async function main(argv: readonly string[]): Promise<number> {

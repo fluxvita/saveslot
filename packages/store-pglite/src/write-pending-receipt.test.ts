@@ -187,3 +187,86 @@ it(
   },
   T,
 );
+
+it(
+  "a state entity: a receipt sent again after a deletion confirmed since reads the entity before the write with the deletions pending now taken out (filled)",
+  async () => {
+    const { w, del } = await setup({
+      name: "budget",
+      kind: "base",
+      description: "the budget over time",
+      time: { type: "state", granularity: "date" },
+      fields: [{ name: "amount", type: "text", required: true, description: "how much" }],
+    });
+    // F1 gives September; F2 October; F3, with F1's version, a candidate against F2.
+    const october = { valid_from: "2026-10-01", valid_to: "2026-11-01" };
+    const r1 = await w(
+      [
+        {
+          table: "budget",
+          intent: "insert",
+          set: { amount: "1" },
+          valid_from: "2026-09-01",
+          valid_to: "2026-10-01",
+        },
+      ],
+      "F1 one in September",
+    );
+    const entity = r1.ops[0].target.entity as string;
+    const r2 = await w(
+      [
+        {
+          table: "budget",
+          intent: "update",
+          entity,
+          ver: r1.ops[0].ver,
+          set: { amount: "3" },
+          ...october,
+        },
+      ],
+      "F2 three in October",
+    );
+    // With the first version again: a candidate against F2.
+    const c = await w(
+      [
+        {
+          table: "budget",
+          intent: "update",
+          entity,
+          ver: r1.ops[0].ver,
+          set: { amount: "9" },
+          ...october,
+        },
+      ],
+      "F3 nine in October",
+    );
+    expect(c.ops[0].fields.amount[0].result).toBe("candidate");
+    const ops = [
+      {
+        table: "budget",
+        intent: "update",
+        entity,
+        ver: r2.ops[0].ver,
+        set: { amount: "2" },
+        valid_from: "2026-10-01",
+        valid_to: "2026-12-01",
+        acknowledge: ["overwrite"],
+      },
+    ];
+    const first = await w(ops, "F4 two to December", "receipt-filled");
+    // Deleting F2's source: F3 gives October's value in the replay.
+    await del("F2 three in October");
+    const again = await w(ops, "F4 two to December", "receipt-filled");
+    const filled = (r: Any) =>
+      (r.ops[0].resolved.amount.filled as Any[] | undefined)?.map((x) => [
+        x.valid_from,
+        x.valid_to,
+      ]);
+    expect(filled(first)).toEqual([["2026-11-01", "2026-12-01"]]);
+    // Sent again with F2's source pending deletion: October is read with that deletion taken out,
+    // where F3 gives it a value, so November alone is filled again; read before the write as the
+    // log last gave it then, October would have none (F2's block listed, F3 a candidate).
+    expect(filled(again)).toEqual([["2026-11-01", "2026-12-01"]]);
+  },
+  T,
+);

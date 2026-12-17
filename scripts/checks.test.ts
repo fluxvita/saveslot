@@ -2,15 +2,26 @@
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   type Changed,
   changedSince,
+  changesetFileProblems,
   changesetProblem,
+  changesetsIn,
   noChangesetReason,
+  packagesIn,
   publishedIn,
   titleType,
 } from "./check-changesets.ts";
@@ -35,6 +46,7 @@ import { checkJsonExamples, parseError } from "./check-json-examples.ts";
 import { titleProblem } from "./check-mr-title.ts";
 import {
   checkTranslations,
+  IN_LINE_COMMITS,
   lastChange,
   missingEnglish,
   NOT_YET,
@@ -267,6 +279,57 @@ describe("English documents", () => {
     );
     expect(lastChange(root, "docs/zh-CN/guide/01-what.md")).toBeGreaterThan(0);
     expect(lastChange(root, "docs/guide/01-what.md")).toBeUndefined(); // never committed
+  });
+
+  it("leaves out of the dating the commits checked to keep the editions aligned, and no later one", () => {
+    const root = tree({
+      "docs/zh-CN/guide/01-what.md": "# 1\n\n[English](../../guide/01-what.md) · 简体中文\n",
+      "docs/guide/01-what.md": "# 1\n\nEnglish · [简体中文](../zh-CN/guide/01-what.md)\n",
+    });
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" });
+    const commit = (m: string, at: number) =>
+      execFileSync(
+        "git",
+        ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", m],
+        // Files are dated by the committer's time.
+        {
+          cwd: root,
+          stdio: "pipe",
+          env: { ...process.env, GIT_COMMITTER_DATE: `@${at}`, GIT_AUTHOR_DATE: `@${at}` },
+        },
+      );
+    const zh = "docs/zh-CN/guide/01-what.md";
+    const change = (file: string, text: string, at: number) => {
+      writeFileSync(join(root, file), `${readFileSync(join(root, file), "utf8")}${text}`);
+      git("add", ".");
+      commit(text, at);
+      return git("rev-parse", "HEAD").trim();
+    };
+    git("init", "-q");
+    git("add", ".");
+    commit("both", 1_800_000_000);
+    const inLine = change(zh, "链接\n", 1_800_100_000);
+    const drift = (skip: readonly string[]) =>
+      checkTranslations(root, listMarkdownFiles(root), (f) => lastChange(root, f, skip)).drift;
+
+    expect(drift([])).toHaveLength(1);
+    expect(drift([inLine])).toEqual([]);
+    expect(lastChange(root, zh, [inLine])).toBe(1_800_000_000);
+    // A later change to either edition still counts.
+    change(zh, "更多\n", 1_800_200_000);
+    expect(drift([inLine]).map((d) => d.file)).toEqual(["docs/guide/01-what.md"]);
+    // Brought in line: both editions in one commit.
+    writeFileSync(join(root, zh), `${readFileSync(join(root, zh), "utf8")}对齐\n`);
+    change("docs/guide/01-what.md", "In line.\n", 1_800_300_000);
+    expect(drift([inLine])).toEqual([]);
+    change("docs/guide/01-what.md", "More.\n", 1_800_400_000);
+    expect(drift([inLine]).map((d) => d.file)).toEqual([zh]);
+    // Each entry of the list is a full commit id with a reason.
+    for (const c of IN_LINE_COMMITS) {
+      expect(c.commit).toMatch(/^[0-9a-f]{40}$/);
+      expect(c.why.length).toBeGreaterThan(0);
+    }
   });
 
   it("fails an English document that links the Chinese edition of a page that has an English one", () => {
@@ -1036,6 +1099,71 @@ describe("changesets", () => {
       { path: "c.txt", status: "A" },
       { path: "d.txt", status: "A" },
     ]);
+  });
+
+  describe("each changeset added or changed", () => {
+    const packages = [
+      { name: "@fluxvita/saveslot-kernel", private: false },
+      { name: "@fluxvita/saveslot-cli", private: false },
+      { name: "@fluxvita/saveslot-skills", private: false },
+      { name: "@fluxvita/saveslot-connector-core", private: false },
+      { name: "@fluxvita/saveslot-reference", private: true },
+    ];
+    const text = (...names: string[]) =>
+      `---\n${names.map((n) => `"@fluxvita/saveslot-${n}": patch\n`).join("")}---\n\nText.\n`;
+    const problems = (t: string) => changesetFileProblems(".changeset/x.md", t, packages);
+
+    it("refuses one that names a private package, saying which file and which package", () => {
+      expect(problems(text("kernel", "reference"))).toEqual([
+        ".changeset/x.md names @fluxvita/saveslot-reference, a private package, which is not versioned: take its line out",
+      ]);
+      expect(problems(text("reference"))).toHaveLength(1);
+    });
+
+    it("refuses one that names packages of more than one version line, saying which", () => {
+      expect(problems(text("cli", "skills"))).toEqual([
+        ".changeset/x.md names packages of 2 version lines (saveslot: @fluxvita/saveslot-cli; skills: @fluxvita/saveslot-skills), which are versioned apart: give each line a changeset of its own",
+      ]);
+      expect(problems(text("skills", "connector-core"))).toHaveLength(1);
+      expect(problems(text("kernel", "cli", "skills", "reference"))).toHaveLength(2);
+    });
+
+    it("refuses one that names a package the workspace does not have, and counts no line for it", () => {
+      expect(problems(text("krenel", "skills"))).toEqual([
+        ".changeset/x.md names @fluxvita/saveslot-krenel, which is not one of the packages under packages/",
+      ]);
+    });
+
+    it("passes one of the fixed group, or of one package on its own line, and refuses one it cannot read", () => {
+      expect(problems(text("kernel", "cli"))).toEqual([]);
+      expect(problems(text("skills"))).toEqual([]);
+      expect(problems("---\n---\n\nNothing.\n")).toEqual([]);
+      expect(problems("Text.\n")).toEqual([".changeset/x.md: no head between --- lines"]);
+    });
+
+    it("are the changesets a pull request adds or changes, not the README, pre/ or deleted ones", () => {
+      expect(
+        changesetsIn([
+          { path: ".changeset/a.md", status: "A" },
+          { path: ".changeset/b.md", status: "M" },
+          { path: ".changeset/c.md", status: "D" },
+          { path: ".changeset/README.md", status: "M" },
+          { path: ".changeset/pre/d.md", status: "A" },
+          { path: ".changeset/config.json", status: "M" },
+        ]),
+      ).toEqual([".changeset/a.md", ".changeset/b.md"]);
+    });
+
+    it("hold for every changeset waiting in the repository", () => {
+      const all = packagesIn(REPO);
+      expect(all.find((p) => p.name === "@fluxvita/saveslot-reference")?.private).toBe(true);
+      const dir = join(REPO, ".changeset");
+      for (const f of readdirSync(dir).filter((x) => x.endsWith(".md") && x !== "README.md")) {
+        expect(
+          changesetFileProblems(`.changeset/${f}`, readFileSync(join(dir, f), "utf8"), all),
+        ).toEqual([]);
+      }
+    });
   });
 });
 

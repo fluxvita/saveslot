@@ -7,6 +7,9 @@
 //     steps: [1]                    # the script steps (from 1) to look in; default every step
 //     args: { "ops[*].intent": correct }  # optional: the arguments sent hold these (below)
 //     outcome: applied              # optional: the paired contract result's `outcome` is this
+//     error: false                  # optional: whether the paired contract result is an error;
+//                                   # false: not one; a string: its `code`; {code, reason, param}:
+//                                   # those that are given, compared
 //     count: 0                      # the number of matching calls is this; or
 //     min: 1                        # at least, and/or
 //     max: 2                        # at most
@@ -22,17 +25,25 @@
 
 type Obj = Record<string, unknown>;
 
+/** `error` of a check: no error, an error of this code, or one with these of its keys. */
+export type ErrorCheck =
+  | false
+  | string
+  | { readonly code?: string; readonly reason?: string; readonly param?: string };
+
 export interface Check {
   readonly tool: string;
   readonly steps?: readonly number[];
   readonly args?: Readonly<Obj>;
   readonly outcome?: string;
+  readonly error?: ErrorCheck;
   readonly count?: number;
   readonly min?: number;
   readonly max?: number;
 }
 
-const KEYS = ["tool", "steps", "args", "outcome", "count", "min", "max"];
+const KEYS = ["tool", "steps", "args", "outcome", "error", "count", "min", "max"];
+const ERROR_KEYS = ["code", "reason", "param"];
 
 const isObj = (x: unknown): x is Obj => x !== null && typeof x === "object" && !Array.isArray(x);
 const isCount = (x: unknown) => typeof x === "number" && Number.isInteger(x) && x >= 0;
@@ -57,6 +68,21 @@ export function checkProblems(c: unknown): string[] {
   if (c["args"] !== undefined && !isObj(c["args"])) out.push("args is an object of paths");
   if (c["outcome"] !== undefined && typeof c["outcome"] !== "string") {
     out.push("outcome is a string");
+  }
+  const error = c["error"];
+  if (
+    error !== undefined &&
+    error !== false &&
+    !(typeof error === "string" && error !== "") &&
+    !(
+      isObj(error) &&
+      Object.keys(error).length > 0 &&
+      Object.entries(error).every(
+        ([k, x]) => ERROR_KEYS.includes(k) && typeof x === "string" && x !== "",
+      )
+    )
+  ) {
+    out.push(`error is false, an error code, or an object of ${ERROR_KEYS.join(", ")}`);
   }
   for (const k of ["count", "min", "max"]) {
     if (c[k] !== undefined && !isCount(c[k])) out.push(`${k} is a whole number, 0 or more`);
@@ -152,6 +178,21 @@ export interface PairedCall {
   readonly result?: unknown;
 }
 
+/** The contract error a paired result is (`{error: {code, …}}`); undefined when it is a result. */
+export const errorOf = (result: unknown): Obj | undefined =>
+  isObj(result) && isObj(result["error"]) && typeof result["error"]["code"] === "string"
+    ? result["error"]
+    : undefined;
+
+/** Whether a paired result is as `e` says: no error, or an error with these. */
+export function errorMatches(result: unknown, e: ErrorCheck): boolean {
+  const err = errorOf(result);
+  if (e === false) return err === undefined;
+  if (err === undefined) return false;
+  if (typeof e === "string") return err["code"] === e;
+  return Object.entries(e).every(([k, x]) => err[k] === x);
+}
+
 /** The calls `c` counts. Undefined when it names steps and the calls have none (no steps.json). */
 export function counted(c: Check, calls: readonly PairedCall[]): PairedCall[] | undefined {
   if (c.steps !== undefined && calls.some((x) => x.step === undefined)) return undefined;
@@ -163,7 +204,8 @@ export function counted(c: Check, calls: readonly PairedCall[]): PairedCall[] | 
       Object.entries(c.args ?? {}).every(([path, e]) =>
         valuesAt(x.arguments, path).some((a) => matches(a, e)),
       ) &&
-      (c.outcome === undefined || (isObj(x.result) && x.result["outcome"] === c.outcome)),
+      (c.outcome === undefined || (isObj(x.result) && x.result["outcome"] === c.outcome)) &&
+      (c.error === undefined || errorMatches(x.result, c.error)),
   );
 }
 
@@ -319,4 +361,53 @@ export function table(rows: readonly Row[]): string {
         .trimEnd(),
     )
     .join("\n");
+}
+
+// --- JSON strings that cannot be parsed (10-evals §17.5) ----------------------------------------
+
+/** The Artifact tools' parameters that are JSON text on MCP, by tool (05-surfaces §2). */
+export const JSON_TEXT_PARAMS: Readonly<Record<string, readonly string[]>> = {
+  artifact_create: ["spec"],
+  artifact_update: ["spec", "patch"],
+  artifact_get: ["params"],
+};
+
+/** Whether a paired call is refused because a JSON text it carried could not be parsed. */
+export function unparsable(x: PairedCall): boolean {
+  const err = errorOf(x.result);
+  return (
+    err !== undefined &&
+    err["code"] === "invalid_argument" &&
+    err["reason"] === "malformed" &&
+    (JSON_TEXT_PARAMS[x.tool] ?? []).includes(String(err["param"]))
+  );
+}
+
+export interface ParseRow {
+  readonly host: string;
+  /** Calls that carried one of the JSON-text parameters, answered with a tool result. */
+  readonly carried: number;
+  /** Of those, the ones refused because it could not be parsed. */
+  readonly unparsable: number;
+}
+
+/** Per host, over the runs given: the calls carrying a JSON-text parameter, and how many failed. */
+export function parseFailures(
+  runs: readonly { readonly host: string; readonly calls: readonly PairedCall[] }[],
+): ParseRow[] {
+  const rows = new Map<string, { carried: number; unparsable: number }>();
+  for (const r of runs) {
+    const row = rows.get(r.host) ?? { carried: 0, unparsable: 0 };
+    for (const x of r.calls) {
+      if (x.error !== undefined) continue;
+      const params = JSON_TEXT_PARAMS[x.tool] ?? [];
+      if (!params.some((k) => Object.hasOwn(x.arguments, k))) continue;
+      row.carried++;
+      if (unparsable(x)) row.unparsable++;
+    }
+    rows.set(r.host, row);
+  }
+  return [...rows.entries()]
+    .map(([host, r]) => ({ host, ...r }))
+    .sort((a, b) => a.host.localeCompare(b.host));
 }

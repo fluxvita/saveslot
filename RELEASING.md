@@ -77,6 +77,12 @@ build copies the viewer's files into `daemon`.
    `git grep -l -e "The Chinese edition has changed since" -e "英文版此后有改动" -- docs` the ones
    marked as behind. Each is brought in line in a pull request to `main`, with that line removed,
    and cherry-picked onto the release branch, until both lists are empty on the release branch.
+   When a commit changed one edition in a way that has no counterpart in the other (a link to a
+   file of that language alone, say), and every pair of documents it touches was checked to be
+   still aligned in meaning, the commit goes into `IN_LINE_COMMITS` in
+   `scripts/check-translations.ts`, with its full id and why, instead: it then no longer dates
+   either file, and a later change to either still does. A commit cherry-picked onto the release
+   branch has an id of its own there, and is listed too.
 2. A release that brings a new event format version (09-event-format §1.7; 0.4.0 is the first, with
    version 2) pins it before the version is set (step 3): its set of (type, `v`) is added as a fixed
    copy to `SETTLED` in `packages/contract-core/src/event/event-format.test.ts`, in a pull request
@@ -89,7 +95,20 @@ build copies the viewer's files into `daemon`.
    older one, the previous release was not brought back to `main` (step 6), and that is done first.
    Then a maintainer adds the commit `chore(release): <version>` there, which runs
    `pnpm release:line version saveslot`: `changeset version` for the fixed group, the versions and
-   the changelogs, leaving the changesets of the packages on their own line for their releases. A
+   the changelogs, leaving the changesets of the packages on their own line for their releases.
+   Changesets will not ignore a package a fixed-group package depends on (service depends on
+   skills), so for the run the script sets aside the changesets that name only packages on their
+   own line, and runs a changeset that also names fixed-group packages with those alone. Afterwards
+   it puts them back: whole if the run did not consume them, and otherwise what is left of them, a
+   changeset of the packages on their own line. It stops if one of those packages changes version
+   all the same. Should it have to be done by hand: take every package on its own line out of the
+   changesets for the run, setting aside a changeset that names only such packages; run
+   `pnpm exec changeset version` with `--ignore <package>` for each package on its own line that no
+   published package left in the run depends on, directly or through another (dev dependencies do
+   not count); read back that the fixed group has the new version and the packages on their own
+   line kept theirs; and put back what was taken out under each changeset's own name before
+   committing (in pre mode the consumed changesets are in `.changeset/pre/`, with the fixed group's
+   packages only). A
    release branch cut before packages had lines of their own has no such package and no
    `scripts/release-line.ts`: there it is still plain `pnpm changeset version`. Before the first
    release of a minor version it also leaves Changesets pre mode (`changeset pre exit`). This commit is the one made on
@@ -181,10 +200,10 @@ its own copy; `pnpm check:static` (`pnpm shared`) checks that every copy is its 
 what a copy imports is copied too, and that the built copies (`dist/shared/`) are the same in every
 package. A change is made in `shared/contract-values/` and copied with the script.
 
-- **Changesets.** A change to it comes with a changeset that names only packages of its line
-  (`changeset version` refuses one that mixes ignored and versioned packages). The fixed group's
-  release leaves these changesets alone (`pnpm release:line version saveslot`), and the line's
-  release consumes them.
+- **Changesets.** A change to it comes with a changeset that names only packages of its line, as
+  the lines are versioned apart; the `changesets` check of a pull request refuses one that names
+  packages of two lines, or a private package. The fixed group's release leaves these changesets
+  alone (`pnpm release:line version saveslot`), and the line's release consumes them.
 - **A release** of the line's newest minor is made from `main` (a fix to an older minor, below):
   1. A maintainer opens a pull request `chore(release): <line> <version>` (`chore(release):
      connector-core 0.1.0`) made by `pnpm release:line version <line>`: `changeset version` for that
@@ -247,14 +266,19 @@ The image holds no credential; the workflow pushes with its own token, scoped to
 ## Prereleases
 
 - A prerelease is `<version>-rc.<n>` (Changesets pre mode, `changeset pre enter rc`). It is published
-  with the dist-tag `next`, never `latest`, and is not supported (see `SECURITY.md`). Like a release,
+  with the dist-tag `next`, never `latest`, and is not supported (see `.github/SECURITY.md`). Like a release,
   it is made from the release branch and tagged there.
 - While `.changeset/pre.json` exists the release workflow publishes nothing.
-- `0.1.0-rc.0` is published by a maintainer from their own machine, from the commit whose full check
-  passed, before the repository is public; it carries no provenance. Afterwards the maintainer tags
-  that commit (`pnpm changeset tag`, and `v0.1.0-rc.0`) and checks every package's `next` and `latest`
-  (`npm dist-tag ls`). Its container image is pushed by hand from that tag (see "Container image"),
-  without `latest`.
+- A maintainer publishes it from their own machine, from the version commit on the release branch,
+  once its `ci` has passed (as for a release), after `pnpm install --frozen-lockfile && pnpm build
+  && pnpm smoke:install`, with `pnpm -r publish --tag next --no-git-checks`. Not with `changeset
+  publish`: in pre mode it refuses `--tag`, and without it the packages get the dist-tag `rc`. npm
+  asks for the second factor in an interactive terminal, so this runs in one; a run cut short is run
+  again, and the versions already on npm are skipped. Then the maintainer tags that commit (`pnpm
+  changeset tag`, and `v<version>`), pushes the tags and checks every package's `next` and `latest`
+  (`npm dist-tag ls`). Its container image is pushed by hand from the `v<version>` tag (see
+  "Container image"), without `latest`.
+- A prerelease published by hand carries no provenance.
 
 ## Credentials
 

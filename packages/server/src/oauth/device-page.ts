@@ -238,6 +238,7 @@ export async function handleDeviceVerify(
         client: CLI_CLIENT_ID,
         ...(promptLogin ? { promptLogin: true } : {}),
       }),
+      t,
     );
   }
   if ((await ctx.identity.userState(who.user)) !== "active") {

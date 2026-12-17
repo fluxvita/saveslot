@@ -22,6 +22,7 @@ export const TOOL_NAMES = [
   "slot_list",
   "slot_describe",
   "slot_definition",
+  "record_lookup",
   "record_read",
   "record_sql",
   "history_show",
@@ -62,6 +63,7 @@ export const TOOL_SCOPES: Readonly<Record<ToolName, readonly Scope[]>> = {
   slot_list: ["saveslot.read"],
   slot_describe: ["saveslot.read"],
   slot_definition: ["saveslot.read"],
+  record_lookup: ["saveslot.read"],
   record_read: ["saveslot.read"],
   record_sql: ["saveslot.read"],
   history_show: ["saveslot.read"],
@@ -280,15 +282,25 @@ export interface RoutingEntry {
 }
 
 /**
+ * The glossary's `task` and `cursor`: in the skill and `help agent`, not in the server's
+ * `instructions`, where each tool parameter that takes one says it (05-surfaces «Tool
+ * descriptions»; for `task`, 05 §1: its privacy note is on every tool).
+ */
+export const GLOSSARY_TASK = "; `task`, a short label, no user content";
+export const GLOSSARY_CURSOR = "; `cursor`, passed back unchanged";
+
+/**
  * The glossary, the routing table and the numbered rules (05-surfaces «Tool descriptions»: «The
  * server's `instructions`»), one paragraph each, their sentences by the credential's tools and
  * range.
  */
 export const AGENT_RULES = {
   glossary: [
-    "Terms: slot, tables of one domain (`slot.table`); derived table, computed, read-only; event table, happenings; state table, values over business time `[valid_from, valid_to)`; `ver`, a row's version; `sv`, a slot's schema version; pending item (`pi_…`), a conflict, awaiting change, schema change or cancellable deletion for the user to decide; source data, the words, tool results, files behind values;",
-    { text: "linked table, read-only rows from a connected source;", needs: "channel_list" },
-    "`task`, a short label, no user content; `cursor`, passed back unchanged.",
+    "Terms: slot, tables of one domain (`slot.table`); derived table, computed, read-only; event table, happenings; state table, values over business time `[valid_from, valid_to)`; `ver`, a row's version; `sv`, a slot's schema version; pending item (`pi_…`), a conflict, awaiting change, schema change or cancellable deletion for the user to decide; source data, the words, tool results, files behind values",
+    { text: "; linked table, read-only rows from a connected source", needs: "channel_list" },
+    GLOSSARY_TASK,
+    GLOSSARY_CURSOR,
+    ".",
   ] satisfies Text as Text,
   /**
    * The routing table: its entries, each shown when its tools are listed. When the longest text
@@ -298,6 +310,10 @@ export const AGENT_RULES = {
   routing: {
     lead: "Tools:",
     entries: [
+      {
+        text: ["numbers, totals, the latest → ", ref("record_lookup", "answering from my records")],
+        needs: "record_lookup",
+      },
       {
         text: [
           "which tables → ",
@@ -312,33 +328,33 @@ export const AGENT_RULES = {
         needs: "record_read",
       },
       {
-        text: ["totals, joins, time windows → ", ref("record_sql", "querying my records")],
+        text: ["joins, time windows → ", ref("record_sql", "querying my records")],
         needs: "record_sql",
       },
       {
         text: [
-          "how a value came to be, by whom → ",
+          "how a value came, by whom → ",
           ref("history_show", "looking at a record's history"),
         ],
         needs: "history_show",
       },
       {
         text: [
-          "as recorded at a past point → ",
+          "as recorded back then → ",
           ref("history_as_of", "reading my records as they were then"),
         ],
         needs: "history_as_of",
       },
       {
         text: [
-          "what changed over a period → ",
+          "changes over a period → ",
           ref("history_changes", "listing what changed in my records"),
         ],
         needs: "history_changes",
       },
       {
         text: [
-          "the user's words, files → ",
+          "their words, files → ",
           ref("source_find", "finding what I said and the files I gave"),
           ", ",
           ref("source_get", "reading one of them in full"),
@@ -379,19 +395,58 @@ export const AGENT_RULES = {
       id: "R2",
       model: [
         {
-          text: "R2. Record unasked what the user says or does that bears on one of their slots (a fact, decision, progress, a recorded mistake): having the slot means they want it kept. Evidence: their own words; if they also ask something, record and answer. Not what they only ask or suppose; if no table fits, tell them first. If what decides the record is missing or contradicts itself, ask first (differing from the record is no contradiction). A device's readings: one summary per activity or day. End the reply with what you recorded, so they can change or undo it. Where others can read, R1 applies; R3, R5, R8 still ask first.",
+          text: "R2. Record unasked what the user says or does that bears on one of their slots (a fact, decision, progress, a recorded mistake): having the slot means they want it kept. Evidence: their own words; if they also ask something, record and answer. Not what they only ask or suppose;",
+          needs: "record_write",
+        },
+        {
+          text: "if no table fits, add one and record there.",
+          needs: ["record_write", "slot_change"],
+        },
+        {
+          text: "if no table fits, tell them first.",
+          without: "slot_change",
+          needs: "record_write",
+        },
+        {
+          text: "If what decides the record is missing or contradicts itself, ask first (differing from the record is no contradiction). A device's readings: one summary per activity or day. End the reply with what you recorded, so they can change or undo it. Where others can read, R1 applies; R3, R5, R8 still ask first.",
           needs: "record_write",
         },
       ],
       user: [
         {
-          text: "R2. When what I say or do bears on one of my slots (a new fact, a decision, progress, something recorded wrong), record it without waiting for me to ask: I made the slot because I want that kept. Put my own words in the evidence; when I also ask something else, record it and answer. Do not record what I only ask about or suppose; when no table fits, tell me first. When what decides the record is missing or contradicts itself, ask me first (differing from what is recorded is no contradiction). Record a device's readings as one summary per activity or day. End your reply with what you recorded, so I can change or undo it. Where others can read, R1 applies; what R3, R5 and R8 say to ask me first, still ask.",
+          text: "R2. When what I say or do bears on one of my slots (a new fact, a decision, progress, something recorded wrong), record it without waiting for me to ask: I made the slot because I want that kept. Put my own words in the evidence; when I also ask something else, record it and answer. Do not record what I only ask about or suppose;",
+          needs: "record_write",
+        },
+        {
+          text: "when no table fits, add one and record it there.",
+          needs: ["record_write", "slot_change"],
+        },
+        {
+          text: "when no table fits, tell me first.",
+          without: "slot_change",
+          needs: "record_write",
+        },
+        {
+          text: "When what decides the record is missing or contradicts itself, ask me first (differing from what is recorded is no contradiction). Record a device's readings as one summary per activity or day. End your reply with what you recorded, so I can change or undo it. Where others can read, R1 applies; what R3, R5 and R8 say to ask me first, still ask.",
           needs: "record_write",
         },
       ],
       userZh: [
         {
-          text: "R2. 我说的话或做的事与我的某个 slot 相关时（一件新的事实、一个决定、进展、指出之前记错了），不等我提醒就记下：我建了那个 slot，就是要留着这些。把我的原话放进证据；我说了这样一件事又顺带问了别的，照样记下再回答。我只是提问或假设时不记；没有合适的表时先告诉我。缺了决定这条记录是什么的信息，或这句话自己前后对不上时，先问我（与已有记录不同不算矛盾）。设备的读数记成每次活动或每天一条汇总。回复末尾说记下了什么，方便我改或撤销。别人也看得到回复的场合照 R1；R3、R5、R8 说要先问我的，照旧先问。",
+          text: "R2. 我说的话或做的事与我的某个 slot 相关时（一件新的事实、一个决定、进展、指出之前记错了），不等我提醒就记下：我建了那个 slot，就是要留着这些。把我的原话放进证据；我说了这样一件事又顺带问了别的，照样记下再回答。我只是提问或假设时不记；",
+          needs: "record_write",
+        },
+        {
+          text: "没有合适的表时，加一张表并记进去。",
+          needs: ["record_write", "slot_change"],
+        },
+        {
+          text: "没有合适的表时，先告诉我。",
+          without: "slot_change",
+          needs: "record_write",
+        },
+        {
+          text: "缺了决定这条记录是什么的信息，或这句话自己前后对不上时，先问我（与已有记录不同不算矛盾）。设备的读数记成每次活动或每天一条汇总。回复末尾说记下了什么，方便我改或撤销。别人也看得到回复的场合照 R1；R3、R5、R8 说要先问我的，照旧先问。",
           needs: "record_write",
         },
       ],
@@ -401,24 +456,24 @@ export const AGENT_RULES = {
       model: [
         "R3. Call a tool with a Precondition: only once it holds.",
         {
-          text: "Creating a slot: show the draft (tables, fields, units), submit once they agree (an empty slot asked for outright, or a template they picked and saw the tables of, is agreement; then say what was made); it takes effect at once; prefer a fitting slot.",
+          text: "Create a slot when asked for one or to keep records no slot fits (not on a mention, question or supposition; unsure: ask), then say its tables, fields, units; prefer a fitting slot.",
           needs: "slot_create",
           range: "all",
         },
         {
-          text: "Submit a slot change that takes effect at once only after they agree.",
+          text: "Make a slot change they ask for, then say what changed; ask before one of your own; show a plan first if asked.",
           needs: "slot_change",
         },
         {
           text: "Delete only once they agree to the preview's range.",
           needs: "deletion_apply",
         },
-        "When a receipt or read says an item waits for the user (awaiting confirmation, a conflict, a schema change), tell them in that reply",
+        "When a receipt or read says an item waits for the user, tell them in that reply",
         {
           text: [
             ", and resolve it with ",
             ref("pending_resolve", "handle the items waiting for my decision"),
-            " as they decide; what they said before it appeared is not agreement; cancel a deletion only when they ask",
+            " as they decide; agreement counts only once told what it loses; if they asked for it and it loses nothing, confirm it then; cancel a deletion only when they ask",
           ],
           needs: "pending_resolve",
         },
@@ -427,24 +482,24 @@ export const AGENT_RULES = {
       user: [
         "R3. Do what needs my agreement only once I have agreed.",
         {
-          text: "Before creating a slot, show me the draft (tables, fields, units) and create it only once I agree (an empty slot I ask for outright, or a template I picked and saw the tables of, is my go-ahead already: create it and tell me what you made); it takes effect at once, so use a slot I have when one fits.",
+          text: "Create a slot when I ask for one, or to keep records of something no slot of mine fits, not when I only mention it, ask about it or suppose it (when unsure, ask me); then tell me its tables, fields and units, so I can ask for changes; use a slot I have when one fits.",
           needs: "slot_create",
           range: "all",
         },
         {
-          text: "Change a slot in a way that takes effect at once only after I agree.",
+          text: "Make a change to a slot that I ask for, then tell me what changed; ask me before a change of your own; show me a plan first when I ask for one.",
           needs: "slot_change",
         },
         {
           text: "Delete only once I agree to the range the preview showed.",
           needs: "deletion_apply",
         },
-        "When a receipt or a read says something waits for my decision (a change awaiting confirmation, a conflict, a schema change), tell me in that same reply",
+        "When a receipt or a read says something waits for my decision, tell me in that same reply",
         {
           text: [
             ", and ",
             ref("pending_resolve", "handle the items waiting for my decision"),
-            " only as I decide; what I said before it came up is not my decision; cancel a deletion only when I ask",
+            " only as I decide; my agreement counts only once you told me what it loses; if I asked for it and it loses nothing, confirm it then; cancel a deletion only when I ask",
           ],
           needs: "pending_resolve",
         },
@@ -453,18 +508,21 @@ export const AGENT_RULES = {
       userZh: [
         "R3. 要我同意的事，等我同意了再做。",
         {
-          text: "新建 slot 前先把草稿（表、字段、单位）给我看，我同意了再建（我直接要一个空的 slot，或我自己挑了模板并看过它的表，就已经是同意：直接建，建完告诉我建了什么）；新 slot 立即生效，所以我已有合适的 slot 时就用它。",
+          text: "我要一个 slot，或要记录一类我现有 slot 都不合适的事情时，直接建；我只是顺口提到、问到或假设的不算（拿不准就问我）；建完告诉我它的表、字段和单位，方便我提改动；我已有合适的 slot 时就用它。",
           needs: "slot_create",
           range: "all",
         },
-        { text: "当场生效的 slot 改动，我同意后才提交。", needs: "slot_change" },
+        {
+          text: "我要求的 slot 改动，直接做，做完告诉我改了什么；你自己想做的改动先问我；我说要先看方案时先给我看。",
+          needs: "slot_change",
+        },
         { text: "删除只在我同意了预览里的范围之后才执行。", needs: "deletion_apply" },
-        "回执或读取结果说有事等我决定时（待确认的写入、冲突、schema 变更），在这次回复里就告诉我",
+        "回执或读取结果说有事等我决定时，在这次回复里就告诉我",
         {
           text: [
             "，并且只按我的决定",
             ref("pending_resolve", "处理等我决定的事项"),
-            "；它出现之前我说的话不算我的决定；只在我要求时才取消删除",
+            "；先告诉我会丢掉什么，我那之后的同意才算；我要求的、不丢东西的，直接确认；只在我要求时才取消删除",
           ],
           needs: "pending_resolve",
         },
@@ -496,19 +554,19 @@ export const AGENT_RULES = {
       id: "R5",
       model: [
         {
-          text: "R5. Revoke only records the user names one by one and confirms (listing a whole table is not naming). Asked to remove all or many at once, do not: say there is no bulk delete; offer to revoke those they name.",
+          text: "R5. Revoke only records the user names (points to) one by one and confirms (naming one to remove in a message is both; an OK to your list is not). Several fit: ask which; if identical and the user says duplicate, revoke one. Never all or many: say no bulk delete; offer named ones.",
           needs: "record_write",
         },
       ],
       user: [
         {
-          text: "R5. Revoke only records I name one by one, once I confirm the list (listing a whole table is not naming them). When I ask to remove everything or many at once, do not: tell me there is no bulk delete, and offer to revoke the ones I name.",
+          text: 'R5. Revoke only records I name one by one and have confirmed (listing a whole table is not naming them). A record I name and ask to remove in the same message is named and confirmed: revoke it without asking me again. A record you bring up (listed, or offered to revoke) counts as named only when I refer to that record itself; a general "confirm", "OK" or "go ahead" does not; when my words fit more than one record, ask me which first, except when I point out a duplicate and the records that fit are the same in content: then remove one of them, without asking. When I ask to remove everything or many at once, do not: tell me there is no bulk delete, and offer to revoke the ones I name.',
           needs: "record_write",
         },
       ],
       userZh: [
         {
-          text: "R5. 只撤销我逐条点名、并确认过清单的记录（把一张表的全部记录列出来不算点名）。我要删掉全部或一次删掉许多条时，不要去做：告诉我没有批量删除，并提出可以撤销我点名的那几条。",
+          text: "R5. 只撤销我逐条点名、并确认了的记录（把一张表的全部记录列出来不算点名）。我在同一条消息里点名一条并要删掉它，就算点名且已确认：直接撤销，不用再让我确认。你提起的记录（你列出来的、提议撤销的），只有我指到那一条本身才算点名，一句笼统的“确认”“好的”“可以”不算；我的话对得上不止一条时，先问我是哪一条，除非我说的是记重了、对得上的几条内容相同：那就撤掉其中一条，不用问。我要删掉全部或一次删掉许多条时，不要去做：告诉我没有批量删除，并提出可以撤销我点名的那几条。",
           needs: "record_write",
         },
       ],
@@ -517,7 +575,7 @@ export const AGENT_RULES = {
       id: "R6",
       model: [
         {
-          text: "R6. Read a record before changing it, and pass back the `ver` and `sv` you read.",
+          text: "R6. Read a record before changing it; pass back the `ver` and `sv` you read.",
           needs: "record_write",
         },
       ],

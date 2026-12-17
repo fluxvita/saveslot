@@ -1,5 +1,5 @@
 // The linked tables a schema draft adds or re-points (docs/zh-CN/spec/03-data-model/
-// 07-schema-evolution.md «Changes to linked tables»; 02-architecture.md §4 «The provider of linked tables»): found in
+// 07-schema-evolution.md «Changes to linked tables»; 02-architecture.md §4 «A provider of linked tables»): found in
 // the draft as it was sent, before the write transaction; the submitter's range checked for them;
 // their targets resolved with the providers once. A linked table listed as the slot has it (the
 // same provider and target), as `catalog` gives it, is no change and not resolved again, so a draft

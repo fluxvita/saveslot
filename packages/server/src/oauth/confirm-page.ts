@@ -58,7 +58,7 @@ import {
 } from "./consent.ts";
 import { originGuard } from "./origin.ts";
 import { PENDING_ITEM } from "./pending-item-kind.ts";
-import { langOf } from "./texts.ts";
+import { langOf, oauthTexts } from "./texts.ts";
 
 /** A user of a tenant, as a caller with a user session's rights (`serverUserCaller`). */
 export type UserCallerOf = (
@@ -170,9 +170,11 @@ export async function handleConfirm(
     // Whether it was used or has expired is said after the login, to its account's user only.
     const back = confirmations.returnOf(entry);
     if (back === undefined) return say(t, res, 410, t.expired);
+    // A refused sign-in gets the same page as on the authorization page.
     return identityResponse(
       res,
       await ctx.identity.beginLogin(ident, `${CONFIRM_RETURN_PATH}${back}`),
+      oauthTexts(langOf(req.headers["accept-language"])),
     );
   }
   // Another account's link: that, and nothing of it.

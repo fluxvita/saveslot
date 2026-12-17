@@ -1,5 +1,5 @@
 // The provider of linked tables the server talks to (06-cli §4.1, `SAVESLOT_LINKED_PROVIDER_*`;
-// 02-architecture §4 «The provider of linked tables»): none when not configured; the key read at start, a
+// 02-architecture §4 «A provider of linked tables»): none when not configured; the key read at start, a
 // file not read, empty, or not a valid header value refusing the start, naming the file and never
 // its content; one line ending at the end of the file not part of the key; one provider,
 // `channels`, the key on its requests. Fictional names.

@@ -57,13 +57,18 @@ import {
   handleMcp,
   handleOAuth,
   hashedFiles,
+  langOf,
+  oauthTexts,
   originGuard,
   PREFLIGHT_HEADERS,
+  requestField,
+  requestTarget,
   sendError,
   serveWebFile,
   VIEWER_API_HEADERS,
   VIEWER_HEADERS,
   WEB_LOGIN_PATH,
+  withRefusalPage,
 } from "@fluxvita/saveslot-server";
 import {
   APP_SCHEMA,
@@ -235,8 +240,9 @@ export class WebFilesMissing extends Error {
 }
 
 /**
- * Whether a request's `Host`, as it came (01-origins §1: `X-Forwarded-Host` is never read), is
- * the host of `origin`, its scheme's default port left out as a browser leaves it.
+ * Whether the host a request names (`requestTarget`: its `Host` as it came, or an absolute-form
+ * target's authority; 01-origins §1: `X-Forwarded-Host` is never read) is the host of `origin`,
+ * its scheme's default port left out as a browser leaves it.
  */
 function hostIs(host: string | undefined, origin: string): boolean {
   if (host === undefined || host === "" || /[/\\@?#\s]/.test(host)) return false;
@@ -531,6 +537,18 @@ export interface RunningServer {
  * the lock, `ServerStartRefused` or `IdentityTablesRefused` for tables it cannot use,
  * `ServerConfigNotRecorded`, `HandleKeyFileError` for the key file; nothing is left open.
  */
+/**
+ * The route names of the identity providers' own paths, written out like the other routes
+ * (`oauth.token`, `oauth.device_verify`). A provider's path not listed is logged as `identity`.
+ */
+const IDENTITY_ROUTES: Readonly<Record<string, string>> = {
+  "/oauth/identity/callback": "oauth.identity_callback",
+  "/oauth/identity/logout": "oauth.identity_logout",
+  "/oauth/identity/client": "oauth.identity_client",
+  "/account/login": "account.login",
+  "/account/logout": "account.logout",
+};
+
 export async function runServer(o: RunServerOptions): Promise<RunningServer> {
   const { config } = o;
   // The application-layer role (06-cli §4.1 `SAVESLOT_APP_ROLE`), taken once: the pool, a
@@ -1209,7 +1227,24 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       });
       res.on("close", () => inFlight.delete(res));
       void (async () => {
-        const path = new URL(req.url ?? "/", "http://local").pathname;
+        // The host and path the request names, its target's form told in one place (./request-host
+        // of the server package; 13-web-viewer/01-origins §1): `Host`, or an absolute-form target's
+        // authority (RFC 9112 §3.2.2). A target of no form this service takes, or one it cannot be
+        // the origin of, is a bad request, before anything reads its path, the probes included.
+        const target = requestTarget(req);
+        if (target === null) {
+          res.writeHead(400, { "content-length": 0 });
+          res.end();
+          return;
+        }
+        const { host, path } = target;
+        // A path that begins `//`: no route has one, and the handlers below, which read the target
+        // again, would take what follows for a host. Not found, whatever the host.
+        if (path.startsWith("//")) {
+          res.writeHead(404, { "content-length": 0 });
+          res.end();
+          return;
+        }
         const webPath = path === "/web" || path.startsWith("/web/");
         if (req.method === "GET" && (path === "/health" || path === "/ready")) {
           const body = JSON.stringify({
@@ -1227,25 +1262,26 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           res.end(body);
           return;
         }
-        // With the viewer on, the two origins told apart by `Host` as the request has it, never by
-        // `X-Forwarded-Host` (13-web-viewer/01-origins §1); a request for neither is misdirected
-        // (421). With it off, `Host` is not looked at, as before.
-        // The probes answer whatever the host, whatever the method that reached them.
+        // With the viewer on, the two origins told apart by the host the request names, never by
+        // `X-Forwarded-Host` (13-web-viewer/01-origins §1): `Host` as the request has it, or the
+        // authority of an absolute-form target, which then wins over `Host` (RFC 9112 §3.2.2); a
+        // request for neither is misdirected (421). With it off, the host is not looked at, as
+        // before. The probes answer whatever the host, whatever the method that reached them.
         const probe = path === "/health" || path === "/ready";
         // A host that serves only the token API (`SAVESLOT_API_ALIASES`, 01-origins §1), compared
         // as the service origin is, with its scheme: held to it whether the viewer is on or off
         // (never the service's or the viewer's host name, checked at start).
         // The name with a trailing dot taken off, so that `app.example.com.` is the alias too.
-        const undotted = req.headers.host?.replace(/\.(?=:\d+$|$)/, "");
+        const undotted = host?.replace(/\.(?=:\d+$|$)/, "");
         const alias = !probe && aliasOrigins.some((o) => hostIs(undotted, o));
         const side =
           config.web === undefined || probe
             ? alias
               ? "alias"
               : undefined
-            : hostIs(req.headers.host, config.web.origin)
+            : hostIs(host, config.web.origin)
               ? "viewer"
-              : hostIs(req.headers.host, config.publicUrl)
+              : hostIs(host, config.publicUrl)
                 ? "service"
                 : alias
                   ? "alias"
@@ -1351,6 +1387,16 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           return;
         }
         if (identity.paths.has(path)) {
+          const started = Date.now();
+          // Its request line, as every request has (02-architecture §9 «The request line»).
+          const logged = () =>
+            requestLine({
+              ...requestField(req),
+              method: req.method ?? "",
+              route: IDENTITY_ROUTES[path] ?? "identity",
+              status: res.statusCode,
+              ms: Date.now() - started,
+            });
           const form = await readForm(req);
           if (form === "too_large") {
             // The platform's server reads 400 as a malformed request (05-surfaces §15
@@ -1362,15 +1408,21 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
                 status: 400,
                 json: { error: "invalid_request" },
               });
+              logged();
               return;
             }
             res.writeHead(413, { "content-length": 0 });
             res.end();
+            logged();
             return;
           }
           const answer = await identity.handle(identityRequest(req, remote, form));
           if (answer !== undefined) {
-            sendIdentityResponse(res, answer);
+            sendIdentityResponse(
+              res,
+              withRefusalPage(answer, oauthTexts(langOf(req.headers["accept-language"]))),
+            );
+            logged();
             return;
           }
         }

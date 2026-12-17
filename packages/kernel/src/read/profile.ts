@@ -10,7 +10,11 @@
 // earliest start and the latest end, exclusive, as every `valid_to` is, none while a segment runs
 // on (state table). A timeless or derived table has none; nor has an empty table.
 
-import type { CompiledBaseField, CompiledTable } from "@fluxvita/saveslot-contract-core";
+import type {
+  CompiledBaseField,
+  CompiledBaseTable,
+  CompiledTable,
+} from "@fluxvita/saveslot-contract-core";
 import { computedAtRead, derivedLayout } from "../rules/index.ts";
 import { column, INSTANT_TEXT, physical } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
@@ -115,4 +119,23 @@ function profiled(
     ...(lo != null ? { time_range: { from: lo, ...(hi != null ? { to: hi } : {}) } } : {}),
     ...(scale !== undefined ? { scale } : {}),
   };
+}
+
+/**
+ * A base table's rows on the same basis as `profile.rows`, counted no further than `cap`: the
+ * statement stops reading at `cap` rows, so a table past it costs the same as one at it
+ * (04-contract §10 `catalog` «Hints at the list level», `rows_about`).
+ */
+export async function rowsUpTo(tx: ReadTx, t: CompiledBaseTable, cap: number): Promise<number> {
+  const { business } = physical(t);
+  const from =
+    t.time.type === "state"
+      ? `(${mergedSegments(t, business)}) AS "m"`
+      : `${business} WHERE NOT revoked`;
+  const [row] = (
+    await tx.query<{ n: unknown }>(
+      `SELECT count(*) AS n FROM (SELECT 1 FROM ${from} LIMIT ${cap}) AS "c"`,
+    )
+  ).rows;
+  return Number(row?.n ?? 0);
 }

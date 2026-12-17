@@ -53,12 +53,22 @@ export class ReadNotRecorded extends Error {
  * later (02-architecture §7 «Durability of read_log»).
  */
 export async function keepRead(store: TenantStore, entry: ReadEntry): Promise<void> {
+  await keepReads(store, [entry]);
+}
+
+/**
+ * Records the reads of one call (`lookup` runs up to four statements, each one read) together: a
+ * store with `recordReads` writes them in one transaction, so a failure keeps none of them.
+ */
+export async function keepReads(store: TenantStore, entries: readonly ReadEntry[]): Promise<void> {
+  if (entries.length === 0) return;
   if (store.recordReads === undefined) {
-    readBufferOf(store).record(entry);
+    const buffer = readBufferOf(store);
+    for (const e of entries) buffer.record(e);
     return;
   }
   try {
-    await store.recordReads((tx) => writeReads(tx, [entry]));
+    await store.recordReads((tx) => writeReads(tx, entries));
   } catch (e) {
     throw new ReadNotRecorded(e);
   }

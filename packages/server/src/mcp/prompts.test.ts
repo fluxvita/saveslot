@@ -3,7 +3,7 @@
 // review (update them with `pnpm exec vitest run packages/server/src/mcp/prompts.test.ts -u`);
 // the slot list's limits; and what `prompts/get` refuses.
 
-import { renderAgentRules, wordsText } from "@fluxvita/saveslot-contract";
+import { AGENT_RULES, renderAgentRules, wordsText } from "@fluxvita/saveslot-contract";
 import type { ListedSlot, Scope } from "@fluxvita/saveslot-service";
 import { ProtocolError } from "@modelcontextprotocol/server";
 import { describe, expect, it } from "vitest";
@@ -118,7 +118,7 @@ describe("instructions: the text of each kind of credential (golden)", () => {
 
   it("the connected-sources guidance only with channel_list, the slot part only with slot_change and every slot (05 §9)", () => {
     const guidance = "Connected sources:";
-    const unconnected = "Name a few unconnected sources that would help";
+    const unconnected = "Name a few helpful unconnected sources";
     const linked = instructionsFor(tools("defaultLinked"), TWO, { scoped: false });
     expect(linked).toContain(guidance);
     expect(linked).toContain(unconnected);
@@ -211,10 +211,11 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     // The cap written in the code is the one worked out; where it is the least, 400, the routing
     // table is cut instead for the texts that would leave less (05 §9).
     expect(Math.max(400, INSTRUCTIONS_MAX - longest)).toBe(SLOT_LIST_MAX);
-    // The routing table is cut only where it must be, never for the default scopes.
+    // The routing table is cut only where it must be; for the default scopes, at most its last
+    // entry (05 §9: the list's cap, then the routing table, never a rule).
     expect(routingCut).toBeLessThan(scopeCombinations().length * 2);
     const head = instructionsHead(tools("default"), { scoped: false });
-    expect(head.find((l) => l.startsWith("Tools:"))).toContain("pending_list, pending_show");
+    expect(head.find((l) => l.startsWith("Tools:"))).toContain("source_find, source_get");
   });
 
   it("Live boards with the Artifact tools, left out only when with no routing table it would not fit (05 §9)", () => {
@@ -280,8 +281,10 @@ describe("instructions: the text of each kind of credential (golden)", () => {
         }
         // The gate before what has no confirmation after it, for each tool that has one.
         const r3 = lines.find((l) => l.startsWith("R3. ")) ?? "";
-        expect(r3.includes("Creating a slot"), at).toBe(listed.has("slot_create") && !scoped);
-        expect(r3.includes("Submit a slot change"), at).toBe(listed.has("slot_change"));
+        expect(r3.includes("Create a slot when asked"), at).toBe(
+          listed.has("slot_create") && !scoped,
+        );
+        expect(r3.includes("Make a slot change they ask for"), at).toBe(listed.has("slot_change"));
         expect(r3.includes("Delete only once they agree"), at).toBe(listed.has("deletion_apply"));
         expect(r3.includes("Cancel a deletion only when they ask".toLowerCase()), at).toBe(
           listed.has("pending_resolve"),
@@ -325,17 +328,25 @@ describe("instructions: the text of each kind of credential (golden)", () => {
   });
 
   it("a credential that can write is told not to revoke in bulk; one that cannot is not (05 §9)", () => {
-    const rule = "R5. Revoke only records the user names one by one and confirms";
-    const bulk = "say there is no bulk delete";
+    const rule = "R5. Revoke only records the user names (points to) one by one and confirms";
+    const bulk = "Never all or many: say no bulk delete; offer named ones";
     // Listing a whole table and taking one "revoke these" per table empties everything in a few
-    // replies, so a whole-table list is said not to be naming.
-    const wholeTable = "listing a whole table is not naming";
+    // replies: naming is pointing to the record itself, so a general OK to a list the agent
+    // brought up is not naming, and a request for all or many is refused (05 §9 R5).
+    const wholeTable = "an OK to your list is not";
+    // The rest of 05 §9 R5: one message that names a record and asks to remove it is the
+    // confirmation; words that fit several are asked about, unless the user says it is a duplicate
+    // and those records are identical.
+    const sameMessage = "naming one to remove in a message is both";
+    const several = "Several fit: ask which; if identical and the user says duplicate, revoke one";
     for (const set of ["default", "readWrite", "every"] as const) {
       for (const scoped of [false, true]) {
         const text = instructionsFor(tools(set), TWO, { scoped });
         expect(text).toContain(rule);
         expect(text).toContain(bulk);
         expect(text).toContain(wholeTable);
+        expect(text).toContain(sameMessage);
+        expect(text).toContain(several);
       }
     }
     for (const set of ["readOnly", "readSchema"] as const) {
@@ -343,7 +354,7 @@ describe("instructions: the text of each kind of credential (golden)", () => {
         const text = instructionsFor(tools(set), TWO, { scoped });
         expect(text).not.toContain("Revoke only");
         expect(text).not.toContain("bulk delete");
-        expect(text).not.toContain("not naming");
+        expect(text).not.toContain("an OK to your list");
       }
     }
   });
@@ -544,52 +555,85 @@ describe("the slot list: the user's own slots before those a connection created"
   });
 });
 
-describe("what counts as the user's agreement to a new slot (05 §4.3 «The division of labor between `instructions` and tool descriptions», 10-evals 5f, 5g, 5h)", () => {
-  // R3 names the two cases only; what is not one of them (a draft the agent wrote, a template it
-  // chose or inferred, one the user only named) the description's Precondition: says, below.
-  const EMPTY =
-    "(an empty slot asked for outright, or a template they picked and saw the tables of, is agreement; then say what was made)";
+describe("what the user asks for is done and told after; what is asked first (05 §4.3 «The division of labor between `instructions` and tool descriptions», 10-evals 5c–5o)", () => {
+  const CREATE =
+    "Create a slot when asked for one or to keep records no slot fits (not on a mention, question or supposition; unsure: ask), then say its tables, fields, units; prefer a fitting slot.";
+  const CHANGE =
+    "Make a slot change they ask for, then say what changed; ask before one of your own; show a plan first if asked.";
+  const ITEMS =
+    "agreement counts only once told what it loses; if they asked for it and it loses nothing, confirm it then;";
 
-  it("an empty slot the user asked for, and a template they picked and saw the tables of, are created without asking again; any other draft is shown first", () => {
+  it("R3 keeps the gate, then creating a slot and changing one when asked, each told after, and what is asked first", () => {
     for (const slots of [TWO, []]) {
-      const text = instructionsFor(tools("readSchema"), slots, { scoped: false });
-      // The gate that stays, then the two cases, in one rule and in this order.
-      const gate = text.indexOf(
-        "Creating a slot: show the draft (tables, fields, units), submit once they agree",
-      );
+      const text = instructionsFor(tools("default"), slots, { scoped: false });
+      const gate = text.indexOf("R3. Call a tool with a Precondition: only once it holds.");
       expect(gate).toBeGreaterThan(-1);
-      expect(text.indexOf(EMPTY)).toBeGreaterThan(gate);
-      expect(text.indexOf("it takes effect at once")).toBeGreaterThan(text.indexOf(EMPTY));
+      expect(text.indexOf(CREATE)).toBeGreaterThan(gate);
+      expect(text.indexOf(CHANGE)).toBeGreaterThan(text.indexOf(CREATE));
+      expect(text.indexOf(ITEMS)).toBeGreaterThan(text.indexOf(CHANGE));
     }
   });
 
-  it("the narrowing is only for creating a slot: the sentence on changing a slot still asks first", () => {
-    const text = instructionsFor(tools("readSchema"), TWO, { scoped: false });
-    expect(text).toContain("Submit a slot change that takes effect at once only after they agree.");
+  it("R2 adds a table for what no table fits only where the credential can change a slot; else it tells the user first", () => {
+    const can = instructionsFor(tools("default"), TWO, { scoped: false });
+    expect(can).toContain(
+      "Not what they only ask or suppose; if no table fits, add one and record there.",
+    );
+    const cannot = instructionsFor(tools("readWrite"), TWO, { scoped: false });
+    expect(cannot).toContain(
+      "Not what they only ask or suppose; if no table fits, tell them first.",
+    );
+    expect(cannot).not.toContain("add one and record there");
   });
 
-  it("the description keeps the requirement to show the draft first, and names the two cases and what is not one of them", () => {
-    const listed = tools("readSchema");
-    const create = toolsFor(
+  it("the descriptions keep a requirement on behaviour, not a statement of fact: asked for, not a mention, a question or a supposition; the agent's own change and a dropped table with records once the user agrees", () => {
+    const listed = tools("default");
+    const all = toolsFor(
       {
         kind: "connection",
         actor: `ci_${"0".repeat(26)}`,
-        scopes: ["saveslot.read", "saveslot.schema"],
+        scopes: ["saveslot.read", "saveslot.write", "saveslot.schema"],
         visibility: { kind: "all" },
       },
       { linked: false },
-    ).find((t) => t.name === "slot_create");
-    expect(create).toBeDefined();
-    const description = create === undefined ? "" : describeTool(create, listed).description;
-    expect(description).toContain(
-      "Precondition: the user has seen the tables, fields and units and agreed, or picked a template and saw its tables there, or asks outright for an empty slot; not one you chose or they only named.",
+    );
+    const of = (name: string) => {
+      const tool = all.find((t) => t.name === name);
+      expect(tool).toBeDefined();
+      return tool === undefined ? "" : describeTool(tool, listed).description;
+    };
+    expect(of("slot_create")).toContain(
+      "Precondition: the user asked for this slot or such records, not a mention, question or supposition; unsure: ask.",
+    );
+    expect(of("slot_change")).toContain(
+      "Precondition: the user asked for it or to record what fits no table; your own or dropping a table with records (ask once; that covers its item): once they agree.",
+    );
+  });
+
+  it("a draft that only adds linked tables is submitted at once and told after, where a provider of linked tables is configured (05 §4.3 «Exception», 10-evals 5p)", () => {
+    const listed = tools("defaultLinked");
+    const tool = toolsFor(
+      {
+        kind: "connection",
+        actor: `ci_${"0".repeat(26)}`,
+        scopes: ["saveslot.read", "saveslot.write", "saveslot.schema"],
+        visibility: { kind: "all" },
+      },
+      { linked: true },
+    ).find((t) => t.name === "slot_change");
+    expect(tool).toBeDefined();
+    expect(tool === undefined ? "" : describeTool(tool, listed).description).toContain(
+      "Precondition: the user asked for it or to record what fits no table, or it only adds linked tables (then tell them); your own or dropping a table with records (ask once; that covers its item): once they agree.",
+    );
+    expect(instructionsFor(listed, TWO, { scoped: false })).toContain(
+      "in one draft; submit, then say what you added; unsure: ask.",
     );
   });
 
   it("a user with no slots is told the same in the line that stands in for the list", () => {
     const text = instructionsFor(tools("readSchema"), [], { scoped: false });
     expect(text).toContain(
-      "An empty slot they ask for outright, or a template they picked and saw the tables of, you may create at once.",
+      "When they ask for one, or to keep records of something, create it with slot_create (not on a mention, question or supposition; unsure: ask), then tell them its tables, fields and units: it takes effect at once. Show a plan first if they ask for one.",
     );
   });
 });
@@ -598,11 +642,9 @@ describe("the gate before a slot is created", () => {
   it("is given to a credential that can create a slot without writing, slots or none", () => {
     for (const slots of [TWO, []]) {
       const text = instructionsFor(tools("readSchema"), slots, { scoped: false });
-      expect(text).toContain(
-        "Creating a slot: show the draft (tables, fields, units), submit once they agree",
-      );
-      if (slots.length === 0)
-        expect(text).toContain("submit it with slot_create only after they agree");
+      expect(text).toContain("R3. Call a tool with a Precondition: only once it holds.");
+      expect(text).toContain("Create a slot when asked for one or to keep records no slot fits");
+      if (slots.length === 0) expect(text).toContain("not on a mention, question or supposition");
     }
   });
 });
@@ -612,10 +654,21 @@ describe("instructions and the rules' one source (06-cli §3.4 item 3)", () => {
     for (const k of Object.keys(TOOLSETS) as (keyof typeof TOOLSETS)[]) {
       for (const scoped of [false, true]) {
         const head = instructionsHead(tools(k), { scoped, listAtLeast: 0 });
-        const rules = renderAgentRules(tools(k), { range: scoped ? "scoped" : "all" });
+        // The glossary without `cursor`, which every parameter taking one explains (05 §9).
+        const rules = renderAgentRules(
+          tools(k),
+          { range: scoped ? "scoped" : "all" },
+          { ...AGENT_RULES, glossary: INSTRUCTIONS.glossary },
+        );
         // In order, each a paragraph of its own, right after the opening.
         expect(head.slice(1, 1 + rules.length), `${k} ${scoped}`).toEqual(rules);
+        expect(head.join("\n"), `${k} ${scoped}`).not.toContain("`cursor`");
+        expect(head.join("\n"), `${k} ${scoped}`).not.toContain("`task`");
       }
     }
+    // The skill and `help agent` keep both: nothing else there says them.
+    expect(renderAgentRules(tools("every"), { range: "all" })[0]).toContain(
+      "behind values; `task`, a short label, no user content; `cursor`, passed back unchanged.",
+    );
   });
 });

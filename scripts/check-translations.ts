@@ -20,7 +20,8 @@
 // other, and the other carries no line saying it is behind (`The Chinese edition has changed since:
 // …` in an English file, `英文版此后有改动：…` in a Chinese one). Drift is brought to nothing
 // before a release (RELEASING.md). Dating files needs the full history in CI (a shallow clone dates
-// every file to the boundary commit and hides drift).
+// every file to the boundary commit and hides drift). The commits in IN_LINE_COMMITS, checked to
+// leave the two editions aligned, do not date a file: a later change to either still does.
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -92,6 +93,19 @@ export const ZH_LINKS_KEPT: readonly { file: string; target: string; why: string
   })),
 ];
 
+/**
+ * Commits that changed one edition of a document and were checked to leave the two aligned in
+ * meaning, so that the other has nothing to bring in line: they do not date a file for drift. Each
+ * says why. Only a commit whose change has no counterpart in the other edition goes here
+ * (RELEASING.md, "A release", step 1).
+ */
+export const IN_LINE_COMMITS: readonly { commit: string; why: string }[] = [
+  {
+    commit: "41e864d027d02e105f6cfaf885a7fec5814e3fd3",
+    why: "moved the Chinese README to docs/readme/: only the Chinese editions' links to it changed; the English editions link the English README, which stayed",
+  },
+];
+
 /** How many lines from the top the language switch may sit at (a title and a blank line come first). */
 const HEAD_LINES = 6;
 const EN_SWITCH = /^(?:>\s*)?English · \[简体中文\]\(([^)\s]+)\)\s*$/;
@@ -101,15 +115,31 @@ const OLD_HEAD = /Translated from |The Chinese edition is authoritative/;
 const EN_BEHIND = /The Chinese edition has changed since/;
 const ZH_BEHIND = /英文版此后有改动/;
 
-/** Commit time (seconds) of the last change to `file`, or undefined outside git or for new files. */
-export function lastChange(root: string, file: string): number | undefined {
+/**
+ * Commit time (seconds) of the last change to `file` by a commit not in `skip` (IN_LINE_COMMITS), or
+ * undefined outside git or for new files.
+ */
+export function lastChange(
+  root: string,
+  file: string,
+  skip: readonly string[] = IN_LINE_COMMITS.map((c) => c.commit),
+): number | undefined {
   try {
-    const out = execFileSync("git", ["log", "-1", "--format=%ct", "--", file], {
-      cwd: root,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    return out === "" ? undefined : Number(out);
+    const out = execFileSync(
+      "git",
+      ["log", "-n", String(skip.length + 1), "--format=%H %ct", "--", file],
+      {
+        cwd: root,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      },
+    );
+    for (const line of out.split("\n")) {
+      const [commit, at] = line.split(" ");
+      if (commit === undefined || at === undefined || skip.includes(commit)) continue;
+      return Number(at);
+    }
+    return undefined;
   } catch {
     return undefined;
   }

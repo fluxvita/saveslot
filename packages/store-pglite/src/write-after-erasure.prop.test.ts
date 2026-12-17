@@ -844,16 +844,19 @@ async function check({ kind, steps, deleted, post }: Sample) {
       })
       .map((x) => Number(x["seq"])),
   );
-  // Each deletion the refusal names is one the write missed: confirmed after its version, its
-  // results listing the row; at least one of them carried out.
+  // The refusal names exactly the deletions the write missed, as 04-contract-types `deletions`
+  // defines them for every case of 07-scope-v1 §3.4: each confirmed after its version, its results
+  // listing the row, by operation number (no deletion here is cancelled); at least one of them
+  // carried out.
+  const missedAfter = (n: number) =>
+    [...confirmedAt]
+      .filter(([, c]) => c > n && listsRow.has(c))
+      .sort(([, x], [, y]) => x - y)
+      .map(([id]) => id);
   const refusedSeenBefore = (y: Any, n: number) =>
     isErr(y, "not_implemented") &&
     Array.isArray(y?.seenBefore) &&
-    (y.seenBefore as string[]).length > 0 &&
-    (y.seenBefore as string[]).every((id) => {
-      const c = confirmedAt.get(id);
-      return c !== undefined && c > n && listsRow.has(c);
-    }) &&
+    JSON.stringify(y.seenBefore) === JSON.stringify(missedAfter(n)) &&
     (y.seenBefore as string[]).some((id) => executedIds.has(id));
   // Whether items of the row are left with the deletions carried out: a contribution block of a
   // write on it not removed, or an existence block (metadata, never removed: a whole revoke).
@@ -2009,4 +2012,6 @@ describe("a deletion that touched a revoked row without listing it, inside a lat
 // quarter of what the default seed compares, for other seeds and run counts.
 it("the rows as given were compared with storage on enough rows", () => {
   expect(asGivenSeen.rows).toBeGreaterThanOrEqual(400);
+  // Rows pending deletions touch whose replay answers, held to the reading as given.
+  expect(asGivenSeen.replayed).toBeGreaterThan(0);
 });

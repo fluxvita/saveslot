@@ -1,8 +1,8 @@
 [
   {
     "name": "slot_list",
-    "title": "See what this user keeps records of (start here)",
-    "description": "Lists this user's slots and their tables.\nUse for: first, when you do not know the slots and tables, or where something goes; not again in this conversation unless a schema update notice came. Not for: fields and units → slot_describe; data → record_read, record_sql.\nEffect: Read-only.\nReturns: each slot's description (what it records and not), time zone and tables.",
+    "title": "See what this user keeps records of",
+    "description": "Lists this user's slots and their tables.\nUse for: seeing which slots and tables there are, or where something goes; not again in this conversation unless a schema update notice came. Not for: fields and units → slot_describe; data → record_lookup, record_read, record_sql.\nEffect: Read-only.\nReturns: each slot's description (what it records and not), time zone, tables and common values.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -27,7 +27,7 @@
       }
     },
     "annotations": {
-      "title": "See what this user keeps records of (start here)",
+      "title": "See what this user keeps records of",
       "readOnlyHint": true,
       "destructiveHint": false,
       "openWorldHint": false
@@ -97,8 +97,55 @@
     }
   },
   {
+    "name": "record_lookup",
+    "title": "Answer from this user's records (start here)",
+    "description": "Answers a question about this user's records from a few of their words.\nUse for: a number, a total or average over a period, the latest few, asked in the user's words; no table name needed. Not for: the row to change (no `ver` here) → record_read; joins, or its statement changed → record_sql.\nEffect: Read-only.\nReturns: the table, fields and conditions matched by names, aliases, option and recent values (not descriptions); the summary, groups, latest rows and statements it ran (changed, for record_sql). Several tables tied: none picked, the candidates listed; call again with `about` as one's `slot.table`. None: the closest tables or the slots.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "about": {
+          "type": "string",
+          "description": "The user's few words (not a question, no period), or `slot.table`."
+        },
+        "period": {
+          "type": "string",
+          "description": "`today`, `yesterday`, `this|last week|month|year`, `last N days|weeks|months`, `YYYY`, `YYYY-MM`, `YYYY-MM-DD`, `YYYY-MM-DD..YYYY-MM-DD`; in the slot's zone, weeks from Monday. None: all."
+        },
+        "group_by": {
+          "type": "string",
+          "enum": [
+            "day",
+            "week",
+            "month",
+            "year"
+          ],
+          "description": "Groups besides the summary; event tables only."
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 50,
+          "description": "Latest rows; default 5, 0: summary only."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label for all its calls; never user words or data."
+        }
+      },
+      "required": [
+        "about"
+      ]
+    },
+    "annotations": {
+      "title": "Answer from this user's records (start here)",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "record_read",
-    "title": "Look up this user's records",
+    "title": "Read this user's records row by row",
     "description": "Reads rows of one table.\nUse for: records in a table (on a day, over a period, of a kind); the row to change, before changing it. Not for: totals, joins → record_sql; how a row came to be → history_show; the user's words → source_find.\nEffect: Read-only.\nReturns: rows with `ver` (pass it back to change the row) and state marks; an awaiting or disputed row carries its item ID (pending_show); until resolved, the value read is current.\nA state table's plans after a day: `valid_from` that day, no `valid_to`.\nPages past 36,000 bytes: on a long table ask for a period first.",
     "inputSchema": {
       "type": "object",
@@ -112,7 +159,7 @@
           "items": {
             "type": "object"
           },
-          "description": "All must hold: `{field, op, value}`, `op` = != < <= > >= in contains is_null; a unit as `{value, unit}`; \"or\" by `in` or record_sql."
+          "description": "All must hold: `{field, op, value}`, `op` always given: = != < <= > >= in contains is_null; a unit as `{value, unit}`; \"or\" by `in` or record_sql."
         },
         "order": {
           "type": "array",
@@ -130,7 +177,7 @@
         },
         "valid_at": {
           "type": "string",
-          "description": "State tables: a day or moment of business time, not \"what was recorded then\" (history_as_of). Not with `valid_from`."
+          "description": "State tables: a day or moment of business time, not \"what was recorded then\". Not with `valid_from`."
         },
         "valid_from": {
           "type": "string",
@@ -142,11 +189,11 @@
         },
         "clip": {
           "type": "boolean",
-          "description": "`true` cuts segments at the ends."
+          "description": "Only with `valid_from`, on a state table: `true` cuts segments at the ends."
         },
         "coalesce": {
           "type": "boolean",
-          "description": "`false`: every boundary; by default equal neighbours merge."
+          "description": "Only with `valid_from`, on a state table: `false` gives every boundary; by default equal neighbours merge."
         },
         "at": {
           "type": "string",
@@ -175,7 +222,7 @@
       ]
     },
     "annotations": {
-      "title": "Look up this user's records",
+      "title": "Read this user's records row by row",
       "readOnlyHint": true,
       "destructiveHint": false,
       "openWorldHint": false
@@ -236,7 +283,7 @@
         },
         "row": {
           "type": "string",
-          "description": "`r_…`, or `entity` / `entity_key`."
+          "description": "`r_…`; on state tables `entity` / `entity_key`."
         },
         "entity": {
           "type": "string",
@@ -287,7 +334,7 @@
         },
         "row": {
           "type": "string",
-          "description": "`r_…`, or `entity` / `entity_key`."
+          "description": "`r_…`; on state tables `entity` / `entity_key`."
         },
         "entity": {
           "type": "string",
@@ -697,7 +744,7 @@
           "items": {
             "type": "object"
           },
-          "description": "Records in saveslot it was decided from (not `evidence`): `op` (the index of its op), `table`, `row`/`entity`/`entity_key`, `fields`, `ver`; on state tables `valid_at` or `valid_from`/`valid_to`. Only those used; for an aggregate, its base record. A row later marked \"premise changed\" that still holds: `update` it without `set`, with new premises (history_show shows the change). `{op, clear: true}` clears. A held-back write declares only its own fields'."
+          "description": "Other records in saveslot it was decided from (not the op's own, not `evidence`): `op`, `table`, `row`/`entity`/`entity_key`, `fields`, `ver`; on state tables `valid_at` or `valid_from`/`valid_to`. Only those used; for an aggregate, its base record. Marked \"premise changed\" but still holds: `update` without `set`, new premises. `{op, clear: true}` clears. A held-back write declares only its own fields'."
         },
         "idempotency_key": {
           "type": "string",
@@ -733,7 +780,7 @@
         },
         "row": {
           "type": "string",
-          "description": "`r_…`, or `entity` / `entity_key`."
+          "description": "`r_…`; on state tables `entity` / `entity_key`."
         },
         "entity": {
           "type": "string",
@@ -756,11 +803,11 @@
           "items": {
             "type": "object"
           },
-          "description": "As `evidence` of record_write."
+          "description": "As in record_write."
         },
         "idempotency_key": {
           "type": "string",
-          "description": "Normally not given (same content, same write); a new one for a record that really happened again."
+          "description": "As in record_write."
         },
         "task": {
           "type": "string",
@@ -802,18 +849,18 @@
         "sv": {
           "type": "integer",
           "minimum": 1,
-          "description": "The `sv` read; if left out, your last read's under this task."
+          "description": "As in record_write."
         },
         "evidence": {
           "type": "array",
           "items": {
             "type": "object"
           },
-          "description": "As `evidence` of record_write."
+          "description": "As in record_write."
         },
         "idempotency_key": {
           "type": "string",
-          "description": "Normally not given (same content, same write); a new one for a record that really happened again."
+          "description": "As in record_write."
         },
         "task": {
           "type": "string",
@@ -836,7 +883,7 @@
   {
     "name": "pending_resolve",
     "title": "Apply this user's decision on something waiting for them",
-    "description": "Resolves one pending item as the user decided.\nUse for: the user decided on an item they have seen. Not for: changing a value afterwards → record_write.\nEffect: Handles a pending item as the user decided; confirming can overwrite recorded values, or put a rename or a dropped table into effect.\nReturns: the item, decision and new version, and its writes, each row with its new `ver`.\nOnly ways the detail lists for this connection: conflicts and awaiting need saveslot.write, flagged too, schema changes saveslot.schema; others are refused (`insufficient_scope`). One marked the user's own is not for you; `reject` is.\n`confirm` applies the proposal; `reject` keeps the current value (the proposal stays in history; a schema draft is dropped). Resolved items stay closed: on a change of mind, write the value.",
+    "description": "Resolves one pending item as the user decided.\nUse for: the user decided on an item or asked for its change. Not for: changing a value afterwards → record_write.\nEffect: Handles a pending item as the user decided; confirming can overwrite recorded values, or put a rename or a dropped table into effect.\nReturns: the item, decision and new version, and its writes, each row with its new `ver`.\nOnly ways the detail lists for this connection: conflicts and awaiting need saveslot.write, flagged too, schema changes saveslot.schema; others are refused (`insufficient_scope`). One marked the user's own is not for you; `reject` is.\n`confirm` applies the proposal; `reject` keeps the current value (the proposal stays in history; a schema draft is dropped). Resolved items stay closed: on a change of mind, write the value.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -876,11 +923,11 @@
           "items": {
             "type": "object"
           },
-          "description": "As `evidence` of record_write."
+          "description": "As in record_write."
         },
         "idempotency_key": {
           "type": "string",
-          "description": "Normally not given (same content, same write); a new one for a record that really happened again."
+          "description": "As in record_write."
         },
         "task": {
           "type": "string",

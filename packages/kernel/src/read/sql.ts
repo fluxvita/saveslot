@@ -585,7 +585,7 @@ function validOf(times: readonly { readonly read: ReadValid }[]): ReadValid | un
 // --- the operation ------------------------------------------------------------------------------
 
 /** Field-level visibility is not in this version: a call carrying it is refused before anything runs. */
-function refuseFieldLevel(v: Visibility): void {
+export function refuseFieldLevel(v: Visibility): void {
   if (v.kind === "scoped" && v.slots.some((s) => s.tables?.some((t) => t.fields !== undefined))) {
     throw new ReadError("internal", "visibility by field is not implemented", {
       reason: "not_implemented",

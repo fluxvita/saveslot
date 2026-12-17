@@ -1,5 +1,5 @@
 // A provider's resolution of a linked table's target, checked before anything is compiled or
-// logged (02-architecture «The provider of linked tables», «What a provider gives back that the kernel cannot use»; 07 «Changes to linked tables»):
+// logged (02-architecture «A provider of linked tables», «What a provider gives back that the kernel cannot use»; 07 «Changes to linked tables»):
 // the provider is outside, its answer untyped input. It is held to the rules a schema document's
 // fields are held to (names, folding, reserved names, lengths, counts, types, scales, enum values,
 // descriptions), and to the interface's (an event or timeless time, a bounded structure version, a

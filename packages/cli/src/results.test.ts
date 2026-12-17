@@ -85,6 +85,30 @@ describe("slot list (06 §4.3)", () => {
     ]);
   });
 
+  it("a slot's hints on a line of their own; slots without hints counted", () => {
+    const [first, ...rest] = LIST.slots;
+    const lines = render(
+      catalogList({
+        ...LIST,
+        hints_omitted: 2,
+        slots: [
+          {
+            ...first,
+            hints: { common: ["rent", "Hema"], latest: "2026-12-15", rows_about: "1k+" },
+          },
+          ...rest,
+        ],
+      } as never),
+      terminal,
+    ).split("\n");
+    expect(lines[1]).toBe(
+      `  ${TEXTS.hintsCommon} 「rent, Hema」 · ${TEXTS.hintsLatest} 2026-12-15 · ${TEXTS.hintsRows("1k+")}`,
+    );
+    expect(lines).toContain(String(TEXTS.hintsOmitted(2)));
+    // `saveslot slot list` takes no slot: the sentence asks for another list, not one of a slot.
+    for (const n of [1, 2]) expect(String(TEXTS.hintsOmitted(n))).not.toMatch(/alone/);
+  });
+
   it("a page: how many of how many, and the command for the next", () => {
     const cursor = `cur_abc.${"A".repeat(43)}`;
     const text = render(catalogList({ ...LIST, total: 9, next_cursor: cursor }), plain);

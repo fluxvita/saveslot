@@ -1,19 +1,25 @@
 // Tests for the version lines of the release (./release-line.ts): which packages each line
 // versions, its tags, and what a packed package of a line must hold.
 
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   EXPECTED_EXPORTS,
   FIXED_LINE,
+  holdsFor,
   ignoredFor,
   lineOf,
+  outsideOf,
   packageOf,
+  parseChangeset,
   releaseNotes,
   tagOf,
   tarballProblems,
   VERSION_CONSTANTS,
+  version,
   withVersion,
 } from "./release-line.ts";
 import { OWN_LINES } from "./smoke-install.ts";
@@ -23,13 +29,18 @@ const CORE = "@fluxvita/saveslot-connector-core";
 
 describe("the version lines", () => {
   it("version the fixed group without the packages on a line of their own, and each of those alone", () => {
-    const fixed = ignoredFor(REPO, FIXED_LINE);
-    expect(fixed).toEqual(Object.keys(OWN_LINES).sort());
+    expect(outsideOf(REPO, FIXED_LINE)).toEqual(Object.keys(OWN_LINES).sort());
+    // The fixed group depends on skills (service), so Changesets does not let it be ignored: its
+    // changesets are held instead.
+    expect(ignoredFor(REPO, FIXED_LINE)).toEqual([CORE, "@fluxvita/saveslot-connector-ts"]);
+    expect(outsideOf(REPO, "skills")).toContain("@fluxvita/saveslot-service");
+    expect(ignoredFor(REPO, "skills")).toEqual([...outsideOf(REPO, "skills")].sort());
     const core = ignoredFor(REPO, "connector-core");
     expect(core).toContain("@fluxvita/saveslot");
     expect(core).toContain("@fluxvita/saveslot-kernel");
     expect(core).not.toContain(CORE);
     expect(() => ignoredFor(REPO, "nothing")).toThrow("no version line nothing");
+    expect(() => outsideOf(REPO, "nothing")).toThrow("no version line nothing");
   });
 
   it("tag a version by its line", () => {
@@ -213,4 +224,205 @@ describe("the GitHub Release of a version of a line", () => {
     expect(workflow).toContain('node scripts/release-line.ts notes "$LINE" "$DIST_TAG"');
     expect(workflow).toContain('--title "${LINE} ${VERSION}"');
   });
+});
+
+const SERVICE = "@fluxvita/saveslot-service";
+const KERNEL = "@fluxvita/saveslot-kernel";
+const SKILLS = "@fluxvita/saveslot-skills";
+const changesetText = (packages: Record<string, string>, body: string) =>
+  `---\n${Object.entries(packages)
+    .map(([n, b]) => `"${n}": ${b}\n`)
+    .join("")}---\n\n${body}\n`;
+
+describe("the changesets of other lines while a line is versioned", () => {
+  it("read a changeset's packages and text", () => {
+    expect(parseChangeset("---\n\"@a/b\": minor\n'c': patch\nd: major\n---\n\nText.\n")).toEqual({
+      packages: [
+        ["@a/b", "minor"],
+        ["c", "patch"],
+        ["d", "major"],
+      ],
+      body: "\nText.\n",
+    });
+    expect(parseChangeset("---\n---\n\nNothing.\n").packages).toEqual([]);
+    expect(() => parseChangeset("Text.\n")).toThrow("no head");
+    expect(() => parseChangeset("---\nnot a line\n---\n")).toThrow("not a");
+  });
+
+  it("set aside one of other lines alone, run one naming both with the line's packages, leave the rest", () => {
+    const files = {
+      "kernel.md": changesetText({ [KERNEL]: "minor" }, "Kernel."),
+      "skills.md": changesetText({ [SKILLS]: "patch" }, "Skills."),
+      "both.md": changesetText({ [KERNEL]: "minor", [SKILLS]: "patch" }, "Both."),
+    };
+    const holds = holdsFor(files, new Set([SKILLS]));
+    expect(holds.map((h) => h.file)).toEqual(["skills.md", "both.md"]);
+    expect(holds[0]).toEqual({
+      file: "skills.md",
+      original: files["skills.md"],
+      during: undefined,
+      after: files["skills.md"],
+    });
+    expect(holds[1]?.during).toBe(changesetText({ [KERNEL]: "minor" }, "Both."));
+    expect(holds[1]?.after).toBe(changesetText({ [SKILLS]: "patch" }, "Both."));
+    expect(() => holdsFor({ "x.md": "no head" }, new Set())).toThrow(".changeset/x.md");
+  });
+
+  /**
+   * A workspace where the fixed group (service, kernel) depends on a package on its own line
+   * (service on skills), with a changeset of each kind: the fixed group's, the line's, one naming
+   * both, and connector-core's.
+   */
+  // Changesets' command keeps a compile cache in the temporary directory unless told not to.
+  const cache = process.env["NODE_DISABLE_COMPILE_CACHE"];
+  beforeAll(() => {
+    process.env["NODE_DISABLE_COMPILE_CACHE"] = "1";
+  });
+  afterAll(() => {
+    if (cache === undefined) delete process.env["NODE_DISABLE_COMPILE_CACHE"];
+    else process.env["NODE_DISABLE_COMPILE_CACHE"] = cache;
+  });
+  const made: string[] = [];
+  afterEach(() => {
+    for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+  function workspace(skillsDependencies: Record<string, string> = {}): string {
+    const root = mkdtempSync(join(process.env["TMPDIR"] ?? tmpdir(), "release-line-"));
+    made.push(root);
+    const pkg = (dir: string, manifest: Record<string, unknown>) => {
+      mkdirSync(join(root, "packages", dir), { recursive: true });
+      writeFileSync(
+        join(root, "packages", dir, "package.json"),
+        `${JSON.stringify(manifest, null, 2)}\n`,
+      );
+    };
+    writeFileSync(join(root, "package.json"), '{ "name": "fixture", "private": true }\n');
+    writeFileSync(join(root, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n");
+    pkg("service", { name: SERVICE, version: "0.4.3", dependencies: { [SKILLS]: "workspace:^" } });
+    pkg("kernel", { name: KERNEL, version: "0.4.3" });
+    pkg("skills", {
+      name: SKILLS,
+      version: "0.2.0",
+      dependencies: skillsDependencies,
+      devDependencies: { [KERNEL]: "workspace:*" },
+    });
+    pkg("connector-core", { name: CORE, version: "0.5.0" });
+    mkdirSync(join(root, ".changeset"));
+    writeFileSync(
+      join(root, ".changeset", "config.json"),
+      JSON.stringify({
+        changelog: false,
+        commit: false,
+        fixed: [[SERVICE, KERNEL]],
+        linked: [],
+        access: "public",
+        baseBranch: "main",
+        updateInternalDependencies: "patch",
+        privatePackages: { version: false, tag: false },
+        ignore: [],
+      }),
+    );
+    writeFileSync(
+      join(root, ".changeset", "kernel.md"),
+      changesetText({ [KERNEL]: "minor" }, "Kernel."),
+    );
+    writeFileSync(
+      join(root, ".changeset", "skills.md"),
+      changesetText({ [SKILLS]: "patch" }, "Skills."),
+    );
+    writeFileSync(
+      join(root, ".changeset", "both.md"),
+      changesetText({ [KERNEL]: "minor", [SKILLS]: "patch" }, "Both."),
+    );
+    writeFileSync(join(root, ".changeset", "core.md"), changesetText({ [CORE]: "minor" }, "Core."));
+    return root;
+  }
+  const versionOf = (root: string, dir: string) =>
+    (
+      JSON.parse(readFileSync(join(root, "packages", dir, "package.json"), "utf8")) as {
+        version: string;
+      }
+    ).version;
+  const read = (root: string, file: string) => readFileSync(join(root, ".changeset", file), "utf8");
+  const CHANGESET = [process.execPath, resolve(REPO, "node_modules/@changesets/cli/bin.js")];
+
+  it("version the fixed group when it depends on a package on its own line, leaving that package and its changesets", () => {
+    const root = workspace();
+    // What Changesets says when that package is ignored instead.
+    const ignored = spawnSync(
+      process.execPath,
+      [CHANGESET[1] as string, "version", "--ignore", SKILLS, "--ignore", CORE],
+      { cwd: root, encoding: "utf8" },
+    );
+    expect(ignored.status).not.toBe(0);
+    expect(ignored.stdout + ignored.stderr).toContain("depends on the skipped package");
+
+    expect(version(root, FIXED_LINE, CHANGESET)).toBe(0);
+    expect([versionOf(root, "service"), versionOf(root, "kernel")]).toEqual(["0.5.0", "0.5.0"]);
+    expect([versionOf(root, "skills"), versionOf(root, "connector-core")]).toEqual([
+      "0.2.0",
+      "0.5.0",
+    ]);
+    expect(existsSync(join(root, ".changeset", "kernel.md"))).toBe(false);
+    expect(read(root, "skills.md")).toBe(changesetText({ [SKILLS]: "patch" }, "Skills."));
+    expect(read(root, "core.md")).toBe(changesetText({ [CORE]: "minor" }, "Core."));
+    // What the run consumed of the changeset naming both is gone; the line's part is left.
+    expect(read(root, "both.md")).toBe(changesetText({ [SKILLS]: "patch" }, "Both."));
+  }, 30_000);
+
+  it("do the same in pre mode, twice, and when it is left", () => {
+    const root = workspace();
+    const pre = (...args: string[]) =>
+      expect(
+        spawnSync(process.execPath, [CHANGESET[1] as string, "pre", ...args], { cwd: root }).status,
+      ).toBe(0);
+    pre("enter", "rc");
+    expect(version(root, FIXED_LINE, CHANGESET)).toBe(0);
+    expect(versionOf(root, "kernel")).toBe("0.5.0-rc.0");
+    expect(versionOf(root, "skills")).toBe("0.2.0");
+    expect(read(root, "skills.md")).toBe(changesetText({ [SKILLS]: "patch" }, "Skills."));
+    expect(read(root, "core.md")).toBe(changesetText({ [CORE]: "minor" }, "Core."));
+    expect(read(root, "both.md")).toBe(changesetText({ [SKILLS]: "patch" }, "Both."));
+    // Pre mode keeps what it consumed in pre/: the fixed group's part only.
+    expect(read(root, "pre/both.md")).toBe(changesetText({ [KERNEL]: "minor" }, "Both."));
+
+    writeFileSync(join(root, ".changeset", "fix.md"), changesetText({ [KERNEL]: "patch" }, "Fix."));
+    expect(version(root, FIXED_LINE, CHANGESET)).toBe(0);
+    expect(versionOf(root, "kernel")).toBe("0.5.0-rc.1");
+    expect(versionOf(root, "skills")).toBe("0.2.0");
+    expect(read(root, "both.md")).toBe(changesetText({ [SKILLS]: "patch" }, "Both."));
+
+    pre("exit");
+    expect(version(root, FIXED_LINE, CHANGESET)).toBe(0);
+    expect([versionOf(root, "service"), versionOf(root, "kernel")]).toEqual(["0.5.0", "0.5.0"]);
+    expect([versionOf(root, "skills"), versionOf(root, "connector-core")]).toEqual([
+      "0.2.0",
+      "0.5.0",
+    ]);
+    expect(read(root, "skills.md")).toBe(changesetText({ [SKILLS]: "patch" }, "Skills."));
+    expect(read(root, "both.md")).toBe(changesetText({ [SKILLS]: "patch" }, "Both."));
+    expect(read(root, "core.md")).toBe(changesetText({ [CORE]: "minor" }, "Core."));
+
+    // Not in pre mode: the line would be versioned as a prerelease.
+    pre("enter", "rc");
+    expect(() => version(root, "skills", CHANGESET)).toThrow("not in pre mode");
+    expect(read(root, "skills.md")).toBe(changesetText({ [SKILLS]: "patch" }, "Skills."));
+    pre("exit");
+    // The line's own release then consumes them.
+    expect(version(root, "skills", CHANGESET)).toBe(0);
+    expect(versionOf(root, "skills")).toBe("0.2.1");
+    expect(versionOf(root, "kernel")).toBe("0.5.0");
+    expect(existsSync(join(root, ".changeset", "skills.md"))).toBe(false);
+    expect(existsSync(join(root, ".changeset", "both.md"))).toBe(false);
+  }, 60_000);
+
+  it("stop, with the changesets put back, if a package of another line changes version all the same", () => {
+    // skills depending on the kernel: the kernel's minor carries skills along.
+    const root = workspace({ [KERNEL]: "workspace:^" });
+    expect(() => version(root, FIXED_LINE, CHANGESET)).toThrow(
+      `packages of other lines: ${SKILLS} 0.2.0 → `,
+    );
+    expect(read(root, "skills.md")).toBe(changesetText({ [SKILLS]: "patch" }, "Skills."));
+    expect(read(root, "both.md")).toBe(changesetText({ [SKILLS]: "patch" }, "Both."));
+  }, 30_000);
 });

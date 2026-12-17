@@ -1300,11 +1300,12 @@ schema 里由 Agent 写的说明与别名、写入回执里列出的已有的键
 
 ### 评测对实现的要求
 
-评测（[`10-evals.md`](10-evals.md)）让真实的 Agent 经 MCP 完成任务，它不验证内核的正确性（那由上面的测试矩阵负责），但要求实现提供下面四样东西。它们只用于测试与评测，正常运行时不启用：
+评测（[`10-evals.md`](10-evals.md)）让真实的 Agent 经 MCP 完成任务，它不验证内核的正确性（那由上面的测试矩阵负责），但要求实现提供下面五样东西。它们只用于测试与评测，正常运行时不启用：
 
 | 要求 | 内容 | 落在哪 |
 |---|---|---|
 | 测试时钟 | saveslot 服务能以给定的固定时刻启动，并在运行中被拨快。只换"入口取的当前时刻"的来源，内核不变（内核本来就不读时钟） | `daemon` 的启动参数 `--eval-clock`（`saveslot start` 同名参数传给它）；调度器用同一个时钟；拨快经本地套接字上用户会话的 `POST /v1/eval/clock`；规则见 [`06-cli.md`](06-cli.md) §3 第 3 步 |
+| 外部只读表的提供方 | 夹具里有已连接来源的评测（`channel_list`、`channel_tables`、添加外部只读表）连的是运行器起的提供方；除此之外本机模式没有外部只读表的提供方（上文「外部只读表的提供方」） | `daemon` 的启动参数 `--eval-linked-provider <地址>` 与 `--eval-linked-key-file <文件>`（`saveslot start` 同名参数传给它），只与 `--eval-clock` 一起接受；规则见 [`06-cli.md`](06-cli.md) §3 第 3 步 |
 | 步骤间快照 | 运行器能在两个步骤之间凭用户会话查询状态（行的值与 `ver`、事项、来源、读取记录） | 不需要新接口：用户会话的 `query`、`history`、`pending`、`sources`、`reads.list` |
 | 调用记录 | 运行器拿到完整的工具调用序列：参数与宿主拿到的文字来自调用记录，契约结果来自服务端的评测结果日志。宿主不提供时，由 `saveslot mcp` 转发层记录 | `saveslot mcp --record <文件>`：只在评测时开的记录开关，格式见 [`05-surfaces.md`](05-surfaces.md) §11。MCP 的工具结果只有文本（[`05-surfaces.md`](05-surfaces.md) §3），宿主与模型拿到的也只有文本；结构化结果来自服务端的评测结果日志：以测试时钟运行时，服务把每次工具调用的连接实例、工具、参数与契约结果写进 `run/eval-results.jsonl`（每次启动新建：那个路径上已有的东西先删掉、是链接就删链接本身，再以独占方式新建；0600，不含令牌） |
 | 确定性的种子数据 | 种子写入带显式的 `idempotency_key`，重装夹具得到相同的逻辑状态（行 ID、序号可以不同） | 评测运行器；不需要内核配合 |
@@ -1331,7 +1332,7 @@ schema 里由 Agent 写的说明与别名、写入回执里列出的已有的键
 | `beginLogin(请求, returnTo, 选项?)` | 把浏览器送去登录，登录后回到 `returnTo`。`选项` 可带 `client`（发起这次登录的授权请求的 OAuth 客户端 ID，没有就不给，见下「发起登录的客户端」：外部登录把它和 `state` 存在一起，本地账户不读）、`promptLogin`（请外部登录重新登录，不沿用平台现有会话）与 `loginHint`（授权请求里合规的 `login_hint`）。外部登录在 `promptLogin` 为真时在 `SAVESLOT_IDENTITY_LOGIN_URL` 上附带 `prompt=login`，`loginHint` 合规时附带 `login_hint`；本地账户忽略这两项 |
 | `endLogin(请求)` | 结束这个浏览器的这次登录，与网页上退出相同（下面「退出登录」）：一个事务里锁账户行、删这次登录、按（用户，这次登录的 ID）调授权服务器的作废操作；浏览器没有登录时什么都不做。给出从浏览器清掉登录 cookie 的 `Set-Cookie`。授权页与设备码验证页的"换一个账户登录"调它（[`05-surfaces.md`](05-surfaces.md) 第 15 节「换一个账户」） |
 | `endLoginById(用户, 登录)` | 按 ID 结束 `用户` 的登录 `登录`，与 `endLogin` 结束一个浏览器的登录相同：一个事务里锁账户行、删掉这次登录（还在的话）、按（用户，这次登录的 ID）调授权服务器的作废操作，这次登录的网页会话也随之删掉（下面「退出登录」）。网页查看界面的退出调它（`POST /web/logout`，[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md) §2.3）：这个请求来自查看界面来源，带不到登录 cookie，所以用户与登录都取自那次网页会话自己的行，绝不取自请求。两种提供者都有 |
-| `paths` | 提供者自己应答的路径（本地账户：`/account/login`、`/account/logout`；外部登录：`/oauth/identity/callback`、`/oauth/identity/logout`、`/oauth/identity/client`）。服务只对这些路径读请求的表单、交给 `handle`；请求体只能读一次，别的路径（如令牌端点）的请求体原样留给它们自己的处理 |
+| `paths` | 提供者自己应答的路径（本地账户：`/account/login`、`/account/logout`；外部登录：`/oauth/identity/callback`、`/oauth/identity/logout`、`/oauth/identity/client`）。服务只对这些路径读请求的表单、交给 `handle`；请求体只能读一次，别的路径（如令牌端点）的请求体原样留给它们自己的处理。这些路径的应答同样写请求行（§9「服务日志」），路由名按路径固定：`/oauth/identity/callback` 是 `oauth.identity_callback`，`/oauth/identity/logout` 是 `oauth.identity_logout`，`/oauth/identity/client` 是 `oauth.identity_client`，`/account/login` 是 `account.login`，`/account/logout` 是 `account.logout`；提供者的其他路径记作 `identity`。提供者的拒绝不带页面内容时，服务换上一张通用错误页（同样不说是哪一项核对没过），用浏览器的语言：429 说请稍后再试，5xx 说出了问题，其余说这次登录无法完成（可能已过期、已用过，或来自另一个浏览器或页面），请回到应用重新连接；两种提供者都如此，本地账户不带内容的 400、403（如 `return_to` 不合规、`Origin` 不是本站）也换上这张页；状态码、响应头与 cookie 不变。授权页、设备码验证页、本人确认页与网页查看界面的登录入口（`GET /oauth/web`，[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md) §2.1）把 `beginLogin` 的拒绝交给浏览器时同样换上这张页，请求行照常按各自的路由名写（如 `oauth.web`） |
 | `handle(请求)` | 应答 `paths` 里的路径；不是它的路径就不接。应答是跳转、页面，或者一个状态码加响应头与可选的 JSON 体（退出端点与查客户端的端点用：`200` 空体或 JSON 体、`400` 的错误体、`405`、带 `Retry-After` 的 `503`） |
 | `userState(用户)` | 启用、停用或不认识。停用：这个租户的全部凭证在认证时被拒；不认识按凭证无效处理 |
 | `issueUserSession(用户, 来源)` | 签发用户会话：从一次登录（`currentUser` 给出的 `session`），从 `acceptAssertion` 刚接受的声明（只有有它的提供者收），或从一次刷新（带上那次授权的授予时刻 `grantedAt`；刷新时登录早已结束，没有登录可锁）。在控制面库的一个事务里依次对账户行、那次登录（刷新时没有）、这份授权（有授权时）加共享锁；授权已作废就不写会话，报登录已结束。外部登录从声明签发时，来源里带上声明的 `sid` 与 `iat`，先取以（签发方，账户 ID）为键的事务级 advisory lock 的共享，再加上面的锁，并核对「退出之后才到的声明」（下面），不合就不签发、报登录已结束（工作台的授权在签发之前已经记下，由授权服务器作废这次授权）。账户在而不是启用状态（如已停用），从哪种来源都不签发，报账户暂不可用（`account_inactive`：再启用后照常）；提供者不认识这个账户、登录已结束或已过期、刷新的授予时刻不晚于账户的会话最后一次被结束的时刻（§5：本地账户改口令），都不签发，报登录已结束（`login_ended`：不会再好）；账户启用而用户没有启用的租户也不签发。会话写进 `credentials` |

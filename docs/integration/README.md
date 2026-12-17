@@ -11,6 +11,8 @@ There are two ways to connect to saveslot. Choose by what you are connecting:
 
 Both reach the same saveslot service and the same data. Three later sections apply to both: [Credentials and permissions](#3-credentials-and-permissions), [Results and errors](#4-results-and-errors), [Data and upgrades](#5-data-and-upgrades).
 
+If a user asked a coding agent to install or connect saveslot for them, follow the [Agent setup runbook](agent-setup.md).
+
 ## What this version has and does not have yet
 
 This version has both local mode and server mode. The full list is in [spec `07-scope-v1.md` §7](../spec/07-scope-v1.md#7-what-this-version-provides).

@@ -3,7 +3,12 @@
 
 import type { ArtifactEvaluation } from "@fluxvita/saveslot-contract";
 import { describe, expect, it } from "vitest";
-import { computeNiceYAxis, escapeRichText, resolveBand } from "./blocks/chart-theme.ts";
+import {
+  computeCartesianYAxis,
+  computeNiceYAxis,
+  escapeRichText,
+  resolveBand,
+} from "./blocks/chart-theme.ts";
 import {
   extractReferencedQueries,
   hasResponseSizeTruncation,
@@ -268,12 +273,46 @@ describe("resolveBand & escapeRichText", () => {
   });
 });
 
-describe("computeNiceYAxis", () => {
+describe("computeNiceYAxis & computeCartesianYAxis", () => {
   it("snaps bounds to clean multiples of interval", () => {
     const axis = computeNiceYAxis(68.2, 70.4);
     expect(axis.min).toBeLessThanOrEqual(68.2);
     expect(axis.max).toBeGreaterThanOrEqual(70.4);
     expect(axis.interval).toBeGreaterThan(0);
     expect(Number.isInteger(Math.round((axis.max - axis.min) / axis.interval))).toBe(true);
+  });
+
+  it("uses summed negative stacks for stacked_bar lower bound when a reference band is present", () => {
+    const rows = [
+      { a: -35, b: -45 },
+      { a: 25, b: 30 },
+    ];
+    const { niceY, axisMax } = computeCartesianYAxis("stacked_bar", rows, ["a", "b"], [10, 60]);
+    expect(niceY).not.toBeNull();
+    // Negative stack sums to -80 (not single-series min -45)
+    expect(niceY?.min).toBeLessThanOrEqual(-80);
+    expect(niceY?.max).toBeGreaterThanOrEqual(60);
+    expect(axisMax).toBeGreaterThanOrEqual(80);
+  });
+
+  it("expands bar Y-axis upper bound to include a reference band above the tallest bar", () => {
+    const rows = [{ sleep: 420 }, { sleep: 492 }];
+    const { niceY } = computeCartesianYAxis("bar", rows, ["sleep"], [420, 540]);
+    expect(niceY).not.toBeNull();
+    expect(niceY?.min).toBe(0);
+    expect(niceY?.max).toBeGreaterThanOrEqual(540);
+  });
+
+  it("leaves bar and stacked_bar on default auto-scaling when no band is present", () => {
+    const rows = [
+      { a: -30, b: -50 },
+      { a: 40, b: 20 },
+    ];
+    const stacked = computeCartesianYAxis("stacked_bar", rows, ["a", "b"], []);
+    expect(stacked.niceY).toBeNull();
+    expect(stacked.axisMax).toBe(80);
+    const bar = computeCartesianYAxis("bar", rows, ["a", "b"], []);
+    expect(bar.niceY).toBeNull();
+    expect(bar.axisMax).toBe(50);
   });
 });

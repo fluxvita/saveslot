@@ -44,7 +44,7 @@ This document writes out the complete design. Parameters, values and operations 
 | Operations | `extract_claim`, `extract_submit` |
 | Errors | `lease_expired`, `referenced` |
 | Slot policy | arbitration by source level during a conflict (the first version has only `keep_current`); extra high-impact tables / fields; the switch restricting whole kinds by item type and decision, "a kind of handling accepts confirmation only from a user session" (`user_session_only`; the kind derived from a judgement and given only to a user session is governed by `undo_revoke_others`, see contract §6) |
-| Profile | In the first version the table profile of `catalog` has only the row count, the valid-time range and the size hint `scale` (the `profile` at the `table` level); there is no "time of the most recent write". A field's value examples (`examples`, the latest K distinct values) and `described_by` are not provided in the first version |
+| Profile | In the first version the table profile of `catalog` has only the row count, the valid-time range and the size hint `scale` (the `profile` at the `table` level); there is no "time of the most recent write". The per-field value examples at the `table` level (`examples`, the latest K distinct values) and `described_by` are not provided in the first version; the per-slot hints at the `list` level (`hints`: common values, latest record, order of magnitude of rows) are not those, see 4.2 |
 
 **Not provided in this version yet (part of the first version)**: this version provides only a part of the first version ([`07-scope-v1.md`](07-scope-v1.md) section 7). The items below are within the design scope of the first version and are written out in this document as they are; calling them in this version reports `not_in_this_version`. This is separate from the table above: the table above lists what the first version does not do, and the table below lists what the first version does and this version does not provide yet.
 
@@ -449,10 +449,20 @@ interface CatalogList extends CommonResult, PageResult {
     slot: SlotName; slot_id: SlotId; sv: Sv; timezone: string;
     description?: UntrustedText;                 // the slot's description (the schema document's slot-level description); not given when there is none
     migration?: MigrationStatus;                 // while a migration is in progress
+    /** Hints computed from this slot's data (04-contract.md section 10, catalog, "Hints at the list level"); not written to the store, kept per table until its slot is next written, the day changes in the slot's time zone, or a segment of a state table at `instant` granularity starts or ends.
+     *  Only the visible base tables count; not given when they have no rows, nor for the slots after the page's hints reach the limit, or with tables left for a later call to work out (see hints_omitted).
+     *  When a slot's tables span several pages, given only on the first page where it appears. */
+    hints?: {
+      common?: UntrustedText[];                  // common values, at most 8, by descending count; not given when no field counts
+      latest?: DateStr;                          // latest record: the latest valid time not after today, as a date in the slot's time zone; not given when no event or state table has a row
+      rows_about: "<10" | "10+" | "100+" | "1k+" | "10k+" | "100k+";   // the order of magnitude of the total rows of the visible base tables; each table counted no further than one past comfortable_rows, 100k+ the top
+    };
     /** aliases: aliases of the table, not given when there are none. Aliases take no part in name resolution (04-contract.md section 10, catalog). */
     /** profile: only with include_profiles, as CatalogTables' profile; never for a linked table or a derived table computed when read. */
     tables: Array<{ table: TableName; kind: "base" | "derived" | "linked"; description: UntrustedText; aliases?: UntrustedText[]; profile?: CatalogTables["tables"][number]["profile"] }>;
   }>;
+  /** How many slots on this page were given no hints: the hints' total length reached the limit, or the slot has tables left for a later call to work out; not given when all were given. */
+  hints_omitted?: number;
 }
 
 interface CatalogTables extends CommonResult {
@@ -539,6 +549,7 @@ Example (`level: "list"`):
   "slots": [{
     "slot": "ledger", "slot_id": "sl_4KTZ…", "sv": 2, "timezone": "Asia/Shanghai",
     "description": "Household spending and budgets; not investments",
+    "hints": { "common": ["rent", "fund", "takeout", "Hema"], "latest": "2026-12-15", "rows_about": "1k+" },
     "tables": [
       { "table": "expenses", "kind": "base", "description": "One row per expense" },
       { "table": "budgets", "kind": "base", "description": "Monthly budget per category" },
@@ -1309,6 +1320,113 @@ Example:
 { "id": "fitness-log", "file": "SKILL.md", "text": "---\nname: fitness-log\n…", "files": ["SKILL.md", "console.json", "recommended-sources.json", "references/table-schemas/agent-designed.json", "references/table-schemas/meals-nutrients.json", "references/table-schemas/memory.json", "references/table-schemas/rule-derived.json"] }
 ```
 
+### 4.10 `lookup`
+
+```ts
+interface LookupParams extends CommonParams {
+  /** What is wanted, in the user's words, a few words: "food spending", "sleep", "睡眠". It can also be "slot.table", and then no words are matched.
+   *  1–200 characters after NFC, otherwise invalid_argument (malformed). */
+  about: string;
+  /** The period, one of a closed set of forms (04-contract §10 `lookup`). Not given means all of it. A form not in the set reports invalid_argument (malformed), with allowed_values and example. */
+  period?: string;
+  group_by?: "day" | "week" | "month" | "year";
+  rows?: number;                 // the most recent rows. Default 5, 0–50; 0 means no rows
+}
+
+type LookupResult = LookupAnswered | LookupAmbiguous | LookupNoMatch;
+
+/** What one word matched. term is that word in about (for text_value, the stretch the value covers), as written there, not normalized (untrusted text, written by the caller). */
+interface LookupMatched {
+  term: UntrustedText;
+  kind: "slot" | "table" | "table_alias" | "field" | "field_alias" | "enum_value" | "text_value";
+  table: TableName;              // the qualified name "slot.table"
+  field?: FieldName;             // given for field, field_alias, enum_value and text_value
+  value?: UntrustedText;         // for enum_value and text_value: the value matched
+}
+
+/** A statement that can be handed to sql as it is. */
+interface LookupQuery { sql: string; params: Array<string | number | boolean | null> }
+
+interface LookupFieldSummary {
+  field: FieldName;
+  unit?: string;
+  /** Decimal strings; none of them given when the field has no value at all in the period. avg is rounded to two places more than the field's scale (at most 12). */
+  sum?: string; avg?: string; min?: string; max?: string;
+}
+
+interface LookupAnswered extends CommonResult {
+  status: "answered";
+  table: TableName;                              // the qualified name "slot.table"
+  time: { type: "none" } | { type: "event"; field: FieldName } | { type: "state"; granularity: "date" | "instant" } | { type: "derived" };
+  fields: FieldName[];                           // the fields asked about: the matched fields; when none matched, the numeric fields summarized (at most 6), empty on tables summarized without fields (state, timeless, derived)
+  filters: Array<{ field: FieldName; values: UntrustedText[] }>;   // the conditions added for matched values of an enum field or a counted text field; several values of one field are an IN
+  matched: LookupMatched[];                      // an empty array when about is written as "slot.table"
+  /** Given when period was given; applied false means this table has no occurrence-time field or interval (a timeless table, a derived table), the period was not applied, and warnings has period_not_applied. */
+  period?: { from: DateStr; to: DateStr; timezone: string; applied: boolean };
+  summary: { count: number; fields?: LookupFieldSummary[] };   // for a state table count is the number of segments, and fields is not given
+  groups?: Array<{ from: DateStr; count: number; fields?: LookupFieldSummary[] }>;   // when group_by was given and groups came out
+  /** The most recent rows, shaped as sql's columns and rows; the whole rows is untrusted text. Not given when the rows parameter is 0. */
+  rows?: { columns: SqlResult["columns"]; rows: SqlResult["rows"] };
+  latest?: DateStr | Instant;                    // when period is given, summary.count is 0 and the table has other records: the occurrence time of the most recent one, without its values; not given for linked tables
+  sv: Record<SlotName, Sv>;
+  marks_summary?: SqlResult["marks_summary"];
+  /** When the answer is from a linked table: as sql's linked, saying which stretch was asked of the provider, whether it was the default window, and what the provider filtered out. */
+  linked?: LinkedRead[];
+  /** The statements run this time; handed to sql as they are, they give the same summary, groups, rows and latest. Those not run are not given. */
+  queries: { summary: LookupQuery; groups?: LookupQuery; rows?: LookupQuery; latest?: LookupQuery };
+}
+
+interface LookupCandidate {
+  table: TableName;
+  description: UntrustedText;
+  matched: LookupMatched[];                      // a "closest" table in no_match may have matched only a field name
+}
+
+interface LookupAmbiguous extends CommonResult {
+  status: "ambiguous";
+  candidates: LookupCandidate[];                 // the tables tied on score, at most 5; to call again, write the table of one of them in about
+}
+
+interface LookupNoMatch extends CommonResult {
+  status: "no_match";
+  /** The tables that matched only a slot name or a field name, at most 3; empty when there are none, and then see slots. */
+  closest: LookupCandidate[];
+  /** Given when closest is empty: the visible slots, at most 10, by name ascending; the count of the rest in slots_omitted. */
+  slots?: Array<{ slot: SlotName; description?: UntrustedText; tables: TableName[] }>;
+  slots_omitted?: number;
+}
+```
+
+`ambiguous` and `no_match` are successful reads, not errors. Example:
+
+```json
+{ "about": "food spending", "period": "this month" }
+```
+```json
+{
+  "status": "answered",
+  "table": "ledger.expenses",
+  "time": { "type": "event", "field": "date" },
+  "fields": ["amount"],
+  "filters": [{ "field": "category", "values": ["food"] }],
+  "matched": [
+    { "term": "food", "kind": "enum_value", "table": "ledger.expenses", "field": "category", "value": "food" },
+    { "term": "spending", "kind": "table_alias", "table": "ledger.expenses" }
+  ],
+  "period": { "from": "2026-12-01", "to": "2026-12-31", "timezone": "Asia/Shanghai", "applied": true },
+  "summary": { "count": 14, "fields": [{ "field": "amount", "unit": "CNY", "sum": "1234.50", "avg": "88.1786", "min": "12.00", "max": "320.00" }] },
+  "rows": { "columns": [{ "name": "date", "type": "date" }, { "name": "category", "type": "enum" }, { "name": "amount", "type": "quantity", "unit": "CNY" }],
+            "rows": [["2026-12-03", "food", "45.00"]] },
+  "sv": { "ledger": 3 },
+  "queries": {
+    "summary": { "sql": "SELECT count(*) AS count, sum(amount) AS amount_sum, round(avg(amount), 4) AS amount_avg, min(amount) AS amount_min, max(amount) AS amount_max FROM ledger.expenses WHERE category IN ($1) AND date >= $2 AND date <= $3",
+                 "params": ["food", "2026-12-01", "2026-12-31"] },
+    "rows": { "sql": "SELECT date, category, amount FROM ledger.expenses WHERE category IN ($1) AND date >= $2 AND date <= $3 ORDER BY date DESC, row_id LIMIT 5",
+              "params": ["food", "2026-12-01", "2026-12-31"] }
+  }
+}
+```
+
 ---
 
 ## 5. Write operations
@@ -2008,6 +2126,8 @@ type Warning =
   | { code: "single_field_external_key"; table: TableName }                                          // schema_draft: the external key has only one field, so IDs may collide when several source systems write this table
   | { code: "sql_rewritten"; from: string; to: string; line?: number }                               // sql: an expression the caller wrote was read as another form (11-restricted-sql "Time"), one each.
                                                                                                      // from is that expression in the caller's original text (not the whole statement), to the form it was read as (with the instants computed and the time zone used), line its line number in the original text
+  | { code: "period_not_applied"; table: TableName }                                                // lookup: this table has no occurrence-time field or interval (a timeless table, a derived table), so period was not applied
+  | { code: "group_by_unavailable"; table: TableName; field?: FieldName }                             // lookup: this table cannot be grouped by period (not an event table, or its occurrence-time field is a zoned_datetime and this version has no saveslot_date), so only the summary is given
   | { code: "group_key_free_text"; table: TableName }                                                // schema_draft: the group key of a derived table comes from a free-text field and is cleared along with the group on deletion
   | { code: "job_items_appended"; op: number; job: JobId }                                           // @later
   // saving an Artifact (section 10; path is a JSON pointer into the Spec)
@@ -2470,7 +2590,7 @@ The accompanying fields of each error code:
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"` (`all_slots`: this operation needs a credential whose scope is all slots, as when a credential limited to some slots creates a slot. Reported only for visible targets and does not reveal anything outside the visible range) |
 | `rate_limited` | `quota` / `busy` (the same tenant already has a reconcile or an import running, or, in server mode, its uses in flight in this process at their bound) / `min_interval` (`artifact.evaluate` with `if_none_match`: the same caller, Artifact and parameters again within 30 seconds) | `retry_after` |
 | `handle_expired` | `expired` / `restored` / `executed` / `derived_changed` (a derived table was refreshed during paging; re-read from the first page) / `deletion_changed` (a deletion was confirmed or cancelled after the first page; re-read from the first page) / `scope_changed` (the caller's visible range changed after the first page: a connection's slot range was widened or narrowed; re-read from the first page) / `format_changed` (the position is of a format before this version: `history`'s `as_of` on a state table gained a key in its positions, and every position gained the caller's range; re-read from the first page, also when the range did not change) / `definition_changed` (reading a linked table, the slot's schema version or the table's definition changed after the fetch: send the same request again, unchanged) | `deletion?: ItemId` (the `dc_` that has already been executed) |
-| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written` (a change allowed only on a table never written is used on a table that has been written) / `not_implemented` (a case that the implementation of this version cannot reach yet: the parameter itself is valid, and it is not a parameter reserved for a later version) | `param?`, `value?` (carried when `reason` is `value` and that value is one of the fixed values of the parameter in the contract; a string the caller wrote casually is not carried), `operation?`; `deletions?: ItemId[]` (a write whose version seen is followed by deletion confirmations or cancellations, refused in one of the three cases of [`07-scope-v1.md`](07-scope-v1.md) §3.4: one that counts as a change of its target, that is, whose per-row results list the target with an outcome other than `sources_changed`, has its deletion carried out: those deletions; an operation on the target was judged again by a deletion's replay: every deletion whose events list the target, `sources_changed` included; a missed event's change can no longer be told, its record time erased or a block of its record cleared by a carried-out deletion: that event's deletion; each list by operation number. A write that missed only pending or cancelled deletions otherwise is judged against them and gets no such refusal); `kind?: string` (with `reason` `not_implemented`: which case this version cannot reach yet, the values in [`07-scope-v1.md`](07-scope-v1.md) §7, the paragraphs on privacy deletion and on cancelling a deletion); `item?: ItemId` and `items?: ItemId[]` (a deletion refused whole with the error's `kind` `revoke_awaiting_now_effective`: the undecided revokes to decide first, every one of the row in `items` and the first in `item`, see [`07-scope-v1.md`](07-scope-v1.md) section 7) |
+| `not_in_this_version` | `parameter` / `value` / `operation` / `table_written` (a change allowed only on a table never written is used on a table that has been written) / `not_implemented` (a case that the implementation of this version cannot reach yet: the parameter itself is valid, and it is not a parameter reserved for a later version) | `param?`, `value?` (carried when `reason` is `value` and that value is one of the fixed values of the parameter in the contract; a string the caller wrote casually is not carried), `operation?`; `deletions?: ItemId[]` (a write whose version seen is followed by deletion confirmations or cancellations, refused in one of the three cases of [`07-scope-v1.md`](07-scope-v1.md) §3.4: in each of them, every deletion with a confirmation or a cancellation after the version seen whose per-row results list the target, whatever the outcome (`sources_changed` included), by the operation number of its first such event; the case is the error's `kind` and message, not this list. A write that missed only pending or cancelled deletions otherwise is judged against them and gets no such refusal); `kind?: string` (with `reason` `not_implemented`: which case this version cannot reach yet, the values in [`07-scope-v1.md`](07-scope-v1.md) §7, the paragraphs on privacy deletion and on cancelling a deletion); `item?: ItemId` and `items?: ItemId[]` (a deletion refused whole with the error's `kind` `revoke_awaiting_now_effective`: the undecided revokes to decide first, every one of the row in `items` and the first in `item`, see [`07-scope-v1.md`](07-scope-v1.md) section 7) |
 | `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` / `linked_not_configured` (no provider of linked tables is configured at all, or a registered linked table's provider is no longer configured; not retryable) / `linked_unreachable` (the provider cannot be reached or timed out) / `linked_unsupported` (the provider's interface version does not support the call; not retryable) | `retry_after?` (always with `linked_unreachable`; never with `linked_not_configured` or `linked_unsupported`) |
 | `internal` | — | `incident: string` (a number for troubleshooting, with no content) |
 | `import_rejected` | `unsupported_format` / `not_from_start` / `segment_order` / `chain_broken` / `checksum_mismatch` / `incomplete` / `replay_failed` | `seq?`, `path?` (positions only, no content echoed); `kind?`: always with `unsupported_format`, `newer_version` / `unrecognized`; with `replay_failed` only on a shape this version deliberately does not take, `pending_deletion_placeholder` ([`04-contract.md`](04-contract.md)) |

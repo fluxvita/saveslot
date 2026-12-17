@@ -6,7 +6,7 @@ import type { TenantStore } from "@fluxvita/saveslot-kernel";
 import { asGivenDiffers, checkRowsAsGiven } from "@fluxvita/saveslot-kernel/testing";
 
 /** Rows compared and rows found differing so far, by property, for their coverage. */
-export const asGivenSeen = { checks: 0, rows: 0, refused: 0 };
+export const asGivenSeen = { checks: 0, rows: 0, refused: 0, replayed: 0 };
 
 /** Fails with the first rows that differ; else counts what was compared. */
 export async function expectAsGiven(store: TenantStore, where: string): Promise<void> {
@@ -15,10 +15,12 @@ export async function expectAsGiven(store: TenantStore, where: string): Promise<
   asGivenSeen.checks++;
   asGivenSeen.rows += checked.length;
   asGivenSeen.refused += checked.filter((c) => c.refused !== undefined).length;
+  // Rows pending deletions touch whose replay answers, held to the reading as given.
+  asGivenSeen.replayed += checked.filter((c) => c.replay !== undefined).length;
   if (process.env["AS_GIVEN_STATS"])
     (await import("node:fs")).appendFileSync(
       process.env["AS_GIVEN_STATS"],
-      `${JSON.stringify({ where, rows: checked.length, refused: checked.filter((c) => c.refused !== undefined).map((c) => c.refused) })}\n`,
+      `${JSON.stringify({ where, rows: checked.length, replayed: checked.filter((c) => c.replay !== undefined).length, refused: checked.filter((c) => c.refused !== undefined).map((c) => c.refused) })}\n`,
     );
   const bad = checked.filter(asGivenDiffers);
   if (bad.length > 0)

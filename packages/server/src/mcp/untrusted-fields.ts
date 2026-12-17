@@ -17,6 +17,8 @@ export const UNTRUSTED_FIELDS = {
   "Value.text": { tool: "record_read" },
   "CatalogList.description": { tool: "slot_list" },
   "CatalogList.aliases": { tool: "slot_list" },
+  // A slot's hints at the list level: values taken from its rows (04-contract §10 `catalog`).
+  "CatalogList.common": { tool: "slot_list" },
   "CatalogTables.description": { tool: "slot_list" },
   "CatalogTables.aliases": { tool: "slot_list" },
   "CatalogTables.examples": { tool: "slot_list" },
@@ -44,6 +46,11 @@ export const UNTRUSTED_FIELDS = {
   },
   "ArtifactSummary.title": { tool: "artifact_list" },
   "ArtifactGetResult.note": { tool: "artifact_get" },
+  "LookupMatched.term": { tool: "record_lookup" },
+  "LookupMatched.value": { tool: "record_lookup" },
+  "LookupAnswered.values": { tool: "record_lookup" },
+  "LookupCandidate.description": { tool: "record_lookup" },
+  "LookupNoMatch.description": { tool: "record_lookup" },
   "ResolveParams.note": {
     not: "a parameter: what the caller sends, shown back as ItemResolution.note",
   },

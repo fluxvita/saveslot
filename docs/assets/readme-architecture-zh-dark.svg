@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="404" viewBox="0 0 1120 404" role="img" aria-label="saveslot 架构总览：AI Agent、外部连接器与用户通过 MCP、HTTP、CLI 接入确定性 saveslot 内核（写入门控、只追加日志、受限 SQL 与派生引擎），底层支持本机 PGlite 与服务器 PostgreSQL、活看板 Artifact 以及可带走日志导出">
+  <defs>
+    <marker id="arrow-zh-dark" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#7d8597"/>
+    </marker>
+    <marker id="arrow-zh-inner-dark" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#5b6375"/>
+    </marker>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif; }
+      .col-label { font-size: 11.5px; font-weight: 700; letter-spacing: 0.8px; fill: #8b94a6; }
+      .pill-text { font-size: 11px; font-weight: 600; fill: #cbd5e1; }
+      .card-title { font-size: 14.5px; font-weight: 650; fill: #f1f5f9; }
+      .card-sub { font-size: 12px; font-weight: 500; fill: #cbd5e1; }
+      .card-muted { font-size: 11.5px; font-weight: 400; fill: #94a3b8; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0.5" y="0.5" width="1119" height="403" rx="16" fill="#0d1117" stroke="#242b38"/>
+
+  <!-- Column headers -->
+  <text x="30" y="36" class="sans col-label">接入方</text>
+  <text x="322" y="36" class="sans col-label">SAVESLOT 内核</text>
+  <rect x="600" y="21" width="196" height="22" rx="11" fill="#181f2c" stroke="#2d3648"/>
+  <text x="698" y="36" text-anchor="middle" class="sans pill-text">确定性内核 · 核心不调模型</text>
+  <text x="854" y="36" class="sans col-label">存储与视图</text>
+
+  <!-- Column 1: 接入方 -->
+  <g>
+    <rect x="28" y="56" width="234" height="94" rx="12" fill="#141923" stroke="#252d3d"/>
+    <rect x="36" y="70" width="4" height="66" rx="2" fill="#8dcfe7"/>
+    <text x="52" y="87" class="sans card-title">AI Agent</text>
+    <text x="52" y="109" class="sans card-sub">MCP（stdio / OAuth）</text>
+    <text x="52" y="128" class="sans card-muted">Claude、Codex、Cursor、ChatGPT</text>
+  </g>
+  <g>
+    <rect x="28" y="169" width="234" height="94" rx="12" fill="#141923" stroke="#252d3d"/>
+    <rect x="36" y="183" width="4" height="66" rx="2" fill="#92daa8"/>
+    <text x="52" y="200" class="sans card-title">连接器与脚本</text>
+    <text x="52" y="222" class="sans card-sub">HTTP 接口</text>
+    <text x="52" y="241" class="sans card-muted">外部数据源同步与自动化</text>
+  </g>
+  <g>
+    <rect x="28" y="282" width="234" height="94" rx="12" fill="#141923" stroke="#252d3d"/>
+    <rect x="36" y="296" width="4" height="66" rx="2" fill="#bcaaf2"/>
+    <text x="52" y="313" class="sans card-title">用户本人</text>
+    <text x="52" y="335" class="sans card-sub">CLI 与网页查看界面</text>
+    <text x="52" y="354" class="sans card-muted">查询、审阅、本人确认</text>
+  </g>
+
+  <!-- Left arrows -->
+  <line x1="264" y1="103" x2="312" y2="103" stroke="#647087" stroke-width="1.6" marker-end="url(#arrow-zh-dark)"/>
+  <line x1="264" y1="216" x2="312" y2="216" stroke="#647087" stroke-width="1.6" marker-end="url(#arrow-zh-dark)"/>
+  <line x1="264" y1="329" x2="312" y2="329" stroke="#647087" stroke-width="1.6" marker-end="url(#arrow-zh-dark)"/>
+
+  <!-- Column 2: SAVESLOT 内核 -->
+  <rect x="318" y="56" width="478" height="320" rx="14" fill="#121722" stroke="#313b4f" stroke-width="1.2"/>
+
+  <g>
+    <rect x="334" y="72" width="446" height="86" rx="10" fill="#181f2c" stroke="#293244"/>
+    <rect x="342" y="84" width="4.5" height="62" rx="2.25" fill="#f2b33d"/>
+    <text x="358" y="100" class="sans card-title">1. 写入门控与冲突治理</text>
+    <text x="358" y="121" class="sans card-sub">双时间线 · 三方防覆盖持久冲突队列</text>
+    <text x="358" y="140" class="sans card-muted">高影响确认护栏、严格模式本人硬锁与完整撤销</text>
+  </g>
+
+  <line x1="557" y1="158" x2="557" y2="171" stroke="#5b6375" stroke-width="1.4" marker-end="url(#arrow-zh-inner-dark)"/>
+
+  <g>
+    <rect x="334" y="173" width="446" height="86" rx="10" fill="#181f2c" stroke="#293244"/>
+    <rect x="342" y="185" width="4.5" height="62" rx="2.25" fill="#f9806b"/>
+    <text x="358" y="201" class="sans card-title">2. 只追加日志与隐私擦除</text>
+    <text x="358" y="222" class="sans card-sub">不可变事件头 + 可物理抹除内容块</text>
+    <text x="358" y="241" class="sans card-muted">字段级原话溯源 · 支持预览、宽限期与物理清理</text>
+  </g>
+
+  <line x1="557" y1="259" x2="557" y2="272" stroke="#5b6375" stroke-width="1.4" marker-end="url(#arrow-zh-inner-dark)"/>
+
+  <g>
+    <rect x="334" y="274" width="446" height="86" rx="10" fill="#181f2c" stroke="#293244"/>
+    <rect x="342" y="286" width="4.5" height="62" rx="2.25" fill="#bcaaf2"/>
+    <text x="358" y="302" class="sans card-title">3. 受限 SQL 与派生引擎</text>
+    <text x="358" y="323" class="sans card-sub">白名单语法编译器 · 物理单位校验</text>
+    <text x="358" y="342" class="sans card-muted">同事务派生汇总表 · 版本化表结构演进</text>
+  </g>
+
+  <!-- Right arrows -->
+  <line x1="798" y1="103" x2="844" y2="103" stroke="#647087" stroke-width="1.6" marker-end="url(#arrow-zh-dark)"/>
+  <line x1="798" y1="216" x2="844" y2="216" stroke="#647087" stroke-width="1.6" marker-end="url(#arrow-zh-dark)"/>
+  <line x1="798" y1="329" x2="844" y2="329" stroke="#647087" stroke-width="1.6" marker-end="url(#arrow-zh-dark)"/>
+
+  <!-- Column 3: 存储与视图 -->
+  <g>
+    <rect x="850" y="56" width="242" height="94" rx="12" fill="#141923" stroke="#252d3d"/>
+    <rect x="858" y="70" width="4" height="66" rx="2" fill="#8dcfe7"/>
+    <text x="874" y="87" class="sans card-title">双存储后端</text>
+    <text x="874" y="109" class="sans card-sub">本机嵌入式 PGlite</text>
+    <text x="874" y="128" class="sans card-muted">服务器 PostgreSQL（云 / 自部署）</text>
+  </g>
+  <g>
+    <rect x="850" y="169" width="242" height="94" rx="12" fill="#141923" stroke="#252d3d"/>
+    <rect x="858" y="183" width="4" height="66" rx="2" fill="#92daa8"/>
+    <text x="874" y="200" class="sans card-title">活看板（Artifact）</text>
+    <text x="874" y="222" class="sans card-sub">声明式只读视图</text>
+    <text x="874" y="241" class="sans card-muted">始终最新 · 零 HTML</text>
+  </g>
+  <g>
+    <rect x="850" y="282" width="242" height="94" rx="12" fill="#141923" stroke="#252d3d"/>
+    <rect x="858" y="296" width="4" height="66" rx="2" fill="#f2b33d"/>
+    <text x="874" y="313" class="sans card-title">审计与可带走</text>
+    <text x="874" y="335" class="sans card-sub">读取审计与外部只读表</text>
+    <text x="874" y="354" class="sans card-muted">完整日志随时导出迁移</text>
+  </g>
+</svg>

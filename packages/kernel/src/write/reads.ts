@@ -562,6 +562,22 @@ export async function deletionChanges(
 }
 
 /**
+ * The deletions a write refused under 07-scope-v1 §3.4 names (04-contract-types, `deletions`): every
+ * one with a confirmation or a cancellation after operation `after` and before `before` whose
+ * per-row results list the row, whatever the outcome, by the operation number of its first such
+ * event. One list for every case of the refusal.
+ */
+export async function missedDeletions(
+  tx: ReadTx,
+  row: string,
+  after: number,
+  before: number,
+): Promise<string[]> {
+  // `deletionChanges` gives them by operation number; a Set keeps each at its first.
+  return [...new Set((await deletionChanges(tx, row, after, before, true)).map((x) => x.deletion))];
+}
+
+/**
  * Whether the row or entity changed after operation `seen` (01-objects «The version mark ver»: a `ver` is
  * current when nothing changed the row after it): one of its versions after `seen` that is not a
  * deletion confirmation or cancellation, or a deletion confirmation or cancellation after `seen`

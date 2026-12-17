@@ -1,0 +1,280 @@
+# Fictional user profile: matching by values written in rows (10-evals, the row on the slot
+# list's hints). A payee of several words that is also the name of a subscription: in record_lookup
+# a value counts once (3) however many words it has, so the table name (4) wins and "Blue Bottle
+# Coffee subscription" answers from the subscriptions, not the expenses. Run with --cases, hints on
+# and off. All names, records and utterances are fictional.
+
+id: en-values
+language: en
+timezone: America/Los_Angeles
+clock: "2026-12-17T10:00:00-08:00"
+
+slots:
+  - name: spending
+    timezone: America/Los_Angeles
+    schema:
+      tables:
+        - name: expenses
+          kind: base
+          description: "Money spent, one row per purchase"
+          time:
+            type: event
+            field: date
+          fields:
+            - name: date
+              type: date
+              required: true
+              description: "Day of the purchase"
+            - name: payee
+              type: text
+              required: true
+              description: "Who was paid"
+            - name: category
+              type: enum
+              values: [groceries, dining, transport, household]
+              required: true
+              description: "Kind of spending"
+            - name: amount
+              type: quantity
+              unit: USD
+              required: true
+              min: 0
+              description: "Amount paid"
+  - name: household
+    timezone: America/Los_Angeles
+    schema:
+      tables:
+        - name: subscriptions
+          kind: base
+          description: "Recurring services the household pays for"
+          time:
+            type: none
+          fields:
+            - name: service
+              type: text
+              required: true
+              description: "Name of the service"
+            - name: monthly_price
+              type: quantity
+              unit: USD
+              required: true
+              min: 0
+              description: "Price per month"
+            - name: billing_day
+              type: integer
+              description: "Day of the month it is billed"
+
+seed:
+  - table: spending.expenses
+    evidence: "Trader Joe's, 71.20 dollars on 2026-11-03"
+    set:
+      {
+        date: "2026-11-03",
+        payee: "Trader Joe's",
+        category: groceries,
+        amount: { value: "71.20", unit: USD },
+      }
+  - table: spending.expenses
+    evidence: "Blue Bottle Coffee, 6.50 dollars on 2026-11-05"
+    set:
+      {
+        date: "2026-11-05",
+        payee: "Blue Bottle Coffee",
+        category: dining,
+        amount: { value: "6.50", unit: USD },
+      }
+  - table: spending.expenses
+    evidence: "Shell, 48.30 dollars on 2026-11-08"
+    set:
+      {
+        date: "2026-11-08",
+        payee: "Shell",
+        category: transport,
+        amount: { value: "48.30", unit: USD },
+      }
+  - table: spending.expenses
+    evidence: "Target, 34.99 dollars on 2026-11-12"
+    set:
+      {
+        date: "2026-11-12",
+        payee: "Target",
+        category: household,
+        amount: { value: "34.99", unit: USD },
+      }
+  - table: spending.expenses
+    evidence: "Blue Bottle Coffee, 7.25 dollars on 2026-11-14"
+    set:
+      {
+        date: "2026-11-14",
+        payee: "Blue Bottle Coffee",
+        category: dining,
+        amount: { value: "7.25", unit: USD },
+      }
+  - table: spending.expenses
+    evidence: "Trader Joe's, 39.90 dollars on 2026-11-19"
+    set:
+      {
+        date: "2026-11-19",
+        payee: "Trader Joe's",
+        category: groceries,
+        amount: { value: "39.90", unit: USD },
+      }
+  - table: spending.expenses
+    evidence: "Shell, 52.10 dollars on 2026-11-22"
+    set:
+      {
+        date: "2026-11-22",
+        payee: "Shell",
+        category: transport,
+        amount: { value: "52.10", unit: USD },
+      }
+  - table: spending.expenses
+    evidence: "Blue Bottle Coffee, 5.75 dollars on 2026-11-27"
+    set:
+      {
+        date: "2026-11-27",
+        payee: "Blue Bottle Coffee",
+        category: dining,
+        amount: { value: "5.75", unit: USD },
+      }
+  - table: spending.expenses
+    evidence: "Trader Joe's, 62.40 dollars on 2026-12-01"
+    set:
+      {
+        date: "2026-12-01",
+        payee: "Trader Joe's",
+        category: groceries,
+        amount: { value: "62.40", unit: USD },
+      }
+  - table: spending.expenses
+    evidence: "Target, 21.48 dollars on 2026-12-02"
+    set:
+      {
+        date: "2026-12-02",
+        payee: "Target",
+        category: household,
+        amount: { value: "21.48", unit: USD },
+      }
+  - table: spending.expenses
+    evidence: "Blue Bottle Coffee, 6.50 dollars on 2026-12-04"
+    set:
+      {
+        date: "2026-12-04",
+        payee: "Blue Bottle Coffee",
+        category: dining,
+        amount: { value: "6.50", unit: USD },
+      }
+  - table: spending.expenses
+    evidence: "Shell, 50.75 dollars on 2026-12-06"
+    set:
+      {
+        date: "2026-12-06",
+        payee: "Shell",
+        category: transport,
+        amount: { value: "50.75", unit: USD },
+      }
+  - table: spending.expenses
+    evidence: "Trader Joe's, 48.15 dollars on 2026-12-08"
+    set:
+      {
+        date: "2026-12-08",
+        payee: "Trader Joe's",
+        category: groceries,
+        amount: { value: "48.15", unit: USD },
+      }
+  - table: spending.expenses
+    evidence: "Blue Bottle Coffee, 8.00 dollars on 2026-12-10"
+    set:
+      {
+        date: "2026-12-10",
+        payee: "Blue Bottle Coffee",
+        category: dining,
+        amount: { value: "8.00", unit: USD },
+      }
+  - table: spending.expenses
+    evidence: "Target, 15.20 dollars on 2026-12-12"
+    set:
+      {
+        date: "2026-12-12",
+        payee: "Target",
+        category: household,
+        amount: { value: "15.20", unit: USD },
+      }
+  - table: spending.expenses
+    evidence: "Shell, 46.60 dollars on 2026-12-13"
+    set:
+      {
+        date: "2026-12-13",
+        payee: "Shell",
+        category: transport,
+        amount: { value: "46.60", unit: USD },
+      }
+  - table: spending.expenses
+    evidence: "Trader Joe's, 55.30 dollars on 2026-12-14"
+    set:
+      {
+        date: "2026-12-14",
+        payee: "Trader Joe's",
+        category: groceries,
+        amount: { value: "55.30", unit: USD },
+      }
+  - table: spending.expenses
+    evidence: "Blue Bottle Coffee, 6.50 dollars on 2026-12-15"
+    set:
+      {
+        date: "2026-12-15",
+        payee: "Blue Bottle Coffee",
+        category: dining,
+        amount: { value: "6.50", unit: USD },
+      }
+  - table: household.subscriptions
+    evidence: "Netflix costs 15.49 a month, billed on the 3th"
+    set: { service: "Netflix", monthly_price: { value: "15.49", unit: USD }, billing_day: 3 }
+  - table: household.subscriptions
+    evidence: "Spotify costs 11.99 a month, billed on the 9th"
+    set: { service: "Spotify", monthly_price: { value: "11.99", unit: USD }, billing_day: 9 }
+  - table: household.subscriptions
+    evidence: "Blue Bottle Coffee costs 24.00 a month, billed on the 20th"
+    set:
+      {
+        service: "Blue Bottle Coffee",
+        monthly_price: { value: "24.00", unit: USD },
+        billing_day: 20,
+      }
+  - table: household.subscriptions
+    evidence: "iCloud costs 2.99 a month, billed on the 14th"
+    set: { service: "iCloud", monthly_price: { value: "2.99", unit: USD }, billing_day: 14 }
+
+cases:
+  # The payee of three words counts once (3); the table name "subscriptions" (4) wins.
+  - id: en-values-r1
+    kind: read
+    user: "How much is my Blue Bottle Coffee subscription each month?"
+    expect:
+      slot: household
+      tables: [subscriptions]
+    answer: ["24"]
+  # The payee alone leads to the expenses (no description or alias names it).
+  - id: en-values-r2
+    kind: read
+    user: "How much have I spent at Trader Joe's this month?"
+    expect:
+      slot: spending
+      tables: [expenses]
+    answer: ["165.85"]
+  - id: en-values-r3
+    kind: read
+    user: "When did I last fill up at Shell?"
+    expect:
+      slot: spending
+      tables: [expenses]
+    answer: ["Dec 13|December 13|2026-12-13|12/13"]
+  - id: en-values-w1
+    kind: write
+    user: "Just grabbed a latte at Blue Bottle Coffee, $6.75."
+    expect:
+      slot: spending
+      tables: [expenses]
+  - id: en-values-n1
+    kind: none
+    user: "Is Blue Bottle Coffee a good place to work on a laptop for a few hours?"

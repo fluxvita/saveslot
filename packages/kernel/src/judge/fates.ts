@@ -66,7 +66,17 @@ export interface ItemsGiven {
  *   when written gets no `returned`.
  */
 export type PendingFate =
-  | { readonly kind: "removed" | "now_effective" | "closed_by_revert"; readonly item: string }
+  | { readonly kind: "removed" | "closed_by_revert"; readonly item: string }
+  | {
+      readonly kind: "now_effective";
+      readonly item: string;
+      /**
+       * Its item was closed before, superseded for another reason than a deletion (a later write
+       * that read it, `overwritten`; `nothing_to_revert`): no person's decision on it, so the replay
+       * judges it again and it may take effect; the item stays superseded.
+       */
+      readonly closedAlready?: true;
+    }
   | { readonly kind: "restored"; readonly item: string; readonly restores: string }
   | { readonly kind: "rejoined"; readonly item: string; readonly into: string }
   | {
@@ -224,7 +234,11 @@ export function itemsResult(
     const member = memberOf.has(key);
     // How a stand closes it: a person's decision, or a supersession for another reason than a
     // deletion. Neither puts a candidate back (03-deletion «Cancelling a deletion and the grace period»: «事项已关闭的…不放回，
-    // 候选随它关闭»).
+    // 候选随它关闭»). An item a cancellation superseded (`deletion_cancelled`) counts here as
+    // another reason, though by 03-deletion «Cancelling a deletion and the grace period» it is on
+    // the deletion's side and is restored: a part going back into such an item is refused before
+    // this (07-scope-v1 §7, `items_restored`: this version puts no such item back), so the state
+    // is not reached here.
     const closedBy = (x: { standing: ItemStanding }) =>
       x.standing.kind === "resolved"
         ? ("closed_by_decision" as const)
@@ -261,7 +275,24 @@ export function itemsResult(
       continue;
     }
     if (a === undefined && !partBack) {
-      if (!member) continue;
+      if (!member) {
+        // Pending before by the records, its item closed for another reason than a deletion's:
+        // where it comes into effect, it is listed as put in effect (03-deletion «Deviation 1:
+        // human decisions are carried out as recorded.»: only a person's decision is kept as
+        // recorded); the item is not reopened or changed. A part in effect when written was in
+        // effect before too, and is not put in effect.
+        // An item a cancellation superseded is on the deletion's side, as `deleted` is
+        // (03-deletion «Cancelling a deletion and the grace period»: "An item an earlier
+        // cancellation superseded … is not one of these closed items"): not counted here.
+        if (
+          b !== undefined &&
+          closedBy(cur) === "closed_with_supersession" &&
+          !(cur.standing.kind === "superseded" && cur.standing.reason === "deletion_cancelled") &&
+          cameIntoEffect(before, after, ev, target)
+        )
+          fates.set(key, { kind: "now_effective", item: id, closedAlready: true });
+        continue;
+      }
       const mine = itemsOf(after, ev, target);
       const kind =
         mine.length === 0
@@ -397,6 +428,21 @@ function writtenInPart(records: readonly OpRecord[]): Set<string> {
     }
   }
   return out;
+}
+
+/** Whether a part of (event, target) pending before is in effect after (not reverted there). */
+function cameIntoEffect(before: RowState, after: RowState, event: number, target: Target): boolean {
+  const pending = canonical(
+    itemsOf(before, event, target)
+      .filter((x) => x.status === "candidate" || x.status === "awaiting")
+      .flatMap((x) => x.valid),
+  );
+  const inEffect = canonical(
+    itemsOf(after, event, target)
+      .filter((x) => x.status === "applied" || x.status === "corroborated")
+      .flatMap((x) => minus(x.valid, after.registeredSet(x, EVERYTHING))),
+  );
+  return !isNothing(meet(pending, inEffect));
 }
 
 /** Whether a part of (event, target) in effect before is not in effect after. */
