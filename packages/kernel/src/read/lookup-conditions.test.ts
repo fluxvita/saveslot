@@ -158,4 +158,28 @@ describe("a text value covering several words", () => {
     // "purchases" by the table name (4); "corner shop" by the value, once (3).
     expect(m.best.score).toBe(4 + 3);
   });
+
+  it("as many words: the value of the field first by name, then by value, takes them first", () => {
+    // "Bee Cat" overlaps both others; it counts only when it is shared out before them.
+    const twoFields = (first: string, second: string): MatchTable => ({
+      slot: "ledger",
+      table: table("purchases", [
+        textField("f1", first) as never,
+        textField("f2", second) as never,
+      ]),
+      texts: [
+        { field: "f1", values: ["Ant Bee", "Cat Dog"] },
+        { field: "f2", values: ["Bee Cat"] },
+      ],
+    });
+    const scoreOf = (t: MatchTable) => {
+      const m = match("ant bee cat dog", [t]);
+      if (m.status !== "answered") throw new Error(m.status);
+      return m.best.score;
+    };
+    // f1 first: "Ant Bee" and "Cat Dog" take all four words, "Bee Cat" gets none.
+    expect(scoreOf(twoFields("payee", "shop"))).toBe(3 + 3);
+    // f2 first: "Bee Cat" takes bee and cat, the others still get ant and dog.
+    expect(scoreOf(twoFields("shop", "payee"))).toBe(3 + 3 + 3);
+  });
 });

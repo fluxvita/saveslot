@@ -263,7 +263,8 @@ export function score<T extends MatchTable>(about: string, tables: readonly T[])
     // once, however many words it covers (04-contract §10 `lookup`). The words whose best is a
     // text value are shared out among the values, the one covering most of them first.
     let total = 0;
-    const valuesOf = new Map<string, Set<string>>();
+    const fieldNames = new Map<string, string>(at.table.fields.map((f) => [f.id, f.name]));
+    const valuesOf = new Map<string, WordMatch[]>();
     for (const [word, m] of byWord) {
       const other = Math.max(
         0,
@@ -271,16 +272,28 @@ export function score<T extends MatchTable>(about: string, tables: readonly T[])
       );
       const values = m.filter((x) => x.kind === "text_value");
       if (values.length === 0 || other >= WEIGHTS.text_value) total += other;
-      else valuesOf.set(word, new Set(values.map((x) => JSON.stringify([x.field, x.value]))));
+      else valuesOf.set(word, values);
     }
-    const wordsOfValue = new Map<string, string[]>();
-    for (const [word, keys] of valuesOf)
-      for (const k of keys) wordsOfValue.set(k, [...(wordsOfValue.get(k) ?? []), word]);
+    const byValue = new Map<string, { field: string; value: string; words: string[] }>();
+    for (const [word, values] of valuesOf) {
+      for (const x of values) {
+        const field = fieldNames.get(x.field ?? "") ?? "";
+        const value = x.value ?? "";
+        const key = JSON.stringify([x.field, value]);
+        const have = byValue.get(key);
+        if (have) have.words.push(word);
+        else byValue.set(key, { field, value, words: [word] });
+      }
+    }
     const taken = new Set<string>();
-    const order = [...wordsOfValue].sort(
-      ([a, x], [b, y]) => y.length - x.length || (a < b ? -1 : a > b ? 1 : 0),
+    // More words first; as many: by field name, then by value, ascending.
+    const order = [...byValue.values()].sort(
+      (a, b) =>
+        b.words.length - a.words.length ||
+        (a.field < b.field ? -1 : a.field > b.field ? 1 : 0) ||
+        (a.value < b.value ? -1 : a.value > b.value ? 1 : 0),
     );
-    for (const [, words] of order) {
+    for (const { words } of order) {
       if (words.every((w) => taken.has(w))) continue;
       for (const w of words) taken.add(w);
       total += WEIGHTS.text_value;
