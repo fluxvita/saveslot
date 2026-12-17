@@ -11,6 +11,11 @@
 // and steps are then the same as the run's. Grading reads the records and writes only its own
 // files: <run>/grades/<name>.json (`as-run`, or the given file's name), and --out when given (the
 // verdicts of every run and the table). The output says which variant file each verdict used.
+//
+// When runs of eval 12 are among them, it also gives, per host, how many of their calls carried a
+// parameter that is JSON text on MCP (`spec`, `patch`, `params` of the Artifact tools) and how many
+// of those were refused as `invalid_argument` (`malformed`) naming it: the share 10-evals §17.5
+// records, with no pass line.
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -23,6 +28,7 @@ import {
   type GradedRun,
   gradeRun,
   type PairedCall,
+  parseFailures,
   table,
 } from "./checks.ts";
 import { badLevels } from "./levels.ts";
@@ -101,6 +107,7 @@ if (import.meta.main) {
     if (bad.length > 0) stop(`${variantFile}:\n  ${bad.join("\n  ")}`);
   }
   const graded: (GradedRun & { variantFile: string; variantSha256: string })[] = [];
+  const eval12: { host: string; calls: PairedCall[] }[] = [];
   for (const d of dirs) {
     const dir = resolve(d);
     for (const f of ["run.json", "shift.json", "variant.shifted.yaml", "calls.jsonl"]) {
@@ -131,6 +138,9 @@ if (import.meta.main) {
       .map((l) => JSON.parse(l) as PairedCall);
     const grade = gradeRun(variant, calls);
     const host = run["host"] as Obj | undefined;
+    if (/^12[a-z]/.test(String(run["variant"]))) {
+      eval12.push({ host: String(host?.["name"] ?? "host not recorded"), calls });
+    }
     const g = {
       run: dir,
       variant: String(run["variant"]),
@@ -156,8 +166,19 @@ if (import.meta.main) {
   const rows = aggregate(graded);
   say("");
   say(table(rows));
+  const parsing = parseFailures(eval12);
+  if (parsing.length > 0) {
+    say("");
+    say("JSON text that could not be parsed, eval 12 (10-evals §17.5; recorded only):");
+    for (const p of parsing) {
+      const share = p.carried > 0 ? `${((100 * p.unparsable) / p.carried).toFixed(1)}%` : "-";
+      say(
+        `  ${p.host}: ${p.unparsable} of ${p.carried} calls carrying spec, patch or params (${share})`,
+      );
+    }
+  }
   if (out !== undefined) {
-    writeFileSync(out, `${JSON.stringify({ runs: graded, rows }, null, 2)}\n`);
+    writeFileSync(out, `${JSON.stringify({ runs: graded, rows, parsing }, null, 2)}\n`);
     say(`written: ${resolve(out)}`);
   }
 }

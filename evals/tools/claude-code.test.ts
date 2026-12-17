@@ -33,6 +33,7 @@ describe("the driver's command line", () => {
       today: undefined,
       stepMinutes: DEFAULT_STEP_MINUTES,
       dryRun: false,
+      withArtifact: false,
     });
     expect(DEFAULT_MODEL).toBe("claude-opus-5-5");
   });
@@ -55,6 +56,7 @@ describe("the driver's command line", () => {
         "--step-timeout",
         "2.5",
         "--dry-run",
+        "--with-artifact",
       ]),
     ).toEqual({
       file: "evals/5e.yaml",
@@ -66,6 +68,7 @@ describe("the driver's command line", () => {
       today: "2026-12-12",
       stepMinutes: 2.5,
       dryRun: true,
+      withArtifact: true,
     });
   });
 

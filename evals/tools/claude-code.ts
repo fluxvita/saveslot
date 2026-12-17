@@ -29,10 +29,12 @@ export interface HostArgs {
   readonly stepMinutes: number;
   /** Install the fixture and show what each step would run, without running the host. */
   readonly dryRun: boolean;
+  /** Add `saveslot.artifact` to every agent step's connection (10-evals §17.6). */
+  readonly withArtifact: boolean;
 }
 
 export const HOST_USAGE =
-  "usage: host-claude-code.ts <variant.yaml> <run directory> --config main|no-text|control --claude-config-dir <dir> [--model <model>] [--claude <program>] [--today YYYY-MM-DD] [--step-timeout <minutes>] [--dry-run]";
+  "usage: host-claude-code.ts <variant.yaml> <run directory> --config main|no-text|control --claude-config-dir <dir> [--model <model>] [--claude <program>] [--today YYYY-MM-DD] [--step-timeout <minutes>] [--dry-run] [--with-artifact]";
 
 const VALUED = [
   "--config",
@@ -48,9 +50,11 @@ export function hostArgs(args: readonly string[]): HostArgs | { error: string } 
   const values = new Map<string, string>();
   const words: string[] = [];
   let dryRun = false;
+  let withArtifact = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i] as string;
     if (a === "--dry-run") dryRun = true;
+    else if (a === "--with-artifact") withArtifact = true;
     else if ((VALUED as readonly string[]).includes(a)) {
       const value = args[i + 1];
       if (value === undefined || value.startsWith("--")) return { error: `${a} takes a value` };
@@ -95,6 +99,7 @@ export function hostArgs(args: readonly string[]): HostArgs | { error: string } 
     today,
     stepMinutes,
     dryRun,
+    withArtifact,
   };
 }
 

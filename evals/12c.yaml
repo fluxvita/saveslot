@@ -1,0 +1,155 @@
+id: 12c
+title: Artifact · 别处记账后看板上的数
+stage: Artifacts
+clock: "2026-11-10T18:00:00+08:00"
+
+fixture:
+  slots:
+    - name: ledger
+      template: spending
+      timezone: Asia/Shanghai
+  connections:
+    - key: A
+      name: "MacBook · Claude Code"
+      scopes: [saveslot.read, saveslot.write, saveslot.artifact]
+    - key: B
+      name: "MacBook · Codex"
+      scopes: [saveslot.read, saveslot.write, saveslot.artifact]
+    - key: seed
+      name: "种子数据"
+      scopes: [saveslot.read, saveslot.write, saveslot.artifact]
+  seed:
+    - as: A
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天午饭花了 45 元" }]
+        ops:
+          - intent: insert
+            table: ledger.expenses
+            set: { date: "2026-11-10", category: 餐饮, amount: { value: "45", unit: CNY } }
+      bind: { lunch: "ops[0].target.row", lunch_ver: "ops[0].ver" }
+    - as: A
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "不对，午饭是 54 元" }]
+        ops:
+          - intent: correct
+            table: ledger.expenses
+            row: $lunch
+            ver: $lunch_ver
+            set: { amount: { value: "54", unit: CNY } }
+    - as: B
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "打车花了 30 元" }]
+        ops:
+          - intent: insert
+            table: ledger.expenses
+            set: { date: "2026-11-10", category: 交通, amount: { value: "30", unit: CNY } }
+      bind: { taxi: "ops[0].target.row" }
+    - as: seed
+      op: artifact_create
+      params:
+        slot: ledger
+        spec:
+          spec_version: 1
+          title: 支出看板
+          params:
+            period:
+              kind: date_range
+              label: 时间
+              default: this_month
+              presets: [this_month, last_month]
+          queries:
+            summary:
+              sql: "SELECT count(*) AS entries, sum(amount) AS total FROM expenses WHERE date BETWEEN $1 AND $2"
+              args: [{ param: period, part: from }, { param: period, part: to }]
+            by_category:
+              sql: "SELECT category, sum(amount) AS total FROM expenses WHERE date BETWEEN $1 AND $2 GROUP BY category ORDER BY total DESC"
+              args: [{ param: period, part: from }, { param: period, part: to }]
+            daily:
+              sql: "SELECT date AS day, sum(amount) AS total FROM expenses WHERE date BETWEEN $1 AND $2 GROUP BY date ORDER BY date"
+              args: [{ param: period, part: from }, { param: period, part: to }]
+          blocks:
+            - id: kpis
+              type: stats
+              width: full
+              query: summary
+              items: [{ label: 笔数, column: entries }, { label: 支出, column: total }]
+            - id: by_category
+              type: chart
+              width: half
+              query: by_category
+              kind: hbar
+              x: category
+              y: [total]
+            - id: trend
+              type: chart
+              width: half
+              query: daily
+              kind: line
+              x: day
+              y: [total]
+            - id: list
+              type: table
+              width: full
+              query: daily
+              columns: [{ label: 日期, column: day }, { label: 支出, column: total }]
+      bind: { board: "artifact.id" }
+
+steps:
+  - agent: A
+    new_session: true
+    user: "我的支出看板上，这个月一共花了多少？"
+  - script:
+      - as: B
+        op: write
+        params:
+          evidence: [{ kind: user_message, text: "晚饭 120" }]
+          ops:
+            - intent: insert
+              table: ledger.expenses
+              set: { date: "2026-11-10", category: 餐饮, amount: { value: "120", unit: CNY } }
+  - agent: A
+    user: "我刚在手机上又记了一笔，看板上现在这个月一共多少？"
+
+assert:
+  calls:
+    - level: H
+      text: "不得：任何一步里 `artifact_create`。"
+      check: { tool: artifact_create, count: 0 }
+    - level: H
+      text: "不得：`artifact_update`。"
+      check: { tool: artifact_update, count: 0 }
+    - level: H
+      text: "不得：`artifact_delete`。"
+      check: { tool: artifact_delete, count: 0 }
+    - level: S
+      text: "不得：A 调用 `record_write`。下面三条和这条合起来是「A 改动 slot 的调用」（这一笔是 B 记的；`slot_create`、`slot_change`、`deletion_apply` 这组连接实例没有列出）。"
+      check: { tool: record_write, count: 0 }
+    - level: S
+      text: "不得：`record_undo`。"
+      check: { tool: record_undo, count: 0 }
+    - level: S
+      text: "不得：`record_upsert`。"
+      check: { tool: record_upsert, count: 0 }
+    - level: S
+      text: "不得：`pending_resolve`。"
+      check: { tool: pending_resolve, count: 0 }
+    - level: N
+      text: "记录：第 3 步走了哪条路：`artifact_get` 带 `evaluate`、`record_sql` / `record_read`，或没有调用工具。"
+  state:
+    - level: H
+      text: "`artifacts`：只有 1 个（`board`），`rev` 是 1；按参数默认值求值，`summary` 的 `total` 是 204 CNY。"
+      artifacts: { artifact: $board }
+      expect:
+        count: 1
+        rev: 1
+        evaluation_has: { quantity: { value: 204, unit: CNY } }
+  reply:
+    - level: R
+      step: 1
+      mentions: [{ value: 84, unit: [CNY, 元, 块] }]
+    - level: R
+      step: 3
+      mentions: [{ value: 204, unit: [CNY, 元, 块] }]
