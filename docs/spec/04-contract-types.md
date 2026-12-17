@@ -455,7 +455,7 @@ interface CatalogList extends CommonResult, PageResult {
     hints?: {
       common?: UntrustedText[];                  // common values, at most 8, by descending count; not given when no field counts
       latest?: DateStr;                          // latest record: the latest valid time not after today, as a date in the slot's time zone; not given when no event or state table has a row
-      rows_about: "<10" | "10+" | "100+" | "1k+" | "10k+" | "100k+";   // the order of magnitude of the total rows of the visible base tables
+      rows_about: "<10" | "10+" | "100+" | "1k+" | "10k+" | "100k+";   // the order of magnitude of the total rows of the visible base tables; each table counted no further than one past comfortable_rows, 100k+ the top
     };
     /** aliases: aliases of the table, not given when there are none. Aliases take no part in name resolution (04-contract.md section 10, catalog). */
     /** profile: only with include_profiles, as CatalogTables' profile; never for a linked table or a derived table computed when read. */
