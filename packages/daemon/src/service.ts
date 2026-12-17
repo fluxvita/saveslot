@@ -376,6 +376,12 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
     t.appUnavailable === undefined
       ? { requests: { role: DEFAULT_APP_ROLE, onFailed: requestsCleanupFailed } }
       : {};
+  /**
+   * The writes of `run/last-failure.json`, one after another: the record is to outlive this
+   * process, so `stop()` waits for it before the home's lock goes, and a start that gives up hands
+   * back its exit only once it is written.
+   */
+  let failureWritten: Promise<void> = Promise.resolve();
   const say = (event: string, fields: Record<string, string | number> = {}) => {
     const at = new Date().toISOString();
     log([at, event, ...Object.entries(fields).map(([k, v]) => `${k}=${v}`)].join(" "));
@@ -390,17 +396,19 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
     ) {
       const step = fields["step"];
       const backup = fields["backup"];
-      writeFile(
-        lastFailureFile(o.home),
-        `${JSON.stringify({
-          at,
-          reason: String(fields["reason"] ?? "internal"),
-          ...(typeof step === "string" ? { step } : {}),
-          // Why the backup before an upgrade was not made (`no_space`, …): doctor reads it.
-          ...(typeof backup === "string" ? { backup } : {}),
-        })}\n`,
-        { mode: 0o600 },
-      ).catch(() => {});
+      const write = () =>
+        writeFile(
+          lastFailureFile(o.home),
+          `${JSON.stringify({
+            at,
+            reason: String(fields["reason"] ?? "internal"),
+            ...(typeof step === "string" ? { step } : {}),
+            // Why the backup before an upgrade was not made (`no_space`, …): doctor reads it.
+            ...(typeof backup === "string" ? { backup } : {}),
+          })}\n`,
+          { mode: 0o600 },
+        ).catch(() => {});
+      failureWritten = failureWritten.then(write);
     }
   };
   const since = new Date().toISOString();
@@ -618,6 +626,8 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
       }
       await removeIfStill(socketFile(o.home), ownSocket);
       await removeIfStill(pidFile(o.home), ownPid);
+      // The failure's record in place before the lock goes: the next start clears it under the lock.
+      await failureWritten;
       await lock?.release();
       // A service that failed exits non-zero, however it was stopped (`start` stops one it saw fail).
       const exit = state === "failed" ? Math.max(code, 1) : code;
@@ -632,7 +642,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
     state = "failed";
     reason = why;
     say("not_started", { reason: why });
-    resolveExited({ code: 1, reason: why });
+    void failureWritten.then(() => resolveExited({ code: 1, reason: why }));
     return handle;
   };
 
