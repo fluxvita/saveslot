@@ -449,7 +449,7 @@ interface CatalogList extends CommonResult, PageResult {
     slot: SlotName; slot_id: SlotId; sv: Sv; timezone: string;
     description?: UntrustedText;                 // the slot's description (the schema document's slot-level description); not given when there is none
     migration?: MigrationStatus;                 // while a migration is in progress
-    /** Hints computed at the read from this slot's data (04-contract.md section 10, catalog, "Hints at the list level"); not stored.
+    /** Hints computed from this slot's data (04-contract.md section 10, catalog, "Hints at the list level"); not written to the store, kept per table until its slot is next written.
      *  Only the visible base tables count; not given when they have no rows, nor for the slots after the page's hints reach the limit (see hints_omitted).
      *  When a slot's tables span several pages, given only on the first page where it appears. */
     hints?: {

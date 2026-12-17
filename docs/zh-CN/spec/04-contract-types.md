@@ -450,7 +450,7 @@ interface CatalogList extends CommonResult, PageResult {
     slot: SlotName; slot_id: SlotId; sv: Sv; timezone: string;
     description?: UntrustedText;                 // slot 的说明（schema 文档 slot 一级的 description）；没有时不给
     migration?: MigrationStatus;                 // 迁移进行中时
-    /** 从这个 slot 的数据读时算出的提示（04-contract 第 10 节 catalog「list 档的提示」），不存储。
+    /** 从这个 slot 的数据算出的提示（04-contract 第 10 节 catalog「list 档的提示」），不写进库；按表留到它的 slot 下一次被写入。
      *  只数可见的基础表；一行都没有时不给；本页提示超出上限后的 slot 也不给（见 hints_omitted）。
      *  一个 slot 的表分在几页时，只在它出现的第一页给。 */
     hints?: {
