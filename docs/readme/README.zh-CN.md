@@ -91,6 +91,21 @@ SaveSlot 提供开源的 [Agent Skills](../../packages/skills/README.md)（`@flu
 
 在 [saveslot.ai](https://saveslot.ai) 浏览场景，或阅读 [`packages/skills/README.md`](../../packages/skills/README.md)。
 
+## 架构概览
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/readme-architecture-zh-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../assets/readme-architecture-zh-light.svg">
+  <img alt="saveslot 架构总览：AI Agent、外部连接器与用户通过 MCP、HTTP、CLI 接入确定性 saveslot 内核（写入门控、只追加日志、受限 SQL 与派生引擎），底层支持本机 PGlite 与服务器 PostgreSQL、活看板 Artifact 以及可带走日志导出" src="../assets/readme-architecture-zh-light.svg" width="100%">
+</picture>
+
+- **一条只追加日志作为唯一真相源。** 每次写入都连同原话证据、业务时间线与写入主体记入日志；当前表、历史版本与派生汇总全部由日志确定性重建。
+- **默认安全的多 Agent 并发协作。** 互不重叠的改动自动合并；冲突写入与高影响变更会暂停进持久队列并走显式确认护栏，绝不静默覆盖既有事实。
+- **确定性受限 SQL，内核零模型调用。** 白名单 SQL 编译器自动检查类型与物理单位，在同事务内同步刷新派生表、按版本演进表结构，并驱动始终最新的只读看板（Artifact）。
+- **可核验的隐私擦除，本机与云端同一内核。** 不可变事件头保全审计链，敏感内容块可按预览、宽限期到物理清理彻底抹除并重放生效；本机跑嵌入式 PGlite，服务器模式跑 PostgreSQL。
+
+完整分层、内核不变量（K1–K14）与存储布局见 [`docs/zh-CN/spec/02-architecture.md`](../zh-CN/spec/02-architecture.md)。
+
 ## 与 RAG 和 `MEMORY.md` 的配合
 
 saveslot 与向量记忆、纯文本笔记是互补关系而非替代：模糊语义回忆交给 RAG，需要精确计算、跨 Agent 共享和可追溯的结构化事实交给 saveslot。

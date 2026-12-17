@@ -196,7 +196,7 @@ export interface CatalogList extends CommonResult, PageResult {
       common?: UntrustedText[];
       /** The latest valid time not after today, a date in the slot's zone. */
       latest?: DateStr;
-      rows_about: "<10" | "10+" | "100+" | "1k+" | "10k+" | "100k+" | "1M+";
+      rows_about: "<10" | "10+" | "100+" | "1k+" | "10k+" | "100k+";
     };
     tables: Array<{
       table: TableName;

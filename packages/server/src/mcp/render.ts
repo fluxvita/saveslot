@@ -1047,15 +1047,7 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
 }
 
 /** The orders of magnitude of a slot's rows (04-contract-types §4.2 `hints.rows_about`). */
-const ROWS_ABOUT: ReadonlySet<string> = new Set([
-  "<10",
-  "10+",
-  "100+",
-  "1k+",
-  "10k+",
-  "100k+",
-  "1M+",
-]);
+const ROWS_ABOUT: ReadonlySet<string> = new Set(["<10", "10+", "100+", "1k+", "10k+", "100k+"]);
 
 /**
  * A slot's hints on a line of their own (05 §6 `slot_list`): `common: …` (the values joined, the

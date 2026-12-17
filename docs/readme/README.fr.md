@@ -91,6 +91,21 @@ SaveSlot embarque des [Agent Skills](../../packages/skills/README.md) open sourc
 
 Découvrez les scénarios sur [saveslot.ai](https://saveslot.ai) ou lisez [`packages/skills/README.md`](../../packages/skills/README.md).
 
+## Fonctionnement
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/readme-architecture-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../assets/readme-architecture-light.svg">
+  <img alt="saveslot architecture overview: AI agents, connectors, and CLI connect to the deterministic saveslot kernel (write gatekeeper, append-only log, restricted SQL and derived engine), backed by PGlite or PostgreSQL, live Artifacts, and portable log export" src="../assets/readme-architecture-light.svg" width="100%">
+</picture>
+
+- **Un seul journal en ajout seul comme source de vérité.** Chaque écriture conserve sa citation source, sa chronologie métier et son auteur ; tables, historique et synthèses dérivées sont reconstruits de manière déterministe depuis ce journal.
+- **Concurrence multi-agents sûre par défaut.** Les modifications disjointes fusionnent automatiquement ; les écritures conflictuelles ou à fort impact s'arrêtent dans une file persistante avec garde-fous de confirmation plutôt que d'écraser silencieusement des faits existants.
+- **SQL déterministe, aucun appel de modèle dans le noyau.** Un compilateur SQL par liste blanche vérifie types et unités physiques, met à jour les tables dérivées dans la même transaction, fait évoluer les schémas par tables versionnées et alimente des vues en lecture seule toujours à jour (Artifacts).
+- **Effacement de confidentialité vérifiable, même moteur en local ou hébergé.** Des en-têtes immuables préservent la chaîne d'audit tandis que les blocs sensibles peuvent être purgés physiquement puis rejoués — en local avec PGlite embarqué ou en mode serveur sur PostgreSQL.
+
+Pour les couches complètes, les invariants du noyau (K1–K14) et l'organisation du stockage, consultez [`docs/spec/02-architecture.md`](../spec/02-architecture.md).
+
 ## Articulation avec RAG et `MEMORY.md`
 
 saveslot complète la mémoire vectorielle et les notes markdown sans les remplacer : utilisez le RAG pour le rappel flou et saveslot pour les faits structurés qui demandent des calculs exacts, un partage multi-agents et de l'auditabilité.

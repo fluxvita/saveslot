@@ -91,6 +91,21 @@ SaveSlot ships open-source [Agent Skills](packages/skills/README.md) (`@fluxvita
 
 Explore scenarios at [saveslot.ai](https://saveslot.ai) or read [`packages/skills/README.md`](packages/skills/README.md).
 
+## How it works
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-architecture-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-architecture-light.svg">
+  <img alt="saveslot architecture overview: AI agents, connectors, and CLI connect to the deterministic saveslot kernel (write gatekeeper, append-only log, restricted SQL and derived engine), backed by PGlite or PostgreSQL, live Artifacts, and portable log export" src="docs/assets/readme-architecture-light.svg" width="100%">
+</picture>
+
+- **One append-only log as the source of truth.** Every write records its source quote, business timeline, and actor; tables, history, and derived summaries are deterministically built from that log.
+- **Safe multi-agent concurrency by default.** Non-overlapping changes merge automatically; conflicting or high-impact writes pause in a persistent queue with explicit confirmation gates instead of silently replacing prior facts.
+- **Deterministic SQL, zero model calls in the kernel.** A whitelist SQL compiler checks types and physical units, refreshes derived tables in the same transaction, evolves schemas with versioned tables, and powers live read-only views (Artifacts).
+- **Verifiable privacy erasure, same engine local or hosted.** Immutable event headers preserve the audit chain while sensitive content blocks can be physically erased and replayed out—running embedded on PGlite locally or on PostgreSQL in server mode.
+
+For layers, kernel invariants (K1–K14), and storage layout, see [`docs/spec/02-architecture.md`](docs/spec/02-architecture.md).
+
 ## How it fits with RAG and `MEMORY.md`
 
 saveslot complements vector memory and flat markdown notes rather than replacing them: use RAG for fuzzy recall, and use saveslot for structured facts that need exact math, cross-agent sharing, and auditability.

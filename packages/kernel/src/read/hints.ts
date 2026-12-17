@@ -8,15 +8,19 @@
 // event, so two stores never share an entry), with the day in the slot's zone; a state table at
 // instant granularity is worked out again, too, once a segment of it starts or ends. A call works
 // out again only the tables of slots written since; the visible range is applied after, as before.
+// What is kept is bounded by its estimated bytes, with a share for each tenant
+// (./hints-kept.ts); a table dropped from it is worked out again at its next call.
 //
 // The same rows and fields serve `lookup`'s matching of `text` values (04-contract §10 `lookup`):
-// `countedValues` gives every distinct value of the counted fields, not only the ones shown.
+// `countedValues` gives every distinct value of the counted fields, not only the ones shown, but
+// none over 40 code points: those are neither shown nor matched, so they are not kept.
 //
 // Which rows: each base table's latest 1,000 rows not revoked. Event tables by occurrence time
 // descending, timeless tables by latest change descending (their `ver`, kept as `last_ver`), the
 // same time by row ID ascending, as `query`'s default order; state tables the segments in effect
 // today in the slot's zone, the first 1,000 by entity ID. Nothing is read over the whole table but
-// the row count (as `profile.rows`) and the latest time (one end of the time index).
+// the row count (as `profile.rows`, stopping one past the comfortable line) and the latest time (one
+// end of the time index).
 
 import type {
   CompiledBaseField,
@@ -29,7 +33,8 @@ import { column, INSTANT_TEXT, physical } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { mergedSegments } from "../store/segments.ts";
 import { containsPoint, dateInZone, nextDay, startOfDay } from "../time/index.ts";
-import { profileOf } from "./profile.ts";
+import { Kept, stringsBytes } from "./hints-kept.ts";
+import { rowsUpTo, SCALE_BOUNDS } from "./profile.ts";
 import { cmpText } from "./rows.ts";
 import type { VisibleSlot } from "./slots.ts";
 
@@ -54,7 +59,7 @@ export function setHintsForEvals(on: boolean): void {
   hintsOn = on;
 }
 
-export type RowsAbout = "<10" | "10+" | "100+" | "1k+" | "10k+" | "100k+" | "1M+";
+export type RowsAbout = "<10" | "10+" | "100+" | "1k+" | "10k+" | "100k+";
 
 export interface SlotHints {
   readonly common?: readonly string[];
@@ -68,7 +73,11 @@ export interface ValueCount {
   readonly first: number;
 }
 
-/** A counted field of a table: its ID, type, and its values (NFC, non-empty), all of them. */
+/**
+ * A counted field of a table: its ID, type, and its values (NFC, non-empty) of at most `VALUE_MAX`
+ * code points. A longer one is never shown or matched, so it is not kept: it counts only toward
+ * whether the field is counted.
+ */
 export interface CountedField {
   readonly field: string;
   readonly type: "enum" | "text";
@@ -78,15 +87,21 @@ export interface CountedField {
 const isBase = (t: CompiledTable): t is CompiledBaseTable => t.kind === "base";
 const codePoints = (s: string) => [...s].length;
 
-/** The order of magnitude of a row count. */
+/**
+ * How far a table's rows are counted for the hints: one past the kernel's comfortable line
+ * (02-architecture «容量边界与实测数值», `comfortable_rows`), so a table past it reads `100k+`
+ * whatever its size, and costs no more to count than one at it.
+ */
+export const HINT_COUNT_MAX = SCALE_BOUNDS.comfortable_rows + 1;
+
+/** The order of magnitude of a row count; `100k+` is the top, as the count stops past the line. */
 export function rowsAbout(n: number): RowsAbout {
   if (n < 10) return "<10";
   if (n < 100) return "10+";
   if (n < 1_000) return "100+";
   if (n < 10_000) return "1k+";
   if (n < 100_000) return "10k+";
-  if (n < 1_000_000) return "100k+";
-  return "1M+";
+  return "100k+";
 }
 
 /** The latest rows the hints read, as SQL over the business table, selecting `cols`. */
@@ -157,6 +172,8 @@ async function workCounted(
     const counts =
       f.type === "enum" ||
       (filled >= TEXT_MIN_FILLED && values.size <= TEXT_MAX_DISTINCT && values.size * 3 <= filled);
+    // Only after the field's qualification: the numbers count every value (04-contract §10).
+    for (const v of [...values.keys()]) if (codePoints(v) > VALUE_MAX) values.delete(v);
     if (counts && values.size > 0)
       out.push({ field: f.id, type: f.type as "enum" | "text", values });
   });
@@ -226,21 +243,46 @@ interface TableHints {
   readonly latest?: string;
 }
 
-/** At most this many tables' hints are kept, the least recently used dropped first. */
-export const HINTS_KEPT_MAX = 10_000;
-const kept = new Map<
-  string,
-  {
-    readonly stamp: string;
-    readonly hints: TableHints;
-    /** A state table at instant granularity: the next start or end of a segment after the read, ms. */
-    readonly until?: number;
-  }
->();
+/**
+ * At most this many estimated bytes of the kept hints over every tenant of the process, the least
+ * recently used dropped first (./hints-kept.ts). Entries are typically a few KB, so this keeps
+ * several thousand tables' hints, in tens of MB of heap at most.
+ */
+export const HINTS_KEPT_BYTES = 32 * 1024 * 1024;
+/**
+ * One tenant's share: past it, the tenant's own least recently used are dropped, not others'. A
+ * quarter leaves room for a few tenants at once, and a single-tenant process still well over a
+ * thousand tables.
+ */
+export const HINTS_TENANT_BYTES = HINTS_KEPT_BYTES / 4;
+
+interface KeptHints {
+  readonly stamp: string;
+  readonly hints: TableHints;
+  /** A state table at instant granularity: the next start or end of a segment after the read, ms. */
+  readonly until?: number;
+}
+
+const kept = new Kept<KeptHints>(
+  { bytes: HINTS_KEPT_BYTES, tenantBytes: HINTS_TENANT_BYTES },
+  (k) =>
+    stringsBytes([k.stamp, k.hints.latest ?? ""]) +
+    k.hints.counted.reduce(
+      (n, f) => n + stringsBytes([f.field]) + stringsBytes(f.values.keys()),
+      0,
+    ),
+);
+
+/** For tests: the estimated bytes of the kept hints, over every tenant. */
+export const hintsKeptBytes = (): number => kept.bytes();
 let worked = 0;
 
 /** For tests: how many tables' hints were worked out (not taken from what was kept) so far. */
 export const hintsWorkedOut = (): number => worked;
+
+let rowsCounted = 0;
+/** For tests: how many rows the hints' row counts have read so far, each stopping at `HINT_COUNT_MAX`. */
+export const hintRowsCounted = (): number => rowsCounted;
 
 /**
  * What changes when each slot's tables may, by slot ID: the slot's latest event, the tenant's
@@ -266,24 +308,29 @@ export async function hintStamps(
 const stampOf = async (tx: ReadTx, slot: string): Promise<string> =>
   (await hintStamps(tx, [slot])).get(slot) ?? "";
 
-/** Where a base table's hints are kept, and what they must have been kept under to be used. */
+/**
+ * Where a base table's hints are kept, and what they must have been kept under to be used. The
+ * tenant is told apart by its first event, the stamp's first part.
+ */
 function keyOf(t: CompiledBaseTable, slot: string, stamp: string, now: Instant, zone: string) {
+  const tenant = stamp.slice(0, stamp.indexOf("|"));
   return {
-    id: `${stamp.slice(0, stamp.indexOf("|"))}|${slot}|${t.id}|${physical(t).business}`,
+    tenant,
+    id: `${tenant}|${slot}|${t.id}|${physical(t).business}`,
     full: `${stamp}|${zone}|${dateInZone(Date.parse(now), zone)}`,
   };
 }
+
+type Key = ReturnType<typeof keyOf>;
 
 /**
  * The kept hints of a table when its slot is unwritten, the day the same and, for a state table at
  * instant granularity, no segment has started or ended since they were worked out; none otherwise.
  */
-function keptHints(key: { id: string; full: string }, now: Instant): TableHints | undefined {
+function keptHints(key: Key, now: Instant): TableHints | undefined {
   const have = kept.get(key.id);
   if (have === undefined || have.stamp !== key.full) return undefined;
   if (have.until !== undefined && Date.parse(now) >= have.until) return undefined;
-  kept.delete(key.id);
-  kept.set(key.id, have);
   return have.hints;
 }
 
@@ -312,12 +359,13 @@ async function nextBoundary(
 async function workHints(
   tx: ReadTx,
   t: CompiledBaseTable,
-  key: { id: string; full: string },
+  key: Key,
   now: Instant,
   zone: string,
 ): Promise<TableHints> {
   worked++;
-  const rows = (await profileOf(tx, t))?.rows ?? 0;
+  const rows = await rowsUpTo(tx, t, HINT_COUNT_MAX);
+  rowsCounted += rows;
   const latest = await latestOf(tx, t, now, zone);
   const hints: TableHints = {
     rows,
@@ -325,9 +373,11 @@ async function workHints(
     ...(latest !== undefined ? { latest } : {}),
   };
   const until = await nextBoundary(tx, t, now);
-  kept.delete(key.id);
-  kept.set(key.id, { stamp: key.full, hints, ...(until !== undefined ? { until } : {}) });
-  if (kept.size > HINTS_KEPT_MAX) kept.delete(kept.keys().next().value as string);
+  kept.set(key.tenant, key.id, {
+    stamp: key.full,
+    hints,
+    ...(until !== undefined ? { until } : {}),
+  });
   return hints;
 }
 

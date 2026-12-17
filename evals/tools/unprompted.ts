@@ -13,7 +13,9 @@
 //   --base-url <url>             API base URL (defaults: https://api.openai.com/v1 or https://api.anthropic.com)
 //   --api-key-env <VAR>          Env var holding the API key (default: OPENAI_API_KEY or ANTHROPIC_API_KEY)
 //   --cases <path>               YAML file or directory of profiles (default: evals/unprompted;
-//                                  conversations others can read: evals/unprompted/shared)
+//                                  conversations others can read: evals/unprompted/shared;
+//                                  values written in rows, run with --hints on and off:
+//                                  evals/unprompted/values)
 //   --split dev|holdout|all      Which profiles to run (default: dev). Tune wording on dev; run
 //                                  holdout only to accept a change (10-evals §14.5)
 //   --presentations <list>       Comma-separated subset of:

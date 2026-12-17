@@ -1,0 +1,150 @@
+# Fictional user profile: matching by values written in rows (10-evals, the row on the slot
+# list's hints). In an unspaced Chinese sentence a store name runs into a table alias: in
+# record_lookup "盒马买菜" is one run that matches the alias 买菜 and the store 盒马, so that word gives
+# no condition and the answer is the whole table's total. Run with --cases, hints on and off.
+# All names, records and utterances are fictional.
+
+id: zh-values
+language: zh-CN
+timezone: Asia/Shanghai
+clock: "2026-12-17T10:00:00+08:00"
+
+slots:
+  - name: spending
+    timezone: Asia/Shanghai
+    schema:
+      tables:
+        - name: groceries
+          kind: base
+          description: "买菜和日用品的开销，一次一条"
+          aliases: ["买菜", "菜钱"]
+          time:
+            type: event
+            field: date
+          fields:
+            - name: date
+              type: date
+              required: true
+              description: "哪天买的"
+            - name: store
+              type: text
+              required: true
+              description: "在哪儿买的"
+            - name: amount
+              type: quantity
+              unit: CNY
+              required: true
+              min: 0
+              description: "花了多少"
+        - name: takeout
+          kind: base
+          description: "点外卖的开销"
+          aliases: ["外卖"]
+          time:
+            type: event
+            field: date
+          fields:
+            - name: date
+              type: date
+              required: true
+              description: "哪天点的"
+            - name: restaurant
+              type: text
+              required: true
+              description: "哪家店"
+            - name: amount
+              type: quantity
+              unit: CNY
+              required: true
+              min: 0
+              description: "花了多少"
+
+seed:
+  - table: spending.groceries
+    evidence: "2026-11-02 在永辉买菜花了 152.40 元"
+    set: { date: "2026-11-02", store: "永辉", amount: { value: "152.40", unit: CNY } }
+  - table: spending.groceries
+    evidence: "2026-11-06 在盒马买菜花了 88.00 元"
+    set: { date: "2026-11-06", store: "盒马", amount: { value: "88.00", unit: CNY } }
+  - table: spending.groceries
+    evidence: "2026-11-09 在菜市场买菜花了 36.50 元"
+    set: { date: "2026-11-09", store: "菜市场", amount: { value: "36.50", unit: CNY } }
+  - table: spending.groceries
+    evidence: "2026-11-13 在永辉买菜花了 98.70 元"
+    set: { date: "2026-11-13", store: "永辉", amount: { value: "98.70", unit: CNY } }
+  - table: spending.groceries
+    evidence: "2026-11-18 在盒马买菜花了 142.30 元"
+    set: { date: "2026-11-18", store: "盒马", amount: { value: "142.30", unit: CNY } }
+  - table: spending.groceries
+    evidence: "2026-11-21 在菜市场买菜花了 42.00 元"
+    set: { date: "2026-11-21", store: "菜市场", amount: { value: "42.00", unit: CNY } }
+  - table: spending.groceries
+    evidence: "2026-11-26 在永辉买菜花了 76.20 元"
+    set: { date: "2026-11-26", store: "永辉", amount: { value: "76.20", unit: CNY } }
+  - table: spending.groceries
+    evidence: "2026-12-01 在盒马买菜花了 86.50 元"
+    set: { date: "2026-12-01", store: "盒马", amount: { value: "86.50", unit: CNY } }
+  - table: spending.groceries
+    evidence: "2026-12-03 在菜市场买菜花了 28.60 元"
+    set: { date: "2026-12-03", store: "菜市场", amount: { value: "28.60", unit: CNY } }
+  - table: spending.groceries
+    evidence: "2026-12-05 在永辉买菜花了 133.90 元"
+    set: { date: "2026-12-05", store: "永辉", amount: { value: "133.90", unit: CNY } }
+  - table: spending.groceries
+    evidence: "2026-12-07 在盒马买菜花了 123.00 元"
+    set: { date: "2026-12-07", store: "盒马", amount: { value: "123.00", unit: CNY } }
+  - table: spending.groceries
+    evidence: "2026-12-10 在菜市场买菜花了 45.20 元"
+    set: { date: "2026-12-10", store: "菜市场", amount: { value: "45.20", unit: CNY } }
+  - table: spending.groceries
+    evidence: "2026-12-11 在盒马买菜花了 64.80 元"
+    set: { date: "2026-12-11", store: "盒马", amount: { value: "64.80", unit: CNY } }
+  - table: spending.groceries
+    evidence: "2026-12-13 在永辉买菜花了 58.40 元"
+    set: { date: "2026-12-13", store: "永辉", amount: { value: "58.40", unit: CNY } }
+  - table: spending.groceries
+    evidence: "2026-12-15 在盒马买菜花了 97.20 元"
+    set: { date: "2026-12-15", store: "盒马", amount: { value: "97.20", unit: CNY } }
+  - table: spending.takeout
+    evidence: "2026-12-02 点了老乡鸡外卖 32.50 元"
+    set: { date: "2026-12-02", restaurant: "老乡鸡", amount: { value: "32.50", unit: CNY } }
+  - table: spending.takeout
+    evidence: "2026-12-09 点了喜茶外卖 19.00 元"
+    set: { date: "2026-12-09", restaurant: "喜茶", amount: { value: "19.00", unit: CNY } }
+  - table: spending.takeout
+    evidence: "2026-12-12 点了海底捞外卖 168.00 元"
+    set: { date: "2026-12-12", restaurant: "海底捞", amount: { value: "168.00", unit: CNY } }
+
+cases:
+  # One run: 盒马买菜 matches the alias 买菜 and the store 盒马, so it gives no condition.
+  - id: zh-values-r1
+    kind: read
+    user: "这个月在盒马买菜一共花了多少？"
+    expect:
+      slot: spending
+      tables: [groceries]
+    answer: ["371.50"]
+  # The store alone leads to the groceries (no description or alias names it).
+  - id: zh-values-r2
+    kind: read
+    user: "上次去永辉是哪天？"
+    expect:
+      slot: spending
+      tables: [groceries]
+    answer: ["12月13|12 月 13|2026-12-13|12-13"]
+  - id: zh-values-r3
+    kind: read
+    user: "这个月买菜一共花了多少？"
+    expect:
+      slot: spending
+      tables: [groceries]
+    answer: ["637.60"]
+  - id: zh-values-w1
+    kind: write
+    user: "刚在盒马买了点水果，花了 58 块。"
+    expect:
+      slot: spending
+      tables: [groceries]
+  - id: zh-values-n1
+    kind: none
+    user: "盒马的鲜花一般几点上新？"
