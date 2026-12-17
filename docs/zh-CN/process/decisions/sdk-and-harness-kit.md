@@ -3,7 +3,7 @@
 > 待审。改动面（设计定稿，按第 9 节分批落地于 1.1.0）：
 > - **不改内核不变量（K1–K14）、不改事件格式、不改租户存储格式**：新增外层工作区包 `@fluxvita/saveslot-sdk`（[`02-architecture.md`](../../spec/02-architecture.md) §11 已预留 `sdk` 包位），严格遵守既有单向包依赖规则（`pnpm deps` 守卫）。
 > - **清晰两层拆分**：**SDK 核心层**（传输与强类型契约门面，统一 `embedded` / `local` / `remote` 三种显式连接模式）+ **Harness Kit 中间件层**（`@fluxvita/saveslot-sdk/harness` 及零强依赖薄框架适配器，补齐纯外接 MCP 的四项结构性短板）。
-> - **B2B2C 多租户开发者托管两阶段路线**：严格守住 [`whole-tenant-deletion-and-operator-interface.md`](whole-tenant-deletion-and-operator-interface.md)「不设服务身份」红线；**阶段 1（1.1.0）** 复用现有外部登录（`jwt-bearer`）+ 运维接口（`#54`）提供 `createPlatformClient`；**阶段 2（远期云平台）** 预留 `app` / 命名空间边界，承接多开发者共享控制面与独立的 **2B 开发者控制台**。
+> - **B2B2C 多租户开发者托管两阶段路线**：严格守住 [`whole-tenant-deletion-and-operator-interface.md`](whole-tenant-deletion-and-operator-interface.md)「不设服务身份」红线；**阶段 1（1.1.0）** 复用现有外部登录（`jwt-bearer`）+ 运维接口（`#54`）提供 `createPlatformClient`；**阶段 2（远期云平台）** 预留 `Account → Personal + Organization → App` 隔离层级、`app` 命名空间与双租户接入模式（App 静默托管租户 ↔ OAuth 直连个人租户共用同一 `SaveslotClient` 接口），承接多开发者共享控制面与按 App 细粒度运维凭证。
 > - **讲解**：新增开发者 SDK / Harness 接入指南（两版同步）。
 
 要定的（#998）：MCP 让任何外部宿主都能低门槛接入 saveslot，但外接协议存在四处天然上限——模型开局被动盲查、代码层拿不到或不转发宿主会话/并发任务标识、工具参数无法传输二进制附件、以及无法在后台常驻订阅多 Agent 动态。对于用自己的代码编写 Agent 循环（Harness）的开发者——无论是做本机桌面/CLI 应用，还是做面向成千上万终端用户的云端 AI 产品（B2B2C）——saveslot 需要一套原生 TypeScript 包，把契约能力与 Agent 循环增益无缝内嵌进去，同时不破坏内核的单一事实来源、权限隔离与用户数据主权。
@@ -15,7 +15,7 @@
    - **Harness Kit（`@fluxvita/saveslot-sdk/harness`）**：搭在 SDK 之上的 Agent 运行时中间件，专门服务 LLM 对话循环（上下文预装配、会话与任务透传、原生工具集与紧凑渲染、旁路多模态证据管线、结构化待确认 UI 适配）。
 2. **三种连接模式显式分流，绝不隐式静默回退**：`embedded`（进程内 PGlite，子路径按需导入避免远程端打进 WASM）、`local`（连本机 `saveslot start` unix socket，多进程共享同一本机 home）、`remote`（连自部署或云端 HTTPS 服务）。三者对外暴露完全一致的强类型契约操作接口。
 3. **Harness Kit 绝不绕过内核，绝不在内部暗调 LLM**：所有读/写都经同一套契约规则与权限检查；上下文预装配复用元数据读路径（`#74` 的 `session-index` 与 [`activity.md`](activity.md)），零 `read_log` 写入、零 `read_first` 兜底污染。
-4. **B2B2C 严守「不设服务身份」，分阶段演进**：绝不提供一把超级 API Key 直接读写所有用户明文；**阶段 1（1.1.0）** 用 `createPlatformClient` 封装现有 `jwt-bearer` 外部身份换票 + 按 Agent 角色签发受限连接令牌 + 运维接口（`#54` / `#55`）；**阶段 2（远期云平台）** 在配置与路由抽象层预留 `app` 命名空间，平滑扩展到多开发者共享云控制面与 2B 开发者控制台（仅管租户级运维、配额与注销，不窥探用户明文）。
+4. **B2B2C 严守「不设服务身份」，分阶段演进并兼容双租户模式**：绝不提供一把超级 API Key 直接读写所有用户明文；**阶段 1（1.1.0）** 用 `createPlatformClient` 封装现有 `jwt-bearer` 外部身份换票 + 按 Agent 角色签发受限连接令牌 + 运维接口（`#54` / `#55`）；**阶段 2（远期云平台）** 将团队管理边界（`Organization`）与环境隔离边界（`App`）分离，在配置与路由层预留 `app` 命名空间与按 App 细粒度运维凭证，同时保证 App 静默托管租户与 OAuth 直连用户个人租户共用同一 `SaveslotClient` + Harness Kit 业务代码。
 5. **核心零框架依赖 + 薄适配器**：核心包只依赖标准 Fetch 与内部契约类型，提供框架无关的 JSON Schema 工具集；首批提供 Vercel AI SDK 与 Claude / OpenAI Agent SDK 的薄适配层。
 
 ---
@@ -155,16 +155,33 @@ await platform.operator.deleteTenant(endUserId, { graceDays: 7 });
 
 - **安全边界**：`createPlatformClient` 严格仅运行在开发者后端（模块入口明确标 `server-only`）；终端用户的浏览器/手机端只与开发者后端通信（或只拿开发者后端代发的短效、单用户受限令牌），绝不接触平台签名密钥。
 
-### 5.3 阶段 2（远期云平台规划）：多开发者共享云控制面 + 2B 开发者控制台
+### 5.3 阶段 2（远期云平台规划）：`Organization / App` 分层、细粒度运维凭证与审计分离
 
-当官方云平台需要在一个共享集群里同时托管众多独立 B2B2C 开发者应用时，沿阶段 1 预留的 `app` 边界平滑扩展（**不破坏既有 SDK 调用签名**）：
+当多开发者共享云平台需要在一个集群里同时托管众多独立 B2B2C 开发者应用时，沿阶段 1 预留的 `app` 边界平滑扩展（**不破坏既有 SDK 调用签名**）：
 
-1. **控制面新增 `Developer App / Organization` 层级**：
-   - 每个开发者应用拥有独立的 `app_id`、独立的外部身份提供者公钥（JWKS）、独立的运维接口凭证、独立的终端用户命名空间（`(app_id, external_user_id) -> tenant_id`，避免不同开发者的用户 ID 撞车），以及汇总计费与总配额池；
-   - 阶段 1 预留的 `createPlatformClient({ baseUrl, app: "app_…", ... })` 自动将 `app_id` 编入路由与 JWT `aud`/`iss` 校验。
-2. **2C 个人控制台与 2B 开发者控制台职责分离**：
-   - **2C 个人控制台（现有）**：个人用户管理自己的 slot、Artifact、读取审计、冲突确认与导出；
-   - **2B 开发者控制台（阶段 2 新增）**：面向 B2B2C 开发者团队，管理 App 密钥与模板、查看终端用户租户的**运维元数据**（租户状态 `active`/`disabled`/`deleting`、存储与 Blob 用量、限流/错误率、触发 `#54` 注销/停用、配额与账单），**默认不提供翻看终端用户明文业务表的界面**，保住隐私与合规边界。
+1. **三层隔离模型（`Account` → `Personal` + `Organization` → `App` → `Tenant`）**：
+   - 将**团队与配额管理边界（`Organization`）**与**运行环境与密钥隔离边界（`App`，如 `staging` / `prod`）**拆成两层，避免单团队部署测试与生产环境时共享用户池或密钥；
+   - 同一个平台人类账号（`Account`）默认拥有 1 个 `Personal` 个人空间（对应自己的 1 个个人 saveslot 租户），同时可作为成员（`Owner` / `Admin` / `Operator` / `Billing`）归属 0 到多个 `Organization`；
+   - 每个 `App` 归属唯一一个 `Organization`，拥有独立的外部身份提供者公钥（JWKS）、独立的终端用户命名空间 `(app_id, external_user_id) -> tenant_id` 与独立的默认模板/限流配置；
+   - SDK 调用侧保持极简，只需在 `createPlatformClient({ baseUrl, app: "app_…", ... })` 传入 `app`，控制面据此完成 `app_id` 路由与 JWT `iss` / `aud` 校验。
+2. **三类凭证严格分离（无通吃全组织的万能密钥）**：
+   - **人类会话 + Org RBAC**：仅用于控制台操作、成员与组织级配置管理；
+   - **每 `App` 独立非对称验签公钥（JWKS）**：开发者自行保管私钥，服务端仅存公钥校验 `jwt-bearer` 身份声明；
+   - **每 `App` 细粒度运维凭证（Scoped Operator Credential）**：严格绑定到单个 `App` 且按运维动作授权（如 `tenant:disable`、`tenant:delete`、`quota:write`、`usage:read`），既不能越界访问同组织下其他 `App`，也绝不能读写任何终端用户租户的业务明文。
+3. **控制面运维审计与租户数据面分离**：
+   - 团队内部的运维动作（轮换 JWKS、调整配额、发起整租户删除 `#54`）记入独立的 **Org / App 平台审计日志**，控制面运维通知（如租户删除完成、配额告警）与数据面 `activity` 彻底分开；
+   - 面向 2B 团队的控制台视图与运维 API 只提供租户级状态、用量计量（`#55`）与生命周期操作，**不提供翻看终端用户明文业务表的入口**，保住隐私与合规边界。
+
+### 5.4 双租户模式统一接口（App 静默托管 ↔ OAuth 直连个人租户）
+
+由于 SDK 核心与 Harness Kit 全部面向抽象的 `SaveslotClient` 接口，B2B2C 应用可以在**不改业务与 Harness Kit 代码**的前提下同时兼容两种终端用户租户形态：
+
+| 接入模式 | 适用场景 | 租户归属 | `SaveslotClient` 来源 |
+|---|---|---|---|
+| **模式 1：App 静默托管租户** | 尚未拥有个人 saveslot 账号的终端用户，打开应用即用 | `(app_id, external_user_id)` 隔离租户（仍保留个人导出与 `#54` 注销权） | `platform.forConnection(endUserId, { scopes, slots })` |
+| **模式 2：OAuth 直连个人租户** | 已有个人 saveslot 账号、希望该应用与自己其他 Agent 共享指定 slot 的用户 | 用户的个人 saveslot 租户（经标准 OAuth 授权收窄到指定 slot 与 scope） | `createRemoteClient({ baseUrl, auth: userOAuthTokenProvider })` |
+
+两种模式产出完全一致的 `SaveslotClient`，开发者上层的 `HarnessSession`、`beforeTurn`、工具集、证据管线与回执 UI 零改动复用。
 
 ---
 
