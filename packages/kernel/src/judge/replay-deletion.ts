@@ -40,7 +40,7 @@ import type { BizPoint, FieldId, FieldValue } from "@fluxvita/saveslot-contract-
 import { givenEnds } from "../time/given-ends.ts";
 import { canonical, type IntervalSet, isNothing, meet } from "../time/index.ts";
 import { JudgeError } from "./errors.ts";
-import { type ItemsGiven, type ItemsResult, itemsResult } from "./fates.ts";
+import { closedByItemEvents, type ItemsGiven, type ItemsResult, itemsResult } from "./fates.ts";
 import { ackOf, emptyState, judgeOp, withoutDeps } from "./judge.ts";
 import {
   type ConfirmRecord,
@@ -1155,7 +1155,8 @@ export function cancellationResult(
   // the order of cancellations does not matter.
   const covered = records.filter((r) => r.op > log.coveredSince);
   // Pending: in an open item. A candidate a person's resolution closed, or an awaiting write a
-  // confirmation or rejection decided, is not (its item is closed whatever its status).
+  // confirmation or rejection decided, is not (its item is closed whatever its status); nor is one
+  // whose item the item events closed otherwise, which no record says (`closedByItemEvents`).
   const pending = (st: RowState) =>
     new Set(
       st.items
@@ -1164,7 +1165,8 @@ export function cancellationResult(
             (x.status === "candidate" && !st.closedCandidate(x.event, x.target)) ||
             (x.status === "awaiting" && !st.resolvedAwaiting(x.event)),
         )
-        .map((x) => contributionKey(x.event, x.target)),
+        .map((x) => contributionKey(x.event, x.target))
+        .filter((k) => !closedByItemEvents(items, k)),
     );
   const keptEffective = keptBy(records, before, without.state, grace, log);
   // Kept superseded can only hold for what this deletion took out of the pending set and did not

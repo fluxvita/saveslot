@@ -8,7 +8,7 @@ import { STATE } from "@fluxvita/saveslot-reference/testing";
 import { describe, expect, it } from "vitest";
 import { cancelBoth, laid, PART_BACK_OPS } from "./cancel.fixture.ts";
 import { advance, openItems } from "./fates.fixture.ts";
-import { type ItemStanding, type ItemsGiven, itemsByRecords } from "./fates.ts";
+import { closedByItemEvents, type ItemStanding, type ItemsGiven, itemsByRecords } from "./fates.ts";
 import { judgeOp, view } from "./judge.ts";
 import type { OpRecord, Restatement, WriteInput } from "./model.ts";
 import {
@@ -390,6 +390,49 @@ describe("a cancellation with a write in the grace period that saw what the dele
       reason: "not_implemented",
       detail: { kind: "cancellation_keeping_superseded", op: 40, took: ["31/f2"] },
     });
+  });
+
+  // Whether #30 is pending is read from the item events too: an item they closed otherwise than a
+  // deletion or a cancellation does (an overwriting write in the grace period, `overwritten`) is
+  // not pending though no record says so, and nothing is taken away. One a deletion superseded
+  // (`deleted`) still is, as above.
+  const standingOf30 = (standing: ItemStanding): ItemsGiven => {
+    const id = g.of.get("31/f2") as string;
+    const items = new Map(g.items);
+    items.set(id, { ...(items.get(id) as NonNullable<ReturnType<typeof items.get>>), standing });
+    return { ...g, items };
+  };
+  const cancelWith = (items: ItemsGiven) => {
+    try {
+      cancellationResult(
+        table,
+        records,
+        new Set(),
+        ga,
+        items,
+        givenByRecords(records),
+        new Set(),
+        () => [],
+        log(36),
+      );
+      return "taken";
+    } catch (e) {
+      return (e as { detail?: { kind?: string } }).detail?.kind;
+    }
+  };
+
+  it("#30's item superseded by an overwriting write: not pending, nothing taken away, not refused", () => {
+    expect(cancelWith(standingOf30({ kind: "superseded", reason: "overwritten" }))).toBe("taken");
+    expect(cancelWith(standingOf30({ kind: "resolved" }))).toBe("taken");
+  });
+
+  it("#30's item superseded by a deletion or a cancellation: still pending, refused as above", () => {
+    expect(cancelWith(standingOf30({ kind: "superseded", reason: "deleted" }))).toBe(
+      "cancellation_keeping_superseded",
+    );
+    expect(cancelWith(standingOf30({ kind: "superseded", reason: "deletion_cancelled" }))).toBe(
+      "cancellation_keeping_superseded",
+    );
   });
 });
 
@@ -1091,5 +1134,48 @@ describe("an awaiting write a confirmation decided is in no open item: one the d
       { kind: "cancel", op: 38, id: "pi_a" },
     ]);
     expect(ref.steps.at(-1)?.keptSuperseded).toEqual([31]);
+  });
+});
+
+describe("whether the item events closed the item an (event, target) is in now (closedByItemEvents)", () => {
+  // Two items: "now" the one the contribution is in now (`of`), "orig" the one it was in when
+  // written (`original`); only the item now counts.
+  const given = (now: ItemStanding, orig: ItemStanding = { kind: "open" }): ItemsGiven => ({
+    original: new Map([["31/f2", "orig"]]),
+    of: new Map([["31/f2", "now"]]),
+    items: new Map([
+      ["now", { kind: "awaiting", unit: { fields: ["f2" as never] }, standing: now }],
+      ["orig", { kind: "conflict", unit: { fields: ["f2" as never] }, standing: orig }],
+    ]),
+  });
+  const sup = (reason: string): ItemStanding => ({ kind: "superseded", reason });
+
+  it("closed: resolved, or superseded by an overwriting write, a schema switch, a revert with nothing left", () => {
+    for (const s of [
+      { kind: "resolved" } as ItemStanding,
+      sup("overwritten"),
+      sup("schema_switched"),
+      sup("nothing_to_revert"),
+    ])
+      expect({ s, closed: closedByItemEvents(given(s), "31/f2") }).toEqual({ s, closed: true });
+  });
+
+  it("not closed: open, or superseded by a deletion's or a cancellation's own reason, another item's, or one not known", () => {
+    for (const s of [
+      { kind: "open" } as ItemStanding,
+      sup("deleted"),
+      sup("deletion_cancelled"),
+      sup("evidence_deleted"),
+      sup("draft_replaced"),
+      sup("matched_changed"),
+      sup(""),
+    ])
+      expect({ s, closed: closedByItemEvents(given(s), "31/f2") }).toEqual({ s, closed: false });
+  });
+
+  it("the item now counts, not the original one", () => {
+    expect(closedByItemEvents(given({ kind: "open" }, sup("overwritten")), "31/f2")).toBe(false);
+    expect(closedByItemEvents(given(sup("overwritten"), { kind: "open" }), "31/f2")).toBe(true);
+    expect(closedByItemEvents(given(sup("overwritten")), "32/f2")).toBe(false);
   });
 });
