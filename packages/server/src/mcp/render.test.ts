@@ -2326,7 +2326,9 @@ describe("the Artifact results (05 §6)", () => {
     expect(text("artifact-catalog")).toContain("Writing guidance:\n- ");
     const one = text("artifact-catalog-one");
     expect(one).not.toContain("untrusted-data");
-    expect(one).toMatch(/^Blocks \(Spec version 1\):\nstats \(scalar\): .+\n {2}JSON Schema: \{/);
+    expect(one).toMatch(
+      /^Spec: "spec_version": 1\. Blocks:\nstats \(scalar\): .+\n {2}JSON Schema: \{/,
+    );
   });
 
   it("a list: ID, title inside, slot, revision and token, health, link inside; the next page", () => {
