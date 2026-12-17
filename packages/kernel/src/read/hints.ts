@@ -19,7 +19,8 @@
 // descending, timeless tables by latest change descending (their `ver`, kept as `last_ver`), the
 // same time by row ID ascending, as `query`'s default order; state tables the segments in effect
 // today in the slot's zone, the first 1,000 by entity ID. Nothing is read over the whole table but
-// the row count (as `profile.rows`) and the latest time (one end of the time index).
+// the row count (as `profile.rows`, stopping one past the comfortable line) and the latest time (one
+// end of the time index).
 
 import type {
   CompiledBaseField,
@@ -33,7 +34,7 @@ import type { ReadTx } from "../store/ports.ts";
 import { mergedSegments } from "../store/segments.ts";
 import { containsPoint, dateInZone, nextDay, startOfDay } from "../time/index.ts";
 import { Kept, stringsBytes } from "./hints-kept.ts";
-import { profileOf } from "./profile.ts";
+import { rowsUpTo, SCALE_BOUNDS } from "./profile.ts";
 import { cmpText } from "./rows.ts";
 import type { VisibleSlot } from "./slots.ts";
 
@@ -58,7 +59,7 @@ export function setHintsForEvals(on: boolean): void {
   hintsOn = on;
 }
 
-export type RowsAbout = "<10" | "10+" | "100+" | "1k+" | "10k+" | "100k+" | "1M+";
+export type RowsAbout = "<10" | "10+" | "100+" | "1k+" | "10k+" | "100k+";
 
 export interface SlotHints {
   readonly common?: readonly string[];
@@ -86,15 +87,21 @@ export interface CountedField {
 const isBase = (t: CompiledTable): t is CompiledBaseTable => t.kind === "base";
 const codePoints = (s: string) => [...s].length;
 
-/** The order of magnitude of a row count. */
+/**
+ * How far a table's rows are counted for the hints: one past the kernel's comfortable line
+ * (02-architecture «容量边界与实测数值», `comfortable_rows`), so a table past it reads `100k+`
+ * whatever its size, and costs no more to count than one at it.
+ */
+export const HINT_COUNT_MAX = SCALE_BOUNDS.comfortable_rows + 1;
+
+/** The order of magnitude of a row count; `100k+` is the top, as the count stops past the line. */
 export function rowsAbout(n: number): RowsAbout {
   if (n < 10) return "<10";
   if (n < 100) return "10+";
   if (n < 1_000) return "100+";
   if (n < 10_000) return "1k+";
   if (n < 100_000) return "10k+";
-  if (n < 1_000_000) return "100k+";
-  return "1M+";
+  return "100k+";
 }
 
 /** The latest rows the hints read, as SQL over the business table, selecting `cols`. */
@@ -273,6 +280,10 @@ let worked = 0;
 /** For tests: how many tables' hints were worked out (not taken from what was kept) so far. */
 export const hintsWorkedOut = (): number => worked;
 
+let rowsCounted = 0;
+/** For tests: how many rows the hints' row counts have read so far, each stopping at `HINT_COUNT_MAX`. */
+export const hintRowsCounted = (): number => rowsCounted;
+
 /**
  * What changes when each slot's tables may, by slot ID: the slot's latest event, the tenant's
  * latest restore or import (they change rows without naming the slot), and the tenant's first
@@ -353,7 +364,8 @@ async function workHints(
   zone: string,
 ): Promise<TableHints> {
   worked++;
-  const rows = (await profileOf(tx, t))?.rows ?? 0;
+  const rows = await rowsUpTo(tx, t, HINT_COUNT_MAX);
+  rowsCounted += rows;
   const latest = await latestOf(tx, t, now, zone);
   const hints: TableHints = {
     rows,
