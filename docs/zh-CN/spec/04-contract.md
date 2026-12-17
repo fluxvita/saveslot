@@ -997,9 +997,9 @@ Artifact 是 Agent 为用户做出来的、slot 数据的长期视图：一份�
 **可见性**
 
 - 限定了 slot 范围的凭证，只看得到引用的 slot 在它范围内的 Artifact；列表、读取、求值、健康检查、修改、删除同理。看不到的与不存在的报同一个错（`not_found`，`artifact`），不泄露 Artifact ID、标题、slot ID、表名、SQL（第 11 节「不存在与不可见报同一个错误」）。
-- **引用的 slot 已被移除的 Artifact，连接实例在每个操作里都看不到**，不论它的 slot 范围（范围是全部也一样）：`artifact.list` 不列出，读取、求值、健康检查、修改、删除报同一个 `not_found`（`artifact`）。只有用户会话能读它、删它（[`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §3）。
+- **引用的 slot 已被移除（或被整个删除，确认之后：宽限期内与执行后）的 Artifact，连接实例在每个操作里都看不到**，不论它的 slot 范围（范围是全部也一样）：`artifact.list` 不列出，读取、求值、健康检查、修改、删除报同一个 `not_found`（`artifact`）。只有用户会话能读它、删它（[`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §3）。
 - 新建时引用的 slot 必须在调用者的范围内。
-- 用户会话看得到本租户的全部 Artifact，含引用的 slot 已被移除的。
+- 用户会话看得到本租户的全部 Artifact，含引用的 slot 已被移除或被整个删除的。
 
 **写**
 

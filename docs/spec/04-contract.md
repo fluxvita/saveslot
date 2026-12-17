@@ -1011,9 +1011,9 @@ An Artifact is a lasting view of slot data that an Agent makes for the user: a d
 **Visibility**
 
 - A credential with a limited slot range sees only the Artifacts whose referenced slot is in its range; the same holds for list, read, evaluate, health check, change and delete. What it cannot see and what does not exist report the same error (`not_found`, `artifact`), without revealing the Artifact ID, title, slot ID, table names or SQL (section 11 "Nonexistent and invisible report the same error").
-- **An Artifact whose referenced slot has been removed is invisible to a connection in every operation**, whatever its slot range (all slots included): `artifact.list` does not list it, and reading, evaluating, health checks, changing and deleting report the same `not_found` (`artifact`). Only a user session can read it and delete it ([`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §3).
+- **An Artifact whose referenced slot has been removed (or deleted whole, once the deletion is confirmed: in the grace period and after execution) is invisible to a connection in every operation**, whatever its slot range (all slots included): `artifact.list` does not list it, and reading, evaluating, health checks, changing and deleting report the same `not_found` (`artifact`). Only a user session can read it and delete it ([`12-artifacts/04-lifecycle.md`](12-artifacts/04-lifecycle.md) §3).
 - At creation, the referenced slot must be in the caller's range.
-- A user session sees all the Artifacts of this tenant, including those whose referenced slot has been removed.
+- A user session sees all the Artifacts of this tenant, including those whose referenced slot has been removed or deleted whole.
 
 **Writes**
 
