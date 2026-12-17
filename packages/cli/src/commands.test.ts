@@ -527,6 +527,34 @@ describe("the channels (06 §4.7)", () => {
   });
 });
 
+describe("the official skills (06 §4.4)", () => {
+  it("skill read: the list and one file, by their routes; --file only with an id", async () => {
+    answer = (req, res) =>
+      req.url?.startsWith("/v1/skills/fitness-log")
+        ? json(res, 200, {
+            id: "fitness-log",
+            file: "SKILL.md",
+            text: "---\nname: fitness-log\n---\nAsk first.",
+            files: ["SKILL.md", "references/table-schemas/memory.json"],
+          })
+        : json(res, 200, {
+            skills: [{ id: "fitness-log", description: "Records sleep and workouts." }],
+          });
+    const list = await cli(["skill", "read"]);
+    expect(list.code).toBe(0);
+    expect(list.out).toContain("Records sleep and workouts.");
+    expect(list.out.trimEnd().split("\n").at(-1)).toBe(TEXTS.skillNoneFits);
+    const file = await cli(["skill", "read", "fitness-log", "--file", "SKILL.md"]);
+    expect(file.code).toBe(0);
+    expect(file.out).toContain("Ask first.");
+    expect(file.out.split("\n")[0]).toMatch(/^Skill .*fitness-log · SKILL\.md/);
+    expect(file.out).toContain("references/table-schemas/memory.json");
+    expect(seen.map((x) => x.url)).toEqual(["/v1/skills", "/v1/skills/fitness-log?file=SKILL.md"]);
+    expect((await cli(["skill", "read", "--file", "SKILL.md"])).code).toBe(2);
+    expect((await cli(["skill", "read", "a", "b"])).code).toBe(2);
+  });
+});
+
 describe("slot definition and slot change (06 §4.3)", () => {
   const DOC = { slot: "ledger", slot_id: `sl_${"1".repeat(26)}`, base_version: 1, tables: [] };
 
@@ -585,12 +613,14 @@ describe("a tool's command, --help (06 §3.5)", () => {
   it("every command that is a tool's has the tool description's fixed lines", () => {
     expect(Object.keys(TOOL_HELP).sort()).toEqual([...withTool].sort());
     const effects =
-      /^Effect: (Read-only\.|Takes effect at once|Handles a pending item|Some changes take effect|Deletes permanently)/;
+      /^Effect: (Read-only\.|Takes effect at once|Handles a pending item|Some changes take effect|Deletes permanently|Saves at once|Deletes the view)/;
     for (const [c, lines] of Object.entries(TOOL_HELP)) {
       expect(lines[1], c).toMatch(/^Use for: /);
       expect(lines[2], c).toMatch(effects);
       const pre = lines[3]?.startsWith("Precondition: ") === true;
-      expect(pre, c).toBe(["slot create", "slot change", "deletion apply"].includes(c));
+      expect(pre, c).toBe(
+        ["slot create", "slot change", "deletion apply", "artifact delete"].includes(c),
+      );
       expect(lines[pre ? 4 : 3], c).toMatch(/^Returns: /);
       expect(lines.length - (pre ? 5 : 4), c).toBeLessThanOrEqual(3);
       // The tools named as commands.

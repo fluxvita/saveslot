@@ -40,7 +40,14 @@ import {
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import { contractSuite, LEDGER, type Outcome } from "./contract-suite.fixture.ts";
 import { httpDriver, httpRequest } from "./http-driver.fixture.ts";
-import { type Era, mcpDriver, mcpTakes, observer } from "./mcp-driver.fixture.ts";
+import {
+  type Era,
+  mcpClient,
+  mcpDriver,
+  mcpTakes,
+  observer,
+  textOnly,
+} from "./mcp-driver.fixture.ts";
 import { type RunningServer, runServer } from "./run-server.ts";
 import type { ServerConfig } from "./server-config.ts";
 
@@ -66,6 +73,9 @@ interface Shape {
   readonly accounts: "local" | "external";
   readonly rateLimit?: ServerConfig["rateLimit"];
 }
+
+/** The official skill the servers here hide (06-cli §4.1 SAVESLOT_HIDDEN_SKILLS). */
+const HIDDEN_SKILL = "baby-care";
 
 const SHAPES: readonly Shape[] = [
   { name: "self-hosted", accounts: "local" },
@@ -177,6 +187,8 @@ function serverFixture(shape: Shape) {
       shutdown: { drainSeconds: 0, timeoutSeconds: 30 },
       tenants: { maxOpen: 50, idleSeconds: 300 },
       ...(shape.rateLimit !== undefined ? { rateLimit: shape.rateLimit } : {}),
+      // A deployment that hides an official skill (SAVESLOT_HIDDEN_SKILLS); the suite reads none.
+      hiddenSkills: new Set([HIDDEN_SKILL]),
     };
     if (shape.accounts === "external") {
       const keysFile = join(keys, "platform-keys.json");
@@ -277,6 +289,49 @@ for (const shape of SHAPES) {
         });
         // Still there for its own tenant.
         expect(JSON.stringify(result(await http(b.session, "catalog", {})))).toContain(slotId);
+      },
+      T,
+    );
+
+    it(
+      "a skill the deployment hides: not listed, and read by id or with a file as one that does not exist",
+      async () => {
+        const u = await s.user();
+        const list = result(await http(u.session, "skills", {})) as {
+          skills: { id: string }[];
+        };
+        const ids = list.skills.map((x) => x.id);
+        expect(ids.length).toBeGreaterThan(0);
+        expect(ids).not.toContain(HIDDEN_SKILL);
+        const none = await http(u.session, "skills", { id: "no-such-skill" });
+        expect(none).toEqual({
+          error: expect.objectContaining({ code: "not_found", reason: "skill" }),
+        });
+        expect(await http(u.session, "skills", { id: HIDDEN_SKILL })).toEqual(none);
+        expect(await http(u.session, "skills", { id: HIDDEN_SKILL, file: "SKILL.md" })).toEqual(
+          none,
+        );
+        // Another is read as usual.
+        expect(result(await http(u.session, "skills", { id: ids[0] }))).toMatchObject({
+          id: ids[0],
+          file: "SKILL.md",
+        });
+        // Over remote MCP the same: not in skill_read's list, and read as one that does not exist.
+        const c = await mcpClient(s.at(), u.session, "legacy");
+        const text = async (args: Record<string, unknown>) => {
+          const r = await c.callTool({ name: "skill_read", arguments: args });
+          return { error: r.isError === true, text: textOnly(r).replace(/[0-9a-f]{16}/g, "#") };
+        };
+        const listed = await text({});
+        expect(listed.error).toBe(false);
+        expect(listed.text).not.toMatch(new RegExp(`^${HIDDEN_SKILL}:`, "m"));
+        expect(listed.text).toMatch(new RegExp(`^${ids[0]}:`, "m"));
+        const missing = await text({ id: "no-such-skill" });
+        expect(missing.error).toBe(true);
+        expect((await text({ id: HIDDEN_SKILL })).text).toBe(
+          missing.text.replace("no-such-skill", HIDDEN_SKILL),
+        );
+        await c.close();
       },
       T,
     );

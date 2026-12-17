@@ -14,7 +14,7 @@
 #                      (the jobs run on opened, synchronize and reopened), so it waits for that
 #                      to be settled before it is required.
 #   push to a main line: forbidden-terms, secrets; `pnpm check` on the pinned Node and on Node 26
-#                      LTS; test-postgres, age-interop
+#                      LTS; test-postgres (in two shards, see below), age-interop
 #   nightly, by hand:  the same as a push to a main line but forbidden-terms and secrets, with the
 #                      tests on the host's fsync (SAVESLOT_TEST_DURABILITY,
 #                      packages/test-backend/src/index.fixture.ts)
@@ -309,11 +309,23 @@ jobs:
   # The runner image ships PostgreSQL 16's client; `format-sample-server.test.ts` runs `pg_dump`
   # against the 18 server, which refuses a server newer than itself, so the 18 client is installed
   # from apt.postgresql.org (key pinned by SHA-256).
-  test-postgres:
+  #
+  # In two shards, each on a runner and a server of its own, as test:unit and test:prop, and one job
+  # under the name `test-postgres` that passes only when both did. Whole, it took 18 to 25 minutes
+  # of tests on the CI runner, and was cut at its 30 on a slower one: the deletion property tests
+  # take most of it (delete-log.prop.test.ts alone 7 to 13 minutes). Split by Vitest's `--shard`
+  # (the files by the hash of their path), the slower shard holds 60 % of the files' summed time,
+  # about 15 minutes of tests on a slow runner and 18 on the slowest seen; the timeout leaves that
+  # half again. Three shards would save a few minutes for another runner and server.
+  test-postgres-shard:
+    name: test-postgres (shard ${{ matrix.shard }}/2)
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
-    # On the CI runner it took under 20 minutes; a 2-CPU runner (a private repository's) needs more.
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     services:
       postgres:
         image: postgres:18.7
@@ -332,11 +344,19 @@ jobs:
           --shm-size 1g
     env:
       SAVESLOT_TEST_POSTGRES_URL: postgres://postgres@localhost:5432/postgres
-      # The release before this line's, for packages/daemon/src/previous-release.test.ts. That
-      # test checks a stop-all upgrade from 0.3 (a control format change both ways, and the two
-      # event shapes 0.4.0 adds): raising this version means rewriting the test for the upgrade
-      # kind of the next minor (02-architecture §8), not only changing the number.
-      SAVESLOT_TEST_PREVIOUS_VERSION: 0.3.0
+      # The previous releases the tests against one run with, one per release line, each pinned
+      # by version and installed in a directory of its own (SAVESLOT_TEST_PREVIOUS_<major>_<minor>).
+      # Each line's tests check the upgrade kind from that line (02-architecture §8 «Each
+      # version's upgrade kind»), so moving a line to another version means rewriting its tests
+      # for that version's upgrade, not only changing the number:
+      # - 0.3.0 (packages/daemon/src/previous-release.test.ts,
+      #   packages/store-pglite/src/previous-release-no-value.test.ts): the stop-all upgrade from
+      #   0.3 to 0.4 (control format 3 to 4 both ways, the event shapes 0.4.0 adds, storage
+      #   format 5 to 6);
+      # - 0.4.3 (packages/daemon/src/previous-release-0.4.test.ts): the stop-all upgrade from 0.4
+      #   to the version that adds Artifacts (control format 4 to 5 both ways, storage format 6
+      #   to 7, the event format version 3 of an export).
+      SAVESLOT_TEST_PREVIOUS_VERSIONS: 0.3.0 0.4.3
       SAVESLOT_TEST_PREVIOUS_REQUIRED: "1"
       PGDG_SHA256: 0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76
     steps:
@@ -385,14 +405,32 @@ jobs:
           node-version: 24.22.3
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # The previous release as published, outside the repository: its own lockfile-free install,
-      # no install scripts run.
-      - name: previous release
+      # The previous releases as published, outside the repository: each its own lockfile-free
+      # install, no install scripts run.
+      - name: previous releases
         run: |
-          npm install --prefix "$RUNNER_TEMP/previous" --no-save --no-audit --no-fund --ignore-scripts \
-            "@fluxvita/saveslot@${SAVESLOT_TEST_PREVIOUS_VERSION}"
-          echo "SAVESLOT_TEST_PREVIOUS=$RUNNER_TEMP/previous" >> "$GITHUB_ENV"
-      - run: pnpm test:postgres
+          for v in $SAVESLOT_TEST_PREVIOUS_VERSIONS; do
+            dir="$RUNNER_TEMP/previous-$v"
+            npm install --prefix "$dir" --no-save --no-audit --no-fund --ignore-scripts \
+              "@fluxvita/saveslot@$v"
+            line=$(echo "$v" | cut -d. -f1,2 | tr . _)
+            echo "SAVESLOT_TEST_PREVIOUS_$line=$dir" >> "$GITHUB_ENV"
+          done
+      - run: pnpm test:postgres --shard=${{ matrix.shard }}/2
+
+  # `test-postgres`, as `check-prop` above: it passes only when both shards passed. Not on a pull
+  # request, where the shards do not run.
+  test-postgres:
+    needs: test-postgres-shard
+    if: always() && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          SHARDS: ${{ needs.test-postgres-shard.result }}
+        run: |
+          echo "the shards of test:postgres: $SHARDS"
+          [ "$SHARDS" = success ]
 
   # connector-core's tests on PostgreSQL, on a pull request that changes the package (or what its
   # tests run with): PGlite runs one transaction at a time, so what goes wrong only when writes

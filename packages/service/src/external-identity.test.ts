@@ -51,6 +51,7 @@ import {
   NEW_USERS_PER_SOURCE,
   NEW_USERS_PER_WIDE_SOURCE,
   openExternalLogin,
+  STATE_COOKIES_KEPT,
 } from "./external-identity.ts";
 import { type IdentityRequest, type IdentityResponse, UserSessionError } from "./identity.ts";
 import { initOAuthTables } from "./oauth-store.ts";
@@ -66,7 +67,9 @@ const START = Date.parse("2026-11-20T10:00:00.000Z");
 const CELL = "cell_a";
 const LOGIN_URL = "https://platform.example/login?from=saveslot";
 const TO = "/oauth/authorize?client_id=c";
-const STATE = "__Host-saveslot_identity_state";
+/** The cookie a state's secret is kept in: named for that state. */
+const stateCookie = (state: string) =>
+  `__Host-saveslot_identity_state_${createHash("sha256").update(state).digest("hex").slice(0, 16)}`;
 const LOGIN = "__Host-saveslot_identity_login";
 const root = mkdtempSync(join(tmpdir(), "saveslot-external-identity-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }), T);
@@ -155,8 +158,9 @@ async function begin(p: ExternalIdentity, client?: string): Promise<string> {
   const r = await p.beginLogin(request({}), TO, client === undefined ? {} : { client });
   if (r.kind !== "redirect") throw new Error("not sent to sign in");
   const state = new URL(r.location).searchParams.get("state");
-  const secret = cookieOf(r, STATE);
-  if (state === null || secret === undefined || secret === "") throw new Error("no state bound");
+  if (state === null) throw new Error("no state");
+  const secret = cookieOf(r, stateCookie(state));
+  if (secret === undefined || secret === "") throw new Error("no state bound");
   secrets.set(state, secret);
   return state;
 }
@@ -175,7 +179,9 @@ const callback = (
         ["state", o.state],
         ["assertion", o.assertion],
       ]),
-      cookies: new Map(o.cookie === null ? [] : [[STATE, o.cookie ?? secrets.get(o.state) ?? ""]]),
+      cookies: new Map(
+        o.cookie === null ? [] : [[stateCookie(o.state), o.cookie ?? secrets.get(o.state) ?? ""]],
+      ),
       remote,
     }),
   );
@@ -344,11 +350,17 @@ describe("a login through the platform", () => {
       const url = new URL(r.kind === "redirect" ? r.location : "");
       expect(`${url.origin}${url.pathname}`).toBe("https://platform.example/login");
       expect([...url.searchParams.keys()].sort()).toEqual(["from", "state"]);
+      const state = url.searchParams.get("state") ?? "";
       expect(r.kind === "redirect" && r.cookies).toContainEqual(
-        expect.objectContaining({ name: STATE, path: "/", secure: true, maxAgeSeconds: 600 }),
+        expect.objectContaining({
+          name: stateCookie(state),
+          path: "/",
+          secure: true,
+          maxAgeSeconds: 600,
+        }),
       );
       // The cookie holds a secret of its own, not the state the platform's addresses carry.
-      const secret = cookieOf(r, STATE);
+      const secret = cookieOf(r, stateCookie(state));
       expect(secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
       expect(secret).not.toBe(url.searchParams.get("state"));
       expect(await provider().beginLogin(request({}), "https://evil.example/")).toMatchObject({
@@ -390,6 +402,130 @@ describe("a login through the platform", () => {
       const again = await signIn(p, sub);
       expect((await current(p, again.cookie))?.name).toBe(sub);
       expect((await listExternalUsers(logins)).filter((u) => u.subject === sub)).toHaveLength(1);
+    },
+    T,
+  );
+
+  it(
+    "takes back two logins begun in one browser at once, in either order, each clearing only its own cookie",
+    async () => {
+      const p = provider();
+      const sub = account();
+      const first = await begin(p);
+      const second = await begin(p);
+      expect(stateCookie(first)).not.toBe(stateCookie(second));
+      // One browser holds both cookies; the later login comes back first.
+      const both = new Map([
+        [stateCookie(first), secrets.get(first) ?? ""],
+        [stateCookie(second), secrets.get(second) ?? ""],
+      ]);
+      const back = (state: string) =>
+        p.handle(
+          request({
+            path: CALLBACK_PATH,
+            query: new Map([
+              ["state", state],
+              ["assertion", authorizeFor(state, sub)],
+            ]),
+            cookies: both,
+          }),
+        );
+      const later = await back(second);
+      expect(status(later)).toBe("redirect");
+      expect(later?.kind === "redirect" && later.cookies).toContainEqual(
+        expect.objectContaining({ name: stateCookie(second), value: "", maxAgeSeconds: 0 }),
+      );
+      expect(
+        later?.kind === "redirect" && later.cookies?.some((c) => c.name === stateCookie(first)),
+      ).toBe(false);
+      both.delete(stateCookie(second));
+      const earlier = await back(first);
+      expect(status(earlier)).toBe("redirect");
+      expect(await current(p, cookieOf(earlier, LOGIN))).toMatchObject({ name: sub });
+    },
+    T,
+  );
+
+  it(
+    "keeps the state cookies of the last few logins begun in one browser, clearing the oldest",
+    async () => {
+      const p = provider();
+      const sub = account();
+      // One browser's jar, in the order a browser sends cookies of one path: oldest first.
+      const jar = new Map<string, string>();
+      const states: string[] = [];
+      for (let i = 0; i < STATE_COOKIES_KEPT + 3; i++) {
+        const r = await p.beginLogin(request({ cookies: new Map(jar) }), TO);
+        if (r.kind !== "redirect") throw new Error("not sent to sign in");
+        const state = new URL(r.location).searchParams.get("state") ?? "";
+        states.push(state);
+        for (const c of r.cookies ?? []) {
+          jar.delete(c.name);
+          if (c.maxAgeSeconds > 0) jar.set(c.name, c.value);
+        }
+        expect(jar.size).toBe(Math.min(i + 1, STATE_COOKIES_KEPT));
+      }
+      const kept = states.slice(-STATE_COOKIES_KEPT);
+      expect([...jar.keys()]).toEqual(kept.map(stateCookie));
+      // Other cookies of the browser are left alone.
+      const withOther = new Map([["other", "x"], ...jar]);
+      const r = await p.beginLogin(request({ cookies: withOther }), TO);
+      expect(r.kind === "redirect" && r.cookies?.map((c) => c.name)).not.toContain("other");
+      const back = (state: string) =>
+        p.handle(
+          request({
+            path: CALLBACK_PATH,
+            query: new Map([
+              ["state", state],
+              ["assertion", authorizeFor(state, sub)],
+            ]),
+            cookies: jar,
+          }),
+        );
+      // The oldest login lost its cookie; the oldest one kept still signs in.
+      expect(status(await back(states[0] ?? ""))).toBe(400);
+      const oldestKept = await back(kept[0] ?? "");
+      expect(status(oldestKept)).toBe("redirect");
+      expect(cookieOf(oldestKept, LOGIN)).toBeDefined();
+    },
+    T,
+  );
+
+  it(
+    "refuses the right secret under any name but its state's own cookie",
+    async () => {
+      const p = provider();
+      const sub = account();
+      const state = await begin(p);
+      const secret = secrets.get(state) ?? "";
+      const own = stateCookie(state);
+      const tag = own.slice(own.lastIndexOf("_") + 1);
+      const forged = [
+        "__Host-saveslot_identity_state",
+        `__Host-saveslot_identity_state_${tag.slice(0, 15)}`,
+        `__Host-saveslot_identity_state_${tag}0`,
+        `__Host-saveslot_identity_state_${tag.toUpperCase()}`,
+        `saveslot_identity_state_${tag}`,
+        stateCookie(`${state}x`),
+      ].filter((name) => name !== own); // an all-digit tag reads the same in upper case
+      for (const name of forged) {
+        const r = await p.handle(
+          request({
+            path: CALLBACK_PATH,
+            query: new Map([
+              ["state", state],
+              ["assertion", authorizeFor(state, sub)],
+            ]),
+            cookies: new Map([[name, secret]]),
+          }),
+        );
+        expect(status(r)).toBe(400);
+        expect(cookieOf(r, LOGIN)).toBeUndefined();
+      }
+      // Under its own name the same secret signs in: the names alone were refused.
+      expect(status(await callback(p, { state, assertion: authorizeFor(state, sub) }))).toBe(
+        "redirect",
+      );
     },
     T,
   );
@@ -2088,6 +2224,106 @@ describe("beginLogin handoff parameters", () => {
         if (r.kind !== "redirect") throw new Error("expected redirect");
         expect(new URL(r.location).searchParams.has("login_hint")).toBe(false);
       }
+    },
+    T,
+  );
+});
+
+// The viewer's redemption of a one-time code runs in `inLogin` (13-web-viewer/02-sessions §2.1
+// step 3; 02-architecture «Lock order»): the account's row and the login's locked shared, the
+// login's platform session read from the row locked.
+describe("inLogin", () => {
+  const NOW = new Date(START).toISOString();
+  const later = new Date(START + 3600_000).toISOString();
+  async function userWithLogin(state: "active" | "disabled", expires: string, name?: string) {
+    const user = `u_${randomCrockford(26)}` as UserId;
+    const login = `l-${randomCrockford(16)}`;
+    await db.write(async (tx) => {
+      await tx.query(
+        "INSERT INTO external_users (issuer, subject, user_id, state) VALUES ($1, $2, $3, $4)",
+        [TEST_ISSUER, account(), user, state],
+      );
+      await tx.query(
+        "INSERT INTO external_logins (id, cookie_hash, user_id, sid, name, expires_at) VALUES ($1, $2, $3, $4, $5, $6)",
+        [login, `h-${login}`, user, `sid-${login}`, name ?? null, expires],
+      );
+    });
+    return { user, login };
+  }
+  const code = async (p: Promise<unknown>) => {
+    try {
+      await p;
+    } catch (e) {
+      if (e instanceof UserSessionError) return e.code;
+      throw e;
+    }
+    return "ran";
+  };
+
+  it(
+    "runs with the login's platform session, read from its row",
+    async () => {
+      const u = await userWithLogin("active", later);
+      const got = await provider().inLogin(u.user, u.login, NOW, async (_tx, l) => l);
+      // No display name given: the account ID, as `currentUser` names it.
+      const subject = (
+        await db.read((tx) =>
+          tx.query<{ subject: string }>("SELECT subject FROM external_users WHERE user_id = $1", [
+            u.user,
+          ]),
+        )
+      ).rows[0]?.subject;
+      expect(got).toEqual({ sid: `sid-${u.login}`, name: subject });
+      const named = await userWithLogin("active", later, "Robin Example");
+      expect(await provider().inLogin(named.user, named.login, NOW, async (_tx, l) => l)).toEqual({
+        sid: `sid-${named.login}`,
+        name: "Robin Example",
+      });
+    },
+    T,
+  );
+
+  it(
+    "a login expired or gone, an account unknown: login_ended; an account disabled: account_inactive",
+    async () => {
+      const expired = await userWithLogin("active", NOW);
+      expect(await code(provider().inLogin(expired.user, expired.login, NOW, async () => 1))).toBe(
+        "login_ended",
+      );
+      expect(await code(provider().inLogin(expired.user, "l-nothing", NOW, async () => 1))).toBe(
+        "login_ended",
+      );
+      expect(
+        await code(provider().inLogin(`u_${"9".repeat(26)}` as UserId, "l-x", NOW, async () => 1)),
+      ).toBe("login_ended");
+      const off = await userWithLogin("disabled", later);
+      expect(await code(provider().inLogin(off.user, off.login, NOW, async () => 1))).toBe(
+        "account_inactive",
+      );
+    },
+    T,
+  );
+
+  it(
+    "endLoginById: that login ended, by its ID, what it issued voided; another login of the user kept",
+    async () => {
+      const a = await userWithLogin("active", later);
+      const second = `l-${randomCrockford(16)}`;
+      await db.write((tx) =>
+        tx.query(
+          "INSERT INTO external_logins (id, cookie_hash, user_id, sid, expires_at) VALUES ($1, $2, $3, $4, $5)",
+          [second, `h-${second}`, a.user, `sid-${second}`, later],
+        ),
+      );
+      await provider().endLoginById(a.user, a.login, NOW);
+      expect(await code(provider().inLogin(a.user, a.login, NOW, async () => 1))).toBe(
+        "login_ended",
+      );
+      expect(await code(provider().inLogin(a.user, second, NOW, async () => 1))).toBe("ran");
+      // Another user's login of that ID is not this user's: nothing of it is touched.
+      const b = await userWithLogin("active", later);
+      await provider().endLoginById(a.user, b.login, NOW);
+      expect(await code(provider().inLogin(b.user, b.login, NOW, async () => 1))).toBe("ran");
     },
     T,
   );

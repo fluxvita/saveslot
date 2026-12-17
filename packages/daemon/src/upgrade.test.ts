@@ -184,6 +184,7 @@ describe("start", () => {
     });
     expect(failedStart(h("format_too_old")).code).toBe(5);
     expect(failedStart(h("format_too_new")).code).toBe(5);
+    expect(failedStart(h("anchor_too_new"))).toEqual({ text: TEXTS.startAnchorTooNew, code: 5 });
     expect(failedStart(h("internal")).code).toBe(7);
   });
 

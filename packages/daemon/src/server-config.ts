@@ -8,7 +8,11 @@
 
 import { isIP } from "node:net";
 import { isAbsolute } from "node:path";
-import { type ProxyEntryProblem, parseProxyEntry } from "@fluxvita/saveslot-service";
+import {
+  DEFAULT_APP_ROLE,
+  type ProxyEntryProblem,
+  parseProxyEntry,
+} from "@fluxvita/saveslot-service";
 import type { PostgresCell } from "@fluxvita/saveslot-store-postgres";
 
 /** The variables, in the order of 06-cli §4.1's table. */
@@ -20,6 +24,10 @@ export const SERVER_VARIABLES = [
   "SAVESLOT_LISTEN",
   "SAVESLOT_TRUSTED_PROXIES",
   "SAVESLOT_ALLOWED_ORIGINS",
+  "SAVESLOT_WEB",
+  "SAVESLOT_WEB_ORIGIN",
+  "SAVESLOT_ARTIFACT_URL",
+  "SAVESLOT_WEB_HELP_URL",
   "SAVESLOT_RATE_LIMIT",
   "SAVESLOT_RATE_BURST",
   "SAVESLOT_TENANT_REQUESTS_MAX",
@@ -30,6 +38,7 @@ export const SERVER_VARIABLES = [
   "SAVESLOT_SHUTDOWN_TIMEOUT",
   "SAVESLOT_TENANT_CONNECTIONS",
   "SAVESLOT_TENANT_IDLE",
+  "SAVESLOT_APP_ROLE",
   "SAVESLOT_CALL_RECORDS",
   "SAVESLOT_SETUP_URL",
   "SAVESLOT_OAUTH_DCR",
@@ -37,6 +46,7 @@ export const SERVER_VARIABLES = [
   "SAVESLOT_LINKED_PROVIDER_URL",
   "SAVESLOT_LINKED_PROVIDER_KEY_FILE",
   "SAVESLOT_HSTS",
+  "SAVESLOT_HIDDEN_SKILLS",
 ] as const;
 export type ServerVariable = (typeof SERVER_VARIABLES)[number];
 
@@ -52,6 +62,11 @@ export interface ServerConfig {
    * internal address and the file holding the key both sides share. Absent: none configured.
    */
   readonly linkedProvider?: { readonly url: string; readonly keyFile: string };
+  /**
+   * The official skills this deployment hides, by id (04-contract «skills»): not listed, and
+   * `not_found` when read. Absent: none.
+   */
+  readonly hiddenSkills?: ReadonlySet<string>;
   readonly control: DatabaseAt;
   /** The one cell; its database is the maintenance database tenants' databases are made from. */
   readonly cell: PostgresCell;
@@ -70,6 +85,18 @@ export interface ServerConfig {
   readonly allowedOrigins: readonly string[];
   /** Absent: rate limiting is off. */
   readonly rateLimit?: { readonly perMinute: number; readonly burst: number };
+  /**
+   * The web viewer turned on (13-web-viewer; 06-cli §4.1 `SAVESLOT_WEB=on`), served on `origin`
+   * (`SAVESLOT_WEB_ORIGIN`, as a browser writes it in `Origin`), its help link
+   * (`SAVESLOT_WEB_HELP_URL`) when given. Absent: off, and `Host` is not looked at.
+   */
+  readonly web?: { readonly origin: string; readonly helpUrl?: string };
+  /**
+   * An Artifact's viewing address, `{id}` in it replaced by the Artifact's ID
+   * (`SAVESLOT_ARTIFACT_URL`; 13-web-viewer/01-origins §2). Absent: the viewer origin's
+   * `/artifacts/{id}` when the viewer is on, no link when it is off.
+   */
+  readonly artifactUrl?: string;
   /**
    * A tenant's requests in flight in a process, at most (`SAVESLOT_TENANT_REQUESTS_MAX`, 16 when not
    * set; 02-architecture §5 «限流与配额»). Absent (only where a configuration is built by hand, as
@@ -119,6 +146,13 @@ export interface ServerConfig {
    * on its own connection; one unused for `idleSeconds` is closed.
    */
   readonly tenants: { readonly maxOpen: number; readonly idleSeconds: number };
+  /**
+   * The application-layer role (06-cli §4.1 `SAVESLOT_APP_ROLE`; 02-architecture §8
+   * «Application-layer storage»): owns each tenant's application-layer schema when its second
+   * layer of isolation is in place. Absent: `DEFAULT_APP_ROLE` (the configuration read from the
+   * environment always has it).
+   */
+  readonly appRole?: string;
 }
 
 /**
@@ -264,6 +298,17 @@ function publicUrl(text: string): string {
     throw new Bad("has a path, a trailing /, a query or a fragment: give the origin only");
   }
   return u.origin;
+}
+
+/**
+ * An Artifact's address: an https:// address (http:// on a loopback host) holding `{id}` exactly
+ * once (06-cli §4.1), kept as written; a fragment is taken, for a front end that routes by it.
+ */
+function artifactUrl(text: string): string {
+  if (text.split("{id}").length !== 2) throw new Bad("does not hold {id} exactly once");
+  const hash = text.indexOf("#");
+  pageUrl((hash < 0 ? text : text.slice(0, hash)).replace("{id}", "ar_0000000000000000"));
+  return text;
 }
 
 /** An https:// address of a page (http:// on a loopback host, for a local trial), as written. */
@@ -445,6 +490,39 @@ export function readServerConfig(
   const at = take("SAVESLOT_LISTEN", false, listen) ?? listen(DEFAULT_LISTEN);
   const trusted = take("SAVESLOT_TRUSTED_PROXIES", false, proxies) ?? [];
   const allowed = take("SAVESLOT_ALLOWED_ORIGINS", false, origins) ?? [];
+  // The web viewer (13-web-viewer/01-origins §1, §2): on needs its origin, on a host of its own.
+  const webOn =
+    take("SAVESLOT_WEB", false, (s) => {
+      if (s === "on") return true;
+      if (s === "off") return false;
+      throw new Bad("on or off");
+    }) ?? false;
+  const webOrigin = webOn
+    ? take("SAVESLOT_WEB_ORIGIN", true, (s) => {
+        // Named without its value: only the two lists' entries are (06-cli §4.1).
+        let one: string[];
+        try {
+          one = origins(s);
+        } catch (e) {
+          if (!(e instanceof Bad)) throw e;
+          throw new Bad(
+            "not an origin as a browser sends it: https://host[:port] in lower case, no default port, no path or trailing / (http:// on a loopback host only)",
+          );
+        }
+        if (one.length !== 1) throw new Bad("one origin");
+        const o = one[0] as string;
+        // One host name, however written: a trailing dot is the same name to DNS.
+        const name = (u: string) => new URL(u).hostname.replace(/\.$/, "");
+        if (pub !== undefined && name(o) === name(pub)) {
+          throw new Bad(
+            "its host is SAVESLOT_PUBLIC_URL's: the viewer origin is a host of its own",
+          );
+        }
+        return o;
+      })
+    : undefined;
+  const artifactLink = take("SAVESLOT_ARTIFACT_URL", false, artifactUrl);
+  const helpUrl = take("SAVESLOT_WEB_HELP_URL", false, pageUrl);
   const perMinute = take("SAVESLOT_RATE_LIMIT", false, (s) => count(s, 0)) ?? 0;
   const burst = take("SAVESLOT_RATE_BURST", false, (s) => count(s, 1));
   const requestsMax =
@@ -470,6 +548,13 @@ export function readServerConfig(
   const maxOpen =
     take("SAVESLOT_TENANT_CONNECTIONS", false, within(MAX_TENANT_CONNECTIONS)) ??
     DEFAULT_TENANTS.maxOpen;
+  // A PostgreSQL role name: 1 to 63 bytes, no control characters (it is written quoted).
+  const appRole =
+    take("SAVESLOT_APP_ROLE", false, (s) => {
+      if (Buffer.byteLength(s, "utf8") > 63 || /\p{Cc}/u.test(s))
+        throw new Bad("a role name, at most 63 bytes");
+      return s;
+    }) ?? DEFAULT_APP_ROLE;
   const idleSeconds =
     take("SAVESLOT_TENANT_IDLE", false, within(MAX_TENANT_IDLE_SECONDS)) ??
     DEFAULT_TENANTS.idleSeconds;
@@ -509,6 +594,13 @@ export function readServerConfig(
     }
     return strictTransportSecurity(s);
   });
+  // Skill ids, comma-separated: a skill's id is its package's name (lowercase, digits, hyphens).
+  const hiddenSkills = take("SAVESLOT_HIDDEN_SKILLS", false, (s) => {
+    const ids = s.split(",").map((x) => x.trim());
+    if (ids.some((x) => !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(x)))
+      throw new Bad("not a comma-separated list of skill ids");
+    return new Set(ids);
+  });
   if (problems.length > 0) throw new ServerConfigInvalid(problems);
   if (control === undefined || cellAt === undefined || pub === undefined || keyFile === undefined) {
     throw new Error("unreachable: a required variable without a problem");
@@ -522,6 +614,10 @@ export function readServerConfig(
     listen: at,
     trustedProxies: trusted,
     allowedOrigins: allowed,
+    ...(webOrigin !== undefined
+      ? { web: { origin: webOrigin, ...(helpUrl !== undefined ? { helpUrl } : {}) } }
+      : {}),
+    ...(artifactLink !== undefined ? { artifactUrl: artifactLink } : {}),
     // The burst means nothing while the limit is off (06-cli §4.1).
     ...(perMinute > 0 ? { rateLimit: { perMinute, burst: burst ?? perMinute } } : {}),
     tenantRequestsMax: requestsMax,
@@ -536,6 +632,7 @@ export function readServerConfig(
       : {}),
     shutdown: { drainSeconds, timeoutSeconds },
     tenants: { maxOpen, idleSeconds },
+    appRole,
     ...(callRecords ? { callRecords: true as const } : {}),
     ...(setupUrl !== undefined ? { setupUrl } : {}),
     ...(knownAppsFile !== undefined ? { knownAppsFile } : {}),
@@ -544,5 +641,6 @@ export function readServerConfig(
       ? { linkedProvider: { url: linked.url as string, keyFile: linked.keyFile as string } }
       : {}),
     ...(hsts !== undefined ? { hsts } : {}),
+    ...(hiddenSkills !== undefined ? { hiddenSkills } : {}),
   };
 }

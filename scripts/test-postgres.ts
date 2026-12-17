@@ -46,6 +46,15 @@ export const TESTED = [
   "packages/service/src/confirmations.test.ts",
   "packages/server/src/oauth/confirm-page.test.ts",
   "packages/service/src/server-tenant.test.ts",
+  // Application-layer storage: its two layers of isolation are roles, a PostgreSQL server's.
+  "packages/service/src/app-storage.test.ts",
+  // The Artifact deletion register's tables in the control database.
+  "packages/service/src/artifact-register-server.test.ts",
+  "packages/service/src/artifact-settle.test.ts",
+  "packages/service/src/artifacts/reads.test.ts",
+  "packages/service/src/artifacts/writes.test.ts",
+  "packages/service/src/artifacts/affected.test.ts",
+  "packages/service/src/artifact-requests.test.ts",
   // A deletion's detail by another kind of item's ID: not found and not read, on the server mode's backend.
   "packages/service/src/deletion-detail-only.test.ts",
   "packages/service/src/tenant-pool.test.ts",
@@ -54,6 +63,8 @@ export const TESTED = [
   "packages/service/src/server-connections.test.ts",
   // The server mode's import: its staging databases, the swap in the directory, the drop.
   "packages/service/src/server-import.test.ts",
+  // The web viewer's sessions: a redemption and a voiding on two connections at once.
+  "packages/service/src/web-sessions.test.ts",
   // Two processes' stores of one tenant reaching the same due deletion: carried out once.
   "packages/service/src/due-deletions-processes.test.ts",
   // The residue clean-up's lock across server processes: an advisory lock on the control database.
@@ -69,9 +80,11 @@ export const TESTED = [
   "packages/daemon/src/tenant-format-two-processes.test.ts",
   // A tenant's failed storage format upgrade backing off in the server, over HTTP.
   "packages/daemon/src/upgrade-backoff.test.ts",
-  // The previous release and this build on one control database and one cell (the previous
-  // release installed where SAVESLOT_TEST_PREVIOUS says; skipped without it, but in CI).
+  // A previous release and this build on one control database and one cell, and on a local store
+  // (each release installed where SAVESLOT_TEST_PREVIOUS_<major>_<minor> says; skipped without it,
+  // but in CI): 0.3, and 0.4.
   "packages/daemon/src/previous-release.test.ts",
+  "packages/daemon/src/previous-release-0.4.test.ts",
   // The storage format's samples of the server mode: pg_dump scripts, restored and read.
   "packages/daemon/src/format-sample-server.test.ts",
   // `saveslot server restore`: the restore flow on a server tenant, from the service and the command.

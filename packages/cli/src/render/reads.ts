@@ -170,7 +170,7 @@ function marksOf(m: unknown): { inline: Part[][]; below: Line[] } {
  * Input marks (05 §4.2): the counts, and the open items among them; `among` names what they are
  * among (a derived row's inputs, the rows a statement read).
  */
-function inputMarksOf(x: unknown, among: () => Part[] = () => t`its inputs`): Part[] {
+export function inputMarksOf(x: unknown, among: () => Part[] = () => t`its inputs`): Part[] {
   if (!isObj(x)) return [];
   const counts: Part[][] = [];
   for (const [k, label] of [
@@ -299,7 +299,7 @@ function rowsOf(rows: readonly unknown[], historical = false): Line[] {
 }
 
 /** How much of a page was shown, and the next page as a CLI option. */
-function pageOf(r: R, shown: number, unit: () => Part[]): Line[] {
+export function pageOf(r: R, shown: number, unit: () => Part[]): Line[] {
   const next = str(r["next_cursor"]);
   const total = int(r["total"]);
   const out: Line[] = [];
@@ -331,9 +331,24 @@ const NUMERIC: ReadonlySet<string> = new Set(["integer", "decimal", "quantity"])
  */
 export function sqlResult(r: SqlResult): Line[] {
   const rows = arr(r.rows);
-  const columns = arr(r.columns).map(obj);
   const slots = Object.entries(obj(r.sv)).map(([s, v]) => t`${name(s)} schema v${count(v)}`);
-  const marks = inputMarksOf(r.marks_summary, () => t`the rows read`);
+  return [
+    t`${join(slots, t`, `)} · ${num(rows.length)} rows`,
+    ...rowsTable(r.columns, r.rows, r.marks_summary),
+    ...pageOf(r as unknown as R, rows.length, () => t`rows`),
+    ...warningsAndNotices(r),
+  ];
+}
+
+/**
+ * Rows as `saveslot record sql` writes them: the marks over the rows read, the columns (a quantity's with
+ * its unit), a line per row. A number column's decimal text is shown as a number when it is one;
+ * every other cell is a value, inside. Shared with an Artifact's evaluated queries.
+ */
+export function rowsTable(columnsOf: unknown, rowsOf: unknown, marksSummary: unknown): Line[] {
+  const rows = arr(rowsOf);
+  const columns = arr(columnsOf).map(obj);
+  const marks = inputMarksOf(marksSummary, () => t`the rows read`);
   const head = columns.map((c) => {
     const unit = str(c["unit"]);
     return t`${name(String(c["name"] ?? ""))}${unit !== undefined ? t` (${untrusted(unit)})` : []}`;
@@ -341,12 +356,9 @@ export function sqlResult(r: SqlResult): Line[] {
   const cell = (v: unknown, i: number): Part[] =>
     typeof v === "string" && NUMERIC.has(String(columns[i]?.["type"])) ? [num(v)] : fieldValue(v);
   return [
-    t`${join(slots, t`, `)} · ${num(rows.length)} rows`,
     ...(marks.length > 0 ? [marks] : []),
     join(head, t` | `),
     ...rows.map((x) => join(arr(x).map(cell), t` | `)),
-    ...pageOf(r as unknown as R, rows.length, () => t`rows`),
-    ...warningsAndNotices(r),
   ];
 }
 

@@ -4,7 +4,15 @@
 // service, `--apply` with a stand-in host, `connections` and `snippet` are the entry package's tests.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -23,7 +31,7 @@ import {
 import { MAX_PAGES } from "./pages.ts";
 import { shellWord } from "./render/text.ts";
 import { run } from "./run.ts";
-import { TEXTS } from "./texts.ts";
+import { hostText, TEXTS } from "./texts.ts";
 
 const SESSION = `sls_${"S".repeat(43)}`;
 const NEW = `slt_${"N".repeat(21)}-${"n".repeat(21)}`;
@@ -235,17 +243,16 @@ describe("connect: issued, self-checked, the token on stdout once", () => {
   it("snippet: the draft shown before a slot is created, but for an empty slot asked for and a template picked and seen", async () => {
     const en = await cli(["snippet", "claude-code", "--lang", "en"]);
     expect(en.code).toBe(0);
-    expect(en.out).toContain("show me the draft first");
+    expect(en.out).toContain("Before creating a slot, show me the draft (tables, fields, units)");
     expect(en.out).toContain(
-      "An empty slot I ask for outright, or a template I picked and saw the tables of, is my go-ahead already: create it and tell me what you made.",
+      "an empty slot I ask for outright, or a template I picked and saw the tables of, is my go-ahead already: create it and tell me what you made",
     );
-    expect(en.out).toContain("A change that waits for my confirmation, such as a rename");
+    // The Chinese section: its own two lines, then the rules in Chinese.
     const zh = await cli(["snippet", "claude-code", "--lang", "zh-CN"]);
     expect(zh.code).toBe(0);
-    expect(zh.out).toContain("先把草稿给我看");
-    expect(zh.out).toContain(
-      "我直接要一个空的 slot，或我自己挑了模板并看过它的表，就算我同意了：直接建，建完告诉我建了什么",
-    );
+    expect(zh.out).toContain("我自己的事情");
+    expect(zh.out).toContain("新建 slot 前先把草稿（表、字段、单位）给我看");
+    expect(zh.out).not.toContain("Before creating a slot");
   });
 
   // The host's text says R5 as 05 §9 does, in the user's voice: a record named and asked to
@@ -435,6 +442,88 @@ describe("connect: issued, self-checked, the token on stdout once", () => {
     expect(r.code).toBe(0);
     expect(r.out).toContain(`-- ${npx} mcp`);
     expect(r.err).toBe(`${TEXTS.entryMayGo}\n${TEXTS.tokenOnce}\n`);
+  });
+});
+
+// The end of connecting a host the CLI can write for (06 §3.4 «Finishing a connection»): the
+// `## saveslot` section for this connection's scopes, shown whole and agreed to before anything is
+// issued, then written; declined or not asked, nothing written and the connecting message printed.
+describe("connect: the ## saveslot section in the host's instruction file", () => {
+  const userHome = () => mkdtempSync(join(tmpdir(), "saveslot-connect-user-"));
+  const plain = (x: string) => x.replace(/<\/?untrusted-data-[0-9a-f]+>/g, "");
+
+  it("asked before issuing; agreed: written, said, and no message to store it", async () => {
+    service();
+    const user = userHome();
+    const asked: string[] = [];
+    const r = await cli(["connect", "claude-code", "--name", "c"], {
+      env: { HOME: user },
+      answers: [""],
+      asked,
+    });
+    expect(r.code).toBe(0);
+    const file = join(user, ".claude", "CLAUDE.md");
+    expect(asked[0]).toContain(`${TEXTS.finishCreate} ${file}:`);
+    expect(asked[0]).toContain(`${TEXTS.finishAsk} [Y/n] `);
+    expect(plain(r.out)).toContain(`${TEXTS.finishWrote} ${file}`);
+    expect(r.out).not.toContain(TEXTS.connectFinishLead("claude-code"));
+    expect(readFileSync(file, "utf8")).toBe(
+      `${hostText("en", ["saveslot.read", "saveslot.write", "saveslot.schema"], "all").join("\n")}\n`,
+    );
+    rmSync(user, { recursive: true, force: true });
+  });
+
+  it("--yes: the text of this connection's scopes, read-only without the write rules", async () => {
+    service();
+    const user = userHome();
+    const r = await cli(["connect", "codex", "--name", "c", "--scope", "-write,-schema", "--yes"], {
+      env: { HOME: user },
+    });
+    expect(r.code).toBe(0);
+    const text = readFileSync(join(user, ".codex", "AGENTS.md"), "utf8");
+    expect(text).toBe(`${hostText("en", ["saveslot.read"], "all").join("\n")}\n`);
+    expect(text).not.toContain("R2.");
+    rmSync(user, { recursive: true, force: true });
+  });
+
+  it("declined, or no terminal and no --yes: nothing written, the connecting message printed", async () => {
+    service();
+    const user = userHome();
+    const declined = await cli(["connect", "claude-code", "--name", "c"], {
+      env: { HOME: user },
+      answers: ["n"],
+    });
+    expect(declined.code).toBe(0);
+    expect(declined.err).toContain(TEXTS.finishDeclined);
+    expect(declined.out).toContain(TEXTS.connectFinishLead("claude-code"));
+    const unasked = await cli(["connect", "claude-code", "--name", "c"], { env: { HOME: user } });
+    expect(unasked.code).toBe(0);
+    expect(unasked.err).toContain(TEXTS.finishNoTerminal);
+    expect(unasked.out).toContain(TEXTS.connectFinishLead("claude-code"));
+    expect(existsSync(join(user, ".claude", "CLAUDE.md"))).toBe(false);
+    rmSync(user, { recursive: true, force: true });
+  });
+
+  it("a write that fails does not fail connecting: said, and the message printed", async () => {
+    service();
+    const user = userHome();
+    mkdirSync(join(user, ".claude", "CLAUDE.md"), { recursive: true });
+    const r = await cli(["connect", "claude-code", "--name", "c", "--yes"], {
+      env: { HOME: user },
+    });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(TEXTS.finishWriteFailed);
+    expect(r.out).toContain(TEXTS.connectFinishLead("claude-code"));
+    rmSync(user, { recursive: true, force: true });
+  });
+
+  it("a host the CLI cannot write for: not asked, as before", async () => {
+    service();
+    const user = userHome();
+    const r = await cli(["connect", "cursor", "--name", "c"], { env: { HOME: user }, answers: [] });
+    expect(r.code).toBe(0);
+    expect(r.err).toBe(`${TEXTS.tokenOnce}\n`);
+    rmSync(user, { recursive: true, force: true });
   });
 });
 
@@ -863,6 +952,22 @@ describe("parseScopes and shellWord", () => {
     expect(parseScopes(["saveslot.read,saveslot.read"])).toEqual(["saveslot.read"]);
   });
 
+  it("parseScopes: saveslot.artifact is issued when asked for, never by default", () => {
+    expect(parseScopes(["+artifact"])).toEqual([
+      "saveslot.read",
+      "saveslot.write",
+      "saveslot.schema",
+      "saveslot.artifact",
+    ]);
+    expect(parseScopes(["read,artifact"])).toEqual(["saveslot.read", "saveslot.artifact"]);
+    expect(parseScopes(["saveslot.read,saveslot.artifact"])).toEqual([
+      "saveslot.read",
+      "saveslot.artifact",
+    ]);
+    // Not in the default: added only by asking for it.
+    expect(parseScopes(["-write"])).toEqual(["saveslot.read", "saveslot.schema"]);
+  });
+
   it("shellWord: a shell reads back exactly what was quoted", () => {
     const words = [
       "plain",
@@ -1222,7 +1327,7 @@ describe("slot remove: the name resolved to its ID, the removal sent by ID", () 
     timezone: "UTC",
     tables: [],
   });
-  function slots(list: unknown[]) {
+  function slots(list: unknown[], more: object = {}) {
     answer = (req, res) => {
       if (req.method === "GET" && req.url?.startsWith("/v1/slots")) {
         return json(res, 200, { level: "list", slots: list });
@@ -1234,6 +1339,7 @@ describe("slot remove: the name resolved to its ID, the removal sent by ID", () 
           name: "spare",
           sv: 1,
           removed_at: "2026-11-19T10:00:00Z",
+          ...more,
         });
       }
       json(res, 404, { error: { code: "not_found", message: "no route" } });
@@ -1249,6 +1355,23 @@ describe("slot remove: the name resolved to its ID, the removal sent by ID", () 
     expect(removed()).toEqual([ID]);
     expect(r.out).toContain("spare");
     expect(r.out).toContain(ID);
+  });
+
+  it("the Artifacts that reference it are listed after it, kept (06 §4 `slot remove`)", async () => {
+    const A = `ar_${"A".repeat(16)}`;
+    slots([slot(ID, "spare")], {
+      affected_artifacts: [{ id: A, title: "Spending board" }],
+    });
+    const r = await cli(["slot", "remove", "spare", "--yes"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(TEXTS.slotRemovedArtifactsKept);
+    expect(r.out).toContain(A);
+    expect(r.out).toContain("Spending board");
+    // None: no such line.
+    slots([slot(ID, "spare")]);
+    expect((await cli(["slot", "remove", "spare", "--yes"])).out).not.toContain(
+      TEXTS.slotRemovedArtifactsKept,
+    );
   });
 
   it("by ID: that slot", async () => {
@@ -1370,12 +1493,17 @@ describe("policy set: the set worked out from the policy as it is, sent by the s
       if (req.method === "GET" && name !== undefined)
         return json(res, 200, policy(current, 1, name, others));
       if (req.method === "PUT" && name !== undefined) {
-        const body = seen.at(-1)?.body as { auto_apply?: string[]; undo_revoke_others?: string };
-        return json(
-          res,
-          200,
-          policy(body.auto_apply ?? current, 2, name, body.undo_revoke_others ?? others),
-        );
+        const body = seen.at(-1)?.body as {
+          auto_apply?: string[];
+          undo_revoke_others?: string;
+          user_session_only?: unknown[];
+        };
+        return json(res, 200, {
+          ...policy(body.auto_apply ?? current, 2, name, body.undo_revoke_others ?? others),
+          ...((body.user_session_only ?? []).length > 0
+            ? { user_session_only: body.user_session_only }
+            : {}),
+        });
       }
       json(res, 404, { error: { code: "not_found", message: "no route" } });
     };
@@ -1566,6 +1694,28 @@ describe("policy set: the set worked out from the policy as it is, sent by the s
     expect(r.out).toContain("needs the user's own confirmation");
   });
 
+  it("--schema-changes: user-confirms sends user_session_only with a schema change's confirm, apply sends []", async () => {
+    serve(ALL);
+    const r = await cli(["policy", "set", "home", "--schema-changes", "user-confirms", "--yes"]);
+    expect(r.code).toBe(0);
+    expect(sent()).toEqual([
+      [
+        "/v1/slots/home/policy",
+        { user_session_only: [{ type: "schema_change", decision: "confirm" }] },
+      ],
+    ]);
+    expect(r.out).toContain(
+      "a schema change awaiting confirmation that takes something away or changes it: only the user can confirm it, in person",
+    );
+    // Already at apply (the server gives none): no change, nothing sent.
+    const same = await cli(["policy", "set", "home", "--schema-changes", "apply", "--yes"]);
+    expect(same.code).toBe(0);
+    expect(same.out).toContain("no change");
+    expect(sent()).toHaveLength(1);
+    const bad = await cli(["policy", "set", "home", "--schema-changes", "user", "--yes"]);
+    expect(bad.err).toContain(TEXTS.policySetUnknownSchema.toString());
+  });
+
   it("--undo-revoke-others with classes: both keys sent", async () => {
     serve(ALL);
     const r = await cli([
@@ -1600,6 +1750,28 @@ describe("policy set: the set worked out from the policy as it is, sent by the s
       `${TEXTS.policySetOthers.toString()}: ${TEXTS.policySetOthersApply.toString()} → ${TEXTS.policySetOthersUser.toString()}`,
     );
     for (const l of TEXTS.policySetOthersBounds) expect(prompt).toContain(l.toString());
+  });
+
+  it("--schema-changes on a terminal: one line before and after, what it covers and does not", async () => {
+    serve(ALL);
+    const asked: string[] = [];
+    const r = await cli(["policy", "set", "home", "--schema-changes", "user-confirms"], {
+      answers: ["y"],
+      asked,
+    });
+    expect(r.code).toBe(0);
+    const prompt = asked[0] ?? "";
+    expect(prompt).toContain(
+      `${TEXTS.policySetSchema.toString()}: ${TEXTS.policySetSchemaApply.toString()} → ${TEXTS.policySetSchemaUser.toString()}`,
+    );
+    // The cases it covers, as the spec lists them.
+    for (const w of [
+      "dropping a table or a field",
+      "changing a field's type",
+      "a derived rule losing an output column",
+    ])
+      expect(prompt).toContain(w);
+    for (const l of TEXTS.policySetSchemaBounds) expect(prompt).toContain(l.toString());
   });
 
   it("the value it already has: no change, nothing sent; setting back to apply sends apply", async () => {

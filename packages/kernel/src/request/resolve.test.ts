@@ -94,6 +94,19 @@ describe("normalizeResolve", () => {
         actual: 1001,
       },
     ],
+    [
+      "evidence holding a file encoded as base64, though the decision writes nothing",
+      {
+        id: ID,
+        decision: "reject",
+        evidence: [{ kind: "user_message", text: `data:image/png;base64,${"QUJD".repeat(1100)}` }],
+      },
+      {
+        code: "validation_failed",
+        reason: "write",
+        details: [{ path: "evidence/0/text", code: "binary_payload" }],
+      },
+    ],
   ])("refuses %s", (_, params, error) => {
     expect(refused(params)).toMatchObject(error);
   });

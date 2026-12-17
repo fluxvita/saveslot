@@ -17,6 +17,8 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
   ALL_TOOLS,
+  type ArtifactPatchOp,
+  type ArtifactSpec,
   type AsOfResult,
   AUTO_APPLY_CLASSES,
   addProfile,
@@ -30,6 +32,7 @@ import {
   createClient,
   ITEM_STATUSES,
   ITEM_TYPES,
+  JsonText,
   type PendingDetailResult,
   PROFILE_NAME,
   profileServer,
@@ -44,11 +47,13 @@ import {
   type WriteToolName,
   writeToolCall,
 } from "@fluxvita/saveslot-client";
+import { openWithPlatform } from "./browser.ts";
 import {
   APPLIES,
   addCommand,
   appliedWhy,
   createsSlots,
+  DEFAULT_SCOPES,
   entryMayGo,
   entryPath,
   HOSTS,
@@ -65,6 +70,17 @@ import {
   writes,
 } from "./connect.ts";
 import { describeError, timezoneHint } from "./errors.ts";
+import {
+  applyFinish,
+  type FinishPlan,
+  finishAsks,
+  finishNotDone,
+  finishShown,
+  planFinish,
+  type SkillSource,
+  skillRefusal,
+} from "./finish.ts";
+import { applyRemove, hostFilePath, isWritableHost, lineDiff, planRemove } from "./host-file.ts";
 import { logVerified, readsList, verifyFound } from "./render/admin.ts";
 import { channelsText } from "./render/channels.ts";
 import {
@@ -101,6 +117,7 @@ import {
   slotChanged,
   slotCreated,
 } from "./render/results.ts";
+import { skillsText } from "./render/skills.ts";
 import { sourceDetail, sourcesList } from "./render/sources.ts";
 import {
   type Boundary,
@@ -117,11 +134,21 @@ import {
   words,
 } from "./render/text.ts";
 import { writeReceipt } from "./render/writes.ts";
+import {
+  applyUninstall,
+  type InstallPlan,
+  isSkillHost,
+  planUninstall,
+  SkillChanged,
+  type SkillHost,
+  skillTarget,
+} from "./skill.ts";
 import { TEMPLATES, templateDocument } from "./templates.ts";
-import { type Static, TEXTS } from "./texts.ts";
+import { hostText, type Static, TEXTS } from "./texts.ts";
 
 /** The options some commands have; any other command given one is a usage error. */
 const OWN_OPTIONS = {
+  print: { type: "boolean" },
   template: { type: "string", multiple: true },
   file: { type: "string" },
   timezone: { type: "string" },
@@ -159,6 +186,11 @@ const OWN_OPTIONS = {
   lang: { type: "string" },
   host: { type: "string", multiple: true },
   param: { type: "string", multiple: true },
+  rev: { type: "string" },
+  eval: { type: "boolean" },
+  id: { type: "string" },
+  "base-rev": { type: "string" },
+  patch: { type: "string" },
   "max-rows": { type: "string" },
   at: { type: "string" },
   output: { type: "string", short: "o" },
@@ -172,11 +204,14 @@ const OWN_OPTIONS = {
   allow: { type: "string", multiple: true },
   deny: { type: "string", multiple: true },
   "undo-revoke-others": { type: "string" },
+  "schema-changes": { type: "string" },
   add: { type: "string", multiple: true },
   remove: { type: "string", multiple: true },
   all: { type: "boolean" },
   source: { type: "string", multiple: true },
   args: { type: "string" },
+  write: { type: "boolean" },
+  path: { type: "boolean" },
 } as const;
 type OwnValue = string | string[] | boolean;
 
@@ -209,6 +244,16 @@ import {
 } from "./login.ts";
 import { signOut } from "./logout.ts";
 import { allConnections, allSlots, everyPage } from "./pages.ts";
+import {
+  artifactBlocks,
+  artifactDeleted,
+  artifactDeletePreview,
+  artifactGot,
+  artifactHealth,
+  artifactList,
+  artifactsReferencing,
+  artifactWritten,
+} from "./render/artifacts.ts";
 import { type SetupServices, STOP_SIGNALS, type StopSignal, setup } from "./setup.ts";
 import { jsonText } from "./untrusted.ts";
 import { Failed, NotDone, UsageError } from "./usage.ts";
@@ -231,6 +276,8 @@ export interface CliIO {
   readonly ask?: (prompt: string) => Promise<string | undefined>;
   /** The path this program was started by, absolute, links kept (`connect` puts it in commands). */
   readonly entry?: string;
+  /** saveslot's skill in this installation, and this saveslot's version (06 §3.5). */
+  readonly skill?: SkillSource;
   /** Tests only: how long `connect --apply` lets the host's command run (60 s otherwise). */
   readonly hostTimeoutMs?: number;
   /** Tests only: stands in for login's `signIn` (./login.ts) where `setup --profile` signs in. */
@@ -245,6 +292,8 @@ export interface CliIO {
   readonly hostname?: string;
   /** Tests only: how `setup` hears of SIGINT and SIGTERM (the process's own otherwise). */
   readonly watchSignals?: (on: (signal: StopSignal) => void) => () => void;
+  /** Tests only: stands in for the browser `open` shows the viewer in (./browser.ts otherwise). */
+  readonly openBrowser?: (url: string) => Promise<boolean>;
   /** Tests only: `login`'s stand-ins for the browser, the clock and the waits (./login.ts). */
   readonly signInTesting?: SignInTesting;
   /** Tests only: stdin's whole text, for `--args -` (process.stdin otherwise). */
@@ -556,6 +605,55 @@ async function resolveCommand(
 }
 
 /**
+ * The end of connecting a host the CLI can write for (06 §3.4 «Finishing a connection», §3.5): the
+ * `## saveslot` section and the skill, shown in full and agreed to once, before anything is issued.
+ * Declined, or with no terminal to ask on and no `--yes`: nothing is written, and the connecting
+ * message is printed as for any host.
+ */
+async function finishAgreed(
+  o: Options,
+  host: Host,
+  io: CliIO,
+  env: Env,
+  text: readonly Static[],
+): Promise<{
+  readonly plan: FinishPlan | undefined;
+  readonly agreed: boolean;
+  readonly notes: Line[];
+}> {
+  const plan = await planFinish(host, env, o.home, text, io.skill);
+  if (plan === undefined || !finishAsks(plan) || ownFlag(o, "yes"))
+    return { plan, agreed: true, notes: [] };
+  if (io.stdinIsTTY !== true || io.ask === undefined)
+    return { plan, agreed: false, notes: finishNotDone(plan, TEXTS.finishNoTerminal) };
+  const answer = await io.ask(
+    render(
+      [...finishShown(plan), t`${words(TEXTS.finishAsk)} [Y/n] `],
+      boundaryFor(io.stderrIsTTY, o.tags, env),
+    ),
+  );
+  return /^(|y|yes)$/i.test((answer ?? "n").trim())
+    ? { plan, agreed: true, notes: [] }
+    : { plan, agreed: false, notes: finishNotDone(plan, TEXTS.finishDeclined) };
+}
+
+/**
+ * What connecting ends with (06 §3.2 «The closing step on completion»): what was written, agreed to;
+ * and the connecting message with the text, unless the section is in the host's file now.
+ */
+async function finishLines(
+  o: Options,
+  host: Host,
+  io: CliIO,
+  text: readonly Static[],
+  f: { readonly plan: FinishPlan | undefined; readonly agreed: boolean },
+): Promise<Line[]> {
+  if (f.plan === undefined || !f.agreed) return connectFinish(host, text);
+  const done = await applyFinish(o.home, f.plan, io.skill);
+  return [[], ...done.lines, ...(done.placed ? [] : connectFinish(host, text))];
+}
+
+/**
  * `saveslot connect <host> --profile <server profile>` for a host that connects by itself (06 §3.2
  * «服务器模式»): nothing is issued here. The host is given the server's remote MCP address, by its
  * add command (run with `--apply`), an entry to paste, or the address for its own screen; it signs
@@ -579,7 +677,18 @@ async function remoteConnect(
     apply && command !== undefined ? await onPath(command[0] as string, env["PATH"]) : undefined;
   if (apply && exe === undefined) throw new Failed(TEXTS.applyNotFound, 1);
   const json = { host, server, url, ...(command !== undefined ? { command } : {}) };
-  if (!apply) return { json, lines: [...remoteSetup(host, url, profile), ...connectFinish(host)] };
+  // The scopes are chosen on the authorization page: the text is the default scopes'.
+  const text = hostText("en", DEFAULT_SCOPES, "all");
+  const finish = await finishAgreed(o, host, io, env, text);
+  if (!apply)
+    return {
+      json,
+      lines: [
+        ...remoteSetup(host, url, profile),
+        ...(await finishLines(o, host, io, text, finish)),
+      ],
+      ...(finish.notes.length > 0 ? { errLines: finish.notes } : {}),
+    };
   // As it ran: the host's executable by the absolute path found on PATH.
   const ran = [exe as string, ...(command as string[]).slice(1)];
   const applied = await runHostCommand(ran, env, io.hostTimeoutMs, () => {});
@@ -589,8 +698,9 @@ async function remoteConnect(
     lines: [
       [words(ok ? TEXTS.appliedTo(host) : TEXTS.applyFailedOut)],
       t`  ${shellLine(ran)}`,
-      ...(ok ? connectFinish(host) : []),
+      ...(ok ? await finishLines(o, host, io, text, finish) : []),
     ],
+    ...(finish.notes.length > 0 && ok ? { errLines: finish.notes } : {}),
     exit: ok ? 0 : 1,
   };
 }
@@ -639,6 +749,10 @@ async function connectCommand(
   if (!setupShowable(host, entry, socketOf(o), exe, server)) {
     throw new Failed(TEXTS.setupUnshowable, 1);
   }
+  // The text for this connection's scopes and range (06 §3.4), agreed to before it is issued.
+  const text = hostText("en", scopes ?? DEFAULT_SCOPES, slots !== undefined ? "scoped" : "all");
+  const finish = await finishAgreed(o, host, io, env, text);
+  notes.push(...finish.notes);
 
   const session = await client();
   const params = {
@@ -720,7 +834,7 @@ async function connectCommand(
       lines: [
         ...head,
         ...hostSetup(host, token, entry, socketOf(o), server),
-        ...connectFinish(host),
+        ...(await finishLines(o, host, io, text, finish)),
       ],
       errLines: [...notes, [words(TEXTS.tokenOnce)]],
       unwritten: lost,
@@ -734,7 +848,7 @@ async function connectCommand(
     lines: [
       ...head,
       ...appliedLines(host, token, entry, exe as string, ok),
-      ...(ok ? connectFinish(host) : []),
+      ...(ok ? await finishLines(o, host, io, text, finish) : []),
     ],
     // Run, the host has the token, and the output has it only with --json; failed, the output is
     // where it is.
@@ -925,8 +1039,19 @@ async function slotRemoveCommand(
   if (!ownFlag(o, "yes")) {
     if (io.stdinIsTTY !== true || io.ask === undefined)
       throw new NotDone(TEXTS.slotRemoveNoTerminal);
+    // The Artifacts that reference it, shown before the question (06 §4 `slot remove`): they are
+    // kept, their health becoming source_removed.
+    const refs = await everyPage(async (cursor) => {
+      const r = await c.artifacts.list({
+        slot: found.slot_id,
+        limit: 100,
+        ...(cursor !== undefined ? { cursor } : {}),
+      });
+      return { items: r.artifacts, next: r.next_cursor };
+    });
     const prompt = render(
       [
+        ...artifactsReferencing([words(TEXTS.slotRemoveArtifactsWillKeep)], refs),
         t`${words(TEXTS.slotRemoveAsk)} ${untrusted(String(found.slot))} (${id(found.slot_id)})? [y/N] `,
       ],
       boundaryFor(io.stderrIsTTY, o.tags, env),
@@ -939,12 +1064,15 @@ async function slotRemoveCommand(
 }
 
 /**
- * `saveslot policy set <slot> --allow <class> --deny <class> --undo-revoke-others <user-confirms|apply>`
+ * `saveslot policy set <slot> --allow <class> --deny <class> --undo-revoke-others <user-confirms|apply>
+ * --schema-changes <user-confirms|apply>`
  * (06 §4.3; 04-contract §17 `policy.set`): the slot found among the slots there are, by ID first, by
  * name when no slot has that ID; the policy after the change worked out from the policy as it is,
  * the changes shown with the slot's name and ID and confirmed, then sent by the slot's name, as
  * `policy.set` takes only a name. The request carries only the keys given: `auto_apply` when a class
- * is given, `undo_revoke_others` when that option is. No change: said, nothing sent, exit 0.
+ * is given, `undo_revoke_others` when that option is, `user_session_only` when `--schema-changes` is
+ * (`user-confirms`: a schema change's `confirm`, the one entry it takes; `apply`: none). No change:
+ * said, nothing sent, exit 0.
  */
 async function policySetCommand(
   o: Options,
@@ -956,10 +1084,11 @@ async function policySetCommand(
   const allow = ownList(o, "allow");
   const deny = ownList(o, "deny");
   const others = ownString(o, "undo-revoke-others");
+  const schema = ownString(o, "schema-changes");
   if (
     which === undefined ||
     extra.length > 0 ||
-    (allow.length + deny.length === 0 && others === undefined)
+    (allow.length + deny.length === 0 && others === undefined && schema === undefined)
   )
     throw new UsageError(TEXTS.policySetArgs);
   const known: readonly string[] = AUTO_APPLY_CLASSES;
@@ -976,6 +1105,15 @@ async function policySetCommand(
           ? "apply"
           : null;
   if (wantOthers === null) throw new UsageError(TEXTS.policySetUnknownOthers);
+  const wantSchema =
+    schema === undefined
+      ? undefined
+      : schema === "user-confirms"
+        ? "user_confirms"
+        : schema === "apply"
+          ? "apply"
+          : null;
+  if (wantSchema === null) throw new UsageError(TEXTS.policySetUnknownSchema);
   const c = await client();
   const all = await allSlots(c);
   // By ID first; by name only when no ID is it (names are unique among the slots there are, and a
@@ -996,7 +1134,14 @@ async function policySetCommand(
   // A server that gives no key is at `apply` (09 §5.4).
   const othersNow = current.undo_revoke_others ?? "apply";
   const othersChange = wantOthers !== undefined && wantOthers !== othersNow;
-  if (changed.length === 0 && !othersChange)
+  // A server that gives no `user_session_only` holds none.
+  const schemaNow = (current.user_session_only ?? []).some(
+    (e) => e.type === "schema_change" && e.decision === "confirm",
+  )
+    ? "user_confirms"
+    : "apply";
+  const schemaChange = wantSchema !== undefined && wantSchema !== schemaNow;
+  if (changed.length === 0 && !othersChange && !schemaChange)
     return { json: current, lines: [t`${words(TEXTS.policySetNoChange)}`] };
   if (!ownFlag(o, "yes")) {
     if (io.stdinIsTTY !== true || io.ask === undefined)
@@ -1004,6 +1149,8 @@ async function policySetCommand(
     const boundary = boundaryFor(io.stderrIsTTY, o.tags, env);
     const says = (v: string) =>
       v === "user_confirms" ? TEXTS.policySetOthersUser : TEXTS.policySetOthersApply;
+    const schemaSays = (v: string) =>
+      v === "user_confirms" ? TEXTS.policySetSchemaUser : TEXTS.policySetSchemaApply;
     const prompt = render(
       [
         ...changed.map(
@@ -1018,6 +1165,14 @@ async function policySetCommand(
                 : []),
             ]
           : []),
+        ...(schemaChange
+          ? [
+              t`  ${words(TEXTS.policySetSchema)}: ${words(schemaSays(schemaNow))} → ${words(schemaSays(wantSchema as string))}`,
+              ...(wantSchema === "user_confirms"
+                ? TEXTS.policySetSchemaBounds.map((l) => t`    ${words(l)}`)
+                : []),
+            ]
+          : []),
         t`${words(TEXTS.policySetAsk)} ${untrusted(String(found.slot))} (${id(found.slot_id)})? [y/N] `,
       ],
       boundary,
@@ -1029,6 +1184,14 @@ async function policySetCommand(
     slot: found.slot,
     ...(allow.length + deny.length > 0 ? { auto_apply: next as typeof current.auto_apply } : {}),
     ...(wantOthers !== undefined ? { undo_revoke_others: wantOthers } : {}),
+    ...(wantSchema !== undefined
+      ? {
+          user_session_only:
+            wantSchema === "user_confirms"
+              ? [{ type: "schema_change", decision: "confirm" } as const]
+              : [],
+        }
+      : {}),
   });
   return { json: r, lines: policyShown(r) };
 }
@@ -1036,6 +1199,22 @@ async function policySetCommand(
 const CLASS_SET: ReadonlySet<string> = new Set<string>(AUTO_APPLY_CLASSES);
 
 const socketOf = (o: Options) => join(o.home, "run", "saveslot.sock");
+
+/**
+ * The clients made for the local service, by its socket: an Artifact has no link there, and the
+ * command line writes `saveslot open /artifacts/{id}` in its place (13-web-viewer/01-origins §2).
+ */
+const LOCAL_CLIENTS = new WeakSet<Client>();
+
+/** A client of the local service, on its socket, known as one (`LOCAL_CLIENTS`). */
+function localClient(o: Options, token: string): Client {
+  const c = createClient({ socketPath: socketOf(o), token });
+  LOCAL_CLIENTS.add(c);
+  return c;
+}
+
+/** How an Artifact's place to open it is written for the client `c`. */
+const placeOf = (c: Client) => ({ local: LOCAL_CLIENTS.has(c) });
 
 /**
  * SIGINT, SIGTERM, SIGHUP (the terminal closed) and SIGQUIT to `on` while `setup` runs, in place of
@@ -1124,6 +1303,7 @@ async function setupCommand(
     stderrTerminal: io.stderrIsTTY,
     ask: io.ask,
     entry: io.entry,
+    ...(io.skill !== undefined ? { skill: io.skill } : {}),
     platform: io.platform ?? process.platform,
     hostname: io.hostname ?? (hostname().split(".")[0] as string),
     versionTimeoutMs: io.versionTimeoutMs,
@@ -1189,6 +1369,232 @@ async function loginCommand(
     json: { profile: p.profile, server: p.server, mode: r.mode, credentials: file },
     lines,
   };
+}
+
+/**
+ * The Spec in `file` for `artifact create` and `update` (06 §4): a Spec's JSON goes as it is
+ * written, the service storing that text (12-artifacts/01-spec-format §1), a byte-order mark at its
+ * start left out; the output of `artifact get --json` is taken too, its `spec` then written again.
+ */
+/** UTF-8 that is not well formed is refused, not replaced. */
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/**
+ * A file's text: well-formed UTF-8, a byte-order mark at its start left out; anything else is the
+ * usage error `unreadable` says.
+ */
+async function strictText(file: string, unreadable: Static): Promise<string> {
+  let text: string;
+  try {
+    text = UTF8.decode(await readFile(resolve(file)));
+  } catch {
+    throw new UsageError(unreadable);
+  }
+  return text.startsWith("\uFEFF") ? text.slice(1) : text;
+}
+
+async function specFile(file: string): Promise<ArtifactSpec | JsonText> {
+  // Read as UTF-8 that is well formed, or not at all: the text stored is the file's, never one with
+  // replacement characters in it (as the service reads a request body, 05-surfaces §13).
+  const text = await strictText(file, TEXTS.artifactFileUnreadable);
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    throw new UsageError(TEXTS.artifactFileUnreadable);
+  }
+  if (typeof v !== "object" || v === null || Array.isArray(v))
+    throw new UsageError(TEXTS.artifactFileUnreadable);
+  const o = v as Record<string, unknown>;
+  // A Spec has no `artifact` key (unknown keys are refused): this is `get --json`'s output.
+  if (Object.hasOwn(o, "artifact") && Object.hasOwn(o, "spec")) {
+    const spec = o["spec"];
+    if (typeof spec !== "object" || spec === null || Array.isArray(spec))
+      throw new UsageError(TEXTS.artifactFileUnreadable);
+    return spec as ArtifactSpec;
+  }
+  return new JsonText(text);
+}
+
+/**
+ * The `--base-rev` of a change, as given: never filled in from the Artifact as it is now, which
+ * would take away what it guards (12-artifacts/04-lifecycle §1: a change made on another's).
+ */
+function baseRevOf(o: Options): string {
+  const given = ownString(o, "base-rev");
+  if (given === undefined || given === "") throw new UsageError(TEXTS.artifactBaseRevMissing);
+  return given;
+}
+
+function artifactIdOf(o: Options): string {
+  const given = ownString(o, "id");
+  if (given === undefined || given === "") throw new UsageError(TEXTS.artifactIdMissing);
+  return given;
+}
+
+/** `saveslot artifact create <slot> <file> [--note]` (06 §4). */
+async function artifactCreateCommand(o: Options, client: () => Promise<Client>): Promise<Output> {
+  const [slot, file, ...extra] = o.args;
+  if (slot === undefined || file === undefined || extra.length > 0)
+    throw new UsageError(TEXTS.artifactCreateArgs);
+  const spec = await specFile(file);
+  const note = ownString(o, "note");
+  const c = await client();
+  const r = await c.artifacts.create({
+    slot,
+    spec,
+    ...(note !== undefined ? { note } : {}),
+  });
+  return { json: r, lines: artifactWritten(r, placeOf(c)) };
+}
+
+/** `saveslot artifact update --id <ar_…> --base-rev <token> <file> | --patch <file> [--note]`. */
+async function artifactUpdateCommand(o: Options, client: () => Promise<Client>): Promise<Output> {
+  const artifact = artifactIdOf(o);
+  const base = baseRevOf(o);
+  const patchFile = ownString(o, "patch");
+  const [file, ...extra] = o.args;
+  if (extra.length > 0 || (file === undefined) === (patchFile === undefined))
+    throw new UsageError(TEXTS.artifactUpdateArgs);
+  let change: { spec: ArtifactSpec | JsonText } | { patch: ArtifactPatchOp[] };
+  if (patchFile !== undefined) {
+    let v: unknown;
+    const text = await strictText(patchFile, TEXTS.artifactPatchUnreadable);
+    try {
+      v = JSON.parse(text);
+    } catch {
+      throw new UsageError(TEXTS.artifactPatchUnreadable);
+    }
+    if (!Array.isArray(v)) throw new UsageError(TEXTS.artifactPatchUnreadable);
+    change = { patch: v as ArtifactPatchOp[] };
+  } else {
+    change = { spec: await specFile(file as string) };
+  }
+  const note = ownString(o, "note");
+  const c = await client();
+  const r = await c.artifacts.update({
+    artifact,
+    base_rev: base,
+    ...change,
+    ...(note !== undefined ? { note } : {}),
+  });
+  return { json: r, lines: artifactWritten(r, placeOf(c)) };
+}
+
+/** `saveslot artifact restore --id <ar_…> --base-rev <token> --to <revision number>`. */
+async function artifactRestoreCommand(o: Options, client: () => Promise<Client>): Promise<Output> {
+  if (o.args.length > 0) throw new UsageError(TEXTS.artifactRestoreArgs);
+  const artifact = artifactIdOf(o);
+  const base = baseRevOf(o);
+  const to = ownString(o, "to");
+  if (to === undefined || !/^[1-9][0-9]{0,15}$/.test(to))
+    throw new UsageError(TEXTS.artifactRestoreTo);
+  const c = await client();
+  const r = await c.artifacts.restore({
+    artifact,
+    base_rev: base,
+    to_rev: Number(to),
+  });
+  return { json: r, lines: artifactWritten(r, placeOf(c)) };
+}
+
+/**
+ * `saveslot artifact delete --id <ar_…> --base-rev <token> [--yes]` (06 §4): what is to be deleted
+ * shown (the Artifact, its revisions, the slot untouched) and confirmed y/N, as `slot remove` is;
+ * with no terminal and no `--yes`, not run. `--base-rev` goes as given: one that is not the current
+ * revision's is the service's `artifact_outdated`.
+ */
+async function artifactDeleteCommand(
+  o: Options,
+  client: () => Promise<Client>,
+  io: CliIO,
+  env: Env,
+): Promise<Output> {
+  if (o.args.length > 0) throw new UsageError(TEXTS.artifactDeleteArgs);
+  const artifact = artifactIdOf(o);
+  const base = baseRevOf(o);
+  const c = await client();
+  if (!ownFlag(o, "yes")) {
+    if (io.stdinIsTTY !== true || io.ask === undefined)
+      throw new NotDone(TEXTS.artifactDeleteNoTerminal);
+    const got = await c.artifacts.get({ artifact, limit: 1 });
+    const shown = artifactDeletePreview(
+      got.artifact as unknown as Record<string, unknown>,
+      got.total,
+      base,
+    );
+    const prompt = render(
+      [...shown, [words(TEXTS.artifactDeleteAsk)]],
+      boundaryFor(io.stderrIsTTY, o.tags, env),
+    );
+    const answer = await io.ask(prompt);
+    if (!/^(y|yes)$/i.test((answer ?? "").trim())) throw new NotDone(TEXTS.declined);
+  }
+  const r = await c.artifacts.delete({ artifact, base_rev: base });
+  return { json: r, lines: artifactDeleted(r) };
+}
+
+/**
+ * The path `saveslot open` asks for, percent-encoded where a URL path may not hold the character
+ * as it is (a `%` already followed by two hex digits is kept), so that it stays a path on the
+ * viewer origin: the service refuses one that could name another host or scheme (05-surfaces §15).
+ */
+export function viewerPath(given: string): string {
+  if (!given.startsWith("/") || given.startsWith("//")) throw new UsageError(TEXTS.openPath);
+  try {
+    return given.replace(/%(?![0-9A-Fa-f]{2})|[^A-Za-z0-9\-._~!$&'()*+,;=:@/%?]/gu, (c) =>
+      encodeURIComponent(c),
+    );
+  } catch {
+    // A lone surrogate (a Windows argument can hold one) has no UTF-8 to encode: URIError.
+    throw new UsageError(TEXTS.openPath);
+  }
+}
+
+/**
+ * The viewer's address as the service gave it: http or https, printable, and written as the URL
+ * parser writes it back (nothing it would rewrite, such as a scheme in capitals or a `..`).
+ */
+function viewerAddress(url: unknown): string {
+  if (typeof url === "string" && /^[\x21-\x7e]+$/.test(url)) {
+    try {
+      const u = new URL(url);
+      if ((u.protocol === "http:" || u.protocol === "https:") && u.href === url) return url;
+    } catch {
+      // Not a URL: refused below.
+    }
+  }
+  throw new Failed(TEXTS.openBadAddress, 1);
+}
+
+/**
+ * `saveslot open [<path>] [--print]` (06 §4, 13-web-viewer/03-local-access §2): the viewer's
+ * address from the service, opened in the browser, or with `--print` only written to stdout, so
+ * that it is in no process's arguments (a multi-user machine). The user session's only.
+ */
+async function openCommand(
+  o: Options,
+  client: () => Promise<Client>,
+  io: CliIO,
+  env: Env,
+): Promise<Output> {
+  // A connection's token is never given a code: refused here, before anything is asked.
+  if (env["SAVESLOT_TOKEN"] !== undefined) throw new Failed(TEXTS.openNeedsSession, 6);
+  if (o.args.length > 1) throw new UsageError(TEXTS.openArgs);
+  const path = o.args[0] !== undefined ? viewerPath(o.args[0]) : undefined;
+  const r = await (await client()).web.open(path !== undefined ? { path } : {});
+  const url = viewerAddress(r.url);
+  const expires = typeof r.expires_at === "string" ? { expires_at: r.expires_at } : {};
+  if (ownFlag(o, "print")) {
+    await io.out(o.json ? `${jsonText({ url, ...expires })}\n` : `${url}\n`);
+    return { json: undefined, lines: [], raw: true };
+  }
+  const opened = await (io.openBrowser ?? openWithPlatform)(url);
+  // The address is not written: in local mode it carries the code.
+  return opened
+    ? { json: { opened: true, ...expires }, lines: [], errLines: [[words(TEXTS.openOpened)]] }
+    : // Not opened: said, with the way that needs no browser here, never a silent end.
+      { json: { opened: false }, lines: [], errLines: [[words(TEXTS.openNotOpened)]], exit: 1 };
 }
 
 /** `saveslot logout` (06 §2, §4.2): ./logout.ts. */
@@ -1445,6 +1851,23 @@ const channelTablesCommand = command([], async (o, client) => {
   return { json: r, lines: channelsText(r) };
 });
 
+/**
+ * `saveslot skill read [<id>] [--file <path>]` (06 §4.4): the official skills of the version the
+ * service runs, each with when to use it; or one skill's guide, or the file named. saveslot's own
+ * text, as `skill_read` gives it (05 §6).
+ */
+const skillReadCommand = command(["file"], async (o, client) => {
+  const [id, ...extra] = o.args;
+  const file = ownString(o, "file");
+  if (extra.length > 0 || (id === undefined && file !== undefined))
+    throw new UsageError(TEXTS.skillReadArgs);
+  const r = await (await client()).skills({
+    ...(id !== undefined ? { id } : {}),
+    ...(file !== undefined ? { file } : {}),
+  });
+  return { json: r, lines: skillsText(r) };
+});
+
 /** The whole of stdin, as text. */
 async function readStdin(): Promise<string> {
   const chunks: Buffer[] = [];
@@ -1575,6 +1998,234 @@ async function connectShellCommand(o: Options, client: () => Promise<Client>): P
   };
 }
 
+/** The text `snippet` gives: for a connection of the default scopes, every slot (06 §3.4). */
+const snippetText = (lang: "en" | "zh-CN") => hostText(lang, DEFAULT_SCOPES, "all");
+
+/**
+ * Asks to go ahead after showing `shown`, unless `--yes`: Enter is yes. With no terminal to ask on
+ * and no `--yes`: not done (8, 06 §5.4).
+ */
+async function agreed(
+  o: Options,
+  io: CliIO,
+  env: Env,
+  shown: Line[],
+  question: Static,
+  noTerminal: Static,
+): Promise<void> {
+  if (ownFlag(o, "yes")) return;
+  if (io.stdinIsTTY !== true || io.ask === undefined) {
+    io.err(`${render(shown, boundaryFor(io.stderrIsTTY, o.tags, env))}\n`);
+    throw new NotDone(noTerminal);
+  }
+  const prompt = render(
+    [...shown, t`${words(question)} [Y/n] `],
+    boundaryFor(io.stderrIsTTY, o.tags, env),
+  );
+  const answer = await io.ask(prompt);
+  if (!/^(|y|yes)$/i.test((answer ?? "n").trim())) throw new NotDone(TEXTS.declined);
+}
+
+/**
+ * `saveslot snippet [<host>] [--lang en|zh-CN] [--write | --remove] [--yes]` (06 §3.4): the text,
+ * where the host keeps it and the connecting message; `--write` puts the section in the host's
+ * user-level instruction file, `--remove` takes out a section that is what saveslot last wrote.
+ */
+async function snippetCommand(o: Options, _c: () => Promise<Client>, io: CliIO, env: Env) {
+  // `--remove` given before the host takes it as its value (the option takes slots elsewhere).
+  const removing = o.own["remove"] !== undefined;
+  const given = [...o.args, ...ownList(o, "remove").filter((x) => x !== "")];
+  const [host, ...extra] = given;
+  if (extra.length > 0 || (host !== undefined && !TEXTS.snippetPlace.has(host)))
+    throw new UsageError(TEXTS.snippetArgs);
+  const lang = ownString(o, "lang") ?? "en";
+  if (lang !== "en" && lang !== "zh-CN") throw new UsageError(TEXTS.langBad);
+  const writing = ownFlag(o, "write");
+  const text = snippetText(lang);
+  if (!writing && !removing) {
+    const prompt = host !== undefined ? snippetPrompt(host, lang, text) : undefined;
+    return {
+      json: {
+        snippet: text.join("\n"),
+        ...(host !== undefined ? { host } : {}),
+        ...(prompt !== undefined ? { prompt } : {}),
+      },
+      lines: snippetLines(host, lang, text),
+    };
+  }
+  if ((writing && removing) || host === undefined || !isWritableHost(host))
+    throw new UsageError(TEXTS.snippetWriteArgs);
+  const path = hostFilePath(host, env);
+  if (path === undefined) throw new Failed(TEXTS.snippetNoHome, 1);
+  if (writing) {
+    const plan = (await planFinish(host, env, o.home, text, undefined, {
+      skill: false,
+    })) as FinishPlan;
+    if (finishAsks(plan))
+      await agreed(o, io, env, finishShown(plan), TEXTS.writeAsk, TEXTS.snippetNoTerminal);
+    const done = await applyFinish(o.home, plan, undefined);
+    return {
+      json: { host, path, written: done.placed },
+      lines: [...done.lines, ...(done.placed ? [] : [[], ...snippetLines(host, lang, text)])],
+      exit: done.placed ? 0 : 1,
+    };
+  }
+  const plan = await planRemove(o.home, path);
+  if (plan.kind === "none")
+    return {
+      json: { host, path, removed: false },
+      lines: [t`${words(TEXTS.removeNone)} ${untrusted(path)}`],
+    };
+  if (plan.kind === "unusable")
+    return {
+      json: { host, path, removed: false },
+      lines: [],
+      errLines: [t`${words(TEXTS.removeFailed)} ${untrusted(path)} (${untrusted(plan.reason)})`],
+      exit: 1,
+    };
+  if (plan.kind === "differs") {
+    const shown =
+      plan.last !== undefined
+        ? lineDiff(plan.last, plan.section).map((l) => t`  ${untrusted(l)}`)
+        : plan.section.split("\n").map((l) => t`  ${untrusted(l)}`);
+    return {
+      json: { host, path, removed: false },
+      lines: [],
+      errLines: [
+        t`${untrusted(path)}: ${words(plan.last !== undefined ? TEXTS.removeDiffers : TEXTS.removeNoRecord)}`,
+        ...shown,
+      ],
+      exit: 5,
+    };
+  }
+  await agreed(
+    o,
+    io,
+    env,
+    plan.section.split("\n").map((l) => t`  ${untrusted(l)}`),
+    TEXTS.removeAsk,
+    TEXTS.snippetNoTerminal,
+  );
+  const done = await applyRemove(o.home, plan);
+  return done.ok
+    ? {
+        json: { host, path, removed: true },
+        lines: [t`${words(TEXTS.removed)} ${untrusted(path)}`],
+      }
+    : {
+        json: { host, path, removed: false },
+        lines: [],
+        errLines: [t`${words(TEXTS.removeFailed)} ${untrusted(path)} (${untrusted(done.reason)})`],
+        exit: 1,
+      };
+}
+
+/** The skill in this installation, or a failure saying there is none. */
+function skillSource(io: CliIO): SkillSource {
+  if (io.skill === undefined) throw new Failed(TEXTS.skillMissing, 1);
+  return io.skill;
+}
+
+/** `saveslot skill [--path]` (06 §3.5): the skill's body, or its directory in the package. */
+async function skillCommand(o: Options, _c: () => Promise<Client>, io: CliIO): Promise<Output> {
+  if (o.args.length > 0) throw new UsageError(TEXTS.skillArgs);
+  const source = skillSource(io);
+  if (ownFlag(o, "path")) return { json: { path: source.dir }, lines: [], plain: source.dir };
+  const body = await readFile(join(source.dir, "SKILL.md"), "utf8");
+  return { json: { skill: body }, lines: [], plain: body.replace(/\n$/, "") };
+}
+
+/** The one host `skill install` and `skill uninstall` take, and its skill directory. */
+function skillHostOf(o: Options, env: Env): { host: SkillHost; dir: string } {
+  const [host, ...extra] = o.args;
+  if (host === undefined || extra.length > 0 || !isSkillHost(host))
+    throw new UsageError(TEXTS.skillArgs);
+  const dir = skillTarget(host, env);
+  if (dir === undefined) throw new Failed(TEXTS.snippetNoHome, 1);
+  return { host, dir };
+}
+
+/**
+ * `saveslot skill install <host> [--yes]` (06 §3.5): saveslot's skill in the host's skill
+ * directory, shown and agreed first; only a directory that is saveslot's and unedited is replaced.
+ */
+async function skillInstallCommand(
+  o: Options,
+  _c: () => Promise<Client>,
+  io: CliIO,
+  env: Env,
+): Promise<Output> {
+  const { host, dir } = skillHostOf(o, env);
+  const source = skillSource(io);
+  const plan = (await planFinish(host, env, o.home, [], source, { file: false })) as FinishPlan;
+  const s = plan.skill as InstallPlan;
+  if (s.kind === "refused")
+    return {
+      json: { host, dir, installed: false, why: s.why },
+      lines: [],
+      errLines: [t`${untrusted(dir)}: ${words(skillRefusal(s.why, host))}`],
+      exit: 5,
+    };
+  if (finishAsks(plan))
+    await agreed(o, io, env, finishShown(plan), TEXTS.skillInstallAsk, TEXTS.snippetNoTerminal);
+  const done = await applyFinish(o.home, plan, source);
+  return {
+    json: { host, dir, installed: !done.failed, version: source.version },
+    lines: done.lines,
+    exit: done.failed ? 1 : 0,
+  };
+}
+
+/**
+ * `saveslot skill uninstall <host> [--yes] [--force]` (06 §3.5): removes saveslot's own skill
+ * directory, unedited; `--force` an edited one that has saveslot's manifest; never one without.
+ */
+async function skillUninstallCommand(
+  o: Options,
+  _c: () => Promise<Client>,
+  io: CliIO,
+  env: Env,
+): Promise<Output> {
+  const { host, dir } = skillHostOf(o, env);
+  const force = ownFlag(o, "force");
+  const plan = await planUninstall(dir, force);
+  if (plan.kind === "none")
+    return {
+      json: { host, dir, removed: false },
+      lines: [t`${words(TEXTS.skillNone)} ${untrusted(dir)}`],
+    };
+  if (plan.kind === "refused")
+    return {
+      json: { host, dir, removed: false, why: plan.why },
+      lines: [],
+      errLines: [t`${untrusted(dir)}: ${words(skillRefusal(plan.why, host))}`],
+      exit: 5,
+    };
+  await agreed(
+    o,
+    io,
+    env,
+    [t`${untrusted(dir)}:`, ...plan.files.map((f) => t`  ${untrusted(f)}`)],
+    TEXTS.skillRemoveAsk,
+    TEXTS.snippetNoTerminal,
+  );
+  try {
+    await applyUninstall(plan, force);
+  } catch (e) {
+    if (!(e instanceof SkillChanged)) throw e;
+    return {
+      json: { host, dir, removed: false, why: e.why },
+      lines: [],
+      errLines: [t`${untrusted(dir)}: ${words(skillRefusal(e.why, host))}`],
+      exit: 1,
+    };
+  }
+  return {
+    json: { host, dir, removed: true },
+    lines: [t`${words(TEXTS.skillRemoved)} ${untrusted(dir)}`],
+  };
+}
+
 /**
  * `saveslot help agent` (06 §3.5): the glossary, the routing table and the numbered rules, from
  * the contract package's one source, with the commands in the CLI's form. It does not connect.
@@ -1674,6 +2325,7 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
   ["setup", command(["template", "timezone", "host", "scope", "yes", "device"], setupCommand)],
   ["login", command(["server", "device"], loginCommand)],
   ["logout", command([], logoutCommand)],
+  ["open", command(["print"], openCommand)],
   [
     "profile list",
     command([], async (o) => {
@@ -1720,6 +2372,76 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
     ),
   ],
   [
+    "artifact blocks",
+    command([], async (o, client) => {
+      if (o.args.length > 1) throw new UsageError(TEXTS.artifactBlocksArgs);
+      const type = o.args[0];
+      const r = await (await client()).artifacts.catalog(
+        type !== undefined ? { block_type: type } : {},
+      );
+      return { json: r, lines: artifactBlocks(r, type !== undefined) };
+    }),
+  ],
+  [
+    "artifact list",
+    command(["slot"], async (o, client) => {
+      if (o.args.length > 0) throw new UsageError(TEXTS.artifactListArgs);
+      const slot = ownString(o, "slot");
+      const r = await (await client()).artifacts.list({
+        ...(slot !== undefined ? { slot } : {}),
+        ...(o.limit !== undefined ? { limit: o.limit } : {}),
+        ...(o.cursor !== undefined ? { cursor: o.cursor } : {}),
+      });
+      return { json: r, lines: artifactList(r) };
+    }),
+  ],
+  [
+    "artifact get",
+    command(["rev", "eval", "param"], async (o, client) => {
+      const [artifact, ...extra] = o.args;
+      if (artifact === undefined || extra.length > 0) throw new UsageError(TEXTS.artifactGetArgs);
+      const rev = ownString(o, "rev");
+      if (rev !== undefined && !/^[1-9][0-9]{0,15}$/.test(rev))
+        throw new UsageError(TEXTS.artifactRevInvalid);
+      const evaluate = ownFlag(o, "eval");
+      // Each --param name=value, as the Spec's parameter reads it (05-surfaces §14): with --eval.
+      const given = ownList(o, "param");
+      if (given.length > 0 && !evaluate) throw new UsageError(TEXTS.artifactParamNeedsEval);
+      const params: Record<string, string> = {};
+      for (const p of given) {
+        const i = p.indexOf("=");
+        if (i <= 0) throw new UsageError(TEXTS.artifactParamForm);
+        const k = p.slice(0, i);
+        if (Object.hasOwn(params, k)) throw new UsageError(TEXTS.artifactParamTwice);
+        params[k] = p.slice(i + 1);
+      }
+      const c = await client();
+      const r = await c.artifacts.get({
+        artifact,
+        ...(rev !== undefined ? { rev: Number(rev) } : {}),
+        ...(evaluate ? { evaluate: true } : {}),
+        ...(given.length > 0 ? { params } : {}),
+        ...(o.limit !== undefined ? { limit: o.limit } : {}),
+        ...(o.cursor !== undefined ? { cursor: o.cursor } : {}),
+      });
+      return { json: r, lines: artifactGot(r, placeOf(c)) };
+    }),
+  ],
+  ["artifact create", command(["note"], artifactCreateCommand)],
+  ["artifact update", command(["id", "base-rev", "patch", "note"], artifactUpdateCommand)],
+  ["artifact restore", command(["id", "base-rev", "to"], artifactRestoreCommand)],
+  ["artifact delete", command(["id", "base-rev", "yes"], artifactDeleteCommand)],
+  [
+    "artifact health",
+    command([], async (o, client) => {
+      const [artifact, ...extra] = o.args;
+      if (artifact === undefined || extra.length > 0)
+        throw new UsageError(TEXTS.artifactHealthArgs);
+      const r = await (await client()).artifacts.health({ artifact });
+      return { json: r, lines: artifactHealth(r) };
+    }),
+  ],
+  [
     "connection list",
     userOnly(
       command([], async (o, client) => {
@@ -1739,27 +2461,10 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
     "connection slots",
     userOnly(command(["add", "remove", "all", "yes"], slotsCommand, undefined, TEXTS.slotsUnknown)),
   ],
-  [
-    "snippet",
-    command(["lang"], async (o) => {
-      const [host, ...extra] = o.args;
-      if (extra.length > 0 || (host !== undefined && !TEXTS.snippetPlace.has(host)))
-        throw new UsageError(TEXTS.snippetArgs);
-      const lang = ownString(o, "lang") ?? "en";
-      if (lang !== "en" && lang !== "zh-CN") throw new UsageError(TEXTS.langBad);
-      const lines = snippetLines(host, lang);
-      const snippet = (TEXTS.snippet.get(lang) ?? []).join("\n");
-      const prompt = host !== undefined ? snippetPrompt(host, lang) : undefined;
-      return {
-        json: {
-          snippet,
-          ...(host !== undefined ? { host } : {}),
-          ...(prompt !== undefined ? { prompt } : {}),
-        },
-        lines,
-      };
-    }),
-  ],
+  ["snippet", command(["lang", "write", "remove", "yes"], snippetCommand)],
+  ["skill", command(["path"], skillCommand)],
+  ["skill install", command(["yes"], skillInstallCommand)],
+  ["skill uninstall", command(["yes", "force"], skillUninstallCommand)],
   ["pending", pendingListCommand],
   ["pending list", pendingListCommand],
   [
@@ -2068,7 +2773,9 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
   ],
   [
     "policy set",
-    userOnly(command(["allow", "deny", "undo-revoke-others", "yes"], policySetCommand)),
+    userOnly(
+      command(["allow", "deny", "undo-revoke-others", "schema-changes", "yes"], policySetCommand),
+    ),
   ],
   [
     "slot describe",
@@ -2126,6 +2833,7 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
   ["source find", sourceFindCommand],
   ["channel list", channelListCommand],
   ["channel tables", channelTablesCommand],
+  ["skill read", skillReadCommand],
   ["record write", writeCommand("record_write")],
   ["record undo", writeCommand("record_undo")],
   ["record upsert", writeCommand("record_upsert")],
@@ -2211,12 +2919,19 @@ export const NO_TOOL: ReadonlySet<string> = new Set([
   "verify",
   "export",
   "import",
+  // The web viewer in the browser, with the user session (13-web-viewer/03-local-access).
+  "open",
   "slot templates",
   "deletion cancel",
   "deletion status",
   "snippet",
+  "skill",
+  "skill install",
+  "skill uninstall",
   "help agent",
   "pending",
+  "artifact restore",
+  "artifact health",
 ]);
 
 /** The commands that take `--yes` (06 §4, global options): any other given it is a usage error. */
@@ -2232,6 +2947,10 @@ export const TAKES_YES: ReadonlySet<string> = new Set([
   "deletion cancel",
   "export",
   "import",
+  "artifact delete",
+  "snippet",
+  "skill install",
+  "skill uninstall",
 ]);
 
 /** The commands' names (`slot list`, `query`): for the tests of each one's `--help`. */
@@ -2260,6 +2979,7 @@ type Env = Readonly<Record<string, string | undefined>>;
  */
 function scopeValuesJoined(argv: readonly string[]): string[] {
   const out: string[] = [];
+  const snippet = firstWord(argv) === "snippet";
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string;
     const next = argv[i + 1];
@@ -2270,9 +2990,34 @@ function scopeValuesJoined(argv: readonly string[]): string[] {
     if (a === "--scope" && next !== undefined && next.startsWith("-") && next !== "--") {
       out.push(`--scope=${next}`);
       i++;
+    } else if (snippet && a === "--remove" && (next === undefined || next.startsWith("-"))) {
+      // `snippet --remove` is a flag (06 §4.4), while `connection slots --remove` takes slots:
+      // given with nothing after it, it is given empty.
+      out.push("--remove=");
     } else out.push(a);
   }
   return out;
+}
+
+/** The command's first word: the first argument that is not an option or an option's value. */
+function firstWord(argv: readonly string[]): string | undefined {
+  const valued = new Set([
+    "--limit",
+    "--cursor",
+    "--untrusted-tags",
+    "--profile",
+    "--home",
+    ...Object.entries(OWN_OPTIONS)
+      .filter(([, v]) => v.type === "string")
+      .map(([k]) => `--${k}`),
+  ]);
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i] as string;
+    if (a === "--") return argv[i + 1];
+    if (!a.startsWith("-")) return a;
+    if (valued.has(a)) i++;
+  }
+  return undefined;
 }
 
 /** Runs one command line (without the program name); resolves with its exit code. */
@@ -2397,7 +3142,7 @@ export async function run(
   const client = async () => {
     if (found === COMMANDS.get("setup") && (profile === undefined || profile === "local")) {
       const credential = await resolveCredential({ home: o.home, env });
-      return createClient({ socketPath: socketOf(o), token: credential.token });
+      return localClient(o, credential.token);
     }
     // A server profile's failures are the server's from here on, its sign-in's renewal included.
     remote = (await serverOf(o)) !== undefined;
@@ -2406,7 +3151,7 @@ export async function run(
       env,
       ...(profile !== undefined ? { profile } : {}),
     });
-    if (c.server === undefined) return createClient({ socketPath: socketOf(o), token: c.token });
+    if (c.server === undefined) return localClient(o, c.token);
     const renew = async (rejected: string) =>
       await resolveProfileCredential({ home: o.home, env, profile: c.profile, rejected });
     return createClient({

@@ -176,14 +176,15 @@ const added = (s: PgliteTenantStore) =>
         "SELECT proname AS f FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = 'saveslot_text_sha256'",
       )
     ).rows.map((r) => r.f),
-    // read_log's last column: the step adds fetched_rows last, as a store made at 6 has it.
+    // read_log's last two columns, in order: the step to 6 adds fetched_rows last, and the step
+    // to 7 adds origin after it, as a store made at the kernel's format has them.
     readLogLast: (
       await tx.query<{ c: string }>(
-        `SELECT column_name AS c FROM information_schema.columns
+        `SELECT c FROM (SELECT column_name AS c, ordinal_position AS o FROM information_schema.columns
           WHERE table_schema = 'public' AND table_name = 'read_log'
-          ORDER BY ordinal_position DESC LIMIT 1`,
+          ORDER BY ordinal_position DESC LIMIT 2) x ORDER BY o`,
       )
-    ).rows[0]?.c,
+    ).rows.map((r) => r.c),
     entityKeys: (
       await tx.query<{ t: string }>(
         "SELECT tablename AS t FROM pg_tables WHERE schemaname = 'public' AND tablename = 'entity_keys'",
@@ -311,7 +312,7 @@ describe("the step from format 5 to 6 on a store with data", () => {
           indexes: [{ i: name, d: expect.stringContaining("(row_id)") }],
           lastVer: [],
           functions: [],
-          readLogLast: "evaluated_at",
+          readLogLast: ["rule_version", "evaluated_at"],
           deletion: back.deletion,
           requestKey: ["key"],
           entityKeys: [],
@@ -334,7 +335,7 @@ describe("the step from format 5 to 6 on a store with data", () => {
         expect(now.indexes.map((x) => x.i)).toEqual(expected.map(([n]) => n).sort());
         expect(now.lastVer).toHaveLength(1);
         expect(now.functions).toEqual(["saveslot_text_sha256"]);
-        expect(now.readLogLast).toBe("fetched_rows");
+        expect(now.readLogLast).toEqual(["fetched_rows", "origin"]);
         expect(now.entityKeys).toEqual(["entity_keys"]);
         expect(now.itemColumns).toEqual(ITEM_COLUMNS);
       } finally {
@@ -381,7 +382,7 @@ describe("the step from format 5 to 6 on a store with data", () => {
           indexes: [],
           lastVer: [],
           functions: [],
-          readLogLast: "evaluated_at",
+          readLogLast: ["rule_version", "evaluated_at"],
           deletion: back.deletion,
           requestKey: ["key"],
           entityKeys: [],
@@ -498,7 +499,7 @@ describe("a tombstone in a format 5 log", () => {
           indexes: [],
           lastVer: [],
           functions: [],
-          readLogLast: "evaluated_at",
+          readLogLast: ["rule_version", "evaluated_at"],
           deletion: back.deletion,
           requestKey: ["key"],
           entityKeys: [],

@@ -42,6 +42,7 @@ import type {
   SupersededReason,
   SvBasis,
   TombstoneReason,
+  UserSessionOnlyEntry,
   VerBasis,
 } from "./enums.ts";
 import type {
@@ -304,8 +305,8 @@ export interface SlotNameBlock {
 
 /**
  * `slot.policy_set` `policy` (meta).
- * `high_impact` and `user_session_only` are always empty in v1; non-empty forms are reserved
- * shapes, not part of v = 1 (§5.4), so the types admit only the empty array.
+ * `high_impact` is always empty: a non-empty form is a reserved shape (§5.4). `user_session_only`
+ * is empty, or at `v` = 4 the one entry this version takes (`SCHEMA_CHANGE_CONFIRM`).
  */
 export interface PolicyBlock {
   readonly policy_version: VersionNumber;
@@ -317,10 +318,10 @@ export interface PolicyBlock {
   };
   readonly auto_apply: readonly AutoApplyClass[];
   readonly high_impact: readonly [];
-  readonly user_session_only: readonly [];
+  readonly user_session_only: readonly [] | readonly [UserSessionOnlyEntry];
   /**
-   * Present, as `user_confirms`, exactly at `v` = 3; absent means `apply` (§5.4), a fixed meaning
-   * that does not follow the kernel's default.
+   * Present, as `user_confirms`, at `v` = 3, and at `v` = 4 when set; absent means `apply` (§5.4),
+   * a fixed meaning that does not follow the kernel's default.
    */
   readonly undo_revoke_others?: "user_confirms";
 }

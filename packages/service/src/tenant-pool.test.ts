@@ -11,6 +11,7 @@ import {
   confirmDeletion,
   createOpsContext,
   createTenant,
+  currentRole,
   importIntoStaging,
   issueConnection,
   previewDeletion,
@@ -21,6 +22,7 @@ import {
   runImport,
   type StorageBackend,
   schemaDraft,
+  sessionRoleOf,
   type TenantRef,
   type TenantStore,
   write,
@@ -30,11 +32,18 @@ import { startMigrationForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import { TenantAdmission } from "./admission.ts";
+import {
+  APP_FORMAT,
+  APP_SCHEMA,
+  AppStorageUnavailable,
+  DEFAULT_APP_ROLE,
+  withAppStorage,
+} from "./app-storage.ts";
 import type { TenantEntry, TenantId } from "./control-plane.ts";
 import type { ImportHolders } from "./import-holders.ts";
 import { initControlPlane, type ServerControlPlane } from "./server-control-plane.ts";
 import { createServerTenant, databaseOf } from "./server-tenant.ts";
-import { TenantPool, type TenantPoolOptions } from "./tenant-pool.ts";
+import { type OpenTenant, TenantPool, type TenantPoolOptions } from "./tenant-pool.ts";
 
 const T = 120_000;
 const NOW = "2026-11-20T10:00:00.000Z";
@@ -145,6 +154,39 @@ function pool(idleMs = 60_000, more: Partial<TenantPoolOptions> = {}): TenantPoo
 const discarded: string[] = [];
 
 describe("TenantPool", () => {
+  it(
+    "a tenant whose application-layer storage cannot be opened serves the kernel all the same, and says why (02-architecture §8)",
+    async () => {
+      const e = await tenantOf(owner());
+      const first = pool();
+      await first.use(e.id, (t) =>
+        t.store.write((tx) =>
+          tx.query(`UPDATE ${APP_SCHEMA}.app_meta SET value = $1 WHERE key = 'format'`, [
+            String(APP_FORMAT + 1),
+          ]),
+        ),
+      );
+      await first.closeAll();
+      const told: [string, string][] = [];
+      const p = pool(60_000, { onAppStorageUnavailable: (t, why) => told.push([t, why.reason]) });
+      const got = await p.use(e.id, async (t) => ({
+        tail: await t.store.read((tx) => readTail(tx)),
+        app: t.app,
+      }));
+      expect(got.tail).toBeDefined();
+      expect(got.app).toBeInstanceOf(AppStorageUnavailable);
+      // The role its statements run as, noted at the opening for restricted SQL to keep to.
+      const noted = await p.use(e.id, async (t) => ({
+        noted: sessionRoleOf(t.store),
+        now: await t.store.read((tx) => currentRole(tx)),
+      }));
+      expect(noted.noted).toBe(noted.now);
+      expect(told).toEqual([[e.id, "outdated"]]);
+      await p.closeAll();
+    },
+    T,
+  );
+
   it(
     "a tenant's uses in flight past `admission`'s bound: refused at once, requests_max; an internal use not counted; let go when done",
     async () => {
@@ -1914,6 +1956,165 @@ describe("TenantPool.runDue: the deletions that fell due", () => {
       const end = await p.use(e.id, (t) => t.store.read((tx) => readTail(tx)));
       expect(armed).toBe(false);
       expect((await cp.anchors.read(e.id)).highWater).toBe(end?.seq);
+      await p.closeAll();
+    },
+    T,
+  );
+});
+
+describe("the clean-up of expired Artifact idempotency records (02-architecture §8 «Application-layer storage»)", () => {
+  const EARLY = "2026-11-20T09:00:00.000Z";
+  const PAST = "2026-11-20T09:30:00.000Z";
+  const LATER = "2026-11-20T11:00:00.000Z";
+  /** Records expiring at each instant given, keys `k0`, `k1`, …, in the tenant's storage. */
+  const put = (store: OpenTenant["store"], expires: readonly string[]) =>
+    store.write((tx) =>
+      withAppStorage(tx, DEFAULT_APP_ROLE, async (a) => {
+        for (const [i, at] of expires.entries())
+          await a.query(
+            `INSERT INTO ${APP_SCHEMA}.artifact_requests VALUES ($1, $2, 'h', $3, $4, 1, '1.0', NULL)`,
+            [`u_${"1".repeat(26)}`, `r:k${i}`, at, `ar_${"A".repeat(16)}`],
+          );
+      }),
+    );
+  const openCount = (p: TenantPool) => p.stateForTests().slots.filter((x) => x.open).length;
+  const left = (store: OpenTenant["store"]) =>
+    store.read((tx) =>
+      withAppStorage(tx, DEFAULT_APP_ROLE, async (a) =>
+        (
+          await a.query<{ request_key: string }>(
+            `SELECT request_key FROM ${APP_SCHEMA}.artifact_requests ORDER BY request_key`,
+          )
+        ).rows.map((r) => r.request_key),
+      ),
+    );
+
+  it(
+    "when a tenant is opened, and before it is closed",
+    async () => {
+      const e = await tenantOf(owner());
+      let clock = EARLY;
+      const p = pool(60_000, { now: () => clock });
+      await p.use(e.id, (t) => put(t.store, [PAST, LATER]));
+      // Closed at NOW: what expired by then goes first.
+      clock = NOW;
+      await p.closeAll();
+      clock = EARLY;
+      const q = pool(60_000, { now: () => clock });
+      expect(await q.use(e.id, (t) => left(t.store))).toEqual(["r:k1"]);
+      await q.closeAll();
+      // Opened at LATER, after a close at EARLY that deleted nothing: on opening.
+      const r = pool(60_000, { now: () => EARLY });
+      await r.use(e.id, (t) => put(t.store, [PAST]));
+      await r.closeAll();
+      const later = pool(60_000, { now: () => LATER });
+      expect(await later.use(e.id, (t) => left(t.store))).toEqual([]);
+      await later.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "the service's own use: it runs while the tenant has its bound of uses in flight",
+    async () => {
+      const e = await tenantOf(owner());
+      const failed: unknown[] = [];
+      const p = pool(60_000, {
+        now: () => EARLY,
+        admission: new TenantAdmission(1, { now: () => 0 }),
+        onRequestsCleanupFailed: (_t, err) => failed.push(err),
+      });
+      await p.use(e.id, (t) => put(t.store, [PAST]));
+      let release = () => {};
+      const held = new Promise<void>((r) => {
+        release = r;
+      });
+      const busy = p.use(e.id, async () => held);
+      await p.cleanUpArtifactRequests(NOW);
+      release();
+      await busy;
+      // Not refused for the bound (requests_max would be reported): the expired record is gone.
+      expect(failed).toEqual([]);
+      expect(await p.use(e.id, (t) => left(t.store))).toEqual([]);
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "every hour in the tenants open, without opening a closed one or holding an idle one open",
+    async () => {
+      const open = await tenantOf(owner());
+      const closed = await tenantOf(owner());
+      // Idle 2 s: `closed` used 1.2 s before `open`, so it closes 0.8 s after `open`'s use ends,
+      // while `open` waits until 2 s after it. A clean-up that counted as a use would hold `open`
+      // until 2 s after the clean-up, at least 2.8 s after its use.
+      const p = pool(2_000, { now: () => EARLY });
+      await p.use(closed.id, (t) => put(t.store, [PAST]));
+      await sleep(1_200);
+      await p.use(open.id, (t) => put(t.store, [PAST, LATER]));
+      const usedAt = performance.now();
+      await until(() => openCount(p) === 1);
+      const closedOpenings = opened.get(databaseOf(closed.id)) ?? 0;
+      const openOpenings = opened.get(databaseOf(open.id)) ?? 0;
+      await p.cleanUpArtifactRequests(NOW);
+      expect(opened.get(databaseOf(closed.id)) ?? 0).toBe(closedOpenings);
+      // Its idle time runs from its last use, not from the clean-up: closed 2.4 s after it.
+      await sleep(Math.max(0, 2_400 - (performance.now() - usedAt)));
+      expect(openCount(p)).toBe(0);
+      expect(await p.use(open.id, (t) => left(t.store))).toEqual(["r:k1"]);
+      expect(opened.get(databaseOf(open.id)) ?? 0).toBe(openOpenings + 1);
+      expect(await p.use(closed.id, (t) => left(t.store))).toEqual(["r:k0"]);
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "a tenant closed while the hourly run waits for it is left closed: nothing opened, nothing run",
+    async () => {
+      const e = await tenantOf(owner());
+      const p = pool(60_000, { now: () => EARLY });
+      await p.use(e.id, (t) => put(t.store, [PAST]));
+      const openings = opened.get(databaseOf(e.id)) ?? 0;
+      // The run takes the tenant as open, then waits (reading the directory) while an exclusive
+      // closes it and holds it.
+      let release: (() => void) | undefined;
+      const run = p.cleanUpArtifactRequests(NOW);
+      const held = p.exclusive(e.id, () => new Promise<void>((r) => (release = r)));
+      await until(() => release !== undefined);
+      release?.();
+      await held;
+      await run;
+      expect(openCount(p)).toBe(0);
+      expect(opened.get(databaseOf(e.id)) ?? 0).toBe(openings);
+      // Not cleaned up then: the next opening does it (at EARLY nothing has expired yet).
+      expect(await p.use(e.id, (t) => left(t.store))).toEqual(["r:k0"]);
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "an import or a restore holding the tenant: skipped, not told as a failure",
+    async () => {
+      const e = await tenantOf(owner());
+      const told: unknown[] = [];
+      const p = pool(60_000, {
+        now: () => EARLY,
+        onRequestsCleanupFailed: (_t, err) => told.push(err),
+      });
+      await p.use(e.id, (t) => put(t.store, [PAST]));
+      let release: (() => void) | undefined;
+      const run = p.cleanUpArtifactRequests(NOW);
+      const held = p.exclusive(e.id, () => new Promise<void>((r) => (release = r)), {
+        refuse: "importing",
+      });
+      await run;
+      await until(() => release !== undefined);
+      release?.();
+      await held;
+      expect(told).toEqual([]);
       await p.closeAll();
     },
     T,

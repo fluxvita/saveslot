@@ -1,0 +1,283 @@
+// Root Web Viewer application (docs/spec/13-web-viewer).
+// Routes:
+//   - `/`                  -> Artifact list
+//   - `/artifacts/{id}`    -> Permanent Artifact detail page (01-origins §2)
+// Uses `started` from `src/boot.ts` (run once outside React) for single-use `#code=` redemption
+// in local and server PKCE modes, and manages session expiry, logout, theme, and locale.
+
+import { useCallback, useEffect, useState } from "react";
+import type { ThemeMode } from "./blocks/chart-theme.ts";
+import { type BootState, boot } from "./boot.ts";
+import { type WebClient, WebError } from "./client.ts";
+import { ArtifactDetailPage } from "./components/ArtifactDetailPage.tsx";
+import { ArtifactListPage } from "./components/ArtifactListPage.tsx";
+import { CodeFailedView, FatalErrorView, SignedOutView } from "./components/AuthViews.tsx";
+import { TopBar } from "./components/TopBar.tsx";
+import { getStrings, normalizeLocale, type ViewerLocale } from "./i18n.ts";
+
+const THEME_STORAGE_KEY = "saveslot.web.theme.v1";
+const LOCALE_STORAGE_KEY = "saveslot.web.locale.v1";
+
+function loadInitialLocale(): ViewerLocale {
+  try {
+    const saved = window.localStorage.getItem(LOCALE_STORAGE_KEY);
+    if (saved === "zh-CN" || saved === "en") return saved;
+  } catch {
+    // Ignore storage restriction.
+  }
+  if (typeof navigator !== "undefined" && typeof navigator.language === "string") {
+    return normalizeLocale(navigator.language);
+  }
+  return "en";
+}
+
+function saveLocale(locale: ViewerLocale): void {
+  try {
+    window.localStorage.setItem(LOCALE_STORAGE_KEY, locale);
+  } catch {
+    // Ignore storage restriction.
+  }
+}
+
+function loadInitialTheme(): ThemeMode {
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === "light" || saved === "dark") return saved;
+  } catch {
+    // Ignore storage errors.
+  }
+  if (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches
+  ) {
+    return "dark";
+  }
+  return "light";
+}
+
+function parseRoute(pathname: string): { kind: "list" } | { kind: "artifact"; id: string } {
+  const m = /^\/artifacts\/([^/]+)\/?$/.exec(pathname);
+  if (m?.[1] !== undefined) {
+    try {
+      return { kind: "artifact", id: decodeURIComponent(m[1]) };
+    } catch {
+      return { kind: "list" };
+    }
+  }
+  return { kind: "list" };
+}
+
+function isCodeFailure(code: string | undefined): boolean {
+  return code === "code_used" || code === "code_invalid";
+}
+
+function browserBootPlace() {
+  return {
+    hash: window.location.hash.slice(1),
+    replace: (path: string | undefined) => {
+      window.history.replaceState(
+        null,
+        "",
+        path ?? window.location.pathname + window.location.search,
+      );
+    },
+    store: window.sessionStorage,
+  };
+}
+
+export function App({
+  client,
+  started,
+}: {
+  readonly client: WebClient;
+  readonly started: Promise<BootState>;
+}) {
+  const [state, setState] = useState<BootState | undefined>(undefined);
+  const [pathname, setPathname] = useState<string>(() => window.location.pathname);
+  const [theme, setTheme] = useState<ThemeMode>(loadInitialTheme);
+  const [locale, setLocale] = useState<ViewerLocale>(loadInitialLocale);
+  const [breadcrumbTitle, setBreadcrumbTitle] = useState<string | undefined>(undefined);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+    saveLocale(locale);
+  }, [locale]);
+
+  useEffect(() => {
+    const onPopState = () => setPathname(window.location.pathname);
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  useEffect(() => {
+    let ignore = false;
+    started.then(
+      (outcome) => {
+        if (ignore) return;
+        setState(outcome);
+        if (outcome.kind === "ready") {
+          setPathname(window.location.pathname);
+        }
+      },
+      // `boot` does not reject; should it ever, the page says so rather than loading for good.
+      (e: unknown) => {
+        if (!ignore) setState({ kind: "failed", error: String(e) });
+      },
+    );
+    return () => {
+      ignore = true;
+    };
+  }, [started]);
+
+  const reloadSession = useCallback(() => {
+    setState(undefined);
+    void boot(client, browserBootPlace()).then((outcome) => {
+      setState(outcome);
+      if (outcome.kind === "ready") {
+        setPathname(window.location.pathname);
+      }
+    });
+  }, [client]);
+
+  const navigate = useCallback((nextPath: string) => {
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState(null, "", nextPath);
+    }
+    if (nextPath === "/") setBreadcrumbTitle(undefined);
+    setPathname(nextPath);
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  const handleUnauthorized = useCallback(
+    (login: string | undefined, _reason: string | undefined) => {
+      setState({ kind: "signed_out", login });
+    },
+    [],
+  );
+
+  const handleSignOut = useCallback(async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    setSignOutError(null);
+    try {
+      await client.logout();
+      const outcome = await boot(client, browserBootPlace());
+      setState(outcome);
+    } catch (err) {
+      if (err instanceof WebError && err.status === 401) {
+        setState({ kind: "signed_out", login: err.login });
+      } else {
+        // Keep the current active session intact and surface the error instead of faking signed_out.
+        setSignOutError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
+      }
+    } finally {
+      setSigningOut(false);
+    }
+  }, [client, signingOut]);
+
+  const s = getStrings(locale);
+  const route = parseRoute(pathname);
+  const currentPath = pathname + window.location.search;
+  const activeSession = state?.kind === "ready" ? state.session : undefined;
+
+  return (
+    <div className="wv-shell">
+      <TopBar
+        session={activeSession}
+        theme={theme}
+        locale={locale}
+        breadcrumbTitle={route.kind === "artifact" ? breadcrumbTitle : undefined}
+        signingOut={signingOut}
+        onGoHome={() => navigate("/")}
+        onThemeChange={setTheme}
+        onLocaleChange={setLocale}
+        onSignOut={() => void handleSignOut()}
+      />
+
+      <main className="wv-main">
+        {signOutError !== null && (
+          <div className="wv-banner wv-banner-bad" role="alert">
+            <span>{signOutError}</span>
+            <button
+              type="button"
+              className="wv-btn wv-btn-sm"
+              onClick={() => setSignOutError(null)}
+            >
+              {s.close}
+            </button>
+          </div>
+        )}
+
+        {state === undefined && <div className="ss-empty-compact">{s.loading}</div>}
+
+        {state?.kind === "signed_out" && isCodeFailure(state.failed) && (
+          <CodeFailedView
+            code={state.failed ?? "code_invalid"}
+            login={state.login}
+            currentPath={currentPath}
+            locale={locale}
+            onRetry={reloadSession}
+          />
+        )}
+
+        {state?.kind === "signed_out" && !isCodeFailure(state.failed) && (
+          <SignedOutView
+            login={state.login}
+            currentPath={currentPath}
+            locale={locale}
+            onRetry={reloadSession}
+          />
+        )}
+
+        {state?.kind === "failed" && isCodeFailure(state.error) && (
+          <CodeFailedView
+            code={state.error}
+            login={undefined}
+            currentPath={currentPath}
+            locale={locale}
+            onRetry={reloadSession}
+          />
+        )}
+
+        {state?.kind === "failed" && !isCodeFailure(state.error) && (
+          <FatalErrorView code={state.error} locale={locale} onRetry={reloadSession} />
+        )}
+
+        {state?.kind === "ready" && route.kind === "list" && (
+          <ArtifactListPage
+            client={client}
+            locale={locale}
+            onOpenArtifact={(id) => navigate(`/artifacts/${encodeURIComponent(id)}`)}
+            onUnauthorized={handleUnauthorized}
+          />
+        )}
+
+        {state?.kind === "ready" && route.kind === "artifact" && (
+          <ArtifactDetailPage
+            client={client}
+            artifactId={route.id}
+            sessionMode={state.session.mode}
+            theme={theme}
+            locale={locale}
+            onTitleChange={setBreadcrumbTitle}
+            onBack={() => navigate("/")}
+            onDeleted={() => navigate("/")}
+            onUnauthorized={handleUnauthorized}
+          />
+        )}
+      </main>
+    </div>
+  );
+}

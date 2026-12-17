@@ -14,7 +14,12 @@ const PACKAGE_DEPS = {
   "store-pglite": ["kernel"],
   "store-postgres": ["kernel"],
   contract: ["contract-core"],
-  service: ["kernel", "contract"],
+  // The Artifact Spec's structure and structural validation: pure, no kernel or storage.
+  artifact: ["contract-core"],
+  // The web viewer, a browser application: the contract's types and the Artifact Spec's structure
+  // only, never the service layer or the kernel.
+  web: ["contract", "artifact"],
+  service: ["kernel", "contract", "artifact", "skills"],
   server: ["service", "contract"],
   daemon: ["server", "service", "store-pglite", "store-postgres"],
   client: ["contract"],
@@ -335,7 +340,7 @@ module.exports = {
       conditionNames: ["source", "import", "default"],
       exportsFields: ["exports"],
       mainFields: ["module", "main", "types"],
-      extensions: [".ts", ".js"],
+      extensions: [".ts", ".tsx", ".js"],
     },
   },
 };

@@ -28,6 +28,7 @@ import {
   itemNow,
   kernelCall,
   newCallId,
+  type Operation,
   type Principal,
   RetryOnLostConnection,
   releaseWithResponse,
@@ -60,7 +61,8 @@ import { HTTP_STATUS } from "../status.ts";
 import { BUDGET, budgetFor, plain } from "./budget.ts";
 import { instructionsFor } from "./instructions.ts";
 import { promptGet, promptList } from "./prompts.ts";
-import { renderError, renderResult } from "./render.ts";
+import { type RenderFor, renderError, renderResult } from "./render.ts";
+import { handedBackCut } from "./spec-shown.ts";
 import { SHOWN_CHARS } from "./text.ts";
 import { describe, mayCall, notTaken, TOOLS, type Tool, type ToolName, toolsFor } from "./tools.ts";
 
@@ -204,6 +206,22 @@ const whereOf = (tenant: ServedTenant) => ({
 });
 
 /**
+ * Who a tool's result is written for: the credential's range and tools, and whether the local
+ * service serves it (an Artifact's place to open it is `saveslot open` only there,
+ * 13-web-viewer/01-origins §2).
+ */
+export function renderForOf(principal: Principal, tenant: ServedTenant): RenderFor {
+  const tools = toolsFor(principal, whereOf(tenant));
+  return {
+    scoped: principal.visibility.kind === "scoped",
+    schema: tools.some((t) => t.scope === "saveslot.schema"),
+    delete: tools.some((t) => t.name === "deletion_apply"),
+    artifact: tools.some((t) => t.name === "artifact_get"),
+    local: tenant.local === true,
+  };
+}
+
+/**
  * What the text of a decision refused for needing the user in person says besides the error
  * (05-surfaces §7 `insufficient_scope`): the item and the decision, the item's type, and in server
  * mode the address of its confirmation page, for the item as it is now (looked up, not read: nothing
@@ -305,15 +323,15 @@ async function call(
     called = params;
     // Within the result budget (05 §3): a read is kept to what fits, and recorded so.
     const budget = budgetFor(tool.name, BUDGET, operation);
-    const run = async (body: Record<string, unknown>) =>
+    const run = async (body: Record<string, unknown>, op: Operation = operation) =>
       (await runOperation({
         tenant,
         cursors: ctx.cursors,
-        operation,
+        operation: op,
         call: kernelCall({
           principal,
           tenant,
-          operation,
+          operation: op,
           body,
           ...(typeof task === "string" ? { task } : {}),
           ...(typeof idempotencyKey === "string" ? { idempotencyKey } : {}),
@@ -331,7 +349,23 @@ async function call(
           effect = e;
         },
         ...(ctx.confirmUrl !== undefined ? { confirmUrl: ctx.confirmUrl } : {}),
+        ...(op === operation && contract.extras !== undefined ? { extras: contract.extras } : {}),
       })) as Record<string, unknown>;
+    // A Spec string shown in part over MCP is not taken back cut (05 §3 «Writing such a value
+    // back»): the change is held to the Spec of the revision it is made on.
+    if (tool.name === "artifact_update") {
+      const cut = await cutBack(params, (rev) =>
+        run({ artifact: params["artifact"], rev }, "artifact.get"),
+      );
+      if (cut !== undefined) {
+        throw new ContractError("partially_shown", "a string of the Spec was shown in part", {
+          param: cut.param,
+          path: cut.path,
+          length: cut.length,
+          shown: SHOWN_CHARS,
+        } as never);
+      }
+    }
     outcome = { result: budget.finish(plain(await run(params))) };
   } catch (e) {
     // Made once more by the use, when this call is the request's only one (no other call of it
@@ -386,14 +420,47 @@ async function call(
     content: [
       {
         type: "text",
-        text: renderResult(tool.name, outcome.result, new Date(ctx.now()), {
-          scoped: principal.visibility.kind === "scoped",
-          schema: toolsFor(principal, whereOf(tenant)).some((t) => t.scope === "saveslot.schema"),
-          delete: toolsFor(principal, whereOf(tenant)).some((t) => t.name === "deletion_apply"),
-        }),
+        text: renderResult(
+          tool.name,
+          outcome.result,
+          new Date(ctx.now()),
+          renderForOf(principal, tenant),
+        ),
       },
     ],
   };
+}
+
+/**
+ * Whether an artifact_update hands back a string of the Spec as MCP showed it in part: the Spec of
+ * its `base_rev`'s revision read (`get`); none told when that revision is not there (`not_found`,
+ * `artifact_outdated`), which the update itself then answers; any other refusal of the read is
+ * the call's.
+ */
+export async function cutBack(
+  params: Readonly<Record<string, unknown>>,
+  get: (rev: number) => Promise<Record<string, unknown>>,
+): Promise<ReturnType<typeof handedBackCut>> {
+  const m = /^([1-9][0-9]{0,15})\.(0|[1-9][0-9]{0,8})$/.exec(String(params["base_rev"] ?? ""));
+  if (m === null) return undefined;
+  const change = Array.isArray(params["patch"])
+    ? { patch: params["patch"] as readonly unknown[] }
+    : params["spec"] !== undefined
+      ? { spec: params["spec"] }
+      : undefined;
+  if (change === undefined) return undefined;
+  let base: unknown;
+  try {
+    base = (await get(Number(m[1])))["spec"];
+  } catch (e) {
+    // The base not there, or not that revision: the update answers it the same. Any other
+    // refusal (a transient `unavailable` among them) is the update's too, never a check skipped.
+    if (e instanceof ContractError && (e.code === "not_found" || e.code === "artifact_outdated")) {
+      return undefined;
+    }
+    throw e;
+  }
+  return handedBackCut(base, change);
 }
 
 /** An error's parameter as the tool names it, when the operation named it by its own. */

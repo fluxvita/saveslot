@@ -39,8 +39,11 @@
 // (health `failed`, every other request 503) and `failed` resolves: its host exits for the process
 // manager to start it again, which takes the lock anew.
 
+import { access, realpath } from "node:fs/promises";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   type Api,
   type ApiContext,
@@ -53,11 +56,17 @@ import {
   handleApi,
   handleMcp,
   handleOAuth,
+  hashedFiles,
   originGuard,
   PREFLIGHT_HEADERS,
   sendError,
+  serveWebFile,
+  VIEWER_API_HEADERS,
+  VIEWER_HEADERS,
+  WEB_LOGIN_PATH,
 } from "@fluxvita/saveslot-server";
 import {
+  APP_SCHEMA,
   CallRecorder,
   type CellIdentity,
   CLIENT_PATH,
@@ -74,6 +83,7 @@ import {
   controlImportHolders,
   controlResidueLock,
   DCR_KEY_PURPOSE,
+  DEFAULT_APP_ROLE,
   type DiscardDatabase,
   type FingerprintDifference,
   fingerprintOf,
@@ -85,11 +95,15 @@ import {
   normalizeAddress,
   type OAuthDeps,
   type OAuthStore,
+  type Operation,
   openControlPlane,
   openOAuthStore,
+  openWebSessions,
   REQUEST_ID_HEADER,
+  REQUESTS_CLEANUP_MS,
   ResidueRunner,
   raiseServerGeneration,
+  refuseUnknownFormats,
   rememberRequestId,
   requestIdOf,
   requestSource,
@@ -98,6 +112,7 @@ import {
   serverGeneration,
   serverUserCaller,
   stagingDiscarder,
+  sweepWebSessions,
   TableFormatError,
   type TableFormatOverrides,
   type TableGroup,
@@ -110,6 +125,8 @@ import {
   trustedProxies,
   type UserId,
   upgradeTables,
+  WEB_CSRF_PURPOSE,
+  type WebSessions,
 } from "@fluxvita/saveslot-service";
 import {
   type ControlDatabase,
@@ -194,6 +211,51 @@ export class ServerStartRefused extends Error {
     );
     this.set = set;
     this.reason = reason;
+  }
+}
+
+/**
+ * The control database has a group of tables this version does not know (02-architecture §8): the
+ * group, and the version that added it when the group recorded one.
+ */
+/**
+ * The service origin's paths (13-web-viewer/01-origins §1): never served on the viewer origin, and
+ * never taken there for a client-side route.
+ */
+const SERVICE_ONLY = /^\/(?:v1|mcp|oauth|account|\.well-known)(?:\/|$)/;
+
+/** The web viewer is on, and its built files are not where they are looked for. */
+export class WebFilesMissing extends Error {
+  override readonly name = "WebFilesMissing";
+  readonly dir: string;
+  constructor(dir: string) {
+    super(`the web viewer's files are not in ${dir}`);
+    this.dir = dir;
+  }
+}
+
+/**
+ * Whether a request's `Host`, as it came (01-origins §1: `X-Forwarded-Host` is never read), is
+ * the host of `origin`, its scheme's default port left out as a browser leaves it.
+ */
+function hostIs(host: string | undefined, origin: string): boolean {
+  if (host === undefined || host === "" || /[/\\@?#\s]/.test(host)) return false;
+  try {
+    const want = new URL(origin);
+    return new URL(`${want.protocol}//${host}`).host === want.host;
+  } catch {
+    return false;
+  }
+}
+
+export class UnknownTableGroup extends Error {
+  override readonly name = "UnknownTableGroup";
+  readonly group: string;
+  readonly since: string | undefined;
+  constructor(group: string, since: string | undefined) {
+    super(`the control database has the ${group} tables, which this version does not know`);
+    this.group = group;
+    this.since = since;
   }
 }
 
@@ -327,6 +389,8 @@ export interface RunServerOptions {
     readonly sweepMs?: number;
     /** How often the due-time scan runs (DUE_SCAN_MS otherwise). */
     readonly dueScanMs?: number;
+    /** How often the tenants open are cleaned of expired idempotency records (REQUESTS_CLEANUP_MS otherwise). */
+    readonly requestsCleanupMs?: number;
     readonly onSweep?: () => void;
     readonly drainMs?: number;
     readonly timeoutMs?: number;
@@ -341,9 +405,16 @@ export interface RunServerOptions {
     readonly reconnectMs?: number;
     /** How long a start waits for the server lock (SHARED_WAIT_MS otherwise). */
     readonly sharedWaitMs?: number;
+    /** The operations a web session may call (`WEB_OPERATIONS` otherwise). */
+    readonly webOperations?: ReadonlySet<Operation>;
   };
   /** Tests only: the client documents' fetcher (the network's otherwise). */
   readonly fetchClient?: OAuthDeps["fetchClient"];
+  /**
+   * The web viewer's built files (13-web-viewer/01-origins §2): a directory holding `index.html`.
+   * Absent: the `web` directory beside this module, where the release puts them.
+   */
+  readonly webFiles?: string;
 }
 
 /**
@@ -462,6 +533,9 @@ export interface RunningServer {
  */
 export async function runServer(o: RunServerOptions): Promise<RunningServer> {
   const { config } = o;
+  // The application-layer role (06-cli §4.1 `SAVESLOT_APP_ROLE`), taken once: the pool, a
+  // request's caller and the confirmation page's user caller are served its storage as one role.
+  const appRole = config.appRole ?? DEFAULT_APP_ROLE;
   const now = o.now ?? (() => new Date().toISOString());
   const log = o.log ?? (() => {});
   /** A request line (02-architecture §9 «服务日志»): its kind, version and time added. */
@@ -479,6 +553,20 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
   const knownApps = await readKnownApps(config);
   // The provider of linked tables, its key read before anything is opened.
   const linked = await readLinkedProvider(config);
+  // The viewer's built files, when it is on: looked for before anything is opened or written, so
+  // that a build without them is refused with nothing changed.
+  let webRoot: string | undefined;
+  if (config.web !== undefined) {
+    const dir = o.webFiles ?? join(dirname(fileURLToPath(import.meta.url)), "web");
+    try {
+      webRoot = await realpath(dir);
+      await access(join(webRoot, "index.html"));
+    } catch {
+      throw new WebFilesMissing(dir);
+    }
+  }
+  const webHashed: ReadonlySet<string> =
+    webRoot === undefined ? new Set() : await hashedFiles(webRoot);
   const openControl = o.openControl ?? ((at) => openControlDatabase(at.cell, at.database));
   // One object every part holds, over whichever connection is current (02-architecture §7
   // «控制面库断开»).
@@ -636,6 +724,17 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     // alone, before anything is upgraded or recorded, so that a process whose connection broke
     // meanwhile gives up even if this start fails after changing something; read when it is had
     // shared. Kept, to be compared once connected again after a break.
+    // A group or a format this version does not know: refused before anything is written, the
+    // generation included (02-architecture §8 "nothing changed").
+    const formats = tableFormats(o.testing?.tableFormats);
+    try {
+      await refuseUnknownFormats(db, inOrder(formats));
+    } catch (e) {
+      if (!(e instanceof TableFormatError)) throw e;
+      throw e.code === "unknown_table_group"
+        ? new UnknownTableGroup(e.group ?? "", e.since)
+        : new ServerStartRefused(e.tables, "format");
+    }
     if (alone) generation = await raiseServerGeneration(db);
     // The lock lives on this connection: a host that crashes or loses the network is found gone,
     // and its shared hold released, within about a minute rather than the default two hours, so
@@ -658,7 +757,6 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     // Every group of the control database's tables made, upgraded only alone, each step in the
     // server's log (02-architecture §8; 06-cli §4.1 `server start`); then every group checked
     // before any is opened: an older one with others running refuses the start, nothing changed.
-    const formats = tableFormats(o.testing?.tableFormats);
     try {
       if (alone) {
         await upgradeTables(db, inOrder(formats), {
@@ -676,6 +774,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         });
         throw new ControlUpgradeFailed(e.tables, e.step ?? "", e.sqlState);
       }
+      if (e.code === "unknown_table_group") throw new UnknownTableGroup(e.group ?? "", e.since);
       // Older, and other processes run: upgraded only with every process stopped.
       if (e.code.endsWith("_format_old")) throw new ControlUpgradeNeedsAlone(e.tables);
       throw new ServerStartRefused(e.tables, "format");
@@ -692,6 +791,23 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         throw e;
       },
     );
+    // An Artifact's `link` (13-web-viewer/01-origins §2): the deployment's own template, else the
+    // viewer origin's address when the viewer is on; neither, none.
+    const artifactLink: ((id: string) => string) | undefined =
+      config.artifactUrl !== undefined
+        ? (id) => (config.artifactUrl as string).replace("{id}", id)
+        : config.web !== undefined
+          ? (id) => `${(config.web as { origin: string }).origin}/artifacts/${id}`
+          : undefined;
+    // The web viewer's sessions, when it is turned on: its tables made by `server init`.
+    const web: WebSessions | undefined =
+      config.web === undefined
+        ? undefined
+        : await openWebSessions(db, { format: formats.web }).catch((e: unknown) => {
+            if ((e as { code?: unknown }).code === "web_not_initialized")
+              throw new ServerStartRefused("web", "not_initialized");
+            throw e;
+          });
     // A tenant's storage format upgraded when it is first opened (02-architecture §8): logged.
     const cellStorage = o.backend ?? cellBackend(config, warn, o.testing?.formatUpgrade);
     // The residue clean-up's grants on the cell's instance, checked once at start on its
@@ -742,6 +858,10 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         : {}),
       handleKeyIds: cursors.keyIds(),
       cell,
+      appRole,
+      ...(config.web !== undefined ? { webOrigin: config.web.origin } : {}),
+      ...(config.artifactUrl !== undefined ? { artifactUrl: config.artifactUrl } : {}),
+      ...(config.web?.helpUrl !== undefined ? { webHelpUrl: config.web.helpUrl } : {}),
     });
     // Alone, they are recorded, a change logged (every other process was stopped for it); shared,
     // a change is refused, and so is a deployment with none recorded.
@@ -787,6 +907,41 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       },
       // A seal no import accounts for, lifted on opening (02-architecture §8 «跨进程的占有»).
       onSealLifted: (tenant) => warn("tenant_seal_lifted", { tenant }),
+      // Its application-layer storage made, with its layers; or one of the first layer that could
+      // have two (02-architecture §8 «Application-layer storage», §9 `app_storage_layer`).
+      appRole,
+      // Its application-layer storage could not be opened: the tenant serves the kernel; only the
+      // operations that use the storage are refused (02-architecture §9 `app_storage_unavailable`).
+      onAppStorageUnavailable: (tenant, why) =>
+        warn("app_storage_unavailable", {
+          tenant,
+          reason: why.reason,
+          ...(why.sqlState !== undefined ? { sqlstate: why.sqlState } : {}),
+        }),
+      // An Artifact the register has as deleted, found in the tenant's storage and deleted again
+      // (12-artifacts/04-lifecycle §2: the database replaced by an earlier one unnoticed).
+      onArtifactDeletedAgain: (tenant, artifact) =>
+        warn("artifact_deleted_again", { tenant, artifact }),
+      // The error's code, or its name when it has none (02-architecture §9), as local mode logs it.
+      onRequestsCleanupFailed: (tenant, e) => {
+        const code = (e as { code?: unknown } | null)?.code;
+        warn("artifact_requests_cleanup_failed", {
+          tenant,
+          code: typeof code === "string" ? code : e instanceof Error ? e.name : "unknown",
+        });
+      },
+      onAppStorage: (tenant, app) =>
+        warn("app_storage_layer", {
+          tenant,
+          layers: String(app.layers.layers),
+          ...(app.layers.layers === 1 ? { why: app.layers.why } : {}),
+          ...(app.could !== undefined
+            ? {
+                could: String(app.could),
+                message: `to give it two layers, make the schema ${APP_SCHEMA} and its tables owned by ${appRole}`,
+              }
+            : {}),
+        }),
       control,
       backend,
       idleMs: o.idleMs ?? config.tenants.idleSeconds * 1000,
@@ -908,7 +1063,33 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         now,
         warn,
         ...(linked !== undefined ? { linked } : {}),
+        appRole,
+        ...(web !== undefined ? { web } : {}),
+        ...(artifactLink !== undefined ? { artifactLink } : {}),
+        ...(config.hiddenSkills !== undefined ? { hiddenSkills: config.hiddenSkills } : {}),
       }),
+      ...(web !== undefined && config.web !== undefined
+        ? {
+            // The web viewer's `/web/…` (13-web-viewer/02-sessions §3): the session's cookie and
+            // CSRF token, the login entry on this service's origin.
+            web: {
+              origin: config.web.origin,
+              login: `${config.publicUrl}${WEB_LOGIN_PATH}`,
+              sessions: web,
+              identity,
+              csrf: cursors.derive(WEB_CSRF_PURPOSE),
+              ...(config.web.helpUrl !== undefined ? { helpUrl: config.web.helpUrl } : {}),
+              ...(o.testing?.webOperations !== undefined
+                ? { operations: o.testing.webOperations }
+                : {}),
+            },
+            // `saveslot open` (05-surfaces §15): the viewer origin and the path, no code; the
+            // login is done in the browser.
+            webOpen: ((origin: string) => async (path: string) => ({ url: `${origin}${path}` }))(
+              config.web.origin,
+            ),
+          }
+        : {}),
       resourceMetadata: `${config.publicUrl}/.well-known/oauth-protected-resource`,
       ...(config.setupUrl !== undefined ? { setupUrl: config.setupUrl } : {}),
       ...(callRecords !== undefined ? { callRecords } : {}),
@@ -1024,6 +1205,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       res.on("close", () => inFlight.delete(res));
       void (async () => {
         const path = new URL(req.url ?? "/", "http://local").pathname;
+        const webPath = path === "/web" || path.startsWith("/web/");
         if (req.method === "GET" && (path === "/health" || path === "/ready")) {
           const body = JSON.stringify({
             state,
@@ -1040,8 +1222,43 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           res.end(body);
           return;
         }
+        // With the viewer on, the two origins told apart by `Host` as the request has it, never by
+        // `X-Forwarded-Host` (13-web-viewer/01-origins §1); a request for neither is misdirected
+        // (421). With it off, `Host` is not looked at, as before.
+        // The probes answer whatever the host, whatever the method that reached them.
+        const probe = path === "/health" || path === "/ready";
+        const side =
+          config.web === undefined || probe
+            ? undefined
+            : hostIs(req.headers.host, config.web.origin)
+              ? "viewer"
+              : hostIs(req.headers.host, config.publicUrl)
+                ? "service"
+                : "neither";
+        // Two `Host` headers: which one names the origin is not for this service to guess, nor a
+        // proxy in front of it to decide otherwise (RFC 9112 §3.2): refused, the viewer on.
+        if (
+          config.web !== undefined &&
+          !probe &&
+          req.rawHeaders.filter((h, i) => i % 2 === 0 && h.toLowerCase() === "host").length > 1
+        ) {
+          res.writeHead(400, { "content-length": 0 });
+          res.end();
+          return;
+        }
+        if (side === "neither") {
+          const text = "Misdirected Request\n";
+          res.writeHead(421, {
+            "content-type": "text/plain; charset=utf-8",
+            "content-length": Buffer.byteLength(text),
+            "cache-control": "no-store",
+          });
+          res.end(text);
+          return;
+        }
         // Set first, so that every response on the path has them: writeHead adds its own to these.
-        const cors = crossOriginPath(path) ? corsHeaders(req, allowed) : {};
+        // Never on the viewer origin: it serves no cross-origin path (01-origins §1).
+        const cors = side !== "viewer" && crossOriginPath(path) ? corsHeaders(req, allowed) : {};
         for (const [k, v] of Object.entries(cors)) res.setHeader(k, v);
         const remote = requestSource({
           connection: req.socket.remoteAddress,
@@ -1062,7 +1279,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           // On /v1/ the contract's error (05-surfaces §13): starting, or stopping (closing, past
           // its drain, or the control database lost, after which the server stops); elsewhere a
           // bare 503.
-          if (path.startsWith("/v1/")) {
+          if (path.startsWith("/v1/") && side !== "viewer") {
             sendError(
               req,
               res,
@@ -1078,6 +1295,41 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
             return;
           }
           res.writeHead(503, { "content-length": 0, "retry-after": "1" });
+          res.end();
+          return;
+        }
+        // The viewer origin serves its files and `/web/…` only (01-origins §1, §3); the service
+        // origin serves no `/web/…`.
+        if (side === "viewer" && webRoot !== undefined) {
+          if (webPath) {
+            for (const [k, v] of Object.entries({ ...VIEWER_HEADERS, ...VIEWER_API_HEADERS }))
+              res.setHeader(k, v);
+            if (handleApi(api, req, res)) return;
+          }
+          // The service origin's own paths are not the viewer's routes: 404, never its entry page.
+          if (SERVICE_ONLY.test(path) || identity.paths.has(path)) {
+            for (const [k, v] of Object.entries(VIEWER_HEADERS)) res.setHeader(k, v);
+            res.writeHead(404, { "content-length": 0 });
+            res.end();
+            return;
+          }
+          await serveWebFile(req, res, webRoot, path, webHashed);
+          return;
+        }
+        // `/web/…` on the service origin: not the viewer origin, so misdirected (02-sessions §5).
+        // With the viewer off, there is no `/web/…` at all: 404, as before it existed.
+        if (webPath) {
+          if (side === "service") {
+            const text = "Misdirected Request\n";
+            res.writeHead(421, {
+              "content-type": "text/plain; charset=utf-8",
+              "content-length": Buffer.byteLength(text),
+              "cache-control": "no-store",
+            });
+            res.end(text);
+            return;
+          }
+          res.writeHead(404, { "content-length": 0 });
           res.end();
           return;
         }
@@ -1114,6 +1366,9 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           warn,
           ...(config.setupUrl !== undefined ? { setupUrl: config.setupUrl } : {}),
           ...(knownApps !== undefined ? { knownApps } : {}),
+          ...(web !== undefined && config.web !== undefined
+            ? { web: { origin: config.web.origin, sessions: web } }
+            : {}),
           confirmations,
           userCaller: (tenant: TenantId, user: UserId) =>
             serverUserCaller({
@@ -1123,6 +1378,9 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
               tenant,
               user,
               ...(linked !== undefined ? { linked } : {}),
+              appRole,
+              ...(artifactLink !== undefined ? { artifactLink } : {}),
+              ...(config.hiddenSkills !== undefined ? { hiddenSkills: config.hiddenSkills } : {}),
             }),
           cursors,
           windows,
@@ -1160,6 +1418,10 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       oauth.sweep(now()).catch((e: unknown) => {
         warn("oauth_sweep_failed", { error: (e as Error)?.name ?? "unknown" });
       });
+      // The viewer's expired codes and sessions, when the web tables are there.
+      sweepWebSessions(db, now()).catch((e: unknown) => {
+        warn("web_sweep_failed", { error: (e as Error)?.name ?? "unknown" });
+      });
     }, o.testing?.sweepMs ?? SWEEP_MS);
     sweep.unref();
     // The deletions that fell due across the tenants (02-architecture «后台任务»: the scheduler opens
@@ -1181,6 +1443,17 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         });
     }, o.testing?.dueScanMs ?? DUE_SCAN_MS);
     dueScan.unref();
+    // The expired Artifact idempotency records of the tenants open (02-architecture §8
+    // «Application-layer storage»): a closed tenant is cleaned up when it is opened again.
+    let cleaningRequests = false;
+    const requestsCleanup = setInterval(() => {
+      if (cleaningRequests || !serving || pool === undefined) return;
+      cleaningRequests = true;
+      void pool.cleanUpArtifactRequests(now()).finally(() => {
+        cleaningRequests = false;
+      });
+    }, o.testing?.requestsCleanupMs ?? REQUESTS_CLEANUP_MS);
+    requestsCleanup.unref();
     const at = server.address() as AddressInfo;
     const lent = pool;
     if (!lost && !broken) {
@@ -1243,6 +1516,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       for (const a of imports) a.abort();
       clearInterval(sweep);
       clearInterval(dueScan);
+      clearInterval(requestsCleanup);
       // The step of a clean-up running finishes; none starts and no retry waits.
       residue?.stop();
       const ended = new Promise<void>((resolve, reject) => {

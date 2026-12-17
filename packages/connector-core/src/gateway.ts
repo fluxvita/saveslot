@@ -17,6 +17,7 @@
 // nothing else. Each such draft moves the layout's version on by one; records kept before read a new
 // field as absent, and subscriptions do not change.
 
+import { aliasesKeepRules, foldAscii } from "./aliases.ts";
 import { eventTime, isTimeZone, toTimestamp } from "./event-time.ts";
 import {
   type Context,
@@ -489,6 +490,20 @@ function grow(before: TableDocument, t: Record<string, unknown>, path: string): 
     }
     added.push(field);
   }
+  // An added field's aliases against all the table's names, and its name against the aliases the
+  // table's fields have: as when the table is declared (`checkTable`).
+  const names = new Set([...had, ...added].map((f) => foldAscii(f.name)));
+  const aliased = new Set(
+    had
+      .flatMap((f) => (Array.isArray(f["aliases"]) ? f["aliases"] : []))
+      .map((a) => (typeof a === "string" ? foldAscii(a) : "")),
+  );
+  for (const field of added) {
+    const at = `${path}/fields/${listed.indexOf(field)}`;
+    checkAliases(field["aliases"], names, `${at}/aliases`);
+    if (aliased.has(foldAscii(field.name)))
+      throw invalid(`${at}/name`, "a field name that is not another field's alias");
+  }
   for (const f of had) {
     if (!kept.has(f.name.toLowerCase())) {
       throw notInThisVersion(
@@ -529,6 +544,11 @@ function checkTable(t: unknown, path: string): TableDocument {
     throw invalid(`${path}/fields`, "at least one field");
   const names = new Set<string>();
   for (const [i, f] of fields.entries()) names.add(checkField(f, `${path}/fields/${i}`).name);
+  // A field's aliases, which a linked table's field takes from it: checked here, when the table is
+  // declared, so that one cannot break resolving the table later.
+  const folded = new Set([...names].map(foldAscii));
+  for (const [i, f] of fields.entries())
+    checkAliases((f as Record<string, unknown>)["aliases"], folded, `${path}/fields/${i}/aliases`);
   checkLabels(t["labels"], `${path}/labels`);
   const key = t["external_key"];
   // Records are kept as a mirror of the source's: each needs the ID the source gives it.
@@ -548,6 +568,15 @@ function checkTable(t: unknown, path: string): TableDocument {
     );
   }
   return t as unknown as TableDocument;
+}
+
+/**
+ * A field's aliases, when given, under a schema field's rules (`aliasesKeepRules`): checked when
+ * its table is declared or the field added, so that one cannot break resolving the table later.
+ */
+function checkAliases(aliases: unknown, names: ReadonlySet<string>, param: string): void {
+  if (!aliasesKeepRules(aliases, names))
+    throw invalid(param, "at most 8 aliases, each a name for people (07 «Aliases»)");
 }
 
 /** Labels, when given: names by language tag, each 1–MAX_LABEL characters. */

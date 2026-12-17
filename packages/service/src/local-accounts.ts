@@ -31,6 +31,7 @@ import {
 } from "./local-passwords.ts";
 import { type ControlDb, isInstant, type ServerControlPlane } from "./server-control-plane.ts";
 import { createServerTenant, ServerTenantError } from "./server-tenant.ts";
+import { deleteWebCodes, deleteWebSessions } from "./web-sessions.ts";
 
 /** `control_meta.accounts_format`: the local accounts' tables. */
 export const ACCOUNTS_FORMAT = 1;
@@ -258,6 +259,10 @@ async function replacePassword(tx: Tx, user: UserId, hash: string, now: string):
     [user, hash, now],
   );
   await tx.query("DELETE FROM web_logins WHERE user_id = $1", [user]);
+  // The viewer's codes, then its sessions, as a sign-out deletes them (./web-sessions.ts): there
+  // whenever the group is, the viewer on or not.
+  await deleteWebCodes(tx, user, { all: true });
+  await deleteWebSessions(tx, user, { all: true });
   await tx.query(
     `DELETE FROM credentials
        WHERE kind = 'session' AND principal = $1

@@ -10,7 +10,12 @@ import type { Principal } from "./auth.ts";
 import { ContractError } from "./contract-error.ts";
 import type { ControlPlane } from "./control-plane.ts";
 import type { CheckCredential } from "./server-auth.ts";
-import { type AccountStates, type AuthenticateServer, serverCallers } from "./server-callers.ts";
+import {
+  type AccountStates,
+  type AuthenticateServer,
+  serverCallers,
+  serverUserCaller,
+} from "./server-callers.ts";
 import { type OpenTenant, type TenantPool, TenantPoolError } from "./tenant-pool.ts";
 
 const TENANT = `tn_${"8".repeat(26)}` as const;
@@ -24,6 +29,8 @@ const principal: Principal = {
 const control = {} as ControlPlane;
 const identity: AccountStates = { userState: async () => "active" };
 const checkCredential: CheckCredential = async () => "ok";
+/** The application-layer role a deployment configures (06-cli §4.1 `SAVESLOT_APP_ROLE`). */
+const ROLE = "saveslot_app_staging";
 
 /** A pool that lends a stand-in tenant and counts the uses in progress. */
 function pool() {
@@ -49,6 +56,7 @@ describe("the server mode's callers", () => {
     const { p } = pool();
     const callers = serverCallers({
       control,
+      appRole: ROLE,
       pool: p,
       identity,
       checkCredential,
@@ -79,6 +87,7 @@ describe("the server mode's callers", () => {
       const { p, lent } = pool();
       const callers = serverCallers({
         control,
+        appRole: ROLE,
         pool: p,
         identity,
         now: () => "2026-11-21T08:00:00.000Z",
@@ -93,6 +102,7 @@ describe("the server mode's callers", () => {
     const { p, lent, open } = pool();
     const callers = serverCallers({
       control,
+      appRole: ROLE,
       pool: p,
       identity,
       now: () => "2026-11-21T08:00:00.000Z",
@@ -142,6 +152,7 @@ describe("the server mode's callers", () => {
       const { p } = pool();
       const callers = serverCallers({
         control,
+        appRole: ROLE,
         pool: p,
         identity,
         now: () => "2026-11-21T08:00:00.000Z",
@@ -173,6 +184,7 @@ describe("the server mode's callers", () => {
       };
       const atAuth = serverCallers({
         control,
+        appRole: ROLE,
         pool: pool().p,
         identity,
         now: () => "2026-11-21T08:00:00.000Z",
@@ -185,6 +197,7 @@ describe("the server mode's callers", () => {
       });
       const atUse = serverCallers({
         control,
+        appRole: ROLE,
         pool: { use: refused } as unknown as TenantPool,
         identity,
         now: () => "2026-11-21T08:00:00.000Z",
@@ -207,6 +220,7 @@ describe("the server mode's callers", () => {
       const refused = new TenantPoolError(code, "broken");
       const callers = serverCallers({
         control,
+        appRole: ROLE,
         pool: p,
         identity,
         now: () => "2026-11-21T08:00:00.000Z",
@@ -226,6 +240,7 @@ describe("the server mode's callers", () => {
     } as unknown as TenantPool;
     const callers = serverCallers({
       control,
+      appRole: ROLE,
       pool: p,
       identity,
       now: () => "2026-11-21T08:00:00.000Z",
@@ -237,5 +252,40 @@ describe("the server mode's callers", () => {
       code: "unavailable",
       reason: "importing",
     });
+  });
+
+  it("the application-layer role given is the one every use is served, the request's caller's and the confirmation page's user's alike", async () => {
+    const USER = `u_${"3".repeat(26)}`;
+    // A tenant whose store gives the user's row, active: the user caller checks it first.
+    const lending = {
+      use: async <T>(tenant: string, fn: (t: OpenTenant) => Promise<T>): Promise<T> =>
+        fn({
+          tenant,
+          store: {
+            tenant,
+            read: async (f: (tx: unknown) => Promise<unknown>) =>
+              f({ query: async () => ({ rows: [{ kind: "user", state: "active" }] }) }),
+          },
+        } as unknown as OpenTenant),
+    } as unknown as TenantPool;
+    const callers = serverCallers({
+      control,
+      appRole: ROLE,
+      pool: lending,
+      identity,
+      now: () => "2026-11-21T08:00:00.000Z",
+      authenticate: async () => ({ tenant: TENANT, principal, release: () => {} }),
+    });
+    const caller = await callers.resolve("Bearer t");
+    if (!("principal" in caller)) throw new Error(caller.reason);
+    expect(await caller.use(async (t) => t.artifacts?.role)).toBe(ROLE);
+    const user = serverUserCaller({
+      control,
+      appRole: ROLE,
+      pool: lending,
+      tenant: TENANT,
+      user: USER as never,
+    });
+    expect(await user.use(async (t) => t.artifacts?.role)).toBe(ROLE);
   });
 });

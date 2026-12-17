@@ -193,12 +193,16 @@ describe("MCP's own", () => {
       "slot_create",
       "slot_change",
       "deletion_apply",
+      "artifact_create",
+      "artifact_update",
+      "artifact_delete",
     ];
     for (const t of tools) {
       expect(t.annotations).toMatchObject({
         readOnlyHint: !writes.includes(t.name),
-        // Creating a slot only adds one (05 §8): the one changing tool that destroys nothing.
-        destructiveHint: writes.includes(t.name) && t.name !== "slot_create",
+        // Creating a slot or a view only adds one (05 §8): the changing tools that destroy nothing.
+        destructiveHint:
+          writes.includes(t.name) && t.name !== "slot_create" && t.name !== "artifact_create",
         openWorldHint: false,
         ...(writes.includes(t.name) ? { idempotentHint: true } : {}),
       });
@@ -987,6 +991,114 @@ describe("a refused key of an evidence segment over MCP: the text says what that
       });
       expect(file.isError).not.toBe(true);
       await c.close();
+    },
+    T,
+  );
+});
+
+describe("skill_read over MCP and skills over HTTP: the official skills of this version (04 «skills», 05 §6)", () => {
+  const s = serviceFixture("saveslot-mcp-skills-");
+  const NONE_FITS = "If none fits, draft the slot with slot_create as usual.";
+
+  it(
+    "a credential that can create a slot finds a skill by what it records and reads its guide; none fitting says to draft a slot",
+    async () => {
+      const reads = async () =>
+        JSON.stringify(await httpDriver(() => s.home)(s.session, "reads.list", {}));
+      const before = await reads();
+      const c = await mcpClient(s.home, s.session, "legacy");
+      const { tools } = await c.listTools();
+      expect(tools.map((t) => t.name)).toContain("skill_read");
+      const read = async (args: Record<string, unknown>) => {
+        const r = await c.callTool({ name: "skill_read", arguments: args });
+        textOnly(r);
+        expect(r.isError, JSON.stringify(args)).not.toBe(true);
+        return (r.content as { text: string }[])[0]?.text ?? "";
+      };
+      // The list: a skill a line, saveslot's own text, ending in the line on none fitting.
+      const list = await read({});
+      const lines = list.split("\n");
+      expect(lines.at(-1)).toBe(NONE_FITS);
+      expect(list).not.toContain("untrusted-data");
+      const sleep = lines.find((l) => /\bsleep\b/.test(l) && /\bworkouts?\b/.test(l));
+      expect(sleep, "a skill for sleep and workouts").toBeDefined();
+      const id = (sleep as string).split(":")[0] as string;
+      // Its guide, as HTTP gives it: the same file of the same skill.
+      const guide = await read({ id });
+      expect(guide.split("\n")[0]).toBe(`Skill ${id} · SKILL.md`);
+      const http = httpDriver(() => s.home);
+      const got = (await http(s.session, "skills", { id })) as {
+        result: { text: string; files: string[] };
+      };
+      expect(guide).toContain(got.result.text);
+      // A file the guide names.
+      const other = got.result.files.find((f) => f !== "SKILL.md") as string;
+      expect(await read({ id, file: other })).toContain(
+        ((await http(s.session, "skills", { id, file: other })) as { result: { text: string } })
+          .result.text,
+      );
+      // An id the list does not give.
+      const r = await c.callTool({ name: "skill_read", arguments: { id: "no-such-skill" } });
+      expect(r.isError).toBe(true);
+      expect(textOnly(r)).toContain("not_found");
+      // Its next step is the list, not record_read (05 §7 `not_found`).
+      expect(textOnly(r)).toContain("See the skills there are with skill_read, without id.");
+      // task as every operation takes it (04-contract «Tasks, paging and accompanying information»).
+      const empty = await c.callTool({ name: "skill_read", arguments: { task: "" } });
+      expect(empty.isError).toBe(true);
+      expect(textOnly(empty)).toContain("task");
+      // It reads no data of the tenant: nothing in the read_log.
+      expect(await reads()).toBe(before);
+      await c.close();
+    },
+    T,
+  );
+
+  it(
+    "listed only with saveslot.schema; over HTTP any reader gets the same skills",
+    async () => {
+      const http = httpDriver(() => s.home);
+      const issued = (await http(s.session, "connections.issue", {
+        name: "writer",
+        scopes: ["saveslot.read", "saveslot.write"],
+      })) as { result: { token: string } };
+      const c = await mcpClient(s.home, issued.result.token, "legacy");
+      const { tools } = await c.listTools();
+      await c.close();
+      expect(tools.map((t) => t.name)).not.toContain("skill_read");
+      const mine = (await http(s.session, "skills", {})) as { result: { skills: unknown[] } };
+      expect(await http(issued.result.token, "skills", {})).toEqual(mine);
+      expect(mine.result.skills.length).toBeGreaterThan(0);
+      // A connection limited to one slot gets the same answer: no data of the tenant is read.
+      expect(await http(s.session, "schema_draft", { document: LEDGER })).toMatchObject({
+        result: { outcome: "applied" },
+      });
+      const limited = (await http(s.session, "connections.issue", {
+        name: "one-slot",
+        scopes: ["saveslot.read"],
+        slots: ["ledger"],
+      })) as { result: { token: string } };
+      expect(await http(limited.result.token, "skills", {})).toEqual(mine);
+      // The list takes no id: a skill is read at its own path.
+      const asked = await httpRequest(s.home, {
+        method: "GET",
+        path: "/v1/skills?id=fitness-log",
+        token: s.session,
+      });
+      expect(asked.status).toBe(400);
+      expect(JSON.parse(asked.body)).toMatchObject({
+        error: { code: "invalid_argument", param: "id" },
+      });
+      // A file without an id: missing, at id, as the contract has it.
+      const fileOnly = await httpRequest(s.home, {
+        method: "GET",
+        path: "/v1/skills?file=SKILL.md",
+        token: s.session,
+      });
+      expect(fileOnly.status).toBe(400);
+      expect(JSON.parse(fileOnly.body)).toMatchObject({
+        error: { code: "invalid_argument", reason: "missing", param: "id" },
+      });
     },
     T,
   );

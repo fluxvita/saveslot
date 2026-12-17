@@ -15,7 +15,13 @@
       "path": "../contract"
     },
     {
+      "path": "../artifact"
+    },
+    {
       "path": "../contract-core"
+    },
+    {
+      "path": "../skills"
     }
   ]
 }

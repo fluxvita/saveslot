@@ -365,6 +365,14 @@ export interface LogStep {
   /** A cancellation: events whose pending items it kept superseded (`kept_superseded`). */
   readonly keptSuperseded?: readonly Seq[];
   /**
+   * The same, by item (event, target), as the event format records `kept_superseded`. An item on a
+   * field group appears once for each field of the group the write gives.
+   */
+  readonly keptSupersededItems?: readonly {
+    readonly event: Seq;
+    readonly target: FieldId | "existence";
+  }[];
+  /**
    * A person's decision on items (a conflict resolution, a confirmation or rejection): the
    * (event, target) it recorded, as `<event>/<target>` (the items it decided, when judged).
    */

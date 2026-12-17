@@ -253,6 +253,43 @@ describe("start on a store of another storage format: what to do, said and logge
   }
 });
 
+describe("start, the deletion register holding an entry a newer release wrote", () => {
+  it(
+    "exit 5, the text for it, and the anchor left as it was (02-architecture §8)",
+    async () => {
+      const home = await freshHome();
+      // Run once, so that the anchor holds the tenant.
+      const quiet = { out: () => {}, err: () => {} };
+      expect(await start(home, quiet)).toBe(0);
+      expect(await stop(home, quiet)).toBe(0);
+      const path = join(home, "control", "anchor.json");
+      const anchor = JSON.parse(readFileSync(path, "utf8")) as {
+        tenants: Record<string, { deletions: unknown[] }>;
+      };
+      for (const t of Object.values(anchor.tenants)) {
+        t.deletions.push({
+          deletion: "pi_1",
+          kind: "slot",
+          state: "pending",
+          dueAt: "2026-12-08T10:00:00.000Z",
+          confirmedSeq: 2,
+          sources: [],
+          positions: [],
+          slot_id: "sl_1",
+        });
+      }
+      const text = JSON.stringify(anchor);
+      writeFileSync(path, text);
+      const c = capture();
+      expect(await start(home, c.io)).toBe(5);
+      expect(c.err).toEqual([TEXTS.startAnchorTooNew]);
+      expect(readFileSync(path, "utf8")).toBe(text);
+      await stop(home, { out: () => {}, err: () => {} }).catch(() => {});
+    },
+    T,
+  );
+});
+
 describe("start, asked to stop while it waits (a signal to setup)", () => {
   it(
     "no longer waits for the service: 1; one it started is said once, one running already is not",

@@ -1,0 +1,99 @@
+# @fluxvita/saveslot-web
+
+The web viewer: a browser application, built into static files and served by the saveslot service on an origin of its own, calling the service through `/web/…`. The mechanism (the two origins, web sessions, local access, response headers) is in [`docs/spec/13-web-viewer/`](../../docs/spec/13-web-viewer/README.md); Artifacts and their blocks in [`docs/spec/12-artifacts/`](../../docs/spec/12-artifacts/README.md). Pages and visual design are not in the specification.
+
+This package is private: the service will carry its built files (the npm entry package and the container image). For now it holds the skeleton: the build, a typed client of `/web/…`, a mock of the service for working on pages, and a placeholder page. The Artifact pages and the block renderer come next.
+
+## Run it
+
+From the repository root:
+
+```sh
+pnpm install
+pnpm --filter @fluxvita/saveslot-web dev
+```
+
+Then open the address Vite prints. The dev server answers `/web/…` from a mock (`src/mock/`), so no saveslot service is needed. `SAVESLOT_WEB_MOCK` picks what the mock plays: a mode and a state, separated by commas.
+
+| `SAVESLOT_WEB_MOCK` | What the page meets |
+|---|---|
+| (unset), `local` | Local mode: open `/#code=anything` to redeem a code as `saveslot open` would; the short-lived token is kept in memory, so a reload signs out. Three Artifacts: one that evaluates, one whose query fails (`broken`), one whose slot was removed (`source_removed`) |
+| `server` | Server mode, signed in: the session carries a CSRF token, and every non-GET request must send it |
+| `server,unauthenticated` | Server mode, signed out: `401` with `login`. "Sign in" goes through the whole sign-in (below): the mock plays the login entry `/oauth/web` and checks the `code_verifier` when the code is redeemed |
+| `unauthenticated` | Local mode, as above (a request without the token is `401` without `login`) |
+| `server,csrf_once` | The first non-GET request is refused with `csrf_mismatch`; the client reads the session again and sends it once more |
+| `code_used` | Redeeming a one-time code (`#code=…` in the address) answers `code_used` |
+
+For example `SAVESLOT_WEB_MOCK=server,csrf_once pnpm --filter @fluxvita/saveslot-web dev`. The mock keeps its state (codes issued, signed in or not) until the dev server restarts. The mock's Artifacts are in `src/mock/fixtures.ts`, typed by the contract's types: when the contract changes, a fixture that no longer fits fails the type check. Asking for the same Artifact's evaluation again with its `etag` answers `not_modified`.
+
+Once the service serves the viewer, the same pages run against it (`saveslot open` in local mode; `SAVESLOT_WEB` and `SAVESLOT_WEB_ORIGIN` in server mode).
+
+## Build
+
+```sh
+pnpm --filter @fluxvita/saveslot-web build
+```
+
+Writes `dist/`: `index.html` without a hash, the scripts and styles under `assets/` with a build hash (01-origins §3: the hashed files are cached for good, the entry page is not).
+
+## What a page must keep to
+
+- **The Content-Security-Policy** (01-origins §3) has `script-src 'self'` and `style-src 'self'`, with no `'unsafe-inline'` and no `eval`. No inline `<script>`, no `<style>` element, no `style` attribute and no `on…` attribute in the HTML, and no HTML string that carries them. Styles go in CSS files, or are set through the DOM (`element.style.…`, which is CSSOM and allowed); React's `style={…}` sets them that way. `src/dist.test.ts` builds the viewer and fails when a page has inline code.
+- **User content is plain text** (01-origins §4): names, values, an Artifact's title and text, query results. Render it as React text; never through `dangerouslySetInnerHTML`, `innerHTML` or a library option that takes HTML.
+- **No remote resources**: no web fonts, images, icons or scripts from elsewhere; everything is bundled.
+- **Trimmed by capability**: what to show is decided from `WebSession.mode` and `features` only (02-sessions §5), never by guessing the deployment.
+- **Dependencies**: this package may import `@fluxvita/saveslot-contract` (types) and `@fluxvita/saveslot-artifact` (the Spec's structure and checks), never the service layer or the kernel; `pnpm deps` enforces it.
+
+### Charts
+
+The block renderer draws charts with ECharts, added with the renderer. Under the policy above:
+
+- render to canvas or SVG; both set styles through the DOM, which the policy allows;
+- tooltips: ECharts' default HTML tooltip builds an HTML string with inline `style` attributes, which the policy refuses and which would also interpret user content as HTML. Use `tooltip.renderMode: "richText"`, or a formatter that builds DOM nodes with `textContent`;
+- themes and colours go through ECharts' options or CSS files, not inline `<style>`;
+- import only the chart types and components used (`echarts/core`), to keep the bundle small.
+
+## Signing in
+
+`src/boot.ts` runs once when the page loads, before React (which may run an effect twice):
+
+- **Local mode** (03-local-access §2): `saveslot open` opens the page with `#code=…`; the code is redeemed alone, once, and the short-lived token kept in memory.
+- **Server mode** (02-sessions §2.1): on a `401`, "Sign in" makes a `code_verifier`, keeps it and the path in this tab's `sessionStorage`, and goes to the login entry with its S256 digest (`src/signin.ts`). Back with `#code=…`, the code is redeemed with that verifier, once, and the page returns to the path kept.
+- A redemption is never retried, not even on `csrf_mismatch`: a second redemption voids the session the first one gave. When it fails, what was kept is dropped and the page offers to sign in again.
+
+## The calls
+
+`src/client.ts` is a typed client of `/web/…`. Each `/web` path is `/web` followed by the `/v1` path of the same operation, with the contract's parameters and results (02-sessions §3; [`05-surfaces`](../../docs/spec/05-surfaces.md) §14 "Endpoints"):
+
+| Call | Route | Contract types |
+|---|---|---|
+| `readSession`, `redeem`, `logout` | `GET`/`POST /web/session`, `POST /web/logout` | `WebSession` (`src/session.ts`, from 02-sessions §5) |
+| `listArtifacts` | `GET /web/artifacts` | `ArtifactListResult` |
+| `getArtifact` | `GET /web/artifacts/{id}` | `ArtifactGetResult` |
+| `evaluateArtifact` | `POST /web/artifacts/{id}/evaluate`, `If-None-Match` | `ArtifactEvaluateResult` (`not_modified` with a 200, never a 304) |
+| `artifactHealth` | `GET /web/artifacts/{id}/health` | `ArtifactHealthResult` |
+| `updateArtifact`, `restoreArtifact`, `deleteArtifact` | `PATCH`, `POST …/restore`, `DELETE` | `ArtifactWriteResult`, `ArtifactDeleteResult` |
+
+A refused call throws `WebError` with its status, `code` and `reason`; `csrf_mismatch` is retried once after reading the session again.
+
+### Settled, and what may change
+
+Settled: the Artifact specification (`12-artifacts/`: the Spec, the blocks, evaluation, the lifecycle); the contract's Artifact types (04-contract-types §10, `packages/contract/src/artifacts.ts`); the `/v1` routes of the Artifact operations (05-surfaces); `@fluxvita/saveslot-artifact`.
+
+May still change, while `13-web-viewer/` is under review: `WebSession`'s fields, the `/web` endpoints and their error codes and what a page does with them (02-sessions §5), local access (03-local-access), and the rule that a web session cannot change an Artifact's query part (`queries_need_agent`, with `queries_same` on revisions). Two points are decided but not in the spec yet:
+
+- **`POST /web/session` answers `{session, token?}`** in both modes: the session, and in local mode only the short-lived token, apart from `WebSession` (a credential does not travel with the description of the session; `GET /web/session` gives `WebSession` as it is). Settled; it goes into the spec with local access, and the client and the mock follow it now.
+- **`artifact.get`'s parameter values in its query string**: still open, to be settled with the HTTP surface of the Artifact operations. Until then the client passes parameters to `evaluateArtifact` only, in its request body.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `index.html`, `src/main.tsx` | The entry page and the application's mount |
+| `src/App.tsx` | The placeholder page: the session, the Artifacts, one Artifact's raw answer |
+| `src/client.ts`, `src/session.ts` | The client of `/web/…` and the `/web`-only types |
+| `src/mock/` | The mock of `/web/…` the dev server serves, and its fixtures |
+| `src/csp.ts` | The check of built pages for inline code |
+| `vite.config.ts` | The build and the dev server with the mock |
+
+Tests run with the repository's tests (`pnpm test`, or `pnpm exec vitest run packages/web` from the root).

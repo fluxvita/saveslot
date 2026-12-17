@@ -633,7 +633,9 @@ describe("redeeming a code", () => {
         NOW,
       );
       expect(r.access_token).toMatch(/^sls_/);
-      expect(r.scope).toBe("saveslot.read saveslot.write saveslot.schema saveslot.delete");
+      expect(r.scope).toBe(
+        "saveslot.read saveslot.write saveslot.schema saveslot.delete saveslot.artifact",
+      );
       const cred = await cp().credential(tokenHash(r.access_token));
       expect(cred).toMatchObject({ kind: "session", principal: USER, tenant: TENANT });
       expect(await store().grant(cred?.grant as string)).toMatchObject({
@@ -1443,7 +1445,7 @@ describe("voiding what a login issued", () => {
       const got = await control.write((tx) =>
         voidLoginGrants(tx, USER, { login: "A-l" }, later(1)),
       );
-      expect(got).toEqual({ grants: 1, credentials: 1 });
+      expect(got).toEqual({ grants: 1, credentials: 1, webSessions: 0 });
       const kept = ["g-b-l", "g-c-l", "g-o-l"];
       expect(await left("l")).toEqual({
         codes: ["c-b-l", "c-o-l"],
@@ -1463,7 +1465,7 @@ describe("voiding what a login issued", () => {
     async () => {
       await world("s");
       const got = await control.write((tx) => voidLoginGrants(tx, USER, { sid: "S2-s" }, later(1)));
-      expect(got).toEqual({ grants: 1, credentials: 1 });
+      expect(got).toEqual({ grants: 1, credentials: 1, webSessions: 0 });
       const kept = ["g-a-s", "g-c-s", "g-o-s"];
       expect(await left("s")).toEqual({
         codes: ["c-a-s", "c-o-s"],
@@ -1481,7 +1483,7 @@ describe("voiding what a login issued", () => {
     async () => {
       await world("u");
       const got = await control.write((tx) => voidLoginGrants(tx, USER, { all: true }, later(1)));
-      expect(got).toEqual({ grants: 2, credentials: 2 });
+      expect(got).toEqual({ grants: 2, credentials: 2, webSessions: 0 });
       const kept = ["g-c-u", "g-o-u"];
       expect(await left("u")).toEqual({
         codes: ["c-o-u"],
@@ -1493,7 +1495,7 @@ describe("voiding what a login issued", () => {
       // Again: nothing more to void.
       expect(
         await control.write((tx) => voidLoginGrants(tx, USER, { all: true }, later(2))),
-      ).toEqual({ grants: 0, credentials: 0 });
+      ).toEqual({ grants: 0, credentials: 0, webSessions: 0 });
     },
     T,
   );
@@ -1549,7 +1551,7 @@ describe.runIf(TEST_BACKEND === "postgres")("a code taken while its login signs 
         await taking;
         expect({ first, got: await voiding }).toEqual({
           first: "waiting",
-          got: { grants: 1, credentials: 0 },
+          got: { grants: 1, credentials: 0, webSessions: 0 },
         });
         expect((await store().grant("g-raced"))?.voidedAt).toBe(later(1));
       } finally {

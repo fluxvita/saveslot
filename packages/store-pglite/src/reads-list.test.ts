@@ -23,6 +23,8 @@ const T = 120_000;
 const TENANT = `tn_${"5".repeat(26)}`;
 const USER = `u_${"1".repeat(26)}`;
 const NOW = "2026-12-14T09:00:00.000Z";
+const ARTIFACT_A = "ar_0123456789ABCDEF";
+const ARTIFACT_B = "ar_FEDCBA9876543210";
 // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
 type Any = any;
 
@@ -141,6 +143,12 @@ beforeAll(async () => {
       // A linked table's read, with the rows its provider gave; a source read in full.
       ...(i % 11 === 7 ? { fetchedRows: 40 + (i % 5) } : {}),
       ...(i % 13 === 4 ? { source: `s_${String(i).padStart(26, "0")}` as never } : {}),
+      // Reads made for an Artifact: two Artifacts, some of them a trial run at saving.
+      ...(i % 7 === 2
+        ? { origin: { artifact: ARTIFACT_A, rev: (i % 3) + 1 } as never }
+        : i % 7 === 5
+          ? { origin: { artifact: ARTIFACT_B, rev: 0, trial: true } as never }
+          : {}),
       rows,
       // Table-level records: a table read past the threshold, with or without rows of another.
       coarse:
@@ -173,6 +181,9 @@ describe("reads.list a page at a time", () => {
     ["a table by its qualified name", () => ({ table: "ledger.expenses" })],
     ["a connection and a table", () => ({ connection: "phone", table: "weights" })],
     ["a table only in table-level records", () => ({ table: "receipts" })],
+    ["the Artifact a read was made for", () => ({ origin_artifact: ARTIFACT_A })],
+    ["an Artifact's trial runs", () => ({ origin_artifact: ARTIFACT_B })],
+    ["an Artifact and a connection", () => ({ origin_artifact: ARTIFACT_A, connection: "desk" })],
   ];
 
   it.each(filters)(

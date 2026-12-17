@@ -27,6 +27,7 @@
 | `saveslot_now()`、`saveslot_today()` | 可以 | 可以，规则因此归入依赖"今天"一类，读时计算 | 不可以 |
 | 拒绝时报什么 | `sql_rejected`（细分见「拒绝时报什么」） | `validation_failed`（`schema`），明细码 `rule_sql_rejected` / `nondeterministic_function` / `unit_inference_failed` / `cross_slot_ref` | `validation_failed`（`schema`），明细码 `rule_sql_rejected` / `nondeterministic_function` / `migrate_failed` |
 
+- **Artifact 的查询走 `sql` 的场合**：按名字保存，每次求值重新绑定，可见范围收窄到 Artifact 引用的 slot（[`../12-artifacts/03-evaluation.md`](../12-artifacts/03-evaluation.md) §2）。名字只按内核的目录解析，执行的文本由内核重新打印，所以解析不到租户库里的应用层 schema（[`../02-architecture.md`](../02-architecture.md) §8「应用层存储」）。
 - **白名单只有一份**，下面每张表都标出各项在哪些场合允许。`sql` 的结果不重放，但同样只收结果确定的项：读取记录与影响查询按"读到了哪些版本"对账，同一条查询在两个后端上应当读到同样的东西；白名单也只维护一份。
 - **只在 `sql` 里允许的**，是结果取决于行的先后次序的写法（`ORDER BY` 之后的 `LIMIT` / `OFFSET`、`DISTINCT ON`、`row_number()`、`lag()`、`ROWS` 帧……）。同一份数据，它们可能给出不同的结果，当一次调用的回答可以，当派生缓存不行。
 - **转换表达式最窄**：逐项求值，输入只有这一项的旧值（「schema 文档格式」「确定性转换怎么重放」）。不收表、子查询、聚合、窗口、参数与时刻。它独有的是从 `text` 转成数与布尔，会因值而失败：编译时的试跑、确认时对试跑之后新写入的重新求值、迁移中带旧 `sv` 的写入，三处都可能报 `migrate_failed`（见「拒绝时报什么」）。

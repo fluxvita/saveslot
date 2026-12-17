@@ -12,7 +12,7 @@ import type {
   Seq,
   SlotId,
 } from "@fluxvita/saveslot-contract-core";
-import { SELFCHECK_TASK } from "@fluxvita/saveslot-contract-core";
+import { SCHEMA_CHANGE_CONFIRM, SELFCHECK_TASK } from "@fluxvita/saveslot-contract-core";
 import { slotVersions } from "../apply/shapes.ts";
 import { FieldVisibilityNotImplemented, type Visibility, visibleTables } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
@@ -40,6 +40,12 @@ export interface SlotRow {
    * key is `apply`). A write is judged by the policy in effect when it is written.
    */
   readonly confirmsOthers: boolean;
+  /**
+   * The current policy's `user_session_only` holds a `schema_change` item's `confirm` (09 §5.4;
+   * decision record schema-change-confirm-by-user-session.md §3): only a user session confirms a
+   * schema change in this slot. Judged by the policy in effect at the `resolve`.
+   */
+  readonly schemaConfirmsByUser: boolean;
   readonly compiled: CompiledSchema;
 }
 
@@ -99,8 +105,75 @@ export async function readSlots(tx: ReadTx): Promise<SlotRow[]> {
         x.policy !== null &&
         (JSON.parse(x.policy) as { undo_revoke_others?: string }).undo_revoke_others ===
           "user_confirms",
+      schemaConfirmsByUser: x.policy !== null && schemaConfirmsByUser(JSON.parse(x.policy)),
       compiled: JSON.parse(x.body as string) as CompiledSchema,
     }));
+}
+
+/**
+ * Whether the `schema_change` item `item` takes away or changes what the user sees in the slot's
+ * structure, whether its tables were written or not (decision record
+ * schema-change-confirm-by-user-session.md §3, as revised): a change of its draft is `destructive`,
+ * or drops a table or a field, or changes a field's type; or the draft's definition, against the
+ * slot's current one, lacks a table, lacks a field (a base or linked table's by ID, a derived table's
+ * output column by name, as its fields are numbered by position), or gives a field another type. A
+ * derived table's rule losing an output column, and a linked table re-pointed to fewer fields, are
+ * covered so. What `user_session_only` leaves to the user: agents may add; removing and changing are
+ * the user's. Anything it cannot read counts as covered: the check fails closed.
+ */
+export async function schemaItemRemoves(tx: ReadTx, item: string): Promise<boolean> {
+  const r = await tx.query<{ slot: string; changes: string | null; compiled: string | null }>(
+    `SELECT p.slot_id AS slot, ch.body AS changes, c.body AS compiled
+     FROM pending_items p
+     JOIN ${READABLE_CONTENT} t ON t.path = 'target' AND t.body IS NOT NULL AND (t.body::jsonb ->> 'item') = p.id
+     JOIN log_events ie ON ie.seq = t.seq AND ie.type = 'item.created'
+     JOIN schema_versions v ON v.slot_id = p.slot_id AND v.draft_id = (t.body::jsonb ->> 'draft')
+     JOIN ${READABLE_CONTENT} ch ON ch.seq = v.compiled_seq AND ch.path = 'changes'
+     JOIN ${READABLE_CONTENT} c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     WHERE p.id = $1`,
+    [item],
+  );
+  const row = r.rows[0];
+  if (row === undefined || row.changes === null || row.compiled === null) return true;
+  const changes = JSON.parse(row.changes) as unknown;
+  if (!Array.isArray(changes)) return true;
+  if (
+    (changes as { destructive?: unknown; change?: unknown }[]).some(
+      (c) => c.destructive === true || TAKES_AWAY.has(String(c.change)),
+    )
+  )
+    return true;
+  const now = (await readSlots(tx)).find((s) => s.slot === row.slot)?.compiled;
+  const next = JSON.parse(row.compiled) as CompiledSchema;
+  if (now === undefined || !Array.isArray(next?.tables)) return true;
+  type Field = { readonly id?: string; readonly name?: string; readonly type?: string };
+  for (const was of now.tables) {
+    const is = next.tables.find((t) => t.id === was.id);
+    if (is === undefined) return true;
+    const key = (f: Field) => (was.kind === "derived" ? f.name : f.id);
+    const after = new Map(((is.fields ?? []) as readonly Field[]).map((f) => [key(f), f]));
+    for (const f of (was.fields ?? []) as readonly Field[]) {
+      const g = after.get(key(f));
+      if (g === undefined || g.type !== f.type) return true;
+    }
+  }
+  return false;
+}
+
+/** The change codes that take something away or change it, whatever `destructive` says. */
+const TAKES_AWAY: ReadonlySet<string> = new Set(["drop_table", "drop_field", "change_type"]);
+
+/** Whether a policy block's `user_session_only` holds a `schema_change` item's `confirm`. */
+export function schemaConfirmsByUser(policy: unknown): boolean {
+  const only = (policy as { user_session_only?: unknown } | null)?.user_session_only;
+  return (
+    Array.isArray(only) &&
+    only.some(
+      (e) =>
+        (e as { type?: unknown }).type === SCHEMA_CHANGE_CONFIRM.type &&
+        (e as { decision?: unknown }).decision === SCHEMA_CHANGE_CONFIRM.decision,
+    )
+  );
 }
 
 /** How `rowEvents` reads the log's blocks. */

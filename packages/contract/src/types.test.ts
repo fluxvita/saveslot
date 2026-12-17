@@ -325,7 +325,8 @@ type SpecErrorCode =
   | "not_in_this_version"
   | "unavailable"
   | "internal"
-  | "import_rejected";
+  | "import_rejected"
+  | "artifact_outdated";
 
 describe("contract types", () => {
   it.each([

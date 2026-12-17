@@ -473,6 +473,8 @@ export function failedStart(h: HealthBody): { readonly text: string; readonly co
       return { text: TEXTS.startFormatTooOld, code: 5 };
     case "format_too_new":
       return { text: TEXTS.startFormatTooNew, code: 5 };
+    case "anchor_too_new":
+      return { text: TEXTS.startAnchorTooNew, code: 5 };
     case "upgrade_failed":
       return {
         text:
@@ -563,7 +565,18 @@ async function lastFailure(
 export async function status(
   home: string,
   io: CommandIO,
-  o: { readonly now?: () => number } = {},
+  o: { readonly now?: () => number; readonly hints?: () => Promise<readonly string[]> } = {},
+): Promise<number> {
+  const code = await statusOf(home, io, o);
+  // What the CLI package adds (an installed skill older than this saveslot): said either way.
+  for (const l of (await o.hints?.().catch(() => [])) ?? []) io.out(l);
+  return code;
+}
+
+async function statusOf(
+  home: string,
+  io: CommandIO,
+  o: { readonly now?: () => number },
 ): Promise<number> {
   const socket = socketFile(home);
   const h = await health(socket);
@@ -771,7 +784,7 @@ export async function serviceCommand(
     case "stop":
       return stop(home, io);
     case "status":
-      return status(home, io);
+      return status(home, io, more.hints !== undefined ? { hints: more.hints } : {});
     case "config":
       return configCommand(home, positionals, io);
     case "mcp": {

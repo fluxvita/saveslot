@@ -51,6 +51,7 @@ describe("the server mode's configuration", () => {
       allowedOrigins: [],
       shutdown: { drainSeconds: 10, timeoutSeconds: 30 },
       tenants: { maxOpen: 50, idleSeconds: 300 },
+      appRole: "saveslot_app",
       tenantRequestsMax: 16,
     });
   });
@@ -115,6 +116,8 @@ describe("the server mode's configuration", () => {
     ["SAVESLOT_TENANT_CONNECTIONS", "10001", "not an integer of 1 to 10000"],
     ["SAVESLOT_TENANT_IDLE", "0", "not an integer of 1 to 86400"],
     ["SAVESLOT_TENANT_IDLE", "5m", "not an integer of 1 to 86400"],
+    ["SAVESLOT_APP_ROLE", "r".repeat(64), "a role name, at most 63 bytes"],
+    ["SAVESLOT_APP_ROLE", "app\nrole", "a role name, at most 63 bytes"],
     ["SAVESLOT_SETUP_URL", "saveslot.example.com/setup", "not a URL"],
     [
       "SAVESLOT_SETUP_URL",
@@ -122,6 +125,27 @@ describe("the server mode's configuration", () => {
       "http:// is taken on a loopback host only; give https://",
     ],
     ["SAVESLOT_SETUP_URL", "https://saveslot.example.com/setup#top", "has a fragment"],
+    ["SAVESLOT_WEB", "yes", "on or off"],
+    [
+      "SAVESLOT_ARTIFACT_URL",
+      "https://app.example.com/artifacts/",
+      "does not hold {id} exactly once",
+    ],
+    [
+      "SAVESLOT_ARTIFACT_URL",
+      "https://app.example.com/{id}/{id}",
+      "does not hold {id} exactly once",
+    ],
+    [
+      "SAVESLOT_ARTIFACT_URL",
+      "http://app.example.com/{id}",
+      "http:// is taken on a loopback host only; give https://",
+    ],
+    [
+      "SAVESLOT_WEB_HELP_URL",
+      "http://help.example.com/",
+      "http:// is taken on a loopback host only; give https://",
+    ],
     ["SAVESLOT_OAUTH_DCR", "yes", "on or off"],
     ["SAVESLOT_KNOWN_APPS", "apps.json", "not an absolute path"],
     ["SAVESLOT_OAUTH_DCR", "OFF", "on or off"],
@@ -130,6 +154,13 @@ describe("the server mode's configuration", () => {
     ["SAVESLOT_HSTS", "max-age=1; includeSubDomains; includeSubDomains", HSTS_FORM],
     ["SAVESLOT_HSTS", "max-age=1; includeSubDomains; unknown", HSTS_FORM],
     ["SAVESLOT_HSTS", "includeSubDomains; max-age=1", HSTS_FORM],
+    [
+      "SAVESLOT_HIDDEN_SKILLS",
+      "baby-care,,school-family",
+      "not a comma-separated list of skill ids",
+    ],
+    ["SAVESLOT_HIDDEN_SKILLS", "Baby-Care", "not a comma-separated list of skill ids"],
+    ["SAVESLOT_HIDDEN_SKILLS", "../baby-care", "not a comma-separated list of skill ids"],
   ] as const)("%s = %s: %s", (variable, value, what) => {
     expect(problems({ ...GOOD, [variable]: value })).toEqual([
       { kind: "malformed", variable, what },
@@ -274,6 +305,15 @@ describe("the server mode's configuration", () => {
     );
   });
 
+  it("SAVESLOT_HIDDEN_SKILLS: the ids a deployment hides, none when not set", () => {
+    expect(readServerConfig(GOOD).hiddenSkills).toBeUndefined();
+    expect(readServerConfig({ ...GOOD, SAVESLOT_HIDDEN_SKILLS: "" }).hiddenSkills).toBeUndefined();
+    expect([
+      ...(readServerConfig({ ...GOOD, SAVESLOT_HIDDEN_SKILLS: "baby-care, school-family" })
+        .hiddenSkills ?? []),
+    ]).toEqual(["baby-care", "school-family"]);
+  });
+
   it("SAVESLOT_HSTS: sent on every response when set, with nothing sent while it is not", () => {
     expect(readServerConfig(GOOD).hsts).toBeUndefined();
     expect(readServerConfig({ ...GOOD, SAVESLOT_HSTS: "" }).hsts).toBeUndefined();
@@ -306,6 +346,13 @@ describe("the server mode's configuration", () => {
       readServerConfig({ ...GOOD, SAVESLOT_TENANT_CONNECTIONS: "200", SAVESLOT_TENANT_IDLE: "60" })
         .tenants,
     ).toEqual({ maxOpen: 200, idleSeconds: 60 });
+  });
+
+  it("the application-layer role: SAVESLOT_APP_ROLE, saveslot_app by default", () => {
+    expect(readServerConfig({ ...GOOD, SAVESLOT_APP_ROLE: "saveslot_app_staging" }).appRole).toBe(
+      "saveslot_app_staging",
+    );
+    expect(readServerConfig(GOOD).appRole).toBe("saveslot_app");
   });
 
   it("trusted proxies: single addresses and CIDR ranges, each in one written form", () => {
@@ -475,5 +522,78 @@ describe("the server mode's configuration", () => {
     "http://localhost:8080",
   ])("%s: http:// on a loopback host is taken, for a local trial", (url) => {
     expect(readServerConfig({ ...GOOD, SAVESLOT_PUBLIC_URL: url }).publicUrl).toBe(url);
+  });
+
+  it("the web viewer: off by default, with nothing of it read; on, its origin required, on a host of its own", () => {
+    const off = readServerConfig({ ...GOOD, SAVESLOT_WEB_ORIGIN: "not an origin" });
+    expect(off.web).toBeUndefined();
+    expect(problems({ ...GOOD, SAVESLOT_WEB: "on" })).toEqual([
+      { kind: "missing", variable: "SAVESLOT_WEB_ORIGIN" },
+    ]);
+    const host = new URL(GOOD.SAVESLOT_PUBLIC_URL).host;
+    expect(
+      problems({ ...GOOD, SAVESLOT_WEB: "on", SAVESLOT_WEB_ORIGIN: `https://${host}` }),
+    ).toEqual([
+      {
+        kind: "malformed",
+        variable: "SAVESLOT_WEB_ORIGIN",
+        what: "its host is SAVESLOT_PUBLIC_URL's: the viewer origin is a host of its own",
+      },
+    ]);
+    expect(
+      problems({
+        ...GOOD,
+        SAVESLOT_WEB: "on",
+        SAVESLOT_WEB_ORIGIN: "https://view.example.com,https://other.example.com",
+      }),
+    ).toEqual([{ kind: "malformed", variable: "SAVESLOT_WEB_ORIGIN", what: "one origin" }]);
+    // The same host on another port, or written with a trailing dot: the same host name.
+    for (const [pub, origin] of [
+      ["https://saveslot.example.com", "https://saveslot.example.com:8443"],
+      ["https://saveslot.example.com.", "https://saveslot.example.com"],
+    ]) {
+      expect(
+        problems({
+          ...GOOD,
+          SAVESLOT_PUBLIC_URL: pub,
+          SAVESLOT_WEB: "on",
+          SAVESLOT_WEB_ORIGIN: origin,
+        }),
+        `${pub} ${origin}`,
+      ).toEqual([
+        {
+          kind: "malformed",
+          variable: "SAVESLOT_WEB_ORIGIN",
+          what: "its host is SAVESLOT_PUBLIC_URL's: the viewer origin is a host of its own",
+        },
+      ]);
+    }
+    // Not an origin: said without its value.
+    const bad = problems({
+      ...GOOD,
+      SAVESLOT_WEB: "on",
+      SAVESLOT_WEB_ORIGIN: "https://view.example.com/secret-path",
+    });
+    expect(bad).toHaveLength(1);
+    expect(JSON.stringify(bad)).not.toContain("secret-path");
+    const on = readServerConfig({
+      ...GOOD,
+      SAVESLOT_WEB: "on",
+      SAVESLOT_WEB_ORIGIN: "https://view.example.com",
+      SAVESLOT_WEB_HELP_URL: "https://help.example.com/viewer",
+      SAVESLOT_ARTIFACT_URL: "https://app.example.com/artifacts/{id}",
+    });
+    expect(on.web).toEqual({
+      origin: "https://view.example.com",
+      helpUrl: "https://help.example.com/viewer",
+    });
+    expect(on.artifactUrl).toBe("https://app.example.com/artifacts/{id}");
+    // A front end that routes by the fragment.
+    expect(
+      readServerConfig({
+        ...GOOD,
+        SAVESLOT_ARTIFACT_URL: "https://app.example.com/#/artifacts/{id}",
+      }).artifactUrl,
+    ).toBe("https://app.example.com/#/artifacts/{id}");
   });
 });

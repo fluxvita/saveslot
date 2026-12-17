@@ -19,6 +19,10 @@ RUN pnpm install --frozen-lockfile \
 
 FROM ${NODE_IMAGE}
 COPY --from=build /out /opt/saveslot
+# The web viewer's files, which the service serves when SAVESLOT_WEB=on (13-web-viewer/01-origins
+# §2), and the build's manifest of its hashed files: an image without them is not built.
+RUN test -f /opt/saveslot/node_modules/@fluxvita/saveslot-daemon/dist/web/index.html \
+ && test -f /opt/saveslot/node_modules/@fluxvita/saveslot-daemon/dist/web/.vite/manifest.json
 # A user of its own, no login; /var/lib/saveslot is where the handle key file is kept by default.
 RUN ln -s /opt/saveslot/dist/bin.js /usr/local/bin/saveslot \
  && useradd --system --uid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin saveslot \

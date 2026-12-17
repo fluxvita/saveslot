@@ -51,6 +51,10 @@ export const EFFECT = {
     "Some changes take effect at once, with no confirmation step after it (new tables and fields, descriptions, aliases, looser constraints); the rest (a rename, a dropped table) wait for the user to decide; the receipt says which.",
   "for-good":
     "Deletes permanently after 24 hours; until then it can be cancelled with pending_resolve.",
+  "view-save":
+    "Saves at once; the slot's data is untouched; earlier revisions are kept (the latest 100), and the user can restore one.",
+  "view-delete":
+    "Deletes the view and all its revisions at once; cannot be undone; the slot's data is untouched.",
 } as const;
 
 export type EffectCode = keyof typeof EFFECT;
@@ -102,11 +106,12 @@ export interface ToolTexts {
 // --- parameters shared by several tools (05-surfaces «Parameter descriptions») ---------------------
 
 /** `task`, on every tool that takes it: a privacy rule, so it is said on each. */
-export const TASK: Text = ["Task label, same across its calls; never the user's words or data."];
+export const TASK: Text = ["Task label for all its calls; never user words or data."];
 
-export const CURSOR: Text = ["The last page's `next_cursor`, as given, same request."];
+export const CURSOR: Text = ["`next_cursor` as given, same request."];
 
-export const LIMIT: Text = ["Default 20."];
+/** `limit`: what a page shows over MCP is the result budget's (05 §3), so the default goes unsaid. */
+export const LIMIT: Text = [];
 
 export const DETAIL: Text = [
   "`concise` (default).",
@@ -125,6 +130,9 @@ export const DRAFT_IDEMPOTENCY_KEY: Text = [
   "Normally not given (the same document again in this task: the first receipt); reused with another document: refused.",
 ];
 
+/** `idempotency_key` of the Artifact writes: the same request again gives the first receipt. */
+export const ARTIFACT_IDEMPOTENCY_KEY: Text = ["Normally not given."];
+
 /** `evidence` of the tools other than record_write, which says it in full. */
 export const EVIDENCE_SAME: Text = [
   { text: "As `evidence` of record_write.", needs: "record_write" },
@@ -137,9 +145,12 @@ export const EVIDENCE_SAME: Text = [
 /** The result limit, on the tools whose results can be long (05 §3 «Result budget»). */
 const longResult = (then: string): Text => [`A result is ≤${BUDGET_TEXT} bytes; ${then}`];
 
+/** The same, on the tools that page past it by cursor: how to ask for less. */
+const paged = (advice: string): Text => [`Pages past ${BUDGET_TEXT} bytes: ${advice}`];
+
 /** A row or entity of a table, as the history and undo tools take them. */
 const TARGET = {
-  row: ["A row (`r_…`), or a state table's `entity` or `entity_key`."],
+  row: ["`r_…`, or `entity` / `entity_key`."],
   entity: ["`e_…`."],
   // Said by `row`; the example is record_write's.
   entity_key: [],
@@ -236,7 +247,7 @@ export const TOOL_TEXTS = {
       ],
       facts: [
         ["A state table's plans after a day: `valid_from` that day, no `valid_to`."],
-        longResult("then a cursor: on a long table ask for a period first."),
+        paged("on a long table ask for a period first."),
       ],
     },
     params: {
@@ -308,7 +319,7 @@ export const TOOL_TEXTS = {
         { text: ", the records it was based on", later: "P2" },
         "and the tasks that read it.",
       ],
-      facts: [longResult("then a cursor: ask for fewer at a time.")],
+      facts: [paged("ask for fewer at a time.")],
     },
     params: {
       table: ["The table."],
@@ -327,7 +338,7 @@ export const TOOL_TEXTS = {
       notFor: [{ when: "a past business date", use: "`valid_at` of record_read" }],
       effect: "read",
       returns: ["the rows as then; their `ver` is historical, not for writing."],
-      facts: [longResult("then a cursor: ask for one day (`valid_at`).")],
+      facts: [paged("ask for one day (`valid_at`).")],
     },
     params: {
       table: ["The table."],
@@ -349,7 +360,7 @@ export const TOOL_TEXTS = {
       notFor: [{ when: "all that happened to one row", use: "history_show" }],
       effect: "read",
       returns: ["each change's #n, writer, values before and after."],
-      facts: [longResult("then a cursor: ask for a shorter stretch.")],
+      facts: [paged("ask for a shorter stretch.")],
     },
     params: {
       table: ["The table."],
@@ -373,10 +384,7 @@ export const TOOL_TEXTS = {
       notFor: [{ when: "what a table holds", use: "record_read" }],
       effect: "read",
       returns: ["each source's ID, kind, slot, time, writer and opening words."],
-      facts: [
-        ["This is the evidence, not the records."],
-        longResult("then a cursor: ask for a period or slot first."),
-      ],
+      facts: [["This is the evidence, not the records."], paged("ask for a period or slot first.")],
     },
     params: {
       q: [
@@ -510,7 +518,9 @@ export const TOOL_TEXTS = {
         'For all ops. User\'s words `{kind: "user_message", text}` verbatim, not rewritten or summarized; `tool_result`, your inference `agent_note`, with `text`; a file `file_ref`: `name`, `mime`, `size`, `sha256`, `origin`?, `excerpt`? (files only). `stated_at` only if the words give that time or you know it.',
         { text: 'A stored source: `{kind: "source_ref", id}`.', later: "P2" },
       ],
-      op_evidence: ["One op's, its own: `op` (its index), the rest as in `evidence`."],
+      op_evidence: [
+        "One op's, its own: `op` (its index), the rest as in `evidence`; an inferred value's `agent_note`, not the user's words.",
+      ],
       ops: ["In order, on one slot."],
       premises: [
         'Records in saveslot it was decided from (not `evidence`): `op` (the index of its op), `table`, `row`/`entity`/`entity_key`, `fields`, `ver`; on state tables `valid_at` or `valid_from`/`valid_to`. Only those used; for an aggregate, its base record. A row later marked "premise changed" that still holds: `update` it without `set`, with new premises',
@@ -615,7 +625,10 @@ export const TOOL_TEXTS = {
     title: "Start keeping records of a new kind of thing",
     description: {
       what: ["Creates a new slot from a schema document."],
-      useFor: ["the user wants to record a kind of thing no slot fits"],
+      useFor: [
+        "the user wants to record a kind of thing no slot fits",
+        { text: ", after skill_read", needs: "skill_read" },
+      ],
       notFor: [{ when: "a table for an existing slot", use: "slot_change" }],
       effect: "no-confirm",
       precondition:
@@ -743,6 +756,133 @@ export const TOOL_TEXTS = {
       channel: ["A channel ID from channel_list."],
     },
   },
+  skill_read: {
+    title: "See saveslot's guides to starting a new kind of record",
+    description: {
+      what: ["Lists saveslot's guides to keeping a kind of record, or reads one."],
+      useFor: ["the user wants to keep something no slot fits, before slot_create"],
+      notFor: [{ when: "their slots", use: "slot_list" }],
+      effect: "read",
+      returns: ["each guide's id and when it fits; with id, the guide."],
+    },
+    params: {
+      id: ["From the list; none: the list."],
+      file: ["A file the guide names; with `id` only."],
+      task: TASK,
+    },
+  },
+  artifact_blocks: {
+    title: "See the blocks a live board can use",
+    description: {
+      what: ["Lists the blocks for an Artifact, with writing guidance."],
+      useFor: ["writing or changing a Spec"],
+      notFor: [],
+      effect: "read",
+      returns: ["shapes; with `block_type`, its JSON Schema and an example."],
+    },
+    params: {
+      block_type: ["One block type."],
+      task: TASK,
+    },
+  },
+  artifact_list: {
+    title: "List the boards and reports made for this user",
+    description: {
+      what: ["Lists boards and reports made for the user (Artifacts: always-current views)."],
+      useFor: ["which boards exist; opening or changing one"],
+      notFor: [],
+      effect: "read",
+      returns: ["ID, title, slot, revision, health, link."],
+    },
+    params: {
+      slot: ["Only this slot's."],
+      cursor: CURSOR,
+      task: TASK,
+    },
+  },
+  artifact_get: {
+    title: "Open a board or report made for this user",
+    description: {
+      what: ["Reads an Artifact's Spec and revisions."],
+      useFor: ["its Spec and token to change it; what broke"],
+      notFor: [],
+      effect: "read",
+      returns: [
+        "summary, revisions, the Spec's JSON",
+        { text: "(edit, pass to artifact_update)", needs: "artifact_update" },
+        "; `evaluate`: an evaluation; `check`: broken parts by `path`.",
+      ],
+    },
+    params: {
+      artifact: ["`ar_…`."],
+      rev: ["Default the current."],
+      evaluate: ["Also evaluate."],
+      params: ["With `evaluate`: parameters, JSON object text."],
+      check: ["Also check health."],
+      cursor: CURSOR,
+      task: TASK,
+    },
+  },
+  artifact_create: {
+    title: "Make a live board or report for this user",
+    description: {
+      what: ["Creates an Artifact, test-running each query first."],
+      useFor: ["a board or report that updates with the data"],
+      notFor: [{ when: "a one-off chart", use: "just answer" }],
+      effect: "view-save",
+      returns: [
+        "revision, token, link; or each error's `path` and code. `{{query.column}}` shows its unit.",
+      ],
+    },
+    params: {
+      slot: ["Slot it reads."],
+      spec: ["Spec as JSON text; structure: artifact_blocks."],
+      idempotency_key: ARTIFACT_IDEMPOTENCY_KEY,
+      task: TASK,
+    },
+  },
+  artifact_update: {
+    title: "Change a board or report made for this user",
+    description: {
+      what: ["Changes an Artifact: whole Spec or JSON Patch."],
+      useFor: ["changing a board"],
+      notFor: [{ when: "another one", use: "artifact_create" }],
+      effect: "view-save",
+      returns: ["revision, token, warnings."],
+      facts: [["Restoring is the user's (viewer, `saveslot artifact restore`)."]],
+    },
+    params: {
+      artifact: ["`ar_…`."],
+      base_rev: ["Token last read."],
+      spec: ["Whole Spec, JSON text; or `patch`."],
+      patch: ["JSON Patch array as text; `test` checks a block `id`."],
+      task: TASK,
+    },
+  },
+  artifact_delete: {
+    title: "Delete a board or report made for this user",
+    description: {
+      what: ["Deletes an Artifact and all its revisions."],
+      useFor: ["deleting a board"],
+      notFor: [],
+      effect: "view-delete",
+      precondition: "the user has seen its name and agreed, or asked to delete it.",
+      returns: ["what went, how many revisions."],
+      facts: [
+        [
+          {
+            text: "To redo: artifact_get its Spec first, then artifact_create.",
+            needs: ["artifact_get", "artifact_create"],
+          },
+        ],
+      ],
+    },
+    params: {
+      artifact: ["`ar_…`."],
+      base_rev: ["Token last read."],
+      task: TASK,
+    },
+  },
 } as const satisfies Record<ToolName, ToolTexts>;
 
 /**
@@ -771,7 +911,7 @@ export const WRITE_OP_FIELDS = {
   as: [
     'Names a row inserted here (such as `t1`): a `ref` or premise later in this request writes `"@t1"`.',
   ],
-  evidence_refs: ["Indexes into `evidence`; none: all. Inferred: its own `agent_note`."],
+  evidence_refs: ["Indexes into `evidence`; none: all."],
   evidence_by_field: [
     "Field → indexes, its own first: an unchanged value said again counts only if named here.",
   ],
@@ -828,6 +968,24 @@ export const INSTRUCTIONS = {
         needs: "channel_list",
       },
     ],
+  ],
+  /**
+   * Live boards (05 §9), after the rest: the last thing left out when even with no routing table
+   * the text would leave the slot list less than its cap; the Artifact tools' own descriptions
+   * still say when to use one, and that a Spec's structure is artifact_blocks'.
+   */
+  boards: [
+    {
+      text: "A board that updates with the data: artifact_blocks, then artifact_create; not one-off charts.",
+      needs: ["artifact_blocks", "artifact_create"],
+    },
+  ],
+  /** Live boards in one short line, where the paragraph does not fit even with no routing table. */
+  boardsShort: [
+    {
+      text: "Boards: artifact_blocks → artifact_create.",
+      needs: ["artifact_blocks", "artifact_create"],
+    },
   ],
   /** The line before the slot list (05 §9 «The slot list» 1). */
   slotsLead: "This user's slots (names only, not descriptions; see their tables with slot_list):",

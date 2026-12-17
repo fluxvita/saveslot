@@ -11,6 +11,7 @@
 // choose some of its fields.
 
 import { createHash } from "node:crypto";
+import { foldAscii, usableAliases } from "./aliases.ts";
 import { contractValue } from "./contract-values.ts";
 import { epochMs, parseInstant, timeRange, toTimestamp } from "./event-time.ts";
 import {
@@ -86,6 +87,8 @@ export interface LinkedField {
   readonly type: string;
   /** The connector's description; the field's name when it gave none. */
   readonly description: string;
+  /** The connector's aliases of the field, as its draft gave them; none: absent. */
+  readonly aliases?: readonly string[];
   readonly unit?: string;
   readonly scale?: number;
   readonly values?: readonly string[];
@@ -417,7 +420,7 @@ export function defaultWindowHours(
   return Math.min(30 * 24, Math.max(1, Math.floor((WINDOW_ROW_BUDGET * 24) / perDay)));
 }
 
-/** A table's structure version: a digest of its time type and its fields' names, types, units, scales and values. */
+/** A table's structure version: a digest of its time type and its fields' names, types, units, scales, values and aliases (when it has any). */
 export function structureVersion(time: LinkedTime, fields: readonly LinkedField[]): string {
   const shape = {
     time,
@@ -427,6 +430,9 @@ export function structureVersion(time: LinkedTime, fields: readonly LinkedField[
       unit: f.unit ?? null,
       scale: f.scale ?? null,
       values: f.values ?? null,
+      // A field's aliases count (decision linked-field-aliases §4.1): a moved one marks the table
+      // newer. Only when it has some, so that a field without keeps the digest it always had.
+      ...(f.aliases !== undefined && f.aliases.length > 0 ? { aliases: f.aliases } : {}),
     })),
   };
   return `s1-${createHash("sha256").update(canonical(shape)).digest("hex").slice(0, 16)}`;
@@ -581,7 +587,8 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
 
   /**
    * The view of a target's table at the structure version given: the current one, or an earlier
-   * version of its layout whose view has that structure version (`versionsOf`). Without one, why it
+   * version of its layout whose view has that structure version (`versionsOf`), with its fields'
+   * aliases or without them. Without one, why it
    * is refused: the current view's refusal, or `structure_changed`.
    */
   const viewAt = async (
@@ -591,13 +598,19 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
   ): Promise<
     { ok: true; view: View & { ok: true } } | Refusal | { ok: false; current: string }
   > => {
+    // A layout's structure version as it is, or as it was before its fields' aliases counted
+    // (decision linked-field-aliases §4.1): the rows are the same, so a link made on it reads on.
+    const matches = (view: View & { ok: true }) =>
+      structureVersion(view.time, view.fields) === wanted ||
+      structureVersion(
+        view.time,
+        view.fields.map(({ aliases: _a, ...f }) => f),
+      ) === wanted;
     const current = viewOf(found.definition, parts.fields);
-    if (current.ok && structureVersion(current.time, current.fields) === wanted) {
-      return { ok: true, view: current };
-    }
+    if (current.ok && matches(current)) return { ok: true, view: current };
     for (const definition of (await versionsOf(found)).slice(1)) {
       const view = viewOf(definition, parts.fields);
-      if (view.ok && structureVersion(view.time, view.fields) === wanted) return { ok: true, view };
+      if (view.ok && matches(view)) return { ok: true, view };
     }
     if (!current.ok) return current;
     return { ok: false, current: structureVersion(current.time, current.fields) };
@@ -961,7 +974,7 @@ export function createLinkedProvider(ctx: Context, options: LinkedOptions = {}):
         if (!view.ok) {
           return {
             ...base,
-            fields: definition.fields.map(linkedField),
+            fields: definition.fields.map((f) => linkedField(f, namesOf(definition))),
             linkable: false,
             time: { type: definition.time.type },
             reason: view.reason,
@@ -1177,12 +1190,13 @@ function scaleOf(f: FieldDocument): number {
 }
 
 /**
- * A field as the provider gives it: its name, type and description (its name when it has none), a
+ * A field as the provider gives it: its name, type and description (its name when it has none), its
+ * aliases as the connector's draft gave them, a
  * quantity's unit (the one the connector declared: values are converted to it), a decimal's or a
  * quantity's scale (`scale`, or `precision.scale` as the contract's draft writes it; `scaleOf` when
  * it has neither), an enum's values.
  */
-function linkedField(f: FieldDocument): LinkedField {
+function linkedField(f: FieldDocument, names: ReadonlySet<string>): LinkedField {
   const precision = f["precision"];
   const declared =
     typeof f["scale"] === "number"
@@ -1194,11 +1208,19 @@ function linkedField(f: FieldDocument): LinkedField {
     name: f.name,
     type: f.type,
     description: typeof f.description === "string" && f.description !== "" ? f.description : f.name,
+    // Only those that keep the rules: a layout declared before they were checked may hold others.
+    ...(usableAliases(f["aliases"], names).length > 0
+      ? { aliases: usableAliases(f["aliases"], names) }
+      : {}),
     ...(typeof f["unit"] === "string" && f["unit"] !== "" ? { unit: f["unit"] } : {}),
     ...(f.type === "decimal" || f.type === "quantity" ? { scale: declared ?? scaleOf(f) } : {}),
     ...(f.type === "enum" && Array.isArray(f["values"]) ? { values: f["values"] as string[] } : {}),
   };
 }
+
+/** A table's field names, folded as names are compared: no alias may be one. */
+const namesOf = (table: TableDocument): ReadonlySet<string> =>
+  new Set(table.fields.map((f) => foldAscii(f.name)));
 
 /** The field types a linked table's field may have: the contract's, a reference excepted. */
 const LINKED_FIELD_TYPES = new Set([
@@ -1248,7 +1270,10 @@ function viewOf(table: TableDocument, chosen: readonly string[] | undefined): Vi
   }
   const keep = chosen === undefined ? undefined : new Set(chosen);
   if (keep && time.type === "event") keep.add(time.field);
-  const fields = table.fields.filter((f) => !keep || keep.has(f.name)).map(linkedField);
+  const names = namesOf(table);
+  const fields = table.fields
+    .filter((f) => !keep || keep.has(f.name))
+    .map((f) => linkedField(f, names));
   const odd = fields.find((f) => !LINKED_FIELD_TYPES.has(f.type));
   if (odd) {
     return {

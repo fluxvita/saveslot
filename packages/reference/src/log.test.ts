@@ -650,7 +650,7 @@ describe("a put-back corroboration gives no value and no blocking point", () => 
     evaluateLog(STATE, [...prefix(from41), ...grace, ...after], {
       ...ALLOWED,
       forcedEffective: r.steps.at(-1 - after.length)?.keptEffective ?? [],
-      forcedSuperseded: r.steps.at(-1 - after.length)?.keptSuperseded ?? [],
+      forcedSuperseded: r.steps.at(-1 - after.length)?.keptSupersededItems ?? [],
     }).final;
 
   it("its end does not stop a default end: as never deleted", () => {
@@ -1226,7 +1226,7 @@ describe("original items of one write in one segment (09 §5.7)", () => {
         log.filter((e) => e.kind !== "deletion" && e.kind !== "cancel"),
         {
           forcedEffective: run.steps.at(-1)?.keptEffective ?? [],
-          forcedSuperseded: run.steps.at(-1)?.keptSuperseded ?? [],
+          forcedSuperseded: run.steps.at(-1)?.keptSupersededItems ?? [],
         },
       ).final;
     const live = (xs: string[]) => xs.filter((x) => !x.endsWith("dropped"));
@@ -1800,7 +1800,7 @@ it("09 §5.7: at a cancellation the segment is one item again, as never deleted"
     log.filter((e) => e.kind !== "deletion" && e.kind !== "cancel"),
     {
       forcedEffective: run.steps.at(-1)?.keptEffective ?? [],
-      forcedSuperseded: run.steps.at(-1)?.keptSuperseded ?? [],
+      forcedSuperseded: run.steps.at(-1)?.keptSupersededItems ?? [],
     },
   ).final;
   expect(items(run.final, 31).filter((x) => !x.endsWith("dropped"))).toEqual(items(base, 31));
@@ -5105,5 +5105,77 @@ describe("in the grace period, decisions and undo on the affected row are refuse
     expect(stateWithoutIndices(run.final)).toEqual(
       stateWithoutIndices(evaluateLog(STATE, candidates).final),
     );
+  });
+});
+
+describe("kept superseded per item, as the event format records it", () => {
+  // #11 1 / z (S1); #21 2 / 3 with an old version: candidates on f2 and f3. pi_50 deletes S4 and
+  // takes #21 out; #61 writes `changed` only. Cancelling pi_50 keeps superseded the candidates whose
+  // conflict unit a write changed while they were out (03-deletion «Cancelling a deletion and the
+  // grace period»), and puts the others back.
+  const day = { mode: "given" as const, value: "2026-10-01" as BizPoint };
+  const logChanging = (
+    changed: Record<string, string>,
+    gives: Record<string, string> = { f2: "2", f3: "3" },
+  ): LogEntry[] => [
+    {
+      kind: "write",
+      op: 10,
+      event: 11,
+      seen: 0,
+      valid: { from: day, to: { mode: "open" } },
+      fields: { f2: { value: "1", sources: ["S1"] }, f3: { value: "z", sources: ["S1"] } },
+      acknowledge: ["overwrite"],
+    },
+    {
+      kind: "write",
+      op: 20,
+      event: 21,
+      seen: 0,
+      valid: { from: day, to: { mode: "open" } },
+      fields: Object.fromEntries(
+        Object.entries(gives).map(([f, value]) => [f, { value, sources: ["S4"] }]),
+      ) as WriteOp["fields"],
+    },
+    del(50, "pi_50", ["S4"]),
+    {
+      kind: "write",
+      op: 60,
+      event: 61,
+      seen: 50,
+      valid: { from: day, to: { mode: "open" } },
+      fields: Object.fromEntries(
+        Object.entries(changed).map(([f, value]) => [f, { value, sources: ["S6"] }]),
+      ) as WriteOp["fields"],
+    },
+    cancel(90, "pi_50"),
+  ];
+  const of21 = (schema: TableSchema, log: LogEntry[]) =>
+    evaluateLog(schema, log)
+      .final.items.filter((x) => x.event === 21)
+      .map((x) => `${x.target} ${x.status}${x.closed ? " closed" : ""}`)
+      .sort();
+
+  it("a write giving f2 and f3, only f3 changed while a deletion took it out: only f3's candidate is kept closed", () => {
+    expect(of21(STATE, logChanging({ f3: "a" }))).toEqual(["f2 candidate", "f3 candidate closed"]);
+  });
+
+  it("only f2 changed: only f2's candidate is kept closed, the cause on the other field", () => {
+    expect(of21(STATE, logChanging({ f2: "b" }))).toEqual(["f2 candidate closed", "f3 candidate"]);
+  });
+
+  it("f2 and f3 one field group, only f3 changed: the group's candidate is kept closed whole", () => {
+    const grouped: TableSchema = { ...STATE, groups: [["f2" as FieldId, "f3" as FieldId]] };
+    expect(of21(grouped, logChanging({ f3: "a" }))).toEqual([
+      "f2 candidate closed",
+      "f3 candidate closed",
+    ]);
+  });
+  it("f2 and f3 one field group, #21 giving f2 alone, only f3 changed: its candidate is kept closed", () => {
+    // The cause is on a field of the unit the kept write does not give: the conflict unit is the
+    // whole group, and the candidate stands for it whole (condition ②). The one shape that tells
+    // judging the cause by unit from recording the keep by unit.
+    const grouped: TableSchema = { ...STATE, groups: [["f2" as FieldId, "f3" as FieldId]] };
+    expect(of21(grouped, logChanging({ f3: "a" }, { f2: "2" }))).toEqual(["f2 candidate closed"]);
   });
 });

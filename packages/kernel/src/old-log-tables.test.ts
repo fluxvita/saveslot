@@ -50,8 +50,23 @@ const OLD_TABLE = new RegExp(
   "g",
 );
 
+/**
+ * What any use `OLD_TABLE` finds holds as it is in the file: the first form whole, or a quoted
+ * `'events'` or `'content'` (the other three). A literal is the file's text where it stands, and
+ * comments are taken out only where they are, inside a template's `${…}` at most, which none of
+ * these forms crosses. So a file without either is passed by on its raw text, without parsing it:
+ * a few files are parsed, not the whole repository's.
+ */
+const MAYBE = new RegExp(
+  [
+    String.raw`\b(?:FROM|JOIN|INTO|UPDATE|TRUNCATE|TABLE(?:\s+IF\s+(?:NOT\s+)?EXISTS)?)\s+(?:ONLY\s+)?(?:"?public"?\s*\.\s*)?"?${OLD}"?(?![\w.])`,
+    String.raw`'(?:public\.)?${OLD}'`,
+  ].join("|"),
+);
+
 /** How many times the literals of `text` (comments taken out) name an old log table. */
 function oldTableUses(text: string): number {
+  if (!MAYBE.test(text)) return 0;
   let n = 0;
   for (const l of literals(code(text))) n += l.text.match(OLD_TABLE)?.length ?? 0;
   return n;
@@ -79,9 +94,9 @@ const ALLOWED: Readonly<Record<string, { readonly uses: number; readonly why: st
     uses: 2,
     why: "the step refused on a format 5 store whose log has a tombstone, put in its old `events` table",
   },
-  "daemon/src/previous-release.test.ts": {
+  "daemon/src/previous-release.fixture.ts": {
     uses: 1,
-    why: "a script run by the previous release, on the staging store of format 5 it imported into",
+    why: "a script run by a previous release, on the staging store it imported into: format 5 up to 0.3",
   },
   "store-pglite/src/previous-release-no-value.test.ts": {
     uses: 1,
@@ -99,7 +114,7 @@ const ALLOWED: Readonly<Record<string, { readonly uses: number; readonly why: st
     uses: 1,
     why: "its own case: format 5's `content` is not a read of `log_content`",
   },
-  "kernel/src/old-log-tables.test.ts": { uses: 12, why: "this test's own cases" },
+  "kernel/src/old-log-tables.test.ts": { uses: 15, why: "this test's own cases" },
 };
 
 describe("no SQL names format 5's log tables outside the step to format 6 and its tests", () => {
@@ -124,6 +139,14 @@ describe("no SQL names format 5's log tables outside the step to format 6 and it
     expect(n("q(`SELECT 'content'::regclass`)")).toBe(1);
     expect(n("q(`SELECT t FROM pg_tables WHERE tablename IN ('log_events', 'events')`)")).toBe(1);
     expect(n("q(`SELECT 1 FROM events e JOIN content c ON c.seq = e.seq`)")).toBe(2);
+    // Each use found is in the text as it is, so the raw check before parsing lets it through.
+    for (const s of [
+      'q(`SELECT 1 FROM ONLY public."events"`)',
+      "q(`DROP TABLE IF EXISTS content`)",
+      "q(`SELECT to_regclass('public.events')`)",
+      "q(`SELECT t FROM pg_tables WHERE tablename IN ('log_events', $" + "{x}, 'events')`)",
+    ])
+      expect([s, MAYBE.test(s), n(s)]).toEqual([s, true, 1]);
     // The new tables, other names, prose and comments are not.
     expect(n("q(`SELECT seq FROM log_events`)")).toBe(0);
     expect(n("q(`SELECT 1 FROM log_content c JOIN events_seen s ON true`)")).toBe(0);

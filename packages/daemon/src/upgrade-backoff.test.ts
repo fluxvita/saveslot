@@ -120,8 +120,9 @@ describe.skipIf(cell === undefined)(
           now: () => clock,
           warn: (event, fields) => seen.push({ event, fields }),
           testing: {
+            // The step to 6 with a fault, and no step after it.
             formatUpgrade: {
-              format: F,
+              format: 6,
               steps: [{ from: 5, logTablesFault: { kind: "alter_header", seq: 1 } }],
             },
           },

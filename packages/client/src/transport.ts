@@ -18,6 +18,7 @@
 import { type ClientRequest, request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isAbsolute } from "node:path";
+import { MAX_JSON_DEPTH, nestsDeeperThan } from "@fluxvita/saveslot-contract";
 
 /** Parameters a call cannot put on the wire: refused before anything is sent. */
 export class ClientUsageError extends Error {
@@ -113,6 +114,72 @@ export type RequestOptions = Destination & {
    */
   readonly timeoutMs?: number;
 };
+
+/**
+ * A JSON text to go into a request body as it is written, not parsed and written again: an
+ * Artifact's Spec, which the service stores as the text it receives (12-artifacts/01-spec-format
+ * §1). Only as a value of the body's top level; the text must be one JSON value.
+ */
+export class JsonText {
+  readonly text: string;
+  constructor(text: string) {
+    this.text = text;
+  }
+}
+
+/** `v` as JSON, refusing a `JsonText` anywhere in it: only the body's top level takes one. */
+function plainJson(v: unknown): string {
+  return JSON.stringify(v, (_, x: unknown) => {
+    if (x instanceof JsonText) {
+      throw new ClientUsageError("a JsonText goes only as a value of the body's top level");
+    }
+    return x;
+  });
+}
+
+/**
+ * The body as JSON text, its top-level `spec` spliced in as written when it is a `JsonText`. It
+ * must be well-formed text and exactly one JSON value (`JSON.parse` takes it whole: nothing after it, no second value, no
+ * comment), so the body spliced is one JSON object as well.
+ */
+function bodyText(body: unknown): string {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return plainJson(body);
+  if (body instanceof JsonText) {
+    throw new ClientUsageError("a JsonText goes only as a value of the body's top level");
+  }
+  const entries = Object.entries(body);
+  if (!entries.some(([, v]) => v instanceof JsonText)) return plainJson(body);
+  const parts: string[] = [];
+  for (const [k, v] of entries) {
+    if (v === undefined) continue;
+    if (v instanceof JsonText) {
+      // Only a Spec goes as written (01-spec-format §1); the types allow nothing else either.
+      if (k !== "spec") throw new ClientUsageError(`${k} does not take a JsonText`);
+      // Read once: what is checked is what is sent.
+      const text = v.text;
+      // A lone surrogate would go out as U+FFFD, and the Spec stored would not be the text
+      // given: refused, as a header's text is.
+      if (typeof text !== "string" || !text.isWellFormed()) {
+        throw new ClientUsageError(`${k} is not well-formed text (a lone surrogate)`);
+      }
+      // A level inside the body: no deeper than the body may hold it (05-surfaces §13).
+      if (nestsDeeperThan(text, MAX_JSON_DEPTH - 1)) {
+        throw new ClientUsageError(
+          `${k} nests deeper than ${MAX_JSON_DEPTH - 1} levels of objects and arrays`,
+        );
+      }
+      try {
+        JSON.parse(text);
+      } catch {
+        throw new ClientUsageError(`${k} is not one JSON value`);
+      }
+      parts.push(`${JSON.stringify(k)}:${text}`);
+    } else {
+      parts.push(`${JSON.stringify(k)}:${plainJson(v)}`);
+    }
+  }
+  return `{${parts.join(",")}}`;
+}
 
 /** Answers past this many bytes are not read (the contract's results stay far below it). */
 export const MAX_ANSWER_BYTES = 64 * 1024 * 1024;
@@ -249,8 +316,9 @@ function prepare(o: RequestOptions): {
   if (o.body !== undefined) {
     let text: string;
     try {
-      text = JSON.stringify(o.body);
-    } catch {
+      text = bodyText(o.body);
+    } catch (e) {
+      if (e instanceof ClientUsageError) throw e;
       // A BigInt or a cycle: TypeError.
       throw new ClientUsageError("the parameters cannot be written as JSON");
     }

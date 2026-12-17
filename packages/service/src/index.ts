@@ -1,5 +1,7 @@
 // The saveslot service layer (docs/zh-CN/spec/02-architecture.md §5).
 
+// The block catalog, for a surface that writes it as saveslot's own text (05-surfaces §6).
+export { catalog as blockCatalog } from "@fluxvita/saveslot-artifact";
 export {
   hasSlotIdShape,
   isJsonNumber,
@@ -8,6 +10,13 @@ export {
   linkedProviders,
 } from "@fluxvita/saveslot-kernel";
 export * from "./admission.ts";
+export * from "./app-storage.ts";
+export * from "./artifact-register.ts";
+export * from "./artifact-register-file.ts";
+export * from "./artifact-register-server.ts";
+export * from "./artifact-requests.ts";
+export * from "./artifact-settle.ts";
+export type { WriteExtras } from "./artifacts/writes.ts";
 export * from "./auth.ts";
 export * from "./call-records.ts";
 export * from "./caller-source.ts";
@@ -35,6 +44,7 @@ export * from "./local-identity.ts";
 export * from "./local-import.ts";
 export * from "./local-init.ts";
 export * from "./local-tenant.ts";
+export * from "./local-web-sessions.ts";
 export * from "./oauth-assertion.ts";
 export * from "./oauth-audience.ts";
 export * from "./oauth-authorize.ts";
@@ -61,6 +71,8 @@ export * from "./server-import.ts";
 export * from "./server-import-request.ts";
 export * from "./server-restore.ts";
 export * from "./server-tenant.ts";
+export { type ReleasedSkill, releasedSkill, releasedSkills } from "./skills.ts";
 export * from "./slot-list.ts";
 export * from "./tenant-pool.ts";
 export * from "./tokens.ts";
+export * from "./web-sessions.ts";

@@ -10,7 +10,7 @@
 //      static guidance wording; comparing (4) with (2) isolates the slot list.
 // Each of the four is run without and with `saveslot snippet` in the system prompt.
 
-import { TEXTS as CLI_TEXTS } from "../../packages/cli/src/texts.ts";
+import { hostText } from "../../packages/cli/src/texts.ts";
 import { INSTRUCTIONS } from "../../packages/server/src/mcp/texts.ts";
 import type { ProfileLanguage } from "./unprompted-schema.ts";
 
@@ -65,13 +65,9 @@ export function allPresentations(
   return out;
 }
 
-/** The exact text `saveslot snippet` emits for `lang` (06-cli §3.4). */
+/** The exact text `saveslot snippet` emits for `lang` (06-cli §3.4): the default connection's. */
 export function snippetText(lang: ProfileLanguage): string {
-  const lines = CLI_TEXTS.snippet.get(lang);
-  if (lines === undefined || lines.length === 0) {
-    throw new Error(`no saveslot snippet text for language "${lang}"`);
-  }
-  return lines.join("\n");
+  return hostText(lang, ["saveslot.read", "saveslot.write", "saveslot.schema"], "all").join("\n");
 }
 
 /** Base system prompt without any saveslot instructions (10-evals §2.2). */

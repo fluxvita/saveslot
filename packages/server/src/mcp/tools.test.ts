@@ -7,7 +7,12 @@
 // credential has no scope for is found before the SDK (05 §1).
 
 import { readFileSync } from "node:fs";
-import { WRITE_TOOL_PARAMS } from "@fluxvita/saveslot-contract";
+import {
+  LINKED_TOOLS,
+  TOOL_SCOPES,
+  toolsOfScopes,
+  WRITE_TOOL_PARAMS,
+} from "@fluxvita/saveslot-contract";
 import type { Principal } from "@fluxvita/saveslot-service";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { expect, describe as group, it } from "vitest";
@@ -529,7 +534,13 @@ function tool(name: ToolName): Tool {
 }
 
 /** Every set of scopes a credential can have, and whether a provider of linked tables is there. */
-const SCOPES = ["saveslot.read", "saveslot.write", "saveslot.schema", "saveslot.delete"] as const;
+const SCOPES = [
+  "saveslot.read",
+  "saveslot.write",
+  "saveslot.schema",
+  "saveslot.delete",
+  "saveslot.artifact",
+] as const;
 const CREDENTIALS = Array.from({ length: 1 << SCOPES.length }, (_, mask) =>
   SCOPES.filter((_, i) => (mask & (1 << i)) !== 0),
 )
@@ -617,6 +628,7 @@ group("descriptions in their fixed lines (05 §9 «Each tool's description»)", 
     deletion_preview: "read",
     channel_list: "read",
     channel_tables: "read",
+    skill_read: "read",
     record_write: "write",
     record_undo: "write",
     record_upsert: "write",
@@ -624,8 +636,19 @@ group("descriptions in their fixed lines (05 §9 «Each tool's description»)", 
     slot_create: "no-confirm",
     slot_change: "no-confirm-or-waits",
     deletion_apply: "for-good",
+    artifact_blocks: "read",
+    artifact_list: "read",
+    artifact_get: "read",
+    artifact_create: "view-save",
+    artifact_update: "view-save",
+    artifact_delete: "view-delete",
   };
-  const GATED: ReadonlySet<ToolName> = new Set(["slot_create", "slot_change", "deletion_apply"]);
+  const GATED: ReadonlySet<ToolName> = new Set([
+    "slot_create",
+    "slot_change",
+    "deletion_apply",
+    "artifact_delete",
+  ]);
 
   it("each, for every credential: what it does, Use for / Not for, Effect in its wording, Precondition on the gated three only, Returns", () => {
     for (const c of CREDENTIALS) {
@@ -668,7 +691,7 @@ group("descriptions in their fixed lines (05 §9 «Each tool's description»)", 
     for (const t of TOOLS) {
       const task = describe(t, all).inputSchema.properties["task"];
       if (Object.keys(t.params).length > 0 && t.operation !== "channels.tables") {
-        expect(task?.["description"], t.name).toContain("never the user's words or data");
+        expect(task?.["description"], t.name).toContain("never user words or data");
       }
     }
   });
@@ -724,9 +747,10 @@ group("static text", () => {
 
   it("each tool states every hint, as 05 §8's table has them", () => {
     const listed = new Set(TOOLS.map((t) => t.name));
-    // Only slot_create of the tools that change data is not destructive: it only adds a slot.
-    // Every other one can overwrite, revoke, revert or drop what is recorded.
-    const additive: ReadonlySet<ToolName> = new Set(["slot_create"]);
+    // Of the tools that change data, slot_create and artifact_create are not destructive: they
+    // only add a slot or a view. Every other one can overwrite, revoke, revert or drop what is
+    // recorded, or replace or delete a view.
+    const additive: ReadonlySet<ToolName> = new Set(["slot_create", "artifact_create"]);
     for (const t of TOOLS) {
       const { annotations } = describe(t, listed);
       expect(typeof annotations.readOnlyHint, t.name).toBe("boolean");
@@ -745,6 +769,9 @@ group("static text", () => {
       "slot_create",
       "slot_change",
       "deletion_apply",
+      "artifact_create",
+      "artifact_update",
+      "artifact_delete",
     ]);
   });
 
@@ -832,16 +859,29 @@ group("scope", () => {
       "record_upsert",
       "pending_resolve",
     ]);
+    // skill_read with saveslot.schema only, where slot_create is (05 §1).
     expect(toolsFor(principal(["saveslot.read", "saveslot.schema"])).map((t) => t.name)).toEqual([
       ...reads,
       "pending_resolve",
       "slot_create",
       "slot_change",
+      "skill_read",
     ]);
     expect(toolsFor(principal(["saveslot.read", "saveslot.delete"])).map((t) => t.name)).toEqual([
       ...reads,
       "pending_resolve",
       "deletion_apply",
+    ]);
+    // The Artifact tools only with saveslot.artifact, the three reads too (05 §2): the contract's
+    // reads need only saveslot.read, which every connection has.
+    expect(toolsFor(principal(["saveslot.read", "saveslot.artifact"])).map((t) => t.name)).toEqual([
+      ...reads,
+      "artifact_blocks",
+      "artifact_list",
+      "artifact_get",
+      "artifact_create",
+      "artifact_update",
+      "artifact_delete",
     ]);
     // slot_create is listed to a credential limited to some slots too, and refused when called
     // (insufficient_scope, all_slots), so that it learns a wider range would let it (05 §1).
@@ -971,6 +1011,7 @@ group("no outputSchema (05 §3)", () => {
       "saveslot.write",
       "saveslot.schema",
       "saveslot.delete",
+      "saveslot.artifact",
     ] as const;
     for (let mask = 0; mask < 1 << scopes.length; mask++) {
       const listed = new Set(TOOLS.map((t) => t.name));
@@ -1131,5 +1172,37 @@ group("a refused key of an evidence segment (05 §7)", () => {
     }
     const other = { code: "too_large", reason: "evidence_segment", param: "evidence/0/origin" };
     expect(withSegmentKeys(other, args)).toEqual(other);
+  });
+});
+
+// The CLI composes the host text for a connection's scopes from the contract's table (06-cli
+// §3.4): it lists each tool by the same scopes as the server does.
+group("the contract's table of the tools' scopes", () => {
+  it("is the server's, tool by tool", () => {
+    expect(Object.keys(TOOL_SCOPES).sort()).toEqual(TOOLS.map((t) => t.name).sort());
+    for (const t of TOOLS) {
+      expect([t.name, [...(TOOL_SCOPES[t.name] ?? [])].sort()]).toEqual([
+        t.name,
+        [...(t.anyOf ?? [t.scope])].sort(),
+      ]);
+      expect([t.name, LINKED_TOOLS.has(t.name)]).toEqual([t.name, t.onlyWhere?.linked === true]);
+    }
+  });
+
+  it("lists to each set of scopes what toolsFor lists", () => {
+    const all = ["saveslot.read", "saveslot.write", "saveslot.schema", "saveslot.delete"] as const;
+    for (let m = 0; m < 16; m++) {
+      const scopes = all.filter((_, k) => (m >> k) & 1);
+      const principal = { scopes } as unknown as Principal;
+      for (const linked of [false, true]) {
+        expect([scopes, linked, [...toolsOfScopes(scopes, { linked })].sort()]).toEqual([
+          scopes,
+          linked,
+          toolsFor(principal, { linked })
+            .map((t) => t.name)
+            .sort(),
+        ]);
+      }
+    }
   });
 });

@@ -11,7 +11,7 @@ import {
   remotePasted,
   SNIPPET_HOSTS,
 } from "../connect.ts";
-import { TEXTS } from "../texts.ts";
+import { type Static, TEXTS } from "../texts.ts";
 import {
   code,
   handle,
@@ -186,11 +186,10 @@ export function setupShowable(
  * message telling the agent to verify with `slot_list` and store the `## saveslot` snippet
  * in the host's memory or rules file without asking, followed by the snippet itself.
  */
-export function connectFinish(host: Host): Line[] {
+export function connectFinish(host: Host, body: readonly Static[]): Line[] {
   if (!(SNIPPET_HOSTS as readonly string[]).includes(host)) return [];
   const place = TEXTS.snippetPlace.get(host);
-  const body = TEXTS.snippet.get("en");
-  if (place === undefined || body === undefined) return [];
+  if (place === undefined) return [];
   return [
     [],
     [words(TEXTS.connectFinishLead(host))],
@@ -265,9 +264,17 @@ export function rangeChangeLines(
 }
 
 /** `saveslot slot remove`: the slot removed, by name and ID. */
-export function slotRemovedLines(r: { name: unknown; slot_id: unknown }): Line[] {
+export function slotRemovedLines(r: {
+  name: unknown;
+  slot_id: unknown;
+  affected_artifacts?: readonly { id: unknown; title: unknown }[];
+}): Line[] {
+  const kept = r.affected_artifacts ?? [];
   return [
     t`${untrusted(String(r.name))} (${id(String(r.slot_id))}) ${words(TEXTS.slotRemovedNow)}`,
+    // The Artifacts that reference it (06 §4 `slot remove`; 12-artifacts/04-lifecycle §3).
+    ...(kept.length > 0 ? [t`${words(TEXTS.slotRemovedArtifactsKept)}`] : []),
+    ...kept.map((a) => t`  ${id(String(a.id))} ${untrusted(String(a.title))}`),
   ];
 }
 
@@ -280,10 +287,13 @@ export const alreadyLines = (c: Connection): Line[] => [
  * The full message a user sends an agent in `host` to finish connecting (06 §3.4): the instruction
  * to verify and store the snippet, followed by the snippet itself, in `lang`.
  */
-export function snippetPrompt(host: string, lang: "en" | "zh-CN"): string | undefined {
+export function snippetPrompt(
+  host: string,
+  lang: "en" | "zh-CN",
+  body: readonly Static[],
+): string | undefined {
   const place = TEXTS.snippetPlace.get(host);
-  const body = TEXTS.snippet.get(lang);
-  if (place === undefined || body === undefined) return undefined;
+  if (place === undefined) return undefined;
   const lead = lang === "zh-CN" ? place.connectZh : place.connectEn;
   return `${lead}\n\n${body.join("\n")}`;
 }
@@ -292,8 +302,12 @@ export function snippetPrompt(host: string, lang: "en" | "zh-CN"): string | unde
  * `saveslot snippet` (06 §3.4): with a host, where it goes, the text, and the message to send the
  * agent; without, the text and the table of places.
  */
-export function snippetLines(host: string | undefined, lang: "en" | "zh-CN"): Line[] {
-  const body = (TEXTS.snippet.get(lang) ?? []).map((l) => [words(l)]);
+export function snippetLines(
+  host: string | undefined,
+  lang: "en" | "zh-CN",
+  text: readonly Static[],
+): Line[] {
+  const body = text.map((l) => [words(l)]);
   if (host !== undefined) {
     const place = TEXTS.snippetPlace.get(host);
     if (place !== undefined) {

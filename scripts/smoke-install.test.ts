@@ -15,10 +15,13 @@ import {
   HOMEPAGE,
   homepageOf,
   INTERNAL_NOTE,
+  OWN_LINE_DEPENDENCIES,
   OWN_LINE_FILES,
   OWN_LINES,
+  publishedRangeProblems,
   REPOSITORY,
   releaseProblems,
+  viewerProblems,
 } from "./smoke-install.ts";
 
 const REPO = resolve(import.meta.dirname, "..");
@@ -61,7 +64,7 @@ function repo(pkgs: Spec[], fixed: string[][]): string {
       JSON.stringify({
         name: p.name,
         ...(p.private ? { private: true } : {}),
-        files: p.files ?? FILES,
+        files: p.files ?? filesOf(p.name, false),
         publishConfig: { access: p.access ?? "public" },
         dependencies: p.deps ?? {},
         repository: { type: "git", url: REPOSITORY, directory: dir },
@@ -151,7 +154,7 @@ describe("release set", () => {
   it("reports files that ship the fixtures, and access that is not public", () => {
     const root = repo([{ name: ENTRY, files: ["dist"], access: "restricted" }], [[ENTRY]]);
     expect(releaseProblems(root, {})).toEqual([
-      `${ENTRY}: files is ["dist"], not ${JSON.stringify(FILES)}`,
+      `${ENTRY}: files is ["dist"], not ${JSON.stringify(filesOf(ENTRY, false))}`,
       `${ENTRY}: publishConfig.access is not "public"`,
     ]);
   });
@@ -239,6 +242,10 @@ describe("release set", () => {
     expect(filesOf(KERNEL, false)).toEqual(FILES);
   });
 
+  it("ships saveslot's skill with the entry", () => {
+    expect(filesOf(ENTRY, false)).toEqual([...FILES, "skills"]);
+  });
+
   it("reports a package on its own line that is private, in the fixed group, or depended on by it", () => {
     const own = { [CORE]: "connector-core" };
     expect(
@@ -253,6 +260,75 @@ describe("release set", () => {
         own,
       ),
     ).toEqual([`${ENTRY}: depends on ${CORE}, which is on a version line of its own`]);
+  });
+
+  it("allows the fixed group's one dependency on a line of its own, by workspace:^ only", () => {
+    const own = { [CORE]: "connector-core" };
+    const allowed = { [KERNEL]: { [CORE]: "0.2.0" } };
+    const by = (range: string) =>
+      repo(
+        [
+          { name: ENTRY, deps: { [KERNEL]: "workspace:*" } },
+          { name: KERNEL, deps: { [CORE]: range } },
+          OWN(),
+        ],
+        [[ENTRY, KERNEL]],
+      );
+    expect(releaseProblems(by("workspace:^"), own, allowed)).toEqual([]);
+    expect(releaseProblems(by("workspace:*"), own, allowed)).toEqual([
+      `${KERNEL}: ${CORE} is workspace:*, not workspace:^`,
+    ]);
+    // Another package of the group depending on that line is still refused.
+    expect(
+      releaseProblems(
+        repo(
+          [
+            { name: ENTRY, deps: { [KERNEL]: "workspace:*", [CORE]: "workspace:^" } },
+            { name: KERNEL },
+            OWN(),
+          ],
+          [[ENTRY, KERNEL]],
+        ),
+        own,
+        allowed,
+      ),
+    ).toEqual([`${ENTRY}: depends on ${CORE}, which is on a version line of its own`]);
+    expect(OWN_LINE_DEPENDENCIES).toEqual({
+      "@fluxvita/saveslot-service": { "@fluxvita/saveslot-skills": "0.2.0" },
+    });
+  });
+
+  it("publishes that dependency only from a release of its line, at or above the line's first", () => {
+    const allowed = { [KERNEL]: { [CORE]: "0.2.0" } };
+    const at = (version: string) =>
+      publishedRangeProblems(
+        repo(
+          [{ name: KERNEL, deps: { [CORE]: "workspace:^" } }, OWN({ meta: { version } })],
+          [[KERNEL]],
+        ),
+        allowed,
+      );
+    expect(at("0.2.0")).toEqual([]);
+    expect(at("0.2.3")).toEqual([]);
+    expect(at("0.1.2")).toEqual([
+      `${KERNEL}: would depend on ${CORE} ^0.1.2, not on the line of 0.2.0`,
+    ]);
+    expect(at("0.3.0")).toEqual([
+      `${KERNEL}: would depend on ${CORE} ^0.3.0, not on the line of 0.2.0`,
+    ]);
+    expect(at("0.2.0-rc.1")).toEqual([
+      `${KERNEL}: would depend on ${CORE} ^0.2.0-rc.1, a prerelease: release 0.2.0 first`,
+    ]);
+    const below = { [KERNEL]: { [CORE]: "0.2.1" } };
+    expect(
+      publishedRangeProblems(
+        repo(
+          [{ name: KERNEL, deps: { [CORE]: "workspace:^" } }, OWN({ meta: { version: "0.2.0" } })],
+          [[KERNEL]],
+        ),
+        below,
+      ),
+    ).toEqual([`${KERNEL}: would depend on ${CORE} ^0.2.0, below 0.2.1`]);
   });
 
   it("reports a package on its own line that depends on the workspace, lacks the license or notice, or says it is internal", () => {
@@ -292,3 +368,64 @@ function OWN(over: Partial<Spec> = {}): Spec {
     extra: { LICENSE: "The license.\n", NOTICE: "The notice.\n", ...over.extra },
   };
 }
+
+describe("releaseProblems: the viewer's files", () => {
+  it("the workspace with the viewer: its files copied by the build into a package that publishes dist", () => {
+    const DAEMON = "@fluxvita/saveslot-daemon";
+    const WEB = "@fluxvita/saveslot-web";
+    const root = repo(
+      [
+        { name: ENTRY, deps: { [DAEMON]: "workspace:*" } },
+        { name: DAEMON },
+        { name: WEB, private: true },
+      ],
+      [[ENTRY, DAEMON]],
+    );
+    expect(releaseProblems(root, {})).toEqual([
+      "package.json: the build does not copy the viewer's files (scripts/copy-web.ts)",
+    ]);
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({
+        engines: { node: NODE },
+        scripts: { build: "tsc -b && node scripts/copy-web.ts" },
+      }),
+    );
+    expect(releaseProblems(root, {})).toEqual([]);
+  });
+});
+
+describe("viewerProblems", () => {
+  const installed = (o: { page?: string; manifest?: boolean; asset?: boolean }) => {
+    const dir = mkdtempSync(join(tmpdir(), "saveslot-viewer-"));
+    dirs.push(dir);
+    const web = join(dir, "dist", "web");
+    mkdirSync(join(web, "assets"), { recursive: true });
+    if (o.page !== undefined) writeFileSync(join(web, "index.html"), o.page);
+    if (o.manifest !== false) {
+      mkdirSync(join(web, ".vite"));
+      writeFileSync(join(web, ".vite", "manifest.json"), "{}");
+    }
+    if (o.asset !== false) writeFileSync(join(web, "assets", "index-Ab12Cd34.js"), "");
+    return dir;
+  };
+  const PAGE = '<!doctype html><script type="module" src="/assets/index-Ab12Cd34.js"></script>';
+
+  it("the entry page, the manifest and an asset, the page clean: none", () => {
+    expect(viewerProblems(installed({ page: PAGE }))).toEqual([]);
+  });
+
+  it("each missing, or the page with inline code: named", () => {
+    expect(viewerProblems(installed({}))).toEqual(["dist/web/index.html is missing"]);
+    expect(viewerProblems(installed({ page: PAGE, manifest: false }))).toEqual([
+      "dist/web/.vite/manifest.json is missing: every file would be served no-cache",
+    ]);
+    expect(viewerProblems(installed({ page: PAGE, asset: false }))).toEqual([
+      "dist/web/assets is missing or empty",
+    ]);
+    expect(viewerProblems(installed({ page: `${PAGE}<script>alert(1)</script>` }))).toEqual([
+      "dist/web/index.html: an inline <script>",
+      "dist/web/index.html: a <script> with content",
+    ]);
+  });
+});

@@ -50,6 +50,7 @@ import {
 } from "../schema/index.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
 import { normalizeValue, todayIn } from "../write/index.ts";
+import { readSlots, schemaItemRemoves } from "../write/reads.ts";
 import type { OpsContext } from "./context.ts";
 import { randomCrockford } from "./ids.ts";
 import { tightenViolations } from "./schema-checks.ts";
@@ -86,8 +87,15 @@ export interface SchemaChangeReceipt {
   readonly outcome: "applied" | "pending";
   /** `applied`: the version switched to. */
   readonly sv?: number;
-  /** `pending`: the item; this receipt counts as reading it. */
-  readonly item?: { readonly id: `pi_${string}`; readonly item_ver: string };
+  /**
+   * `pending`: the item; this receipt counts as reading it. `user_session_only` as its detail gives
+   * it now: `confirm` when the slot's policy leaves schema changes to a user session.
+   */
+  readonly item?: {
+    readonly id: `pi_${string}`;
+    readonly item_ver: string;
+    readonly user_session_only?: readonly ["confirm"];
+  };
   readonly superseded_draft?: DraftId;
   readonly replayed?: true;
   /** 04-contract-types §7 `Warning`: of the tables this draft adds. */
@@ -211,7 +219,16 @@ async function receiptOf(
     ...(item !== undefined
       ? {
           outcome: "pending" as const,
-          item: { id: item.item, item_ver: itemVer(item.item, op, await restoreCount(tx)) },
+          item: {
+            id: item.item,
+            item_ver: itemVer(item.item, op, await restoreCount(tx)),
+            // Its detail's `user_session_only`: a change that removes under the slot's policy.
+            ...((await readSlots(tx)).some(
+              (s) => s.slot === compiled.slot && s.schemaConfirmsByUser,
+            ) && (await schemaItemRemoves(tx, item.item))
+              ? { user_session_only: ["confirm"] as const }
+              : {}),
+          },
         }
       : { outcome: "applied" as const, sv: compiled.sv }),
     ...(superseded !== undefined ? { superseded_draft: superseded.draft_id } : {}),

@@ -176,6 +176,7 @@ async function restoreHeld(
       tenant,
       now: (io.now ?? (() => new Date().toISOString()))(),
       ...(oauth === undefined ? {} : { oauth }),
+      ...(config.appRole !== undefined ? { appRole: config.appRole } : {}),
     });
     if ("user" in target) io.out(TEXTS.server.restoringAccount(target.user, tenant));
     io.out(TEXTS.server.restored(tenant, r));

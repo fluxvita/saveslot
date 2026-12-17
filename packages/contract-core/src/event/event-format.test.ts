@@ -88,7 +88,7 @@ describe("event format versions (§1.7)", () => {
       expect(since, t).toBeGreaterThan(0);
       if (since > 1) expect(Math.min(...FORMAT_VERSIONS[t as EventType]), t).toBe(since);
     }
-    expect(FORMAT_VERSIONS["principal.scope_changed"]).toEqual([2]);
+    expect(FORMAT_VERSIONS["principal.scope_changed"]).toEqual([2, 3]);
   });
 
   it("an event belongs to the lowest version that holds its (type, v)", () => {
@@ -97,6 +97,10 @@ describe("event format versions (§1.7)", () => {
     expect(eventFormatVersion("slot.policy_set", 3)).toBe(2);
     expect(eventFormatVersion("principal.scope_changed", 2)).toBe(2);
     expect(eventFormatVersion("deletion.confirmed", 2)).toBe(2);
+    // A connection with `saveslot.artifact` (§5.3 «Versions»): version 3.
+    expect(eventFormatVersion("principal.registered", 1)).toBe(1);
+    expect(eventFormatVersion("principal.registered", 2)).toBe(3);
+    expect(eventFormatVersion("principal.scope_changed", 3)).toBe(3);
     for (const [t, v] of [
       ["principal.scope_changed", 1],
       ["write.base", 2],

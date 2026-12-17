@@ -1288,14 +1288,14 @@ describe("a write that missed a deletion whose replay judged again a later write
 
 // A revoke that missed a pending deletion whose record of the entity's existence another pending
 // deletion lists: the existence unit counts as changed whole (03-data-model/09-references-conflict-
-// sync «冲突判据», L's interval), which judging a revoke does not take in yet, so the revoke is
-// refused as before (07-scope-v1 §3.4). 1 from 10-01 (A, S1); revoked from 12-01 (R); 3 from 12-10
+// sync «冲突判据», L's interval), and a revoke meets every unit: it is judged against that change, a
+// candidate. 1 from 10-01 (A, S1); revoked from 12-01 (R); 3 from 12-10
 // (C, S4), cutting R's gap short; 2 from 11-01 (B, S3). D1 deletes S3: its results give the
 // entity's gaps, the one C cuts short among them. D2 deletes S4: it lists D1's existence block. A
 // revoke over 10-10..10-20 with B's version missed both.
 describe("a revoke that missed a deletion whose existence record a pending deletion lists", () => {
   it(
-    "refused, the deletions named",
+    "judged: the existence unit changed whole by the event whose record is listed, a candidate",
     async () => {
       const a = await w("S1 one from October", [
         { intent: "insert", table: "budget", set: { amount: "1" }, valid_from: "2026-10-01" },
@@ -1355,16 +1355,12 @@ describe("a revoke that missed a deletion whose existence record a pending delet
         (x: Any) => x.ops[0],
         (x: Any) => ({ code: x.code, detail: x.detail, message: x.message }),
       );
-      expect(out).toEqual({
-        code: "internal",
-        detail: {
-          reason: "not_implemented",
-          param: "ops/0/ver",
-          deletions: [d1.deletion.id, d2.deletion.id],
-        },
-        message:
-          "the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read",
-      });
+      // D2 lists D1's record of the entity's existence: the existence unit counts as changed whole
+      // after the revoke's version (09-references-conflict-sync «Conflict criteria», the interval of
+      // L), and a revoke meets every unit: a candidate, of a conflict item.
+      expect(out.code).toBeUndefined();
+      expect(out.fields["*"].map((x: Any) => x.result)).toEqual(["candidate"]);
+      expect(typeof out.fields["*"][0].item).toBe("string");
     },
     T,
   );
@@ -1445,11 +1441,11 @@ describe("a write that missed a deletion only whose existence record a pending d
 // same value, so the deletions only swap givers. 1 from 10-01 (A); revoked from 12-01 (R); 3 from
 // 12-10 (C, S4) and the same again (C', its evidence pointed at); 2 over 11-01..11-20 (B, S3) and the
 // same again (B'); a note, so that B's version is not current. D1 deletes S3, D2 deletes S4: D2
-// lists D1's existence block. A revoke over 10-10..10-20 with B's version is refused all the same
-// (07-scope-v1 §3.4), naming the deletions that list the entity.
+// lists D1's existence block. A revoke over 10-10..10-20 with B's version is a candidate all the
+// same: the listed block makes the existence unit changed whole, whatever the outcome.
 describe("a revoke that missed sources_changed deletions, one listing the other's existence record", () => {
   it(
-    "refused, the deletions named",
+    "judged: the existence unit changed whole by the event whose record is listed, a candidate",
     async () => {
       const a = await w("S1 one from October", [
         { intent: "insert", table: "budget", set: { amount: "1" }, valid_from: "2026-10-01" },
@@ -1495,7 +1491,9 @@ describe("a revoke that missed sources_changed deletions, one listing the other'
           entity: e,
           ver: b.ops[0].ver,
           set: { note: "n" },
-          valid_from: "2026-10-01",
+          // Away from the revoke's interval, so that only the listed record of existence meets it.
+          valid_from: "2027-01-05",
+          valid_to: "2027-01-10",
         },
       ]);
       const d1 = await deleteSource("S3 two in November");
@@ -1529,14 +1527,10 @@ describe("a revoke that missed sources_changed deletions, one listing the other'
         (x: Any) => x.ops[0].fields,
         (x: Any) => ({ code: x.code, detail: x.detail }),
       );
-      expect(out).toEqual({
-        code: "internal",
-        detail: {
-          reason: "not_implemented",
-          param: "ops/0/ver",
-          deletions: [d1.deletion.id, d2.deletion.id],
-        },
-      });
+      // Each event changed no value, but a block of D1's for the existence unit is listed: that unit
+      // counts as changed whole (09-references-conflict-sync «Conflict criteria», the interval of L,
+      // whatever the event's outcome), and a revoke meets every unit.
+      expect(out["*"].map((x: Any) => x.result)).toEqual(["candidate"]);
     },
     T,
   );
@@ -1604,14 +1598,17 @@ describe("a revoke on a row an operation of which a pending deletion's replay ju
 });
 
 // The all-`sources_changed` history above, with two notes after the corroborations (the second
-// over 2027-01-05..2027-01-10), the revoke sent with the first note's version. Once D2 is carried
-// out, D1's existence block it listed is cleared: where D1 changed existence can no longer be told,
-// and the revoke is refused all the same (07-scope-v1 §3.4): the answer does not get wider across
-// the execution.
+// over 2027-01-05..2027-01-10), the revoke sent with the first note's version. Pending, it is a
+// candidate. Once either deletion is carried out, in any order, it is refused by 07-scope-v1 §3.4
+// case (2), naming both deletions: each made a corroboration (S5, S6) the giver, an operation on the
+// entity judged again. That comes before case (3), which D2's execution clearing D1's existence block
+// would give: the answer does not get wider across the execution either way.
 describe("a revoke that missed a deletion whose existence record a carried-out deletion cleared", () => {
-  for (const carried of [[], ["D2"], ["D2", "D1"]] as const)
+  for (const carried of [[], ["D2"], ["D1"], ["D2", "D1"], ["D1", "D2"]] as const)
     it(
-      `refused, ${carried.length === 0 ? "both pending" : `${carried.join(" then ")} carried out`}`,
+      carried.length === 0
+        ? "both pending: a candidate"
+        : `refused, ${carried.join(" then ")} carried out`,
       async () => {
         const a = await w("S1 one from October", [
           { intent: "insert", table: "budget", set: { amount: "1" }, valid_from: "2026-10-01" },
@@ -1683,9 +1680,27 @@ describe("a revoke that missed a deletion whose existence record a carried-out d
           },
         ]).then(
           (x: Any) => x.ops[0].fields,
-          (x: Any) => ({ code: x.code, reason: x.detail?.reason, param: x.detail?.param }),
+          (x: Any) => ({
+            code: x.code,
+            reason: x.detail?.reason,
+            kind: x.detail?.kind,
+            param: x.detail?.param,
+            deletions: ((x.detail?.deletions ?? []) as string[]).map((y) =>
+              y === ids.D1 ? "D1" : "D2",
+            ),
+          }),
         );
-        expect(out).toEqual({ code: "internal", reason: "not_implemented", param: "ops/0/ver" });
+        // Pending, judged (a candidate: the listed existence block). Carried out, the block is
+        // cleared and where D1 changed existence can no longer be told: refused, which is no wider.
+        if (carried.length === 0) expect(out["*"].map((x: Any) => x.result)).toEqual(["candidate"]);
+        else
+          expect(out).toEqual({
+            code: "internal",
+            reason: "not_implemented",
+            kind: "executed_deletion_on_row",
+            param: "ops/0/ver",
+            deletions: ["D1", "D2"],
+          });
       },
       T,
     );

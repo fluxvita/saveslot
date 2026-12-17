@@ -10,7 +10,7 @@ How the value of a field type is taken, when two values count as "the same", whe
 
 | Type | What it is | Value range |
 |---|---|---|
-| `text` | Text | At most 8 KB (UTF-8); neither the caller's original text nor the result after NFC may exceed it. Unicode NFC normalization is applied before it is recorded; leading and trailing whitespace and case are kept as they are. It must be well-formed Unicode and must not contain NUL (U+0000, which PostgreSQL's `text` cannot store). The empty string is a value, not empty |
+| `text` | Text | At most 8 KB (UTF-8); neither the caller's original text nor the result after NFC may exceed it. Unicode NFC normalization is applied before it is recorded; leading and trailing whitespace and case are kept as they are. It must be well-formed Unicode and must not contain NUL (U+0000, which PostgreSQL's `text` cannot store). The empty string is a value, not empty. It holds text people read: a file encoded as base64 (`data:…;base64,`, or a long run of base64) is refused: the field holds what is read from the file, and the file itself goes as a `file_ref` evidence segment only with its real `sha256` and size ([`../04-contract.md`](../04-contract.md) section 1) |
 | `integer` | Integer | 64-bit signed |
 | `decimal` | Decimal | At most 18 digits in the integer part; the number of decimal places `scale` is 0–12 |
 | `quantity` | A number with a unit | The numeric value is the same as `decimal`; the unit is taken from the "Unit vocabulary" |

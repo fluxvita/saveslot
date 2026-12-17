@@ -409,10 +409,20 @@ export function buildOperation(tail: LogTail | undefined, input: NewOperation): 
 
 /**
  * An event's format version: as given, or for an item event as its blocks call for (09 §1.6:
- * `itemEventVersion`), otherwise the type's first (1, or for a type added later the event format
- * version that introduces it, §1.7).
+ * `itemEventVersion`), or for a connection's registration or range change as its scopes call for
+ * (§5.3 «Versions»: with `saveslot.artifact`, the next `v` after the type's first), otherwise the
+ * type's first (1, or for a type added later the event format version that introduces it, §1.7).
  */
 function versionOf(e: NewEvent): number {
+  if (e.type === "principal.registered" || e.type === "principal.scope_changed") {
+    // The scopes decide, and nothing else: a `v` given that disagrees is the caller's fault.
+    const p = e.blocks["principal"] as { readonly scopes?: readonly string[] } | undefined;
+    const first = Math.min(...FORMAT_VERSIONS[e.type]);
+    const v = p?.scopes?.includes("saveslot.artifact") === true ? first + 1 : first;
+    if (e.v !== undefined && e.v !== v)
+      throw new LogAppendError(`${e.type} with these scopes is at v = ${v}, not ${e.v} (09 §5.3)`);
+    return v;
+  }
   if (e.v !== undefined) return e.v;
   if (e.type === "item.created" || e.type === "item.refreshed") return itemEventVersion(e.blocks);
   return Math.min(...FORMAT_VERSIONS[e.type]);

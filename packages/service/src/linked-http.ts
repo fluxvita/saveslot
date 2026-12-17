@@ -105,10 +105,14 @@ function resolutionOf(v: unknown): LinkedResolution {
     if (!isObj(f) || typeof f["type"] !== "string" || !FIELD_TYPES.has(f["type"])) return bad();
     const values = f["values"];
     const scale = f["scale"];
+    const aliases = f["aliases"];
     return {
       name: str(f["name"]),
       type: f["type"] as LinkedResolution["fields"][number]["type"],
       description: str(f["description"]),
+      ...(aliases !== undefined
+        ? { aliases: Array.isArray(aliases) ? aliases.map(str) : bad() }
+        : {}),
       ...(values !== undefined ? { values: Array.isArray(values) ? values.map(str) : bad() } : {}),
       ...(f["unit"] !== undefined ? { unit: str(f["unit"]) } : {}),
       ...(scale !== undefined

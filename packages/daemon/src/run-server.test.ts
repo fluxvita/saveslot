@@ -12,11 +12,13 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import {
   ACCOUNTS_FORMAT,
+  APP_SCHEMA,
   addLocalUser,
   CALL_RECORD_FIELDS,
   CLIENT_FETCH_BOUNDS,
   CONTROL_FORMAT,
   CursorKeys,
+  DEFAULT_APP_ROLE,
   type DiscardDatabase,
   databaseOf,
   HandleKeyFileError,
@@ -25,6 +27,7 @@ import {
   initExternalLogin,
   initLocalAccounts,
   initOAuthTables,
+  initWebTables,
   OAUTH_FORMAT,
   openOAuthStore,
   type ServerControlPlane,
@@ -35,6 +38,7 @@ import {
   type TenantPoolOptions,
   tokenHash,
   type UserId,
+  withAppStorage,
   writeUserSession,
 } from "@fluxvita/saveslot-service";
 import { useScryptForTests } from "@fluxvita/saveslot-service/testing";
@@ -632,7 +636,7 @@ describe("runServer: servers one after another on one control database", () => {
       const c = await controlDb();
       await c.store.write((tx) =>
         tx.exec(
-          "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; DROP INDEX anchor_deletions_due; DROP TABLE anchor_principals; UPDATE control_meta SET value = '1' WHERE key = 'format'",
+          "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; DROP INDEX anchor_deletions_due; DROP TABLE anchor_artifact_deletions; DROP TABLE anchor_artifacts; DROP TABLE anchor_principals; UPDATE control_meta SET value = '1' WHERE key = 'format'",
         ),
       );
       const cfg = config();
@@ -641,11 +645,12 @@ describe("runServer: servers one after another on one control database", () => {
       const s = await start(c, cfg, warned);
       await s.close();
       expect(warned.filter(([e]) => e.startsWith("control_upgrad"))).toEqual([
-        ["control_upgrading", { tables: "control", from: "1", to: "4" }],
+        ["control_upgrading", { tables: "control", from: "1", to: "5" }],
         ["control_upgrade_step", { tables: "control", step: "1->2" }],
         ["control_upgrade_step", { tables: "control", step: "2->3" }],
         ["control_upgrade_step", { tables: "control", step: "3->4" }],
-        ["control_upgraded", { tables: "control", from: "1", to: "4" }],
+        ["control_upgrade_step", { tables: "control", step: "4->5" }],
+        ["control_upgraded", { tables: "control", from: "1", to: "5" }],
       ]);
       const f = await c.store.read((tx) =>
         tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = 'format'"),
@@ -1694,7 +1699,7 @@ describe("runServer: remote MCP, end to end", () => {
   );
 
   it(
-    "a host that asks for no scope: all four ticked, and the connection it gets can make slots",
+    "a host that asks for no scope: all five ticked, and the connection it gets can make slots",
     async () => {
       // As ChatGPT starts its authorization: no `scope` parameter (05 §15 «授权页的默认值»).
       const asm = (await (
@@ -1732,10 +1737,15 @@ describe("runServer: remote MCP, end to end", () => {
         .find((x) => x.startsWith("saveslot_login="))
         ?.split(";")[0] as string;
 
-      // The page ticks all four; the answer gives what it ticked, as a user who changes nothing.
+      // The page ticks all five; the answer gives what it ticked, as a user who changes nothing.
       const page = await (await fetch(pageUrl, { headers: { cookie } })).text();
       const ticked = [...page.matchAll(/name="scope" value="([^"]+)" checked/g)].map((m) => m[1]);
-      expect(ticked).toEqual(["saveslot.write", "saveslot.schema", "saveslot.delete"]);
+      expect(ticked).toEqual([
+        "saveslot.write",
+        "saveslot.schema",
+        "saveslot.delete",
+        "saveslot.artifact",
+      ]);
       const consentToken = /name="form_token" value="([^"]+)"/.exec(page)?.[1] as string;
       const answer = await fetch(pageUrl, {
         method: "POST",
@@ -1765,7 +1775,9 @@ describe("runServer: remote MCP, end to end", () => {
       });
       expect(t.status).toBe(200);
       const body = (await t.json()) as { access_token: string; scope: string };
-      expect(body.scope).toBe("saveslot.read saveslot.write saveslot.schema saveslot.delete");
+      expect(body.scope).toBe(
+        "saveslot.read saveslot.write saveslot.schema saveslot.delete saveslot.artifact",
+      );
       await result(await initialize(body.access_token));
       const tools = (await result(await rpc(body.access_token, "tools/list", {})))["tools"] as {
         name: string;
@@ -2834,15 +2846,29 @@ describe("runServer: POST /v1/import", () => {
 
 describe("runServer: closing", () => {
   it(
-    "the sweep runs while it is open, deleting what has expired, and close() stops it",
+    "the sweep runs while it is open, deleting what has expired (the web viewer's included), and close() stops it",
     async () => {
       const c = await controlDb();
       const cfg = config();
       await CursorKeys.createFile(cfg.handleKeyFile);
       await (await openOAuthStore(c.store)).putForm("expired", "s-1", "2000-01-01T00:00:00.000Z");
+      // The web viewer's too, in a deployment that has its tables (13-web-viewer/02-sessions §2.3).
+      await initWebTables(c.store);
+      await c.store.write((tx) =>
+        tx.exec(`INSERT INTO web_codes (code_hash, user_id, login, code_challenge, expires_at)
+            VALUES ('c-old', 'u_1', 'l-1', 'x', '2000-01-01T00:00:00.000Z');
+          INSERT INTO web_sessions
+              (token_hash, user_id, login, name, code_hash, established_at, expires_at)
+            VALUES ('t-old', 'u_1', 'l-1', 'robin', 'c-0', '2000-01-01T00:00:00.000Z', '2000-01-01T12:00:00.000Z');`),
+      );
       const forms = async () =>
-        (await c.store.read((tx) => tx.query("SELECT hash FROM web_forms"))).rows.length;
-      expect(await forms()).toBe(1);
+        (
+          await c.store.read((tx) =>
+            tx.query(`SELECT hash FROM web_forms
+              UNION ALL SELECT code_hash FROM web_codes UNION ALL SELECT token_hash FROM web_sessions`),
+          )
+        ).rows.length;
+      expect(await forms()).toBe(3);
       let sweeps = 0;
       const s = await runServer({
         config: cfg,
@@ -3635,6 +3661,8 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         // The control database as format 1 left it.
         await c.store.write((tx) => tx.query("ALTER TABLE tenants DROP COLUMN import_holder"));
         await c.store.write((tx) => tx.query("DROP INDEX credentials_grant"));
+        await c.store.write((tx) => tx.query("DROP TABLE anchor_artifact_deletions"));
+        await c.store.write((tx) => tx.query("DROP TABLE anchor_artifacts"));
         await c.store.write((tx) => tx.query("DROP TABLE anchor_principals"));
         await c.store.write((tx) =>
           tx.query("DELETE FROM control_meta WHERE key = 'server_generation'"),
@@ -3792,6 +3820,8 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         // The control database as format 1 left it, nothing recorded: as a restore leaves it.
         await c.store.write((tx) => tx.query("ALTER TABLE tenants DROP COLUMN import_holder"));
         await c.store.write((tx) => tx.query("DROP INDEX credentials_grant"));
+        await c.store.write((tx) => tx.query("DROP TABLE anchor_artifact_deletions"));
+        await c.store.write((tx) => tx.query("DROP TABLE anchor_artifacts"));
         await c.store.write((tx) => tx.query("DROP TABLE anchor_principals"));
         await c.store.write((tx) =>
           tx.query("DELETE FROM control_meta WHERE key = 'server_generation'"),
@@ -4829,10 +4859,12 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: the server generation",
       await initControlPlane(db);
       await initOAuthTables(db);
       await initLocalAccounts(db);
-      // Back to format 3, which has no generation yet: the start upgrades it to 4.
+      // Back to format 3, which has no generation yet: the start upgrades it to this version's.
       await db.write(async (tx) => {
         await tx.query("DELETE FROM control_meta WHERE key = 'server_generation'");
         await tx.query("DROP INDEX anchor_deletions_due");
+        await tx.query("DROP TABLE anchor_artifact_deletions");
+        await tx.query("DROP TABLE anchor_artifacts");
         await tx.query("DROP TABLE anchor_principals");
         await tx.query("UPDATE control_meta SET value = '3' WHERE key = 'format'");
       });
@@ -4855,7 +4887,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")("runServer: the server generation",
           format: format.rows[0]?.value,
           generation: await serverGeneration(after),
         }).toEqual({
-          format: "4",
+          format: "5",
           generation: 1n,
         });
       } finally {
@@ -6386,6 +6418,75 @@ describe("runServer: the scan for deletions that fell due", () => {
         ]);
         expect(await states()).toEqual(["pending"]);
         expect((await send(s, { path: "/health" })).status).toBe(200);
+      } finally {
+        await s.close();
+      }
+    },
+    T,
+  );
+});
+
+// The hourly clean-up of expired Artifact idempotency records in the tenants open (02-architecture
+// §8 «Application-layer storage»), its interval shortened: `testing.requestsCleanupMs`, the
+// server's clock deciding what has expired.
+describe("runServer: the clean-up of expired Artifact idempotency records", () => {
+  it(
+    "deletes a record once the server's clock passes its expiry, in a tenant open",
+    async () => {
+      const c = await controlDb();
+      const t = tenants();
+      const cfg = config();
+      await CursorKeys.createFile(cfg.handleKeyFile);
+      const { user } = await addLocalUser(c.accounts as NonNullable<typeof c.accounts>, {
+        control: c.cp as ServerControlPlane,
+        backend: t.backend,
+        name: "robin",
+        password: "correct horse battery",
+        cell: CELL,
+        cells: new Set([CELL]),
+        now: NOW,
+      });
+      const session = await sessionFor(c.store, user);
+      const clock = { at: NOW };
+      const s = await runServer({
+        config: cfg,
+        version: "0.0.0-test",
+        openControl: async () => c.db,
+        backend: t.backend,
+        now: () => clock.at,
+        warn: () => {},
+        testing: { requestsCleanupMs: 50 },
+      });
+      try {
+        // A request opens the tenant; its storage is the one opened last.
+        const r = await httpDriver(() => s.address)(session, "schema_draft", { document: LEDGER });
+        if (!("result" in r)) throw new Error(JSON.stringify(r.error));
+        const store = t.opened.at(-1);
+        if (store === undefined) throw new Error("no tenant opened");
+        const EXPIRES = "2026-11-22T08:00:00.000Z";
+        await store.write((tx) =>
+          withAppStorage(tx, DEFAULT_APP_ROLE, (a) =>
+            a.query(
+              `INSERT INTO ${APP_SCHEMA}.artifact_requests VALUES ($1, 'r:k', 'h', $2, $3, 1, '1.0', NULL)`,
+              [user, EXPIRES, `ar_${"A".repeat(16)}`],
+            ),
+          ),
+        );
+        const left = async () =>
+          (
+            await store.read((tx) =>
+              withAppStorage(tx, DEFAULT_APP_ROLE, (a) =>
+                a.query(`SELECT 1 FROM ${APP_SCHEMA}.artifact_requests`),
+              ),
+            )
+          ).rows.length;
+        // Not yet expired: several runs leave it.
+        await new Promise((r) => setTimeout(r, 300));
+        expect(await left()).toBe(1);
+        clock.at = EXPIRES;
+        for (let i = 0; i < 100 && (await left()) > 0; i++)
+          await new Promise((r) => setTimeout(r, 50));
+        expect(await left()).toBe(0);
       } finally {
         await s.close();
       }

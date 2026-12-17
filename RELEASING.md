@@ -15,11 +15,12 @@ version line").
 | --- | --- | --- |
 | `@fluxvita/saveslot` | Yes | The entry: the `saveslot` command. The only package whose interface is promised. |
 | `cli`, `daemon` | Yes | The entry depends on them: the command line and the service. |
-| `client`, `contract`, `contract-core`, `server`, `service`, `kernel`, `schema-core`, `store-pglite`, `store-postgres` | Yes | The command line and the service depend on them. |
+| `artifact`, `client`, `contract`, `contract-core`, `server`, `service`, `kernel`, `schema-core`, `store-pglite`, `store-postgres` | Yes | The command line and the service depend on them. |
 | `connector-core` | Yes, on its own line | What a host server embeds to take connectors' reports and sync them into subscribed slots; nothing the entry needs. |
 | `connector-ts` | Yes, on its own line | The connector SDK, which connector authors install; nothing the entry needs. |
 | `skills` | Yes, on its own line | The official skills, Agent Skill packages for kinds of records, which hosts install and serve; nothing the entry needs. |
 | `reference`, `test-backend` | No | Test-only: the reference evaluator and the tests' storage backend. |
+| `web` | No: its build goes in `daemon` | The web viewer, built into static files. `pnpm build` builds it and copies the files, with Vite's manifest of the hashed ones (`.vite/manifest.json`), into `daemon`'s `dist/web` (`scripts/copy-web.ts`, the target emptied first), where the server looks for them. |
 
 The server mode is also published as a container image, `ghcr.io/fluxvita/saveslot:<version>` (see
 "Container image").
@@ -28,7 +29,8 @@ Every package but the entry is internal: its README opens by saying so, and its 
 any release. Each package ships only `dist`, without test fixtures and build caches. Dependencies
 between them are `workspace:*` in the repository and the exact version when published.
 `pnpm check` checks all of this (`releaseProblems` in `scripts/smoke-install.ts`): the fixed group, the
-`files`, public access, `repository`, `homepage`, `bugs`, the Node range and the READMEs.
+`files`, public access, `repository`, `homepage`, `bugs`, the Node range and the READMEs, and that the
+build copies the viewer's files into `daemon`.
 
 ## Versions
 
@@ -93,7 +95,9 @@ between them are `workspace:*` in the repository and the exact version when publ
    release of a minor version it also leaves Changesets pre mode (`changeset pre exit`). This commit is the one made on
    the release branch itself: until the release there is nothing in it for `main`.
 4. On that push to the release branch, the release workflow builds, runs `pnpm smoke:install` (a
-   throwaway local registry, an install from it, the installed `saveslot` run), and publishes the
+   throwaway local registry, an install from it, the installed `saveslot` run, and the web viewer's
+   files checked in the installed `daemon`: the entry page free of inline code, the assets, and the
+   manifest, without which every file would be served `no-cache`), and publishes the
    versions that are not on npm yet with `changeset publish`, as `latest`, with provenance, through
    npm trusted publishing (see "Credentials"). The packages on their own line are left out: the
    workflow marks them private in its working tree first (`pnpm release:line hide`). Then it
@@ -120,7 +124,7 @@ between them are `workspace:*` in the repository and the exact version when publ
 
    ```sh
    v=<version>
-   for p in saveslot saveslot-cli saveslot-client saveslot-contract saveslot-contract-core \
+   for p in saveslot saveslot-artifact saveslot-cli saveslot-client saveslot-contract saveslot-contract-core \
             saveslot-daemon saveslot-kernel saveslot-schema-core saveslot-server saveslot-service \
             saveslot-store-pglite saveslot-store-postgres; do
      npm dist-tag add "@fluxvita/$p@$v" next
@@ -143,6 +147,31 @@ of data it reads at run time that `OWN_LINE_DATA` names (the `skills/` of `skill
 follow its own changes, not saveslot's: before 1.0 a minor version may change its interface, a patch
 version does not.
 
+The fixed group depends on no such package, but for one edge, listed in `OWN_LINE_DEPENDENCIES`:
+`service` depends on `skills`, which it reads at run time to give agents the official skills
+(02-architecture §11). Each line of `skills` names the tools of one saveslot (0.1.x those of 0.4,
+0.2.x those of 0.5), and `service` depends on its line by `workspace:^`, published as `^<the
+version of skills in the repository>`. So installing or upgrading saveslot takes the latest skills
+of that line, and a release of the line reaches users then, and a hosted service when it is
+deployed again. `releaseProblems` allows that edge only, and only as `workspace:^`;
+`publishedRangeProblems`, which `pnpm smoke:install` runs, refuses to publish the fixed group unless
+the repository's `skills` is a release of the line, at or above its first (not a prerelease: `^0.2.0`
+takes no `0.2.0-rc.x`). The smoke publishes that `skills` to its registry before the group and
+checks that the installed service reads the skills.
+
+When saveslot renames its tools, `skills` starts a new line, and the order is:
+
+1. Release the first version of the new line (`0.2.0`) as a release, not a prerelease, but under the
+   dist-tag `next`: run the `release-line` workflow with `next` ticked. `latest` stays on the old
+   line, so whoever installs `skills` alone for the saveslot already out still gets its tools.
+2. Move `OWN_LINE_DEPENDENCIES` to the new line's first version in the same pull request that moves
+   saveslot's tools, then release saveslot's rc versions: they depend on the new line.
+3. Once saveslot's release is out, point `latest` at the line: `npm dist-tag add
+   @fluxvita/saveslot-skills@<version> latest`, and read it back with `npm dist-tag ls`.
+
+Later releases of the line go out as usual, as `latest`. A fix to the old line is released from a
+branch cut at its last tag.
+
 Source that such a package must share with the fixed group, word for word, is not imported from it
 and not copied by hand. It lives in `shared/contract-values/` (how units, dimensions, decimals and
 date-time text are written, as the kernel accepts them), a directory that is no package and is never
@@ -156,7 +185,7 @@ package. A change is made in `shared/contract-values/` and copied with the scrip
   (`changeset version` refuses one that mixes ignored and versioned packages). The fixed group's
   release leaves these changesets alone (`pnpm release:line version saveslot`), and the line's
   release consumes them.
-- **A release** is made from `main`, not from a release branch:
+- **A release** of the line's newest minor is made from `main` (a fix to an older minor, below):
   1. A maintainer opens a pull request `chore(release): <line> <version>` (`chore(release):
      connector-core 0.1.0`) made by `pnpm release:line version <line>`: `changeset version` for that
      package alone, its version and changelog (for connector-ts also `SDK_VERSION` in
@@ -164,15 +193,34 @@ package. A change is made in `shared/contract-values/` and copied with the scrip
      `.changeset/pre.json` exists: in pre mode every line would be versioned as a prerelease.
   2. Once it is merged and `ci` has passed on that commit of `main`, the maintainer runs the
      `release-line` workflow (`.github/workflows/release-line.yml`) by hand on `main`, with the
-     line. It refuses a commit whose `ci` did not pass, and does nothing when the version is tagged
-     or on npm already. It builds, runs `pnpm release:line smoke <line>` (the package packed as
-     npm gets it, checked to hold its build, types, README, `LICENSE` and `NOTICE` and nothing of
-     the sources or tests, installed in a clean project, imported, and its types resolved), and
+     line. It refuses a commit whose `ci` did not pass on its push to the branch it runs on, and
+     does nothing when the version is tagged or on npm already. It builds, runs `pnpm release:line
+     smoke <line>` (the package packed as npm gets it, checked to hold its build, types, README,
+     `LICENSE` and `NOTICE` and nothing of the sources or tests, installed in a clean project,
+     imported, and its types resolved), and
      publishes it with provenance through npm trusted publishing: as `latest`, or as `next` for a
-     prerelease (`<version>-rc.<n>`). Then it tags the commit `<line>-v<version>` and creates its
+     prerelease (`<version>-rc.<n>`). A release older than the one npm has as `latest` goes out as
+     `latest-<x.y>` instead (below). Then it tags the commit `<line>-v<version>` and creates its
      GitHub Release, notes from the package's changelog, not marked as the latest release.
   3. The maintainer checks `npm dist-tag ls @fluxvita/saveslot-<line>`: `latest` (or `next`) on the
      version, and the other packages' versions unchanged.
+- **A fix to an older minor** (`0.1.x` once `main` has moved the line to `0.2`) is released from a
+  release branch of the line, `release/<line>-<x.y>` (`release/skills-0.1`), cut from the minor's
+  last tag (`skills-v0.1.2`) when it is first needed. It takes changes as saveslot's release
+  branches do ("Branches"): the fix is merged into `main` first, with a changeset naming only the
+  line's package, and a maintainer cherry-picks that squash commit onto the branch
+  (`git cherry-pick -x`) and pushes it; no pull request targets the branch. The version commit
+  `chore(release): <line> <version>`, made by `pnpm release:line version <line>`, is likewise added
+  on the branch by a maintainer, as in "A release" step 3. Once `ci` has passed on that push, the
+  maintainer runs the `release-line` workflow by hand on the branch, with the line; it runs on
+  `main` and on its own line's branch only. The workflow run is the branch's own copy of
+  `release-line.yml`: a branch cut from a tag older than the workflow's runs on a release branch
+  first gets that change cherry-picked onto it, and a later fix to the workflow on `main` applies
+  to the branch once it is cherry-picked there too. If npm's
+  `latest` of the package is newer, the release goes out as `latest-<x.y>` (`latest-0.1`) and
+  `latest` stays where it is; otherwise as `latest`. The release workflow of saveslot
+  (`release.yml`) publishes nothing from such a branch: it publishes from `release/<major>.<minor>`
+  only. The maintainer then reads `npm dist-tag ls @fluxvita/saveslot-<line>` back.
 - **Before a release**, the smoke runs locally the same way: `pnpm build && pnpm release:line smoke
   <line>`.
 
@@ -181,8 +229,9 @@ package. A change is made in `shared/contract-values/` and copied with the scrip
 The server mode's image is built from `deploy/Dockerfile` with the repository root as the context
 (as `deploy/build-image.sh` does) and published to the GitHub container registry:
 `ghcr.io/fluxvita/saveslot:<version>`, one tag for `linux/amd64` and `linux/arm64`, with a provenance
-attestation. `<version>` is the entry package's version at the commit built. The image workflow
-(`.github/workflows/image.yml`) does it:
+attestation. `<version>` is the entry package's version at the commit built. The image carries the
+web viewer's files with `daemon` (its `dist/web`), and its build fails when they or their manifest are
+not there. The image workflow (`.github/workflows/image.yml`) does it:
 
 - On pull requests and on pushes to `main` and release branches it builds both platforms and pushes
   nothing.

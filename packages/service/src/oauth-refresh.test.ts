@@ -261,7 +261,9 @@ describe("exchanging a refresh token", () => {
       const s = await signedIn({ cli: true });
       const r = await exchange(cliForm(s.refresh_token), later(60));
       expect(r.access_token).toMatch(/^sls_/);
-      expect(r.scope).toBe("saveslot.read saveslot.write saveslot.schema saveslot.delete");
+      expect(r.scope).toBe(
+        "saveslot.read saveslot.write saveslot.schema saveslot.delete saveslot.artifact",
+      );
       expect(await bed.cp.credential(tokenHash(r.access_token))).toMatchObject({
         kind: "session",
         principal: USER,

@@ -16,7 +16,7 @@ import {
 } from "./instructions.ts";
 import type { ToolName } from "./names.ts";
 import { type PromptCaller, promptGet, promptList, WHAT_MAX } from "./prompts.ts";
-import { INSTRUCTIONS } from "./texts.ts";
+import { compose, INSTRUCTIONS } from "./texts.ts";
 import { describe as describeTool, toolsFor } from "./tools.ts";
 
 /** The routing table's first entry: present when the table is, whole or cut. */
@@ -40,7 +40,13 @@ const TOOLSETS = {
   readWrite: listedFor(["saveslot.read", "saveslot.write"]),
   readOnly: listedFor(["saveslot.read"]),
   readSchema: listedFor(["saveslot.read", "saveslot.schema"]),
-  every: listedFor(["saveslot.read", "saveslot.write", "saveslot.schema", "saveslot.delete"]),
+  every: listedFor([
+    "saveslot.read",
+    "saveslot.write",
+    "saveslot.schema",
+    "saveslot.delete",
+    "saveslot.artifact",
+  ]),
   defaultLinked: listedFor(["saveslot.read", "saveslot.write", "saveslot.schema"], true),
   readOnlyLinked: listedFor(["saveslot.read"], true),
 } as const satisfies Record<string, ReadonlySet<ToolName>>;
@@ -58,12 +64,13 @@ const MIXED: readonly ListedSlot[] = [
 
 const golden = (file: string) => `./__golden__/${file}`;
 
-/** The tools a connection is offered for each of the 16 combinations of scopes. */
+/** The tools a connection is offered for each of the 32 combinations of scopes. */
 const SCOPES: readonly Scope[] = [
   "saveslot.read",
   "saveslot.write",
   "saveslot.schema",
   "saveslot.delete",
+  "saveslot.artifact",
 ];
 const scopeCombinations = (): { label: string; listed: ReadonlySet<ToolName> }[] =>
   // With and without a provider of linked tables configured (channel_list listed or not).
@@ -211,6 +218,49 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     expect(head.find((l) => l.startsWith("Tools:"))).toContain("source_find, source_get");
   });
 
+  it("Live boards with the Artifact tools, left out only when with no routing table it would not fit (05 §9)", () => {
+    const BOARDS = "A board that updates with the data:";
+    const dropped: string[] = [];
+    const short: string[] = [];
+    for (const { label, listed } of scopeCombinations()) {
+      for (const scoped of [false, true]) {
+        const head = instructionsHead(listed, { scoped });
+        const has = head.some((l) => l.startsWith(BOARDS));
+        const at = `${label} scoped=${String(scoped)}`;
+        if (!listed.has("artifact_create")) {
+          expect(has, at).toBe(false);
+          continue;
+        }
+        if (has) continue;
+        dropped.push(at);
+        // In its short line where that fits (05 §9).
+        if (head.some((l) => l.startsWith("Boards: artifact_blocks → artifact_create.")))
+          short.push(at);
+        // Only after the whole routing table is gone, and only because it would not fit.
+        expect(
+          head.some((l) => l.startsWith("Tools:")),
+          at,
+        ).toBe(false);
+        const whole = compose(INSTRUCTIONS.boards, listed, { range: scoped ? "scoped" : "all" });
+        const withBoards = Array.from([...head, whole].join("\n")).length + 1;
+        expect(withBoards, at).toBeGreaterThan(INSTRUCTIONS_MAX - SLOT_LIST_MAX);
+        expect(Array.from(instructionsFor(listed, [], { scoped })).length, at).toBeLessThanOrEqual(
+          INSTRUCTIONS_MAX,
+        );
+      }
+    }
+    // Every scope with a provider of linked tables, the OAuth default of a hosted service: the one
+    // text where it goes; every other one with the Artifact tools has it.
+    expect(dropped).toContain(
+      "saveslot.read+saveslot.write+saveslot.schema+saveslot.delete+saveslot.artifact (linked) scoped=false",
+    );
+    for (const d of dropped) expect(d).toMatch(/saveslot\.delete\+saveslot\.artifact \(linked\)/);
+    // The hosted default (every scope, a provider of linked tables, every slot) keeps the short line.
+    expect(short).toContain(
+      "saveslot.read+saveslot.write+saveslot.schema+saveslot.delete+saveslot.artifact (linked) scoped=false",
+    );
+  });
+
   it("no rule is dropped: each credential has R1, R3, R7 and R8, and one that can write R2, R4, R5 and R6 (05 §9)", () => {
     for (const { label, listed } of scopeCombinations()) {
       if (!listed.has("slot_list")) continue;
@@ -281,13 +331,13 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     // Listing a whole table and taking one "revoke these" per table empties everything in a few
     // replies: a general OK to a list the agent brought up is not naming, and a request for all
     // or many is refused (05 §9 R5).
-    const wholeTable = "One you raise counts only if pointed to, not an OK to your list";
+    const wholeTable = "an OK to your list is not";
     // The rest of 05 §9 R5: one message that names a record and asks to remove it is the
     // confirmation; words that fit several are asked about, unless the user says it is a duplicate
     // and those records are identical.
-    const sameMessage = "naming one to remove in one message is both";
+    const sameMessage = "naming one to remove in a message is both";
     const several =
-      "Several fit: ask which unless the user says duplicate and they're identical: revoke one";
+      "Several fit: ask which; if the user says duplicate and they're identical, revoke one";
     for (const set of ["default", "readWrite", "every"] as const) {
       for (const scoped of [false, true]) {
         const text = instructionsFor(tools(set), TWO, { scoped });

@@ -172,6 +172,8 @@ const ctxBlock = (ctx: OpsContext): JsonValue => ({
 function scopesOf(given: readonly Scope[] | undefined): Scope[] {
   const scopes = given ?? DEFAULT_SCOPES;
   for (const s of scopes) {
+    // One the event format does not know is refused as any value of no enum's (09 §5.3); a
+    // connection holding `saveslot.artifact` is written at event format version 3.
     if (!(SCOPES as readonly string[]).includes(s)) {
       throw new OpsError("invalid_argument", `unknown scope ${s}`, {
         reason: "malformed",
@@ -323,7 +325,8 @@ export async function changeConnectionSlots(
         ? kept === slots
         : kept.length === slots.length && kept.every((s, i) => s === slots[i]);
     if (same) return noteEffect(record(row), { effect: "none" });
-    // At `v` = 2 the scopes stay: the current ones, written in full (09 §5.3).
+    // At `v` = 2, or 3 with `saveslot.artifact` (09 §5.3 «Versions»), the scopes stay: the current
+    // ones, written in full.
     const scopes = JSON.parse(row.scopes ?? "[]") as Scope[];
     await anchor.putPrincipal(
       ctx.tenant as TenantId,

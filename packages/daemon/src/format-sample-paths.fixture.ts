@@ -8,13 +8,19 @@ import { resolve } from "node:path";
  * does not import): what a sample made now is filed under. The genesis event read from the
  * sample's log says the same, and `expectedOf` checks it.
  */
-export const CURRENT_FORMAT = 6;
+export const CURRENT_FORMAT = 7;
 
 /**
- * The formats of the control database's four groups of tables this version writes (the
+ * The formats of the control database's groups of tables this version writes (the
  * service's, which this file does not import; format-sample-server.test.ts checks they agree).
  */
-export const CURRENT_TABLE_FORMATS = { control: 4, oauth: 5, accounts: 1, external: 3 } as const;
+export const CURRENT_TABLE_FORMATS = {
+  control: 5,
+  oauth: 5,
+  accounts: 1,
+  external: 3,
+  web: 1,
+} as const;
 
 /**
  * The directory name of a server sample, before any variant's suffix: the release it was made

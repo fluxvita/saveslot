@@ -10,6 +10,7 @@ import type {
   SchemaChangeCode,
   SchemaChangeRecord,
   UndoRevokeOthers,
+  UserSessionOnlyEntry,
 } from "@fluxvita/saveslot-contract-core";
 
 export { AUTO_APPLY_CLASSES, UNDO_REVOKE_OTHERS } from "@fluxvita/saveslot-contract-core";
@@ -29,6 +30,7 @@ import type {
   Sv,
   TableName,
   TargetRef,
+  UntrustedText,
   WriteCommonParams,
 } from "./common.ts";
 import type { ValidationDetailCode } from "./validation.ts";
@@ -69,15 +71,17 @@ export interface PolicyGetParams {
 }
 
 /**
- * 04-contract-types §8.2 `PolicySetParams`: the slot by name only; `auto_apply` and
- * `undo_revoke_others` both optional, at least one given; a key given is that key's whole new value
- * (not a delta), a key not given stays as in the current policy. The other policy keys are not
- * changed in this version.
+ * 04-contract-types §8.2 `PolicySetParams`: the slot by name only; `auto_apply`,
+ * `undo_revoke_others` and `user_session_only` all optional, at least one given; a key given is that
+ * key's whole new value (not a delta), a key not given stays as in the current policy. The other
+ * policy keys are not changed in this version.
  */
 export interface PolicySetParams {
   slot: SlotName;
   auto_apply?: SlotPolicy["auto_apply"];
   undo_revoke_others?: SlotPolicy["undo_revoke_others"];
+  /** `[]`, or a `schema_change` item's `confirm`: the one entry this version takes. */
+  user_session_only?: readonly [] | readonly [UserSessionOnlyEntry];
 }
 
 /**
@@ -94,6 +98,11 @@ export interface SlotPolicy
    * the user (`user_confirms`) or takes effect as any other (`apply`, the default).
    */
   undo_revoke_others: UndoRevokeOthers;
+  /**
+   * Decisions only a user session takes, by item type: in this version only a `schema_change`
+   * item's `confirm`. Left out when empty.
+   */
+  user_session_only?: readonly [UserSessionOnlyEntry];
   set_by: Actor;
   set_at: Instant;
   seq: Seq;
@@ -162,10 +171,20 @@ export interface SchemaDraftResult extends CommonResult {
   sv?: Sv;
   /** Applied but new physical tables are being built. */
   migration?: MigrationStatus;
-  /** outcome `pending`: the item; this receipt counts as having read it. */
-  item?: { id: ItemId; item_ver: ItemVer };
+  /**
+   * outcome `pending`: the item; this receipt counts as having read it. `user_session_only` and, in
+   * server mode, `confirm_url` as its detail gives them, when the slot's policy leaves this change
+   * to the user (04-contract §6).
+   */
+  item?: { id: ItemId; item_ver: ItemVer; user_session_only?: ["confirm"]; confirm_url?: string };
   /** The older draft this submission replaced. */
   superseded_draft?: DraftId;
+  /**
+   * The Artifacts whose current revision's queries refer to what this draft drops or renames
+   * (12-artifacts/04-lifecycle §5). `id` is an `ArtifactId` (./artifacts.ts, a string), not
+   * imported: artifacts.ts reaches this module through read.ts and errors.ts.
+   */
+  affected_artifacts?: Array<{ id: string; title: UntrustedText }>;
   replayed?: true;
   /** Parts cut at the surface's result budget. */
   omitted?: Array<"changes" | "document">;

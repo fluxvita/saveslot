@@ -1,5 +1,6 @@
 // The packages as npm installs them (02-architecture §11 «发布»): publishes every package of the
-// fixed group (those not private, but for those on a version line of their own) to a throwaway
+// fixed group (those not private, but for those on a version line of their own), and before them
+// the packages of a line of their own the group depends on (`OWN_LINE_DEPENDENCIES`), to a throwaway
 // npm registry on 127.0.0.1, installs `@fluxvita/saveslot` globally into a prefix of its own, with
 // an empty HOME, and runs the installed command. Nothing is published anywhere else. Run it before
 // a release, after `pnpm build`.
@@ -26,6 +27,7 @@ import {
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { inlineProblems } from "../packages/web/src/csp.ts";
 
 export const ENTRY = "@fluxvita/saveslot";
 export const VERDACCIO = "verdaccio@7.1.2";
@@ -51,6 +53,16 @@ export const OWN_LINES: Readonly<Record<string, string>> = {
   "@fluxvita/saveslot-connector-ts": "connector-ts",
   "@fluxvita/saveslot-skills": "skills",
 };
+/**
+ * The one dependency of the fixed group on a package on a line of its own (02-architecture §11
+ * «Publishing»), by the package that depends: `service` on the official skills of the line that
+ * names this saveslot's tools, by `workspace:^`, which is published as `^<its version>`. The value
+ * is that line's first release: a range below it would take the skills of an older line.
+ */
+export const OWN_LINE_DEPENDENCIES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  "@fluxvita/saveslot-service": { "@fluxvita/saveslot-skills": "0.2.0" },
+};
+
 /** What a package on its own line ships: as the others, and the notice (npm adds LICENSE itself). */
 export const OWN_LINE_FILES = [...FILES, "NOTICE"];
 /**
@@ -60,9 +72,18 @@ export const OWN_LINE_FILES = [...FILES, "NOTICE"];
 export const OWN_LINE_DATA: Readonly<Record<string, readonly string[]>> = {
   "@fluxvita/saveslot-skills": ["skills"],
 };
+/**
+ * What the entry ships besides: saveslot's skill (06-cli §3.5), copied from the repository's
+ * `skills/` beside its build when it is packed (scripts/bundle-skill.ts).
+ */
+export const ENTRY_DATA: readonly string[] = ["skills"];
 /** What a package ships, as its `files` says it. */
 export const filesOf = (name: string, own: boolean): string[] =>
-  own ? [...OWN_LINE_FILES, ...(OWN_LINE_DATA[name] ?? [])] : FILES;
+  own
+    ? [...OWN_LINE_FILES, ...(OWN_LINE_DATA[name] ?? [])]
+    : name === ENTRY
+      ? [...FILES, ...ENTRY_DATA]
+      : FILES;
 
 interface Manifest {
   name: string;
@@ -91,6 +112,53 @@ export function workspacePackages(root: string): Pkg[] {
   return out;
 }
 
+/** Where the service's package keeps the viewer's built files (13-web-viewer/01-origins §2). */
+export const VIEWER_FILES = "dist/web";
+
+/**
+ * What is wrong with the viewer's files in an installed service package (`daemon`, its directory):
+ * the entry page, the build's manifest and at least one asset there, and the entry page free of
+ * inline code (`inlineProblems`). None: they are all there and clean.
+ */
+export function viewerProblems(daemon: string): string[] {
+  const at = join(daemon, VIEWER_FILES);
+  const problems: string[] = [];
+  const page = join(at, "index.html");
+  if (!existsSync(page)) problems.push(`${VIEWER_FILES}/index.html is missing`);
+  else problems.push(...inlineProblems(`${VIEWER_FILES}/index.html`, readFileSync(page, "utf8")));
+  if (!existsSync(join(at, ".vite", "manifest.json")))
+    problems.push(
+      `${VIEWER_FILES}/.vite/manifest.json is missing: every file would be served no-cache`,
+    );
+  if (!existsSync(join(at, "assets")) || readdirSync(join(at, "assets")).length === 0)
+    problems.push(`${VIEWER_FILES}/assets is missing or empty`);
+  return problems;
+}
+
+/** The installed package `name` under a global prefix, wherever npm put it. */
+function installedPackage(prefix: string, name: string): string | undefined {
+  const seen = new Set<string>();
+  const walk = (dir: string, depth: number): string | undefined => {
+    if (depth > 6 || seen.has(dir) || !existsSync(dir)) return undefined;
+    seen.add(dir);
+    const here = join(dir, "node_modules", ...name.split("/"));
+    if (existsSync(join(here, "package.json"))) return here;
+    const modules = join(dir, "node_modules");
+    if (!existsSync(modules)) return undefined;
+    for (const e of readdirSync(modules)) {
+      const sub = e.startsWith("@")
+        ? readdirSync(join(modules, e)).map((x) => join(modules, e, x))
+        : [join(modules, e)];
+      for (const d of sub) {
+        const found = walk(d, depth + 1);
+        if (found !== undefined) return found;
+      }
+    }
+    return undefined;
+  };
+  return walk(join(prefix, "lib"), 0) ?? walk(prefix, 0);
+}
+
 /**
  * What is wrong with the release set under `root`, one line each: the published packages (those
  * not private) must be the Changesets fixed group, be closed under their workspace dependencies,
@@ -105,6 +173,7 @@ export function workspacePackages(root: string): Pkg[] {
 export function releaseProblems(
   root: string,
   ownLines: Readonly<Record<string, string>> = OWN_LINES,
+  allowed: typeof OWN_LINE_DEPENDENCIES = OWN_LINE_DEPENDENCIES,
 ): string[] {
   const problems: string[] = [];
   const pkgs = workspacePackages(root);
@@ -133,15 +202,38 @@ export function releaseProblems(
     else if (!names.has(n)) problems.push(`${n}: in the fixed group but not published`);
   }
 
+  // The viewer's files go into the service's package by `pnpm build` (./copy-web.ts), when the
+  // workspace has the viewer: its build in the script, the package publishing `dist`.
+  const web = pkgs.find((p) => p.manifest.name === "@fluxvita/saveslot-web");
+  const daemon = pkgs.find((p) => p.manifest.name === "@fluxvita/saveslot-daemon");
+  if (web !== undefined && daemon !== undefined) {
+    const build = (
+      JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as Manifest & {
+        scripts?: Record<string, string>;
+      }
+    ).scripts?.["build"];
+    if (build === undefined || !build.includes("scripts/copy-web.ts"))
+      problems.push(
+        "package.json: the build does not copy the viewer's files (scripts/copy-web.ts)",
+      );
+    const files = daemon.manifest.files;
+    if (!Array.isArray(files) || !files.includes("dist"))
+      problems.push(`${daemon.manifest.name}: does not publish dist, where the viewer's files are`);
+  }
+
   for (const { dir, manifest: m } of published) {
     const own = isOwnLine(m.name);
     for (const [dep, range] of Object.entries(m.dependencies ?? {})) {
       if (!range.startsWith("workspace:")) continue;
       if (own)
         problems.push(`${m.name}: on a line of its own, but depends on ${dep} of the workspace`);
-      else if (isOwnLine(dep))
-        problems.push(`${m.name}: depends on ${dep}, which is on a version line of its own`);
-      else if (!names.has(dep))
+      else if (isOwnLine(dep)) {
+        // The one allowed edge, by a range on that line (its floor: publishedRangeProblems).
+        if (allowed[m.name]?.[dep] === undefined)
+          problems.push(`${m.name}: depends on ${dep}, which is on a version line of its own`);
+        else if (range !== "workspace:^")
+          problems.push(`${m.name}: ${dep} is ${range}, not workspace:^`);
+      } else if (!names.has(dep))
         problems.push(`${m.name}: depends on ${dep}, which is not published`);
       else if (range !== "workspace:*")
         problems.push(`${m.name}: ${dep} is ${range}, not workspace:*`);
@@ -190,6 +282,54 @@ export function releaseProblems(
       problems.push(`${m.name}: README.md does not open with ${JSON.stringify(INTERNAL_NOTE)}`);
     }
     if (m.name === ENTRY && internal) problems.push(`${ENTRY}: README.md calls it internal`);
+  }
+  return problems;
+}
+
+/** A version's numbers and its prerelease part: `0.2.0-rc.1` is `[0, 2, 0]` and `rc.1`. */
+function versionOf(v: string): { n: [number, number, number]; pre: string } | undefined {
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(v);
+  return m === null
+    ? undefined
+    : { n: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] ?? "" };
+}
+
+/**
+ * What is wrong with the ranges the fixed group would be published with on the packages of a line
+ * of their own (OWN_LINE_DEPENDENCIES): `workspace:^` becomes `^<the version in the repository>`,
+ * which must be a release of the line, at or above its first: not a prerelease (`^0.2.0` takes no
+ * `0.2.0-rc.x`, RELEASING.md), not below the line (it would take an older line's), not on another.
+ * Run before the fixed group is published (`smoke`), after the line's release.
+ */
+export function publishedRangeProblems(
+  root: string,
+  allowed: typeof OWN_LINE_DEPENDENCIES = OWN_LINE_DEPENDENCIES,
+): string[] {
+  const problems: string[] = [];
+  const pkgs = workspacePackages(root);
+  const versionIn = (name: string) =>
+    (pkgs.find((p) => p.manifest.name === name)?.manifest as { version?: string } | undefined)
+      ?.version;
+  for (const [from, deps] of Object.entries(allowed)) {
+    for (const [dep, floor] of Object.entries(deps)) {
+      const v = versionIn(dep) ?? "";
+      const have = versionOf(v);
+      const want = versionOf(floor) as NonNullable<ReturnType<typeof versionOf>>;
+      if (have === undefined) {
+        problems.push(`${from}: ${dep} has no version to publish a range from`);
+        continue;
+      }
+      // On 0.x a caret range keeps to its minor: the line is major.minor there, major otherwise.
+      const line = (n: readonly number[]) => (n[0] === 0 ? `${n[0]}.${n[1]}` : `${n[0]}`);
+      if (have.pre !== "")
+        problems.push(
+          `${from}: would depend on ${dep} ^${v}, a prerelease: release ${v.split("-")[0]} first`,
+        );
+      else if (line(have.n) !== line(want.n))
+        problems.push(`${from}: would depend on ${dep} ^${v}, not on the line of ${floor}`);
+      else if (have.n[2] < want.n[2])
+        problems.push(`${from}: would depend on ${dep} ^${v}, below ${floor}`);
+    }
   }
   return problems;
 }
@@ -250,16 +390,20 @@ function run(
 }
 
 async function smoke(root: string, keep: boolean): Promise<number> {
-  const problems = releaseProblems(root);
+  const problems = [...releaseProblems(root), ...publishedRangeProblems(root)];
   if (problems.length > 0) {
     for (const p of problems) console.error(p);
     return 1;
   }
-  // The fixed group: the packages on a line of their own have a smoke of their own
-  // (scripts/release-line.ts).
-  const published = workspacePackages(root).filter(
-    (p) => p.manifest.private !== true && !Object.hasOwn(OWN_LINES, p.manifest.name),
-  );
+  // The fixed group, and before it the packages of a line of their own it depends on
+  // (OWN_LINE_DEPENDENCIES), as they are on npm when the group is published; those lines have a
+  // smoke of their own besides (scripts/release-line.ts).
+  const dependedOn = new Set(Object.values(OWN_LINE_DEPENDENCIES).flatMap((d) => Object.keys(d)));
+  const all = workspacePackages(root);
+  const published = [
+    ...all.filter((p) => dependedOn.has(p.manifest.name)),
+    ...all.filter((p) => p.manifest.private !== true && !Object.hasOwn(OWN_LINES, p.manifest.name)),
+  ];
   for (const p of published) {
     if (!existsSync(join(root, p.dir, "dist"))) {
       console.error(`${p.dir}/dist does not exist: run pnpm build first`);
@@ -318,6 +462,8 @@ async function smoke(root: string, keep: boolean): Promise<number> {
 
   const steps: Step[] = [];
   let failed = true;
+  /** The local service the smoke started, stopped on the way out. */
+  let started: { bin: string; env: NodeJS.ProcessEnv } | undefined;
   try {
     let t = Date.now();
     await waitFor(`${registry}-/ping`, registryProc, 120_000);
@@ -356,10 +502,42 @@ async function smoke(root: string, keep: boolean): Promise<number> {
     const bin = join(prefix, "bin", "saveslot");
     const cmd = { ...user, PATH: `${join(prefix, "bin")}:${user["PATH"]}` };
     if (!run(steps, "saveslot --help", bin, ["--help"], { env: cmd })) return 1;
+    // The viewer's files in the installed service package, its manifest included.
+    {
+      const t0 = Date.now();
+      const daemon = installedPackage(prefix, "@fluxvita/saveslot-daemon");
+      const problems =
+        daemon === undefined
+          ? ["@fluxvita/saveslot-daemon is not installed"]
+          : viewerProblems(daemon);
+      steps.push({
+        name: "the web viewer's files",
+        ok: problems.length === 0,
+        seconds: (Date.now() - t0) / 1000,
+        detail: problems.join("; "),
+      });
+      if (problems.length > 0) return 1;
+    }
     if (
       !run(steps, "saveslot status (not set up: exit 7)", bin, ["status"], { env: cmd, expect: 7 })
     )
       return 1;
+    // The official skills as the installed service gives them (04-contract «skills»): from the
+    // skills package npm installed beside it, over the local service, as `saveslot skill read`.
+    if (!run(steps, "saveslot init", bin, ["init"], { env: cmd })) return 1;
+    if (!run(steps, "saveslot start", bin, ["start"], { env: cmd })) return 1;
+    started = { bin, env: cmd };
+    const began = Date.now();
+    const read = spawnSync(bin, ["skill", "read"], { env: cmd, encoding: "utf8" });
+    const lines = (read.stdout ?? "").trimEnd().split("\n");
+    const ok = read.status === 0 && lines.length > 1 && /^If none fits/.test(lines.at(-1) ?? "");
+    steps.push({
+      name: "saveslot skill read",
+      ok,
+      seconds: (Date.now() - began) / 1000,
+      detail: `exit ${read.status}, ${lines.length - 1} skills${ok ? "" : `\n${read.stdout}${read.stderr}`}`,
+    });
+    if (!ok) return 1;
     failed = false;
     return 0;
   } catch (e) {
@@ -371,6 +549,8 @@ async function smoke(root: string, keep: boolean): Promise<number> {
     });
     return 1;
   } finally {
+    if (started !== undefined)
+      run(steps, "saveslot stop", started.bin, ["stop"], { env: started.env });
     try {
       if (registryProc.pid !== undefined) process.kill(-registryProc.pid, "SIGTERM");
     } catch {

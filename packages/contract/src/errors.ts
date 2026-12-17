@@ -30,7 +30,7 @@ import type { ValidationDetail } from "./validation.ts";
 export const OUTER_ERROR_REASONS = {
   unauthenticated: ["missing", "invalid", "revoked", "expired", "account_disabled"],
   insufficient_scope: [],
-  rate_limited: ["quota", "busy"],
+  rate_limited: ["quota", "busy", "min_interval"],
   handle_expired: [
     "expired",
     "restored",
@@ -64,6 +64,8 @@ export const OUTER_ERROR_REASONS = {
     "incomplete",
     "replay_failed",
   ],
+  // Artifact operations (section 10): base_rev is not the current revision's token.
+  artifact_outdated: [],
 } as const satisfies Record<string, readonly string[]>;
 
 /** 04-contract-types §9: every error code this version gives, with its reasons. */
@@ -97,11 +99,10 @@ export interface ErrorDetails {
   holder?: RowId;
   /**
    * `external_key_in_use` (key frozen); `not_found` (row removed by pending deletions);
-   * `not_in_this_version` (a write that missed deletions, refused in one of the four cases of
+   * `not_in_this_version` (a write that missed deletions, refused in one of the three cases of
    * 07-scope-v1 §3.4: a deletion that changed its target carried out: those deletions; an operation
-   * on the target judged again by a replay, or a revoke past an existence record a pending deletion
-   * lists: every deletion listing the target; a missed event's change no longer told: that event's
-   * deletion).
+   * on the target judged again by a replay: every deletion listing the target; a missed event's
+   * change no longer told: that event's deletion).
    */
   deletions?: ItemId[];
 
@@ -213,6 +214,10 @@ export interface ErrorDetails {
   // internal
   /** Incident number for investigation; no content. */
   incident?: string;
+
+  // artifact_outdated (section 10)
+  current_rev?: number;
+  current_rev_token?: string;
 
   // import_rejected
   seq?: number;

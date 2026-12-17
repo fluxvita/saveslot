@@ -23,6 +23,8 @@ export interface LinkedFieldDescription {
   readonly name: string;
   readonly type: Exclude<FieldType, "ref">;
   readonly description: string;
+  /** The field's names for people, as a base field's aliases (none: absent). */
+  readonly aliases?: readonly string[];
   /** `enum`: its values. */
   readonly values?: readonly string[];
   /** `quantity`: its unit's code. */

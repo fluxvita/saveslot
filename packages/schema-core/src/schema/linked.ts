@@ -21,6 +21,7 @@ export type LinkedResolutionProblem =
   | "description"
   | "enum_without_values"
   | "enum_values"
+  | "aliases"
   | "quantity_without_unit"
   | "decimal_without_scale"
   | "scale"
@@ -51,10 +52,43 @@ const FIELD_KEYS: ReadonlySet<string> = new Set([
   "name",
   "type",
   "description",
+  "aliases",
   "values",
   "unit",
   "scale",
 ]);
+/** A field's aliases: as a document's field's (07 «schema 文档格式 · 别名»). */
+const ALIASES_MAX = 8;
+const ALIAS_LENGTH_MAX = 64;
+
+/**
+ * Whether a field's `aliases` break a document field's rules: a list of at most 8, each in NFC,
+ * not empty, at most 64 code points, no control character or line or paragraph separator, no
+ * white space around it, no boundary marker, none twice in the field, none a field's name
+ * (`names`, folded). Absent is none.
+ */
+function aliasesBroken(v: unknown, names: ReadonlySet<string>): boolean {
+  if (v === undefined) return false;
+  if (!Array.isArray(v) || v.length > ALIASES_MAX) return true;
+  const seen = new Set<string>();
+  for (const a of v) {
+    if (
+      typeof a !== "string" ||
+      a === "" ||
+      !a.isWellFormed() ||
+      a.normalize("NFC") !== a ||
+      codePoints(a) > ALIAS_LENGTH_MAX ||
+      /[\p{Cc}\p{Zl}\p{Zp}]/u.test(a) ||
+      /^\s|\s$/u.test(a) ||
+      MARKERS.some((m) => a.includes(m)) ||
+      seen.has(fold(a)) ||
+      names.has(fold(a))
+    )
+      return true;
+    seen.add(fold(a));
+  }
+  return false;
+}
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -121,6 +155,9 @@ export function linkedResolutionProblem(r: unknown): LinkedResolutionProblem | u
         return "scale";
     } else if (scale !== undefined) return "answer_shape";
   }
+  // Aliases last: none may be any field's name.
+  for (const f of fields)
+    if (aliasesBroken((f as Record<string, unknown>)["aliases"], seen)) return "aliases";
   const time = r["time"];
   if (time["type"] === "event") {
     if (Object.keys(time).some((k) => k !== "type" && k !== "field")) return "time_type";

@@ -88,6 +88,10 @@ const identity: IdentityProvider = {
   paths: new Set<string>(),
   handle: async () => undefined,
   // Sessions are the token endpoint's (`bed.deps.identity`), never the page's.
+  endLoginById: async () => {},
+  inLogin: async () => {
+    throw new Error("not used here");
+  },
   issueUserSession: async () => {
     throw new Error("the page issues no session");
   },
@@ -331,13 +335,14 @@ describe("signed in", () => {
   );
 
   it(
-    "a client asking for no scope: all four offered and ticked, making schemas and deleting marked",
+    "a client asking for no scope: all five offered and ticked, making schemas and deleting marked",
     async () => {
       const { html } = await shown(await get(query(), "s-user"));
       expect(html).toContain('name="scope" value="saveslot.write" checked');
       expect(html).toContain('name="scope" value="saveslot.schema" checked');
       expect(html).toContain('name="scope" value="saveslot.delete" checked');
-      expect(html.match(/ checked/g)).toHaveLength(4);
+      expect(html).toContain('name="scope" value="saveslot.artifact" checked');
+      expect(html.match(/ checked/g)).toHaveLength(5);
       // The mark to think twice stays on making schemas and deleting only.
       const label = (scope: string) =>
         new RegExp(
@@ -346,6 +351,7 @@ describe("signed in", () => {
       expect(label("saveslot.write")).not.toContain('class="risk"');
       expect(label("saveslot.schema")).toContain('class="risk"');
       expect(label("saveslot.delete")).toContain('class="risk"');
+      expect(label("saveslot.artifact")).not.toContain('class="risk"');
     },
     T,
   );

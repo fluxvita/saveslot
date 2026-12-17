@@ -112,3 +112,15 @@ describe("no example where no value fits", () => {
     });
   });
 });
+
+describe("normalizeValue reads text as it is, a file encoded as base64 included", () => {
+  // The refusal of a file encoded as base64 is the write path's (./normalize.ts): normalizeValue
+  // also decodes linked rows, filters, keys and constants, which take such text as it is.
+  it("a data URI of 4,096 base64 characters is a text value here", () => {
+    const text = `data:image/png;base64,${"QUJD".repeat(1100)}`;
+    expect(
+      normalizeValue(field({ type: "text" }), text, { op: 0, name: "x", zone: "UTC", kept: true })
+        .ok,
+    ).toBe(true);
+  });
+});

@@ -352,3 +352,40 @@ describe("drafts on the same version", () => {
     await write(core, token, [nightOp("w0", { deep_minutes: 5 })]);
   });
 });
+
+describe("an added field's aliases (decision linked-field-aliases §3.2)", () => {
+  const refused = (param: string) => ({
+    status: 400,
+    body: { error: { code: "invalid_argument", param } },
+  });
+
+  it("are checked as when the table is declared, against all the table's names", async () => {
+    const at = "document/tables/0/fields/4";
+    for (const aliases of [
+      Array.from({ length: 9 }, (_, i) => `a${i}`),
+      ["a\u0007b"],
+      ["MINUTES"],
+      ["Deep", "deep"],
+    ]) {
+      expect(
+        await draft(await edited((t) => withFields(t, { ...deepMinutes, aliases }))),
+        JSON.stringify(aliases),
+      ).toMatchObject(refused(`${at}/aliases`));
+    }
+    expect((await schema()).sv).toBe(1);
+    expect(
+      await draft(await edited((t) => withFields(t, { ...deepMinutes, aliases: ["深睡"] }))),
+    ).toMatchObject({ status: 200 });
+    expect((await schema()).sv).toBe(2);
+  });
+
+  it("a new field named as another field's alias is refused", async () => {
+    await pg.query(
+      `update connector_core.layout_tables
+          set definition = jsonb_set(definition, '{fields,2,aliases}', '["Deep_Minutes"]')
+        where name = 'sleep'`,
+    );
+    const r = await draft(await edited((t) => withFields(t, deepMinutes)));
+    expect(r).toMatchObject(refused("document/tables/0/fields/4/name"));
+  });
+});

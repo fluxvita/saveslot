@@ -32,6 +32,17 @@ CREATE DATABASE saveslot_control OWNER saveslot;
 
 所以有的托管 PostgreSQL（云厂商的数据库服务）用不了：只给一个库、不给 `CREATEDB` 的，第一版不支持。
 
+**Artifact 由一个专用角色隔开，前提是有这个角色。** 每个用户的 database 里还有一个存应用层数据的 schema，`saveslot_app`，Artifact 存在这里。受限 SQL 无论如何都引用不到它，这是第一道。第二道是一个专用角色：schema 归它所有，saveslot 的角色是它的成员但不继承它的权限，只在用到这些数据的事务里才取得这些权限。要有第二道，要么给 saveslot 的角色 `CREATEROLE`，让它自己建；要么事先由有权限的角色建好（PostgreSQL 16 起，要对新角色有 `ADMIN` 选项，比如建它的那个角色）：
+
+```sql
+CREATE ROLE saveslot_app NOLOGIN;
+GRANT saveslot_app TO saveslot WITH INHERIT FALSE, SET TRUE;
+```
+
+角色名是 `SAVESLOT_APP_ROLE`，默认 `saveslot_app`。角色属于整个服务器，所以同一服务器上的两个部署各取一个名字。两样都没有时，saveslot 只靠第一道运行。每个用户的 database 用哪一种，在建它的 schema 时决定，服务日志会记下（`app_storage_layer`）。只有第一道的 database 一直保持这样；后来有了这个角色，日志会在每个进程里说一次它本可以有两道，以及怎么做。
+
+第二道只在 saveslot 的角色自己碰不到这个 schema 时才成立。属于 `pg_read_all_data` 或 `pg_write_all_data` 的角色、超级用户、经会继承的授权成为这个角色成员的角色，都只有第一道，日志会说明原因。用这个角色建过 database 之后，请保留角色和授权：删了角色、撤了授权或改了 `SAVESLOT_APP_ROLE`，这些 database 的其他功能照常，但其中的 Artifact 会答 `unavailable`，直到角色恢复，日志会记下（`app_storage_unavailable`）。
+
 **删除之后的明文残留，还要四项授权。** 隐私删除到期后，saveslot 要让数据库的文件里（包括预写日志）也搜不到被删的明文。最快的做法是原地清理，它要这个角色多几项授权，实例还要关掉预写日志段的复用：
 
 ```sql
@@ -68,6 +79,10 @@ SELECT pg_reload_conf();
 | `SAVESLOT_LISTEN` | 监听地址，缺省 `127.0.0.1:8080` | `0.0.0.0:8080`（容器里） |
 | `SAVESLOT_TRUSTED_PROXIES` | 你的反向代理的地址或网段，逗号分隔 | `127.0.0.1`；`10.0.8.0/24` |
 | `SAVESLOT_ALLOWED_ORIGINS` | 可以在浏览器里直接调用 HTTP 接口的网页来源，逗号分隔；缺省为空，不允许任何网页跨源调用（`/mcp` 始终不允许） | `https://console.example.com` |
+| `SAVESLOT_WEB` | 可选：`on` 时在单独的主机名上提供网页查看界面（见下）；缺省 `off` | `on` |
+| `SAVESLOT_WEB_ORIGIN` | 网页查看界面的地址，`SAVESLOT_WEB=on` 时必填：`https://`，主机名与 `SAVESLOT_PUBLIC_URL` 的不同，不带路径 | `https://view.saveslot.example.com` |
+| `SAVESLOT_ARTIFACT_URL` | 可选：在你自己的前端里看 Artifact 时，它的查看地址，`{id}` 处换成它的 ID；缺省时，查看界面开着就用查看界面的地址 | `https://app.example.com/artifacts/{id}` |
+| `SAVESLOT_WEB_HELP_URL` | 可选：网页查看界面里链接到的帮助页 | `https://saveslot.example.com/help` |
 | `SAVESLOT_SETUP_URL` | 可选：你写给用户的接入说明页。设了，只拿到 MCP 地址的 Agent 能从 OAuth 元数据里找到它，靠猜路径摸到 HTTP 接口的 Agent 能从 401 和「没有这个路由」的报错里看到它 | `https://saveslot.example.com/setup` |
 | `SAVESLOT_HSTS` | 可选：让浏览器之后只用 https 访问你的域名。写 `max-age=<秒>`，要的话加 `includeSubDomains`。设了以后每个应答都带 `Strict-Transport-Security`，没设就不发；只在整个域名都走 https 时才设（规格 06 §4.1） | `max-age=31536000; includeSubDomains` |
 | `SAVESLOT_KNOWN_APPS` | 可选：一个 JSON 文件，按名称、图标和主机列出应用。请求来自名单上某个应用的主机时，授权页显示名单上的名称和图标，不用应用自报的名称；每项还可以写运营这个应用的公司全称和按语言写的告知（拿到哪些数据、做什么用、怎么撤回，可带一个 `https` 隐私政策链接），一并显示在授权页上（格式见规格 06 §4.1） | `/etc/saveslot/known-apps.json` |
@@ -75,6 +90,15 @@ SELECT pg_reload_conf();
 **saveslot 缺省只听本机的回环地址。** 它只说明文 HTTP：要是缺省就听全部网卡，照着文档起一个没加防火墙的实例，网络上的人就能在明文里截到令牌。反向代理和 saveslot 在同一台机器上时，回环地址正好够用。在容器里跑时，反向代理在容器外面，要把 `SAVESLOT_LISTEN` 显式写成 `0.0.0.0:8080`，再只把这个端口交给反向代理（例如只映射到宿主机的 `127.0.0.1`）。
 
 **生产部署不要在 `SAVESLOT_ALLOWED_ORIGINS` 里写 `http://localhost` 这类来源。** 写了，本机上任何一个开发中的网页都能跨源调用接口（虽然仍要令牌）。
+
+**打开网页查看界面。** 这需要带着查看界面文件的 saveslot 版本；不带的版本在 `SAVESLOT_WEB=on` 时拒绝启动（退出码 5，并说明原因）。网页查看界面由同一组进程提供，但在单独的主机名上：`SAVESLOT_WEB=on` 时，按请求里写的 `Host` 区分，`SAVESLOT_PUBLIC_URL` 的主机名是服务，`SAVESLOT_WEB_ORIGIN` 的主机名是查看界面，两个都不是的请求答 421（`/health` 与 `/ready` 不看主机名）。打开它要做这几件事：
+
+- 给查看界面一个单独的主机名，比如 `saveslot.example.com` 旁边的 `view.saveslot.example.com`，DNS 记录指向与服务相同的负载均衡或反向代理。
+- 证书覆盖这个主机名：单独一张，或者名字里包含它的那张。
+- 两个主机名都转到同一组 saveslot 进程，并把浏览器发来的 `Host` 原样转过去。saveslot 只读 `Host` 头，不读 `X-Forwarded-Host`，所以把 `Host` 改写成内部名字的代理，会让每个请求都落到 421。
+- 每个进程都设 `SAVESLOT_WEB=on` 与 `SAVESLOT_WEB_ORIGIN`，带着它们跑一次 `server init`（建查看界面的表），再重启所有进程：这两项都是各进程必须相同的设置。
+
+关着时以上都不适用：不看 `Host`，也没有 `/web/…`。
 
 **反向代理要配上 `SAVESLOT_TRUSTED_PROXIES`。** saveslot 只看得到反向代理连过来，请求真正从哪来，要靠代理写进 `X-Forwarded-For` 的地址；只有连接来自这里列出的代理时，saveslot 才信这个头。不配的话，所有人的请求在 saveslot 看来都来自代理这一个地址：一个人输错几次口令，按来源计数的登录失败限制就会挡住所有人。
 
@@ -100,7 +124,7 @@ SELECT pg_reload_conf();
 1. 往文件里加一把新密钥，把 `current` 指向它，旧的留着。之后签发用新的，第一步之前签发的照样验得过。
 2. 等一小时（翻页句柄的有效期，登录表单只有 30 分钟），去掉旧的。去掉之前想一下动态注册的宿主：旧密钥签出、授权已经结束的客户端 ID 会随之失效（见上面「动态客户端注册默认开」一段），不急着去掉就一直留着，留着不影响新签发。
 
-**各进程必须一致的设置。** 这几项各进程必须相同：`SAVESLOT_TRUSTED_PROXIES`、`SAVESLOT_PUBLIC_URL`、`SAVESLOT_ALLOWED_ORIGINS`、登录方式（外部登录的签发方、登录地址与公钥）、句柄签名密钥文件里有哪几把密钥、租户库在哪台 PostgreSQL 上。saveslot 把它们的哈希记在控制面库里，启动时比对。租户库的那台服务器按它的系统标识认；从生产集群克隆出来的集群（物理备库、`pg_basebackup` 的副本）标识与生产的相同，所以指纹分不出一个指向克隆的进程和指向生产的进程，测试环境别用生产的克隆接生产的控制面库。改了其中一项，要停下所有进程，再起：第一个起来的进程独占着「服务器在运行」的锁，会记下新的，并在服务日志里写一条 `config_fingerprint_changed`，只带改了的项名；之后起来的进程与它比对。还有别的进程在跑时，带着不同设置启动的进程会拒绝启动（退出码 5），报错写明哪几项不同。
+**各进程必须一致的设置。** 这几项各进程必须相同：`SAVESLOT_TRUSTED_PROXIES`、`SAVESLOT_PUBLIC_URL`、`SAVESLOT_ALLOWED_ORIGINS`、`SAVESLOT_WEB` 与 `SAVESLOT_WEB_ORIGIN`、`SAVESLOT_ARTIFACT_URL`、`SAVESLOT_WEB_HELP_URL`、登录方式（外部登录的签发方、登录地址与公钥）、句柄签名密钥文件里有哪几把密钥、租户库在哪台 PostgreSQL 上。saveslot 把它们的哈希记在控制面库里，启动时比对。租户库的那台服务器按它的系统标识认；从生产集群克隆出来的集群（物理备库、`pg_basebackup` 的副本）标识与生产的相同，所以指纹分不出一个指向克隆的进程和指向生产的进程，测试环境别用生产的克隆接生产的控制面库。改了其中一项，要停下所有进程，再起：第一个起来的进程独占着「服务器在运行」的锁，会记下新的，并在服务日志里写一条 `config_fingerprint_changed`，只带改了的项名；之后起来的进程与它比对。还有别的进程在跑时，带着不同设置启动的进程会拒绝启动（退出码 5），报错写明哪几项不同。
 
 **升级到改了控制面库格式的版本时，要停下所有进程。** 控制面库的格式不随滚动更新改：先停服务、给控制面库做一份快照，再用新版本 `server start`（或 `server init`），它会先把控制面库升上来：`server start` 的服务日志里逐步记 `control_upgrading`、`control_upgrade_step`、`control_upgraded`，每条带 `tables`，说明升的是哪一组表（控制面、远程授权、本地账户、外部登录各有自己的格式）；`server init` 在终端每组报一行升到了哪个格式，下面每一步一行，带着这一步计下的数。一组升到一半失败（日志里有 `control_upgrade_failed`）时，新版本下次启动会接着升；旧版本见到已经升过的那组会拒绝启动，所以要么修好原因再启动新版本，要么恢复那份快照。库大时升级要一段时间：升级期间 `/ready` 一直回 503，启动探针、存活探针的时限要盖住升级时间，不然正在升级的进程会被杀掉、这一步整步回滚，重启后又从头做；也可以先用 `server init` 把库升完，再起服务。别的进程等锁 30 秒就退出、由进程管理器再拉起，安排停机时留够时间。
 

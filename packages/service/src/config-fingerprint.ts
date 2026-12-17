@@ -10,6 +10,7 @@
 // pointed at two clusters do, and the refusal says the ways differ.
 
 import { createHash } from "node:crypto";
+import { DEFAULT_APP_ROLE } from "./app-storage.ts";
 import type { ControlDb } from "./server-control-plane.ts";
 
 /** The settings, in the order a refusal names them. */
@@ -20,6 +21,10 @@ export const FINGERPRINT_ITEMS = [
   "identity",
   "handle_keys",
   "cell",
+  "app_role",
+  "web",
+  "artifact_url",
+  "web_help_url",
 ] as const;
 
 export type FingerprintItem = (typeof FINGERPRINT_ITEMS)[number];
@@ -43,6 +48,14 @@ export interface FingerprintInput {
   /** The handle key file's key IDs (never the keys). */
   readonly handleKeyIds: readonly string[];
   readonly cell: CellIdentity;
+  /** `SAVESLOT_APP_ROLE` (02-architecture §8 «Application-layer storage»). */
+  readonly appRole: string;
+  /** `SAVESLOT_WEB` and `SAVESLOT_WEB_ORIGIN`: the viewer origin when it is on; absent: off. */
+  readonly webOrigin?: string;
+  /** `SAVESLOT_ARTIFACT_URL`; absent: not set. */
+  readonly artifactUrl?: string;
+  /** `SAVESLOT_WEB_HELP_URL`; absent: not set. */
+  readonly webHelpUrl?: string;
 }
 
 export interface ConfigFingerprint {
@@ -70,6 +83,10 @@ export function fingerprintOf(c: FingerprintInput): ConfigFingerprint {
       ),
       handle_keys: sha256(set(c.handleKeyIds)),
       cell: `${c.cell.by}:${sha256(c.cell.value)}`,
+      app_role: sha256(c.appRole),
+      web: sha256(c.webOrigin === undefined ? "off" : ["on", c.webOrigin]),
+      artifact_url: sha256(c.artifactUrl ?? null),
+      web_help_url: sha256(c.webHelpUrl ?? null),
     },
   };
 }
@@ -90,7 +107,15 @@ export function parseFingerprint(text: string): ConfigFingerprint | undefined {
   if (Object.keys(o).sort().join(",") !== "items,v" || o["v"] !== 1) return undefined;
   const items = o["items"];
   if (items === null || typeof items !== "object" || Array.isArray(items)) return undefined;
-  const it = items as Record<string, unknown>;
+  let it = items as Record<string, unknown>;
+  // A record made before the application-layer role was a setting: that version's processes all
+  // used no role, which is the default role's setting as far as sharing one goes.
+  if (!("app_role" in it)) it = { ...it, app_role: sha256(DEFAULT_APP_ROLE) };
+  // A record made before the web viewer's settings: that version's processes all had the viewer
+  // off, and neither address set.
+  if (!("web" in it)) it = { ...it, web: sha256("off") };
+  if (!("artifact_url" in it)) it = { ...it, artifact_url: sha256(null) };
+  if (!("web_help_url" in it)) it = { ...it, web_help_url: sha256(null) };
   if (Object.keys(it).sort().join(",") !== [...FINGERPRINT_ITEMS].sort().join(",")) {
     return undefined;
   }
