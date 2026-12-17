@@ -190,9 +190,29 @@ export const GUIDANCE: string[] = [
 /** Page patterns (02-blocks §7). */
 export const PATTERNS: Catalog["patterns"] = [
   {
-    name: "overview",
+    name: "daily_overview",
     summary: "Key numbers first, then a trend chart, then the details.",
     blocks: ["stats", "chart", "table"],
+  },
+  {
+    name: "trend_review",
+    summary: "Period metrics, a time-series chart with a breakdown, and an agent reading.",
+    blocks: ["stats", "chart", "insight"],
+  },
+  {
+    name: "goal_progress",
+    summary: "Summary numbers, goal bars against targets, and a daily habit calendar.",
+    blocks: ["stats", "goals", "calendar"],
+  },
+  {
+    name: "record_list",
+    summary: "Totals at the top, followed by the full record table or cards.",
+    blocks: ["stats", "table", "cards"],
+  },
+  {
+    name: "timeline",
+    summary: "An optional headline metric followed by events in time order.",
+    blocks: ["hero", "timeline"],
   },
 ];
 

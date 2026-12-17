@@ -264,7 +264,12 @@ The block catalog (MCP's `artifact_blocks`) gives Agents the following. They are
 - **Text should not assume values**: sentences in `text` and `insight` must still read well when a value is 0 or `null`; do not write something like "{{q.n}} of them, follow up on these first", which does not hold at 0; when needed, put the judgement in the query, for example compute the phrase to show with `CASE`, and refer to it with `{{query.column}}`.
 - **Dynamic values in text**: `{{query.column}}` already carries its unit when shown; do not write it again in the body (write "Total {{q.total_min}}", not "Total {{q.total_min}} minutes").
 - **`description`** is shown under the title: write one sentence only when the title does not say enough, and do not restate the title or the user's words.
-- **Page patterns**: an overview page puts `stats` first, then a trend chart, then the details; the list of patterns comes with the catalog (`patterns`).
+- **Page patterns**: the catalog (`patterns`) lists five common page shapes, each with a one-line summary and its blocks:
+  - `daily_overview`: Key numbers first, then a trend chart, then the details (`stats`, `chart`, `table`).
+  - `trend_review`: Period metrics, a time-series chart with a breakdown, and an agent reading (`stats`, `chart`, `insight`).
+  - `goal_progress`: Summary numbers, goal bars against targets, and a daily habit calendar (`stats`, `goals`, `calendar`).
+  - `record_list`: Totals at the top, followed by the full record table or cards (`stats`, `table`, `cards`).
+  - `timeline`: An optional headline metric followed by events in time order (`hero`, `timeline`).
 
 ## 8. Layout
 

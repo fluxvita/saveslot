@@ -264,7 +264,12 @@ interface FunnelBlock extends DataBlockBase {
 - **文字不要假设数值**：`text`、`insight` 里的句子要在值为 0 或 `null` 时也通顺；不写「其中 {{q.n}} 个，建议优先跟进」这类在 0 时不成立的话，需要时把判断放进查询，例如用 `CASE` 算出要显示的短语，再用 `{{查询.列}}` 引用。
 - **文字里的动态值**：`{{查询.列}}` 显示出来已经带单位，正文里不要再写（写「累计 {{q.total_min}}」，不写「累计 {{q.total_min}} 分钟」）。
 - **`description`** 显示在标题下：只在标题说不清时写一句，不复述标题或用户的原话。
-- **页面套路**：概览页先放 `stats`，再放趋势图，最后放明细；套路的清单随目录给出（`patterns`）。
+- **页面套路**：目录随附（`patterns`）五种常见页面套路，每项含名称、一行说明与所用区块：
+  - `daily_overview`：先看关键数字，再看趋势图，最后看明细（`stats`、`chart`、`table`）。
+  - `trend_review`：周期指标、时间序列与拆解图，加一段 Agent 解读（`stats`、`chart`、`insight`）。
+  - `goal_progress`：汇总数字、对照目标的进度条，加按日习惯热力图（`stats`、`goals`、`calendar`）。
+  - `record_list`：顶部汇总，下面放完整记录表或卡片列表（`stats`、`table`、`cards`）。
+  - `timeline`：可选的页首关键数字，接着按时间顺序展示事件（`hero`、`timeline`）。
 
 ## 8. 布局
 
