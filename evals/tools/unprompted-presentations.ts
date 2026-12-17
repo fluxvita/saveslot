@@ -7,19 +7,33 @@
 //      descriptions or parameter descriptions);
 //   4. `slot_list_only` (baseline): static guidance of `instructions` removed, per-user slot list
 //      kept in the system prompt + full tool descriptions. Comparing (1) with (4) isolates the
-//      static guidance wording; comparing (4) with (2) isolates the slot list.
-// Each of the four is run without and with `saveslot snippet` in the system prompt.
+//      static guidance wording; comparing (4) with (2) isolates the slot list;
+//   5. `tool_search`: no `instructions`, and no tools up front: the model searches the saveslot
+//      tools among common host tools by keywords and calls what it found
+//      (`unprompted-tool-search.ts`), as hosts that load tools on demand do.
+// Each of the five is run without and with `saveslot snippet` in the system prompt; the runner
+// runs the first four unless `tool_search` is named (10-evals §14.5).
 
 import { hostText } from "../../packages/cli/src/texts.ts";
 import { INSTRUCTIONS } from "../../packages/server/src/mcp/texts.ts";
 import type { ProfileLanguage } from "./unprompted-schema.ts";
+import { DEFERRED_TOOLS } from "./unprompted-tool-search.ts";
 
 export const BASE_PRESENTATIONS = [
   "instructions_descriptions",
   "descriptions_only",
   "names_and_titles",
   "slot_list_only",
+  "tool_search",
 ] as const;
+
+/** Run when `--presentations` is not given; `tool_search` runs only when named (10-evals §14.5). */
+export const DEFAULT_PRESENTATIONS: readonly BasePresentation[] = BASE_PRESENTATIONS.filter(
+  (b) => b !== "tool_search",
+);
+
+/** The fewest model/tool turns `tool_search` runs with: searching before calling takes turns. */
+export const TOOL_SEARCH_MIN_TURNS = 12;
 
 export const SLOT_LIST_PLACEHOLDER = "{{SLOT_LIST}}";
 
@@ -51,7 +65,7 @@ export function presentationId(base: BasePresentation, withSnippet: boolean): st
 }
 
 export function allPresentations(
-  bases: readonly BasePresentation[] = BASE_PRESENTATIONS,
+  bases: readonly BasePresentation[] = DEFAULT_PRESENTATIONS,
   snippetMode: "both" | "with" | "without" = "both",
 ): PresentationConfig[] {
   const flags: readonly boolean[] =
@@ -115,6 +129,7 @@ export function stripSchemaDescriptions(schema: unknown): unknown {
 
 /** Formats the MCP tool list according to the presentation. */
 export function presentTools(tools: readonly McpToolDef[], base: BasePresentation): ModelToolDef[] {
+  if (base === "tool_search") return [...DEFERRED_TOOLS];
   if (base === "names_and_titles") {
     return tools.map((t) => ({
       name: t.name,
@@ -239,7 +254,7 @@ export function buildSystemPrompt(o: {
       parts.push(`## MCP server instructions (saveslot)\n${slotList}`);
     }
   }
-  // For `descriptions_only` and `names_and_titles`, no server instructions text is added to the
+  // For `descriptions_only`, `names_and_titles` and `tool_search`, no server instructions text is added to the
   // system prompt (not even a heading naming saveslot).
 
   return parts.join("\n\n");

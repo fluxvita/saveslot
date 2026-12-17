@@ -200,7 +200,7 @@ describe("unprompted eval cases and schema validation", () => {
 });
 
 describe("presentations and system prompts", () => {
-  it("generates all 8 presentations (4 server presentations x with/without snippet)", () => {
+  it("generates the 8 default presentations (4 server presentations x with/without snippet)", () => {
     const list = allPresentations();
     expect(list).toHaveLength(8);
     expect(list.map((p) => p.id)).toEqual([
@@ -251,7 +251,7 @@ describe("presentations and system prompts", () => {
     expect(JSON.stringify(fullTool.inputSchema)).toContain("Detail level");
   });
 
-  it("builds distinct requests across all four presentations and isolates static guidance vs slot list", () => {
+  it("builds distinct requests across all five presentations and isolates static guidance vs slot list", () => {
     const serverInstructions = [
       "saveslot is this user's long-term record.",
       "When to read: check saveslot.",
@@ -923,6 +923,30 @@ describe("CLI argument parsing", () => {
   it("parses valid arguments and rejects missing model or unknown presentations", () => {
     expect("error" in parseCliArgs([])).toBe(true);
     expect("error" in parseCliArgs(["--model", "x", "--presentations", "bogus"])).toBe(true);
+    // tool_search: not in the default, and refused with fewer than 12 turns.
+    const plain = parseCliArgs(["--model", "x"]);
+    expect("error" in plain ? [] : plain.bases).not.toContain("tool_search");
+    expect("error" in parseCliArgs(["--model", "x", "--presentations", "tool_search"])).toBe(true);
+    const sixTurns = parseCliArgs([
+      "--model",
+      "x",
+      "--presentations",
+      "tool_search",
+      "--max-turns",
+      "6",
+    ]);
+    expect("error" in sixTurns ? sixTurns.error : "").toMatch(
+      /^tool_search needs --max-turns 12 or more/,
+    );
+    const searching = parseCliArgs([
+      "--model",
+      "x",
+      "--presentations",
+      "tool_search",
+      "--max-turns",
+      "12",
+    ]);
+    expect("error" in searching ? searching.error : searching.bases).toEqual(["tool_search"]);
 
     const ok = parseCliArgs([
       "--model",

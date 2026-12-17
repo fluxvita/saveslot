@@ -1,7 +1,7 @@
 // Direct-API runner for measuring unprompted saveslot reads and writes (docs/zh-CN/spec/10-evals.md).
 //
 // Calls a model API directly (no agent host in between) against the repository's real saveslot
-// MCP server and tool texts, across four server presentations (each with and without
+// MCP server and tool texts, across five server presentations (each with and without
 // `saveslot snippet`), and prints read and write measures per presentation.
 //
 // Usage:
@@ -18,7 +18,8 @@
 //                                  holdout only to accept a change (10-evals §14.5)
 //   --presentations <list>       Comma-separated subset of:
 //                                  instructions_descriptions, descriptions_only,
-//                                  names_and_titles, slot_list_only
+//                                  names_and_titles, slot_list_only (the default: these four),
+//                                  tool_search (only when named; needs --max-turns 12 or more)
 //   --snippet both|with|without  Run with and/or without saveslot snippet (default: both)
 //   --snippet-lang en|zh-CN|case Snippet language (default: en, matching 10-evals §2.2)
 //   --instructions-file <path>   Override static guidance in server instructions for A/B
@@ -53,12 +54,15 @@ import {
   BASE_PRESENTATIONS,
   type BasePresentation,
   buildSystemPrompt,
+  DEFAULT_PRESENTATIONS,
   instructionsOverrideProblem,
   type PresentationConfig,
   presentTools,
   type SnippetLangMode,
+  TOOL_SEARCH_MIN_TURNS,
 } from "./unprompted-presentations.ts";
 import { loadProfiles, type UnpromptedProfile } from "./unprompted-schema.ts";
+import { deferredExecutor } from "./unprompted-tool-search.ts";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const DEFAULT_CASES_DIR = join(REPO, "evals", "unprompted");
@@ -91,7 +95,7 @@ export function parseCliArgs(
   let apiKeyEnv: string | undefined;
   let casesPath = DEFAULT_CASES_DIR;
   let split: "dev" | "holdout" | "all" = "dev";
-  let bases: BasePresentation[] = [...BASE_PRESENTATIONS];
+  let bases: BasePresentation[] = [...DEFAULT_PRESENTATIONS];
   let snippetMode: "both" | "with" | "without" = "both";
   let snippetLangMode: SnippetLangMode = "en";
   let instructionsFile: string | undefined;
@@ -230,6 +234,11 @@ export function parseCliArgs(
   if (model.trim() === "") {
     return { error: "--model is required" };
   }
+  if (bases.includes("tool_search") && maxTurns < TOOL_SEARCH_MIN_TURNS) {
+    return {
+      error: `tool_search needs --max-turns ${TOOL_SEARCH_MIN_TURNS} or more: searching before calling takes turns, and fewer run out before the write tool is found`,
+    };
+  }
 
   const resolvedBaseUrl =
     baseUrl ??
@@ -347,7 +356,10 @@ export async function runUnpromptedEval(o: RunEvalOptions): Promise<RunEvalOutpu
               system,
               user: job.testCase.user,
               tools,
-              executor,
+              executor:
+                job.presentation.base === "tool_search"
+                  ? deferredExecutor(harness.serverInfo.tools, executor)
+                  : executor,
               maxTurns: o.maxTurns,
             }),
           );
