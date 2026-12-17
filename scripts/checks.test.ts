@@ -2,15 +2,26 @@
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   type Changed,
   changedSince,
+  changesetFileProblems,
   changesetProblem,
+  changesetsIn,
   noChangesetReason,
+  packagesIn,
   publishedIn,
   titleType,
 } from "./check-changesets.ts";
@@ -1036,6 +1047,71 @@ describe("changesets", () => {
       { path: "c.txt", status: "A" },
       { path: "d.txt", status: "A" },
     ]);
+  });
+
+  describe("each changeset added or changed", () => {
+    const packages = [
+      { name: "@fluxvita/saveslot-kernel", private: false },
+      { name: "@fluxvita/saveslot-cli", private: false },
+      { name: "@fluxvita/saveslot-skills", private: false },
+      { name: "@fluxvita/saveslot-connector-core", private: false },
+      { name: "@fluxvita/saveslot-reference", private: true },
+    ];
+    const text = (...names: string[]) =>
+      `---\n${names.map((n) => `"@fluxvita/saveslot-${n}": patch\n`).join("")}---\n\nText.\n`;
+    const problems = (t: string) => changesetFileProblems(".changeset/x.md", t, packages);
+
+    it("refuses one that names a private package, saying which file and which package", () => {
+      expect(problems(text("kernel", "reference"))).toEqual([
+        ".changeset/x.md names @fluxvita/saveslot-reference, a private package, which is not versioned: take its line out",
+      ]);
+      expect(problems(text("reference"))).toHaveLength(1);
+    });
+
+    it("refuses one that names packages of more than one version line, saying which", () => {
+      expect(problems(text("cli", "skills"))).toEqual([
+        ".changeset/x.md names packages of 2 version lines (saveslot: @fluxvita/saveslot-cli; skills: @fluxvita/saveslot-skills), which are versioned apart: give each line a changeset of its own",
+      ]);
+      expect(problems(text("skills", "connector-core"))).toHaveLength(1);
+      expect(problems(text("kernel", "cli", "skills", "reference"))).toHaveLength(2);
+    });
+
+    it("refuses one that names a package the workspace does not have, and counts no line for it", () => {
+      expect(problems(text("krenel", "skills"))).toEqual([
+        ".changeset/x.md names @fluxvita/saveslot-krenel, which is not a package of the workspace",
+      ]);
+    });
+
+    it("passes one of the fixed group, or of one package on its own line, and refuses one it cannot read", () => {
+      expect(problems(text("kernel", "cli"))).toEqual([]);
+      expect(problems(text("skills"))).toEqual([]);
+      expect(problems("---\n---\n\nNothing.\n")).toEqual([]);
+      expect(problems("Text.\n")).toEqual([".changeset/x.md: no head between --- lines"]);
+    });
+
+    it("are the changesets a pull request adds or changes, not the README, pre/ or deleted ones", () => {
+      expect(
+        changesetsIn([
+          { path: ".changeset/a.md", status: "A" },
+          { path: ".changeset/b.md", status: "M" },
+          { path: ".changeset/c.md", status: "D" },
+          { path: ".changeset/README.md", status: "M" },
+          { path: ".changeset/pre/d.md", status: "A" },
+          { path: ".changeset/config.json", status: "M" },
+        ]),
+      ).toEqual([".changeset/a.md", ".changeset/b.md"]);
+    });
+
+    it("hold for every changeset waiting in the repository", () => {
+      const all = packagesIn(REPO);
+      expect(all.find((p) => p.name === "@fluxvita/saveslot-reference")?.private).toBe(true);
+      const dir = join(REPO, ".changeset");
+      for (const f of readdirSync(dir).filter((x) => x.endsWith(".md") && x !== "README.md")) {
+        expect(
+          changesetFileProblems(`.changeset/${f}`, readFileSync(join(dir, f), "utf8"), all),
+        ).toEqual([]);
+      }
+    });
   });
 });
 

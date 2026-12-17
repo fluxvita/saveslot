@@ -194,8 +194,9 @@ its own copy; `pnpm check:static` (`pnpm shared`) checks that every copy is its 
 what a copy imports is copied too, and that the built copies (`dist/shared/`) are the same in every
 package. A change is made in `shared/contract-values/` and copied with the script.
 
-- **Changesets.** A change to it comes with a changeset that names only packages of its line
-  (`changeset version` refuses one that mixes ignored and versioned packages). The fixed group's
+- **Changesets.** A change to it comes with a changeset that names only packages of its line, as
+  the lines are versioned apart; the `changesets` check of a pull request refuses one that names
+  packages of two lines, or a private package. The fixed group's
   release leaves these changesets alone (`pnpm release:line version saveslot`), and the line's
   release consumes them.
 - **A release** of the line's newest minor is made from `main` (a fix to an older minor, below):
