@@ -1155,7 +1155,21 @@ export function cancellationResult(
   // the order of cancellations does not matter.
   const covered = records.filter((r) => r.op > log.coveredSince);
   // Pending: in an open item. A candidate a person's resolution closed, or an awaiting write a
-  // confirmation or rejection decided, is not (its item is closed whatever its status).
+  // confirmation or rejection decided, is not (its item is closed whatever its status); nor is one
+  // whose item the item events closed otherwise: resolved, or superseded for a reason other than a
+  // deletion's or a cancellation's own (an overwriting write, a schema switch), which no record
+  // says (`items`, from the log's item events).
+  const closedByItem = (key: string) => {
+    const id = items.of.get(key);
+    const standing = id === undefined ? undefined : items.items.get(id)?.standing;
+    return (
+      standing !== undefined &&
+      (standing.kind === "resolved" ||
+        (standing.kind === "superseded" &&
+          standing.reason !== "deleted" &&
+          standing.reason !== "deletion_cancelled"))
+    );
+  };
   const pending = (st: RowState) =>
     new Set(
       st.items
@@ -1164,7 +1178,8 @@ export function cancellationResult(
             (x.status === "candidate" && !st.closedCandidate(x.event, x.target)) ||
             (x.status === "awaiting" && !st.resolvedAwaiting(x.event)),
         )
-        .map((x) => contributionKey(x.event, x.target)),
+        .map((x) => contributionKey(x.event, x.target))
+        .filter((k) => !closedByItem(k)),
     );
   const keptEffective = keptBy(records, before, without.state, grace, log);
   // Kept superseded can only hold for what this deletion took out of the pending set and did not

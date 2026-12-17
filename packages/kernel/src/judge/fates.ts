@@ -220,6 +220,10 @@ export function itemsResult(
   const placed = new Map<string, string>();
   for (const key of pendingTargets(records).sort()) {
     const [ev, target] = splitKey(key);
+    // Pending by the records alone, not the item events (unlike a cancellation's kept superseded,
+    // replay-deletion.ts `cancellationResult`): a candidate whose item an overwriting write
+    // superseded is pending before here, so that one the deletion puts in effect is listed with its
+    // item staying superseded (`closedAlready`; store-pglite delete-closed-item.test.ts).
     const b = pendingIn(before, ev, target);
     const a = pendingIn(after, ev, target);
     // A write in effect in part when written (by its record), a part of it in effect before and

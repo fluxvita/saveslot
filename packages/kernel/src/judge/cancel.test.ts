@@ -391,6 +391,49 @@ describe("a cancellation with a write in the grace period that saw what the dele
       detail: { kind: "cancellation_keeping_superseded", op: 40, took: ["31/f2"] },
     });
   });
+
+  // Whether #30 is pending is read from the item events too: an item they closed otherwise than a
+  // deletion or a cancellation does (an overwriting write in the grace period, `overwritten`) is
+  // not pending though no record says so, and nothing is taken away. One a deletion superseded
+  // (`deleted`) still is, as above.
+  const standingOf30 = (standing: ItemStanding): ItemsGiven => {
+    const id = g.of.get("31/f2") as string;
+    const items = new Map(g.items);
+    items.set(id, { ...(items.get(id) as NonNullable<ReturnType<typeof items.get>>), standing });
+    return { ...g, items };
+  };
+  const cancelWith = (items: ItemsGiven) => {
+    try {
+      cancellationResult(
+        table,
+        records,
+        new Set(),
+        ga,
+        items,
+        givenByRecords(records),
+        new Set(),
+        () => [],
+        log(36),
+      );
+      return "taken";
+    } catch (e) {
+      return (e as { detail?: { kind?: string } }).detail?.kind;
+    }
+  };
+
+  it("#30's item superseded by an overwriting write: not pending, nothing taken away, not refused", () => {
+    expect(cancelWith(standingOf30({ kind: "superseded", reason: "overwritten" }))).toBe("taken");
+    expect(cancelWith(standingOf30({ kind: "resolved" }))).toBe("taken");
+  });
+
+  it("#30's item superseded by a deletion or a cancellation: still pending, refused as above", () => {
+    expect(cancelWith(standingOf30({ kind: "superseded", reason: "deleted" }))).toBe(
+      "cancellation_keeping_superseded",
+    );
+    expect(cancelWith(standingOf30({ kind: "superseded", reason: "deletion_cancelled" }))).toBe(
+      "cancellation_keeping_superseded",
+    );
+  });
 });
 
 describe("an item's interval as written, once what gives its end is deleted, is read as the log last gave it", () => {
