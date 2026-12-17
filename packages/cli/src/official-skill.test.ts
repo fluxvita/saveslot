@@ -122,7 +122,7 @@ async function cli(
       },
       stdoutIsTTY: false,
       stderrIsTTY: false,
-      skill: { dir: SOURCE, version: "0.5.0" },
+      skill: { dir: SOURCE, version: "9.8.0" },
       ...(o.answers !== undefined
         ? {
             stdinIsTTY: true,
@@ -160,9 +160,9 @@ describe("skill install --skill", () => {
     for (const f of Object.keys(served)) expect(asked[0]).toContain(`    ${f}`);
     expect(r.out).toBe(`${TEXTS.officialInstalled("fitness-log")} ${dir}\n`);
     const manifest = JSON.parse(readFileSync(join(dir, MANIFEST), "utf8"));
-    expect(manifest.saveslot).toBe("0.5.0");
+    expect(manifest.saveslot).toBe("9.8.0");
     expect(Object.keys(manifest.files).sort()).toEqual(Object.keys(served).sort());
-    expect(readFileSync(join(dir, "SKILL.md"), "utf8")).toContain('saveslot-version: "0.5.0"');
+    expect(readFileSync(join(dir, "SKILL.md"), "utf8")).toContain('saveslot-version: "9.8.0"');
     expect(readFileSync(join(dir, "references/table-schemas/memory.json"), "utf8")).toBe(
       served["references/table-schemas/memory.json"],
     );
@@ -176,7 +176,7 @@ describe("skill install --skill", () => {
       skill: "fitness-log",
       dir,
       installed: true,
-      version: "0.5.0",
+      version: "9.8.0",
     });
   });
 
