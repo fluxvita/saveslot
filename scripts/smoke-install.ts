@@ -116,6 +116,47 @@ export function workspacePackages(root: string): Pkg[] {
 export const VIEWER_FILES = "dist/web";
 
 /**
+ * The constants in the packages' source that write a version down on purpose: each records the
+ * version something first shipped in, which is fixed and does not follow the current version.
+ * The check that no source or test file writes the current version (./smoke-install.test.ts)
+ * passes over these, and only these, when that version is current; every entry says why.
+ */
+export const VERSION_CONSTANTS: readonly {
+  readonly file: string;
+  readonly name: string;
+  readonly why: string;
+}[] = [
+  {
+    file: "packages/service/src/web-sessions.ts",
+    name: "since",
+    why: "the release the web tables first ship in, recorded with their format (02-architecture §8)",
+  },
+];
+
+/**
+ * Of `files` (paths from the repository's root, with their text), those that write `version`
+ * as a string literal (`"0.5.0"`), but for a constant `allowed` lists in that file
+ * (`since: "0.5.0"`, `since = "0.5.0"`): it would be wrong after the next version.
+ */
+export function versionWrittenIn(
+  files: readonly { readonly path: string; readonly text: string }[],
+  version: string,
+  allowed: typeof VERSION_CONSTANTS = VERSION_CONSTANTS,
+): string[] {
+  const quoted = `"${version}"`;
+  const literal = quoted.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return files
+    .filter(({ path, text }) => {
+      let rest = text;
+      for (const a of allowed.filter((x) => x.file === path)) {
+        rest = rest.replace(new RegExp(`\\b${a.name}\\s*[:=]\\s*${literal}`, "g"), "");
+      }
+      return rest.includes(quoted);
+    })
+    .map(({ path }) => path);
+}
+
+/**
  * What is wrong with the viewer's files in an installed service package (`daemon`, its directory):
  * the entry page, the build's manifest and at least one asset there, and the entry page free of
  * inline code (`inlineProblems`). None: they are all there and clean.
