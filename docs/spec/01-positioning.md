@@ -30,6 +30,8 @@ A measurable "value" is only one shape of it; a stream of records, progress, pre
 **What is distinctive: time is first-class.** A database stores the present; memory stores what was said; saveslot stores the timeline of a thing:
 what it is now, how it got there, and on what grounds at every step.
 
+**Core role: an auditable ledger of facts for multi-agent work.** Writes behave like version control (provenance, protection against silent overwrite, revert and complete deletion), storage behaves like a bitemporal ledger (typed structure, two time axes and read auditing), and reads provide deterministic computation (derived summaries, read-only restricted SQL and human-readable views). Whether a new capability or scenario belongs in the saveslot kernel is judged by three questions together: whether the **writers** are multiple or probabilistic agents that genuinely need provenance, overwrite protection and conflict handling; whether the **pace** is human-scale rather than a high-frequency machine stream; and whether the **abstraction** is a cross-domain state primitive rather than a vertical workflow engine or a general-purpose application backend.
+
 ## Who it serves
 
 **In principle it serves all agents**; it is not tailored to one host or to one product above it.
@@ -41,7 +43,7 @@ what it is now, how it got there, and on what grounds at every step.
 
 ## Products built on saveslot
 
-saveslot is a foundation; products for end users are built on it. An expense tracker, a workout log (like Strava) or a project tracker (like Linear), built so that an agent does the recording and the looking up, faces the same problems at the data level: values get corrected, their sources must be known, several agents write at once, the user must be able to delete, and to take the data away.
+saveslot is a foundation; products for end users are built on it. A personal or lightweight collaborative product such as an expense tracker, a workout log or a project tracker, built so that multiple agents do the recording and the looking up, faces the same problems at its core state layer: values get corrected, their sources must be known, several agents write at once, the user must be able to delete, and to take the data away. Heavy application-specific tables, public reference catalogs, complex approval workflows and high-frequency raw ingestion streams remain in the product's own database or in external channels rather than being forced into saveslot's log of facts.
 
 - These common parts (versions, sources, conflicts, auditing, reverting, deletion, export) are provided by saveslot.
 - The product brings the domain knowledge and the user experience. Domain knowledge is handed to saveslot as "Schema + SKILL": the schema defines what the data looks like, and the SKILL tells the agent when to write and how to use it.
@@ -84,6 +86,17 @@ Principles:
 3. **The mechanism of meaning is in saveslot; the content of meaning can come from the user, the project, or the community.** saveslot is not bound to one product's domain.
 4. **A connector is a client, not part of saveslot.** A program that moves data in from an external system on a schedule is written by the project or by a developer, writes over HTTP as a connection, and is treated like any other client. The third-party system's authorization token is kept by the connector itself; it does not enter the log or any storage of saveslot. A collector on a phone or another device works only with server mode: local mode serves the local computer only.
    A connector's data reaches a slot in one of two ways: **writing by external key** (the data enters the log; for data several parties change and that must be traced, the data model's "Writing by external key"); or the connector keeps writing a **data channel** whose tables appear in a slot as **linked tables** (the data model's "Objects"; [`02-architecture.md`](02-architecture.md) "The provider of linked tables"): the definition enters the log and the rows do not, they are fetched from the provider at read time, read only, and may be registered in several slots. How much a channel keeps, for how long, how it summarizes and deletes, is the provider's and the user's, not the kernel's; agents still use the data only through a slot, with no reading path beside it.
+
+### Architectural boundaries and non-goals
+
+saveslot's kernel invariants (K1–K14) are designed specifically for auditable facts written by multiple or probabilistic agents at a human pace. Four adjacent categories of data systems are explicitly outside the scope of the saveslot kernel so that evolution does not drift from its core:
+
+| Adjacent category | Boundary with saveslot | Recommended layered composition |
+|---|---|---|
+| **Fuzzy conversational memory and semantic recall** | Not saveslot's core role (the kernel does not call models, run vector recall or summarize chats) | saveslot can serve as the **deterministic fact backbone** beneath a memory system: fuzzy context and associative recall stay in the memory layer, while structured facts that require exact computation, bitemporal history, conflict handling and cross-host sharing live in saveslot |
+| **High-frequency event streams and analytical databases (OLAP)** | **Explicit non-goal.** Millions of anonymous telemetry events per day, second-by-second sensor series, minute-level bucketing and percentile statistics conflict directly with the cost model of per-row versions, field lineage and deletion replay | Raw high-frequency streams stay in an external time-series store, analytical database or data channel; expose them read-only through linked tables for joined queries, or distill per-day / per-activity summaries into saveslot |
+| **General-purpose application databases (OLTP / BaaS)** | **Explicit non-goal.** Tightly coupled cascading foreign keys for deterministic application code, custom database triggers, arbitrary schemaless JSON document blobs, hundreds of application-level row permissions (RLS), full-text search engines and serverless function orchestration belong to conventional relational databases and BaaS platforms | Heavy applications keep their operational tables, large public reference catalogs and high-frequency CRUD in a conventional database, syncing only the core state that needs human-and-multi-agent governance into saveslot through the contract or SDK |
+| **Heavy multi-user workflow and vertical SaaS engines** | **Explicit non-goal.** Large-scale multi-user concurrent locking, table- or field-level institutional approval flows, domain-specific human numbering schemes and long rich-text comment threads belong to upper-layer applications | Even when lightweight shared tenants are added later (see "Technology choices"), the kernel remains a set of general fact primitives and does not turn into a vertical SaaS backend |
 
 ## The data layer
 
