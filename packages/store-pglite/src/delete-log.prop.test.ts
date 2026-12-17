@@ -1392,6 +1392,8 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
      */
     staleFixed: 0,
     staleBothOff: 0,
+    /** (event, target) the reference evaluator has a deletion delete or restate on its own, compared with the block model's. */
+    restatedAloneCompared: 0,
 
     /** Item refs in the item events stale writes appended, and those not an item of the reference. */
     itemRefs: 0,
@@ -1886,6 +1888,20 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           break;
         }
         entries.push({ kind: "deletion", op: out.seq as never, id, sources: [`S${src}`] });
+        // What it restates on its own (09 §3.5 rule 1's second half): every (event, target) the
+        // reference evaluator has it delete or restate on its own is one the block model has it
+        // delete or restate on its own, so the model lists at least what the definition lists.
+        {
+          const ownRef =
+            evaluateLog(schema, entries as LogEntry[]).steps.at(-1)?.restatedAlone ?? [];
+          const m = model.deletions.get(id);
+          const ownModel = new Set([...(m?.alone ?? []), ...(m?.deleted ?? [])]);
+          expect({ deletion: id, missing: ownRef.filter((k) => !ownModel.has(k)) }).toEqual({
+            deletion: id,
+            missing: [],
+          });
+          seen.restatedAloneCompared += ownRef.length;
+        }
         done.push({ id, seq: out.seq });
         confirmed.push({ id, seq: out.seq });
         seen.deletions++;
@@ -3782,6 +3798,11 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         counts,
       }).toEqual({ short: [], seed: SEED, counts });
     }
+    // The block model's own restatements held to the reference evaluator's, at every deletion.
+    expect({ restatedAloneCompared: seen.restatedAloneCompared > 0, counts }).toEqual({
+      restatedAloneCompared: true,
+      counts,
+    });
     // Rows pending deletions touch whose replay answers, held by the shared as-given check to that
     // replay (its state as given, its records as the write path judges on them), by the random
     // examples. At the default seed and 60 runs they reach 2 such checks on the state table and 6
