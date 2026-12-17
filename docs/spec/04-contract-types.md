@@ -44,7 +44,7 @@ This document writes out the complete design. Parameters, values and operations 
 | Operations | `extract_claim`, `extract_submit` |
 | Errors | `lease_expired`, `referenced` |
 | Slot policy | arbitration by source level during a conflict (the first version has only `keep_current`); extra high-impact tables / fields; the switch restricting whole kinds by item type and decision, "a kind of handling accepts confirmation only from a user session" (`user_session_only`; the kind derived from a judgement and given only to a user session is governed by `undo_revoke_others`, see contract §6) |
-| Profile | In the first version the table profile of `catalog` has only the row count, the valid-time range and the size hint `scale` (the `profile` at the `table` level); there is no "time of the most recent write". A field's value examples (`examples`, the latest K distinct values) and `described_by` are not provided in the first version |
+| Profile | In the first version the table profile of `catalog` has only the row count, the valid-time range and the size hint `scale` (the `profile` at the `table` level); there is no "time of the most recent write". The per-field value examples at the `table` level (`examples`, the latest K distinct values) and `described_by` are not provided in the first version; the per-slot hints at the `list` level (`hints`: common values, latest record, order of magnitude of rows) are not those, see 4.2 |
 
 **Not provided in this version yet (part of the first version)**: this version provides only a part of the first version ([`07-scope-v1.md`](07-scope-v1.md) section 7). The items below are within the design scope of the first version and are written out in this document as they are; calling them in this version reports `not_in_this_version`. This is separate from the table above: the table above lists what the first version does not do, and the table below lists what the first version does and this version does not provide yet.
 
@@ -449,10 +449,20 @@ interface CatalogList extends CommonResult, PageResult {
     slot: SlotName; slot_id: SlotId; sv: Sv; timezone: string;
     description?: UntrustedText;                 // the slot's description (the schema document's slot-level description); not given when there is none
     migration?: MigrationStatus;                 // while a migration is in progress
+    /** Hints computed at the read from this slot's data (04-contract.md section 10, catalog, "Hints at the list level"); not stored.
+     *  Only the visible base tables count; not given when they have no rows, nor for the slots after the page's hints reach the limit (see hints_omitted).
+     *  When a slot's tables span several pages, given only on the first page where it appears. */
+    hints?: {
+      common?: UntrustedText[];                  // common values, at most 8, by descending count; not given when no field counts
+      latest?: DateStr;                          // latest record: the latest valid time not after today, as a date in the slot's time zone; not given when no event or state table has a row
+      rows_about: "<10" | "10+" | "100+" | "1k+" | "10k+" | "100k+" | "1M+";   // the order of magnitude of the total rows of the visible base tables
+    };
     /** aliases: aliases of the table, not given when there are none. Aliases take no part in name resolution (04-contract.md section 10, catalog). */
     /** profile: only with include_profiles, as CatalogTables' profile; never for a linked table or a derived table computed when read. */
     tables: Array<{ table: TableName; kind: "base" | "derived" | "linked"; description: UntrustedText; aliases?: UntrustedText[]; profile?: CatalogTables["tables"][number]["profile"] }>;
   }>;
+  /** How many slots on this page were given no hints because the hints' total length reached the limit; not given when all were given. */
+  hints_omitted?: number;
 }
 
 interface CatalogTables extends CommonResult {
@@ -539,6 +549,7 @@ Example (`level: "list"`):
   "slots": [{
     "slot": "ledger", "slot_id": "sl_4KTZ…", "sv": 2, "timezone": "Asia/Shanghai",
     "description": "Household spending and budgets; not investments",
+    "hints": { "common": ["rent", "fund", "takeout", "Hema"], "latest": "2026-12-15", "rows_about": "1k+" },
     "tables": [
       { "table": "expenses", "kind": "base", "description": "One row per expense" },
       { "table": "budgets", "kind": "base", "description": "Monthly budget per category" },
@@ -1324,13 +1335,13 @@ interface LookupParams extends CommonParams {
 
 type LookupResult = LookupAnswered | LookupAmbiguous | LookupNoMatch;
 
-/** What one word matched. term is that word in about, as written there, not normalized (untrusted text, written by the caller). */
+/** What one word matched. term is that word in about (for text_value, the stretch the value covers), as written there, not normalized (untrusted text, written by the caller). */
 interface LookupMatched {
   term: UntrustedText;
-  kind: "slot" | "table" | "table_alias" | "field" | "field_alias" | "enum_value";
+  kind: "slot" | "table" | "table_alias" | "field" | "field_alias" | "enum_value" | "text_value";
   table: TableName;              // the qualified name "slot.table"
-  field?: FieldName;             // given for field, field_alias and enum_value
-  value?: UntrustedText;         // for enum_value: the value matched
+  field?: FieldName;             // given for field, field_alias, enum_value and text_value
+  value?: UntrustedText;         // for enum_value and text_value: the value matched
 }
 
 /** A statement that can be handed to sql as it is. */
@@ -1348,7 +1359,7 @@ interface LookupAnswered extends CommonResult {
   table: TableName;                              // the qualified name "slot.table"
   time: { type: "none" } | { type: "event"; field: FieldName } | { type: "state"; granularity: "date" | "instant" } | { type: "derived" };
   fields: FieldName[];                           // the fields asked about: the matched fields; when none matched, the numeric fields summarized (at most 6), empty on tables summarized without fields (state, timeless, derived)
-  filters: Array<{ field: FieldName; values: UntrustedText[] }>;   // the conditions added for matched enum values; several values of one field are an IN
+  filters: Array<{ field: FieldName; values: UntrustedText[] }>;   // the conditions added for matched values of an enum field or a counted text field; several values of one field are an IN
   matched: LookupMatched[];                      // an empty array when about is written as "slot.table"
   /** Given when period was given; applied false means this table has no occurrence-time field or interval (a timeless table, a derived table), the period was not applied, and warnings has period_not_applied. */
   period?: { from: DateStr; to: DateStr; timezone: string; applied: boolean };
