@@ -155,8 +155,7 @@ export function itemsResting(
       if (rests([...(x.carried ?? []), ...x.deps])) out.add(itemKey(r.event, x.target, x.k));
   }
   for (const [et, bs] of latest)
-    for (const b of bs)
-      if (rests([...(b.carried ?? []), ...b.deps])) out.add(`${et}/${b.k}`);
+    for (const b of bs) if (rests([...(b.carried ?? []), ...b.deps])) out.add(`${et}/${b.k}`);
   return out;
 }
 
