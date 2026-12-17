@@ -2780,16 +2780,16 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
   );
 
   it.runIf(isState)(
-    "a cancellation restoring an item whose entries another pending deletion lists is refused (fixed sample)",
+    "a deletion after a cancellation made while another deletion was pending lists only what it deletes, so the item that cancelling the first brings back keeps its entries (fixed sample)",
     async () => {
       // #1 writes f2 and f3; #2 f2 from 11-01; #3, seen before #2, f2 as a candidate of a conflict
       // item (its candidates' block in the item's creation); #4 f2 again. D1 deletes #2's interval
-      // source and supersedes the item; D2 is confirmed and cancelled; D3 deletes #4's source and
-      // lists the item's candidates' block, the item closed then. Cancelling D1 would put the item
-      // back open with that block listed: carried out, D3 clears it, and the open item has no
-      // candidate left. This version does not give an item's entries again at a cancellation:
-      // refused whole (07-scope «Cancellations in this version»: `items_restored`),
-      // nothing written.
+      // source and supersedes the item; D2 is confirmed and cancelled while D1 is pending; D3
+      // deletes #4's source. On its own D3 restates #4 alone (the reference evaluator's
+      // `restatedAlone`), so it does not list the item's candidates' block: worked out against the
+      // blocks D2's cancellation gave with D1 pending, it did, and cancelling D1 was then refused
+      // (`items_restored`, an open item left without its candidate once D3 is carried out).
+      // Cancelling D1 now brings the item back with its entries, the three ways agreeing.
       const before = refused["cancel items_restored"] ?? 0;
       await checkSample(
         [
@@ -2835,7 +2835,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         [470946085, 1022252215, 829362384],
         897882460,
       );
-      expect(refused["cancel items_restored"]).toBe(before + 1);
+      expect(refused["cancel items_restored"] ?? 0).toBe(before);
       const cancellations = await main.store.read(async (tx) =>
         (
           await tx.query<{ n: unknown }>(
@@ -2843,7 +2843,8 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           )
         ).rows.map((x) => Number(x.n)),
       );
-      expect(cancellations).toEqual([1]);
+      // D2's cancellation and D1's.
+      expect(cancellations).toEqual([2]);
     },
   );
 
