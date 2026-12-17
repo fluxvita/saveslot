@@ -23,6 +23,13 @@ All guide and specification documents have an English edition. The decision reco
 | 13 · Self-hosting | [`guide/13-self-hosting.md`](guide/13-self-hosting.md) | [`zh-CN/guide/13-self-hosting.md`](zh-CN/guide/13-self-hosting.md) |
 | saveslot · Guide | [`guide/README.md`](guide/README.md) | [`zh-CN/guide/README.md`](zh-CN/guide/README.md) |
 
+## Integration
+
+| Title | English | Chinese |
+|---|---|---|
+| Integration guide | [`integration/README.md`](integration/README.md) | [`zh-CN/integration/README.md`](zh-CN/integration/README.md) |
+| Agent setup runbook | [`integration/agent-setup.md`](integration/agent-setup.md) | [`zh-CN/integration/agent-setup.md`](zh-CN/integration/agent-setup.md) |
+
 ## Specification
 
 | Title | English | Chinese |
