@@ -259,9 +259,32 @@ export function score<T extends MatchTable>(about: string, tables: readonly T[])
       seen.add(key);
       matched.push(m);
     }
-    // A word counts once on a table, by the best of what it matched there.
+    // A word counts once on a table, by the best of what it matched there; a `text` value counts
+    // once, however many words it covers (04-contract §10 `lookup`). The words whose best is a
+    // text value are shared out among the values, the one covering most of them first.
     let total = 0;
-    for (const m of byWord.values()) total += Math.max(...m.map((x) => WEIGHTS[x.kind]));
+    const valuesOf = new Map<string, Set<string>>();
+    for (const [word, m] of byWord) {
+      const other = Math.max(
+        0,
+        ...m.filter((x) => x.kind !== "text_value").map((x) => WEIGHTS[x.kind]),
+      );
+      const values = m.filter((x) => x.kind === "text_value");
+      if (values.length === 0 || other >= WEIGHTS.text_value) total += other;
+      else valuesOf.set(word, new Set(values.map((x) => JSON.stringify([x.field, x.value]))));
+    }
+    const wordsOfValue = new Map<string, string[]>();
+    for (const [word, keys] of valuesOf)
+      for (const k of keys) wordsOfValue.set(k, [...(wordsOfValue.get(k) ?? []), word]);
+    const taken = new Set<string>();
+    const order = [...wordsOfValue].sort(
+      ([a, x], [b, y]) => y.length - x.length || (a < b ? -1 : a > b ? 1 : 0),
+    );
+    for (const [, words] of order) {
+      if (words.every((w) => taken.has(w))) continue;
+      for (const w of words) taken.add(w);
+      total += WEIGHTS.text_value;
+    }
     return { at, matched, score: total, qualifies: matched.some((x) => QUALIFYING.has(x.kind)) };
   });
 }

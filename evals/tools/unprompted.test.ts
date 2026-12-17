@@ -968,11 +968,15 @@ describe("the profiles on values written in rows (evals/unprompted/values)", () 
     }
   };
 
-  it("a payee of three words outscores the table name its case asks about", async () => {
-    // The case asks for the subscription; the payee's three words (3 each) beat the name (4).
+  it("a payee of three words counts once: the table name its case asks about wins", async () => {
+    // The case asks for the subscription; the payee counts once (3), the name (4) wins.
     const r = await lookupIn("en-values", "Blue Bottle Coffee subscription");
-    expect(r).toMatchObject({ status: "answered", table: "spending.expenses" });
-    expect(r.queries?.summary?.params).toContain("Blue Bottle Coffee");
+    expect(r).toMatchObject({ status: "answered", table: "household.subscriptions" });
+    // The payee alone still leads to the expenses.
+    expect(await lookupIn("en-values", "Blue Bottle Coffee")).toMatchObject({
+      status: "answered",
+      table: "spending.expenses",
+    });
   }, 90_000);
 
   it("a store run into a table alias gives no condition: the whole table's total", async () => {

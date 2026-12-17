@@ -2,8 +2,8 @@
 // values of one field of the table answered from gives that field's `IN`; one that matched values
 // of two or more of its fields, or also its name or an alias, gives none and still answers. Values
 // of one field from different words share one `IN`; different fields are each a condition. A
-// `text` value covering several words counts as matched by each, and gives no condition if any of
-// them gives none. Fictional tables.
+// `text` value covering several words counts as matched by each, scores once, and gives no condition
+// if any of them gives none. Fictional tables.
 
 import type { CompiledTable } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";
@@ -115,8 +115,8 @@ describe("a text value covering several words", () => {
         covers: ["green", "leaf", "grocer"],
       },
     ]);
-    // Each covered word counts once, by the value.
-    expect(m.best.score).toBe(3 * 3);
+    // The value counts once, however many words it covers.
+    expect(m.best.score).toBe(3);
     expect(Object.fromEntries(conditionsOf(m.best.matched))).toEqual({
       f1: new Set(["Green Leaf Grocer"]),
     });
@@ -132,5 +132,30 @@ describe("a text value covering several words", () => {
       f1: ["Corner Shop"],
       f2: ["online"],
     });
+  });
+
+  it("scores once: a table name outranks a value of several words", () => {
+    const subscriptions = table("subscriptions", []);
+    const m = match("green leaf grocer subscription", [
+      at(["Green Leaf Grocer"]),
+      { slot: "ledger", table: subscriptions },
+    ]);
+    if (m.status !== "answered") throw new Error(m.status);
+    expect(m.best.at.table.name).toBe("subscriptions");
+    expect(m.best.score).toBe(4);
+  });
+
+  it("a value inside a longer one adds nothing; words the value does not cover count apart", () => {
+    const m = match("green leaf grocer online", [at(["Green Leaf", "Green Leaf Grocer"])]);
+    if (m.status !== "answered") throw new Error(m.status);
+    // The longer value takes the three words (3), the enum value "online" counts on its own (3).
+    expect(m.best.score).toBe(3 + 3);
+  });
+
+  it("a word with a better match counts by it, the value by its other words", () => {
+    const m = match("purchases corner shop", [at(["Purchases Corner Shop"])]);
+    if (m.status !== "answered") throw new Error(m.status);
+    // "purchases" by the table name (4); "corner shop" by the value, once (3).
+    expect(m.best.score).toBe(4 + 3);
   });
 });

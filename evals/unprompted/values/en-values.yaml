@@ -1,8 +1,8 @@
 # Fictional user profile: matching by values written in rows (10-evals, the row on the slot
 # list's hints). A payee of several words that is also the name of a subscription: in record_lookup
-# a value of three words scores 3 per word and outscores a table name (4), so "Blue Bottle Coffee
-# subscription" answers from the expenses, not the subscriptions. Run with --cases, hints on and
-# off. All names, records and utterances are fictional.
+# a value counts once (3) however many words it has, so the table name (4) wins and "Blue Bottle
+# Coffee subscription" answers from the subscriptions, not the expenses. Run with --cases, hints on
+# and off. All names, records and utterances are fictional.
 
 id: en-values
 language: en
@@ -246,7 +246,7 @@ seed:
     set: { service: "iCloud", monthly_price: { value: "2.99", unit: USD }, billing_day: 14 }
 
 cases:
-  # Outscored: the three words of the payee (9) beat the table name "subscriptions" (4).
+  # The payee of three words counts once (3); the table name "subscriptions" (4) wins.
   - id: en-values-r1
     kind: read
     user: "How much is my Blue Bottle Coffee subscription each month?"
