@@ -21,6 +21,7 @@ import {
   type Description,
   FIELD_TYPES,
   GLOSSARY_CURSOR,
+  GLOSSARY_TASK,
   type Text,
   TOOL_DESCRIPTIONS,
 } from "@fluxvita/saveslot-contract";
@@ -76,17 +77,33 @@ export const IDEMPOTENCY_KEY: Text = [
   "Normally not given (same content, same write); a new one for a record that really happened again.",
 ];
 
+/**
+ * A parameter of another tool that is the same as one of `tool`'s: said in full on `tool`, and
+ * here only as a pointer to it when `tool` is listed too (05 §9: a shape shared by several tools
+ * is written in full in one place).
+ */
+const sameAs = (tool: ToolName, full: Text): Text => [
+  { text: `As in ${tool}.`, needs: tool },
+  ...full.map((p) => (typeof p === "string" ? { text: p, without: tool } : p)),
+];
+
+/** `idempotency_key` of the write tools other than record_write, which says it in full. */
+export const IDEMPOTENCY_SAME: Text = sameAs("record_write", IDEMPOTENCY_KEY);
+
 /** `idempotency_key` of `slot_create` and `slot_change`: what a repeat of a draft gives. */
 export const DRAFT_IDEMPOTENCY_KEY: Text = [
   "Normally not given (the same document again in this task: the first receipt); reused with another document: refused.",
 ];
+
+/** `sv` of the writes: the schema version read. */
+export const SV: Text = ["The `sv` read; if left out, your last read's under this task."];
 
 /** `idempotency_key` of the Artifact writes: the same request again gives the first receipt. */
 export const ARTIFACT_IDEMPOTENCY_KEY: Text = ["Normally not given."];
 
 /** `evidence` of the tools other than record_write, which says it in full. */
 export const EVIDENCE_SAME: Text = [
-  { text: "As `evidence` of record_write.", needs: "record_write" },
+  { text: "As in record_write.", needs: "record_write" },
   {
     text: 'The user\'s words as `{kind: "user_message", text}`, as said.',
     without: "record_write",
@@ -162,9 +179,7 @@ export const TOOL_TEXTS = {
       order: ["`[{field, dir: asc|desc}]`; default by kind (event tables latest first)."],
       fields: ["Only these."],
       valid_at: [
-        'State tables: a day or moment of business time, not "what was recorded then"',
-        { text: "(history_as_of)", needs: "history_as_of" },
-        ". Not with `valid_from`.",
+        'State tables: a day or moment of business time, not "what was recorded then". Not with `valid_from`.',
       ],
       valid_from: [
         "Business time from (included): a state table's overlapping segments, an event table's happenings.",
@@ -292,7 +307,7 @@ export const TOOL_TEXTS = {
     title: "Save, update, correct or revoke this user's records",
     description: TOOL_DESCRIPTIONS.record_write,
     params: {
-      sv: ["The `sv` read; if left out, your last read's under this task."],
+      sv: SV,
       evidence: [
         'For all ops. User\'s words `{kind: "user_message", text}` verbatim, not rewritten or summarized; `tool_result`, your inference `agent_note`, with `text`; a file `file_ref`: `name`, `mime`, `size`, `sha256`, `origin`?, `excerpt`? (files only). `stated_at` only if the words give that time or you know it.',
         { text: 'A stored source: `{kind: "source_ref", id}`.', later: "P2" },
@@ -302,9 +317,7 @@ export const TOOL_TEXTS = {
       ],
       ops: ["In order, on one slot."],
       premises: [
-        'Records in saveslot it was decided from (not `evidence`): `op` (the index of its op), `table`, `row`/`entity`/`entity_key`, `fields`, `ver`; on state tables `valid_at` or `valid_from`/`valid_to`. Only those used; for an aggregate, its base record. A row later marked "premise changed" that still holds: `update` it without `set`, with new premises',
-        { text: "(history_show shows the change)", needs: "history_show" },
-        ". `{op, clear: true}` clears. A held-back write declares only its own fields'.",
+        'Records in saveslot it was decided from (not `evidence`): `op`, `table`, `row`/`entity`/`entity_key`, `fields`, `ver`; on state tables `valid_at` or `valid_from`/`valid_to`. Only those used; for an aggregate, its base record. Marked "premise changed" but still holds: `update` without `set`, new premises. `{op, clear: true}` clears. A held-back write declares only its own fields\'.',
       ],
       idempotency_key: [...IDEMPOTENCY_KEY, "`replayed: true`: a repeat, nothing written."],
       task: TASK,
@@ -321,7 +334,7 @@ export const TOOL_TEXTS = {
         "`true` only when the user asks: later writes are undone too, after confirmation.",
       ],
       evidence: EVIDENCE_SAME,
-      idempotency_key: IDEMPOTENCY_KEY,
+      idempotency_key: IDEMPOTENCY_SAME,
       task: TASK,
     },
   },
@@ -333,9 +346,9 @@ export const TOOL_TEXTS = {
       records: [
         "Each `{key, set, intent, evidence_refs, acknowledge}`: `key` with every source-key field; `set` field → value; `intent` `update` (default) or `correct` (the source was wrong); `evidence_refs` indexes into `evidence` (none: all); `acknowledge` as in record_write, without `ver`.",
       ],
-      sv: ["The `sv` read; if left out, your last read's under this task."],
+      sv: sameAs("record_write", SV),
       evidence: EVIDENCE_SAME,
-      idempotency_key: IDEMPOTENCY_KEY,
+      idempotency_key: IDEMPOTENCY_SAME,
       task: TASK,
     },
   },
@@ -353,7 +366,7 @@ export const TOOL_TEXTS = {
       candidate: ["With several candidates: the index taken."],
       note: ["Why; stored as a source, deletable later."],
       evidence: EVIDENCE_SAME,
-      idempotency_key: IDEMPOTENCY_KEY,
+      idempotency_key: IDEMPOTENCY_SAME,
       task: TASK,
     },
   },
@@ -384,7 +397,7 @@ export const TOOL_TEXTS = {
         },
         "Otherwise as in slot_create.",
       ],
-      idempotency_key: DRAFT_IDEMPOTENCY_KEY,
+      idempotency_key: sameAs("slot_create", DRAFT_IDEMPOTENCY_KEY),
       task: TASK,
     },
   },
@@ -532,9 +545,9 @@ export const INSTRUCTIONS = {
   ],
   /**
    * The glossary, the routing table and R1–R8: the contract package's, one source for all. The
-   * glossary without `cursor`: every parameter that takes one says how (CURSOR).
+   * glossary without `task` and `cursor`: every parameter that takes one says it (TASK, CURSOR).
    */
-  glossary: AGENT_RULES.glossary.filter((p) => p !== GLOSSARY_CURSOR),
+  glossary: AGENT_RULES.glossary.filter((p) => p !== GLOSSARY_TASK && p !== GLOSSARY_CURSOR),
   routing: AGENT_RULES.routing,
   rules: AGENT_RULES.rules.map((r) => r.model),
   /** The paragraphs that stand in for rules or add to them, after the rules. */

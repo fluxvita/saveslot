@@ -663,11 +663,12 @@ describe("instructions and the rules' one source (06-cli §3.4 item 3)", () => {
         // In order, each a paragraph of its own, right after the opening.
         expect(head.slice(1, 1 + rules.length), `${k} ${scoped}`).toEqual(rules);
         expect(head.join("\n"), `${k} ${scoped}`).not.toContain("`cursor`");
+        expect(head.join("\n"), `${k} ${scoped}`).not.toContain("`task`");
       }
     }
-    // The skill and `help agent` keep it: nothing else there says how to pass a cursor.
+    // The skill and `help agent` keep both: nothing else there says them.
     expect(renderAgentRules(tools("every"), { range: "all" })[0]).toContain(
-      "no user content; `cursor`, passed back unchanged.",
+      "behind values; `task`, a short label, no user content; `cursor`, passed back unchanged.",
     );
   });
 });

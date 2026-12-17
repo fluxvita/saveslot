@@ -177,7 +177,7 @@
         },
         "valid_at": {
           "type": "string",
-          "description": "State tables: a day or moment of business time, not \"what was recorded then\" (history_as_of). Not with `valid_from`."
+          "description": "State tables: a day or moment of business time, not \"what was recorded then\". Not with `valid_from`."
         },
         "valid_from": {
           "type": "string",
@@ -744,7 +744,7 @@
           "items": {
             "type": "object"
           },
-          "description": "Records in saveslot it was decided from (not `evidence`): `op` (the index of its op), `table`, `row`/`entity`/`entity_key`, `fields`, `ver`; on state tables `valid_at` or `valid_from`/`valid_to`. Only those used; for an aggregate, its base record. A row later marked \"premise changed\" that still holds: `update` it without `set`, with new premises (history_show shows the change). `{op, clear: true}` clears. A held-back write declares only its own fields'."
+          "description": "Records in saveslot it was decided from (not `evidence`): `op`, `table`, `row`/`entity`/`entity_key`, `fields`, `ver`; on state tables `valid_at` or `valid_from`/`valid_to`. Only those used; for an aggregate, its base record. Marked \"premise changed\" but still holds: `update` without `set`, new premises. `{op, clear: true}` clears. A held-back write declares only its own fields'."
         },
         "idempotency_key": {
           "type": "string",
@@ -803,11 +803,11 @@
           "items": {
             "type": "object"
           },
-          "description": "As `evidence` of record_write."
+          "description": "As in record_write."
         },
         "idempotency_key": {
           "type": "string",
-          "description": "Normally not given (same content, same write); a new one for a record that really happened again."
+          "description": "As in record_write."
         },
         "task": {
           "type": "string",
@@ -849,18 +849,18 @@
         "sv": {
           "type": "integer",
           "minimum": 1,
-          "description": "The `sv` read; if left out, your last read's under this task."
+          "description": "As in record_write."
         },
         "evidence": {
           "type": "array",
           "items": {
             "type": "object"
           },
-          "description": "As `evidence` of record_write."
+          "description": "As in record_write."
         },
         "idempotency_key": {
           "type": "string",
-          "description": "Normally not given (same content, same write); a new one for a record that really happened again."
+          "description": "As in record_write."
         },
         "task": {
           "type": "string",
@@ -923,11 +923,11 @@
           "items": {
             "type": "object"
           },
-          "description": "As `evidence` of record_write."
+          "description": "As in record_write."
         },
         "idempotency_key": {
           "type": "string",
-          "description": "Normally not given (same content, same write); a new one for a record that really happened again."
+          "description": "As in record_write."
         },
         "task": {
           "type": "string",
