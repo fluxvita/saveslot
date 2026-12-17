@@ -174,7 +174,7 @@ What can be done with the command line:
 | Get started with one command: initialize, start, create the first slot, attach the agents installed on this machine | `saveslot setup` |
 | Step by step: initialize, start and stop the local service, check its status | `saveslot init`, `saveslot start`, `saveslot stop`, `saveslot status` |
 | Check item by item (service, permissions, synced folders, entries in each host, data scale) | `saveslot doctor` |
-| Create a slot | `saveslot slot create`; or let an agent draft it through `slot_create` and create it once you agree (a connection issued by default can do this) |
+| Create a slot | `saveslot slot create`; or ask an agent for one, which creates it through `slot_create` and then tells you what it created (a connection issued by default can do this) |
 | Issue, view and revoke credentials for agents | `saveslot connect`, `saveslot connection list / revoke`; to issue a token for an agent with a shell: `saveslot connect shell` |
 | Print the text for the host's long-term memory or rules file and the connecting message; write it into the host's file, or take it out | `saveslot snippet`, `saveslot snippet <host> --write`, `saveslot snippet <host> --remove` |
 | Install or remove saveslot's skill in a host's skill directory | `saveslot skill install <host>`, `saveslot skill uninstall <host>` |

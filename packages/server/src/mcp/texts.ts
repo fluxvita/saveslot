@@ -627,7 +627,7 @@ export const PROMPTS = {
       what === undefined
         ? "I want to start recording something new: first ask me what it is."
         : `I want to start recording: ${what}.`,
-    all: "Check with slot_list whether one of the existing tables fits; if none does, draft a schema (tables, fields, units) to show me, and submit it with slot_create only after I agree.",
+    all: "Check with slot_list whether one of the existing tables fits; if none does, create a slot for it with slot_create (tables, fields, units), then tell me what you created so I can ask for changes.",
     // While existing slots cannot be changed, a connection that does not see every slot cannot
     // add a table anywhere (05 §10.1 notes the wording for when they can).
     scoped:
