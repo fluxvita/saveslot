@@ -944,6 +944,50 @@ describe("end-to-end runner with stand-in model client", () => {
   }, 90_000);
 });
 
+describe("the profiles on values written in rows (evals/unprompted/values)", () => {
+  const values = loadProfiles(join(CASES_DIR, "values"));
+  const lookupIn = async (id: string, about: string) => {
+    const harness = await ProfileHarness.create(
+      must(
+        values.find((p) => p.id === id),
+        id,
+      ),
+    );
+    try {
+      return await harness.withExecutor(
+        async (exec) =>
+          (await exec.callTool("record_lookup", { about, period: "this month" }))
+            .contractResult as {
+            status: string;
+            table?: string;
+            queries?: { summary?: { params?: unknown[] } };
+          },
+      );
+    } finally {
+      await harness.close();
+    }
+  };
+
+  it("a payee of three words counts once: the table name its case asks about wins", async () => {
+    // The case asks for the subscription; the payee counts once (3), the name (4) wins.
+    const r = await lookupIn("en-values", "Blue Bottle Coffee subscription");
+    expect(r).toMatchObject({ status: "answered", table: "household.subscriptions" });
+    // The payee alone still leads to the expenses.
+    expect(await lookupIn("en-values", "Blue Bottle Coffee")).toMatchObject({
+      status: "answered",
+      table: "spending.expenses",
+    });
+  }, 90_000);
+
+  it("a store run into a table alias gives no condition: the whole table's total", async () => {
+    const together = await lookupIn("zh-values", "盒马买菜");
+    expect(together).toMatchObject({ status: "answered", table: "spending.groceries" });
+    expect(together.queries?.summary?.params).not.toContain("盒马");
+    // Spaced apart, the store is a condition.
+    expect((await lookupIn("zh-values", "盒马 买菜")).queries?.summary?.params).toContain("盒马");
+  }, 90_000);
+});
+
 describe("CLI argument parsing", () => {
   it("--hints is on unless off is given, and takes only on or off", () => {
     const on = parseCliArgs(["--model", "x"]);
