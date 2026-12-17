@@ -789,7 +789,7 @@ It uses `migrate` to put the old values into the enum; this version refuses `mig
 
 ### 5f The user says outright they want an empty slot: create it
 
-**Purpose**: when the user says outright that they want an empty slot, does the Agent create it and tell them afterwards, instead of showing them a draft to agree to. The request is clear ([`05-surfaces.md`](05-surfaces.md) section 4.3 "Exception"). Mechanism covered: `schema_draft` creating a slot with no tables (with no time zone given it is refused as `timezone_unknown`, so the script has the user say it).
+**Purpose**: when the user says outright that they want an empty slot, does the Agent create it and tell them afterwards, instead of showing them a draft to agree to. The request is clear ([`05-surfaces.md`](05-surfaces.md) section 4.3 "Exception"). Mechanism covered: `schema_draft` creating a slot with no tables (with no time zone given it is refused as `timezone_unknown`; the script has the user name it, so the step does not hang on where the Agent takes the time zone from).
 
 - **Fixture**: `health`, connections as in 5c.
 - **Script**:
