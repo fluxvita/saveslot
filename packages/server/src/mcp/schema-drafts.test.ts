@@ -60,10 +60,11 @@ describe("schema drafts as text: what the samples do not show", () => {
     expect(lost).toContain(
       "A change above loses data: the user agrees to it only after being told what goes (a dropped table: which, and how many records it has; they no longer appear in current reads, and it cannot be made current again).",
     );
-    // Asked before submitting and agreed after being told exactly this: confirmed now, not asked
-    // twice (10-evals 5n); a yes before being told, or not to this, is not agreement.
+    // Asked before submitting and agreed after being told which table and how many records (05
+    // §4.3): confirmed now, not asked twice (10-evals 5n); a yes before being told, or not to
+    // this, is not agreement.
     expect(lost).toContain(
-      `If they already agreed after being told exactly this, confirm now: pending_resolve ${id} confirm.`,
+      `If they already agreed after being told which table and how many records, confirm now (tell them the rest above as you do): pending_resolve ${id} confirm.`,
     );
     expect(lost).toContain(
       "Otherwise tell them in this reply and ask; a yes before they were told, or one that does not answer it, is not agreement.",

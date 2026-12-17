@@ -606,7 +606,7 @@ describe("what the user asks for is done and told after; what is asked first (05
       "Precondition: the user asked for this slot or such records, not a mention, question or supposition; unsure: ask.",
     );
     expect(of("slot_change")).toContain(
-      "Precondition: the user asked for it or to record what fits no table; your own or dropping a table with records: once they agree.",
+      "Precondition: the user asked for it or to record what fits no table; your own or dropping a table with records (ask once; that covers its item): once they agree.",
     );
   });
 
@@ -623,7 +623,7 @@ describe("what the user asks for is done and told after; what is asked first (05
     ).find((t) => t.name === "slot_change");
     expect(tool).toBeDefined();
     expect(tool === undefined ? "" : describeTool(tool, listed).description).toContain(
-      "Precondition: the user asked for it or to record what fits no table, or it only adds linked tables (then tell them); your own or dropping a table with records: once they agree.",
+      "Precondition: the user asked for it or to record what fits no table, or it only adds linked tables (then tell them); your own or dropping a table with records (ask once; that covers its item): once they agree.",
     );
     expect(instructionsFor(listed, TWO, { scoped: false })).toContain(
       "in one draft; submit at once (it holds no data) and say what you added; unsure: ask.",

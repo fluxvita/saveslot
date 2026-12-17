@@ -63,7 +63,7 @@ export const EFFECT = {
     "Handles a pending item as the user decided; confirming can overwrite recorded values, or put a rename or a dropped table into effect.",
   "no-confirm": "Takes effect at once, with no confirmation step after it.",
   "no-confirm-or-waits":
-    "Some changes take effect at once, with no confirmation step after it (new tables and fields, descriptions, aliases, looser constraints); the rest (a rename, a dropped table) wait for the user to decide; the receipt says which.",
+    "Some changes take effect at once, with no confirmation step after it (new tables and fields, descriptions, aliases, looser constraints); the rest (a rename, a dropped table) wait as an item to confirm; the receipt says which.",
   "for-good": [
     "Deletes permanently after 24 hours; until then it can be cancelled with ",
     ref("pending_resolve"),
@@ -446,7 +446,7 @@ export const TOOL_DESCRIPTIONS = {
       // A draft that only adds linked tables holds no data and loses none if dropped (05 §4.3
       // «Exception»): submitted, then told.
       { text: ", or it only adds linked tables (then tell them)", needs: "channel_tables" },
-      "; your own or dropping a table with records: once they agree.",
+      "; your own or dropping a table with records (ask once; that covers its item): once they agree.",
     ],
     returns: [
       "each change, in effect or waiting, and the new schema version",
