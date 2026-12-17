@@ -3,6 +3,7 @@
 // terminal, and without either not done (8); only saveslot's own section and directory touched.
 
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -227,7 +228,41 @@ describe("skill", () => {
     const again = await cli(["skill", "--out", out], { user });
     expect([again.code, again.err]).toEqual([5, `${out}: ${TEXTS.skillOutNotEmpty}\n`]);
     expect(readFileSync(join(out, "SKILL.md"), "utf8")).toBe("mine");
+    // Neither a file, nor a link (to an empty directory or to nothing): left alone, exit 5.
+    const file = join(user, "a-file");
+    writeFileSync(file, "mine");
+    const emptyDir = join(user, "empty");
+    mkdirSync(emptyDir);
+    const linked = join(user, "linked");
+    symlinkSync(emptyDir, linked);
+    const dangling = join(user, "dangling");
+    symlinkSync(join(user, "nowhere"), dangling);
+    for (const target of [file, linked, dangling]) {
+      const r = await cli(["skill", "--out", target], { user });
+      expect([r.code, r.err], target).toEqual([5, `${target}: ${TEXTS.skillOutNotEmpty}\n`]);
+    }
+    expect(readFileSync(file, "utf8")).toBe("mine");
+    expect(readdirSync(emptyDir)).toEqual([]);
+    expect(existsSync(join(user, "nowhere"))).toBe(false);
+    // Under a parent saveslot may not write in: a permission error, exit 1, not a bug.
+    if (process.getuid?.() !== 0) {
+      const locked = join(user, "locked");
+      mkdirSync(locked, { mode: 0o500 });
+      try {
+        const r = await cli(["skill", "--out", join(locked, "skill"), "--json"], { user });
+        expect(r.code).toBe(1);
+        expect(JSON.parse(r.out)).toEqual({
+          dir: join(locked, "skill"),
+          written: false,
+          why: "denied",
+        });
+      } finally {
+        chmodSync(locked, 0o700);
+      }
+      expect(readdirSync(locked)).toEqual([]);
+    }
     for (const bad of [
+      ["skill", "--out", ""],
       ["skill", "--host", "codex"],
       ["skill", "--out", out, "--host", "cursor"],
       ["skill", "--out", out, "--path"],

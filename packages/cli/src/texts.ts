@@ -1175,6 +1175,7 @@ export const TEXTS = {
     "saveslot skill takes --path alone, or --out <dir> with --host claude-code or codex if you like; skill install and skill uninstall take one host: claude-code or codex (and --skill <id> for an official skill)",
   ),
   skillOutNotEmpty: s("it is not an empty directory: nothing was written to it"),
+  skillOutDenied: s("the file system does not let saveslot write there (permission)"),
   skillWritten: s("wrote saveslot's skill to"),
   /** The first and the end line of what `help agent` and `skill` print (06 §3.5). */
   agentOutStart: (name: string, version: string) =>

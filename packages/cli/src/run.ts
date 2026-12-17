@@ -2159,7 +2159,8 @@ async function skillCommand(o: Options, _c: () => Promise<Client>, io: CliIO): P
     o.args.length > 0 ||
     hosts.length > 1 ||
     (hosts.length === 1 && (out === undefined || !isSkillHost(hosts[0] as string))) ||
-    (path && out !== undefined)
+    (path && out !== undefined) ||
+    out === ""
   )
     throw new UsageError(TEXTS.skillArgs);
   const source = skillSource(io);
@@ -2167,12 +2168,14 @@ async function skillCommand(o: Options, _c: () => Promise<Client>, io: CliIO): P
   if (out !== undefined) {
     const dir = resolve(out);
     const written = await writeSkillOut(source.dir, source.version, dir);
-    if (written === "not_empty")
+    if (written === "not_empty" || written === "denied")
       return {
-        json: { dir, written: false, why: "not_empty" },
+        json: { dir, written: false, why: written },
         lines: [],
-        errLines: [t`${untrusted(dir)}: ${words(TEXTS.skillOutNotEmpty)}`],
-        exit: 5,
+        errLines: [
+          t`${untrusted(dir)}: ${words(written === "denied" ? TEXTS.skillOutDenied : TEXTS.skillOutNotEmpty)}`,
+        ],
+        exit: written === "denied" ? 1 : 5,
       };
     return {
       json: { dir, written: true, files: written },
