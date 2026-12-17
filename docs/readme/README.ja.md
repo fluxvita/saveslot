@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/217e8948-3428-4184-8462-6de2a40aa2c7" alt="SaveSlot — 履歴は外へ広がり、変更は監査可能に保たれる。2つの時間軸が根拠に紐づき、すべての事実を原典まで遡れる。" width="100%">
+  <img src="https://github.com/user-attachments/assets/b1c38cab-9afc-4bd9-ab0e-147261016622" alt="SaveSlot — 履歴は外へ広がり、変更は監査可能に保たれる。2つの時間軸が根拠に紐づき、すべての事実を原典まで遡れる。" width="100%">
 </p>
 
 # saveslot
@@ -25,6 +25,22 @@ ChatGPT、Claude など普段の AI ツールに話しかけるだけで、顧�
 ![1つ目のエージェントが saveslot に登録済みの重複注文を検知して確認を求め、2つ目のエージェントが同じ注文を在庫テーブルと結合して残数を算出している画面](../assets/readme-dual-agent-demo.png)
 
 *左：Mia Wang の注文を再登録するよう指示された Agent A が `shop_order_book.orders` を照会し、既存レコードを検知して重複書き込み前に確認を求めている。右：Agent B（Codex）が同じ saveslot データベースから Mia Wang の注文を読み取り、在庫テーブルと結合して残在庫（`30 − 3 = 27` 袋）を算出している。*
+
+## なぜ saveslot なのか
+
+- **曖昧な推測ではなく、厳密な SQL。** エージェントが自然言語を構造化書き込みへ変換し、saveslot がコア経路でモデルを呼ばずに決定論的に検証・保存・SQL 照会を行います。
+- **すべてのエージェントで共有。** ローカルファーストのデータベース（ローカルは組み込み PGlite、サーバーモードは PostgreSQL）を Claude Code、Codex、Cursor、Claude Desktop、VS Code、スクリプト間で共有できます。
+- **完全な履歴、原典証拠、明示的な競合処理。** すべての状態は1本の追記専用ログから導出されます。各値は時間軸と元の引用を保持し、競合する更新は黙って置き換えずに確認で一時停止します。プライバシー削除も影響プレビュー・猶予期間・物理消去に対応します。
+
+![3 Agents. 1 Shared Fact. — SaveSlot は承認された書き込みを原典証拠付きの追記ログに記録し、競合する更新を承認ゲートで止め、監査済みの現在テーブルを提供する](https://github.com/user-attachments/assets/6e02323b-d365-4e43-8bc0-29537e1dd0fe)
+
+*SaveSlot は承認されたすべての書き込みを原典証拠付きの追記専用ログに記録し、競合する更新を確認ゲートで一時停止させ、現在テーブルには確定済みの状態だけを反映します。*
+
+### 二軸時間履歴（Bitemporal）
+
+![Normal DB vs. Bitemporal — SaveSlot は遡及訂正を新しい層として追記して過去履歴を保持するため、過去時点の照会で訂正後の事実と当時の認識を両方取得できる](https://github.com/user-attachments/assets/2bf9364e-c547-4dba-9683-8e57ff6f19f4)
+
+*遡及訂正は既存の履歴を上書きせず新しい層として追記されます。Apr 3 を照会すると、訂正後の事実（`$500`）と Apr 3 時点でのシステム認識（`$350`）の両方を取得できます。*
 
 ## クイックスタート
 
@@ -61,25 +77,11 @@ CLI が入っている場合は、`saveslot setup --profile cloud`（Claude Code
 | **エージェント接続** | リモート MCP（OAuth）と HTTP | ローカル MCP（`saveslot mcp`・stdio）とローカル HTTP | リモート MCP（OAuth またはトークン）と HTTPS HTTP |
 | **ドキュメント** | [saveslot.ai/agent-plugins/](https://saveslot.ai/agent-plugins/) | [`docs/guide/11-deployment.md`](../guide/11-deployment.md) | [`docs/guide/13-self-hosting.md`](../guide/13-self-hosting.md) |
 
-## なぜ saveslot なのか
-
-- **曖昧な推測ではなく、厳密な SQL。** エージェントが自然言語を構造化書き込みへ変換し、saveslot がコア経路でモデルを呼ばずに決定論的に検証・保存・SQL 照会を行います。
-- **すべてのエージェントで共有。** ローカルファーストのデータベース（ローカルは組み込み PGlite、サーバーモードは PostgreSQL）を Claude Code、Codex、Cursor、Claude Desktop、VS Code、スクリプト間で共有できます。
-- **完全な履歴、原典証拠、明示的な競合処理。** すべての状態は1本の追記専用ログから導出されます。各値は時間軸と元の引用を保持し、競合する更新は黙って置き換えずに確認で一時停止します。プライバシー削除も影響プレビュー・猶予期間・物理消去に対応します。
-
-![3 Agents. 1 Shared Fact. — SaveSlot は承認された書き込みを原典証拠付きの追記ログに記録し、競合する更新を承認ゲートで止め、監査済みの現在テーブルを提供する](https://github.com/user-attachments/assets/892d2ea1-41b2-490b-b785-ffddfde635b5)
-
-*SaveSlot は承認されたすべての書き込みを原典証拠付きの追記専用ログに記録し、競合する更新を確認ゲートで一時停止させ、現在テーブルには確定済みの状態だけを反映します。*
-
-### 二軸時間履歴（Bitemporal）
-
-![Normal DB vs. Bitemporal — SaveSlot は遡及訂正を新しい層として追記して過去履歴を保持するため、過去時点の照会で訂正後の事実と当時の認識を両方取得できる](https://github.com/user-attachments/assets/966ac204-eecb-4fb4-987e-91b8f07f6572)
-
-*遡及訂正は既存の履歴を上書きせず新しい層として追記されます。Apr 3 を照会すると、訂正後の事実（`$500`）と Apr 3 時点でのシステム認識（`$350`）の両方を取得できます。*
-
 ## すぐ使える公式 Agent Skills
 
 SaveSlot は既製のスキーマとワークフローを備えたオープンソースの [Agent Skills](../../packages/skills/README.md)（`@fluxvita/saveslot-skills`）を同梱しています。
+
+[![saveslot.ai の公式 Agent Skills プレビュー — Bills & Subscriptions、Health Log、Shop Order Book、Creator Hub、Project Keeper、Founder Relationship CRM](https://github.com/user-attachments/assets/688ac939-a069-41dd-bf2c-4088a57c304a)](https://saveslot.ai/skills/)
 
 | カテゴリ | 公式 Skills |
 |---|---|

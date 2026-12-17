@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/217e8948-3428-4184-8462-6de2a40aa2c7" alt="SaveSlot — 이력은 바깥으로 자라며 변경은 감사 가능하게 남습니다. 두 개의 시간축이 원본 근거에 고정되고, 모든 사실은 출처까지 추적됩니다." width="100%">
+  <img src="https://github.com/user-attachments/assets/b1c38cab-9afc-4bd9-ab0e-147261016622" alt="SaveSlot — 이력은 바깥으로 자라며 변경은 감사 가능하게 남습니다. 두 개의 시간축이 원본 근거에 고정되고, 모든 사실은 출처까지 추적됩니다." width="100%">
 </p>
 
 # saveslot
@@ -25,6 +25,22 @@ ChatGPT, Claude 등 즐겨 쓰는 AI 도구와 대화하는 것만으로 고객 
 ![첫 번째 에이전트가 saveslot에 이미 저장된 중복 주문을 감지해 확인을 요청하고, 두 번째 에이전트가 같은 주문을 재고 테이블과 조인해 남은 수량을 계산하는 화면](../assets/readme-dual-agent-demo.png)
 
 *왼쪽: Mia Wang의 주문을 다시 기록하라는 요청에 Agent A가 `shop_order_book.orders`를 조회해 기존 행을 찾아내고, 중복 저장 전 사용자 확인을 요청합니다. 오른쪽: Agent B(Codex)가 동일한 saveslot 데이터베이스에서 해당 주문을 조회하고 재고 테이블과 조인해 잔여 수량(`30 − 3 = 27`봉지)을 계산합니다.*
+
+## 왜 saveslot인가
+
+- **모호한 추측이 아닌 정확한 SQL.** 에이전트가 자연어를 구조화된 쓰기로 바꾸면, saveslot은 핵심 경로에서 모델을 호출하지 않고 결정론적으로 검증·저장·SQL 조회를 실행합니다.
+- **모든 에이전트가 공유.** 로컬 우선 데이터베이스(로컬은 내장 PGlite, 서버 모드는 PostgreSQL)를 Claude Code, Codex, Cursor, Claude Desktop, VS Code 및 스크립트와 함께 공유합니다.
+- **완전한 이력, 원본 증거, 명시적 충돌 처리.** 모든 상태는 하나의 Append-only 로그에서 파생됩니다. 각 값은 타임라인과 원문 인용을 유지하고, 충돌하는 업데이트는 조용히 덮어쓰지 않고 확인 대기 상태로 멈추며, 프라이버시 삭제는 미리보기·유예 기간·물리적 파기를 지원합니다.
+
+![3 Agents. 1 Shared Fact. — SaveSlot은 승인된 쓰기를 원본 증거와 함께 Append-only 로그에 기록하고, 충돌하는 변경을 승인 게이트에서 멈추며, 감사된 현재 테이블을 제공합니다](https://github.com/user-attachments/assets/6e02323b-d365-4e43-8bc0-29537e1dd0fe)
+
+*SaveSlot은 승인된 모든 쓰기를 원본 증거와 함께 Append-only 로그에 기록하고, 충돌하는 업데이트를 확인 게이트에서 멈춘 뒤, 현재 테이블에는 확정된 상태만 반영합니다.*
+
+### 이중 시간축 이력 (Bitemporal)
+
+![Normal DB vs. Bitemporal — SaveSlot은 소급 수정을 새 레이어로 추가하고 이전 이력을 보존해 과거 시점의 수정된 사실과 당시 인지 상태를 모두 조회합니다](https://github.com/user-attachments/assets/2bf9364e-c547-4dba-9683-8e57ff6f19f4)
+
+*소급 정정은 기존 상태를 지우지 않고 새 레이어로 추가됩니다. Apr 3 시점을 조회하면 수정된 사실(`$500`)과 Apr 3 당시 시스템이 알고 있던 값(`$350`)을 함께 확인할 수 있습니다.*
 
 ## 빠른 시작
 
@@ -61,25 +77,11 @@ CLI가 설치되어 있다면 `saveslot setup --profile cloud`(Claude Code, Code
 | **에이전트 연결** | 원격 MCP (OAuth) 및 HTTP | 로컬 MCP (`saveslot mcp`, stdio) 및 로컬 HTTP | 원격 MCP (OAuth 또는 토큰) 및 HTTPS HTTP |
 | **문서** | [saveslot.ai/agent-plugins/](https://saveslot.ai/agent-plugins/) | [`docs/guide/11-deployment.md`](../guide/11-deployment.md) | [`docs/guide/13-self-hosting.md`](../guide/13-self-hosting.md) |
 
-## 왜 saveslot인가
-
-- **모호한 추측이 아닌 정확한 SQL.** 에이전트가 자연어를 구조화된 쓰기로 바꾸면, saveslot은 핵심 경로에서 모델을 호출하지 않고 결정론적으로 검증·저장·SQL 조회를 실행합니다.
-- **모든 에이전트가 공유.** 로컬 우선 데이터베이스(로컬은 내장 PGlite, 서버 모드는 PostgreSQL)를 Claude Code, Codex, Cursor, Claude Desktop, VS Code 및 스크립트와 함께 공유합니다.
-- **완전한 이력, 원본 증거, 명시적 충돌 처리.** 모든 상태는 하나의 Append-only 로그에서 파생됩니다. 각 값은 타임라인과 원문 인용을 유지하고, 충돌하는 업데이트는 조용히 덮어쓰지 않고 확인 대기 상태로 멈추며, 프라이버시 삭제는 미리보기·유예 기간·물리적 파기를 지원합니다.
-
-![3 Agents. 1 Shared Fact. — SaveSlot은 승인된 쓰기를 원본 증거와 함께 Append-only 로그에 기록하고, 충돌하는 변경을 승인 게이트에서 멈추며, 감사된 현재 테이블을 제공합니다](https://github.com/user-attachments/assets/892d2ea1-41b2-490b-b785-ffddfde635b5)
-
-*SaveSlot은 승인된 모든 쓰기를 원본 증거와 함께 Append-only 로그에 기록하고, 충돌하는 업데이트를 확인 게이트에서 멈춘 뒤, 현재 테이블에는 확정된 상태만 반영합니다.*
-
-### 이중 시간축 이력 (Bitemporal)
-
-![Normal DB vs. Bitemporal — SaveSlot은 소급 수정을 새 레이어로 추가하고 이전 이력을 보존해 과거 시점의 수정된 사실과 당시 인지 상태를 모두 조회합니다](https://github.com/user-attachments/assets/966ac204-eecb-4fb4-987e-91b8f07f6572)
-
-*소급 정정은 기존 상태를 지우지 않고 새 레이어로 추가됩니다. Apr 3 시점을 조회하면 수정된 사실(`$500`)과 Apr 3 당시 시스템이 알고 있던 값(`$350`)을 함께 확인할 수 있습니다.*
-
 ## 바로 쓰는 공식 Agent Skills
 
 SaveSlot은 바로 활용할 수 있는 스키마와 워크플로를 담은 오픈소스 [Agent Skills](../../packages/skills/README.md)(`@fluxvita/saveslot-skills`)를 함께 제공합니다.
+
+[![saveslot.ai 공식 Agent Skills 미리보기 — Bills & Subscriptions, Health Log, Shop Order Book, Creator Hub, Project Keeper, Founder Relationship CRM](https://github.com/user-attachments/assets/688ac939-a069-41dd-bf2c-4088a57c304a)](https://saveslot.ai/skills/)
 
 | 영역 | 공식 Skills |
 |---|---|
