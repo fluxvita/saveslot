@@ -1,8 +1,8 @@
 [
   {
     "name": "slot_list",
-    "title": "See what this user keeps records of (start here)",
-    "description": "Lists this user's slots and their tables.\nUse for: first, when you do not know the slots and tables, or where something goes; not again in this conversation unless a schema update notice came. Not for: fields and units → slot_describe; data → record_read, record_sql.\nEffect: Read-only.\nReturns: each slot's description (what it records and not), time zone and tables.",
+    "title": "See what this user keeps records of",
+    "description": "Lists this user's slots and their tables.\nUse for: seeing which slots and tables there are, or where something goes; not again in this conversation unless a schema update notice came. Not for: fields and units → slot_describe; data → record_lookup, record_read, record_sql.\nEffect: Read-only.\nReturns: each slot's description (what it records and not), time zone and tables.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -27,7 +27,7 @@
       }
     },
     "annotations": {
-      "title": "See what this user keeps records of (start here)",
+      "title": "See what this user keeps records of",
       "readOnlyHint": true,
       "destructiveHint": false,
       "openWorldHint": false
@@ -97,8 +97,55 @@
     }
   },
   {
+    "name": "record_lookup",
+    "title": "Answer from this user's records (start here)",
+    "description": "Answers a question about this user's records from a few of their words.\nUse for: a number, a total or average over a period, the latest few, asked in the user's words; no table name needed. Not for: the row to change (no `ver` here) → record_read; joins, or its statement changed → record_sql.\nEffect: Read-only.\nReturns: the table, fields and conditions matched by names, aliases and option values (not descriptions or rows); the summary, groups, latest rows and the statements it ran (changed, for record_sql). Several tables tied: none picked, the candidates listed; call again with `about` as one's `slot.table`. None: the closest tables or the slots.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "about": {
+          "type": "string",
+          "description": "The user's few words (not a question, no period), or `slot.table`."
+        },
+        "period": {
+          "type": "string",
+          "description": "`today`, `yesterday`, `this|last week|month|year`, `last N days|weeks|months`, `YYYY`, `YYYY-MM`, `YYYY-MM-DD`, `YYYY-MM-DD..YYYY-MM-DD`; in the slot's zone, weeks from Monday. None: all."
+        },
+        "group_by": {
+          "type": "string",
+          "enum": [
+            "day",
+            "week",
+            "month",
+            "year"
+          ],
+          "description": "Groups besides the summary; event tables only."
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 50,
+          "description": "Latest rows; default 5, 0: summary only."
+        },
+        "task": {
+          "type": "string",
+          "description": "Task label for all its calls; never user words or data."
+        }
+      },
+      "required": [
+        "about"
+      ]
+    },
+    "annotations": {
+      "title": "Answer from this user's records (start here)",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "record_read",
-    "title": "Look up this user's records",
+    "title": "Read this user's records row by row",
     "description": "Reads rows of one table.\nUse for: records in a table (on a day, over a period, of a kind); the row to change, before changing it. Not for: totals, joins → record_sql; how a row came to be → history_show; the user's words → source_find.\nEffect: Read-only.\nReturns: rows with `ver` (pass it back to change the row) and state marks; an awaiting or disputed row carries its item ID (pending_show); until resolved, the value read is current.\nA state table's plans after a day: `valid_from` that day, no `valid_to`.\nPages past 36,000 bytes: on a long table ask for a period first.",
     "inputSchema": {
       "type": "object",
@@ -175,7 +222,7 @@
       ]
     },
     "annotations": {
-      "title": "Look up this user's records",
+      "title": "Read this user's records row by row",
       "readOnlyHint": true,
       "destructiveHint": false,
       "openWorldHint": false

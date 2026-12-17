@@ -260,7 +260,11 @@ export type ReadWarning =
       readonly from: string;
       readonly to: string;
       readonly line?: number;
-    };
+    }
+  /** `lookup`: the table has no time to apply `period` to (04-contract §10 `lookup`). */
+  | { readonly code: "period_not_applied"; readonly table: string }
+  /** `lookup`: the table cannot be grouped by period in this version: only the summary. */
+  | { readonly code: "group_by_unavailable"; readonly table: string; readonly field?: string };
 
 /** §4.3 `QueryReadResult`. */
 export interface QueryReadResult {

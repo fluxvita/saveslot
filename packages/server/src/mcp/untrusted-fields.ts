@@ -44,6 +44,11 @@ export const UNTRUSTED_FIELDS = {
   },
   "ArtifactSummary.title": { tool: "artifact_list" },
   "ArtifactGetResult.note": { tool: "artifact_get" },
+  "LookupMatched.term": { tool: "record_lookup" },
+  "LookupMatched.value": { tool: "record_lookup" },
+  "LookupAnswered.values": { tool: "record_lookup" },
+  "LookupCandidate.description": { tool: "record_lookup" },
+  "LookupNoMatch.description": { tool: "record_lookup" },
   "ResolveParams.note": {
     not: "a parameter: what the caller sends, shown back as ItemResolution.note",
   },

@@ -228,6 +228,7 @@ describe("MCP's own", () => {
       "slot_list",
       "slot_describe",
       "slot_definition",
+      "record_lookup",
       "record_read",
       "record_sql",
       "history_show",

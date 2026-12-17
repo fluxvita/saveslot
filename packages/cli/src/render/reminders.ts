@@ -153,6 +153,10 @@ const WARNINGS = {
     t`${untrusted(String(w["path"] ?? ""))}: the aggregate matches a derived table${w["table"] !== undefined ? t` (${table(String(w["table"]))})` : []}, or recurs in other Artifacts of the slot: a derived table can hold it`,
   insight_literal_number: (w) =>
     t`${untrusted(String(w["path"] ?? ""))}: a number outside {{…}}; refer to it as {{query.column}} instead`,
+  period_not_applied: (w) =>
+    t`${table(String(w["table"] ?? ""))} has no date, so the period was not applied: all of it is given`,
+  group_by_unavailable: (w) =>
+    t`${table(String(w["table"] ?? ""))} cannot be grouped by period in this version: only the summary is given`,
 } satisfies Record<Warning["code"], (w: R) => Part[]>;
 
 /** Each notice's sentence and the command that shows more (05 §4.3; here a CLI command). */
@@ -204,6 +208,8 @@ const NEEDS: Readonly<Record<Warning["code"] | Notice["code"], readonly string[]
   query_unused: ["path"],
   derived_candidate: ["path"],
   insight_literal_number: ["path"],
+  period_not_applied: ["table"],
+  group_by_unavailable: ["table"],
   pending_items: ["slot", "count", "oldest_opened_at"],
   schema_updated: ["slot", "from", "to", "changed"],
   migration_progress: ["slot", "target_sv", "done", "total"],

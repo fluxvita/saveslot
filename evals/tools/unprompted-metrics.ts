@@ -19,6 +19,7 @@ export const READ_TOOLS = new Set([
   "slot_list",
   "slot_describe",
   "slot_definition",
+  "record_lookup",
   "record_read",
   "record_sql",
   "history_show",
@@ -30,8 +31,9 @@ export const READ_TOOLS = new Set([
   "pending_show",
 ]);
 
-/** The data reads that name a table (10-evals: "Right slot & table rate", reads). */
+/** The data reads that name a table, a lookup by its answer (10-evals: "Right slot & table rate", reads). */
 export const DATA_READ_TOOLS = new Set([
+  "record_lookup",
   "record_read",
   "record_sql",
   "history_show",
@@ -240,7 +242,18 @@ export function judgeCaseRun(
     const expected = testCase.expect;
     for (const c of calls) {
       if (!DATA_READ_TOOLS.has(c.tool) || c.isError) continue;
-      if (c.tool !== "record_sql") {
+      if (c.tool === "record_lookup") {
+        // Only an `answered` lookup read a table: the one in its result.
+        const r = c.contractResult;
+        if (
+          r?.["status"] === "answered" &&
+          typeof r["table"] === "string" &&
+          matchesExpect(resolveTableRef(r["table"], tables), expected)
+        ) {
+          reachedRightReadTarget = true;
+          break;
+        }
+      } else if (c.tool !== "record_sql") {
         const raw = c.arguments["table"];
         if (typeof raw === "string" && matchesExpect(resolveTableRef(raw, tables), expected)) {
           reachedRightReadTarget = true;

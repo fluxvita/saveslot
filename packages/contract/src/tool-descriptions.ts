@@ -142,11 +142,14 @@ export const TOOL_DESCRIPTIONS = {
   slot_list: {
     what: ["Lists this user's slots and their tables."],
     useFor: [
-      "first, when you do not know the slots and tables, or where something goes; not again in this conversation unless a schema update notice came",
+      "seeing which slots and tables there are, or where something goes; not again in this conversation unless a schema update notice came",
     ],
     notFor: [
       { when: "fields and units", use: [ref("slot_describe")] },
-      { when: "data", use: [ref("record_read"), ", ", ref("record_sql")] },
+      {
+        when: "data",
+        use: [ref("record_lookup"), ", ", ref("record_read"), ", ", ref("record_sql")],
+      },
     ],
     effect: "read",
     returns: ["each slot's description (what it records and not), time zone and tables."],
@@ -183,6 +186,22 @@ export const TOOL_DESCRIPTIONS = {
       "the JSON as it is, IDs and `base_version` included, inside one boundary",
       { text: "(hand it back without the tags)", needs: "slot_change" },
       ".",
+    ],
+  },
+  record_lookup: {
+    what: ["Answers a question about this user's records from a few of their words."],
+    useFor: [
+      "a number, a total or average over a period, the latest few, asked in the user's words; no table name needed",
+    ],
+    notFor: [
+      { when: "the row to change (no `ver` here)", use: [ref("record_read")] },
+      { when: "joins, or its statement changed", use: [ref("record_sql")] },
+    ],
+    effect: "read",
+    returns: [
+      "the table, fields and conditions matched by names, aliases and option values (not descriptions or rows); the summary, groups, latest rows and the statements it ran",
+      { text: ["(changed, for ", ref("record_sql"), ")"], needs: "record_sql" },
+      ". Several tables tied: none picked, the candidates listed; call again with `about` as one's `slot.table`. None: the closest tables or the slots.",
     ],
   },
   record_read: {

@@ -40,11 +40,17 @@ function listOf(tool: ToolName, r: R): string | undefined {
   if (kindOf(tool) === "pending" && r["id"] === undefined) return "items";
   if (kindOf(tool) === "sources" && r["mode"] !== "get") return "sources";
   if (kindOf(tool) === "catalog" && r["level"] === "list") return "slots";
+  // A lookup's latest rows (05 §6 `record_lookup`): inside `rows`, with its columns.
+  if (kindOf(tool) === "lookup" && isRows(r["rows"])) return "rows";
   return undefined;
 }
 
+const isRows = (x: unknown): x is { rows: unknown[] } =>
+  typeof x === "object" && x !== null && Array.isArray((x as R)["rows"]);
+
 /** How many entries the page has: the catalog's tables, or the list's entries. */
 function sizeOf(tool: ToolName, r: R, list: string): number {
+  if (kindOf(tool) === "lookup") return isRows(r["rows"]) ? r["rows"].rows.length : 0;
   const xs = Array.isArray(r[list]) ? (r[list] as unknown[]) : [];
   if (kindOf(tool) !== "catalog") return xs.length;
   return xs.reduce<number>((n, s) => n + ((s as { tables?: unknown[] }).tables?.length ?? 0), 0);
@@ -54,6 +60,8 @@ function sizeOf(tool: ToolName, r: R, list: string): number {
 function cut(tool: ToolName, r: R, list: string, k: number): R {
   const xs = Array.isArray(r[list]) ? (r[list] as R[]) : [];
   const { next_cursor: _, ...rest } = r;
+  if (kindOf(tool) === "lookup" && isRows(r["rows"]))
+    return { ...rest, rows: { ...r["rows"], rows: r["rows"].rows.slice(0, k) } };
   if (kindOf(tool) !== "catalog") return { ...rest, [list]: xs.slice(0, k) };
   const slots: R[] = [];
   let left = k;
@@ -174,6 +182,9 @@ function narrowBy(tool: ToolName, r: R, page: boolean): string[] {
     // A row too long to show: the statement itself selects less.
     case "sql":
       return ["sql"];
+    // The summary, the words matched and the statements always stay: fewer rows, a shorter period.
+    case "lookup":
+      return ["period", "rows"];
     case "history":
       return r["mode"] === "as_of"
         ? ["valid_at"]

@@ -8,6 +8,7 @@ import {
   type AsOfResult,
   type ChangesResult,
   type FieldResultCode,
+  type LookupResult,
   type PremiseReason,
   type QueryResult,
   SOURCE_LEVELS,
@@ -17,6 +18,7 @@ import {
 } from "@fluxvita/saveslot-client";
 import { warningsAndNotices } from "./results.ts";
 import {
+  bizTime,
   code,
   handle,
   inZone,
@@ -532,4 +534,159 @@ export function changesResult(r: ChangesResult): Line[] {
     );
   }
   return [...out, ...pageOf(x0, list.length, () => t`changes`), ...warningsAndNotices(r)];
+}
+
+/** What a word of `about` matched: "spending → a table alias", "food → category = food". */
+function lookupMatchOf(m: R): Part[] {
+  const term = untrusted(String(m["term"] ?? ""));
+  switch (m["kind"]) {
+    case "table":
+      return t`${term} → the table name`;
+    case "table_alias":
+      return t`${term} → a table alias`;
+    case "slot":
+      return t`${term} → the slot name`;
+    case "field":
+      return t`${term} → the field ${fieldOf(m["field"])}`;
+    case "field_alias":
+      return t`${term} → an alias of ${fieldOf(m["field"])}`;
+    case "enum_value":
+      return t`${term} → ${fieldOf(m["field"])} = ${untrusted(String(m["value"] ?? ""))}`;
+    default:
+      return [term];
+  }
+}
+
+const lookupMatchedOf = (xs: unknown): Part[] => join(arr(xs).map(obj).map(lookupMatchOf), t`; `);
+
+/** "14 rows · amount total 1234.50 CNY · average 88.18 CNY · lowest … · highest …". */
+function lookupSummaryOf(s: R, state: boolean): Part[] {
+  const n = int(s["count"]) ?? 0;
+  const parts: Part[][] = [t`${num(n)} ${state ? t`segments` : t`rows`}`];
+  for (const f of arr(s["fields"]).map(obj)) {
+    const unit = str(f["unit"]);
+    const u = unit !== undefined ? t` ${untrusted(unit)}` : [];
+    const shown: [string, Part[]][] = [
+      ["sum", t`${fieldOf(f["field"])} total`],
+      ["avg", t`average`],
+      ["min", t`lowest`],
+      ["max", t`highest`],
+    ];
+    for (const [k, label] of shown)
+      if (f[k] !== undefined) parts.push(t`${label} ${num(String(f[k]))}${u}`);
+  }
+  return join(parts, t` · `);
+}
+
+/** A candidate table: its name, description, the words it matched, how to ask for it. */
+const lookupCandidateOf = (c: R): Line =>
+  t`${tableOf(c["table"])}: ${untrusted(String(c["description"] ?? ""))}${
+    arr(c["matched"]).length > 0 ? t` (matched: ${lookupMatchedOf(c["matched"])})` : []
+  } · saveslot record lookup ${tableOf(c["table"])}`;
+
+/** A statement it ran, with its parameters: both inside, as given. */
+function lookupStatementOf(label: () => Part[], q: unknown): Line[] {
+  const x = obj(q);
+  if (typeof x["sql"] !== "string") return [];
+  return [
+    t`${label()}: ${untrusted(x["sql"])}`,
+    t`  parameters: ${untrusted(JSON.stringify(arr(x["params"])))}`,
+  ];
+}
+
+/**
+ * `saveslot record lookup` (06 §4.7): as MCP `record_lookup`'s text (05 §6). Answered: the table and
+ * the period, the words matched, the summary, the groups, the latest rows (as `record sql` shows
+ * them), the statements it ran. `ambiguous` and `no_match` list what to ask for next.
+ */
+export function lookupResult(r: LookupResult): Line[] {
+  const x = r as unknown as R;
+  if (x["status"] === "ambiguous") {
+    return [
+      t`More than one table matched; none was picked. Ask again for one of them:`,
+      ...arr(x["candidates"]).map(obj).map(lookupCandidateOf),
+      ...warningsAndNotices(r),
+    ];
+  }
+  if (x["status"] === "no_match") {
+    const closest = arr(x["closest"]).map(obj);
+    const omitted = int(x["slots_omitted"]);
+    return [
+      t`No table matched.`,
+      ...(closest.length > 0
+        ? [t`Closest:`, ...closest.map(lookupCandidateOf)]
+        : [
+            t`This user's slots:`,
+            ...arr(x["slots"])
+              .map(obj)
+              .map(
+                (s) =>
+                  t`${name(String(s["slot"] ?? ""))}${
+                    s["description"] !== undefined
+                      ? t` (${untrusted(String(s["description"]))})`
+                      : []
+                  }: ${join(
+                    arr(s["tables"]).map((x) => [tableOf(x)]),
+                    t`, `,
+                  )}`,
+              ),
+            ...(omitted !== undefined && omitted > 0 ? [t`${num(omitted)} more slots`] : []),
+          ]),
+      ...warningsAndNotices(r),
+    ];
+  }
+  const p = obj(x["period"]);
+  const when = isObj(x["period"])
+    ? t`${bizTime(String(p["from"] ?? ""))} to ${bizTime(String(p["to"] ?? ""))} (${untrusted(String(p["timezone"] ?? ""))})${
+        p["applied"] === false ? t`, not applied` : []
+      }`
+    : t`all of it`;
+  const state = obj(x["time"])["type"] === "state";
+  const summary = obj(x["summary"]);
+  const n = int(summary["count"]) ?? 0;
+  const out: Line[] = [t`${tableOf(x["table"])} · ${when}`];
+  if (arr(x["matched"]).length > 0) out.push(t`matched: ${lookupMatchedOf(x["matched"])}`);
+  const marks = inputMarksOf(x["marks_summary"], () => t`the rows read`);
+  if (marks.length > 0) out.push(marks);
+  for (const l of arr(x["linked"]).map(obj)) {
+    const hours = int(l["default_window_hours"]);
+    const range = obj(l["range"]);
+    out.push(
+      isObj(l["range"])
+        ? t`fetched from its provider just now: ${time(String(range["from"] ?? ""))} to ${range["to"] !== undefined ? time(String(range["to"])) : t`now`}${
+            hours !== undefined && !isObj(x["period"])
+              ? t` (no period given: the last ${num(hours % 24 === 0 ? hours / 24 : hours)} ${hours % 24 === 0 ? t`days` : t`hours`}; --period for another)`
+              : []
+          }`
+        : t`fetched from its provider just now`,
+    );
+  }
+  if (n === 0)
+    out.push(
+      x["latest"] !== undefined
+        ? t`no records in this period; the latest one is ${bizTime(String(x["latest"]))}`
+        : t`no records`,
+    );
+  else out.push(lookupSummaryOf(summary, state));
+  const groups = arr(x["groups"]).map(obj);
+  if (groups.length > 0) {
+    out.push(t`by period:`);
+    for (const g of groups)
+      out.push(t`  ${bizTime(String(g["from"] ?? ""))}: ${lookupSummaryOf(g, false)}`);
+  }
+  const rows = obj(x["rows"]);
+  if (Array.isArray(rows["rows"]) && Array.isArray(rows["columns"])) {
+    out.push(t`latest ${num(arr(rows["rows"]).length)} rows:`);
+    out.push(...sqlResult({ ...(rows as object), sv: {} } as unknown as SqlResult).slice(1));
+  }
+  const q = obj(x["queries"]);
+  out.push(
+    ...lookupStatementOf(() => t`summary`, q["summary"]),
+    ...lookupStatementOf(() => t`groups`, q["groups"]),
+    ...lookupStatementOf(() => t`rows`, q["rows"]),
+    ...lookupStatementOf(() => t`latest`, q["latest"]),
+    t`changed, a statement goes to saveslot record sql to ask further`,
+    ...warningsAndNotices(r),
+  );
+  return out;
 }

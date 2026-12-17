@@ -34,8 +34,11 @@ import {
   LinkedRowShape,
   type LinkedSqlFetch,
   type LinkedSqlRef,
+  type LookupReadResult,
   lastExecutedDeletionInTx,
   linkedRange,
+  lookupInTx,
+  lookupLinkedStatement,
   type NamedTable,
   type PendingReadResult,
   pendingInTx,
@@ -68,7 +71,7 @@ import { sessionRoleOf } from "../store/session-role.ts";
 import { usersOnlyDecisions } from "../write/index.ts";
 import { createOpsContext, type OpsContext } from "./context.ts";
 import { deletionStatesOf } from "./deletion-states.ts";
-import { flushReads, keepRead } from "./flush-reads.ts";
+import { flushReads, keepRead, keepReads } from "./flush-reads.ts";
 import { newReadId } from "./ids.ts";
 import { residueStatus } from "./purge-residue.ts";
 import { callerOf } from "./schema-linked.ts";
@@ -805,6 +808,40 @@ export async function sql(
   // The linked tables it reads: named first, fetched outside any transaction, once each, then
   // the statement run with their rows, the definitions checked again (04-contract «读外部只读表»).
   const refs = await store.read((tx) => sqlLinkedRefs(tx, { ...base, params }));
+  const linked = await fetchSqlLinked(ctx, refs, options.linked ?? NO_LINKED_PROVIDERS);
+  const { result, entry } = await measured(
+    store,
+    params,
+    async (tx, p) => {
+      await linkedUnchanged(tx, { ...base, params }, refs, "sql");
+      return sqlInTx(tx, {
+        ...base,
+        params: p,
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        ...(options.onDatabaseError !== undefined
+          ? { onDatabaseError: options.onDatabaseError }
+          : {}),
+        ...(refs.length > 0 ? { linked } : {}),
+      });
+    },
+    (r) => r.rows.length,
+    options.fit,
+    "max_rows",
+  );
+  if (options.deferKeep !== undefined) options.deferKeep(entry);
+  else await keepRead(store, entry);
+  return result;
+}
+
+/**
+ * Fetches each linked table a statement reads, once, outside any transaction (04-contract
+ * «读外部只读表»): its rows decoded and kept to the range asked, and what to say of the read.
+ */
+async function fetchSqlLinked(
+  ctx: OpsContext,
+  refs: readonly LinkedSqlRef[],
+  providers: LinkedProviders,
+): Promise<Map<string, LinkedSqlFetch>> {
   const linked = new Map<string, LinkedSqlFetch>();
   let rows = 0;
   let bytes = 0;
@@ -818,7 +855,7 @@ export async function sql(
     const forRule = r.derived !== undefined ? { derived: r.derived } : {};
     let f: LinkedFetch;
     try {
-      f = await fetchLinked(ctx, r, asked, options.linked ?? NO_LINKED_PROVIDERS);
+      f = await fetchLinked(ctx, r, asked, providers);
     } catch (e) {
       if (e instanceof ReadError && e.code === "too_large" && r.derived !== undefined)
         throw new ReadError("too_large", e.message, { ...(e.detail ?? {}), ...forRule } as never);
@@ -863,58 +900,126 @@ export async function sql(
       },
     });
   }
+  return linked;
+}
+
+/**
+ * The linked tables a statement reads, named again in the read transaction that runs it, against
+ * those fetched: a definition changed since the fetch is handle_expired (04-contract «读外部只读表»).
+ */
+async function linkedUnchanged(
+  tx: ReadTx,
+  input: Parameters<typeof sqlLinkedRefs>[1],
+  refs: readonly LinkedSqlRef[],
+  param: string,
+): Promise<void> {
+  const now = await visibleSlots(tx, input.visibility);
+  // The linked tables the statement reads now, against those fetched: a definition changed
+  // since in a slot not otherwise checked can make it read one more (a derived table's rule
+  // now reading a linked table): handle_expired as any definition changed after the fetch.
+  if (refs.length > 0 || now.some((x) => x.compiled.tables.some((t) => t.kind === "linked"))) {
+    const key = (x: readonly LinkedSqlRef[]) =>
+      x
+        .map((r) => `${r.slot.slot}/${r.table.id}${r.whole === true ? "/whole" : ""}`)
+        .sort()
+        .join(" ");
+    const again = await sqlLinkedRefs(tx, input);
+    if (key(again) !== key(refs))
+      throw new ReadError("handle_expired", "a linked table's definition changed", {
+        reason: "definition_changed",
+        param,
+      } as never);
+  }
+  if (refs.length > 0) {
+    for (const r of refs) {
+      const s = now.find((x) => x.slot === r.slot.slot);
+      const t = s?.compiled.tables.find((x) => x.id === r.table.id);
+      if (s === undefined || s.sv !== r.slot.sv || JSON.stringify(t) !== JSON.stringify(r.table))
+        throw new ReadError("handle_expired", "a linked table's definition changed", {
+          reason: "definition_changed",
+          param,
+        } as never);
+    }
+  }
+}
+
+/**
+ * Reads `params` (a `LookupParams`) as `ctx.actor`: one table found from the words of `about`, and
+ * the answer from it (04-contract §10 `lookup`). Its statements run as `sql` runs them, in one read
+ * transaction, each under `sql`'s time limit and recorded as `sql` records it. `options.fit` keeps
+ * the latest rows to what the caller can show: computed once more with that many as `rows`.
+ */
+export async function lookup(
+  store: TenantStore,
+  ctx: OpsContext,
+  params: unknown,
+  options: {
+    readonly timeoutMs?: number;
+    readonly onDatabaseError?: (e: unknown) => void;
+    readonly fit?: Fit;
+    /** The providers of linked tables the deployment configures; none by default. */
+    readonly linked?: LinkedProviders;
+  } = {},
+): Promise<LookupReadResult> {
+  const timeoutMs =
+    store.enforcesStatementTimeout === true ? (options.timeoutMs ?? SQL_TIMEOUT_MS) : undefined;
+  const input = {
+    actor: ctx.actor,
+    task: ctx.task,
+    now: ctx.now,
+    visibility: ctx.visibility,
+    newRead: newReadId,
+  };
+  // A linked table taken: its rows fetched first, outside any transaction, as `sql` fetches them
+  // for the summary statement (the other two read the same table over the same range), then the
+  // statements run with them, the table and its definition checked again (04-contract §10
+  // `lookup` «外部只读表»).
+  const statement = await store.read((tx) => lookupLinkedStatement(tx, { ...input, params }));
+  const asSql =
+    statement === undefined
+      ? undefined
+      : {
+          actor: ctx.actor,
+          task: ctx.task,
+          now: ctx.now,
+          visibility: ctx.visibility,
+          read: newReadId(),
+          params: { sql: statement.sql, params: statement.params },
+        };
+  const refs = asSql === undefined ? [] : await store.read((tx) => sqlLinkedRefs(tx, asSql));
+  const linked =
+    refs.length > 0
+      ? await fetchSqlLinked(ctx, refs, options.linked ?? NO_LINKED_PROVIDERS)
+      : undefined;
   const { result, entry } = await measured(
     store,
     params,
     async (tx, p) => {
-      const now = await visibleSlots(tx, ctx.visibility);
-      // The linked tables the statement reads now, against those fetched: a definition changed
-      // since in a slot not otherwise checked can make it read one more (a derived table's rule
-      // now reading a linked table): handle_expired as any definition changed after the fetch.
-      if (refs.length > 0 || now.some((x) => x.compiled.tables.some((t) => t.kind === "linked"))) {
-        const key = (x: readonly LinkedSqlRef[]) =>
-          x
-            .map((r) => `${r.slot.slot}/${r.table.id}${r.whole === true ? "/whole" : ""}`)
-            .sort()
-            .join(" ");
-        const again = await sqlLinkedRefs(tx, { ...base, params });
-        if (key(again) !== key(refs))
+      if (asSql !== undefined) {
+        const again = await lookupLinkedStatement(tx, { ...input, params: p });
+        if (again?.sql !== statement?.sql)
           throw new ReadError("handle_expired", "a linked table's definition changed", {
             reason: "definition_changed",
-            param: "sql",
+            param: "about",
           } as never);
+        await linkedUnchanged(tx, asSql, refs, "about");
       }
-      if (refs.length > 0) {
-        for (const r of refs) {
-          const s = now.find((x) => x.slot === r.slot.slot);
-          const t = s?.compiled.tables.find((x) => x.id === r.table.id);
-          if (
-            s === undefined ||
-            s.sv !== r.slot.sv ||
-            JSON.stringify(t) !== JSON.stringify(r.table)
-          )
-            throw new ReadError("handle_expired", "a linked table's definition changed", {
-              reason: "definition_changed",
-              param: "sql",
-            } as never);
-        }
-      }
-      return sqlInTx(tx, {
-        ...base,
+      const out = await lookupInTx(tx, {
+        ...input,
         params: p,
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
         ...(options.onDatabaseError !== undefined
           ? { onDatabaseError: options.onDatabaseError }
           : {}),
-        ...(refs.length > 0 ? { linked } : {}),
+        ...(linked !== undefined ? { linked } : {}),
       });
+      return { result: out.result, entry: out.entries };
     },
-    (r) => r.rows.length,
+    (r) => (r.status === "answered" && r.rows !== undefined ? r.rows.rows.length : undefined),
     options.fit,
-    "max_rows",
+    "rows",
   );
-  if (options.deferKeep !== undefined) options.deferKeep(entry);
-  else await keepRead(store, entry);
+  await keepReads(store, entry);
   return result;
 }
 

@@ -65,6 +65,8 @@ export { actorsNow, itemEntries } from "./pending/index.ts";
 // pending-targets-pin.test).
 export { pinPendingTargets, readPendingTargets } from "./pending/pending-targets.ts";
 export { CREATIONS_SQL } from "./read/changes.ts";
+// `sql` in a transaction, for tests that wrap the transaction to see the statements it is given.
+export { type LookupInput, type LookupOutput, lookupInTx } from "./read/lookup.ts";
 // `query`'s order in SQL, held to `cmpKeys` (store-pglite order-sql.prop).
 export {
   afterKeysSql,
@@ -79,7 +81,6 @@ export {
 export { type QueryInput, queryInTx } from "./read/query.ts";
 export { cmpKeys, type KeySpec } from "./read/rows.ts";
 export { Params } from "./read/select.ts";
-// `sql` in a transaction, for tests that wrap the transaction to see the statements it is given.
 export { type SqlInput, type SqlOutput, sqlInTx } from "./read/sql.ts";
 export { decodeColumns } from "./request/index.ts";
 export * from "./store/anchor-conformance.fixture.ts";

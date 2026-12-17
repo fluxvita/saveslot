@@ -432,6 +432,7 @@ describe("the operations run once more on a lost connection", () => {
     query: { table: "household.expenses" },
     history: { mode: "changes", table: "household.expenses", since: 0 },
     sql: { sql: "SELECT note FROM household.expenses" },
+    lookup: { about: "household.expenses" },
     pending: {},
     "policy.get": { slot: "household" },
     sources: {},

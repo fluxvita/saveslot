@@ -72,6 +72,8 @@ import type {
   ImportResult,
   LogEndResult,
   LogVerifyResult,
+  LookupParams,
+  LookupResult,
   PendingDetailResult,
   PendingListResult,
   PendingParams,
@@ -248,6 +250,7 @@ export interface Client {
   catalog(p: CatalogParams): Promise<CatalogResult>;
   query(p: QueryParams): Promise<QueryResult>;
   sql(p: SqlParams): Promise<SqlResult>;
+  lookup(p: LookupParams): Promise<LookupResult>;
   history(p: TimelineParams): Promise<TimelineResult>;
   history(p: AsOfParams): Promise<AsOfResult>;
   history(p: ChangesParams): Promise<ChangesResult>;
@@ -496,6 +499,7 @@ export function createClient(o: ClientOptions): Client {
     catalog: catalog as Client["catalog"],
     query: async (p) => withBody("POST", "/v1/query", p) as Promise<QueryResult>,
     sql: async (p) => withBody("POST", "/v1/sql", p) as Promise<SqlResult>,
+    lookup: async (p) => withBody("POST", "/v1/lookup", p) as Promise<LookupResult>,
     history: (async (p: HistoryParams) => withBody("POST", "/v1/history", p)) as Client["history"],
     pending: pending as Client["pending"],
     resolve: async (p) => {

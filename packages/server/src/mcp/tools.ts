@@ -410,6 +410,38 @@ export const TOOLS: readonly Tool[] = [
     examples: [{ slot: "ledger" }, { slot: "ledger", draft: `d_${"1".repeat(16)}` }],
   },
   {
+    name: "record_lookup",
+    operation: "lookup",
+    scope: "saveslot.read",
+    title: TEXT.record_lookup.title,
+    texts: TEXT.record_lookup,
+    params: {
+      about: { schema: str, text: p("record_lookup", "about"), required: true },
+      period: { schema: str, text: p("record_lookup", "period") },
+      group_by: {
+        schema: { type: "string", enum: ["day", "week", "month", "year"] },
+        text: p("record_lookup", "group_by"),
+      },
+      rows: {
+        schema: { type: "integer", minimum: 0, maximum: 50 },
+        text: p("record_lookup", "rows"),
+      },
+      task: { schema: str, text: p("record_lookup", "task") },
+    },
+    withheld: {},
+    annotations: read,
+    examples: [
+      { about: "food spending", period: "this month" },
+      {
+        about: "ledger.expenses",
+        period: "last 14 days",
+        group_by: "week",
+        rows: 0,
+        task: "weekly-review",
+      },
+    ],
+  },
+  {
     name: "record_read",
     operation: "query",
     scope: "saveslot.read",

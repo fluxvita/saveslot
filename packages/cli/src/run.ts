@@ -106,6 +106,7 @@ import { policyShown } from "./render/policy.ts";
 import {
   asOfResult,
   changesResult,
+  lookupResult,
   queryResult,
   sqlResult,
   timelineResult,
@@ -192,6 +193,9 @@ const OWN_OPTIONS = {
   "base-rev": { type: "string" },
   patch: { type: "string" },
   "max-rows": { type: "string" },
+  period: { type: "string" },
+  "group-by": { type: "string" },
+  rows: { type: "string" },
   at: { type: "string" },
   output: { type: "string", short: "o" },
   "after-seq": { type: "string" },
@@ -2674,6 +2678,29 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
       },
       detailNotYet,
     ),
+  ],
+  [
+    "record lookup",
+    command(["period", "group-by", "rows"], async (o, client) => {
+      // The words as given, several arguments as one (`saveslot record lookup food spending`).
+      const about = o.args.join(" ").trim();
+      if (about === "") throw new UsageError(TEXTS.lookupMissing);
+      if (o.limit !== undefined || o.cursor !== undefined)
+        throw new UsageError(TEXTS.lookupNoLimit);
+      const rows = ownString(o, "rows");
+      if (rows !== undefined && !(/^(0|[1-9][0-9]?)$/.test(rows) && Number(rows) <= 50))
+        throw new UsageError(TEXTS.lookupRowsInvalid);
+      const period = ownString(o, "period");
+      const groupBy = ownString(o, "group-by");
+      const r = await (await client()).lookup({
+        about,
+        ...(period !== undefined ? { period } : {}),
+        ...(groupBy !== undefined ? { group_by: groupBy as never } : {}),
+        ...(rows !== undefined ? { rows: Number(rows) } : {}),
+      });
+      // ambiguous and no_match are answers, exit code 0 (06 §4.4).
+      return { json: r, lines: lookupResult(r) };
+    }),
   ],
   [
     "record sql",

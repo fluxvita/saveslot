@@ -107,7 +107,7 @@ const TABLE: Text = ["`slot.table`, or the bare name if no other slot has it."];
 
 export const TOOL_TEXTS = {
   slot_list: {
-    title: "See what this user keeps records of (start here)",
+    title: "See what this user keeps records of",
     description: TOOL_DESCRIPTIONS.slot_list,
     params: {
       slot: ["Only this slot."],
@@ -133,8 +133,23 @@ export const TOOL_TEXTS = {
       task: TASK,
     },
   },
+  record_lookup: {
+    title: "Answer from this user's records (start here)",
+    description: TOOL_DESCRIPTIONS.record_lookup,
+    params: {
+      about: ["The user's few words (not a question, no period), or `slot.table`."],
+      period: [
+        "`today`, `yesterday`, `this|last week|month|year`, `last N days|weeks|months`, `YYYY`, `YYYY-MM`, `YYYY-MM-DD`, `YYYY-MM-DD..YYYY-MM-DD`; in the slot's zone, weeks from Monday. None: all",
+        { text: "(a linked table: its default window)", needs: "channel_list" },
+        ".",
+      ],
+      group_by: ["Groups besides the summary; event tables only."],
+      rows: ["Latest rows; default 5, 0: summary only."],
+      task: TASK,
+    },
+  },
   record_read: {
-    title: "Look up this user's records",
+    title: "Read this user's records row by row",
     description: TOOL_DESCRIPTIONS.record_read,
     params: {
       table: [...TABLE, "One table", { text: "(joins: record_sql)", needs: "record_sql" }, "."],
