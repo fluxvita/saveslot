@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { HINT_COUNT_MAX, rowsAbout } from "./hints.ts";
 import { textValueAt } from "./lookup-match.ts";
+import { SCALE_BOUNDS } from "./profile.ts";
 
 const words = (about: string) =>
   about
@@ -38,6 +39,7 @@ describe("how far the rows are counted", () => {
   // stopped at it would read `100k+` for fewer. Lowering it means changing what `rows_about` says
   // past the line (04-contract §10 «`list` 档的提示») as well.
   it("one past the comfortable line, which is at least 100,000", () => {
+    expect(HINT_COUNT_MAX).toBe(SCALE_BOUNDS.comfortable_rows + 1);
     expect(HINT_COUNT_MAX - 1).toBeGreaterThanOrEqual(100_000);
     expect(rowsAbout(HINT_COUNT_MAX)).toBe("100k+");
   });
