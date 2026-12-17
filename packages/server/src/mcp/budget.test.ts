@@ -90,7 +90,8 @@ describe("a page over the budget", () => {
       description: "d".repeat(150),
     }));
     const full = { ...cat, total: 40, slots: [{ ...slot, tables }] };
-    const out = await fit("slot_list", full, 2000, async (limit) => ({
+    // Room for the slot's lines (its hints with theirs) and the next page's handle, and a few tables.
+    const out = await fit("slot_list", full, 2500, async (limit) => ({
       ...cat,
       total: 40,
       slots: [{ ...slot, tables: tables.slice(0, limit) }],
@@ -98,7 +99,7 @@ describe("a page over the budget", () => {
     }));
     const shown = (((out["slots"] as R[])[0] ?? {})["tables"] as unknown[]).length;
     expect(out["truncated"]).toEqual({ shown, total: 40 });
-    expect(sizeOfText(renderResult("slot_list", out))).toBeLessThanOrEqual(2000);
+    expect(sizeOfText(renderResult("slot_list", out))).toBeLessThanOrEqual(2500);
   });
 
   it("one entry larger than the budget: too large", async () => {

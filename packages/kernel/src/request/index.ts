@@ -28,7 +28,7 @@ export {
   decimalText,
   echoName,
   echoPath,
-  // keymatch@1's steps ① and ②, for `read`'s `lookup` (04-contract §10 `lookup` «对词只用 schema 里已有的三样»).
+  // keymatch@1's steps ① and ②, for `read`'s `lookup` (04-contract §10 `lookup` «对词用四样»).
   foldCase,
   get,
   has,

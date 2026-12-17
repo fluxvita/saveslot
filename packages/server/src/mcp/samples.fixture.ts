@@ -19,6 +19,7 @@ export const SAMPLES: Readonly<
           sv: 1,
           timezone: "Asia/Shanghai",
           description: "household spending and budgets; not investments",
+          hints: { common: ["food", "盒马鲜生", "Uber"], latest: "2026-11-04", rows_about: "100+" },
           tables: [
             {
               table: "expenses",

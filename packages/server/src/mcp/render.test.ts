@@ -494,6 +494,8 @@ const OUTSIDE = new RegExp(
     // A lookup's period and summary (05 §6 record_lookup): dates and numbers the service worked out.
     "^period\\.(from|to)$",
     "^latest$",
+    // A slot's latest record in its hints (04-contract §10 `catalog`): a date the service worked out.
+    "^slots\\.\\d+\\.hints\\.latest$",
     "^slots\\.\\d+\\.tables\\.\\d+$",
     "^groups\\.\\d+\\.from$",
     "^(summary|groups\\.\\d+)\\.fields\\.\\d+\\.(sum|avg|min|max)$",
@@ -808,6 +810,40 @@ describe("what 05 §6 asks for", () => {
     } as never);
     expect(bare).toMatch(new RegExp(`^ledger · schema v1 · ${B}Asia/Shanghai${E}$`, "m"));
     expect(x).toMatch(new RegExp(`expenses \\(base\\) ${B}one row per expense${E}`));
+  });
+
+  it("catalog list: a slot's hints on a line of their own, the common values in one boundary; omitted slots counted", () => {
+    const x = renderResult("slot_list", {
+      level: "list",
+      total: 2,
+      hints_omitted: 1,
+      slots: [
+        {
+          slot: "ledger",
+          slot_id: "sl_MPG1CD4R15VDJKYT",
+          sv: 1,
+          timezone: "Asia/Shanghai",
+          hints: { common: ["rent", "Hema"], latest: "2026-12-15", rows_about: "1k+" },
+          tables: [{ table: "expenses", kind: "base", description: "one row per expense" }],
+        },
+        {
+          slot: "trips",
+          slot_id: "sl_MPG1CD4R15VDJKYU",
+          sv: 1,
+          timezone: "UTC",
+          hints: { rows_about: "<10" },
+          tables: [{ table: "legs", kind: "base", description: "one row per leg" }],
+        },
+      ],
+    } as never).split("\n");
+    const ledger = x.findIndex((l) => l.startsWith("ledger · "));
+    expect(x[ledger + 1]).toMatch(
+      new RegExp(`^  common: ${B}rent, Hema${E} · latest: 2026-12-15 · about 1k\\+ rows$`),
+    );
+    expect(x[x.findIndex((l) => l.startsWith("trips · ")) + 1]).toBe("  about <10 rows");
+    expect(x).toContain(
+      "1 slot on this page has no hints listed this time; list again, or list that slot alone, to see them.",
+    );
   });
 
   it("catalog table: a table with a source key says so on a line of its own (05 §6)", () => {

@@ -7,6 +7,8 @@
 //   (./documents.ts), and the slot's policy in effect; with `draft`, the document the slot would
 //   have once switched to that draft, on the version it holds on (./documents.ts). Either only
 //   with every table of the slot in range.
+// At `list`, each slot's hints (./hints.ts): common values, the latest record, the order of
+// magnitude of rows, from its data when read; no row versions, so the read record is as without.
 // Not in this version: the value examples of the fields and `described_by` (P2), migration status
 // (no migrations yet). A table has its profile (./profile.ts). Aliases
 // (07 «schema 文档格式 · 别名») are given where a table or field has them: `list` the tables',
@@ -36,6 +38,16 @@ import type { ReadEntry, ReadId } from "../audit/index.ts";
 import { fold, get, has, isDenseArray, isObj, keysOf, type Obj } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { draftDocument, ruleTextsOf, slotDocument } from "./documents.ts";
+import {
+  HINTS_LATER,
+  HINTS_WORK_MAX,
+  type HintsWork,
+  hintStamps,
+  hintsLength,
+  PAGE_HINTS_MAX,
+  type SlotHints,
+  slotHints,
+} from "./hints.ts";
 import { taskOf } from "./history.ts";
 import { digest, pageAfter, positionOf } from "./page.ts";
 import { profileOf, SCALE_BOUNDS, type ScaleBounds, type TableProfile } from "./profile.ts";
@@ -61,12 +73,19 @@ export interface CatalogInput {
   readonly read: ReadId;
   /** The lines of the scale hint; the ones the kernel ships when not given (./profile.ts). */
   readonly scaleBounds?: ScaleBounds;
+  /**
+   * What is left of the call's tables to work out for the hints (./hints.ts), shared by every
+   * reading of one call (a read cut by its fit runs again); a count of its own when not given.
+   */
+  readonly work?: HintsWork;
 }
 
 export interface CatalogListResult {
   readonly level: "list";
   readonly total: number;
   readonly next_position?: string;
+  /** Slots on this page given no hints: past the page's limit, or tables left to work out (./hints.ts). */
+  readonly hints_omitted?: number;
   readonly slots: readonly {
     readonly slot: string;
     readonly slot_id: SlotId;
@@ -74,6 +93,8 @@ export interface CatalogListResult {
     readonly timezone: string;
     /** The slot's description (04-contract-types `CatalogList`); absent when it has none. */
     readonly description?: string;
+    /** Worked out when read from the slot's data (./hints.ts); absent: no rows, not its first page, over the limit, or not worked out yet. */
+    readonly hints?: SlotHints;
     readonly tables: readonly {
       readonly table: string;
       readonly kind: "base" | "derived" | "linked";
@@ -417,28 +438,72 @@ export async function catalogInTx(
     const bySlot = new Map<VisibleSlot, CompiledTable[]>();
     for (const { s, t } of page) bySlot.set(s, [...(bySlot.get(s) ?? []), t]);
     shown = [...bySlot.keys()];
+    // Hints (04-contract §10 `catalog` «`list` 档的提示»): over all of a slot's visible base tables,
+    // on the first page where it appears (its first table is on it), slot by slot in the page's
+    // order until the page's limit; the slots after are counted in `hints_omitted`. At most
+    // `HINTS_WORK_MAX` tables not kept are worked out in this call; a slot with one left over is
+    // counted in `hints_omitted` too, and later calls work out the rest.
+    const hints = new Map<VisibleSlot, SlotHints>();
+    const work = input.work ?? { left: HINTS_WORK_MAX };
+    let hintsOmitted = 0;
+    let full = false;
+    let used = 0;
+    const firstHere = (s: VisibleSlot) => {
+      const first = s.tables[0];
+      return first !== undefined && (bySlot.get(s) ?? []).includes(first);
+    };
+    // What each slot's kept hints are keyed by (./hints.ts), read in one statement.
+    const stamps = await hintStamps(
+      tx,
+      shown.filter(firstHere).map((s) => s.slot),
+    );
+    for (const s of shown) {
+      if (!firstHere(s)) continue;
+      if (full) {
+        hintsOmitted++;
+        continue;
+      }
+      const h = await slotHints(tx, s, input.now, stamps, work);
+      if (h === undefined) continue;
+      if (h === HINTS_LATER) {
+        hintsOmitted++;
+        continue;
+      }
+      if (used + hintsLength(h) > PAGE_HINTS_MAX) {
+        full = true;
+        hintsOmitted++;
+        continue;
+      }
+      used += hintsLength(h);
+      hints.set(s, h);
+    }
     tableIds = page.map((x) => x.t.id as TableId);
     result = {
       level,
       total: items.length,
       ...(next !== undefined ? { next_position: next } : {}),
-      slots: [...bySlot].map(([s, ts]) => ({
-        slot: s.name,
-        slot_id: s.slot,
-        sv: s.sv,
-        timezone: s.timezone,
-        ...(s.compiled.description !== undefined ? { description: s.compiled.description } : {}),
-        tables: ts.map((t) => {
-          const profile = profiles.get(t.id);
-          return {
-            table: t.name,
-            kind: t.kind,
-            description: t.description,
-            ...(hasAliases(t) ? { aliases: [...t.aliases] } : {}),
-            ...(profile !== undefined ? { profile } : {}),
-          };
-        }),
-      })),
+      ...(hintsOmitted > 0 ? { hints_omitted: hintsOmitted } : {}),
+      slots: [...bySlot].map(([s, ts]) => {
+        const h = hints.get(s);
+        return {
+          slot: s.name,
+          slot_id: s.slot,
+          sv: s.sv,
+          timezone: s.timezone,
+          ...(s.compiled.description !== undefined ? { description: s.compiled.description } : {}),
+          ...(h !== undefined ? { hints: h } : {}),
+          tables: ts.map((t) => {
+            const profile = profiles.get(t.id);
+            return {
+              table: t.name,
+              kind: t.kind,
+              description: t.description,
+              ...(hasAliases(t) ? { aliases: [...t.aliases] } : {}),
+              ...(profile !== undefined ? { profile } : {}),
+            };
+          }),
+        };
+      }),
     };
   } else if (level === "table") {
     if (!has(params, "tables")) throw invalid("missing", "tables");

@@ -28,6 +28,9 @@
 //                                  a file that already holds a slot list (for example a copy
 //                                  of the full live instructions, slot-list lead line included),
 //                                  text after {{SLOT_LIST}}, or {{SLOT_LIST}} more than once
+//   --hints on|off               The slot list's hints and lookup's matching of text values
+//                                  (default: on). Run once with each to compare (10-evals);
+//                                  a switch of this runner only, not a product setting
 //   --repeat <n>                 Repetitions per (case, presentation) (default: 1)
 //   --concurrency <n>            Max concurrent API calls (default: 4)
 //   --max-turns <n>              Max model/tool turns per case (default: 6)
@@ -39,6 +42,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { setHintsForEvals } from "../../packages/kernel/src/read/hints.ts";
 import { type ApiProvider, createModelClient, type ModelClient } from "./unprompted-api.ts";
 import { ProfileHarness } from "./unprompted-harness.ts";
 import {
@@ -78,6 +82,7 @@ export interface UnpromptedCliArgs {
   readonly snippetMode: "both" | "with" | "without";
   readonly snippetLangMode: SnippetLangMode;
   readonly instructionsOverride?: string;
+  readonly hints: boolean;
   readonly repeat: number;
   readonly concurrency: number;
   readonly maxTurns: number;
@@ -99,6 +104,7 @@ export function parseCliArgs(
   let snippetMode: "both" | "with" | "without" = "both";
   let snippetLangMode: SnippetLangMode = "en";
   let instructionsFile: string | undefined;
+  let hints = true;
   let repeat = 1;
   let concurrency = 4;
   let maxTurns = 6;
@@ -190,6 +196,13 @@ export function parseCliArgs(
           instructionsFile = next(i, a);
           i += 1;
           break;
+        case "--hints": {
+          const h = next(i, a);
+          if (h !== "on" && h !== "off") return { error: `--hints must be on or off, got "${h}"` };
+          hints = h === "on";
+          i += 1;
+          break;
+        }
         case "--repeat":
           repeat = Number(next(i, a));
           if (!Number.isInteger(repeat) || repeat < 1)
@@ -265,6 +278,7 @@ export function parseCliArgs(
     snippetMode,
     snippetLangMode,
     ...(instructionsOverride !== undefined ? { instructionsOverride } : {}),
+    hints,
     repeat,
     concurrency,
     maxTurns,
@@ -422,6 +436,7 @@ if (import.meta.main) {
     process.stderr.write(`error: ${parsed.error}\n`);
     process.exit(2);
   }
+  setHintsForEvals(parsed.hints);
   const apiKey = process.env[parsed.apiKeyEnv];
   if (apiKey === undefined || apiKey.trim() === "") {
     process.stderr.write(
@@ -480,6 +495,7 @@ if (import.meta.main) {
     provider: parsed.provider,
     base_url: parsed.baseUrl,
     snippet_lang: parsed.snippetLangMode,
+    hints: parsed.hints ? "on" : "off",
     temperature: parsed.temperature ?? null,
     repeat: parsed.repeat,
     split: parsed.split,

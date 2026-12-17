@@ -18,6 +18,7 @@ import {
   LinkedResolutionMalformed,
   NO_LINKED_PROVIDERS,
 } from "../linked/index.ts";
+import { HINTS_WORK_MAX } from "../read/hints.ts";
 import {
   type AsOfResult,
   analyzeSqlInTx,
@@ -560,6 +561,9 @@ export async function catalog(
     readonly onLinkedProblem?: (problem: "key_refused" | "answer_shape" | "provider_error") => void;
   } = {},
 ): Promise<CatalogResult> {
+  // One count of the tables worked out for the hints across the call: a list cut by the fit is
+  // read again, and the second reading takes what the first left (04-contract §10 «`list` 档的提示»).
+  const work = { left: HINTS_WORK_MAX };
   const { result, entry } = await measured(
     store,
     params,
@@ -571,6 +575,7 @@ export async function catalog(
         visibility: ctx.visibility,
         params: p,
         read: newReadId(),
+        work,
       }),
     // The list is a page of tables; the tables and the schema are no page.
     (r) =>

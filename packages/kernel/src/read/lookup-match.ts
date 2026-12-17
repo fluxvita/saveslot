@@ -1,10 +1,12 @@
-// `lookup`: from the words of `about` to one table (04-contract §10 `lookup` «对词只用 schema 里已有的三样»). Pure and
-// deterministic: only the names of slots, tables and fields, the aliases of tables and fields, and
-// the values of `enum` fields take part; no description is read, no row, no model.
+// `lookup`: from the words of `about` to one table (04-contract §10 `lookup` «对词用四样»). Pure and
+// deterministic: the names of slots, tables and fields, the aliases of tables and fields, the
+// values of `enum` fields, and the values of counted `text` fields in the latest rows (read by the
+// caller, ./hints.ts `countedValues`) take part; no description is read, no model.
 //
 // The weights of each kind are not in the specification (they are tuned by the evaluation); only
-// two rules are: a table competes only with a word matched on its name, an alias of it or an
-// `enum` value of it, and an answer is given only when exactly one such table scores highest.
+// two rules are: a table competes only with a word matched on its name, an alias of it, an `enum`
+// value or a counted `text` value of it, and an answer is given only when exactly one such table
+// scores highest.
 
 import type { CompiledTable } from "@fluxvita/saveslot-contract-core";
 import { foldCase } from "../request/index.ts";
@@ -12,17 +14,37 @@ import { foldCase } from "../request/index.ts";
 /** What a word matched (04-contract-types §4.10 `LookupMatched`), by IDs inside the kernel. */
 export interface WordMatch {
   readonly term: string;
-  readonly kind: "slot" | "table" | "table_alias" | "field" | "field_alias" | "enum_value";
-  /** The field's ID, for `field`, `field_alias`, `enum_value`. */
+  readonly kind:
+    | "slot"
+    | "table"
+    | "table_alias"
+    | "field"
+    | "field_alias"
+    | "enum_value"
+    | "text_value";
+  /** The field's ID, for `field`, `field_alias`, `enum_value`, `text_value`. */
   readonly field?: string;
-  /** For `enum_value`: the value as declared. */
+  /** For `enum_value`: the value as declared; for `text_value`: the value as stored (NFC). */
   readonly value?: string;
+  /**
+   * For `text_value`: the words of `about` it covers, each as its `term` would be alone; every one
+   * of them counts as matching it (04-contract §10 `lookup`).
+   */
+  readonly covers?: readonly string[];
+}
+
+/** The distinct values of a counted `text` field in the latest rows (./hints.ts `countedValues`). */
+export interface TextValues {
+  readonly field: string;
+  readonly values: readonly string[];
 }
 
 /** A table that can be matched: the slot's name and the table as compiled. */
 export interface MatchTable {
   readonly slot: string;
   readonly table: CompiledTable;
+  /** Its counted `text` fields' values (04-contract §10 `lookup`); none: not read, or none. */
+  readonly texts?: readonly TextValues[];
 }
 
 /** A table with the words that matched it, and its score. */
@@ -30,7 +52,7 @@ export interface Scored<T extends MatchTable = MatchTable> {
   readonly at: T;
   readonly matched: readonly WordMatch[];
   readonly score: number;
-  /** A word matched its name, an alias of it or one of its `enum` values. */
+  /** A word matched its name, an alias of it, one of its `enum` values or a counted `text` value. */
   readonly qualifies: boolean;
 }
 
@@ -44,12 +66,18 @@ export const WEIGHTS: Readonly<Record<WordMatch["kind"], number>> = {
   table: 4,
   table_alias: 4,
   enum_value: 3,
+  text_value: 3,
   field: 2,
   field_alias: 2,
   slot: 1,
 };
 
-const QUALIFYING: ReadonlySet<WordMatch["kind"]> = new Set(["table", "table_alias", "enum_value"]);
+const QUALIFYING: ReadonlySet<WordMatch["kind"]> = new Set([
+  "table",
+  "table_alias",
+  "enum_value",
+  "text_value",
+]);
 
 /** Han, kana and Hangul: compared as substrings, a run at a time. */
 const CJK_RUN =
@@ -86,6 +114,40 @@ export function termsOf(text: string): { readonly word: string; readonly term: s
     }
   }
   return [...out].map(([word, term]) => ({ word, term }));
+}
+
+/** The words of `about` in order, each with the word as written there; repeats kept. */
+function sequenceOf(text: string): { readonly word: string; readonly term: string }[] {
+  const out: { word: string; term: string }[] = [];
+  for (const part of text.split(/[^\p{L}\p{N}]+/u)) {
+    if (part === "") continue;
+    for (const m of part.matchAll(CJK_RUN)) out.push({ word: foldCase(m[0]), term: m[0] });
+  }
+  return out;
+}
+
+/** A value of a `text` field longer than this, in code points, is not matched (./hints.ts). */
+const TEXT_VALUE_MAX = 40;
+
+/**
+ * Where a `text` value appears whole in `about` (04-contract §10 `lookup`): its words consecutive
+ * among `about`'s, a run of Han, kana or Hangul as a substring of `about`'s run. Not the other way
+ * round, and a value of one character is not used. The `about` words it covers, or none.
+ */
+export function textValueAt(
+  value: string,
+  about: readonly { readonly word: string; readonly term: string }[],
+): readonly { readonly word: string; readonly term: string }[] | undefined {
+  const n = [...value.trim()].length;
+  if (n <= 1 || [...value].length > TEXT_VALUE_MAX) return undefined;
+  const vw = wordsOf(value);
+  if (vw.length === 0) return undefined;
+  const same = (a: string, v: string) => (CJK.test(v) && CJK.test(a) ? a.includes(v) : a === v);
+  for (let i = 0; i + vw.length <= about.length; i++) {
+    if (vw.every((v, k) => same((about[i + k] as { word: string }).word, v)))
+      return about.slice(i, i + vw.length);
+  }
+  return undefined;
 }
 
 /** An English word once more without a trailing `s`. */
@@ -163,6 +225,9 @@ function matchesOn(
 export function score<T extends MatchTable>(about: string, tables: readonly T[]): Scored<T>[] {
   const words = termsOf(about);
   const slotWords = new Map<string, readonly string[]>();
+  const sequence = tables.some((at) => (at.texts?.length ?? 0) > 0) ? sequenceOf(about) : [];
+  // The first spelling of a word, as `termsOf` keeps it: a text value's term is its words'.
+  const termOf = new Map(words.map(({ word, term }) => [word, term]));
   return tables.map((at) => {
     let slot = slotWords.get(at.slot);
     if (slot === undefined) {
@@ -170,15 +235,33 @@ export function score<T extends MatchTable>(about: string, tables: readonly T[])
       slotWords.set(at.slot, slot);
     }
     const t = tableWords(at.table);
-    const matched: WordMatch[] = [];
-    let total = 0;
+    // By word of `about`: a text value is in the list of each word it covers.
+    const byWord = new Map<string, WordMatch[]>();
+    const add = (word: string, m: WordMatch) => byWord.set(word, [...(byWord.get(word) ?? []), m]);
     for (const { word, term } of words) {
-      const m = matchesOn(word, term, t, slot);
-      if (m.length === 0) continue;
-      matched.push(...m);
-      // A word counts once on a table, by the best of what it matched there.
-      total += Math.max(...m.map((x) => WEIGHTS[x.kind]));
+      for (const m of matchesOn(word, term, t, slot)) add(word, m);
     }
+    for (const f of at.texts ?? []) {
+      for (const value of f.values) {
+        const covered = textValueAt(value, sequence);
+        if (covered === undefined) continue;
+        const covers = covered.map((x) => termOf.get(x.word) ?? x.term);
+        const m: WordMatch = { term: covers.join(" "), kind: "text_value", field: f.field, value };
+        for (const w of new Set(covered.map((x) => x.word))) add(w, { ...m, covers });
+      }
+    }
+    // Each match once, though a text value is listed under every word it covers.
+    const seen = new Set<string>();
+    const matched: WordMatch[] = [];
+    for (const m of [...byWord.values()].flat()) {
+      const key = JSON.stringify([m.term, m.kind, m.field ?? null, m.value ?? null]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      matched.push(m);
+    }
+    // A word counts once on a table, by the best of what it matched there.
+    let total = 0;
+    for (const m of byWord.values()) total += Math.max(...m.map((x) => WEIGHTS[x.kind]));
     return { at, matched, score: total, qualifies: matched.some((x) => QUALIFYING.has(x.kind)) };
   });
 }

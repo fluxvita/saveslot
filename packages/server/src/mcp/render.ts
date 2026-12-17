@@ -1019,6 +1019,8 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
     out.push(
       t`${tableOf(slot["slot"])} · schema v${count(slot["sv"])} · ${untrusted(String(slot["timezone"] ?? ""))}${described}`,
     );
+    const hints = hintsOf(slot["hints"]);
+    if (hints.length > 0) out.push(t`  ${hints}`);
     for (const x of arr(slot["tables"])) {
       const tb = obj(x);
       const kind =
@@ -1032,9 +1034,43 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
       );
     }
   }
+  const omitted = int(r["hints_omitted"]) ?? 0;
+  if (omitted > 0)
+    out.push(
+      omitted === 1
+        ? t`1 slot on this page has no hints listed this time; list again, or list that slot alone, to see them.`
+        : t`${num(omitted)} slots on this page have no hints listed this time; list again, or list those slots alone, to see them.`,
+    );
   // With no credential to go by, the bare fact; on MCP the credential's next step (05 §6).
   if (out.length === 0) out.push(who === undefined ? t`No slots yet.` : noSlotsLine(who));
   return [...out, ...pageOf(r, tablesIn(r), () => t`tables`), ...remindersOf(r, now)];
+}
+
+/** The orders of magnitude of a slot's rows (04-contract-types §4.2 `hints.rows_about`). */
+const ROWS_ABOUT: ReadonlySet<string> = new Set([
+  "<10",
+  "10+",
+  "100+",
+  "1k+",
+  "10k+",
+  "100k+",
+  "1M+",
+]);
+
+/**
+ * A slot's hints on a line of their own (05 §6 `slot_list`): `common: …` (the values joined, the
+ * whole string inside the boundary), `latest: <date>`, `about 1k+ rows`; the ones there are none of
+ * left out. Empty when the slot has no hints.
+ */
+function hintsOf(x: unknown): Part[] {
+  if (!isObj(x)) return [];
+  const parts: Part[][] = [];
+  const common = arr(x["common"]).map((v) => String(v));
+  if (common.length > 0) parts.push(t`common: ${untrusted(common.join(", "))}`);
+  if (typeof x["latest"] === "string") parts.push(t`latest: ${time(x["latest"])}`);
+  if (typeof x["rows_about"] === "string")
+    parts.push(t`about ${ownWords(x["rows_about"], ROWS_ABOUT)} rows`);
+  return join(parts, t` · `);
 }
 
 // --- query and history --------------------------------------------------------------------------
@@ -1323,6 +1359,7 @@ function matchOf(m: R): Part[] {
     case "field_alias":
       return t`${term} → an alias of ${fieldOf(m["field"])}`;
     case "enum_value":
+    case "text_value":
       return t`${term} → ${fieldOf(m["field"])} = ${untrusted(String(m["value"] ?? ""))}`;
     default:
       return [term];

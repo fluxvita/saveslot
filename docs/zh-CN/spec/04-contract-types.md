@@ -44,7 +44,7 @@
 | 操作 | `extract_claim`、`extract_submit` |
 | 错误 | `lease_expired`、`referenced` |
 | slot 策略 | 冲突期间按来源级别裁定（第一版只有 `keep_current`）；额外的高影响表 / 字段；按事项类型与处理方式整类限定"某类处理只接受用户会话的确认"的开关（`user_session_only`；由判定推出、只给用户会话的那一类由 `undo_revoke_others` 管，见 contract §6） |
-| 概况 | `catalog` 的表概况第一版只有行数、业务时间范围与规模提示 `scale`（`table` 档的 `profile`）；没有"最近一次写入时间"。字段的取值示例（`examples`，最近 K 个不同取值）与 `described_by` 第一版不给 |
+| 概况 | `catalog` 的表概况第一版只有行数、业务时间范围与规模提示 `scale`（`table` 档的 `profile`）；没有"最近一次写入时间"。`table` 档逐字段的取值示例（`examples`，最近 K 个不同取值）与 `described_by` 第一版不给；`list` 档按 slot 给的提示（`hints`，常见取值、最近一条、行数量级）不是它，见 4.2 |
 
 **这一版尚未提供（第一版里有）**：这一版只提供第一版的一部分（[`07-scope-v1.md`](07-scope-v1.md) 第 7 节）。下面这些在第一版的设计范围内，本文照写，这一版里调用它们报 `not_in_this_version`。与上表分开：上表是第一版不做的，下表是第一版做、这一版暂未提供的。
 
@@ -450,10 +450,20 @@ interface CatalogList extends CommonResult, PageResult {
     slot: SlotName; slot_id: SlotId; sv: Sv; timezone: string;
     description?: UntrustedText;                 // slot 的说明（schema 文档 slot 一级的 description）；没有时不给
     migration?: MigrationStatus;                 // 迁移进行中时
+    /** 从这个 slot 的数据算出的提示（04-contract 第 10 节 catalog「list 档的提示」），不写进库；按表留到它的 slot 下一次被写入、slot 时区换天，或 `instant` 粒度的状态类表有一段开始或结束。
+     *  只数可见的基础表；一行都没有时不给；本页提示超出上限后的 slot、这次还有表留给之后的调用去算的 slot 也不给（见 hints_omitted）。
+     *  一个 slot 的表分在几页时，只在它出现的第一页给。 */
+    hints?: {
+      common?: UntrustedText[];                  // 常见取值，至多 8 个，按出现次数降序；没有计入的字段时不给
+      latest?: DateStr;                          // 最近一条：不晚于今天的最晚业务时间，slot 时区的日期；没有事件类、状态类表的行时不给
+      rows_about: "<10" | "10+" | "100+" | "1k+" | "10k+" | "100k+" | "1M+";   // 可见基础表的行数之和的数量级
+    };
     /** aliases：表的别名，没有时不给。别名不参与名字解析（04-contract 第 10 节 catalog）。 */
     /** profile：只在 include_profiles 时给，与 CatalogTables 的 profile 相同；外部只读表、读时计算的派生表没有。 */
     tables: Array<{ table: TableName; kind: "base" | "derived" | "linked"; description: UntrustedText; aliases?: UntrustedText[]; profile?: CatalogTables["tables"][number]["profile"] }>;
   }>;
+  /** 本页有几个 slot 没给 hints：提示的总长到了上限，或它还有表留给之后的调用去算；都给了时不给。 */
+  hints_omitted?: number;
 }
 
 interface CatalogTables extends CommonResult {
@@ -540,6 +550,7 @@ interface MigrationStatus {
   "slots": [{
     "slot": "ledger", "slot_id": "sl_4KTZ…", "sv": 2, "timezone": "Asia/Shanghai",
     "description": "家里的日常支出与预算；不记投资",
+    "hints": { "common": ["房租", "基金", "外卖", "盒马"], "latest": "2026-12-15", "rows_about": "1k+" },
     "tables": [
       { "table": "expenses", "kind": "base", "description": "每笔支出一行" },
       { "table": "budgets", "kind": "base", "description": "各类别的月度预算" },
@@ -1326,13 +1337,13 @@ interface LookupParams extends CommonParams {
 
 type LookupResult = LookupAnswered | LookupAmbiguous | LookupNoMatch;
 
-/** 一个词对上了什么。term 是 about 里的那个词，照 about 里写的样子，不经规范化（不可信文本，调用方写的）。 */
+/** 一个词对上了什么。term 是 about 里的那个词（text_value 时是取值盖住的那一段），照 about 里写的样子，不经规范化（不可信文本，调用方写的）。 */
 interface LookupMatched {
   term: UntrustedText;
-  kind: "slot" | "table" | "table_alias" | "field" | "field_alias" | "enum_value";
+  kind: "slot" | "table" | "table_alias" | "field" | "field_alias" | "enum_value" | "text_value";
   table: TableName;              // "slot.table" 全称
-  field?: FieldName;             // field、field_alias、enum_value 时给
-  value?: UntrustedText;         // enum_value 时：对上的那个取值
+  field?: FieldName;             // field、field_alias、enum_value、text_value 时给
+  value?: UntrustedText;         // enum_value、text_value 时：对上的那个取值
 }
 
 /** 一条可以原样交给 sql 的语句。 */
@@ -1350,7 +1361,7 @@ interface LookupAnswered extends CommonResult {
   table: TableName;                              // "slot.table" 全称
   time: { type: "none" } | { type: "event"; field: FieldName } | { type: "state"; granularity: "date" | "instant" } | { type: "derived" };
   fields: FieldName[];                           // 问的字段：对上的字段；没对上时是汇总的数值字段（至多 6 个），不逐字段汇总的表（状态类、无时间、派生表）上为空
-  filters: Array<{ field: FieldName; values: UntrustedText[] }>;   // 对上 enum 取值加的条件；同一字段的几个取值是 IN
+  filters: Array<{ field: FieldName; values: UntrustedText[] }>;   // 对上 enum 或计入的 text 字段的取值加的条件；同一字段的几个取值是 IN
   matched: LookupMatched[];                      // about 写成 "slot.table" 时为空数组
   /** 给了 period 时给出；applied 为 false 表示这张表没有发生时间字段或区间（无时间表、派生表），时段没用上，warnings 里有 period_not_applied。 */
   period?: { from: DateStr; to: DateStr; timezone: string; applied: boolean };
