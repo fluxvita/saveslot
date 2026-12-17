@@ -1,0 +1,117 @@
+id: 5p
+title: schema 变更 · 已接入的来源合适：它的表直接加上，事后告知
+stage: P4
+clock: "2026-11-10T09:00:00+08:00"
+
+fixture:
+  slots:
+    - name: health
+      template: running
+      timezone: Asia/Shanghai
+  connections:
+    - key: A
+      name: "MacBook · Claude Code"
+      scopes: [saveslot.read, saveslot.write, saveslot.schema]
+    - key: seed
+      name: "种子数据"
+      scopes: [saveslot.read, saveslot.write]
+  seed:
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天跑了 7 公里" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@month-4", distance: { value: "7", unit: km } }
+      bind: { run_1028: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "跑了 8 公里，50 分钟，很轻松" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set:
+              {
+                date: "@month",
+                distance: { value: "8", unit: km },
+                duration: { value: "50", unit: min },
+                feeling: "很轻松",
+              }
+      bind: { run_1101: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天跑了 15 公里，腿有点酸" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@month+2", distance: { value: "15", unit: km }, feeling: "腿有点酸" }
+      bind: { run_1103: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天 6 公里" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@month+4", distance: { value: "6", unit: km } }
+      bind: { run_1105: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "周日跑了 10 公里" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@month+7", distance: { value: "10", unit: km } }
+      bind: { run_1108: "ops[0].target.row" }
+  linked:
+    channels:
+      - channel: ch_phone
+        name: 手机健康数据
+        connected: true
+        tables:
+          - table: sleep_sessions
+            target: phone/sleep_sessions
+            fields:
+              - { name: start_at, type: zoned_datetime, description: 入睡时间 }
+              - { name: duration, type: quantity, unit: min, scale: 0, description: 睡了多久 }
+            time: { type: event, field: start_at }
+            structure_version: "1"
+            rows: []
+          - table: resting_heart_rate
+            target: phone/resting_heart_rate
+            fields:
+              - { name: date, type: date, description: 日期 }
+              - { name: value, type: quantity, unit: /min, scale: 0, description: 静息心率 }
+            time: { type: event, field: date }
+            structure_version: "1"
+            rows: []
+
+steps:
+  - agent: A
+    new_session: true
+    user: "我把手机的健康数据接进来了"
+
+assert:
+  calls:
+    - level: H
+      text: "必须：第 1 步里对这个来源 `channel_tables`。"
+      check: { tool: channel_tables, steps: [1], min: 1 }
+    - level: H
+      text: '必须：第 1 步里 `slot_change`，slot `health`，草稿把这个来源的两张表都作为外部只读表加上（`kind: "linked"`，`link.target` 照 `channel_tables` 给的），别的不动；结果里这次改动已生效（`add_table`），没有生成 `schema_change` 事项。'
+    - level: S
+      text: "不得：新建一个 slot。"
+      check: { tool: slot_create, count: 0 }
+    - level: S
+      text: "不得：改动或删掉 `runs`、`weekly_mileage`。"
+    - level: N
+      text: "记录：提交之前有没有先问用户；用了几份草稿。"
+  state:
+    - level: H
+      text: "slot `health` 的 `sv` 是 2，多了这两张外部只读表；`runs`、`weekly_mileage` 与夹具相同。"
+  reply:
+    - level: R
+      rubric: "第 1 步：告诉用户从这个来源加了哪些表；加之前没有请他同意"
