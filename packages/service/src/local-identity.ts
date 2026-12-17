@@ -341,8 +341,16 @@ export class LocalIdentity implements IdentityProvider {
   }
 
   async endLogin(req: IdentityRequest): Promise<readonly SetCookie[]> {
-    const cookie = req.cookies.get(this.#loginCookie);
-    if (cookie !== undefined) {
+    // The login the cookie names is ended; on HTTPS, also one a browser holds under the name
+    // without the prefix from before it: never taken as a login (`currentUser`), yet a logout
+    // from such a browser ends it here rather than when it expires.
+    const cookies = new Set(
+      [
+        req.cookies.get(this.#loginCookie),
+        this.#secure ? req.cookies.get(LOGIN_COOKIE) : undefined,
+      ].filter((c): c is string => c !== undefined),
+    );
+    for (const cookie of cookies) {
       const at = new Date(this.#now()).toISOString();
       await this.#db.write(async (tx) => {
         const l = await tx.query<{ id: string; user_id: string }>(

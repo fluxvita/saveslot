@@ -280,6 +280,10 @@ describe("the loopback listener (03-local-access §1)", () => {
     expect(await get(`http://127.0.0.1:${port}/`, "evil.example")).toBe(
       await raw(port, `GET / HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`),
     );
+    // Origin form: a path that begins `//` is a path no route has, never read as a host.
+    for (const t of ["//x:99999/", "//evil.example/", `//127.0.0.1:${port}/`])
+      expect(await get(t, `127.0.0.1:${port}`), t).toBe("HTTP/1.1 404 Not Found");
+    expect(await get("*", `127.0.0.1:${port}`)).toBe("HTTP/1.1 400 Bad Request");
     // Compared as written, as Host is: another spelling of the address is not one of its three.
     expect(await get(`http://127.1:${port}/`, `127.0.0.1:${port}`)).toBe(
       "HTTP/1.1 421 Misdirected Request",

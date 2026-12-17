@@ -857,6 +857,16 @@ describe("the web viewer's routes, server mode", () => {
         expect(await target(t, VIEWER_HOST), t).toBe(400);
       for (const path of ["/health", "/ready"])
         expect(await target(`https:///${VIEWER_HOST}${path}`, VIEWER_HOST), path).toBe(400);
+      // Origin form: a path that begins `//` is a path, which no route has, whatever follows (no
+      // host read from it, no 500 on what would be a bad port).
+      expect(await target(`//${VIEWER_HOST}:99999/web/session`, VIEWER_HOST)).toBe(404);
+      expect(await target("//evil.example/", SERVICE_HOST)).toBe(404);
+      expect(await target(`//${VIEWER_HOST}/web/session`, VIEWER_HOST)).toBe(404);
+      // Asterisk form, only for OPTIONS.
+      expect(await target("*", SERVICE_HOST)).toBe(400);
+      expect(
+        await raw(s, `OPTIONS * HTTP/1.1\r\nHost: ${SERVICE_HOST}\r\nConnection: close\r\n\r\n`),
+      ).not.toBe(400);
       // The probes answer whatever host the target names.
       for (const path of ["/health", "/ready"])
         expect(await target(`https://elsewhere.example${path}`, VIEWER_HOST), path).toBe(200);

@@ -1,33 +1,54 @@
-// The host a request names (13-web-viewer/01-origins §1). An origin-form target (`/v1/…`) names it
-// in `Host`, taken as it came. An absolute-form target (`https://example.com/v1/…`) names it in
-// its own authority, and then `Host` is ignored (RFC 9112 §3.2.2): telling the origins apart by
-// `Host` there would let the two disagree, the target naming one host and `Host` another.
+// The host and the path a request names (13-web-viewer/01-origins §1), its target's form told in
+// this one place (RFC 9112 §3.2):
+//
+// - origin form (`/v1/…`): the host is `Host`, taken as it came; the path is the target's own, a
+//   leading `//` included (a URL parser given it alone would read what follows as a host);
+// - absolute form (`https://example.com/v1/…`): the host is the target's authority, as written,
+//   and `Host` is ignored (RFC 9112 §3.2.2), so that the target and `Host` cannot name two origins;
+// - asterisk form (`*`): only for `OPTIONS`, the host `Host`;
+// - anything else, and an absolute-form target this service cannot be the origin of: refused.
 
 import type { IncomingMessage } from "node:http";
 
-/** A target in absolute form: a scheme, then `//`. */
+/** A target in absolute form: a scheme, then `//`, then the authority up to the path. */
 const ABSOLUTE = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/?#]*)/;
 
+/** What a request's target names. */
+export interface RequestTarget {
+  /** `Host`, or an absolute-form target's authority; `undefined` when `Host` is not there. */
+  readonly host: string | undefined;
+  /** The path, as a URL normalises it; `*` for the asterisk form. */
+  readonly path: string;
+}
+
 /**
- * The host the request names: the authority of an absolute-form target, else its `Host` header,
- * each as written, so that both are compared the same way. `undefined` when an origin-form
- * request has no `Host`. `null` for an absolute-form target this service cannot be the origin
- * of: a scheme other than `http` or `https`, user information (RFC 9110 §4.2.4 forbids it), even
- * empty, an empty authority (`http:///x`: a URL parser would take the path's first segment for
- * the host), or a target that is no URL; the caller refuses it with 400.
+ * The host and path the request names; `null` for a target to refuse with 400: an absolute-form
+ * one with a scheme other than `http` or `https`, with user information (RFC 9110 §4.2.4), even
+ * empty, with an empty authority, or that is no URL; an asterisk-form one but for `OPTIONS`; one
+ * of no form this service takes. A path that begins `//` is one no route has: the caller answers
+ * it as it answers a path it does not serve.
  */
-export function requestHost(req: IncomingMessage): string | undefined | null {
+export function requestTarget(req: IncomingMessage): RequestTarget | null {
   const target = req.url ?? "/";
+  if (target.startsWith("/")) {
+    try {
+      return { host: req.headers.host, path: new URL(`http://local${target}`).pathname };
+    } catch {
+      return null;
+    }
+  }
+  if (target === "*") {
+    return req.method === "OPTIONS" ? { host: req.headers.host, path: "*" } : null;
+  }
   const m = ABSOLUTE.exec(target);
-  if (m === null) return req.headers.host;
+  if (m === null) return null;
   const scheme = (m[1] as string).toLowerCase();
   const authority = m[2] as string;
   if (scheme !== "http" && scheme !== "https") return null;
   if (authority === "" || authority.includes("@")) return null;
   try {
-    new URL(target);
+    return { host: authority, path: new URL(target).pathname };
   } catch {
     return null;
   }
-  return authority;
 }

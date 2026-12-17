@@ -524,6 +524,62 @@ describe("the local accounts' login", () => {
   );
 
   it(
+    "a logout from a browser holding only the name without the prefix ends that login, without taking it as one",
+    async () => {
+      const a = await account();
+      const p = id();
+      const r = await post(p, {
+        form_token: await formToken(p),
+        return_to: TO,
+        name: a.name,
+        password: PASSWORD,
+      });
+      const cookie = loginCookie(r) as string;
+      expect(await loginsOf(a.user)).toBe(1);
+      // As a browser signed in before the prefix holds it: under the old name only.
+      const old = new Map([[LOGIN_COOKIE, cookie]]);
+      expect(await p.currentUser(request({ cookies: old }))).toBeUndefined();
+      const out = await p.handle(
+        request({
+          method: "POST",
+          path: "/account/logout",
+          headers: new Map([["origin", ORIGIN]]),
+          cookies: old,
+        }),
+      );
+      expect(out).toMatchObject({ kind: "redirect" });
+      expect(await loginsOf(a.user)).toBe(0);
+      expect(await p.currentUser(request({ cookies: new Map([[LOGIN, cookie]]) }))).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "over loopback http the login cookie keeps its name, and a logout clears only it",
+    async () => {
+      const local = new LocalIdentity({
+        accounts,
+        loginMs: 60 * 60_000,
+        origin: "http://127.0.0.1:8787",
+        formKeys: FORM_KEYS,
+        now: () => clock,
+      });
+      const out = await local.handle(
+        request({
+          method: "POST",
+          path: "/account/logout",
+          headers: new Map([["origin", "http://127.0.0.1:8787"]]),
+          cookies: new Map([[LOGIN_COOKIE, "x"]]),
+        }),
+      );
+      expect(out?.kind === "redirect" ? out.cookies : undefined).toEqual([
+        { name: LOGIN_COOKIE, value: "", maxAgeSeconds: 0, path: "/", secure: false },
+      ]);
+    },
+    T,
+  );
+
+  it(
     "refuses a logout posted from another origin, and takes one from its own or none",
     async () => {
       const p = id();

@@ -62,7 +62,7 @@ import {
   originGuard,
   PREFLIGHT_HEADERS,
   requestField,
-  requestHost,
+  requestTarget,
   sendError,
   serveWebFile,
   VIEWER_API_HEADERS,
@@ -240,7 +240,7 @@ export class WebFilesMissing extends Error {
 }
 
 /**
- * Whether the host a request names (`requestHost`: its `Host` as it came, or an absolute-form
+ * Whether the host a request names (`requestTarget`: its `Host` as it came, or an absolute-form
  * target's authority; 01-origins §1: `X-Forwarded-Host` is never read) is the host of `origin`,
  * its scheme's default port left out as a browser leaves it.
  */
@@ -1227,17 +1227,24 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       });
       res.on("close", () => inFlight.delete(res));
       void (async () => {
-        // The host the request names: `Host`, or an absolute-form target's authority (RFC 9112
-        // §3.2.2). A target this service cannot be the origin of (another scheme, user
-        // information, an empty authority, no URL at all) is a bad request, before anything reads
-        // its path, the probes included (13-web-viewer/01-origins §1).
-        const host = requestHost(req);
-        if (host === null) {
+        // The host and path the request names, its target's form told in one place (./request-host
+        // of the server package; 13-web-viewer/01-origins §1): `Host`, or an absolute-form target's
+        // authority (RFC 9112 §3.2.2). A target of no form this service takes, or one it cannot be
+        // the origin of, is a bad request, before anything reads its path, the probes included.
+        const target = requestTarget(req);
+        if (target === null) {
           res.writeHead(400, { "content-length": 0 });
           res.end();
           return;
         }
-        const path = new URL(req.url ?? "/", "http://local").pathname;
+        const { host, path } = target;
+        // A path that begins `//`: no route has one, and the handlers below, which read the target
+        // again, would take what follows for a host. Not found, whatever the host.
+        if (path.startsWith("//")) {
+          res.writeHead(404, { "content-length": 0 });
+          res.end();
+          return;
+        }
         const webPath = path === "/web" || path.startsWith("/web/");
         if (req.method === "GET" && (path === "/health" || path === "/ready")) {
           const body = JSON.stringify({
