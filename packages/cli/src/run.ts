@@ -81,6 +81,7 @@ import {
   skillRefusal,
 } from "./finish.ts";
 import { applyRemove, hostFilePath, isWritableHost, lineDiff, planRemove } from "./host-file.ts";
+import { isOfficialId, officialSkillFiles, SkillAnswerBad } from "./official-skill.ts";
 import { logVerified, readsList, verifyFound } from "./render/admin.ts";
 import { channelsText } from "./render/channels.ts";
 import {
@@ -136,9 +137,11 @@ import {
 } from "./render/text.ts";
 import { writeReceipt } from "./render/writes.ts";
 import {
+  applyInstall,
   applyUninstall,
   type InstallPlan,
   isSkillHost,
+  planInstallOf,
   planUninstall,
   SkillChanged,
   type SkillHost,
@@ -150,6 +153,7 @@ import { hostText, type Static, TEXTS } from "./texts.ts";
 /** The options some commands have; any other command given one is a usage error. */
 const OWN_OPTIONS = {
   print: { type: "boolean" },
+  skill: { type: "string" },
   template: { type: "string", multiple: true },
   file: { type: "string" },
   timezone: { type: "string" },
@@ -2139,14 +2143,19 @@ async function skillCommand(o: Options, _c: () => Promise<Client>, io: CliIO): P
   return { json: { skill: body }, lines: [], plain: body.replace(/\n$/, "") };
 }
 
-/** The one host `skill install` and `skill uninstall` take, and its skill directory. */
-function skillHostOf(o: Options, env: Env): { host: SkillHost; dir: string } {
+/**
+ * The one host `skill install` and `skill uninstall` take, the official skill's id `--skill` gives
+ * (none: saveslot's own skill), and the skill's directory, named after it.
+ */
+function skillHostOf(o: Options, env: Env): { host: SkillHost; id?: string; dir: string } {
   const [host, ...extra] = o.args;
   if (host === undefined || extra.length > 0 || !isSkillHost(host))
     throw new UsageError(TEXTS.skillArgs);
-  const dir = skillTarget(host, env);
+  const id = ownString(o, "skill");
+  if (id !== undefined && !isOfficialId(id)) throw new UsageError(TEXTS.skillIdBad);
+  const dir = skillTarget(host, env, id);
   if (dir === undefined) throw new Failed(TEXTS.snippetNoHome, 1);
-  return { host, dir };
+  return { host, dir, ...(id !== undefined ? { id } : {}) };
 }
 
 /**
@@ -2155,11 +2164,12 @@ function skillHostOf(o: Options, env: Env): { host: SkillHost; dir: string } {
  */
 async function skillInstallCommand(
   o: Options,
-  _c: () => Promise<Client>,
+  client: () => Promise<Client>,
   io: CliIO,
   env: Env,
 ): Promise<Output> {
-  const { host, dir } = skillHostOf(o, env);
+  const { host, id, dir } = skillHostOf(o, env);
+  if (id !== undefined) return officialInstall(o, client, io, env, { host, id, dir });
   const source = skillSource(io);
   const plan = (await planFinish(host, env, o.home, [], source, { file: false })) as FinishPlan;
   const s = plan.skill as InstallPlan;
@@ -2181,8 +2191,9 @@ async function skillInstallCommand(
 }
 
 /**
- * `saveslot skill uninstall <host> [--yes] [--force]` (06 §3.5): removes saveslot's own skill
- * directory, unedited; `--force` an edited one that has saveslot's manifest; never one without.
+ * `saveslot skill uninstall <host> [--skill <id>] [--yes] [--force]` (06 §3.5): removes saveslot's
+ * own skill directory (or the official skill's), unedited; `--force` an edited one that has
+ * saveslot's manifest; never one without. It does not connect.
  */
 async function skillUninstallCommand(
   o: Options,
@@ -2190,19 +2201,22 @@ async function skillUninstallCommand(
   io: CliIO,
   env: Env,
 ): Promise<Output> {
-  const { host, dir } = skillHostOf(o, env);
+  const { host, id, dir } = skillHostOf(o, env);
+  const named = id !== undefined ? { skill: id } : {};
   const force = ownFlag(o, "force");
   const plan = await planUninstall(dir, force);
   if (plan.kind === "none")
     return {
-      json: { host, dir, removed: false },
-      lines: [t`${words(TEXTS.skillNone)} ${untrusted(dir)}`],
+      json: { host, ...named, dir, removed: false },
+      lines: [
+        t`${words(id !== undefined ? TEXTS.officialNone(id) : TEXTS.skillNone)} ${untrusted(dir)}`,
+      ],
     };
   if (plan.kind === "refused")
     return {
-      json: { host, dir, removed: false, why: plan.why },
+      json: { host, ...named, dir, removed: false, why: plan.why },
       lines: [],
-      errLines: [t`${untrusted(dir)}: ${words(skillRefusal(plan.why, host))}`],
+      errLines: [t`${untrusted(dir)}: ${words(skillRefusal(plan.why, host, id))}`],
       exit: 5,
     };
   await agreed(
@@ -2210,7 +2224,7 @@ async function skillUninstallCommand(
     io,
     env,
     [t`${untrusted(dir)}:`, ...plan.files.map((f) => t`  ${untrusted(f)}`)],
-    TEXTS.skillRemoveAsk,
+    id !== undefined ? TEXTS.officialRemoveAsk(id) : TEXTS.skillRemoveAsk,
     TEXTS.snippetNoTerminal,
   );
   try {
@@ -2218,15 +2232,97 @@ async function skillUninstallCommand(
   } catch (e) {
     if (!(e instanceof SkillChanged)) throw e;
     return {
-      json: { host, dir, removed: false, why: e.why },
+      json: { host, ...named, dir, removed: false, why: e.why },
       lines: [],
-      errLines: [t`${untrusted(dir)}: ${words(skillRefusal(e.why, host))}`],
+      errLines: [t`${untrusted(dir)}: ${words(skillRefusal(e.why, host, id))}`],
       exit: 1,
     };
   }
   return {
-    json: { host, dir, removed: true },
-    lines: [t`${words(TEXTS.skillRemoved)} ${untrusted(dir)}`],
+    json: { host, ...named, dir, removed: true },
+    lines: [
+      t`${words(id !== undefined ? TEXTS.officialRemoved(id) : TEXTS.skillRemoved)} ${untrusted(dir)}`,
+    ],
+  };
+}
+
+/**
+ * `saveslot skill install <host> --skill <id> [--yes]` (06 §3.5 «An official skill»): the skill
+ * read from the service (`SKILL.md` and its list of files, then each file), shown and agreed
+ * first, and installed as saveslot's own is, in a directory named after the id.
+ */
+async function officialInstall(
+  o: Options,
+  client: () => Promise<Client>,
+  io: CliIO,
+  env: Env,
+  at: { readonly host: SkillHost; readonly id: string; readonly dir: string },
+): Promise<Output> {
+  const { host, id, dir } = at;
+  const { version } = skillSource(io);
+  const named = { host, skill: id, dir };
+  let files: ReadonlyMap<string, string>;
+  try {
+    const c = await client();
+    files = await officialSkillFiles((p) => c.skills(p), id, version);
+  } catch (e) {
+    if (!(e instanceof SkillAnswerBad)) throw e;
+    return {
+      json: { ...named, installed: false },
+      lines: [],
+      errLines: [t`${words(TEXTS.officialAnswerBad(id))} ${untrusted(e.message)}`],
+      exit: 1,
+    };
+  }
+  const plan = await planInstallOf(dir, files, version);
+  if (plan.kind === "refused")
+    return {
+      json: { ...named, installed: false, why: plan.why },
+      lines: [],
+      errLines: [t`${untrusted(dir)}: ${words(skillRefusal(plan.why, host, id))}`],
+      exit: 5,
+    };
+  if (plan.kind === "same")
+    return {
+      json: { ...named, installed: true, version },
+      lines: [t`${words(TEXTS.officialSame(id))} ${untrusted(dir)}`],
+    };
+  await agreed(
+    o,
+    io,
+    env,
+    [
+      plan.kind === "install"
+        ? t`  ${words(TEXTS.officialWillInstall(id))} ${untrusted(dir)}:`
+        : t`  ${words(TEXTS.officialWillUpdate(id))} ${untrusted(dir)} (${words(TEXTS.skillFrom)} ${untrusted(plan.from ?? "")}):`,
+      ...[...plan.files.keys()].map((f) => t`    ${untrusted(f)}`),
+    ],
+    TEXTS.skillInstallAsk,
+    TEXTS.snippetNoTerminal,
+  );
+  try {
+    await applyInstall(plan, version);
+  } catch (e) {
+    if (e instanceof SkillChanged)
+      return {
+        json: { ...named, installed: false, why: e.why },
+        lines: [],
+        errLines: [t`${untrusted(dir)}: ${words(skillRefusal(e.why, host, id))}`],
+        exit: 1,
+      };
+    const reason = (e as NodeJS.ErrnoException).code ?? (e as Error).message;
+    return {
+      json: { ...named, installed: false },
+      lines: [],
+      errLines: [t`${words(TEXTS.officialFailed(id))} ${untrusted(dir)} (${untrusted(reason)})`],
+      exit: 1,
+    };
+  }
+  return {
+    json: { ...named, installed: true, version },
+    lines: [
+      t`${words(plan.kind === "install" ? TEXTS.officialInstalled(id) : TEXTS.officialUpdated(id))} ${untrusted(dir)}`,
+    ],
   };
 }
 
@@ -2467,8 +2563,8 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
   ],
   ["snippet", command(["lang", "write", "remove", "yes"], snippetCommand)],
   ["skill", command(["path"], skillCommand)],
-  ["skill install", command(["yes"], skillInstallCommand)],
-  ["skill uninstall", command(["yes", "force"], skillUninstallCommand)],
+  ["skill install", command(["skill", "yes"], skillInstallCommand)],
+  ["skill uninstall", command(["skill", "yes", "force"], skillUninstallCommand)],
   ["pending", pendingListCommand],
   ["pending list", pendingListCommand],
   [

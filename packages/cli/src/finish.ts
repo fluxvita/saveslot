@@ -103,12 +103,12 @@ export function finishShown(p: FinishPlan): Line[] {
   return out;
 }
 
-/** Why a skill directory is left as it is, said for the host it belongs to. */
-export const skillRefusal = (why: SkillState["kind"], host: string): Static =>
+/** Why a skill directory is left as it is, said for the host (and official skill) it belongs to. */
+export const skillRefusal = (why: SkillState["kind"], host: string, id?: string): Static =>
   why === "link"
     ? TEXTS.skillIsLink
     : why === "edited"
-      ? TEXTS.skillEdited(host)
+      ? TEXTS.skillEdited(host, id)
       : why === "foreign"
         ? TEXTS.skillForeign
         : TEXTS.skillNotDir;
