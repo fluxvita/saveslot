@@ -102,7 +102,8 @@ export function dispatch(
   const skill =
     io.skill ??
     (SKILL_DIR !== undefined ? { dir: SKILL_DIR, version: daemonVersion() } : undefined);
-  return run(argv, env, skill !== undefined ? { ...io, skill } : io, {
+  const withVersion = { ...io, version: io.version ?? daemonVersion() };
+  return run(argv, env, skill !== undefined ? { ...withVersion, skill } : withVersion, {
     initialized,
     init: (home, lio) => init(home, { rotate: false }, lio),
     start: async (home, lio, stop) => {

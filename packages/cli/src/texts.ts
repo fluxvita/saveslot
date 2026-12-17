@@ -150,7 +150,7 @@ export const TEXTS = {
       "  snippet [<host>] [--lang en|zh-CN] [--write | --remove] [--yes]",
       "                            reminder text and connecting message for a host; --write puts the",
       "                            ## saveslot section in the host's instruction file, --remove takes it out",
-      "  skill [--path]            saveslot's skill (--path: its directory in this installation)",
+      "  skill [--path | --out <dir> [--host <host>]]  saveslot's skill (--path: its directory here; --out: its files written to dir)",
       "  skill install | uninstall <claude-code|codex> [--skill <id>] [--yes] [--force]",
       "                            saveslot's skill, or with --skill an official one (skill read",
       "                            lists them), in the host's skill directory",
@@ -1172,8 +1172,17 @@ export const TEXTS = {
     "the ## saveslot section and the skill were not written: stdin is no terminal to ask on (--yes agrees to them)",
   ),
   skillArgs: s(
-    "saveslot skill takes no host (--path for its directory); skill install and skill uninstall take one: claude-code or codex (and --skill <id> for an official skill)",
+    "saveslot skill takes --path alone, or --out <dir> with --host claude-code or codex if you like; skill install and skill uninstall take one host: claude-code or codex (and --skill <id> for an official skill)",
   ),
+  skillOutNotEmpty: s("it is not an empty directory: nothing was written to it"),
+  skillOutDenied: s("the file system does not let saveslot write there (permission)"),
+  skillWritten: s("wrote saveslot's skill to"),
+  /** The first and the end line of what `help agent` and `skill` print (06 §3.5). */
+  agentOutStart: (name: string, version: string) =>
+    s(
+      `[saveslot:start] ${name} ${version}: ends with [saveslot:end]; without it you have read only part, so read the whole output in parts.`,
+    ),
+  agentOutEnd: (name: string, version: string) => s(`[saveslot:end] ${name} ${version}`),
   skillMissing: s("this installation of saveslot has no skill directory"),
   skillWillInstall: s("saveslot will install its skill into"),
   skillWillUpdate: s("saveslot will update its skill in"),

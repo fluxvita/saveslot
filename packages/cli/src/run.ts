@@ -146,6 +146,7 @@ import {
   SkillChanged,
   type SkillHost,
   skillTarget,
+  writeSkillOut,
 } from "./skill.ts";
 import { TEMPLATES, templateDocument } from "./templates.ts";
 import { hostText, type Static, TEXTS } from "./texts.ts";
@@ -220,6 +221,7 @@ const OWN_OPTIONS = {
   args: { type: "string" },
   write: { type: "boolean" },
   path: { type: "boolean" },
+  out: { type: "string" },
 } as const;
 type OwnValue = string | string[] | boolean;
 
@@ -286,6 +288,8 @@ export interface CliIO {
   readonly entry?: string;
   /** saveslot's skill in this installation, and this saveslot's version (06 §3.5). */
   readonly skill?: SkillSource;
+  /** This saveslot's version, for the first and the end line of `help agent` and `skill` (06 §3.5). */
+  readonly version?: string;
   /** Tests only: how long `connect --apply` lets the host's command run (60 s otherwise). */
   readonly hostTimeoutMs?: number;
   /** Tests only: stands in for login's `signIn` (./login.ts) where `setup --profile` signs in. */
@@ -2134,13 +2138,52 @@ function skillSource(io: CliIO): SkillSource {
   return io.skill;
 }
 
-/** `saveslot skill [--path]` (06 §3.5): the skill's body, or its directory in the package. */
+/**
+ * The plain output of `help agent` and `skill` between its first and its end line (06 §3.5), so a
+ * reader whose host cut the output knows it read only part. Not on `--json`.
+ */
+function between(name: string, io: CliIO, body: string): string {
+  const v = io.version ?? io.skill?.version ?? "unknown";
+  return `${TEXTS.agentOutStart(name, v)}\n\n${body}\n\n${TEXTS.agentOutEnd(name, v)}`;
+}
+
+/**
+ * `saveslot skill [--path | --out <dir> [--host <host>]]` (06 §3.5): the skill's body, its
+ * directory in the package, or the files `skill install` installs written to an empty directory.
+ */
 async function skillCommand(o: Options, _c: () => Promise<Client>, io: CliIO): Promise<Output> {
-  if (o.args.length > 0) throw new UsageError(TEXTS.skillArgs);
+  const out = ownString(o, "out");
+  const hosts = ownList(o, "host");
+  const path = ownFlag(o, "path");
+  if (
+    o.args.length > 0 ||
+    hosts.length > 1 ||
+    (hosts.length === 1 && (out === undefined || !isSkillHost(hosts[0] as string))) ||
+    (path && out !== undefined) ||
+    out === ""
+  )
+    throw new UsageError(TEXTS.skillArgs);
   const source = skillSource(io);
-  if (ownFlag(o, "path")) return { json: { path: source.dir }, lines: [], plain: source.dir };
+  if (path) return { json: { path: source.dir }, lines: [], plain: source.dir };
+  if (out !== undefined) {
+    const dir = resolve(out);
+    const written = await writeSkillOut(source.dir, source.version, dir);
+    if (written === "not_empty" || written === "denied")
+      return {
+        json: { dir, written: false, why: written },
+        lines: [],
+        errLines: [
+          t`${untrusted(dir)}: ${words(written === "denied" ? TEXTS.skillOutDenied : TEXTS.skillOutNotEmpty)}`,
+        ],
+        exit: written === "denied" ? 1 : 5,
+      };
+    return {
+      json: { dir, written: true, files: written },
+      lines: [t`${words(TEXTS.skillWritten)} ${untrusted(dir)}`],
+    };
+  }
   const body = await readFile(join(source.dir, "SKILL.md"), "utf8");
-  return { json: { skill: body }, lines: [], plain: body.replace(/\n$/, "") };
+  return { json: { skill: body }, lines: [], plain: between("skill", io, body.replace(/\n$/, "")) };
 }
 
 /**
@@ -2330,10 +2373,14 @@ async function officialInstall(
  * `saveslot help agent` (06 §3.5): the glossary, the routing table and the numbered rules, from
  * the contract package's one source, with the commands in the CLI's form. It does not connect.
  */
-const helpAgentCommand = command([], async (o) => {
+const helpAgentCommand = command([], async (o, _c, io) => {
   if (o.args.length > 0) throw new UsageError(TEXTS.helpAgentArgs);
   const paragraphs = renderAgentRules(ALL_TOOLS, { range: "all", voice: "commands" });
-  return { json: { paragraphs }, lines: [], plain: paragraphs.join("\n\n") };
+  return {
+    json: { paragraphs },
+    lines: [],
+    plain: between("help-agent", io, paragraphs.join("\n\n")),
+  };
 });
 
 /**
@@ -2562,7 +2609,7 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
     userOnly(command(["add", "remove", "all", "yes"], slotsCommand, undefined, TEXTS.slotsUnknown)),
   ],
   ["snippet", command(["lang", "write", "remove", "yes"], snippetCommand)],
-  ["skill", command(["path"], skillCommand)],
+  ["skill", command(["path", "out", "host"], skillCommand)],
   ["skill install", command(["skill", "yes"], skillInstallCommand)],
   ["skill uninstall", command(["skill", "yes", "force"], skillUninstallCommand)],
   ["pending", pendingListCommand],

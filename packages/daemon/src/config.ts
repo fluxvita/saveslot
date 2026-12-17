@@ -31,6 +31,7 @@ export type ConfigKey =
   | "http.loopback"
   | "mcp.autostart"
   | "upgrade.backup"
+  | "update.check"
   | "service.low_memory";
 
 interface IntegerKey {
@@ -76,10 +77,15 @@ export const KEYS: ReadonlyMap<ConfigKey, KeySpec> = new Map<ConfigKey, KeySpec>
   ["http.loopback", { kind: "boolean", default: false, used: false }],
   ["mcp.autostart", { kind: "boolean", default: true, used: true }],
   ["upgrade.backup", { kind: "boolean", default: true, used: true }],
+  // Looking up a newer saveslot for the notice of 06 §3.5: specified, not in this version.
+  ["update.check", { kind: "boolean", default: false, used: false }],
   ["service.low_memory", { kind: "boolean", default: true, used: true }],
 ]);
 
-/** The tables the keys are in: `read_log`, `high_water`, `http`, `mcp`, `upgrade`, `service`. */
+/**
+ * The tables the keys are in: `read_log`, `high_water`, `http`, `mcp`, `upgrade`, `update`,
+ * `service`.
+ */
 const SECTIONS: ReadonlySet<string> = new Set(
   [...KEYS.keys()].map((k) => k.slice(0, k.lastIndexOf("."))),
 );
