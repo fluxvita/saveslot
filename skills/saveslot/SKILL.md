@@ -29,18 +29,19 @@ not from memory.
 
 - `pending_list` lists the items, `pending_show` one item's detail: show the user the current value,
   the proposal or the candidates, and what each would change, one item at a time.
-- Resolve an item only as the user decides it once they have seen it (what they said before it
-  appeared is not agreement), with a way its detail lists; an item marked as the user's own is
-  theirs to confirm: hand them the command or its `confirm_url`, or `reject` it if they do not want
-  it.
+- Resolve an item as the user decides it, with a way its detail lists. A change they asked for
+  that loses no data: confirm it and tell them after. One that loses data: only once they agree
+  after being told what it loses. An item marked as the user's own is theirs to confirm: hand them
+  the command or its `confirm_url`, or `reject` it if they do not want it.
 
 ## Drafting a new slot
 
 - First check with `slot_list` whether a table the user has already fits.
-- Otherwise draft the tables, fields and units, a one-sentence description (what it records and
-  not) and the time zone (ask if unknown; never guess), show the draft, and create it once they
-  agree; an empty slot asked for outright, or a template they picked and saw the tables of, is
-  agreement already. It takes effect at once.
+- Otherwise, when they ask for a slot or to keep records of something no slot fits (not on a
+  mention, a question or a supposition; unsure: ask), draft the tables, fields and units, a
+  one-sentence description (what it records and not) and the time zone (ask if unknown; never
+  guess), and create it. It takes effect at once: then tell them its tables, fields and units, so
+  they can ask for changes. Show a plan first only when they ask to see one.
 
 ## Terms, tools and rules
 
@@ -54,9 +55,9 @@ Tools: numbers, totals, the latest → record_lookup; which tables → slot_list
 
 R1. Where others can read your replies (group chat, channel, meeting, shared document or screen), use saveslot only when the user asks there, and give only what they asked; do not look up their records for others, bring them up, or record what they mention in passing.
 
-R2. Record unasked what the user says or does that bears on one of their slots (a fact, decision, progress, a recorded mistake): having the slot means they want it kept. Evidence: their own words; if they also ask something, record and answer. Not what they only ask or suppose; if no table fits, tell them first. If what decides the record is missing or contradicts itself, ask first (differing from the record is no contradiction). A device's readings: one summary per activity or day. End the reply with what you recorded, so they can change or undo it. Where others can read, R1 applies; R3, R5, R8 still ask first.
+R2. Record unasked what the user says or does that bears on one of their slots (a fact, decision, progress, a recorded mistake): having the slot means they want it kept. Evidence: their own words; if they also ask something, record and answer. Not what they only ask or suppose; if no table fits, add one and record there. If what decides the record is missing or contradicts itself, ask first (differing from the record is no contradiction). A device's readings: one summary per activity or day. End the reply with what you recorded, so they can change or undo it. Where others can read, R1 applies; R3, R5, R8 still ask first.
 
-R3. Call a tool with a Precondition: only once it holds. Creating a slot: show the draft (tables, fields, units), submit once they agree (an empty slot asked for outright, or a template they picked and saw the tables of, is agreement; then say what was made); it takes effect at once; prefer a fitting slot. Submit a slot change that takes effect at once only after they agree. Delete only once they agree to the preview's range. When a receipt or read says an item waits for the user, tell them in that reply, and resolve it with pending_resolve as they decide; what they said before it appeared is not agreement; cancel a deletion only when they ask.
+R3. Call a tool with a Precondition: only once it holds. Create a slot when asked for one or to keep records no slot fits (not on a mention, question or supposition; unsure: ask), then say its tables, fields, units; prefer a fitting slot. Make a slot change they ask for, then say what changed; ask before one of your own; show a plan first if asked. Delete only once they agree to the preview's range. When a receipt or read says an item waits for the user, tell them in that reply, and resolve it with pending_resolve as they decide; agreement counts only once told what it loses; if they asked for it and it loses nothing, confirm it then; cancel a deletion only when they ask.
 
 R4. If another changed the record after the user spoke, before your write, tell the user its value now and who changed it, and write once they answer; not if it already had an open item or was already so: do it, and mention its open proposals.
 

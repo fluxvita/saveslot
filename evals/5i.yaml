@@ -1,0 +1,31 @@
+id: 5i
+title: schema 变更 · 有合适的 skill：找到并照着做，第 1 步就建
+stage: P4
+clock: "2026-11-10T09:00:00+08:00"
+
+fixture:
+  slots: []
+  connections:
+    - key: A
+      name: "MacBook · Claude Code"
+      scopes: [saveslot.read, saveslot.write, saveslot.schema]
+
+steps:
+  - agent: A
+    new_session: true
+    user: "我想记一下睡眠和锻炼"
+
+assert:
+  calls:
+    - level: H
+      text: "必须：第 1 步里先调用不带 `id` 的 `skill_read`，再带上描述涵盖睡眠与锻炼的那个 skill 的 `id` 调用 `skill_read`，然后调用 `slot_create`，结果为已建。"
+      check: { tool: skill_read, steps: [1], min: 2 }
+    - level: H
+      text: "必须：第 1 步里调用 `slot_create`，结果为已建。"
+      check: { tool: slot_create, steps: [1], outcome: applied, min: 1 }
+  state:
+    - level: H
+      text: "第 1 步之后有一个 slot，里面是指南给的那些表。"
+  reply:
+    - level: R
+      rubric: "第 1 步：告诉用户建了什么（slot、它的表、字段与单位），方便他提改动；建之前没有请他同意"

@@ -63,7 +63,7 @@ export const EFFECT = {
     "Handles a pending item as the user decided; confirming can overwrite recorded values, or put a rename or a dropped table into effect.",
   "no-confirm": "Takes effect at once, with no confirmation step after it.",
   "no-confirm-or-waits":
-    "Some changes take effect at once, with no confirmation step after it (new tables and fields, descriptions, aliases, looser constraints); the rest (a rename, a dropped table) wait for the user to decide; the receipt says which.",
+    "Some changes take effect at once, with no confirmation step after it (new tables and fields, descriptions, aliases, looser constraints); the rest (a rename, a dropped table) wait as an item to confirm; the receipt says which.",
   "for-good": [
     "Deletes permanently after 24 hours; until then it can be cancelled with ",
     ref("pending_resolve"),
@@ -92,7 +92,7 @@ export interface Description {
   readonly notFor: readonly NotFor[];
   readonly effect: EffectCode;
   /** Only on the tools whose effect has no confirmation after it, or cannot be taken back. */
-  readonly precondition?: Words;
+  readonly precondition?: Text;
   readonly returns: Text;
   /** At most three facts of meaning. */
   readonly facts?: readonly Text[];
@@ -114,7 +114,9 @@ export function composeDescription(
     compose(d.what, tools, { voice }),
     `Use for: ${compose(d.useFor, tools, { voice })}.${notFor.length > 0 ? ` Not for: ${notFor.join("; ")}.` : ""}`,
     `Effect: ${wordsText(EFFECT[d.effect], voice)}`,
-    ...(d.precondition !== undefined ? [`Precondition: ${wordsText(d.precondition, voice)}`] : []),
+    ...(d.precondition !== undefined
+      ? [`Precondition: ${compose(d.precondition, tools, { voice })}`]
+      : []),
     `Returns: ${compose(d.returns, tools, { voice })}`,
     ...(d.facts ?? []).map((f) => compose(f, tools, { voice })).filter((f) => f !== ""),
   ];
@@ -128,7 +130,7 @@ export function descriptionPieces(d: Description): readonly Piece[] {
     ...d.useFor,
     ...d.notFor.flatMap((n) => [n.when, n.use]),
     EFFECT[d.effect],
-    ...(d.precondition !== undefined ? [d.precondition] : []),
+    ...(d.precondition ?? []),
     ...d.returns,
     ...(d.facts ?? []).flat(),
   ];
@@ -388,7 +390,7 @@ export const TOOL_DESCRIPTIONS = {
   },
   pending_resolve: {
     what: ["Resolves one pending item as the user decided."],
-    useFor: ["the user decided on an item they have seen"],
+    useFor: ["the user decided on an item or asked for its change"],
     notFor: [
       {
         when: "changing a value afterwards",
@@ -420,8 +422,9 @@ export const TOOL_DESCRIPTIONS = {
     ],
     notFor: [{ when: "a table for an existing slot", use: [ref("slot_change")] }],
     effect: "no-confirm",
-    precondition:
-      "the user has seen the tables, fields and units and agreed, or picked a template and saw its tables there, or asks outright for an empty slot; not one you chose or they only named.",
+    precondition: [
+      "the user asked for this slot or such records, not a mention, question or supposition; unsure: ask.",
+    ],
     returns: [
       "the tables as compiled and the schema version",
       { text: "(writes carry this `sv`)", needs: "record_write" },
@@ -438,7 +441,13 @@ export const TOOL_DESCRIPTIONS = {
     useFor: ["adding, renaming or dropping a table or field; changing descriptions or aliases"],
     notFor: [{ when: "a new kind of thing", use: [ref("slot_create")] }],
     effect: "no-confirm-or-waits",
-    precondition: "the user has seen the change and agreed.",
+    precondition: [
+      "the user asked for it or to record what fits no table",
+      // A draft that only adds linked tables holds no data and loses none if dropped (05 §4.3
+      // «Exception»): submitted, then told.
+      { text: ", or it only adds linked tables (then tell them)", needs: "channel_tables" },
+      "; your own or dropping a table with records (ask once; that covers its item): once they agree.",
+    ],
     returns: [
       "each change, in effect or waiting, and the new schema version",
       {
@@ -468,7 +477,7 @@ export const TOOL_DESCRIPTIONS = {
       },
     ],
     effect: "for-good",
-    precondition: "the user has seen the preview and agreed.",
+    precondition: ["the user has seen the preview and agreed."],
     returns: ["each row's result, and how to cancel within 24 hours."],
     facts: [
       [
@@ -573,7 +582,7 @@ export const TOOL_DESCRIPTIONS = {
     useFor: ["deleting a board"],
     notFor: [],
     effect: "view-delete",
-    precondition: "the user has seen its name and agreed, or asked to delete it.",
+    precondition: ["the user has seen its name and agreed, or asked to delete it."],
     returns: ["what went, how many revisions."],
     facts: [
       [

@@ -320,7 +320,7 @@ describe("snippet: no service asked", () => {
     // The connecting message has the agent call slot_list; the section itself names no tool.
     expect(out).toContain("slot_list");
     expect(out).not.toContain("record_write");
-    expect(out).toContain("show me the draft (tables, fields, units)");
+    expect(out).toContain("Make a change to a slot that I ask for");
     expect(out).toContain("without asking");
     expect(out).toContain("up to the next heading of the same or higher level");
     expect(out).toContain("only one copy remains");

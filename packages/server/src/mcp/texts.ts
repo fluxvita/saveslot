@@ -20,6 +20,7 @@ import {
   AGENT_RULES,
   type Description,
   FIELD_TYPES,
+  GLOSSARY_CURSOR,
   type Text,
   TOOL_DESCRIPTIONS,
 } from "@fluxvita/saveslot-contract";
@@ -529,8 +530,11 @@ export const INSTRUCTIONS = {
   opening: [
     "saveslot is this user's long-term record, shared by all their agents: things that change over time, each value with its sources and history. When the user asks about their own records, numbers, progress or past and the answer may be in a slot listed below, check saveslot first and answer from what you find, not from the conversation.",
   ],
-  /** The glossary, the routing table and R1–R8: the contract package's, one source for all. */
-  glossary: AGENT_RULES.glossary,
+  /**
+   * The glossary, the routing table and R1–R8: the contract package's, one source for all. The
+   * glossary without `cursor`: every parameter that takes one says how (CURSOR).
+   */
+  glossary: AGENT_RULES.glossary.filter((p) => p !== GLOSSARY_CURSOR),
   routing: AGENT_RULES.routing,
   rules: AGENT_RULES.rules.map((r) => r.model),
   /** The paragraphs that stand in for rules or add to them, after the rules. */
@@ -555,7 +559,7 @@ export const INSTRUCTIONS = {
     ],
     [
       {
-        text: "Connected sources: one fitting a slot goes in whole, in one draft; two of a kind both, under different names; ask only when unsure; submit per R3.",
+        text: "Connected sources: one fitting a slot goes in whole, two of a kind both under other names, in one draft; submit, then say what you added; unsure: ask.",
         needs: ["channel_list", "slot_change"],
         range: "all",
       },
@@ -588,7 +592,7 @@ export const INSTRUCTIONS = {
   /** In place of the list when the credential sees no slot (05 §9 «The slot list» 4). */
   noSlots: {
     schema:
-      "This user has no slots yet. When they want to start recording something, draft a schema to show them, and submit it with slot_create only after they agree: it takes effect at once. An empty slot they ask for outright, or a template they picked and saw the tables of, you may create at once.",
+      "This user has no slots yet. When they ask for one, or to keep records of something, create it with slot_create (not on a mention, question or supposition; unsure: ask), then tell them its tables, fields and units: it takes effect at once. Show a plan first if they ask for one.",
     noSchema:
       "This user has no slots yet; they make one on the command line with saveslot slot create.",
     scoped:
@@ -627,7 +631,7 @@ export const PROMPTS = {
       what === undefined
         ? "I want to start recording something new: first ask me what it is."
         : `I want to start recording: ${what}.`,
-    all: "Check with slot_list whether one of the existing tables fits; if none does, draft a schema (tables, fields, units) to show me, and submit it with slot_create only after I agree.",
+    all: "Check with slot_list whether one of the existing tables fits; if none does, create a slot for it with slot_create (tables, fields, units), then tell me what you created so I can ask for changes.",
     // While existing slots cannot be changed, a connection that does not see every slot cannot
     // add a table anywhere (05 §10.1 notes the wording for when they can).
     scoped:

@@ -174,7 +174,7 @@ $ saveslot connect http --name "手环 · 连接器" --slots health
 | 一条命令完成上手：初始化、启动、建第一个 slot、接入本机装着的 Agent | `saveslot setup` |
 | 分步：初始化、启动、停止本机服务，看状态 | `saveslot init`、`saveslot start`、`saveslot stop`、`saveslot status` |
 | 逐项自检（服务、权限、同步盘、各宿主里的条目、数据规模） | `saveslot doctor` |
-| 建 slot | `saveslot slot create`；也可以让 Agent 经 `slot_create` 起草、你同意后建（默认签发的连接实例就能这样做） |
+| 建 slot | `saveslot slot create`；也可以让 Agent 建，它经 `slot_create` 建好后告诉你建了什么（默认签发的连接实例就能这样做） |
 | 给 Agent 签发、查看、吊销凭证 | `saveslot connect`、`saveslot connection list / revoke`；给有 shell 的 Agent 签发令牌：`saveslot connect shell` |
 | 打印放进宿主长期记忆或规则文件的文案与接入收尾话术；把它写进宿主的文件，或取出来 | `saveslot snippet`、`saveslot snippet <宿主> --write`、`saveslot snippet <宿主> --remove` |
 | 在宿主的 skill 目录里安装或删除 saveslot 的 skill | `saveslot skill install <宿主>`、`saveslot skill uninstall <宿主>` |
