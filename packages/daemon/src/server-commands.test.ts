@@ -15,6 +15,7 @@ import {
   OAUTH_FORMAT,
   serverGeneration,
   type TableFormatOverrides,
+  WEB_TABLES,
 } from "@fluxvita/saveslot-service";
 import { type ControlDatabase, openControlDatabase } from "@fluxvita/saveslot-store-postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -292,7 +293,7 @@ describe("saveslot server: the web viewer's tables", () => {
       );
       expect(meta).toEqual([
         { key: "web_format", value: "1" },
-        { key: "web_since", value: "0.5.0" },
+        { key: "web_since", value: WEB_TABLES.since },
       ]);
     },
     T,

@@ -95,7 +95,7 @@ async function cli(
       stdoutIsTTY: false,
       stderrIsTTY: false,
       stdinIsTTY: false,
-      version: "0.5.0",
+      version: "9.8.0",
       ...(o.stdin !== undefined ? { readStdin: async () => o.stdin as string } : {}),
     },
   );
@@ -436,10 +436,10 @@ describe("saveslot help agent (06 §3.5)", () => {
     expect(r.code).toBe(0);
     // Between the first and the end line, so a reader whose host cut the output knows it did.
     expect(r.out).toBe(
-      `${TEXTS.agentOutStart("help-agent", "0.5.0")}\n\n${renderAgentRules(ALL_TOOLS, { range: "all", voice: "commands" }).join("\n\n")}\n\n[saveslot:end] help-agent 0.5.0\n`,
+      `${TEXTS.agentOutStart("help-agent", "9.8.0")}\n\n${renderAgentRules(ALL_TOOLS, { range: "all", voice: "commands" }).join("\n\n")}\n\n[saveslot:end] help-agent 9.8.0\n`,
     );
     expect(r.out.split("\n")[0]).toMatch(
-      /^\[saveslot:start\] help-agent 0\.5\.0: ends with \[saveslot:end\];/,
+      /^\[saveslot:start\] help-agent 9\.8\.0: ends with \[saveslot:end\];/,
     );
     const json = await cli(["help", "agent", "--json"]);
     expect(json.out).not.toContain("[saveslot:");

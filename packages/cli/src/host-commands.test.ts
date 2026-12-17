@@ -56,7 +56,7 @@ async function cli(
       },
       stdoutIsTTY: false,
       stderrIsTTY: false,
-      ...(o.skill === false ? {} : { skill: { dir: SOURCE, version: "0.5.0" } }),
+      ...(o.skill === false ? {} : { skill: { dir: SOURCE, version: "9.8.0" } }),
       ...(o.answers !== undefined
         ? {
             stdinIsTTY: true,
@@ -197,7 +197,7 @@ describe("skill", () => {
     expect(body.code).toBe(0);
     // Between the first and the end line (06 §3.5); the files carry neither.
     expect(body.out).toBe(
-      `${TEXTS.agentOutStart("skill", "0.5.0")}\n\n${readFileSync(join(SOURCE, "SKILL.md"), "utf8")}\n[saveslot:end] skill 0.5.0\n`,
+      `${TEXTS.agentOutStart("skill", "9.8.0")}\n\n${readFileSync(join(SOURCE, "SKILL.md"), "utf8")}\n[saveslot:end] skill 9.8.0\n`,
     );
     expect(JSON.parse((await cli(["skill", "--json"], { user })).out).skill).toBe(
       readFileSync(join(SOURCE, "SKILL.md"), "utf8"),
@@ -280,8 +280,8 @@ describe("skill", () => {
     expect(asked[0]).toContain(`${TEXTS.skillWillInstall} ${dir}:`);
     expect(asked[0]).toContain("    SKILL.md");
     expect(r.out).toBe(`${TEXTS.skillInstalled} ${dir}\n`);
-    expect(JSON.parse(readFileSync(join(dir, MANIFEST), "utf8")).saveslot).toBe("0.5.0");
-    expect(readFileSync(join(dir, "SKILL.md"), "utf8")).toContain('saveslot-version: "0.5.0"');
+    expect(JSON.parse(readFileSync(join(dir, MANIFEST), "utf8")).saveslot).toBe("9.8.0");
+    expect(readFileSync(join(dir, "SKILL.md"), "utf8")).toContain('saveslot-version: "9.8.0"');
     const again = await cli(["skill", "install", "claude-code"], { user });
     expect([again.code, again.out]).toEqual([0, `${TEXTS.skillSame} ${dir}\n`]);
   });

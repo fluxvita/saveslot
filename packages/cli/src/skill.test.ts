@@ -70,12 +70,12 @@ describe("the skill's source", () => {
   it("has a description header with its name, and the installing version goes in it", () => {
     const md = readFileSync(join(SOURCE, "SKILL.md"), "utf8");
     expect(md.startsWith("---\nname: saveslot\ndescription: ")).toBe(true);
-    const v = withVersion(md, "0.5.0");
-    expect(v).toContain('\nmetadata:\n  saveslot-version: "0.5.0"\n---\n');
+    const v = withVersion(md, "9.8.0");
+    expect(v).toContain('\nmetadata:\n  saveslot-version: "9.8.0"\n---\n');
     // Again: one version, the new one.
-    const again = withVersion(v, "0.5.1");
+    const again = withVersion(v, "9.8.1");
     expect(again.match(/saveslot-version/g)).toHaveLength(1);
-    expect(again).toContain('saveslot-version: "0.5.1"');
+    expect(again).toContain('saveslot-version: "9.8.1"');
     expect(again.slice(again.indexOf("\n---\n"))).toBe(md.slice(md.indexOf("\n---\n")));
   });
 });
@@ -99,7 +99,7 @@ function source(body = "body"): string {
   return d;
 }
 
-async function installed(src: string, version = "0.5.0"): Promise<string> {
+async function installed(src: string, version = "9.8.0"): Promise<string> {
   const dir = join(temp(), "skills", "saveslot");
   const plan = await planInstall(dir, src, version);
   if (plan.kind !== "install") throw new Error(plan.kind);
@@ -112,11 +112,11 @@ describe("installing", () => {
     const src = source();
     const dir = await installed(src);
     expect(readFileSync(join(dir, "references", "a.md"), "utf8")).toBe("a\n");
-    expect(readFileSync(join(dir, "SKILL.md"), "utf8")).toContain('saveslot-version: "0.5.0"');
+    expect(readFileSync(join(dir, "SKILL.md"), "utf8")).toContain('saveslot-version: "9.8.0"');
     const m = JSON.parse(readFileSync(join(dir, MANIFEST), "utf8"));
-    expect(m.saveslot).toBe("0.5.0");
+    expect(m.saveslot).toBe("9.8.0");
     expect(Object.keys(m.files).sort()).toEqual(["SKILL.md", "references/a.md"]);
-    expect(await skillState(dir)).toMatchObject({ kind: "saveslot", version: "0.5.0" });
+    expect(await skillState(dir)).toMatchObject({ kind: "saveslot", version: "9.8.0" });
     // Nothing left beside it.
     expect(readdirSync(join(dir, ".."))).toEqual(["saveslot"]);
   });
@@ -124,15 +124,15 @@ describe("installing", () => {
   it("the same again: nothing to do; a newer version or other files: an update in place", async () => {
     const src = source();
     const dir = await installed(src);
-    expect((await planInstall(dir, src, "0.5.0")).kind).toBe("same");
-    const newer = await planInstall(dir, src, "0.5.1");
-    expect(newer).toMatchObject({ kind: "update", from: "0.5.0" });
-    await applyInstall(newer as Extract<typeof newer, { kind: "update" }>, "0.5.1");
-    expect(await skillState(dir)).toMatchObject({ kind: "saveslot", version: "0.5.1" });
+    expect((await planInstall(dir, src, "9.8.0")).kind).toBe("same");
+    const newer = await planInstall(dir, src, "9.8.1");
+    expect(newer).toMatchObject({ kind: "update", from: "9.8.0" });
+    await applyInstall(newer as Extract<typeof newer, { kind: "update" }>, "9.8.1");
+    expect(await skillState(dir)).toMatchObject({ kind: "saveslot", version: "9.8.1" });
     writeFileSync(join(src, "references", "a.md"), "changed\n");
-    const changed = await planInstall(dir, src, "0.5.1");
+    const changed = await planInstall(dir, src, "9.8.1");
     expect(changed.kind).toBe("update");
-    await applyInstall(changed as Extract<typeof changed, { kind: "update" }>, "0.5.1");
+    await applyInstall(changed as Extract<typeof changed, { kind: "update" }>, "9.8.1");
     expect(readFileSync(join(dir, "references", "a.md"), "utf8")).toBe("changed\n");
   });
 
@@ -140,22 +140,22 @@ describe("installing", () => {
     const src = source();
     const edited = await installed(src);
     writeFileSync(join(edited, "SKILL.md"), "mine\n");
-    expect(await planInstall(edited, src, "0.5.1")).toMatchObject({
+    expect(await planInstall(edited, src, "9.8.1")).toMatchObject({
       kind: "refused",
       why: "edited",
     });
     const more = await installed(src);
     writeFileSync(join(more, "notes.md"), "mine\n");
-    expect(await planInstall(more, src, "0.5.1")).toMatchObject({ kind: "refused", why: "edited" });
+    expect(await planInstall(more, src, "9.8.1")).toMatchObject({ kind: "refused", why: "edited" });
     const own = join(temp(), "saveslot");
     mkdirSync(own);
     writeFileSync(join(own, "SKILL.md"), "the user's\n");
-    expect(await planInstall(own, src, "0.5.1")).toMatchObject({ kind: "refused", why: "foreign" });
+    expect(await planInstall(own, src, "9.8.1")).toMatchObject({ kind: "refused", why: "foreign" });
     expect(readFileSync(join(own, "SKILL.md"), "utf8")).toBe("the user's\n");
     const real = await installed(src);
     const link = join(temp(), "saveslot");
     symlinkSync(real, link);
-    expect(await planInstall(link, src, "0.5.1")).toMatchObject({ kind: "refused", why: "link" });
+    expect(await planInstall(link, src, "9.8.1")).toMatchObject({ kind: "refused", why: "link" });
     expect(lstatSync(link).isSymbolicLink()).toBe(true);
   });
 
@@ -178,10 +178,10 @@ describe("installing", () => {
   it("an edit between the plan and the rename: nothing replaced", async () => {
     const src = source();
     const dir = await installed(src);
-    const plan = await planInstall(dir, src, "0.5.1");
+    const plan = await planInstall(dir, src, "9.8.1");
     writeFileSync(join(dir, "SKILL.md"), "edited meanwhile\n");
     await expect(
-      applyInstall(plan as Extract<typeof plan, { kind: "update" }>, "0.5.1"),
+      applyInstall(plan as Extract<typeof plan, { kind: "update" }>, "9.8.1"),
     ).rejects.toBeInstanceOf(SkillChanged);
     expect(readFileSync(join(dir, "SKILL.md"), "utf8")).toBe("edited meanwhile\n");
     expect(readdirSync(join(dir, ".."))).toEqual(["saveslot"]);
@@ -222,13 +222,13 @@ describe("uninstalling", () => {
 describe("the version", () => {
   it("compares as x.y.z, a pre-release before its release", () => {
     expect(olderThan("1.2.9", "1.3.0")).toBe(true);
-    expect(olderThan("0.5.0", "0.5.0")).toBe(false);
-    expect(olderThan("0.5.1", "0.5.0")).toBe(false);
+    expect(olderThan("9.8.0", "9.8.0")).toBe(false);
+    expect(olderThan("9.8.1", "9.8.0")).toBe(false);
     expect(olderThan("0.10.0", "0.9.9")).toBe(false);
-    expect(olderThan("0.5.0-rc.1", "0.5.0")).toBe(true);
-    expect(olderThan("0.5.0", "0.5.0-rc.1")).toBe(false);
-    expect(olderThan("0.5.0-rc.9", "0.5.0-rc.10")).toBe(true);
-    expect(olderThan("0.5.0-rc.10", "0.5.0-rc.9")).toBe(false);
+    expect(olderThan("9.8.0-rc.1", "9.8.0")).toBe(true);
+    expect(olderThan("9.8.0", "9.8.0-rc.1")).toBe(false);
+    expect(olderThan("9.8.0-rc.9", "9.8.0-rc.10")).toBe(true);
+    expect(olderThan("9.8.0-rc.10", "9.8.0-rc.9")).toBe(false);
   });
 
   it("an installed skill older than this saveslot is found for the hint", async () => {
@@ -237,7 +237,7 @@ describe("the version", () => {
     const dir = join(home, ".claude", "skills", "saveslot");
     const plan = await planInstall(dir, src, "0.4.0");
     await applyInstall(plan as Extract<typeof plan, { kind: "install" }>, "0.4.0");
-    expect(await olderSkills({ HOME: home }, "0.5.0")).toEqual([
+    expect(await olderSkills({ HOME: home }, "9.8.0")).toEqual([
       { host: "claude-code", dir, version: "0.4.0" },
     ]);
     expect(await olderSkills({ HOME: home }, "0.4.0")).toEqual([]);
