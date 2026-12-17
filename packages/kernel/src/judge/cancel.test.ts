@@ -8,7 +8,7 @@ import { STATE } from "@fluxvita/saveslot-reference/testing";
 import { describe, expect, it } from "vitest";
 import { cancelBoth, laid, PART_BACK_OPS } from "./cancel.fixture.ts";
 import { advance, openItems } from "./fates.fixture.ts";
-import { type ItemStanding, type ItemsGiven, itemsByRecords } from "./fates.ts";
+import { closedByItemEvents, type ItemStanding, type ItemsGiven, itemsByRecords } from "./fates.ts";
 import { judgeOp, view } from "./judge.ts";
 import type { OpRecord, Restatement, WriteInput } from "./model.ts";
 import {
@@ -1134,5 +1134,48 @@ describe("an awaiting write a confirmation decided is in no open item: one the d
       { kind: "cancel", op: 38, id: "pi_a" },
     ]);
     expect(ref.steps.at(-1)?.keptSuperseded).toEqual([31]);
+  });
+});
+
+describe("whether the item events closed the item an (event, target) is in now (closedByItemEvents)", () => {
+  // Two items: "now" the one the contribution is in now (`of`), "orig" the one it was in when
+  // written (`original`); only the item now counts.
+  const given = (now: ItemStanding, orig: ItemStanding = { kind: "open" }): ItemsGiven => ({
+    original: new Map([["31/f2", "orig"]]),
+    of: new Map([["31/f2", "now"]]),
+    items: new Map([
+      ["now", { kind: "awaiting", unit: { fields: ["f2" as never] }, standing: now }],
+      ["orig", { kind: "conflict", unit: { fields: ["f2" as never] }, standing: orig }],
+    ]),
+  });
+  const sup = (reason: string): ItemStanding => ({ kind: "superseded", reason });
+
+  it("closed: resolved, or superseded by an overwriting write, a schema switch, a revert with nothing left", () => {
+    for (const s of [
+      { kind: "resolved" } as ItemStanding,
+      sup("overwritten"),
+      sup("schema_switched"),
+      sup("nothing_to_revert"),
+    ])
+      expect({ s, closed: closedByItemEvents(given(s), "31/f2") }).toEqual({ s, closed: true });
+  });
+
+  it("not closed: open, or superseded by a deletion's or a cancellation's own reason, another item's, or one not known", () => {
+    for (const s of [
+      { kind: "open" } as ItemStanding,
+      sup("deleted"),
+      sup("deletion_cancelled"),
+      sup("evidence_deleted"),
+      sup("draft_replaced"),
+      sup("matched_changed"),
+      sup(""),
+    ])
+      expect({ s, closed: closedByItemEvents(given(s), "31/f2") }).toEqual({ s, closed: false });
+  });
+
+  it("the item now counts, not the original one", () => {
+    expect(closedByItemEvents(given({ kind: "open" }, sup("overwritten")), "31/f2")).toBe(false);
+    expect(closedByItemEvents(given(sup("overwritten"), { kind: "open" }), "31/f2")).toBe(true);
+    expect(closedByItemEvents(given(sup("overwritten")), "32/f2")).toBe(false);
   });
 });

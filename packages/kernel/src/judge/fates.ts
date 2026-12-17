@@ -18,6 +18,38 @@ export type ItemStanding =
   | { readonly kind: "resolved" }
   | { readonly kind: "superseded"; readonly reason: string };
 
+/**
+ * The `item.superseded` reasons that close an item for good, as far as a cancellation's kept
+ * superseded asks (09-event-format §6.6): a write that read the item overwrote its target, a schema
+ * switch, an awaiting revert with nothing left to write. The others do not: `deleted`,
+ * `deletion_cancelled` (and the reserved `evidence_deleted`) are a deletion's or a cancellation's
+ * own, which the replay without that deletion undoes; `draft_replaced` and `matched_changed` close
+ * items no contribution is in; an unknown reason is taken as not closing, so that the cancellation
+ * refuses rather than leave the candidate out.
+ */
+const CLOSING_REASONS: ReadonlySet<string> = new Set([
+  "overwritten",
+  "schema_switched",
+  "nothing_to_revert",
+]);
+
+/**
+ * Whether the item the (event, target) `key` is in now (`given.of`) is closed by the item events:
+ * resolved, or superseded for one of `CLOSING_REASONS`. Its item now, not the original one: the
+ * item it is in as the log stands. (Where that is a successor the cancelled deletion itself opened,
+ * the replay without that deletion has it in the original item; not reached while a cancellation
+ * refuses a row with an operation after a deletion, and left to the decision that lifts that.)
+ */
+export function closedByItemEvents(given: ItemsGiven, key: string): boolean {
+  const id = given.of.get(key);
+  const standing = id === undefined ? undefined : given.items.get(id)?.standing;
+  return (
+    standing !== undefined &&
+    (standing.kind === "resolved" ||
+      (standing.kind === "superseded" && CLOSING_REASONS.has(standing.reason)))
+  );
+}
+
 /** The kind of a pending item that a pending (event, target) is in. */
 export type PendingKind = "conflict" | "awaiting";
 
