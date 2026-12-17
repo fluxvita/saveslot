@@ -825,6 +825,29 @@ describe("the web viewer's routes, server mode", () => {
       ).toBe(421);
       for (const path of ["/health", "/ready"])
         expect((await send(s, { path, host: "elsewhere.example" })).status, path).toBe(200);
+      // An absolute-form target names its host in its authority, which wins over `Host` (RFC 9112
+      // §3.2.2): the target's host is the one compared, whatever `Host` says.
+      const target = (t: string, host: string) =>
+        raw(s, `GET ${t} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
+      expect(await target("https://elsewhere.example/web/session", VIEWER_HOST)).toBe(421);
+      expect(await target("https://elsewhere.example/", SERVICE_HOST)).toBe(421);
+      expect(await target(`https://${VIEWER_HOST}/web/session`, "elsewhere.example")).toBe(
+        await raw(
+          s,
+          `GET /web/session HTTP/1.1\r\nHost: ${VIEWER_HOST}\r\nConnection: close\r\n\r\n`,
+        ),
+      );
+      expect(await target(`https://${VIEWER_HOST}/web/session`, "elsewhere.example")).not.toBe(421);
+      // A target this service cannot be the origin of: 400, whatever `Host` says.
+      for (const t of [
+        `ftp://${VIEWER_HOST}/web/session`,
+        `https://user@${VIEWER_HOST}/web/session`,
+        `https://user:pw@${SERVICE_HOST}/`,
+      ])
+        expect(await target(t, VIEWER_HOST), t).toBe(400);
+      // The probes answer whatever host the target names.
+      for (const path of ["/health", "/ready"])
+        expect(await target(`https://elsewhere.example${path}`, VIEWER_HOST), path).toBe(200);
       // X-Forwarded-Host names the other origin: not read.
       const forged = await send(s, {
         path: "/web/session",

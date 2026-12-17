@@ -9,6 +9,7 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { type Api, handleApi } from "./api.ts";
+import { requestHost } from "./request-host.ts";
 import { sendWebError } from "./web.ts";
 import { serveWebFile, VIEWER_API_HEADERS, VIEWER_HEADERS } from "./web-files.ts";
 
@@ -53,10 +54,12 @@ export async function listenLocalViewer(o: {
   let api: Api | undefined;
   const handler = (req: IncomingMessage, res: ServerResponse): void => {
     void (async () => {
-      const host = req.headers.host;
-      // One `Host`, one of the three forms with this port: which of two names the origin is not
-      // for the listener to guess (400); any other is a rebound name or another port (421).
-      if (hostCount(req) > 1) {
+      // The host the request names: `Host`, or an absolute-form target's authority, which wins
+      // over it (RFC 9112 §3.2.2). One `Host`, one of the three forms with this port: which of two
+      // names the origin is not for the listener to guess (400), nor a target it cannot be the
+      // origin of (400); any other is a rebound name or another port (421).
+      const host = requestHost(req);
+      if (hostCount(req) > 1 || host === null) {
         res.writeHead(400, { "content-length": 0 });
         res.end();
         return;

@@ -268,6 +268,22 @@ describe("the loopback listener (03-local-access §1)", () => {
     expect(await raw(port, "GET / HTTP/1.0\r\n\r\n")).toBe("HTTP/1.1 421 Misdirected Request");
   });
 
+  it("an absolute-form target: its authority is the host compared, not Host; another scheme or user information: 400", async () => {
+    const { port } = await open();
+    const get = (t: string, host: string) =>
+      raw(port, `GET ${t} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
+    // A rebound name in the target, the listener's own in Host: misdirected.
+    expect(await get("http://evil.example/", `127.0.0.1:${port}`)).toBe(
+      "HTTP/1.1 421 Misdirected Request",
+    );
+    // The listener's own in the target, another name in Host: answered as its own.
+    expect(await get(`http://127.0.0.1:${port}/`, "evil.example")).toBe(
+      await raw(port, `GET / HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`),
+    );
+    for (const t of [`ftp://127.0.0.1:${port}/`, `http://u@127.0.0.1:${port}/`])
+      expect(await get(t, `127.0.0.1:${port}`), t).toBe("HTTP/1.1 400 Bad Request");
+  });
+
   it("an Origin not its own: 403 origin_mismatch, a GET too", async () => {
     const { port } = await open();
     for (const origin of [

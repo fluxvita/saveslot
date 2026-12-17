@@ -12,6 +12,7 @@ export * from "./oauth/origin.ts";
 export * from "./oauth/routes.ts";
 export * from "./oauth/texts.ts";
 export * from "./oauth/web-page.ts";
+export * from "./request-host.ts";
 export * from "./security-headers.ts";
 export * from "./status.ts";
 export * from "./web.ts";

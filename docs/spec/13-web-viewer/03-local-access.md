@@ -9,7 +9,7 @@ The local service listens only on a unix socket, one of the reasons being "a bro
 - The viewer uses **a loopback listener of its own**, not the same port as the loopback TCP for hosts that must be given a URL (4.9, which serves `/mcp`).
 - It starts listening only the first time the user runs `saveslot open`, and keeps listening until the service stops. The port is assigned by the system on `127.0.0.1` and may differ each time the service starts; the same port is then bound on `::1` as well, and when that fails only `127.0.0.1` is used. The address given to the browser is always written `127.0.0.1`.
 - **It serves only the viewer's static files and `/web/…`**; it takes no `/v1` and no `/mcp`. The CLI and `saveslot mcp` still go through the unix socket.
-- `Host` is accepted only as `127.0.0.1:<port>`, `[::1]:<port>` or `localhost:<port>`; `Origin`, when present, must be one of these three; a non-GET request must carry `Origin` and is refused without it, as in server mode; anything else is always refused (against DNS rebinding; the answers are in [`02-sessions.md`](02-sessions.md) §5).
+- `Host` is accepted only as `127.0.0.1:<port>`, `[::1]:<port>` or `localhost:<port>` (for an absolute-form target, its authority, which wins over `Host`; one with another scheme or user information is refused with 400, as in server mode, [`01-origins.md`](01-origins.md) §1); `Origin`, when present, must be one of these three; a non-GET request must carry `Origin` and is refused without it, as in server mode; anything else is always refused (against DNS rebinding; the answers are in [`02-sessions.md`](02-sessions.md) §5).
 
 ## 2. The one-time code and the short-lived token
 
