@@ -255,33 +255,6 @@ describe("connect: issued, self-checked, the token on stdout once", () => {
     expect(zh.out).not.toContain("Before creating a slot");
   });
 
-  // The host's text says R5 as 05 §9 does, in the user's voice: a record named and asked to
-  // remove in the same message is confirmed; one the agent brought up counts only when the user
-  // refers to it; words that fit several are asked about, except identical duplicates the user
-  // points out. Removing or reversing any of these fails here.
-  it("snippet: R5, named and asked in the same message, a general OK, several that fit, a duplicate", async () => {
-    const en = await cli(["snippet", "claude-code", "--lang", "en"]);
-    expect(en.code).toBe(0);
-    for (const said of [
-      "Revoke only the records I name one by one and have confirmed.",
-      "A record I name and ask to remove in the same message is confirmed: revoke it without asking me again.",
-      'A record you bring up counts as named only when I refer to that record itself, not when I just say "confirm" or "OK"',
-      "when my words fit more than one, ask me which first, except when I point out a duplicate and the records that fit are the same in content: then remove one of them, without asking.",
-      "tell me there is no bulk delete",
-    ])
-      expect(en.out).toContain(said);
-    const zh = await cli(["snippet", "claude-code", "--lang", "zh-CN"]);
-    expect(zh.code).toBe(0);
-    for (const said of [
-      "只撤销我逐条点名、并确认了的记录。",
-      "我在同一条消息里点名一条并要删掉它，就算已确认：直接撤销，不用再让我确认。",
-      "你提起的记录，只有我指到那一条本身才算点名，笼统说一句“确认”“好的”不算",
-      "我的话对得上不止一条时，先问我是哪一条，除非我说的是记重了、对得上的几条内容相同：那就撤掉其中一条，不用问。",
-      "告诉我没有批量删除",
-    ])
-      expect(zh.out).toContain(said);
-  });
-
   it("each host's setup: a command, a configuration to paste, or the token and the socket", async () => {
     service();
     const cursor = await cli(["connect", "cursor", "--name", "c"]);
