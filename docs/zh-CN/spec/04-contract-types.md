@@ -451,7 +451,7 @@ interface CatalogList extends CommonResult, PageResult {
     description?: UntrustedText;                 // slot 的说明（schema 文档 slot 一级的 description）；没有时不给
     migration?: MigrationStatus;                 // 迁移进行中时
     /** 从这个 slot 的数据算出的提示（04-contract 第 10 节 catalog「list 档的提示」），不写进库；按表留到它的 slot 下一次被写入。
-     *  只数可见的基础表；一行都没有时不给；本页提示超出上限后的 slot 也不给（见 hints_omitted）。
+     *  只数可见的基础表；一行都没有时不给；本页提示超出上限后的 slot、这次还有表留给之后的调用去算的 slot 也不给（见 hints_omitted）。
      *  一个 slot 的表分在几页时，只在它出现的第一页给。 */
     hints?: {
       common?: UntrustedText[];                  // 常见取值，至多 8 个，按出现次数降序；没有计入的字段时不给
@@ -462,7 +462,7 @@ interface CatalogList extends CommonResult, PageResult {
     /** profile：只在 include_profiles 时给，与 CatalogTables 的 profile 相同；外部只读表、读时计算的派生表没有。 */
     tables: Array<{ table: TableName; kind: "base" | "derived" | "linked"; description: UntrustedText; aliases?: UntrustedText[]; profile?: CatalogTables["tables"][number]["profile"] }>;
   }>;
-  /** 本页有几个 slot 因提示的总长到了上限而没给 hints；都给了时不给。 */
+  /** 本页有几个 slot 没给 hints：提示的总长到了上限，或它还有表留给之后的调用去算；都给了时不给。 */
   hints_omitted?: number;
 }
 

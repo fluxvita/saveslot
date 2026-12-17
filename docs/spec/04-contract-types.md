@@ -450,7 +450,7 @@ interface CatalogList extends CommonResult, PageResult {
     description?: UntrustedText;                 // the slot's description (the schema document's slot-level description); not given when there is none
     migration?: MigrationStatus;                 // while a migration is in progress
     /** Hints computed from this slot's data (04-contract.md section 10, catalog, "Hints at the list level"); not written to the store, kept per table until its slot is next written.
-     *  Only the visible base tables count; not given when they have no rows, nor for the slots after the page's hints reach the limit (see hints_omitted).
+     *  Only the visible base tables count; not given when they have no rows, nor for the slots after the page's hints reach the limit, or with tables left for a later call to work out (see hints_omitted).
      *  When a slot's tables span several pages, given only on the first page where it appears. */
     hints?: {
       common?: UntrustedText[];                  // common values, at most 8, by descending count; not given when no field counts
@@ -461,7 +461,7 @@ interface CatalogList extends CommonResult, PageResult {
     /** profile: only with include_profiles, as CatalogTables' profile; never for a linked table or a derived table computed when read. */
     tables: Array<{ table: TableName; kind: "base" | "derived" | "linked"; description: UntrustedText; aliases?: UntrustedText[]; profile?: CatalogTables["tables"][number]["profile"] }>;
   }>;
-  /** How many slots on this page were given no hints because the hints' total length reached the limit; not given when all were given. */
+  /** How many slots on this page were given no hints: the hints' total length reached the limit, or the slot has tables left for a later call to work out; not given when all were given. */
   hints_omitted?: number;
 }
 
