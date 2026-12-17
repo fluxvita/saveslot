@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/217e8948-3428-4184-8462-6de2a40aa2c7" alt="SaveSlot — L'historique s'étend vers l'extérieur et les changements restent auditables. Deux lignes de temps ancrées sur la preuve. Chaque fait tracé jusqu'à sa source." width="100%">
+  <img src="https://github.com/user-attachments/assets/b1c38cab-9afc-4bd9-ab0e-147261016622" alt="SaveSlot — L'historique s'étend vers l'extérieur et les changements restent auditables. Deux lignes de temps ancrées sur la preuve. Chaque fait tracé jusqu'à sa source." width="100%">
 </p>
 
 # saveslot
@@ -25,6 +25,22 @@ Utilisez ChatGPT, Claude et vos outils IA préférés pour gérer des clients, s
 ![Un agent détecte une commande en double déjà enregistrée dans saveslot ; un second agent interroge la même commande entre plusieurs tables et calcule le stock restant](../assets/readme-dual-agent-demo.png)
 
 *À gauche : sollicité pour enregistrer à nouveau la commande de Mia Wang, l'Agent A vérifie `shop_order_book.orders`, signale la ligne existante et demande confirmation avant d'écrire un doublon. À droite : l'Agent B (Codex) lit la même base saveslot et croise la commande avec le stock pour calculer le reste (`30 − 3 = 27` sachets).*
+
+## Pourquoi saveslot
+
+- **Du SQL exact, pas des suppositions floues.** Les agents traduisent vos propos en écritures structurées ; saveslot valide, stocke et interroge de manière déterministe en SQL, sans appeler de modèle sur le chemin critique.
+- **Partagé entre tous vos agents.** Une base local-first (PGlite embarqué en local, PostgreSQL en mode serveur) partagée entre Claude Code, Codex, Cursor, Claude Desktop, VS Code et vos scripts.
+- **Historique complet, preuves et conflits explicites.** Tout l'état découle d'un unique journal append-only. Chaque valeur conserve sa chronologie et sa citation d'origine ; les mises à jour conflictuelles attendent une confirmation au lieu de remplacer silencieusement les valeurs précédentes, et la suppression de confidentialité prend en charge l'aperçu, le délai de grâce et la purge physique.
+
+![3 Agents. 1 Shared Fact. — SaveSlot enregistre les écritures acceptées dans un journal append-only avec preuve d'origine, met les mises à jour conflictuelles en attente de validation et expose des tables courantes auditées](https://github.com/user-attachments/assets/6e02323b-d365-4e43-8bc0-29537e1dd0fe)
+
+*SaveSlot enregistre chaque écriture acceptée dans un journal append-only avec sa preuve d'origine, suspend les mises à jour conflictuelles sur un sas de confirmation et ne reflète que l'état audité dans les tables courantes.*
+
+### Historique bitemporel
+
+![Normal DB vs. Bitemporal — SaveSlot ajoute les corrections rétroactives comme une nouvelle couche tout en conservant l'historique antérieur, afin qu'une requête à une date passée renvoie à la fois la valeur corrigée et ce qui était connu à ce moment-là](https://github.com/user-attachments/assets/2bf9364e-c547-4dba-9683-8e57ff6f19f4)
+
+*Une correction rétroactive ajoute une nouvelle couche au lieu de remplacer l'état antérieur : interroger le 3 avril renvoie à la fois la vérité corrigée (`$500`) et ce que le système savait le 3 avril (`$350`).*
 
 ## Démarrage rapide
 
@@ -61,25 +77,11 @@ Avec la CLI installée, lancez `saveslot setup --profile cloud` (Claude Code et 
 | **Connexion des agents** | MCP distant (OAuth) et HTTP | MCP local (`saveslot mcp` via stdio) et HTTP local | MCP distant (OAuth ou jeton) et HTTP via HTTPS |
 | **Documentation** | [saveslot.ai/agent-plugins/](https://saveslot.ai/agent-plugins/) | [`docs/guide/11-deployment.md`](../guide/11-deployment.md) | [`docs/guide/13-self-hosting.md`](../guide/13-self-hosting.md) |
 
-## Pourquoi saveslot
-
-- **Du SQL exact, pas des suppositions floues.** Les agents traduisent vos propos en écritures structurées ; saveslot valide, stocke et interroge de manière déterministe en SQL, sans appeler de modèle sur le chemin critique.
-- **Partagé entre tous vos agents.** Une base local-first (PGlite embarqué en local, PostgreSQL en mode serveur) partagée entre Claude Code, Codex, Cursor, Claude Desktop, VS Code et vos scripts.
-- **Historique complet, preuves et conflits explicites.** Tout l'état découle d'un unique journal append-only. Chaque valeur conserve sa chronologie et sa citation d'origine ; les mises à jour conflictuelles attendent une confirmation au lieu de remplacer silencieusement les valeurs précédentes, et la suppression de confidentialité prend en charge l'aperçu, le délai de grâce et la purge physique.
-
-![3 Agents. 1 Shared Fact. — SaveSlot enregistre les écritures acceptées dans un journal append-only avec preuve d'origine, met les mises à jour conflictuelles en attente de validation et expose des tables courantes auditées](https://github.com/user-attachments/assets/892d2ea1-41b2-490b-b785-ffddfde635b5)
-
-*SaveSlot enregistre chaque écriture acceptée dans un journal append-only avec sa preuve d'origine, suspend les mises à jour conflictuelles sur un sas de confirmation et ne reflète que l'état audité dans les tables courantes.*
-
-### Historique bitemporel
-
-![Normal DB vs. Bitemporal — SaveSlot ajoute les corrections rétroactives comme une nouvelle couche tout en conservant l'historique antérieur, afin qu'une requête à une date passée renvoie à la fois la valeur corrigée et ce qui était connu à ce moment-là](https://github.com/user-attachments/assets/966ac204-eecb-4fb4-987e-91b8f07f6572)
-
-*Une correction rétroactive ajoute une nouvelle couche au lieu de remplacer l'état antérieur : interroger le 3 avril renvoie à la fois la vérité corrigée (`$500`) et ce que le système savait le 3 avril (`$350`).*
-
 ## Agent Skills officiels prêts à l'emploi
 
 SaveSlot embarque des [Agent Skills](../../packages/skills/README.md) open source (`@fluxvita/saveslot-skills`) avec des schémas et workflows prêts à l'emploi :
+
+[![Aperçu des Agent Skills officiels sur saveslot.ai — Bills & Subscriptions, Health Log, Shop Order Book, Creator Hub, Project Keeper et Founder Relationship CRM](https://github.com/user-attachments/assets/688ac939-a069-41dd-bf2c-4088a57c304a)](https://saveslot.ai/skills/)
 
 | Domaine | Skills officiels |
 |---|---|

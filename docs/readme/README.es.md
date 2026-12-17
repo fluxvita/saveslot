@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/217e8948-3428-4184-8462-6de2a40aa2c7" alt="SaveSlot — El historial crece hacia afuera y los cambios siguen siendo auditables. Dos líneas de tiempo ancladas a la evidencia. Cada hecho rastreado hasta su origen." width="100%">
+  <img src="https://github.com/user-attachments/assets/b1c38cab-9afc-4bd9-ab0e-147261016622" alt="SaveSlot — El historial crece hacia afuera y los cambios siguen siendo auditables. Dos líneas de tiempo ancladas a la evidencia. Cada hecho rastreado hasta su origen." width="100%">
 </p>
 
 # saveslot
@@ -25,6 +25,22 @@ Usa ChatGPT, Claude y tus herramientas de IA favoritas para gestionar clientes, 
 ![Un agente detecta un pedido duplicado ya guardado en saveslot; un segundo agente consulta el mismo pedido entre tablas y calcula el inventario restante](../assets/readme-dual-agent-demo.png)
 
 *Izquierda: al pedirle registrar de nuevo el pedido de Mia Wang, el Agente A consulta `shop_order_book.orders`, detecta la fila existente y pide confirmación antes de duplicarlo. Derecha: el Agente B (Codex) lee la misma base de datos de saveslot y cruza el pedido con el inventario para calcular el stock restante (`30 − 3 = 27` bolsas).*
+
+## Por qué saveslot
+
+- **SQL exacto, no suposiciones difusas.** Los agentes traducen lo que dices a escrituras estructuradas; saveslot valida, almacena y consulta de forma determinista con SQL, sin llamar a ningún modelo en la ruta crítica.
+- **Compartido entre todos tus agentes.** Una base de datos local-first (PGlite embebido en local, PostgreSQL en modo servidor) compartida por Claude Code, Codex, Cursor, Claude Desktop, VS Code y tus scripts.
+- **Historial completo, evidencia y conflictos explícitos.** Todo el estado deriva de un único log append-only. Cada valor conserva su línea de tiempo y cita original; las actualizaciones en conflicto se pausan para confirmación en lugar de reemplazar silenciosamente valores previos, y el borrado de privacidad incluye vista previa, periodo de gracia y purga física.
+
+![3 Agents. 1 Shared Fact. — SaveSlot registra las escrituras aceptadas en un log append-only con evidencia original, pausa las actualizaciones en conflicto en un control pendiente y expone tablas auditadas](https://github.com/user-attachments/assets/6e02323b-d365-4e43-8bc0-29537e1dd0fe)
+
+*SaveSlot guarda cada escritura aceptada en un log append-only junto con su evidencia original, pausa las actualizaciones conflictivas en un control de confirmación y refleja en las tablas vigentes solo el estado auditado.*
+
+### Historial bitemporal
+
+![Normal DB vs. Bitemporal — SaveSlot añade las correcciones retroactivas como una capa nueva conservando el historial previo, de modo que consultar una fecha pasada devuelve tanto el valor corregido como lo conocido en ese momento](https://github.com/user-attachments/assets/2bf9364e-c547-4dba-9683-8e57ff6f19f4)
+
+*Una corrección retroactiva añade una nueva capa sin eliminar el estado anterior: consultar el 3 de abril devuelve tanto la verdad corregida (`$500`) como lo que el sistema sabía el 3 de abril (`$350`).*
 
 ## Inicio rápido
 
@@ -61,25 +77,11 @@ Con la CLI instalada, ejecuta `saveslot setup --profile cloud` (Claude Code y Co
 | **Conexión de agentes** | MCP remoto (OAuth) y HTTP | MCP local (`saveslot mcp` por stdio) y HTTP local | MCP remoto (OAuth o token) y HTTP por HTTPS |
 | **Documentación** | [saveslot.ai/agent-plugins/](https://saveslot.ai/agent-plugins/) | [`docs/guide/11-deployment.md`](../guide/11-deployment.md) | [`docs/guide/13-self-hosting.md`](../guide/13-self-hosting.md) |
 
-## Por qué saveslot
-
-- **SQL exacto, no suposiciones difusas.** Los agentes traducen lo que dices a escrituras estructuradas; saveslot valida, almacena y consulta de forma determinista con SQL, sin llamar a ningún modelo en la ruta crítica.
-- **Compartido entre todos tus agentes.** Una base de datos local-first (PGlite embebido en local, PostgreSQL en modo servidor) compartida por Claude Code, Codex, Cursor, Claude Desktop, VS Code y tus scripts.
-- **Historial completo, evidencia y conflictos explícitos.** Todo el estado deriva de un único log append-only. Cada valor conserva su línea de tiempo y cita original; las actualizaciones en conflicto se pausan para confirmación en lugar de reemplazar silenciosamente valores previos, y el borrado de privacidad incluye vista previa, periodo de gracia y purga física.
-
-![3 Agents. 1 Shared Fact. — SaveSlot registra las escrituras aceptadas en un log append-only con evidencia original, pausa las actualizaciones en conflicto en un control pendiente y expone tablas auditadas](https://github.com/user-attachments/assets/892d2ea1-41b2-490b-b785-ffddfde635b5)
-
-*SaveSlot guarda cada escritura aceptada en un log append-only junto con su evidencia original, pausa las actualizaciones conflictivas en un control de confirmación y refleja en las tablas vigentes solo el estado auditado.*
-
-### Historial bitemporal
-
-![Normal DB vs. Bitemporal — SaveSlot añade las correcciones retroactivas como una capa nueva conservando el historial previo, de modo que consultar una fecha pasada devuelve tanto el valor corregido como lo conocido en ese momento](https://github.com/user-attachments/assets/966ac204-eecb-4fb4-987e-91b8f07f6572)
-
-*Una corrección retroactiva añade una nueva capa sin eliminar el estado anterior: consultar el 3 de abril devuelve tanto la verdad corregida (`$500`) como lo que el sistema sabía el 3 de abril (`$350`).*
-
 ## Agent Skills oficiales listos para usar
 
 SaveSlot incluye [Agent Skills](../../packages/skills/README.md) de código abierto (`@fluxvita/saveslot-skills`) con esquemas y flujos listos para usar:
+
+[![Vista previa de los Agent Skills oficiales en saveslot.ai — Bills & Subscriptions, Health Log, Shop Order Book, Creator Hub, Project Keeper y Founder Relationship CRM](https://github.com/user-attachments/assets/688ac939-a069-41dd-bf2c-4088a57c304a)](https://saveslot.ai/skills/)
 
 | Área | Skills oficiales |
 |---|---|

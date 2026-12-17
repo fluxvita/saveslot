@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/217e8948-3428-4184-8462-6de2a40aa2c7" alt="SaveSlot — History grows outward. Changes stay auditable. Two timelines. Anchored to evidence. Every fact traced. Back to the source." width="100%">
+  <img src="https://github.com/user-attachments/assets/b1c38cab-9afc-4bd9-ab0e-147261016622" alt="SaveSlot — History grows outward. Changes stay auditable. Two timelines. Anchored to evidence. Every fact traced. Back to the source." width="100%">
 </p>
 
 # saveslot
@@ -25,6 +25,22 @@ Use ChatGPT, Claude, and your favorite AI tools to manage customers, track order
 ![One agent flags a duplicate order already in saveslot before writing; another agent queries that order and computes remaining stock across tables](docs/assets/readme-dual-agent-demo.png)
 
 *Left: when asked to record Mia Wang's order again, Agent A checks `shop_order_book.orders`, flags the existing row, and asks before writing a duplicate. Right: Agent B (Codex) queries the same saveslot database for Mia Wang's order and computes remaining stock (`30 − 3 = 27 bags`).*
+
+## Why saveslot
+
+- **Exact SQL, not fuzzy guesses.** Agents interpret what you say into structured writes; saveslot validates, stores, and queries them deterministically with SQL—calling no model on its core path.
+- **Shared across every agent.** One local-first database (embedded PGlite locally, PostgreSQL in server mode) shared by Claude Code, Codex, Cursor, Claude Desktop, VS Code, and your scripts.
+- **Full history, evidence, and explicit conflicts.** All state is derived from one append-only log. Every value keeps its timeline and source quote; conflicting updates pause for confirmation instead of silently replacing prior values, and privacy deletions support preview, grace period, and hard purge.
+
+![3 Agents. 1 Shared Fact. — SaveSlot records accepted writes in an append-only log with source evidence, pauses conflicting updates at a pending conflict gate, and serves audited current tables](https://github.com/user-attachments/assets/6e02323b-d365-4e43-8bc0-29537e1dd0fe)
+
+*SaveSlot records every accepted write in an append-only log with its raw evidence, pauses conflicting updates at a pending conflict gate for review, and reflects only confirmed state in current tables.*
+
+### Bitemporal history
+
+![Normal DB vs. Bitemporal — SaveSlot appends backdated corrections as a new layer while retaining prior history, so querying an earlier date returns both the corrected value and what was known at the time](https://github.com/user-attachments/assets/2bf9364e-c547-4dba-9683-8e57ff6f19f4)
+
+*A backdated correction appends a new layer rather than replacing earlier state: querying Apr 3 returns both the corrected truth (`$500`) and what the system knew on Apr 3 (`$350`).*
 
 ## Get started
 
@@ -61,25 +77,11 @@ With the CLI installed, run `saveslot setup --profile cloud` (for Claude Code an
 | **How agents connect** | Remote MCP (OAuth) & HTTP | Local MCP (`saveslot mcp` over stdio) & local HTTP | Remote MCP (OAuth or token) & HTTP over HTTPS |
 | **Docs** | [saveslot.ai/agent-plugins/](https://saveslot.ai/agent-plugins/) | [`docs/guide/11-deployment.md`](docs/guide/11-deployment.md) | [`docs/guide/13-self-hosting.md`](docs/guide/13-self-hosting.md) |
 
-## Why saveslot
-
-- **Exact SQL, not fuzzy guesses.** Agents interpret what you say into structured writes; saveslot validates, stores, and queries them deterministically with SQL—calling no model on its core path.
-- **Shared across every agent.** One local-first database (embedded PGlite locally, PostgreSQL in server mode) shared by Claude Code, Codex, Cursor, Claude Desktop, VS Code, and your scripts.
-- **Full history, evidence, and explicit conflicts.** All state is derived from one append-only log. Every value keeps its timeline and source quote; conflicting updates pause for confirmation instead of silently replacing prior values, and privacy deletions support preview, grace period, and hard purge.
-
-![3 Agents. 1 Shared Fact. — SaveSlot records accepted writes in an append-only log with source evidence, pauses conflicting updates at a pending conflict gate, and serves audited current tables](https://github.com/user-attachments/assets/892d2ea1-41b2-490b-b785-ffddfde635b5)
-
-*SaveSlot records every accepted write in an append-only log with its raw evidence, pauses conflicting updates at a pending conflict gate for review, and reflects only confirmed state in current tables.*
-
-### Bitemporal history
-
-![Normal DB vs. Bitemporal — SaveSlot appends backdated corrections as a new layer while retaining prior history, so querying an earlier date returns both the corrected value and what was known at the time](https://github.com/user-attachments/assets/966ac204-eecb-4fb4-987e-91b8f07f6572)
-
-*A backdated correction appends a new layer rather than replacing earlier state: querying Apr 3 returns both the corrected truth (`$500`) and what the system knew on Apr 3 (`$350`).*
-
 ## Ready-to-use official Agent Skills
 
 SaveSlot ships open-source [Agent Skills](packages/skills/README.md) (`@fluxvita/saveslot-skills`) with ready-made schemas and workflows:
+
+[![Official Agent Skills on saveslot.ai — Bills & Subscriptions, Health Log, Shop Order Book, Creator Hub, Project Keeper, and Founder Relationship CRM](https://github.com/user-attachments/assets/688ac939-a069-41dd-bf2c-4088a57c304a)](https://saveslot.ai/skills/)
 
 | Area | Official Skills |
 |---|---|

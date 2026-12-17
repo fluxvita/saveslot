@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/217e8948-3428-4184-8462-6de2a40aa2c7" alt="SaveSlot — 历史向外生长，变更全程可审计。双时间轴并行，锚定原话证据。每条事实皆可溯回源头。" width="100%">
+  <img src="https://github.com/user-attachments/assets/b1c38cab-9afc-4bd9-ab0e-147261016622" alt="SaveSlot — 历史向外生长，变更全程可审计。双时间轴并行，锚定原话证据。每条事实皆可溯回源头。" width="100%">
 </p>
 
 # saveslot
@@ -25,6 +25,22 @@
 ![一个 Agent 在写入前识别出 saveslot 中已存在的重复订单；另一个 Agent 跨表查询该订单并计算剩余库存](../assets/readme-dual-agent-demo.png)
 
 *左：当被要求再次记录 Mia Wang 的订单时，Agent A 检查 `shop_order_book.orders`，标出已有记录并在写入重复行前先向用户确认。右：Agent B（Codex）在同一个 saveslot 数据库中查出 Mia Wang 的订单，并结合库存表算出剩余数量（`30 − 3 = 27` 袋）。*
+
+## 为什么用 saveslot
+
+- **用真 SQL 精确查询，不靠模糊猜测。** Agent 负责把你的话转成结构化写入；saveslot 负责确定性的校验、存储与 SQL 查询，核心路径不调用模型。
+- **所有 Agent 共享同一份状态。** 本地优先数据库（本机嵌入式 PGlite，服务器模式 PostgreSQL），让 Claude Code、Codex、Cursor、Claude 桌面端、VS Code 和你的脚本共同读写。
+- **完整历史、原话证据与显式冲突。** 所有状态源自同一条只追加日志。每个值都保留时间线和原始出处，冲突变更会暂停等待确认，不会静默替换原有值；隐私删除支持预览、宽限期与物理清理。
+
+![3 个 AI 改同一份数据 — SaveSlot 将确认写入存入带原话证据的只追加日志，在冲突门控处暂停待确认变更，并在当前表中展示已审计状态](https://github.com/user-attachments/assets/56c7f670-9f8f-4e90-b35f-ec537d4577de)
+
+*SaveSlot 将每次已确认写入连同原话证据存入只追加日志，在冲突门控处暂停存在冲突的更新等待确认，并在当前表中仅展示已审计生效的状态。*
+
+### 双时间轴历史
+
+![普通数据库 vs 双时间轴 — SaveSlot 将补录更正追加为新层同时保留历史，回查 4/3 时可同时给出真实回溯值与当时认知](https://github.com/user-attachments/assets/a5301f05-e8d4-485b-933f-7140de1539be)
+
+*4/5 补录一条 4/1 起生效的更正时，SaveSlot 追加新层而不擦除既有记录：回查 4/3 可同时得到真实回溯值（`¥500`）与 4/3 当时的系统认知（`¥350`）。*
 
 ## 上手
 
@@ -61,25 +77,11 @@ https://api.saveslot.ai/mcp
 | **Agent 接入方式** | 远程 MCP（OAuth）与 HTTP | 本机 MCP（`saveslot mcp`，stdio）与本机 HTTP | 远程 MCP（OAuth 或令牌）与 HTTPS HTTP |
 | **文档** | [saveslot.ai/agent-plugins/](https://saveslot.ai/agent-plugins/) | [`docs/zh-CN/guide/11-deployment.md`](../zh-CN/guide/11-deployment.md) | [`docs/zh-CN/guide/13-self-hosting.md`](../zh-CN/guide/13-self-hosting.md) |
 
-## 为什么用 saveslot
-
-- **用真 SQL 精确查询，不靠模糊猜测。** Agent 负责把你的话转成结构化写入；saveslot 负责确定性的校验、存储与 SQL 查询，核心路径不调用模型。
-- **所有 Agent 共享同一份状态。** 本地优先数据库（本机嵌入式 PGlite，服务器模式 PostgreSQL），让 Claude Code、Codex、Cursor、Claude 桌面端、VS Code 和你的脚本共同读写。
-- **完整历史、原话证据与显式冲突。** 所有状态源自同一条只追加日志。每个值都保留时间线和原始出处，冲突变更会暂停等待确认，不会静默替换原有值；隐私删除支持预览、宽限期与物理清理。
-
-![3 个 AI 改同一份数据 — SaveSlot 将确认写入存入带原话证据的只追加日志，在冲突门控处暂停待确认变更，并在当前表中展示已审计状态](https://github.com/user-attachments/assets/b8fd3584-8af3-43f3-853b-9ff7c925809e)
-
-*SaveSlot 将每次已确认写入连同原话证据存入只追加日志，在冲突门控处暂停存在冲突的更新等待确认，并在当前表中仅展示已审计生效的状态。*
-
-### 双时间轴历史
-
-![普通数据库 vs 双时间轴 — SaveSlot 将补录更正追加为新层同时保留历史，回查 4/3 时可同时给出真实回溯值与当时认知](https://github.com/user-attachments/assets/4462aaca-9bf0-4f7c-8096-e8c30e6da8f5)
-
-*4/5 补录一条 4/1 起生效的更正时，SaveSlot 追加新层而不擦除既有记录：回查 4/3 可同时得到真实回溯值（`¥500`）与 4/3 当时的系统认知（`¥350`）。*
-
 ## 开箱即用的官方 Agent Skills
 
 SaveSlot 提供开源的 [Agent Skills](../../packages/skills/README.md)（`@fluxvita/saveslot-skills`），内置常见场景的表结构与工作流：
+
+[![saveslot.ai 官方 Agent Skills 预览 — 账单与订阅管家、健康管理、小店订单本、社媒创作者工作台、项目记事与创业者人脉 CRM](https://github.com/user-attachments/assets/0625a1f6-9887-4a1d-ba30-f1cb5b10ed28)](https://saveslot.ai/zh/skills/)
 
 | 场景分组 | 官方 Skills |
 |---|---|
