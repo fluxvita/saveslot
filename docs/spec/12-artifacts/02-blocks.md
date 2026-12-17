@@ -66,9 +66,10 @@ All blocks use the same set, so that the same number is never shown differently 
 
 - **Shown by type and unit**: numbers are shown from their decimal text with the column's unit, never through floating point; `quantity` carries its unit; dates and instants are shown in the slot's time zone.
 - **`null` and `0` are not mixed up**: `null` shows "No record yet", `0` shows `0`.
-- **What is missing is not filled in**: dates in a series that have no row are not filled in as 0 (the grouped aggregates of restricted SQL produce no row for a group with no input anyway).
+- **What is missing is not filled in**: dates in a series that have no row are not filled in as 0 (the grouped aggregates of restricted SQL produce no row for a group with no input anyway); in `line` and `area` charts, a `null` point breaks the line rather than connecting across or filling 0.
 - **Truncation**: when the number of rows exceeds `max_rows`, "Showing the first N only" is shown; a proportion chart (`donut`) is not drawn when truncated, and shows "Too much data to show the proportions in full" instead.
 - **Too many categories**: when a category axis has more than 6 values, the first 6 are taken in descending order of the first numeric column, the rest are merged into "Other", and this is noted (`donut`, `hbar`).
+- **Non-negative proportions (`donut`)**: rows with `null` or negative values are omitted from a `donut`; when no row has a non-negative value, the block shows the empty state ("No record yet") instead of drawing a ring.
 - **Data marks**: when a query result carries `marks_summary` (disputed, awaiting confirmation, possibly affected, partially deleted, [`04-contract-types.md`](../04-contract-types.md) §4.4), every block that refers to this query shows a line "Includes N disputed or unconfirmed records", and the owner can click through to the pending items.
 - **Query failure**: only the blocks that refer to this query show "This block is unavailable for now"; the owner can also see the error code and `path`.
 - **Untrusted**: strings in query results are shown only as text, never interpreted as markup, links or formatting.
@@ -157,7 +158,7 @@ interface ListBlock extends DataBlockBase {
   secondary_column?: string;
 }
 
-/** A timeline. Rows, shown ordered by time_column. */
+/** A timeline. Rows, shown ordered ascending by time_column (earliest first, with null timestamps last). */
 interface TimelineBlock extends DataBlockBase {
   type: "timeline";
   time_column: string;                  // a time type
@@ -263,10 +264,15 @@ The block catalog (MCP's `artifact_blocks`) gives Agents the following. They are
 - **Text should not assume values**: sentences in `text` and `insight` must still read well when a value is 0 or `null`; do not write something like "{{q.n}} of them, follow up on these first", which does not hold at 0; when needed, put the judgement in the query, for example compute the phrase to show with `CASE`, and refer to it with `{{query.column}}`.
 - **Dynamic values in text**: `{{query.column}}` already carries its unit when shown; do not write it again in the body (write "Total {{q.total_min}}", not "Total {{q.total_min}} minutes").
 - **`description`** is shown under the title: write one sentence only when the title does not say enough, and do not restate the title or the user's words.
-- **Page patterns**: an overview page puts `stats` first, then a trend chart, then the details; the list of patterns comes with the catalog (`patterns`).
+- **Page patterns**: the catalog (`patterns`) lists five common page shapes, each with a one-line summary and its blocks:
+  - `daily_overview`: Key numbers first, then a trend chart, then the details (`stats`, `chart`, `table`).
+  - `trend_review`: Period metrics, a time-series chart with a breakdown, and an agent reading (`stats`, `chart`, `insight`).
+  - `goal_progress`: Summary numbers, goal bars against targets, and a daily habit calendar (`stats`, `goals`, `calendar`).
+  - `record_list`: Totals at the top, followed by the full record table or cards (`stats`, `table`, `cards`).
+  - `timeline`: An optional headline metric followed by events in time order (`hero`, `timeline`).
 
 ## 8. Layout
 
 - On a desktop, blocks are laid out on a 12-column grid: `full` takes 12 columns, `two_thirds` 8, `half` 6, `third` 4; what does not fit in a row wraps to the next.
-- On a phone (narrower than 768px), blocks are laid out in a single column in the order of `blocks`, with no whole-page horizontal scrolling at 390px wide; tables scroll horizontally within the block.
+- On a phone (768px and narrower), blocks are laid out in a single column in the order of `blocks`, with no whole-page horizontal scrolling at 390px wide; tables scroll horizontally within the block.
 - Dark mode is handled by the renderer; the Spec is not aware of it.

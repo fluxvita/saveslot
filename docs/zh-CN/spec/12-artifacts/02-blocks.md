@@ -66,9 +66,10 @@ interface DataBlockBase extends BlockBase {
 
 - **按类型与单位显示**：数值按十进制原文与列的单位显示，不经过浮点；`quantity` 带单位；日期与时刻按 slot 的时区显示。
 - **`null` 与 `0` 不混**：`null` 显示「暂无记录」，`0` 显示 `0`。
-- **缺的不补**：序列里没有行的日期不补成 0（受限 SQL 的分组聚合本来就不为没有输入的分组产生行）。
+- **缺的不补**：序列里没有行的日期不补成 0（受限 SQL 的分组聚合本来就不为没有输入的分组产生行）；`line` 与 `area` 图遇到 `null` 点时断线，不跨过连线也不补 0。
 - **截断**：行数超过 `max_rows` 时显示「仅显示前 N 项」；占比类图表（`donut`）在截断时不画，改显示「数据过多，无法完整显示占比」。
 - **分类过多**：类别轴超过 6 个时，按第一个数值列从大到小取前 6 项，其余合成「其他」，并注明（`donut`、`hbar`）。
+- **占比非负（`donut`）**：`donut` 会忽略值为 `null` 或负数的行；若没有任何非负数值行，则显示空态（「暂无记录」）而不画环。
 - **数据标记**：查询结果带 `marks_summary`（有争议、待确认、可能受影响、部分已删除，[`04-contract-types.md`](../04-contract-types.md) §4.4）时，引用这条查询的每个区块都显示一行提示「含 N 条有争议或待确认的数据」，所有者能点进待处理事项。
 - **查询失败**：只让引用这条查询的区块显示「该区块暂不可用」；所有者另能看到错误码与 `path`。
 - **不可信**：查询结果里的字符串只作为文本显示，不解释成标记、链接或格式。
@@ -157,7 +158,7 @@ interface ListBlock extends DataBlockBase {
   secondary_column?: string;
 }
 
-/** 时间线。行集，按 time_column 排序显示。 */
+/** 时间线。行集，按 time_column 升序显示（最早在前，空值排在最后）。 */
 interface TimelineBlock extends DataBlockBase {
   type: "timeline";
   time_column: string;                  // 时间类型
@@ -263,10 +264,15 @@ interface FunnelBlock extends DataBlockBase {
 - **文字不要假设数值**：`text`、`insight` 里的句子要在值为 0 或 `null` 时也通顺；不写「其中 {{q.n}} 个，建议优先跟进」这类在 0 时不成立的话，需要时把判断放进查询，例如用 `CASE` 算出要显示的短语，再用 `{{查询.列}}` 引用。
 - **文字里的动态值**：`{{查询.列}}` 显示出来已经带单位，正文里不要再写（写「累计 {{q.total_min}}」，不写「累计 {{q.total_min}} 分钟」）。
 - **`description`** 显示在标题下：只在标题说不清时写一句，不复述标题或用户的原话。
-- **页面套路**：概览页先放 `stats`，再放趋势图，最后放明细；套路的清单随目录给出（`patterns`）。
+- **页面套路**：目录随附（`patterns`）五种常见页面套路，每项含名称、一行说明与所用区块：
+  - `daily_overview`：先看关键数字，再看趋势图，最后看明细（`stats`、`chart`、`table`）。
+  - `trend_review`：周期指标、时间序列与拆解图，加一段 Agent 解读（`stats`、`chart`、`insight`）。
+  - `goal_progress`：汇总数字、对照目标的进度条，加按日习惯热力图（`stats`、`goals`、`calendar`）。
+  - `record_list`：顶部汇总，下面放完整记录表或卡片列表（`stats`、`table`、`cards`）。
+  - `timeline`：可选的页首关键数字，接着按时间顺序展示事件（`hero`、`timeline`）。
 
 ## 8. 布局
 
 - 桌面按 12 栏网格排：`full` 占 12 栏，`two_thirds` 8 栏，`half` 6 栏，`third` 4 栏；一行放不下就换行。
-- 手机（宽度小于 768px）按 `blocks` 的顺序排成单列，390px 宽不出现整页横向滚动；表格在区块内横向滚动。
+- 手机（宽度 768px 及以下）按 `blocks` 的顺序排成单列，390px 宽不出现整页横向滚动；表格在区块内横向滚动。
 - 暗色模式由渲染端处理，Spec 不感知。

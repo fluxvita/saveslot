@@ -27,7 +27,9 @@ echarts.use([
 
 export {
   buildEChartsTheme,
+  type CartesianYBounds,
   type ChartBandSpec,
+  computeCartesianYAxis,
   computeNiceYAxis,
   escapeRichText,
   hexToRgba,

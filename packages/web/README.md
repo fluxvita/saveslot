@@ -2,7 +2,7 @@
 
 The web viewer: a browser application, built into static files and served by the saveslot service on an origin of its own, calling the service through `/web/…`. The mechanism (the two origins, web sessions, local access, response headers) is in [`docs/spec/13-web-viewer/`](../../docs/spec/13-web-viewer/README.md); Artifacts and their blocks in [`docs/spec/12-artifacts/`](../../docs/spec/12-artifacts/README.md). Pages and visual design are not in the specification.
 
-This package is private: the service will carry its built files (the npm entry package and the container image). For now it holds the skeleton: the build, a typed client of `/web/…`, a mock of the service for working on pages, and a placeholder page. The Artifact pages and the block renderer come next.
+This package is private: the service carries its built files (the npm entry package and the container image). It contains the Artifact list and detail pages, the 16-block renderer (with lazy-loaded ECharts 6 charts), a typed client of `/web/…`, and a mock of the service for local development. For the block visual design and six-state presentation, see [`visual-spec.md`](visual-spec.md); for the chart library decision, see [`docs/zh-CN/process/decisions/artifact-chart-library.md`](../../docs/zh-CN/process/decisions/artifact-chart-library.md) (Chinese).
 
 ## Run it
 
@@ -34,7 +34,7 @@ Once the service serves the viewer, the same pages run against it (`saveslot ope
 pnpm --filter @fluxvita/saveslot-web build
 ```
 
-Writes `dist/`: `index.html` without a hash, the scripts and styles under `assets/` with a build hash (01-origins §3: the hashed files are cached for good, the entry page is not).
+Writes `dist/app/`: `index.html` without a hash, `.vite/manifest.json`, and scripts and styles under `assets/` with a build hash (01-origins §3: the hashed files are cached for good, the entry page is not).
 
 ## What a page must keep to
 
@@ -46,12 +46,14 @@ Writes `dist/`: `index.html` without a hash, the scripts and styles under `asset
 
 ### Charts
 
-The block renderer draws charts with ECharts, added with the renderer. Under the policy above:
+The block renderer uses a hybrid of tree-shaken ECharts 6 (`src/blocks/ChartBlocks.tsx`, lazy-loaded via `React.lazy`, for `line`, `area`, `bar`, `stacked_bar`, `scatter`, and `donut`) and native React/CSS (`src/blocks/NativeChartBlocks.tsx` for `hbar` and `funnel`, plus `src/blocks/DataBlocks.tsx` for `goals`, `calendar`, `board`, and `spans`). Under the policy above:
 
-- render to canvas or SVG; both set styles through the DOM, which the policy allows;
-- tooltips: ECharts' default HTML tooltip builds an HTML string with inline `style` attributes, which the policy refuses and which would also interpret user content as HTML. Use `tooltip.renderMode: "richText"`, or a formatter that builds DOM nodes with `textContent`;
-- themes and colours go through ECharts' options or CSS files, not inline `<style>`;
-- import only the chart types and components used (`echarts/core`), to keep the bundle small.
+- render ECharts to Canvas (`renderer: "canvas"`), which sets styles through CSSOM/Canvas only;
+- tooltips use `tooltip.renderMode: "richText"` with `confine: true` so ECharts never builds HTML strings with inline `style` attributes, and every user/data string is passed through `escapeRichText` (`src/blocks/chart-theme.ts`) to neutralize `{`, `|`, and `}`;
+- themes and colours go through ECharts' options (`buildEChartsTheme`) or CSS files, not inline `<style>`;
+- import only the chart types and components used (`echarts/core` in `src/blocks/echarts-setup.ts`), keeping the main bundle free of ECharts for list pages and chart-free Artifacts.
+
+See [`visual-spec.md`](visual-spec.md) for the six-state visual matrix and [`docs/zh-CN/process/decisions/artifact-chart-library.md`](../../docs/zh-CN/process/decisions/artifact-chart-library.md) (Chinese) for the chart library comparison.
 
 ## Signing in
 
@@ -90,10 +92,15 @@ May still change, while `13-web-viewer/` is under review: `WebSession`'s fields,
 | Path | What |
 |---|---|
 | `index.html`, `src/main.tsx` | The entry page and the application's mount |
-| `src/App.tsx` | The placeholder page: the session, the Artifacts, one Artifact's raw answer |
+| `src/App.tsx` | Top-level router, session lifecycle, theme and locale state |
+| `src/components/` | Viewer shell (`TopBar`), `ArtifactListPage`, `ArtifactDetailPage`, drawers (`RevisionsDrawer`, `HealthDrawer`, `LayoutEditorDrawer`, `DeleteConfirmModal`), and `AuthViews` |
+| `src/blocks/` | 16-block Artifact renderer (`ArtifactBlocks`), lazy ECharts 6 chunk (`ChartBlocks`, `echarts-setup`), pure palette/axis/escape helpers (`chart-theme`), native charts (`NativeChartBlocks`), data blocks (`DataBlocks`), and `StateParts` |
+| `src/styles/` | Design tokens (`tokens.css`), viewer chrome (`viewer.css`), and block styles (`blocks.css`) |
+| `src/i18n.ts`, `src/layout-patch.ts` | Localization, value formatting, `marks_summary` helpers, and JSON Patch builders for layout edits |
 | `src/client.ts`, `src/session.ts` | The client of `/web/…` and the `/web`-only types |
 | `src/mock/` | The mock of `/web/…` the dev server serves, and its fixtures |
 | `src/csp.ts` | The check of built pages for inline code |
+| `visual-spec.md` | Look-only visual specification and six-state matrix for all blocks |
 | `vite.config.ts` | The build and the dev server with the mock |
 
 Tests run with the repository's tests (`pnpm test`, or `pnpm exec vitest run packages/web` from the root).
