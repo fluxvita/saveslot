@@ -180,3 +180,134 @@ for (const cancelled of [true, false])
       },
       T,
     );
+
+/**
+ * f2: one from 10-01, two from 11-01 (src-two), four from 11-15 (src-four), three from 10-15 to the
+ * next change, eight from 10-05 to the next change; yval on [10-20, 11-20), then an undo of it left
+ * awaiting: its write-back spans stretches cut at 11-01 and 11-15. Gives the deletion steps' helpers.
+ */
+async function buildSpan() {
+  const dir = mkdtempSync(join(tmpdir(), "saveslot-entry-residue-anchor-"));
+  const anchor = openFileAnchorStore(join(dir, "anchor.json"));
+  await createTenant(s.store, ctx());
+  await schemaDraft(s.store, ctx(), {
+    document: {
+      slot: "home",
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "budget",
+          kind: "base",
+          description: "the budget over time",
+          time: { type: "state", granularity: "date" },
+          fields: [{ name: "f2", type: "text", description: "f2" }],
+        },
+      ],
+    },
+  });
+  let k = 0;
+  const say = (op: Any, text: string): Promise<Any> =>
+    write(s.store, ctx(), {
+      sv: 1,
+      idempotency_key: `k${++k}`,
+      evidence: [{ kind: "user_message", text }],
+      ops: [op],
+    });
+  const first = await say(
+    {
+      intent: "insert",
+      table: "budget",
+      valid_from: "2026-10-01",
+      valid_to: "open",
+      set: { f2: "one" },
+    },
+    "src-one",
+  );
+  const entity = first.ops[0].target.entity as string;
+  let ver = first.ops[0].ver as string;
+  const update = async (f2: string, from: string, to: string, text: string, more = {}) => {
+    const r = await say(
+      {
+        intent: "update",
+        table: "budget",
+        entity,
+        ver,
+        valid_from: from,
+        valid_to: to,
+        set: { f2 },
+        ...more,
+      },
+      text,
+    );
+    ver = r.ops[0].ver;
+    return r;
+  };
+  await update("two", "2026-11-01", "open", "src-two");
+  await update("four", "2026-11-15", "open", "src-four");
+  await update("three", "2026-10-15", "next_change", "src-three");
+  await update("eight", "2026-10-05", "next_change", "src-eight");
+  const y = await update("yval", "2026-10-20", "2026-11-20", "src-y", {
+    acknowledge: ["overwrite"],
+  });
+  const undo = await say(
+    { intent: "update", table: "budget", entity, ver, revert: { undo: y.seq } },
+    "src-u",
+  );
+  const sourceOf = async (text: string) =>
+    (
+      (
+        await s.store.read((tx) =>
+          tx.query(
+            "SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq WHERE c.path = 'text' AND c.body LIKE $1",
+            [`%${text}%`],
+          ),
+        )
+      ).rows[0] as Any
+    ).source_id as string;
+  let h = 0;
+  const del = async (text: string): Promise<Any> => {
+    const { binding } = (await previewDeletion(s.store, {
+      sources: [await sourceOf(text)],
+    })) as Any;
+    return confirmDeletion(s.store, anchor, ctx(), { binding, handle: `dc_${++h}` });
+  };
+  const cancel = (id: string) =>
+    resolve(s.store, ctx(), { id, decision: "cancel" } as never, { anchor } as never);
+  const execute = (id: string) =>
+    executeDeletion(s.store, anchor, {
+      tenant: TENANT as never,
+      id,
+      now: "2026-11-30T09:00:00.000Z" as never,
+    });
+  return { dir, undo, del, cancel, execute };
+}
+
+for (const shape of ["redelete", "pending-only"] as const)
+  it(
+    `an undo whose write-back spans stretches, awaiting (${shape}): once src-four's deletion is carried out, no block holds four or its start`,
+    async () => {
+      const { dir, undo, del, cancel, execute } = await buildSpan();
+      expect(undo.ops[0].fields?.f2?.result ?? null).not.toBe("applied");
+      await del("src-two");
+      const d1: Any = await del("src-four");
+      // While the undo is awaiting, a proposal entry ends at src-four's start.
+      expect((await readable("2026-11-15")).some((b) => / proposed\/\d+$/.test(b))).toBe(true);
+      let last = d1;
+      if (shape === "redelete") {
+        await cancel(d1.deletion.id);
+        last = await del("src-four");
+      }
+      await execute(last.deletion.id);
+      expect({ start: await readable("2026-11-15"), value: await readable('"four"') }).toEqual({
+        start: [],
+        value: [],
+      });
+      await scratch.reset();
+      expect((await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches).toEqual(
+        [],
+      );
+      rmSync(dir, { recursive: true, force: true });
+    },
+    T,
+  );
