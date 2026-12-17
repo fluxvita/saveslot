@@ -696,7 +696,7 @@ describe("saveslot server init: the identity provider's tables", () => {
 });
 
 describe("saveslot server start: refused with the lock had only shared", () => {
-  it("each refusal names both causes, a server running and another start at the same moment, and what to do for each", () => {
+  it("each refusal names the causes, a server running, one still stopping and another start at the same moment, and what to do for each", () => {
     for (const text of [
       TEXTS.server.controlUpgradeNeedsAlone("control"),
       TEXTS.server.configNotRecorded,
@@ -704,6 +704,9 @@ describe("saveslot server start: refused with the lock had only shared", () => {
     ]) {
       expect(text).toContain("another saveslot server runs on this control database");
       expect(text).toContain("another saveslot server start was starting at the same moment");
+      // A server still stopping holds the lock until it exits (#1039): said, with what to do.
+      expect(text).toContain("one is still stopping");
+      expect(text).toContain("wait for it to exit, then start");
       expect(text).toContain("With no other server running, try again");
       expect(text).toContain("with other servers running");
       expect(text).toContain("Nothing was changed");
