@@ -118,6 +118,7 @@ const TO = "/oauth/authorize?client_id=c";
 
 const ORIGIN = "https://saveslot.example";
 const FORM = `__Host-${FORM_COOKIE}`;
+const LOGIN = `__Host-${LOGIN_COOKIE}`;
 /** Each form token to the form cookie its page set: what the browser that fetched it sends back. */
 const browsers = new Map<string, string>();
 
@@ -177,7 +178,7 @@ const loginsOf = async (user: string) =>
   (await db.read((tx) => tx.query("SELECT 1 FROM web_logins WHERE user_id = $1", [user]))).rows
     .length;
 const loginCookie = (r: IdentityResponse | undefined) =>
-  r?.kind === "redirect" ? r.cookies?.find((c) => c.name === LOGIN_COOKIE)?.value : undefined;
+  r?.kind === "redirect" ? r.cookies?.find((c) => c.name === LOGIN)?.value : undefined;
 
 describe("the local accounts' login", () => {
   it(
@@ -232,7 +233,7 @@ describe("the local accounts' login", () => {
       });
       expect(r).toMatchObject({ kind: "redirect", location: TO });
       const cookie = loginCookie(r) as string;
-      const who = await p.currentUser(request({ cookies: new Map([[LOGIN_COOKIE, cookie]]) }));
+      const who = await p.currentUser(request({ cookies: new Map([[LOGIN, cookie]]) }));
       expect(who).toMatchObject({
         user: a.user,
         name: a.name,
@@ -469,6 +470,55 @@ describe("the local accounts' login", () => {
       );
       expect(pages.map(status)).toEqual([401, 401, 401]);
       expect(new Set(alerts).size).toBe(1);
+    },
+    T,
+  );
+
+  it(
+    "on HTTPS the login cookie is __Host-; one without the prefix is no login, and goes at login and logout",
+    async () => {
+      const a = await account();
+      const p = id();
+      const r = await post(p, {
+        form_token: await formToken(p),
+        return_to: TO,
+        name: a.name,
+        password: PASSWORD,
+      });
+      const set = r?.kind === "redirect" ? (r.cookies ?? []) : [];
+      expect(set).toContainEqual(
+        expect.objectContaining({ name: LOGIN, path: "/", secure: true, maxAgeSeconds: 3600 }),
+      );
+      // The name a browser kept from before the prefix: cleared, Secure, at the root.
+      expect(set).toContainEqual({
+        name: LOGIN_COOKIE,
+        value: "",
+        maxAgeSeconds: 0,
+        path: "/",
+        secure: true,
+      });
+      const cookie = loginCookie(r) as string;
+      // The same value under the old name, as a sibling host could plant it: no login.
+      expect(
+        await p.currentUser(request({ cookies: new Map([[LOGIN_COOKIE, cookie]]) })),
+      ).toBeUndefined();
+      expect(await p.currentUser(request({ cookies: new Map([[LOGIN, cookie]]) }))).toMatchObject({
+        user: a.user,
+      });
+      const out = await p.handle(
+        request({
+          method: "POST",
+          path: "/account/logout",
+          headers: new Map([["origin", ORIGIN]]),
+          cookies: new Map([[LOGIN, cookie]]),
+        }),
+      );
+      const cleared = out?.kind === "redirect" ? (out.cookies ?? []) : [];
+      expect(cleared.map((c) => [c.name, c.maxAgeSeconds]).sort()).toEqual([
+        [LOGIN, 0],
+        [LOGIN_COOKIE, 0],
+      ]);
+      expect(await p.currentUser(request({ cookies: new Map([[LOGIN, cookie]]) }))).toBeUndefined();
     },
     T,
   );
@@ -1162,7 +1212,7 @@ describe("the local accounts' login", () => {
           password: PASSWORD,
         }),
       ) as string;
-      const req = request({ cookies: new Map([[LOGIN_COOKIE, cookie]]) });
+      const req = request({ cookies: new Map([[LOGIN, cookie]]) });
       expect(await p.currentUser(req)).toBeDefined();
       clock += 60 * 60_000;
       expect(await p.currentUser(req)).toBeUndefined();
@@ -1172,7 +1222,7 @@ describe("the local accounts' login", () => {
         request({
           method: "POST",
           path: "/account/logout",
-          cookies: new Map([[LOGIN_COOKIE, cookie]]),
+          cookies: new Map([[LOGIN, cookie]]),
         }),
       );
       expect(await p.currentUser(req)).toBeUndefined();
@@ -1195,8 +1245,7 @@ describe("the local accounts' login", () => {
           }),
         ) as string;
       const sessionOf = async (cookie: string) =>
-        (await p.currentUser(request({ cookies: new Map([[LOGIN_COOKIE, cookie]]) })))
-          ?.session as string;
+        (await p.currentUser(request({ cookies: new Map([[LOGIN, cookie]]) })))?.session as string;
       const [one, two] = [await signIn(), await signIn()];
       const [l1, l2] = [await sessionOf(one), await sessionOf(two)];
       const [g1, g2] = [await sessionGrant(a, l1), await sessionGrant(a, l2)];
@@ -1207,7 +1256,7 @@ describe("the local accounts' login", () => {
         request({
           method: "POST",
           path: "/account/logout",
-          cookies: new Map([[LOGIN_COOKIE, one]]),
+          cookies: new Map([[LOGIN, one]]),
         }),
       );
       const grants = await db.read((tx) =>
@@ -1237,7 +1286,7 @@ describe("the local accounts' login", () => {
         name: a.name,
         password: PASSWORD,
       });
-      const req = request({ cookies: new Map([[LOGIN_COOKIE, loginCookie(r) as string]]) });
+      const req = request({ cookies: new Map([[LOGIN, loginCookie(r) as string]]) });
       expect((await p.currentUser(req))?.user).toBe(a.user);
       await disableLocalUser(accounts, { name: a.name });
       expect(await p.currentUser(req)).toBeUndefined();
@@ -1417,7 +1466,7 @@ describe("a user session issued by the local accounts", () => {
         password: PASSWORD,
       });
       const who = await p.currentUser(
-        request({ cookies: new Map([[LOGIN_COOKIE, loginCookie(r) as string]]) }),
+        request({ cookies: new Map([[LOGIN, loginCookie(r) as string]]) }),
       );
       const grant = await sessionGrant(a, who?.session as string);
       const token = await issue(a.user, who?.session as string, p, grant);
