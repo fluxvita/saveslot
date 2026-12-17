@@ -455,6 +455,16 @@ function providerUrl(text: string): string {
   return u.toString().replace(/\/+$/, "");
 }
 
+/** A provider's internal address as `providerUrl` takes it, or why it is not one. */
+export function providerUrlOf(text: string): { url: string } | { problem: string } {
+  try {
+    return { url: providerUrl(text) };
+  } catch (e) {
+    if (e instanceof Bad) return { problem: e.message };
+    throw e;
+  }
+}
+
 const IDENTITY_VARIABLES = [
   "SAVESLOT_IDENTITY_ISSUER",
   "SAVESLOT_IDENTITY_LOGIN_URL",

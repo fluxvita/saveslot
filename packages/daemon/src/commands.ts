@@ -72,7 +72,9 @@ import { nodeOptions } from "./low-memory.ts";
 import { daemonVersion, main } from "./main.ts";
 import { runBridge } from "./mcp-bridge.ts";
 import { CLOCK_BEHIND_MS, clockBehind, looksSynced, withSession } from "./probes.ts";
+import { providerUrlOf } from "./server-config.ts";
 import {
+  type EvalLinked,
   evalClockStart,
   lastFailureFile,
   lockDir,
@@ -276,6 +278,8 @@ export async function start(
     readonly onStarted?: () => void;
     /** `--eval-clock`: the test clock's starting moment, passed on to the service (evaluations). */
     readonly evalClock?: string;
+    /** `--eval-linked-provider` and `--eval-linked-key-file`, passed on likewise (evaluations). */
+    readonly evalLinked?: EvalLinked;
     /** `--no-upgrade-backup`: this start does not back up the store before upgrading its format. */
     readonly noUpgradeBackup?: boolean;
     /**
@@ -302,11 +306,16 @@ export async function start(
 
 /**
  * The arguments `start` gives the service it spawns: the home, its log, and the options of this
- * start that are not in config.toml (`--eval-clock`, `--no-upgrade-backup`).
+ * start that are not in config.toml (`--eval-clock`, `--eval-linked-provider` and
+ * `--eval-linked-key-file`, `--no-upgrade-backup`).
  */
 export function serviceArgs(
   home: string,
-  o: { readonly evalClock?: string; readonly noUpgradeBackup?: boolean },
+  o: {
+    readonly evalClock?: string;
+    readonly evalLinked?: EvalLinked;
+    readonly noUpgradeBackup?: boolean;
+  },
 ): string[] {
   return [
     "--home",
@@ -314,8 +323,16 @@ export function serviceArgs(
     "--log",
     logFile(home),
     ...(o.evalClock !== undefined ? ["--eval-clock", o.evalClock] : []),
+    ...evalLinkedArgs(o.evalLinked),
     ...(o.noUpgradeBackup === true ? ["--no-upgrade-backup"] : []),
   ];
+}
+
+/** The arguments that give the service an evaluation run's provider of linked tables. */
+function evalLinkedArgs(at: EvalLinked | undefined): string[] {
+  return at === undefined
+    ? []
+    : ["--eval-linked-provider", at.url, "--eval-linked-key-file", at.keyFile];
 }
 
 /** A stable code for what went wrong: a home's, a file system's, or `internal`; never a path. */
@@ -338,6 +355,7 @@ async function startService(
     readonly stop?: AbortSignal;
     readonly onStarted?: () => void;
     readonly evalClock?: string;
+    readonly evalLinked?: EvalLinked;
     readonly noUpgradeBackup?: boolean;
     readonly untilUpgrading?: boolean;
   },
@@ -726,6 +744,8 @@ export async function serviceCommand(
           ? {
               foreground: { type: "boolean" },
               "eval-clock": { type: "string" },
+              "eval-linked-provider": { type: "string" },
+              "eval-linked-key-file": { type: "string" },
               "no-upgrade-backup": { type: "boolean" },
             }
           : {}),
@@ -772,12 +792,41 @@ export async function serviceCommand(
         io.err(TEXTS.usage("--eval-clock needs an RFC 3339 moment with its offset"));
         return 2;
       }
+      // An evaluation run's provider of linked tables (02-architecture §11): both options, with
+      // the test clock, the address as the server takes one; the key file is read as the
+      // service starts.
+      const provider = values["eval-linked-provider"];
+      const keyFile = values["eval-linked-key-file"];
+      let evalLinked: EvalLinked | undefined;
+      if (typeof provider === "string" || typeof keyFile === "string") {
+        if (typeof provider !== "string" || typeof keyFile !== "string" || keyFile === "") {
+          io.err(TEXTS.usage("--eval-linked-provider and --eval-linked-key-file go together"));
+          return 2;
+        }
+        if (typeof evalClock !== "string") {
+          io.err(TEXTS.usage("--eval-linked-provider is for an evaluation run: give --eval-clock"));
+          return 2;
+        }
+        const url = providerUrlOf(provider);
+        if (!("url" in url)) {
+          io.err(TEXTS.usage(`--eval-linked-provider: ${url.problem}`));
+          return 2;
+        }
+        evalLinked = { url: url.url, keyFile: resolve(keyFile) };
+      }
       const clock = typeof evalClock === "string" ? ["--eval-clock", evalClock] : [];
       const noBackup = values["no-upgrade-backup"] === true;
       return values["foreground"] === true
-        ? main(["--home", home, ...clock, ...(noBackup ? ["--no-upgrade-backup"] : [])])
+        ? main([
+            "--home",
+            home,
+            ...clock,
+            ...evalLinkedArgs(evalLinked),
+            ...(noBackup ? ["--no-upgrade-backup"] : []),
+          ])
         : start(home, io, {
             ...(typeof evalClock === "string" ? { evalClock } : {}),
+            ...(evalLinked !== undefined ? { evalLinked } : {}),
             ...(noBackup ? { noUpgradeBackup: true } : {}),
           });
     }
