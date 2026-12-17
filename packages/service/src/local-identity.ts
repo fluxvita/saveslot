@@ -65,7 +65,10 @@ import {
 import { voidLoginGrants } from "./oauth-store.ts";
 import { type ControlDb, isInstant } from "./server-control-plane.ts";
 
-/** The login state's cookie. */
+/**
+ * The login state's cookie: `__Host-` when the service is on HTTPS (05 «`POST /account/login`»), so
+ * that a sibling host under the same registrable domain cannot plant or shadow it.
+ */
 export const LOGIN_COOKIE = "saveslot_login";
 /** The cookie a login form's token is bound to: `__Host-` when the service is on HTTPS. */
 export const FORM_COOKIE = "saveslot_login_form";
@@ -114,6 +117,7 @@ export class LocalIdentity implements IdentityProvider {
   readonly #loginMs: number;
   readonly #origin: string;
   readonly #secure: boolean;
+  readonly #loginCookie: string;
   readonly #formCookie: string;
   /** What form tokens are made with: derived from the handle key file, by key ID. */
   readonly #formKeys: DerivedKeys;
@@ -128,7 +132,7 @@ export class LocalIdentity implements IdentityProvider {
     /**
      * The service's public origin (`https://host[:port]`, `http://` on loopback only), taken in its
      * normal form (no trailing `/`, no default port): a post from another is refused; on HTTPS,
-     * cookies are `Secure` and the form cookie `__Host-`.
+     * cookies are `Secure` and the login and form cookies `__Host-`.
      */
     readonly origin: string;
     /** The form tokens' keys: the handle keys' `derive(LOGIN_FORM_PURPOSE)`. */
@@ -144,6 +148,7 @@ export class LocalIdentity implements IdentityProvider {
     this.#loginMs = o.loginMs;
     this.#origin = new URL(o.origin).origin;
     this.#secure = this.#origin.startsWith("https://");
+    this.#loginCookie = this.#secure ? `__Host-${LOGIN_COOKIE}` : LOGIN_COOKIE;
     this.#formCookie = this.#secure ? `__Host-${FORM_COOKIE}` : FORM_COOKIE;
     this.#now = o.now ?? Date.now;
     if (!o.formKeys.byId.has(o.formKeys.current)) {
@@ -153,7 +158,9 @@ export class LocalIdentity implements IdentityProvider {
   }
 
   async currentUser(req: IdentityRequest): Promise<CurrentUser | undefined> {
-    const cookie = req.cookies.get(LOGIN_COOKIE);
+    // On HTTPS only the `__Host-` name: one without the prefix, set before it or by a sibling host,
+    // is no login (05 «`POST /account/login`»: a browser logged in before it logs in once more).
+    const cookie = req.cookies.get(this.#loginCookie);
     if (cookie === undefined) return undefined;
     const r = await this.#db.read((tx) =>
       tx.query<{ id: string; user_id: string; name: string; expires_at: string }>(
@@ -329,13 +336,21 @@ export class LocalIdentity implements IdentityProvider {
     return {
       kind: "redirect",
       location: to,
-      cookies: [this.#cookie(cookie, Math.floor(this.#loginMs / 1000))],
+      cookies: [this.#cookie(cookie, Math.floor(this.#loginMs / 1000)), ...this.#unprefixedGone()],
     };
   }
 
   async endLogin(req: IdentityRequest): Promise<readonly SetCookie[]> {
-    const cookie = req.cookies.get(LOGIN_COOKIE);
-    if (cookie !== undefined) {
+    // The login the cookie names is ended; on HTTPS, also one a browser holds under the name
+    // without the prefix from before it: never taken as a login (`currentUser`), yet a logout
+    // from such a browser ends it here rather than when it expires.
+    const cookies = new Set(
+      [
+        req.cookies.get(this.#loginCookie),
+        this.#secure ? req.cookies.get(LOGIN_COOKIE) : undefined,
+      ].filter((c): c is string => c !== undefined),
+    );
+    for (const cookie of cookies) {
       const at = new Date(this.#now()).toISOString();
       await this.#db.write(async (tx) => {
         const l = await tx.query<{ id: string; user_id: string }>(
@@ -350,7 +365,7 @@ export class LocalIdentity implements IdentityProvider {
         await voidLoginGrants(tx, login.user_id as UserId, { login: login.id }, at);
       });
     }
-    return [this.#cookie("", 0)];
+    return [this.#cookie("", 0), ...this.#unprefixedGone()];
   }
 
   async endLoginById(user: UserId, login: string, now: string): Promise<void> {
@@ -410,7 +425,17 @@ export class LocalIdentity implements IdentityProvider {
   }
 
   #cookie(value: string, maxAgeSeconds: number): SetCookie {
-    return { name: LOGIN_COOKIE, value, maxAgeSeconds, path: "/", secure: this.#secure };
+    return { name: this.#loginCookie, value, maxAgeSeconds, path: "/", secure: this.#secure };
+  }
+
+  /**
+   * On HTTPS, the login cookie without the prefix cleared: one a browser kept from before the
+   * prefix, no longer read, goes when it next logs in or out.
+   */
+  #unprefixedGone(): readonly SetCookie[] {
+    return this.#secure
+      ? [{ name: LOGIN_COOKIE, value: "", maxAgeSeconds: 0, path: "/", secure: true }]
+      : [];
   }
 
   #bad(): IdentityResponse {

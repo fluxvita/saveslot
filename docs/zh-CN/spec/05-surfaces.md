@@ -1218,7 +1218,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | 端点 | 用途 |
 |---|---|
 | `GET /account/login?return_to=…` | 登录表单。`return_to` 不合 architecture §12 的规则时报 400 |
-| `POST /account/login` | 表单字段 `form_token`、`return_to`、`name`、`password`。成功：设登录态的 cookie，跳回 `return_to`。登录态的 cookie 名带 `__Host-` 前缀（`Secure`、`Path=/`、不设 `Domain`；对外地址是回环 `http` 时不带前缀），外部登录的登录回调设的登录态 cookie 同此：查看界面与服务常是同一注册域下的兄弟主机，前缀让兄弟主机塞不进、盖不住它（[`13-web-viewer/01-origins.md`](13-web-viewer/01-origins.md) §1）。改用这个名字的版本升级之后，浏览器里原有的登录要重新登录一次，命令行的登录不受影响 |
+| `POST /account/login` | 表单字段 `form_token`、`return_to`、`name`、`password`。成功：设登录态的 cookie，跳回 `return_to`。登录态的 cookie 名带 `__Host-` 前缀（`Secure`、`Path=/`、不设 `Domain`；对外地址是回环 `http` 时不带前缀），外部登录的登录回调设的登录态 cookie 同此：查看界面与服务常是同一注册域下的兄弟主机，前缀让兄弟主机塞不进、盖不住它（[`13-web-viewer/01-origins.md`](13-web-viewer/01-origins.md) §1）。改用这个名字的版本升级之后，浏览器里原有的登录要重新登录一次：不带前缀的名字不再读取，下次登录或退出时清掉；命令行的登录不受影响 |
 | `POST /account/logout` | 结束这个浏览器的登录态，清掉它的 cookie，回到登录表单；同时作废这次登录签发的用户会话、未兑换的授权码与未取走的设备码（上面「退出登录」） |
 
 - **表单令牌绑在浏览器上**：显示表单时同时设一个只用于这一步的 cookie（`SameSite=Strict`；对外地址是 HTTPS 时带 `__Host-` 前缀），令牌在有效期内（30 分钟）、只和这个 cookie 一起有效。别人替自己取来的令牌，拿到另一个浏览器里提交无效，不能把那个浏览器登进别人的账户。令牌是到期时刻、密钥标识，与这个 cookie、到期时刻的 HMAC；密钥由句柄签名密钥文件派生（02-architecture §5「控制面存储」），各进程相同，不占内存：一个进程发出的表单另一个进程收得下，重启也不过期；密钥文件换掉之后，换之前发出、而新文件里已经没有那把密钥的表单失效。令牌缺失、过期或与 cookie 对不上，都报 400，重新给一张表单。

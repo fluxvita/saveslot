@@ -825,6 +825,59 @@ describe("the web viewer's routes, server mode", () => {
       ).toBe(421);
       for (const path of ["/health", "/ready"])
         expect((await send(s, { path, host: "elsewhere.example" })).status, path).toBe(200);
+      // An absolute-form target names its host in its authority, which wins over `Host` (RFC 9112
+      // §3.2.2): the target's host is the one compared, whatever `Host` says.
+      const target = (t: string, host: string) =>
+        raw(s, `GET ${t} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
+      expect(await target("https://elsewhere.example/web/session", VIEWER_HOST)).toBe(421);
+      expect(await target("https://elsewhere.example/", SERVICE_HOST)).toBe(421);
+      expect(await target(`https://${VIEWER_HOST}/web/session`, "elsewhere.example")).toBe(
+        await raw(
+          s,
+          `GET /web/session HTTP/1.1\r\nHost: ${VIEWER_HOST}\r\nConnection: close\r\n\r\n`,
+        ),
+      );
+      expect(await target(`https://${VIEWER_HOST}/web/session`, "elsewhere.example")).not.toBe(421);
+      // The authority compared as written, as `Host` is: a port the origin does not use is
+      // another host, even the target scheme's own default.
+      expect(await target(`http://${VIEWER_HOST}:80/web/session`, VIEWER_HOST)).toBe(421);
+      // A target this service cannot be the origin of: 400, whatever `Host` says, never a 500.
+      for (const t of [
+        `ftp://${VIEWER_HOST}/web/session`,
+        `https://user@${VIEWER_HOST}/web/session`,
+        `https://user:pw@${SERVICE_HOST}/`,
+        // Empty user information, which a URL parser drops.
+        `https://@${VIEWER_HOST}/web/session`,
+        // An empty authority, whose path a URL parser would read as a host.
+        `https:///${VIEWER_HOST}/web/session`,
+        `http:////${SERVICE_HOST}/`,
+        // No URL at all.
+        `https://${VIEWER_HOST}:65536/web/session`,
+      ])
+        expect(await target(t, VIEWER_HOST), t).toBe(400);
+      for (const path of ["/health", "/ready"])
+        expect(await target(`https:///${VIEWER_HOST}${path}`, VIEWER_HOST), path).toBe(400);
+      // Origin form: a path that begins `//` is a path, which no route has, whatever follows (no
+      // host read from it, no 500 on what would be a bad port).
+      expect(await target(`//${VIEWER_HOST}:99999/web/session`, VIEWER_HOST)).toBe(404);
+      expect(await target("//evil.example/", SERVICE_HOST)).toBe(404);
+      expect(await target(`//${VIEWER_HOST}/web/session`, VIEWER_HOST)).toBe(404);
+      // Paths whose tail a handler would match if it read the target again by itself: each is
+      // still not found, never `/mcp`, `/v1/…` or `/oauth/…` (and the checks only those paths get).
+      for (const t of [
+        "//evil.example/mcp",
+        "//evil.example/v1/slots",
+        "//evil.example/oauth/authorize",
+      ])
+        expect(await target(t, SERVICE_HOST), t).toBe(404);
+      // Asterisk form, only for OPTIONS.
+      expect(await target("*", SERVICE_HOST)).toBe(400);
+      expect(
+        await raw(s, `OPTIONS * HTTP/1.1\r\nHost: ${SERVICE_HOST}\r\nConnection: close\r\n\r\n`),
+      ).not.toBe(400);
+      // The probes answer whatever host the target names.
+      for (const path of ["/health", "/ready"])
+        expect(await target(`https://elsewhere.example${path}`, VIEWER_HOST), path).toBe(200);
       // X-Forwarded-Host names the other origin: not read.
       const forged = await send(s, {
         path: "/web/session",
