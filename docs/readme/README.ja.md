@@ -91,6 +91,21 @@ SaveSlot は既製のスキーマとワークフローを備えたオープン�
 
 シナリオ一覧は [saveslot.ai](https://saveslot.ai) または [`packages/skills/README.md`](../../packages/skills/README.md) をご覧ください。
 
+## アーキテクチャ概要
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/readme-architecture-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../assets/readme-architecture-light.svg">
+  <img alt="saveslot architecture overview: AI agents, connectors, and CLI connect to the deterministic saveslot kernel (write gatekeeper, append-only log, restricted SQL and derived engine), backed by PGlite or PostgreSQL, live Artifacts, and portable log export" src="../assets/readme-architecture-light.svg" width="100%">
+</picture>
+
+- **単一の追記専用ログが唯一の真実。** すべての書き込みに原典の引用・業務タイムライン・主体を記録し、現在テーブル・履歴・派生集計はログから決定論的に再構築されます。
+- **既定で安全なマルチエージェント並行書き込み。** 重ならない変更は自動マージされ、競合や影響の大きい更新は黙って上書きせず永続キューと確認ゲートで一時停止します。
+- **決定論的 SQL、カーネル内はモデル呼び出しゼロ。** ホワイトリスト SQL コンパイラが型と物理単位を検証し、同一トランザクションで派生テーブルを更新、バージョン付きスキーマ進化とライブ読み取り専用ビュー（Artifacts）を支えます。
+- **検証可能なプライバシー消去をローカルでもサーバーでも同じエンジンで。** 不変イベントヘッダで監査チェーンを保ちながら機密コンテンツブロックを物理消去・リプレイでき、ローカルでは組み込み PGlite、サーバーモードでは PostgreSQL で動作します。
+
+レイヤー構造、カーネル不変条件（K1–K14）、ストレージ構成の詳細は [`docs/spec/02-architecture.md`](../spec/02-architecture.md) を参照してください。
+
 ## RAG や `MEMORY.md` との使い分け
 
 saveslot はベクトル記憶やテキストメモを置き換えるのではなく補完します。曖昧な想起には RAG を使い、正確な集計・エージェント間共有・監査可能性が要る構造化事実には saveslot を使います。
