@@ -171,7 +171,7 @@ A successful save may carry them; they do not stop the save. They are added to t
 
 ## 7. Version evolution
 
-- `spec_version` has only `1` for now. **Changes are additive only**: adding optional keys, block types and enumeration values does not raise `spec_version`; a renderer that meets an unrecognized block type shows "This block needs an update" and renders the rest as usual.
+- `spec_version` has only `1` for now. **Changes are additive only**: adding optional keys, block types and enumeration values does not raise `spec_version`; a renderer that meets an unrecognized block type preserves its `width`, `title` and `note`, shows "Update required (unknown block: `<type>`)" in its body, and renders the rest as usual.
 - Only an incompatible change (changing the meaning of a key, removing a key) raises `spec_version`; the server then accepts both the old and the new version, and saved revisions are not rewritten.
 - **An old process meeting a new form**: in server mode, processes of several versions may run at the same time. When a process finds, in a stored Spec, a block type, key or kind of parameter it does not know (saved by a newer version), it answers `update`, `restore`, `get` with an evaluation, `evaluate` and `health` on this Artifact with `unavailable` (`outdated`), not a validation error: the Spec is not wrong, this process is old.
 - When several slots can be referenced later: an optional table of slot aliases is added at the top level and an optional `slot` in `QueryDecl`; when it is not written, it still means the only referenced slot. This is additive and does not raise the version.
