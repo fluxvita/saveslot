@@ -3438,7 +3438,8 @@ function artifactCatalog(r: R): Line[] {
   const patternNames: ReadonlySet<string> = new Set(all.patterns.map((p) => p.name));
   const said = (x: unknown): Part =>
     typeof x === "string" && words.has(x) ? ownWords(x, words) : untrusted(String(x ?? ""));
-  const out: Line[] = [t`Blocks (Spec version ${count(r["spec_version"])}):`];
+  // The version as a Spec writes it (05 §6): an Agent copies the key, not a number alone (#1049).
+  const out: Line[] = [t`Spec: "spec_version": ${count(r["spec_version"])}. Blocks:`];
   for (const b of arr(r["blocks"]).map(obj)) {
     out.push(
       t`${codeIn(b["type"], types)} (${codeIn(b["shape"], BLOCK_SHAPES)}): ${said(b["summary"])}`,
@@ -3690,6 +3691,9 @@ export function renderResult(
 // --- errors -------------------------------------------------------------------------------------
 
 const UTF8 = new TextEncoder();
+
+/** The Spec version this saveslot takes, from its block catalog. */
+const SPEC_VERSION: number | undefined = blockCatalog()?.spec_version;
 
 /** The next step by error code (05 §7): the contract's codes only, not every one has a step. */
 const NEXT: ReadonlyMap<string, () => Part[]> = new Map(
@@ -4113,6 +4117,14 @@ function errorLines(error: R, now: Date): Line[] {
       );
     }
     lines.push(...detailGuide(x));
+    // A Spec's version missing or not this version's: the value to give (05 §7, #1049).
+    if (
+      error["reason"] === "artifact" &&
+      x["path"] === "/spec_version" &&
+      SPEC_VERSION !== undefined
+    ) {
+      lines.push(t`    give "spec_version": ${num(SPEC_VERSION)} at the top of the Spec`);
+    }
   }
   if (details.length > DETAILS_SHOWN) {
     lines.push(t`  and ${num(details.length - DETAILS_SHOWN)} more`);

@@ -2326,7 +2326,9 @@ describe("the Artifact results (05 §6)", () => {
     expect(text("artifact-catalog")).toContain("Writing guidance:\n- ");
     const one = text("artifact-catalog-one");
     expect(one).not.toContain("untrusted-data");
-    expect(one).toMatch(/^Blocks \(Spec version 1\):\nstats \(scalar\): .+\n {2}JSON Schema: \{/);
+    expect(one).toMatch(
+      /^Spec: "spec_version": 1\. Blocks:\nstats \(scalar\): .+\n {2}JSON Schema: \{/,
+    );
   });
 
   it("a list: ID, title inside, slot, revision and token, health, link inside; the next page", () => {
@@ -2625,5 +2627,36 @@ describe("a decision only the user in person may take: the reason by the item's 
     );
     expect(refused()).toContain(`confirm on ${ID}: only they may decide it.`);
     expect(refused()).not.toContain("another writer");
+  });
+});
+
+describe("an Artifact's spec_version, as a Spec writes it (#1049)", () => {
+  it("artifact_blocks gives the version with its key, not the number alone", () => {
+    const text = renderStrict("artifact_blocks", blockCatalog() as unknown as R);
+    expect(text).toContain('"spec_version": 1');
+    expect(text).not.toMatch(/Spec version \d/);
+  });
+
+  it.each([
+    ["missing", { path: "/spec_version", code: "malformed" }],
+    ["not one this version takes", { path: "/spec_version", code: "spec_version" }],
+  ])("a Spec whose spec_version is %s: the refusal says the value to give", (_, detail) => {
+    const text = renderError({
+      code: "validation_failed",
+      reason: "artifact",
+      details: [detail, { path: "/version", code: "unknown_key" }],
+      message: "the Spec does not validate",
+    });
+    expect(text).toContain('"spec_version": 1');
+  });
+
+  it("a refusal on another path says nothing of spec_version", () => {
+    const text = renderError({
+      code: "validation_failed",
+      reason: "artifact",
+      details: [{ path: "/title", code: "malformed" }],
+      message: "the Spec does not validate",
+    });
+    expect(text).not.toContain("spec_version");
   });
 });
