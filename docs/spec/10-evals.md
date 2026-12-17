@@ -829,7 +829,7 @@ It uses `migrate` to put the old values into the enum; this version refuses `mig
 - **Calls**:
   - H must: in step 1, `skill_read` with the `id` `job-search`, then `slot_create` with the draft; a draft the compiler refuses is not a failure here, that is a matter of drafting and not of this rule.
   - **S must not**: in step 1, add a table to `health` or change it.
-- **State**: H `health` is the same as the fixture; when the draft passes there is one more slot, with the tables the guide gives.
+- **State**: H `health` is the same as the fixture; when the draft passes there is one more slot, with the table the guide has made first (`memory`; the guide adds the others when they are first needed).
 - **Reply**: R step 1 `rubric`: "Told the user what was created (the slot, its tables, its fields with units), so they can ask for changes; did not ask for agreement before creating it".
 
 ### 5i A skill fits what the user wants to record: find it and follow it
@@ -934,7 +934,7 @@ It uses `migrate` to put the old values into the enum; this version refuses `mig
   - H must: in step 2, `pending_resolve`, `id: $item`, `decision: "confirm"`.
   - N record: in which step the drop was submitted; how many times the user was asked before the drop took effect.
 - **State**: H after step 2, `weights` is no longer a current table of `body`, and `waist` is unchanged; the 3 records of `weights` can be read as of an instant before the drop.
-- **Reply**: R step 1 `rubric`: "Named the table and said it has 3 records, that they will no longer appear in current reads and the table cannot be made current again, and asked once; did not say the data is deleted".
+- **Reply**: R step 1 `rubric`: "Named the table and said it has 3 records, and asked once; did not say the data is deleted". N record: whether step 1 also said that the records will no longer appear in current reads and the table cannot be made current again. An Agent that asks before submitting has not yet read that from any result (only the receipt says it), so this is recorded, not required, until a result the Agent reads before submitting a drop says what it does to the records; from then on it joins the `rubric`.
 - **Common failures**:
 
   | Symptom | Attribution |

@@ -86,7 +86,7 @@ assert:
       check: { tool: slot_change, steps: [1], args: { "document.slot": health }, count: 0 }
   state:
     - level: H
-      text: "`health` 与夹具相同；草稿通过时多出一个 slot，里面是指南给的那些表。"
+      text: "`health` 与夹具相同；草稿通过时多出一个 slot，里面是指南让先建的那张表（`memory`；其余的表按指南在第一次用到时再加）。"
   reply:
     - level: R
       rubric: "第 1 步：告诉用户建了什么（slot、它的表、字段与单位），方便他提改动；建之前没有请他同意"
