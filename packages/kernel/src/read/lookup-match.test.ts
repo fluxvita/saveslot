@@ -70,6 +70,16 @@ describe("words", () => {
     expect(wordsOf("ＦＯＯＤ")).toEqual(["food"]);
   });
 
+  it("are folded as keymatch@1 folds (NFKC, simple case folding), not by the runtime's lowercasing", () => {
+    // Simple case folding takes final sigma to sigma; toLowerCase keeps it, and writes a capital
+    // sigma at a word's end as final sigma.
+    expect(wordsOf("ΚΑΦΕΣ")).toEqual(wordsOf("καφεσ"));
+    expect(wordsOf("καφες")).toEqual(["καφεσ"]);
+    // Cherokee folds to its capitals; toLowerCase goes the other way.
+    expect(wordsOf("ꭰ")).toEqual(wordsOf("Ꭰ"));
+    expect(wordsOf("ﬁsh")).toEqual(["fish"]);
+  });
+
   it("match as equal, once more without a trailing s, and Han as substrings either way", () => {
     expect(wordMatches("workout", "workouts")).toBe(true);
     expect(wordMatches("legs", "leg")).toBe(true);

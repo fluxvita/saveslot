@@ -1,0 +1,86 @@
+// `lookup`'s conditions (04-contract §10 `lookup` «对词只用 schema 里已有的三样»): at most one per word. A word that matched
+// values of one field of the table answered from gives that field's `IN`; one that matched values
+// of two or more of its fields, or also its name or an alias, gives none and still answers. Values
+// of one field from different words share one `IN`; different fields are each a condition.
+// Fictional tables.
+
+import type { CompiledTable } from "@fluxvita/saveslot-contract-core";
+import { describe, expect, it } from "vitest";
+import { conditionsOf } from "./lookup.ts";
+import { type MatchTable, match } from "./lookup-match.ts";
+
+const enumField = (id: string, name: string, values: string[]) => ({
+  id,
+  name,
+  type: "enum",
+  values,
+  description: name,
+});
+
+function table(name: string, fields: ReturnType<typeof enumField>[], aliases?: string[]) {
+  return {
+    id: `t_${name}`,
+    name,
+    kind: "base",
+    description: `the ${name}`,
+    physical: { table: `t_${name}_v1` },
+    time: { type: "none" },
+    fields,
+    ...(aliases !== undefined ? { aliases } : {}),
+  } as unknown as CompiledTable;
+}
+
+const expenses = table("expenses", [
+  enumField("f1", "category", ["food", "transport", "rent"]),
+  enumField("f2", "paid_by", ["card", "cash"]),
+]);
+// "train" is a value of two fields of one table.
+const trips = table("trips", [
+  enumField("f1", "mode", ["train", "bus"]),
+  enumField("f2", "topic", ["train", "rest"]),
+]);
+// "rent" is the table's alias and a value of its field.
+const housing = table("housing", [enumField("f1", "kind", ["rent", "repairs"])], ["rent"]);
+
+const conditions = (about: string, tables: MatchTable[]) => {
+  const m = match(about, tables);
+  if (m.status !== "answered") throw new Error(`${about}: ${m.status}`);
+  return Object.fromEntries([...conditionsOf(m.best.matched)].map(([f, vs]) => [f, [...vs]]));
+};
+
+describe("conditions, at most one per word", () => {
+  it("a word on values of one field: that field takes them", () => {
+    expect(conditions("food", [{ slot: "ledger", table: expenses }])).toEqual({ f1: ["food"] });
+  });
+
+  it("different words on one field share one IN", () => {
+    expect(conditions("food rent", [{ slot: "ledger", table: expenses }])).toEqual({
+      f1: ["food", "rent"],
+    });
+  });
+
+  it("different fields: one condition each", () => {
+    expect(conditions("food cash", [{ slot: "ledger", table: expenses }])).toEqual({
+      f1: ["food"],
+      f2: ["cash"],
+    });
+  });
+
+  it("a word on values of two fields gives none, and still answers", () => {
+    expect(conditions("train", [{ slot: "travel", table: trips }])).toEqual({});
+    // Another word on one of those fields still gives its condition.
+    expect(conditions("train bus", [{ slot: "travel", table: trips }])).toEqual({ f1: ["bus"] });
+  });
+
+  it("a word that also matched the table's alias gives none, and still answers", () => {
+    expect(conditions("rent", [{ slot: "home", table: housing }])).toEqual({});
+    expect(conditions("rent repairs", [{ slot: "home", table: housing }])).toEqual({
+      f1: ["repairs"],
+    });
+  });
+
+  it("a word that also matched the table's name gives none", () => {
+    const named = table("food", [enumField("f1", "meal", ["food", "snack"])]);
+    expect(conditions("food", [{ slot: "diet", table: named }])).toEqual({});
+  });
+});

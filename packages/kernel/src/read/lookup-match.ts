@@ -7,6 +7,7 @@
 // `enum` value of it, and an answer is given only when exactly one such table scores highest.
 
 import type { CompiledTable } from "@fluxvita/saveslot-contract-core";
+import { foldCase } from "../request/index.ts";
 
 /** What a word matched (04-contract-types §4.10 `LookupMatched`), by IDs inside the kernel. */
 export interface WordMatch {
@@ -56,16 +57,14 @@ const CJK_RUN =
 const CJK = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 
 /**
- * The words of a text: NFKC, case folded, split at anything that is not a letter or a digit (an
- * underscore too, so names split at underscores), and a run of Han, kana or Hangul apart from
- * what is around it.
+ * The words of a text: folded by steps ① and ② of `keymatch@1` (NFKC, then simple case folding,
+ * on its fixed Unicode version, not the runtime's), split at anything that is not a letter or a
+ * digit (an underscore too, so names split at underscores), and a run of Han, kana or Hangul apart
+ * from what is around it.
  */
 export function wordsOf(text: string): string[] {
   const out: string[] = [];
-  for (const part of text
-    .normalize("NFKC")
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)) {
+  for (const part of foldCase(text).split(/[^\p{L}\p{N}]+/u)) {
     if (part === "") continue;
     for (const m of part.matchAll(CJK_RUN)) out.push(m[0]);
   }
@@ -82,7 +81,7 @@ export function termsOf(text: string): { readonly word: string; readonly term: s
   for (const part of text.split(/[^\p{L}\p{N}]+/u)) {
     if (part === "") continue;
     for (const m of part.matchAll(CJK_RUN)) {
-      const word = m[0].normalize("NFKC").toLowerCase();
+      const word = foldCase(m[0]);
       if (!out.has(word)) out.set(word, m[0]);
     }
   }

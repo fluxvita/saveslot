@@ -419,6 +419,32 @@ function statements(p: Plan, groupable: boolean) {
   return { summary: { text: summaryText, s: summary }, groups, rows, agg };
 }
 
+/**
+ * The conditions of the matched values, by field ID, at most one per word (04-contract §10 `lookup`
+ * «对词只用 schema 里已有的三样»): a word that matched values of one field only gives that field's values; a word that
+ * matched values of two or more fields, or that also matched the table's name or an alias of it,
+ * gives none (it still scored and qualified the table). Values of one field from different words
+ * make one `IN`.
+ */
+export function conditionsOf(matched: readonly WordMatch[]): Map<string, Set<string>> {
+  const byTerm = new Map<string, WordMatch[]>();
+  for (const x of matched) byTerm.set(x.term, [...(byTerm.get(x.term) ?? []), x]);
+  const out = new Map<string, Set<string>>();
+  for (const ms of byTerm.values()) {
+    if (ms.some((x) => x.kind === "table" || x.kind === "table_alias")) continue;
+    const values = ms.filter(
+      (x): x is WordMatch & { field: string; value: string } =>
+        x.kind === "enum_value" && x.field !== undefined && x.value !== undefined,
+    );
+    const [first] = values;
+    if (first === undefined || values.some((x) => x.field !== first.field)) continue;
+    const set = out.get(first.field) ?? new Set<string>();
+    for (const x of values) set.add(x.value);
+    out.set(first.field, set);
+  }
+  return out;
+}
+
 /** The latest first; ties by the row's or entity's ID (04-contract §10 `lookup` «答案»). */
 function orderOf(t: CompiledTable): string {
   if (t.kind === "derived") {
@@ -428,7 +454,9 @@ function orderOf(t: CompiledTable): string {
   }
   if (t.time.type === "state") return "valid_from DESC, entity_id";
   const ef = eventField(t);
-  // A linked table's rows have no IDs (11-restricted-sql «系统列»): by its time, else as given.
+  // A linked table's rows have no IDs (11-restricted-sql «系统列»), and the provider's order has no
+  // column: by its occurrence time descending, else by its first field ascending (the first
+  // column, the rows statement selecting every field in schema order); ties in no defined order.
   if (t.kind === "linked") return ef !== undefined ? `${ident(ef.name)} DESC` : "1";
   if (ef !== undefined) return `${ident(ef.name)} DESC, row_id`;
   // A timeless table: its rows' IDs are given in the order they were made.
@@ -549,11 +577,7 @@ async function planOf(tx: ReadTx, input: LookupInput): Promise<LookupOutput | Pl
       .filter((x) => x.kind === "field" || x.kind === "field_alias")
       .map((x) => x.field),
   );
-  const valuesOf = new Map<string, Set<string>>();
-  for (const x of chosen.matched) {
-    if (x.kind !== "enum_value" || x.field === undefined || x.value === undefined) continue;
-    valuesOf.set(x.field, (valuesOf.get(x.field) ?? new Set()).add(x.value));
-  }
+  const valuesOf = conditionsOf(chosen.matched);
   const filters = t.fields.flatMap((f) => {
     const vs = valuesOf.get(f.id);
     if (vs === undefined) return [];
