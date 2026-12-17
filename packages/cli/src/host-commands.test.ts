@@ -6,8 +6,10 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -192,13 +194,46 @@ describe("skill", () => {
     const user = temp();
     const body = await cli(["skill"], { user });
     expect(body.code).toBe(0);
-    expect(body.out).toBe(readFileSync(join(SOURCE, "SKILL.md"), "utf8"));
+    // Between the first and the end line (06 §3.5); the files carry neither.
+    expect(body.out).toBe(
+      `${TEXTS.agentOutStart("skill", "0.5.0")}\n\n${readFileSync(join(SOURCE, "SKILL.md"), "utf8")}\n[saveslot:end] skill 0.5.0\n`,
+    );
+    expect(JSON.parse((await cli(["skill", "--json"], { user })).out).skill).toBe(
+      readFileSync(join(SOURCE, "SKILL.md"), "utf8"),
+    );
     const path = await cli(["skill", "--path"], { user });
     expect(path.out).toBe(`${SOURCE}\n`);
     const none = await cli(["skill"], { user, skill: false });
     expect(none.code).toBe(1);
     expect(none.err).toContain(TEXTS.skillMissing);
     expect((await cli(["skill", "claude-code"], { user })).code).toBe(2);
+  });
+
+  it("--out: the files skill install installs, without the manifest, only into an empty directory", async () => {
+    const user = temp();
+    const out = join(user, "build", "skill");
+    const r = await cli(["skill", "--out", out, "--host", "codex"], { user });
+    expect([r.code, r.out]).toEqual([0, `${TEXTS.skillWritten} ${out}\n`]);
+    const installed = await cli(["skill", "install", "codex", "--yes"], { user });
+    expect(installed.code).toBe(0);
+    const dir = join(user, ".codex", "skills", "saveslot");
+    for (const f of readdirSync(out, { recursive: true }) as string[])
+      if (statSync(join(out, f)).isFile())
+        expect(readFileSync(join(out, f), "utf8"), f).toBe(readFileSync(join(dir, f), "utf8"));
+    expect(readdirSync(out)).not.toContain(MANIFEST);
+    expect(readFileSync(join(out, "SKILL.md"), "utf8")).not.toContain("[saveslot:");
+    // Not empty now: nothing written, exit 5; the files stay as they were.
+    writeFileSync(join(out, "SKILL.md"), "mine");
+    const again = await cli(["skill", "--out", out], { user });
+    expect([again.code, again.err]).toEqual([5, `${out}: ${TEXTS.skillOutNotEmpty}\n`]);
+    expect(readFileSync(join(out, "SKILL.md"), "utf8")).toBe("mine");
+    for (const bad of [
+      ["skill", "--host", "codex"],
+      ["skill", "--out", out, "--host", "cursor"],
+      ["skill", "--out", out, "--path"],
+      ["skill", "--out", out, "--host", "codex", "--host", "claude-code"],
+    ])
+      expect((await cli(bad, { user })).code, bad.join(" ")).toBe(2);
   });
 
   it("install: the directory and its files shown, asked, written with a manifest", async () => {

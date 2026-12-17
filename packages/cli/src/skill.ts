@@ -146,6 +146,32 @@ export async function skillFiles(
   return out;
 }
 
+/**
+ * `saveslot skill --out <dir>` (06 §3.5): the files `skill install` installs, without the
+ * manifest, written to `dir`, which must not exist or must be empty; anything else there is left
+ * alone and nothing is written ("not_empty"). The hosts of `SKILL_HOSTS` read the same format and
+ * take the generic rendering, so `--host` selects no layer of its own for them.
+ */
+export async function writeSkillOut(
+  source: string,
+  version: string,
+  dir: string,
+): Promise<readonly string[] | "not_empty"> {
+  try {
+    const st = await lstat(dir);
+    if (!st.isDirectory() || (await readdir(dir)).length > 0) return "not_empty";
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    await mkdir(dir, { recursive: true });
+  }
+  const files = await skillFiles(source, version);
+  for (const [p, content] of files) {
+    await mkdir(dirname(join(dir, p)), { recursive: true });
+    await writeFile(join(dir, p), content, { flag: "wx" });
+  }
+  return [...files.keys()];
+}
+
 /** `SKILL.md` with the installing version in its header, as `metadata.saveslot-version`. */
 export function withVersion(md: string, version: string): string {
   const m = /^---\n([\s\S]*?)\n---\n/.exec(md);
