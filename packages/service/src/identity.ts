@@ -200,7 +200,11 @@ export interface IdentityProvider {
    */
   acceptAssertion?(
     assertion: string,
-    /** Where the request came from: a user first seen this way gets a tenant, counted by source. */
+    /**
+     * Where the request came from. A user first seen this way gets a tenant, counted by the
+     * assertion's `source_address` when it has one (the browser's, signed by the platform), else
+     * by this.
+     */
     remote: string,
   ): Promise<{ user: UserId; session: string; sid: string; iat: number } | undefined>;
   /**
