@@ -38,7 +38,7 @@ import type { ReadEntry, ReadId } from "../audit/index.ts";
 import { fold, get, has, isDenseArray, isObj, keysOf, type Obj } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { draftDocument, ruleTextsOf, slotDocument } from "./documents.ts";
-import { hintsLength, PAGE_HINTS_MAX, type SlotHints, slotHints } from "./hints.ts";
+import { hintStamps, hintsLength, PAGE_HINTS_MAX, type SlotHints, slotHints } from "./hints.ts";
 import { taskOf } from "./history.ts";
 import { digest, pageAfter, positionOf } from "./page.ts";
 import { profileOf, SCALE_BOUNDS, type ScaleBounds, type TableProfile } from "./profile.ts";
@@ -430,14 +430,22 @@ export async function catalogInTx(
     const hints = new Map<VisibleSlot, SlotHints>();
     let hintsOmitted = 0;
     let used = 0;
-    for (const s of shown) {
+    const firstHere = (s: VisibleSlot) => {
       const first = s.tables[0];
-      if (first === undefined || !(bySlot.get(s) ?? []).includes(first)) continue;
+      return first !== undefined && (bySlot.get(s) ?? []).includes(first);
+    };
+    // What each slot's kept hints are keyed by (./hints.ts), read in one statement.
+    const stamps = await hintStamps(
+      tx,
+      shown.filter(firstHere).map((s) => s.slot),
+    );
+    for (const s of shown) {
+      if (!firstHere(s)) continue;
       if (hintsOmitted > 0) {
         hintsOmitted++;
         continue;
       }
-      const h = await slotHints(tx, s, input.now);
+      const h = await slotHints(tx, s, input.now, stamps);
       if (h === undefined) continue;
       if (used + hintsLength(h) > PAGE_HINTS_MAX) {
         hintsOmitted++;

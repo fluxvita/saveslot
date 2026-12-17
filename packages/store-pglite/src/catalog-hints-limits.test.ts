@@ -17,6 +17,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { createSlotEvents, lookupInTx } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { hintsWorkedOut } from "../../kernel/src/read/hints.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 240_000;
@@ -308,6 +309,35 @@ describe("the page's limit", () => {
       const after = order.slice(order.indexOf("cap19"));
       expect(after.every((x) => at(x)?.hints === undefined)).toBe(true);
       expect(page.hints_omitted).toBe(after.length);
+    },
+    T,
+  );
+});
+
+describe("hints kept until the slot is written", () => {
+  const one = async (slot: string) =>
+    ((await catalog(s.store, ctx(), { slot })) as unknown as Listed).slots[0]?.hints;
+
+  it(
+    "a call after one with no write works nothing out again; a write changes its slot's next hints only",
+    async () => {
+      await one("tally");
+      await one("places");
+      const warm = hintsWorkedOut();
+      expect((await one("tally"))?.common?.[0]).toBe("k1");
+      await one("places");
+      expect(hintsWorkedOut()).toBe(warm);
+
+      // k9 had 1 row: 9 more make it the most common.
+      await insert(
+        "tally.marks",
+        Array.from({ length: 9 }, () => ({ date: "2026-11-02", kind: "k9" })),
+      );
+      const written = hintsWorkedOut();
+      expect((await one("tally"))?.common?.[0]).toBe("k9");
+      expect(hintsWorkedOut()).toBe(written + 1);
+      await one("places");
+      expect(hintsWorkedOut()).toBe(written + 1);
     },
     T,
   );

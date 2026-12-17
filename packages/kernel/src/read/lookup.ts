@@ -19,7 +19,7 @@ import { get, has, isObj, keysOf } from "../request/index.ts";
 import { rsqlParser } from "../rules/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { dateInZone, nextDay, startOfDay } from "../time/index.ts";
-import { countedValues } from "./hints.ts";
+import { countedValues, hintStamps } from "./hints.ts";
 import { type MatchTable, match, type Scored, type WordMatch } from "./lookup-match.ts";
 import { PERIOD_FORMS, type Period, parsePeriod } from "./lookup-period.ts";
 import { logPosition } from "./select.ts";
@@ -552,8 +552,12 @@ async function planOf(tx: ReadTx, input: LookupInput): Promise<LookupOutput | Pl
     // The counted `text` fields' values in the latest rows, by the rule of `catalog`'s hints
     // (./hints.ts): read without versions, so nothing is recorded for them, matched or not.
     const withTexts: At[] = [];
+    const stamps = await hintStamps(
+      tx,
+      visible.map((s) => s.slot),
+    );
     for (const at of tables) {
-      const texts = (await countedValues(tx, at.table, input.now, at.visible.timezone))
+      const texts = (await countedValues(tx, at.table, at.visible, input.now, stamps))
         .filter((f) => f.type === "text")
         .map((f) => ({ field: f.field, values: [...f.values.keys()] }));
       withTexts.push(texts.length > 0 ? { ...at, texts } : at);

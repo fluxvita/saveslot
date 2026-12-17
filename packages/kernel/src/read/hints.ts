@@ -1,7 +1,12 @@
 // The hints of a slot at `catalog`'s `list` level (docs/zh-CN/spec/04-contract.md §10 `catalog`,
 // «`list` 档的提示»; 04-contract-types.md §4.2 `hints`): common values, the latest record and the
-// order of magnitude of rows, worked out when read from the slot's visible base tables. Nothing is
-// stored, nothing goes into an event, and they carry no row versions.
+// order of magnitude of rows, worked out from the slot's visible base tables. Nothing goes into the
+// store or an event, and they carry no row versions.
+//
+// What is worked out for a table is kept in this process until its slot is written: the key is the
+// slot's latest event in the log (and the tenant's latest restore or import, and the tenant's first
+// event, so two stores never share an entry), with the day in the slot's zone. A call works out
+// again only the tables of slots written since; the visible range is applied after, as before.
 //
 // The same rows and fields serve `lookup`'s matching of `text` values (04-contract §10 `lookup`):
 // `countedValues` gives every distinct value of the counted fields, not only the ones shown.
@@ -117,13 +122,12 @@ function pointOf(t: CompiledBaseTable, now: Instant, zone: string): string {
  * every `enum` field, and a `text` field whose latest rows hold at least 10 non-empty values, at
  * most 50 distinct ones, and no more than a third as many distinct values as non-empty ones.
  */
-export async function countedValues(
+async function workCounted(
   tx: ReadTx,
-  t: CompiledTable,
+  t: CompiledBaseTable,
   now: Instant,
   zone: string,
 ): Promise<CountedField[]> {
-  if (!hintsOn || !isBase(t)) return [];
   const fields = t.fields
     .filter((f) => f.type === "enum" || f.type === "text")
     .slice(0, HINT_FIELDS);
@@ -214,23 +218,110 @@ async function latestOf(
   return undefined;
 }
 
+/** What the hints take from one base table. */
+interface TableHints {
+  readonly rows: number;
+  readonly counted: readonly CountedField[];
+  readonly latest?: string;
+}
+
+/** At most this many tables' hints are kept, the least recently used dropped first. */
+export const HINTS_KEPT_MAX = 10_000;
+const kept = new Map<string, { readonly stamp: string; readonly hints: TableHints }>();
+let worked = 0;
+
+/** For tests: how many tables' hints were worked out (not taken from what was kept) so far. */
+export const hintsWorkedOut = (): number => worked;
+
+/**
+ * What changes when each slot's tables may, by slot ID: the slot's latest event, the tenant's
+ * latest restore or import (they change rows without naming the slot), and the tenant's first
+ * event, which tells two stores apart. One statement, an index lookup per slot.
+ */
+export async function hintStamps(
+  tx: ReadTx,
+  slots: readonly string[],
+): Promise<ReadonlyMap<string, string>> {
+  if (slots.length === 0) return new Map();
+  const head = (w: string) =>
+    `(SELECT seq::text || ':' || COALESCE(encode(header_hash, 'hex'), header_hash_text) FROM log_events WHERE ${w} ORDER BY seq DESC LIMIT 1)`;
+  const rows = (
+    await tx.query<{ slot: string; g: string | null; s: string | null; r: string | null }>(
+      `SELECT u.slot, ${head("seq = 1")} AS g, ${head("slot = u.slot")} AS s, ${head("type IN ('tenant.restored', 'tenant.imported')")} AS r FROM (VALUES ${slots.map((_, i) => `($${i + 1}::text)`).join(", ")}) AS u(slot)`,
+      slots as never,
+    )
+  ).rows;
+  return new Map(rows.map((x) => [x.slot, `${x.g ?? ""}|${x.s ?? ""}|${x.r ?? ""}`]));
+}
+
+const stampOf = async (tx: ReadTx, slot: string): Promise<string> =>
+  (await hintStamps(tx, [slot])).get(slot) ?? "";
+
+/** One base table's hints: kept ones while the slot is unwritten and the day the same, else worked out. */
+async function tableHints(
+  tx: ReadTx,
+  t: CompiledBaseTable,
+  slot: string,
+  stamp: string,
+  now: Instant,
+  zone: string,
+): Promise<TableHints> {
+  const id = `${stamp.slice(0, stamp.indexOf("|"))}|${slot}|${t.id}|${physical(t).business}`;
+  const full = `${stamp}|${zone}|${dateInZone(Date.parse(now), zone)}`;
+  const have = kept.get(id);
+  if (have !== undefined && have.stamp === full) {
+    kept.delete(id);
+    kept.set(id, have);
+    return have.hints;
+  }
+  worked++;
+  const rows = (await profileOf(tx, t))?.rows ?? 0;
+  const latest = await latestOf(tx, t, now, zone);
+  const hints: TableHints = {
+    rows,
+    counted: await workCounted(tx, t, now, zone),
+    ...(latest !== undefined ? { latest } : {}),
+  };
+  kept.delete(id);
+  kept.set(id, { stamp: full, hints });
+  if (kept.size > HINTS_KEPT_MAX) kept.delete(kept.keys().next().value as string);
+  return hints;
+}
+
+/** The counted fields of a table of `slot` with every value, as `lookup` matches them; kept as the hints are. */
+export async function countedValues(
+  tx: ReadTx,
+  t: CompiledTable,
+  slot: VisibleSlot,
+  now: Instant,
+  stamps?: ReadonlyMap<string, string>,
+): Promise<readonly CountedField[]> {
+  if (!hintsOn || !isBase(t)) return [];
+  const stamp = stamps?.get(slot.slot) ?? (await stampOf(tx, slot.slot));
+  return (await tableHints(tx, t, slot.slot, stamp, now, slot.timezone)).counted;
+}
+
 /** A slot's hints over its visible base tables; none when they have no rows. */
 export async function slotHints(
   tx: ReadTx,
   slot: VisibleSlot,
   now: Instant,
+  stamps?: ReadonlyMap<string, string>,
 ): Promise<SlotHints | undefined> {
   if (!hintsOn) return undefined;
   const zone = slot.timezone;
   const bases = slot.tables.filter(isBase);
-  let rows = 0;
-  for (const t of bases) rows += (await profileOf(tx, t))?.rows ?? 0;
+  if (bases.length === 0) return undefined;
+  const stamp = stamps?.get(slot.slot) ?? (await stampOf(tx, slot.slot));
+  const per: TableHints[] = [];
+  for (const t of bases) per.push(await tableHints(tx, t, slot.slot, stamp, now, zone));
+  const rows = per.reduce((n, h) => n + h.rows, 0);
   if (rows === 0) return undefined;
   // A value in several fields or tables has its counts added; its recency is its first row.
   const merged = new Map<string, ValueCount>();
   let counted = false;
-  for (const t of bases) {
-    for (const f of await countedValues(tx, t, now, zone)) {
+  for (const h of per) {
+    for (const f of h.counted) {
       counted = true;
       for (const [v, c] of f.values) {
         const m = merged.get(v);
@@ -247,10 +338,8 @@ export async function slotHints(
     .slice(0, COMMON_MAX)
     .map(([v]) => v);
   let latest: string | undefined;
-  for (const t of bases) {
-    const l = await latestOf(tx, t, now, zone);
+  for (const { latest: l } of per)
     if (l !== undefined && (latest === undefined || l > latest)) latest = l;
-  }
   return {
     ...(counted && common.length > 0 ? { common } : {}),
     ...(latest !== undefined ? { latest: latest as DateStr } : {}),
