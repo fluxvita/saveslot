@@ -28,8 +28,8 @@
 | 情形 | 谁 | 结果 |
 |---|---|---|
 | 凭证的 slot 范围不含引用的 slot | 限定了 slot 范围的连接实例 | 整个求值报 `not_found`，与 Artifact 不存在相同（[`../04-contract.md`](../04-contract.md) §18「可见性」） |
-| 引用的 slot 已被移除 | 用户会话 | Artifact 照常可见；每条查询标为 `source_removed`，区块显示「数据来源已删除」（[`04-lifecycle.md`](04-lifecycle.md) §3） |
-| 引用的 slot 已被移除 | 连接实例 | `not_found` |
+| 引用的 slot 已被移除，或被整个删除（确认之后：宽限期内与执行后） | 用户会话 | Artifact 照常可见；每条查询标为 `source_removed`，区块显示「数据来源已删除」（[`04-lifecycle.md`](04-lifecycle.md) §3） |
+| 引用的 slot 已被移除，或被整个删除（确认之后：宽限期内与执行后） | 连接实例 | `not_found` |
 
 ## 3. 参数
 

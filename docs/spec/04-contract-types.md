@@ -1063,7 +1063,7 @@ interface SlotDeletionPreviewResult extends CommonResult {
   scoped_connections?: Array<{ id: ConnectionId; name: string }>;
   scoped_connections_total: number;
   /** The Artifacts that read this slot (worked out by the service layer from application-layer storage): kept; their Specs are not in the cascade and old revisions keep the original text;
-   *  once the deletion is executed their health state becomes source_removed (12-artifacts/04-lifecycle §2, §3). Absent when there are none. */
+   *  once the deletion is confirmed (in the grace period and after execution) their health state is source_removed (12-artifacts/04-lifecycle §2, §3). Absent when there are none. */
   affected_artifacts?: Array<{ id: ArtifactId; title: UntrustedText }>;
   /** When the grace period would end if confirmed now; at confirmation immediate can be chosen, with no grace period. */
   grace_until: Instant;
@@ -3002,7 +3002,7 @@ type QueryOutcome =
     }
   | { status: "failed"; error: { code: ErrorCode; reason?: string } }
   | { status: "skipped" }                                       // the time budget of the whole evaluation ran out
-  | { status: "source_removed" };                               // the referenced slot has been removed, or deleted whole and the deletion executed (user sessions only)
+  | { status: "source_removed" };                               // the referenced slot has been removed, or deleted whole with the deletion confirmed (in the grace period and after execution; user sessions only)
 
 /** The read origin in the read record (8.3). Filled in by the server; a caller that brings it gets invalid_argument. Adding keys later does not change the storage format (the column that stores it is added by storage format 7). */
 interface ReadOrigin {

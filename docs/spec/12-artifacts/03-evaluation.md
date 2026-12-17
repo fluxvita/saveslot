@@ -28,8 +28,8 @@ Evaluation takes place **on the server only**. The viewing side requests only by
 | Case | Who | Result |
 |---|---|---|
 | The credential's slot range does not include the referenced slot | A connection with a limited slot range | The whole evaluation reports `not_found`, the same as when the Artifact does not exist ([`../04-contract.md`](../04-contract.md) §18 "Visibility") |
-| The referenced slot has been removed | A user session | The Artifact is visible as usual; every query is marked `source_removed`, and blocks show "The data source has been deleted" ([`04-lifecycle.md`](04-lifecycle.md) §3) |
-| The referenced slot has been removed | A connection | `not_found` |
+| The referenced slot has been removed, or deleted whole (once the deletion is confirmed: in the grace period and after execution) | A user session | The Artifact is visible as usual; every query is marked `source_removed`, and blocks show "The data source has been deleted" ([`04-lifecycle.md`](04-lifecycle.md) §3) |
+| The referenced slot has been removed, or deleted whole (once the deletion is confirmed: in the grace period and after execution) | A connection | `not_found` |
 
 ## 3. Parameters
 

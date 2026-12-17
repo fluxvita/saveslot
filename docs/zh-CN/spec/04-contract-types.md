@@ -1065,7 +1065,7 @@ interface SlotDeletionPreviewResult extends CommonResult {
   scoped_connections?: Array<{ id: ConnectionId; name: string }>;
   scoped_connections_total: number;
   /** 读这个 slot 的 Artifact（服务层从应用层存储算出）：保留；它们的 Spec 不在级联里，旧修订保留原文；
-   *  删除执行后健康状态变为 source_removed（12-artifacts/04-lifecycle §2、§3）。没有时不给。 */
+   *  确认之后（宽限期内与执行后）健康状态为 source_removed（12-artifacts/04-lifecycle §2、§3）。没有时不给。 */
   affected_artifacts?: Array<{ id: ArtifactId; title: UntrustedText }>;
   /** 宽限期的到期时刻（假如此刻确认）；确认时可以选 immediate，没有宽限期。 */
   grace_until: Instant;
@@ -3004,7 +3004,7 @@ type QueryOutcome =
     }
   | { status: "failed"; error: { code: ErrorCode; reason?: string } }
   | { status: "skipped" }                                       // 整次求值的时间预算用完
-  | { status: "source_removed" };                               // 引用的 slot 已被移除，或被整个删除且删除已执行（只对用户会话）
+  | { status: "source_removed" };                               // 引用的 slot 已被移除，或被整个删除、删除已确认（宽限期内与执行后；只对用户会话）
 
 /** 读取记录里的读取来源（8.3）。由服务端填写，调用方带了报 invalid_argument。以后加键不改存储格式（存它的列由存储格式 7 加入）。 */
 interface ReadOrigin {
