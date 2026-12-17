@@ -175,7 +175,7 @@ export interface CatalogParams extends CommonParams {
 /** 04-contract-types §4.2 `CatalogList`. */
 export interface CatalogList extends CommonResult, PageResult {
   level: "list";
-  /** Slots on this page given no hints because the page's hints reached their limit. */
+  /** Slots on this page given no hints: the page's hints reached their limit, or the slot's tables are left for a later call to work out. */
   hints_omitted?: number;
   slots: Array<{
     slot: SlotName;
@@ -189,7 +189,7 @@ export interface CatalogList extends CommonResult, PageResult {
     /**
      * Hints computed when read from this slot's data (04-contract §10 `catalog`, hints at the list
      * level); not stored. Absent when its visible base tables have no rows, on a later page of
-     * its tables, or past the page's limit (`hints_omitted`).
+     * its tables, past the page's limit, or left for a later call (`hints_omitted`).
      */
     hints?: {
       /** Common values, at most 8, by descending count; absent when no field counts. */

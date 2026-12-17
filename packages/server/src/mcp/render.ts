@@ -1021,8 +1021,8 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
   if (omitted > 0)
     out.push(
       omitted === 1
-        ? t`1 slot on this page has no hints listed: the page's hints reached their length limit.`
-        : t`${num(omitted)} slots on this page have no hints listed: the page's hints reached their length limit.`,
+        ? t`1 slot on this page has no hints listed this time; list again, or list that slot alone, to see them.`
+        : t`${num(omitted)} slots on this page have no hints listed this time; list again, or list those slots alone, to see them.`,
     );
   // With no credential to go by, the bare fact; on MCP the credential's next step (05 §6).
   if (out.length === 0) out.push(who === undefined ? t`No slots yet.` : noSlotsLine(who));

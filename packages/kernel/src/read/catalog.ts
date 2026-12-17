@@ -38,7 +38,15 @@ import type { ReadEntry, ReadId } from "../audit/index.ts";
 import { fold, get, has, isDenseArray, isObj, keysOf, type Obj } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { draftDocument, ruleTextsOf, slotDocument } from "./documents.ts";
-import { hintStamps, hintsLength, PAGE_HINTS_MAX, type SlotHints, slotHints } from "./hints.ts";
+import {
+  HINTS_LATER,
+  HINTS_WORK_MAX,
+  hintStamps,
+  hintsLength,
+  PAGE_HINTS_MAX,
+  type SlotHints,
+  slotHints,
+} from "./hints.ts";
 import { taskOf } from "./history.ts";
 import { digest, pageAfter, positionOf } from "./page.ts";
 import { profileOf, SCALE_BOUNDS, type ScaleBounds, type TableProfile } from "./profile.ts";
@@ -70,7 +78,7 @@ export interface CatalogListResult {
   readonly level: "list";
   readonly total: number;
   readonly next_position?: string;
-  /** Slots on this page given no hints because the page's hints reached their limit (./hints.ts). */
+  /** Slots on this page given no hints: past the page's limit, or tables left to work out (./hints.ts). */
   readonly hints_omitted?: number;
   readonly slots: readonly {
     readonly slot: string;
@@ -79,7 +87,7 @@ export interface CatalogListResult {
     readonly timezone: string;
     /** The slot's description (04-contract-types `CatalogList`); absent when it has none. */
     readonly description?: string;
-    /** Worked out when read from the slot's data (./hints.ts); absent: no rows, not its first page, or over the limit. */
+    /** Worked out when read from the slot's data (./hints.ts); absent: no rows, not its first page, over the limit, or not worked out yet. */
     readonly hints?: SlotHints;
     readonly tables: readonly {
       readonly table: string;
@@ -426,9 +434,13 @@ export async function catalogInTx(
     shown = [...bySlot.keys()];
     // Hints (04-contract §10 `catalog` «`list` 档的提示»): over all of a slot's visible base tables,
     // on the first page where it appears (its first table is on it), slot by slot in the page's
-    // order until the page's limit; the slots after are counted in `hints_omitted`.
+    // order until the page's limit; the slots after are counted in `hints_omitted`. At most
+    // `HINTS_WORK_MAX` tables not kept are worked out in this call; a slot with one left over is
+    // counted in `hints_omitted` too, and later calls work out the rest.
     const hints = new Map<VisibleSlot, SlotHints>();
+    const work = { left: HINTS_WORK_MAX };
     let hintsOmitted = 0;
+    let full = false;
     let used = 0;
     const firstHere = (s: VisibleSlot) => {
       const first = s.tables[0];
@@ -441,13 +453,18 @@ export async function catalogInTx(
     );
     for (const s of shown) {
       if (!firstHere(s)) continue;
-      if (hintsOmitted > 0) {
+      if (full) {
         hintsOmitted++;
         continue;
       }
-      const h = await slotHints(tx, s, input.now, stamps);
+      const h = await slotHints(tx, s, input.now, stamps, work);
       if (h === undefined) continue;
+      if (h === HINTS_LATER) {
+        hintsOmitted++;
+        continue;
+      }
       if (used + hintsLength(h) > PAGE_HINTS_MAX) {
+        full = true;
         hintsOmitted++;
         continue;
       }

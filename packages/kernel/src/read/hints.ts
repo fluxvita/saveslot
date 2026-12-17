@@ -257,6 +257,45 @@ export async function hintStamps(
 const stampOf = async (tx: ReadTx, slot: string): Promise<string> =>
   (await hintStamps(tx, [slot])).get(slot) ?? "";
 
+/** Where a base table's hints are kept, and what they must have been kept under to be used. */
+function keyOf(t: CompiledBaseTable, slot: string, stamp: string, now: Instant, zone: string) {
+  return {
+    id: `${stamp.slice(0, stamp.indexOf("|"))}|${slot}|${t.id}|${physical(t).business}`,
+    full: `${stamp}|${zone}|${dateInZone(Date.parse(now), zone)}`,
+  };
+}
+
+/** The kept hints of a table when its slot is unwritten and the day the same; none otherwise. */
+function keptHints(key: { id: string; full: string }): TableHints | undefined {
+  const have = kept.get(key.id);
+  if (have === undefined || have.stamp !== key.full) return undefined;
+  kept.delete(key.id);
+  kept.set(key.id, have);
+  return have.hints;
+}
+
+/** Works out one base table's hints and keeps them. */
+async function workHints(
+  tx: ReadTx,
+  t: CompiledBaseTable,
+  key: { id: string; full: string },
+  now: Instant,
+  zone: string,
+): Promise<TableHints> {
+  worked++;
+  const rows = (await profileOf(tx, t))?.rows ?? 0;
+  const latest = await latestOf(tx, t, now, zone);
+  const hints: TableHints = {
+    rows,
+    counted: await workCounted(tx, t, now, zone),
+    ...(latest !== undefined ? { latest } : {}),
+  };
+  kept.delete(key.id);
+  kept.set(key.id, { stamp: key.full, hints });
+  if (kept.size > HINTS_KEPT_MAX) kept.delete(kept.keys().next().value as string);
+  return hints;
+}
+
 /** One base table's hints: kept ones while the slot is unwritten and the day the same, else worked out. */
 async function tableHints(
   tx: ReadTx,
@@ -266,26 +305,8 @@ async function tableHints(
   now: Instant,
   zone: string,
 ): Promise<TableHints> {
-  const id = `${stamp.slice(0, stamp.indexOf("|"))}|${slot}|${t.id}|${physical(t).business}`;
-  const full = `${stamp}|${zone}|${dateInZone(Date.parse(now), zone)}`;
-  const have = kept.get(id);
-  if (have !== undefined && have.stamp === full) {
-    kept.delete(id);
-    kept.set(id, have);
-    return have.hints;
-  }
-  worked++;
-  const rows = (await profileOf(tx, t))?.rows ?? 0;
-  const latest = await latestOf(tx, t, now, zone);
-  const hints: TableHints = {
-    rows,
-    counted: await workCounted(tx, t, now, zone),
-    ...(latest !== undefined ? { latest } : {}),
-  };
-  kept.delete(id);
-  kept.set(id, { stamp: full, hints });
-  if (kept.size > HINTS_KEPT_MAX) kept.delete(kept.keys().next().value as string);
-  return hints;
+  const key = keyOf(t, slot, stamp, now, zone);
+  return keptHints(key) ?? (await workHints(tx, t, key, now, zone));
 }
 
 /** The counted fields of a table of `slot` with every value, as `lookup` matches them; kept as the hints are. */
@@ -301,20 +322,51 @@ export async function countedValues(
   return (await tableHints(tx, t, slot.slot, stamp, now, slot.timezone)).counted;
 }
 
-/** A slot's hints over its visible base tables; none when they have no rows. */
+/**
+ * How many tables one `list` call works out at most (04-contract §10 `catalog` «`list` 档的提示»,
+ * «何时重算»); the tables of the page's slots past it are worked out by later calls. A count, not
+ * a time, so the same kept state gives the same result.
+ */
+export const HINTS_WORK_MAX = 16;
+
+/** What is left of one call's tables to work out. */
+export interface HintsWork {
+  left: number;
+}
+
+/** A slot whose tables are not all worked out yet in this call: no hints this time. */
+export const HINTS_LATER = "later";
+
+/**
+ * A slot's hints over its visible base tables; none when they have no rows. With `work`, a table
+ * not kept is worked out only while `work.left` lasts; when one is left over, the slot has no
+ * hints this call (`HINTS_LATER`), and what was worked out is kept for the next.
+ */
 export async function slotHints(
   tx: ReadTx,
   slot: VisibleSlot,
   now: Instant,
   stamps?: ReadonlyMap<string, string>,
-): Promise<SlotHints | undefined> {
+  work?: HintsWork,
+): Promise<SlotHints | typeof HINTS_LATER | undefined> {
   if (!hintsOn) return undefined;
   const zone = slot.timezone;
   const bases = slot.tables.filter(isBase);
   if (bases.length === 0) return undefined;
   const stamp = stamps?.get(slot.slot) ?? (await stampOf(tx, slot.slot));
   const per: TableHints[] = [];
-  for (const t of bases) per.push(await tableHints(tx, t, slot.slot, stamp, now, zone));
+  let later = false;
+  for (const t of bases) {
+    const key = keyOf(t, slot.slot, stamp, now, zone);
+    const have = keptHints(key);
+    if (have !== undefined) per.push(have);
+    else if (work === undefined) per.push(await workHints(tx, t, key, now, zone));
+    else if (work.left > 0) {
+      work.left--;
+      per.push(await workHints(tx, t, key, now, zone));
+    } else later = true;
+  }
+  if (later) return HINTS_LATER;
   const rows = per.reduce((n, h) => n + h.rows, 0);
   if (rows === 0) return undefined;
   // A value in several fields or tables has its counts added; its recency is its first row.

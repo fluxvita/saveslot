@@ -2,7 +2,9 @@
 // the visible range they and `lookup`'s `text` values keep to: a table outside a scoped credential's
 // range gives neither a hint nor a match; at most 8 common values; a value over 40 code points
 // neither shown nor matched; only each table's latest 1,000 rows counted; the page's 6,000 code
-// points, past which the slots after are counted in `hints_omitted`. Fictional data.
+// points, past which the slots after are counted in `hints_omitted`; at most `HINTS_WORK_MAX`
+// tables worked out in one call, the slots with tables left over counted in `hints_omitted` until a
+// later call works them out. Fictional data.
 
 import {
   appendOperation,
@@ -17,7 +19,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { createSlotEvents, lookupInTx } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { hintsWorkedOut } from "../../kernel/src/read/hints.ts";
+import { HINTS_WORK_MAX, hintsWorkedOut } from "../../kernel/src/read/hints.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 240_000;
@@ -55,6 +57,14 @@ interface Listed {
 }
 const list = async (visibility?: Visibility) =>
   (await catalog(s.store, ctx(visibility), {})) as unknown as Listed;
+/** The default page once every table on it is worked out: called until a call works out none. */
+async function settled(visibility?: Visibility): Promise<Listed> {
+  for (;;) {
+    const before = hintsWorkedOut();
+    const page = await list(visibility);
+    if (hintsWorkedOut() === before) return page;
+  }
+}
 const hintsOf = async (slot: string, visibility?: Visibility) =>
   (await list(visibility)).slots.find((x) => x.slot === slot)?.hints;
 const lookup = (about: string, visibility: Visibility = { kind: "all" }) =>
@@ -285,6 +295,69 @@ describe("the latest record of a state table", () => {
   );
 });
 
+describe("the work of one call", () => {
+  it(
+    "with more tables to work out than the bound, a call works out the bound and the next the rest",
+    async () => {
+      await settled();
+      // 5 slots of 4 tables, 20 to work out, past the bound of 16.
+      const slots = ["work1", "work2", "work3", "work4", "work5"];
+      expect(slots.length * 4).toBeGreaterThan(HINTS_WORK_MAX);
+      for (const slot of slots) {
+        await addSlot(
+          slot,
+          ["a", "b", "c", "d"].map((t) => dated(t, { name: "kind", type: "enum", values: ["x"] })),
+        );
+        for (const t of ["a", "b", "c", "d"])
+          await insert(`${slot}.${t}`, [{ date: "2026-11-01", kind: "x" }]);
+      }
+      const hinted = (page: Listed) =>
+        page.slots.filter((x) => slots.includes(x.slot) && x.hints !== undefined).length;
+
+      const before = hintsWorkedOut();
+      const first = await list();
+      expect(hintsWorkedOut() - before).toBe(HINTS_WORK_MAX);
+      // 16 tables are the first 4 slots whole; the 5th waits, with nothing else left to work out.
+      expect(hinted(first)).toBe(4);
+      expect(first.hints_omitted).toBe(1);
+      expect(first.slots.find((x) => x.slot === "work5")).not.toHaveProperty("hints");
+
+      const second = await list();
+      expect(hintsWorkedOut() - before).toBe(slots.length * 4);
+      expect(hinted(second)).toBe(5);
+      expect(second).not.toHaveProperty("hints_omitted");
+
+      // Kept now: a third call works nothing out.
+      await list();
+      expect(hintsWorkedOut() - before).toBe(slots.length * 4);
+    },
+    T,
+  );
+
+  it(
+    "a slot with more tables than the bound gets its hints over several calls",
+    async () => {
+      await settled();
+      const tables = Array.from({ length: HINTS_WORK_MAX + 2 }, (_, i) => `t${i}`);
+      await addSlot(
+        "wide",
+        tables.map((t) => dated(t, { name: "kind", type: "enum", values: ["y"] })),
+      );
+      await insert("wide.t0", [{ date: "2026-11-01", kind: "y" }]);
+      const wide = (page: Listed) => page.slots.find((x) => x.slot === "wide");
+      const before = hintsWorkedOut();
+      const first = await catalog(s.store, ctx(), { slot: "wide" });
+      expect(hintsWorkedOut() - before).toBe(HINTS_WORK_MAX);
+      expect(wide(first as unknown as Listed)).not.toHaveProperty("hints");
+      expect((first as unknown as Listed).hints_omitted).toBe(1);
+      const second = (await catalog(s.store, ctx(), { slot: "wide" })) as unknown as Listed;
+      expect(hintsWorkedOut() - before).toBe(tables.length);
+      expect(wide(second)?.hints?.common).toEqual(["y"]);
+    },
+    T,
+  );
+});
+
 describe("the page's limit", () => {
   it(
     "past 6,000 code points of values, the slots after get no hints and are counted",
@@ -299,7 +372,7 @@ describe("the page's limit", () => {
           values.map((v) => ({ date: "2026-11-01", v })),
         );
       }
-      const page = await list();
+      const page = await settled();
       const order = page.slots.map((x) => x.slot);
       const at = (slot: string) => page.slots[order.indexOf(slot)];
       for (let n = 1; n <= 18; n++)

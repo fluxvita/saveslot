@@ -418,8 +418,8 @@ export const TEXTS = {
   hintsOmitted: (n: number) =>
     s(
       n === 1
-        ? "1 slot on this page has no hints listed: the page's hints reached their length limit."
-        : `${n} slots on this page have no hints listed: the page's hints reached their length limit.`,
+        ? "1 slot on this page has no hints listed this time; list again, or list that slot alone, to see them."
+        : `${n} slots on this page have no hints listed this time; list again, or list those slots alone, to see them.`,
     ),
   more: s("more:"),
   shownOf: (shown: number, total: number) => s(`${shown} of ${total} shown`),

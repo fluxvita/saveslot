@@ -842,7 +842,7 @@ describe("what 05 §6 asks for", () => {
     );
     expect(x[x.findIndex((l) => l.startsWith("trips · ")) + 1]).toBe("  about <10 rows");
     expect(x).toContain(
-      "1 slot on this page has no hints listed: the page's hints reached their length limit.",
+      "1 slot on this page has no hints listed this time; list again, or list that slot alone, to see them.",
     );
   });
 
