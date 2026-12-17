@@ -6383,26 +6383,31 @@ describe("runServer: the scan for deletions that fell due", () => {
     T,
   );
 
-  it(
-    "the residue clean-up runs after the scan carried a deletion out, up to its tombstone",
-    async () => {
-      const { s, clock, warned, states, residueProgress } = await serverWithDeletion({
-        dueScanMs: 50,
-      });
-      try {
-        expect(await residueProgress()).toBe(0);
-        clock.at = DUE;
-        for (let i = 0; i < 200 && (await states())[0] !== "executed"; i++) await wait(50);
-        expect(await states()).toEqual(["executed"]);
-        for (let i = 0; i < 200 && (await residueProgress()) === 0; i++) await wait(50);
-        expect(await residueProgress()).toBeGreaterThan(0);
-        expect(warned.map(([e]) => e).filter((e) => e.startsWith("residue_cleanup_"))).toEqual([]);
-      } finally {
-        await s.close();
-      }
-    },
-    T,
-  );
+  it("the residue clean-up runs after the scan carried a deletion out, up to its tombstone", async () => {
+    const { s, clock, warned, states, residueProgress } = await serverWithDeletion({
+      dueScanMs: 50,
+    });
+    try {
+      expect(await residueProgress()).toBe(0);
+      clock.at = DUE;
+      for (let i = 0; i < 200 && (await states())[0] !== "executed"; i++) await wait(50);
+      expect(await states()).toEqual(["executed"]);
+      // Waited for the clean-up's outcome, not for a fixed time: on PostgreSQL it waits until no
+      // transaction on the whole instance older than its reference is left (02-architecture §7
+      // «残留清理的做法»), and the other test files run on the same instance meanwhile; each of
+      // its two waits runs out after a minute, logged as not done with what held it.
+      const residueLogged = () => warned.filter(([e]) => e.startsWith("residue_cleanup_"));
+      for (
+        const until = Date.now() + 150_000;
+        Date.now() < until && residueLogged().length === 0 && (await residueProgress()) === 0;
+      )
+        await wait(50);
+      expect(residueLogged()).toEqual([]);
+      expect(await residueProgress()).toBeGreaterThan(0);
+    } finally {
+      await s.close();
+    }
+  }, 180_000);
 
   it(
     "a scan whose read of the registry fails is told as deletion_scan_failed (the error's name only), the server goes on, and nothing is carried out",
