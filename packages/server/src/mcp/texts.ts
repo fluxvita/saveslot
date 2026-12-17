@@ -185,8 +185,10 @@ export const TOOL_TEXTS = {
         "Business time from (included): a state table's overlapping segments, an event table's happenings.",
       ],
       valid_to: ["Its end, excluded; open if not given."],
-      clip: ["`true` cuts segments at the ends."],
-      coalesce: ["`false`: every boundary; by default equal neighbours merge."],
+      clip: ["Only with `valid_from`, on a state table: `true` cuts segments at the ends."],
+      coalesce: [
+        "Only with `valid_from`, on a state table: `false` gives every boundary; by default equal neighbours merge.",
+      ],
       at: ['The moment taken as "today"; normally not given.'],
       include_revoked: ["`true` adds revoked rows, marked."],
       limit: LIMIT,

@@ -189,11 +189,11 @@
         },
         "clip": {
           "type": "boolean",
-          "description": "`true` cuts segments at the ends."
+          "description": "Only with `valid_from`, on a state table: `true` cuts segments at the ends."
         },
         "coalesce": {
           "type": "boolean",
-          "description": "`false`: every boundary; by default equal neighbours merge."
+          "description": "Only with `valid_from`, on a state table: `false` gives every boundary; by default equal neighbours merge."
         },
         "at": {
           "type": "string",
