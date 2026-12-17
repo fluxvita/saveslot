@@ -68,7 +68,7 @@ afterAll(async () => {
 }, T);
 
 it(
-  "a build over many entities reads the pending deletions once; a transaction after it sees a deletion confirmed since",
+  "a build over many entities reads the pending deletions at most once (rows read as given: not at all here); a transaction after it sees a deletion confirmed since",
   async () => {
     const dir = mkdtempSync(join(tmpdir(), "saveslot-pending-pin-anchor-"));
     try {
@@ -192,9 +192,9 @@ it(
         item_ver: d.item.item_ver,
       } as never);
       expect(done.schema).toEqual({ switched: true, sv: 2 });
-      // At most once, not per entity: the build reads rows as the log last gave them, which asks
-      // for the pending deletions only where their replay is asked.
-      expect(reads).toBeLessThanOrEqual(1);
+      // Not per entity, and here not at all: the build reads rows as the log last gave them, which
+      // asks for the pending deletions only where their replay is asked (none here).
+      expect(reads).toBe(0);
 
       // A deletion confirmed after the build (of a row the switch left alone: a deletion on a row
       // holding a schema constant is refused in this version): a transaction after it sees it.

@@ -263,7 +263,11 @@ export async function readRowRecords(
   events: readonly StoredEvent[],
   before?: number,
 ): Promise<RowRead> {
-  if (replayFirstForTests) {
+  // A receipt's reading of the row before the request (`before`): on the pending deletions' replay
+  // first where it answers, as when every write read such a row so. That replay takes the deletions
+  // pending now, those confirmed after `before` too, which the reading as given before `before`
+  // does not; the receipt stays as it was.
+  if (replayFirstForTests || before !== undefined) {
     const replayed = await rowRecords(tx, ctx, id, events, before);
     if (replayed !== undefined) return { records: replayed.records, replayed: true };
   }
@@ -284,7 +288,7 @@ export async function readRowRecords(
     detail: Record<string, unknown> = {},
   ): Promise<RowRead> => {
     // Where pending deletions touch the row and their replay answers, that replay's state, which
-    // is the one they leave (03-deletion «撤回与宽限期»).
+    // is the one they leave (03-deletion «Cancelling a deletion and the grace period»).
     const replayed = await rowRecords(tx, ctx, id, events, before);
     if (replayed !== undefined) return { records: replayed.records, replayed: true };
     const executed = await executedTouching(

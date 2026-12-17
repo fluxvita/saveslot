@@ -333,3 +333,61 @@ for (const first of [false, true])
     },
     T,
   );
+
+const REFS = {
+  name: "refs",
+  kind: "base",
+  description: "rows that point at rows",
+  time: { type: "none" },
+  fields: [
+    { name: "what", type: "text", description: "what" },
+    { name: "to", type: "ref", description: "the row", ref: { table: "rows", target: "row" } },
+  ],
+};
+
+it(
+  "a row whose pending deletion's replay answered at its confirmation and refuses after a schema switch makes its table referred to: a write that missed the deletion is refused as before (case (2)), not answered not_found",
+  async () => {
+    const { w, del } = await setup(ROWS);
+    const r0 = await w(
+      [{ table: "rows", intent: "insert", set: { day: "2026-11-01", b: "0" } }],
+      "W0 zero",
+    );
+    const row = r0.ops[0].target.row as string;
+    const v0 = r0.ops[0].ver as string;
+    await w([{ table: "rows", intent: "correct", row, ver: v0, set: { b: "1" } }], "W1 one");
+    // A revoke with the first version: a candidate against W1.
+    const r: Any = await w([{ table: "rows", intent: "revoke", row, ver: v0 }], "R gone");
+    expect(r.ops[0].fields["*"].result).toBe("candidate");
+    // Deleting W1's source puts the revoke in effect; the table is referred to by no version yet,
+    // so the confirmation's replay answers.
+    const d = await del("W1 one");
+    const replays = () =>
+      s.store.read(async (tx) => {
+        const c = await contextOf(tx, row);
+        const asWritten = await rowEvents(tx, c.table, row, { ownOpsOnly: true });
+        return (await rowRecords(tx, c, row, asWritten)) !== undefined;
+      });
+    expect(await replays()).toBe(true);
+    // A table referring to rows: from now on the replay refuses the revoke whose conflict the
+    // deletion clears, on a table referred to.
+    await schemaDraft(s.store, ctx(), {
+      document: { slot: "ledger", base_version: 1, timezone: "UTC", tables: [ROWS, REFS] },
+    });
+    expect(await replays()).toBe(false);
+    const out = await w(
+      [{ table: "rows", intent: "correct", row, ver: v0, set: { b: "7" } }],
+      "S seven",
+    ).then(
+      () => "taken",
+      (x: Any) => ({ code: x.code, ...x.detail }),
+    );
+    expect(out).toEqual({
+      code: "internal",
+      reason: "not_implemented",
+      param: "ops/0/ver",
+      deletions: [d],
+    });
+  },
+  T,
+);

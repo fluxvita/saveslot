@@ -59,6 +59,7 @@ import {
   deletedContributions,
   judgeAsWrittenForTests,
   judged,
+  onReplayLoadsForTests,
   readOnReplayFirstForTests,
   SLOT,
   scenario,
@@ -75,7 +76,7 @@ import { DAYS, EVENT, propRuns, STATE } from "@fluxvita/saveslot-reference/testi
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PgliteTenantStore } from "./backend.ts";
-import { expectAsGiven, expectNoGuard } from "./testing/as-given.fixture.ts";
+import { asGivenSeen, expectAsGiven, expectNoGuard } from "./testing/as-given.fixture.ts";
 import {
   bySourceOfOp,
   CHANGES,
@@ -1398,6 +1399,8 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
      * one (their replay first, `readOnReplayFirstForTests`), the row it leaves or its refusal.
      */
     staleAsReplayFirst: 0,
+    /** Of those, ones on a row pending deletions touch whose replay answers (`onReplayLoadsForTests`). */
+    staleOnReplay: 0,
     /** Item refs in the item events stale writes appended, and those not an item of the reference. */
     itemRefs: 0,
     itemRefsMissing: 0,
@@ -1593,6 +1596,10 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       seen.staleAsReplayFirst++;
     };
     let receipt: Json;
+    const loadsBefore = onReplayLoadsForTests.n;
+    const onReplay = () => {
+      if (onReplayLoadsForTests.n > loadsBefore) seen.staleOnReplay++;
+    };
     try {
       receipt = await store.write((tx) =>
         writeInTx(tx, {
@@ -1615,6 +1622,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       if (!(e instanceof WriteError)) throw e;
       const reason = String((e.detail as { reason?: unknown }).reason);
       asReplayFirst({ refused: `${e.code} ${reason}` });
+      onReplay();
       if (reason === "not_implemented") {
         // No write refused that the old reading took (07-scope-v1 §3.4: refusals are listed).
         expect({ ver, notImplemented: true, old }).toEqual({
@@ -1705,6 +1713,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     const wanted = referenceSide(schema, evaluateLog(schema, [...entries, entry], forced).final);
     const fresh = await store.read((tx) => storeSide(tx, isState));
     asReplayFirst(fresh);
+    onReplay();
     const newAgrees = isDeepStrictEqual(fresh, wanted);
     const oldAgrees = !("refused" in old) && isDeepStrictEqual(old, wanted);
     expect({ ver, op, old, oldAgreesNewNot: oldAgrees && !newAgrees }).toEqual({
@@ -3797,10 +3806,14 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     }
     // Every sample that sent a stale write compared each one with the reading before rows pending
     // deletions touch were read as given (their replay first).
-    expect({ compared: seen.staleAsReplayFirst >= seen.stale && seen.stale > 0, counts }).toEqual({
-      compared: true,
+    // Among them, stale writes on rows pending deletions touch whose replay answers, where the two
+    // readings take different paths; and rows the shared as-given check held to the replay.
+    expect({
+      compared: seen.staleAsReplayFirst >= seen.stale && seen.stale > 0,
+      onReplay: seen.staleOnReplay > 0,
+      replayChecked: asGivenSeen.replayed > 0,
       counts,
-    });
+    }).toEqual({ compared: true, onReplay: true, replayChecked: true, counts });
     // An interval's own source deleted, a revoke's among them (state tables have intervals): at the
     // default 60 runs about a third of the deletions, eight a revoke's.
     if (isState && RUNS >= 60)

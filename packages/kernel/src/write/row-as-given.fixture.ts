@@ -51,8 +51,8 @@ export interface AsGivenCheck {
   readonly refused?: string;
   /**
    * Where pending deletions touch the row and their replay answers (`rowRecords`), that replay's
-   * state against the one read as given: every item (status, and on a state table the interval)
-   * and, on a state table, the cells by giver. Absent where the replay does not answer.
+   * state against the one read as given: every item (status, content, and on a state table the
+   * interval) and, on a state table, the cells by giver. Absent where the replay does not answer.
    */
   readonly replay?: { readonly stored: string[]; readonly read: string[] } | "same";
 }
@@ -212,7 +212,10 @@ export async function checkRowsAsGiven(
         const rs = stateFromRecord(shape, await recordsInShape(tx, table as never, id, r.records));
         const keys = (x: typeof state) => [
           ...x.items
-            .map((y) => `${refKey(y)} ${y.status}${isState ? ` ${iv(y.valid)}` : ""}`)
+            .map(
+              (y) =>
+                `${refKey(y)} ${y.status}${isState ? ` ${iv(y.valid)}` : ""} ${JSON.stringify(y.content)}`,
+            )
             .sort(),
           ...(isState ? joined(stateCellsByGiver(x).map((c) => c.slice(0, 4))) : []),
         ];
