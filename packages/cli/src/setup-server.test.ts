@@ -153,6 +153,7 @@ async function setup(
     >;
     profile?: string;
     services?: SetupServices;
+    hostTimeoutMs?: number;
   } = {},
 ) {
   let out = "";
@@ -173,6 +174,7 @@ async function setup(
       stderrIsTTY: terminal,
       stdinIsTTY: terminal,
       ...(terminal ? { ask: async () => o.answers?.shift() } : {}),
+      ...(o.hostTimeoutMs !== undefined ? { hostTimeoutMs: o.hostTimeoutMs } : {}),
       entry,
       hostname: "t",
       platform: "darwin",
@@ -496,5 +498,116 @@ describe("setup --profile: refused before anything is done", () => {
       services,
     );
     expect([code, err]).toEqual([2, `${TEXTS.usageError(TEXTS.deviceIsForServer)}\n`]);
+  });
+});
+
+describe("setup --profile: auto-login and antigravity", () => {
+  it("interactive setup runs the host's login command right after adding claude-code", async () => {
+    await signIn();
+    writeFileSync(
+      join(hosts, "claude"),
+      `#!/bin/sh
+case "$1" in --version) echo "claude 9"; exit 0 ;; esac
+if [ "$2" = get ]; then [ -f "${state}/claude.entry" ] && { /bin/cat "${state}/claude.entry"; exit 0; }; exit 1; fi
+if [ "$2" = add ]; then printf '%s\\0' "$@" > "${state}/claude.args"; echo "saveslot: $(eval echo \\$$#) (HTTP)" > "${state}/claude.entry"; exit 0; fi
+if [ "$2" = login ]; then printf '%s\\0' "$@" > "${state}/claude.login"; exit 0; fi
+exit 2
+`,
+      { mode: 0o755 },
+    );
+    const r = await setup(["--host", "claude-code"], { answers: [""] });
+    expect(r.code).toBe(0);
+    expect(args("claude")).toEqual([
+      "mcp",
+      "add",
+      "saveslot",
+      "--scope",
+      "user",
+      "--transport",
+      "http",
+      `${origin}/mcp`,
+    ]);
+    expect(readFileSync(join(state, "claude.login"), "utf8").split("\0").slice(0, -1)).toEqual([
+      "mcp",
+      "login",
+      "saveslot",
+    ]);
+    expect(r.err).toContain(TEXTS.remoteLoginOpening);
+  });
+
+  it("antigravity uses agy mcp list lookup and agy mcp add", async () => {
+    await signIn();
+    writeFileSync(
+      join(hosts, "agy"),
+      `#!/bin/sh
+case "$1" in --version) echo "1.5.18"; exit 0 ;; esac
+if [ "$2" = list ]; then
+  printf '%s\\n' 'NAME              TYPE   STATUS   COMMAND/URL'
+  printf '%s\\n' 'agent-mail        http   enabled  http://127.0.0.1:8765/mcp/'
+  [ -f "${state}/agy.entry" ] && /bin/cat "${state}/agy.entry"
+  exit 0
+fi
+if [ "$2" = add ]; then
+  printf '%s\\0' "$@" > "${state}/agy.args"
+  printf '%s\\n' "saveslot          http   enabled  $4" > "${state}/agy.entry"
+  exit 0
+fi
+exit 2
+`,
+      { mode: 0o755 },
+    );
+    const r = await setup(["--yes", "--host", "antigravity"]);
+    expect(r.code).toBe(0);
+    expect(args("agy")).toEqual(["mcp", "add", "saveslot", `${origin}/mcp`]);
+  });
+
+  it("login command failing or timing out keeps entry, records done, prints follow-up, exits 0", async () => {
+    await signIn();
+    writeFileSync(
+      join(hosts, "claude"),
+      `#!/bin/sh
+case "$1" in --version) echo "claude 9"; exit 0 ;; esac
+if [ "$2" = get ]; then [ -f "${state}/claude.entry" ] && { /bin/cat "${state}/claude.entry"; exit 0; }; exit 1; fi
+if [ "$2" = add ]; then echo "saveslot: $(eval echo \\$$#) (HTTP)" > "${state}/claude.entry"; exit 0; fi
+if [ "$2" = login ]; then
+  [ -n "$SLEEP_LOGIN" ] && exec /bin/sleep 30
+  exit 1
+fi
+exit 2
+`,
+      { mode: 0o755 },
+    );
+    const failed = await setup(["--host", "claude-code"], { answers: [""] });
+    expect(failed.code).toBe(0);
+    expect(failed.out).toContain(TEXTS.remoteLoginFollowUp);
+    expect(failed.out).toContain(`${join(hosts, "claude")} mcp login saveslot`);
+
+    rmSync(join(state, "claude.entry"), { force: true });
+    const timedOut = await setup(["--host", "claude-code"], {
+      answers: [""],
+      env: { SLEEP_LOGIN: "1" },
+      hostTimeoutMs: 300,
+    });
+    expect(timedOut.code).toBe(0);
+    expect(timedOut.out).toContain(TEXTS.remoteLoginFollowUp);
+    expect(timedOut.out).toContain(`${join(hosts, "claude")} mcp login saveslot`);
+  });
+
+  it("non-interactive setup does not run the host login command", async () => {
+    await signIn();
+    writeFileSync(
+      join(hosts, "claude"),
+      `#!/bin/sh
+case "$1" in --version) echo "claude 9"; exit 0 ;; esac
+if [ "$2" = get ]; then [ -f "${state}/claude.entry" ] && { /bin/cat "${state}/claude.entry"; exit 0; }; exit 1; fi
+if [ "$2" = add ]; then echo "saveslot: $(eval echo \\$$#) (HTTP)" > "${state}/claude.entry"; exit 0; fi
+if [ "$2" = login ]; then touch "${state}/claude.login.ran"; exit 0; fi
+exit 2
+`,
+      { mode: 0o755 },
+    );
+    const r = await setup(["--yes", "--host", "claude-code"]);
+    expect(r.code).toBe(0);
+    expect(existsSync(join(state, "claude.login.ran"))).toBe(false);
   });
 });
