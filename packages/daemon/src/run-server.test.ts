@@ -6394,8 +6394,8 @@ describe("runServer: the scan for deletions that fell due", () => {
       expect(await states()).toEqual(["executed"]);
       // Waited for the clean-up's outcome, not for a fixed time: on PostgreSQL it waits until no
       // transaction on the whole instance older than its reference is left (02-architecture §7
-      // «残留清理的做法»), and the other test files run on the same instance meanwhile; each of
-      // its two waits runs out after a minute, logged as not done with what held it.
+      // «How residue is cleaned up»), and the other test files run on the same instance meanwhile;
+      // each of its two waits runs out after a minute, logged as not done with what held it.
       const residueLogged = () => warned.filter(([e]) => e.startsWith("residue_cleanup_"));
       for (
         const until = Date.now() + 150_000;
