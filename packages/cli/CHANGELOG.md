@@ -1,5 +1,15 @@
 # @fluxvita/saveslot-cli
 
+## 0.5.0-rc.1
+
+### Minor Changes
+
+- 0b91bc8: Launch the host's own OAuth login command automatically right after adding SaveSlot in interactive remote `setup` and `connect --apply` (Claude Code; Codex already starts OAuth during `codex mcp add`), and add Antigravity (`agy`, including `setup` and `--apply`) and OpenCode (`connect`, print-only) host support.
+
+### Patch Changes
+
+- @fluxvita/saveslot-client@0.5.0-rc.1
+
 ## 0.5.0-rc.0
 
 ### Minor Changes

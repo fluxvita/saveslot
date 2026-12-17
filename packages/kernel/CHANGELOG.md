@@ -1,5 +1,13 @@
 # @fluxvita/saveslot-kernel
 
+## 0.5.0-rc.1
+
+### Patch Changes
+
+- a4e4a26: The catalog list's kept hints are bounded by an estimate of their memory rather than by a count of tables, and each tenant of a server process is held to a share of it: past its share, a tenant drops its own least recently used tables, not another tenant's. Values over 40 characters, never shown or matched, are no longer kept.
+- @fluxvita/saveslot-contract-core@0.5.0-rc.1
+  - @fluxvita/saveslot-schema-core@0.5.0-rc.1
+
 ## 0.5.0-rc.0
 
 ### Minor Changes

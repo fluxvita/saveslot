@@ -1,5 +1,15 @@
 # @fluxvita/saveslot-server
 
+## 0.5.0-rc.1
+
+### Patch Changes
+
+- 744b995: A new slot's time zone is the user's local one as the agent's environment gives it. `slot_create`'s `document` note now tells the agent to use the local time zone (or current local time) its environment gives it, and to ask the user only when it has none; it is still not taken from the language, and a server's clock (often UTC) is not the user's time zone. Before, the agent asked whenever it was not told, and was not to take the time zone from its own computer. The kernel is unchanged: `timezone` is still required, and a document without one is still refused as `timezone_unknown`.
+- b2f61c0: The tool list the server gives an agent is shorter: with the default scopes, 6,821 tokens instead of 6,933. A parameter that several write tools share is now described in full once, on `record_write` or `slot_create`, and the other tools point to it when that tool is listed; this covers `idempotency_key`, `sv` and `evidence`. Two parameter descriptions say the same in fewer words. The server's `instructions` no longer explain `task` in their glossary, since every tool's `task` parameter does; the room this frees brings back the last entry of the routing table for the default scopes. The skill and `saveslot help agent` are unchanged.
+- Updated dependencies [b2f61c0]
+  - @fluxvita/saveslot-contract@0.5.0-rc.1
+  - @fluxvita/saveslot-service@0.5.0-rc.1
+
 ## 0.5.0-rc.0
 
 ### Minor Changes
