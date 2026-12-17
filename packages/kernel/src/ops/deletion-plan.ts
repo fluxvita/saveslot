@@ -58,7 +58,7 @@ import {
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
 import { slotVersions as shapesOf } from "../apply/shapes.ts";
-import { positionsOf, readPositionIndex } from "../delete/positions.ts";
+import { itemsResting, positionsOf, readPositionIndex } from "../delete/positions.ts";
 import type { DerivedWrite } from "../derive/index.ts";
 import { JudgeError } from "../judge/errors.ts";
 import type { BlockAddress, OpRecord, Restatement, TableShape } from "../judge/index.ts";
@@ -587,6 +587,8 @@ export async function planDeletionOf(
   }
   const restores = await restoreHistory(tx);
   const rows: RowPlan[] = [];
+  /** Items whose value or ends rest on what this deletion takes away or restates on its own. */
+  const resting = new Set<string>();
   for (const [id, tableId] of [...byRow].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     const table = compiled.tables.find((t) => t.id === tableId);
     if (table === undefined || table.kind !== "base") {
@@ -785,6 +787,7 @@ export async function planDeletionOf(
         });
       }
     }
+    for (const x of itemsResting(records, inputs.latest, deleted, restatedAlone)) resting.add(x);
     rows.push({
       table,
       shape,
@@ -814,8 +817,9 @@ export async function planDeletionOf(
     bases,
     deleted,
     restated: alone,
+    resting,
   });
-  const positions = positionsOf({ sources: seqs, deleted, restated: alone, index, self });
+  const positions = positionsOf({ sources: seqs, deleted, restated: alone, index, self, resting });
   const listed = new Set(positions.map((p) => `${p.seq} ${p.path}`));
   const others = await otherItemsTouched(tx, positions, new Set(rows.map((r) => r.id)));
   if (others.length > 0) {

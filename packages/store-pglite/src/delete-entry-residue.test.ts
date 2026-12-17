@@ -1,0 +1,182 @@
+// An awaiting item's entries hold no deleted content once a deletion is carried out: a proposal's
+// value and interval ends rest on the contributions they come from (09-event-format §5.8 `deps`),
+// and a deletion lists an entry whose item rests on what it takes away (09 §3.5 rule 1), also where
+// an earlier version wrote the entry with the proposal's own item as its only dep. Fictional names
+// and values.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  confirmDeletion,
+  createOpsContext,
+  createTenant,
+  executeDeletion,
+  previewDeletion,
+  reconcileLog,
+  resolve,
+  schemaDraft,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+const T = 180_000;
+const TENANT = `tn_${"6".repeat(26)}`;
+let s: ReusableStore;
+let scratch: ReusableStore;
+let minute = 0;
+const ctx = () =>
+  createOpsContext({
+    tenant: TENANT,
+    actor: `u_${"1".repeat(26)}`,
+    trigger: null,
+    task: "w",
+    visibility: { kind: "all" },
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: `2026-11-10T08:${String(++minute % 60).padStart(2, "0")}:00.000Z`,
+    confirmation: null,
+  });
+beforeAll(async () => {
+  s = await openReusable("saveslot-entry-residue-");
+  scratch = await openReusable("saveslot-entry-residue-scratch-");
+}, T);
+afterAll(async () => {
+  await s?.close();
+  await scratch?.close();
+}, T);
+beforeEach(async () => {
+  await s.reset();
+  minute = 0;
+});
+
+/** Readable blocks whose body holds `text`, as `<seq> <path>`. */
+const readable = (text: string) =>
+  s.store.read(async (tx) =>
+    (
+      await tx.query(
+        "SELECT seq, path FROM log_content WHERE removed_by IS NULL AND body LIKE $1 ORDER BY seq, path",
+        [`%${text}%`],
+      )
+    ).rows.map((x: Any) => `${Number(x.seq)} ${x.path}`),
+  );
+
+/**
+ * Q gives qval from 10-01, P pval from 10-10, Y yval on [10-20, 10-25); an undo of Y is left
+ * awaiting, its proposal writing P's value back. D1 deletes P's source and stays pending: the
+ * proposal now writes Q's value back. With `cancelled`, D0 deletes Q's source and is cancelled while
+ * D1 is pending. D2 then deletes Q's source.
+ */
+async function build(cancelled: boolean) {
+  const dir = mkdtempSync(join(tmpdir(), "saveslot-entry-residue-anchor-"));
+  const anchor = openFileAnchorStore(join(dir, "anchor.json"));
+  await createTenant(s.store, ctx());
+  await schemaDraft(s.store, ctx(), {
+    document: {
+      slot: "home",
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "budget",
+          kind: "base",
+          description: "the budget over time",
+          time: { type: "state", granularity: "date" },
+          fields: [{ name: "f2", type: "text", description: "f2" }],
+        },
+      ],
+    },
+  });
+  let k = 0;
+  const say = (op: Any, text: string): Promise<Any> =>
+    write(s.store, ctx(), {
+      sv: 1,
+      idempotency_key: `k${++k}`,
+      evidence: [{ kind: "user_message", text }],
+      ops: [op],
+    });
+  const q = await say(
+    {
+      intent: "insert",
+      table: "budget",
+      valid_from: "2026-10-01",
+      valid_to: "open",
+      set: { f2: "qval" },
+    },
+    "Q from october",
+  );
+  const entity = q.ops[0].target.entity as string;
+  let ver = q.ops[0].ver as string;
+  const update = async (set: object, from: string, to: string, text: string) => {
+    const r = await say(
+      { intent: "update", table: "budget", entity, ver, valid_from: from, valid_to: to, set },
+      text,
+    );
+    ver = r.ops[0].ver;
+    return r;
+  };
+  await update({ f2: "pval" }, "2026-10-10", "open", "P from the tenth");
+  const y = await update({ f2: "yval" }, "2026-10-20", "2026-10-25", "Y for five days");
+  const undo = await say(
+    { intent: "update", table: "budget", entity, ver, revert: { undo: y.seq } },
+    "not Y after all",
+  );
+  const sourceOf = async (text: string) =>
+    (
+      (
+        await s.store.read((tx) =>
+          tx.query(
+            "SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq WHERE c.path = 'text' AND c.body LIKE $1",
+            [`%${text}%`],
+          ),
+        )
+      ).rows[0] as Any
+    ).source_id as string;
+  let h = 0;
+  const del = async (...texts: string[]): Promise<Any> => {
+    const sources = await Promise.all(texts.map(sourceOf));
+    const { binding } = (await previewDeletion(s.store, { sources })) as Any;
+    return confirmDeletion(s.store, anchor, ctx(), { binding, handle: `dc_${++h}` });
+  };
+  const cancel = (id: string) =>
+    resolve(s.store, ctx(), { id, decision: "cancel" } as never, { anchor } as never);
+  const d1: Any = await del("P from the tenth");
+  if (cancelled) {
+    const d0: Any = await del("Q from october");
+    await cancel(d0.deletion.id);
+  }
+  const d2: Any = await del("Q from october");
+  const execute = (id: string) =>
+    executeDeletion(s.store, anchor, {
+      tenant: TENANT as never,
+      id,
+      now: "2026-11-30T09:00:00.000Z" as never,
+    });
+  return { dir, undo, d1, d2, cancel, execute };
+}
+
+for (const cancelled of [true, false])
+  for (const then of ["pending", "cancelled", "executed"] as const)
+    it(
+      `${cancelled ? "a cancellation while D1 was pending" : "no cancellation"}, D1 ${then}: once D2 is carried out, no entry holds Q's value`,
+      async () => {
+        const { dir, undo, d1, d2, cancel, execute } = await build(cancelled);
+        // The undo is awaiting, and D1's refresh gave its proposal Q's value.
+        expect(undo.ops[0].fields?.f2?.result ?? undo.ops[0].result ?? null).not.toBe("applied");
+        expect((await readable("qval")).some((b) => / proposed\/\d+$/.test(b))).toBe(true);
+        if (then === "cancelled") await cancel(d1.deletion.id);
+        await execute(d2.deletion.id);
+        if (then === "executed") await execute(d1.deletion.id);
+        expect(await readable("qval")).toEqual([]);
+        await scratch.reset();
+        expect((await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches).toEqual(
+          [],
+        );
+        rmSync(dir, { recursive: true, force: true });
+      },
+      T,
+    );

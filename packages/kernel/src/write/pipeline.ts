@@ -83,6 +83,7 @@ import {
   syncValues,
   type TableShape,
   type Unit,
+  uniqueRefs,
   unitEntries,
   view,
   writersOf,
@@ -761,12 +762,15 @@ function proposedOf(state: RowState, t: TrackedItem) {
     if (x === undefined || x.target === "existence" || x.content.kind !== "value") return [];
     const value = x.content.value;
     const field = x.target;
-    // One entry a span of the proposal's interval.
+    // One entry a span of the proposal's interval. Its `deps` are every contribution its value and
+    // interval ends come from (09 §5.8): the proposal's own item, what it carries (an undo's
+    // write-back carries the value it writes back), and what gave its interval its ends.
+    const deps = uniqueRefs([r, ...(x.carried ?? []), ...x.deps]);
     return (state.isState ? x.valid : [WHOLE]).map((v) => ({
       field,
       value,
       ...(state.isState ? { valid: v } : {}),
-      deps: [r],
+      deps,
     }));
   });
 }

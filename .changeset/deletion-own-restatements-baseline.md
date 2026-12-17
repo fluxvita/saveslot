@@ -5,4 +5,17 @@
 "@fluxvita/saveslot": patch
 ---
 
-A deletion no longer lists blocks it has nothing to do with after a cancellation made while another deletion was pending on the same row. Before, such a later deletion took that cancellation's restatements for its own, listed blocks of other writes and deletion events, and carrying it out erased the row's point-in-time history back to them: `history` as of a moment before the deleted write returned no rows. Current values were not affected. Deletions already carried out are not undone; a deletion confirmed before this release keeps the list its confirmation recorded, so cancel it and confirm it again before it is carried out to get the right list.
+A deletion no longer lists blocks it has nothing to do with, and no longer misses blocks it must clear, after a cancellation made while another deletion was pending on the same row. Before, such a later deletion compared its own replay with blocks that cancellation gave, made with the other deletion in effect:
+- carrying it out could erase the row's point-in-time history: `history` as of a moment before the deleted write returned no rows;
+- in the mirror case it left blocks resting on what it deleted.
+
+An awaiting item's proposal entries now name every contribution their value and interval ends come from. A deletion also lists an entry whose item rests on what it deletes, including entries written by earlier versions that named only the proposal itself. Before, an entry an earlier deletion had refreshed could keep a deleted value readable after the deletion was carried out.
+
+Current values were not affected.
+
+What this release cannot undo:
+- **Deletions already carried out.** Their effects stay: point-in-time history they erased stays erased, and content they left in an item's entries stays in the log.
+- **Deletions confirmed before this release.** A deletion confirmed in the 24 hours before the upgrade, on a row that had a cancellation while another deletion was pending, keeps the list of positions its confirmation recorded. To get the new list, cancel it and confirm it again. That restarts its 24-hour grace period, and its content is readable in between. The cancellation can be refused, and the recorded list is then carried out, when:
+  - another deletion on the row was carried out;
+  - the row was written or decided on during the grace period;
+  - the grace period is over.
