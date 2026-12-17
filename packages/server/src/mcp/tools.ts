@@ -700,6 +700,7 @@ export const TOOLS: readonly Tool[] = [
       confirm:
         "the preview again by a dc_ is for a caller that got one from someone else; an agent previews again (05 §2)",
       rows: "not in this version (04-contract-types §0.2)",
+      slot_id: "a whole slot's deletion is not in this version (07-scope-v1 §7)",
       limit: "a preview has no page in this version (05 §3)",
       cursor: "a preview has no page in this version (05 §3)",
     },
@@ -943,7 +944,9 @@ export const TOOLS: readonly Tool[] = [
       idempotency_key: { schema: str, text: p("deletion_apply", "idempotency_key") },
       task: { schema: str, text: p("deletion_apply", "task") },
     },
-    withheld: {},
+    withheld: {
+      immediate: "only a whole slot's deletion takes it, confirmed by a user session only (05 §2)",
+    },
     // 05 §8: destructive; the same `dc_` again gives the first receipt.
     annotations: changes,
     examples: [{ confirm: `dc_${"1".repeat(22)}` }],

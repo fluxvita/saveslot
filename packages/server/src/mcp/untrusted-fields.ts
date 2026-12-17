@@ -38,6 +38,9 @@ export const UNTRUSTED_FIELDS = {
   "LinkedRead.reason": { tool: "record_read" },
   // The titles of the Artifacts a deletion or a schema change touches (05 §6), and the Artifacts'.
   "DeletionPreviewResult.title": { tool: "deletion_preview" },
+  "SlotDeletionPreviewResult.title": {
+    not: "a whole slot's deletion is not in this version (07-scope-v1 §7)",
+  },
   "SchemaDraftResult.title": { tool: "slot_change" },
   "SlotsRemoveResult.title": {
     not: "slot removal is the user's own (06-cli `slot remove`), not an MCP tool (05 §1)",

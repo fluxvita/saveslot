@@ -93,13 +93,14 @@ const paramsType = (operation: string) =>
 
 /**
  * The parameters of an operation. `DeletionPreviewParams` is written as a union of intersections,
- * which the parser does not read: its fields are taken from its own block of the spec.
+ * which the parser does not read: its fields are taken from its own block of the spec, a field
+ * two branches write (`kind`) once.
  */
 function contractOf(operation: string): Set<string> {
   if (operation !== "deletion_preview") return paramsOf(paramsType(operation));
   const block = /type DeletionPreviewParams =\n([\s\S]*?)\n\n/.exec(SPEC)?.[1] ?? "";
-  const own = [...block.matchAll(/^ {6}(\w+)\??:/gm)].map((m) => m[1] ?? "");
-  expect(own.sort()).toEqual(["confirm", "kind", "rows", "sources"]);
+  const own = [...new Set([...block.matchAll(/^ {6}(\w+)\??:/gm)].map((m) => m[1] ?? ""))];
+  expect(own.sort()).toEqual(["confirm", "kind", "rows", "slot_id", "sources"]);
   return new Set([...paramsOf("CommonParams"), ...paramsOf("PageParams"), ...own]);
 }
 
