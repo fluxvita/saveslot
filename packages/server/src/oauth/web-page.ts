@@ -69,7 +69,7 @@ export async function handleWebLogin(
   const signedIn =
     who !== undefined && Date.parse(who.expiresAt) - Date.parse(now) >= WEB_CODE_SECONDS * 1000;
   if (who === undefined || !signedIn) {
-    return identityResponse(res, await ctx.identity.beginLogin(ident, returnTo));
+    return identityResponse(res, await ctx.identity.beginLogin(ident, returnTo), t);
   }
   if ((await ctx.identity.userState(who.user)) !== "active") {
     return errorPage(res, t, 403, t.errors.user);
@@ -90,7 +90,7 @@ export async function handleWebLogin(
     // The login ended between reading it and issuing: signed in again first.
     if (!(e instanceof UserSessionError)) throw e;
     if (e.code === "account_inactive") return errorPage(res, t, 403, t.errors.user);
-    return identityResponse(res, await ctx.identity.beginLogin(ident, returnTo));
+    return identityResponse(res, await ctx.identity.beginLogin(ident, returnTo), t);
   }
   // The whole page goes back; the code only in the fragment, never sent to a server or a referrer.
   return redirect(res, `${ctx.web.origin}/#code=${encodeURIComponent(code)}`);

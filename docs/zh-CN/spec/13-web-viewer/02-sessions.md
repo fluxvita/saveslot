@@ -26,7 +26,7 @@
 1. 生成一个 `code_verifier`（RFC 7636，43 到 128 个字符），连同当前要看的路径（如 `/artifacts/ar_…`）存在这个标签页里（`sessionStorage`）；整页跳转到服务来源的登录入口 `GET /oauth/web?code_challenge=<S256 摘要>`（[`../05-surfaces.md`](../05-surfaces.md) 第 15 节）。`code_challenge` 不是 43 个 base64url 字符时回 400。
 2. 服务来源：
    - 已经登录：签一个**一次性码**，绑定这次登录与 `code_challenge`，整页跳回 `SAVESLOT_WEB_ORIGIN/#code=…`。这次登录剩下的时间不到一个码的有效期（60 秒）时不签码，先让人重新登录，同授权页与设备码验证页（[`../05-surfaces.md`](../05-surfaces.md) 第 15 节）；
-   - 没有登录：经身份提供者的 `beginLogin` 送去登录（本地账户的登录页，或外部登录的平台；不给发起登录的客户端，[`../02-architecture.md`](../02-architecture.md) §12），`returnTo` 就是这一次的 `/oauth/web?code_challenge=…`，登录后回到这里，再签码跳回；
+   - 没有登录：经身份提供者的 `beginLogin` 送去登录（本地账户的登录页，或外部登录的平台；不给发起登录的客户端，[`../02-architecture.md`](../02-architecture.md) §12），`returnTo` 就是这一次的 `/oauth/web?code_challenge=…`，登录后回到这里，再签码跳回。`beginLogin` 拒绝时（上一条「先让人重新登录」也一样），状态码、响应头与 cookie 照它给的，不带页面内容的换上与授权页相同的通用错误页（[`../02-architecture.md`](../02-architecture.md) §12 `paths` 一行）；
    - 账户已停用、用户没有启用的租户：不签码，显示与登录页相同的错误页。
 3. 查看界面用码与 `code_verifier` 换网页会话（`POST /web/session`，请求体 `{code, code_verifier}`），服务端核对摘要；然后用 `history.replaceState` 去掉片段，回到第 1 步存下的路径。**只兑换一次，不重试**：第二次兑换会作废第一次换出的会话，重试的请求会把人从刚拿到的会话里登出；兑换有任何失败，都丢掉片段与存下的 `code_verifier`，从第 1 步重来。
 
