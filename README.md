@@ -1,18 +1,22 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-banner-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-banner-light.png">
-  <img alt="SaveSlot" src="docs/assets/readme-banner-light.png">
-</picture>
+<p align="center">
+  <img src="https://github.com/user-attachments/assets/217e8948-3428-4184-8462-6de2a40aa2c7" alt="SaveSlot — History grows outward. Changes stay auditable. Two timelines. Anchored to evidence. Every fact traced. Back to the source." width="100%">
+</p>
 
 # saveslot
 
-English · [简体中文](README.zh-CN.md)
+**English** · [简体中文](docs/readme/README.zh-CN.md) · [日本語](docs/readme/README.ja.md) · [한국어](docs/readme/README.ko.md) · [Español](docs/readme/README.es.md) · [Deutsch](docs/readme/README.de.md) · [Français](docs/readme/README.fr.md)
 
 [![ci](https://github.com/fluxvita/saveslot/actions/workflows/ci.yml/badge.svg)](https://github.com/fluxvita/saveslot/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/@fluxvita/saveslot)](https://www.npmjs.com/package/@fluxvita/saveslot)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![node](https://img.shields.io/node/v/@fluxvita/saveslot)](https://www.npmjs.com/package/@fluxvita/saveslot)
 [![saveslot MCP server on Glama](https://glama.ai/mcp/servers/FluxVita/saveslot/badges/score.svg)](https://glama.ai/mcp/servers/FluxVita/saveslot)
+
+<p>
+  <a href="https://app.saveslot.ai"><img src="https://img.shields.io/badge/SaveSlot_Cloud-Try_Hosted-111111?style=for-the-badge" alt="Try SaveSlot Cloud"></a>
+  <a href="https://cursor.com/en/install-mcp?name=saveslot&config=eyJ1cmwiOiJodHRwczovL2FwaS5zYXZlc2xvdC5haS9tY3AifQ=="><img src="https://cursor.com/deeplink/mcp-install-dark.svg" alt="Add saveslot MCP server to Cursor" height="28"></a>
+  <a href="https://insiders.vscode.dev/redirect/mcp/install?name=saveslot&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fapi.saveslot.ai%2Fmcp%22%7D"><img src="https://img.shields.io/badge/VS_Code-Install_MCP-0098FF?style=for-the-badge&logo=visualstudiocode&logoColor=white" alt="Install saveslot MCP server in VS Code"></a>
+</p>
 
 **The open-source database your AI agents share — with Git-like history and undo**
 
@@ -23,6 +27,8 @@ Use ChatGPT, Claude, and your favorite AI tools to manage customers, track order
 *Left: when asked to record Mia Wang's order again, Agent A checks `shop_order_book.orders`, flags the existing row, and asks before writing a duplicate. Right: Agent B (Codex) queries the same saveslot database for Mia Wang's order and computes remaining stock (`30 − 3 = 27 bags`).*
 
 ## Get started
+
+### Option 1 · Local-first CLI (embedded PGlite)
 
 ```sh
 npm install -g @fluxvita/saveslot
@@ -37,24 +43,51 @@ If your agent asks whether it may use saveslot's tools, allow it. The run is now
 
 > **Requirements:** macOS or Linux (glibc; musl/Alpine not supported yet) with Node `>=24.22.1 <25` or `>=26.12.1`. For server mode, other hosts, headless scripts, or installing from source, see [`docs/guide/11-deployment.md`](docs/guide/11-deployment.md) and [`docs/spec/06-cli.md`](docs/spec/06-cli.md) §3 (which also covers `EACCES` from `npm install -g` on Linux).
 
+### Option 2 · SaveSlot Cloud (hosted server mode)
+
+Sign in at [app.saveslot.ai](https://app.saveslot.ai) and connect your agent to the remote MCP endpoint via OAuth:
+
+```text
+https://api.saveslot.ai/mcp
+```
+
+With the CLI installed, run `saveslot setup --profile cloud` (for Claude Code and Codex) or `saveslot connect <host> --profile cloud` (for Cursor, Claude Desktop, and VS Code). For hosts that connect only to a hosted deployment (such as ChatGPT or Claude on the web), see [saveslot.ai/agent-plugins/](https://saveslot.ai/agent-plugins/).
+
+### Choose your deployment
+
+| | SaveSlot Cloud | Local mode | Self-hosted server |
+|---|---|---|---|
+| **Storage** | Hosted PostgreSQL | Embedded PGlite on this machine (Unix socket) | Your own server + PostgreSQL |
+| **How agents connect** | Remote MCP (OAuth) & HTTP | Local MCP (`saveslot mcp` over stdio) & local HTTP | Remote MCP (OAuth or token) & HTTP over HTTPS |
+| **Docs** | [saveslot.ai/agent-plugins/](https://saveslot.ai/agent-plugins/) | [`docs/guide/11-deployment.md`](docs/guide/11-deployment.md) | [`docs/guide/13-self-hosting.md`](docs/guide/13-self-hosting.md) |
+
 ## Why saveslot
 
 - **Exact SQL, not fuzzy guesses.** Agents interpret what you say into structured writes; saveslot validates, stores, and queries them deterministically with SQL—calling no model on its core path.
 - **Shared across every agent.** One local-first database (embedded PGlite locally, PostgreSQL in server mode) shared by Claude Code, Codex, Cursor, Claude Desktop, VS Code, and your scripts.
-- **Full history, evidence, and explicit conflicts.** All state is derived from one append-only log. Every value keeps its timeline and source quote; conflicting updates are surfaced instead of silently clobbered.
+- **Full history, evidence, and explicit conflicts.** All state is derived from one append-only log. Every value keeps its timeline and source quote; conflicting updates pause for confirmation instead of silently replacing prior values, and privacy deletions support preview, grace period, and hard purge.
 
-```mermaid
-flowchart LR
-  A1["Claude Code"] -- MCP --> S
-  A2["Codex"] -- MCP --> S
-  A3["Scripts, connectors"] -- HTTP --> S
-  P["You"] -- CLI --> S
-  subgraph S["saveslot"]
-    direction TB
-    L["Append-only log:<br/>every write with its evidence"] --> T["Current state:<br/>tables, history, conflicts"]
-  end
-  L -- "export" --> E["Your data, as the log"]
-```
+![3 Agents. 1 Shared Fact. — SaveSlot records accepted writes in an append-only log with source evidence, pauses conflicting updates at a pending conflict gate, and serves audited current tables](https://github.com/user-attachments/assets/892d2ea1-41b2-490b-b785-ffddfde635b5)
+
+*SaveSlot records every accepted write in an append-only log with its raw evidence, pauses conflicting updates at a pending conflict gate for review, and reflects only confirmed state in current tables.*
+
+### Bitemporal history
+
+![Normal DB vs. Bitemporal — SaveSlot appends backdated corrections as a new layer while retaining prior history, so querying an earlier date returns both the corrected value and what was known at the time](https://github.com/user-attachments/assets/966ac204-eecb-4fb4-987e-91b8f07f6572)
+
+*A backdated correction appends a new layer rather than replacing earlier state: querying Apr 3 returns both the corrected truth (`$500`) and what the system knew on Apr 3 (`$350`).*
+
+## Ready-to-use official Agent Skills
+
+SaveSlot ships open-source [Agent Skills](packages/skills/README.md) (`@fluxvita/saveslot-skills`) with ready-made schemas and workflows:
+
+| Area | Official Skills |
+|---|---|
+| **Personal & household** | `bills-subscriptions` · `job-search` · `school-family` · `fitness-log` · `baby-care` |
+| **Solo business & creators** | `shop-orders` · `handmade-shop` · `resale-profit` · `solo-business-crm` · `creator-partnerships` · `content-studio` |
+| **Work & research** | `project-keeper` · `founder-relationship-crm` · `hiring-tracker` · `competitor-tracker` · `industry-tracker` · `research-hub` |
+
+Explore scenarios at [saveslot.ai](https://saveslot.ai) or read [`packages/skills/README.md`](packages/skills/README.md).
 
 ## How it fits with RAG and `MEMORY.md`
 
@@ -76,6 +109,8 @@ saveslot complements vector memory and flat markdown notes rather than replacing
 | Cursor | `saveslot connect cursor` prints the configuration to paste |
 | Claude Desktop | `saveslot connect claude-desktop` prints the configuration to paste |
 | VS Code (GitHub Copilot Chat, Agent mode) | `saveslot connect vscode` prints the command to run (`code --add-mcp …`) |
+
+For ChatGPT, Claude on the web, and other hosts that connect only to a hosted deployment, see [saveslot.ai/agent-plugins/](https://saveslot.ai/agent-plugins/).
 
 Locally, agents connect via `saveslot mcp` (stdio). In server mode, hosts connect over remote MCP (OAuth, or a token from `saveslot connect http` for Cursor; see [`06-cli.md`](docs/spec/06-cli.md) §3.2). Scripts and connectors use HTTP; people use the `saveslot` CLI.
 
