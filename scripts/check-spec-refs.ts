@@ -1,13 +1,11 @@
 // Checks the references to the specification in the code: every `«…»` in a TypeScript file of
 // packages/ and scripts/ names a heading or a bold item of the specification, in the file the
-// reference names when it names one. Either edition's title will do: the English one
-// (docs/spec), as new references are written, or the Chinese one (docs/zh-CN/spec), as the
-// references written before are until they are moved to the English titles.
+// reference names when it names one. The titles are the English edition's (docs/spec); a title
+// only the Chinese edition (docs/zh-CN/spec) has is reported.
 //
 // A reference is written as the file, then the title in `«»`, as the English edition has it:
 // `05-time «Stop point»`, `04-contract §5.2 «Intervals on state tables»`,
-// `03-deletion.md «Replay rules · Which writes»`. A file is the same file in both editions:
-// its title is looked for in that file of either.
+// `03-deletion.md «Replay rules · Which writes»`.
 //
 // - The file is the last one named before the `«`, on the same line or, in a comment, on the
 //   comment's earlier lines: a file's number (`07`), its name with or without the number and
@@ -28,7 +26,7 @@
 // Not checked:
 // - What stands in plain quotation marks. Whoever writes a quotation sees that the named file has
 //   those words.
-// - Section numbers: `07 §99 «取舍原则»` passes when 07 has the title, whatever its section is.
+// - Section numbers: `07 §99 «Scope»` passes when 07 has the title, whatever its section is.
 // - The order of `A · B`: both are titles of the file, B need not stand under A.
 // - That a title is a heading: the first cell of every table row counts (some six thousand
 //   titles in all), so a reference to a row such as `«insert»` passes in any file with that row.
@@ -41,9 +39,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { splitFences } from "./markdown.ts";
 
-export const SPEC_DIR = "docs/zh-CN/spec";
-/** The English edition: the same files, by the same paths under it. */
-export const EN_SPEC_DIR = "docs/spec";
+/** The English edition of the specification, whose titles references give. */
+export const SPEC_DIR = "docs/spec";
 /** Where references are looked for; golden files are data, not code. */
 export const CODE_DIRS = ["packages", "scripts"];
 
@@ -68,8 +65,8 @@ export function titleOf(text: string): string {
 /**
  * The titles of a Markdown text: its headings, its bold items, and the first cell of each table
  * row (a table's rows are named by it). A heading or bold item `A：B` is also titled `A`, and one
- * that ends in a code span or in brackets (`版本标记 \`ver\``, `引用字段（\`ref\`）`) also by what stands
- * before it.
+ * that ends in a code span or in brackets (`Version mark \`ver\``, `Reference field (\`ref\`)`) also by
+ * what stands before it.
  */
 export function titlesIn(markdown: string): Set<string> {
   const titles = new Set<string>();
@@ -101,19 +98,11 @@ function walk(dir: string, keep: (file: string) => boolean, out: string[] = []):
   return out;
 }
 
-/**
- * The specification's files (from the repository root, by the Chinese edition's path) and their
- * titles in either edition: a file's titles are those of its Chinese edition and of the English
- * one at the same path under docs/spec.
- */
+/** The specification's files (from the repository root) and their titles. */
 export function specTitles(root: string): Map<string, Set<string>> {
   const titles = new Map<string, Set<string>>();
-  for (const at of walk(join(root, SPEC_DIR), (f) => f.endsWith(".md")).sort()) {
-    const own = titlesIn(readFileSync(at, "utf8"));
-    const en = join(root, EN_SPEC_DIR, at.slice(join(root, SPEC_DIR).length + 1));
-    if (existsSync(en)) for (const t of titlesIn(readFileSync(en, "utf8"))) own.add(t);
-    titles.set(at.slice(root.length + 1), own);
-  }
+  for (const at of walk(join(root, SPEC_DIR), (f) => f.endsWith(".md")).sort())
+    titles.set(at.slice(root.length + 1), titlesIn(readFileSync(at, "utf8")));
   return titles;
 }
 
@@ -256,7 +245,7 @@ if (import.meta.main) {
   for (const p of problems) console.error(`${p.file}:${p.line}: ${p.reason}`);
   if (problems.length > 0) {
     console.error(
-      `\n${problems.length} reference(s) to the specification do not resolve. Name the title as ${EN_SPEC_DIR} has it (a heading, a bold item or a table row's name); what is quoted from running text goes in plain quotation marks, not «».`,
+      `\n${problems.length} reference(s) to the specification do not resolve. Name the title as ${SPEC_DIR} has it (a heading, a bold item or a table row's name); what is quoted from running text goes in plain quotation marks, not «».`,
     );
     process.exit(1);
   }

@@ -23,50 +23,46 @@ function tree(files: Record<string, string>): string {
 }
 
 const SPEC = {
-  "docs/zh-CN/spec/02-architecture.md": "# 架构\n\n## 5. 服务层\n\n| 句柄 | 签发 |\n",
-  "docs/zh-CN/spec/07-scope-v1.md": "# 范围\n\n## 2. 取舍原则\n",
-  "docs/zh-CN/spec/03-data-model/05-time.md":
-    "# 时间\n\n### 状态机：读永远不停\n\n#### 版本标记 `ver`\n\n- **挡点**：一处。\n- **① 回退记录**\n\n```\n## 不是标题\n```\n",
-  "docs/zh-CN/spec/03-data-model/07-schema-evolution.md":
-    "## 改动分类与迁移手段\n\n#### 引用字段（`ref`）\n",
+  "docs/spec/02-architecture.md": "# Architecture\n\n## 5. Service layer\n\n| Handle | Signed |\n",
+  "docs/spec/07-scope-v1.md": "# Scope\n\n## 2. What to leave out\n",
+  "docs/spec/03-data-model/05-time.md":
+    "# Time\n\n### State machine: reads never stop\n\n#### Version mark `ver`\n\n- **Stop point**: one place.\n- **① Fallback record**\n\n```\n## Not a title\n```\n",
+  "docs/spec/03-data-model/07-schema-evolution.md":
+    "## Kinds of change and how to migrate\n\n#### Reference field (`ref`)\n",
 };
 const FILES = Object.keys(SPEC);
-/** The English edition of two of the files, at the same paths under docs/spec. */
-const EN = {
-  "docs/spec/03-data-model/05-time.md":
-    "# Time\n\n### State machine: reads never stop\n\n#### Version marker `ver`\n\n- **Stop point**: one place.\n",
-  "docs/spec/02-architecture.md": "# Architecture\n\n## 5. Service layer\n\n| Handle | Signed |\n",
-};
+/** The Chinese edition of one of the files: its titles are no titles a reference may give. */
+const ZH = { "docs/zh-CN/spec/03-data-model/05-time.md": "# 时间\n\n- **挡点**：一处。\n" };
 
 describe("spec references", () => {
   it("takes headings, bold items and table row names as titles, in their short forms too", () => {
-    const t = titlesIn(SPEC["docs/zh-CN/spec/03-data-model/05-time.md"]);
+    const t = titlesIn(SPEC["docs/spec/03-data-model/05-time.md"]);
     expect([...t].sort()).toEqual(
       [
-        "时间",
-        "状态机：读永远不停",
-        "状态机",
-        "版本标记 ver",
-        "版本标记",
-        "挡点",
-        "回退记录",
+        "Time",
+        "State machine: reads never stop",
+        "State machine",
+        "Version mark ver",
+        "Version mark",
+        "Stop point",
+        "Fallback record",
       ].sort(),
     );
-    expect(titlesIn(SPEC["docs/zh-CN/spec/02-architecture.md"]).has("句柄")).toBe(true);
-    expect(titlesIn(SPEC["docs/zh-CN/spec/02-architecture.md"]).has("服务层")).toBe(true);
+    expect(titlesIn(SPEC["docs/spec/02-architecture.md"]).has("Handle")).toBe(true);
+    expect(titlesIn(SPEC["docs/spec/02-architecture.md"]).has("Service layer")).toBe(true);
     expect(
-      titlesIn(SPEC["docs/zh-CN/spec/03-data-model/07-schema-evolution.md"]).has("引用字段"),
+      titlesIn(SPEC["docs/spec/03-data-model/07-schema-evolution.md"]).has("Reference field"),
     ).toBe(true);
   });
 
   it("names files by number, by name with or without the number, and by the directory", () => {
     expect(filesNamed("07", FILES)).toEqual([
-      "docs/zh-CN/spec/07-scope-v1.md",
-      "docs/zh-CN/spec/03-data-model/07-schema-evolution.md",
+      "docs/spec/07-scope-v1.md",
+      "docs/spec/03-data-model/07-schema-evolution.md",
     ]);
-    expect(filesNamed("05-time.md", FILES)).toEqual(["docs/zh-CN/spec/03-data-model/05-time.md"]);
+    expect(filesNamed("05-time.md", FILES)).toEqual(["docs/spec/03-data-model/05-time.md"]);
     expect(filesNamed("schema-evolution", FILES)).toEqual([
-      "docs/zh-CN/spec/03-data-model/07-schema-evolution.md",
+      "docs/spec/03-data-model/07-schema-evolution.md",
     ]);
     expect(filesNamed("data-model", FILES)).toHaveLength(2);
     expect(filesNamed("write-pipeline", FILES)).toEqual([]);
@@ -75,20 +71,20 @@ describe("spec references", () => {
   it("gives a reference the last file named before it, on its line or earlier in its comment", () => {
     const refs = refsIn(
       [
-        "// The points (05-time «挡点», «状态机»; 02-architecture §5",
-        "// «句柄»), with K12 and §11 between: «服务层».",
-        "const a = 1; // «挡点»",
-        'it("a title (07 «改动分类与迁移手段»)", () => {});',
+        "// The points (05-time «Stop point», «State machine»; 02-architecture §5",
+        "// «Handle»), with K12 and §11 between: «Service layer».",
+        "const a = 1; // «Stop point»",
+        'it("a title (07 «Kinds of change and how to migrate»)", () => {});',
       ].join("\n"),
       FILES,
     );
     expect(refs.map((r) => [r.ref, r.named.map((f) => f.split("/").at(-1))])).toEqual([
-      ["挡点", ["05-time.md"]],
-      ["状态机", ["05-time.md"]],
-      ["句柄", ["02-architecture.md"]],
-      ["服务层", ["02-architecture.md"]],
-      ["挡点", []],
-      ["改动分类与迁移手段", ["07-scope-v1.md", "07-schema-evolution.md"]],
+      ["Stop point", ["05-time.md"]],
+      ["State machine", ["05-time.md"]],
+      ["Handle", ["02-architecture.md"]],
+      ["Service layer", ["02-architecture.md"]],
+      ["Stop point", []],
+      ["Kinds of change and how to migrate", ["07-scope-v1.md", "07-schema-evolution.md"]],
     ]);
   });
 
@@ -96,9 +92,9 @@ describe("spec references", () => {
     const root = tree({
       ...SPEC,
       "packages/a/src/x.ts":
-        "// 05-time «挡点», «状态机 · 挡点»; 07 «改动分类与迁移手段».\nexport const a = 1; // «句柄» of any file\n",
-      "packages/a/src/golden/y.ts": "// 05-time «没有»\n",
-      "packages/a/node_modules/z.ts": "// 05-time «没有»\n",
+        "// 05-time «Stop point», «State machine · Stop point»; 07 «Kinds of change and how to migrate».\nexport const a = 1; // «Handle» of any file\n",
+      "packages/a/src/golden/y.ts": "// 05-time «Nothing»\n",
+      "packages/a/node_modules/z.ts": "// 05-time «Nothing»\n",
     });
     expect(checkSpecRefs(root)).toEqual({ problems: [], refs: 4, files: 1 });
   });
@@ -106,57 +102,42 @@ describe("spec references", () => {
   it("reports a title the named file does not have, one no file has, and a shortened one", () => {
     const root = tree({
       ...SPEC,
-      "packages/a/src/x.ts": "// 05-time «句柄»\n// «不存在»\n",
-      "scripts/y.ts": "// 07 «改动分类»\n",
+      "packages/a/src/x.ts": "// 05-time «Handle»\n// «Nowhere»\n",
+      "scripts/y.ts": "// 07 «Kinds of change»\n",
     });
     expect(
       checkSpecRefs(root).problems.map((p) => `${p.file}:${p.line} ${p.ref}: ${p.reason}`),
     ).toEqual([
-      "packages/a/src/x.ts:1 句柄: no heading or bold item «句柄» in docs/zh-CN/spec/03-data-model/05-time.md",
-      "packages/a/src/x.ts:2 不存在: no heading or bold item «不存在» in docs/zh-CN/spec/03-data-model/05-time.md",
-      "scripts/y.ts:1 改动分类: no heading or bold item «改动分类» in docs/zh-CN/spec/03-data-model/07-schema-evolution.md or docs/zh-CN/spec/07-scope-v1.md",
+      "packages/a/src/x.ts:1 Handle: no heading or bold item «Handle» in docs/spec/03-data-model/05-time.md",
+      "packages/a/src/x.ts:2 Nowhere: no heading or bold item «Nowhere» in docs/spec/03-data-model/05-time.md",
+      "scripts/y.ts:1 Kinds of change: no heading or bold item «Kinds of change» in docs/spec/03-data-model/07-schema-evolution.md or docs/spec/07-scope-v1.md",
     ]);
   });
 
-  it("passes the English edition's titles in the file named, either edition's in `A · B`", () => {
+  it("reports a title only the Chinese edition has, alone and in `A · B`", () => {
     const root = tree({
       ...SPEC,
-      ...EN,
-      "packages/a/src/x.ts":
-        "// 05-time «Stop point», «State machine · Stop point»; 02-architecture §5 «Service layer».\n// 05-time «挡点», «Version marker · 挡点»\nexport const a = 1; // «Handle» of any file\n",
+      ...ZH,
+      "packages/a/src/x.ts": "// 05-time «挡点»\n// 05-time «State machine · 挡点»\n",
     });
-    expect(checkSpecRefs(root)).toEqual({ problems: [], refs: 6, files: 1 });
-  });
-
-  it("reports an English title the named file's English edition does not have, and one only another file has", () => {
-    const root = tree({
-      ...SPEC,
-      ...EN,
-      "packages/a/src/x.ts": "// 05-time «Stop points»\n// 05-time «Service layer»\n// «Nowhere»\n",
-    });
-    expect(
-      checkSpecRefs(root).problems.map((p) => `${p.file}:${p.line} ${p.ref}: ${p.reason}`),
-    ).toEqual([
-      "packages/a/src/x.ts:1 Stop points: no heading or bold item «Stop points» in docs/zh-CN/spec/03-data-model/05-time.md",
-      "packages/a/src/x.ts:2 Service layer: no heading or bold item «Service layer» in docs/zh-CN/spec/03-data-model/05-time.md",
-      "packages/a/src/x.ts:3 Nowhere: no heading or bold item «Nowhere» in docs/zh-CN/spec/03-data-model/05-time.md",
+    expect(checkSpecRefs(root).problems.map((p) => `${p.line} ${p.reason}`)).toEqual([
+      "1 no heading or bold item «挡点» in docs/spec/03-data-model/05-time.md",
+      "2 no heading or bold item «State machine · 挡点» in docs/spec/03-data-model/05-time.md",
     ]);
   });
 
   it("takes a whole name for that file alone, and a name cut short only when one file starts with it", () => {
     const files = [
       ...FILES,
-      "docs/zh-CN/spec/04-contract.md",
-      "docs/zh-CN/spec/04-contract-types.md",
-      "docs/zh-CN/spec/03-data-model/02-integrity-and-records.md",
+      "docs/spec/04-contract.md",
+      "docs/spec/04-contract-types.md",
+      "docs/spec/03-data-model/02-integrity-and-records.md",
     ];
-    expect(filesNamed("04-contract", files)).toEqual(["docs/zh-CN/spec/04-contract.md"]);
-    expect(filesNamed("contract", files)).toEqual(["docs/zh-CN/spec/04-contract.md"]);
-    expect(filesNamed("04-contract-types.md", files)).toEqual([
-      "docs/zh-CN/spec/04-contract-types.md",
-    ]);
+    expect(filesNamed("04-contract", files)).toEqual(["docs/spec/04-contract.md"]);
+    expect(filesNamed("contract", files)).toEqual(["docs/spec/04-contract.md"]);
+    expect(filesNamed("04-contract-types.md", files)).toEqual(["docs/spec/04-contract-types.md"]);
     expect(filesNamed("02-integrity", files)).toEqual([
-      "docs/zh-CN/spec/03-data-model/02-integrity-and-records.md",
+      "docs/spec/03-data-model/02-integrity-and-records.md",
     ]);
     // Two files start with it: it names neither.
     expect(filesNamed("07-sc", files)).toEqual([]);
@@ -164,13 +145,13 @@ describe("spec references", () => {
 
     const root = tree({
       ...SPEC,
-      "docs/zh-CN/spec/04-contract.md": "# 契约\n\n- **值的编码**：一处。\n",
-      "docs/zh-CN/spec/04-contract-types.md": "# 类型\n\n| 概况 | 行数 |\n",
+      "docs/spec/04-contract.md": "# Contract\n\n- **Encoding of values**: one place.\n",
+      "docs/spec/04-contract-types.md": "# Types\n\n| Overview | Rows |\n",
       "packages/a/src/x.ts":
-        "// 04-contract «值的编码»; 04-contract-types «概况».\n// 04-contract «概况»\n",
+        "// 04-contract «Encoding of values»; 04-contract-types «Overview».\n// 04-contract «Overview»\n",
     });
     expect(checkSpecRefs(root).problems.map((p) => `${p.line} ${p.reason}`)).toEqual([
-      "2 no heading or bold item «概况» in docs/zh-CN/spec/04-contract.md",
+      "2 no heading or bold item «Overview» in docs/spec/04-contract.md",
     ]);
   });
 
@@ -178,15 +159,15 @@ describe("spec references", () => {
     const root = tree({
       ...SPEC,
       "packages/a/src/x.ts": [
-        "// 05-time «挡点»; 05-tiem «挡点», and «状态机» after it.",
-        "// 99 §2 «挡点»",
-        "const a = 1; // Until 11-05 nothing changes; 24 of them: «挡点».",
+        "// 05-time «Stop point»; 05-tiem «Stop point», and «State machine» after it.",
+        "// 99 §2 «Stop point»",
+        "const a = 1; // Until 11-05 nothing changes; 24 of them: «Stop point».",
       ].join("\n"),
     });
     expect(checkSpecRefs(root).problems.map((p) => `${p.line} ${p.reason}`)).toEqual([
-      "1 «挡点» is said to be in 05-tiem, which is no file of the specification",
-      "1 «状态机» is said to be in 05-tiem, which is no file of the specification",
-      "2 «挡点» is said to be in 99, which is no file of the specification",
+      "1 «Stop point» is said to be in 05-tiem, which is no file of the specification",
+      "1 «State machine» is said to be in 05-tiem, which is no file of the specification",
+      "2 «Stop point» is said to be in 99, which is no file of the specification",
     ]);
   });
 
