@@ -661,8 +661,8 @@ export async function planDeletionOf(
       // (03-deletion «Each deletion lists all its positions on its own»): its own replay's
       // restatements, against the row with no pending deletion. The blocks the log last gave without
       // the pending deletions' restatements (`latestAlone`) are not that row: a cancellation made
-      // while another deletion was pending, or a write in its grace period, gave blocks with that
-      // deletion in effect. The replay with no deletion gives the row its blocks, the baseline.
+      // while another deletion was pending gave blocks with that deletion in effect. The replay with
+      // no deletion gives the row its blocks, the baseline.
       const baseline = withOthers
         ? overlay(
             inputs.latestAlone,

@@ -65,7 +65,7 @@ beforeEach(async () => {
   minute = 0;
 });
 
-type Shape = "plain" | "value" | "group";
+type Shape = "plain" | "value" | "group" | "under";
 
 /**
  * The history, on a state table with f2, f3 and f4 (f2 and f4 one field group in `group`):
@@ -73,7 +73,8 @@ type Shape = "plain" | "value" | "group";
  * L, 8 from 10-05 to the next change (its end X's start); in `value`, Y 9 on [10-20, 10-25)
  * undone, its write-back carrying X's value; f3 z from 10-01 (S40). D1 deletes S2 and stays
  * pending; D0 deletes S14 and is cancelled while D1 is pending; D2 deletes S40, which holds f3
- * alone. Gives D2's receipt, the operation of the write it deletes, and the entity.
+ * alone. In `under`, the write of 2 cites two sources, and D2 deletes the second instead. Gives D2's
+ * receipt, the operation of the write of f3, of L, and the entity.
  */
 async function build(shape: Shape) {
   const dir = mkdtempSync(join(tmpdir(), "saveslot-own-restatements-anchor-"));
@@ -137,7 +138,29 @@ async function build(shape: Shape) {
     ver = r.ops[0].ver;
     return r;
   };
-  await update({ f2: "2" }, "2026-11-01", "open", "two from november");
+  if (shape === "under") {
+    // Two sources for one write: D1 deletes the first, D2 the second.
+    const r: Any = await write(s.store, ctx(), {
+      sv: 1,
+      idempotency_key: `k${++k}`,
+      evidence: [
+        { kind: "user_message", text: "two from november" },
+        { kind: "user_message", text: "yes, two from november" },
+      ],
+      ops: [
+        {
+          intent: "update",
+          table: "budget",
+          entity,
+          ver,
+          valid_from: "2026-11-01",
+          valid_to: "open",
+          set: { f2: "2" },
+        },
+      ],
+    } as never);
+    ver = r.ops[0].ver;
+  } else await update({ f2: "2" }, "2026-11-01", "open", "two from november");
   await update({ f2: "4" }, "2026-11-15", "open", "four from mid november");
   await update(
     shape === "group" ? { f2: "3", f4: "c" } : { f2: "3" },
@@ -145,7 +168,7 @@ async function build(shape: Shape) {
     "next_change",
     "three from mid october",
   );
-  await update({ f2: "8" }, "2026-10-05", "next_change", "eight from the fifth");
+  const l = await update({ f2: "8" }, "2026-10-05", "next_change", "eight from the fifth");
   if (shape === "value") {
     const y = await update({ f2: "9" }, "2026-10-20", "2026-10-25", "nine for five days", {
       acknowledge: ["overwrite"],
@@ -180,8 +203,17 @@ async function build(shape: Shape) {
   const d1: Any = await del("two from november");
   const d0: Any = await del("four from mid november");
   await cancel(d0.deletion.id);
-  const d2: Any = await del("the zed note");
-  return { anchor, dir, entity, deletedOp: Number(deleted.seq), d1, d2, cancel };
+  const d2: Any = await del(shape === "under" ? "yes, two from november" : "the zed note");
+  return {
+    anchor,
+    dir,
+    entity,
+    deletedOp: Number(deleted.seq),
+    lOp: Number(l.seq),
+    d1,
+    d2,
+    cancel,
+  };
 }
 
 /** The entity as of every operation from the first one to `upTo` (excluded), row by row. */
@@ -266,6 +298,44 @@ for (const shape of ["plain", "value", "group"] as const)
     T,
   );
 
+it(
+  "under: a later deletion that restates X on its own lists what rests on X, L's span among it",
+  async () => {
+    // D2 deletes the write of 2 (its second source; D1 has its first): on its own it moves X's end
+    // from 11-01 to 11-15, as the cancellation's blocks, made with D1 pending, already had it. Against
+    // those blocks it would find nothing restated and list nothing resting on X; against the row with
+    // no pending deletion it restates X and lists L's span, whose end X's start gives.
+    const { dir, lOp } = await build("under");
+    const { listed, ofL } = await s.store.read(async (tx) => {
+      const own = Number(
+        (
+          (
+            await tx.query(
+              "SELECT seq FROM log_events WHERE type = 'deletion.confirmed' ORDER BY seq DESC LIMIT 1",
+            )
+          ).rows[0] as Any
+        ).seq,
+      );
+      const listed = JSON.parse(
+        (
+          (
+            await tx.query("SELECT body FROM log_content WHERE seq = $1 AND path = 'positions'", [
+              own,
+            ])
+          ).rows[0] as Any
+        ).body,
+      ) as { seq: number; path: string }[];
+      const ofL = (
+        await tx.query("SELECT seq FROM log_events WHERE COALESCE(op, seq) = $1", [lOp])
+      ).rows.map((x: Any) => Number(x.seq));
+      return { listed, ofL };
+    });
+    expect(listed.filter((p) => ofL.includes(p.seq) && p.path.startsWith("span/"))).toHaveLength(1);
+    rmSync(dir, { recursive: true, force: true });
+  },
+  T,
+);
+
 it("the reference evaluator: the later deletion restates on its own only the write it deletes, the pending one more", () => {
   const schema: TableSchema = { kind: "state", required: ["f2"] };
   const to = (x: string): ToParam =>
@@ -304,7 +374,8 @@ it("the reference evaluator: the later deletion restates on its own only the wri
   const alone = (id: string) =>
     steps.find((x) => x.entry.kind === "deletion" && (x.entry as { id: string }).id === id)
       ?.restatedAlone;
-  // D1 restates X on its own; D2 only the write it deletes (event 61), nothing on f2.
+  // The oracle for the samples above (it held before the fix too): D1 restates X on its own; D2
+  // only the write it deletes (event 61), nothing on f2.
   expect(alone("D1")?.length ?? 0).toBeGreaterThan(0);
   expect(alone("D2")).toEqual(["61/f3"]);
 });
