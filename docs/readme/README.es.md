@@ -91,6 +91,21 @@ SaveSlot incluye [Agent Skills](../../packages/skills/README.md) de código abie
 
 Explora escenarios en [saveslot.ai](https://saveslot.ai) o consulta [`packages/skills/README.md`](../../packages/skills/README.md).
 
+## Cómo funciona
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/readme-architecture-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../assets/readme-architecture-light.svg">
+  <img alt="saveslot architecture overview: AI agents, connectors, and CLI connect to the deterministic saveslot kernel (write gatekeeper, append-only log, restricted SQL and derived engine), backed by PGlite or PostgreSQL, live Artifacts, and portable log export" src="../assets/readme-architecture-light.svg" width="100%">
+</picture>
+
+- **Un único registro de solo adición como fuente de verdad.** Cada escritura guarda su cita original, su línea de tiempo de negocio y el actor; las tablas, el historial y los resúmenes derivados se reconstruyen de forma determinista a partir de ese registro.
+- **Concurrencia multiagente segura por defecto.** Los cambios sin solapamiento se combinan automáticamente; las escrituras en conflicto o de alto impacto se detienen en una cola persistente con puertas de confirmación explícitas en lugar de sobrescribir hechos previos en silencio.
+- **SQL determinista, cero llamadas a modelos en el núcleo.** Un compilador SQL con lista blanca valida tipos y unidades físicas, actualiza tablas derivadas en la misma transacción, evoluciona esquemas con tablas versionadas y alimenta vistas vivas de solo lectura (Artifacts).
+- **Borrado de privacidad verificable, mismo motor en local o en servidor.** Las cabeceras inmutables preservan la cadena de auditoría mientras los bloques de contenido sensible pueden purgarse físicamente y reproducirse; funciona embebido en PGlite en local o sobre PostgreSQL en modo servidor.
+
+Para ver las capas completas, los invariantes del núcleo (K1–K14) y el diseño de almacenamiento, consulta [`docs/spec/02-architecture.md`](../spec/02-architecture.md).
+
 ## Cómo encaja con RAG y `MEMORY.md`
 
 saveslot complementa la memoria vectorial y las notas en markdown en lugar de reemplazarlas: usa RAG para el recuerdo semántico difuso y saveslot para los hechos estructurados que requieren cálculos exactos, estado compartido entre agentes y auditabilidad.

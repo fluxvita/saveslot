@@ -91,6 +91,21 @@ SaveSlot liefert Open-Source-[Agent Skills](../../packages/skills/README.md) (`@
 
 Szenarien findest du unter [saveslot.ai](https://saveslot.ai) oder in [`packages/skills/README.md`](../../packages/skills/README.md).
 
+## Funktionsweise
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/readme-architecture-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../assets/readme-architecture-light.svg">
+  <img alt="saveslot architecture overview: AI agents, connectors, and CLI connect to the deterministic saveslot kernel (write gatekeeper, append-only log, restricted SQL and derived engine), backed by PGlite or PostgreSQL, live Artifacts, and portable log export" src="../assets/readme-architecture-light.svg" width="100%">
+</picture>
+
+- **Ein Append-only-Log als einzige Wahrheitsquelle.** Jeder Schreibvorgang speichert Originalbeleg, fachliche Zeitachse und Akteur; Tabellen, Historie und abgeleitete Auswertungen werden deterministisch aus diesem Log aufgebaut.
+- **Sichere Multi-Agent-Parallelität ab Werk.** Überschneidungsfreie Änderungen werden automatisch zusammengeführt; widersprüchliche oder folgenreiche Schreibvorgänge pausieren in einer dauerhaften Warteschlange mit expliziten Bestätigungsschranken statt frühere Fakten still zu überschreiben.
+- **Deterministisches SQL, null Modellaufrufe im Kernel.** Ein Whitelist-SQL-Compiler prüft Typen und physikalische Einheiten, aktualisiert abgeleitete Tabellen in derselben Transaktion, entwickelt Schemata mit versionierten Tabellen weiter und speist stets aktuelle Nur-Lese-Ansichten (Artifacts).
+- **Nachweisbare Datenschutz-Löschung, dieselbe Engine lokal oder gehostet.** Unveränderliche Event-Header erhalten die Prüfkette, während sensible Inhaltsblöcke physisch gelöscht und per Replay entfernt werden können — lokal mit eingebettetem PGlite oder im Servermodus auf PostgreSQL.
+
+Schichtenmodell, Kernel-Invarianten (K1–K14) und Speicheraufbau findest du in [`docs/spec/02-architecture.md`](../spec/02-architecture.md).
+
 ## Zusammenspiel mit RAG und `MEMORY.md`
 
 saveslot ergänzt Vektorspeicher und einfache Markdown-Notizen statt sie zu ersetzen: Nutze RAG für unscharfen semantischen Abruf und saveslot für strukturierte Fakten, die exakte Berechnungen, gemeinsame Nutzung über Agenten hinweg und Prüfbarkeit erfordern.

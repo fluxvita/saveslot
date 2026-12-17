@@ -91,6 +91,21 @@ SaveSlot은 바로 활용할 수 있는 스키마와 워크플로를 담은 오�
 
 전체 시나리오는 [saveslot.ai](https://saveslot.ai) 또는 [`packages/skills/README.md`](../../packages/skills/README.md)에서 확인할 수 있습니다.
 
+## 동작 방식
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/readme-architecture-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../assets/readme-architecture-light.svg">
+  <img alt="saveslot architecture overview: AI agents, connectors, and CLI connect to the deterministic saveslot kernel (write gatekeeper, append-only log, restricted SQL and derived engine), backed by PGlite or PostgreSQL, live Artifacts, and portable log export" src="../assets/readme-architecture-light.svg" width="100%">
+</picture>
+
+- **단일 추가 전용 로그가 유일한 진실의 원천.** 모든 쓰기는 원본 인용, 비즈니스 타임라인, 작성 주체를 함께 기록하며 현재 테이블·이력·파생 요약은 이 로그에서 결정론적으로 재구성됩니다.
+- **기본으로 안전한 멀티 에이전트 동시성.** 겹치지 않는 변경은 자동 병합되고, 충돌하거나 영향이 큰 변경은 기존 사실을 몰래 덮어쓰지 않고 영구 대기열과 확인 게이트에서 멈춥니다.
+- **결정론적 SQL, 커널 내 모델 호출 없음.** 화이트리스트 SQL 컴파일러가 타입과 물리 단위를 검증하고, 같은 트랜잭션에서 파생 테이블을 갱신하며, 버전 관리 스키마 진화와 실시간 읽기 전용 뷰(Artifacts)를 제공합니다.
+- **검증 가능한 프라이버시 삭제, 로컬과 서버 동일한 엔진.** 불변 이벤트 헤더로 감사 체인을 유지하면서 민감한 콘텐츠 블록을 물리적으로 삭제·리플레이할 수 있으며, 로컬은 내장 PGlite, 서버 모드는 PostgreSQL에서 동작합니다.
+
+전체 계층 구조, 커널 불변식(K1–K14) 및 저장소 설계는 [`docs/spec/02-architecture.md`](../spec/02-architecture.md)에서 확인할 수 있습니다.
+
 ## RAG 및 `MEMORY.md`와의 역할 분담
 
 saveslot은 벡터 메모리나 텍스트 메모를 대체하지 않고 보완합니다. 모호한 의미 회상은 RAG에 맡기고, 정확한 계산·에이전트 간 공유·감사 가능성이 필요한 구조화된 사실은 saveslot에 저장하세요.
