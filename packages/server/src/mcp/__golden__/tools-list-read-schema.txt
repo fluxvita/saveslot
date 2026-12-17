@@ -159,7 +159,7 @@
           "items": {
             "type": "object"
           },
-          "description": "All must hold: `{field, op, value}`, `op` = != < <= > >= in contains is_null; a unit as `{value, unit}`; \"or\" by `in` or record_sql."
+          "description": "All must hold: `{field, op, value}`, `op` always given: = != < <= > >= in contains is_null; a unit as `{value, unit}`; \"or\" by `in` or record_sql."
         },
         "order": {
           "type": "array",
@@ -283,7 +283,7 @@
         },
         "row": {
           "type": "string",
-          "description": "`r_…`, or `entity` / `entity_key`."
+          "description": "`r_…`; on state tables `entity` / `entity_key`."
         },
         "entity": {
           "type": "string",
@@ -334,7 +334,7 @@
         },
         "row": {
           "type": "string",
-          "description": "`r_…`, or `entity` / `entity_key`."
+          "description": "`r_…`; on state tables `entity` / `entity_key`."
         },
         "entity": {
           "type": "string",

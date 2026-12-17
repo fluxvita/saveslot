@@ -159,7 +159,7 @@
           "items": {
             "type": "object"
           },
-          "description": "All must hold: `{field, op, value}`, `op` = != < <= > >= in contains is_null; a unit as `{value, unit}`; \"or\" by `in` or record_sql."
+          "description": "All must hold: `{field, op, value}`, `op` always given: = != < <= > >= in contains is_null; a unit as `{value, unit}`; \"or\" by `in` or record_sql."
         },
         "order": {
           "type": "array",
@@ -283,7 +283,7 @@
         },
         "row": {
           "type": "string",
-          "description": "`r_…`, or `entity` / `entity_key`."
+          "description": "`r_…`; on state tables `entity` / `entity_key`."
         },
         "entity": {
           "type": "string",
@@ -334,7 +334,7 @@
         },
         "row": {
           "type": "string",
-          "description": "`r_…`, or `entity` / `entity_key`."
+          "description": "`r_…`; on state tables `entity` / `entity_key`."
         },
         "entity": {
           "type": "string",
@@ -744,7 +744,7 @@
           "items": {
             "type": "object"
           },
-          "description": "Records in saveslot it was decided from (not `evidence`): `op`, `table`, `row`/`entity`/`entity_key`, `fields`, `ver`; on state tables `valid_at` or `valid_from`/`valid_to`. Only those used; for an aggregate, its base record. Marked \"premise changed\" but still holds: `update` without `set`, new premises. `{op, clear: true}` clears. A held-back write declares only its own fields'."
+          "description": "Other records in saveslot it was decided from (not the op's own, not `evidence`): `op`, `table`, `row`/`entity`/`entity_key`, `fields`, `ver`; on state tables `valid_at` or `valid_from`/`valid_to`. Only those used; for an aggregate, its base record. Marked \"premise changed\" but still holds: `update` without `set`, new premises. `{op, clear: true}` clears. A held-back write declares only its own fields'."
         },
         "idempotency_key": {
           "type": "string",
@@ -780,7 +780,7 @@
         },
         "row": {
           "type": "string",
-          "description": "`r_…`, or `entity` / `entity_key`."
+          "description": "`r_…`; on state tables `entity` / `entity_key`."
         },
         "entity": {
           "type": "string",
