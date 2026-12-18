@@ -260,7 +260,7 @@ describe("the Artifact tools over MCP", () => {
         );
       expect(spec).not.toBeNull();
       expect(Object.keys(JSON.parse(spec?.[2] as string))).toEqual(Object.keys(SPEC));
-      expect(got.text).toContain("Health: ok");
+      expect(got.text).toContain("Health of the current revision: ok");
       expect(got.text).toMatch(
         /Query <untrusted-data-([0-9a-f]{16})>daily<\/untrusted-data-\1>: 1 row\n<untrusted-data-\1>\n"day" \| "n"\n"\d{4}-\d{2}-\d{2}" \| "2"\n<\/untrusted-data-\1>/,
       );
