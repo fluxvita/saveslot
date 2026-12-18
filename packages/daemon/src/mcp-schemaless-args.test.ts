@@ -138,6 +138,10 @@ describe("refused, with what makes it work", () => {
     ["record_sql", {}, "sql", { sql: "SELECT count(*) AS n FROM expenses" }],
     ["record_read", { name: "stops" }, "name", { table: "ledger.expenses" }],
     ["slot_list", { slot: 7 }, "slot", { slot: "ledger" }],
+    // A parameter the tool requires, checked for every tool: pending_show without id is not the
+    // list pending without id gives, and source_get without id is not run.
+    ["pending_show", {}, "id", undefined],
+    ["source_get", {}, "id", undefined],
   ] as const)(
     "%s %j: refused at %s, with a whole call that works",
     async (name, args, param, example) => {
