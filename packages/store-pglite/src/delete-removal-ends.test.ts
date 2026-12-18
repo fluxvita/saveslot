@@ -824,3 +824,343 @@ it(
   },
   T,
 );
+
+/** The fields of the listed impact entries, by reading their blocks. */
+const listedFields = async (entries: readonly string[]) => {
+  const out: string[] = [];
+  for (const p of entries.filter((x) => / impact\/\d+$/.test(x))) {
+    const [seq, path] = p.split(" ");
+    const r = await q("SELECT body FROM log_content WHERE seq = $1 AND path = $2", [
+      Number(seq),
+      path,
+    ]);
+    out.push(JSON.parse(r[0].body).field);
+  }
+  return [...new Set(out)].sort();
+};
+
+// N6: B wrote title from 10-01 and notes from 09-25 (both open); A undoes B. Then C writes title
+// from 10-15 and notes from 10-15, in either order: the title stretch ends at 10-15 by C's title
+// item, the notes stretch by C's notes item. A cut is by the same field only: deleting the notes
+// write lists notes entries, never a title one, and the other way round.
+const D5 = `ci_${"5".repeat(26)}`;
+for (const old of formats)
+  for (const order of ["title first", "notes first"] as const)
+    for (const del of ["src-t", "src-dn"] as const)
+      it(
+        `N6, ${fmt(old)}, ${order}: deleting the ${del === "src-t" ? "title" : "notes"} cut lists only that field's entries`,
+        async () => {
+          await base(["title", "notes"]);
+          removalOwnDepsOnlyForTests(old);
+          const a = await w(
+            A,
+            {
+              intent: "insert",
+              table: "plans",
+              valid_from: "2026-09-01",
+              valid_to: OPEN,
+              set: { title: "aval" },
+            },
+            "src-a",
+          );
+          const on = { table: "plans", entity: a.ops[0].target.entity };
+          const b = await wn(
+            B,
+            [
+              {
+                intent: "update",
+                ...on,
+                ver: a.ops[0].ver,
+                valid_from: "2026-10-01",
+                valid_to: OPEN,
+                set: { title: "bval" },
+              },
+              {
+                intent: "update",
+                ...on,
+                ver: a.ops[0].ver,
+                valid_from: "2026-09-25",
+                valid_to: OPEN,
+                set: { notes: "bnote" },
+              },
+            ],
+            "src-b",
+          );
+          const bver = b.ops.at(-1).ver;
+          const u = await wn(A, [{ ...on, ver: bver, revert: { undo: b.seq } }], "src-u");
+          const tw = () =>
+            wn(
+              C,
+              [
+                {
+                  intent: "update",
+                  ...on,
+                  ver: bver,
+                  valid_from: "2026-10-15",
+                  valid_to: OPEN,
+                  set: { title: "tval" },
+                },
+              ],
+              "src-t",
+            );
+          const dw = () =>
+            wn(
+              C,
+              [
+                {
+                  intent: "update",
+                  ...on,
+                  ver: bver,
+                  valid_from: "2026-10-15",
+                  valid_to: OPEN,
+                  set: { notes: "dnote" },
+                },
+              ],
+              "src-dn",
+            );
+          for (const f of order === "title first" ? [tw, dw] : [dw, tw]) await f();
+          removalOwnDepsOnlyForTests(false);
+          expect(item(u)).toBeDefined();
+          const { entries } = await deleteListing(del);
+          expect(await listedFields(entries)).toEqual([del === "src-t" ? "f1" : "f2"]);
+        },
+        T,
+      );
+
+// The writes that keep part of a taken item out of an undo's scope are those the revert itself
+// takes as covering it (03-deletion, reverting, steps 2 and 3): the cases below each write the
+// deleted write after the undo, so that the proposal's own write-backs do not name it and only the
+// scope's sources decide.
+
+// K2: Z [09-10, 10-20) by C; Z2 [09-25, open), acknowledged; B title from 10-01, acknowledged; C
+// cuts [10-15, 10-20); A undoes B. Z was written before B: it covers none of B's items, and is no
+// source of the scope.
+for (const old of formats)
+  it(
+    `K2, ${fmt(old)}: a write earlier than the taken item is no source of the scope`,
+    async () => {
+      await base(["title", "notes"]);
+      removalOwnDepsOnlyForTests(old);
+      const a = await w(
+        A,
+        {
+          intent: "insert",
+          table: "plans",
+          valid_from: "2026-09-01",
+          valid_to: OPEN,
+          set: { title: "aval" },
+        },
+        "src-a",
+      );
+      const on = { table: "plans", entity: a.ops[0].target.entity };
+      const z = await w(
+        C,
+        {
+          intent: "update",
+          ...on,
+          ver: a.ops[0].ver,
+          valid_from: "2026-09-10",
+          valid_to: "2026-10-20",
+          set: { title: "zval" },
+        },
+        "src-z",
+      );
+      const z2 = await wn(
+        D5,
+        [
+          {
+            intent: "update",
+            ...on,
+            ver: z.ops[0].ver,
+            valid_from: "2026-09-25",
+            valid_to: OPEN,
+            set: { title: "z2val" },
+            acknowledge: ["overwrite"],
+          },
+        ],
+        "src-z2",
+      );
+      const b = await wn(
+        B,
+        [
+          {
+            intent: "update",
+            ...on,
+            ver: z2.ops[0].ver,
+            valid_from: "2026-10-01",
+            valid_to: OPEN,
+            set: { title: "bval" },
+            acknowledge: ["overwrite"],
+          },
+        ],
+        "src-b",
+      );
+      const t = await wn(
+        C,
+        [
+          {
+            intent: "update",
+            ...on,
+            ver: b.ops[0].ver,
+            valid_from: "2026-10-15",
+            valid_to: "2026-10-20",
+            set: { title: "tval" },
+          },
+        ],
+        "src-t",
+      );
+      const u = await wn(A, [{ ...on, ver: t.ops[0].ver, revert: { undo: b.seq } }], "src-u");
+      removalOwnDepsOnlyForTests(false);
+      expect(item(u)).toBeDefined();
+      expect((await deleteListing("src-z")).listed).not.toContain("scope_valid");
+    },
+    T,
+  );
+
+// K4: B title [10-01, 10-20); L title [10-10, 10-30), acknowledged; A undoes B with include_later
+// (L a later entry, its domain [10-10, 10-20)); then C writes title on [10-25, 10-28). C's cover
+// of L lies outside L's domain: no source of the scope.
+for (const old of formats)
+  it(
+    `K4, ${fmt(old)}: a cover outside a later entry's domain is no source of the scope`,
+    async () => {
+      await base(["title", "notes"]);
+      removalOwnDepsOnlyForTests(old);
+      const a = await w(
+        A,
+        {
+          intent: "insert",
+          table: "plans",
+          valid_from: "2026-09-01",
+          valid_to: OPEN,
+          set: { title: "aval" },
+        },
+        "src-a",
+      );
+      const on = { table: "plans", entity: a.ops[0].target.entity };
+      const b = await w(
+        B,
+        {
+          intent: "update",
+          ...on,
+          ver: a.ops[0].ver,
+          valid_from: "2026-10-01",
+          valid_to: "2026-10-20",
+          set: { title: "bval" },
+        },
+        "src-b",
+      );
+      const l = await wn(
+        D5,
+        [
+          {
+            intent: "update",
+            ...on,
+            ver: b.ops[0].ver,
+            valid_from: "2026-10-10",
+            valid_to: "2026-10-30",
+            set: { title: "lval" },
+            acknowledge: ["overwrite"],
+          },
+        ],
+        "src-l",
+      );
+      const u = await wn(
+        A,
+        [{ ...on, ver: l.ops[0].ver, revert: { undo: b.seq, include_later: true } }],
+        "src-u",
+      );
+      await wn(
+        C,
+        [
+          {
+            intent: "update",
+            ...on,
+            ver: l.ops[0].ver,
+            valid_from: "2026-10-25",
+            valid_to: "2026-10-28",
+            set: { title: "tval" },
+          },
+        ],
+        "src-t",
+      );
+      removalOwnDepsOnlyForTests(false);
+      expect(item(u)).toBeDefined();
+      expect((await deleteListing("src-t")).listed).not.toContain("scope_valid");
+    },
+    T,
+  );
+
+// K5: B title from 10-01; g revokes [10-10, 10-20); the user undoes g (g registered as reverted
+// there); A undoes B (awaits); then C writes title on [10-10, 10-20), which refreshes the scope.
+// g covers nothing of B any more: no source of that scope. (An earlier scope of the item is
+// listed all the same, through the proposal's write-backs deleting g restates.)
+for (const old of formats)
+  it(
+    `K5, ${fmt(old)}: a write registered as reverted over its whole cover is no source of the scope`,
+    async () => {
+      await base(["title", "notes"]);
+      removalOwnDepsOnlyForTests(old);
+      const a = await w(
+        A,
+        {
+          intent: "insert",
+          table: "plans",
+          valid_from: "2026-09-01",
+          valid_to: OPEN,
+          set: { title: "aval" },
+        },
+        "src-a",
+      );
+      const on = { table: "plans", entity: a.ops[0].target.entity };
+      const b = await w(
+        B,
+        {
+          intent: "update",
+          ...on,
+          ver: a.ops[0].ver,
+          valid_from: "2026-10-01",
+          valid_to: OPEN,
+          set: { title: "bval" },
+        },
+        "src-b",
+      );
+      const g = await wn(
+        USER,
+        [
+          {
+            intent: "revoke",
+            ...on,
+            ver: b.ops[0].ver,
+            valid_from: "2026-10-10",
+            valid_to: "2026-10-20",
+          },
+        ],
+        "src-g",
+      );
+      const ug = await wn(USER, [{ ...on, ver: g.ops[0].ver, revert: { undo: g.seq } }], "src-ug");
+      const u = await wn(A, [{ ...on, ver: ug.ops[0].ver, revert: { undo: b.seq } }], "src-u");
+      await wn(
+        C,
+        [
+          {
+            intent: "update",
+            ...on,
+            ver: ug.ops[0].ver,
+            valid_from: "2026-10-10",
+            valid_to: "2026-10-20",
+            set: { title: "tval" },
+          },
+        ],
+        "src-t",
+      );
+      removalOwnDepsOnlyForTests(false);
+      expect(item(u)).toBeDefined();
+      const scopes = await q(
+        "SELECT c.seq FROM log_content c JOIN log_events e ON e.seq = c.seq WHERE e.type LIKE 'item.%' AND c.path = 'scope_valid' ORDER BY c.seq DESC LIMIT 1",
+      );
+      const latest = `${Number(scopes[0].seq)} scope_valid`;
+      expect((await deleteListing("src-g")).entries).not.toContain(latest);
+    },
+    T,
+  );

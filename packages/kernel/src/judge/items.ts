@@ -24,17 +24,8 @@ import {
 } from "../time/index.ts";
 import type { ItemRef, Judgement, RevertEntry, Unit } from "./model.ts";
 import { changedResults } from "./result.ts";
-import { undoResult } from "./revert.ts";
-import {
-  effective,
-  type Item,
-  type Limit,
-  later,
-  type RowState,
-  refKey,
-  refOf,
-  supersedes,
-} from "./state.ts";
+import { coverageOf, undoResult } from "./revert.ts";
+import { effective, type Limit, type RowState, refKey, refOf } from "./state.ts";
 import { overwrittenBy } from "./write.ts";
 
 /** One stretch of a unit on the item's interval (09 §5.8 `current/<k>`, `previous/<k>`). */
@@ -109,34 +100,15 @@ export function scopeSources(
   spans: IntervalSet,
   at: Limit,
 ): ItemRef[] {
-  const key = (x: { event: number; target: string }) => `${x.event}/${x.target}`;
-  const ent = new Map(entries.map((e) => [key(e), e]));
-  const inR = (x: Item) => ent.has(key(x));
-  const isLater = (x: Item) => ent.get(key(x))?.later === true;
-  const now = state.items.filter((x) => state.sees(x, at));
-  const zai = now.filter((x) => inR(x) && effective(x.status));
-  const takenRevoke = (x: Item) =>
-    x.content.kind === "revoke" &&
-    state.records.some((o) => o.kind === "take_candidate" && o.event === x.event);
+  const { zai, domainOf, coverOf, overOf } = coverageOf(state, entries, at);
   const out: ItemRef[] = [];
   for (const y of zai) {
-    const dom = isLater(y)
-      ? meet(
-          y.valid,
-          canonical(zai.filter((z) => !isLater(z) && supersedes(y, z)).flatMap((z) => z.valid)),
-        )
-      : y.valid;
-    for (const x of now) {
-      if (
-        x.status !== "applied" ||
-        inR(x) ||
-        !later(x, y) ||
-        x.content.kind === "uncovered" ||
-        !(supersedes(x, y) || (y.content.kind === "revoke" && takenRevoke(x)))
-      )
-        continue;
-      const cover = meet(minus(x.valid, state.registeredSet(x, at)), dom);
-      if (!isNothing(minus(cover, spans))) out.push(refOf(x));
+    const dom = meet(y.valid, domainOf(y));
+    for (const x of overOf(y)) {
+      // What keeps part of y out of the scope: x's cover of y, outside the spans.
+      if (!isNothing(minus(meet(coverOf(x), dom), spans))) out.push(refOf(x));
+      // Where x is registered as reverted on a part of y inside the spans, the registering
+      // revert's write-backs on x's target bound what x still covers.
       for (const r of state.registrations(x, at)) {
         if (isNothing(meet(meet(meet(r.valid, x.valid), dom), spans))) continue;
         out.push(

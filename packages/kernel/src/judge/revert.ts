@@ -99,10 +99,18 @@ export function undoResult(
   };
 }
 
-/** The pseudocode's steps 1–3 and 5–8 on the state now; step 4 is the caller's. */
-function compute(state: RowState, r: Revert) {
-  const cur: Limit = { upTo: r.n - 1, request: { op: r.n, below: r.index } };
-  const entries = new Map(r.entries.map((e) => [etKey(e.event, e.target), e]));
+/**
+ * Steps 1–3 of the revert pseudocode on the state as `cur` sees it: the entries' items in effect
+ * (`zai`), each one's domain, and what covers each. Shared by the revert itself and by what an
+ * undo proposal's scope rests on (`scopeSources`, 09 §5.8), so the two cannot drift.
+ */
+export function coverageOf(
+  state: RowState,
+  revertEntries: readonly RevertEntry[],
+  cur: Limit,
+  k: Revert["k"] = null,
+) {
+  const entries = new Map(revertEntries.map((e) => [etKey(e.event, e.target), e]));
   const inR = (x: Item) => entries.has(etKey(x.event, x.target));
   const isLater = (x: Item) => entries.get(etKey(x.event, x.target))?.later === true;
   const now = state.items.filter((x) => state.sees(x, cur));
@@ -111,9 +119,9 @@ function compute(state: RowState, r: Revert) {
   const zai = now.filter((x) => inR(x) && effective(x.status));
 
   // Step 2: the domain.
-  const kDomain: IntervalSet = r.k === null ? [WHOLE] : canonical(r.k.flatMap((c) => c.valid));
+  const kDomain: IntervalSet = k === null ? [WHOLE] : canonical(k.flatMap((c) => c.valid));
   const domainOf = (x: Item): IntervalSet =>
-    r.k === null && isLater(x)
+    k === null && isLater(x)
       ? canonical(zai.filter((y) => !isLater(y) && supersedes(x, y)).flatMap((y) => y.valid))
       : kDomain;
 
@@ -124,21 +132,34 @@ function compute(state: RowState, r: Revert) {
   const takenRevoke = (x: Item) =>
     x.content.kind === "revoke" &&
     state.records.some((o) => o.kind === "take_candidate" && o.event === x.event);
-  const coveringOf = (y: Item) =>
+  /** What `x` still covers: its interval less where it is registered as reverted. */
+  const coverOf = (x: Item): IntervalSet => minus(x.valid, state.registeredSet(x, cur));
+  /** The later writes that would cover `y`, whether or not their registrations leave any cover. */
+  const overOf = (y: Item) =>
     now.filter(
       (x) =>
         x.status === "applied" &&
         !inR(x) &&
         later(x, y) &&
         x.content.kind !== "uncovered" &&
-        (supersedes(x, y) || (y.content.kind === "revoke" && takenRevoke(x))) &&
-        !isNothing(meet(minus(x.valid, state.registeredSet(x, cur)), y.valid)),
+        (supersedes(x, y) || (y.content.kind === "revoke" && takenRevoke(x))),
     );
+  const coveringOf = (y: Item) => overOf(y).filter((x) => !isNothing(meet(coverOf(x), y.valid)));
+  return { inR, isLater, zai, domainOf, coverOf, overOf, coveringOf };
+}
+
+/** The pseudocode's steps 1–3 and 5–8 on the state now; step 4 is the caller's. */
+function compute(state: RowState, r: Revert) {
+  const cur: Limit = { upTo: r.n - 1, request: { op: r.n, below: r.index } };
+  const { inR, isLater, zai, domainOf, coverOf, coveringOf } = coverageOf(
+    state,
+    r.entries,
+    cur,
+    r.k,
+  );
   const scope = new Map<Item, IntervalSet>();
   for (const y of zai) {
-    const covered = unionOf(
-      ...coveringOf(y).map((x) => meet(minus(x.valid, state.registeredSet(x, cur)), y.valid)),
-    );
+    const covered = unionOf(...coveringOf(y).map((x) => meet(coverOf(x), y.valid)));
     scope.set(y, meet(minus(y.valid, covered), domainOf(y)));
   }
   const targets = [...new Set(zai.map((y) => y.target))].sort();
