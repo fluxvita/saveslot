@@ -56,6 +56,30 @@ export type { ArtifactColumn } from "./validation.ts";
 // --- 10.2 Reads ----------------------------------------------------------------------------------
 
 export const BLOCK_SHAPES = ["scalar", "series", "rows", "none"] as const;
+/**
+ * The kinds of block of the block catalog (02-blocks), saveslot's own codes: what an
+ * `unknown_block_type` refusal gives as `allowed_values`. The catalog's own list is the artifact
+ * package's `BLOCK_TYPES`, which this package cannot import; a test of the service holds the two
+ * equal.
+ */
+export const ARTIFACT_BLOCK_TYPES = [
+  "hero",
+  "section",
+  "stats",
+  "chart",
+  "table",
+  "cards",
+  "list",
+  "timeline",
+  "text",
+  "callout",
+  "insight",
+  "goals",
+  "calendar",
+  "board",
+  "spans",
+  "funnel",
+] as const;
 export type BlockShape = (typeof BLOCK_SHAPES)[number];
 
 /** artifact.catalog: the block catalog. Reads no user data. */

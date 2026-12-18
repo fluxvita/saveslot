@@ -3,6 +3,7 @@
 // for those to settle; `--json` gives the whole error object as answered.
 
 import {
+  ARTIFACT_BLOCK_TYPES,
   ClientUsageError,
   ContractCallError,
   CredentialError,
@@ -76,8 +77,9 @@ const DETAIL_CODES: ReadonlySet<string> = new Set<string>(VALIDATION_DETAIL_CODE
 const REASONS: ReadonlySet<string> = new Set<string>(Object.values(ERROR_REASONS).flat());
 const SQL_REASON: ReadonlySet<string> = new Set<string>(SQL_REASONS);
 /**
- * Allowed values that are saveslot's own codes, as MCP has them (render.ts `ALLOWED_CODES`): an
- * enum field's values are the user's, inside the boundary unless they are one of these.
+ * Allowed values that are saveslot's own codes, as MCP has them (render.ts `ALLOWED_CODES`), the
+ * kinds of block among them: an enum field's values are the user's, inside the boundary unless
+ * they are one of these.
  */
 const ALLOWED_CODES: ReadonlySet<string> = new Set<string>([
   ...FIELD_TYPES,
@@ -85,6 +87,7 @@ const ALLOWED_CODES: ReadonlySet<string> = new Set<string>([
   ...DECISIONS,
   ...SOURCE_KINDS,
   ...LOOKUP_GROUP_BY,
+  ...ARTIFACT_BLOCK_TYPES,
 ]);
 
 // The reasons the exit code goes by, checked against the contract's table at compile time.
