@@ -495,14 +495,14 @@ function sinceOf(text: string, now: Date): string {
 }
 
 /** The decisions this version resolves, and the kind of item each is for (06 §7: P1). */
-const DECISIONS_NOW: ReadonlyMap<string, string> = new Map([
-  ["confirm", "awaiting_confirmation"],
-  ["reject", "awaiting_confirmation"],
-  ["keep_effective", "conflict"],
-  ["take_candidate", "conflict"],
-  ["take_previous", "conflict"],
-  ["keep", "flagged"],
-  ["revoke", "flagged"],
+const DECISIONS_NOW: ReadonlyMap<string, readonly string[]> = new Map([
+  ["confirm", ["awaiting_confirmation", "schema_change"]],
+  ["reject", ["awaiting_confirmation", "schema_change"]],
+  ["keep_effective", ["conflict"]],
+  ["take_candidate", ["conflict"]],
+  ["take_previous", ["conflict"]],
+  ["keep", ["flagged"]],
+  ["revoke", ["flagged"]],
 ]);
 
 /** `--evidence-json <file>`: evidence segments, or `{evidence, evidence_by_field}` (04-contract-types §5.2). */
@@ -578,9 +578,11 @@ async function resolveCommand(
       say([...pendingDetail(detail, new Date()), [words(TEXTS.closed)]]);
       return { json: detail, lines: [], exit: 3 };
     }
-    if (d["type"] !== DECISIONS_NOW.get(decision)) {
+    if (!(DECISIONS_NOW.get(decision) ?? []).includes(String(d["type"]))) {
       // An item this version resolves: the decisions that fit it; another kind: not here yet.
-      const fit = [...DECISIONS_NOW].filter(([, kind]) => kind === d["type"]).map(([x]) => x);
+      const fit = [...DECISIONS_NOW]
+        .filter(([, kinds]) => kinds.includes(String(d["type"])))
+        .map(([x]) => x);
       throw new UsageError(
         fit.length > 0 ? TEXTS.decisionNotFor(String(d["type"]), fit) : TEXTS.itemTypeNotYet,
       );
