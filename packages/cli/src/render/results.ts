@@ -9,6 +9,8 @@ import {
   GRANULARITIES,
   NOTICE_CODES,
   type PageResult,
+  REF_TARGETS,
+  ROUNDINGS,
   type SchemaDraftResult,
   TIME_DEPENDENCIES,
   WARNING_CODES,
@@ -38,6 +40,8 @@ const TYPES: ReadonlySet<string> = new Set<string>(FIELD_TYPES);
 const GRANULARITY: ReadonlySet<string> = new Set<string>(GRANULARITIES);
 const DEPENDENCY: ReadonlySet<string> = new Set<string>(TIME_DEPENDENCIES);
 const NOTICES: ReadonlySet<string> = new Set<string>(NOTICE_CODES);
+const ROUNDING: ReadonlySet<string> = new Set<string>(ROUNDINGS);
+const REF_TARGET: ReadonlySet<string> = new Set<string>(REF_TARGETS);
 
 /** A field of a warning or a notice besides its code: `key=value`, both inside unless a number. */
 function field(k: string, v: unknown): Part[] {
@@ -119,7 +123,14 @@ export function catalogList(r: CatalogList): Line[] {
   if (r.slots.length === 0) out.push([words(TEXTS.noSlots)]);
   let shown = 0;
   for (const s of r.slots) {
-    const migrating = s.migration !== undefined ? t` · ${words(TEXTS.migrating)}` : [];
+    // Which version it migrates to, and a failed build's item, as MCP says them.
+    const m = s.migration;
+    const migrating =
+      m === undefined
+        ? []
+        : m.state === "failed" && m.item !== undefined
+          ? t` · ${words(TEXTS.migratingTo)}${num(m.target_sv)}: ${words(TEXTS.migrationFailed)} ${id(m.item)}`
+          : t` · ${words(TEXTS.migratingTo)}${num(m.target_sv)}`;
     // The slot's description after its time zone (06 §4.3 `saveslot slot list`).
     const described = s.description !== undefined ? t` · ${untrusted(s.description)}` : [];
     out.push(
@@ -129,7 +140,12 @@ export function catalogList(r: CatalogList): Line[] {
     if (hints.length > 0) out.push(t`  ${hints}`);
     for (const x of s.tables) {
       shown++;
-      const kind = x.kind === "derived" ? t` (${words(TEXTS.derived)})` : [];
+      const kind =
+        x.kind === "derived"
+          ? t` (${words(TEXTS.derived)})`
+          : x.kind === "linked"
+            ? t` (${words(TEXTS.linked)})`
+            : [];
       out.push(t`  ${table(x.table)}${kind}  ${untrusted(x.description)}${aliasesOf(x.aliases)}`);
     }
   }
@@ -175,29 +191,44 @@ function rangeOf(tb: CatalogTables["tables"][number], r: { from: string; to?: st
  */
 export function catalogTables(r: CatalogTables): Line[] {
   const out: Line[] = [];
+  let slotShown: string | undefined;
   for (const tb of r.tables) {
     const tm = tb.time;
+    const linked = tb.kind === "linked";
     const kind =
       tb.kind === "derived"
         ? t`${words(TEXTS.derived)}`
         : tm?.type === "event"
-          ? t`${words(TEXTS.eventBy)} ${name(tm.field)}`
+          ? t`${words(linked ? TEXTS.linkedEventBy : TEXTS.eventBy)} ${name(tm.field)}`
           : tm?.type === "state"
-            ? t`${words(TEXTS.stateBy)} ${code(tm.granularity, GRANULARITY)}`
-            : t`${words(TEXTS.noTime)}`;
-    out.push(
-      t`${name(tb.slot)} · ${words(TEXTS.schemaVersion)}${num(tb.sv)} · ${untrusted(tb.timezone)}`,
-    );
-    out.push(t`${table(tb.table)} (${kind})  ${untrusted(tb.description)}${aliasesOf(tb.aliases)}`);
-    for (const f of tb.fields) {
-      const unit = f.unit !== undefined ? t` ${untrusted(f.unit)}` : [];
-      const scale = f.precision?.scale;
-      const decimals = scale !== undefined ? t` ${num(scale)}${words(TEXTS.decimals)}` : [];
-      const required = f.required === true ? t` · ${words(TEXTS.required)}` : [];
+            ? t`${words(linked ? TEXTS.linkedStateBy : TEXTS.stateBy)} ${code(tm.granularity, GRANULARITY)}`
+            : t`${words(linked ? TEXTS.linkedNoTime : TEXTS.noTime)}`;
+    // The slot's line once for its tables in a row, as MCP writes it.
+    const head = JSON.stringify([tb.slot, tb.sv, tb.timezone]);
+    if (head !== slotShown) {
       out.push(
-        t`  ${name(f.name)}  ${code(f.type, TYPES)}${unit}${decimals}${required}  ${untrusted(f.description)}${aliasesOf(f.aliases)}`,
+        t`${name(tb.slot)} · ${words(TEXTS.schemaVersion)}${num(tb.sv)} · ${untrusted(tb.timezone)}`,
       );
+      slotShown = head;
     }
+    out.push(
+      t`${table(tb.table)} (${kind})  ${untrusted(tb.description)}${aliasesOf(tb.aliases)}${providerFactsOf(tb)}`,
+    );
+    const x = tb as unknown as Record<string, unknown>;
+    const names = (v: unknown, sep: Line) =>
+      join(
+        (Array.isArray(v) ? v : []).map((f) => [name(String(f))]),
+        sep,
+      );
+    if (Array.isArray(x["entity_key"]) && x["entity_key"].length > 0)
+      out.push(t`  ${words(TEXTS.entityKey)} ${names(x["entity_key"], t`, `)}`);
+    if (Array.isArray(x["external_key"]) && x["external_key"].length > 0)
+      out.push(t`  ${words(TEXTS.tableSourceKey)} ${names(x["external_key"], t` + `)}`);
+    for (const f of tb.fields) out.push(fieldLine(f as unknown as Record<string, unknown>));
+    for (const g of Array.isArray(x["duplicate_keys"]) ? x["duplicate_keys"] : [])
+      out.push(t`  ${words(TEXTS.duplicateKeys)} ${names(g, t` + `)}`);
+    for (const g of Array.isArray(x["together"]) ? x["together"] : [])
+      out.push(t`  ${words(TEXTS.fieldGroup)} ${names(g, t` + `)}`);
     if (tb.rule !== undefined) {
       out.push(
         t`  ${words(TEXTS.rule)} (${code(tb.rule.time_dependency, DEPENDENCY)}): ${untrusted(tb.rule.sql)}`,
@@ -217,6 +248,52 @@ export function catalogTables(r: CatalogTables): Line[] {
   }
   out.push(...warningsAndNotices(r));
   return out;
+}
+
+/**
+ * One field of `saveslot slot describe`, as MCP's `slot_describe` gives it: name, type, unit,
+ * places and rounding, whether required, description, its range, its values, what it refers to.
+ */
+function fieldLine(f: Record<string, unknown>): Line {
+  const unit = typeof f["unit"] === "string" ? t` ${untrusted(f["unit"])}` : [];
+  const p = (f["precision"] ?? {}) as Record<string, unknown>;
+  const rounding = typeof p["rounding"] === "string" ? t` (${code(p["rounding"], ROUNDING)})` : [];
+  const decimals =
+    typeof p["scale"] === "number" ? t` ${num(p["scale"])}${words(TEXTS.decimals)}${rounding}` : [];
+  const required = f["required"] === true ? t` · ${words(TEXTS.required)}` : [];
+  // Bounds as the schema gives them: decimal strings, inside as stored.
+  const min = f["min"] !== undefined ? t` · ≥ ${untrusted(String(f["min"]))}` : [];
+  const max = f["max"] !== undefined ? t` · ≤ ${untrusted(String(f["max"]))}` : [];
+  const values = Array.isArray(f["values"]) ? f["values"] : [];
+  const oneOf =
+    values.length > 0
+      ? t` · ${words(TEXTS.oneOf)} ${join(
+          values.map((v) => [untrusted(String(v))]),
+          t`, `,
+        )}`
+      : [];
+  const ref = (f["ref"] ?? undefined) as Record<string, unknown> | undefined;
+  const refers =
+    ref !== undefined
+      ? t` · ${words(TEXTS.refersTo)} ${table(String(ref["table"] ?? ""))} (${code(String(ref["target"] ?? ""), REF_TARGET)})`
+      : [];
+  return t`  ${name(String(f["name"] ?? ""))}  ${code(String(f["type"] ?? ""), TYPES)}${unit}${decimals}${required}${min}${max}${oneOf}${refers}  ${untrusted(String(f["description"] ?? ""))}${aliasesOf(f["aliases"] as readonly string[] | undefined)}`;
+}
+
+/** A linked table's facts from its provider, as MCP gives them; nothing for another table. */
+function providerFactsOf(tb: CatalogTables["tables"][number]): Part[] {
+  const link = (tb as unknown as Record<string, unknown>)["link"] as
+    | Record<string, unknown>
+    | undefined;
+  const f = link?.["facts"] as Record<string, unknown> | undefined;
+  if (f === undefined) return [];
+  if (f["unavailable"] === true) return t` · ${words(TEXTS.providerUnavailable)}`;
+  const rows = typeof f["rows"] === "number" ? t`, ${words(TEXTS.providerRows(f["rows"]))}` : [];
+  const span =
+    typeof f["earliest"] === "string" && typeof f["latest"] === "string"
+      ? t` · ${inZone(f["earliest"], tb.timezone)} – ${inZone(f["latest"], tb.timezone)}`
+      : [];
+  return t` · ${words(TEXTS.fromProvider)}${rows}${span} ${words(TEXTS.asItSaysNow)}`;
 }
 
 /**
