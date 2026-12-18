@@ -93,10 +93,16 @@ export function scopeCutters(
   at: Limit,
 ): ItemRef[] {
   const keys = new Set(own.map(refKey));
-  const ownEnds = state.items
-    .filter((x) => keys.has(refKey(refOf(x))))
-    .flatMap((x) => (x.valid as IntervalSet).flatMap((v) => [v.from, v.to]));
   const on: (FieldId | "any")[] = unit === "existence" ? ["any"] : [...unit.fields];
+  // Own ends by the unit's fields (or existence): an item on another field ending on the same date
+  // does not stop these write-backs.
+  const ownEnds = state.items
+    .filter(
+      (x) =>
+        keys.has(refKey(refOf(x))) &&
+        (unit === "existence" || x.target === "existence" || on.includes(x.target as FieldId)),
+    )
+    .flatMap((x) => (x.valid as IntervalSet).flatMap((v) => [v.from, v.to]));
   return uniq(
     valid
       .flatMap((v) => [v.from, v.to])

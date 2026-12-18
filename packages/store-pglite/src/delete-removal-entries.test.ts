@@ -815,3 +815,147 @@ for (const old of [false, true])
     },
     T,
   );
+
+/**
+ * By field: B's write has an item on `note` whose ends fall on the dates C cuts B's `title` at.
+ * - "x1": B writes `title` from 10-01 and `note` on [10-15, 10-20) in one request, one source.
+ * - "x1b": D wrote `note` from 10-15 before; B writes both fields from 10-01 to the next change, so
+ *   B's `note` ends on 10-15 by default.
+ * - "x7": as "x1", but each field from its own source.
+ * C writes `title` on [10-15, 10-20); A undoes B. The `title` entries' ends 10-15 and 10-20 are C's,
+ * whatever B's `note` does.
+ */
+async function byField(shape: "x1" | "x1b" | "x7", old: boolean) {
+  const a = await w(
+    A,
+    [{ intent: "insert", table: "plans", valid_from: "2026-09-01", set: { title: "aval" } }],
+    "A from september",
+  );
+  const entity = a.ops[0].target.entity as string;
+  const on = { table: "plans", entity };
+  let ver = a.ops[0].ver as string;
+  if (shape === "x1b") {
+    const d = await w(
+      C,
+      [{ intent: "update", ...on, ver, valid_from: "2026-10-15", set: { note: "dnote" } }],
+      "D's note from the fifteenth",
+    );
+    ver = d.ops[0].ver;
+  }
+  const b =
+    shape === "x1b"
+      ? await w(
+          B,
+          [
+            {
+              intent: "update",
+              ...on,
+              ver,
+              valid_from: "2026-10-01",
+              valid_to: "next_change",
+              set: { title: "bval", note: "bnote" },
+            },
+          ],
+          "B from october",
+        )
+      : await write(s.store, ctx(B), {
+          sv: 1,
+          evidence: [
+            { kind: "user_message", text: "B from october" },
+            { kind: "user_message", text: "B's note for five days" },
+          ],
+          ops: [
+            {
+              intent: "update",
+              ...on,
+              ver,
+              valid_from: "2026-10-01",
+              set: { title: "bval" },
+              ...(shape === "x7" ? { evidence_refs: [0] } : {}),
+            },
+            {
+              intent: "update",
+              ...on,
+              ver,
+              valid_from: "2026-10-15",
+              valid_to: "2026-10-20",
+              set: { note: "bnote" },
+              ...(shape === "x7" ? { evidence_refs: [1] } : {}),
+            },
+          ],
+        } as never);
+  const bv = (b as Any).ops.at(-1).ver as string;
+  const c = await w(
+    C,
+    [
+      {
+        intent: "update",
+        ...on,
+        ver: bv,
+        valid_from: "2026-10-15",
+        valid_to: "2026-10-20",
+        set: { title: "tval" },
+      },
+    ],
+    "C for five days",
+  );
+  removalOwnDepsOnlyForTests(old);
+  try {
+    const u = await w(
+      A,
+      [{ ...on, ver: c.ops[0].ver, revert: { undo: (b as Any).seq } }],
+      "A undoes B",
+    );
+    expect(u.pending?.[0]?.id).toBeDefined();
+  } finally {
+    removalOwnDepsOnlyForTests(false);
+  }
+}
+/** Unremoved `impact/<k>` blocks on `title` (f1) holding `text`. */
+const titleImpactHolding = (text: string) =>
+  s.store.read(async (tx) =>
+    (
+      await tx.query(
+        `SELECT seq, path FROM log_content
+         WHERE removed_by IS NULL AND path ~ '^impact/[0-9]+$' AND body LIKE '%"field":"f1"%' AND body LIKE $1`,
+        [`%${text}%`],
+      )
+    ).rows.map((x: Any) => `${Number(x["seq"])} ${x["path"]}`),
+  );
+
+for (const shape of ["x1", "x1b"] as const)
+  for (const old of [false, true])
+    it(
+      `by field (${shape}), ${old ? "earlier-version" : "this version's"} entries: once C's write is deleted and carried out, no title entry keeps C's dates`,
+      async () => {
+        await byField(shape, old);
+        expect((await titleImpactHolding("2026-10-15")).length).toBeGreaterThan(0);
+        const d = await deleteAndListed("C for five days");
+        await execute(d.id);
+        expect({
+          start: await titleImpactHolding("2026-10-15"),
+          end: await titleImpactHolding("2026-10-20"),
+        }).toEqual({ start: [], end: [] });
+        await scratch.reset();
+        expect((await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches).toEqual(
+          [],
+        );
+      },
+      T,
+    );
+
+for (const old of [false, true])
+  it(
+    `by field (x7), ${old ? "earlier-version" : "this version's"} entries: deleting B's note source lists no title entry`,
+    async () => {
+      await byField("x7", old);
+      const titles = [
+        ...(await titleImpactHolding("2026-10-15")),
+        ...(await titleImpactHolding("2026-10-20")),
+      ];
+      expect(titles.length).toBeGreaterThan(0);
+      const d = await deleteAndListed("B's note for five days");
+      expect(d.positions.filter((p) => titles.includes(p))).toEqual([]);
+    },
+    T,
+  );

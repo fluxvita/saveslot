@@ -40,7 +40,6 @@ function withEnds(
   state: RowState,
   at: Limit,
   e: ImpactEntry,
-  area: IntervalSet,
   edge: readonly ItemRef[],
 ): ImpactEntry {
   if (removalOwnDepsOnly) return e;
@@ -51,9 +50,19 @@ function withEnds(
   const ownEnds = state.items
     .filter((x) => own.has(refKey(refOf(x))))
     .flatMap((x) => (x.valid as IntervalSet).flatMap((v) => [v.from, v.to]));
+  // The range's edge, by field: only an item of the revoke or the undone operation on this field
+  // (or on existence) that has the point as an end. An item on another field ending on the same
+  // date says nothing about where this stretch ends.
+  const edgeKeys = new Set(edge.map(refKey));
+  const edgeItems = state.items.filter(
+    (x) => edgeKeys.has(refKey(refOf(x))) && (x.target === f || x.target === "existence"),
+  );
   const from = [e.valid.from, e.valid.to].flatMap((p) => {
     if (p === null || ownEnds.includes(p)) return [];
-    if (area.some((a) => a.from === p || a.to === p)) return [...edge];
+    const holding = edgeItems.filter((x) =>
+      (x.valid as IntervalSet).some((v) => v.from === p || v.to === p),
+    );
+    if (holding.length > 0) return holding.map(refOf);
     return state.givers(p, f, at);
   });
   return { ...e, deps: uniq([...e.deps, ...from]) };
@@ -117,7 +126,7 @@ function shown(
       });
     }
   }
-  return out.map((e) => withEnds(state, at, e, valid, edge));
+  return out.map((e) => withEnds(state, at, e, edge));
 }
 
 /** What a revoke over `valid` (the whole row when not on a state table) would remove at `at`. */
@@ -191,9 +200,7 @@ export function removedByUndo(
     }
   }
   // Written piece by piece before 0.5.0 (the old-format switch keeps that, for tests).
-  const ended = (removalOwnDepsOnly ? gaps : merged(gaps)).map((e) =>
-    withEnds(state, at, e, valid, edge),
-  );
+  const ended = (removalOwnDepsOnly ? gaps : merged(gaps)).map((e) => withEnds(state, at, e, edge));
   // Only the later writes are taken from `awaitingImpact`: they are read from the record alone.
   const later = awaitingImpact(state, { record: j.record, overwritten: [] }).filter(
     (e) => e.kind === "reverted_write",

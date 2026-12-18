@@ -583,14 +583,15 @@ async function removalEntriesResting(
    * operation's (and the confirmations that put it in effect), not the undo's write-backs, which a
    * later write may have split.
    */
-  const rangeItems = (origin: unknown) => {
+  const rangeItems = (origin: unknown, at: { readonly upTo: OpNumber }) => {
     const o = originRecord(origin);
     if (o === undefined) return [];
     if (o.kind === "undo") {
-      // The undo resolved the operation it takes back when written (`revert.before`).
+      // The undo resolved the operation it takes back when written (`revert.before`); its items in
+      // effect and seen then, as `removedByUndo` takes them.
       if (o.revert.before === undefined) return [];
       const ops = opsOf(state, o.revert.before);
-      return state.items.filter((y) => ops.has(y.op));
+      return state.items.filter((y) => ops.has(y.op) && effective(y.status) && state.sees(y, at));
     }
     return state.items.filter((y) => y.event === o.event);
   };
@@ -605,16 +606,22 @@ async function removalEntriesResting(
     };
     const at = { upTo: Number(x.op) as OpNumber };
     const deps = new Set((x.deps ?? []).map((d) => `${d.e}/${d.f}/${d.k}`));
-    const own = itemEnds((y) => deps.has(`${y.event}/${y.target}/${y.k}`));
+    // Only an undo's or a revoke's blocks, as §3.5 says: an undo's scope spans are write-backs a
+    // later write may stop, a revoke's its own items'; other items' scopes are #1131's question,
+    // and a high-impact write's entries #1146's.
+    const kind = originRecord(x.origin)?.kind;
+    if (kind !== "undo" && kind !== "revoke") continue;
     let from: { event: number; target: string; k: number }[];
     if (x.path === "scope_valid") {
-      // Only an undo's or a revoke's scope: an undo's spans are write-backs a later write may stop;
-      // a revoke's are its own items'. Other items' scopes are #1131's question, not this rule's.
-      const kind = originRecord(x.origin)?.kind;
-      if (kind !== "undo" && kind !== "revoke") continue;
       const fs = x.fields ?? [];
       const on: (FieldId | "any")[] =
         fs.length === 0 || fs.includes("existence") ? ["any"] : (fs as FieldId[]);
+      // Own ends by the unit's fields (or existence), as `scopeCutters` takes them.
+      const own = itemEnds(
+        (y) =>
+          deps.has(`${y.event}/${y.target}/${y.k}`) &&
+          (on.includes("any") || y.target === "existence" || on.includes(y.target as FieldId)),
+      );
       from = endsOf(b.spans ?? [])
         .filter((p) => !own.has(p))
         .flatMap((p) => on.flatMap((f) => state.givers(p as BizPoint, f, at)));
@@ -622,12 +629,17 @@ async function removalEntriesResting(
       if (b.kind !== "overwritten_segment" || b.valid === undefined) continue;
       if (b.field === undefined || b.field === "existence") continue;
       const field = b.field as FieldId;
-      const remover = rangeItems(x.origin);
-      const edge = new Set(endsOf(remover.flatMap((y) => y.valid as never)));
+      const own = itemEnds((y) => deps.has(`${y.event}/${y.target}/${y.k}`));
+      // The range's edge by field, as `withEnds`: only the remover's items on this field or on
+      // existence that have the point as an end.
+      const remover = rangeItems(x.origin, at).filter(
+        (y) => y.target === field || y.target === "existence",
+      );
       from = endsOf([b.valid])
         .filter((p) => !own.has(p))
         .flatMap((p) => {
-          if (edge.has(p)) return remover;
+          const holding = remover.filter((y) => endsOf(y.valid as never).includes(p));
+          if (holding.length > 0) return holding;
           if (b.gap === true)
             return state.items.filter(
               (y) => state.sees(y, at) && endsOf(y.valid as never).includes(p),
