@@ -31,11 +31,28 @@
 
 查看界面的页面：
 
-- `Content-Security-Policy`：`default-src 'self'`；`script-src 'self'`（不允许内联脚本与 `eval`）；`style-src 'self'`；`img-src 'self' data:`；`connect-src 'self'`；`frame-ancestors 'none'`；`form-action 'self'`；`base-uri 'none'`；`object-src 'none'`。
+- `Content-Security-Policy`：`default-src 'self'`；`script-src 'self'`（不允许内联脚本与 `eval`）；`style-src 'self'`；`img-src 'self' data:`；`connect-src 'self'`；`frame-ancestors 'none'`（Artifact 页在设了 `SAVESLOT_WEB_FRAME_ANCESTORS` 时是它所列的来源，§3.1）；`form-action 'self'`；`base-uri 'none'`；`object-src 'none'`。
 - `X-Content-Type-Options: nosniff`、`Referrer-Policy: same-origin`、`Cross-Origin-Opener-Policy: same-origin`。
 - 带构建哈希的静态文件 `Cache-Control: public, max-age=31536000, immutable`；入口页 `index.html` 不带哈希，`Cache-Control: no-cache`，升级之后打开就拿到新版。哪些文件带构建哈希，以构建的清单为准（Vite 的 `.vite/manifest.json`，在隐藏名下，从不提供出去），绝不按文件名去猜：只有清单列出的文件是 `immutable`；其余文件，以及即使被列出的 `index.html`，都是 `no-cache`；没有清单或清单不成形时，所有文件都是 `no-cache`。清单只在启动时读一次：换了文件要重启；`/web/…` 的响应 `Cache-Control: no-store`、`Cross-Origin-Resource-Policy: same-origin`。
 - `style-src` 不放 `'unsafe-inline'`：组件经 DOM 的样式接口（CSSOM）设置样式不受它限制，但不能写 `style` 属性字符串或内联 `<style>`；选图表与表格组件时要核对这一点。
 - **滚动升级时的静态文件**：新旧两个版本的进程同时在负载均衡之后时，新版入口页引用的文件可能落到旧进程上找不到（404）。查看界面加载自己的文件失败时整页重载一次；仍失败就提示稍后再试。
+
+### 3.1 由部署方指定的宿主嵌入
+
+默认查看界面的任何页面都不能放进框里（`frame-ancestors 'none'`，服务器的每个页面都带 `X-Frame-Options: DENY`）。部署方要在自己的宿主应用（例如控制台）里显示 Artifact 时，在 `SAVESLOT_WEB_FRAME_ANCESTORS` 里列出宿主的来源（[`../06-cli.md`](../06-cli.md) 4.1）：
+
+- **不设**：响应头同上，一字不变。
+- **设了**：只有 Artifact 页（`GET /artifacts/{id}`，即入口页）的 `frame-ancestors` 换成所列的来源、不再是 `'none'`，并且不发 `X-Frame-Options`（它写不了来源名单）。查看界面的其他页面与文件、`/web/…` 的所有响应，以及**服务来源的所有页面**（授权、同意、登录页，`/oauth/web`）照旧 `frame-ancestors 'none'` 与 `X-Frame-Options: DENY`：凭证从不在框里输入。
+- **写法**：用逗号分隔的来源，每个是 `https://host` 或 `https://host:port`，不带路径、不收通配、不收关键字（`'self'`、`*`）；其他写法都算格式不对，服务器不启动。只在服务器模式、且 `SAVESLOT_WEB=on` 时有效；属于各进程相同的配置。
+- **只有与查看界面同站点的宿主能在框里带上会话**：网页会话的 Cookie 是 `SameSite=Strict`（02-sessions §2.2），跨站点宿主里的框不带会话、也登不上。这一版不支持跨站点的宿主；这个设置不核对所列来源的站点，名单是部署方自己的。
+- **点击劫持**：放进框里的页面可能被宿主盖住，诱导人点到本不想点的东西。约束它的是：
+  - 只有部署方列出的来源能嵌，而且只能嵌 Artifact 页；名单就是安全边界，宿主自身被入侵不在这里防护的范围内；
+  - 输入凭证、授予访问的页面从不放进框里，从框里登录在顶层窗口完成（02-sessions §2.1）；
+  - 撤不回的操作在框里的页面上保留它的确认步骤，嵌入模式也一样：没有哪个地址参数能跳过它，确认框是查看界面自己的，从不由宿主提供。人在那里能做的改动（布局、删除 Artifact）与顶层窗口相同。
+
+### 3.2 嵌入模式
+
+`/artifacts/{id}?embed=1` 显示不带查看界面顶栏（品牌、语言、账户、登出）的 Artifact 页，放进宿主自己的界面里。嵌入模式下，`theme=light` 或 `theme=dark` 设配色，`lang=` 设查看界面有的一种语言（认不出的值不理），让框与宿主一致；不在嵌入模式时两者都不理。页面上其余部分照旧：页头（标题、说明、参数、带刷新的「数据截至」、「编辑布局」、`···` 菜单）、区块与抽屉。嵌入模式不改任何响应头：页面能不能被嵌，只由 `SAVESLOT_WEB_FRAME_ANCESTORS` 决定。
 
 ## 4. 渲染的边界
 

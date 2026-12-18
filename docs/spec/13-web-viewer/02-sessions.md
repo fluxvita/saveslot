@@ -21,7 +21,7 @@ A **web session** is the third kind of credential ([`../04-contract.md`](../04-c
 
 ### 2.1 How it is obtained
 
-When the viewer finds it has no web session:
+When the viewer finds it has no web session, in a top-level window (inside a frame, see "In a frame" below):
 
 1. It generates a `code_verifier` (RFC 7636, 43 to 128 characters), keeps it in this tab (`sessionStorage`) together with the path to be viewed (such as `/artifacts/ar_…`), and navigates as a whole page to the service origin's login entry `GET /oauth/web?code_challenge=<S256 digest>` ([`../05-surfaces.md`](../05-surfaces.md) section 15). When `code_challenge` is not 43 base64url characters, the answer is 400.
 2. The service origin:
@@ -34,6 +34,7 @@ When the viewer finds it has no web session:
 - A one-time code can be used only once and expires within 60 seconds; the address it returns to can only be the configured `SAVESLOT_WEB_ORIGIN`. **When the same code is redeemed a second time**, besides refusing, the web session obtained with it the first time is voided (as RFC 6749 §4.1.2 does). This holds while the code is kept, that is within its lifetime: the periodic cleanup deletes codes past their 60 seconds, used or not, and a code no longer kept is refused as unknown, its first session left as it is. Used codes are not kept longer for this.
 - Codes and web session tokens are random numbers of at least 128 bits; the CSRF token is derived from the session token (§2.2).
 - The code is put in the URL's fragment, so it does not reach the server's access log or `Referer`.
+- **In a frame** (the Artifact page framed by a host of `SAVESLOT_WEB_FRAME_ANCESTORS`, 01-origins §3.1): the viewer never navigates the frame to the service origin, whose pages refuse to be framed. It shows a sign-in prompt instead; the person's click opens the same Artifact page as a top-level window (a popup, or a new tab where popups are blocked), which signs in by the steps above. Once that window has a session, it tells the viewer's other pages of the same origin (a `BroadcastChannel` of the viewer's origin) and closes itself; the frame, told, reads its session again and shows the Artifact. A frame inside a host on the same site as the viewer shares its storage partition with that window, so it is told and carries the session; inside a host on another site it does neither (01-origins §3.1).
 
 ### 2.2 Storage and requests
 

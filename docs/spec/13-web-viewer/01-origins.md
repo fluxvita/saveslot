@@ -31,11 +31,28 @@ The viewer and the service's pages are **on different origins**.
 
 The viewer's pages:
 
-- `Content-Security-Policy`: `default-src 'self'`; `script-src 'self'` (no inline scripts and no `eval`); `style-src 'self'`; `img-src 'self' data:`; `connect-src 'self'`; `frame-ancestors 'none'`; `form-action 'self'`; `base-uri 'none'`; `object-src 'none'`.
+- `Content-Security-Policy`: `default-src 'self'`; `script-src 'self'` (no inline scripts and no `eval`); `style-src 'self'`; `img-src 'self' data:`; `connect-src 'self'`; `frame-ancestors 'none'` (for the Artifact page, the origins of `SAVESLOT_WEB_FRAME_ANCESTORS` when it is set, §3.1); `form-action 'self'`; `base-uri 'none'`; `object-src 'none'`.
 - `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Cross-Origin-Opener-Policy: same-origin`.
 - Static files with a build hash: `Cache-Control: public, max-age=31536000, immutable`; the entry page `index.html` has no hash and is `Cache-Control: no-cache`, so opening it after an upgrade gets the new version. Which files have a build hash is said by the build's manifest (Vite's `.vite/manifest.json`, under a hidden name and never served), never guessed from a file's name: only the files it lists are `immutable`; every other file, and `index.html` even when listed, is `no-cache`; with no manifest, or one not of its form, every file is `no-cache`. The manifest is read once, at start: new files need a restart; responses on `/web/…` are `Cache-Control: no-store` and `Cross-Origin-Resource-Policy: same-origin`.
 - `style-src` does not include `'unsafe-inline'`: setting styles through the DOM's style interface (CSSOM) is not limited by it, but a `style` attribute string or an inline `<style>` cannot be written; check this when choosing chart and table components.
 - **Static files during a rolling upgrade**: when processes of the old and new versions are behind the load balancer at the same time, a file the new entry page references may land on an old process and not be found (404). When the viewer fails to load its own files it reloads the whole page once; if it still fails, it says to try again later.
+
+### 3.1 Being framed by a host the deployer names
+
+By default no page of the viewer can be shown in a frame (`frame-ancestors 'none'`, and every page of the server carries `X-Frame-Options: DENY`). A deployer that shows Artifacts inside a host application of its own, such as a console, names the host's origins in `SAVESLOT_WEB_FRAME_ANCESTORS` ([`../06-cli.md`](../06-cli.md) 4.1):
+
+- **Unset**: the response headers are as above, unchanged.
+- **Set**: only the Artifact page (`GET /artifacts/{id}`, the entry page) sends `frame-ancestors` with exactly the origins listed instead of `'none'`, and does not send `X-Frame-Options` (which cannot name origins). Every other page and file of the viewer, every response on `/web/…`, and **every page of the service origin** (the authorization, consent and login pages, `/oauth/web`) keep `frame-ancestors 'none'` and `X-Frame-Options: DENY`: a credential is never entered in a frame.
+- **Its form**: origins separated by commas, each `https://host` or `https://host:port`, with no path, no wildcard and no keyword (`'self'`, `*`); anything else is malformed and the server does not start. Server mode only, and only with `SAVESLOT_WEB=on`; it is one of the settings every process shares.
+- **Only a host on the same site as the viewer gets a session in the frame**: the web session cookie is `SameSite=Strict` (02-sessions §2.2), so a frame inside a host on another site carries no session and cannot sign in. Hosts on another site are not supported in this version; the setting does not check the site of what it lists, the list being the deployer's own.
+- **Clickjacking**: a framed page can be overlaid by its host, which could lead a person to click something they did not mean to. What bounds it:
+  - only the origins the deployer lists can frame, and only the Artifact page; the list is the safety boundary, and a host that is itself compromised is outside what this protects against;
+  - the pages where a person enters credentials or grants access are never framed, and signing in from a frame happens in a top-level window (02-sessions §2.1);
+  - an action that cannot be undone keeps its confirmation step inside the framed page, in embedded mode too: no address parameter skips it, and the confirmation is the viewer's own, never something the host supplies. The changes a person can make there (the layout, deleting an Artifact) are the same as in a top-level window.
+
+### 3.2 Embedded mode
+
+`/artifacts/{id}?embed=1` shows the Artifact page without the viewer's top bar (brand, language, account, sign-out), so it fits inside its host's own chrome. In embedded mode, `theme=light` or `theme=dark` sets the colour scheme and `lang=` a language the viewer has (an unknown value is ignored), so the frame matches its host; outside embedded mode both are ignored. Everything else on the page is the same: its header (title, description, parameters, "Data as of" with refresh, "Edit layout", the `···` menu), the blocks and the drawers. Embedded mode changes no response header: whether the page can be framed is decided by `SAVESLOT_WEB_FRAME_ANCESTORS` alone.
 
 ## 4. The boundary of rendering
 
