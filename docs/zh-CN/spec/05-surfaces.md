@@ -1004,6 +1004,8 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `POST /v1/sql` | `sql` | 请求体 | `saveslot.read` | 200 |
 | `POST /v1/lookup` | `lookup` | 请求体 | `saveslot.read` | 200；这一版答 501 `not_in_this_version`（04-contract `lookup`） |
 | `POST /v1/history` | `history`（各模式，含表级 `changes`） | 请求体 | `saveslot.read` | 200 |
+| `GET /v1/activity` | `activity`（`feed`） | `slot`、`order`、`after`、`before`、`exclude_actor`、`include_principals`、`limit`、`wait_ms`（位置的写法见下「`activity` 的位置与长轮询」） | `saveslot.read` | 200 |
+| `GET /v1/slots/{slot}/activity/tables` | `activity`（`tables`） | `after` | `saveslot.read` | 200 |
 | `GET /v1/sources` | `sources`（`list`；带 `q` 即 `search`） | `slot`、`kind`、`from`、`to`、`q`、`limit`、`cursor` | `saveslot.read` | 200 |
 | `GET /v1/sources/{id}` | `sources`（`get`） | — | `saveslot.read` | 200 |
 | `GET /v1/skills` | `skills`（清单） | — | `saveslot.read` | 200 |
@@ -1053,6 +1055,16 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 - **HTTP 接口报错里的接入说明页**：服务器模式配置了接入说明页（`SAVESLOT_SETUP_URL`，06-cli §4.1）时，HTTP 接口的 401 和请求不存在的路由（404 `not_found`，reason `route`）的 `message` 末尾加上「; to connect an agent, read <接入说明页>」，让靠猜路径摸到接口的 Agent 找到正路；code 与 reason 不变。`/mcp` 不变：它的客户端顺着 `resource_metadata` 走。
 - `/mcp` 端点的 401 / 403 同上，只是 401 的 `resource_metadata` 指向 MCP 端点自己的那份：`<对外地址>/.well-known/oauth-protected-resource/mcp`，其中 `resource` 是 `<对外地址>/mcp`。RFC 9728 要求客户端核对元数据的 `resource` 与它访问的地址一致，有的客户端连路径一起比，只给根路径那份时这类客户端不接着授权；服务暂时不可用（启动中、停止中、连接已满）时 `/mcp` 同样回 503 与 `Retry-After`，响应体是契约错误；除此之外 MCP 的错误都在工具结果里（第 3 节）。
 - **`Retry-After`**：错误带 `retry_after` 时（`rate_limited` 总带，`unavailable` 可重试时带），响应头 `Retry-After` 是同一个整秒数。按租户的限流见 architecture §5「限流与配额」。
+- **`activity` 的位置与长轮询**：
+  - 位置在查询串里写成 `<seq>:<restore_count>`（如 `after=120:0`），`after` 另收 `end`；写法不对报 400 `invalid_argument`（`malformed`）。位置因恢复或导入失效是 410 `handle_expired`（`restored`），明细带 `current`（contract 第 10 节 `activity`）。
+  - `wait_ms` 大于 0、读完没有条目且 `has_more` 为假时，服务结束读事务、放回数据库连接，在进程里等。调用在头一次读之前就登记为等待者，所以读与开始等之间的提交不会漏掉；那次读什么也没读到之前，登记不计入任何上限，下面的上限在那时才核。
+  - **只有追加了这个租户日志的提交才唤醒等待者**，且只唤醒这次操作可能相符的：看得到这次操作的 slot，给了 `slot` 时操作就在那个 slot 里，`exclude_actor` 不是它的主体。没有 slot 的操作唤醒带 `include_principals` 的用户会话，以及范围被它改了的那个连接实例。整个 slot 的删除，确认与撤回唤醒这个 slot 的读者，执行唤醒用户会话（contract 第 10 节 `activity`「删除」）。这种删除的确认与撤回、连接实例自己的范围变化，不论 `exclude_actor` 都算相符，范围变化不论 `slot` 也算。连接实例被吊销、停用或改了范围时，也唤醒它的等待者。只写读取记录或 `activity_last_seen` 的事务什么也不唤醒。选谁唤醒不透露任何东西：被唤醒的重读一次，只拿到对它是条目的，否则接着等到超时。
+  - 等着的时候不持锁，不计入一个租户在途的使用（`SAVESLOT_TENANT_REQUESTS_MAX`，architecture §5「限流与配额」）；每次读（头一次与每次唤醒后的）在运行期间照常算一次使用，所以两道上限之间不需要什么关系。对每个租户的限流，一次调用只算一次，不按读的次数算。唤醒后的读碰上在途的使用已到上限，就不读，接着等下一次唤醒或复查，不回 `busy`。到了超时、最后一次读也拿不到使用时，应答空页，`head_seq` 与 `next_position` 取最后一次做成的读的，不占新的使用；其间发生的吊销在下一次调用时才答出。
+  - 每次唤醒后的读与超时时的读，都按新请求那样做：先鉴权，用主体当下的状态，再用它当下的 slot 范围与恢复次数。等待期间被吊销或停用的连接实例得到 `unauthenticated`；导入会停用导入之前登记的每个连接实例，所以跨过导入等着的连接实例也得到 `unauthenticated`，只有发起导入的用户会话得到 410 `handle_expired`（`restored`），带 `current`。等待期间收窄的范围对这次读生效。这样的读出了别的错（`unavailable` 的 `restoring`、`importing`、`outdated` 等），等待就以那个错结束。
+  - 客户端断开或超时时，等待当场结束。服务开始停止时，每个等着的调用当场用它最后一次做成的读应答（没有条目，带 `next_position`），不再读，此后 `wait_ms` 一律当 0，等待不拖慢停止。
+  - **上限**按进程计，在调用头一次读什么也没读到、开始等待时计数（不等就应答的不算）：每个连接实例至多 `SAVESLOT_ACTIVITY_WAITERS_PER_CONNECTION` 个（缺省 2），用户的各个会话合起来至多 `SAVESLOT_ACTIVITY_WAITERS_PER_USER` 个（缺省 4），每个租户至多 `SAVESLOT_ACTIVITY_WAITERS_MAX` 个（缺省 8）。连接实例合起来至多占 `SAVESLOT_ACTIVITY_WAITERS_MAX` 减去 `SAVESLOT_ACTIVITY_WAITERS_PER_USER` 个（缺省 4），所以用户自己的网页与 `--follow` 总有位置。满了的当场回 429 `rate_limited`（`busy`），`retry_after` 1，带 `Retry-After: 1`。本机模式固定为 2、4 与 8；用户在那里开第五个跟读会被拒，`--follow` 于是每秒重试一次。服务器模式下违反这些关系的组合在启动时拒绝（06-cli §4.1）。
+  - 接受的透露：连接实例因为连接合起来的份额满了被拒，会知道有别的连接实例在等；每秒重试的话，也能大致知道那些等待何时结束。
+  - 别的进程里的提交唤醒不了本进程的等待，进程也无从知道有没有别的进程。所以服务器模式下每个等待每 `SAVESLOT_ACTIVITY_RECHECK_SECONDS` 秒（缺省 2）复查一次，直到超时：每个等待者每个间隔至多一次短读，缺省上限下每个租户每个进程每秒至多 4 次。只跑一个进程的部署可以设为 0，关掉复查。本机模式没有这种复查，执行又只唤醒用户会话，所以带 `slot` 等着一个冻结 slot 的连接实例，那个 slot 随后被删除时，到超时才得到 `not_found`（`slot`）。
 - **`X-Request-Id`**（服务器模式）：每个应答都带这次请求的 ID；请求来自可信代理、自带一个合规的 `X-Request-Id` 时就是它，否则由服务生成；代理原样转发客户端带来的这个头时，它是客户端填的值，只能当参考。只用于对日志（[`02-architecture.md`](02-architecture.md) §9「服务日志」），不用于幂等。
 - **基线安全响应头**（服务器模式）：每个应答，不论成功、报错、重定向还是没有正文的 404，都带 `X-Content-Type-Options: nosniff` 与 `Referrer-Policy: no-referrer`；不是页面的应答另带 `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`；页面（`text/html`）另带 `X-Frame-Options: DENY`，自己没有内容安全策略时带 `frame-ancestors 'none'`。路由自己设了的头不覆盖：授权页与登录页的内容安全策略和 `Referrer-Policy` 照旧。`Strict-Transport-Security` 只在部署者设了 `SAVESLOT_HSTS`（[`06-cli.md`](06-cli.md) §4.1「服务器模式的配置」）时发，值就是设置的值，发在每个应答上；没设就一个也不发。这些头由服务自己发，不靠前面的反向代理。
 - **`outdated` 的应答关掉连接**（服务器模式）：带 `Connection: close`。`/mcp` 上，一个请求里有工具调用回了 `outdated`，这个请求的应答同样关掉连接。用处只在按连接转发的负载均衡器（四层的，或对后端复用长连接的）：在同一条连接上重试，它还会把请求交给同一个旧进程；连接关了，重试只能新开连接，才有机会落到新进程上。按请求挑后端的代理本来就会把重试分散开，关连接对它无害。服务器只讲 HTTP/1.1，TLS 与 HTTP/2 在前置代理上终止；关掉的是代理到 saveslot 的那一段连接，客户端与代理之间的连接不受影响。
