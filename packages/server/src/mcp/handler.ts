@@ -62,6 +62,7 @@ import {
   sendError,
   sendUnauthenticated,
 } from "../api.ts";
+import { requestUrl } from "../request-host.ts";
 import { HTTP_STATUS } from "../status.ts";
 import { BUDGET, budgetFor, plain } from "./budget.ts";
 import { instructionsFor } from "./instructions.ts";
@@ -575,8 +576,8 @@ export function handleMcp(
   req: IncomingMessage,
   res: ServerResponse,
 ): boolean {
-  // The path as parsed, as `/v1/` is matched: an absolute-form target is taken the same way.
-  if (new URL(req.url ?? "/", "http://local").pathname !== "/mcp") return false;
+  // The path as `/v1/` is matched: an absolute-form target is taken the same way.
+  if (requestUrl(req).pathname !== "/mcp") return false;
   const started = Date.now();
   let tool: string | undefined;
   const finish = (status: number) =>

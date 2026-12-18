@@ -46,6 +46,7 @@ import {
   tokenHash,
   validLoginHint,
 } from "@fluxvita/saveslot-service";
+import { requestUrl } from "../request-host.ts";
 import { HANDHELD_IMAGE } from "./handheld.ts";
 import { type KnownAppNotice, type KnownApps, knownApp, noticeFor } from "./known-apps.ts";
 import { langOf, type OAuthTexts, oauthTexts } from "./texts.ts";
@@ -780,7 +781,7 @@ export async function handleAuthorize(
     res.end();
     return 405;
   }
-  const url = new URL(req.url ?? "/", "http://local");
+  const url = requestUrl(req);
   const query = url.search.slice(1);
   // The whole request goes through the sign-in as the way back: refused here when it cannot.
   const returnTo = safeReturnTo(`${OAUTH_AUTHORIZE}?${query}`);

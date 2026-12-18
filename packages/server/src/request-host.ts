@@ -30,15 +30,36 @@ export interface RequestTarget {
  */
 export function requestTarget(req: IncomingMessage): RequestTarget | null {
   const target = req.url ?? "/";
+  if (target === "*") {
+    return req.method === "OPTIONS" ? { host: req.headers.host, path: "*" } : null;
+  }
+  const p = parsed(target);
+  if (p === null) return null;
+  return { host: p.authority ?? req.headers.host, path: p.url.pathname };
+}
+
+/**
+ * The request's target as a URL, for a handler to read its path and query: the path as
+ * `requestTarget` takes it, a leading `//` included, never read as a host. A target `requestTarget`
+ * refuses, and the asterisk form, read as the path `//`, which no route has (the local socket's
+ * listener hands its requests to the handlers without taking the target first).
+ */
+export function requestUrl(req: IncomingMessage): URL {
+  return parsed(req.url ?? "/")?.url ?? new URL("http://local//");
+}
+
+/**
+ * An origin-form target, or an absolute-form one this service can be the origin of, as a URL (an
+ * origin-form one's host a placeholder), with an absolute-form one's authority as written; `null`
+ * for any other.
+ */
+function parsed(target: string): { readonly url: URL; readonly authority?: string } | null {
   if (target.startsWith("/")) {
     try {
-      return { host: req.headers.host, path: new URL(`http://local${target}`).pathname };
+      return { url: new URL(`http://local${target}`) };
     } catch {
       return null;
     }
-  }
-  if (target === "*") {
-    return req.method === "OPTIONS" ? { host: req.headers.host, path: "*" } : null;
   }
   const m = ABSOLUTE.exec(target);
   if (m === null) return null;
@@ -47,7 +68,7 @@ export function requestTarget(req: IncomingMessage): RequestTarget | null {
   if (scheme !== "http" && scheme !== "https") return null;
   if (authority === "" || authority.includes("@")) return null;
   try {
-    return { host: authority, path: new URL(target).pathname };
+    return { url: new URL(target), authority };
   } catch {
     return null;
   }
