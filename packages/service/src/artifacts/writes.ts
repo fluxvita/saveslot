@@ -104,6 +104,13 @@ interface RequestKey {
   readonly key: string;
   readonly hash: string;
   readonly expiresAt: string;
+  /**
+   * The key and hash computed for the same request before 0.5.2, over `JSON.stringify` and not JCS: a
+   * request recorded before the upgrade and sent again within its window still replays, and is not
+   * refused as `idempotency_key_reuse` (nor, without a key, carried out twice). The longest window
+   * is a day, so this can go in the next minor version.
+   */
+  readonly before: { readonly key: string; readonly hash: string };
 }
 
 /**
@@ -128,20 +135,24 @@ function requestKeyOf(
 ): RequestKey {
   const text = canonical(content);
   const hash = sha256(text);
+  const beforeHash = sha256(JSON.stringify(content));
   // Checked as every operation's (04-contract «Idempotency»).
   const given = label(params, "idempotency_key");
   if (given !== undefined) {
     // The key's hash, not the key: a record holds no text the caller wrote (02-architecture §8).
+    const key = `k:${sha256(given)}`;
     return {
-      key: `k:${sha256(given)}`,
+      key,
       hash,
       expiresAt: new Date(Date.parse(ctx.now) + ctx.idempotency_key_window).toISOString(),
+      before: { key, hash: beforeHash },
     };
   }
   return {
     key: `r:${sha256(canonicalize([ctx.task, text]))}`,
     hash,
     expiresAt: new Date(Date.parse(ctx.now) + ctx.idempotency_window).toISOString(),
+    before: { key: `r:${sha256(JSON.stringify([ctx.task, content]))}`, hash: beforeHash },
   };
 }
 
@@ -152,22 +163,27 @@ interface Recorded {
   readonly revisionsDeleted: number | null;
 }
 
-/** The record of `key` still in its window; a key reused with other content refused. */
+/**
+ * The record of `key` (or of the key computed before 0.5.2, `before`) still in its window; a key reused
+ * with other content refused.
+ */
 async function recordOf(a: AppTx, ctx: OpsContext, k: RequestKey): Promise<Recorded | undefined> {
   const r = await a.query<{
+    request_key: string;
     request_hash: string;
     artifact_id: string;
     rev: number | string;
     rev_token: string;
     revisions_deleted: number | string | null;
   }>(
-    `SELECT request_hash, artifact_id, rev, rev_token, revisions_deleted FROM ${S}.artifact_requests
-      WHERE caller = $1 AND request_key = $2 AND expires_at > $3`,
-    [ctx.actor, k.key, ctx.now],
+    `SELECT request_key, request_hash, artifact_id, rev, rev_token, revisions_deleted
+       FROM ${S}.artifact_requests
+      WHERE caller = $1 AND request_key IN ($2, $3) AND expires_at > $4`,
+    [ctx.actor, k.key, k.before.key, ctx.now],
   );
-  const row = r.rows[0];
+  const row = r.rows.find((x) => x.request_key === k.key) ?? r.rows[0];
   if (row === undefined) return undefined;
-  if (row.request_hash !== k.hash)
+  if (row.request_hash !== k.hash && row.request_hash !== k.before.hash)
     throw new ContractError(
       "invalid_argument",
       "the idempotency key was used for another request",
