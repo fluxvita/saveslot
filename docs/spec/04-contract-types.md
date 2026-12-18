@@ -2588,9 +2588,9 @@ The accompanying fields of each error code:
 | `sql_timeout` | — | `elapsed_ms` |
 | `draft_outdated` | `base_version` / `migrating` / `table_written` (at confirmation, the table whose structure the draft changes has been written) / `migrate_failed` (at confirmation, `migrate` failed to evaluate against writes made after the trial run) / `name_taken` (at confirmation, the slot name the draft changes to is already used by another slot) / `backfill_required` (at confirmation, a constraint the draft tightened without giving a `backfill` is violated by values written in the meantime) / `rule_eval_failed` (at confirmation, a derived table the switch is to fill by the new rule fails to evaluate over the current base data) | `current_sv`; for `migrating`, `migration: MigrationStatus`; for `backfill_required`, `details` (the same shape as the `backfill_required` detail of `schema_draft`) |
 | `field_unmatched` | — | `fields: Array<{table, id, name}>` |
-| `confirmation_mismatch` | `changed` / `restored` | `current: ItemDetail` (with the new `item_ver`) |
+| `confirmation_mismatch` | `changed` / `restored` | `current?: ItemDetail` (with the new `item_ver`; given only for items, not when executing a pending confirmation of `policy.set` finds a mismatch) |
 | `partially_shown` | — | `target: TargetRef`, `field`, `length`, `shown` |
-| `item_closed` | `resolved` / `superseded` / `expired` | `resolution?` / `superseded?` (the same shape as the item detail); `expired` (the grace period of the `deletion` has passed): if already executed, gives `resolution` (the execute branch); if not yet executed, gives `expires_at` |
+| `item_closed` | `resolved` / `superseded` / `expired` | `resolution?` / `superseded?` (the same shape as the item detail); `expired` (the grace period of the `deletion` has passed): if already executed, gives `resolution` (the execute branch); if not yet executed, gives `expires_at`; a pending confirmation: `resolved` (executed, failed, rejected) / `expired` (expired, voided), with no other field |
 | `preview_outdated` | — | `preview: DeletionPreviewResult` (with the new `dc_`) |
 | `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `account_disabled` (server mode: the account of the tenant owner is disabled) | — |
 | `artifact_outdated` | — | `current_rev`, `current_rev_token` (section 10) |

@@ -1038,7 +1038,7 @@ A synchronous final state is always 200, distinguished by `status`; 202 is used 
 |---|---|
 | `invalid_argument` | 400 |
 | `unauthenticated` | 401, with `WWW-Authenticate` (see below) |
-| `insufficient_scope` | 403, with `WWW-Authenticate: Bearer error="insufficient_scope", scope="…"`; when `required_scope` is not a scope (`user_session`, `all_slots`), `scope` is not carried |
+| `insufficient_scope` | 403, with `WWW-Authenticate: Bearer error="insufficient_scope", scope="…"`; when `required_scope` is not a scope (`user_session`, `cli_session`, `all_slots`), `scope` is not carried |
 | `reverification_required` | 403, with no `WWW-Authenticate`; [`13-web-viewer/04-reverification.md`](13-web-viewer/04-reverification.md) §3.4 |
 | `unknown_table` / `unknown_field`, `not_found` | 404 |
 | `derived_readonly`, `revoked`, `read_first`, `schema_incompatible`, `draft_outdated`, `confirmation_mismatch`, `partially_shown`, `item_closed`, `preview_outdated`, `referenced`, `artifact_outdated` | 409 |

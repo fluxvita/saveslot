@@ -74,13 +74,17 @@ When a web session or a console session starts an operation in the §2 table tha
 | Parameter hash | The SHA-256 of the canonical JSON of the parameters |
 | Establishment instant | The control database's `now()` (in local mode, the clock of the service process); every instant below is taken by the same clock, not by each process's own |
 | Status | See §3.3 |
-| The login that executed it | Recorded when it is executed through the confirmation page (§4.2 "One login confirms one item") |
+| The login that executed it | Recorded when it is executed through the confirmation page (§4.2 "One login confirms one item"); one login appears on at most one item (a unique constraint) |
+| Sent for signing in again | Whether this item has already sent the browser away once for signing in again (§4.1 "Sent only once") |
+| Idempotency key at the start | The `Idempotency-Key` the start request carried (§3.4 "Idempotency"); empty when it carried none |
 
 - It expires if not executed within 10 minutes.
 - A user has at most 10 waiting at the same time (both kinds of initiator counted together); starting another reports `rate_limited` (`quota`), with `retry_after` the seconds until the earliest one expires.
 - **Voiding**:
   - One started by a web session: voided with that web session ([`02-sessions.md`](02-sessions.md) §2.3).
-  - One started by a console session: **not voided with that session** (a console session is replaced every 15 minutes, and after the front end has a new session the person must still be able to confirm what was just started); voided with that login, that is, when the platform's sign-out notice covers its platform session ID (by that session when `sid` is carried, by all of this user's when only `sub` is), by the same operation as the authorization server's "signing out" ([`../02-architecture.md`](../02-architecture.md) §12).
+  - One started by a console session: **not voided with that session** (a console session is replaced every 15 minutes, and after the front end has a new session the person must still be able to confirm what was just started); voided with that login, that is, when the platform's sign-out notice covers its platform session ID (by that session when `sid` is carried, by all of this user's when only `sub` is), by the same operation as the authorization server's "signing out" ([`../02-architecture.md`](../02-architecture.md) §12). The match is by the (user, `login_sid`) recorded on the item itself, not through the console authorization: after the authorization that started it has expired and been cleaned up or been revoked, the item can still be voided.
+  - `saveslot server web revoke-all`, run after the control database is restored from a backup, also voids all pending confirmations ([`../06-cli.md`](../06-cli.md) 4.1): otherwise an item executed before the restore might return to waiting.
+  - When an account is disabled the items are not voided, but authentication still refuses at execution, and the items expire when due.
   - After the user notices something wrong with the page and signs out, the items created during the injection do not stay in the command line's list for someone to approve by mistake.
 
 ### 3.3 Status
@@ -88,10 +92,10 @@ When a web session or a console session starts an operation in the §2 table tha
 | Status | Meaning |
 |---|---|
 | Waiting | Just created; can be executed or rejected |
-| Executing | Execution has begun; the change from waiting to executing is one conditional update, so when the confirmation page and the command line submit at the same time only one succeeds |
+| Executing | Execution has begun; the change from waiting to executing is one conditional update, so when the confirmation page and the command line submit at the same time only one succeeds. Executing for more than 5 minutes (the process executing it exited midway) turns it failed |
 | Executed | Execution succeeded. For an export executed on the confirmation page, "executed" means the download has begun (§4.3) |
 | Failed | The contract reported an error at execution (for example the slot was already gone at issuance); the error is shown on the confirmation page or on the command line; to do it again, start it again |
-| Rejected | The person rejected it on the confirmation page or on the command line, or the initiator rejected it (§6) |
+| Rejected | The person rejected it on the confirmation page or on the command line, or a console session rejected it through `/v1` (§6); a web session cannot reject |
 | Voided | §3.2 "Voiding" |
 | Expired | Not executed within 10 minutes |
 
@@ -114,10 +118,10 @@ The same on `/web` and `/v1`:
 ```
 
 - HTTP 403, with no `WWW-Authenticate` challenge. `reverification_required` is an error code of the contract ([`../04-contract-types.md`](../04-contract-types.md), "Errors"), and appears only when a web session or a console session starts an operation of §2; a connection cannot do these operations, and a user session from a command-line login runs them directly, so no other caller sees it.
-- `confirm` is the address of this item's confirmation page (§4), given only in server mode. It differs from `pending`: `pending` is only an ID, while the token in `confirm` is the token of the confirmation page for the user in person, given only once in this answer, and cannot be derived from `pending`.
+- `confirm` is the address of this item's confirmation page (§4), given only in server mode. It differs from `pending`: `pending` is only an ID, while the token in `confirm` is the token of the confirmation page for the user in person; it cannot be derived from `pending` and is not given through any other endpoint either (the list and status of `/v1/confirmations` do not have it; an idempotent replay gives the same one).
 - The answer **does not give the command-line command**: the front end may be injected, and the command it shows could be changed into something else (for example with `--yes` added). The front end only says "run `saveslot approve` in a terminal", and the list and parameters the user sees on the command line are given by the service.
 - What the front end does with it: in server mode it sends the person to `confirm` (a full-page navigation or a new tab); in local mode it tells them to go to the terminal. After that it looks up the status with `GET /web/confirmations/{id}` or `GET /v1/confirmations/{id}` (§6).
-- **Idempotency**: with an `Idempotency-Key`, the key deduplicates only the "start": resending the same key answers the same 403 for the same item and does not create another. It never answers an execution result; execution (the confirmation page, `/v1/confirmations/{id}/approve`) is not recorded under this key.
+- **Idempotency**: the deduplication of the start is recorded on the pending confirmation (user, initiator, key) and **does not go into the contract's idempotency store**, so it is unrelated to the records of a user session from a command-line login running the same operation directly: the command line using the same key does not replay this 403, and the front end cannot reach a receipt of something executed. With an `Idempotency-Key`, the same initiator resending the same key while the item is still waiting gets the same 403 for the same item and no other is created; once the item is no longer waiting (executed, rejected, voided, expired), using the key again creates another item. With no key there is no deduplication, and every start creates an item (subject to the quota of 10). It never answers an execution result; execution (the confirmation page, `/v1/confirmations/{id}/approve`) is not recorded under this key.
 
 ## 4. The confirmation page (server mode)
 
@@ -161,6 +165,7 @@ When it is not fresh, **sign in again**: through the identity provider's `beginL
   - an export with `include_pending_deletion` gets a separate warning, "includes content pending deletion", and with `after_seq` it says the position the increment starts from;
   - it says where it was started from: the viewer, or the deployer's front end.
 - **One login confirms one item**: when executing, which login was used is recorded; if the same login has already executed one item, confirming another item needs signing in again. So after the person signs in again for one legitimate operation, an injected script cannot use that login to make the person click through one more.
+- **Neither of these two refusals consumes the token**: a login that is not fresh, and a login that has already executed another item, are both judged before the framework's checks, and on refusal the person is sent to sign in again with the token still usable (the framework's "a `POST` that passed the checks always consumes the token" does not apply to them). "This login has not executed another item" and "waiting → executing" are judged atomically in the same conditional update, backed by the unique constraint on "the login that executed it": when the same login submits in two tabs at the same time, only one item executes and the other stays waiting.
 - **Each item is submitted explicitly once on its own confirmation page**: confirming one does not let another through, and a fresh login does not let it through automatically either.
 - When the tenant is unavailable at that moment it answers 503 with `Retry-After`, as the authorization page does.
 
@@ -207,13 +212,13 @@ In server mode every deployment has them, whether or not the viewer is on (`SAVE
 |---|---|---|---|
 | `GET /web/confirmations/{id}` | The viewer's origin | Web session | The status of this item (below), seen only for this user's; one that does not exist or does not belong to this user answers 404 |
 | `GET /confirm/{token}`, `POST /confirm/{token}` | The service origin (server mode) | The login on the service origin | The confirmation page of §4, the kind `operation` of the confirmation page for the user in person |
-| `POST /confirm/download` | The service origin (server mode) | The same login and the download handle | The export download of §4.3 |
+| `POST /confirm/download` | The service origin (server mode) | The same login and the download handle | The export download of §4.3. The route is matched before `/confirm/{token}`; a token is never written as `download` |
 | `GET /v1/confirmations` | `/v1` | User session | Lists this user's waiting operations and their parameters |
 | `GET /v1/confirmations/{id}` | `/v1` | User session | The status of this item (below); a console session uses it to wait for confirmation |
 | `POST /v1/confirmations/{id}/approve` | `/v1` | **Only a user session from a command-line login** | Executes; the result (the token, the export stream) is in this response, in the same shape as calling that operation directly |
 | `POST /v1/confirmations/{id}/reject` | `/v1` | User session | Rejects; without `{id}`, `POST /v1/confirmations/reject` rejects all waiting items |
 
-- **A console session cannot approve**: calling `approve` answers 403 `insufficient_scope` (`required_scope: "cli_session"`), with no `WWW-Authenticate` challenge. Otherwise an injected script would start an operation and approve it itself, with the result right in the response, and the confirmation page would be for show. It can list, look up the status and reject: rejecting only makes less get done.
+- **A console session cannot approve**: calling `approve` answers 403 `insufficient_scope` (`required_scope: "cli_session"`; the `WWW-Authenticate` is the same as for other `required_scope` values that are not scopes, with no `scope`, [`../05-surfaces.md`](../05-surfaces.md) section 14). Otherwise an injected script would start an operation and approve it itself, with the result right in the response, and the confirmation page would be for show. It can list, look up the status and reject: rejecting only makes less get done.
 - A web session cannot do any of `/v1/…` ([`02-sessions.md`](02-sessions.md) §1), and can only use `GET /web/confirmations/{id}`.
 
 The shape of the status:
@@ -239,7 +244,7 @@ In server mode, in the control database's set of remote authorization ([`../02-a
 | `confirmation_downloads` | The hash of an export download handle → the operation ID, that login, the expiry instant; deleted once used |
 | `recent_login_issues` | The connections a console session issued on a recent login: the tenant, the connection ID, the console authorization that issued it, and when (§2.1) |
 
-The confirmation page's form token follows the confirmation page for the user in person, and is not stored. The parameters may hold user content (a connection name, a slot name): it is stored only until the item is deleted, and is not written into the service log or the call record.
+The confirmation page's form token follows the confirmation page for the user in person, and is not stored. Returning to the confirmation page after signing in again uses an opaque handle, as the confirmation page for the user in person does, and the token does not go into `return_to`. The parameters may hold user content (a connection name, a slot name): it is stored only until the item is deleted, and is not written into the service log or the call record.
 
 Local mode has no control database: the pending confirmations are only in the service process's memory, and do not exist once the service restarts.
 
@@ -249,5 +254,7 @@ Local mode has no control database: the pending confirmations are only in the se
 - **A console session issuing a connection**: for a while after the login it needs no confirmation (§2.1).
 - **The confirmation page's address can be swapped**: an injected front end can send the person to the confirmation page of another item it started itself. The confirmation page shows the recorded parameters and each item is submitted once on its own, and it still depends on the person seeing clearly what they are confirming.
 - **Filling the quota**: while the page is open, an injected script can keep holding the 10 places, and the person cannot start anything else from the front end; clear them with `saveslot approve --reject-all`, or sign out (which voids the items it started).
+- **Tricking the person into approving a device code**: an injected front end can start a device-code login itself and induce the person to approve it on the device code verification page, thereby getting a user session from a command-line login, and then approve with it. The device code verification page says which client it is and that it asks for a full-power command-line login, which stands in the person's way at that step.
+- **A fresh login that borrowed a silent login**: for an item created within 30 seconds after a real login on the platform (the margin for the assertion's clock skew), a new login obtained through silent single sign-on also counts as fresh.
 - **The person does not read the parameters**: what the confirmation page can do is write the parameters out clearly and mark the text an Agent wrote as a name; if the person clicks execute without looking, it cannot stop that.
 - **The deployer uses an unconstrained credential elsewhere**: if the deployer's server holds a user session from a command-line login and does these operations for the front end, it goes around this whole set; saveslot cannot stop that, and the deployer should not do it.
