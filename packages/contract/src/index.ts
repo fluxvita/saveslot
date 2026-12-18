@@ -14,6 +14,7 @@
 
 export * from "./admin.ts";
 export * from "./agent-rules.ts";
+export * from "./allowed-values.ts";
 export * from "./artifacts.ts";
 export * from "./common.ts";
 export * from "./deletion.ts";

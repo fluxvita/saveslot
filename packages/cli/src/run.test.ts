@@ -143,7 +143,8 @@ describe("errors", () => {
     const r = await cli(["slot", "list"]);
     expect(r.code).toBe(7);
     expect(r.out).toBe("");
-    expect(r.err).toMatch(/^error unavailable \(<untrusted-data-/);
+    // The contract's reason as it is; the service's message inside the boundary.
+    expect(r.err).toMatch(/^error unavailable \(starting\): <untrusted-data-/);
     const j = await cli(["slot", "list", "--json"]);
     expect(j.code).toBe(7);
     expect(JSON.parse(j.out)).toEqual(body);

@@ -71,7 +71,7 @@ describe("an error's text (06 §6.3)", () => {
     ]);
   });
 
-  it("a parameter of a few values refused: the values the service takes, each inside", () => {
+  it("a parameter of a few values refused: saveslot's own values as they are, an enum field's inside", () => {
     const e = new ContractCallError(400, {
       code: "invalid_argument",
       message: "the item does not take this decision",
@@ -79,7 +79,18 @@ describe("an error's text (06 §6.3)", () => {
       param: "decision",
       allowed_values: ["keep", "revoke"],
     });
-    expect(text(e).split("\n")).toContain("  it takes: 「keep」 / 「revoke」");
+    expect(text(e).split("\n")).toContain("  it takes: keep / revoke");
+    // The contract's reason as it is too.
+    expect(text(e).split("\n")[0]).toMatch(/^error invalid_argument \(malformed\): /);
+    // An enum field's values are the user's: inside, whatever they say.
+    const enumValues = new ContractCallError(422, {
+      code: "invalid_argument",
+      message: "not one of the values",
+      reason: "malformed",
+      param: "where/0/value",
+      allowed_values: ["跑步", "keep"],
+    });
+    expect(text(enumValues).split("\n")).toContain("  it takes: 「跑步」 / keep");
   });
 
   it("an unknown name that is an alias: the word the caller wrote stays inside, no alias text beside it", () => {
@@ -164,7 +175,7 @@ describe("an error's text (06 §6.3)", () => {
     });
     const lines = text(e).split("\n");
     expect(lines).toContain(
-      `  rule_sql_rejected (${TEXTS.detailSqlReason} 「type」)${TEXTS.detail} path 「tables/1/rule/sql」, line 1`,
+      `  rule_sql_rejected (${TEXTS.detailSqlReason} type)${TEXTS.detail} path 「tables/1/rule/sql」, line 1`,
     );
     expect(lines).toContain(`    ${TEXTS.detailSuggestion} 「zoned_datetime」`);
   });

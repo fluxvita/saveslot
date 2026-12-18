@@ -15,11 +15,13 @@
 
 import {
   type AffectedReason,
+  ALLOWED_VALUE_CODES,
   CHANGE_CLASSES,
   DECISIONS as CONTRACT_DECISIONS,
   FIELD_TYPES as CONTRACT_FIELD_TYPES,
   GRANULARITIES as CONTRACT_GRANULARITIES,
   ITEM_TYPES as CONTRACT_ITEM_TYPES,
+  SCOPES as CONTRACT_SCOPES,
   DELETION_ORIGINS,
   ERROR_REASONS,
   type ErrorCode,
@@ -37,7 +39,6 @@ import {
   type SourcesGetResult,
   SQL_REASONS,
   SUPERSEDED_REASONS,
-  TIME_DEPENDENCIES,
   VALIDATION_DETAIL_CODES,
   VERSION_INTENTS,
   type Warning,
@@ -3984,6 +3985,9 @@ const REASONS: ReadonlySet<string> = new Set<string>(Object.values(ERROR_REASONS
 /** The contract's error codes: each is a code in the text, whether or not it has a next step. */
 const CODES: ReadonlySet<string> = new Set<string>(Object.keys(ERROR_REASONS));
 
+/** The scopes a connection can be given (04-contract-types §11): saveslot's own, as they are. */
+const SCOPE_CODES: ReadonlySet<string> = new Set<string>(CONTRACT_SCOPES);
+
 /** Why a rule's SQL was refused (04-contract-types §9 `SqlReason`). */
 const SQL_REASON: ReadonlySet<string> = new Set<string>(SQL_REASONS);
 
@@ -4021,16 +4025,10 @@ function pathOf(x: unknown): Part[] {
   );
 }
 
-/** Allowed values that are the service's own codes: field types, a rule's time dependencies. */
-const ALLOWED_CODES: ReadonlySet<string> = new Set<string>([
-  ...CONTRACT_FIELD_TYPES,
-  ...TIME_DEPENDENCIES,
-]);
-
 /** Allowed values as given: the service's own codes as they are, anything else inside the boundary. */
 const allowedOf = (xs: readonly unknown[]): Part[] =>
   join(
-    xs.map((v) => [codeIn(v, ALLOWED_CODES)]),
+    xs.map((v) => [codeIn(v, ALLOWED_VALUE_CODES)]),
     t`, `,
   );
 
@@ -4170,7 +4168,7 @@ function errorLines(error: R, now: Date): Line[] {
   // the whole refusal is over the budget (05 §3 «Result budget»).
   let outdated: { at: number; count: number; totals: Line } | undefined;
   const lines: Line[] = [
-    t`Refused: ${codeIn(c, CODES)}${error["reason"] !== undefined ? t` (${codeIn(error["reason"], REASONS)})` : []}${error["param"] !== undefined ? t` · parameter ${untrusted(String(error["param"]))}` : []}`,
+    t`Refused: ${codeIn(c, CODES)}${error["reason"] !== undefined ? t` (${codeIn(error["reason"], REASONS)})` : []}${error["param"] !== undefined ? t` · parameter ${pathOf(error["param"])}` : []}`,
   ];
   if (error["message"] !== undefined) lines.push(t`Message: ${stored(String(error["message"]))}`);
   // A refused key of an evidence segment (05 §7): the keys that kind takes here, or the form of a
@@ -4388,7 +4386,7 @@ function errorLines(error: R, now: Date): Line[] {
       t`This needs a connection whose range is every slot; this connection reaches only some of them.`,
     );
   } else if (error["required_scope"] !== undefined) {
-    lines.push(t`Needs: ${untrusted(String(error["required_scope"]))}`);
+    lines.push(t`Needs: ${codeIn(error["required_scope"], SCOPE_CODES)}`);
   }
   const narrow = arr(error["narrow_by"]);
   if (narrow.length > 0) {
