@@ -1764,7 +1764,9 @@ function impactLines(x: unknown, pad: string): Line[] {
     if (!once("filled_gaps", e)) continue;
     const period = isObj(e["valid"]) ? periodOf(e["valid"]) : t`the whole time`;
     const why = e["revoked_by"] !== undefined ? t` (revoked by ${op(e["revoked_by"])})` : [];
-    out.push(indent(t`fill ${period}, which has no value${why}`));
+    // One per field and stretch (04-contract-types `AwaitingImpact.filled_gaps`): named as overwrite is.
+    const field = e["field"] !== undefined ? t`${fieldOf(e["field"])} ` : [];
+    out.push(indent(t`fill ${field}${period}, which has no value${why}`));
   }
   for (const v of arr(own(im, "reverted"))) {
     const e = obj(v);

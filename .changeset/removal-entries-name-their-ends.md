@@ -1,5 +1,8 @@
 ---
+"@fluxvita/saveslot-contract": patch
 "@fluxvita/saveslot-kernel": patch
+"@fluxvita/saveslot-server": patch
+"@fluxvita/saveslot-cli": patch
 "@fluxvita/saveslot-service": patch
 "@fluxvita/saveslot-daemon": patch
 "@fluxvita/saveslot": patch
@@ -9,7 +12,7 @@ Carrying out a deletion no longer leaves the deleted write's dates in an awaitin
 
 The same held for an awaiting undo's range (`scope_valid`) where a later write stopped its write-back.
 
-These entries and ranges now record every contribution their ends come from. A deletion also lists those written by earlier versions (0.4.0 to the 0.5.0 release candidates) when it takes away or restates the contribution one of their ends came from, worked out from the log, not from dates that match. An undo's gaps are now listed as one stretch where adjacent pieces are, as its values are.
+These entries and ranges now record every contribution their ends come from. A deletion also lists those written by earlier versions (0.4.0 to the 0.5.0 release candidates) when it takes away or restates the contribution one of their ends came from, worked out from the log, not from dates that match. An undo's gaps are now listed as one stretch where adjacent pieces are, as its values are; an item's `impact.filled_gaps` now name their `field`, one per field and stretch, and the agent's and the command line's item views name the field on each gap line.
 
 Deletions already carried out are not undone: dates they left in these entries stay in the log.
 

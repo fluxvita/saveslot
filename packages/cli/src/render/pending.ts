@@ -169,7 +169,9 @@ export function impactOf(x: unknown, deep: boolean): Line[] {
     const s = obj(g);
     const period = isObj(s["valid"]) ? t` ${periodOf(s["valid"])}` : [];
     const by = s["revoked_by"] !== undefined ? t` (no value since ${op(s["revoked_by"])})` : [];
-    out.push(t`${pre}a gap filled${period}${by}`);
+    // One per field and stretch (04-contract-types `AwaitingImpact.filled_gaps`): named as overwritten is.
+    const field = s["field"] !== undefined ? t` ${fieldOf(s["field"])}` : [];
+    out.push(t`${pre}a gap filled:${field}${period}${by}`);
   }
   for (const w of arr(i.reverted)) {
     const s = obj(w);
