@@ -258,6 +258,9 @@ describe("an internal error: changed nothing, or not known", () => {
     async () => {
       // The DB Worker commits, and its answer comes back as an error that is not worker_failed (a
       // commit record written, the call told otherwise): the store marks it in doubt.
+      // The read buffer flushed first: else the write's own flush would meet the error first, and
+      // the write would not run at all.
+      await flushLocalReads(t, NOW);
       const store = t.store as unknown as {
         _call: (request: { kind: string }) => Promise<unknown>;
       };
@@ -299,6 +302,27 @@ describe("an internal error: changed nothing, or not known", () => {
       const bad = await failure(op("write", { sv: 1, ops: "not a list" }));
       expect(bad.code).not.toBe("internal");
       expect(bad.detail["reason"]).not.toBe("not_applied");
+    },
+    T,
+  );
+
+  it(
+    "a count refused as nested leaves nothing behind: the next call counts its own commit",
+    async () => {
+      // A call made inside another count is refused before it runs.
+      const refused = await inCommitCount(async () => op("query", { table: "notes.pages" })).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      expect(String(refused)).toContain("does not nest");
+      // The next call commits, then fails: its commit is counted in a count of its own, so the
+      // outcome is not said to be nothing. (The store wrapped, its read buffer apart: no flush.)
+      const e = await failure(op("write", page("after a refusal"), failing({ afterWrite: boom })));
+      expect(e.code).toBe("internal");
+      expect(e.detail).not.toHaveProperty("reason");
+      // And one that changes nothing is said so.
+      const read = await failure(op("catalog", {}, failing({ inRead: boom })));
+      expect([read.code, read.detail["reason"]]).toEqual(["internal", "not_applied"]);
     },
     T,
   );
