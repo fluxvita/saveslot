@@ -96,6 +96,8 @@ export const TESTED = [
   "packages/service/src/oauth-assertion.test.ts",
   // log.reconcile's scratch database in that mode.
   "packages/service/src/reconcile.test.ts",
+  // The local read buffer, PGlite's only: skipped there, listed for it asks which backend runs.
+  "packages/service/src/flush-after-commit-error.test.ts",
   // connector-core on PostgreSQL, where its writes run at the same time.
   "packages/connector-core/src",
 ];

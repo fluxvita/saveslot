@@ -302,16 +302,37 @@ export async function writeReads(tx: Tx, entries: readonly ReadEntry[]): Promise
 /**
  * Writes every buffered read in the caller's write transaction and returns them. If the
  * transaction does not commit, the caller puts them back with `buffer.restore(taken)`.
+ *
+ * A read already in `read_log` is not written again: a flush whose COMMIT went through but was
+ * answered with an error puts its reads back, written all the same (02-architecture §7 «Durability
+ * of read_log»). Written again, each would fail on its ID, and so would every later flush, and every
+ * write after one.
  */
 export async function flushBuffer(tx: Tx, buffer: ReadBuffer): Promise<ReadEntry[]> {
   const taken = buffer.take();
   try {
-    await writeReads(tx, taken);
+    const written = await writtenReads(tx, taken);
+    await writeReads(tx, written.size === 0 ? taken : taken.filter((e) => !written.has(e.read)));
   } catch (e) {
     buffer.restore(taken);
     throw e;
   }
   return taken;
+}
+
+/** Of the reads given, the IDs of those already in `read_log`. */
+async function writtenReads(tx: Tx, entries: readonly ReadEntry[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  for (let from = 0; from < entries.length; from += ROWS_PER_INSERT) {
+    const ids = entries.slice(from, from + ROWS_PER_INSERT).map((e) => e.read as string);
+    const list = ids.map((_, i) => `$${i + 1}`).join(", ");
+    const r = await tx.query<{ read_id: string }>(
+      `SELECT read_id FROM read_log WHERE read_id IN (${list})`,
+      ids,
+    );
+    for (const row of r.rows) found.add(row.read_id);
+  }
+  return found;
 }
 
 /** Whether `a` is of a later position than `b`: its restore count, then its operation. */
