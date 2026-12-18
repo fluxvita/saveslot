@@ -6,10 +6,12 @@
 import {
   appendImportEvent,
   importIntoStaging,
+  META_KEYS,
   type ReconcileMismatch,
   reconcileLog,
   writeExport,
 } from "@fluxvita/saveslot-kernel";
+import { activity7To8, toFormat7InTx } from "@fluxvita/saveslot-kernel/testing";
 import { expect } from "vitest";
 import type { PgliteTenantStore } from "../backend.ts";
 import { bodyOf, replicated } from "./export-file.fixture.ts";
@@ -46,6 +48,28 @@ export async function replaysAsLive(
   };
   await a.reset();
   agrees("replayed from empty", await reconcileLog({ live, scratch: a.store }));
+  // The replay taken back to format 7 and given the step's activity part: what it fills from the
+  // log (table_activity, principals.scope_seq) is what apply kept live.
+  await a.store.write((tx) => toFormat7InTx(tx));
+  await a.store.write(async (tx) => {
+    await activity7To8(tx);
+    await tx.query("UPDATE meta SET value = '8' WHERE key = $1", [META_KEYS.storageFormat]);
+  });
+  const filled = (st: PgliteTenantStore) =>
+    st.read(async (tx) => ({
+      table_activity: (
+        await tx.query(
+          "SELECT table_id, slot_id, last_op::text AS last_op, at, actor FROM table_activity ORDER BY table_id",
+        )
+      ).rows,
+      scope_seq: (
+        await tx.query("SELECT id, scope_seq::text AS scope_seq FROM principals ORDER BY id")
+      ).rows,
+    }));
+  expect({ step: "taken back to format 7 and upgraded", ...(await filled(a.store)) }).toEqual({
+    step: "taken back to format 7 and upgraded",
+    ...(await filled(live)),
+  });
 
   const lines: string[] = [];
   await live.read((tx) =>

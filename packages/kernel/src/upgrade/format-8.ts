@@ -18,6 +18,9 @@
 // Until then a store already at 8 (a development build's) does not run this step again, and lacks
 // what was added here after it was made, with no error at open: such stores are rebuilt, not
 // upgraded. No sample of format 8 is made, and no test takes its tables as settled, until that tag.
+// The samples of format 7 the step is tested from are made from released 0.5.0 builds; before that
+// tag, the DDL this step uses and `tableActivityOf` are frozen into copies of their own, as the step
+// from format 5 keeps its own (./log-tables.ts).
 
 import type { UpgradeStep, UpgradeTx } from "../store/upgrade.ts";
 import { activity7To8 } from "./format-8-activity.ts";

@@ -2749,6 +2749,14 @@ const sameRows = (
   "rows" in r &&
   canonicalize(given as unknown as JsonValue) === canonicalize(r.rows as unknown as JsonValue);
 
+/** `present` with every backfill address of `paths` (a cleared block's as `null`). */
+function withBackfillAddresses(present: Obj, paths: readonly string[]): Obj {
+  const out: Record<string, JsonValue> = { ...present };
+  for (const path of paths)
+    if (/^backfill(_rows)?\//.test(path) && !(path in out)) out[path] = null;
+  return out;
+}
+
 /**
  * Applies events in order, in the caller's transaction. Stops at the first event it cannot apply
  * (throws {@link ApplyError}); the caller's transaction then rolls back.
@@ -2795,7 +2803,9 @@ export async function applyEvents(
         at: ev.header["at"] as string,
         actor: ev.header["actor"] as string,
         slot: ev.header["slot"] as string | undefined,
-        present: p.present,
+        // A switch's backfill blocks by their addresses, cleared ones too, as the step from
+        // format 7 reads them (activityBlocksOf).
+        present: withBackfillAddresses(p.present, p.paths),
       };
       for (const c of planEvent(ev, inputs)) {
         if (c.kind === "counts_add") {
