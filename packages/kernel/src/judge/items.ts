@@ -262,7 +262,7 @@ export function revertScope(
   state: RowState,
   j: Judgement,
   proposal: readonly ItemRef[],
-  /** Whether to name the writes that keep part of a taken item out (false: as before 0.5.0). */
+  /** Whether to name the writes that keep part of a taken item out (false: as before 0.5.1). */
   sources = true,
 ): { readonly valid: IntervalSet; readonly deps: ItemRef[] } {
   const r = j.record;

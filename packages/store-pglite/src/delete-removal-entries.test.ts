@@ -150,7 +150,7 @@ afterEach(() => {
  * write: the item awaiting confirmation lists B's stretches either side of C's, ending and starting
  * at C's ends. With `after`, C's [10-15, 10-20) comes after the revoke or undo, not having seen it,
  * and the item's refresh gives those entries. With `old`, entries are written as releases before
- * 0.5.0 wrote them.
+ * 0.5.1 wrote them.
  */
 async function history(remover: "revoke" | "undo", old: boolean, after = false, cutting = true) {
   const a = await w(
@@ -373,7 +373,7 @@ for (const old of [false, true])
  * A conflict item's scope: A inserts `aval` from 09-01, B writes `bval` from 10-01, C writes `xval`
  * on [09-05, 09-10), and A, not having seen B, writes `cval` from 10-01: a candidate whose scope
  * starts at 10-01, where B's write also starts. With `old`, the scope is written as releases before
- * 0.5.0 wrote it, naming the candidate only.
+ * 0.5.1 wrote it, naming the candidate only.
  */
 async function conflict(old: boolean) {
   const a = await w(

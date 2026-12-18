@@ -1,5 +1,5 @@
 // Where the ends of a removal entry and of an undo's scope come from (09 §5.8; #1119, #1129): the
-// histories the rule was worked out on, each written by this version and as releases before 0.5.0
+// histories the rule was worked out on, each written by this version and as releases before 0.5.1
 // wrote it. For each, which blocks a deletion lists, and that nothing it deleted stays readable in
 // them once it is carried out. Fictional names and values.
 import { mkdtempSync, rmSync } from "node:fs";
@@ -692,7 +692,7 @@ for (const old of formats)
     T,
   );
 
-// Blocks a deletion gave in its own item event, under a deletion confirmed before 0.5.0 (earlier
+// Blocks a deletion gave in its own item event, under a deletion confirmed before 0.5.1 (earlier
 // form) and still pending: they were worked out on the replay with that deletion, so a deletion
 // works their sources out on that state too (09 §3.5). A title from 09-01 (A); B's title on
 // [10-15, 10-20) and on [10-25, 10-28); A proposes a revoke R2 of [10-15, 10-20), awaiting (it
@@ -809,6 +809,9 @@ it(
     // D3, confirmed after D1, puts R2 in effect; D2 takes R2 away.
     await deleteListing("src-b");
     const d2 = await deleteListing("src-r2");
+    // The same holds for a `scope_valid` a deletion gave, in either form: its earlier and present
+    // forms cannot be told apart, so it is worked out on both states too, and may likewise be
+    // listed more than needed.
     // Worked out on the state with every pending deletion, D3's included, D1's two stretches of
     // A's title ending at 10-15 and 10-20 are listed: as D1 gave them, those ends were B's, and
     // nothing in them came from R2. A block listed more than needed, never one left holding

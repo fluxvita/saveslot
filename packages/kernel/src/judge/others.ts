@@ -26,14 +26,14 @@ import type { ItemRef, JudgeInput, Judgement, OpRecord } from "./model.ts";
 import { effective, type Item, type Limit, type RowState, refKey, refOf } from "./state.ts";
 
 /**
- * Tests only: write removal entries, and an undo proposal's `scope_valid`, as releases before 0.5.0
+ * Tests only: write removal entries, and an undo proposal's `scope_valid`, as releases before 0.5.1
  * did, without the contributions that cut them.
  */
 let removalOwnDepsOnly = false;
 export function removalOwnDepsOnlyForTests(on: boolean): void {
   removalOwnDepsOnly = on;
 }
-/** Whether entries are written as releases before 0.5.0 wrote them (tests only). */
+/** Whether entries are written as releases before 0.5.1 wrote them (tests only). */
 export const removalOwnDepsOnlyNow = (): boolean => removalOwnDepsOnly;
 
 /**
@@ -259,7 +259,7 @@ export function removedByUndo(
       }
     }
   }
-  // Written piece by piece before 0.5.0 (the old-format switch keeps that, for tests).
+  // Written piece by piece before 0.5.1 (the old-format switch keeps that, for tests).
   const ended = (removalOwnDepsOnly ? gaps : merged(gaps)).map((e) => withEnds(state, at, e, null));
   // Only the later writes are taken from `awaitingImpact`: they are read from the record alone.
   const later = awaitingImpact(state, { record: j.record, overwritten: [] }).filter(

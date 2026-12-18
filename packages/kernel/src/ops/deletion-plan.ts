@@ -502,7 +502,7 @@ async function crossesRebuild(
 }
 
 /**
- * Compatibility with logs written before 0.5.0 (#1119). Two blocks named in `deps` only the items
+ * Compatibility with logs written before 0.5.1 (#1119). Two blocks named in `deps` only the items
  * their content is about, not the contributions their ends come from (09 §3.5, §5.8):
  *
  * - an `impact/<k>` entry of what a revoke or an undo would remove (`overwritten_segment`), with the
@@ -520,7 +520,7 @@ async function crossesRebuild(
  *
  * One exception: a block a deletion or a cancellation gave in its own item event (its operation is
  * that event's) was worked out on the replay with that deletion, not on the records as written; a
- * deletion confirmed before 0.5.0 and still pending leaves such blocks in the earlier form. For
+ * deletion confirmed before 0.5.1 and still pending leaves such blocks in the earlier form. For
  * those, the sources are also worked out on `replayed`, the state with the row's pending deletions
  * (as this deletion's plan takes it), and the two are joined. `replayed` may hold deletions
  * confirmed after the one that gave the block, so on a closed item this may list a block more than
@@ -716,7 +716,7 @@ export async function planDeletionOf(
   const rows: RowPlan[] = [];
   /** Items whose value or ends rest on what this deletion takes away or restates on its own. */
   const resting = new Set<string>();
-  /** Removal entries written before 0.5.0 whose ends rest on what this deletion takes away. */
+  /** Removal entries written before 0.5.1 whose ends rest on what this deletion takes away. */
   const removalEnds: BlockAddress[] = [];
   for (const [id, tableId] of [...byRow].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     const table = compiled.tables.find((t) => t.id === tableId);
