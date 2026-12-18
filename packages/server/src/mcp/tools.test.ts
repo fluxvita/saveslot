@@ -647,9 +647,9 @@ group("each tool's arguments as its operation takes them (05 §2)", () => {
     expect(namedBack(e, undefined)).toBe(e);
   });
 
-  // The rest of a refusal in the tool's names too (#1145): the details' paths, no message that
-  // names the operation's parameter, and an example that is a call of this tool.
-  it("a refusal's details' paths are named back; a message naming the old parameter goes", () => {
+  // The rest of a refusal in the tool's names too (#1145): the details' paths, the operation's
+  // parameter where the message names it, and an example that is a call of this tool.
+  it("a refusal's details' paths are named back, and the old parameter in its message", () => {
     const upsert = to("record_upsert", {
       table: "t.x",
       records: [{ key: { id: "a1" }, set: { n: 1 } }],
@@ -667,7 +667,23 @@ group("each tool's arguments as its operation takes them (05 §2)", () => {
     ).toEqual({
       code: "validation_failed",
       param: "records/0/key",
+      message: "records/0/key: not allowed here",
       details: [{ path: "records/0/set/n", code: "type_mismatch" }, { path: "records" }],
+    });
+    // Each whole mention, wherever it is; a longer path that only starts with it is not renamed.
+    expect(
+      namedBack(
+        {
+          code: "invalid_argument",
+          param: "ops/0/external_key",
+          message: "give ops/0/external_key once (ops/0/external_keys is not a field)",
+        },
+        upsert,
+      ),
+    ).toEqual({
+      code: "invalid_argument",
+      param: "records/0/key",
+      message: "give records/0/key once (ops/0/external_keys is not a field)",
     });
     // Not renamed: the message stays.
     const kept = { code: "invalid_argument", param: "table", message: "no such table" };
