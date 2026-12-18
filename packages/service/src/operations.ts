@@ -82,6 +82,7 @@ import {
   slotTableGone,
 } from "./contract-error.ts";
 import type { CursorKeys } from "./cursor.ts";
+import { label } from "./label.ts";
 import { skills } from "./skills.ts";
 
 type Obj = Readonly<Record<string, unknown>>;
@@ -324,32 +325,6 @@ const ARTIFACT_KEYS: Readonly<Record<string, readonly string[]>> = {
   "artifact.update": ["artifact", "base_rev", "spec", "patch", "note", "task", "idempotency_key"],
   "artifact.restore": ["artifact", "base_rev", "to_rev", "task", "idempotency_key"],
   "artifact.delete": ["artifact", "base_rev", "task", "idempotency_key"],
-};
-
-// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it finds
-const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
-
-/**
- * `task` or `idempotency_key` where the service reads the parameters itself (04-contract «task»
- * and «Idempotency»): non-empty, well-formed, at most 256 code points, no control characters, as the
- * kernel's request normalizing has them; otherwise `invalid_argument` (`malformed`).
- */
-const label = (p: Obj, k: "task" | "idempotency_key"): string | undefined => {
-  const v = p[k];
-  if (v === undefined) return undefined;
-  if (
-    typeof v !== "string" ||
-    v === "" ||
-    !v.isWellFormed() ||
-    [...v].length > 256 ||
-    CONTROL.test(v)
-  ) {
-    throw new ContractError("invalid_argument", `${k}: not a well-formed label`, {
-      reason: "malformed",
-      param: k,
-    });
-  }
-  return v;
 };
 
 /** A required, non-empty string parameter. */

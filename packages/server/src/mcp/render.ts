@@ -4417,10 +4417,20 @@ const ALLOWED_CODES: ReadonlySet<string> = new Set<string>([
 /** The scopes a connection can have (04-contract-types `Scope`): the service's own codes. */
 const SCOPE_CODES: ReadonlySet<string> = new Set<string>(CONTRACT_SCOPES);
 
+/** The kinds of block of the block catalog: saveslot's own text (05 §6 `artifact_blocks`). */
+const BLOCK_TYPE_CODES: ReadonlySet<string> = new Set(
+  (blockCatalog()?.blocks ?? []).map((b) => b.type),
+);
+
 /** Allowed values as given: the service's own codes as they are, anything else inside the boundary. */
 const allowedOf = (xs: readonly unknown[]): Part[] =>
   join(
-    xs.map((v) => [codeIn(v, ALLOWED_CODES)]),
+    xs.map((v) => [
+      codeIn(
+        v,
+        typeof v === "string" && BLOCK_TYPE_CODES.has(v) ? BLOCK_TYPE_CODES : ALLOWED_CODES,
+      ),
+    ]),
     t`, `,
   );
 
@@ -4520,6 +4530,11 @@ const DETAILS_SHOWN = 20;
 
 /** What to do about an `invalid_argument`, by its reason, where the reason alone does not say. */
 const REASON_NEXT: ReadonlyMap<string, () => Part[]> = new Map([
+  // 05 §6 `artifact_blocks`: without block_type it lists every kind, with its shape.
+  [
+    "unknown_block_type",
+    () => t`Not a kind of block: artifact_blocks without block_type lists the kinds there are.`,
+  ],
   [
     "insert_with_entity_key",
     () =>

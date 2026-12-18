@@ -342,7 +342,12 @@ describe("artifact.catalog", () => {
     expect(() => artifactCatalog({ block_type: "gauge" })).toThrow(
       expect.objectContaining({
         code: "invalid_argument",
-        detail: expect.objectContaining({ reason: "unknown_block_type" }),
+        detail: expect.objectContaining({
+          reason: "unknown_block_type",
+          param: "block_type",
+          // The kinds there are, for the caller to pick one.
+          allowed_values: all.blocks.map((b) => b.type),
+        }),
       }),
     );
   });
@@ -358,6 +363,13 @@ describe("artifact.list", () => {
       expect(await ids(call({}, { as: "connection" }))).toEqual([A, B]);
       expect(await ids(call({}, { as: "connection", slots: [spare] }))).toEqual([]);
       expect(await ids(call({ slot: "money" }))).toEqual([A, B]);
+      // By its name without ASCII case, as every operation takes a slot.
+      expect(await ids(call({ slot: "Money" }))).toEqual([A, B]);
+      expect(await refusal(artifactList(call({ slot: "" })))).toMatchObject({
+        code: "invalid_argument",
+        reason: "malformed",
+        param: "slot",
+      });
       expect(
         await refusal(artifactList(call({ slot: "money" }, { as: "connection", slots: [] }))),
       ).toMatchObject({
