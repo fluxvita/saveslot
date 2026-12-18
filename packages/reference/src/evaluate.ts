@@ -3556,7 +3556,12 @@ export function evaluateLog(
       noteRestatements(e.op, lengths, change.restated, e.id);
       const d = pending.get(e.id);
       if (d !== undefined) d.removes = removes;
-      steps.push({ entry: e, refused: false, state });
+      steps.push({
+        entry: e,
+        refused: false,
+        state,
+        restatedAlone: [...(rec.restatedAlone.get(e.id) ?? [])].sort(),
+      });
       prev = r;
       prevState = state;
       continue;

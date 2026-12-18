@@ -35,7 +35,8 @@
 // deletion lists is still listed here.
 
 import type { JsonValue, Seq } from "@fluxvita/saveslot-contract-core";
-import type { BlockAddress, Restatement, Target } from "../judge/index.ts";
+import type { BlockAddress, ItemRef, OpRecord, Restatement, Target } from "../judge/index.ts";
+import type { LatestGiven } from "../judge/restate.ts";
 import { type BaseCitations, cites } from "../judge/taken.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
@@ -94,6 +95,8 @@ export interface PositionIndex {
    * indices only cancelled deletions gave (`onlyCancelled`).
    */
   readonly deps: readonly DepHit[];
+  /** `proposed/<k>` blocks with one dep only (`"<seq> <path>"`), as v0.4 to 0.5.0-rc.1 wrote them. */
+  readonly soleDep?: ReadonlySet<string>;
   /**
    * The indices only cancelled deletions gave (09 §5.7: not written by the operation, every block
    * that gave an interval a cancelled deletion's `restated/<k>`), by `${event}/${target}/${k}`,
@@ -123,6 +126,45 @@ export interface PositionsInput {
   readonly self: Seq;
   /** §5.9 «those that become invalid as a consequence»: given by the caller until the rule is set. */
   readonly invalidated?: readonly BlockAddress[];
+  /**
+   * Items (`<event>/<target>/<k>`) any block ever given for which rests, by its value or its
+   * interval ends, on a contribution taken away or on an item this deletion restates on its own
+   * (`itemsResting`). Compatibility with logs v0.4 to 0.5.0-rc.1 wrote: their `proposed/<k>`
+   * entries name only the proposal's own item in `deps`, not the contributions the value and ends
+   * come from (09 §5.8), so such an entry (`PositionIndex.soleDep`) is listed when the item it
+   * names is one of these. An entry of this version names them itself and is listed by its `deps`.
+   */
+  readonly resting?: ReadonlySet<string>;
+}
+
+/**
+ * The items of a row whose value (`carried`) or interval ends (`deps`) rest on a contribution
+ * taken away (`deleted`, by (event, target)) or on an item `restated` names: by the row's records
+ * as written and by the blocks the log last gave (`latest`), either one (more, never less).
+ */
+export function itemsResting(
+  records: readonly OpRecord[],
+  latest: LatestGiven,
+  deleted: ReadonlySet<string>,
+  restated: readonly Restatement[],
+  /** Every restatement any deletion or cancellation event gave the row's items, cancelled ones' too. */
+  everGiven: readonly Restatement[] = [],
+): Set<string> {
+  const re = new Set(restated.map((r) => itemKey(r.item.event, r.item.target, r.item.k)));
+  const rests = (xs: readonly ItemRef[]) =>
+    xs.some((d) => deleted.has(key(d.event, d.target)) || re.has(itemKey(d.event, d.target, d.k)));
+  const out = new Set<string>();
+  for (const r of records) {
+    if (!("items" in r)) continue;
+    for (const x of r.items)
+      if (rests([...(x.carried ?? []), ...x.deps])) out.add(itemKey(r.event, x.target, x.k));
+  }
+  for (const [et, bs] of latest)
+    for (const b of bs) if (rests([...(b.carried ?? []), ...b.deps])) out.add(`${et}/${b.k}`);
+  for (const r of everGiven)
+    if (rests([...(r.carried ?? []), ...r.deps]))
+      out.add(itemKey(r.item.event, r.item.target, r.item.k));
+  return out;
 }
 
 const SOURCE_PATHS = new Set(["text", "file", "request", "stated_at"]);
@@ -238,6 +280,13 @@ export function positionsOf(input: PositionsInput): BlockAddress[] {
       continue;
     }
     if (gone || re) add(d.seq, d.path);
+    else if (
+      d.kind === "deps" &&
+      /^proposed\/\d+$/.test(d.path) &&
+      index.soleDep?.has(`${d.seq} ${d.path}`) === true &&
+      input.resting?.has(itemKey(d.event, d.target, d.k)) === true
+    )
+      add(d.seq, d.path);
   }
 
   // 4a. The indices only cancelled deletions gave, reached through a block that gave one an
@@ -337,6 +386,8 @@ export async function readPositionIndex(
     readonly bases: readonly BaseCitations[];
     readonly deleted: ReadonlySet<string>;
     readonly restated: readonly Restatement[];
+    /** As `PositionsInput.resting`: their events' dependents are read too. */
+    readonly resting?: ReadonlySet<string>;
   },
 ): Promise<PositionIndex> {
   const sources = [...new Set(input.sources)];
@@ -442,6 +493,7 @@ export async function readPositionIndex(
     ...new Set([
       ...deletedEvents,
       ...input.restated.map((r) => r.item.event),
+      ...[...(input.resting ?? [])].map((x) => Number(x.split("/")[0])),
       ...[...onlyCancelled.keys()].map((x) => Number(x.split("/")[0])),
     ]),
   ];
@@ -468,6 +520,21 @@ export async function readPositionIndex(
     kind: r.dep_kind,
   }));
 
+  // The `proposed/<k>` blocks among those with one dep only: written before entries named where
+  // their value and ends come from.
+  const proposalBlocks = [
+    ...new Set(deps.filter((d) => /^proposed\/\d+$/.test(d.path)).map((d) => `${d.seq} ${d.path}`)),
+  ];
+  const soleDep = new Set<string>();
+  if (proposalBlocks.length > 0) {
+    const r = await tx.query<{ seq: unknown; path: string; n: unknown }>(
+      `SELECT d.seq, d.path, count(*) AS n FROM block_deps d
+       WHERE (d.seq::text || ' ' || d.path) = ANY($1)
+       GROUP BY d.seq, d.path`,
+      [proposalBlocks as never],
+    );
+    for (const x of r.rows) if (Number(x.n) === 1) soleDep.add(`${Number(x.seq)} ${x.path}`);
+  }
   return {
     sourceBlocks,
     eventPaths,
@@ -477,6 +544,7 @@ export async function readPositionIndex(
     bases: input.bases,
     heads,
     deps,
+    soleDep,
     ...(onlyCancelled.size > 0 ? { onlyCancelled } : {}),
   };
 }

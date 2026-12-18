@@ -43,7 +43,13 @@ export class BlockModel {
   readonly records: readonly OpRecord[];
   readonly deletions = new Map<
     string,
-    { deleted: ReadonlySet<string>; cancelled: boolean; positions: Set<Block> }
+    {
+      deleted: ReadonlySet<string>;
+      cancelled: boolean;
+      positions: Set<Block>;
+      /** What it restates on its own, by (event, target) (`<event>/<target>`). */
+      alone: ReadonlySet<string>;
+    }
   >();
   readonly log: { kind: "confirm" | "cancel"; id: string; restated: readonly Restatement[] }[] = [];
   readonly blocks: Block[] = [];
@@ -117,6 +123,25 @@ export class BlockModel {
   confirm(id: string, deleted: ReadonlySet<string>): void {
     const before = this.pending();
     const pendingIds = [...this.deletions].filter(([, d]) => !d.cancelled).map(([x]) => x);
+    // Its replay alone against the row with no pending deletion (the reference evaluator's
+    // `restatedOnItsOwn`: the replay without it against the one with it), not against the blocks
+    // last given less the pending deletions' restatements: a cancellation made while another
+    // deletion was pending gave blocks with that deletion in effect.
+    const withoutPending = this.latest(new Set(), pendingIds);
+    const baseline = overlay(
+      withoutPending,
+      deletionResult(
+        this.table,
+        this.records,
+        new Set(),
+        new Set(),
+        this.items(),
+        () => [],
+        withoutPending,
+      ).replay.restated,
+      new Set(),
+      this.records,
+    );
     const alone = deletionResult(
       this.table,
       this.records,
@@ -124,7 +149,7 @@ export class BlockModel {
       new Set(),
       this.items(),
       () => [],
-      this.latest(new Set(), pendingIds),
+      baseline,
     ).replay.restated;
     const own = new Map(alone.map((r) => [ref(r.item), r]));
     const here = (d: ItemRef) => deleted.has(etOf(d));
@@ -170,7 +195,12 @@ export class BlockModel {
         }
       }
     }
-    this.deletions.set(id, { deleted, cancelled: false, positions });
+    this.deletions.set(id, {
+      deleted,
+      cancelled: false,
+      positions,
+      alone: new Set(alone.map((r) => etOf(r.item))),
+    });
     this.trace.push(`confirm ${id}`);
     this.push("confirm", id, res.replay.restated);
     this.live = res.replay.records;
