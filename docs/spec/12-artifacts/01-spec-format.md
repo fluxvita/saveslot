@@ -174,7 +174,7 @@ A successful save may carry them; they do not stop the save. They are added to t
 - `spec_version` has only `1` for now. **Changes are additive only**: adding optional keys, block types and enumeration values does not raise `spec_version`; a renderer that meets an unrecognized block type preserves its `width`, `title` and `note`, shows "Update required (unknown block: `<type>`)" in its body, and renders the rest as usual.
 - **When a renderer, showing an Artifact, meets something it does not know** (saved or given by a newer version), it shows it as below; where only one place is affected, the rest renders as usual:
   - A key it does not know: ignored. This is for display only; validation on saving still refuses unknown keys (§6).
-  - An enumeration value it does not know (a new value of a known key): where it decides how a block is drawn, that block shows "Update required"; elsewhere it is ignored.
+  - An enumeration value it does not know (a new value of a known key): where it decides a block's kind or how the block is drawn, that block shows "Update required"; elsewhere the key is treated as not written.
   - A kind of parameter it does not know: the parameter bar shows its `label`, not its value, and it cannot be changed; an evaluation leaves its value out, and the service takes the default.
   - A query state in the evaluation result it does not know: the blocks that reference the query show "This value needs an update to be shown"; a cell encoding it does not know: that cell shows the same sentence.
   - A `spec_version` newer than the renderer knows: the whole Artifact shows only "Update required", and no block is drawn.
