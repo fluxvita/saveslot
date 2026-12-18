@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { addProfile, ContractCallError, writeProfileCredentials } from "@fluxvita/saveslot-client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { describeError } from "./errors.ts";
-import { cancelReceipt, deleteReceipt, deletionPreview } from "./render/deletion.ts";
+import { cancelReceipt, deleteReceipt, deletionPreview, deletionScale } from "./render/deletion.ts";
 import { type Boundary, render } from "./render/text.ts";
 import { run } from "./run.ts";
 import { TEXTS } from "./texts.ts";
@@ -256,6 +256,94 @@ describe("a row revoked before and after the deletion (04-contract-types `Deleti
       `health.runs ${ROW} kept, its values unchanged: only what they rest on changes`,
     );
     expect(lines[2]).toContain("after: date");
+  });
+});
+
+describe("rows' details left out: a repeated receipt (#1142)", () => {
+  // Rebuilt from the event: each row's target, result and ver, no `after`. A kept row and a
+  // revoked one look alike, so neither "kept" nor "stays revoked" is said.
+  it("a sources_changed row only changes its sources", () => {
+    const row = {
+      target: { table: "health.runs", row: ROW },
+      result: "sources_changed",
+      ver: "v42.0",
+    };
+    const text = render(
+      deleteReceipt(receipt({ replayed: true, omitted: ["rows"], rows: [row] }) as never),
+      terminal,
+    );
+    expect(text).toContain(`health.runs ${ROW} only its sources change · ver v42.0`);
+    expect(text).not.toContain("stays revoked");
+    expect(text).not.toContain("kept, its values unchanged");
+  });
+});
+
+describe("now_removes_others (05 §6, 06 §5.3)", () => {
+  const removes = {
+    now_removes_others: [
+      {
+        seq: 26,
+        target: { table: "health.runs", row: ROW },
+        writers: [{ kind: "connection", id: `ci_${"2".repeat(26)}`, name: "Phone · Claude" }],
+      },
+      {
+        seq: 27,
+        target: { table: "health.weight", entity: ENTITY },
+        item: "pi_9BEZWJ3J7BMKMXTV",
+        decision: "take_previous",
+        writers: [{ kind: "user", id: "u_1", name: "Ana" }],
+      },
+    ],
+    now_removes_others_total: 2,
+  };
+  it("the preview and the receipt list each one, its target and whose values go", () => {
+    const text = render(deletionPreview(preview(1, removes) as never, { handle: false }), terminal);
+    expect(text).toContain(
+      "These undos, revokes and resolutions a connection made will remove values other writers gave; they take effect as recorded, unconfirmed:",
+    );
+    expect(text).toContain(`  #26 health.runs ${ROW}: removes what 「Phone · Claude」 wrote`);
+    expect(text).toContain(
+      `  #27 (pi_9BEZWJ3J7BMKMXTV take_previous) health.weight ${ENTITY}: removes what 「Ana」 wrote`,
+    );
+    const receiptText = render(deleteReceipt(receipt(removes) as never), terminal);
+    expect(receiptText).toContain(
+      "These undos, revokes and resolutions a connection made now remove values other writers gave; they took effect as recorded, unconfirmed:",
+    );
+  });
+  it("the confirmation prompt repeats their count", () => {
+    const scale = render([deletionScale(preview(1, removes) as never, 3)], terminal);
+    expect(scale).toBe("2 undos, revokes or resolutions will remove other writers' values");
+  });
+});
+
+describe("the receipt's states (05 §6 deletion_apply)", () => {
+  it("each place's state, as saveslot deletion status writes it", () => {
+    const lines = render(
+      deleteReceipt(
+        receipt({
+          states: [
+            {
+              place: "store",
+              state: "logically_deleted",
+              since: "2026-11-11T13:05:00.000Z",
+              due: "2026-11-12T13:05:00.000Z",
+            },
+            {
+              place: "backups",
+              state: "retained",
+              since: "2026-11-11T13:05:00.000Z",
+              managed: false,
+            },
+          ],
+        }) as never,
+      ),
+      terminal,
+    ).split("\n");
+    const at = lines.indexOf("Where it stands:");
+    expect(at).toBeGreaterThan(0);
+    expect(lines[at + 1]).toContain("store: logically_deleted since ");
+    expect(lines[at + 2]).toContain("backups: retained since ");
+    expect(lines[at + 2]).toContain("not managed by saveslot");
   });
 });
 

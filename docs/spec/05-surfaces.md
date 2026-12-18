@@ -467,7 +467,7 @@ pi_9B… awaiting confirmation · budgets promo · erases a recorded change poin
   Not in effect; the value in effect is unchanged. Choices: confirm / reject
 ```
 
-A confirmed `schema_change` item writes its progress during migration: "Migrating to schema v2: 120 / 2300 done" (the first version has no progress, and writes only the version it migrates to). A `deletion` item is given in one line, which says that its detail is read with `saveslot deletion status <id>` or `GET /v1/deletions/{id}` ([`07-scope-v1.md`](07-scope-v1.md) section 7).
+A confirmed `schema_change` item writes its progress during migration: "Migrating to schema v2: 120 / 2300 done" (the first version has no progress, and writes only the version it migrates to). A `deletion` item writes the totals it deletes and until when it can be cancelled, and, past its expiry and not yet carried out (`overdue`), that it is overdue and will be tried again; then each place's state, written as in the receipt of `deletion_apply`; once closed, how it ended (carried out at its expiry, or cancelled), and for one carried out at its expiry the `external_key_resync` reminder again, as the section on the `deletion_apply` receipt says. The same content as `saveslot deletion status` ([`06-cli.md`](06-cli.md) 5.3). Cancelling is not listed as an ordinary choice: while it is open and this connection may cancel it, "Cancelling brings back what was deleted; do it only if the user asks: pending_resolve pi_… cancel"; when this connection may not, the missing `saveslot.delete` is written, as above.
 
 **The receipt of `record_write`, `record_undo` and `record_upsert`**
 
