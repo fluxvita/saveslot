@@ -2805,7 +2805,7 @@ describe("the Artifact results (05 §6)", () => {
     const t = renderStrict("artifact_get", out);
     expect(new TextEncoder().encode(t).length).toBeLessThanOrEqual(BUDGET);
     expect(t).toMatch(
-      /: the first \d+ of 3,?000 rows \(cut at the result limit of 36,?000 bytes; add conditions in the query, or read page by page with record_sql\)/,
+      /: the first \d+ of 3,?000 rows \(cut at the result limit of 36,?000 bytes; add conditions in the query to read fewer rows, or read the evaluation's whole result through the CLI, saveslot artifact get --eval --json, or HTTP, GET \/v1\/artifacts\/\{id\} with evaluate=true\)/,
     );
     // The short one whole.
     expect(t).toMatch(new RegExp(`\\nQuery ${tag("short")}: 3 rows\\n`));
@@ -2835,6 +2835,108 @@ describe("the Artifact results (05 §6)", () => {
         detail: expect.objectContaining({ narrow_by: [] }),
       }),
     );
+  });
+});
+
+describe("the Artifact reads within the result budget: pages, as 05 §2 says", () => {
+  const base = (ARTIFACT_SAMPLES["artifact-get"] as Sample).result as R;
+  const tag = (s: string) => `<untrusted-data-[0-9a-f]{16}>${s}</untrusted-data-[0-9a-f]{16}>`;
+  const summaries = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      ...SUMMARY,
+      id: `ar_${String(i).padStart(16, "0")}`,
+      title: `Board ${i} ${"t".repeat(50)}`,
+    }));
+  const size = (
+    tool: "artifact_list" | "artifact_get",
+    r: R,
+    who?: Parameters<typeof renderStrict>[3],
+  ) => new TextEncoder().encode(renderStrict(tool, r, undefined, who)).length;
+
+  it("artifact_list: as many Artifacts as fit, the next page from the first not shown", () => {
+    const list = { artifacts: summaries(400), total: 400 };
+    const b = budgetFor("artifact_list", BUDGET);
+    const keep = b.fit(list) as number;
+    expect(keep).toBeGreaterThan(0);
+    expect(keep).toBeLessThan(400);
+    const out = b.finish({
+      artifacts: list.artifacts.slice(0, keep),
+      total: 400,
+      next_cursor: `cur_abc.${"A".repeat(43)}`,
+    });
+    expect(out["truncated"]).toEqual({ shown: keep, total: 400 });
+    expect(size("artifact_list", out)).toBeLessThanOrEqual(BUDGET);
+  });
+
+  it("measured as written for the local service: its saveslot open line counted", () => {
+    const local = { scoped: false, schema: true, local: true };
+    const unlinked = summaries(400).map(({ link: _, ...a }) => a);
+    // The most that fit as written for a server credential do not fit as written locally.
+    const list = { artifacts: unlinked, total: 400 };
+    const server = budgetFor("artifact_list", BUDGET).fit(list) as number;
+    const here = budgetFor("artifact_list", BUDGET, undefined, local).fit(list) as number;
+    expect(here).toBeLessThan(server);
+    expect(
+      size(
+        "artifact_list",
+        { artifacts: unlinked.slice(0, here), next_cursor: `cur_abc.${"A".repeat(43)}` },
+        local,
+      ),
+    ).toBeLessThanOrEqual(BUDGET);
+  });
+
+  it("artifact_get: its revisions are the page, kept to what fits; the earlier ones by cursor", () => {
+    const rev = (base["revisions"] as R[])[0] as R;
+    const blocks = Array.from({ length: 24 }, (_, i) => ({
+      id: `b${i}`,
+      type: "text",
+      body: "y".repeat(1_000),
+    }));
+    const r = {
+      ...base,
+      evaluation: undefined,
+      spec: { ...(base["spec"] as R), blocks },
+      revisions: Array.from({ length: 100 }, (_, i) => ({
+        ...rev,
+        rev: 100 - i,
+        note: "n".repeat(200),
+      })),
+    };
+    const plainR = JSON.parse(JSON.stringify(r)) as R;
+    expect(size("artifact_get", plainR)).toBeGreaterThan(BUDGET);
+    const b = budgetFor("artifact_get", BUDGET);
+    const keep = b.fit(plainR) as number;
+    expect(keep).toBeGreaterThan(0);
+    expect(keep).toBeLessThan(100);
+    const out = b.finish({
+      ...plainR,
+      revisions: (plainR["revisions"] as R[]).slice(0, keep),
+      next_cursor: `cur_abc.${"A".repeat(43)}`,
+    });
+    const t = renderStrict("artifact_get", out);
+    expect(new TextEncoder().encode(t).length).toBeLessThanOrEqual(BUDGET);
+    expect(t).toContain("Earlier revisions: cursor=");
+    // All of them fitting: the page as it is.
+    expect(budgetFor("artifact_get", BUDGET).fit(base)).toBeUndefined();
+  });
+
+  it("artifact_get: the query largest in bytes is cut first, not the one with the most rows", () => {
+    const many = Array.from({ length: 1_000 }, (_, i) => [`${i}`]);
+    const wide = Array.from({ length: 20 }, (_, i) => [`${i} ${"w".repeat(1_800)}`]);
+    const r = {
+      ...base,
+      evaluation: {
+        ...(base["evaluation"] as R),
+        queries: {
+          many: { status: "ok", columns: [{ name: "a" }], rows: many },
+          wide: { status: "ok", columns: [{ name: "a" }], rows: wide },
+        },
+      },
+    };
+    const t = renderStrict("artifact_get", budgetFor("artifact_get", BUDGET).finish(r));
+    expect(new TextEncoder().encode(t).length).toBeLessThanOrEqual(BUDGET);
+    expect(t).toMatch(new RegExp(`\\nQuery ${tag("many")}: 1,?000 rows\\n`));
+    expect(t).toMatch(new RegExp(`\\nQuery ${tag("wide")}: the first \\d+ of 20 rows`));
   });
 });
 

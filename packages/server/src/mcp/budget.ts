@@ -20,7 +20,7 @@
 import { ContractError, type Operation } from "@fluxvita/saveslot-service";
 import { RESULT_KIND, type ResultKind, type ToolName } from "./names.ts";
 import { narrowBy } from "./narrow.ts";
-import { renderResult } from "./render.ts";
+import { type RenderFor, renderResult } from "./render.ts";
 import { SHORTENED } from "./result-budget.ts";
 
 export { BUDGET } from "./result-budget.ts";
@@ -43,6 +43,8 @@ function listOf(tool: ToolName, r: R): string | undefined {
   if (kindOf(tool) === "catalog" && r["level"] === "list") return "slots";
   // A lookup's latest rows (05 §6 `record_lookup`): inside `rows`, with its columns.
   if (kindOf(tool) === "lookup" && isRows(r["rows"])) return "rows";
+  // The Artifacts (05 §2: `limit` withheld, a page is what the budget lets it show).
+  if (kindOf(tool) === "artifact_list") return "artifacts";
   return undefined;
 }
 
@@ -79,10 +81,16 @@ const UTF8 = new TextEncoder();
 /** The size the budget counts: a text's UTF-8 bytes (05 §3). */
 export const sizeOfText = (text: string): number => UTF8.encode(text).length;
 
-const fits = (tool: ToolName, r: R, budget: number) => sizeOfText(renderResult(tool, r)) <= budget;
+/**
+ * Whether the text of `r` fits: measured as it is written for `who`, whose text depends on it (a
+ * local Artifact's `saveslot open /artifacts/{id}`, 13-web-viewer/01-origins §2).
+ */
+const fits = (tool: ToolName, r: R, budget: number, who?: RenderFor) =>
+  sizeOfText(renderResult(tool, r, undefined, who)) <= budget;
 
 /** A read result within the budget: its text. */
-const within = (tool: ToolName, r: R, budget: number) => fits(tool, r, budget);
+const within = (tool: ToolName, r: R, budget: number, who?: RenderFor) =>
+  fits(tool, r, budget, who);
 
 /** The lists a receipt may cut, and the objects whose lists it may cut (05 §3). */
 const LISTS = ["derived", "superseded", "warnings"] as const;
@@ -179,11 +187,12 @@ const isObj = (x: unknown): x is R => typeof x === "object" && x !== null && !Ar
 
 /**
  * An Artifact read with an evaluation over the budget (05 §6 `artifact_get`): its queries' rows
- * cut, the longest first, one row at a time from its end, until the text fits; each so cut says
- * how many it shows of how many (`budget_cut`). The rest of it is never cut: when it does not fit
- * with no row of any query, the read is too large.
+ * cut, the largest first (by the bytes of the rows it keeps, not their number: a few long rows
+ * may outweigh many short ones), to the most of its first rows that fit; each so cut says how
+ * many it shows of how many (`budget_cut`). The rest of it is never cut here (its revisions are
+ * the page, kept by `fit`): when it does not fit with no row of any query, the read is too large.
  */
-function shortenGet(tool: ToolName, r: R, budget: number): R {
+function shortenGet(tool: ToolName, r: R, budget: number, who?: RenderFor): R {
   const e = r["evaluation"];
   if (!isObj(e) || !isObj(e["queries"])) throw tooLarge(tool, r, false);
   const queries = Object.entries(e["queries"] as R).map(([k, q]) => {
@@ -210,13 +219,15 @@ function shortenGet(tool: ToolName, r: R, budget: number): R {
       ),
     },
   });
-  // The query with the most rows kept is cut first, to the most of its first rows that fit with
-  // the others as they are (05 §3: "the first rows that fit"); none fit, it keeps none, and the
-  // next is cut.
+  // The query whose kept rows are the largest is cut first, to the most of its first rows that
+  // fit with the others as they are (05 §3: "the first rows that fit"); none fit, it keeps none,
+  // and the next is cut.
+  const bytesOf = (x: (typeof queries)[number]) =>
+    x.keep === 0 ? 0 : sizeOfText(JSON.stringify(x.rows?.slice(0, x.keep) ?? []));
   for (;;) {
-    if (within(tool, build(), budget)) return build();
+    if (within(tool, build(), budget, who)) return build();
     const longest = queries.reduce<(typeof queries)[number] | undefined>(
-      (m, x) => (x.keep > (m?.keep ?? 0) ? x : m),
+      (m, x) => (bytesOf(x) > (m === undefined ? 0 : bytesOf(m)) ? x : m),
       undefined,
     );
     if (longest === undefined) throw tooLarge(tool, r, false);
@@ -225,11 +236,35 @@ function shortenGet(tool: ToolName, r: R, budget: number): R {
     while (lo < hi) {
       const mid = Math.ceil((lo + hi) / 2);
       longest.keep = mid;
-      if (within(tool, build(), budget)) lo = mid;
+      if (within(tool, build(), budget, who)) lo = mid;
       else hi = mid - 1;
     }
     longest.keep = lo;
   }
+}
+
+/**
+ * How many of an Artifact read's revisions (05 §6 `artifact_get`: its page, by `cursor`) fit
+ * with the rest as it is, room kept for the line giving the next page's handle: the most that
+ * do, at least the first; undefined, all. With an evaluation, what does not fit with one
+ * revision is then cut from its queries' rows (`shortenGet`): the rows asked for weigh more than
+ * the earlier revisions, which the next page gives.
+ */
+function revisionsKept(tool: ToolName, r: R, budget: number, who?: RenderFor): number | undefined {
+  const revisions = Array.isArray(r["revisions"]) ? (r["revisions"] as unknown[]) : [];
+  const n = revisions.length;
+  const ok = (k: number) => fitsCut(tool, { ...r, revisions: revisions.slice(0, k) }, budget, who);
+  let lo = 1;
+  let hi = n;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (ok(mid)) lo = mid;
+    else hi = mid - 1;
+  }
+  if (lo >= n) return undefined;
+  // Without an evaluation there are no rows to cut: one revision that does not fit is too large.
+  if (lo === 1 && !ok(1) && !isObj(r["evaluation"])) throw tooLarge(tool, r, true);
+  return lo;
 }
 
 /** A deletion preview (04-contract-types `DeletionPreviewResult`): its handle and totals. */
@@ -250,8 +285,8 @@ export const plain = (r: unknown): R => JSON.parse(JSON.stringify(r)) as R;
  * The text of `r` with room kept for the next page's handle, should it be cut: does it fit? Not
  * for record_sql, which gives no handle over MCP (its `cursor` is withheld, 05 §6).
  */
-const fitsCut = (tool: ToolName, r: R, budget: number) =>
-  within(tool, r, kindOf(tool) === "sql" ? budget : budget - HANDLE_ROOM);
+const fitsCut = (tool: ToolName, r: R, budget: number, who?: RenderFor) =>
+  within(tool, r, kindOf(tool) === "sql" ? budget : budget - HANDLE_ROOM, who);
 
 /**
  * The budget of one call: `fit` for the operation, measuring its result as the contract gives it
@@ -365,13 +400,14 @@ function shortenDraft(r: R, budget: number): R {
   return done(out);
 }
 
-export function budgetFor(tool: ToolName, budget: number, operation?: Operation) {
+export function budgetFor(tool: ToolName, budget: number, operation?: Operation, who?: RenderFor) {
   let cutAt: { readonly shown: number; readonly total: number } | undefined;
   const fit = (raw: unknown): number | undefined => {
     const result = plain(raw);
     // A receipt is never refused for its size: finish shortens it.
     if (RECEIPTS.has(kindOf(tool))) return undefined;
-    if (within(tool, result, budget)) return undefined;
+    if (within(tool, result, budget, who)) return undefined;
+    if (kindOf(tool) === "artifact_get") return revisionsKept(tool, result, budget, who);
     const list = listOf(tool, result);
     if (list === undefined) throw tooLarge(tool, result, false);
     const n = sizeOf(tool, result, list);
@@ -383,7 +419,12 @@ export function budgetFor(tool: ToolName, budget: number, operation?: Operation)
     while (lo < hi) {
       const mid = Math.ceil((lo + hi) / 2);
       if (
-        fitsCut(tool, { ...cut(tool, result, list, mid), truncated: { shown: mid, total } }, budget)
+        fitsCut(
+          tool,
+          { ...cut(tool, result, list, mid), truncated: { shown: mid, total } },
+          budget,
+          who,
+        )
       )
         lo = mid;
       else hi = mid - 1;
@@ -409,15 +450,17 @@ export function budgetFor(tool: ToolName, budget: number, operation?: Operation)
     if (kindOf(tool) === "write" || kindOf(tool) === "resolve") {
       return fits(tool, result, budget) ? result : shorten(tool, result, budget);
     }
-    // The Artifact operations take no `fit`: what they give is measured here (05 §3, §6). A
-    // receipt is short (no Spec, no rows) and never refused; a read that is no page of a
-    // contract list is too large, or has its evaluation's rows cut.
+    // An Artifact receipt is short and never refused: no Spec and no rows, only the summary (a
+    // title of at most 60 characters) and a warning for at most each of a Spec's 8 queries and 24
+    // blocks (12-artifacts/01-spec-format), well within the budget.
     if (kindOf(tool) === "artifact_write" || kindOf(tool) === "artifact_delete") return result;
+    // An Artifact read: its revisions kept by `fit` (the page), then its evaluation's rows cut.
     if (kindOf(tool) === "artifact_get") {
-      return within(tool, result, budget) ? result : shortenGet(tool, result, budget);
+      return within(tool, result, budget, who) ? result : shortenGet(tool, result, budget, who);
     }
-    if (kindOf(tool) === "artifact_list" || kindOf(tool) === "artifact_catalog") {
-      if (within(tool, result, budget)) return result;
+    // The block catalog is no page: one kind of block at a time is the way to read less.
+    if (kindOf(tool) === "artifact_catalog") {
+      if (within(tool, result, budget, who)) return result;
       throw tooLarge(tool, result, false);
     }
     if (cutAt === undefined) return result;
@@ -429,7 +472,7 @@ export function budgetFor(tool: ToolName, budget: number, operation?: Operation)
     // Computed in the same read as it was measured, with room kept: it fits. Should it not, the
     // read is already recorded, so this is the adapter's fault, reported as such (an internal
     // error, with a warning that holds no data), not a refusal of the caller's.
-    if (!within(tool, out, budget)) throw new Error("a page kept to fit did not fit");
+    if (!within(tool, out, budget, who)) throw new Error("a page kept to fit did not fit");
     return out;
   };
   return { fit, finish };
