@@ -25,10 +25,7 @@ export interface ViewerStrings extends UiStrings {
   toggleLanguage: string;
   moreActions: string;
   retry: string;
-  cancel: string;
   close: string;
-  save: string;
-  saving: string;
 
   // Auth & Errors
   signedOutTitle: string;
@@ -65,22 +62,12 @@ export interface ViewerStrings extends UiStrings {
   updatedByAt: (actor: string, time: string) => string;
   slotLabel: (slot: string) => string;
   slotShort: (index: number, tail: string) => string;
-
-  // Artifact Detail Controls
-  dataAsOf: (time: string) => string;
   lastChecked: (time: string) => string;
-  unchangedBadge: string;
-  refreshNow: string;
   refreshing: string;
   autoRefreshLabel: string;
   autoRefreshOff: string;
   autoRefreshSeconds: (sec: number) => string;
   autoRefreshMinutes: (min: number) => string;
-  paramsAria: string;
-  customRange: string;
-  applyRange: string;
-  rangeInvalidOrder: string;
-  rangeTooLong: (maxDays: number) => string;
   editLayout: string;
   revisions: string;
   healthCheck: string;
@@ -89,25 +76,8 @@ export interface ViewerStrings extends UiStrings {
 
   // Layout Editor Drawer
   layoutTitle: string;
-  layoutHint: string;
-  specTitleLabel: string;
-  specDescLabel: string;
-  blocksOrderHeading: string;
-  blockWidthLabel: string;
-  blockTitleLabel: string;
-  blockNoteLabel: string;
-  blockHide: string;
-  blockShow: string;
-  blockHiddenTag: string;
-  moveUp: string;
-  moveDown: string;
-  widthLabels: Record<"full" | "two_thirds" | "half" | "third", string>;
-  changeNoteLabel: string;
-  changeNotePlaceholder: string;
-  noLayoutChanges: string;
   layoutSaved: string;
   conflictReloadMsg: string;
-  reloadLatest: string;
   queriesNeedAgentMsg: string;
 
   // Revisions Drawer
@@ -162,10 +132,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     toggleLanguage: "切换中英文",
     moreActions: "更多操作",
     retry: "重试",
-    cancel: "取消",
     close: "关闭",
-    save: "保存布局",
-    saving: "保存中…",
 
     signedOutTitle: "尚未登录或会话已过期",
     sessionExpiredNote: "当前会话已失效，请重新登录以继续查看你的页面。",
@@ -206,21 +173,12 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     updatedByAt: (actor, time) => `${actor} · 更新于 ${time}`,
     slotLabel: (slot) => `空间 ${slot}`,
     slotShort: (index, tail) => `空间 ${index} (···${tail})`,
-
-    dataAsOf: (time) => `数据截至 ${time}`,
     lastChecked: (time) => `刚检查于 ${time}`,
-    unchangedBadge: "已是最新",
-    refreshNow: "立即刷新",
     refreshing: "刷新中…",
     autoRefreshLabel: "自动刷新",
     autoRefreshOff: "关闭",
     autoRefreshSeconds: (sec) => `每 ${sec} 秒`,
     autoRefreshMinutes: (min) => `每 ${min} 分钟`,
-    paramsAria: "页面筛选参数",
-    customRange: "自定义日期",
-    applyRange: "应用",
-    rangeInvalidOrder: "开始日期不能晚于结束日期",
-    rangeTooLong: (maxDays) => `日期跨度不能超过 ${maxDays} 天`,
     editLayout: "调整版式",
     revisions: "历史版本",
     healthCheck: "健康检查",
@@ -228,30 +186,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     hiddenBlocksNotice: (n) => `已隐藏 ${n} 个区块，可在「调整版式」中重新显示`,
 
     layoutTitle: "调整页面版式",
-    layoutHint: "这里只调整标题、顺序、卡片宽度与显隐；查询与参数由你的 Agent 负责修改。",
-    specTitleLabel: "页面标题",
-    specDescLabel: "页面说明（可选）",
-    blocksOrderHeading: "区块顺序与展示",
-    blockWidthLabel: "宽度",
-    blockTitleLabel: "区块标题",
-    blockNoteLabel: "底部备注",
-    blockHide: "隐藏",
-    blockShow: "显示",
-    blockHiddenTag: "已隐藏",
-    moveUp: "上移",
-    moveDown: "下移",
-    widthLabels: {
-      full: "整行 (12/12)",
-      two_thirds: "三分之二 (8/12)",
-      half: "半宽 (6/12)",
-      third: "三分之一 (4/12)",
-    },
-    changeNoteLabel: "修改说明（可选）",
-    changeNotePlaceholder: "例如：调整指标卡片顺序",
-    noLayoutChanges: "当前没有改动",
     layoutSaved: "版式已保存",
     conflictReloadMsg: "页面已有更新版本，请先加载最新内容再保存。",
-    reloadLatest: "加载最新版",
     queriesNeedAgentMsg: "网页端只能调整展示版式，涉及查询或参数的改动请交给你的 Agent 完成。",
 
     revisionsTitle: "历史版本",
@@ -302,10 +238,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     toggleLanguage: "Switch language",
     moreActions: "More actions",
     retry: "Retry",
-    cancel: "Cancel",
     close: "Close",
-    save: "Save layout",
-    saving: "Saving…",
 
     signedOutTitle: "Sign in required",
     sessionExpiredNote:
@@ -349,21 +282,12 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     updatedByAt: (actor, time) => `${actor} · Updated ${time}`,
     slotLabel: (slot) => `Slot ${slot}`,
     slotShort: (index, tail) => `Slot ${index} (···${tail})`,
-
-    dataAsOf: (time) => `Data as of ${time}`,
     lastChecked: (time) => `Checked ${time}`,
-    unchangedBadge: "Up to date",
-    refreshNow: "Refresh",
     refreshing: "Refreshing…",
     autoRefreshLabel: "Auto-refresh",
     autoRefreshOff: "Off",
     autoRefreshSeconds: (sec) => `Every ${sec}s`,
     autoRefreshMinutes: (min) => `Every ${min}m`,
-    paramsAria: "Artifact parameters",
-    customRange: "Custom range",
-    applyRange: "Apply",
-    rangeInvalidOrder: "Start date must be on or before end date",
-    rangeTooLong: (maxDays) => `Range cannot exceed ${maxDays} days`,
     editLayout: "Edit layout",
     revisions: "Revisions",
     healthCheck: "Health",
@@ -374,31 +298,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
         : `${n} blocks hidden — open Edit layout to show them`,
 
     layoutTitle: "Adjust layout",
-    layoutHint:
-      "Only display settings (titles, block order, widths, visibility) can be changed here. Queries and parameters are edited by your agent.",
-    specTitleLabel: "Page title",
-    specDescLabel: "Description (optional)",
-    blocksOrderHeading: "Blocks & layout",
-    blockWidthLabel: "Width",
-    blockTitleLabel: "Block title",
-    blockNoteLabel: "Note",
-    blockHide: "Hide",
-    blockShow: "Show",
-    blockHiddenTag: "Hidden",
-    moveUp: "Up",
-    moveDown: "Down",
-    widthLabels: {
-      full: "Full (12/12)",
-      two_thirds: "Two-thirds (8/12)",
-      half: "Half (6/12)",
-      third: "Third (4/12)",
-    },
-    changeNoteLabel: "Revision note (optional)",
-    changeNotePlaceholder: "e.g. Reordered KPI cards",
-    noLayoutChanges: "No changes to save",
     layoutSaved: "Layout saved",
     conflictReloadMsg: "A newer revision exists. Reload the latest version before saving.",
-    reloadLatest: "Reload latest",
     queriesNeedAgentMsg:
       "The web viewer only edits display layout. Ask your agent to update queries or parameters.",
 
