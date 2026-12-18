@@ -73,7 +73,7 @@ describe("a page over the budget", () => {
     expect(sizeOfText(text)).toBeLessThanOrEqual(budget);
     expect(text).toContain(`Showing ${shown} of 500 rows${CUT}; next page: cursor=${CURSOR}`);
     expect(text).toContain(
-      "; for the latest first, pass order with the table's date field and dir desc",
+      "; for the latest first, pass order with one of its time fields and dir desc",
     );
     // One more row would not have fitted.
     const more = { ...page(shown + 1, 500), truncated: { shown: shown + 1, total: 500 } };

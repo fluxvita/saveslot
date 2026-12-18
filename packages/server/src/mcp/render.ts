@@ -1261,7 +1261,7 @@ function query(r: R, now: Date): Line[] {
       rows.length,
       () => t`rows`,
       "query",
-      () => t`pass order with the table's date field and dir desc`,
+      () => t`pass order with one of its time fields and dir desc`,
     ),
     ...remindersOf(r, now),
   ];
