@@ -302,16 +302,47 @@ export async function writeReads(tx: Tx, entries: readonly ReadEntry[]): Promise
 /**
  * Writes every buffered read in the caller's write transaction and returns them. If the
  * transaction does not commit, the caller puts them back with `buffer.restore(taken)`.
+ *
+ * A read already in `read_log` is not written again: a flush whose COMMIT went through but was
+ * answered with an error puts its reads back, written all the same (02-architecture §7 «Durability
+ * of read_log»). Written again, each would fail on its ID, and so would every later flush, and every
+ * write after one.
  */
 export async function flushBuffer(tx: Tx, buffer: ReadBuffer): Promise<ReadEntry[]> {
   const taken = buffer.take();
   try {
-    await writeReads(tx, taken);
+    const written = await writtenReads(tx, taken);
+    await writeReads(tx, written.size === 0 ? taken : taken.filter((e) => !written.has(e.read)));
   } catch (e) {
     buffer.restore(taken);
     throw e;
   }
   return taken;
+}
+
+/**
+ * Of the reads given, the IDs of those already in `read_log`. One stored with another actor or
+ * position is not this read written before, but another with its ID: never expected (IDs are
+ * random), and logged, the database's values left out; it is not written either.
+ */
+async function writtenReads(tx: Tx, entries: readonly ReadEntry[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  if (entries.length === 0) return found;
+  const r = await tx.query<{ read_id: string; actor: string; pos: number | bigint | string }>(
+    "SELECT read_id, actor, pos FROM read_log WHERE read_id = ANY($1)",
+    [entries.map((e) => e.read as string)] as never,
+  );
+  const byId = new Map(entries.map((e) => [e.read as string, e]));
+  for (const row of r.rows) {
+    found.add(row.read_id);
+    const e = byId.get(row.read_id);
+    if (e !== undefined && (row.actor !== e.actor || Number(row.pos) !== Number(e.pos))) {
+      console.error(
+        `reads: a buffered read's ID is stored for another read (another actor or position): ${row.read_id}; not written`,
+      );
+    }
+  }
+  return found;
 }
 
 /** Whether `a` is of a later position than `b`: its restore count, then its operation. */
