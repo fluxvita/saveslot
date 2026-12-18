@@ -758,8 +758,11 @@ async function judge(name: string, markers: string[]): Promise<Any> {
     const unknownRow: string[] = [];
     for (const x of removedRest.filter((y) => Number(y.seq) > after))
       if (await namesRow(Number(x.seq))) unknownRow.push(`${Number(x.seq)} ${x.path}`);
+    // As the record: no recognizable statement at all (of the value, or of the interval on a state
+    // table) is inconsistent, not owed.
+    const noStatement = lastV === undefined || (isState && lastI === undefined);
     const strictRemoved =
-      lastV === undefined || lastV.removed || (isState && (lastI === undefined || lastI.removed));
+      !noStatement && (lastV.removed || (isState && lastI !== undefined && lastI.removed));
     const strictMatch =
       !strictRemoved &&
       lastV?.value === canon(b.value) &&
@@ -797,13 +800,15 @@ async function judge(name: string, markers: string[]): Promise<Any> {
     const strict3 =
       strictRemoved || unknownNarrow.length > 0 ? "owed" : strictMatch ? "keep" : "inconsistent";
     // The other reading: what cannot be known is reported, never cleared.
-    const strict2 = strictRemoved
-      ? "owed"
-      : unknownRow.length > 0
-        ? "inconsistent"
-        : strictMatch
-          ? "keep"
-          : "inconsistent";
+    const strict2 = noStatement
+      ? "inconsistent"
+      : strictRemoved
+        ? "owed"
+        : unknownRow.length > 0
+          ? "inconsistent"
+          : strictMatch
+            ? "keep"
+            : "inconsistent";
     const cur = await q(
       "SELECT i.state, i.type FROM pending_entries pe JOIN pending_items i ON i.id = pe.item_id WHERE pe.content_seq = $1 AND pe.content_path = $2",
       [G, r.path],
