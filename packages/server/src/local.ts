@@ -43,6 +43,16 @@ export interface HealthBody {
    */
   readonly upgrade?: { readonly from: number; readonly to: number; readonly step?: string };
   /**
+   * The entries deletions carried out before 0.5.0 left behind (decision record
+   * residue-in-item-entries-from-carried-out-deletions.md), worked out in the background after the
+   * start and again after due deletions are carried out: `computing` until it is done (`failed` when it could not be), then how many
+   * blocks are owed (their original was cleared; an upper bound on what a clearing release clears)
+   * and inconsistent (reported only). Given by the local service; counts only, never positions.
+   */
+  readonly left_in_entries?:
+    | { readonly state: "computing" | "failed" }
+    | { readonly state: "done"; readonly owed: number; readonly inconsistent: number };
+  /**
    * The last residue clean-up of the home's tenant not done, while it is so (02-architecture §7
    * «Physical erasure on time»): from which tombstone, why, when, when it is tried again (none for a missing
    * grant); what held a wait (each holder's kind, database, pid, name and since, as the server

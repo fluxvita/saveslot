@@ -2301,6 +2301,15 @@ interface LogVerifyResult {
   removed: number;                                            // the number of content blocks already removed by deletion
   /** Gaps in seq left by a restore; not counted as a break. */
   gaps: Array<{ after: number; before: number; restore: number /* the seq of the restore event */ }>;
+  /** Blocks in item entries that deletions carried out before 0.5.0 left behind (decision record residue-in-item-entries-from-carried-out-deletions.md), not problems:
+   *  owed: the original they copy was cleared, deletion being the one whose execution cleared it; this version cannot tell those that cannot be cleared, so it reports them here too, an upper bound on what a later clearing clears;
+   *  inconsistent: the log cannot tell, reported only, never cleared. Positions only, never content. In server mode, per tenant. */
+  left_in_entries?:     // given from 0.5.1; earlier services do not have it
+    | { failed: true }    // could not be worked out; the rest of the result stands
+    | {
+        owed: Array<{ seq: number; path: string; item: ItemId; deletion?: ItemId }>;
+        inconsistent: Array<{ seq: number; path: string; item: ItemId }>;
+      };
 }
 
 interface LogReconcileResult {

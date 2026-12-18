@@ -153,6 +153,7 @@ describe("the service process", () => {
     const a = start(h);
     const ready = await until(h, ["ready"], a);
     expect(Object.keys(ready).sort()).toEqual([
+      "left_in_entries",
       "low_memory",
       "pid",
       "since",
@@ -160,6 +161,15 @@ describe("the service process", () => {
       "version",
       "writer_lock",
     ]);
+    // The entries deletions carried out before 0.5.0 left behind: worked out in the background
+    // once ready, "computing" until then; a new home has none.
+    let left = ready["left_in_entries"] as { state: string };
+    expect(["computing", "done"]).toContain(left.state);
+    for (let i = 0; left.state !== "done" && i < 200; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      left = (await health(h))?.body["left_in_entries"] as { state: string };
+    }
+    expect(left).toEqual({ state: "done", owed: 0, inconsistent: 0 });
     // Spawned here without Node's option (`saveslot start` adds it: commands.test.ts).
     expect(ready).toMatchObject({
       state: "ready",
@@ -756,6 +766,7 @@ describe("the service in process", () => {
       const body = (await health(h))?.body;
       expect(body).toMatchObject({ state: "ready", writer_lock: "held" });
       expect(Object.keys(body ?? {}).sort()).toEqual([
+        "left_in_entries",
         "low_memory",
         "pid",
         "since",
