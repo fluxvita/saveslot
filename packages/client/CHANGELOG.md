@@ -1,5 +1,71 @@
 # @fluxvita/saveslot-client
 
+## 0.5.0
+
+### Minor Changes
+
+- 4e24988: The client has the Artifact operations (`artifacts.catalog`, `list`, `get`, `evaluate`, `health`, `create`, `update`, `restore`, `delete`), an Artifact's parameters going in `get`'s query string as `p.<name>`. The command line reads Artifacts: `saveslot artifact blocks [<block type>]`, `artifact list [--slot s]`, `artifact get <ar_…> [--rev n] [--eval [--param name=value]…]` (its revisions with their tokens, its Spec source, and with `--eval` each query's rows written as `saveslot record sql` writes them) and `artifact health <ar_…>`. What a caller stored (a title, a revision's note, the Spec source, a link, a problem's path, a query's values) is written inside the untrusted boundary, escaped; a revision token, an ID, a health state, a block type and a code stand outside only when they have their shape.
+- 4e24988: The command line changes Artifacts: `saveslot artifact create <slot> <file>`, `artifact update --id <ar_…> --base-rev <token> <file> | --patch <file>`, `artifact restore --id <ar_…> --base-rev <token> --to <revision>` and `artifact delete --id <ar_…> --base-rev <token> [--yes]`. A Spec's file goes as it is written, so the service stores the file's text (the client takes it as a `JsonText`); the output of `artifact get --json` is taken too. `--base-rev` is required and sent as given, never filled in from the Artifact as it is now. Deleting shows the Artifact, its revisions and that the slot's data is not touched, and asks y/N, as `slot remove` does. `slot remove` lists the Artifacts that reference the slot before it asks, and a deletion's preview and receipt list them with what happens to them.
+- 55624f4: The CLI's commands are named "group action" and correspond one to one with the MCP tools: `saveslot record read` and `record sql` (were `query` and `sql`), `history show` (was `history <table> <row>`) and `history as-of <table> [<row or entity>] <point>` (was `history <table> <row> --as-of`), `source find [<words>]` and `source get` (were `sources …`), `slot describe` (was `slot show`), `slot templates` (was `schema templates`), `slot definition [-o <file>]`, `slot change <file>`, `deletion preview`, `deletion apply` and `deletion cancel` (were `delete …`), `channel list` and `channel tables`, and `connection list`, `revoke`, `rename` and `slots` (were `connections …`).
+  
+  **The old spellings still work in 0.5.x**: each runs as its new command and says the new spelling on standard error. The next minor version removes them, so scripts that use them break then: `query`, `sql`, `sources`, `history <table> <row>`, `slot show`, `schema templates`, `schema get`, `schema draft` (as `slot change` when the document carries a slot ID, `slot create` otherwise), `connections …` and `delete …`.
+  
+  - `saveslot record write`, `record undo` and `record upsert` take the MCP tool's JSON arguments (`--args '<json>'`, or `--args -` from standard input), turned into the contract's `write` by the same code as the tool's, and send it over HTTP; the receipt is written in the CLI's words with its next steps as commands, and `--json` gives the contract's receipt. They run only with a connection instance's token in `SAVESLOT_TOKEN`; without it they exit 6 and say to run `saveslot connect shell`.
+  - `saveslot connect shell --name <name> [--scope …] [--slots …]` issues a connection instance for an Agent that has a shell, prints its token once, and says to set it as that Agent's `SAVESLOT_TOKEN` in the environment the host gives the Agent, not in the user's own login shell.
+  - The commands only the user session runs (`connect`, `connect shell`, `connection …`, `slot remove`, `policy set`, `reads`, `verify`, `export`, `import`) refuse while `SAVESLOT_TOKEN` is set (exit 6) and say to unset it.
+  - `saveslot <group> --help` (and `saveslot <group> <action> --help`) gives, after the group's usage lines, what each of its commands that is an MCP tool's does, in the fixed lines of that tool's description (`Use for:`, `Not for:`, `Effect:`, `Precondition:`, `Returns:`), the tools named as commands.
+  - `saveslot help agent` prints the glossary, the routing table and the numbered rules, from the same source as the server's `instructions`, with the commands written in the CLI's form.
+  - `--yes` is taken by `setup`, `connect`, `slot remove`, `connection slots`, `connection revoke`, `policy set`, `pending resolve`, `deletion apply`, `deletion cancel`, `export` and `import` only; any other command given it is a usage error.
+  
+  The client has `write`, `channels` and `channelTables`. The contract package has the write tools' argument conversion and refusals (`writeToolCall`), which the server's MCP tools use too.
+- 4e24988: `saveslot open [<path>] [--print]` opens the web viewer in the browser: the address comes from the service (`POST /v1/web/open`, which the client now has as `web.open`), in local mode with a one-time code. The browser is opened with the system's opener, the address one argument of it and no shell in between (`rundll32 url.dll,FileProtocolHandler` on Windows); the address, which carries the code, is then not written. `--print` only writes it, for a machine others use. The command is the user session's only: with `SAVESLOT_TOKEN` set it is refused (exit code 6). The path is percent-encoded where a URL path cannot hold a character as it is, and must start with `/` and not `//`; an address from the service that is not `http` or `https` is not opened. With the viewer turned off, exit code 4.
+- 3bfeb99: The client paces itself under load. A request answered 429 `rate_limited`, or 503 `unavailable` with `Retry-After`, is sent again once its `Retry-After` has passed, up to three times by default (the `retries` option; 0 sends each request once); a 429 without `Retry-After` after a short backoff. A `Retry-After` longer than 30 seconds is not waited out, and the answer is thrown at once. A request refused with `unknown_table` or `unknown_field` is not sent again unchanged by the same client, which throws the same refusal at once, for a minute at most and until it changes a schema itself (`schemaDraft`, `resolve`). `ContractCallError` carries the answer's `Retry-After` as `retryAfterMs`.
+- aec92ff: `GET /v1/deletions/{id}` answers a `deletion` item only: the ID of an item of another type is `not_found`, and that item is not recorded as read, so its version does not answer a later `item_ver` fallback. The client gains `deletion({ id })`, and `saveslot deletion status` asks by it.
+  
+  Over MCP, `pending_show` on a `deletion` item says that its detail is read with `saveslot deletion status <id>` or `GET /v1/deletions/{id}`, rather than rendering it as another item; the detail and the receipt's states over MCP come in a later version.
+- eb50964: A new read operation, `lookup` (MCP `record_lookup`, `POST /v1/lookup`, `saveslot record lookup <about>`): a few of the user's words in `about` and a period in `period` (`this month`, `last 14 days`, `2026-11`, …) give, in one call, the table they name, the count and the sum, average, minimum and maximum of its numeric fields, optionally grouped by day, week, month or year, and the latest rows. Words are folded as `keymatch@1` folds them (NFKC and simple case folding; the new `foldCase` in `schema-core`) and matched only against table names, aliases, field names and `enum` values (a field or slot name alone never answers), with no model: the same data and parameters give the same result. Tables tied on score come back as `ambiguous`, nothing matched as `no_match` with the closest tables or the slots in range; neither is an error. A matched value gives a condition only when its word matched values of one field and not the table's name or an alias, at most one condition per word. The result says which table, fields and conditions were used and gives the SQL it ran; handed to `sql`, each statement gives the same rows. Each statement runs and is recorded as `sql` runs and records it. A linked table is read as `sql` reads one: `period` becomes its `FOR VALID_TIME FROM … TO …`, without one its default window, said in `linked`. Two new warnings: `period_not_applied` and `group_by_unavailable`.
+  
+  The server's `instructions` now point a number, a total or the latest few at `record_lookup`, which takes "(start here)" from `slot_list`'s title; `record_read`'s title is now "Read this user's records row by row".
+- 44ac473: **Agents find saveslot's official skills over MCP.** An agent in a host with no skill installed can now find the official skills, the guides for keeping one kind of record, with the MCP tool `skill_read`. Without an `id` it lists them, each with when to use it, and ends with a line saying to draft a slot as usual when none fits. With an `id` it reads that skill's guide, or a file the guide names (`file`). The tool is listed to a connection with `saveslot.schema`, where `slot_create` is, and `slot_create`'s description points to it. The skills are the ones this version depends on (`@fluxvita/saveslot-skills`, `^0.2.0`), so they name this version's tools; their text is saveslot's own and is given outside the untrusted boundary when it matches what was released.
+  
+  The read operation `skills` gives the same over HTTP (`GET /v1/skills`, `GET /v1/skills/{id}` with `file`) to any credential with `saveslot.read`. It reads no data of the tenant and records nothing in the read_log; an unknown skill or file is `not_found` (`skill`, `skill_file`). The command line reads them with `saveslot skill read [<id>] [--file <path>]`. A server-mode deployment can hide skills by id with `SAVESLOT_HIDDEN_SKILLS`.
+  
+  To make room in the default tool list (still at most 6,570 tokens), repeated parameter texts are shorter: `task` ("Task label for all its calls; never user words or data."), `cursor`, the history tools' `row`, and the result-limit line of the tools that page by cursor ("Pages past 36,000 bytes: …"); `limit` no longer states its default (the contract's still applies, and over MCP the result budget may show fewer).
+
+### Patch Changes
+
+- 4e24988: `artifact.get` gives `total`, the revisions the Artifact keeps, and `artifact.list` gives `total`, the Artifacts the caller lists, as every page's result does. The client refuses a `JsonText` with a lone surrogate, or for anything but `spec`; the command line refuses a Spec or patch file that is not well-formed UTF-8.
+- Updated dependencies [6613e59]
+- Updated dependencies [55624f4]
+- Updated dependencies [4e24988]
+- Updated dependencies [4e24988]
+- Updated dependencies [4e24988]
+- Updated dependencies [a0e6b57]
+- Updated dependencies [6df19c0]
+- Updated dependencies [8d71a1b]
+- Updated dependencies [55624f4]
+- Updated dependencies [524df28]
+- Updated dependencies [ccb0421]
+- Updated dependencies [ccb0421]
+- Updated dependencies [aec92ff]
+- Updated dependencies [0fe0a7f]
+- Updated dependencies [4e24988]
+- Updated dependencies [240f579]
+- Updated dependencies [eb50964]
+- Updated dependencies [4e24988]
+- Updated dependencies [bb70025]
+- Updated dependencies [1854f9b]
+- Updated dependencies [9116fe3]
+- Updated dependencies [010baa2]
+- Updated dependencies [4e24988]
+- Updated dependencies [4e24988]
+- Updated dependencies [44ac473]
+- Updated dependencies [61d2923]
+- Updated dependencies [b2f61c0]
+- Updated dependencies [4e24988]
+- Updated dependencies [273b659]
+  - @fluxvita/saveslot-contract@0.5.0
+
 ## 0.5.0-rc.2
 
 ### Patch Changes
