@@ -332,4 +332,30 @@ describe("saveslot's own wording stays outside the row's boundary", () => {
       "</untrusted-data-N> [feeling: the first 2000 of 2500 characters; this version reads no more of it over MCP: the whole value is read through the saveslot CLI or HTTP] (fields can leave this column out)",
     );
   });
+
+  it("the note says fields can leave the column out only on record_read, the one tool that takes fields", () => {
+    const long = "x".repeat(2_500);
+    const note =
+      "[feeling: the first 2000 of 2500 characters; this version reads no more of it over MCP: the whole value is read through the saveslot CLI or HTTP]";
+    const read = query([{ table: "health.runs", row: R1, ver: "v1.0", values: { feeling: long } }]);
+    expect(read).toContain(`${note} (fields can leave this column out)`);
+    const asOf = renderResult("history_as_of", {
+      mode: "as_of",
+      timezone: "Asia/Shanghai",
+      as_of: { seq: 41, recorded_at: "2026-11-03T13:05:00.000Z" },
+      sv: 2,
+      total: 1,
+      rows: [
+        {
+          table: "health.runs",
+          row: R1,
+          ver: "h41.0",
+          values: { feeling: long },
+          historical: true,
+        },
+      ],
+    } as never);
+    expect(asOf).toContain(note);
+    expect(asOf).not.toContain("fields can leave");
+  });
 });
