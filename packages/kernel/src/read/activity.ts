@@ -654,12 +654,7 @@ export async function activityInTx(
     if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0 || v > WAIT_MAX)
       throw invalid("malformed", "wait_ms");
     if (v > 0 && order === "desc") throw invalid("mutually_exclusive", "wait_ms");
-    // Waiting is not provided yet (it comes with the long polling of the service layer).
-    if (v > 0)
-      throw new ReadError("not_in_this_version", "wait_ms is not provided yet", {
-        reason: "parameter",
-        param: "wait_ms",
-      } as never);
+    // The wait is the surfaces' (05-surfaces section 14): a read here is one read.
   }
   let includePrincipals = false;
   if (has(params, "include_principals")) {

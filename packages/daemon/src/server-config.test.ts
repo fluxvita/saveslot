@@ -53,6 +53,7 @@ describe("the server mode's configuration", () => {
       tenants: { maxOpen: 50, idleSeconds: 300 },
       appRole: "saveslot_app",
       tenantRequestsMax: 16,
+      activityWaits: { perConnection: 2, perUser: 4, max: 8, recheckMs: 2_000 },
     });
   });
 
@@ -108,6 +109,11 @@ describe("the server mode's configuration", () => {
     ["SAVESLOT_RATE_BURST", "0", "not a positive integer"],
     ["SAVESLOT_TENANT_REQUESTS_MAX", "0", "not a positive integer"],
     ["SAVESLOT_TENANT_REQUESTS_MAX", "many", "not a positive integer"],
+    ["SAVESLOT_ACTIVITY_WAITERS_PER_CONNECTION", "0", "not a positive integer"],
+    ["SAVESLOT_ACTIVITY_WAITERS_PER_USER", "two", "not a positive integer"],
+    ["SAVESLOT_ACTIVITY_WAITERS_MAX", "0", "not a positive integer"],
+    ["SAVESLOT_ACTIVITY_RECHECK_SECONDS", "-1", "not an integer of 0 or more"],
+    ["SAVESLOT_ACTIVITY_RECHECK_SECONDS", "1.5", "not an integer of 0 or more"],
     ["SAVESLOT_SHUTDOWN_DRAIN", "-1", "not an integer of 0 to 3600"],
     ["SAVESLOT_SHUTDOWN_DRAIN", "1.5", "not an integer of 0 to 3600"],
     ["SAVESLOT_SHUTDOWN_DRAIN", "10s", "not an integer of 0 to 3600"],
@@ -282,6 +288,51 @@ describe("the server mode's configuration", () => {
     expect(readServerConfig({ ...GOOD, SAVESLOT_TENANT_REQUESTS_MAX: "" }).tenantRequestsMax).toBe(
       16,
     );
+  });
+
+  it("the waiting long polls of activity: 2, 4, 8 and a check again every 2 seconds unless set; 0 turns the check off; their relations", () => {
+    expect(readServerConfig(GOOD).activityWaits).toEqual({
+      perConnection: 2,
+      perUser: 4,
+      max: 8,
+      recheckMs: 2_000,
+    });
+    expect(
+      readServerConfig({
+        ...GOOD,
+        SAVESLOT_ACTIVITY_WAITERS_PER_CONNECTION: "3",
+        SAVESLOT_ACTIVITY_WAITERS_PER_USER: "2",
+        SAVESLOT_ACTIVITY_WAITERS_MAX: "5",
+        SAVESLOT_ACTIVITY_RECHECK_SECONDS: "0",
+      }).activityWaits,
+    ).toEqual({ perConnection: 3, perUser: 2, max: 5, recheckMs: 0 });
+    // The user's sessions below the tenant's bound, a connection within the connections' share.
+    expect(problems({ ...GOOD, SAVESLOT_ACTIVITY_WAITERS_PER_USER: "8" })).toEqual([
+      {
+        kind: "malformed",
+        variable: "SAVESLOT_ACTIVITY_WAITERS_PER_USER",
+        what: "not below SAVESLOT_ACTIVITY_WAITERS_MAX",
+      },
+    ]);
+    expect(problems({ ...GOOD, SAVESLOT_ACTIVITY_WAITERS_PER_CONNECTION: "5" })).toEqual([
+      {
+        kind: "malformed",
+        variable: "SAVESLOT_ACTIVITY_WAITERS_PER_CONNECTION",
+        what: "above SAVESLOT_ACTIVITY_WAITERS_MAX less SAVESLOT_ACTIVITY_WAITERS_PER_USER",
+      },
+    ]);
+    expect(
+      readServerConfig({ ...GOOD, SAVESLOT_ACTIVITY_WAITERS_PER_CONNECTION: "4" }).activityWaits
+        ?.perConnection,
+    ).toBe(4);
+    // One of them malformed: that alone is said, not a relation it breaks by its default.
+    expect(
+      problems({
+        ...GOOD,
+        SAVESLOT_ACTIVITY_WAITERS_MAX: "x",
+        SAVESLOT_ACTIVITY_WAITERS_PER_USER: "10",
+      }).map((p) => p.variable),
+    ).toEqual(["SAVESLOT_ACTIVITY_WAITERS_MAX"]);
   });
 
   it("the shutdown's drain and timeout: seconds, 0 to 3600, 0 meaning no wait", () => {

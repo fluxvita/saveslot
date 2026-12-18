@@ -203,7 +203,11 @@ export function kernelCall(o: {
   return { ctx, params, scopes: o.principal.scopes };
 }
 
-/** A kernel result as the contract gives it: `next_position` signed as `next_cursor` for `principal`. */
+/**
+ * A kernel result as the contract gives it: a kernel position (a string) signed as `next_cursor`
+ * for `principal`. A position the contract gives as it is (`activity`'s `{seq, restore_count}`,
+ * 04-contract-types §4.11) stays.
+ */
 export function contractResult<T>(
   result: T,
   cursors: CursorKeys,
@@ -212,9 +216,7 @@ export function contractResult<T>(
 ): T {
   if (result === null || typeof result !== "object" || !("next_position" in result)) return result;
   const { next_position, ...rest } = result as Record<string, unknown>;
-  return (
-    typeof next_position === "string"
-      ? { ...rest, next_cursor: cursors.sign(next_position, principal, now) }
-      : rest
-  ) as T;
+  if (typeof next_position === "string")
+    return { ...rest, next_cursor: cursors.sign(next_position, principal, now) } as T;
+  return (typeof next_position === "object" && next_position !== null ? result : rest) as T;
 }

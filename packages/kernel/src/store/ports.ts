@@ -1,5 +1,6 @@
 // The tenant storage port (docs/zh-CN/spec/02-architecture.md §8 «Tenant storage»).
 // The kernel depends only on these interfaces; backends (PGlite, PostgreSQL) implement them.
+import type { AppendListener } from "./appended.ts";
 
 /** Where a tenant's storage lives. Given by the host; the kernel never hard-codes a path. */
 export type TenantRef =
@@ -172,6 +173,12 @@ export interface StorageBackend {
 }
 
 export interface TenantStore {
+  /**
+   * Calls `fn` with the head events of each write transaction that committed, or whose COMMIT's
+   * outcome is not known, once it has (store/appended.ts; 05-surfaces section 14); a transaction
+   * appending nothing calls it with nothing. Returns what removes it. Absent: no one is told.
+   */
+  listen?(fn: AppendListener): () => void;
   /**
    * Serial write transaction. At its start PGlite checks the ownership epoch; PostgreSQL takes the
    * tenant's lock and checks the storage format and the seal (02-architecture §7).
