@@ -143,7 +143,8 @@ describe("errors", () => {
     const r = await cli(["slot", "list"]);
     expect(r.code).toBe(7);
     expect(r.out).toBe("");
-    expect(r.err).toMatch(/^error unavailable \(<untrusted-data-/);
+    // The reason is saveslot's own code, written as it is; the message stays inside.
+    expect(r.err).toMatch(/^error unavailable \(starting\): <untrusted-data-/);
     const j = await cli(["slot", "list", "--json"]);
     expect(j.code).toBe(7);
     expect(JSON.parse(j.out)).toEqual(body);
@@ -1147,6 +1148,53 @@ describe("pending resolve", () => {
     expect(r.err).toContain("proposed: update amount 3");
     expect(asked).toEqual([`confirm ${ID}? [y/N] `]);
     expect(r.out).toContain(`${ID} resolved: confirm · version iv_A1B2C3D4E5F6G7H8.5.0`);
+  });
+
+  it("a schema change: confirm asked and sent as for a change awaiting confirmation", async () => {
+    // The command MCP hands the user when only a user session may confirm (user_session_only).
+    const change = {
+      ...awaiting("iv_A1B2C3D4E5F6G7H8.4.0"),
+      type: "schema_change",
+      reason: "schema_change",
+      target: { slot: "ledger" },
+      draft: "d_70X6PV5TZ2VJ1N8J",
+      target_sv: 2,
+      changes: [],
+      impact: { rows_affected: 0, derived_changed: [] },
+    };
+    queue(
+      [change],
+      [
+        [
+          200,
+          {
+            ...resolved("iv_A1B2C3D4E5F6G7H8.5.0"),
+            type: "schema_change",
+            schema: { switched: true, sv: 2 },
+          },
+        ],
+      ],
+    );
+    seen.length = 0;
+    bodies.length = 0;
+    asked.length = 0;
+    const r = await cli(["pending", "resolve", ID, "confirm"], { answers: ["y"] });
+    expect(r.code).toBe(0);
+    expect(posts()).toEqual([{ decision: "confirm", item_ver: "iv_A1B2C3D4E5F6G7H8.4.0" }]);
+    expect(asked).toEqual([`confirm ${ID}? [y/N] `]);
+    expect(r.out).toContain("switched to schema v2");
+  });
+
+  it("a decision that does not fit the item: the ones that do, nothing sent", async () => {
+    const change = { ...awaiting("iv_A1B2C3D4E5F6G7H8.4.0"), type: "schema_change" };
+    queue([change], []);
+    seen.length = 0;
+    asked.length = 0;
+    const r = await cli(["pending", "resolve", ID, "keep"], { answers: ["y"] });
+    expect(r.code).not.toBe(0);
+    expect(asked).toEqual([]);
+    expect(seen.map((x) => x.method)).toEqual(["GET"]);
+    expect(r.err).toContain(TEXTS.decisionNotFor("schema_change", ["confirm", "reject"]));
   });
 
   it("an item a deletion still pending blocks: shown, nothing asked, nothing sent; 5", async () => {

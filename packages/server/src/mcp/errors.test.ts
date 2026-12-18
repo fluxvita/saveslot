@@ -156,6 +156,24 @@ describe("refusals as text: what the samples do not show", () => {
     expect(write).not.toContain("slot-document");
   });
 
+  it("a new slot named as one there already: another name, or slot_change; a table named twice, as before", () => {
+    const taken = text({
+      code: "validation_failed",
+      reason: "schema",
+      details: [{ path: "slot", code: "duplicate_name" }],
+    });
+    expect(taken).toContain(
+      "A slot of that name is there already: pick another name, or add the tables to that slot with slot_change (its document: slot_definition).",
+    );
+    expect(taken).not.toContain("send it again");
+    const twice = text({
+      code: "validation_failed",
+      reason: "schema",
+      details: [{ path: "tables/1/name", code: "duplicate_name" }],
+    });
+    expect(twice).toContain("skill_read slot-document");
+  });
+
   it("a cursor expired: run the query again", () => {
     expect(text({ code: "handle_expired", reason: "expired", param: "cursor" })).toContain(
       "The cursor has expired: run the query again from the first page, without cursor.",

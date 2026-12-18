@@ -93,6 +93,29 @@ describe("slot list (06 §4.3)", () => {
     ]);
   });
 
+  it("a linked table marked; a migration with the version it goes to, and a failed one's item", () => {
+    const [first, ...rest] = LIST.slots;
+    const lines = render(
+      catalogList({
+        ...LIST,
+        slots: [
+          {
+            ...first,
+            migration: { target_sv: 3, state: "failed", item: "pi_8VEZWJ3J7BMKMXTV" },
+            tables: [{ table: "health.steps", kind: "linked", description: "steps" }],
+          },
+          { ...(rest[0] ?? first), migration: { target_sv: 2, state: "building" } },
+        ],
+      } as never),
+      terminal,
+    ).split("\n");
+    expect(lines[0]).toMatch(
+      / · migrating to schema v3: its migration failed; saveslot pending show pi_8VEZWJ3J7BMKMXTV$/,
+    );
+    expect(lines).toContain(`  health.steps (${TEXTS.linked})  「steps」`);
+    expect(lines.some((l) => l.endsWith(" · migrating to schema v2"))).toBe(true);
+  });
+
   it("a slot's hints on a line of their own; slots without hints counted", () => {
     const [first, ...rest] = LIST.slots;
     const lines = render(
@@ -340,16 +363,61 @@ describe("slot show (06 §4.3)", () => {
       "health · schema v1 · 「Asia/Shanghai」",
       "health.runs (base · event, by date)  「each run」 · aliases: 「jog」, 「跑步」",
       "  date  date · required  「the day」",
-      "  distance  quantity 「km」 6 decimal places  「how far」 · aliases: 「km run」",
+      "  distance  quantity 「km」 6 decimal places (half_up)  「how far」 · aliases: 「km run」",
       "  rows: 12 · 2026-11-01 – 2026-11-11",
-      "health · schema v1 · 「Asia/Shanghai」",
+      // The slot's line once for its tables in a row, as MCP writes it.
       `health.weekly_mileage (${TEXTS.derived})  「per week」`,
       "  total  quantity 「km」  「the total」",
       "  rule (bucketed): 「SELECT 1」",
       "plan · schema v2 · 「UTC」",
       "plan.budgets (base · state, by date)  「budgets」",
+      "  entity key: category",
       "  category  text  「the category」",
     ]);
+  });
+
+  it("a table's keys, a field's range, values and reference, a linked table's provider facts: as MCP gives them", () => {
+    const [runs] = TABLES.tables;
+    const text = render(
+      catalogTables({
+        ...TABLES,
+        tables: [
+          {
+            ...runs,
+            external_key: ["source", "source_id"],
+            duplicate_keys: [["date", "distance"]],
+            together: [["date", "distance"]],
+            fields: [
+              { name: "effort", type: "integer", min: "1", max: "10", description: "how hard" },
+              { name: "mood", type: "enum", values: ["good", "bad"], description: "mood" },
+              {
+                name: "shoe",
+                type: "ref",
+                ref: { table: "gear", target: "row" },
+                description: "shoe",
+              },
+            ],
+          },
+          {
+            ...runs,
+            table: "health.steps",
+            kind: "linked",
+            profile: undefined,
+            link: { provider: "channels", target: "watch/steps", facts: { rows: 132 } },
+          },
+        ],
+      } as never),
+      terminal,
+    ).split("\n");
+    expect(text).toContain("  source key: source + source_id");
+    expect(text).toContain("  duplicate keys declared: date + distance");
+    expect(text).toContain("  field group (one conflict unit): date + distance");
+    expect(text).toContain("  effort  integer · ≥ 「1」 · ≤ 「10」  「how hard」");
+    expect(text).toContain("  mood  enum · one of 「good」, 「bad」  「mood」");
+    expect(text).toContain("  shoe  ref · refers to gear (row)  「shoe」");
+    expect(text.find((l) => l.startsWith("health.steps"))).toBe(
+      "health.steps (linked · event, by date)  「each run」 · aliases: 「jog」, 「跑步」 · from its provider, about 132 rows (as it says now)",
+    );
   });
 });
 

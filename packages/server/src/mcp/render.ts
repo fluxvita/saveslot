@@ -20,6 +20,7 @@ import {
   FIELD_TYPES as CONTRACT_FIELD_TYPES,
   GRANULARITIES as CONTRACT_GRANULARITIES,
   ITEM_TYPES as CONTRACT_ITEM_TYPES,
+  SCOPES as CONTRACT_SCOPES,
   DELETION_ORIGINS,
   ERROR_REASONS,
   type ErrorCode,
@@ -27,6 +28,7 @@ import {
   HISTORY_MODES,
   ITEM_CREATED_REASONS,
   ITEM_STATUSES,
+  LOOKUP_GROUP_BY,
   type PremiseReason,
   REF_TARGETS,
   ROUNDINGS,
@@ -970,12 +972,18 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
   }
   if (r["level"] === "table") {
     const out: Line[] = [];
+    let slotShown: string | undefined;
     for (const x of arr(r["tables"])) {
       const tb = obj(x);
       const kind = tableKind(tb);
-      out.push(
-        t`${tableOf(tb["slot"])} · schema v${count(tb["sv"])} · ${untrusted(String(tb["timezone"] ?? ""))}`,
-      );
+      // The slot's line once for its tables in a row: not again before each table of it.
+      const head = JSON.stringify([tb["slot"], tb["sv"], tb["timezone"]]);
+      if (head !== slotShown) {
+        out.push(
+          t`${tableOf(tb["slot"])} · schema v${count(tb["sv"])} · ${untrusted(String(tb["timezone"] ?? ""))}`,
+        );
+        slotShown = head;
+      }
       // A derived table's rule: its ID and version, and the base fields it depends on.
       const rule = obj(tb["rule"]);
       const ruled = isObj(tb["rule"])
@@ -1016,8 +1024,16 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
     // The slot's description after its time zone, inside the boundary (05 §6 `slot_list`).
     const described =
       typeof slot["description"] === "string" ? t` · ${stored(slot["description"])}` : [];
+    // A migration under way (04-contract-types §4.2 `migration`): to which version; a failed
+    // build's item, which says why.
+    const m = obj(slot["migration"]);
+    const migrating = !isObj(slot["migration"])
+      ? []
+      : m["state"] === "failed" && m["item"] !== undefined
+        ? t` · migrating to schema v${count(m["target_sv"])}: it failed; pending_show ${idOf(m["item"])} says why`
+        : t` · migrating to schema v${count(m["target_sv"])}`;
     out.push(
-      t`${tableOf(slot["slot"])} · schema v${count(slot["sv"])} · ${untrusted(String(slot["timezone"] ?? ""))}${described}`,
+      t`${tableOf(slot["slot"])} · schema v${count(slot["sv"])} · ${untrusted(String(slot["timezone"] ?? ""))}${described}${migrating}`,
     );
     const hints = hintsOf(slot["hints"]);
     if (hints.length > 0) out.push(t`  ${hints}`);
@@ -4190,19 +4206,33 @@ const NARROW: ReadonlyMap<string, () => Part[]> = new Map([
  * numbers and names as they are, any other segment (a key the caller wrote) inside the boundary.
  */
 function pathOf(x: unknown): Part[] {
-  return join(
-    String(x ?? "")
+  const path = String(x ?? "");
+  // An Artifact's paths are JSON pointers (`/spec_version`): the leading slash is no segment.
+  const rooted = path.startsWith("/");
+  const segments = join(
+    (rooted ? path.slice(1) : path)
       .split("/")
       .map((seg) => (/^(0|[1-9][0-9]{0,8})$/.test(seg) ? [num(Number(seg))] : [as(seg, name)])),
     t`/`,
   );
+  return rooted ? [...t`/`, ...segments] : segments;
 }
 
-/** Allowed values that are the service's own codes: field types, a rule's time dependencies. */
+/**
+ * Allowed values that are the service's own codes (04-contract-types §9 `allowed_values`): field
+ * types, a rule's time dependencies, an item's decisions, the kinds of source, the ways a lookup
+ * groups. An enum field's values are the user's, inside the boundary unless they are one of these.
+ */
 const ALLOWED_CODES: ReadonlySet<string> = new Set<string>([
   ...CONTRACT_FIELD_TYPES,
   ...TIME_DEPENDENCIES,
+  ...CONTRACT_DECISIONS,
+  ...SOURCE_KINDS,
+  ...LOOKUP_GROUP_BY,
 ]);
+
+/** The scopes a connection can have (04-contract-types `Scope`): the service's own codes. */
+const SCOPE_CODES: ReadonlySet<string> = new Set<string>(CONTRACT_SCOPES);
 
 /** Allowed values as given: the service's own codes as they are, anything else inside the boundary. */
 const allowedOf = (xs: readonly unknown[]): Part[] =>
@@ -4565,7 +4595,7 @@ function errorLines(error: R, now: Date): Line[] {
       t`This needs a connection whose range is every slot; this connection reaches only some of them.`,
     );
   } else if (error["required_scope"] !== undefined) {
-    lines.push(t`Needs: ${untrusted(String(error["required_scope"]))}`);
+    lines.push(t`Needs: ${codeIn(error["required_scope"], SCOPE_CODES)}`);
   }
   const narrow = arr(error["narrow_by"]);
   if (narrow.length > 0) {
@@ -4626,6 +4656,13 @@ function ownNext(error: R): Part[] | undefined {
     return inPersonNext(error["in_person"]);
   // A schema document refused: how one is written is the built-in guide, read on demand (05 §9).
   if (c === "validation_failed" && reason === "schema") {
+    // A new slot named as one there already (`duplicate_name` at `slot`): another name, or its
+    // tables added to that slot.
+    const taken = arr(error["details"]).some(
+      (d) => obj(d)["code"] === "duplicate_name" && obj(d)["path"] === "slot",
+    );
+    if (taken)
+      return t`A slot of that name is there already: pick another name, or add the tables to that slot with slot_change (its document: slot_definition).`;
     return t`Correct the values named (how a document is written: skill_read slot-document), and send it again.`;
   }
   // An internal error of a call that certainly changed nothing (05 §7, `internal`): nothing to read

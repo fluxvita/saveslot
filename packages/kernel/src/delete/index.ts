@@ -16,6 +16,7 @@ export {
   type TouchedRow,
   touchedByDeletion,
 } from "./erased.ts";
+export { entriesLeftBehind, type LeftEntry, type LeftInEntries } from "./left-in-entries.ts";
 export {
   type DepHit,
   type HeadBlocks,

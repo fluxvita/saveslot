@@ -737,6 +737,29 @@ describe("no string of a result outside the boundary but what the service made",
   );
 });
 
+describe("slot_list and slot_describe: what the tool review found (#1137)", () => {
+  const slot = { slot: "health", sv: 2, timezone: "Asia/Shanghai", tables: [] };
+  it("a migration under way: the version it goes to; a failed one, the item that says why", () => {
+    const x = renderStrict("slot_list", {
+      level: "list",
+      slots: [
+        { ...slot, migration: { target_sv: 3, state: "building" } },
+        {
+          ...slot,
+          slot: "plan",
+          migration: { target_sv: 4, state: "failed", item: "pi_8VEZWJ3J7BMKMXTV" },
+        },
+      ],
+    });
+    expect(x).toMatch(
+      /\nhealth · schema v2 · <untrusted-data-[0-9a-f]{16}>Asia\/Shanghai<\/untrusted-data-[0-9a-f]{16}> · migrating to schema v3\n/,
+    );
+    expect(x).toContain(
+      " · migrating to schema v4: it failed; pending_show pi_8VEZWJ3J7BMKMXTV says why",
+    );
+  });
+});
+
 describe("what 05 §6 asks for", () => {
   const text = (k: string) => {
     const s = ALL[k];
@@ -2968,6 +2991,39 @@ describe("a decision only the user in person may take: the reason by the item's 
     );
     expect(refused()).toContain(`confirm on ${ID}: only they may decide it.`);
     expect(refused()).not.toContain("another writer");
+  });
+});
+
+// saveslot's own codes are written as they are (05 §5): a scope, an allowed value that is one of
+// its codes; an Artifact's JSON pointer has no empty first segment (#1144, #1145).
+describe("own codes in a refusal, outside the boundary", () => {
+  it("a scope needed; a pointer's leading slash", () => {
+    const scope = renderError({
+      code: "insufficient_scope",
+      message: "m",
+      required_scope: "saveslot.write",
+    });
+    expect(scope).toContain("Needs: saveslot.write");
+    const pointer = renderError({
+      code: "validation_failed",
+      reason: "spec",
+      details: [{ path: "/spec_version", code: "malformed" }],
+    });
+    expect(pointer).toContain("/spec_version");
+    expect(pointer).not.toMatch(
+      /<untrusted-data-[0-9a-f]{16}><\/untrusted-data-[0-9a-f]{16}>\/spec_version/,
+    );
+  });
+
+  it("an allowed value that is one of saveslot's codes as it is; a user's enum value inside", () => {
+    const x = renderError({
+      code: "invalid_argument",
+      reason: "malformed",
+      param: "kind",
+      allowed_values: ["user_message", "file"],
+    });
+    expect(x).toContain("user_message");
+    expect(x).not.toMatch(/<untrusted-data-[0-9a-f]{16}>user_message/);
   });
 });
 

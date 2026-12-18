@@ -25,6 +25,7 @@ import {
   abortImportOnOpen,
   createOpsContext,
   currentRole,
+  entriesLeftBehind,
   finishImport,
   flushReads,
   type InternalOperation,
@@ -459,7 +460,10 @@ export async function localLogEnd(
   return tail === undefined ? undefined : { seq: tail.seq, at: tail.at };
 }
 
-/** Writes the tenant's buffered reads (the internal operation `flushReads`); how many were written. */
+/**
+ * Writes the tenant's buffered reads (the internal operation `flushReads`); how many were taken from
+ * the buffer and stored, those already stored (and so not written again) included.
+ */
 export async function flushLocalReads(
   t: LocalTenant,
   now: string = new Date().toISOString(),
@@ -475,6 +479,14 @@ export async function flushLocalReads(
  */
 export function runLocalDueDeletions(t: LocalTenant, now: string = new Date().toISOString()) {
   return runDueDeletions(t.store, t.anchor, { tenant: t.tenant, now });
+}
+
+/**
+ * The entries deletions carried out before 0.5.0 left behind, over the tenant's whole log
+ * (../../kernel delete/left-in-entries.ts): a read, for the local service's `/health`.
+ */
+export function localEntriesLeftBehind(t: Pick<LocalTenant, "store">) {
+  return t.store.read((tx) => entriesLeftBehind(tx));
 }
 
 /**

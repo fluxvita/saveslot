@@ -19,7 +19,10 @@ import type { OpsContext } from "./context.ts";
 import { OpsError } from "./errors.ts";
 
 export interface FlushReadsResult {
-  /** Reads written. */
+  /**
+   * Reads taken from the buffer and stored: those already stored included (a flush whose COMMIT
+   * went through, answered with an error, put them back), not written again.
+   */
   readonly flushed: number;
 }
 
