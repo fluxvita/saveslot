@@ -530,6 +530,8 @@ The two modes write the read records at different moments.
 - **Before closing a tenant and giving up ownership** (closing when idle, rolling deployment, routing migration).
 - At other times, at the flush interval (initial value 5 seconds).
 
+A flush that does not commit puts its reads back into the buffer, ahead of those recorded since, for the next flush. One whose `COMMIT` went through but was answered with an error has written them all the same: the next flush skips, by its ID, a read already in `read_log`, so each read is written once, and the flushes and writes after it are not held up by it.
+
 The loss window: a process crash, or ownership lost before the flush (the old process is then no longer the writer and the buffer cannot be flushed); at most the read records of the latest flush interval that have no write after them are lost.
 
 **The reads of an Artifact's trial run** ([`12-artifacts/03-evaluation.md`](12-artifacts/03-evaluation.md) §6) are reads in the sense of K10, kept whether the save is made or not (with revision 0 when it is not). They are held until the save's outcome is known and kept right after it, in both modes; a process that stops between the trial run and the commit loses them, a loss that K10's upper limit on the window of loss bounds as it bounds the window above. Keeping them never changes the save's answer: a failure to keep them after the commit does not turn a save that was made into an error, a failure to keep them with revision 0 does not replace the error the save is refused with, and the failure is logged (`trial_read_not_kept`, §9).
