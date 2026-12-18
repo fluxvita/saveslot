@@ -4,6 +4,7 @@
 // `orphaned_sources`) are optional here.
 
 import type {
+  Actor,
   CommonParams,
   CommonResult,
   DeleteConfirm,
@@ -26,7 +27,14 @@ import type {
   Ver,
   WriteCommonParams,
 } from "./common.ts";
-import type { AwaitingImpact, DeletionState, ItemType, Span, SupersededReason } from "./pending.ts";
+import type {
+  AwaitingImpact,
+  Decision,
+  DeletionState,
+  ItemType,
+  Span,
+  SupersededReason,
+} from "./pending.ts";
 import type { DerivedChange, PremiseAffected } from "./write.ts";
 
 /** 04-contract-types §4.7 `DeletionPreviewParams`: by source data, or again by a `dc_` handle. */
@@ -94,6 +102,20 @@ export interface NowEffective {
   item_becomes: "superseded" | "open";
 }
 
+/**
+ * 04-contract-types §4.7 one entry of `now_removes_others`: an undo, a revoke or a resolution a
+ * connection made under `undo_revoke_others: user_confirms` that removes another writer's
+ * stretches only after the deletion (`seq` the write, or the resolve with `item` and `decision`),
+ * and the writers whose stretches it removes. It takes effect as recorded.
+ */
+export interface NowRemovesOthers {
+  seq: Seq;
+  target: TargetRef;
+  item?: ItemId;
+  decision?: Decision;
+  writers: Actor[];
+}
+
 /** 04-contract-types §4.7 `DeletionPreviewResult`. */
 export interface DeletionPreviewResult extends CommonResult, PageResult {
   confirm: DeleteConfirm;
@@ -113,6 +135,9 @@ export interface DeletionPreviewResult extends CommonResult, PageResult {
     impact: AwaitingImpact;
   }>;
   now_awaiting_total: number;
+  /** Absent when none; at most 50, with the total. */
+  now_removes_others?: NowRemovesOthers[];
+  now_removes_others_total?: number;
   superseded: Array<{ item: ItemId; type: ItemType; reason: SupersededReason }>;
   superseded_total: number;
   group_keys_cleared?: Array<{ table: TableName; count: number }>;
@@ -161,6 +186,8 @@ export interface DeleteResult extends CommonResult {
     impact: AwaitingImpact;
   }>;
   now_awaiting_total: number;
+  now_removes_others?: DeletionPreviewResult["now_removes_others"];
+  now_removes_others_total?: number;
   superseded: DeletionPreviewResult["superseded"];
   superseded_total: number;
   group_keys_cleared?: DeletionPreviewResult["group_keys_cleared"];
