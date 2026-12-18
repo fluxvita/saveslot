@@ -4656,6 +4656,13 @@ function ownNext(error: R): Part[] | undefined {
     return inPersonNext(error["in_person"]);
   // A schema document refused: how one is written is the built-in guide, read on demand (05 §9).
   if (c === "validation_failed" && reason === "schema") {
+    // A new slot named as one there already (`duplicate_name` at `slot`): another name, or its
+    // tables added to that slot.
+    const taken = arr(error["details"]).some(
+      (d) => obj(d)["code"] === "duplicate_name" && obj(d)["path"] === "slot",
+    );
+    if (taken)
+      return t`A slot of that name is there already: pick another name, or add the tables to that slot with slot_change (its document: slot_definition).`;
     return t`Correct the values named (how a document is written: skill_read slot-document), and send it again.`;
   }
   // A write whose version seen is before deletions that changed its row (04-contract-types

@@ -296,11 +296,28 @@ function historyOf(mode: "timeline" | "as_of" | "changes") {
   };
 }
 
-/** A document of slot_create has `base_version: null`; one of slot_change has a version. */
+/** The draft tools' own parameters; any other the service names is a path inside the document. */
+const DRAFT_PARAMS: ReadonlySet<string> = new Set(["document", "idempotency_key", "task"]);
+
+/**
+ * A document of slot_create has `base_version: null` (or none); one of slot_change has a version.
+ * A document that is no object is refused here, as `malformed` `document`: before the service
+ * would take it as a new slot's (and refuse a scoped credential for that) or name no parameter.
+ * What the service names inside the document is named back as this check names it,
+ * `document/<path>`.
+ */
 function draftOf(creates: boolean) {
   return (args: Args): ToContract => {
     const doc = args["document"];
-    if (doc !== null && typeof doc === "object" && !Array.isArray(doc)) {
+    if (doc !== undefined && (doc === null || typeof doc !== "object" || Array.isArray(doc))) {
+      throw invalid("the document is a JSON object: the whole schema document", {
+        reason: "malformed",
+        param: "document",
+      });
+    }
+    const paramOf = (q: string) =>
+      q === "" ? "document" : DRAFT_PARAMS.has(q) ? q : `document/${q}`;
+    if (doc !== undefined) {
       const base = (doc as Record<string, unknown>)["base_version"];
       if (creates && base !== undefined && base !== null) {
         throw invalid(
@@ -321,10 +338,10 @@ function draftOf(creates: boolean) {
         );
       }
       if (creates && base === undefined) {
-        return { params: { ...args, document: { ...doc, base_version: null } } };
+        return { params: { ...args, document: { ...doc, base_version: null } }, paramOf };
       }
     }
-    return { params: args };
+    return { params: args, paramOf };
   };
 }
 
