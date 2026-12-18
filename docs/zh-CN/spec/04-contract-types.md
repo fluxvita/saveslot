@@ -2270,8 +2270,8 @@ interface ReadsListParams extends PageParams {
    *  同样最近的 per_connection 条；合在一起新的在前，同不带它时。取 1 到 50 的整数，超出报 invalid_argument（malformed，param: "per_connection"）。
    *  不翻页：与 cursor 或 limit 同时给报 invalid_argument（mutually_exclusive，param: "cursor" 或 "limit"）；结果不带 next_cursor，total 是给出的读取条数。
    *  读取方是租户登记过的主体：每个连接实例（已停用的也算）、用户会话，system 若有读取也算一个；不是任何主体的读取不在其中。
-   *  一次最多给出 per_connection × 读取方个数 条读取，每条至多列 50 行。1 到 50 的取值在有这个参数的服务上从不报 malformed：
-   *  在范围内却报 invalid_argument（malformed，param: "per_connection"），说明服务早于这个参数。 */
+   *  一次最多给出 per_connection × 读取方个数 条读取，每条至多列 50 行。1 到 50 的整数在有这个参数的服务上从不报 malformed：
+   *  这样的整数却报 invalid_argument（malformed，param: "per_connection"），说明服务早于这个参数。 */
   per_connection?: number;
 }
 
