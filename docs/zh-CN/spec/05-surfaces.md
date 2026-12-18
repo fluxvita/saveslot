@@ -467,7 +467,7 @@ pi_9B… 待确认 · budgets 推广 · 抹掉已记录的变化点 · 已挂 3 
   未生效，当前值不变。可选：confirm / reject
 ```
 
-已确认的 `schema_change` 事项在迁移期间写进度："正在迁移到 v2：已完成 120 / 2300"（第一版没有进度，只写正在迁移到哪一版）。`deletion` 事项只给一行，说明它的详情经 `saveslot deletion status <id>` 或 `GET /v1/deletions/{id}` 读（[`07-scope-v1.md`](07-scope-v1.md) 第 7 节）。
+已确认的 `schema_change` 事项在迁移期间写进度："正在迁移到 v2：已完成 120 / 2300"（第一版没有进度，只写正在迁移到哪一版）。`deletion` 事项写它删除的总量与可撤回到何时，过了到期还没执行的（`overdue`）写明已逾期、会再试；随后每处的状态，与 `deletion_apply` 回执同一写法；已关闭的写怎样结束（到期执行或被撤回），到期执行的照 `deletion_apply` 回执一节再写一次 `external_key_resync` 的提醒。内容同 `saveslot deletion status`（[`06-cli.md`](06-cli.md) 5.3）。撤回不列成一般的可选处理：未决且这个连接能撤回时写"撤回会把删掉的东西放回来，只有用户要求时才做：pending_resolve pi_… cancel"；这个连接不能撤回时，照上文写明缺 `saveslot.delete`。
 
 **`record_write`、`record_undo`、`record_upsert` 的回执**
 

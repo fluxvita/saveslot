@@ -304,6 +304,7 @@ const RECEIPTS: ReadonlySet<ResultKind> = new Set(["write", "resolve", "schema_d
  */
 const DELETE_LISTS = [
   "now_effective",
+  "now_removes_others",
   "superseded",
   "dangling_refs",
   "orphaned_sources",
