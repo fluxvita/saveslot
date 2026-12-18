@@ -365,6 +365,11 @@ export interface LogStep {
   /** A cancellation: events whose pending items it kept superseded (`kept_superseded`). */
   readonly keptSuperseded?: readonly Seq[];
   /**
+   * A deletion confirmation: the (event, target) it deletes or restates on its own, apart from the
+   * other pending deletions (09-event-format §3.5 rule 1), as `<event>/<target>`, sorted.
+   */
+  readonly restatedAlone?: readonly string[];
+  /**
    * The same, by item (event, target), as the event format records `kept_superseded`. An item on a
    * field group appears once for each field of the group the write gives.
    */

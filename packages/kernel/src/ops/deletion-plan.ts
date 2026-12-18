@@ -58,14 +58,14 @@ import {
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
 import { slotVersions as shapesOf } from "../apply/shapes.ts";
-import { positionsOf, readPositionIndex } from "../delete/positions.ts";
+import { itemsResting, positionsOf, readPositionIndex } from "../delete/positions.ts";
 import type { DerivedWrite } from "../derive/index.ts";
 import { JudgeError } from "../judge/errors.ts";
 import type { BlockAddress, OpRecord, Restatement, TableShape } from "../judge/index.ts";
 import { stateFromRecord, view } from "../judge/index.ts";
 import { removedByChange } from "../judge/others.ts";
 import { deletionResult, type ReplayOthers, replayDeletion } from "../judge/replay-deletion.ts";
-import { givenByRecords } from "../judge/restate.ts";
+import { givenByRecords, overlay } from "../judge/restate.ts";
 import type { RowState } from "../judge/state.ts";
 import { type BaseCitations, takenAway } from "../judge/taken.ts";
 import { readTail } from "../log/log.ts";
@@ -80,7 +80,12 @@ import { WriteError } from "../write/errors.ts";
 import { replayShape } from "../write/plan.ts";
 import { everConfirmsOthers, proposalPolicies, readSlots, rowEvents } from "../write/reads.ts";
 import { actorsOf } from "../write/receipt.ts";
-import { decodeRecords, type RowContext, type StoredEvent } from "../write/record.ts";
+import {
+  decodeDeletionRecords,
+  decodeRecords,
+  type RowContext,
+  type StoredEvent,
+} from "../write/record.ts";
 import { type ItemEventsOut, itemEventsOf, itemsFromLog, type LogItem } from "./deletion-items.ts";
 
 /** The kinds of deletion this version refuses (see the file's head). */
@@ -587,6 +592,8 @@ export async function planDeletionOf(
   }
   const restores = await restoreHistory(tx);
   const rows: RowPlan[] = [];
+  /** Items whose value or ends rest on what this deletion takes away or restates on its own. */
+  const resting = new Set<string>();
   for (const [id, tableId] of [...byRow].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     const table = compiled.tables.find((t) => t.id === tableId);
     if (table === undefined || table.kind !== "base") {
@@ -658,21 +665,45 @@ export async function planDeletionOf(
     try {
       const withOthers = inputs.pendingBefore.size > 0 || inputs.touchedBy.length > 0;
       // The list of positions is this deletion's alone, apart from the other pending ones
-      // (03-deletion «Each deletion lists all its positions on its own»): its own replay's restatements.
-      const alone = withOthers
-        ? replayDeletion(
-            shape,
-            records,
-            deleted,
-            [],
+      // (03-deletion «Each deletion lists all its positions on its own»): its own replay's
+      // restatements, against the row with no pending deletion. The blocks the log last gave without
+      // the pending deletions' restatements (`latestAlone`) are not that row: a cancellation made
+      // while another deletion was pending gave blocks with that deletion in effect. The replay with
+      // no deletion gives the row its blocks, the baseline.
+      const baseline = withOthers
+        ? overlay(
             inputs.latestAlone,
+            replayDeletion(
+              shape,
+              records,
+              new Set(),
+              [],
+              inputs.latestAlone,
+              new Set(),
+              inputs.keptEffective,
+              undefined,
+              undefined,
+              replayOthers,
+            ).restated,
             new Set(),
-            inputs.keptEffective,
-            undefined,
-            undefined,
-            replayOthers,
-          ).restated
+            records,
+          )
         : undefined;
+      const alone =
+        baseline !== undefined
+          ? replayDeletion(
+              shape,
+              records,
+              deleted,
+              [],
+              baseline,
+              new Set(),
+              inputs.keptEffective,
+              undefined,
+              undefined,
+              replayOthers,
+            ).restated
+          : undefined;
       // What its own list clears, the event restates as it is too (09 §5.9 rule 2): by a dep
       // deleted or restated alone, or a carried item deleted or restated alone as dropped.
       const byRef = new Map(
@@ -761,6 +792,14 @@ export async function planDeletionOf(
         });
       }
     }
+    // Every restatement any deletion or cancellation gave the row's items, cancelled ones' too: an
+    // entry an older version wrote rests on what its item was given then (`itemsResting`).
+    const rowSeqs = new Set(events.map((e) => e.header.seq as number));
+    const everGiven = decodeDeletionRecords(ctx, prior.events).flatMap((r) =>
+      "restated" in r ? r.restated.filter((x) => rowSeqs.has(x.item.event)) : [],
+    );
+    for (const x of itemsResting(records, inputs.latest, deleted, restatedAlone, everGiven))
+      resting.add(x);
     rows.push({
       table,
       shape,
@@ -790,8 +829,9 @@ export async function planDeletionOf(
     bases,
     deleted,
     restated: alone,
+    resting,
   });
-  const positions = positionsOf({ sources: seqs, deleted, restated: alone, index, self });
+  const positions = positionsOf({ sources: seqs, deleted, restated: alone, index, self, resting });
   const listed = new Set(positions.map((p) => `${p.seq} ${p.path}`));
   const others = await otherItemsTouched(tx, positions, new Set(rows.map((r) => r.id)));
   if (others.length > 0) {
