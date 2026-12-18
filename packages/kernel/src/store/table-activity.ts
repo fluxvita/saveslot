@@ -78,12 +78,22 @@ async function switchTables(tx: ReadTx, ev: ActivityEvent): Promise<TableActivit
     typeof t["from_version"] === "number"
       ? await compiledOf(tx, ev.slot, t["from_version"])
       : undefined;
-  const physical = (c: CompiledSchema | undefined) =>
+  // A table's definition as compared: a version that leaves out `physical.since` means its own
+  // number there (a slot's first version writes none), so a table kept as it was compares equal.
+  const physical = (c: CompiledSchema | undefined, sv: number) =>
     new Map(
-      (c?.tables ?? []).filter(hasPhysicalTable).map((x): [string, CompiledTable] => [x.id, x]),
+      (c?.tables ?? []).filter(hasPhysicalTable).map((x): [string, CompiledTable] => {
+        const p = (x as unknown as { physical?: Record<string, JsonValue> }).physical;
+        return [
+          x.id,
+          p !== undefined && p["since"] === undefined
+            ? ({ ...x, physical: { ...p, since: sv } } as unknown as CompiledTable)
+            : x,
+        ];
+      }),
     );
-  const now = physical(to);
-  const was = physical(from);
+  const now = physical(to, t["to_version"] as number);
+  const was = physical(from, (t["from_version"] as number | undefined) ?? 0);
   const touch = new Set<string>();
   const drop: string[] = [];
   for (const [id, x] of now) {

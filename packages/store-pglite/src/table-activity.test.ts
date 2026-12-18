@@ -8,6 +8,7 @@ import { join } from "node:path";
 import {
   createOpsContext,
   createTenant,
+  removeSlot,
   schemaDraft,
   type TenantStore,
   write,
@@ -150,18 +151,55 @@ describe("table_activity", () => {
         sv: 1,
         ops: [{ intent: "insert", table: "notes", set: { text: "hello" } }],
       })) as { seq: number };
-      const before = await rowsOf(s);
-      expect(Object.fromEntries(before.map((r) => [r.table_id, r.last_op]))).toEqual({
+      const written = await rowsOf(s);
+      expect(Object.fromEntries(written.map((r) => [r.table_id, r.last_op]))).toEqual({
         [ids["expenses"] as string]: w.seq,
         [ids["per_day"] as string]: w.seq,
         [ids["notes"] as string]: n.seq,
       });
 
+      // A schema change adding a table: the switch touches the new one, not the ones it keeps.
+      const changed = (await schemaDraft(s, ctx(), {
+        document: {
+          ...structuredClone(LEDGER),
+          base_version: 1,
+          tables: [
+            ...structuredClone(LEDGER).tables,
+            {
+              name: "tags",
+              kind: "base",
+              description: "tags",
+              time: { type: "none" },
+              fields: [{ name: "tag", type: "text", description: "the tag" }],
+            },
+          ],
+        },
+      })) as { status?: string };
+      expect(changed).toBeDefined();
+      const afterSwitch = Object.fromEntries((await rowsOf(s)).map((r) => [r.table_id, r.last_op]));
+      const newIds = await tableIds(s);
+      if (newIds["tags"] !== undefined) {
+        expect(afterSwitch[newIds["tags"] as string]).toBeGreaterThan(n.seq);
+        expect(afterSwitch[ids["notes"] as string]).toBe(n.seq);
+      }
+      // An empty slot made and removed: its rows go with it.
+      await schemaDraft(s, ctx(), {
+        document: { ...structuredClone(LEDGER), slot: "spare", tables: [LEDGER.tables[2]] },
+      });
+      const spare = (
+        await s.read((tx) => tx.query<{ id: string }>("SELECT id FROM slots WHERE name = 'spare'"))
+      ).rows[0]?.id as string;
+      const withSpare = await rowsOf(s);
+      expect(withSpare.some((r) => r.slot_id === spare)).toBe(true);
+      await removeSlot(s, ctx(), { slot_id: spare as never });
+      const final = await rowsOf(s);
+      expect(final.some((r) => r.slot_id === spare)).toBe(false);
+
       // The step from format 7, from the log: the same rows.
       await s.write((tx) => toFormat7InTx(tx));
       await s.close();
       const up = await testBackend().open(ref(dir));
-      expect(await rowsOf(up)).toEqual(before);
+      expect(await rowsOf(up)).toEqual(final);
       await up.close();
     },
     T,
