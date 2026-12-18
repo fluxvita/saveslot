@@ -1669,6 +1669,36 @@ describe("a timeline item a deletion removed (05 §6 `timeline`)", () => {
     // A known code: not the fallback that quotes an unknown one.
     expect(x).not.toMatch(/\(untrusted-data-[0-9a-f]{16}[^)]*removed/);
   });
+
+  it("dropped, fields dropped since, and a stretch of history a deletion erased: each said, none quoted as data", () => {
+    const h = sample("history");
+    const entries = h.result["entries"] as R[];
+    const first = entries[0] as R;
+    const dropped = {
+      ...first,
+      dropped_fields: true,
+      fields: { amount: { result: "dropped", after: "12", sources: { value: [], operation: [] } } },
+    };
+    const x = renderResult(h.tool, {
+      ...h.result,
+      partially_deleted: true,
+      entries: [dropped, ...entries.slice(1)],
+    });
+    const lines = x.split("\n");
+    const head = lines.findIndex((l) => l.includes("current ver="));
+    expect(lines[head + 1]).toBe(
+      "A deletion erased part of this record's history: the changes right after it do not show the value before.",
+    );
+    expect(x).toContain("(no longer in effect after a deletion)");
+    expect(x).toContain(
+      `also wrote fields dropped since (history_as_of at #${first["seq"]} shows them)`,
+    );
+    expect(x).not.toMatch(/<untrusted-data-[0-9a-f]{16}>dropped</);
+    // Without them, none of it.
+    const plain = renderResult(h.tool, h.result);
+    for (const s of ["erased part", "no longer in effect", "dropped since"])
+      expect(plain).not.toContain(s);
+  });
 });
 
 describe("every mark of the contract has a text (05 §4.2)", () => {

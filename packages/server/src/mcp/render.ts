@@ -40,6 +40,7 @@ import {
   SQL_REASONS,
   SUPERSEDED_REASONS,
   TIME_DEPENDENCIES,
+  type TimelineResultCode,
   VALIDATION_DETAIL_CODES,
   VERSION_INTENTS,
   type Warning,
@@ -1510,13 +1511,15 @@ function lookup(r: R, now: Date): Line[] | Table {
 /** A version's intent (04-contract-types §5.1 `VersionIntent`). */
 const INTENTS: ReadonlySet<string> = new Set<string>(VERSION_INTENTS);
 
-const RESULT = textsBy<FieldResultCode | "removed">({
+const RESULT = textsBy<FieldResultCode | TimelineResultCode>({
   applied: () => t``,
   candidate: () => t` (candidate, not in effect)`,
   awaiting: () => t` (awaiting confirmation, not in effect)`,
   corroborated: () => t` (unchanged; added as evidence)`,
   noop: () => t` (unchanged)`,
   removed: () => t` (removed by a deletion)`,
+  // No longer a contribution after a deletion's replay (04-contract-types §5.1 `TimelineResultCode`).
+  dropped: () => t` (no longer in effect after a deletion)`,
 });
 const resultOf = (x: unknown): Part[] =>
   said(RESULT, x ?? "applied") ?? t` (${untrusted(String(x))})`;
@@ -1586,6 +1589,13 @@ function history(r: R, now: Date): Line[] {
   const entries = arr(r["entries"]);
   const out: Line[] = [
     t`${targetOf(r["target"])} · current ver=${idOf(r["ver"])} · ${ofTotal(entries.length, r["total"])} changes`,
+    // A stretch of record time an executed deletion erased (04-contract-types `TimelineResult`):
+    // the changes right after it give no before; not "no value then".
+    ...(r["partially_deleted"] === true
+      ? [
+          t`A deletion erased part of this record's history: the changes right after it do not show the value before.`,
+        ]
+      : []),
   ];
   for (const e of entries) {
     const x = obj(e);
@@ -1613,8 +1623,13 @@ function history(r: R, now: Date): Line[] {
         : premises.length === 0
           ? t`premises cleared`
           : t`premises restated`;
+    // Fields dropped since are not in `fields` (04-contract-types `TimelineEntry.dropped_fields`).
+    const dropped =
+      x["dropped_fields"] === true
+        ? t`; also wrote fields dropped since (history_as_of at ${op(x["seq"])} shows them)`
+        : [];
     out.push(
-      t`${op(x["seq"])} ${inZone(x["recorded_at"], r["timezone"])} ${intentOf(x)}${period}  ${actorOf(x["actor"])}  ${fields.length > 0 ? join(fields, t`; `) : none}`,
+      t`${op(x["seq"])} ${inZone(x["recorded_at"], r["timezone"])} ${intentOf(x)}${period}  ${actorOf(x["actor"])}  ${fields.length > 0 ? join(fields, t`; `) : none}${dropped}`,
     );
     out.push(...timelinePremiseLines(premises ?? []));
   }
