@@ -645,7 +645,9 @@ async function removalEntriesResting(
  * restates that item, so it lists such a block by its `deps`. The records as written are the state
  * these blocks were worked out on: a row written after a deletion touched it, or touched by a
  * deletion carried out, is refused before this runs (`ops_after_deletion`,
- * `executed_deletion_on_row`).
+ * `executed_deletion_on_row`). Cost: nothing on a row with no revert record; otherwise one read of
+ * those events' `span/*` blocks by their `seq`, and steps 1 to 3 of the revert worked out once per
+ * write-back on the row's state, as the replay already does for each of them.
  */
 async function writeBacksResting(
   tx: ReadTx,
@@ -688,7 +690,9 @@ async function writeBacksResting(
   const state = stateFromRecord(shape, records);
   const out: BlockAddress[] = [];
   for (const { o, entries } of reverts)
-    for (const x of state.items.filter((y) => y.event === o.event)) {
+    for (const x of state.items.filter(
+      (y) => y.event === o.event && y.op === o.op && y.index === o.index,
+    )) {
       const path = `span/${x.target}/${x.k}`;
       if (!present.has(`${o.event} ${path}`)) continue;
       if (writeBackRegistrars(state, o, entries, x.target, x.valid).some(away))

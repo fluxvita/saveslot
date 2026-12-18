@@ -14,6 +14,7 @@ import {
   pending,
   policySet,
   previewDeletion,
+  query,
   reconcileLog,
   resolve,
   schemaDraft,
@@ -1279,7 +1280,405 @@ for (const old of formats)
         const { d } = await deleteListing("src-t");
         await execute(d);
         expect(await holding()).toEqual([]);
+        expect(await holdingDate("2026-10-15")).toEqual([]);
         await replaysTheSame();
       },
       T,
     );
+
+// Revert write-backs past the undo (#1171): a confirmation's and a merge-base revert's, the
+// interval filter on registrations, and a write-back a pending deletion of an earlier version
+// restated. H4's history, extended.
+const eventOf = async (op: number) =>
+  Number(
+    (await q("SELECT seq FROM log_events WHERE type = 'write.base' AND op = $1", [op]))[0].seq,
+  );
+const positions = async () => {
+  const r = await q(
+    "SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq WHERE e.type = 'deletion.confirmed' AND c.path = 'positions' ORDER BY c.seq DESC LIMIT 1",
+  );
+  return (JSON.parse(r[0]?.body ?? "[]") as Any[]).map((x) => `${x.seq} ${x.path}`);
+};
+const confirmOnly = async (text: string) => {
+  const pv: Any = await previewDeletion(s.store, { sources: [await src(text)] });
+  const d: Any = await confirmDeletion(s.store, anchor, ctx(), {
+    binding: pv.binding,
+    handle: `dc_${++h}`,
+  });
+  return { d, pos: await positions() };
+};
+const holdingDate = (date: string) =>
+  q(
+    `SELECT c.seq, c.path FROM log_content c JOIN log_events e ON e.seq = c.seq
+     WHERE c.removed_by IS NULL AND c.body LIKE $1
+       AND e.type NOT IN ('deletion.confirmed', 'deletion.executed')`,
+    [`%${date}%`],
+  ).then((r) => r.map((x) => `${Number(x.seq)} ${x.path}`));
+const spansOf = async (ev: number) =>
+  (
+    await q(
+      "SELECT c.path, c.body, c.removed_by FROM log_content c WHERE c.seq = $1 AND c.path LIKE 'span/%' ORDER BY c.path",
+      [ev],
+    )
+  ).map((x) => `${x.path} ${x.body} ${x.removed_by ?? ""}`);
+
+/** H4's history up to the undo of g; `extra` runs between. */
+async function h4(old: boolean, opts: { uug?: boolean; notesE?: boolean } = {}) {
+  await base(["title", "notes"]);
+  removalOwnDepsOnlyForTests(old);
+  writeBackRegistrarsOffForTests(old);
+  const a = await w(
+    A,
+    {
+      intent: "insert",
+      table: "plans",
+      valid_from: "2026-09-01",
+      valid_to: OPEN,
+      set: { title: "aval" },
+    },
+    "src-a",
+  );
+  const on = { table: "plans", entity: a.ops[0].target.entity };
+  const b = await w(
+    B,
+    {
+      intent: "update",
+      ...on,
+      ver: a.ops[0].ver,
+      valid_from: "2026-10-01",
+      valid_to: OPEN,
+      set: { title: "bval" },
+    },
+    "src-b",
+  );
+  const g = await wn(
+    USER,
+    [
+      {
+        intent: "revoke",
+        ...on,
+        ver: b.ops[0].ver,
+        valid_from: "2026-10-10",
+        valid_to: "2026-10-20",
+      },
+    ],
+    "src-g",
+  );
+  const c = await wn(
+    C,
+    [
+      {
+        intent: "update",
+        ...on,
+        ver: g.ops[0].ver,
+        valid_from: "2026-10-12",
+        valid_to: "2026-10-15",
+        set: { notes: "cnote" },
+      },
+    ],
+    "src-t",
+  );
+  let ver = c.ops[0].ver;
+  if (opts.notesE) {
+    const e = await wn(
+      C,
+      [
+        {
+          intent: "update",
+          ...on,
+          ver,
+          valid_from: "2026-11-01",
+          valid_to: "2026-11-05",
+          set: { notes: "enote" },
+        },
+      ],
+      "src-e",
+    );
+    ver = e.ops[0].ver;
+  }
+  const ug = await wn(USER, [{ ...on, ver, revert: { undo: g.seq } }], "src-ug");
+  ver = ug.ops[0].ver;
+  let uug: Any;
+  if (opts.uug) {
+    uug = await wn(USER, [{ ...on, ver, revert: { undo: ug.seq } }], "src-uug");
+    ver = uug.ops[0].ver;
+  }
+  return { a, b, g, c, ug, uug, on, ver };
+}
+const done = () => {
+  removalOwnDepsOnlyForTests(false);
+  writeBackRegistrarsOffForTests(false);
+};
+
+// 1. Confirming the undo: the confirmation's own write-back.
+for (const old of formats)
+  it(
+    `R1, ${fmt(old)}: the write-back of an undo's confirmation names the write-backs that bound a covering revoke`,
+    async () => {
+      const { b, on, ver } = await h4(old);
+      const u = await wn(A, [{ ...on, ver, revert: { undo: b.seq } }], "src-u");
+      const id = item(u) as string;
+      expect(id).toBeDefined();
+      const det: Any = await pending(s.store, ctx(), { id } as never);
+      await resolve(
+        s.store,
+        ctx(USER),
+        { id, decision: "confirm", item_ver: det.item_ver } as never,
+        { anchor } as never,
+      );
+      done();
+      const before = await holdingDate("2026-10-12");
+      expect(before.length).toBeGreaterThan(0);
+      const { d } = await confirmOnly("src-t");
+      await execute(d);
+      expect(await holdingDate("2026-10-12")).toEqual([]);
+      expect(await holdingDate("2026-10-15")).toEqual([]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+// 3. take_previous over the H4 shape: D writes title having seen A's version.
+for (const old of formats)
+  it(
+    `R3, ${fmt(old)}: so does the write-back of taking the previous value`,
+    async () => {
+      const { a, on } = await h4(old);
+      const dd = await wn(
+        C,
+        [
+          {
+            intent: "update",
+            ...on,
+            ver: a.ops[0].ver,
+            valid_from: "2026-10-01",
+            valid_to: OPEN,
+            set: { title: "dval" },
+          },
+        ],
+        "src-d",
+      );
+      const id = item(dd) as string;
+      expect(id).toBeDefined();
+      const det: Any = await pending(s.store, ctx(), { id } as never);
+      await resolve(
+        s.store,
+        ctx(USER),
+        { id, decision: "take_previous", item_ver: det.item_ver } as never,
+        { anchor } as never,
+      );
+      done();
+      const { d } = await confirmOnly("src-t");
+      await execute(d);
+      expect(await holdingDate("2026-10-12")).toEqual([]);
+      expect(await holdingDate("2026-10-15")).toEqual([]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+// 6. The interval filter: an earlier title write F on [10-01, 10-05) splits u's write-back; its
+// first item [10-01, 10-05) meets no registration of g and must not be listed by deleting C.
+for (const old of formats)
+  it(
+    `R6, ${fmt(old)}: a write-back stretch no registration meets is not listed`,
+    async () => {
+      await base(["title", "notes"]);
+      removalOwnDepsOnlyForTests(old);
+      writeBackRegistrarsOffForTests(old);
+      const a = await w(
+        A,
+        {
+          intent: "insert",
+          table: "plans",
+          valid_from: "2026-09-01",
+          valid_to: OPEN,
+          set: { title: "aval" },
+        },
+        "src-a",
+      );
+      const on = { table: "plans", entity: a.ops[0].target.entity };
+      const f = await w(
+        B,
+        {
+          intent: "update",
+          ...on,
+          ver: a.ops[0].ver,
+          valid_from: "2026-10-05",
+          valid_to: OPEN,
+          set: { title: "b0val" },
+        },
+        "src-f",
+      );
+      const b = await w(
+        USER,
+        {
+          intent: "update",
+          ...on,
+          ver: f.ops[0].ver,
+          valid_from: "2026-10-01",
+          valid_to: OPEN,
+          set: { title: "bval" },
+        },
+        "src-b",
+      );
+      let bconf: Any;
+      {
+        const bid = item(b) as string;
+        const det: Any = await pending(s.store, ctx(), { id: bid } as never);
+        bconf = await resolve(
+          s.store,
+          ctx(USER),
+          { id: bid, decision: "confirm", item_ver: det.item_ver } as never,
+          { anchor } as never,
+        );
+      }
+      const curVer = async (): Promise<string> => {
+        const r: Any = await query(s.store, ctx(), {
+          table: "plans",
+          include_revoked: true,
+        } as never);
+        return (r.rows as Any[]).find((x) => JSON.stringify(x).includes(on.entity))?.ver as string;
+      };
+      const g = await wn(
+        USER,
+        [
+          {
+            intent: "revoke",
+            ...on,
+            ver: await curVer(),
+            valid_from: "2026-10-10",
+            valid_to: "2026-10-20",
+          },
+        ],
+        "src-g",
+      );
+      const c = await wn(
+        C,
+        [
+          {
+            intent: "update",
+            ...on,
+            ver: g.ops[0].ver,
+            valid_from: "2026-10-12",
+            valid_to: "2026-10-15",
+            set: { notes: "cnote" },
+          },
+        ],
+        "src-t",
+      );
+      const ug = await wn(USER, [{ ...on, ver: c.ops[0].ver, revert: { undo: g.seq } }], "src-ug");
+      const u = await wn(
+        A,
+        [{ ...on, ver: ug.ops[0].ver, revert: { undo: bconf.write.seq } }],
+        "src-u",
+      );
+      done();
+      const uE = await eventOf(u.seq);
+      const { d, pos } = await confirmOnly("src-t");
+      const mine = pos.filter((p) => p.startsWith(`${uE} span/`));
+      expect(mine.length).toBeGreaterThan(0);
+      const firstPath = (await spansOf(uE))
+        .find((x) => x.includes('"from":"2026-10-01","to":"2026-10-05"'))
+        ?.split(" ")[0];
+      expect(firstPath).toBeDefined();
+      expect(mine).not.toContain(`${uE} ${firstPath}`);
+      await execute(d);
+      expect(await holdingDate("2026-10-12")).toEqual([]);
+      expect(await holdingDate("2026-10-15")).toEqual([]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+// 7. A deletion confirmed before 0.5.1, still pending, restated u's write-back (old deps); after the
+// upgrade C's deletion must still clear that restated block.
+it(
+  "R7: a write-back an earlier version's pending deletion restated is cleared by a later deletion",
+  async () => {
+    await base(["title", "notes"]);
+    removalOwnDepsOnlyForTests(true);
+    writeBackRegistrarsOffForTests(true);
+    const a = await w(
+      A,
+      {
+        intent: "insert",
+        table: "plans",
+        valid_from: "2026-09-01",
+        valid_to: OPEN,
+        set: { title: "aval" },
+      },
+      "src-a",
+    );
+    const on = { table: "plans", entity: a.ops[0].target.entity };
+    const a1 = await w(
+      A,
+      {
+        intent: "update",
+        ...on,
+        ver: a.ops[0].ver,
+        valid_from: "2026-09-15",
+        valid_to: OPEN,
+        set: { title: "a1val" },
+      },
+      "src-a1",
+    );
+    const b = await w(
+      B,
+      {
+        intent: "update",
+        ...on,
+        ver: a1.ops[0].ver,
+        valid_from: "2026-10-01",
+        valid_to: OPEN,
+        set: { title: "bval" },
+      },
+      "src-b",
+    );
+    const g = await wn(
+      USER,
+      [
+        {
+          intent: "revoke",
+          ...on,
+          ver: b.ops[0].ver,
+          valid_from: "2026-10-10",
+          valid_to: "2026-10-20",
+        },
+      ],
+      "src-g",
+    );
+    const c = await wn(
+      C,
+      [
+        {
+          intent: "update",
+          ...on,
+          ver: g.ops[0].ver,
+          valid_from: "2026-10-12",
+          valid_to: "2026-10-15",
+          set: { notes: "cnote" },
+        },
+      ],
+      "src-t",
+    );
+    const ug = await wn(USER, [{ ...on, ver: c.ops[0].ver, revert: { undo: g.seq } }], "src-ug");
+    const u = await wn(A, [{ ...on, ver: ug.ops[0].ver, revert: { undo: b.seq } }], "src-u");
+    expect(item(u)).toBeDefined();
+    const first = await confirmOnly("src-a1");
+    done();
+    const rs = () =>
+      q(
+        "SELECT c.seq, c.path, c.body FROM log_content c JOIN log_events e ON e.seq = c.seq WHERE e.type = 'deletion.confirmed' AND c.path LIKE 'restated/%' AND c.removed_by IS NULL",
+      ).then((r) => r.map((x) => `${Number(x.seq)} ${x.path} ${String(x.body).slice(0, 400)}`));
+    const second = await confirmOnly("src-t");
+    await execute(first.d);
+    await execute(second.d);
+    const left = (await rs()).filter((x) => x.includes("2026-10-12"));
+    expect(left).toEqual([]);
+    expect(await holdingDate("2026-10-12")).toEqual([]);
+    expect(await holdingDate("2026-10-15")).toEqual([]);
+    await replaysTheSame();
+  },
+  T,
+);
