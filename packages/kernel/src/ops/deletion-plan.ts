@@ -508,19 +508,24 @@ async function crossesRebuild(
 }
 
 /**
- * Compatibility with logs written before 0.5.0 (#1119): the `impact/<k>` entries of what a revoke
- * or an undo would remove (`overwritten_segment`) named only the stretch's writer in `deps`, not the
- * contributions that cut the stretch or the revoke or undo whose range ends it (09 §5.8). Such an
- * entry (one dep, on this row) is listed when an item this deletion takes away or restates on its
- * own, of the entry's operation or earlier, on its field, on existence or on a field defining "has a
- * value" (on any field for a gap, which was written piece by piece), has one of the entry's ends as
- * an end of its interval, whatever its status. An item's `scope_valid` named the proposal's and the
- * revert entries' items, not the contributions that stop the write-backs: it is listed when an item
- * in effect that this deletion takes away or restates has an end of one of its spans as an end. By item, as
- * rule 1 lists a block by its `deps`, never by comparing text, and from the records alone, not the
- * state with the other pending deletions (each deletion lists its own blocks in full). An entry
- * this version writes names them in `deps` itself; one that has a single dep goes through the same
- * test, which lists it only where such an item bounds it.
+ * Compatibility with logs written before 0.5.0 (#1119). Two blocks named in `deps` only the items
+ * their content is about, not what cut their ends (09 §5.8):
+ *
+ * - an `impact/<k>` entry of what a revoke or an undo would remove (`overwritten_segment`), with the
+ *   stretch's writer as its one dep;
+ * - an undo proposal's `scope_valid`, naming the proposal and the revert entries, whose spans stop
+ *   where a later write takes over.
+ *
+ * Each end is classified by where it comes from, as this version writes it (`withEnds`,
+ * `scopeCutters`), never by a date that happens to match: an end of a dep item's own interval comes
+ * from that item; an entry's end on the edge of the range the revoke or undo takes away (its own
+ * items, the `origin_event` of the item) from them; any other end was cut, by the `givers` of that
+ * point as of the end of the block's operation (on the entry's field, or the item's fields as its
+ * `current/<k>` entries name them; an undo's gap, written piece by piece, by any item seen then
+ * bounding it). The block is listed when one of these is an item this deletion takes away or
+ * restates on its own. From the records alone, not the state with the other pending deletions
+ * (each deletion lists its own blocks in full). On this version's blocks it lists what their deps
+ * already name.
  */
 async function removalEntriesResting(
   tx: ReadTx,
@@ -530,8 +535,25 @@ async function removalEntriesResting(
   deleted: ReadonlySet<string>,
   restatedAlone: readonly Restatement[],
 ): Promise<BlockAddress[]> {
-  const r = await tx.query<{ seq: unknown; path: string; body: string; op: unknown }>(
-    `SELECT c.seq, c.path, c.body, e.op FROM log_content c JOIN log_events e ON e.seq = c.seq
+  const r = await tx.query<{
+    seq: unknown;
+    path: string;
+    body: string;
+    op: unknown;
+    origin: unknown;
+    fields: string[] | null;
+    deps: { e: number; f: string; k: number }[];
+  }>(
+    `SELECT c.seq, c.path, c.body, e.op,
+       (SELECT o.target_event FROM log_events o JOIN log_content oc ON oc.seq = o.seq AND oc.path = 'target'
+        WHERE o.type = 'item.created'
+          AND (oc.body::jsonb ->> 'item') = (t.body::jsonb ->> 'item') LIMIT 1) AS origin,
+       (SELECT array_agg(DISTINCT cur.body::jsonb ->> 'field') FROM log_content cur
+        WHERE cur.seq = c.seq AND cur.path ~ '^current/[0-9]+$' AND cur.body IS NOT NULL) AS fields,
+       (SELECT json_agg(json_build_object('e', d.dep_event, 'f', d.dep_field, 'k', d.dep_k))
+        FROM block_deps d WHERE d.seq = c.seq AND d.path = c.path) AS deps
+     FROM log_content c JOIN log_events e ON e.seq = c.seq
+       JOIN log_content t ON t.seq = c.seq AND t.path = 'target'
      WHERE c.body IS NOT NULL AND c.removed_by IS NULL
        AND (c.path = 'scope_valid'
             OR (c.path ~ '^impact/[0-9]+$'
@@ -545,13 +567,14 @@ async function removalEntriesResting(
   const restated = new Set(
     restatedAlone.map((x) => `${x.item.event}/${x.item.target}/${x.item.k}`),
   );
-  const defining = new Set<string>(shape.valued.length > 0 ? shape.valued : shape.fields);
-  // The items taken away or restated, with the operation that wrote them.
-  const away = stateFromRecord(shape, records).items.filter(
-    (x) =>
-      deleted.has(contributionKey(x.event, x.target)) ||
-      restated.has(`${x.event}/${x.target}/${x.k}`),
-  );
+  const away = (g: { event: number; target: string; k: number }) =>
+    deleted.has(contributionKey(g.event, g.target as never)) ||
+    restated.has(`${g.event}/${g.target}/${g.k}`);
+  const state = stateFromRecord(shape, records);
+  const endsOf = (vs: readonly { from?: string | null; to?: string | null }[]) =>
+    vs.flatMap((v) => [v.from, v.to]).filter((p): p is string => typeof p === "string");
+  const itemEnds = (pick: (y: (typeof state.items)[number]) => boolean) =>
+    new Set(endsOf(state.items.filter(pick).flatMap((y) => y.valid as never)));
   const out: BlockAddress[] = [];
   for (const x of r.rows) {
     const b = JSON.parse(x.body) as {
@@ -561,35 +584,36 @@ async function removalEntriesResting(
       valid?: { from?: string | null; to?: string | null };
       spans?: { from?: string | null; to?: string | null }[];
     };
-    const op = Number(x.op);
-    const bounding = (y: (typeof away)[number], ends: readonly string[]) =>
-      y.op <= op &&
-      (y.valid as readonly { from: string | null; to: string | null }[]).some((v) =>
-        ends.some((p) => v.from === p || v.to === p),
-      );
+    const at = { upTo: Number(x.op) as OpNumber };
+    const deps = new Set((x.deps ?? []).map((d) => `${d.e}/${d.f}/${d.k}`));
+    const own = itemEnds((y) => deps.has(`${y.event}/${y.target}/${y.k}`));
+    let from: { event: number; target: string; k: number }[];
     if (x.path === "scope_valid") {
-      // An item's range: the write-backs or candidates it covers, cut where a contribution in
-      // effect stops them. Only such contributions count, as this version's deps name them.
-      const ends = (b.spans ?? []).flatMap((v) =>
-        [v.from, v.to].filter((p): p is string => typeof p === "string"),
-      );
-      if (away.some((y) => effective(y.status) && bounding(y, ends)))
-        out.push({ seq: Number(x.seq) as Seq, path: x.path });
-      continue;
+      const fs = x.fields ?? [];
+      const on: (FieldId | "any")[] =
+        fs.length === 0 || fs.includes("existence") ? ["any"] : (fs as FieldId[]);
+      from = endsOf(b.spans ?? [])
+        .filter((p) => !own.has(p))
+        .flatMap((p) => on.flatMap((f) => state.givers(p as BizPoint, f, at)));
+    } else {
+      if (b.kind !== "overwritten_segment" || b.valid === undefined) continue;
+      if (b.field === undefined || b.field === "existence") continue;
+      const field = b.field as FieldId;
+      const origin = x.origin === null ? undefined : Number(x.origin);
+      const remover = state.items.filter((y) => y.event === origin);
+      const edge = new Set(endsOf(remover.flatMap((y) => y.valid as never)));
+      from = endsOf([b.valid])
+        .filter((p) => !own.has(p))
+        .flatMap((p) => {
+          if (edge.has(p)) return remover;
+          if (b.gap === true)
+            return state.items.filter(
+              (y) => state.sees(y, at) && endsOf(y.valid as never).includes(p),
+            );
+          return state.givers(p as BizPoint, field, at);
+        });
     }
-    if (b.kind !== "overwritten_segment" || b.valid === undefined) continue;
-    if (b.field === undefined || b.field === "existence") continue;
-    const ends = [b.valid.from, b.valid.to].filter((p): p is string => typeof p === "string");
-    const bounds = away.some(
-      (y) =>
-        // A gap was written piece by piece, cut where any field's item ends.
-        (b.gap === true ||
-          y.target === b.field ||
-          y.target === "existence" ||
-          defining.has(y.target)) &&
-        bounding(y, ends),
-    );
-    if (bounds) out.push({ seq: Number(x.seq) as Seq, path: x.path });
+    if (from.some(away)) out.push({ seq: Number(x.seq) as Seq, path: x.path });
   }
   return out;
 }

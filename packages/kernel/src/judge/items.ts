@@ -81,6 +81,32 @@ export function cutters(state: RowState, f: FieldId | "any", v: Interval, at: Li
 }
 
 /**
+ * The contributions that cut a revert's write-backs where they stop (09 §5.8): at each end of
+ * `valid` that is not an end of `own`'s intervals (the proposal's and the revert entries' items),
+ * the `givers` of that point on each of the unit's fields.
+ */
+export function scopeCutters(
+  state: RowState,
+  unit: Unit,
+  valid: IntervalSet,
+  own: readonly ItemRef[],
+  at: Limit,
+): ItemRef[] {
+  const keys = new Set(own.map(refKey));
+  const ownEnds = state.items
+    .filter((x) => keys.has(refKey(refOf(x))))
+    .flatMap((x) => (x.valid as IntervalSet).flatMap((v) => [v.from, v.to]));
+  const on: (FieldId | "any")[] = unit === "existence" ? ["any"] : [...unit.fields];
+  return uniq(
+    valid
+      .flatMap((v) => [v.from, v.to])
+      .flatMap((p) =>
+        p === null || ownEnds.includes(p) ? [] : on.flatMap((f) => state.givers(p, f, at)),
+      ),
+  );
+}
+
+/**
  * The unit's stretches on `scope` (WHOLE on event and timeless tables) as of `at`, each with the
  * contributions its value and ends come from. `scopeDeps`: what gives the scope's own ends (the
  * candidates or proposal), counted where a stretch ends at the scope's edge.
@@ -193,6 +219,7 @@ export function revertScope(
   j: Judgement,
   proposal: readonly ItemRef[],
   at?: Limit,
+  unit: Unit = "existence",
 ): { readonly valid: IntervalSet; readonly deps: ItemRef[] } {
   const r = j.record;
   const entries = r.kind === "confirm" ? (r.revert?.entries ?? []) : [];
@@ -202,7 +229,7 @@ export function revertScope(
     .map(refOf);
   const valid = canonical(items.flatMap((x) => x.valid));
   // The contributions that cut the write-backs where they stop: their segments' ends (09 §5.8).
-  const cut = at === undefined ? [] : valid.flatMap((v) => cutters(state, "any", v, at));
+  const cut = at === undefined ? [] : scopeCutters(state, unit, valid, [...proposal, ...taken], at);
   return { valid, deps: uniq([...proposal, ...taken, ...cut]) };
 }
 

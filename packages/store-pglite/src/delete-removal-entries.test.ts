@@ -40,7 +40,10 @@ const PLANS = {
   kind: "base",
   description: "a plan over time",
   time: { type: "state", granularity: "date" },
-  fields: [{ name: "title", type: "text", required: true, description: "what" }],
+  fields: [
+    { name: "title", type: "text", required: true, description: "what" },
+    { name: "note", type: "text", description: "an aside" },
+  ],
 };
 
 let s: ReusableStore;
@@ -460,3 +463,99 @@ for (const old of [false, true]) {
     T,
   );
 }
+
+/** The `seq path` of every unremoved block at `path` (a pattern). */
+const blocksAt = (pattern: string) =>
+  s.store.read(async (tx) =>
+    (
+      await tx.query("SELECT seq, path FROM log_content WHERE removed_by IS NULL AND path ~ $1", [
+        pattern,
+      ])
+    ).rows.map((x: Any) => `${Number(x["seq"])} ${x["path"]}`),
+  );
+/** The row's entity and its current version, as the last write gave them. */
+const entityNow = () =>
+  s.store.read(async (tx) => {
+    const r = await tx.query(
+      "SELECT target_row FROM log_events WHERE type = 'write.base' ORDER BY seq DESC LIMIT 1",
+    );
+    return String((r.rows[0] as Any)?.["target_row"]);
+  });
+
+for (const remover of ["revoke", "undo"] as const)
+  for (const old of [false, true])
+    it(
+      `${remover}, ${old ? "earlier-version" : "this version's"} entries: deleting a candidate next to the range, its end on an entry's end, does not list them`,
+      async () => {
+        await history(remover, old);
+        const entity = await entityNow();
+        // D, not having seen anything since A's insert, writes next to the item's range: a candidate.
+        const first = await s.store.read(async (tx) =>
+          (
+            await tx.query(
+              "SELECT body FROM log_content c JOIN log_events e ON e.seq = c.seq WHERE e.type = 'write.base' AND c.path = 'target' ORDER BY c.seq LIMIT 1",
+            )
+          ).rows.map((x: Any) => JSON.parse(x["body"])),
+        );
+        const d = await w(
+          C,
+          [
+            {
+              intent: "update",
+              table: "plans",
+              entity,
+              ver: first[0]?.ver,
+              // Outside the range the item covers, its end on one of the entries' ends.
+              ...(remover === "revoke"
+                ? { valid_from: "2026-11-01", valid_to: "2026-11-05" }
+                : { valid_from: "2026-09-20", valid_to: "2026-10-01" }),
+              set: { title: "dval" },
+            },
+          ],
+          "D, an older view",
+        );
+        expect(d.ops[0]?.fields?.title?.result ?? d.ops[0]?.result).not.toBe("applied");
+        const impacts = await blocksAt("^impact/[0-9]+$");
+        expect(impacts.length).toBeGreaterThan(0);
+        const del = await deleteAndListed("D, an older view");
+        expect(del.positions.filter((p) => impacts.includes(p))).toEqual([]);
+      },
+      T,
+    );
+
+for (const old of [false, true])
+  it(
+    `undo, ${old ? "earlier-version" : "this version's"} scope: deleting a write on another field that starts on one of its ends does not list it`,
+    async () => {
+      await history("undo", old, true);
+      const entity = await entityNow();
+      const ver = await s.store.read(
+        async (tx) =>
+          (
+            await tx.query(
+              "SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq WHERE e.type = 'write.base' AND c.path = 'target' ORDER BY c.seq DESC LIMIT 1",
+            )
+          ).rows.map((x: Any) => JSON.parse(x["body"]).ver)[0],
+      );
+      await w(
+        C,
+        [
+          {
+            intent: "update",
+            table: "plans",
+            entity,
+            ver,
+            valid_from: "2026-10-20",
+            valid_to: "2026-10-28",
+            set: { note: "nval" },
+          },
+        ],
+        "a note from the twentieth",
+      );
+      const scope = await blocksAt("^scope_valid$");
+      expect(scope.length).toBeGreaterThan(0);
+      const del = await deleteAndListed("a note from the twentieth");
+      expect(del.positions.filter((p) => scope.includes(p))).toEqual([]);
+    },
+    T,
+  );

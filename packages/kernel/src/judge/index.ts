@@ -8,6 +8,7 @@ export {
   proposalImpact,
   reaches,
   revertScope,
+  scopeCutters,
   scopeOf,
   type UnitEntry,
   unitEntries,

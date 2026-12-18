@@ -14,7 +14,7 @@
 
 import type { OpNumber } from "@fluxvita/saveslot-contract-core";
 import { type IntervalSet, WHOLE } from "../time/index.ts";
-import { awaitingImpact, cutters, type ImpactEntry, uniq } from "./items.ts";
+import { awaitingImpact, type ImpactEntry, uniq } from "./items.ts";
 import type { ItemRef, JudgeInput, Judgement, OpRecord } from "./model.ts";
 import { effective, type Item, type Limit, type RowState, refKey, refOf } from "./state.ts";
 
@@ -30,10 +30,11 @@ export function removalOwnDepsOnlyForTests(on: boolean): void {
 export const removalOwnDepsOnlyNow = (): boolean => removalOwnDepsOnly;
 
 /**
- * A removal entry with the contributions its stretch's ends come from added to its deps (09 §5.8:
- * the one that wrote the value, and those that cut the stretch to its present shape), as
- * `unitEntries` gives them: a deletion lists the entry when it takes away one of them (§3.5). An end
- * on the edge of `area`, the range the revoke or undo takes away, comes from `edge`, its items.
+ * A removal entry with the contributions its stretch's ends come from added to its deps (09 §5.8),
+ * by where each end comes from: an end of the stretch writer's own interval comes from it (already
+ * in `deps`); an end on the edge of `area`, the range the revoke or undo takes away, from `edge`, its
+ * items; any other end is where another contribution cut the stretch, and comes from the `givers`
+ * of that point. A deletion lists the entry when it takes away one of them (§3.5).
  */
 function withEnds(
   state: RowState,
@@ -45,12 +46,17 @@ function withEnds(
   if (removalOwnDepsOnly) return e;
   if (e.kind !== "overwritten_segment" || e.valid === undefined || e.field === "existence")
     return e;
-  const v = e.valid;
-  const onEdge = area.some((a) => a.from === v.from || a.to === v.to);
-  return {
-    ...e,
-    deps: uniq([...e.deps, ...cutters(state, e.field, v, at), ...(onEdge ? edge : [])]),
-  };
+  const f = e.field;
+  const own = new Set(e.deps.map(refKey));
+  const ownEnds = state.items
+    .filter((x) => own.has(refKey(refOf(x))))
+    .flatMap((x) => (x.valid as IntervalSet).flatMap((v) => [v.from, v.to]));
+  const from = [e.valid.from, e.valid.to].flatMap((p) => {
+    if (p === null || ownEnds.includes(p)) return [];
+    if (area.some((a) => a.from === p || a.to === p)) return [...edge];
+    return state.givers(p, f, at);
+  });
+  return { ...e, deps: uniq([...e.deps, ...from]) };
 }
 
 /** Adjacent entries of one writer on one field, merged (the stretches a reader sees as one). */

@@ -720,7 +720,13 @@ export function itemContents(state: RowState, t: TrackedItem, at: Limit): ItemCo
   // judge).
   const now = confirmNow(state, t, at.upTo);
   if (now !== undefined) {
-    const revert = revertScope(state, now, t.refs, removalOwnDepsOnlyNow() ? undefined : at);
+    const revert = revertScope(
+      state,
+      now,
+      t.refs,
+      removalOwnDepsOnlyNow() ? undefined : at,
+      t.unit,
+    );
     return {
       ...(state.isState ? { scope: revert } : {}),
       current: unitEntries(state, t.unit, state.isState ? revert.valid : [WHOLE], at, t.refs),
@@ -729,11 +735,7 @@ export function itemContents(state: RowState, t: TrackedItem, at: Limit): ItemCo
     };
   }
   const scope = scopeFor(state, t);
-  // The scope's ends come from its items and the contributions that cut them (09 §5.8).
-  const scopeDeps = removalOwnDepsOnlyNow()
-    ? t.refs
-    : uniqueRefs([...t.refs, ...scope.flatMap((v) => cutters(state, "any", v, at))]);
-  const scopeBlock = state.isState ? { scope: { valid: scope, deps: scopeDeps } } : {};
+  const scopeBlock = state.isState ? { scope: { valid: scope, deps: t.refs } } : {};
   const current = unitEntries(state, t.unit, scope, at, t.refs);
   if (t.type === "conflict") {
     return {

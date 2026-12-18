@@ -9,6 +9,6 @@ Carrying out a deletion no longer leaves the deleted write's dates in an awaitin
 
 The same held for an awaiting undo's range (`scope_valid`) where a later write stopped its write-back.
 
-These entries and ranges now record every contribution their ends come from. A deletion also lists those written by earlier versions (0.4.0 to the 0.5.0 release candidates) when it takes away or restates an item one of their ends comes from.
+These entries and ranges now record every contribution their ends come from. A deletion also lists those written by earlier versions (0.4.0 to the 0.5.0 release candidates) when it takes away or restates the contribution one of their ends came from, worked out from the log, not from dates that match. An undo's gaps are now listed as one stretch where adjacent pieces are, as its values are.
 
 Deletions already carried out are not undone: dates they left in these entries stay in the log. An open item whose entries are judged again after the upgrade may be refreshed once, as its entries now carry more sources.
