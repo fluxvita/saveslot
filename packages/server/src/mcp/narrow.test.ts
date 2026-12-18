@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { ResultKind, ToolName } from "./names.ts";
-import { narrowBy } from "./narrow.ts";
+import { narrowBy, pageNarrowBy } from "./narrow.ts";
 import { renderError, renderStrict } from "./render.ts";
 
 type R = Record<string, unknown>;
@@ -14,9 +14,16 @@ type R = Record<string, unknown>;
 const CASES: readonly [ResultKind, R][] = [
   ["query", {}],
   ["sql", {}],
-  ["history", { mode: "as_of" }],
+  ["history", { mode: "as_of", rows: [{ row: "r_1", values: {}, valid_from: "2026-11-01" }] }],
   ["history", { mode: "changes" }],
-  ["history", {}],
+  [
+    "history",
+    {
+      entries: [
+        { fields: { note: { after: "x", sources: { value: [{ id: "s_1", text: "y" }] } } } },
+      ],
+    },
+  ],
   ["catalog", { level: "schema" }],
   ["catalog", { level: "table" }],
   ["catalog", { level: "list" }],
@@ -29,10 +36,13 @@ const CASES: readonly [ResultKind, R][] = [
 ];
 
 describe("narrow_by in words", () => {
-  it("a refusal for size says every name narrowBy gives, none as stored data", () => {
+  it("a refusal for size says every name narrowBy and pageNarrowBy give, none as stored data", () => {
     for (const [kind, r] of CASES) {
-      for (const page of [false, true]) {
-        const names = narrowBy(kind, r, page);
+      for (const names of [
+        narrowBy(kind, r, false),
+        narrowBy(kind, r, true),
+        pageNarrowBy(kind, r),
+      ]) {
         if (names.length === 0) continue;
         const text = renderError({
           code: "too_large",
@@ -63,10 +73,28 @@ describe("narrow_by in words", () => {
     );
   });
 
-  it("a page of changes names nothing history_changes does not take", () => {
+  it("a page of changes names its span of operations, since and until together (05 §3)", () => {
     const text = page("history-changes-event");
     expect(text).toContain("; next page: cursor=");
+    expect(text).toContain("or narrow the request (a shorter span of operations (since, until))");
     expect(text).not.toContain("fewer fields");
-    expect(text).not.toContain("narrow the request");
+  });
+
+  it("valid_at only where the table takes it: a state table's rows, not an event table's", () => {
+    const asOf = (row: R): string =>
+      pageNarrowBy("history", { mode: "as_of", rows: [{ row: "r_1", values: {}, ...row }] }).join();
+    expect(asOf({ valid_from: "2026-11-01", valid_to: null })).toBe("valid_at");
+    expect(asOf({})).toBe("");
+  });
+
+  it("expand_sources only when the evidence text is there, false being the default", () => {
+    const show = (text?: string): string[] =>
+      pageNarrowBy("history", {
+        mode: "timeline",
+        entries: [{ fields: { note: { after: "x", sources: { value: [{ id: "s_1", text }] } } } }],
+      });
+    expect(show("said so")).toContain("expand_sources");
+    expect(show()).not.toContain("expand_sources");
+    expect(page("history-timeline-state")).not.toContain("expand_sources");
   });
 });

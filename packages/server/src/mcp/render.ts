@@ -45,7 +45,7 @@ import {
 } from "@fluxvita/saveslot-contract";
 import { blockCatalog, CHANNELS_PROVIDER, releasedSkill } from "@fluxvita/saveslot-service";
 import { RESULT_KIND, type ResultKind, type ToolName } from "./names.ts";
-import { narrowBy } from "./narrow.ts";
+import { pageNarrowBy } from "./narrow.ts";
 import { BUDGET, SHORTENED } from "./result-budget.ts";
 import { shownInPart } from "./spec-shown.ts";
 import {
@@ -517,8 +517,7 @@ function pageOf(
 ): Line[] {
   const next = str(r["next_cursor"]);
   if (next === undefined && !isObj(r["truncated"])) return [];
-  // A smaller limit gives a smaller page, not a narrower request.
-  const narrow = narrowParts(narrowBy(kind, r, false).filter((n) => n !== "limit"));
+  const narrow = narrowParts(pageNarrowBy(kind, r));
   return [
     t`Showing ${ofTotal(shown, r["total"])} ${unit()}${cutAt(r)}${next !== undefined ? t`; next page: cursor=${as(next, cursorHandle)}` : []}${narrow.length > 0 ? t`; or narrow the request (${join(narrow, t`, `)})` : []}${latest !== undefined ? latestOf(r, latest) : []}`,
   ];
@@ -4006,12 +4005,18 @@ const NARROW: ReadonlyMap<string, () => Part[]> = new Map([
   ["evaluate", () => t`read it without the evaluation, or add conditions in its queries`],
   ["kind", () => t`one kind of source at a time (kind)`],
   ["from", () => t`a shorter date range (from, to)`],
+  ["since", () => t`a shorter span of operations (since, until)`],
 ]);
 
-/** How to ask for less, each in words; `to` is said with `from`. Unknown names inside the boundary. */
+/**
+ * How to ask for less, each in words; `to` is said with `from`, `until` with `since`. Unknown names
+ * inside the boundary.
+ */
 function narrowParts(names: readonly unknown[]): Part[][] {
   return names
-    .filter((n) => !(n === "to" && names.includes("from")))
+    .filter(
+      (n) => !(n === "to" && names.includes("from")) && !(n === "until" && names.includes("since")),
+    )
     .map((n) => said(NARROW, n) ?? [untrusted(String(n))]);
 }
 
