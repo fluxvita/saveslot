@@ -40,7 +40,8 @@ function columnsOf(block: Obj): Map<string, Set<string>> {
       for (const [k, x] of Object.entries(o)) {
         if ((k === "column" || k.endsWith("_column") || k === "x") && typeof x === "string")
           add(q, x);
-        else if (k === "y" && Array.isArray(x)) for (const c of x) add(q, c);
+        else if (k === "y" && Array.isArray(x))
+          for (const c of x) typeof c === "string" ? add(q, c) : walk(c, q);
         else walk(x, q);
       }
     } else if (typeof v === "string") {
@@ -84,16 +85,17 @@ function hostileBlock(block: Obj, n: number): Obj {
     );
     return `${text(i++)} ${refs.join(" ")}`;
   };
-  return walk(block, "") as Obj;
+  // Every block has a title and a note (both common to all blocks), so each shows user content.
+  return walk({ title: "", note: "", ...block }, "") as Obj;
 }
 
 /** A result's cells: dates for date-like columns, numbers for number-like ones, hostile text else. */
-function rowsFor(columns: readonly string[]): { columns: Obj[]; rows: unknown[][] } {
+function rowsFor(columns: readonly string[], count: number): { columns: Obj[]; rows: unknown[][] } {
   const typeOf = (c: string) =>
     DATE_LIKE.test(c) ? "date" : NUMBER_LIKE.test(c) ? "decimal" : "text";
   return {
     columns: columns.map((c) => ({ name: marked(c), type: typeOf(c) })),
-    rows: [0, 1, 2].map((r) =>
+    rows: Array.from({ length: count }, (_, r) => r).map((r) =>
       columns.map((c) =>
         typeOf(c) === "date"
           ? `2026-12-${String(10 + r).padStart(2, "0")}`
@@ -105,18 +107,45 @@ function rowsFor(columns: readonly string[]): { columns: Obj[]; rows: unknown[][
   };
 }
 
-/** One Spec with every block type of the catalog, and its evaluation, hostile throughout. */
+/** The chart kinds ECharts draws (hbar is drawn in the DOM). */
+export const ECHARTS_KINDS = ["line", "area", "bar", "stacked_bar", "donut", "scatter"] as const;
+
+/** One chart block a kind besides the catalog's line, over a category column (hostile labels) or numbers for scatter. */
+function chartBlocks(): Obj[] {
+  return [...ECHARTS_KINDS.filter((k) => k !== "line"), "hbar"].map((kind) => ({
+    id: `chart_${kind}`,
+    type: "chart",
+    title: kind,
+    query: kind === "scatter" ? "points" : "by_category",
+    kind,
+    x: kind === "scatter" ? "n" : "category",
+    y: [{ column: "total", label: "Total" }],
+  }));
+}
+
+/** One Spec with every block type of the catalog and every chart kind, and its evaluation, hostile throughout. */
 export function hostileArtifact(): { spec: Obj; evaluation: Obj } {
   const blocks: Obj[] = [];
   const queries = new Map<string, Set<string>>();
-  Object.values(ENTRIES).forEach((entry, n) => {
-    const example = entry.example as Obj;
+  // A query a scalar block or a {{query.column}} reads gives one row; the others give three.
+  const scalar = new Set<string>();
+  const examples = [
+    ...Object.values(ENTRIES).map((e) => ({
+      block: e.example as Obj,
+      scalar: e.shape === "scalar",
+    })),
+    ...chartBlocks().map((block) => ({ block, scalar: false })),
+  ];
+  examples.forEach(({ block: example, scalar: isScalar }, n) => {
     blocks.push(hostileBlock(example, n));
     for (const [q, cols] of columnsOf(example)) {
       const set = queries.get(q) ?? new Set<string>();
       for (const c of cols) set.add(c);
       queries.set(q, set);
     }
+    if (isScalar && typeof example["query"] === "string") scalar.add(example["query"]);
+    for (const v of JSON.stringify(example).matchAll(/\{\{(\w+)\.\w+\}\}/g))
+      scalar.add(v[1] as string);
   });
   const spec: Obj = {
     spec_version: 1,
@@ -153,7 +182,7 @@ export function hostileArtifact(): { spec: Obj; evaluation: Obj } {
     queries: Object.fromEntries(
       [...queries.entries()].map(([q, cols]) => [
         marked(q),
-        { status: "ok", ...rowsFor([...cols]) },
+        { status: "ok", ...rowsFor([...cols], scalar.has(q) ? 1 : 3) },
       ]),
     ),
   };

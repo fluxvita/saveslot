@@ -4,6 +4,3 @@ packages:
   - experiments
   # The evaluation variants and their fixture runner (docs/zh-CN/spec/10-evals.md): private.
   - evals
-minimumReleaseAgeExclude:
-  - playwright-core@1.66.1
-  - playwright@1.66.1
