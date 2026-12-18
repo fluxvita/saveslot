@@ -11,7 +11,7 @@ import type {
   SlotId,
   TenantId,
 } from "@fluxvita/saveslot-contract-core";
-import { type ReadEntry, type ReadOrigin, readBufferOf } from "../audit/index.ts";
+import { noteActivitySeen, type ReadEntry, type ReadOrigin, readBufferOf } from "../audit/index.ts";
 import {
   type LinkedProvider,
   type LinkedProviders,
@@ -20,7 +20,10 @@ import {
 } from "../linked/index.ts";
 import { HINTS_WORK_MAX } from "../read/hints.ts";
 import {
+  type ActivityFeedResult,
+  type ActivityTablesResult,
   type AsOfResult,
+  activityInTx,
   analyzeSqlInTx,
   type CatalogResult,
   type CatalogTablesResult,
@@ -534,6 +537,31 @@ export async function readsList(
   // list is then of the table alone, numbered as written (02-architecture §7 «Durability of read_log»).
   await flushReads(store, createOpsContext({ ...ctx, actor: "system", trigger: "flushReads" }));
   return store.read((tx) => readsListInTx(tx, { actor: ctx.actor, now: ctx.now, params }));
+}
+
+/**
+ * `activity` (04-contract section 10): the operation feed, or the tables of a slot changed after a
+ * position, as `ctx.actor` sees them. Not a read of rows: no read record is written (K10).
+ */
+export async function activity(
+  store: TenantStore,
+  ctx: OpsContext,
+  params: unknown,
+  /** Tests only: the heads a read scans at most, and the rows a source is read by at a time. */
+  tuning?: { readonly scan?: number; readonly page?: number },
+): Promise<ActivityFeedResult | ActivityTablesResult> {
+  const r = await store.read((tx) =>
+    activityInTx(tx, {
+      actor: ctx.actor,
+      visibility: ctx.visibility,
+      params,
+      ...(tuning !== undefined ? { tuning } : {}),
+    }),
+  );
+  // Answered: the moment it last called activity, noted (../audit/activity-seen.ts), without
+  // holding the answer for it (a failure is not thrown, and the next call writes it again).
+  void noteActivitySeen(store, ctx.actor, ctx.now);
+  return r;
 }
 
 /** `policy.get`: the policy in effect of one slot `ctx` sees (`params`: `{ slot }`). */

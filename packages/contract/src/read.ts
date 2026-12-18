@@ -8,8 +8,11 @@ import type {
   Granularity,
   LiteralResult,
   PremiseState,
+  PrincipalId,
   RefTarget,
   Rounding,
+  Scope,
+  TableId,
   TableKind,
   TimeDependency,
   TimeType,
@@ -49,7 +52,7 @@ import type {
   Ver,
 } from "./common.ts";
 import type { InputMarks, Marks, PremiseReason } from "./marks.ts";
-import type { Decision, SourceLevel, TombstoneReason } from "./pending.ts";
+import type { Decision, ItemType, SourceLevel, TombstoneReason } from "./pending.ts";
 import type { MigrationStatus, SchemaDocument, SlotPolicy } from "./schema.ts";
 import type {
   DerivedChange,
@@ -207,6 +210,16 @@ export interface CatalogList extends CommonResult, PageResult {
       profile?: CatalogTable["profile"];
     }>;
   }>;
+  /** Who the caller is (04-contract section 10 `catalog`); MCP's slot_list does not show it. */
+  caller: {
+    actor: PrincipalId;
+    kind: "user" | "connection";
+    /** A connection's name; not given for a user session. */
+    name?: UntrustedText;
+    /** Every scope for a user session. */
+    scopes: Scope[];
+    slots: "all" | SlotId[];
+  };
 }
 
 /** 04-contract-types §4.2 one field of `CatalogTables.tables[].fields`. */
@@ -782,3 +795,92 @@ export interface SourcesGetResult extends CommonResult {
 }
 
 export type SourcesResult = SourcesListResult | SourcesGetResult;
+
+// --- 4.11 activity ------------------------------------------------------------------------------
+
+/**
+ * 04-contract-types §4.11 `ActivityPosition`: operation number and restore count. Unsigned, never
+ * expires; a restore count that differs from the current one is `handle_expired` (`restored`).
+ */
+export interface ActivityPosition {
+  seq: Seq;
+  restore_count: number;
+}
+
+/** 04-contract-types §4.11 `ActivityFeedParams`. */
+export interface ActivityFeedParams extends CommonParams {
+  mode?: "feed";
+  slot?: SlotName;
+  order?: "asc" | "desc";
+  after?: ActivityPosition | "end";
+  before?: ActivityPosition;
+  exclude_actor?: PrincipalId | "self";
+  include_principals?: boolean;
+  limit?: number;
+  wait_ms?: number;
+}
+
+export type ActivityKind =
+  | "write"
+  | "resolve"
+  | "schema_change"
+  | "slot"
+  | "deletion"
+  | "principal"
+  | "tenant";
+
+/** 04-contract-types §4.11 `ActivityEntry`. */
+export interface ActivityEntry {
+  seq: Seq;
+  at: Instant;
+  slot_id: SlotId | null;
+  /** Given while the slot still exists and is not frozen. */
+  slot?: SlotName;
+  actor: {
+    id: PrincipalId;
+    kind: "user" | "connection" | "system";
+    /** A connection's current name; not given for a user or system. */
+    name?: UntrustedText;
+  };
+  kind: ActivityKind;
+  event_type: string;
+  /** `name` given while the table still exists. */
+  tables: Array<{ table_id: TableId; name?: TableName }>;
+  item_count?: number;
+  item_kinds?: ItemType[];
+}
+
+/** 04-contract-types §4.11 `ActivityFeedResult`. */
+export interface ActivityFeedResult extends CommonResult {
+  mode: "feed";
+  restore_count: number;
+  head_seq: Seq;
+  entries: ActivityEntry[];
+  next_position: ActivityPosition;
+  has_more: boolean;
+}
+
+/** 04-contract-types §4.11 `ActivityTablesParams`. */
+export interface ActivityTablesParams extends CommonParams {
+  mode: "tables";
+  slot: SlotName;
+  after?: ActivityPosition;
+}
+
+/** 04-contract-types §4.11 `ActivityTablesResult`. */
+export interface ActivityTablesResult extends CommonResult {
+  mode: "tables";
+  slot: SlotName;
+  slot_id: SlotId;
+  restore_count: number;
+  head_seq: Seq;
+  sv: Sv;
+  tables: Array<{
+    table_id: TableId;
+    table: TableName;
+    kind: "base" | "derived";
+    last_op: Seq;
+    last_at: Instant;
+    last_actor: PrincipalId;
+  }>;
+}

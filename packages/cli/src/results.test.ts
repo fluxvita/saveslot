@@ -34,8 +34,16 @@ describe("the templates are the spec's (06 §3.1)", () => {
   });
 });
 
+const CALLER: CatalogList["caller"] = {
+  actor: `u_${"1".repeat(26)}`,
+  kind: "user",
+  scopes: ["saveslot.read"],
+  slots: "all",
+};
+
 const LIST: CatalogList = {
   level: "list",
+  caller: CALLER,
   total: 3,
   slots: [
     {
@@ -140,7 +148,9 @@ describe("slot list (06 §4.3)", () => {
   });
 
   it("no slots: how to make one", () => {
-    expect(render(catalogList({ level: "list", total: 0, slots: [] }), plain)).toBe(TEXTS.noSlots);
+    expect(render(catalogList({ level: "list", total: 0, slots: [], caller: CALLER }), plain)).toBe(
+      TEXTS.noSlots,
+    );
   });
 });
 
@@ -200,7 +210,9 @@ describe("every string of a result goes inside, escaped", () => {
       expect(text).not.toContain("\u202e");
       // A value replaced is written somewhere (a key may not be: the renderer reads known keys).
       const isKey = typeof p[p.length - 1] === "object";
-      if (!isKey && !NOT_SHOWN.has(String(p.findLast((x) => typeof x === "string")))) {
+      // Who the caller is (`caller`) is not shown in the slot list, as on MCP's slot_list.
+      const hidden = p[0] === "caller";
+      if (!isKey && !hidden && !NOT_SHOWN.has(String(p.findLast((x) => typeof x === "string")))) {
         expect(text).toContain(`P${i}X`);
       }
       if (text.includes(`P${i}X`)) {

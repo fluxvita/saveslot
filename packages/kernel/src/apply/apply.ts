@@ -55,6 +55,11 @@ import { physical } from "../store/layout.ts";
 import type { ReadTx, SqlValue, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { type RestorePoint, restorePoint } from "../store/restore-point.ts";
+import {
+  type ActivityEvent,
+  TableActivityWriter,
+  tableActivityOf,
+} from "../store/table-activity.ts";
 import { lastVerSql } from "../store/version-ops.ts";
 import type { ValidParam } from "../time/index.ts";
 import { confirmationHash, confirmedChecksums } from "./confirmation.ts";
@@ -1921,8 +1926,9 @@ async function write(tx: Tx, seq: Seq, c: Change, opts: ApplyOptions = {}): Prom
       await one(
         tx,
         seq,
-        "UPDATE principals SET slots = $1 WHERE id = $2 AND kind = 'connection'",
-        [c.slots, c.id],
+        // The seq of its latest range change, for activity (02 §8 `principals`, from format 8).
+        "UPDATE principals SET slots = $1, scope_seq = $3 WHERE id = $2 AND kind = 'connection'",
+        [c.slots, c.id, seq],
         `no connection ${c.id} to update`,
       );
       return;
@@ -2743,6 +2749,14 @@ const sameRows = (
   "rows" in r &&
   canonicalize(given as unknown as JsonValue) === canonicalize(r.rows as unknown as JsonValue);
 
+/** `present` with every backfill address of `paths` (a cleared block's as `null`). */
+function withBackfillAddresses(present: Obj, paths: readonly string[]): Obj {
+  const out: Record<string, JsonValue> = { ...present };
+  for (const path of paths)
+    if (/^backfill(_rows)?\//.test(path) && !(path in out)) out[path] = null;
+  return out;
+}
+
 /**
  * Applies events in order, in the caller's transaction. Stops at the first event it cannot apply
  * (throws {@link ApplyError}); the caller's transaction then rolls back.
@@ -2768,6 +2782,7 @@ export async function applyEvents(
       await write(tx, seq, { kind: "counts_add", table_id, delta }, opts);
     counted.clear();
   };
+  const activityWriter = new TableActivityWriter(tx);
   try {
     for (const ev of events) {
       if (skipped(ev, opts.deletedSlots)) continue;
@@ -2780,6 +2795,18 @@ export async function applyEvents(
         fresh = p.type === "write.base";
       }
       const inputs = await readInputs(tx, ev, p, opts, fresh);
+      // What it does to `table_activity`, read once its changes are made (./table-activity.ts).
+      const activityEvent: ActivityEvent = {
+        type: p.type,
+        seq: ev.seq,
+        op: (ev.header["op"] as Seq | undefined) ?? ev.seq,
+        at: ev.header["at"] as string,
+        actor: ev.header["actor"] as string,
+        slot: ev.header["slot"] as string | undefined,
+        // A switch's backfill blocks by their addresses, cleared ones too, as the step from
+        // format 7 reads them (activityBlocksOf).
+        present: withBackfillAddresses(p.present, p.paths),
+      };
       for (const c of planEvent(ev, inputs)) {
         if (c.kind === "counts_add") {
           const d = counted.get(c.table_id);
@@ -2789,8 +2816,10 @@ export async function applyEvents(
         if (!COUNT_FREE.has(c.kind)) await flushCounts();
         await write(tx, ev.seq, c, opts);
       }
+      await activityWriter.add(activityEvent, await tableActivityOf(tx, activityEvent));
     }
     await flushCounts();
+    await activityWriter.flush();
   } finally {
     heads.delete(tx);
   }

@@ -1,6 +1,14 @@
 // Reads (docs/zh-CN/spec/02-architecture.md §4 `read`): `query` in this version.
 
 export {
+  ACTIVITY_SCAN,
+  type ActivityEntry,
+  type ActivityFeedResult,
+  type ActivityPosition,
+  type ActivityTablesResult,
+  activityInTx,
+} from "./activity.ts";
+export {
   type CatalogInput,
   type CatalogListResult,
   type CatalogResult,

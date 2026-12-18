@@ -75,12 +75,14 @@ const VISITS = {
  * Statements per shape, as recorded. A rise fails; a fall fails too until the value here is
  * lowered, so that a cut is recorded with the change that makes it.
  */
+// Format 8 adds one statement per table a write touches: its row of `table_activity`, written
+// once per table for the whole write (02-architecture §8; apply/table-activity.ts).
 const RECORDED = {
-  "insert one event row": 28,
-  "insert one state entity": 29,
-  "update one state entity": 62,
-  "insert one event row, with a derived table": 46,
-  "insert one event row, with a premise": 39,
+  "insert one event row": 29,
+  "insert one state entity": 30,
+  "update one state entity": 63,
+  "insert one event row, with a derived table": 48,
+  "insert one event row, with a premise": 40,
 };
 
 let s: ReusableStore;

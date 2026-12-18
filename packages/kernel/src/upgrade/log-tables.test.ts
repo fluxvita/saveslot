@@ -6,7 +6,7 @@
 // it (comparing then with format 6's as it was).
 
 import { describe, expect, it } from "vitest";
-import { KERNEL_TABLES } from "../store/format-v1.ts";
+import { KERNEL_TABLES, LOG_EVENTS_HEAD_INDEXES } from "../store/format-v1.ts";
 import { pendingBy, READABLE_CONTENT } from "../store/readable-content.ts";
 import { FILTERED_LOG_CONTENT, LOG_TABLES_DDL } from "./log-tables.ts";
 
@@ -14,7 +14,10 @@ const ddlOf = (name: string) => KERNEL_TABLES.find((t) => t.name === name)?.ddl;
 
 describe("the step to format 6's own copies", () => {
   it("make the log's tables as a new store of format 6 has them", () => {
-    expect(ddlOf("log_events")).toBe(`${LOG_TABLES_DDL.log_events.join(";\n")};`);
+    // Format 8 adds the head events' partial indexes to the normal path's DDL (not the step's copy).
+    expect(ddlOf("log_events")).toBe(
+      `${LOG_TABLES_DDL.log_events.join(";\n")};\n${LOG_EVENTS_HEAD_INDEXES.join("\n")}`,
+    );
     expect(ddlOf("log_content")).toBe(`${LOG_TABLES_DDL.log_content.join(";\n")};`);
     expect(ddlOf("events")).toBeUndefined();
     expect(ddlOf("content")).toBeUndefined();

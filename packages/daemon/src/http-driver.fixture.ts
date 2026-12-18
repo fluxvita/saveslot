@@ -143,6 +143,8 @@ export const httpDriver =
       "connections.revoke": { method: "DELETE", path: `/v1/connections/${id}` },
       "slots.remove": { method: "DELETE", path: `/v1/slots/${String(rest["slot_id"])}` },
       "reads.list": { method: "GET", path: "/v1/reads" },
+      // Its endpoints come with the long polling (05-surfaces section 14): not routed yet.
+      activity: { method: "GET", path: "/v1/activity" },
       "log.verify": { method: "GET", path: "/v1/log/verify" },
       "log.end": { method: "GET", path: "/v1/log/end" },
       // A stream, not a JSON answer: the cases that use it read the body themselves.
