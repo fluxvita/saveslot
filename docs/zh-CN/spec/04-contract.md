@@ -155,7 +155,7 @@
     5. 最后才 `clip`。
   - `clip`、`coalesce` 只用于带 `valid_during` 读状态类表：用在别的表上报 `invalid_argument`（`not_state_table`），用在状态类表上却没给 `valid_during` 报 `invalid_argument`（`malformed`）。不悄悄忽略。
   - `valid_at` 与 `valid_during` 同时给：`invalid_argument`（`mutually_exclusive`）。
-- **事件类表**没有生效区间：传 `valid_at` 报 `invalid_argument`（`event_table_valid_at`），`example` 给出改写成 `valid_during` 或 `where` 的写法。`valid_during` 按发生时间字段筛选；字段是 `zoned_datetime` 而区间给的是日期时，按 slot 时区的自然日。
+- **事件类表**没有生效区间：传 `valid_at` 报 `invalid_argument`（`event_table_valid_at`），`example` 给出改写成 `valid_during` 或 `where` 的写法。事件类的外部只读表也一样，报错与示例相同，不向提供方取数。`valid_during` 按发生时间字段筛选；字段是 `zoned_datetime` 而区间给的是日期时，按 slot 时区的自然日。
 - **无时间表**传 `valid_at` / `valid_during`：`invalid_argument`（`no_time_table`）。
 - **派生表**没有业务时间：传 `valid_at` / `valid_during` 报 `invalid_argument`（`derived_table`）；按周、按月分桶的派生表用 `where` 筛分组键。
 - **`as_of: S`** = 操作号不大于 S 的全部操作都已完整生效时的状态；给时刻时换成不晚于它的最后一个操作号，未来的时刻等于最新。`as_of` 不带 `valid_at` 读状态类实体，返回当时所知的全部段。`changes` 的 `since` 不含、`until` 含。
@@ -498,7 +498,7 @@
 
 - **一次调用里每张表只取一次，不翻页**：同一张外部只读表在一次 `query` 或 `sql` 里只向提供方要一次，所有引用它的地方用同一批行；几处引用的业务时间条件不同时要它们的并集，每处只留自己范围里的行。结果不给 `next_position` / `next_cursor`。`query` 取回并按 `where` 筛过的行多于 `limit` 时给前 `limit` 行，`total` 是筛过的全部行数。
 - **上限**：每张表一次最多 5,000 行、8 MiB；一条 `sql` 里所有外部只读表合计最多 20,000 行、16 MiB（初值，open-questions「接口的数值与细则」）。超出报 `too_large`（`linked`），附 `table` 与上限，不给半截结果；缩小业务时间范围再读。提供方说它截在所给的行数或字节数上（`truncated`；内核要的行数比上限多一行），也按超出报：截过的应答不当完整结果给出去。
-- **业务时间范围下推给提供方**：事件类的外部只读表，`query` 的 `valid_during` 与 `sql` 里紧跟表名的 `FOR VALID_TIME FROM <起> TO <止>`（data-model「受限 SQL」）就是向提供方要的范围；`where` 里的条件在取回之后再筛。没给时取缺省窗口：截到求值时刻 `at`（不传时取调用上下文给的「现在」，`query`、`sql` 都是这样）为止的最近 30 天（720 小时），提供方给了更短的缺省读取窗口（整小时数）时取它。时间字段是日期的表，缺省窗口按 slot 时区的日历日取：含今天在内的天数为小时数除以 24、向上取整，从其中第一天的零点到明天的零点（720 小时即含今天在内的 30 天）；向提供方要的范围与取回后留下的行用同一对端点。结果的 `linked` 写明每张表用了什么范围、是不是缺省窗口。无时间类的外部只读表不传范围，只受上限约束。
+- **业务时间范围下推给提供方**：事件类的外部只读表，`query` 的 `valid_during`（`valid_at` 照事件类表报 `event_table_valid_at`，第 4 节）与 `sql` 里紧跟表名的 `FOR VALID_TIME FROM <起> TO <止>`（data-model「受限 SQL」）就是向提供方要的范围；`where` 里的条件在取回之后再筛。没给时取缺省窗口：截到求值时刻 `at`（不传时取调用上下文给的「现在」，`query`、`sql` 都是这样）为止的最近 30 天（720 小时），提供方给了更短的缺省读取窗口（整小时数）时取它。时间字段是日期的表，缺省窗口按 slot 时区的日历日取：含今天在内的天数为小时数除以 24、向上取整，从其中第一天的零点到明天的零点（720 小时即含今天在内的 30 天）；向提供方要的范围与取回后留下的行用同一对端点。结果的 `linked` 写明每张表用了什么范围、是不是缺省窗口。无时间类的外部只读表不传范围，只受上限约束。
 - **行**：带 `marks.linked`，不带 `ver`：没有出处、没有历史版本，两次读之间可能不同，不能用来写入，也不作 `ver` 兜底。`detail: "detailed"` 报 `not_in_this_version`。值按编译结果里字段的类型读（第 1 节「值的编码」）；提供方给回的行与类型对不上，是提供方的缺陷，报 `internal`。
 - **被提供方过滤的部分**：提供方按数据源条款给这个调用方过滤掉的业务时间段，在结果 `linked` 的 `filtered` 里写明范围、扣下的字段（按这张表自己的字段名；提供方写的别的名字丢掉）与原因（外来文字，至多 512 个码点），不给被过滤的值。
 - **读的时候结构版本给不了、`target` 已经没有了**：分别报 `invalid_argument` 的 `linked_structure_changed` 与 `linked_target_not_found`，附 `table`，不可重试，见 architecture「外部只读表的提供方」。提供方取不到、太旧、没有配置时报 `unavailable` 的三种原因。
