@@ -4451,6 +4451,11 @@ function ownNext(error: R): Part[] | undefined {
   if (c === "validation_failed" && reason === "schema") {
     return t`Correct the values named (how a document is written: skill_read slot-document), and send it again.`;
   }
+  // An internal error of a call that certainly changed nothing (05 §7, `internal`): nothing to read
+  // back; whether sending it again helps depends on what went wrong, which the incident logs.
+  if (c === "internal" && reason === "not_applied") {
+    return t`An error inside saveslot (the incident is logged); this call changed nothing. Sending it again may meet the same error: if it does, tell the user, with the incident.`;
+  }
   // A write whose version seen is before deletions that changed its row (04-contract-types
   // `not_in_this_version` `deletions`): which, as HTTP names them, and how to go on.
   if (c === "not_in_this_version" && reason === "not_implemented") {

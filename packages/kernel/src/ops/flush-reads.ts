@@ -6,6 +6,7 @@
 // with `recordReads` buffers nothing (`keepRead` writes each read at once): there is nothing to flush.
 
 import { flushBuffer, type ReadEntry, readBufferOf, writeReads } from "../audit/index.ts";
+import { uncounted } from "../store/commit-count.ts";
 import type { TenantStore } from "../store/ports.ts";
 import type { OpsContext } from "./context.ts";
 import { OpsError } from "./errors.ts";
@@ -24,9 +25,13 @@ export async function flushReads(store: TenantStore, ctx: OpsContext): Promise<F
   if (buffer.size === 0) return { flushed: 0 };
   let taken: readonly unknown[] = [];
   try {
-    await store.write(async (tx) => {
-      taken = await flushBuffer(tx, buffer);
-    });
+    // Not counted against the call it is made in: a read's record changes nothing the caller asked
+    // to change (04-contract «Outer errors», `not_applied`).
+    await uncounted(() =>
+      store.write(async (tx) => {
+        taken = await flushBuffer(tx, buffer);
+      }),
+    );
   } catch (e) {
     // Written but not committed: back into the buffer, ahead of reads recorded since.
     if (taken.length > 0) buffer.restore(taken as never);
