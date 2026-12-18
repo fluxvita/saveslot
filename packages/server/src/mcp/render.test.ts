@@ -737,6 +737,29 @@ describe("no string of a result outside the boundary but what the service made",
   );
 });
 
+describe("slot_list and slot_describe: what the tool review found (#1137)", () => {
+  const slot = { slot: "health", sv: 2, timezone: "Asia/Shanghai", tables: [] };
+  it("a migration under way: the version it goes to; a failed one, the item that says why", () => {
+    const x = renderStrict("slot_list", {
+      level: "list",
+      slots: [
+        { ...slot, migration: { target_sv: 3, state: "building" } },
+        {
+          ...slot,
+          slot: "plan",
+          migration: { target_sv: 4, state: "failed", item: "pi_8VEZWJ3J7BMKMXTV" },
+        },
+      ],
+    });
+    expect(x).toMatch(
+      /\nhealth · schema v2 · <untrusted-data-[0-9a-f]{16}>Asia\/Shanghai<\/untrusted-data-[0-9a-f]{16}> · migrating to schema v3\n/,
+    );
+    expect(x).toContain(
+      " · migrating to schema v4: it failed; pending_show pi_8VEZWJ3J7BMKMXTV says why",
+    );
+  });
+});
+
 describe("what 05 §6 asks for", () => {
   const text = (k: string) => {
     const s = ALL[k];

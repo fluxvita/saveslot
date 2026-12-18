@@ -970,12 +970,18 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
   }
   if (r["level"] === "table") {
     const out: Line[] = [];
+    let slotShown: string | undefined;
     for (const x of arr(r["tables"])) {
       const tb = obj(x);
       const kind = tableKind(tb);
-      out.push(
-        t`${tableOf(tb["slot"])} · schema v${count(tb["sv"])} · ${untrusted(String(tb["timezone"] ?? ""))}`,
-      );
+      // The slot's line once for its tables in a row: not again before each table of it.
+      const head = JSON.stringify([tb["slot"], tb["sv"], tb["timezone"]]);
+      if (head !== slotShown) {
+        out.push(
+          t`${tableOf(tb["slot"])} · schema v${count(tb["sv"])} · ${untrusted(String(tb["timezone"] ?? ""))}`,
+        );
+        slotShown = head;
+      }
       // A derived table's rule: its ID and version, and the base fields it depends on.
       const rule = obj(tb["rule"]);
       const ruled = isObj(tb["rule"])
@@ -1016,8 +1022,16 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
     // The slot's description after its time zone, inside the boundary (05 §6 `slot_list`).
     const described =
       typeof slot["description"] === "string" ? t` · ${stored(slot["description"])}` : [];
+    // A migration under way (04-contract-types §4.2 `migration`): to which version; a failed
+    // build's item, which says why.
+    const m = obj(slot["migration"]);
+    const migrating = !isObj(slot["migration"])
+      ? []
+      : m["state"] === "failed" && m["item"] !== undefined
+        ? t` · migrating to schema v${count(m["target_sv"])}: it failed; pending_show ${idOf(m["item"])} says why`
+        : t` · migrating to schema v${count(m["target_sv"])}`;
     out.push(
-      t`${tableOf(slot["slot"])} · schema v${count(slot["sv"])} · ${untrusted(String(slot["timezone"] ?? ""))}${described}`,
+      t`${tableOf(slot["slot"])} · schema v${count(slot["sv"])} · ${untrusted(String(slot["timezone"] ?? ""))}${described}${migrating}`,
     );
     const hints = hintsOf(slot["hints"]);
     if (hints.length > 0) out.push(t`  ${hints}`);
