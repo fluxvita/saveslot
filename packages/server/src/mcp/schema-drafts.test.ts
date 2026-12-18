@@ -38,6 +38,25 @@ describe("schema drafts as text (golden)", () => {
 describe("schema drafts as text: what the samples do not show", () => {
   const created = (SAMPLES["schema-draft-created"] as { result: R }).result;
 
+  it("a draft that replaced an unconfirmed one names it; a change compiled as never written says what outdates it", () => {
+    const pending = (SAMPLES["schema-draft-change-pending"] as { result: R }).result;
+    const change = ((pending["changes"] as R[])[0] ?? {}) as R;
+    const x = text({
+      tool: "slot_change",
+      result: {
+        ...pending,
+        superseded_draft: "d_8VEZWJ3J7BMKMXTV",
+        changes: [{ ...change, as_never_written: true }],
+      },
+    });
+    expect(x).toContain(
+      "It replaces draft d_8VEZWJ3J7BMKMXTV, which was awaiting confirmation: that one can no longer be confirmed.",
+    );
+    expect(x).toContain(
+      " · taken as on a table never written to: a write to it before confirming outdates the draft",
+    );
+  });
+
   it("a waiting change the user asked for that loses no data is confirmed by the caller; one that loses data is told and confirmed once they agree (05 §4.3 «Exception», 10-evals 5d, 5n)", () => {
     const pending = (SAMPLES["schema-draft-change-pending"] as { result: R }).result;
     const id = ((pending["item"] as R)["id"] as string) ?? "";

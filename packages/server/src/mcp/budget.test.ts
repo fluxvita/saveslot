@@ -503,6 +503,37 @@ describe("a schema draft's receipt over the budget (05 §3)", () => {
     expect(budgetFor("slot_create", 100_000).finish(created)).toBe(created);
   });
 
+  it("a change with long lists: those go before the document; the version it was written on stays", () => {
+    const pending = (
+      JSON.parse(
+        readFileSync(new URL("./schema-drafts.samples.json", import.meta.url), "utf8"),
+      ) as Record<string, { result: R }>
+    )["schema-draft-change-pending"]?.result as R;
+    const r: R = {
+      ...pending,
+      affected_artifacts: Array.from({ length: 400 }, (_, i) => ({
+        id: `ar_${String(i).padStart(16, "0")}`,
+        title: "t".repeat(60),
+      })),
+      impact: {
+        ...(pending["impact"] as R),
+        derived_changed: Array.from({ length: 400 }, (_, i) => ({ table: `d.t_${i}`, rows: 3 })),
+      },
+    };
+    const budget = sizeOfText(renderResult("slot_change", { ...pending, changes: [] })) + 400;
+    const out = budgetFor("slot_change", budget).finish(r);
+    const text = renderResult("slot_change", out);
+    expect(sizeOfText(text)).toBeLessThanOrEqual(budget);
+    expect(out["omitted"]).toEqual(["changes", "affected_artifacts", "derived_changed"]);
+    expect(out["document"]).toEqual(pending["document"]);
+    expect(text).toContain("Also left out: the boards it affects, which derived tables change.");
+    // The document left out too: the head still says the version it was written on.
+    const base = (pending["document"] as R)["base_version"];
+    const tight = budgetFor("slot_change", 200).finish(r);
+    expect(tight["omitted"]).toContain("document");
+    expect(renderResult("slot_change", tight)).toContain(`schema v${base} → v`);
+  });
+
   it("a waiting change whose changes were left out is never confirmed as one that loses no data", () => {
     // A drop of a table with records among many changes: shortened, the changes go, and with them
     // what said one loses data. The receipt then asks as for one that does (05 §4.3, R3).

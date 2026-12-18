@@ -2948,7 +2948,13 @@ function changeLines(changes: unknown, waiting: boolean, pad: "  " | "    "): Li
         : t`writes in the earlier version refused`;
     const loses = c["destructive"] === true ? t`loses data` : t`loses no data`;
     const waits = waiting && c["auto"] !== true ? t` · waits for confirmation` : [];
-    return t`${padded(pad)}${changeTarget(c["target"])}: ${codeIn(c["change"], CHANGE_CODES)} (${codeIn(c["class"], CLASSES)}) · ${old} · ${loses}${waits}`;
+    // Compiled as on a table never written (04-contract-types §5.3): a write to it first makes the
+    // draft unconfirmable (`draft_outdated`, `table_written`).
+    const never =
+      c["as_never_written"] === true
+        ? t` · taken as on a table never written to: a write to it before confirming outdates the draft`
+        : [];
+    return t`${padded(pad)}${changeTarget(c["target"])}: ${codeIn(c["change"], CHANGE_CODES)} (${codeIn(c["class"], CLASSES)}) · ${old} · ${loses}${waits}${never}`;
   });
 }
 
@@ -3013,10 +3019,9 @@ function schemaAsk(changes: unknown, id: unknown, omitted: readonly unknown[] = 
 /**
  * A `schema_change` item's detail (04-contract-types §4.8 `SchemaChangeDetail`; 05 §4): its
  * draft and the version it compiles to, each change as the draft's receipt writes it, the impact
- * as estimated when the draft was submitted, and how it ended. Where the slot's document as the
- * draft would make it is read is not said: that is `slot_definition`'s `draft`, which MCP does not
- * take in this version (05 §9.1). The detail gives no version the draft was written on: only the
- * version it goes to.
+ * as estimated when the draft was submitted, and how it ended. The draft's receipt says where
+ * the document it would make is read (`slot_definition` with `draft`); the detail does not repeat
+ * it. The detail gives no version the draft was written on: only the version it goes to.
  */
 function schemaChangeItem(r: R, now: Date): Line[] {
   const open = r["status"] === "open";
@@ -3053,7 +3058,8 @@ function schemaChange(
   who?: RenderFor,
 ): Line[] {
   const applied = r["outcome"] === "applied";
-  const base = obj(r["document"])["base_version"];
+  // A receipt shortened to fit keeps the version it was written on (budget.ts `shortenDraft`).
+  const base = obj(r["document"])["base_version"] ?? r["base_version"];
   const from = int(base) !== undefined ? t`v${count(base)} → ` : [];
   const head = t`slot ${tableOf(r["slot"])} · schema ${from}v${count(r["target_sv"])} · draft ${idOf(r["draft"])}`;
   if (applied) out.push(t`In effect · ${head}`);
@@ -3064,6 +3070,12 @@ function schemaChange(
     );
   }
   out.push(...changeLines(r["changes"], !applied, "  "), schemaImpactLine(r["impact"], ""));
+  // The unconfirmed draft this one took the place of (04-contract-types §5.3 `superseded_draft`).
+  if (typeof r["superseded_draft"] === "string") {
+    out.push(
+      t`It replaces draft ${idOf(r["superseded_draft"])}, which was awaiting confirmation: that one can no longer be confirmed.`,
+    );
+  }
   if (applied) {
     out.push(t`Its whole schema now: slot_definition. Write with sv ${count(r["sv"])}.`);
   } else if (arr(obj(r["item"])["user_session_only"]).includes("confirm")) {
@@ -3082,6 +3094,13 @@ function schemaChange(
       t`Not in effect; the slot stays as it is until the draft is confirmed. ${schemaAsk(r["changes"], obj(r["item"])["id"], omitted)}`,
     );
   }
+  // Where the document it would make is read, IDs filled in (05 §6 «The receipt of slot_create
+  // and slot_change»): the only way to it when the receipt has left the document out.
+  if (!applied) {
+    out.push(
+      t`The document with IDs filled in can be fetched with slot_definition draft=${idOf(r["draft"])}.`,
+    );
+  }
   out.push(
     ...affectedArtifacts(
       r["affected_artifacts"],
@@ -3090,10 +3109,26 @@ function schemaChange(
   );
   const shortened =
     omitted.length > 0
-      ? [t`The receipt was shortened to fit; the draft was submitted all the same.`]
+      ? [
+          t`The receipt was shortened to fit; the draft was submitted all the same.${leftOutOf(omitted)}`,
+        ]
       : [];
   return [...out, ...remindersOf(r, now), ...shortened];
 }
+
+/** The lists a shortened draft receipt left out besides its changes and document (budget.ts). */
+const LEFT_OUT = new Map<string, () => Part[]>([
+  ["affected_artifacts", () => t`the boards it affects`],
+  ["derived_changed", () => t`which derived tables change`],
+  ["warnings", () => t`its warnings`],
+]);
+const leftOutOf = (omitted: readonly unknown[]): Part[] => {
+  const lists = omitted.flatMap((o) => {
+    const say = typeof o === "string" ? LEFT_OUT.get(o) : undefined;
+    return say !== undefined ? [say()] : [];
+  });
+  return lists.length > 0 ? t` Also left out: ${join(lists, t`, `)}.` : [];
+};
 
 /**
  * A schema draft's receipt (05 §6 `slot_create`). A new slot, in effect at once: what

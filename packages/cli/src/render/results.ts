@@ -268,13 +268,41 @@ export function slotChanged(r: SchemaDraftResult): Line[] {
   ];
   for (const c of r.changes ?? []) {
     const x = c as unknown as Record<string, unknown>;
+    // Whether it loses data, whether writes in the earlier version are still taken, and how it was
+    // compiled, as MCP's receipt says them (05 §6).
+    const old = words(
+      x["compatible_with_old_writes"] === true ? TEXTS.changeOldTaken : TEXTS.changeOldRefused,
+    );
+    const loses = words(x["destructive"] === true ? TEXTS.changeLoses : TEXTS.changeLosesNothing);
+    const never = x["as_never_written"] === true ? t` · ${words(TEXTS.changeAsNeverWritten)}` : [];
     out.push(
-      t`  ${untrusted(String(x["change"] ?? ""))} ${changeTarget(x["target"])} · ${words(x["auto"] === true ? TEXTS.changeAuto : TEXTS.changeAwaits)}`,
+      t`  ${untrusted(String(x["change"] ?? ""))} ${changeTarget(x["target"])} · ${words(x["auto"] === true ? TEXTS.changeAuto : TEXTS.changeAwaits)} · ${old} · ${loses}${never}`,
     );
   }
-  out.push(t`${words(TEXTS.rowsAffected)} ${num(r.impact?.rows_affected ?? 0)}`);
+  const derived = (r.impact?.derived_changed ?? []).map(
+    (d) => t`${table(d.table)} ${num(d.rows)} ${words(TEXTS.rowsWord)}`,
+  );
+  out.push(
+    t`${words(TEXTS.rowsAffected)} ${num(r.impact?.rows_affected ?? 0)}${derived.length > 0 ? t`; ${words(TEXTS.derivedChange)} ${join(derived, t`, `)}` : []}`,
+  );
+  if (r.superseded_draft !== undefined) {
+    out.push(
+      t`${words(TEXTS.supersededDraft)} ${id(r.superseded_draft)}${words(TEXTS.supersededDraftTail)}`,
+    );
+  }
   if (r.outcome === "pending" && r.item !== undefined) {
-    out.push(t`${words(TEXTS.awaitingConfirmation)} ${id(r.item.id)}`);
+    out.push(
+      t`${words(TEXTS.awaitingConfirmation)} ${id(r.item.id)} (${words(TEXTS.itemVersion)} ${id(r.item.item_ver)})`,
+    );
+  }
+  const boards = r.affected_artifacts ?? [];
+  if (boards.length > 0) {
+    out.push(
+      t`${words(TEXTS.affectedBoards)} ${join(
+        boards.map((a) => t`${id(a.id)} (${untrusted(a.title)})`),
+        t`, `,
+      )}`,
+    );
   }
   out.push(...warningsAndNotices(r));
   return out;

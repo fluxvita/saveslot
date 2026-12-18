@@ -385,8 +385,10 @@ function shortenDelete(r: R, budget: number): R {
 }
 
 /**
- * A schema draft's receipt shortened (05 §3): its changes go first, then the document with its IDs
- * filled in; the slot, its version and the draft stay. Its text within `budget`.
+ * A schema draft's receipt shortened (05 §3): its changes go first, then the lists that grow with
+ * the slot (the boards it affects, the derived tables that change, its warnings), then the
+ * document with its IDs filled in; the slot, its version, the version it was written on and the
+ * draft stay. Its text within `budget`.
  */
 function shortenDraft(r: R, budget: number): R {
   const ok = (x: R) => fits("slot_create", x, budget);
@@ -395,8 +397,25 @@ function shortenDraft(r: R, budget: number): R {
   let out: R = { ...r, changes: [] };
   omitted.add("changes");
   if (ok(done(out))) return done(out);
-  const { document: _, ...rest } = out;
-  out = rest;
+  const cuts: Array<[string, (x: R) => R]> = [
+    ["affected_artifacts", ({ affected_artifacts: _, ...x }) => x],
+    ["derived_changed", (x) => ({ ...x, impact: { ...(x["impact"] as R), derived_changed: [] } })],
+    ["warnings", (x) => ({ ...x, warnings: [] })],
+  ];
+  for (const [name, cut] of cuts) {
+    const had =
+      name === "derived_changed"
+        ? (out["impact"] as R | undefined)?.["derived_changed"]
+        : out[name];
+    if (!Array.isArray(had) || had.length === 0) continue;
+    out = cut(out);
+    omitted.add(name);
+    if (ok(done(out))) return done(out);
+  }
+  // The version it was written on stays for the receipt's head (render.ts `schemaChange`).
+  const { document: doc, ...rest } = out;
+  const base = (doc as R | undefined)?.["base_version"];
+  out = base !== undefined ? { ...rest, base_version: base } : rest;
   omitted.add("document");
   return done(out);
 }
