@@ -14,6 +14,7 @@
 import type { FieldId, FieldValue, OpNumber } from "@fluxvita/saveslot-contract-core";
 import { sameValue } from "../delta/index.ts";
 import {
+  bounds,
   canonical,
   type Interval,
   type IntervalSet,
@@ -21,11 +22,12 @@ import {
   meet,
   minus,
   WHOLE,
+  within,
 } from "../time/index.ts";
 import type { ItemRef, Judgement, RevertEntry, Unit } from "./model.ts";
 import { changedResults } from "./result.ts";
 import { coverageOf, undoResult } from "./revert.ts";
-import { effective, type Limit, type RowState, refKey, refOf } from "./state.ts";
+import { effective, type Item, type Limit, type RowState, refKey, refOf } from "./state.ts";
 import { overwrittenBy } from "./write.ts";
 
 /** One stretch of a unit on the item's interval (09 §5.8 `current/<k>`, `previous/<k>`). */
@@ -322,6 +324,39 @@ export function candidateImpact(
 }
 
 /**
+ * Where the ends of a stretch a proposal would overwrite come from, beyond the givers its entry
+ * already names (09 §5.8; the rule of `endSources`, its range edge with the proposal's items in the
+ * role of a revoke's): at each end that is not open, when the piece just beyond lies outside the
+ * proposal's items on the entry's field, the end is the proposal's own edge, and those of its items
+ * with the point as an end give it. Any other end lies where what is shown changes, and the entry's
+ * givers already name what is there (the stretch follows what has a value). The same on the write
+ * side and in a deletion's compatibility with logs written before 0.5.1 (§3.5), where the entries
+ * named the givers only.
+ *
+ * It rests on an item's proposal having one item on each field (a write gives a field one item per
+ * op, and an awaiting item is one op's): `proposal` is that one, and its interval is the whole
+ * area the entry's stretch is taken within.
+ */
+export function proposalEndSources(
+  state: RowState,
+  e: { readonly field: FieldId; readonly valid: Interval },
+  proposal: readonly Item[],
+): ItemRef[] {
+  const area = canonical(proposal.flatMap((x) => x.valid as IntervalSet));
+  const out: ItemRef[] = [];
+  for (const side of ["from", "to"] as const) {
+    const p = e.valid[side];
+    if (p === null) continue;
+    const segs = state.pieces([[{ from: p, to: null }]]);
+    const i = segs.findIndex((s) => s.from === p);
+    const outer = side === "from" ? segs[i - 1] : segs[i];
+    if (outer !== undefined && within(outer, area)) continue;
+    out.push(...proposal.filter((x) => bounds(x.valid as IntervalSet, p)).map(refOf));
+  }
+  return out;
+}
+
+/**
  * An awaiting item's impact recomputed as of `at` (01-objects «The effect does not quietly expire»): the stretches
  * its proposal would overwrite now, and of the writes it would take back (`reverted`, as given
  * before) those with something still in effect on the row.
@@ -331,12 +366,30 @@ export function proposalImpact(
   refs: readonly ItemRef[],
   reverted: readonly { readonly op: OpNumber; readonly deps: readonly ItemRef[] }[],
   at: Limit,
+  /** Whether the stretches name the proposal where they end on its edge (false: as before 0.5.1). */
+  ends = true,
 ): ImpactEntry[] {
   const keys = new Set(refs.map(refKey));
   const proposal = state.items.filter(
     (x) => keys.has(refKey(refOf(x))) && x.target !== "existence",
   );
-  const segments = proposal.flatMap((x) => segmentsOf(state, { ...x, status: "applied" }, at));
+  const segments = proposal.flatMap((x) =>
+    segmentsOf(state, { ...x, status: "applied" }, at).map((e) =>
+      !ends || e.kind !== "overwritten_segment" || e.valid === undefined
+        ? e
+        : {
+            ...e,
+            deps: uniq([
+              ...e.deps,
+              ...proposalEndSources(
+                state,
+                { field: e.field as FieldId, valid: e.valid },
+                proposal.filter((y) => y.target === e.field),
+              ),
+            ]),
+          },
+    ),
+  );
   const live = reverted.flatMap((r): ImpactEntry[] => {
     const own = state.items
       .filter((x) => x.op === r.op && effective(x.status) && state.sees(x, at))
