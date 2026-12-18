@@ -912,6 +912,7 @@
 | `internal` | 服务端内部错误。附 `incident`（供排查的编号，不含用户内容） |
 | `import_rejected` | 导入的文件不合格：格式不认识（`unsupported_format`）、不是从头开始（`not_from_start`）、续传的几段顺序不对（`segment_order`）、事件头链断裂（`chain_broken`）、内容校验和不符（`checksum_mismatch`）、条数或末尾对不上、清单与内容对不上（`incomplete`，如清单里的恢复次数不是导入的日志自己的）、重放失败（`replay_failed`）。只给位置（`seq`、`path`），不回显内容。格式不认识时 `kind` 说是哪一种：`newer_version` 是导出格式、清单的事件格式版本、某个事件的 `v` 或事件里记的版本串比这个版本新，或者事件类型不认识而 `v` 高于这个版本认识的最高事件格式版本（文件是更新的 saveslot 导出的，升级后再导入；事件格式 §1.6、§1.7），`unrecognized` 是其余，包括清单的事件格式版本低于文件里某条事件所属的版本（事件格式 §8）。重放失败、而且是这一版有意不接的形状时，`kind` 同样说是哪一种：`pending_deletion_placeholder` 是文件里有导入不了的占位：宽限期内的整个 slot 的删除按默认方式导出成的占位，或者文件里后来被撤回的删除的占位（后一段是撤回之后续导的），这些内容文件里没有（[`07-scope-v1.md`](07-scope-v1.md)「这一版的执行与恢复」）；等这项删除执行之后，或从它确认之前重新导出，或导出时带上待删除的内容（`include_pending_deletion`，CLI 的 `--include-pending-deletion`）。按来源的删除导出成占位、没有被撤回的，照常导入，导入时补上它的墓碑 |
 
+- **每个操作只收它列出的参数，其余一律拒绝**：操作不收的参数报 `invalid_argument`（`malformed`），`param` 指出是哪个；不论哪个操作、从哪个接入面进来都一样，拼错的可选参数不会被静默忽略。唯一的例外是下一条。
 - **第一版不实现的东西与这一版尚未提供的东西一律报 `not_in_this_version`，不静默忽略**：生成的 schema 里不出现这些参数与取值，但服务端认得完整设计里的名字，收到时给出这个明确的错误，而不是笼统的 `invalid_argument`。
 - `item_closed` 与 `preview_outdated` 在第 11 节：由内核判断。签名本身过期才是这里的 `handle_expired`。
 
