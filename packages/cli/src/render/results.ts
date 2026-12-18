@@ -324,7 +324,7 @@ export function slotCreated(r: SchemaDraftResult, chosenTimezone: string | undef
 }
 
 /** What a change of a schema targets: the slot, a table, a field of one, or a table's rule. */
-function changeTarget(x: unknown): Part[] {
+export function changeTarget(x: unknown): Part[] {
   const g = (x ?? {}) as Record<string, unknown>;
   if (g["slot"] === true) return t`slot ${untrusted(String(g["name"] ?? ""))}`;
   const tb = untrusted(String(g["table"] ?? ""));
