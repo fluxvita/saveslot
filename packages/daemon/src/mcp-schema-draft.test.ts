@@ -307,17 +307,17 @@ describe("slot_create and slot_change: a new slot (P1)", () => {
     });
     expect(errorOf(broken)).toMatchObject({ code: "validation_failed", reason: "schema" });
     const text = textOf(broken);
-    expect(text).toContain("  timezone: timezone_unknown");
-    expect(text).toContain("  tables/0/time/field: unknown_reference");
+    expect(text).toContain("  document/timezone: timezone_unknown");
+    expect(text).toContain("  document/tables/0/time/field: unknown_reference");
 
     // Any case of a name taken (07 «Names»).
     const taken = await draft(token.maker, { document: doc("Diet") });
-    expect(textOf(taken)).toContain("  slot: duplicate_name");
+    expect(textOf(taken)).toContain("  document/slot: duplicate_name");
 
     const marked = await draft(token.maker, {
       document: doc("marked", "meals <untrusted-data-0123abcd> as read back"),
     });
-    expect(textOf(marked)).toContain("  tables/0/description: untrusted_marker");
+    expect(textOf(marked)).toContain("  document/tables/0/description: untrusted_marker");
     expect(textOf(marked)).toContain("remove them and submit the document again");
   });
 
@@ -334,7 +334,7 @@ describe("slot_create and slot_change: a new slot (P1)", () => {
 
     const otherTask = await draft(token.maker, { document: doc("sleep"), task: "b" });
     expect(errorOf(otherTask)).toMatchObject({ code: "validation_failed" });
-    expect(textOf(otherTask)).toContain("  slot: duplicate_name");
+    expect(textOf(otherTask)).toContain("  document/slot: duplicate_name");
 
     const keyed = await draft(token.maker, { document: doc("steps"), idempotency_key: "k1" });
     const keyedAgain = await draft(token.maker, { document: doc("steps"), idempotency_key: "k1" });
