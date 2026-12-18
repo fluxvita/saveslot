@@ -502,7 +502,7 @@ export function formatValue(
   col?: ArtifactColumn,
   opts?: { compact?: boolean; locale?: ViewerLocale; includeYear?: boolean; timeZone?: string },
 ): string {
-  const loc = opts?.locale ?? "en";
+  const loc = normalizeLocale(opts?.locale);
   const s = STRINGS[loc];
   if (val === null || val === undefined) return s.noRecords;
   if (typeof val === "boolean") return val ? s.yes : s.no;
@@ -569,8 +569,9 @@ export function formatValue(
 export function formatValueParts(
   val: string | number | boolean | null | undefined,
   col?: ArtifactColumn,
-  locale: ViewerLocale = "en",
+  given: ViewerLocale = "en",
 ): { main: string; unit?: string } {
+  const locale = normalizeLocale(given);
   const s = STRINGS[locale];
   if (val === null || val === undefined) return { main: s.noRecords };
   const unit = col?.unit;

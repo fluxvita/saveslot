@@ -57,8 +57,15 @@ function viewerPolicy(): string[] {
   const text = readFileSync(join(ROOT, "../server/src/web-files.ts"), "utf8");
   const m = /VIEWER_CONTENT_SECURITY_POLICY = \[([^\]]*)\]/.exec(text);
   const directives = [...(m?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((x) => x[1] as string);
-  if (directives.length < 5 || !directives.includes("script-src 'self'"))
-    throw new Error("VIEWER_CONTENT_SECURITY_POLICY not found as expected in web-files.ts");
+  if (
+    directives.length < 5 ||
+    !directives.includes("script-src 'self'") ||
+    !directives.includes("style-src 'self'") ||
+    directives.some((d) => /'unsafe-(inline|eval|hashes)'|'wasm-unsafe-eval'|\*/.test(d))
+  )
+    throw new Error(
+      `VIEWER_CONTENT_SECURITY_POLICY is not the strict policy these tests hold: ${directives.join("; ")}`,
+    );
   return directives;
 }
 const CSP = [...viewerPolicy(), "require-trusted-types-for 'script'", "trusted-types 'none'"].join(
@@ -259,8 +266,9 @@ async function load(): Promise<Loaded> {
   const timedOut = (await page.evaluate(() => window.__timedOut)) as number | undefined;
 
   // Each chart's tooltip on each point (the pointer may miss a donut's ring or a scatter's points).
-  const tips = (await page.evaluate(() => window.__showTips())) as number;
-  if (tips < ECHARTS_KINDS.length * VIEWS) throw new Error(`only ${tips} tooltips shown`);
+  const tips = (await page.evaluate(() => window.__showTips())) as number[];
+  if (tips.length !== ECHARTS_KINDS.length * VIEWS || tips.some((n) => n === 0))
+    throw new Error(`not every chart showed its tooltip: ${JSON.stringify(tips)}`);
   for (const chart of await page.locator(".ss-chart-box, .ss-donut-canvas-inner").all()) {
     await chart.scrollIntoViewIfNeeded();
     const box = await chart.boundingBox();
@@ -300,7 +308,7 @@ describe("the Artifact components in a browser, under a strict policy", () => {
           .filter((f) => /\.(js|css|html)$/.test(f))
           .flatMap((f) => [
             ...readFileSync(join(out, f), "utf8").matchAll(
-              /(?:https?:|wss?:)?\/\/[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,}[A-Za-z0-9./_#?=%-]*/g,
+              /(?:https?:|wss?:)?\/\/(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-fA-F:]+\]|[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,})(?::\d+)?[A-Za-z0-9./_#?=%-]*/g,
             ),
           ])
           .map((m) => m[0]),
@@ -418,6 +426,8 @@ describe("the Artifact components in a browser, under a strict policy", () => {
         expect(found.addedTags).not.toContain(t);
       expect(found.addedAttrs).toEqual([]);
       expect(found.fallback).toContain("Data as of");
+      // English's formatting too, not the other locale's (its characters, its colon, its units).
+      expect(found.fallback).not.toMatch(/[\u3000-\u303f\u4e00-\u9fff\uff01-\uff5e]/);
     },
     T,
   );

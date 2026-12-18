@@ -5,7 +5,7 @@
 
 import type { ArtifactPatchOp, ArtifactSpec } from "@fluxvita/saveslot-contract";
 import { useId, useMemo, useState } from "react";
-import { getStrings, type ViewerLocale } from "./i18n.ts";
+import { getStrings, normalizeLocale, type ViewerLocale } from "./i18n.ts";
 import {
   type BlockWidth,
   buildLayoutUpdate,
@@ -24,7 +24,7 @@ export type LayoutUpdate =
 export function LayoutEditor({
   spec: rawSpec,
   baseRev,
-  locale,
+  locale: given,
   saving,
   error,
   outdated,
@@ -46,6 +46,8 @@ export function LayoutEditor({
   readonly onCancel: () => void;
   readonly onReload: () => void;
 }) {
+  // A locale the components do not have (a host's mistake) is English.
+  const locale = normalizeLocale(given);
   const s = getStrings(locale);
   // Fields are named by their place, never by a block ID the Spec wrote (no user content in `id`).
   const baseId = useId();

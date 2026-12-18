@@ -19,6 +19,7 @@ export const HOSTILE: readonly string[] = [
 ];
 
 const DATE_LIKE = /(^|_)(day|date|at|on|start|end|start_on|end_on|week|month)$/;
+const BOOLEAN_LIKE = /^(ok|done_flag)$/;
 const NUMBER_LIKE = /(total|done|target|count|value|amount|n|sum|avg|min|max|score)$/;
 
 type Obj = Record<string, unknown>;
@@ -92,16 +93,26 @@ function hostileBlock(block: Obj, n: number): Obj {
 /** A result's cells: dates for date-like columns, numbers for number-like ones, hostile text else. */
 function rowsFor(columns: readonly string[], count: number): { columns: Obj[]; rows: unknown[][] } {
   const typeOf = (c: string) =>
-    DATE_LIKE.test(c) ? "date" : NUMBER_LIKE.test(c) ? "decimal" : "text";
+    BOOLEAN_LIKE.test(c)
+      ? "boolean"
+      : DATE_LIKE.test(c)
+        ? "date"
+        : NUMBER_LIKE.test(c)
+          ? "decimal"
+          : "text";
   return {
     columns: columns.map((c) => ({ name: marked(c), type: typeOf(c) })),
     rows: Array.from({ length: count }, (_, r) => r).map((r) =>
       columns.map((c) =>
-        typeOf(c) === "date"
-          ? `2026-12-${String(10 + r).padStart(2, "0")}`
-          : typeOf(c) === "decimal"
-            ? String(10 * (r + 1))
-            : HOSTILE[r % HOSTILE.length],
+        typeOf(c) === "boolean"
+          ? [true, false, null][r % 3]
+          : typeOf(c) === "text" && r === 2 && count > 1
+            ? null
+            : typeOf(c) === "date"
+              ? `2026-12-${String(10 + r).padStart(2, "0")}`
+              : typeOf(c) === "decimal"
+                ? String(10 * (r + 1))
+                : HOSTILE[r % HOSTILE.length],
       ),
     ),
   };
@@ -115,15 +126,25 @@ export const ECHARTS_KINDS = CHART_KINDS.filter((k) => !NATIVE_KINDS.has(k));
 
 /** One chart block a kind besides the catalog's line, over a category column (hostile labels) or numbers for scatter. */
 function chartBlocks(): Obj[] {
-  return CHART_KINDS.filter((k) => k !== "line").map((kind) => ({
-    id: `chart_${kind}`,
-    type: "chart",
-    title: kind,
-    query: kind === "scatter" ? "points" : "by_category",
-    kind,
-    x: kind === "scatter" ? "n" : "category",
-    y: [{ column: "total", label: "Total" }],
-  }));
+  const table: Obj = {
+    id: "facts",
+    type: "table",
+    query: "by_category",
+    // A null text cell (the third row) and a boolean column: values every locale words.
+    columns: [{ column: "category" }, { column: "total" }, { column: "ok" }],
+  };
+  return [
+    table,
+    ...CHART_KINDS.filter((k) => k !== "line").map((kind) => ({
+      id: `chart_${kind}`,
+      type: "chart",
+      title: kind,
+      query: kind === "scatter" ? "points" : "by_category",
+      kind,
+      x: kind === "scatter" ? "n" : "category",
+      y: [{ column: "total", label: "Total" }],
+    })),
+  ];
 }
 
 /** One Spec with every block type of the catalog and every chart kind, and its evaluation, hostile throughout. */
