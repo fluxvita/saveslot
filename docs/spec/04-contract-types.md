@@ -2403,7 +2403,7 @@ interface ReadsListParams extends PageParams {
    *  invalid_argument (mutually_exclusive, param: "cursor" or "limit"); the result has no next_cursor, and total is the number of reads it gives.
    *  The readers are the tenant's registered principals: each connection (a disabled one included), the user session, and system as one more
    *  should it have reads; a read whose actor is no principal is not among them. One call gives at most per_connection × the number of readers
-   *  reads, each with at most 50 rows listed. A value from 1 to 50 is never malformed on a service that has this parameter: an in-range value
+   *  reads, each with at most 50 rows listed. An integer from 1 to 50 is never malformed on a service that has this parameter: such an integer
    *  refused with invalid_argument (malformed, param: "per_connection") means the service predates it. */
   per_connection?: number;
 }
