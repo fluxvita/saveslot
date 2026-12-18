@@ -6,11 +6,13 @@ import type {
   LogVerifyResult,
   PendingListResult,
   ReadsListResult,
+  WriteResult,
 } from "@fluxvita/saveslot-client";
 import { describe, expect, it } from "vitest";
 import { logVerified, readsList, verifyFound } from "./render/admin.ts";
 import { openFor, pendingDetail, pendingList, resolveResult } from "./render/pending.ts";
 import { type Boundary, type Line, render } from "./render/text.ts";
+import { writeReceipt } from "./render/writes.ts";
 
 const cp = (...points: number[]) => String.fromCodePoint(...points);
 const terminal: Boundary = { kind: "terminal", color: false };
@@ -721,3 +723,42 @@ describe.each(RESULTS)(
     });
   },
 );
+
+// A replayed write receipt says how each item stands now (04-contract-types `PendingRef.state`):
+// one closed since waits for no one (#1138, as MCP says it).
+describe("a replayed write receipt's items", () => {
+  const receipt = (state?: string, decision?: string) =>
+    render(
+      writeReceipt({
+        status: "pending",
+        sv: 1,
+        seq: 13,
+        replayed: true,
+        ops: [],
+        derived: [],
+        derived_total: 0,
+        superseded: [],
+        pending: [
+          {
+            id: "pi_8VEZWJ3J7BMKMXTV",
+            type: "conflict",
+            reason: "stale_write",
+            ...(state !== undefined ? { state } : {}),
+            ...(decision !== undefined ? { decision } : {}),
+          },
+        ],
+      } as unknown as WriteResult),
+      { kind: "plain" },
+    );
+
+  it("closed since: how, and nothing left to decide; open: waiting for the user", () => {
+    const resolved = receipt("resolved", "keep_effective");
+    expect(resolved).toMatch(
+      /pi_8VEZWJ3J7BMKMXTV \(\S*conflict\S*\) has been resolved with \S*keep_effective\S* since; nothing is left to decide/,
+    );
+    expect(resolved).not.toContain("waiting for the user");
+    expect(receipt("superseded")).toContain("has been superseded since; nothing is left to decide");
+    expect(receipt("open")).toContain("waiting for the user: pi_8VEZWJ3J7BMKMXTV");
+    expect(receipt()).toContain("waiting for the user: pi_8VEZWJ3J7BMKMXTV");
+  });
+});
