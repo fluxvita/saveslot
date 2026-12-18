@@ -3,8 +3,9 @@
 // told apart, a value that cannot make a cell or a row), the flags and the truncation note after
 // the row's closing tag, and the boundary number's count.
 
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { renderResult } from "./render.ts";
+import { renderResult, renderStrict } from "./render.ts";
 import { UNTRUSTED_NOTICE } from "./texts.ts";
 
 type R = Record<string, unknown>;
@@ -156,6 +157,47 @@ describe("05 §6: the examples", () => {
       "Columns after the row's ID and ver: date | distance",
       `${R1} ver=h41.0 (a historical version, not for writing) | <untrusted-data-N>"2026-11-03" | "15 km"</untrusted-data-N>`,
     ]);
+  });
+});
+
+// `fields` leaves a column out only where the tool takes it: record_read, not the history tools
+// (#1141, #1142).
+describe("a value shown in part, where no fields is taken", () => {
+  it("history_as_of: the note names the column and how long, and no fields", () => {
+    const x = numbered(
+      renderResult("history_as_of", {
+        mode: "as_of",
+        timezone: "Asia/Shanghai",
+        as_of: { seq: 41, recorded_at: "2026-11-03T13:05:00.000Z" },
+        sv: 2,
+        total: 1,
+        rows: [
+          {
+            table: "health.runs",
+            row: R1,
+            ver: "h41.0",
+            values: { date: "2026-11-03", feeling: "x".repeat(2_500) },
+            historical: true,
+          },
+        ],
+      } as never),
+    );
+    const line = x.split("\n").find((l) => l.startsWith(R1)) ?? "";
+    expect(line).toContain("[feeling: the first 2000 of 2500 characters;");
+    expect(line).not.toContain("fields can leave");
+  });
+
+  it("history_show: a long value in an entry says nothing of fields", () => {
+    // The recorded sample, one entry's value made long.
+    const sample = JSON.parse(
+      readFileSync(new URL("./reads.samples.json", import.meta.url), "utf8"),
+    )["history-timeline-via"].result as R;
+    const entries = structuredClone(sample["entries"]) as R[];
+    const note = ((entries[1] as R)["fields"] as R)["note"] as R;
+    note["after"] = "x".repeat(2_500);
+    const x = renderStrict("history_show", { ...sample, entries } as never);
+    expect(x).toContain("x".repeat(100));
+    expect(x).not.toContain("fields can leave");
   });
 });
 

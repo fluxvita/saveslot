@@ -66,7 +66,6 @@ import {
   render,
   renderJson,
   renderTable,
-  SHOWN_CHARS,
   t,
   tableBlock,
   time,
@@ -195,10 +194,9 @@ function fieldValue(v: unknown): Part[] {
   if (typeof v === "boolean") return [code(String(v), BOOLEANS)];
   if (typeof v === "number") return [as(String(v), num)];
   if (typeof v === "string") {
-    // Shown in part past the text's limit: fields can leave the column out (05 §3).
-    return Array.from(v).length > SHOWN_CHARS
-      ? t`${untrusted(v)} (fields can leave this column out)`
-      : [untrusted(v)];
+    // Shown in part past the text's limit, as the boundary says (text.ts). No tool that writes a
+    // value this way takes `fields`: record_read's rows are cells (valuesOf).
+    return [untrusted(v)];
   }
   if (isObj(v) && Object.hasOwn(v, "value") && Object.hasOwn(v, "unit")) {
     const value = v["value"];
@@ -211,11 +209,12 @@ const BOOLEANS: ReadonlySet<string> = new Set(["true", "false"]);
 
 /**
  * A read row's values, in their order (05-surfaces «Per-row boundary»): one boundary for the
- * row, each value written as JSON; none for a row with no values.
+ * row, each value written as JSON; none for a row with no values. `leaveOut` where the tool takes
+ * `fields` (record_read): a column shown in part says that `fields` can leave it out.
  */
-const valuesOf = (values: unknown): Part[] => {
+const valuesOf = (values: unknown, leaveOut: boolean): Part[] => {
   const entries = Object.entries(obj(values));
-  return entries.length > 0 ? [cells(entries)] : [];
+  return entries.length > 0 ? [cells(entries, leaveOut)] : [];
 };
 
 /** Values with their fields: `field value, field value`. */
@@ -399,7 +398,8 @@ function rowLine(row: R, historical = false, first = true): Line[] {
   const cells: Part[][] = [];
   // A state row has a stretch, even with an end left out.
   if (Object.hasOwn(row, "entity") && !Object.hasOwn(row, "key")) cells.push(rowPeriodOf(row));
-  const values = valuesOf(row["values"]);
+  // A row as of a moment (history_as_of) is read with no `fields`.
+  const values = valuesOf(row["values"], !historical);
   if (values.length > 0) cells.push(values);
   // Someone else changed it last: the name, inside the untrusted boundary as every writer's is.
   const by =
