@@ -10,12 +10,15 @@ export function BrandMarkIcon({ className }: IconProps) {
       className={className}
       width="18"
       height="18"
-      viewBox="0 0 20 20"
+      viewBox="0 0 23 23"
       fill="none"
       aria-hidden="true"
     >
-      <rect x="2.5" y="3" width="15" height="5" rx="2" fill="currentColor" opacity="0.28" />
-      <rect x="2.5" y="10" width="15" height="7" rx="2.2" fill="currentColor" />
+      <rect width="15" height="7" rx="2" fill="#bcaaf2" />
+      <rect x="16" width="7" height="15" rx="2" fill="#92daa8" />
+      <rect x="8" y="8" width="7" height="7" rx="2" fill="#f2b33d" />
+      <rect y="8" width="7" height="15" rx="2" fill="#8dcfe7" />
+      <rect x="8" y="16" width="15" height="7" rx="2" fill="#f9806b" />
     </svg>
   );
 }

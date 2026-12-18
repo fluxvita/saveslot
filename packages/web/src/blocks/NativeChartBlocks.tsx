@@ -5,13 +5,7 @@ import type { Block } from "@fluxvita/saveslot-artifact";
 import type { ArtifactColumn } from "@fluxvita/saveslot-contract";
 import { useMemo } from "react";
 import { formatValue, getStrings, type ViewerLocale } from "../i18n.ts";
-import {
-  highlightColor,
-  otherColor,
-  paletteColor,
-  rankedBarColor,
-  type ThemeMode,
-} from "./chart-theme.ts";
+import { highlightColor, otherColor, rankedBarColor, type ThemeMode } from "./chart-theme.ts";
 import { type CellValue, type QueryRow, rowKey } from "./StateParts.tsx";
 
 type ChartBlockType = Extract<Block, { type: "chart" }>;
@@ -177,6 +171,7 @@ export function FunnelBlockView({
   const nums = rows.map((r) => toFiniteOrNull(r[block.value_column]));
   const maxVal = Math.max(1, ...nums.filter((n): n is number => n !== null && n > 0));
   const sep = locale === "en" ? ": " : "：";
+  const lastPosIdx = nums.reduce<number>((acc, n, idx) => (n !== null && n > 0 ? idx : acc), -1);
 
   return (
     <div className="ss-funnel">
@@ -189,24 +184,37 @@ export function FunnelBlockView({
 
         if (isNonPos) {
           return (
-            <div key={rowKey(r)} className="ss-funnel-zero-wrap" title={`${name}${sep}${valText}`}>
-              <span className="ss-funnel-zero-bar" />
-              <span className={`ss-funnel-zero-lbl num ${rawVal === null ? "td-null" : ""}`}>
-                {name} · {valText}
+            <div key={rowKey(r)} className="ss-funnel-row" title={`${name}${sep}${valText}`}>
+              <span className="ss-funnel-lbl" title={name}>
+                {name}
               </span>
-              <span className="ss-funnel-zero-bar" />
+              <div className="ss-funnel-track is-empty" />
+              <span className={`ss-funnel-val num ${rawVal === null ? "td-null" : ""}`}>
+                {valText}
+              </span>
             </div>
           );
         }
 
-        const pct = Math.max(28, Math.round((realVal / maxVal) * 100));
-        const color = paletteColor(mode, i);
+        const pct = Math.max(6, Math.min(100, Math.round((realVal / maxVal) * 100)));
+        const isTerminal = rows.length > 1 && i === lastPosIdx;
+        const color = isTerminal
+          ? mode === "dark"
+            ? "#f2b33d"
+            : "#d9951a"
+          : rankedBarColor(mode, i);
+
         return (
           <div key={rowKey(r)} className="ss-funnel-row" title={`${name}${sep}${valText}`}>
-            <div className="ss-funnel-bar num" style={{ width: `${pct}%`, background: color }}>
-              <span>{name}</span>
-              <span className="ss-funnel-val">{valText}</span>
+            <span className="ss-funnel-lbl" title={name}>
+              {name}
+            </span>
+            <div className="ss-funnel-track">
+              <div className="ss-funnel-fill" style={{ width: `${pct}%`, background: color }} />
             </div>
+            <span className={`ss-funnel-val num ${isTerminal ? "is-terminal" : ""}`}>
+              {valText}
+            </span>
           </div>
         );
       })}

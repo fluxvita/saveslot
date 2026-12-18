@@ -245,7 +245,7 @@ export function ListBlockView({
       <div className="ss-list">
         {visible.map((row) => (
           <div key={rowKey(row)} className="ss-list-row">
-            <span className="ss-trunc">
+            <span className="ss-list-main ss-trunc">
               {formatValue(row[block.column], colMap.get(block.column), { locale })}
             </span>
             {block.secondary_column !== undefined && (
@@ -724,28 +724,41 @@ export function BoardBlockView({
               {list.length === 0 ? (
                 <div className="ss-empty-compact is-centered">{s.noRecords}</div>
               ) : (
-                visible.map((r) => (
-                  <div key={rowKey(r)} className="ss-board-card">
-                    <div
-                      className="ss-board-card-title"
-                      title={String(r[block.title_column] ?? "")}
-                    >
-                      {String(r[block.title_column] ?? "—")}
+                visible.map((r) => {
+                  const titleText = String(r[block.title_column] ?? "—");
+                  const valText =
+                    block.value_column !== undefined
+                      ? formatValue(r[block.value_column], colMap.get(block.value_column), {
+                          locale,
+                        })
+                      : "";
+                  const metaText =
+                    block.meta_column !== undefined ? String(r[block.meta_column] ?? "") : "";
+                  const hasVal = valText !== "";
+                  const hasMeta = metaText !== "";
+
+                  return (
+                    <div key={rowKey(r)} className="ss-board-card">
+                      <div className="ss-board-card-title" title={titleText}>
+                        {titleText}
+                      </div>
+                      {(hasVal || hasMeta) && (
+                        <div className="ss-board-card-meta">
+                          {hasVal && (
+                            <span className="ss-board-card-val num" title={valText}>
+                              {valText}
+                            </span>
+                          )}
+                          {hasMeta && (
+                            <span className="ss-board-card-meta-text" title={metaText}>
+                              {metaText}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
-                    <div className="ss-board-card-meta">
-                      <span className="num">
-                        {block.value_column !== undefined
-                          ? formatValue(r[block.value_column], colMap.get(block.value_column), {
-                              locale,
-                            })
-                          : ""}
-                      </span>
-                      <span>
-                        {block.meta_column !== undefined ? String(r[block.meta_column] ?? "") : ""}
-                      </span>
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               )}
               {list.length > defaultPerCol && (
                 <button
