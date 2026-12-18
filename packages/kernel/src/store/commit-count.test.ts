@@ -23,20 +23,20 @@ describe("a call's write transactions", () => {
         await countedCommit(Promise.reject(failure(code))).catch(() => {});
       return { ...c };
     });
-    expect(seen).toEqual({ committed: 1, unknown: false });
+    expect(seen).toEqual({ committed: 1, unknown: false, inFlight: 0 });
 
     for (const code of ["commit_unknown", "worker_failed"]) {
       const doubt = await inCommitCount(async (c) => {
         await countedCommit(Promise.reject(failure(code))).catch(() => {});
         return { ...c };
       });
-      expect(doubt, code).toEqual({ committed: 0, unknown: true });
+      expect(doubt, code).toEqual({ committed: 0, unknown: true, inFlight: 0 });
       // Raised over another error, the store's code as its cause.
       const under = await inCommitCount(async (c) => {
         await countedCommit(Promise.reject(failure("wrapped", failure(code)))).catch(() => {});
         return { ...c };
       });
-      expect(under, code).toEqual({ committed: 0, unknown: true });
+      expect(under, code).toEqual({ committed: 0, unknown: true, inFlight: 0 });
     }
   });
 
@@ -46,7 +46,7 @@ describe("a call's write transactions", () => {
       await countedCommit(Promise.reject(e)).catch(() => {});
       return { ...c };
     });
-    expect(seen).toEqual({ committed: 0, unknown: true });
+    expect(seen).toEqual({ committed: 0, unknown: true, inFlight: 0 });
   });
 
   it("a write outside the count is not the call's; a write outside the store puts it in doubt", async () => {
@@ -57,12 +57,12 @@ describe("a call's write transactions", () => {
       );
       return { ...c };
     });
-    expect(seen).toEqual({ committed: 0, unknown: false });
+    expect(seen).toEqual({ committed: 0, unknown: false, inFlight: 0 });
     const outside = await inCommitCount(async (c) => {
       noteOutsideWrite();
       return { ...c };
     });
-    expect(outside).toEqual({ committed: 0, unknown: true });
+    expect(outside).toEqual({ committed: 0, unknown: true, inFlight: 0 });
     // Outside any call: nothing to note.
     expect(() => noteOutsideWrite()).not.toThrow();
   });
@@ -78,26 +78,50 @@ describe("a call's write transactions", () => {
   it("is counted only within a call, and each call apart", async () => {
     // Outside any call: not counted, nothing thrown.
     expect(await countedCommit(Promise.resolve(1))).toBe(1);
-    let release: () => void = () => {};
-    const gate = new Promise<void>((r) => {
-      release = r;
+    // The first call commits before the second reads its count: one count shared would show it.
+    let committed: () => void = () => {};
+    const firstCommitted = new Promise<void>((r) => {
+      committed = r;
     });
     const a = inCommitCount(async (c) => {
-      await gate;
       await countedCommit(Promise.resolve(1));
+      committed();
       return { ...c };
     });
     const b = inCommitCount(async (c) => {
-      release();
+      await firstCommitted;
       return { ...c };
     });
-    expect(await b).toEqual({ committed: 0, unknown: false });
-    expect(await a).toEqual({ committed: 1, unknown: false });
+    expect(await b).toEqual({ committed: 0, unknown: false, inFlight: 0 });
+    expect(await a).toEqual({ committed: 1, unknown: false, inFlight: 0 });
   });
 
-  it("changed nothing only with none committed and none in doubt", () => {
-    expect(committedNothing({ committed: 0, unknown: false })).toBe(true);
-    expect(committedNothing({ committed: 1, unknown: false })).toBe(false);
-    expect(committedNothing({ committed: 0, unknown: true })).toBe(false);
+  it("a write still in flight: not changed nothing, until it settles", async () => {
+    await inCommitCount(async (c) => {
+      let roll: (e: unknown) => void = () => {};
+      const write = countedCommit(
+        new Promise<void>((_, reject) => {
+          roll = reject;
+        }),
+      ).catch(() => {});
+      expect(c.inFlight).toBe(1);
+      expect(committedNothing(c)).toBe(false);
+      roll(failure("boom"));
+      await write;
+      expect(committedNothing(c)).toBe(true);
+    });
+  });
+
+  it("a count does not nest in another", async () => {
+    await inCommitCount(async () => {
+      await expect(inCommitCount(async () => 1)).rejects.toThrow("does not nest");
+    });
+  });
+
+  it("changed nothing only with none committed, none in doubt and none in flight", () => {
+    expect(committedNothing({ committed: 0, unknown: false, inFlight: 0 })).toBe(true);
+    expect(committedNothing({ committed: 1, unknown: false, inFlight: 0 })).toBe(false);
+    expect(committedNothing({ committed: 0, unknown: true, inFlight: 0 })).toBe(false);
+    expect(committedNothing({ committed: 0, unknown: false, inFlight: 1 })).toBe(false);
   });
 });

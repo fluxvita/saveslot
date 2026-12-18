@@ -25,8 +25,9 @@ export async function flushReads(store: TenantStore, ctx: OpsContext): Promise<F
   if (buffer.size === 0) return { flushed: 0 };
   let taken: readonly unknown[] = [];
   try {
-    // Not counted against the call it is made in: a read's record changes nothing the caller asked
-    // to change (04-contract «Outer errors», `not_applied`).
+    // The local mode's read buffer (the server mode writes a read's record with `recordReads`, not
+    // here). Not counted against the call it is made in: a read's record changes nothing the caller
+    // asked to change (04-contract «Outer errors», `not_applied`).
     await uncounted(() =>
       store.write(async (tx) => {
         taken = await flushBuffer(tx, buffer);

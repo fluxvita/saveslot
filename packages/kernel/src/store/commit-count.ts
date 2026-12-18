@@ -19,6 +19,11 @@ export interface CommitCount {
   committed: number;
   /** A write transaction whose COMMIT may have gone through, its answer not had. */
   unknown: boolean;
+  /**
+   * Write transactions made and not settled yet: one may still commit, so a call that ends while
+   * any is in flight has not certainly changed nothing.
+   */
+  inFlight: number;
 }
 
 const current = new AsyncLocalStorage<CommitCount>();
@@ -54,12 +59,17 @@ const inDoubt = (e: unknown): boolean =>
 export function countedCommit<T>(done: Promise<T>): Promise<T> {
   const c = current.getStore();
   if (c === undefined) return done;
+  // In flight from here, at once: a call that fails before this write settles must not take it
+  // for one that changed nothing.
+  c.inFlight += 1;
   return done.then(
     (r) => {
+      c.inFlight -= 1;
       c.committed += 1;
       return r;
     },
     (e: unknown) => {
+      c.inFlight -= 1;
       if (inDoubt(e)) c.unknown = true;
       throw e;
     },
@@ -77,11 +87,18 @@ export function noteOutsideWrite(): void {
   if (c !== undefined) c.unknown = true;
 }
 
-/** Runs `fn` with a count of the write transactions made in it (`countedCommit`). */
+/**
+ * Runs `fn` with a count of the write transactions made in it (`countedCommit`). Not within
+ * another count: an inner one would keep its commits from the outer, and nothing nests today.
+ */
 export function inCommitCount<T>(fn: (count: CommitCount) => Promise<T>): Promise<T> {
-  const count: CommitCount = { committed: 0, unknown: false };
+  if (current.getStore() !== undefined) {
+    return Promise.reject(new Error("a commit count does not nest in another"));
+  }
+  const count: CommitCount = { committed: 0, unknown: false, inFlight: 0 };
   return current.run(count, () => fn(count));
 }
 
-/** Whether what was counted changed nothing: no write committed, none in doubt. */
-export const committedNothing = (c: CommitCount): boolean => c.committed === 0 && !c.unknown;
+/** Whether what was counted changed nothing: no write committed, none in doubt, none in flight. */
+export const committedNothing = (c: CommitCount): boolean =>
+  c.committed === 0 && !c.unknown && c.inFlight === 0;

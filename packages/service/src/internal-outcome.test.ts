@@ -221,13 +221,13 @@ describe("an internal error: changed nothing, or not known", () => {
     async () => {
       // On PGlite a read buffers its record, and the flush before a write writes it; on PostgreSQL
       // the read writes it itself (`recordReads`), and there is nothing to flush.
+      await op("query", { table: "notes.pages" });
       const seen = await inCommitCount(async (c) => {
-        await op("query", { table: "notes.pages" });
         const flushed = await flushLocalReads(t, NOW);
         return { flushed, count: { ...c } };
       });
       if (TEST_BACKEND !== "postgres") expect(seen.flushed).toBeGreaterThan(0);
-      expect(seen.count).toEqual({ committed: 0, unknown: false });
+      expect(seen.count).toEqual({ committed: 0, unknown: false, inFlight: 0 });
     },
     T,
   );
@@ -252,4 +252,54 @@ describe("an internal error: changed nothing, or not known", () => {
     ])
       expect(COUNTED_OPERATIONS.has(o as never), o).toBe(false);
   });
+
+  it.skipIf(TEST_BACKEND === "postgres")(
+    "PGlite: a COMMIT that went through, then an error back from it: not not_applied, and the row is there",
+    async () => {
+      // The DB Worker commits, and its answer comes back as an error that is not worker_failed (a
+      // commit record written, the call told otherwise): the store marks it in doubt.
+      const store = t.store as unknown as {
+        _call: (request: { kind: string }) => Promise<unknown>;
+      };
+      const original = store._call;
+      store._call = async function (this: unknown, request: { kind: string }) {
+        const r = await original.call(this, request);
+        if (request.kind === "commit") {
+          throw Object.assign(new Error("an answer that did not come back"), {
+            code: "query_failed",
+          });
+        }
+        return r;
+      };
+      let e: ContractError;
+      try {
+        e = await failure(op("write", page("committed")));
+      } finally {
+        store._call = original;
+      }
+      expect(e.code).toBe("internal");
+      expect(e.detail).not.toHaveProperty("reason");
+      expect((await rows()).map((r: Loose) => r.values?.text ?? r.text)).toContain("committed");
+    },
+    T,
+  );
+
+  it(
+    "only an internal error is given the reason: another refusal of a call that changed nothing keeps its own",
+    async () => {
+      // A refusal with no reason of its own, met by a read that committed nothing.
+      const refusal = () =>
+        new ContractError("insufficient_scope", "not this connection's", {
+          required_scope: "saveslot.write",
+        }) as unknown as Error;
+      const e = await failure(op("catalog", {}, failing({ inRead: refusal })));
+      expect(e.code).toBe("insufficient_scope");
+      expect(e.detail).not.toHaveProperty("reason");
+      // One with its own reason keeps it.
+      const bad = await failure(op("write", { sv: 1, ops: "not a list" }));
+      expect(bad.code).not.toBe("internal");
+      expect(bad.detail["reason"]).not.toBe("not_applied");
+    },
+    T,
+  );
 });

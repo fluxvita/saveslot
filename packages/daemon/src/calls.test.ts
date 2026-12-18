@@ -725,9 +725,8 @@ describe("a key the provider refuses", () => {
             },
           }),
         ];
-        // The channel calls are not among the operations whose outcome is told (they are mostly a
-        // call to the provider); the draft committed nothing before the provider refused it: it
-        // changed nothing
+        // The channel calls are not read-only operations, so not among those whose outcome is told;
+        // the draft committed nothing before the provider refused it: it changed nothing
         // (04-contract «Outer errors», `not_applied`).
         const [list, tables, draft] = answers;
         for (const a of [list, tables])
