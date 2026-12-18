@@ -1073,8 +1073,8 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `GET /v1/reads` | `reads.list` | `connection`、`slot`、`table`、`of_task`（只列带这个任务标识的读取）、`since`、`until`、`limit`、`cursor`、`per_connection`（一次读回每个连接实例各自最近的读取；不与 `limit`、`cursor` 同给） | 用户会话 |
 | `GET /v1/log/verify` | `log.verify` | — | 用户会话 |
 | `GET /v1/log/end` | `log.end` | — | 用户会话 |
-| `GET /v1/channels` | `channels.list` | — | `saveslot.read`，范围为全部 slot |
 | `GET /v1/confirmations`、`GET /v1/confirmations/{id}`、`POST /v1/confirmations/{id}/approve`、`POST /v1/confirmations/{id}/reject`、`POST /v1/confirmations/reject` | 列出、查状态、执行、拒绝（或拒绝全部）网页会话与工作台会话发起的待确认操作；执行的回应同直接调用那个操作（[`13-web-viewer/04-reverification.md`](13-web-viewer/04-reverification.md) §6） | — | 用户会话；`approve` 只给命令行登录的用户会话 |
+| `GET /v1/channels` | `channels.list` | — | `saveslot.read`，范围为全部 slot |
 | `GET /v1/channels/{channel}/tables` | `channels.tables` | — | `saveslot.read`，范围为全部 slot |
 | `POST /v1/log/reconcile` | `log.reconcile`：同步返回，耗时随日志大小增长 | — | 用户会话 |
 | `GET /v1/export` | `export` | `after_seq`、`include_pending_deletion` | 用户会话 |
