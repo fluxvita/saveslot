@@ -3,6 +3,7 @@ export {
   awaitingImpact,
   candidateImpact,
   conflictImpact,
+  cutters,
   type ImpactEntry,
   proposalImpact,
   reaches,

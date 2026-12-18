@@ -236,7 +236,7 @@ for (const remover of ["revoke", "undo"] as const)
                   `SELECT e.seq FROM log_events e JOIN log_content c ON c.seq = e.seq
                    WHERE e.type = 'write.base' AND c.path = 'fields/f1/0' AND c.body LIKE '%tval%'`,
                 )
-              ).rows[0]?.seq,
+              ).rows[0]?.["seq"],
             ),
           );
           for (const at of ["2026-10-15", "2026-10-20"])
@@ -246,7 +246,7 @@ for (const remover of ["revoke", "undo"] as const)
                 (
                   await tx.query("SELECT dep_event FROM block_deps WHERE seq = $1 AND path = $2", [
                     Number(seq),
-                    path,
+                    path as string,
                   ])
                 ).rows.map((x: Any) => Number(x.dep_event)),
               );
@@ -315,7 +315,7 @@ for (const remover of ["revoke", "undo"] as const)
                   `SELECT e.seq FROM log_events e JOIN log_content c ON c.seq = e.seq
                    WHERE e.type = 'write.base' AND c.path = 'fields/f1/0' AND c.body LIKE '%tval%'`,
                 )
-              ).rows[0]?.seq,
+              ).rows[0]?.["seq"],
             ),
           );
           expect(held.length).toBeGreaterThan(0);
@@ -365,3 +365,98 @@ for (const old of [false, true])
     },
     T,
   );
+
+/**
+ * A conflict item's scope: A inserts `aval` from 09-01, B writes `bval` from 10-01, C writes `xval`
+ * on [09-05, 09-10), and A, not having seen B, writes `cval` from 10-01: a candidate whose scope
+ * starts at 10-01, where B's write also starts. With `old`, the scope is written as releases before
+ * 0.5.0 wrote it, naming the candidate only.
+ */
+async function conflict(old: boolean) {
+  const a = await w(
+    A,
+    [{ intent: "insert", table: "plans", valid_from: "2026-09-01", set: { title: "aval" } }],
+    "A from september",
+  );
+  const entity = a.ops[0].target.entity as string;
+  const on = { table: "plans", entity };
+  const b = await w(
+    B,
+    [
+      {
+        intent: "update",
+        ...on,
+        ver: a.ops[0].ver,
+        valid_from: "2026-10-01",
+        set: { title: "bval" },
+      },
+    ],
+    "B from october",
+  );
+  await w(
+    C,
+    [
+      {
+        intent: "update",
+        ...on,
+        ver: b.ops[0].ver,
+        valid_from: "2026-09-05",
+        valid_to: "2026-09-10",
+        set: { title: "xval" },
+      },
+    ],
+    "C in early september",
+  );
+  removalOwnDepsOnlyForTests(old);
+  try {
+    const c = await w(
+      A,
+      [
+        {
+          intent: "update",
+          ...on,
+          ver: a.ops[0].ver,
+          valid_from: "2026-10-01",
+          set: { title: "cval" },
+        },
+      ],
+      "A from october, not having seen B",
+    );
+    expect(c.pending?.[0]?.id).toBeDefined();
+  } finally {
+    removalOwnDepsOnlyForTests(false);
+  }
+}
+const scopes = () =>
+  s.store.read(async (tx) =>
+    (
+      await tx.query(
+        "SELECT seq, path FROM log_content WHERE removed_by IS NULL AND path = 'scope_valid'",
+      )
+    ).rows.map((x: Any) => `${Number(x["seq"])} ${x["path"]}`),
+  );
+
+for (const old of [false, true]) {
+  it(
+    `a conflict's scope, written ${old ? "by an earlier version" : "by this version"}: deleting a write that gives none of its ends does not list it`,
+    async () => {
+      await conflict(old);
+      const scope = await scopes();
+      expect(scope.length).toBeGreaterThan(0);
+      const d = await deleteAndListed("C in early september");
+      expect(d.positions.filter((p) => scope.includes(p))).toEqual([]);
+    },
+    T,
+  );
+  it(
+    `a conflict's scope, written ${old ? "by an earlier version" : "by this version"}: deleting the write that gives its start lists it`,
+    async () => {
+      await conflict(old);
+      const scope = await scopes();
+      expect(scope.length).toBeGreaterThan(0);
+      const d = await deleteAndListed("B from october");
+      expect(scope.filter((p) => d.positions.includes(p))).toEqual(scope);
+    },
+    T,
+  );
+}
