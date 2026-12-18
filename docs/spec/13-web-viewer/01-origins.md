@@ -45,4 +45,4 @@ The viewer's pages:
 
 - All user content shown on a page (the names and descriptions of slots, tables and fields, the values of records, an Artifact's title and text, query results) is shown as plain text; HTML, Markdown and links are not interpreted.
 - No remote resource is loaded (fonts, images, icons, analytics scripts); the chart and table components are bundled with the application.
-- An Artifact's blocks are drawn by the renderer, by the rules in [`../12-artifacts/02-blocks.md`](../12-artifacts/02-blocks.md).
+- An Artifact's blocks are drawn by the renderer, by the rules in [`../12-artifacts/02-blocks.md`](../12-artifacts/02-blocks.md); the renderer is in the component package, the same one for the viewer and for other host pages ([`04-host-components.md`](04-host-components.md)).

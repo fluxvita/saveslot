@@ -31,4 +31,5 @@ Operations with heavy consequences, such as issuing a connection, widening a slo
 | [`01-origins.md`](01-origins.md) | The two origins, packaging and the switch, response headers, the boundary of rendering |
 | [`02-sessions.md`](02-sessions.md) | Web sessions: their form, the set of operations, how one is obtained in server mode, voiding, how `/web` differs from `/v1`, storage, endpoints |
 | [`03-local-access.md`](03-local-access.md) | Local mode: the loopback listener, the one-time code, the short-lived token |
+| [`04-host-components.md`](04-host-components.md) | Components for host pages: what the component package covers, its interface, what it guarantees a host page and what a host page must do, versions and compatibility |
 | [`05-browsing.md`](05-browsing.md) | Browsing and the steps that need a person: what is read, the read record, data marks and their items, no edits to data, confirming and deciding, deleting, reading again after a change, page addresses |
