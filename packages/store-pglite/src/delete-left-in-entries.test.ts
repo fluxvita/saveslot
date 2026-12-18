@@ -360,6 +360,8 @@ for (const earlier of [true, false])
         const reported = r.inconsistent.map((x) => `${Number(x.seq)} ${x.path}`);
         expect(reported.length).toBeGreaterThan(0);
         expect(holding).toEqual(expect.arrayContaining(reported));
+        // The item's creation gave the first one, before any deletion event: kept.
+        expect(reported).not.toContain(holding[0]);
       }
       rmSync(dir, { recursive: true, force: true });
     },

@@ -215,6 +215,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
         writesPlaceholder: 1,
       },
     },
+    "delete/left-in-entries.ts": {
+      why: "the entries carried-out deletions left behind (entriesLeftBehind, decision record residue-in-item-entries-from-carried-out-deletions.md): blocks a pending deletion lists count as present on purpose, so it reads `log_content` itself; proposal entries and their item's own `fields`/`span` blocks (value and interval, compared, never returned), the item events' `target` (the item), deletion and cancellation events' `restated/*` (identity, value and interval, compared) and `results/*/target` (the rows named), and tombstones' `target` (the deletion); it returns positions, item and deletion IDs only",
+      readers: { entriesLeftBehind: 7 },
+    },
     "ops/deletion-plan.ts": {
       why: "the delete operation's plan: the awaiting items whose impact names a row it touches (only open items' current entries: a deletion listing an entry gives the impact again in the same transaction, and reading one only makes the deletion refused, never shows it); else metadata (compiled)",
       readers: { awaitingReferredBy: 1 },

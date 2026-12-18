@@ -82,11 +82,17 @@ export function leftInEntriesFinding(
   if (l === undefined) return undefined;
   if (l.state === "computing")
     return { verdict: "skipped", item: "entries left", says: "still being worked out" };
-  if (l.owed === 0 && l.inconsistent === 0) return undefined;
+  if (l.state === "failed")
+    return {
+      verdict: "skipped",
+      item: "entries left",
+      says: "could not be worked out (left_in_entries_failed in the service log); saveslot verify lists them",
+    };
+  if (l.state !== "done" || (l.owed === 0 && l.inconsistent === 0)) return undefined;
   return {
     verdict: "remind",
     item: "entries left",
-    says: `deletions carried out before 0.5.0 left ${l.owed} to clear and ${l.inconsistent} inconsistent in item entries; saveslot verify lists them`,
+    says: `deletions carried out before 0.5.0 left ${l.owed} to clear and ${l.inconsistent} inconsistent in item entries; saveslot verify lists them; exports made before hold them too: discard them; the inconsistent ones need a look`,
   };
 }
 

@@ -2304,7 +2304,7 @@ interface LogVerifyResult {
   /** Blocks in item entries that deletions carried out before 0.5.0 left behind (decision record residue-in-item-entries-from-carried-out-deletions.md), not problems:
    *  owed: the original they copy was cleared, deletion being the one whose execution cleared it; this version cannot tell those that cannot be cleared, so it reports them here too, an upper bound on what a later clearing clears;
    *  inconsistent: the log cannot tell, reported only, never cleared. Positions only, never content. In server mode, per tenant. */
-  left_in_entries: {
+  left_in_entries?: {   // given from 0.5.1; earlier services do not have it
     owed: Array<{ seq: number; path: string; item: ItemId; deletion?: ItemId }>;
     inconsistent: Array<{ seq: number; path: string; item: ItemId }>;
   };

@@ -343,6 +343,7 @@ describe("connections.list and log.verify (04-contract §17)", () => {
       removed: 0,
       gaps: [],
       index_mismatch: [],
+      left_in_entries: { owed: [], inconsistent: [] },
     });
   });
 

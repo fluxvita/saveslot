@@ -437,7 +437,12 @@ describe("entries left by deletions carried out before 0.5.0 (the local service'
     expect(leftInEntriesFinding({ state: "done", owed: 2, inconsistent: 3 })).toEqual({
       verdict: "remind",
       item: "entries left",
-      says: "deletions carried out before 0.5.0 left 2 to clear and 3 inconsistent in item entries; saveslot verify lists them",
+      says: "deletions carried out before 0.5.0 left 2 to clear and 3 inconsistent in item entries; saveslot verify lists them; exports made before hold them too: discard them; the inconsistent ones need a look",
+    });
+    expect(leftInEntriesFinding({ state: "failed" })).toEqual({
+      verdict: "skipped",
+      item: "entries left",
+      says: "could not be worked out (left_in_entries_failed in the service log); saveslot verify lists them",
     });
   });
 });
