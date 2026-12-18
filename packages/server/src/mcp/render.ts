@@ -26,6 +26,7 @@ import {
   ERROR_REASONS,
   type ErrorCode,
   type FieldResultCode,
+  type FlaggedReason,
   HISTORY_MODES,
   ITEM_CREATED_REASONS,
   ITEM_STATUSES,
@@ -291,13 +292,26 @@ const PREMISE_VERB = textsBy<PremiseReason>({
   schema_switched: () => t`dropped by a schema change`,
 });
 
+/** Why a row is flagged (04-contract-types §3 `FlaggedReason`). */
+const FLAGGED = textsBy<FlaggedReason>({
+  duplicate_keys: () => t`the same duplicate keys as another record`,
+});
+
+/** The stretches of the row a mark covers (04-contract-types §3 `spans`): none when all of it. */
+const spansOf = (x: R): Part[] => {
+  const spans = arr(x["spans"]);
+  return spans.length > 0 ? t`, ${join(spans.map(periodOf), t` and `)}` : [];
+};
+
 /** A row's marks (05 §4.2), on its line; premises changed, each on a line of its own. */
 function marksOf(m: unknown): { inline: Part[][]; below: Line[] } {
   const k = obj(m);
   const inline: Part[][] = [];
   for (const d of arr(k["disputed"])) {
     const x = obj(d);
-    inline.push(t`⚠ disputed (${idOf(x["item"])}: ${join(arr(x["fields"]).map(fieldOf), t`, `)})`);
+    inline.push(
+      t`⚠ disputed (${idOf(x["item"])}: ${join(arr(x["fields"]).map(fieldOf), t`, `)}${spansOf(x)})`,
+    );
   }
   for (const a of arr(k["awaiting"])) {
     const x = obj(a);
@@ -310,12 +324,20 @@ function marksOf(m: unknown): { inline: Part[][]; below: Line[] } {
           : isObj(x["proposed"]) && Object.keys(x["proposed"]).length > 0
             ? t`: proposed: ${namedValues(x["proposed"])}`
             : [];
-    inline.push(t`⚠ a change awaiting confirmation (${idOf(x["item"])})${what}`);
+    // Which fields, and over which stretches, as a conflict's mark says them.
+    const fields = arr(x["fields"]);
+    const of =
+      fields.length > 0 ? t`: ${join(fields.map(fieldOf), t`, `)}${spansOf(x)}` : spansOf(x);
+    inline.push(t`⚠ a change awaiting confirmation (${idOf(x["item"])}${of})${what}`);
   }
   for (const f of arr(k["flagged"])) {
     const x = obj(f);
     const related = isObj(x["related"]) ? t`: may duplicate ${targetOf(x["related"])}` : [];
-    inline.push(t`⚠ flagged (${idOf(x["item"])})${related}`);
+    const why =
+      x["reason"] !== undefined
+        ? t`: ${said(FLAGGED, x["reason"]) ?? [untrusted(String(x["reason"]))]}`
+        : [];
+    inline.push(t`⚠ flagged (${idOf(x["item"])}${why})${related}`);
   }
   if (k["corrected"] === true) inline.push(t`corrected`);
   if (isObj(k["revoked"])) inline.push(t`revoked (${op(k["revoked"]["seq"])})`);
@@ -472,7 +494,14 @@ function columnsOf(rows: readonly unknown[]): Line[] {
   const cells: Part[][] = [];
   if (Object.hasOwn(first, "entity") && !Object.hasOwn(first, "key")) cells.push(t`period`);
   for (const f of Object.keys(obj(first["values"]))) cells.push(fieldOf(f));
-  return cells.length > 0 ? [t`Columns after the row's ID and ver: ${join(cells, t` | `)}`] : [];
+  return cells.length > 0 ? [t`Columns after ${headOf(first)}: ${join(cells, t` | `)}`] : [];
+}
+
+/** What a row's line starts with, as its rows give it: a derived or linked row has no ver. */
+function headOf(row: R): Part[] {
+  if (row["key"] !== undefined) return t`the row's group key`;
+  if (row["ver"] !== undefined) return t`the row's ID and ver`;
+  return t`the row's ID`;
 }
 
 /** The rows of a read: an entity's segments together, its ID and ver on the first only. */
@@ -1222,6 +1251,10 @@ function query(r: R, now: Date): Line[] {
     t`${tableOf(r["table"])} · ${tableOf(r["slot"])} schema v${count(r["sv"])}${entity !== undefined ? t` · entity ${namedValues(entity)}` : []} · ${ofTotal(rows.length, r["total"])} rows`,
     ...columnsOf(rows),
     ...rowsOf(rows),
+    // Rows in a stretch an executed deletion erased are not listed (04-contract-types §4.2).
+    ...(r["partially_deleted"] === true
+      ? [t`Rows that lie at this moment in a stretch a deletion erased are left out.`]
+      : []),
     ...linkedOf(r["linked"]),
     ...pageOf(
       r,

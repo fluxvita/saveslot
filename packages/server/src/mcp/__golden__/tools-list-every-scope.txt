@@ -112,7 +112,7 @@
           "items": {
             "type": "object"
           },
-          "description": "All must hold: `{field, op, value}`, `op` always given: = != < <= > >= in contains is_null; a unit as `{value, unit}`; \"or\" by `in` or record_sql."
+          "description": "All must hold: `{field, op, value}`, `op` always given: = != < <= > >= in contains is_null (value true: empty, false: not); a unit as `{value, unit}`; \"or\" by `in` or record_sql."
         },
         "order": {
           "type": "array",
@@ -126,6 +126,7 @@
           "items": {
             "type": "string"
           },
+          "minItems": 1,
           "description": "Only these."
         },
         "valid_at": {

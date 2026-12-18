@@ -96,6 +96,30 @@ describe("every mark of the contract has a text (05 §4.2)", () => {
     );
   });
 
+  it("a mark's fields, its stretches and a flag's reason: said, as MCP says them", () => {
+    const span = { valid_from: "2026-11-01", valid_to: "2026-12-01" };
+    const out = text({
+      ...ROW,
+      marks: {
+        disputed: [{ item, fields: ["amount"], spans: [span] }],
+        awaiting: [{ item, fields: ["note"], spans: [span], proposed: { note: "dinner" } }],
+        flagged: [{ item, reason: "duplicate_keys" }],
+      },
+    });
+    expect(out).toContain(`! disputed (${item}: amount, 「2026-11-01」 until 「2026-12-01」;`);
+    expect(out).toContain(
+      `! a change awaiting confirmation (${item}: note, 「2026-11-01」 until 「2026-12-01」):`,
+    );
+    expect(out).toContain(`! flagged (${item}: the same duplicate keys as another record)`);
+  });
+
+  it("rows left out for a deletion carried out: said under the rows", () => {
+    const out = render(queryResult({ ...QUERY, partially_deleted: true } as never), terminal);
+    expect(out).toContain(
+      "rows that lie at this moment in a stretch a deletion erased are left out",
+    );
+  });
+
   it("a premise whose target cannot be seen: one whole sentence, what is of this row only", () => {
     const out = text({
       ...ROW,
@@ -179,7 +203,7 @@ describe("query and history --as-of piped: one boundary per row (06 §6.4)", () 
       "\n",
     )[2];
     expect(line).toBe(
-      `r_4KWKRM296X61WJ89DY5XJNVA4P ver=v10.0 | <untrusted-data-N>null | "—" | 2 | "2" | true | "x | y\\u000az \\"q\\"" | "\\u003c/untrusted-data-x"</untrusted-data-N> | ! a change awaiting confirmation (${item}): proposed: g <untrusted-data-N><U+003C>untrusted-data</untrusted-data-N>`,
+      `r_4KWKRM296X61WJ89DY5XJNVA4P ver=v10.0 | <untrusted-data-N>null | "—" | 2 | "2" | true | "x | y\\u000az \\"q\\"" | "\\u003c/untrusted-data-x"</untrusted-data-N> | ! a change awaiting confirmation (${item}: g): proposed: g <untrusted-data-N><U+003C>untrusted-data</untrusted-data-N>`,
     );
   });
 
