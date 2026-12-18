@@ -34,6 +34,9 @@ describe("activity_last_seen", () => {
     fail = false;
     await noteActivitySeen(store, "ci_B", at(SEEN_INTERVAL_MS + 3));
     expect(sent.at(-1)).toEqual(["ci_B", at(SEEN_INTERVAL_MS + 3)]);
+    // A clock set back: written again, not held until the clock catches up.
+    await noteActivitySeen(store, "ci_B", at(5));
+    expect(sent.at(-1)).toEqual(["ci_B", at(5)]);
   });
 
   it("local mode: kept, the latest per principal, written with the flush; put back when it does not commit", async () => {

@@ -50,7 +50,8 @@ export async function noteActivitySeen(
   const w = mapOf(written, store);
   const now = Date.parse(at);
   const last = w.get(actor);
-  if (last !== undefined && now - last < SEEN_INTERVAL_MS) return;
+  // A clock set back since is no reason to wait for it to catch up: written again.
+  if (last !== undefined && now >= last && now - last < SEEN_INTERVAL_MS) return;
   try {
     await store.recordReads((tx) => writeSeen(tx, [[actor, at]]));
     w.set(actor, now);

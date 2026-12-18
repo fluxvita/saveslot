@@ -127,11 +127,14 @@ function resultTables(present: Obj): string[] {
 
 /**
  * Every table with a physical table of the slot's version current at `seq` (the latest switch at
- * or before it); none for a slot no longer in the materialized state.
+ * or before it), from the schema version table; with `live`, none for a slot no longer in the
+ * materialized state (what `apply` sets); without, a removed slot's too (an entry of `activity`).
  */
-async function slotTables(tx: ReadTx, slot: string, seq: Seq): Promise<string[]> {
-  const there = await tx.query<{ id: string }>("SELECT id FROM slots WHERE id = $1", [slot]);
-  if (there.rows.length === 0) return [];
+async function slotTables(tx: ReadTx, slot: string, seq: Seq, live: boolean): Promise<string[]> {
+  if (live) {
+    const there = await tx.query<{ id: string }>("SELECT id FROM slots WHERE id = $1", [slot]);
+    if (there.rows.length === 0) return [];
+  }
   const r = await tx.query<{ sv: number }>(
     `SELECT sv FROM schema_versions WHERE slot_id = $1 AND switched_seq IS NOT NULL AND switched_seq <= $2
       ORDER BY switched_seq DESC LIMIT 1`,
@@ -167,7 +170,11 @@ export async function activityBlocksOf(tx: ReadTx, seq: Seq): Promise<Obj> {
  * What `ev` does to `table_activity`, read from the materialized state as it is once `ev` is
  * applied (a slot's first version, for one, is in the schema version table only then).
  */
-export async function tableActivityOf(tx: ReadTx, ev: ActivityEvent): Promise<TableActivityChange> {
+export async function tableActivityOf(
+  tx: ReadTx,
+  ev: ActivityEvent,
+  o: { readonly entry?: boolean } = {},
+): Promise<TableActivityChange> {
   switch (ev.type) {
     case "write.base":
     case "write.derived": {
@@ -200,7 +207,7 @@ export async function tableActivityOf(tx: ReadTx, ev: ActivityEvent): Promise<Ta
       if (row?.kind === "slot")
         return row.slot_id === null
           ? NONE
-          : { touch: await slotTables(tx, row.slot_id, ev.seq), drop: [] };
+          : { touch: await slotTables(tx, row.slot_id, ev.seq, o.entry !== true), drop: [] };
       return { touch: resultTables(ev.present), drop: [] };
     }
     case "deletion.executed":

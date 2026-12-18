@@ -1474,7 +1474,7 @@ interface ActivityEntry {
   };
   kind: ActivityKind;
   event_type: string;                  // 头事件的 type（09 §4.1）
-  tables: Array<{ table_id: TableId; name?: TableName }>;   // name：表现在还在时给
+  tables: Array<{ table_id: TableId; name?: TableName }>;   // name：表现在还在、且所在 slot 没被冻结时给（同 `slot`）
   item_count?: number;                 // 下表写明有计数的种类才给
   item_kinds?: ItemType[];          // 这次操作新开、并入候选或关闭的事项的类型（取自各事项的 item.created；对应 item.created、item.merged、item.resolved、item.superseded），去重；item.refreshed 不算
 }

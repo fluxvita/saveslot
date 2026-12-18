@@ -492,3 +492,104 @@ describe("activity: a removed slot, the scan's end, the restore count first", ()
     T,
   );
 });
+
+describe("activity: what the review asked for", () => {
+  const tuned = (params: unknown, tuning: { scan?: number; page?: number }, c = ctx()) =>
+    activity(s, c, params, tuning) as Promise<Any>;
+
+  it(
+    "a write's count is the ops that went into its event: one unchanged by its external key leaves none",
+    async () => {
+      await schemaDraft(s, ctx(), {
+        document: {
+          slot: "food",
+          base_version: null,
+          timezone: "Asia/Shanghai",
+          tables: [
+            {
+              name: "meals",
+              kind: "base",
+              description: "a meal",
+              time: { type: "none" },
+              fields: [
+                { name: "origin", type: "text", description: "the source system" },
+                { name: "external_id", type: "text", description: "its ID there" },
+                { name: "energy", type: "integer", description: "kcal" },
+              ],
+              external_key: ["origin", "external_id"],
+            },
+          ],
+        },
+      });
+      const byKey = (id: string, energy: number) => ({
+        intent: "update",
+        table: "meals",
+        external_key: { origin: "band_app", external_id: id },
+        set: { energy },
+      });
+      await write(s, ctx(), { sv: 1, ops: [byKey("m-1", 100)] });
+      const w = (await write(s, ctx(), {
+        sv: 1,
+        ops: [byKey("m-1", 100), byKey("m-2", 200), byKey("m-3", 300)],
+      })) as Any;
+      expect(w.status).toBe("saved");
+      const e = (await feed({ order: "desc", limit: 5 })).entries.find((x: Any) => x.seq === w.seq);
+      expect(e.item_count).toBe(2);
+    },
+    T,
+  );
+
+  it(
+    "the scan's bound: stopped on a head that is no entry, it says so and gives that head; sources merged across pages",
+    async () => {
+      // Every operation is the user's: excluded, each head scanned is no entry.
+      const r = await tuned({ exclude_actor: "self" }, { scan: 3 });
+      expect(r.entries).toEqual([]);
+      expect(r.has_more).toBe(true);
+      const firstThree = (await feed({ include_principals: false, limit: 3 })).entries;
+      expect(r.next_position.seq).toBeGreaterThanOrEqual(firstThree[0].seq);
+      // One row a page per source: the same entries, in the same order, as the default page.
+      const all = await feed({ limit: 200 });
+      const paged = await tuned({ limit: 200 }, { page: 1 });
+      expect(paged.entries.map((x: Any) => x.seq)).toEqual(all.entries.map((x: Any) => x.seq));
+      expect(paged.next_position).toEqual(all.next_position);
+    },
+    T,
+  );
+
+  it(
+    'exclude_actor: a value of neither form is refused; an unknown ID leaves out nothing; after: "end" gives the end',
+    async () => {
+      expect(await refusal(feed({ exclude_actor: "nobody" }))).toMatchObject({
+        code: "invalid_argument",
+        reason: "malformed",
+        param: "exclude_actor",
+      });
+      const all = await feed({});
+      const unknown = await feed({ exclude_actor: `u_${"Z".repeat(26)}` });
+      expect(unknown.entries.map((e: Any) => e.seq)).toEqual(all.entries.map((e: Any) => e.seq));
+      const atEnd = await feed({ after: "end" });
+      expect(atEnd).toMatchObject({
+        entries: [],
+        has_more: false,
+        next_position: { seq: all.head_seq, restore_count: 0 },
+      });
+    },
+    T,
+  );
+
+  it(
+    "a slot is named by its ID when the string has an ID's shape, never by a name of that shape",
+    async () => {
+      expect((await feed({ slot: slotA })).entries.every((e: Any) => e.slot_id === slotA)).toBe(
+        true,
+      );
+      // A slot ID that names no slot is not taken for a name.
+      expect(await refusal(feed({ slot: `sl_${"Z".repeat(16)}` }))).toMatchObject({
+        code: "not_found",
+        reason: "slot",
+      });
+    },
+    T,
+  );
+});

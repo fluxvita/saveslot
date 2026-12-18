@@ -547,12 +547,20 @@ export async function activity(
   store: TenantStore,
   ctx: OpsContext,
   params: unknown,
+  /** Tests only: the heads a read scans at most, and the rows a source is read by at a time. */
+  tuning?: { readonly scan?: number; readonly page?: number },
 ): Promise<ActivityFeedResult | ActivityTablesResult> {
   const r = await store.read((tx) =>
-    activityInTx(tx, { actor: ctx.actor, visibility: ctx.visibility, params }),
+    activityInTx(tx, {
+      actor: ctx.actor,
+      visibility: ctx.visibility,
+      params,
+      ...(tuning !== undefined ? { tuning } : {}),
+    }),
   );
-  // Answered: the moment it last called activity, noted (../audit/activity-seen.ts).
-  await noteActivitySeen(store, ctx.actor, ctx.now);
+  // Answered: the moment it last called activity, noted (../audit/activity-seen.ts), without
+  // holding the answer for it (a failure is not thrown, and the next call writes it again).
+  void noteActivitySeen(store, ctx.actor, ctx.now);
   return r;
 }
 

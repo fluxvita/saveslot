@@ -179,8 +179,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { activity7To8: 1 },
     },
     "read/activity.ts": {
-      why: "activity: a deletion head's `target` (metadata), a slot's current compiled definition (metadata), a write head's `request` and the addresses of a deletion's `results/<k>/target` (metadata; their count only): it reads no data block",
-      readers: { wholeSlotHead: 1, compiledNow: 1, entryOf: 2, isWholeSlotConfirmation: 1 },
+      why: "activity: a deletion head's `target` (metadata), a slot's current compiled definition (metadata), the addresses of a write head's `ops/<i>/target` and of a deletion's `results/<k>/target` (their count only), and the items' `target` (metadata): it reads no data block",
+      readers: { wholeSlotHead: 1, compiledNow: 1, entryOf: 3, isWholeSlotConfirmation: 1 },
     },
     "store/table-activity.ts": {
       why: "table_activity: a switch's two versions' compiled definitions, and a slot's version at a whole slot's cancellation (metadata); the blocks it is set from (`target` and `results/<k>/target`, metadata; a switch's backfill blocks by their addresses only, never their bodies)",

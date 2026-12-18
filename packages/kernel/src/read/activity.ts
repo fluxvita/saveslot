@@ -14,7 +14,6 @@ import {
   type CompiledSchema,
   hasPhysicalTable,
   isId,
-  type JsonValue,
   type Seq,
   wholeSlotTarget,
 } from "@fluxvita/saveslot-contract-core";
@@ -163,6 +162,9 @@ async function callerOf(tx: ReadTx, actor: string, visibility: Visibility): Prom
   const known = (
     await tx.query<{ slot_id: string }>("SELECT DISTINCT slot_id FROM schema_versions")
   ).rows.map((r) => r.slot_id);
+  // Permissions stop at the slot (04-contract section 10 `activity`): a range that names tables
+  // within a slot is read as the whole slot here. No credential carries such a range in this
+  // version; one that does is to be looked at again then.
   const listed =
     visibility.kind === "scoped"
       ? new Set(visibility.slots.map((s) => s.slot as string))
@@ -283,8 +285,8 @@ async function* merged(
   order: "asc" | "desc",
   bound: number,
   upto = Number.MAX_SAFE_INTEGER,
+  PAGE = 100,
 ): AsyncGenerator<Head> {
-  const PAGE = 100;
   const asc = order === "asc";
   const cursors = sources.map((src) => ({ src, buf: [] as Head[], from: bound, done: false }));
   const fill = async (c: (typeof cursors)[number]) => {
@@ -401,12 +403,9 @@ async function compiledNow(tx: ReadTx, slot: string): Promise<CompiledSchema | u
   return body === undefined ? undefined : (JSON.parse(body) as CompiledSchema);
 }
 
-/** The event types whose blocks an entry reads: the tables they touch or the items they name. */
-const BLOCK_TYPES = new Set([
-  "item.created",
-  "item.merged",
+/** The event types other than writes whose blocks tell the tables an operation touches. */
+const TABLE_TYPES = new Set([
   "item.resolved",
-  "item.superseded",
   "schema.switched",
   "deletion.confirmed",
   "deletion.cancelled",
@@ -431,22 +430,25 @@ async function entryOf(
       at: string;
       actor: string;
       slot: string | null;
-      target_table: string | null;
     }>(
-      "SELECT seq, type, op, at, actor, slot, target_table FROM log_events WHERE op = $1 ORDER BY seq",
+      `SELECT seq, type, op, at, actor, slot FROM log_events
+        WHERE op = $1 AND type IN ('${[...TABLE_TYPES].join("', '")}') ORDER BY seq`,
       [h.seq],
     )
   ).rows;
   const touched = new Set<string>();
-  const itemIds: string[] = [];
+  // The writes' target tables: an index column of their events, distinct, no block read.
+  for (const r of (
+    await tx.query<{ t: string }>(
+      `SELECT DISTINCT target_table AS t FROM log_events
+        WHERE op = $1 AND type IN ('write.base', 'write.derived') AND target_table IS NOT NULL`,
+      [h.seq],
+    )
+  ).rows)
+    touched.add(r.t);
+  // The other events that touch tables: a switch, a deletion, a resolution, a slot's removal.
   for (const e of events) {
-    // A write's target table is an index column of its event: no block is read for it.
-    if (e.type === "write.base" || e.type === "write.derived") {
-      if (e.target_table !== null) touched.add(e.target_table);
-      continue;
-    }
-    if (!BLOCK_TYPES.has(e.type)) continue;
-    const present = await activityBlocksOf(tx, Number(e.seq) as Seq);
+    if (!TABLE_TYPES.has(e.type)) continue;
     const ev: ActivityEvent = {
       type: e.type,
       seq: Number(e.seq) as Seq,
@@ -454,15 +456,20 @@ async function entryOf(
       at: e.at,
       actor: e.actor,
       slot: e.slot ?? undefined,
-      present,
+      present: await activityBlocksOf(tx, Number(e.seq) as Seq),
     };
-    const ch = await tableActivityOf(tx, ev);
+    const ch = await tableActivityOf(tx, ev, { entry: true });
     for (const t of [...ch.touch, ...ch.drop]) touched.add(t);
-    if (["item.created", "item.merged", "item.resolved", "item.superseded"].includes(e.type)) {
-      const item = (present["target"] as Record<string, JsonValue> | undefined)?.["item"];
-      if (typeof item === "string") itemIds.push(item);
-    }
   }
+  // The items the operation created, merged into or closed: their `target.item`, in one read.
+  const itemIds = (
+    await tx.query<{ item: string | null }>(
+      `SELECT c.body::jsonb ->> 'item' AS item FROM log_events e
+         JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
+        WHERE e.op = $1 AND e.type IN ('item.created', 'item.merged', 'item.resolved', 'item.superseded')`,
+      [h.seq],
+    )
+  ).rows.flatMap((r) => (typeof r.item === "string" ? [r.item] : []));
   const tables: { table_id: string; name?: string }[] = [];
   const now = h.slot === null ? new Map<string, string>() : await tableNames(h.slot);
   for (const t of [...touched].sort()) {
@@ -471,12 +478,13 @@ async function entryOf(
   }
   let itemCount: number | undefined;
   if (h.type === "write.head") {
-    const r = await tx.query<{ body: string }>(
-      "SELECT body FROM log_content WHERE seq = $1 AND path = 'request'",
+    // The ops that went into the event: one `ops/<i>/target` each (metadata, never cleared); an
+    // op unchanged or skipped by its external key has none, though `request.op_count` counts it.
+    const r = await tx.query<{ n: unknown }>(
+      "SELECT count(*) AS n FROM log_content WHERE seq = $1 AND path ~ '^ops/[0-9]+/target$'",
       [h.seq],
     );
-    const n = (JSON.parse(r.rows[0]?.body ?? "{}") as { op_count?: unknown }).op_count;
-    if (typeof n === "number") itemCount = n;
+    itemCount = Number(r.rows[0]?.n ?? 0);
   } else if (h.type === "item.resolved") itemCount = 1;
   else if (h.type === "deletion.confirmed" || h.type === "deletion.cancelled") {
     const r = await tx.query<{ n: unknown }>(
@@ -536,8 +544,15 @@ async function isWholeSlotConfirmation(tx: ReadTx, h: Head): Promise<boolean> {
 /** `activity` as `actor`, seeing `visibility` (04-contract section 10). */
 export async function activityInTx(
   tx: ReadTx,
-  input: { readonly actor: string; readonly visibility: Visibility; readonly params: unknown },
+  input: {
+    readonly actor: string;
+    readonly visibility: Visibility;
+    readonly params: unknown;
+    /** Tests only: the heads one read scans at most, and the rows a source is read by at a time. */
+    readonly tuning?: { readonly scan?: number; readonly page?: number };
+  },
 ): Promise<ActivityFeedResult | ActivityTablesResult> {
+  const SCAN = input.tuning?.scan ?? ACTIVITY_SCAN;
   const params = input.params ?? {};
   if (!isObj(params)) throw invalid("malformed", "");
   const mode = has(params, "mode") ? get(params, "mode") : "feed";
@@ -562,8 +577,11 @@ export async function activityInTx(
   /** A slot named by the caller: live, and its ID. */
   const slotNamed = (v: unknown): { id: string; frozen: boolean } => {
     if (typeof v !== "string" || v === "") throw invalid("malformed", "slot");
+    // A string of the shape of a slot ID is one, never a name (04-contract «slot»).
+    const asId = isId("slot", v);
     for (const [id, l] of c.live)
-      if ((id === v || fold(l.name) === fold(v)) && c.covers(id)) return { id, frozen: l.frozen };
+      if ((asId ? id === v : fold(l.name) === fold(v)) && c.covers(id))
+        return { id, frozen: l.frozen };
     throw new ReadError("not_found", "no such slot", { reason: "slot", param: "slot" });
   };
 
@@ -716,6 +734,7 @@ export async function activityInTx(
     order,
     from,
     c.user ? Number.MAX_SAFE_INTEGER : end,
+    input.tuning?.page,
   );
   const entries: ActivityEntry[] = [];
   const names = new Map<string, string | null>();
@@ -735,7 +754,7 @@ export async function activityInTx(
   let stopped = false;
   let scanned = 0;
   for await (const h of heads) {
-    if (scanned === ACTIVITY_SCAN || entries.length === limit) {
+    if (scanned === SCAN || entries.length === limit) {
       // One more head there: the scan stopped before the end.
       stopped = true;
       break;

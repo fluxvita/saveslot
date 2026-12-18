@@ -1472,7 +1472,7 @@ interface ActivityEntry {
   };
   kind: ActivityKind;
   event_type: string;                  // the head event's type (09 §4.1)
-  tables: Array<{ table_id: TableId; name?: TableName }>;   // name: given while the table still exists
+  tables: Array<{ table_id: TableId; name?: TableName }>;   // name: given while the table still exists and its slot is not frozen (as `slot`)
   item_count?: number;                 // given only for the kinds the table below gives a count for
   item_kinds?: ItemType[];          // the types (from each item's item.created) of the items the operation created, merged a candidate into, or closed (item.created, item.merged, item.resolved, item.superseded), deduplicated; item.refreshed does not count
 }

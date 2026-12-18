@@ -54,7 +54,7 @@ export interface Connection {
   created_at: Instant;
   /** Not given in this version. */
   last_used_at?: Instant;
-  /** The moment it last called `activity`; not given when it never has. */
+  /** The moment it last called `activity`; not given when it never has. Given by `connections.list`. */
   last_activity_at?: Instant;
   /** Given only when revoked or disabled by an import. */
   state?: "revoked" | "disabled";
