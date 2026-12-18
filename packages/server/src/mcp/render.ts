@@ -2320,25 +2320,28 @@ function candidateLines(f: string, c: R, at: number, r: R): Line[] {
   // `effective` is null by the contract (04-contract-types FieldResult), which is not "no value".
   // The row existed at the version given (a revoke of a row that did not exist is no candidate)
   // and was changed since by another write, not revoked (a second revoke would be the same value).
+  // What to do about it, unless a replayed receipt's item has been closed since.
+  const closed = closedRef(ref, true);
+  const todo =
+    closed.length > 0
+      ? closed
+      : [
+          tell,
+          ...taking,
+          t`  To resolve: pending_resolve ${idOf(item)} (${join(
+            CONFLICT_DECISIONS.map((d) => [code(d, DECISIONS)]),
+            t` / `,
+          )})`,
+        ];
   if (f === "*" && (c["after"] === null || c["after"] === undefined) && prev["exists"] !== false) {
     return [
-      t`  The whole row: ${given} it existed; it has been changed since${who}, ver=${idOf(c["current_ver"])}, and still exists. Your revoke did not take effect: it is a candidate in conflict item ${idOf(item)}${version}; the row stays as it is. pending_list ${idOf(item)} shows its values in effect.`,
-      tell,
-      ...taking,
-      t`  To resolve: pending_resolve ${idOf(item)} (${join(
-        CONFLICT_DECISIONS.map((d) => [code(d, DECISIONS)]),
-        t` / `,
-      )})`,
+      t`  The whole row: ${given} it existed; it has been changed since${who}, ver=${idOf(c["current_ver"])}, and still exists. Your revoke did not take effect: it is a candidate in conflict item ${idOf(item)}${version}; the row stays as it is. pending_show ${idOf(item)} shows its values in effect.`,
+      ...todo,
     ];
   }
   return [
     t`  ${fieldOf(f)}: ${given} ${then}; now it is ${fieldValue(c["effective"])}, set${who}, ver=${idOf(c["current_ver"])}. Your value ${fieldValue(c["after"])} did not take effect: it is a candidate in conflict item ${idOf(item)}${version}; the value in effect stays ${fieldValue(c["effective"])}.`,
-    tell,
-    ...taking,
-    t`  To resolve: pending_resolve ${idOf(item)} (${join(
-      CONFLICT_DECISIONS.map((d) => [code(d, DECISIONS)]),
-      t` / `,
-    )})`,
+    ...todo,
   ];
 }
 
@@ -2365,6 +2368,11 @@ function awaitingLines(parts: readonly { f: string; c: R }[], r: R, isUndo: bool
     t`; `,
   );
   const lines = impactLines(first.c["impact"], "    ");
+  // A replayed receipt's item closed since: what it was, and how it ended; nothing to ask.
+  const closed = closedRef(ref, true);
+  if (closed.length > 0) {
+    return [t`  ${what}: awaited confirmation in ${idOf(item)}${version}.`, ...closed];
+  }
   // Only the user in person may confirm it (05 §6 "Items only the user in person can confirm"):
   // in a write receipt, every item of cause other_writer.
   if (ref?.["reason"] === "other_writer") {
@@ -2725,6 +2733,11 @@ function receiptTail(r: R, now: Date): Line[] {
     }
     // Said above with its version and what to do: not again.
     if (said.has(x["id"])) continue;
+    const closed = closedRef(x);
+    if (closed.length > 0) {
+      out.push(t`Item: ${idOf(x["id"])} ${codeIn(x["type"], ITEM_TYPES)}.`, ...closed);
+      continue;
+    }
     out.push(
       t`Pending: ${idOf(x["id"])} ${codeIn(x["type"], ITEM_TYPES)}${x["item_ver"] !== undefined ? t` (version ${idOf(x["item_ver"])})` : []}. Before resolving a change with a large effect, tell the user and get their agreement; then pending_resolve.`,
     );
@@ -2781,10 +2794,33 @@ const resultsOf = (r: R): string[] =>
 function statusOf(r: R): Part[] {
   if (r["status"] !== "pending") return t`Saved`;
   const results = resultsOf(r);
-  if (results.includes("awaiting")) return t`Recorded, awaiting confirmation`;
+  // A shortened receipt keeps no field results (budget.ts): its items say what awaits, and the
+  // rest cannot be told apart, so it says no more than is so.
+  const cut = arr(r["omitted"]).includes("field_results");
+  const awaits = arr(r["pending"]).some(
+    (p) => obj(p)["type"] === "awaiting_confirmation" && openRef(obj(p)),
+  );
+  if (results.includes("awaiting") || (cut && awaits)) return t`Recorded, awaiting confirmation`;
+  if (cut) return t`Recorded, not all of it in effect`;
   return results.some((x) => x === "applied" || x === "corroborated")
     ? t`Recorded, partly not in effect`
     : t`Recorded, not in effect`;
+}
+
+/** An item of a receipt still open: a replayed receipt says how each stands now (`PendingRef.state`). */
+const openRef = (x: R): boolean => x["state"] === undefined || x["state"] === "open";
+
+/** An item a replayed receipt names, closed since: how, and that nothing is left to decide. */
+function closedRef(x: R | undefined, nested = false): Line[] {
+  if (x === undefined || openRef(x)) return [];
+  const how =
+    x["state"] === "superseded"
+      ? t`superseded`
+      : x["decision"] !== undefined
+        ? t`resolved with ${codeIn(x["decision"], DECISIONS)}`
+        : t`resolved`;
+  const line = t`${idOf(x["id"])} has been ${how} since; nothing is left to decide.`;
+  return [nested ? [...t`  `, ...line] : line];
 }
 
 /** The slot of a receipt, from its targets' qualified table names (`slot.table`). */
@@ -2852,9 +2888,25 @@ function resolve(r: R, now: Date): Line[] {
             ? [t`Slot renamed to ${tableOf(sc["slot"])}: name it so from now on.`]
             : []),
         ]
-      : [t`Not switched: the draft is rejected, the slot stays as it is.`];
+      : migrationOf(sc);
   const cancelled = isObj(r["cancelled"]) ? cancelledLines(r) : [];
   return [head, ...replayed, ...undid, ...schema, ...cancelled, ...receipt, ...remindersOf(r, now)];
+}
+
+/**
+ * A schema decision that did not switch (05 §6 `pending_resolve`): confirmed, its migration still
+ * building or failed (04-contract-types `MigrationStatus`); otherwise rejected.
+ */
+function migrationOf(sc: R): Line[] {
+  const m = obj(sc["migration"]);
+  const v = count(m["target_sv"]);
+  if (m["state"] === "building") {
+    return [t`Migrating to schema v${v} (pending_show ${idOf(m["item"])} shows its state).`];
+  }
+  if (m["state"] === "failed") {
+    return [t`Migrating to schema v${v} failed; the old version stays current.`];
+  }
+  return [t`Not switched: the draft is rejected, the slot stays as it is.`];
 }
 
 /**
