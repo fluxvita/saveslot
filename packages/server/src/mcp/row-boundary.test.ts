@@ -3,8 +3,9 @@
 // told apart, a value that cannot make a cell or a row), the flags and the truncation note after
 // the row's closing tag, and the boundary number's count.
 
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { renderResult } from "./render.ts";
+import { renderResult, renderStrict } from "./render.ts";
 import { UNTRUSTED_NOTICE } from "./texts.ts";
 
 type R = Record<string, unknown>;
@@ -357,5 +358,18 @@ describe("saveslot's own wording stays outside the row's boundary", () => {
     } as never);
     expect(asOf).toContain(note);
     expect(asOf).not.toContain("fields can leave");
+  });
+
+  it("history_show: a long value in an entry says nothing of fields", () => {
+    // The recorded sample, one entry's value made long.
+    const sample = JSON.parse(
+      readFileSync(new URL("./reads.samples.json", import.meta.url), "utf8"),
+    )["history-timeline-via"].result as R;
+    const entries = structuredClone(sample["entries"]) as R[];
+    const note = ((entries[1] as R)["fields"] as R)["note"] as R;
+    note["after"] = "x".repeat(2_500);
+    const x = renderStrict("history_show", { ...sample, entries } as never);
+    expect(x).toContain("x".repeat(100));
+    expect(x).not.toContain("fields can leave");
   });
 });
