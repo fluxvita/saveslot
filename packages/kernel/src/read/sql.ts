@@ -64,6 +64,7 @@ import { startOfDay, zonedText } from "../time/index.ts";
 import { formerVersions, switchedVersionAt } from "./former.ts";
 import { byDay, linkedWindow } from "./linked.ts";
 import { digest } from "./page.ts";
+import { taskOf } from "./params.ts";
 import { checkRange, rangeOf } from "./rows.ts";
 import {
   changedPremiseCovers,
@@ -621,14 +622,7 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
       throw invalid("malformed", "max_rows");
     rowsPerPage = n;
   }
-  let task = input.task;
-  if (has(params, "task")) {
-    const v = get(params, "task");
-    // As for the other reads.
-    if (typeof v !== "string" || v === "" || !v.isWellFormed() || [...v].length > 256)
-      throw invalid("malformed", "task");
-    task = v;
-  }
+  const task = taskOf(params, input.task);
   let at: Instant = input.now;
   const atGiven = has(params, "at");
   if (atGiven) {

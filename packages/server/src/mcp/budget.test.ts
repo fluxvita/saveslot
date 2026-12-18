@@ -164,6 +164,20 @@ describe("a sql result over the budget", () => {
     );
   });
 
+  it("keeps no room for a handle it never gives: the rows fill the budget to within one row", async () => {
+    const budget = 3000;
+    let shown = 0;
+    const out = await fit("record_sql", rows(50), budget, async (n) => {
+      shown = n;
+      return rows(n);
+    });
+    const size = sizeOfText(renderResult("record_sql", out));
+    // One more row (some 230 bytes) would not fit; the 1,200 bytes a handle takes are not kept.
+    expect(size).toBeLessThanOrEqual(budget);
+    expect(budget - size).toBeLessThan(600);
+    expect(shown).toBeGreaterThan(0);
+  });
+
   it("one row larger than the budget: too large, to select less in the statement", async () => {
     const error = await fit("record_sql", rows(3), 100, async () => {
       throw new Error("not asked for none");
@@ -460,7 +474,7 @@ describe("every untrusted part shown in part past its limit", () => {
     const doc = c["document"] as R;
     const long = { ...c, document: { ...doc, timezone: "t".repeat(5000) } };
     const text = renderResult("slot_list", long);
-    expect(text).toContain("1 strings below show their first 2000 characters only");
+    expect(text).toContain("1 string below shows its first 2000 characters only");
     expect(text.length).toBeLessThan(6000);
   });
 });

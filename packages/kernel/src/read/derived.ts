@@ -55,15 +55,7 @@ import type { ReadTx } from "../store/ports.ts";
 import { mergedSegments } from "../store/segments.ts";
 import { dateInZone, valueOut } from "../time/index.ts";
 import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
-import {
-  bool,
-  CONTROL,
-  type Condition,
-  condition,
-  fieldNamed,
-  MAX_TASK_CHARS,
-  QUERY_KEYS,
-} from "./params.ts";
+import { bool, type Condition, condition, fieldNamed, QUERY_KEYS, taskOf } from "./params.ts";
 import type { QueryInput, QueryOutput } from "./query-io.ts";
 import { cmpKeys, type KeySpec, keyType, keyValue, rangeOf, spansMeet } from "./rows.ts";
 import {
@@ -205,19 +197,7 @@ export async function queryDerived(
   for (const k of Object.keys(params)) if (!QUERY_KEYS.has(k)) throw invalid("malformed", k);
   const warnings: ReadWarning[] = [];
 
-  let task = input.task;
-  if (has(params, "task")) {
-    const v = get(params, "task");
-    if (
-      typeof v !== "string" ||
-      v === "" ||
-      !v.isWellFormed() ||
-      [...v].length > MAX_TASK_CHARS ||
-      CONTROL.test(v)
-    )
-      throw invalid("malformed", "task");
-    task = v;
-  }
+  const task = taskOf(params, input.task);
   if (has(params, "detail")) {
     const d = get(params, "detail");
     // A derived row has no sources of its own to give, whether computed when read or stored: a

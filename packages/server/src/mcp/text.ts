@@ -607,12 +607,20 @@ function cellsText(of: readonly Cell[]): Read {
   return { kind: "cells", text: written.join(" | "), note: notes.join("") };
 }
 
+/** The line before the cells that show their first part only: how many, said as one or many. */
+const stringsBelow = (n: number): string =>
+  n === 1
+    ? `1 string below shows its first ${SHOWN_CHARS} characters only; this version reads no more of it over MCP: the whole value is read through the saveslot CLI or HTTP.`
+    : `${n} strings below show their first ${SHOWN_CHARS} characters only; this version reads no more of them over MCP: the whole values are read through the saveslot CLI or HTTP.`;
+
 /** The note after a row whose cell `field` shows its first part only: the column, and how long. */
 function cellNote(field: string, v: unknown, n: number): string {
   const how =
     typeof v === "string"
       ? `the first ${SHOWN_CHARS} of ${Array.from(v).length} characters; this version reads no more of it over MCP: the whole value is read through the saveslot CLI or HTTP`
-      : `${n} strings show their first ${SHOWN_CHARS} characters only; this version reads no more of them over MCP: the whole value is read through the saveslot CLI or HTTP`;
+      : n === 1
+        ? `1 string shows its first ${SHOWN_CHARS} characters only; this version reads no more of it over MCP: the whole value is read through the saveslot CLI or HTTP`
+        : `${n} strings show their first ${SHOWN_CHARS} characters only; this version reads no more of them over MCP: the whole values are read through the saveslot CLI or HTTP`;
   return ` [${field}: ${how}] (fields can leave this column out)`;
 }
 
@@ -755,7 +763,7 @@ export function renderTable(
       before.parts.push([
         {
           kind: "static",
-          text: `${n} strings below show their first ${SHOWN_CHARS} characters only; this version reads no more of them over MCP: the whole values are read through the saveslot CLI or HTTP.`,
+          text: stringsBelow(n),
         },
       ]);
     }
@@ -793,7 +801,7 @@ export function renderJson(lead: readonly Line[], json: unknown, draw?: Draw): s
       parts.push([
         {
           kind: "static",
-          text: `${n} strings below show their first ${SHOWN_CHARS} characters only; this version reads no more of them over MCP: the whole values are read through the saveslot CLI or HTTP.`,
+          text: stringsBelow(n),
         },
       ]);
     }
