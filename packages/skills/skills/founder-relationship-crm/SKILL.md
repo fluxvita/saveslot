@@ -25,8 +25,9 @@ partners and peers.
    the address you read this Skill from (its `SKILL.md`) so SaveSlot can recognize the template. Give
    it the person's time zone when you know it; ask where they are only when you do not.
 3. When the person already said something to record, make the table it needs from the references
-   below and record it in this turn. Give the record's `open` link. If they said nothing yet, ask what
-   they want to record first.
+   below and record it in this turn. Give a link only when a tool result includes one for it; never
+   build a SaveSlot address yourself. Otherwise name the table it went into. If they said nothing
+   yet, ask what they want to record first.
 
 ## Tables
 
