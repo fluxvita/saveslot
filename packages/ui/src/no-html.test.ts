@@ -23,6 +23,8 @@ const FORBIDDEN = [
   /(^|[^.\w])eval\s*\(/,
   /(^|[^.\w])Function\s*\(/,
   /\b(setTimeout|setInterval)\s*\(\s*["'`]/,
+  // ECharts' HTML tooltips set their content with innerHTML: only rich text, drawn on the canvas.
+  /renderMode\s*:\s*["'`]html["'`]/,
 ];
 
 const sources = (dir: string): string[] =>
@@ -59,6 +61,7 @@ describe("the components' sources", () => {
       'el["innerHTML"] = x',
       "el.setHTMLUnsafe(x)",
       "Document.parseHTMLUnsafe(x)",
+      'tooltip: { renderMode: "html" }',
     ])
       expect([line, FORBIDDEN.some((re) => re.test(code(line)))]).toEqual([line, true]);
   });

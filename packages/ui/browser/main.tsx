@@ -3,6 +3,7 @@
 // included), it sets `window.__rendered`.
 
 import { createRoot } from "react-dom/client";
+import { echarts } from "../src/blocks/echarts-setup.ts";
 import { ArtifactView, LayoutEditor } from "../src/index.ts";
 import "../src/styles.css";
 
@@ -35,6 +36,15 @@ function Page() {
         onParamsChange={noop}
         onRefresh={noop}
       />
+      {/* A locale the components do not have: English's texts, no error. */}
+      <ArtifactView
+        spec={spec}
+        evaluation={evaluation as never}
+        locale={"fr" as never}
+        theme="light"
+        onParamsChange={noop}
+        onRefresh={noop}
+      />
       <LayoutEditor
         spec={spec}
         baseRev="rv_1"
@@ -50,6 +60,31 @@ function Page() {
   );
 }
 
+const w = window as unknown as {
+  __rendered: boolean;
+  __timedOut?: number;
+  __crashed?: string;
+  __showTips: () => number;
+};
+// A render that throws: told at once, for the test to fail on with the reason.
+window.addEventListener("error", (e) => {
+  w.__crashed = String(e.message);
+});
+/** Shows each chart's tooltip on each of its points: how many were shown. */
+w.__showTips = () => {
+  let shown = 0;
+  for (const host of document.querySelectorAll(".ss-chart-box, .ss-donut-canvas-inner")) {
+    const chart = echarts.getInstanceByDom(host as HTMLElement);
+    if (chart === undefined) continue;
+    for (let dataIndex = 0; dataIndex < 3; dataIndex++) {
+      chart.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex });
+      shown++;
+    }
+    chart.dispatchAction({ type: "hideTip" });
+  }
+  return shown;
+};
+
 const root = document.getElementById("root");
 if (root === null) throw new Error("no #root");
 createRoot(root).render(<Page />);
@@ -57,7 +92,6 @@ createRoot(root).render(<Page />);
 // 20 s, rendered anyway, with how many had drawn, for the test to fail on.
 const started = Date.now();
 const done = (timedOut?: number) => {
-  const w = window as unknown as { __rendered: boolean; __timedOut?: number };
   if (timedOut !== undefined) w.__timedOut = timedOut;
   setTimeout(() => {
     w.__rendered = true;
@@ -67,7 +101,8 @@ const check = () => {
   const drawn = [...document.querySelectorAll(".ss-chart-box, .ss-donut-canvas-inner")].filter(
     (host) => host.querySelector("canvas") !== null,
   ).length;
-  if (drawn >= __CHARTS__) done();
+  if (w.__crashed !== undefined) w.__rendered = true;
+  else if (drawn >= __CHARTS__) done();
   else if (Date.now() - started > 20_000) done(drawn);
   else setTimeout(check, 50);
 };

@@ -16,7 +16,7 @@ import {
   formatTimeOnly,
   formatValue,
   getStrings,
-  PRESET_LABELS,
+  presetLabels,
   type ViewerLocale,
 } from "./i18n.ts";
 import { CalendarIcon, ChevronDownIcon, RefreshIcon } from "./icons.tsx";
@@ -104,7 +104,7 @@ export function ParamsBar({
   readonly onChange: (params: Record<string, ParamValue>) => void;
 }) {
   const s = getStrings(locale);
-  const presetLabels = PRESET_LABELS[locale];
+  const labels = presetLabels(locale);
   const paramEntries = useMemo(() => paramsShown(spec), [spec]);
   const currentParamMap = useMemo(
     () => currentParams(paramEntries, chosen, evaluation),
@@ -177,7 +177,7 @@ export function ParamsBar({
                 >
                   {offeredPresets.map((p) => (
                     <option key={p} value={p}>
-                      {presetLabels[p]}
+                      {labels[p]}
                     </option>
                   ))}
                   {decl.custom === true && <option value="__custom__">{s.customRange}</option>}

@@ -3,7 +3,7 @@
 // string a user or an Agent wrote, the block and parameter IDs and the column names included,
 // carries MARK, so the test can tell user content wherever it lands in the page.
 
-import { ENTRIES } from "@fluxvita/saveslot-artifact";
+import { ChartBlock, ENTRIES } from "@fluxvita/saveslot-artifact";
 
 /** In every piece of user content: lower case, as IDs and column names take it. */
 export const MARK = "pwn";
@@ -107,12 +107,15 @@ function rowsFor(columns: readonly string[], count: number): { columns: Obj[]; r
   };
 }
 
-/** The chart kinds ECharts draws (hbar is drawn in the DOM). */
-export const ECHARTS_KINDS = ["line", "area", "bar", "stacked_bar", "donut", "scatter"] as const;
+/** Every chart kind the Spec takes (12-artifacts/02-blocks), from the schema. */
+export const CHART_KINDS: readonly string[] = ChartBlock.shape.kind.options;
+/** The kinds drawn in the DOM; ECharts draws every other one, on a canvas. */
+const NATIVE_KINDS = new Set(["hbar"]);
+export const ECHARTS_KINDS = CHART_KINDS.filter((k) => !NATIVE_KINDS.has(k));
 
 /** One chart block a kind besides the catalog's line, over a category column (hostile labels) or numbers for scatter. */
 function chartBlocks(): Obj[] {
-  return [...ECHARTS_KINDS.filter((k) => k !== "line"), "hbar"].map((kind) => ({
+  return CHART_KINDS.filter((k) => k !== "line").map((kind) => ({
     id: `chart_${kind}`,
     type: "chart",
     title: kind,
