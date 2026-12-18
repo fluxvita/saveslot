@@ -639,7 +639,14 @@ export function contractSuite(
     expect(await call(session, "schema_draft", { document: long })).toEqual({
       error: expect.objectContaining({
         code: "validation_failed",
-        details: [{ path: "tables/0/description", code: "out_of_bounds", max: "500" }],
+        // MCP names a path inside the draft's document `document/<path>`, its details too.
+        details: [
+          {
+            path: expect.stringMatching(/^(document\/)?tables\/0\/description$/),
+            code: "out_of_bounds",
+            max: "500",
+          },
+        ],
       }),
     });
     const rule = { sql: "SELECT count(*) AS n FROM expenses", time_dependency: "daily" };
