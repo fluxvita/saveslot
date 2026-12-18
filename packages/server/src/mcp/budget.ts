@@ -286,8 +286,12 @@ const tooLarge = (tool: ToolName, r: R, page: boolean) => {
 /** A result as plain JSON: what is measured and written is what JSON would give. */
 export const plain = (r: unknown): R => JSON.parse(JSON.stringify(r)) as R;
 
-/** The text of `r` with one more line's room kept, should it be cut: does it fit? */
-const fitsCut = (tool: ToolName, r: R, budget: number) => within(tool, r, budget - HANDLE_ROOM);
+/**
+ * The text of `r` with room kept for the next page's handle, should it be cut: does it fit? Not
+ * for record_sql, which gives no handle over MCP (its `cursor` is withheld, 05 §6).
+ */
+const fitsCut = (tool: ToolName, r: R, budget: number) =>
+  within(tool, r, kindOf(tool) === "sql" ? budget : budget - HANDLE_ROOM);
 
 /**
  * The budget of one call: `fit` for the operation, measuring its result as the contract gives it

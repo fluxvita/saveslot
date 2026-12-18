@@ -1,5 +1,6 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { bizPoint } from "./params.ts";
+import { bizPoint, taskOf } from "./params.ts";
 import type { ReadWarning } from "./types.ts";
 
 describe("bizPoint: a local time its zone skips or reads twice (04-contract-types §1.3)", () => {
@@ -51,5 +52,44 @@ describe("bizPoint: a local time its zone skips or reads twice (04-contract-type
       from: "2011-12-30T12:00:00",
       to: "2011-12-31",
     });
+  });
+});
+
+describe("taskOf: one rule for a read's task", () => {
+  const refused = (task: unknown) => {
+    try {
+      taskOf({ task } as never, "ctx");
+      return undefined;
+    } catch (e) {
+      return (e as { detail?: unknown }).detail;
+    }
+  };
+
+  it("the context's when not given; the given one when it is well formed", () => {
+    expect(taskOf({} as never, "ctx")).toBe("ctx");
+    expect(taskOf({ task: "weekly review" } as never, null)).toBe("weekly review");
+    expect(taskOf({ task: "周报".repeat(128) } as never, null)).toBe("周报".repeat(128));
+  });
+
+  it.each([
+    ["empty", ""],
+    ["not a string", 7],
+    ["a lone surrogate", "a\ud800"],
+    ["over 256 characters", "x".repeat(257)],
+    ["a control character", "weekly\u0007"],
+    ["a line break", "weekly\nreview"],
+    ["a C1 control character", "weekly\u0085"],
+  ])("%s: malformed", (_, task) => {
+    expect(refused(task)).toEqual({ reason: "malformed", param: "task" });
+  });
+
+  // Every read checks it here, so no read can keep a rule of its own that drifts (record_sql and
+  // the lookup once took control characters the other reads refuse).
+  it("no read checks a task of its own", () => {
+    const dir = new URL("./", import.meta.url);
+    const own = readdirSync(dir)
+      .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && f !== "params.ts")
+      .filter((f) => /get\(params, "task"\)/.test(readFileSync(new URL(f, dir), "utf8")));
+    expect(own, "check a read's task with taskOf (read/params.ts)").toEqual([]);
   });
 });

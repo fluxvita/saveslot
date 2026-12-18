@@ -54,7 +54,10 @@ import { danglingOf, erasedTargets, revokedTargets } from "./dangling.ts";
 import { rowDetails } from "./detail.ts";
 import { type CellEnds, stretchEnds } from "./ends.ts";
 import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
-import { bizPoint, kindOf, type TableKind } from "./params.ts";
+import { bizPoint, kindOf, type TableKind, taskOf } from "./params.ts";
+
+export { taskOf };
+
 import { cmpText, correctedWithin, type KeySpec, rangeOf } from "./rows.ts";
 import {
   correctSpansOf,
@@ -100,9 +103,6 @@ const KEYS: Readonly<Record<string, readonly string[]>> = {
   changes: [...COMMON, "since", "until"],
 };
 const ALL_MODE_KEYS = new Set(["expand_sources", "as_of", "valid_at", "detail", "since", "until"]);
-const MAX_TASK_CHARS = 256;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it finds
-const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 
 export type HistoryMode = "timeline" | "as_of" | "changes";
 
@@ -134,21 +134,6 @@ export function historyMode(params: Obj, table: string): HistoryMode {
     throw invalid("malformed", k);
   }
   return mode;
-}
-
-/** The task of the call: the parameters' own, else the context's (as for `query`). */
-export function taskOf(params: Obj, context: string | null): string | null {
-  if (!has(params, "task")) return context;
-  const v = get(params, "task");
-  if (
-    typeof v !== "string" ||
-    v === "" ||
-    !v.isWellFormed() ||
-    [...v].length > MAX_TASK_CHARS ||
-    CONTROL.test(v)
-  )
-    throw invalid("malformed", "task");
-  return v;
 }
 
 export interface Target {

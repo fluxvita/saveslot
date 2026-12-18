@@ -22,6 +22,7 @@ import { dateInZone, nextDay, startOfDay } from "../time/index.ts";
 import { countedValues, hintStamps } from "./hints.ts";
 import { type MatchTable, match, type Scored, type WordMatch } from "./lookup-match.ts";
 import { PERIOD_FORMS, type Period, parsePeriod } from "./lookup-period.ts";
+import { taskOf } from "./params.ts";
 import { logPosition } from "./select.ts";
 import { resolveTable, type Visibility, type VisibleSlot, visibleSlots } from "./slots.ts";
 import { type LinkedSqlFetch, refuseFieldLevel, type SqlReadResult, sqlInTx } from "./sql.ts";
@@ -200,13 +201,7 @@ function asked(params: unknown, task: string | null): Asked {
       throw invalid("malformed", "rows", { example: { ...EXAMPLE, rows: 10 } });
     rows = n;
   }
-  let t = task;
-  if (has(params, "task")) {
-    const v = get(params, "task");
-    if (typeof v !== "string" || v === "" || !v.isWellFormed() || [...v].length > 256)
-      throw invalid("malformed", "task");
-    t = v;
-  }
+  const t = taskOf(params, task);
   return {
     about: nfc,
     ...(period !== undefined ? { period } : {}),
