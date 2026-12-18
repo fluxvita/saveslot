@@ -218,6 +218,18 @@ export interface LogVerifyResult {
   removed: number;
   /** Seq gaps a restore left; `restore` is the restore event's seq. */
   gaps: Array<{ after: number; before: number; restore: number }>;
+  /**
+   * Entries deletions carried out before 0.5.0 left behind (decision record
+   * residue-in-item-entries-from-carried-out-deletions.md), not problems: `owed` (their original
+   * was cleared; an upper bound on what a clearing release clears; `deletion` the one whose
+   * execution cleared it) and `inconsistent` (reported, never cleared). Positions only.
+   */
+  left_in_entries?:
+    | { failed: true }
+    | {
+        owed: Array<{ seq: number; path: string; item: string; deletion?: string }>;
+        inconsistent: Array<{ seq: number; path: string; item: string }>;
+      };
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -50,7 +50,30 @@ export interface LogVerifyResult {
   readonly gaps: readonly { readonly after: Seq; readonly before: Seq; readonly restore: Seq }[];
   /** Events whose index columns differ from their header or `target` block; not breaks. */
   readonly index_mismatch: readonly { readonly seq: Seq }[];
+  /**
+   * Entries deletions carried out before 0.5.0 left behind; not problems. Worked out by
+   * `log.verify` (../delete/left-in-entries.ts `entriesLeftBehind`), not by the pure verifier.
+   * `failed`: they could not be worked out; the rest of the check stands.
+   */
+  readonly left_in_entries:
+    | { readonly failed: true }
+    | {
+        readonly owed: readonly {
+          readonly seq: Seq;
+          readonly path: string;
+          readonly item: string;
+          readonly deletion?: string;
+        }[];
+        readonly inconsistent: readonly {
+          readonly seq: Seq;
+          readonly path: string;
+          readonly item: string;
+        }[];
+      };
 }
+
+/** What the pure verifier gives: the result without the entries left behind, which need the store. */
+export type LogCheckResult = Omit<LogVerifyResult, "left_in_entries">;
 
 /** One row of `log_events`, with the `target` block's stored text (null when absent or removed). */
 export interface StoredEventRow {
@@ -279,7 +302,7 @@ export class LogVerifier {
       this.mismatches.push({ seq: row.seq, path: row.path });
   }
 
-  result(): LogVerifyResult {
+  result(): LogCheckResult {
     return {
       events: this.count,
       chain:

@@ -27,8 +27,8 @@
 import { canonicalize, type JcsValue } from "@fluxvita/saveslot-contract-core";
 import { sha256Hex } from "../log/encode.ts";
 import {
+  type LogCheckResult,
   LogVerifier,
-  type LogVerifyResult,
   type StoredBlockRow,
   type StoredEventRow,
 } from "../log/verify.ts";
@@ -461,7 +461,7 @@ class VerifyFeed {
     }
   }
 
-  result(): LogVerifyResult {
+  result(): LogCheckResult {
     for (const b of this.#removed) this.#v.addBlock(b);
     this.#removed.length = 0;
     return this.#v.result();
@@ -469,7 +469,7 @@ class VerifyFeed {
 }
 
 /** The first `seq` at which two `verify` results differ, or null when no one event says. */
-function firstDifference(a: LogVerifyResult, b: LogVerifyResult): number | null {
+function firstDifference(a: LogCheckResult, b: LogCheckResult): number | null {
   const at: number[] = [];
   const brokenA = a.chain.intact ? undefined : a.chain.broken_at;
   const brokenB = b.chain.intact ? undefined : b.chain.broken_at;
