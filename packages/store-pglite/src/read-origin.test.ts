@@ -224,7 +224,8 @@ describe("the step from storage format 6 to 7", () => {
   it(
     "adds read_log.origin, empty on the reads already there, and the store reads and records as before",
     async () => {
-      expect(STORAGE_FORMAT_VERSION).toBe(7);
+      // The step from 6 to 7 adds it; the store is upgraded to the kernel's format, by way of 7.
+      expect(STORAGE_FORMAT_VERSION).toBeGreaterThanOrEqual(7);
       const dir = tenantDir();
       const s = await made(dir);
       await sql(s, ctx(), SELECT);
@@ -236,7 +237,7 @@ describe("the step from storage format 6 to 7", () => {
 
       // Opened by the kernel's backend: the step runs.
       const up = await testBackend().open(ref(dir));
-      expect(await formatOf(up)).toBe(7);
+      expect(await formatOf(up)).toBe(STORAGE_FORMAT_VERSION);
       expect(await originColumn(up)).toEqual([{ c: "origin", t: "jsonb", n: "YES" }]);
       expect(await sqlReads(up)).toEqual(before);
       await sql(up, ctx(), SELECT, { origin: { artifact: AR, rev: 1 } });

@@ -100,6 +100,7 @@ export { versionOps } from "./store/version-ops.ts";
 // backend (store-pglite, store-postgres).
 export { toFormat5InTx } from "./upgrade/format-5.fixture.ts";
 export { toFormat6InTx } from "./upgrade/format-6.fixture.ts";
+export { toFormat7InTx } from "./upgrade/format-7.fixture.ts";
 export { failPremiseDetectionForTests } from "./write/detect-premises.ts";
 export {
   createKeyCache,

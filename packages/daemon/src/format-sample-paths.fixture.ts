@@ -6,9 +6,10 @@ import { resolve } from "node:path";
 /**
  * The storage format this version writes (the kernel's CURRENT_FORMAT, which this package
  * does not import): what a sample made now is filed under. The genesis event read from the
- * sample's log says the same, and `expectedOf` checks it.
+ * sample's log says the same, and `expectedOf` checks it. Format 8 is not settled until the first
+ * tag that writes it (kernel upgrade/format-8.ts): no sample of it is made before then.
  */
-export const CURRENT_FORMAT = 7;
+export const CURRENT_FORMAT = 8;
 
 /**
  * The formats of the control database's groups of tables this version writes (the
