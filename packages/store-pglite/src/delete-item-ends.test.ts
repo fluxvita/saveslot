@@ -2,7 +2,10 @@
 // out (09-event-format §3.5, §5.8). A conflict item's scope can end where another write's stretch
 // starts, its candidate written to the next change: its deps name the candidate only, and deleting
 // the other write restates the candidate's own span (its end came from that write), so the scope is
-// listed with it, and the item's refresh gives a scope without that end (#1131). Fictional IDs and
+// listed with it, and the item's refresh gives a scope without that end (#1131). An awaiting
+// high-impact write's entries, the stretches it would overwrite, end on its own edges: they name its
+// items there, so deleting the write lists them (#1146); entries an earlier version wrote named the
+// givers only, and a deletion works the edges out as this version writes them. Fictional IDs and
 // values.
 
 import { mkdtempSync, rmSync } from "node:fs";
@@ -20,6 +23,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { removalOwnDepsOnlyForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -131,6 +135,7 @@ beforeEach(async () => {
   });
 }, T);
 afterEach(() => {
+  removalOwnDepsOnlyForTests(false);
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -205,3 +210,294 @@ it(
   },
   T,
 );
+
+/** The deps of a block, as event numbers. */
+const depsOf = (block: string) => {
+  const [seq, path] = block.split(" ");
+  return s.store.read(async (tx) =>
+    (
+      await tx.query(
+        "SELECT dep_event FROM block_deps WHERE seq = $1 AND path = $2 ORDER BY dep_event",
+        [Number(seq), path as string],
+      )
+    ).rows.map((x: Any) => Number(x.dep_event)),
+  );
+};
+/** Unremoved `impact/<k>` blocks whose body holds `text`, as `<seq> <path>`. */
+const impactHolding = (text: string) =>
+  s.store.read(async (tx) =>
+    (
+      await tx.query(
+        `SELECT seq, path FROM log_content
+         WHERE removed_by IS NULL AND path ~ '^impact/[0-9]+$' AND body LIKE $1 ORDER BY seq, path`,
+        [`%${text}%`],
+      )
+    ).rows.map((x: Any) => `${Number(x.seq)} ${x.path}`),
+  );
+
+/**
+ * A from 09-01; B, having seen A, from 10-01; D, having seen B, on [09-15, 10-15), over B's change
+ * point: it awaits, its item listing what it would overwrite, A's stretch [09-15, 10-01) and B's
+ * [10-01, 10-15), each ending on one of D's ends. With `old`, the entries are written as releases
+ * before 0.5.1 wrote them. With `note`, E writes `note` from 10-15, D's end, on the same day.
+ */
+async function awaiting(old: boolean, note = false, from = "2026-09-15") {
+  const a = await w(
+    A,
+    [{ intent: "insert", table: "plans", valid_from: "2026-09-01", set: { title: "aval" } }],
+    "A from september",
+  );
+  const on = { table: "plans", entity: a.ops[0].target.entity as string };
+  const b = await w(
+    B,
+    [
+      {
+        intent: "update",
+        ...on,
+        ver: a.ops[0].ver,
+        valid_from: "2026-10-01",
+        set: { title: "bval" },
+      },
+    ],
+    "B from october",
+  );
+  const e = note
+    ? await w(
+        C,
+        [
+          {
+            intent: "update",
+            ...on,
+            ver: b.ops[0].ver,
+            valid_from: "2026-10-15",
+            set: { note: "eval" },
+          },
+        ],
+        "E from mid october",
+      )
+    : b;
+  removalOwnDepsOnlyForTests(old);
+  try {
+    const d = await w(
+      D,
+      [
+        {
+          intent: "update",
+          ...on,
+          ver: e.ops[0].ver,
+          valid_from: from,
+          valid_to: "2026-10-15",
+          set: { title: "pval" },
+        },
+      ],
+      "D mid september to mid october",
+    );
+    expect(d.pending?.[0]?.reason).toBe("overwrites_change_point");
+    return { b, d, e };
+  } finally {
+    removalOwnDepsOnlyForTests(false);
+  }
+}
+
+for (const old of [false, true])
+  it(
+    `an awaiting high-impact write, entries written ${old ? "by an earlier version" : "by this version"}: its source deleted, no entry keeps its dates`,
+    async () => {
+      const { d } = await awaiting(old);
+      const from = await impactHolding("2026-09-15");
+      const to = await impactHolding("2026-10-15");
+      expect([from.length, to.length]).toEqual([1, 1]);
+      const dBase = d.seq + 2;
+      if (!old) {
+        // This version's entries name D's item where they end on D's edge.
+        expect(await depsOf(from[0] as string)).toContain(dBase);
+        expect(await depsOf(to[0] as string)).toContain(dBase);
+      } else {
+        expect(await depsOf(from[0] as string)).not.toContain(dBase);
+      }
+      const del = await deleteAndListed("D mid september to mid october");
+      expect(del.positions).toEqual(expect.arrayContaining([...from, ...to]));
+      await execute(del.id);
+      expect({ from: await anyHolding("2026-09-15"), to: await anyHolding("2026-10-15") }).toEqual({
+        from: [],
+        to: [],
+      });
+    },
+    T,
+  );
+
+for (const old of [false, true])
+  it(
+    `an entry ending on the write's edge where another field changes the same day, ${old ? "earlier" : "this"} version: that field's write is not among its sources`,
+    async () => {
+      const { e } = await awaiting(old, true);
+      const [to] = await impactHolding("2026-10-15");
+      const eBase = e.seq + 2;
+      // B's stretch [10-01, 10-15) ends on D's edge; E's note starting there says nothing about it.
+      expect(await depsOf(to as string)).not.toContain(eBase);
+      // Deleting E's words lists no entry of D's item.
+      const del = await deleteAndListed("E from mid october");
+      expect(
+        del.positions.filter(
+          (x) => / impact\//.test(x) && x.startsWith(to?.split(" ")[0] as string),
+        ),
+      ).toEqual([]);
+    },
+    T,
+  );
+
+for (const old of [false, true])
+  it(
+    `the overwritten writer deleted, ${old ? "earlier" : "this"} version: the entries its stretch and change point give are listed`,
+    async () => {
+      await awaiting(old);
+      const from = await impactHolding("2026-09-15");
+      const to = await impactHolding("2026-10-15");
+      const del = await deleteAndListed("B from october");
+      // Both entries end at B's change point (10-01), and B's own stretch is one of them.
+      expect(del.positions).toEqual(expect.arrayContaining([...from, ...to]));
+    },
+    T,
+  );
+
+for (const old of [false, true])
+  it(
+    `the write also fills a stretch that never had a value, ${old ? "earlier" : "this"} version: deleted, none of its dates is left`,
+    async () => {
+      // D from 08-20: before A's start the field never had a value, a gap D fills.
+      await awaiting(old, false, "2026-08-20");
+      expect((await impactHolding("2026-08-20")).length).toBeGreaterThan(0);
+      const del = await deleteAndListed("D mid september to mid october");
+      await execute(del.id);
+      expect({ from: await anyHolding("2026-08-20"), to: await anyHolding("2026-10-15") }).toEqual({
+        from: [],
+        to: [],
+      });
+    },
+    T,
+  );
+
+it(
+  "a conflict's second candidate ending on the first one's edge: deleting the first lists none of the second's entries",
+  async () => {
+    // A from 09-01; B, having seen A, from 10-01; D, having seen only A, on [09-20, 10-15): a
+    // conflict. E, having seen only A, on [09-25, 10-15): merged into it as a second candidate.
+    // E's entry for B's stretch ends at 10-15, as D does, but holds nothing of D's.
+    const a = await w(
+      A,
+      [{ intent: "insert", table: "plans", valid_from: "2026-09-01", set: { title: "aval" } }],
+      "A from september",
+    );
+    const on = { table: "plans", entity: a.ops[0].target.entity as string };
+    await w(
+      B,
+      [
+        {
+          intent: "update",
+          ...on,
+          ver: a.ops[0].ver,
+          valid_from: "2026-10-01",
+          set: { title: "bval" },
+        },
+      ],
+      "B from october",
+    );
+    const stale = (actor: string, from: string, text: string, evidence: string) =>
+      w(
+        actor,
+        [
+          {
+            intent: "update",
+            ...on,
+            ver: a.ops[0].ver,
+            valid_from: from,
+            valid_to: "2026-10-15",
+            set: { title: text },
+          },
+        ],
+        evidence,
+      );
+    const d = await stale(D, "2026-09-20", "dval", "D late september");
+    expect(d.pending?.[0]?.type).toBe("conflict");
+    await stale(C, "2026-09-25", "eval", "E late september");
+    const dBase = d.seq + 2;
+    const del = await deleteAndListed("D late september");
+    const listed = del.positions.filter((x) => / impact\//.test(x));
+    const naming = [];
+    for (const b of listed) if ((await depsOf(b)).includes(dBase)) naming.push(b);
+    expect(listed).toEqual(naming);
+  },
+  T,
+);
+
+for (const old of [false, true])
+  it(
+    `a write after the proposal, whose own start an entry ends on, deleted, ${old ? "earlier" : "this"} version: none of its dates is left`,
+    async () => {
+      // A from 09-01; B, having seen A, from 10-01; D, having seen B, on [09-20, 10-10): it awaits.
+      // E, having seen B but not D, on [10-05, 10-20): in effect, and D's item, refreshed, lists
+      // E's stretch [10-05, 10-10), from E's own start to D's edge. That start comes from E, as the
+      // entry's givers name it: not from D.
+      const a = await w(
+        A,
+        [{ intent: "insert", table: "plans", valid_from: "2026-09-01", set: { title: "aval" } }],
+        "A from september",
+      );
+      const on = { table: "plans", entity: a.ops[0].target.entity as string };
+      const b = await w(
+        B,
+        [
+          {
+            intent: "update",
+            ...on,
+            ver: a.ops[0].ver,
+            valid_from: "2026-10-01",
+            set: { title: "bval" },
+          },
+        ],
+        "B from october",
+      );
+      removalOwnDepsOnlyForTests(old);
+      try {
+        const d = await w(
+          D,
+          [
+            {
+              intent: "update",
+              ...on,
+              ver: b.ops[0].ver,
+              valid_from: "2026-09-20",
+              valid_to: "2026-10-10",
+              set: { title: "pval" },
+            },
+          ],
+          "D late september to early october",
+        );
+        expect(d.pending?.[0]?.reason).toBe("overwrites_change_point");
+        await w(
+          B,
+          [
+            {
+              intent: "update",
+              ...on,
+              ver: b.ops[0].ver,
+              valid_from: "2026-10-05",
+              valid_to: "2026-10-20",
+              set: { title: "eval" },
+            },
+          ],
+          "E early to late october",
+        );
+      } finally {
+        removalOwnDepsOnlyForTests(false);
+      }
+      expect((await impactHolding("2026-10-05")).length).toBeGreaterThan(0);
+      const del = await deleteAndListed("E early to late october");
+      await execute(del.id);
+      expect({ start: await anyHolding("2026-10-05"), value: await anyHolding("eval") }).toEqual({
+        start: [],
+        value: [],
+      });
+    },
+    T,
+  );
