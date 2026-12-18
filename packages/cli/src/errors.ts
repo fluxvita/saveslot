@@ -162,6 +162,25 @@ export function describeError(
         ...(typeof x["sql_reason"] === "string"
           ? [t`${words(TEXTS.detailSqlReason)} ${code(x["sql_reason"], SQL_REASON)}`]
           : []),
+        // A binding's query as it is (04-contract-types §9 `columns`), as the MCP text gives it.
+        ...(Array.isArray(x["columns"]) && x["columns"].length > 0
+          ? [
+              t`${words(TEXTS.detailColumns)} ${join(
+                (x["columns"] as unknown[]).map((c) => {
+                  const col = (typeof c === "object" && c !== null ? c : {}) as Record<
+                    string,
+                    unknown
+                  >;
+                  return [
+                    untrusted(String(col["name"] ?? "")),
+                    ...t` ${untrusted(String(col["type"] ?? ""))}`,
+                    ...(col["unit"] !== undefined ? t` (${untrusted(String(col["unit"]))})` : []),
+                  ];
+                }),
+                t`, `,
+              )}`,
+            ]
+          : []),
         // A provider's reason for `link_refused`: outside text, inside the boundary (05 §5).
         ...(typeof x["provider_reason"] === "string"
           ? [

@@ -3836,19 +3836,27 @@ function revTokenOf(x: unknown): Part[] {
  * /artifacts/{id}` in its place (13-web-viewer/01-origins §2). A summary without text
  * (`ArtifactRef`, a replay's) has only its ID, revision and token.
  */
-function artifactLine(x: unknown, open = false): Line {
+function artifactLine(
+  x: unknown,
+  open = false,
+  /** What the line leaves out: the revision a line above gave already, the place a deleted one had. */
+  o: { readonly rev?: false; readonly place?: false } = {},
+): Line {
   const a = obj(x);
   need(typeof a["id"] === "string");
   const head = t`${idOf(a["id"])}`;
-  const rev = t`revision ${count(a["rev"])} (token ${revTokenOf(a["rev_token"])})`;
-  if (a["title"] === undefined) return t`${head} · ${rev}`;
+  const rev =
+    o.rev === false ? [] : t` · revision ${count(a["rev"])} (token ${revTokenOf(a["rev_token"])})`;
+  if (a["title"] === undefined) return t`${head}${rev}`;
   const where =
-    a["link"] !== undefined
-      ? t` · ${untrusted(String(a["link"]))}`
-      : open
-        ? t` · saveslot open /artifacts/${idOf(a["id"])}`
-        : [];
-  return t`${head} ${untrusted(String(a["title"]))} · slot ${idOf(a["slot"])} · ${rev} · ${codeIn(a["health"], HEALTH)}${where}`;
+    o.place === false
+      ? []
+      : a["link"] !== undefined
+        ? t` · ${untrusted(String(a["link"]))}`
+        : open
+          ? t` · saveslot open /artifacts/${idOf(a["id"])}`
+          : [];
+  return t`${head} ${untrusted(String(a["title"]))} · slot ${idOf(a["slot"])}${rev} · ${codeIn(a["health"], HEALTH)}${where}`;
 }
 
 /** The Artifacts (05 §6 `artifact_list`): one a line, then the next page. */
@@ -3856,11 +3864,16 @@ function artifactList(r: R, _now: Date, who?: RenderFor): Line[] {
   need(Array.isArray(r["artifacts"]));
   const list = arr(r["artifacts"]);
   if (list.length === 0 && r["next_cursor"] === undefined) return [t`No Artifacts.`];
-  const next = str(r["next_cursor"]);
   return [
     list.length === 1 ? t`1 Artifact` : t`${num(list.length)} Artifacts`,
     ...list.map((a) => artifactLine(a, who?.local === true)),
-    ...(next !== undefined ? [t`Next page: cursor=${as(next, cursorHandle)}`] : []),
+    // The page's end as every list writes it; only a slot narrows this one.
+    ...pageOf(
+      r,
+      list.length,
+      () => ((int(r["total"]) ?? list.length) === 1 ? t`Artifact` : t`Artifacts`),
+      "artifact_list",
+    ),
   ];
 }
 
@@ -3977,8 +3990,14 @@ function artifactGet(r: R, _now: Date, who?: RenderFor): Line[] {
     t`Revisions, newest first:`,
   ];
   for (const v of arr(r["revisions"]).map(obj)) {
+    // Whether its queries are the current revision's (04-contract-types §10.2 `queries_same`): a
+    // revision that differs only in display is one a web session may restore.
+    const same =
+      v["queries_same"] === true && v["rev"] !== obj(r["artifact"])["rev"]
+        ? t` · same queries as the current`
+        : [];
     out.push(
-      t`  revision ${count(v["rev"])} (token ${revTokenOf(v["rev_token"])}) · ${timeOf(v["at"])} · by ${actorOf(v["actor"])}${v["note"] !== undefined ? t` · ${untrusted(String(v["note"]))}` : []}`,
+      t`  revision ${count(v["rev"])} (token ${revTokenOf(v["rev_token"])}) · ${timeOf(v["at"])} · by ${actorOf(v["actor"])}${same}${v["note"] !== undefined ? t` · ${untrusted(String(v["note"]))}` : []}`,
     );
   }
   const next = str(r["next_cursor"]);
@@ -3987,9 +4006,11 @@ function artifactGet(r: R, _now: Date, who?: RenderFor): Line[] {
       ? t`Earlier revisions: cursor=${as(next, cursorHandle)}`
       : t`No earlier revisions on another page.`,
   );
-  out.push(t`The Spec, as stored (base_rev for a change: its token above):`, [
-    jsonBlock(r["spec"]),
-  ]);
+  // The token a change carries is the current revision's, whichever revision's Spec this is.
+  out.push(
+    t`The Spec, as stored (base_rev for a change: the current revision's token, ${revTokenOf(obj(r["artifact"])["rev_token"])}):`,
+    [jsonBlock(r["spec"])],
+  );
   // A string shown in part is not to be handed back whole (05 §3 «Writing such a value back»).
   if (shownInPart(r["spec"]).size > 0) {
     out.push(
@@ -3997,7 +4018,8 @@ function artifactGet(r: R, _now: Date, who?: RenderFor): Line[] {
     );
   }
   if (r["health"] !== undefined) {
-    out.push(t`Health: ${codeIn(r["health"], HEALTH)}`);
+    // The check is of the current revision, whichever revision's Spec is shown (04-contract §18).
+    out.push(t`Health of the current revision: ${codeIn(r["health"], HEALTH)}`);
     for (const p of arr(r["problems"]).map(obj)) {
       const blocks = arr(p["blocks"]);
       out.push(
@@ -4015,9 +4037,18 @@ function artifactGet(r: R, _now: Date, who?: RenderFor): Line[] {
   }
   if (isObj(r["evaluation"])) {
     const e = r["evaluation"];
-    out.push(t`Evaluated at ${timeOf(e["at"])}, revision ${count(e["rev"])}:`);
+    out.push(
+      t`Evaluated at ${timeOf(e["at"])}, revision ${count(e["rev"])}${int(e["sv"]) !== undefined ? t`, on schema version ${count(e["sv"])} of its slot` : []}:`,
+    );
     if (isObj(e["params"]) && Object.keys(e["params"]).length > 0) {
       out.push(t`Parameters used:`, [jsonBlock(e["params"])]);
+    }
+    // When each insight was written, and whether its data moved since (04-contract-types §10.4).
+    for (const [block, m] of Object.entries(obj(e["blocks_meta"]))) {
+      const x = obj(m);
+      out.push(
+        t`Insight ${untrusted(block)} written ${timeOf(x["written_at"])}${x["stale"] === true ? t`; its data has changed since, so what it says may be out of date` : []}`,
+      );
     }
     for (const [k, q] of Object.entries(obj(e["queries"]))) out.push(...queryOutcome(k, q));
   }
@@ -4038,12 +4069,23 @@ function artifactWrite(r: R, now: Date, who?: RenderFor): Line[] {
   need(isObj(r["artifact"]));
   const a = obj(r["artifact"]);
   const out: Line[] = [];
+  // A replay's receipt is rebuilt from the Artifact as it is now (04-contract §18 «Writes»): the
+  // revision the request saved, and the current one with its token, apart, when they differ.
+  if (r["replayed"] === true && a["rev"] !== undefined && a["rev"] !== r["rev"]) {
+    out.push(
+      t`This is the receipt of an earlier identical request, which saved revision ${count(r["rev"])}; nothing new was recorded.`,
+      t`It is now at revision ${count(a["rev"])} (revision token ${revTokenOf(a["rev_token"])}; the next change's base_rev)`,
+      artifactLine(a, who?.local === true, { rev: false }),
+      ...remindersOf(r, now),
+    );
+    return out;
+  }
   if (r["replayed"] === true) {
     out.push(t`This is the receipt of an earlier identical request; nothing new was recorded.`);
   }
   out.push(
     t`Saved, revision ${count(r["rev"])} (revision token ${revTokenOf(a["rev_token"])}; the next change's base_rev)`,
-    artifactLine(a, who?.local === true),
+    artifactLine(a, who?.local === true, { rev: false }),
     ...remindersOf(r, now),
   );
   return out;
@@ -4056,8 +4098,10 @@ function artifactDelete(r: R): Line[] {
   if (r["replayed"] === true) {
     out.push(t`This is the receipt of an earlier identical request; nothing new was recorded.`);
   }
+  const n = int(r["revisions"]);
   out.push(
-    t`Deleted ${artifactLine(r["artifact"])} and its ${count(r["revisions"])} revisions. The data in the slot was not touched. This cannot be undone: to make it again, hand its Spec to artifact_create.`,
+    // Not its link: there is nothing there any more.
+    t`Deleted ${artifactLine(r["artifact"], false, { place: false })} and ${n === 1 ? t`its one revision` : t`its ${count(r["revisions"])} revisions`}. The data in the slot was not touched. This cannot be undone: to make it again, hand its Spec to artifact_create.`,
   );
   return out;
 }
@@ -4190,7 +4234,11 @@ const REASONS: ReadonlySet<string> = new Set<string>(Object.values(ERROR_REASONS
 const CODES: ReadonlySet<string> = new Set<string>(Object.keys(ERROR_REASONS));
 
 /** Why a rule's SQL was refused (04-contract-types §9 `SqlReason`). */
-const SQL_REASON: ReadonlySet<string> = new Set<string>(SQL_REASONS);
+/** Why a statement was refused, and `timeout` for a query of a Spec that ran out of time (04-contract-types §9). */
+const SQL_REASON: ReadonlySet<string> = new Set<string>([...SQL_REASONS, "timeout"]);
+
+/** A query column's type as a binding's detail gives it: a field type, or `unknown`. */
+const COLUMN_TYPES: ReadonlySet<string> = new Set<string>([...CONTRACT_FIELD_TYPES, "unknown"]);
 
 /** The codes of a validation's details: the contract's (04-contract-types §9), as the CLI shows them. */
 const DETAIL_CODES: ReadonlySet<string> = new Set<string>(VALIDATION_DETAIL_CODES);
@@ -4574,6 +4622,18 @@ function errorLines(error: R, now: Date): Line[] {
         : []),
       ...(x["line"] !== undefined ? [t`line ${count(x["line"])}`] : []),
       ...(x["sql_reason"] !== undefined ? [t`${codeIn(x["sql_reason"], SQL_REASON)}`] : []),
+      // A binding's query as it is (04-contract-types §9 `columns`): what the block can bind to.
+      ...(arr(x["columns"]).length > 0
+        ? [
+            t`the query gives ${join(
+              arr(x["columns"]).map((c) => {
+                const col = obj(c);
+                return t`${untrusted(String(col["name"] ?? ""))} ${codeIn(col["type"], COLUMN_TYPES)}${col["unit"] !== undefined ? t` (${untrusted(String(col["unit"]))})` : []}`;
+              }),
+              t`, `,
+            )}`,
+          ]
+        : []),
     ];
     lines.push(
       // Whatever the detail gives of where (04-contract-types §9 ValidationDetail): the op, the
@@ -4607,7 +4667,7 @@ function errorLines(error: R, now: Date): Line[] {
   if (details.some((d) => obj(d)["code"] === "untrusted_marker")) {
     lines.push(
       error["reason"] === "artifact"
-        ? t`The Spec or the note still holds the tags a result puts around stored data: remove them and send it again.`
+        ? t`The Spec still holds the tags a result puts around stored data: remove them and send it again.`
         : t`The document still holds the tags a result puts around stored data (in a description or an alias): remove them and submit the document again.`,
     );
   }

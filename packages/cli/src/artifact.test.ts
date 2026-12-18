@@ -290,7 +290,7 @@ describe("saveslot artifact health", () => {
       });
     const r = await cli(["artifact", "health", AR]);
     expect([r.code, seen[0]?.url]).toEqual([0, `/v1/artifacts/${AR}/health`]);
-    expect(r.out).toContain("health broken · 1 problems");
+    expect(r.out).toContain("health broken · 1 problem");
     expect(r.out).toContain("unknown_field");
   });
 });

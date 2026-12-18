@@ -439,25 +439,41 @@ async function call(
 
 /**
  * Whether an artifact_update hands back a string of the Spec as MCP showed it in part: the Spec of
- * its `base_rev`'s revision read (`get`); none told when that revision is not there (`not_found`,
- * `artifact_outdated`), which the update itself then answers; any other refusal of the read is
- * the call's.
+ * its `base_rev`'s revision read (`get`). Checked only on an update the operation would otherwise
+ * take as far as its Spec: one of `spec` and `patch`, a `base_rev` of the form the operation takes
+ * and that is the current revision's token. Any other is the update's own to answer
+ * (`mutually_exclusive`, `malformed`, `artifact_outdated`), never shadowed by `partially_shown`; so
+ * is a revision that is not there (`not_found`). Any other refusal of the read is the call's.
  */
 export async function cutBack(
   params: Readonly<Record<string, unknown>>,
   get: (rev: number) => Promise<Record<string, unknown>>,
 ): Promise<ReturnType<typeof handedBackCut>> {
-  const m = /^([1-9][0-9]{0,15})\.(0|[1-9][0-9]{0,8})$/.exec(String(params["base_rev"] ?? ""));
+  // The form the operation takes (its `baseRevOf`).
+  const base_rev = params["base_rev"];
+  const m = typeof base_rev === "string" ? /^([1-9][0-9]*)\.[0-9]+$/.exec(base_rev) : null;
   if (m === null) return undefined;
-  const change = Array.isArray(params["patch"])
-    ? { patch: params["patch"] as readonly unknown[] }
-    : params["spec"] !== undefined
-      ? { spec: params["spec"] }
-      : undefined;
+  const hasPatch = params["patch"] !== undefined;
+  const hasSpec = params["spec"] !== undefined;
+  if (hasPatch === hasSpec) return undefined;
+  const change = hasPatch
+    ? Array.isArray(params["patch"])
+      ? { patch: params["patch"] as readonly unknown[] }
+      : undefined
+    : { spec: params["spec"] };
   if (change === undefined) return undefined;
   let base: unknown;
   try {
-    base = (await get(Number(m[1])))["spec"];
+    const read = await get(Number(m[1]));
+    // Not the current revision's token: the update refuses it as outdated, before any Spec.
+    const current = read["artifact"];
+    if (
+      typeof current === "object" &&
+      current !== null &&
+      (current as Record<string, unknown>)["rev_token"] !== base_rev
+    )
+      return undefined;
+    base = read["spec"];
   } catch (e) {
     // The base not there, or not that revision: the update answers it the same. Any other
     // refusal (a transient `unavailable` among them) is the update's too, never a check skipped.
