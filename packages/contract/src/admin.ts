@@ -138,6 +138,12 @@ export interface ReadsListParams extends PageParams {
   /** [since, until). */
   since?: Instant;
   until?: Instant;
+  /**
+   * Each reader's latest reads in one call: each connection's latest n, and the user session's
+   * own as one more reader, newest first. 1 to 50; not paged, so given with neither `limit` nor
+   * `cursor`.
+   */
+  per_connection?: number;
 }
 
 /** 04-contract-types §8.3 `ReadsListResult.reads[].operation`. */
