@@ -1115,6 +1115,85 @@ describe("what 05 §6 asks for", () => {
     );
   });
 
+  // A replayed receipt gives how each item stands now (04-contract-types `PendingRef.state`):
+  // one closed since is not to be resolved again (#1138).
+  it("a replay: an item closed since is said so, with no step to resolve it", () => {
+    const w = ALL["write_conflict"] as { tool: never; result: R };
+    const ref = (w.result["pending"] as R[])[0] as R;
+    const closed = (state: string, decision?: string) =>
+      renderResult(w.tool, {
+        ...w.result,
+        replayed: true,
+        pending: [{ ...ref, state, ...(decision !== undefined ? { decision } : {}) }],
+      });
+    const resolved = closed("resolved", "keep_effective");
+    expect(resolved).toContain(
+      "  pi_8VEZWJ3J7BMKMXTV has been resolved with keep_effective since; nothing is left to decide.",
+    );
+    expect(resolved).not.toContain("To resolve:");
+    expect(resolved).not.toContain("Tell the user this was not done");
+    expect(closed("superseded")).toContain(
+      "  pi_8VEZWJ3J7BMKMXTV has been superseded since; nothing is left to decide.",
+    );
+    // Still open: as before.
+    expect(closed("open")).toContain("  To resolve: pending_resolve pi_8VEZWJ3J7BMKMXTV");
+    // An item not said on an op's line.
+    const listed = renderResult(w.tool, {
+      ...w.result,
+      replayed: true,
+      pending: [
+        ref,
+        {
+          id: "pi_9BEZWJ3J7BMKMXTV",
+          type: "flagged",
+          reason: "duplicate_keys",
+          state: "resolved",
+          decision: "keep",
+        },
+      ],
+    });
+    expect(listed).toContain("Item: pi_9BEZWJ3J7BMKMXTV flagged.");
+    expect(listed).toContain(
+      "pi_9BEZWJ3J7BMKMXTV has been resolved with keep since; nothing is left to decide.",
+    );
+    expect(listed).not.toContain("Pending: pi_9BEZWJ3J7BMKMXTV");
+  });
+
+  it("a whole-row revoke that became a candidate points to pending_show, not pending_list", () => {
+    const w = ALL["write_conflict"] as { tool: never; result: R };
+    const ops = w.result["ops"] as R[];
+    const op0 = ops[0] as R;
+    const field = Object.values(op0["fields"] as R)[0] as R;
+    const x = renderResult(w.tool, {
+      ...w.result,
+      ops: [{ ...op0, fields: { "*": { ...field, after: null, effective: null } } }],
+    });
+    expect(x).toContain("pending_show pi_8VEZWJ3J7BMKMXTV shows its values in effect.");
+    expect(x).not.toContain("pending_list pi_");
+  });
+
+  // 05 §6 `pending_resolve`: a confirmed schema change not switched says how its migration stands.
+  it("a schema confirm not switched: migrating, or failed; a reject: rejected", () => {
+    const r = ALL["resolve"] as { tool: never; result: R };
+    const schema = (sc: R) =>
+      renderResult(r.tool, { ...r.result, type: "schema_change", decision: "confirm", schema: sc });
+    expect(
+      schema({
+        switched: false,
+        migration: { target_sv: 2, state: "building", item: "pi_8VEZWJ3J7BMKMXTV" },
+      }),
+    ).toContain("Migrating to schema v2 (pending_show pi_8VEZWJ3J7BMKMXTV shows its state).");
+    const failed = schema({
+      switched: false,
+      migration: { target_sv: 2, state: "failed", item: "pi_8VEZWJ3J7BMKMXTV" },
+    });
+    expect(failed).toContain("Migrating to schema v2 failed; the old version stays current.");
+    expect(failed).not.toContain("the draft is rejected");
+    expect(schema({ switched: false })).toContain(
+      "Not switched: the draft is rejected, the slot stays as it is.",
+    );
+  });
+
   it("a replay says so first, and how to write a new one", () => {
     expect(text("write_replay").split("\n")[1]).toContain("nothing new was recorded");
   });

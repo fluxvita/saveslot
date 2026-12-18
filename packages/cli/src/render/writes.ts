@@ -84,6 +84,19 @@ export function writeReceipt(r: WriteResult): Line[] {
   out.push(...premiseAffectedLines(x));
   for (const p of arr(x["pending"])) {
     const q = obj(p);
+    // A replayed receipt says how each item stands now: one closed since waits for no one.
+    if (q["state"] === "resolved" || q["state"] === "superseded") {
+      const how =
+        q["state"] === "superseded"
+          ? t`superseded`
+          : q["decision"] !== undefined
+            ? t`resolved with ${untrusted(String(q["decision"]))}`
+            : t`resolved`;
+      out.push(
+        t`  ${idOf(q["id"])} (${untrusted(String(q["type"] ?? ""))}) has been ${how} since; nothing is left to decide`,
+      );
+      continue;
+    }
     out.push(
       t`  waiting for the user: ${idOf(q["id"])} (${untrusted(String(q["type"] ?? ""))}, ${untrusted(String(q["reason"] ?? ""))}); see saveslot pending show ${idOf(q["id"])}`,
     );
