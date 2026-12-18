@@ -792,7 +792,7 @@
 | `sql_timeout` | 受限 SQL 执行超时 |
 | `draft_outdated` | 草稿的 `base_version` 不是当前版本，或迁移进行中；确认时草稿所改结构的那张表已被写入（`table_written`），`migrate` 对试跑之后的新写入求值失败（`migrate_failed`），草稿要改成的 slot 名已被另一个 slot 用着（`name_taken`），草稿收紧的约束被其间写入的值违反而没给 `backfill`（`backfill_required`），或切换要填的派生表在当前数据上求值出错（`rule_eval_failed`） |
 | `field_unmatched` | 草稿里有已有字段没匹配到、也没列入删除 |
-| `confirmation_mismatch` | 解决事项时绑定的内容对不上；恢复备份或导入之前拿到的 `item_ver`；执行待确认的 `policy.set` 时当前策略已不是发起时记下的（[`13-web-viewer/04-reverification.md`](13-web-viewer/04-reverification.md) §3.1） |
+| `confirmation_mismatch` | 解决事项时绑定的内容对不上；恢复备份或导入之前拿到的 `item_ver`；执行待确认的 `policy.set` 或放宽范围的 `connections.update` 时，当前策略或范围已不是发起时记下的（[`13-web-viewer/04-reverification.md`](13-web-viewer/04-reverification.md) §3.1） |
 | `partially_shown` | 写入用来自调用的值替换一个超过外化面显示上限的 `text` 值，而 op 没带 `acknowledge: ["discard_unseen"]`（5.1） |
 | `item_closed` | 事项已用不同处理方式解决、已被取代，或 `deletion` 的宽限期已过（同一处理方式重发是重放，不报错）；待确认的操作已不在等待（[`13-web-viewer/04-reverification.md`](13-web-viewer/04-reverification.md) §5） |
 | `preview_outdated` | `dc_` 绑定的影响范围内有晚于预览的写入 |
