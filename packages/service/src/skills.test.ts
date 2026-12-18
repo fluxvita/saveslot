@@ -102,7 +102,7 @@ describe("skills: its task, and a package the check refuses", () => {
     }
   });
 
-  it("reads a refused package once: every later call fails the same way, not reading it again", () => {
+  it("reads a refused package once: every later call fails the same way, not reading it again, but for the built-in guide", () => {
     let reads = 0;
     const broken = new Error("the skills package's check refused it");
     readSkillsWith(() => {
@@ -112,6 +112,11 @@ describe("skills: its task, and a package the check refuses", () => {
     try {
       for (let i = 0; i < 3; i++) expect(() => skills({})).toThrow(broken);
       expect(reads).toBe(1);
+      // The built-in guide is the service's own: read all the same, so slot_create's document can
+      // still be written; another skill's id fails as the list does.
+      expect(skills({ id: SLOT_DOCUMENT_ID })).toMatchObject({ text: SLOT_DOCUMENT_GUIDE });
+      expect(releasedSkill(SLOT_DOCUMENT_ID)?.files.get("SKILL.md")).toBe(SLOT_DOCUMENT_GUIDE);
+      expect(() => skills({ id: "plant-care" })).toThrow(broken);
     } finally {
       readSkillsWith();
     }

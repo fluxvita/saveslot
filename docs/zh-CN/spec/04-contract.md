@@ -588,7 +588,7 @@
 ### `skills`
 
 - 官方 skill 是记某一类事的指南：记什么、建哪些表、怎么跟用户一步步聊（02-architecture «`skills`»）。它们随 saveslot 一起发布：这个操作给出的是应答的这个版本的 skill，所以点名的就是这个版本的工具，不会有别的。
-- **内置指南 `slot-document`**：`slot_create` 与 `slot_change` 的 schema 文档怎么写（05-surfaces「工具描述」，`slot_create`）。它随服务本身发布，不随 skill，所以不论部署有哪些 skill 都在：列在最前，不能隐藏，只有一个文件（`SKILL.md`）。
+- **内置指南 `slot-document`**：`slot_create` 与 `slot_change` 的 schema 文档怎么写（05-surfaces「工具描述」，`slot_create`）。它随服务本身发布，不随 skill，所以不论部署有哪些 skill 都在：列在最前，不能隐藏，只有一个文件（`SKILL.md`）。按 `id` 读它，skill 包加载不了时也照样给出；这时列表报告这次失败，读其他 skill 也一样。
 - 不带 `id`：清单，先是内置指南，再是每个 skill 给出 `id` 与 `description`（什么时候用它），按 `id` 排。带 `id`：这个 skill 的一个文件，原样照它的包，`file` 是它在包里的路径（不给就是 `SKILL.md`），并给出包里所有文件的路径。
 - 有 `file` 而没有 `id` 报 `invalid_argument`（`missing`，`param: "id"`）。清单里没有的 `id` 报 `not_found`（`skill`，`param: "id"`），不是这个 skill 的文件的 `file` 报 `not_found`（`skill_file`，`param: "file"`）。
 - **部署可以按 id 隐藏 skill**（在它运行的地方不提供的 skill）：隐藏的不列出，读它报 `not_found`，与不存在的 skill 一样。默认不隐藏任何一个。内置指南不会因它的 id 被隐藏。

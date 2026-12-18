@@ -120,6 +120,9 @@ export function skills(
   taskOf(p, null);
   const id = text(p, "id");
   const file = text(p, "file");
+  // The built-in guide, read before the package is: slot_create's document can be written even
+  // when the skills package is refused.
+  if (id === SLOT_DOCUMENT_ID) return fileOf(id, BUILT_IN, file);
   // The built-in guide first, which no deployment hides (it is how slot_create's document is
   // written); then the official skills, by id.
   const shown: [string, Skill][] = [
@@ -139,6 +142,11 @@ export function skills(
   const skill = shown.find(([k]) => k === id)?.[1];
   if (skill === undefined)
     throw new ContractError("not_found", "no such skill", { reason: "skill", param: "id" });
+  return fileOf(id, skill, file);
+}
+
+/** One file of a skill: `SKILL.md` when `file` is not given. */
+function fileOf(id: string, skill: Skill, file: string | undefined): SkillsFile {
   const path = file ?? "SKILL.md";
   const content = skill.files.get(path);
   if (content === undefined)
