@@ -18,8 +18,9 @@ competing offers (use `hiring-tracker` for recruiters or hiring managers).
 - **Silent compliance**: Apply stage, deadline, and compensation rules quietly in the database.
   Never lecture the candidate about table mechanics, field names, or edge cases they did not hit.
 - **Zero-friction capture**: If a message has enough to write (a posting, recruiter email,
-  interview, or offer), write it immediately and share the `open` link. Ask only when a required
-  fact is genuinely ambiguous — never interrogate for optional columns.
+  interview, or offer), write it immediately. Give a link only when a tool result includes one for
+  it; never build a SaveSlot address yourself. Otherwise name the table it went into. Ask only when
+  a required fact is genuinely ambiguous — never interrogate for optional columns.
 - **Conditional caveats only**: Mention a summary exclusion (current-status funnel vs. historical
   reach, terminal-state exclusions, equity/bonus in `offer_details`, or small-sample directional
   rates) only when the candidate's actual data contains it.

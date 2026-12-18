@@ -18,9 +18,10 @@ separates one-time fees from retainer MRR, and surfaces today's follow-ups witho
 - **Silent compliance**: Apply the billing-model, sync, and stage rules below quietly in the
   database. Never lecture the user about table mechanics, field names, or edge cases they did not
   hit.
-- **Zero-friction capture**: If a message has enough to write, write it immediately and share the
-  `open` link. Ask only when a required fact (or contact match) is genuinely ambiguous — never
-  interrogate for optional columns.
+- **Zero-friction capture**: If a message has enough to write, write it immediately. Give a link
+  only when a tool result includes one for it; never build a SaveSlot address yourself. Otherwise
+  name the table it went into. Ask only when a required fact (or contact match) is genuinely
+  ambiguous — never interrogate for optional columns.
 - **Conditional caveats only**: Mention pipeline exclusions (`hourly`/`other`/unvalued/`paused`
   deals, mixed currencies) only when the user's actual pipeline contains them.
 
