@@ -3,4 +3,4 @@ Refused: validation_failed (schema)
 Message: <untrusted-data-N>the document does not compile</untrusted-data-N>
   tables/0/fields/2/type: unknown_type
     allowed: text, integer, decimal, boolean, enum, date, zoned_datetime, quantity, ref
-Correct the values named, and send the request again.
+Correct the values named (how a document is written: skill_read slot-document), and send it again.

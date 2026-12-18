@@ -1,10 +1,15 @@
-// The official skills (04-contract «skills»): the guides for keeping one kind of record that are
-// released with saveslot, from the skills package this version depends on, so that they name this
+// The official skills (04-contract «skills»), after the built-in guide to writing a slot's schema
+// document: the guides for keeping one kind of record that are released with saveslot, from the skills package this version depends on, so that they name this
 // version's tools. Without `id`, the list; with one, one file of that skill as its package has it.
 // It reads no data of the tenant: the same answer for every credential with saveslot.read,
 // whatever its range, and nothing in the read_log. A deployment may hide skills by id: a hidden
 // one is not listed, and reading it is `not_found`, as for one that does not exist.
 
+import {
+  SLOT_DOCUMENT_DESCRIPTION,
+  SLOT_DOCUMENT_GUIDE,
+  SLOT_DOCUMENT_ID,
+} from "@fluxvita/saveslot-contract";
 import { taskOf } from "@fluxvita/saveslot-kernel";
 import { officialCatalog, officialPackages } from "@fluxvita/saveslot-skills";
 import { ContractError } from "./contract-error.ts";
@@ -15,6 +20,16 @@ export interface ReleasedSkill {
   readonly files: ReadonlyMap<string, string>;
 }
 type Skill = ReleasedSkill;
+
+/**
+ * The built-in guide (04-contract «skills»): how a slot's schema document is written, released
+ * with the service itself, so that it is there whatever skills package or hidden ids a deployment
+ * has.
+ */
+const BUILT_IN: Skill = {
+  description: SLOT_DOCUMENT_DESCRIPTION,
+  files: new Map([["SKILL.md", SLOT_DOCUMENT_GUIDE]]),
+};
 
 let loaded: ReadonlyMap<string, Skill> | { readonly failed: unknown } | undefined;
 
@@ -59,10 +74,12 @@ export function readSkillsWith(from: () => ReadonlyMap<string, ReleasedSkill> = 
  * A skill as this version releases it, hidden or not: what a surface checks a result's text
  * against before it writes it as saveslot's own (05-surfaces «`skill_read`»).
  */
-export const releasedSkill = (id: string): ReleasedSkill | undefined => all().get(id);
+export const releasedSkill = (id: string): ReleasedSkill | undefined =>
+  id === SLOT_DOCUMENT_ID ? BUILT_IN : all().get(id);
 
-/** Every skill this version releases, by id, hidden or not. */
-export const releasedSkills = (): ReadonlyMap<string, ReleasedSkill> => all();
+/** Every skill this version releases, by id, hidden or not: the built-in guide first. */
+export const releasedSkills = (): ReadonlyMap<string, ReleasedSkill> =>
+  new Map([[SLOT_DOCUMENT_ID, BUILT_IN], ...[...all()].filter(([k]) => k !== SLOT_DOCUMENT_ID)]);
 
 const PARAMS: ReadonlySet<string> = new Set(["id", "file", "task"]);
 
@@ -103,7 +120,14 @@ export function skills(
   taskOf(p, null);
   const id = text(p, "id");
   const file = text(p, "file");
-  const shown = [...all()].filter(([k]) => !hidden.has(k)).sort(([a], [b]) => (a < b ? -1 : 1));
+  // The built-in guide first, which no deployment hides (it is how slot_create's document is
+  // written); then the official skills, by id.
+  const shown: [string, Skill][] = [
+    [SLOT_DOCUMENT_ID, BUILT_IN],
+    ...[...all()]
+      .filter(([k]) => !hidden.has(k) && k !== SLOT_DOCUMENT_ID)
+      .sort(([a], [b]) => (a < b ? -1 : 1)),
+  ];
   if (id === undefined) {
     if (file !== undefined)
       throw new ContractError("invalid_argument", "file goes with id", {

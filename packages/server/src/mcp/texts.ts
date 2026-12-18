@@ -19,9 +19,9 @@
 import {
   AGENT_RULES,
   type Description,
-  FIELD_TYPES,
   GLOSSARY_CURSOR,
   GLOSSARY_TASK,
+  SLOT_DOCUMENT_ID,
   type Text,
   TOOL_DESCRIPTIONS,
 } from "@fluxvita/saveslot-contract";
@@ -377,11 +377,7 @@ export const TOOL_TEXTS = {
     description: TOOL_DESCRIPTIONS.slot_create,
     params: {
       document: [
-        "The whole document: `slot` (ASCII letters, digits, `_`, a letter first), `base_version: null`, `timezone` (IANA; the user's local one your environment gives, not from language or a server clock; none: ask), `description`, `tables`.",
-        'A table: `name`, `kind: "base"`, `description`, `time`, `fields`; `time` `{type: "event", field}` for happenings (`field` a required date), `{type: "state", granularity: "date"}` for values over time (`entity_key`: required fields naming one thing), or `{type: "none"}`.',
-        `A field: \`name\`, \`type\` (${FIELD_TYPES.map((x) => `\`${x}\``).join(", ")}), \`description\`, \`required: true\` if always given; \`quantity\` has \`unit\`, \`enum\` \`values\`, \`ref\` \`ref: {table, target}\` (\`row\`, or \`entity\` of a state table).`,
-        'Derived: `kind: "derived"`, `name`, `description`, `rule: {sql, time_dependency}`, `fields` (`name`, `description`); `sql` one SELECT on one base table, columns `AS <field>`; `time_dependency` `"bucketed"` if grouped by date, else `"none"`.',
-        "≤100 tables, ≤200 fields each. ≤8 `aliases` (the user's words for it) help matching, never replace names. Every agent reads names, descriptions, aliases: no private words.",
+        `First read how it is written: skill_read with \`id: "${SLOT_DOCUMENT_ID}"\`; then give the whole document as it says.`,
       ],
       idempotency_key: DRAFT_IDEMPOTENCY_KEY,
       task: TASK,
@@ -397,7 +393,7 @@ export const TOOL_TEXTS = {
           text: 'A linked table: `name`, `description`, `aliases`?, `link: {provider, target}` (`target` from channel_tables), no `time` or `fields`; `"refresh": true` in `link` takes its source\'s newer structure.',
           needs: "channel_tables",
         },
-        "Otherwise as in slot_create.",
+        `Otherwise as skill_read \`id: "${SLOT_DOCUMENT_ID}"\` gives it.`,
       ],
       idempotency_key: sameAs("slot_create", DRAFT_IDEMPOTENCY_KEY),
       task: TASK,
