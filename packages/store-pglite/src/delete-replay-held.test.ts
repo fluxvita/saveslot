@@ -277,10 +277,12 @@ const cases: Record<string, Case> = {
     // the stretches its result lists, its gaps and its outcome, so a value changed there stops the
     // replay; not to the row touched and not listed staying as it is, so a result dropped does not
     // (the row before the confirmation is not the one it first met). The tables compared after a
-    // replay are what catches the dropped result: the deletion's versions and the blocks' deps.
+    // replay are what catches the dropped result: the deletion's versions, the blocks' deps, and
+    // the latest operation on the result's table (its only result gone, the deletion no longer
+    // touches it).
     tampers: [
       [0, A, "held"],
-      [0, A, "differs: block_deps, deletion_versions", "drop"],
+      [0, A, "differs: block_deps, deletion_versions, table_activity", "drop"],
     ],
   },
   "a write-back's blocks in the deletion's own positions": {
@@ -290,10 +292,10 @@ const cases: Record<string, Case> = {
     deletes: [["U0"]],
     exec: [0],
     // As above: case (2), the dropped result not seen at the event; the comparison after the
-    // replay finds the deletion's versions differing.
+    // replay finds the deletion's versions, and the latest operation on its table, differing.
     tampers: [
       [0, L, "held"],
-      [0, L, "differs: deletion_versions", "drop"],
+      [0, L, "differs: deletion_versions, table_activity", "drop"],
     ],
   },
   // The second level: at the later deletion, the earlier one's restatement on the row is cleared

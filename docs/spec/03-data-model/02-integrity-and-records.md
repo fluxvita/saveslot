@@ -101,6 +101,8 @@ the **"current instant" taken at entry** (`NOW()` is forbidden in restricted SQL
 but is given only the version read, the instant, the connection name and `task`, and **not the query condition**; the target must be within the visible range of this credential (see "Visible scope").
 This makes "which version a task saw at that time" answerable on MCP.
 
+**`activity` is not recorded in the read record**: the operation feed and the table-level changes (contract section 10 `activity`) read no rows, entity versions or source's original text, and give no `ver`; calling it does not count as reading `sv`. No read record is written for them and `last_read` is not updated; they cannot stand in for a write's version and do not affect "what has changed since the last read". The user sees the moment each connection last called it (`last_activity_at` in the list of connections, one row per principal, not growing with the number of calls). The data catalog `catalog` is recorded as before.
+
 **After an import the read record starts from scratch**: the read record is local running state and is not in the export. After importing into an empty tenant, the read audit restarts from the moment of the import, the correction impact query cannot find reads from before the import (the result states up to which moment it covers), and the fallback for `ver` and `sv` also starts from zero (see the import paragraph in "Deletion · The deletion register").
 
 Principles:

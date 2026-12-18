@@ -26,6 +26,7 @@
 | `sql` | 读 | `saveslot.read` | 只读受限 SQL | 做 |
 | `lookup` | 读 | `saveslot.read` | 用几个词找到表，一次给出汇总、最近几行和所跑的 SQL | 已写好，这一版不提供（见 `lookup` 一条） |
 | `history` | 读 | `saveslot.read` | 一行 / 实体的时间线、某个记录时刻的样子、一段时间内的变化、派生值的构成 | 做（无 `composition`） |
+| `activity` | 读 | `saveslot.read` | 操作动态与表级变化：之后发生了哪些操作、谁、碰了哪些表；不读行，不给值、不记读取记录 | 0.6.0 起 |
 | `sources` | 读 | `saveslot.read` | 列出、搜索、读取源数据 | 做（搜索是子串匹配） |
 | `skills` | 读 | `saveslot.read` | 这个版本的官方 skill：清单，以及其中一个的文件 | 做 |
 | `deletion_preview` | 读 | `saveslot.read` | 删除的影响预览，返回删除确认句柄 | 做（只有按源数据的隐私删除） |
@@ -99,7 +100,7 @@
 - **什么算读到 `ver`**：逐行读——`query`、`history` 的 `timeline` 返回的当前版本（`changes` 不返回 `ver`，不算）；以及本连接实例自己的写入回执里**已生效**的 `ver`。`sql`、聚合类读取、按时刻读到的历史版本不算；回执里 `candidate` 结果附的 `current_ver` 不算。派生行的 `ver` 不能用于写入，读派生表不登记行版本，只算读到 `sv`。
 - **删除执行之后，段里的写入**：段外照旧按格子认。一项删除执行之后，调用方在一行上有操作号落在它某段 [o, c) 里的 `write.base`（按事件头的 actor、`target` 块与任务块认，不论它当时是生效、佐证、候选还是待确认；任务块读不到的不算，与别处相同），而这次写入比调用方读到的版本、比段外认到的它自己的写入都晚时，不去猜它那时看到了什么，报 `read_first`（`reason` 是 `no_read`，`target: "row"`，`ref` 是这一行，与无可兜底时相同，不落事件）：调用方读一次，读到 c 或更晚的版本，带它再写。不取段里的操作号：段里那次写入要是候选或待确认，它并没有看到当时的生效值（回执里候选附的 `current_ver` 不算读到），取它会把段里别人在它之前的改动当成它看过的，一次本该是候选的写入就盖掉了别人的值；格没了，又分不出它当时生没生效。也不取 c：c 处的格只在 data-model「版本标记 `ver`」的判据成立时才算确认者自己的一次改动；取 c 等于把段里别人的写入当成它看过的。调用方读到的版本比它在段里的写入晚、落在段里的（执行之前读的），兜底照旧取这个读到的版本，按 data-model「版本标记 `ver`」判，与显式带回的相同。调用方自己在段里确认或撤回的删除不看：执行之后它们的格没了，兜底取到的是更早的版本，判出的漏看只会更多。执行之前同一次调用取它最近一次开过格的操作照常应答，执行之后先要读一次：这是执行前后不同的一处，它只会让调用方多读一次，不会把没看到的改动当成看到了。
 - **什么算读到 `item_ver`**：查看该事项的详情；`resolve` 报 `confirmation_mismatch` 时附带的 `current`，它就是该事项此刻的详情，等同于查看详情；或本次写入 / 删除 / 草稿提交**新生成**了该事项、且回执给出了它的全部内容（data-model「待处理事项 · 事项 ID 与事项版本」）。只列出事项 ID 的地方不算；回执里标了 `merged` 或 `refreshed` 的不算，要先看详情。
-- **什么算读到 `sv`**：本连接实例对该 slot 的任何一次读取，含 `catalog`。带回的 `sv` 落后时不一概拒绝，只拒绝写到不兼容变化的字段（`schema_incompatible`）。
+- **什么算读到 `sv`**：本连接实例对该 slot 的任何一次读取，含 `catalog`，`activity` 除外（第 10 节）。带回的 `sv` 落后时不一概拒绝，只拒绝写到不兼容变化的字段（`schema_incompatible`）。
 - **前提里的 `ver`**（`ops[i].premises[j].ver`，5.1）与写入目标的 `ver` 同一套规则：应带回，没带时兜底，提醒是 `premise_ver_fallback`；无可兜底报 `read_first`。
 - **按来源键的 op 不用兜底**：它不带 `ver`，所见版本由内核取同步基线（5.1），不查读取记录，没读过也不报 `read_first`。
 
@@ -439,6 +440,7 @@
 ### `catalog`
 
 - 三档：`list`（默认，slot 与表的清单，按表分页）、`table`（某几张表的字段、单位、精度、关系、规则原文、依赖、概况；`tables` 必填，1–10 张）、`schema`（某个 slot 的完整 schema 文档，附 slot 策略；`slot` 必填）。缺了必填的参数报 `invalid_argument`（`missing`）。
+- **调用方是谁**：`list` 档带 `caller`：主体 ID、种类（用户会话或连接实例）、连接实例的名字（不可信文本）、scope、可见的 slot 范围（全部，或范围里现存且未冻结的 slot 的 ID 列表）。连接实例只持有令牌，写第一笔之前无从知道自己的主体 ID；拿到它就能传给 `activity` 的 `exclude_actor`。MCP 的 `slot_list` 不显示它。
 - 只列可见范围内的 slot 与表；概况、取值示例、`list` 档的提示、关系只涉及可见的表。`slot` 参数指向不存在或不可见的 slot，报 `not_found`（`slot`）。
 - **别名**：表与字段可带 `aliases`（schema 作者写的用户说法、旧称、口语叫法）。`list` 档带表的别名，`table` 档带表与每个字段的别名，`schema` 档是文档原样。别名是不可信文本（第 8 节），**不参与名字解析**：请求与受限 SQL 里只认名字，写了别名的请求照旧报 `unknown_table` / `unknown_field`；报错的 `nearest` 怎样借别名给出对的名字，见第 11 节。改别名的改动码是 `change_aliases`，归入自动生效类别 `description`。
 - **slot 的说明**：slot 可带一句说明（schema 文档 slot 一级的 `description`，可选），写这个 slot 记什么、不记什么，让调用方在几个都能记同一类事的 slot 之间分得清。`list` 档每个 slot 带它，没有说明时不给这个键；`schema` 档在文档里带着它；`table` 档不带（它讲一张表）。它是不可信文本（第 8 节）。加、改、去掉它是 slot 一级的 `change_description`，与表的说明同归自动生效类别 `description`；新建 slot 时写的说明随 `create_slot` 生效，不单列一项。
@@ -578,6 +580,47 @@
 - `changes` 的 `since: "my_last_read"` = 本连接实例（带 `task` 时只认同一任务，没带时只认没带 `task` 的读取；用户会话时是这个会话）读过的位置里最靠后的一个，即这些读取中"所见状态的位置"（data-model「读取记录」）最大的那次的位置；按位置比，不按读取发生或记录的先后（architecture §7「read_log 的持久性」）。**按读取覆盖的范围认**：目标是整张表（不给行或实体）的 `changes`，只认覆盖这张表的读取——`query`，以及目标是整张表且把窗口给全了的 `changes`；目标是某一行或实体的 `changes`，认覆盖这张表的读取，加上对这一行或实体的读取（`timeline`、`as_of`、对它的 `changes`），取位置最靠后的一次。只读过某一行的，对整张表问 `"my_last_read"` 得到 `read_first`（`no_read`）：它没见过那张表的其余行，不给一个漏了的答案。按记录时刻读的（`as_of`）位置是它的记录点；读派生表、别的表、别的连接实例的读取不算；`sql` 的读取也不算：它读到哪些行取决于查询，读取记录里记的又是超集，不能当作看过这张表。`saveslot connect` 的自检读取不算；没读过、或只在别的 `task` 下读过，都报 `read_first`（`target: "table"`，`param: "since"`；`reason` 分别是 `no_read` 与 `task_mismatch`，后者带 `read_task` 与 `task`，不带 `ver`）。**读完整个窗口才算读过**：`changes` 把窗口（`since` 到 `until`）给全了才登记位置为 `until`——首页放得下整个窗口时在首页登记；放不下时首页与中间的页都不登记，返回最后一页时登记。记成读过的，必须恰好是回给调用方的。`changes` 不返回 `ver`，不算逐行读，不作 `ver` 的兜底；它登记所读 slot 的 `sv`（首页），不带 `sv` 的写入可由此按 `sv_fallback` 通过。
 - **读时计算的派生表**（`marks.computed_at_read`）上，`timeline` 与 `as_of` 报 `not_in_this_version`（`param` 为 `table`）：它的行不是哪次操作写下的，也没有按时刻的状态。
 - **`changes` 不以派生表为目标**，`table` 是派生表时报 `invalid_argument`（`derived_table`）。读过派生值（如月度合计）的一方要知道读到的值是否已不成立：对派生规则所汇总的基础表查 `changes`，`since` 取那次读取结果的操作号——不用 `my_last_read`：只读过合计的一方对基础表没有读取记录，会得到 `read_first`；或者直接重读合计。第一版的影响查询不覆盖对派生值的读取，这是读方唯一的办法。
+
+### `activity`
+
+**哪些操作、谁、碰了哪些表**：不读任何行、实体版本或源数据原文，不给值、行 ID、`task` 与源数据摘录；不记读取记录，不更新 `last_read`（K10，data-model「读取记录」），也不算读到 `sv`（第 2 节）。两种模式，同一套权限与位置：
+
+- **`feed`**（缺省）：操作动态。每条是一次操作（09 §4.1 的一个头事件），取自事件头与元数据块，schema 切换另取 schema 版本表为它的两个版本指向的两个 `compiled` 块：操作号 `seq`、记录时刻、slot、主体（ID、种类；连接实例另给当前名字，不可信文本）、种类（`write`、`resolve`、`schema_change`、`slot`、`deletion`、`principal`、`tenant`）、头事件的类型、碰到的表（表 ID；表现在还在时另给表名），以及按事件头与元数据数得出的条目数、这次操作开出、并入或关闭的待处理事项的类型。各种头事件怎样归类、谁看得见、表与条目数从哪里取，见 types 4.11 的对照表；非头事件不单独成为一条。
+- **`tables`**：一个 slot（必填；缺了报 `invalid_argument`，`missing`）在某个位置之后哪些表变了：每张变过的表给表 ID、当前名字、种类、最近一次影响它的内容或结构、或解决了它上面事项的操作号与时刻、主体，按操作号降序；结果另给这个 slot 当前的 schema 版本 `sv`。读物化表 `table_activity`（architecture §8），连同照 `feed` 算出调用方的末端，代价只随表数与调用方的可见 slot 数，不随行数与日志长度。不给位置时列出这个 slot 每张受过操作影响的表。位置的恢复次数照 `feed` 核对，超过末端的 `after` 照 `feed` 答（见下）。
+  - 它看不到的，要视图另想办法刷新：读的时候才算的 `premise_changed`；读的时候才算的派生表；外部只读表（不在日志里）。被删的表从列表里消失；`sv` 变了说明这个 slot 的结构变了。
+
+**位置**：`{seq, restore_count}`，持久、不签名、不过期，可以存几天几周再接着读。它不是句柄（第 15 节），也不绑调用方的范围（第 12 节）。`after.seq` 与 `before.seq` 可以是末端以内的任何 `seq`，不必是操作号：`after` 给操作号比它大的条目，`before` 给比它小的。结果里的 `head_seq` 是给出这次应答的那次读的末端（等待过的，是唤醒后那次读的末端）。
+- `order: "asc"`（缺省）从 `after` 之后往新读；不给 `after` 从日志开头读，`after: "end"` 从调用头一次读时的末端读。
+- `order: "desc"` 从 `before` 往旧读，不给 `before` 从末端读（网页的动态页用它倒序翻页）；`before` 超过末端时从末端往旧读。`after` 与 `before` 互斥，`desc` 不收 `after`，`asc` 不收 `before`（`invalid_argument`，`mutually_exclusive`）。
+- **一次读至多扫 1,000 个调用方看得见的头事件**：按操作号顺序合并 architecture §8（「`log_events` 的索引列」）列出的几路来源，看不见的头事件一个也不走。给了 `slot` 时只扫这一个 slot，外加连接实例自己的范围变化。不相符的头事件也算进 1,000 个（带 `exclude_actor` 时，多数可能不相符），某一路走过、不成为条目的头事件也算；`next_position` 可以落在它们上面。`next_position` 是扫到的最后一个头事件：下次接着传的位置，`asc` 当 `after` 传，`desc` 当 `before` 传。什么也没扫到时，它是读起的那个位置；`asc` 没给 `after` 时是末端；`desc` 没给 `before` 时是 `{seq: 0, restore_count}`。`has_more` 说扫描是不是在到达末端（`desc` 是日志开头）之前停下的：凑满了 `limit` 条，或到了扫描上限；所以一页可能是空的而 `has_more` 为真。
+- `limit` 取 1–200，缺省 50；超出报 `invalid_argument`（`malformed`）。
+- `wait_ms`（0–30,000，缺省 0；超出报 `invalid_argument`，`malformed`）：只在 `order: "asc"` 下收，`desc` 带非零值报 `invalid_argument`（`mutually_exclusive`）。大于 0 时，读完没有条目且 `has_more` 为假，就等一次能给它条目的新操作或超时，有至少一条就返回，不等凑满 `limit`；等待在服务层，不持锁，怎么唤醒、上限、满了、出错与服务停止时怎么答，见 surfaces 第 14 节。
+- 位置先核对恢复次数：与当前不符报 `handle_expired`（`restored`），明细带 `current`（当前的恢复次数与调用方的末端），不静默跳过（第 15 节）；调用方用不带位置的 `tables` 重建基线，再从 `current` 接着读 `feed`。`seq` 为负报 `invalid_argument`（`malformed`）。
+- 位置属于取它的那个租户。导入到空租户之后，调用方重新取位置：别的租户的位置恰好恢复次数相同时，分辨不出来。
+
+**可见范围与末端**：
+- 只返回可见 slot 里的操作。`slot` 参数只看这一个 slot，须在可见范围内，或被整个 slot 的删除冻结且在调用方范围之内（这时只给那项删除的条目）；否则（移除了或已删除的 slot 也一样）报 `not_found`（`slot`），这也就是这个 slot 没了的信号。
+- `principal` 与 `tenant` 两类（主体管理、建租户、恢复、导入，`slot` 为空）只给用户会话，且要 `include_principals: true`；连接实例传它报 `insufficient_scope`（`required_scope: "user_session"`）。**唯一的例外：连接实例看得到自己最近一次范围变化**（关于它自己的 `principal.scope_changed`；更早的被它取代），不用 `include_principals`，好知道什么时候要给新看得到的 slot 建基线。这条不带 slot 列表：调用方读 `catalog` 得知自己的范围，再对每个新看得到的 slot 调 `tables`。
+- **用户会话的末端是日志最后一个事件的 `seq`**，与 `log.end` 给的相同（可以超过最后一个操作号，因为一次操作的其余事件跟在头事件后面）；传入超过它的 `after` 报 `invalid_argument`（`malformed`）。
+- **连接实例的末端，不论范围，都是它的可见末端**：对它成为条目的操作中最大的操作号（没有时为 0）。不计入：除它自己范围变化以外没有 slot 的操作；范围外、已冻结或已删除的 slot 里的操作（下面整个 slot 的删除在执行之前自己的条目除外）；只给用户会话的条目。所以连接实例拿不到全租户的末端，也没有可试探的地方：除了它自己条目的操作号与时刻本身透露的，得不到它看不见的操作的信息。
+  - 没有条目时，`next_position` 不超过这个可见末端，回显超过末端的 `after` 时除外（见下）。
+  - 传入超过可见末端的 `after` 不报错，按空读返回、原样回显（位置存下之后范围被收窄，也是这样）。
+  - 等待中，对它不成为条目的操作不让等待提前结束。
+- 移除了的空 slot（`slots.remove`）不是删除：它的条目（结构、策略与这次移除本身）照旧给用户会话与范围为全部 slot 的连接实例，条目不再带 slot 名。范围里列着它的 `slot_id` 的连接实例不再看到它们，与它别的读取一样（第 17 节）；`slot` 参数指不到移除了的 slot（`not_found`）。
+- `exclude_actor`：不列这个主体的操作，给主体 ID，或给 `"self"` 表示调用方自己。指不到主体、或调用方看不见的 ID 不报错，也不排除任何操作；两种写法都不是的值报 `invalid_argument`（`malformed`）。它不排除要求重建基线的条目（整个 slot 的删除确认或撤回、连接实例自己的范围变化）；`slot` 参数也不排除连接实例自己的范围变化（它没有 slot）。
+- 位置不绑范围：连接实例的范围被放宽时，新 slot 里早于已存位置的操作不会经 `feed` 补发；它自己的范围变化是一条条目，见到它，调用方照上面建基线。
+
+**删除**：
+- **逐条的隐私删除**：条目不读删除会清掉的任何数据块，删除确认、执行前后，已经出现过的条目逐字节不变，被删的内容从不出现。删除的确认与撤回是 `deletion` 一条（表从结果的目标取，条目数是受影响的行或实体数）；执行是 `deletion` 一条，不带表与条目数。
+- **整个 slot 的删除**（event format §5.9「整个 slot 的删除」）。在这个 slot 被删除之前，它的删除条目的「读者」是用户会话，以及范围覆盖它的连接实例（范围为全部，或列着它的 ID），不论冻结与否。它的某次删除执行之后，这个 slot 的全部删除条目只给用户会话：连接实例一律看不到，不论它的范围列过这个 slot，还是之后才建（与移除了的 slot 一样，第 17 节）。
+  - **它的确认（slot 冻结）对这个 slot 的读者是一条条目**，不带表。此后这个 slot 别的历史条目对谁都不返回，`tables` 对它报 `not_found`（`slot`）。
+  - **它的撤回对这个 slot 的读者也是一条条目。** 表是它在 `table_activity` 里写了行的那些：这个 slot 里每张不是外部只读的表，撤回成为它们最近的操作，主体是撤回的人。撤回之前这个 slot 的条目又可见了，但调用方的位置在冻结期间照常前进，早于已存位置的那些不会经 `feed` 补发：见到撤回这一条，调用方对这个 slot 调一次不带位置的 `tables`，同放宽范围一样。
+  - 它的执行只给用户会话。
+  - 确认、撤回、再确认、执行：用户会话依次看到这四条；覆盖这个 slot 的连接实例在发生时看到前三条，执行之后一条也看不到。
+
+有了这些条目，跟着 `feed` 读、每个宽限期内至少读一次、并照它们行事的调用方不会漏掉变化：每次操作要么在它的位置之后送到，要么后面跟着一条告诉它建基线、或这个 slot 没了的条目。在确认与执行之间一次也没读的连接实例拿不到这个 slot 的条目；对它，`catalog` 里这个 slot 没了、`tables` 报 `not_found`，就是兜底。
+
+**`activity` 不做的**：不给行 ID、字段值或源数据摘录（要看值，按条目给的 slot、表与操作号调 `history` 的 `changes` 或 `query`）；不按表过滤（权限只到 slot 一级，调用方按条目的表自己筛）；没有服务端保存的订阅、推送与回调。
 
 ### `sources`
 
@@ -836,7 +879,7 @@
   - **限定了范围的凭证不能新建 slot**：报 `insufficient_scope`（`required_scope: "all_slots"`），不论草稿里的 slot 名是否与某个不可见的 slot 重名。建出来的 slot 不在它的列表里，它自己都看不见；先由用户会话或范围为"全部"的连接实例建好，再签发限定到它的凭证，或把它加进已有凭证的范围。凭证同时没有 `saveslot.schema` 时先报缺 scope：先查动作，再查范围。
   - 范围的权威在日志里（主体登记事件与改范围的事件），服务层按它构造调用上下文的可见范围。
 - **slot 范围签发后可以改，scope 不能改**：
-  - **改范围**：用户会话调 `connections.update`，给 `slots`（slot 名或 `slot_id` 的数组，或 `"all"` 表示全部）。可增可减，列表与"全部"可以互转；空数组照旧报 `invalid_argument`（`empty_slots`），要收回全部访问就吊销。恢复备份时恢复流程补回的范围可能为空（09 §5.3）：这个连接实例照常能认证，看不到任何 slot，直到用户改它的范围或吊销它。不换令牌，OAuth 的访问令牌与刷新令牌照常用。**从这个连接实例的下一个请求起生效**，与吊销相同；鉴权时已经定下范围、正在处理的请求按原来的范围做完。去掉的 slot 从那时起对它与范围外的任何 slot 一样，之前拿到的句柄、游标也不例外：按原回执重放之前先核范围（第 5.4 节、`resolve`、`delete`），翻页位置绑定范围（第 15 节）。宿主手里的服务器 `instructions` 可能还列着旧的 slot 名（surfaces 第 11 节），以 `catalog` 为准。连接实例不能改自己的范围（管理类操作只给用户会话，第 17 节）。
+  - **改范围**：用户会话调 `connections.update`，给 `slots`（slot 名或 `slot_id` 的数组，或 `"all"` 表示全部）。可增可减，列表与"全部"可以互转；空数组照旧报 `invalid_argument`（`empty_slots`），要收回全部访问就吊销。恢复备份时恢复流程补回的范围可能为空（09 §5.3）：这个连接实例照常能认证，看不到任何 slot，直到用户改它的范围或吊销它。不换令牌，OAuth 的访问令牌与刷新令牌照常用。**从这个连接实例的下一个请求起生效**，与吊销相同；鉴权时已经定下范围、正在处理的请求按原来的范围做完。去掉的 slot 从那时起对它与范围外的任何 slot 一样，之前拿到的句柄、游标也不例外：按原回执重放之前先核范围（第 5.4 节、`resolve`、`delete`），翻页位置绑定范围（第 15 节；`activity` 的位置不绑，第 10 节）。宿主手里的服务器 `instructions` 可能还列着旧的 slot 名（surfaces 第 11 节），以 `catalog` 为准。连接实例不能改自己的范围（管理类操作只给用户会话，第 17 节）。
     - **放宽不用重新征得同意**：经远程授权的连接实例签发时范围就是全部（授权页写明"适用于全部 slot，含以后新建的"），放宽最多回到用户在授权页上同意过的范围。
     - **重新授权得到的是一个新的连接实例，范围为全部**，不继承这个客户端之前那个连接实例被改过的范围（一个客户端可以同时持有几个连接实例，"之前那个"没有好的定义）。用户收窄了一个网页宿主的连接实例之后，宿主遇到 `insufficient_scope` 重新授权、或用户重新添加连接器，得到的新连接实例又能看到全部 slot；`connections.list` 里两个都在，用户可以收窄新的那个或吊销。
     - **恢复备份之后**范围回到备份那一刻：恢复出的日志里没有备份之后的改范围事件，服务层按日志里的范围构造可见范围。备份之后收窄的范围因此会被放回去，与备份之后吊销的连接实例回到未吊销相同（#381）。
@@ -885,6 +928,7 @@
 | schema 草稿 | `d_` | 稳定 ID | 同其 `schema_change` 事项 | — |
 | 删除确认 | `dc_` | 签名，绑定"租户 + 恢复次数 + 删除 ID（预览时预分配）+ 目标 + 影响摘要的哈希 + 预览时的操作号" | 10 分钟 | `handle_expired`，重新预览；已执行过的附删除 ID。影响范围变了报 `preview_outdated` |
 | 翻页 | `cur_` | 签名，绑定查询条件 + 首页的操作号 + 恢复次数 + 调用方的可见范围（存下的范围：全部，或 slot ID 列表；不是展开后的 slot 集合） | 1 小时 | `handle_expired`，重新查询 |
+| `activity` 的位置 | — | `{seq, restore_count}`，不签名，不绑范围（第 10 节 `activity`） | 不过期 | 恢复次数不符时 `handle_expired`（`restored`） |
 | 作业、抽取租约（后续） | `jb_`、`ls_` | 稳定 ID；签名 | 作业结束后 30 天；15 分钟 | `not_found`；`lease_expired` |
 
 - 翻页固定在首页的操作号：翻页期间的新写入不会造成漏行、重行；换条件即失效。后续各页按首页那一刻的记录状态（与首页的求值时刻）给出行与值；标记是读取当时的（未决事项没有历史），行怎么切分不受标记影响。首页之后有恢复或导入的，后续页报 `handle_expired`（`restored`）。**任何翻页位置**，首页之后这个租户里有删除被确认或被撤回（不论在哪个 slot），后续页报 `handle_expired`（`deletion_changed`），从首页重读：不给的内容在两页之间变了，同一轮翻页可能把一段给两次，也可能漏掉一段。位置先整段校验（格式、所绑的条件、恢复次数与范围），再看首页之后有没有删除变动：两样都不过的，按格式错误回，所有翻页的读都这样。只执行、不确认也不撤回的删除不让位置过期：内容在确认那一刻就不给了，执行不改变读得到的东西。这一条有意放宽：别的 slot 的删除、`reads.list` 按首页最后那条读取记录所读的状态来比、记录点早于首页的读（`history` 的 `as_of`、带 `until` 的 `changes`）其位置没带首页那一刻的日志位置时按记录点来比，都只会多过期、不会漏。`history` 的 `changes` 把首页解析出的 `since` 也记在位置里。派生表没有按时刻的状态：首页之后这张派生表被刷新过，后续页报 `handle_expired`（`derived_changed`），从首页重读；没被刷新过的，读到的与首页那一刻相同。读时计算的派生表没有派生写入：位置里记着首页的操作号与求值时刻 `at`，规则所读的基础表在首页的操作号之后有了新版本，后续页报 `handle_expired`（`derived_changed`）；没有的，按同一个 `at` 重算，与首页那一刻相同。句柄绑定的是查询条件，不含 `limit`：页与页之间可以换每页条数。**首页之后调用方的可见范围变了**（第 12 节，放宽或收窄），后续页报 `handle_expired`（`scope_changed`），从首页重读：放宽之后，后续页会带出游标之后新可见的行，却漏掉游标之前的；收窄之后，后续页不能再带出被去掉的 slot 的行。比的是存下的范围，不是它此刻展开成的 slot 集合：范围为全部时，别人新建或移除 slot 不让位置过期。
@@ -893,6 +937,7 @@
     - 理由：恢复点及以前的事件在两条时间线里逐字节相同，按原操作号判不会错，还能多查出恢复点之前的并发改动；恢复点之后的那段可能已经丢失，只能保守处理。恢复次数差 2 及以上时，中间那次恢复之前的时间线是否与现在一致无从判断，所以不放宽。
   - `item_ver` 报 `confirmation_mismatch`（`restored`）；
   - 句柄报 `handle_expired`（`restored`）。导入后句柄另因签名密钥与租户 ID 不同而失效，报的是同一个错误；
+  - `activity` 的位置（`{seq, restore_count}`）报 `handle_expired`（`restored`），明细带 `current`：当前的恢复次数与调用方的末端（连接实例给它的可见末端）；调用方用不带位置的 `tables` 重建基线，从 `current` 接着读；
   - `pi_` 在恢复出的日志里不存在时报 `not_found`（data-model「删除之后 · 删除登记」）。
 - 确认的用户与凭证记在确认记录里，不在句柄里；`dc_` 绑定的影响摘要哈希写进"删除已确认"事件的内容区，随被删内容到期删除。
 - **签名的句柄不加密**（`dc_`、`cur_`）：签名只保证它没被改过，持有者能读出它绑定的内容——`dc_` 里的删除 ID、源数据 ID、slot ID、操作号与恢复次数，`cur_` 里的查询位置。这些 ID 是不透明的，不含任何内容；拿到别人句柄的调用方能读出它们，但看不到全部目标时，拿它得到的回答与拿到一个服务从未给出的句柄相同（`deletion_preview`、`delete`）。
@@ -906,7 +951,7 @@
 | `unauthenticated` | 凭证缺失（`missing`）、无效（`invalid`）、已吊销（`revoked`）、过期（`expired`）；服务器模式下租户属主的账户已停用（`account_disabled`） |
 | `insufficient_scope` | 凭证没有所需 scope（含 `resolve` 用了当前凭证不可用的处理方式）；连接实例调用只给用户会话的管理类操作（`required_scope: "user_session"`）；限定了 slot 范围的凭证新建 slot，或加外部只读表、改它的指向、调用 `channels.*`（`required_scope: "all_slots"`，见第 12 节与 data-model「外部只读表的改动」） |
 | `rate_limited` | 限流或配额（`quota`）；同一租户已有一次对拍或导入在跑，或服务器模式下这个租户在这个进程里在途的使用已到上限（[`02-architecture.md`](02-architecture.md) §5「限流与配额」）（`busy`；服务器模式下包括在另一个进程里跑的导入） |
-| `handle_expired` | 签名句柄过期（`expired`）、恢复次数对不上（`restored`）、`dc_` 已经执行过而又拿它重出预览（`executed`）、翻页期间派生表被刷新过（`derived_changed`）、首页之后有删除被确认或撤回（`deletion_changed`）、首页之后调用方的可见范围变了（`scope_changed`）、位置是这一版之前的格式（`format_changed`：`history` 的 `as_of` 在状态类表上的位置、不带范围的位置） |
+| `handle_expired` | 签名句柄过期（`expired`）、恢复次数对不上（`restored`；`activity` 的位置同此，明细带 `current`）、`dc_` 已经执行过而又拿它重出预览（`executed`）、翻页期间派生表被刷新过（`derived_changed`）、首页之后有删除被确认或撤回（`deletion_changed`）、首页之后调用方的可见范围变了（`scope_changed`）、位置是这一版之前的格式（`format_changed`：`history` 的 `as_of` 在状态类表上的位置、不带范围的位置） |
 | `not_in_this_version` | 调用了第一版不实现、或这一版尚未提供的参数、取值或操作。`reason` 说明是哪一种，附是哪个；schema 草稿里只对从未被写入的表放开的改动用在写入过的表上时，`reason` 是 `table_written` |
 | `unavailable` | 暂时不能处理：租户被占用或此刻打不开——写入排队、加锁超时、它的存储还没释放；或服务器模式下这次使用撞上租户的连接已断开、确定没有提交，或一次读的读取记录没能在应答之前写进去、这次读不交出内容（`busy`）；租户正在走恢复流程（`restoring`）；租户正在导入（`importing`；服务器模式下，导入可能在另一个进程里，这次使用在租户目录里读到它的占有标记，也可能是写入撞上导入换入期间的封存标记；导入的进程中途退出时，发现它的请求收尾之后照常处理，同时发现的另一个请求回这个原因）；对拍进入比较阶段而排队超时（`reconciling`）；服务刚启动还在补跑到期任务（`starting`）；服务正在停止，不再接新的请求（`stopping`）；服务器模式下处理这次请求的进程比租户存储的格式旧、正在被换下（`outdated`：滚动更新时别的版本已把这个租户升级；照 `retry_after` 重试，换一个进程多半就好，[`05-surfaces.md`](05-surfaces.md) 第 14 节；隔一段时间，例如一分钟，仍是它，说明部署里还留着旧版本，或者服务被回滚到了比数据旧的版本，这不是调用方能修的，交给运维）；外部只读表的提供方：一个都没配，或已登记的外部只读表的提供方不再配置（`linked_not_configured`，不可重试；草稿写了没配的名字、而部署配了别的，报 `validation_failed` `link_provider_unknown`）、暂时取不到或超时（`linked_unreachable`）、它的接口版本不支持这次调用（`linked_unsupported`，不可重试），见 [`02-architecture.md`](02-architecture.md)「外部只读表的提供方」。可重试时附 `retry_after` |
 | `internal` | 服务端内部错误。附 `incident`（供排查的编号，不含用户内容）。确定没有生效时带 `reason: "not_applied"`：持久的影响全都经租户存储的操作（读、`write`、`schema_draft`），这次调用在租户存储里一个写事务都没提交，也没有哪个写事务的 COMMIT 结果不明；读的读取记录（`read_log`）不算，不论是随读一起写的、还是写入之前刷进去的，它不改调用方要改的任何东西，所以 `not_applied` 之后重发，可能多留一条读取记录。不带 reason 时，这次调用是否生效不知道：COMMIT 发出去没有回音、出错之前已经提交过写入、这个操作还会写租户存储以外的地方（锚点、控制库、本机模式的 Artifact 登记），或者一次 `pending` 详情签发了确认页的地址（写进控制库） |
@@ -923,7 +968,7 @@
 | 操作 | 做什么 |
 |---|---|
 | `connections.issue` | 签发连接实例：名字、scope、slot 范围（`slots`：slot 名或 `slot_id` 的数组，不给 = 全部；名字不分 ASCII 大小写，同一个 slot 列了几次只记一次；每个都必须存在且可见，否则 `not_found`（`slot`），按名字与按 ID 找不到的应答相同；空数组报 `invalid_argument`（`empty_slots`））。结果里的令牌只返回这一次，saveslot 只存它的哈希 |
-| `connections.list` / `update` / `revoke` | 列出（含每个连接实例的 slot 范围；`include_revoked: true` 时已吊销与已停用的都列出）、改名或改 slot 范围、吊销。`update` 一次只改一项（同时给 `name` 与 `slots` 报 `invalid_argument`（`mutually_exclusive`），都不给报 `invalid_argument`（`missing`））：`slots` 的校验同 `issue`，或为 `"all"`；改成当前的名字或当前的范围不记事件；已吊销、已停用的连接实例能改名、不能改范围（`invalid_argument`（`connection_inactive`））；吊销立即生效，重复吊销返回同一结果：吊销已吊销或已停用的连接实例不记事件，返回它的当前状态（已停用的仍是 `disabled`）。签发、改名、改范围、吊销都记为日志事件 |
+| `connections.list` / `update` / `revoke` | 列出（含每个连接实例的 slot 范围，以及它最近一次调用 `activity` 的时刻 `last_activity_at`，没调用过时不给；`include_revoked: true` 时已吊销与已停用的都列出）、改名或改 slot 范围、吊销。`update` 一次只改一项（同时给 `name` 与 `slots` 报 `invalid_argument`（`mutually_exclusive`），都不给报 `invalid_argument`（`missing`））：`slots` 的校验同 `issue`，或为 `"all"`；改成当前的名字或当前的范围不记事件；已吊销、已停用的连接实例能改名、不能改范围（`invalid_argument`（`connection_inactive`））；吊销立即生效，重复吊销返回同一结果：吊销已吊销或已停用的连接实例不记事件，返回它的当前状态（已停用的仍是 `disabled`）。签发、改名、改范围、吊销都记为日志事件 |
 | `slots.remove` | 移除一个空的 slot。**只收 `slot_id`，不收名字**（`invalid_argument`，`param: "slot_id"`）：名字在 slot 移除后可以重用，按名字的移除一旦重发，会删掉后来同名新建的那个 slot；CLI 先把名字解析成 `slot_id`、在确认屏上显示，再按 ID 发。"空"按日志判：这个 slot 名下除结构（`schema.*`）与策略（`slot.policy_set`）外没有任何事件（结构变更事项的 `item.*` 也不算），在同一个写事务里判定并记下 `slot.removed`；不空报 `invalid_argument`（`slot_not_empty`）；判据与各事件类型的归类见 [`../process/decisions/remove-empty-slot.md`](../process/decisions/remove-empty-slot.md)，与表级的"从未被写入"并排见 data-model「schema 演进」。结构变更事项还开着时同样报 `slot_not_empty`，错误体顶层另带 `cause: "open_schema_change"` 与 `item`（先处理的事项 ID）。不存在的 `slot_id` 报 `not_found`（`slot`）。不收 `Idempotency-Key`：已移除的 slot 再移除一次，返回第一次的结果、不记事件。移除之后：名字可以重用，用同一个名字新建的是另一个 slot（另一个 `slot_id`），连接实例的 slot 范围、读取记录不会指到它；范围只剩已移除 slot 的连接实例什么都看不到（范围为空不等于不限 slot；恢复备份补回的范围也可能为空，见第 12 节），`connections.list` 里它的 `slots` 是空数组；读取记录照旧保留，列出时查不到名字的写原始 `slot_id`，按名字过滤一个已移除的 slot 报 `not_found` |
 | `channels.list` / `channels.tables` | 外部只读表的通道：账户下的通道（名字、连上没有、最近一次同步与是否失败、没连上时去哪里连、能给的表），一个通道能给的表：一次调用给出这个通道的每一张表（定义、结构版本、加成外部只读表要用的 `target` 与现成的 `link`，以及本租户里已经指向它的外部只读表：所在 slot、表名、登记时的结构版本，提供方的结构比登记时新的标 `newer`）。一份 `schema_draft` 给每张表写一项 `{name, kind: "linked", description, link}`（各为一条 `add_table`），就把整个通道放进一个 slot。都问提供方，只管理、不读数据。任何有 `saveslot.read`、范围为全部 slot 的凭证可调用，限定了范围的报 `insufficient_scope`（`required_scope: "all_slots"`，先于问提供方），与加外部只读表同一条；进 MCP（surfaces 的 `channel_list`、`channel_tables`）。没有配置提供方报 `unavailable`（`linked_not_configured`），提供方取不到或太旧报 `linked_unreachable` / `linked_unsupported`；通道不存在报 `not_found`（`channel`）。通道的名字、去哪里连、表与字段的说明、字段的别名都是提供方给的外来文字 |
 | `policy.get` | slot 策略：策略版本（`policy_version`）、冲突期间的生效值规则（`effective_value_rule`）、来源级别的秩表（第一版只记不用）、哪些 schema 改动自动生效、撤回与撤销别的主体写下的值要不要用户会话放行（`undo_revoke_others`）、哪些处理只接受用户会话（`user_session_only`，不为空时给）。任何有 `saveslot.read` 的凭证可调用；slot 须在它的可见范围内，否则 `not_found`（`slot`） |

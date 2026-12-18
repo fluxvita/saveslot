@@ -12,6 +12,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { expect } from "vitest";
 import type { PgliteTenantStore } from "../backend.ts";
+import { activityFilled, stepGivesTheSame } from "./activity-step.fixture.ts";
 import { bodyOf, replicated } from "./export-file.fixture.ts";
 import type { ReusableStore } from "./reusable-store.fixture.ts";
 
@@ -46,6 +47,9 @@ export async function replaysAsLive(
   };
   await a.reset();
   agrees("replayed from empty", await reconcileLog({ live, scratch: a.store }));
+  // The replay taken back to format 7 and given the step's activity part: what it fills from the
+  // log (table_activity, principals.scope_seq) is what apply kept live.
+  await stepGivesTheSame(a.store, await activityFilled(live));
 
   const lines: string[] = [];
   await live.read((tx) =>

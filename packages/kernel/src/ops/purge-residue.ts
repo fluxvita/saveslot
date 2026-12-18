@@ -70,6 +70,7 @@ export const RESIDUE_KERNEL_TABLES: Readonly<Record<string, "purge" | { readonly
     partitions: "purge",
     derived_reads: { kept: "IDs and positions" },
     counts: "purge",
+    table_activity: "purge",
     pending_items: { kept: "IDs and states" },
     pending_entries: { kept: "addresses of blocks" },
     flags: "purge",
@@ -91,6 +92,7 @@ export const RESIDUE_KERNEL_TABLES: Readonly<Record<string, "purge" | { readonly
     possibly_affected: { kept: "local; never exported; a whole slot's tombstone deletes its rows" },
     field_name_usage: { kept: "local; never exported; a whole slot's tombstone deletes its rows" },
     task_cursors: { kept: "local; not written by a tombstone" },
+    activity_last_seen: { kept: "local; principals and instants only, not written by a tombstone" },
     residue_progress: { kept: "local; not written by a tombstone" },
   };
 
