@@ -8,8 +8,8 @@ export {
   proposalImpact,
   reaches,
   revertScope,
-  scopeCutters,
   scopeOf,
+  scopeSources,
   type UnitEntry,
   unitEntries,
 } from "./items.ts";
@@ -24,6 +24,7 @@ export {
 export type * from "./model.ts";
 export { seenOf } from "./model.ts";
 export {
+  endSources,
   opsOf,
   removalOwnDepsOnlyNow,
   removedBy,

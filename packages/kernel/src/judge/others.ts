@@ -12,8 +12,15 @@
 //
 // A schema switch's constant (`schemaConst`) is no principal's contribution: never listed (§2.1).
 
-import type { OpNumber } from "@fluxvita/saveslot-contract-core";
-import { type IntervalSet, WHOLE } from "../time/index.ts";
+import type { FieldId, OpNumber } from "@fluxvita/saveslot-contract-core";
+import {
+  bounds,
+  canonical,
+  type Interval,
+  type IntervalSet,
+  WHOLE,
+  within,
+} from "../time/index.ts";
 import { awaitingImpact, type ImpactEntry, uniq } from "./items.ts";
 import type { ItemRef, JudgeInput, Judgement, OpRecord } from "./model.ts";
 import { effective, type Item, type Limit, type RowState, refKey, refOf } from "./state.ts";
@@ -30,41 +37,95 @@ export function removalOwnDepsOnlyForTests(on: boolean): void {
 export const removalOwnDepsOnlyNow = (): boolean => removalOwnDepsOnly;
 
 /**
- * A removal entry with the contributions its stretch's ends come from added to its deps (09 §5.8),
- * by where each end comes from: an end of the stretch writer's own interval comes from it (already
- * in `deps`); an end on the edge of `area`, the range the revoke or undo takes away, from `edge`, its
- * items; any other end is where another contribution cut the stretch, and comes from the `givers`
- * of that point. A deletion lists the entry when it takes away one of them (§3.5).
+ * Where the ends of a removal entry's stretch come from (09 §5.8), the same rule on the write side
+ * and in a deletion's compatibility with earlier logs (§3.5). At each end that is not open: the
+ * item giving the stretch just inside, where the point is an end of its own interval; then, by
+ * what lies on the piece just beyond (`outer`), the first that holds: outside `range` (edge: the
+ * range's items with the point as an end); no item of the writer's operation covers it (the
+ * writer's own end: nothing more); still the same gap an earlier release wrote piece by piece (a
+ * piece boundary: every item seen with the point as an end); otherwise the writer's item goes on
+ * underneath and is hidden there (cut: the items applied after the writer's operation, on the
+ * entry's field or on existence, with the point as an end). Never by `givers`: another field's
+ * item or an earlier one says nothing about where this field's stretch ends.
  */
+export function endSources(
+  state: RowState,
+  at: Limit,
+  e: {
+    readonly field: FieldId;
+    readonly valid: Interval;
+    readonly op: OpNumber;
+    readonly gap: boolean;
+  },
+  /** The range the entry is taken away within and its items (a revoke's); null: none (an undo). */
+  range: { readonly area: IntervalSet; readonly items: readonly ItemRef[] } | null,
+): ItemRef[] {
+  const out: ItemRef[] = [];
+  const seen = state.items.filter((x) => state.sees(x, at));
+  const base = seen.filter(
+    (x) =>
+      x.op === e.op &&
+      x.status === "applied" &&
+      (e.gap ? x.content.kind === "revoke" : x.target === e.field),
+  );
+  const rk = range === null ? null : new Set(range.items.map(refKey));
+  const edge = rk === null ? [] : state.items.filter((x) => rk.has(refKey(refOf(x))));
+  const area = range === null ? [] : canonical(range.area);
+  for (const side of ["from", "to"] as const) {
+    const p = e.valid[side];
+    if (p === null) continue;
+    const segs = state.pieces([[{ from: p, to: null }]]);
+    const i = segs.findIndex((s) => s.from === p);
+    const outer = side === "from" ? segs[i - 1] : segs[i];
+    const inner = side === "from" ? segs[i] : segs[i - 1];
+    if (outer === undefined || inner === undefined) continue;
+    // The item giving the stretch just inside the end, where the end is its own.
+    const inside = state.fieldState(e.field, inner, at);
+    if (inside.kind !== "none" && inside.by.op === e.op && bounds(inside.by.valid, p))
+      out.push(refOf(inside.by));
+    if (rk !== null && !within(outer, area)) {
+      out.push(...edge.filter((x) => bounds(x.valid, p)).map(refOf));
+      continue;
+    }
+    if (!base.some((x) => within(outer, x.valid))) continue;
+    if (e.gap) {
+      const s = state.fieldState(e.field, outer, at);
+      if (s.kind === "hole" && s.by.op === e.op) {
+        out.push(...seen.filter((x) => bounds(x.valid, p)).map(refOf));
+        continue;
+      }
+    }
+    out.push(
+      ...seen
+        .filter(
+          (x) =>
+            x.status === "applied" &&
+            x.op > e.op &&
+            (x.target === e.field || x.target === "existence") &&
+            bounds(x.valid, p),
+        )
+        .map(refOf),
+    );
+  }
+  return out;
+}
+
 function withEnds(
   state: RowState,
   at: Limit,
   e: ImpactEntry,
-  edge: readonly ItemRef[],
+  revoke: { readonly area: IntervalSet; readonly items: readonly ItemRef[] } | null,
 ): ImpactEntry {
   if (removalOwnDepsOnly) return e;
   if (e.kind !== "overwritten_segment" || e.valid === undefined || e.field === "existence")
     return e;
-  const f = e.field;
-  const own = new Set(e.deps.map(refKey));
-  const ownEnds = state.items
-    .filter((x) => own.has(refKey(refOf(x))))
-    .flatMap((x) => (x.valid as IntervalSet).flatMap((v) => [v.from, v.to]));
-  // The range's edge, by field: only an item of the revoke or the undone operation on this field
-  // (or on existence) that has the point as an end. An item on another field ending on the same
-  // date says nothing about where this stretch ends.
-  const edgeKeys = new Set(edge.map(refKey));
-  const edgeItems = state.items.filter(
-    (x) => edgeKeys.has(refKey(refOf(x))) && (x.target === f || x.target === "existence"),
+  if (e.op === undefined) return e;
+  const from = endSources(
+    state,
+    at,
+    { field: e.field, valid: e.valid, op: e.op, gap: e.gap === true },
+    revoke,
   );
-  const from = [e.valid.from, e.valid.to].flatMap((p) => {
-    if (p === null || ownEnds.includes(p)) return [];
-    const holding = edgeItems.filter((x) =>
-      (x.valid as IntervalSet).some((v) => v.from === p || v.to === p),
-    );
-    if (holding.length > 0) return holding.map(refOf);
-    return state.givers(p, f, at);
-  });
   return { ...e, deps: uniq([...e.deps, ...from]) };
 }
 
@@ -97,7 +158,7 @@ function shown(
   valid: IntervalSet,
   at: Limit,
   keep: (by: Item) => boolean,
-  edge: readonly ItemRef[] = [],
+  edge: { readonly area: IntervalSet; readonly items: readonly ItemRef[] } | null = null,
 ): ImpactEntry[] {
   const out: ImpactEntry[] = [];
   for (const f of state.table.fields) {
@@ -136,7 +197,7 @@ export function removedByRevoke(
   at: Limit,
   revoke: readonly ItemRef[] = [],
 ): ImpactEntry[] {
-  return shown(state, valid, at, () => true, revoke);
+  return shown(state, valid, at, () => true, { area: valid, items: revoke });
 }
 
 /**
@@ -165,8 +226,7 @@ export function removedByUndo(
   const ops = opsOf(state, n);
   const own = state.items.filter((x) => ops.has(x.op) && effective(x.status) && state.sees(x, at));
   const valid = own.flatMap((x) => x.valid as IntervalSet);
-  const edge = own.map(refOf);
-  const values = shown(state, valid, at, (by) => ops.has(by.op), edge);
+  const values = shown(state, valid, at, (by) => ops.has(by.op), null);
   const gaps: ImpactEntry[] = [];
   for (const x of own) {
     if (x.target !== "existence" || x.content.kind !== "revoke") continue;
@@ -200,7 +260,7 @@ export function removedByUndo(
     }
   }
   // Written piece by piece before 0.5.0 (the old-format switch keeps that, for tests).
-  const ended = (removalOwnDepsOnly ? gaps : merged(gaps)).map((e) => withEnds(state, at, e, edge));
+  const ended = (removalOwnDepsOnly ? gaps : merged(gaps)).map((e) => withEnds(state, at, e, null));
   // Only the later writes are taken from `awaitingImpact`: they are read from the record alone.
   const later = awaitingImpact(state, { record: j.record, overwritten: [] }).filter(
     (e) => e.kind === "reverted_write",

@@ -13,11 +13,28 @@
 
 import type { FieldId, FieldValue, OpNumber } from "@fluxvita/saveslot-contract-core";
 import { sameValue } from "../delta/index.ts";
-import { canonical, type Interval, type IntervalSet, WHOLE } from "../time/index.ts";
-import type { ItemRef, Judgement, Unit } from "./model.ts";
+import {
+  canonical,
+  type Interval,
+  type IntervalSet,
+  isNothing,
+  meet,
+  minus,
+  WHOLE,
+} from "../time/index.ts";
+import type { ItemRef, Judgement, RevertEntry, Unit } from "./model.ts";
 import { changedResults } from "./result.ts";
 import { undoResult } from "./revert.ts";
-import { effective, type Limit, type RowState, refKey, refOf } from "./state.ts";
+import {
+  effective,
+  type Item,
+  type Limit,
+  later,
+  type RowState,
+  refKey,
+  refOf,
+  supersedes,
+} from "./state.ts";
 import { overwrittenBy } from "./write.ts";
 
 /** One stretch of a unit on the item's interval (09 §5.8 `current/<k>`, `previous/<k>`). */
@@ -81,37 +98,56 @@ export function cutters(state: RowState, f: FieldId | "any", v: Interval, at: Li
 }
 
 /**
- * The contributions that cut a revert's write-backs where they stop (09 §5.8): at each end of
- * `valid` that is not an end of `own`'s intervals (the proposal's and the revert entries' items),
- * the `givers` of that point on each of the unit's fields.
+ * What an undo proposal's scope rests on besides the items it takes back (09 §5.8):
+ * the scope is those items' intervals less where a later write covers them (03-deletion, reverting,
+ * step 3), so every covering item that keeps part of a taken item out of `spans`, and the
+ * write-backs of a revert that registers a covering item where the taken item is inside `spans`.
  */
-export function scopeCutters(
+export function scopeSources(
   state: RowState,
-  unit: Unit,
-  valid: IntervalSet,
-  own: readonly ItemRef[],
+  entries: readonly RevertEntry[],
+  spans: IntervalSet,
   at: Limit,
 ): ItemRef[] {
-  const keys = new Set(own.map(refKey));
-  const on: (FieldId | "any")[] = unit === "existence" ? ["any"] : [...unit.fields];
-  // Field by field: an end is this field's write-back's own when an own item on this field (or on
-  // existence) ends there; otherwise this field's write-back was stopped there, and the givers on
-  // this field name what stopped it. Another field's write-back ending on the same date says
-  // nothing about this one.
-  const ownEnds = (f: FieldId | "any") =>
-    state.items
-      .filter(
-        (x) =>
-          keys.has(refKey(refOf(x))) && (f === "any" || x.target === "existence" || x.target === f),
+  const key = (x: { event: number; target: string }) => `${x.event}/${x.target}`;
+  const ent = new Map(entries.map((e) => [key(e), e]));
+  const inR = (x: Item) => ent.has(key(x));
+  const isLater = (x: Item) => ent.get(key(x))?.later === true;
+  const now = state.items.filter((x) => state.sees(x, at));
+  const zai = now.filter((x) => inR(x) && effective(x.status));
+  const takenRevoke = (x: Item) =>
+    x.content.kind === "revoke" &&
+    state.records.some((o) => o.kind === "take_candidate" && o.event === x.event);
+  const out: ItemRef[] = [];
+  for (const y of zai) {
+    const dom = isLater(y)
+      ? meet(
+          y.valid,
+          canonical(zai.filter((z) => !isLater(z) && supersedes(y, z)).flatMap((z) => z.valid)),
+        )
+      : y.valid;
+    for (const x of now) {
+      if (
+        x.status !== "applied" ||
+        inR(x) ||
+        !later(x, y) ||
+        x.content.kind === "uncovered" ||
+        !(supersedes(x, y) || (y.content.kind === "revoke" && takenRevoke(x)))
       )
-      .flatMap((x) => (x.valid as IntervalSet).flatMap((v) => [v.from, v.to]));
-  return uniq(
-    valid
-      .flatMap((v) => [v.from, v.to])
-      .flatMap((p) =>
-        p === null ? [] : on.flatMap((f) => (ownEnds(f).includes(p) ? [] : state.givers(p, f, at))),
-      ),
-  );
+        continue;
+      const cover = meet(minus(x.valid, state.registeredSet(x, at)), dom);
+      if (!isNothing(minus(cover, spans))) out.push(refOf(x));
+      for (const r of state.registrations(x, at)) {
+        if (isNothing(meet(meet(meet(r.valid, x.valid), dom), spans))) continue;
+        out.push(
+          ...state.items
+            .filter((h) => h.op === r.op && h.index === r.index && h.target === x.target)
+            .map(refOf),
+        );
+      }
+    }
+  }
+  return uniq(out);
 }
 
 /**
@@ -226,8 +262,8 @@ export function revertScope(
   state: RowState,
   j: Judgement,
   proposal: readonly ItemRef[],
-  at?: Limit,
-  unit: Unit = "existence",
+  /** Whether to name the writes that keep part of a taken item out (false: as before 0.5.0). */
+  sources = true,
 ): { readonly valid: IntervalSet; readonly deps: ItemRef[] } {
   const r = j.record;
   const entries = r.kind === "confirm" ? (r.revert?.entries ?? []) : [];
@@ -236,8 +272,11 @@ export function revertScope(
     .filter((x) => entries.some((e) => e.event === x.event && e.target === x.target))
     .map(refOf);
   const valid = canonical(items.flatMap((x) => x.valid));
-  // The contributions that cut the write-backs where they stop: their segments' ends (09 §5.8).
-  const cut = at === undefined ? [] : scopeCutters(state, unit, valid, [...proposal, ...taken], at);
+  // What keeps part of a taken item out of the scope (09 §5.8), as of the confirmation judged.
+  const cut =
+    !sources || r.kind !== "confirm"
+      ? []
+      : scopeSources(state, entries, valid, { upTo: (r.op - 1) as OpNumber });
   return { valid, deps: uniq([...proposal, ...taken, ...cut]) };
 }
 

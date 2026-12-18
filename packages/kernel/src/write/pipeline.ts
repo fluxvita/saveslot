@@ -57,7 +57,6 @@ import { sameValue } from "../delta/index.ts";
 import {
   awaitingImpact,
   conflictImpact,
-  cutters,
   EVERYTHING,
   emptyState,
   type GapEntry,
@@ -720,13 +719,7 @@ export function itemContents(state: RowState, t: TrackedItem, at: Limit): ItemCo
   // judge).
   const now = confirmNow(state, t, at.upTo);
   if (now !== undefined) {
-    const revert = revertScope(
-      state,
-      now,
-      t.refs,
-      removalOwnDepsOnlyNow() ? undefined : at,
-      t.unit,
-    );
+    const revert = revertScope(state, now, t.refs, !removalOwnDepsOnlyNow());
     return {
       ...(state.isState ? { scope: revert } : {}),
       current: unitEntries(state, t.unit, state.isState ? revert.valid : [WHOLE], at, t.refs),
