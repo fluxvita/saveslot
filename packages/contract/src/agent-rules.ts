@@ -100,6 +100,13 @@ export const TOOL_SCOPES: Readonly<Record<ToolName, readonly Scope[]>> = {
 export const LINKED_TOOLS: ReadonlySet<ToolName> = new Set(["channel_list", "channel_tables"]);
 
 /**
+ * The tools this version does not offer, though they are written (05-surfaces «Tools and the
+ * operations they map to»): listed to no credential, named in no text, their command not
+ * registered. `record_lookup` waits for a stronger matching of the user's words.
+ */
+export const NOT_IN_THIS_VERSION: ReadonlySet<ToolName> = new Set(["record_lookup"]);
+
+/**
  * The tools listed to a credential with these scopes, as the server lists them; the linked
  * tables' only when `linked`.
  */
@@ -110,6 +117,7 @@ export function toolsOfScopes(
   return new Set(
     TOOL_NAMES.filter(
       (t) =>
+        !NOT_IN_THIS_VERSION.has(t) &&
         TOOL_SCOPES[t].some((x) => scopes.includes(x)) &&
         (o.linked === true || !LINKED_TOOLS.has(t)),
     ),
@@ -676,5 +684,10 @@ export function renderAgentRules(
   ];
 }
 
-/** Every tool, as `saveslot help agent` gives the rules: for a connection that has them all. */
-export const ALL_TOOLS: ReadonlySet<ToolName> = new Set(TOOL_NAMES);
+/**
+ * Every tool of this version, as `saveslot help agent` gives the rules: for a connection that has
+ * them all (not those `NOT_IN_THIS_VERSION`).
+ */
+export const ALL_TOOLS: ReadonlySet<ToolName> = new Set(
+  TOOL_NAMES.filter((t) => !NOT_IN_THIS_VERSION.has(t)),
+);

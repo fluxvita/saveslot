@@ -58,7 +58,7 @@ Agent 经 **MCP** 连 saveslot（第 1 章介绍过：Agent 调用外部工具�
 | --- | --- | --- | --- |
 | `slot` | `slot_list`、`slot_describe`、`slot_definition` | 读 | 看有哪些 slot 与表；看几张表的字段、单位；取一个 slot 的完整定义 |
 | `slot` | `slot_create`、`slot_change` | 写 | 新建 slot；改已有 slot 的结构（能当场生效的改动见第 9 章） |
-| `record` | `record_lookup`、`record_read`、`record_sql` | 读 | 从用户自己的话找到表，一次给出汇总、最近几行和它跑的 SQL（0.5.0 起）；按条件读一张表的行（带每行的 `ver`）；只读 SQL，用于汇总与关联 |
+| `record` | `record_read`、`record_sql` | 读 | 按条件读一张表的行（带每行的 `ver`）；只读 SQL，用于汇总与关联 |
 | `record` | `record_write`、`record_undo`、`record_upsert` | 写 | 新增、变更、纠错、撤销；撤回一次写入；按别的系统的键写入 |
 | `history` | `history_show`、`history_as_of`、`history_changes` | 读 | 一样东西怎么变成现在这样；过去某时记成什么样；一段时间里改了什么 |
 | `source` | `source_find`、`source_get` | 读 | 列出、搜索源数据；读一条的全文 |

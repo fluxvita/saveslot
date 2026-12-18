@@ -6,7 +6,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TOOLS } from "@fluxvita/saveslot-server";
+import { NOT_IN_THIS_VERSION, TOOLS } from "@fluxvita/saveslot-server";
 import { initLocalHome, sessionFile } from "@fluxvita/saveslot-service";
 import { osFileLock } from "@fluxvita/saveslot-store-pglite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -183,7 +183,9 @@ describe("MCP's own", () => {
     await c.close();
     // No provider of linked tables configured here: channel_list and channel_tables not listed (05 §1).
     expect(tools.map((t) => t.name)).toEqual(
-      TOOLS.filter((t) => t.onlyWhere === undefined).map((t) => t.name),
+      TOOLS.filter((t) => t.onlyWhere === undefined && !NOT_IN_THIS_VERSION.has(t.name)).map(
+        (t) => t.name,
+      ),
     );
     const writes = [
       "record_write",
@@ -228,7 +230,6 @@ describe("MCP's own", () => {
       "slot_list",
       "slot_describe",
       "slot_definition",
-      "record_lookup",
       "record_read",
       "record_sql",
       "history_show",
@@ -362,7 +363,10 @@ describe("MCP's own", () => {
     // Reads only: a write's example taken here would be taken again by the case below.
     const c = await mcpClient(s.home, s.session, "legacy");
     const taking = TOOLS.filter(
-      (t) => t.annotations.readOnlyHint === true && Object.hasOwn(t.params, "task"),
+      (t) =>
+        !NOT_IN_THIS_VERSION.has(t.name) &&
+        t.annotations.readOnlyHint === true &&
+        Object.hasOwn(t.params, "task"),
     );
     expect(taking.map((t) => t.name)).toContain("source_find");
     for (const tool of taking) {
@@ -391,7 +395,9 @@ describe("MCP's own", () => {
     // (of the arguments, of the values, of this version) is not.
     const c = await mcpClient(s.home, s.session, "legacy");
     // A tool listed only where a provider of linked tables is configured is not listed here.
-    for (const tool of TOOLS.filter((t) => t.onlyWhere === undefined)) {
+    for (const tool of TOOLS.filter(
+      (t) => t.onlyWhere === undefined && !NOT_IN_THIS_VERSION.has(t.name),
+    )) {
       for (const example of tool.examples) {
         const r = await c.callTool({ name: tool.name, arguments: example });
         textOnly(r);

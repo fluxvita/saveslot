@@ -3,7 +3,12 @@
 // review (update them with `pnpm exec vitest run packages/server/src/mcp/prompts.test.ts -u`);
 // the slot list's limits; and what `prompts/get` refuses.
 
-import { AGENT_RULES, renderAgentRules, wordsText } from "@fluxvita/saveslot-contract";
+import {
+  AGENT_RULES,
+  NOT_IN_THIS_VERSION,
+  renderAgentRules,
+  wordsText,
+} from "@fluxvita/saveslot-contract";
 import type { ListedSlot, Scope } from "@fluxvita/saveslot-service";
 import { ProtocolError } from "@modelcontextprotocol/server";
 import { describe, expect, it } from "vitest";
@@ -20,7 +25,11 @@ import { compose, INSTRUCTIONS } from "./texts.ts";
 import { describe as describeTool, toolsFor } from "./tools.ts";
 
 /** The routing table's first entry: present when the table is, whole or cut. */
-const ROUTING_FIRST = wordsText(INSTRUCTIONS.routing.entries[0]?.text ?? "");
+const ROUTING_FIRST = wordsText(
+  INSTRUCTIONS.routing.entries.find(
+    (e) => ![e.needs].flat().some((n) => NOT_IN_THIS_VERSION.has(n as never)),
+  )?.text ?? "",
+);
 
 /** The tools listed to a connection with these scopes, where a provider is configured or not. */
 const listedFor = (scopes: readonly Scope[], linked = false): ReadonlySet<ToolName> =>

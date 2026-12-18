@@ -10,6 +10,7 @@
 // agent interface decision §8 recorded there (05 §9): one new tool, not existing text grown
 // longer, so it is not compressed out of the other tools.
 
+import { NOT_IN_THIS_VERSION } from "@fluxvita/saveslot-contract";
 import type { Principal, Scope } from "@fluxvita/saveslot-service";
 import { encode } from "gpt-tokenizer/encoding/o200k_base";
 import { expect, describe as group, it } from "vitest";
@@ -157,7 +158,12 @@ group("the tool list's length in tokens (05 §9 Budget)", () => {
       }
     }
     expect(over).toEqual([]);
-    // Every tool was measured, and every tool has a cap.
-    expect([...seen].sort()).toEqual(Object.keys(SETTLED).sort());
+    // Every tool of this version was measured, and every tool has a cap (one this version does not
+    // offer keeps its own, for when it is offered).
+    expect([...seen].sort()).toEqual(
+      Object.keys(SETTLED)
+        .filter((n) => !NOT_IN_THIS_VERSION.has(n as ToolName))
+        .sort(),
+    );
   });
 });

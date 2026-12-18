@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { NOT_IN_THIS_VERSION } from "@fluxvita/saveslot-contract";
 import { afterAll, describe, expect, it } from "vitest";
 import { INSTRUCTIONS } from "../../packages/server/src/mcp/texts.ts";
 import { parseCliArgs, runUnpromptedEval } from "./unprompted.ts";
@@ -32,6 +33,9 @@ import {
   stripSchemaDescriptions,
 } from "./unprompted-presentations.ts";
 import { loadProfiles, profileTableMap, validateProfile } from "./unprompted-schema.ts";
+
+/** `record_lookup` is not offered in this version: the cases that call it wait for it. */
+const LOOKUP_WITHHELD = NOT_IN_THIS_VERSION.has("record_lookup");
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
@@ -946,6 +950,8 @@ describe("end-to-end runner with stand-in model client", () => {
 
 describe("the profiles on values written in rows (evals/unprompted/values)", () => {
   const values = loadProfiles(join(CASES_DIR, "values"));
+  // These call `record_lookup` over MCP, which this version does not offer (NOT_IN_THIS_VERSION):
+  // they run again once it is offered.
   const lookupIn = async (id: string, about: string) => {
     const harness = await ProfileHarness.create(
       must(
@@ -968,24 +974,32 @@ describe("the profiles on values written in rows (evals/unprompted/values)", () 
     }
   };
 
-  it("a payee of three words counts once: the table name its case asks about wins", async () => {
-    // The case asks for the subscription; the payee counts once (3), the name (4) wins.
-    const r = await lookupIn("en-values", "Blue Bottle Coffee subscription");
-    expect(r).toMatchObject({ status: "answered", table: "household.subscriptions" });
-    // The payee alone still leads to the expenses.
-    expect(await lookupIn("en-values", "Blue Bottle Coffee")).toMatchObject({
-      status: "answered",
-      table: "spending.expenses",
-    });
-  }, 90_000);
+  it.skipIf(LOOKUP_WITHHELD)(
+    "a payee of three words counts once: the table name its case asks about wins",
+    async () => {
+      // The case asks for the subscription; the payee counts once (3), the name (4) wins.
+      const r = await lookupIn("en-values", "Blue Bottle Coffee subscription");
+      expect(r).toMatchObject({ status: "answered", table: "household.subscriptions" });
+      // The payee alone still leads to the expenses.
+      expect(await lookupIn("en-values", "Blue Bottle Coffee")).toMatchObject({
+        status: "answered",
+        table: "spending.expenses",
+      });
+    },
+    90_000,
+  );
 
-  it("a store run into a table alias gives no condition: the whole table's total", async () => {
-    const together = await lookupIn("zh-values", "盒马买菜");
-    expect(together).toMatchObject({ status: "answered", table: "spending.groceries" });
-    expect(together.queries?.summary?.params).not.toContain("盒马");
-    // Spaced apart, the store is a condition.
-    expect((await lookupIn("zh-values", "盒马 买菜")).queries?.summary?.params).toContain("盒马");
-  }, 90_000);
+  it.skipIf(LOOKUP_WITHHELD)(
+    "a store run into a table alias gives no condition: the whole table's total",
+    async () => {
+      const together = await lookupIn("zh-values", "盒马买菜");
+      expect(together).toMatchObject({ status: "answered", table: "spending.groceries" });
+      expect(together.queries?.summary?.params).not.toContain("盒马");
+      // Spaced apart, the store is a condition.
+      expect((await lookupIn("zh-values", "盒马 买菜")).queries?.summary?.params).toContain("盒马");
+    },
+    90_000,
+  );
 });
 
 describe("CLI argument parsing", () => {

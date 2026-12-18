@@ -4,7 +4,7 @@ export * from "./api.ts";
 export * from "./local.ts";
 export * from "./local-web.ts";
 export { createMcpAdapter, handleMcp, type McpAdapter } from "./mcp/handler.ts";
-export { TOOLS, type Tool, type ToolName } from "./mcp/tools.ts";
+export { NOT_IN_THIS_VERSION, TOOLS, type Tool, type ToolName } from "./mcp/tools.ts";
 export * from "./oauth/consent.ts";
 export { addressRefused, CLIENT_FETCH_TIMEOUT_MS, clientFetcher } from "./oauth/fetch.ts";
 export * from "./oauth/known-apps.ts";

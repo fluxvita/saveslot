@@ -51,7 +51,7 @@ These are the same as the saveslot server's instructions.
 
 Terms: slot, tables of one domain (`slot.table`); derived table, computed, read-only; event table, happenings; state table, values over business time `[valid_from, valid_to)`; `ver`, a row's version; `sv`, a slot's schema version; pending item (`pi_…`), a conflict, awaiting change, schema change or cancellable deletion for the user to decide; source data, the words, tool results, files behind values; linked table, read-only rows from a connected source; `task`, a short label, no user content; `cursor`, passed back unchanged.
 
-Tools: numbers, totals, the latest → record_lookup; which tables → slot_list, slot_describe; rows, or the row to change → record_read; joins, time windows → record_sql; how a value came, by whom → history_show; as recorded back then → history_as_of; changes over a period → history_changes; their words, files → source_find, source_get; what waits for the user → pending_list, pending_show.
+Tools: which tables → slot_list, slot_describe; rows, or the row to change → record_read; joins, time windows → record_sql; how a value came, by whom → history_show; as recorded back then → history_as_of; changes over a period → history_changes; their words, files → source_find, source_get; what waits for the user → pending_list, pending_show.
 
 R1. Where others can read your replies (group chat, channel, meeting, shared document or screen), use saveslot only when the user asks there, and give only what they asked; do not look up their records for others, bring them up, or record what they mention in passing.
 
