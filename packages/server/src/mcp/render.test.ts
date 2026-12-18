@@ -2263,6 +2263,54 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
     }
   });
 
+  // What the CLI gives of a preview and MCP left out (#1142): a stretch a field goes back over,
+  // what confirming a write that becomes awaiting would change, the local service's deferred
+  // erasure; and in a receipt, the metadata kept said once.
+  it("a field's stretch going back, an awaiting write's impact, the deferred erasure; the metadata kept said once", () => {
+    const actor = { kind: "user", id: "u_1", name: "Ana" };
+    const rows = preview.rows.map((r) =>
+      r.result === "fields_reverted"
+        ? {
+            ...r,
+            reverted_to: {
+              amount: {
+                ...r.reverted_to?.amount,
+                valid: { valid_from: "2026-11-01", valid_to: "2026-11-10" },
+              },
+            },
+          }
+        : r,
+    );
+    const impact = {
+      overwritten: [{ field: "amount", value: { value: "3000", unit: "CNY" }, seq: 30, actor }],
+    };
+    const text = renderStrict("deletion_preview", {
+      ...preview,
+      rows,
+      now_awaiting: preview.now_awaiting.map((x) => ({ ...x, impact })),
+      local_deferred: true,
+    });
+    expect(outside(text)).toContain("  amount 2026-11-01 until 2026-11-10 goes back to");
+    const awaiting = text.split("\n").findIndex((l) => l.startsWith("  #24 budgets"));
+    expect(awaiting).toBeGreaterThan(-1);
+    expect(outside(text.split("\n")[awaiting + 1] ?? "")).toMatch(
+      /^ {4}overwrite amount .*\(#30, /,
+    );
+    expect(text).toContain(
+      "Local service: if saveslot is not running when the grace period ends, the physical erasure is carried out at its next start; old copies in system backups such as Time Machine are not managed by saveslot.",
+    );
+    expect(renderStrict("deletion_preview", preview)).not.toContain("Local service:");
+    // A receipt: "Kept after the deletion" lists the metadata kept; "Not deleted" does not again.
+    const notDeleted = [...preview.not_deleted, { kind: "retained_metadata" }];
+    const receiptText = renderStrict("deletion_apply", { ...DEL.receipt, not_deleted: notDeleted });
+    expect(receiptText).toContain("Kept after the deletion:");
+    expect(receiptText).not.toContain("the metadata a deletion keeps");
+    // A preview has no such line of its own: there it is said in "Not deleted".
+    expect(renderStrict("deletion_preview", { ...preview, not_deleted: notDeleted })).toContain(
+      "the metadata a deletion keeps",
+    );
+  });
+
   it("now_removes_others: each write or resolution, its target and the writers whose values go, before confirming", () => {
     const text = renderStrict("source_find", preview);
     expect(text).toContain(

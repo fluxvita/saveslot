@@ -293,10 +293,11 @@ describe("a preview given again by its handle: the same, or why not (04-contract
       });
       await confirm(first.binding);
       const e = await thrownBy(repreviewDeletion(s.store, { binding: first.binding }));
-      expect([e?.code, e?.detail["reason"], e?.detail["deletion"]]).toEqual([
+      expect([e?.code, e?.detail["reason"], e?.detail["deletion"], e?.detail["param"]]).toEqual([
         "handle_expired",
         "executed",
         first.binding.deletion,
+        "confirm",
       ]);
     },
     T,
@@ -312,7 +313,11 @@ describe("a preview given again by its handle: the same, or why not (04-contract
       const e = await thrownBy(
         repreviewDeletion(s.store, { binding: { ...binding, restoreCount: 1 } }),
       );
-      expect([e?.code, e?.detail["reason"]]).toEqual(["handle_expired", "restored"]);
+      expect([e?.code, e?.detail["reason"], e?.detail?.["param"]]).toEqual([
+        "handle_expired",
+        "restored",
+        "confirm",
+      ]);
     },
     T,
   );
@@ -327,7 +332,11 @@ describe("a preview given again by its handle: the same, or why not (04-contract
       const e = await thrownBy(
         repreviewDeletion(s.store, { binding: { ...binding, restoreCount: 1 }, expired: true }),
       );
-      expect([e?.code, e?.detail["reason"]]).toEqual(["handle_expired", "expired"]);
+      expect([e?.code, e?.detail["reason"], e?.detail?.["param"]]).toEqual([
+        "handle_expired",
+        "expired",
+        "confirm",
+      ]);
     },
     T,
   );
@@ -342,7 +351,11 @@ describe("a preview given again by its handle: the same, or why not (04-contract
       const e = await thrownBy(
         repreviewDeletion(s.store, { binding: first.binding, expired: true }),
       );
-      expect([e?.code, e?.detail["reason"]]).toEqual(["handle_expired", "expired"]);
+      expect([e?.code, e?.detail["reason"], e?.detail?.["param"]]).toEqual([
+        "handle_expired",
+        "expired",
+        "confirm",
+      ]);
     },
     T,
   );
@@ -952,7 +965,11 @@ describe("at confirmation: replayed, then handle_expired, then preview_outdated"
       // Also outdated: the restore count is checked first.
       await w([{ intent: "insert", table: "lunches", set: { amount: "9" } }], "another lunch");
       const e = await thrown(() => confirm({ ...binding, restoreCount: 1 }));
-      expect([e?.code, e?.detail?.reason]).toEqual(["handle_expired", "restored"]);
+      expect([e?.code, e?.detail?.reason, e?.detail?.["param"]]).toEqual([
+        "handle_expired",
+        "restored",
+        "confirm",
+      ]);
       expect((await anchor.read(TENANT as never)).deletions).toEqual([]);
     },
     T,
@@ -968,7 +985,11 @@ describe("at confirmation: replayed, then handle_expired, then preview_outdated"
       const e = await thrown(() =>
         confirmDeletion(s.store, anchor, ctx(), { binding, handle: "dc_x", expired: true }),
       );
-      expect([e?.code, e?.detail?.reason]).toEqual(["handle_expired", "expired"]);
+      expect([e?.code, e?.detail?.reason, e?.detail?.["param"]]).toEqual([
+        "handle_expired",
+        "expired",
+        "confirm",
+      ]);
     },
     T,
   );

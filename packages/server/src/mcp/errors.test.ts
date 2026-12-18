@@ -174,6 +174,24 @@ describe("refusals as text: what the samples do not show", () => {
     expect(twice).toContain("skill_read slot-document");
   });
 
+  // A deletion's confirmation handle (05 §7 `handle_expired`): got again from deletion_preview,
+  // not from a first page; one confirmed already names its deletion (#1142).
+  it("a deletion's confirmation expired or restored: preview again; one confirmed already: its deletion", () => {
+    for (const reason of ["expired", "restored"]) {
+      const x = text({ code: "handle_expired", reason, param: "confirm" });
+      expect(x).toContain("preview the deletion again with deletion_preview");
+      expect(x).not.toContain("first page");
+    }
+    const done = text({
+      code: "handle_expired",
+      reason: "executed",
+      param: "confirm",
+      deletion: `pi_${"K".repeat(16)}`,
+    });
+    expect(done).toContain(`This deletion was confirmed already, as pi_${"K".repeat(16)}`);
+    expect(done).toContain("pending_show");
+  });
+
   it("a cursor expired: run the query again", () => {
     expect(text({ code: "handle_expired", reason: "expired", param: "cursor" })).toContain(
       "The cursor has expired: run the query again from the first page, without cursor.",

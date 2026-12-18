@@ -3438,7 +3438,10 @@ function deletionRowLines(row: R, withVer: boolean, detailsOmitted = false): Lin
       const from = isObj(x["schema_const"])
         ? t`the constant filled in at schema v${count(x["schema_const"]["sv"])}`
         : t`${op(x["from_seq"])}`;
-      out.push(t`  ${fieldOf(f)} goes back to ${fieldValue(x["value"])} (from ${from})`);
+      // The stretch it goes back over, when only part of the row's time (04-contract-types
+      // `DeletionRowResult.reverted_to[f].valid`, an `Interval`).
+      const period = isObj(x["valid"]) ? t` ${periodOf(x["valid"])}` : [];
+      out.push(t`  ${fieldOf(f)}${period} goes back to ${fieldValue(x["value"])} (from ${from})`);
     }
     const after = obj(row["after"]);
     if (isObj(after["values"])) out.push(t`  after: ${namedValues(after["values"])}`);
@@ -3510,8 +3513,14 @@ const NOT_DELETED = textsBy({
     t`the task labels and idempotency keys of operations that have no sources (schema drafts, confirmed deletions)`,
 });
 
-function notDeletedLine(r: R): Line[] {
-  const parts = arr(r["not_deleted"]).map((x) => {
+function notDeletedLine(r: R, receipt: boolean): Line[] {
+  // A receipt lists the metadata kept on a line of its own ("Kept after the deletion"): not said
+  // twice (#1142).
+  const kept = receipt && arr(r["retained_metadata"]).length > 0;
+  const list = arr(r["not_deleted"]).filter(
+    (x) => !(kept && obj(x)["kind"] === "retained_metadata"),
+  );
+  const parts = list.map((x) => {
     const n = obj(x);
     const files = arr(n["sources"]);
     const what = said(NOT_DELETED, n["kind"]) ?? [untrusted(String(n["kind"]))];
@@ -3569,6 +3578,8 @@ function deletionSections(r: R, receipt: boolean): Line[] {
           t`  ${op(x["seq"])} ${targetOf(x["target"])}: ${namedValues(x["fields"])}${valid} · now in ${idOf(x["from_item"])}`,
         );
       }
+      // What confirming it would change (04-contract-types `now_awaiting[].impact`).
+      out.push(...impactLines(x["impact"], "    "));
     }
   }
   out.push(...removesOthersLines(r, receipt));
@@ -3625,7 +3636,13 @@ function deletionSections(r: R, receipt: boolean): Line[] {
     );
   }
   out.push(...affectedArtifacts(r["affected_artifacts"], AFFECTED_BY_DELETION));
-  out.push(...notDeletedLine(r));
+  out.push(...notDeletedLine(r, receipt));
+  // The local service's deferred erasure (04-contract-types `local_deferred`).
+  if (r["local_deferred"] === true) {
+    out.push(
+      t`Local service: if saveslot is not running when the grace period ends, the physical erasure is carried out at its next start; old copies in system backups such as Time Machine are not managed by saveslot.`,
+    );
+  }
   return out;
 }
 
@@ -4856,6 +4873,17 @@ function ownNext(error: R): Part[] | undefined {
   }
   if (c === "not_found" && reason === "slot") {
     return t`No slot of that name in this connection's range; slot_list lists the slots.`;
+  }
+  // A deletion's confirmation handle (`dc_`, 05 §7 `handle_expired`): got again from the preview,
+  // not from a first page; one confirmed already, with its deletion.
+  if (c === "handle_expired" && error["param"] === "confirm") {
+    if (reason === "executed" && error["deletion"] !== undefined) {
+      return t`This deletion was confirmed already, as ${idOf(error["deletion"])}: pending_show with it shows where it stands. Nothing was done again.`;
+    }
+    if (reason === "restored") {
+      return t`The data was restored since the preview, so its confirmation no longer holds: preview the deletion again with deletion_preview, tell the user the range, and confirm with the new confirm once they agree.`;
+    }
+    return t`The confirmation has expired (a preview's holds for 10 minutes): preview the deletion again with deletion_preview, tell the user the range, and confirm with the new confirm once they agree.`;
   }
   if (c === "handle_expired" && reason === "deletion_changed") {
     return t`A deletion was confirmed or cancelled since the first page: read again from the first page, without cursor.`;
