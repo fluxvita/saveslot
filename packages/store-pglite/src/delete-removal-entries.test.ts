@@ -1052,3 +1052,67 @@ for (const old of [false, true])
     },
     T,
   );
+
+for (const old of [false, true])
+  it(
+    `a high-impact write's entries (#1146), ${old ? "earlier-version" : "this version's"}: the compatibility rule keeps to undo and revoke items and does not list them`,
+    async () => {
+      // A from 09-01, B from 10-01; C writes [09-25, 10-05) across B's change point without
+      // acknowledging it, so the write awaits confirmation and its item lists what it would
+      // overwrite. Those entries are not an undo's or a revoke's: deleting C's source does not list
+      // the single-dep ones by this rule (their own question is #1146).
+      const a = await w(
+        A,
+        [{ intent: "insert", table: "plans", valid_from: "2026-09-01", set: { title: "aval" } }],
+        "A from september",
+      );
+      const entity = a.ops[0].target.entity as string;
+      const on = { table: "plans", entity };
+      const b = await w(
+        B,
+        [
+          {
+            intent: "update",
+            ...on,
+            ver: a.ops[0].ver,
+            valid_from: "2026-10-01",
+            set: { title: "bval" },
+          },
+        ],
+        "B from october",
+      );
+      removalOwnDepsOnlyForTests(old);
+      try {
+        const c = await w(
+          C,
+          [
+            {
+              intent: "update",
+              ...on,
+              ver: b.ops[0].ver,
+              valid_from: "2026-09-25",
+              valid_to: "2026-10-05",
+              set: { title: "cval" },
+            },
+          ],
+          "C across the change",
+        );
+        expect(c.pending?.[0]?.id).toBeDefined();
+      } finally {
+        removalOwnDepsOnlyForTests(false);
+      }
+      const single = await s.store.read(async (tx) =>
+        (
+          await tx.query(
+            `SELECT c.seq, c.path FROM log_content c
+             WHERE c.removed_by IS NULL AND c.path ~ '^impact/[0-9]+$' AND c.body LIKE '%overwritten_segment%'
+               AND (SELECT count(*) FROM block_deps d WHERE d.seq = c.seq AND d.path = c.path) = 1`,
+          )
+        ).rows.map((x: Any) => `${Number(x["seq"])} ${x["path"]}`),
+      );
+      expect(single.length).toBeGreaterThan(0);
+      const d = await deleteAndListed("C across the change");
+      expect(d.positions.filter((p) => single.includes(p))).toEqual([]);
+    },
+    T,
+  );
