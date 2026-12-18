@@ -962,13 +962,19 @@ interface JsonResult {
 const AUTO_APPLY: ReadonlySet<string> = new Set<string>(AUTO_APPLY_CLASSES);
 
 /**
- * The slot's policy, read-only, as a paragraph of its own (05 §6 `slot_definition`): the words
- * of the CLI's `saveslot policy show`, with the rule for values in effect and the source ranks.
+ * The slot's policy, read-only, as a paragraph of its own (05 §6 `slot_definition`): the lines
+ * of the CLI's `saveslot policy show`, the high-impact tables included, with the rule for values
+ * in effect and the source ranks.
  */
 function policyLines(x: unknown): Line[] {
   const p = obj(x);
   const auto = arr(p["auto_apply"]).map((c) => [codeIn(c, AUTO_APPLY)]);
   const rank = obj(p["rank"]);
+  const high = arr(p["high_impact"]).map((h) => {
+    const e = obj(h);
+    const fields = arr(e["fields"]).map((f) => [untrusted(String(f))]);
+    return t`${untrusted(String(e["table"] ?? ""))}${fields.length > 0 ? t` (${join(fields, t`, `)})` : []}`;
+  });
   const only = arr(p["user_session_only"]).some(
     (e) => obj(e)["type"] === "schema_change" && obj(e)["decision"] === "confirm",
   );
@@ -983,6 +989,9 @@ function policyLines(x: unknown): Line[] {
     only
       ? t`  a schema change awaiting confirmation that takes something away or changes it: only the user can confirm it, in person`
       : t`  a schema change awaiting confirmation that takes something away or changes it: any connection with saveslot.schema can confirm it`,
+    high.length > 0
+      ? t`  high impact besides the defaults: ${join(high, t`; `)}`
+      : t`  high impact: the defaults only`,
     t`  value in effect: ${codeIn(p["effective_value_rule"], EFFECTIVE_VALUE)}; source ranks: user stated ${count(rank["user_stated"])}, agent inferred ${count(rank["agent_inferred"])}, miss ${count(rank["miss"])}`,
   ];
 }

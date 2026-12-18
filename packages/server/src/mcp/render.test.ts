@@ -964,6 +964,19 @@ describe("what 05 §6 asks for", () => {
     expect(after.some((l) => l.startsWith("  value in effect: keep_current; source ranks: "))).toBe(
       true,
     );
+    expect(after).toContain("  high impact: the defaults only");
+  });
+
+  it("catalog schema: the policy's high-impact tables and fields, as `saveslot policy show` gives them", () => {
+    const s = sample("catalog_schema");
+    const policy = {
+      ...(s.result["policy"] as R),
+      high_impact: [{ table: "expenses", fields: ["amount", "note"] }, { table: "budgets" }],
+    };
+    const x = renderStrict(s.tool, { ...s.result, policy })
+      .split("\n")
+      .map((l) => l.replace(/<\/?untrusted-data-[0-9a-f]{16}>/g, ""));
+    expect(x).toContain("  high impact besides the defaults: expenses (amount, note); budgets");
   });
 
   it("catalog schema of a draft: the version it would make, the draft named", () => {
