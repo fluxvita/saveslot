@@ -727,7 +727,12 @@ export async function activityInTx(
     readFrom = { seq: b === undefined ? 0 : Math.min(b.seq, end), restore_count: rc };
   }
 
-  // A connection reads no head beyond its visible end: what it cannot see stays unseen.
+  // A connection reads no head beyond its visible end: what it cannot see stays unseen. In the
+  // logs the kernel writes today every head a connection scans is an entry for it, so this bound
+  // changes nothing yet. It is kept for the clean-up's tombstone of #1114 (`deletion.executed`,
+  // reason `left_in_entries`, a user session's only, with no tables): a head in a readable slot
+  // that is no entry for a connection, which would otherwise carry its next_position and
+  // has_more past its visible end. The first of the two to be merged adds the test pinning it.
   const heads = merged(
     tx,
     sourcesOf(caller, slots),
