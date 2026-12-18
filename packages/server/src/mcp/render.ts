@@ -3563,19 +3563,6 @@ const sourceCount = (n: number): Part[] => (n === 1 ? t`1 source` : t`${num(n)} 
 const derivedCount = (n: number): Part[] =>
   n === 1 ? t`1 derived value` : t`${num(n)} derived values`;
 
-/** A business-time interval a deletion gives (`{from, to}`, `to` not included). */
-function intervalOf(x: unknown): Part[] {
-  const v = obj(x);
-  const from = v["from"];
-  const to = v["to"];
-  if (from === undefined || from === null) {
-    return to === undefined || to === null ? t`all time` : t`until ${timeOf(to)}`;
-  }
-  return to === undefined || to === null
-    ? t`from ${timeOf(from)}`
-    : t`${timeOf(from)} until ${timeOf(to)}`;
-}
-
 /** The operations of a list, `#21, #25`. */
 const opsOf = (xs: readonly unknown[]): Part[] =>
   join(
@@ -3634,7 +3621,7 @@ function deletionRowLines(row: R, withVer: boolean, detailsOmitted = false): Lin
     for (const s of arr(after["spans"])) {
       const sp = obj(s);
       out.push(
-        t`  ${intervalOf(sp)}: ${sp["values"] === null ? t`no value` : namedValues(sp["values"])}`,
+        t`  ${periodOf(sp)}: ${sp["values"] === null ? t`no value` : namedValues(sp["values"])}`,
       );
     }
     const kept = basis.filter(([, v]) => arr(v).length > 0);
@@ -3651,8 +3638,8 @@ function deletionRowLines(row: R, withVer: boolean, detailsOmitted = false): Lin
     const x = obj(g);
     out.push(
       x["cause"] === "revocation_extended"
-        ? t`  ${intervalOf(x["valid"])} will have no value: a revoke is extended over it by the deletion, and the writes there do not carry all the required fields`
-        : t`  ${intervalOf(x["valid"])} will have no value: a required field has no remaining source there`,
+        ? t`  ${periodOf(x["valid"])} will have no value: a revoke is extended over it by the deletion, and the writes there do not carry all the required fields`
+        : t`  ${periodOf(x["valid"])} will have no value: a required field has no remaining source there`,
     );
   }
   // 04-contract-types `co_evidence`: the write, the fields it gave, its other sources.
@@ -3728,7 +3715,7 @@ function deletionSections(r: R, receipt: boolean): Line[] {
     );
     for (const e of effective) {
       const x = obj(e);
-      const valid = isObj(x["valid"]) ? t` · ${intervalOf(x["valid"])}` : [];
+      const valid = isObj(x["valid"]) ? t` · ${periodOf(x["valid"])}` : [];
       const item =
         x["item_becomes"] === "superseded"
           ? t`its item ${idOf(x["item"])} closes`
@@ -3753,7 +3740,7 @@ function deletionSections(r: R, receipt: boolean): Line[] {
           t`  ${op(x["seq"])} ${targetOf(x["target"])} · item ${idOf(item["id"])} (version ${idOf(item["item_ver"])})`,
         );
       } else {
-        const valid = isObj(x["valid"]) ? t` · ${intervalOf(x["valid"])}` : [];
+        const valid = isObj(x["valid"]) ? t` · ${periodOf(x["valid"])}` : [];
         out.push(
           t`  ${op(x["seq"])} ${targetOf(x["target"])}: ${namedValues(x["fields"])}${valid} · now in ${idOf(x["from_item"])}`,
         );

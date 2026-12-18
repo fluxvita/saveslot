@@ -95,7 +95,7 @@ import { compiledVersions, othersOf, priorDeletions, rowInputs } from "../write/
 import { WriteError } from "../write/errors.ts";
 import { replayShape } from "../write/plan.ts";
 import { everConfirmsOthers, proposalPolicies, readSlots, rowEvents } from "../write/reads.ts";
-import { actorsOf } from "../write/receipt.ts";
+import { actorsOf, type Interval, intervalOut } from "../write/receipt.ts";
 import { decodeDeletionRecords, type RowContext, type StoredEvent } from "../write/record.ts";
 import { type ItemEventsOut, itemEventsOf, itemsFromLog, type LogItem } from "./deletion-items.ts";
 
@@ -1171,11 +1171,9 @@ export interface PreviewRow {
   /** Not given when deleted, nor for a row that does not exist after (revoked throughout). */
   readonly after?: {
     readonly values?: Readonly<Record<string, FieldValue>>;
-    readonly spans?: readonly {
-      readonly from?: string;
-      readonly to?: string;
+    readonly spans?: readonly (Interval & {
       readonly values: Readonly<Record<string, FieldValue>> | null;
-    }[];
+    })[];
   };
   /** Each required field: the writes (their `write.base` seq) still giving it. */
   readonly basis?: Readonly<Record<string, readonly Seq[]>>;
@@ -1227,7 +1225,8 @@ export function previewRows(plan: DeletionPlan): PreviewRow[] {
       after = { values };
     } else {
       // Spans: the pieces where the entity has a value and where it has none, each with every
-      // field's value there.
+      // field's value there, as the contract's `Span` (04-contract-types §4.7).
+      const byDate = r.table.time.type === "state" && r.table.time.granularity === "date";
       const ends = new Set<string | null>();
       for (const stretches of Object.values(v.fields)) {
         for (const s of stretches ?? []) for (const iv of s.valid) ends.add(iv.from).add(iv.to);
@@ -1255,11 +1254,7 @@ export function previewRows(plan: DeletionPlan): PreviewRow[] {
         // The open ends before the first and after the last point carry nothing when nothing is
         // there: left out.
         if (gap && (from === null || to === null) && points.length > 0) continue;
-        spans.push({
-          ...(from !== null ? { from } : {}),
-          ...(to !== null ? { to } : {}),
-          values,
-        });
+        spans.push({ ...intervalOut({ from, to }, byDate), values });
       }
       after = { spans };
     }
