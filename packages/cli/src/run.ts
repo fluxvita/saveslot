@@ -2841,10 +2841,10 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
         if (o.args.length > 0) throw new UsageError(TEXTS.readsArgs);
         const connection = ownString(o, "connection");
         const since = ownString(o, "since");
-        // Each connection's latest n, in one call, not paged (04-contract `reads.list`): the
-        // contract checks n's range; here, only that it is a whole number.
+        // Each connection's latest n, in one call, not paged (04-contract `reads.list`): n from 1
+        // to 50, checked here at both ends, before any call.
         const each = ownString(o, "per-connection");
-        if (each !== undefined && !/^[1-9][0-9]{0,8}$/.test(each))
+        if (each !== undefined && !(/^[1-9][0-9]?$/.test(each) && Number(each) <= 50))
           throw new UsageError(TEXTS.perConnectionInvalid);
         if (each !== undefined && (o.limit !== undefined || o.cursor !== undefined))
           throw new UsageError(TEXTS.perConnectionNotPaged);

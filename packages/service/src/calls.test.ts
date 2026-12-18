@@ -296,6 +296,27 @@ describe("kernelCall", () => {
     expect(out).not.toHaveProperty("next_position");
     expect(keys.verify(out["next_cursor"], user.actor, NOW)).toBe("NEXT");
   });
+
+  it("reads.list: per_connection with any cursor is mutually_exclusive, before the cursor is checked", async () => {
+    const keys = await CursorKeys.open(home());
+    for (const cursor of ["forged", keys.sign("POS", user.actor, NOW)]) {
+      expect(
+        await refused(() =>
+          call({ operation: "reads.list", body: { per_connection: 5, cursor }, cursors: keys }),
+        ),
+      ).toEqual({ code: "invalid_argument", reason: "mutually_exclusive", param: "cursor" });
+    }
+    // Without it, the cursor is the page's.
+    expect(
+      (
+        await call({
+          operation: "reads.list",
+          body: { cursor: keys.sign("POS", user.actor, NOW) },
+          cursors: keys,
+        })
+      ).params,
+    ).toEqual({ position: "POS" });
+  });
 });
 
 describe("contractError", () => {
@@ -329,6 +350,16 @@ describe("contractError", () => {
     ).toEqual({
       param: "cursor",
     });
+    // The message names it as the caller does.
+    expect(
+      contractError(
+        new WriteError("invalid_argument", "position: mutually_exclusive", {
+          reason: "mutually_exclusive",
+          param: "position",
+        }),
+        warn,
+      ).message,
+    ).toBe("cursor: mutually_exclusive");
   });
 
   it("a slot's table another process dropped, or a drop past its wait: unavailable (busy), found under a cause, the relation named", () => {
