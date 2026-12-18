@@ -216,6 +216,16 @@ async function strayRecord(home: string): Promise<
   }
 }
 
+/** Why the last start failed (./service.ts `lastFailureFile`), when it says. */
+async function lastFailureReason(home: string): Promise<string | undefined> {
+  try {
+    const v = JSON.parse(await readFile(lastFailureFile(home), "utf8")) as Record<string, unknown>;
+    return typeof v["reason"] === "string" ? v["reason"] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Why the last failed start's backup was not made (./service.ts `lastFailureFile`), when it says. */
 async function lastBackupFailure(home: string): Promise<string | undefined> {
   try {
@@ -426,7 +436,7 @@ export async function findings(
   // The service: answering, ready, this version, holding the lock.
   const h = await health(socketFile(home));
   if (h === undefined) {
-    add({ verdict: "fail", item: "service", says: TEXTS.doctorNotRunning, fix: "saveslot start" });
+    add({ verdict: "fail", item: "service", ...notRunning(await lastFailureReason(home)) });
   } else {
     add(
       h.state === "ready"
@@ -435,7 +445,7 @@ export async function findings(
             verdict: "fail",
             item: "service",
             says: TEXTS.doctorNotReady(h.state, h.reason),
-            fix: TEXTS.doctorNotReadyFix,
+            fix: notReadyFix(h.reason),
           },
     );
     const mine = daemonVersion();
@@ -624,6 +634,28 @@ export async function findings(
     }
   }
   return out;
+}
+
+/**
+ * What to do about a service that is not ready, by its reason: a home a newer saveslot wrote (its
+ * store, or its anchor file) is opened with that version, and its anchor file is not repaired or
+ * deleted (02-architecture §8); otherwise, the log.
+ */
+export function notReadyFix(reason: string | undefined): string {
+  return newer(reason) ? TEXTS.doctorNewerFix : TEXTS.doctorNotReadyFix;
+}
+
+const newer = (reason: string | undefined): boolean =>
+  reason === "format_too_new" || reason === "anchor_too_new";
+
+/**
+ * A service not running, by why its last start failed: a home a newer saveslot wrote is said, with
+ * what to do about it, rather than to start it again (02-architecture §8).
+ */
+export function notRunning(lastFailure: string | undefined): { says: string; fix: string } {
+  return newer(lastFailure)
+    ? { says: TEXTS.doctorNotRunningNewer(lastFailure as string), fix: TEXTS.doctorNewerFix }
+    : { says: TEXTS.doctorNotRunning, fix: "saveslot start" };
 }
 
 /** `saveslot doctor`: the findings, one a line; 9 when any failed. */

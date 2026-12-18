@@ -18,7 +18,7 @@ import { osFileLock } from "@fluxvita/saveslot-store-pglite";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { testBackend } from "../../store-pglite/src/testing/test-backend.fixture.ts";
 import { installAutostart, type System } from "./autostart.ts";
-import { doctor, type Finding, findings } from "./doctor.ts";
+import { doctor, type Finding, findings, notReadyFix, notRunning } from "./doctor.ts";
 import { homeTemplate } from "./home-copy.fixture.ts";
 import { httpRequest } from "./http-driver.fixture.ts";
 import { daemonVersion } from "./main.ts";
@@ -395,4 +395,25 @@ describe("doctor with the service", () => {
       await s.stop();
     }
   }, 60_000);
+});
+
+describe("a service that is not ready: what doctor says to do", () => {
+  it("a home a newer saveslot wrote, its store or its anchor file: upgrade, and keep the anchor file", () => {
+    for (const reason of ["anchor_too_new", "format_too_new"])
+      expect(notReadyFix(reason), reason).toBe(TEXTS.doctorNewerFix);
+    for (const reason of [undefined, "internal", "format_too_old", "anchor_corrupt"])
+      expect(notReadyFix(reason), String(reason)).toBe(TEXTS.doctorNotReadyFix);
+  });
+
+  it("not running, its last start refused as newer: said so, with the same advice; else start it", () => {
+    expect(notRunning("anchor_too_new")).toEqual({
+      says: TEXTS.doctorNotRunningNewer("anchor_too_new"),
+      fix: TEXTS.doctorNewerFix,
+    });
+    for (const reason of [undefined, "internal", "anchor_corrupt"])
+      expect(notRunning(reason), String(reason)).toEqual({
+        says: TEXTS.doctorNotRunning,
+        fix: "saveslot start",
+      });
+  });
 });
