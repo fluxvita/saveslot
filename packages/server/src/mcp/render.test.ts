@@ -2570,6 +2570,17 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
       `#25 expenses ${ROW("3")} stays in effect: #41 was written on it within the grace period`,
     );
     expect(lines[9]).toMatch(/^Derived: daily \(.*\): total .* → .*$/);
+    // The rows resting on what the cancellation changed (#1142).
+    const withPremise = renderStrict("pending_resolve", {
+      ...cancel,
+      cancelled: {
+        ...cancel.cancelled,
+        premise_affected: { count: 1, rows: [{ target: { table: "tasks", row: ROW("4") } }] },
+      },
+    });
+    expect(outside(withPremise)).toContain(
+      `1 row rests on what this change touched and now carries "premise changed": tasks ${ROW("4")}`,
+    );
   });
 
   it("a cancellation sent again: rebuilt from the log, saying which lists it does not give", () => {
@@ -3021,6 +3032,31 @@ describe("a decision only the user in person may take: the reason by the item's 
     );
     expect(refused()).toContain(`confirm on ${ID}: only they may decide it.`);
     expect(refused()).not.toContain("another writer");
+  });
+
+  // The candidate taken goes into the command handed over; an item not looked up is told what it
+  // can still do by its decision, not as one that rejects (#1142).
+  it("the candidate in the command; an item not looked up: what it can still do by its decision", () => {
+    const of = (decision: string, more: Record<string, unknown> = {}) =>
+      renderError({
+        code: "insufficient_scope",
+        message: "m",
+        required_scope: "user_session",
+        in_person: { item: ID, decision, local: true, ...more },
+      } as never);
+    expect(of("take_candidate", { candidate: 1, type: "conflict" })).toContain(
+      `hand them the command: saveslot pending resolve ${ID} take_candidate --candidate 1.`,
+    );
+    expect(of("take_candidate")).toContain(
+      `This connection can still keep what is in effect (pending_resolve ${ID} keep_effective).`,
+    );
+    expect(of("take_previous")).not.toContain("reject it");
+    expect(of("revoke")).toContain(
+      `This connection can still keep it (pending_resolve ${ID} keep).`,
+    );
+    expect(of("confirm")).toContain(
+      `This connection can still reject it (pending_resolve ${ID} reject).`,
+    );
   });
 });
 

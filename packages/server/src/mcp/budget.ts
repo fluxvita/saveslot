@@ -166,6 +166,7 @@ function shorten(tool: ToolName, r: R, budget: number): R {
   if (kindOf(tool) === "resolve") {
     const w = r["write"];
     const { warnings: _, ...head } = r;
+    if (isObj(head["cancelled"])) return shortenCancel(tool, head, budget);
     if (typeof w !== "object" || w === null) return head;
     return {
       ...head,
@@ -176,6 +177,44 @@ function shorten(tool: ToolName, r: R, budget: number): R {
 }
 
 const isObj = (x: unknown): x is R => typeof x === "object" && x !== null && !Array.isArray(x);
+
+/** The lists of a deletion's `cancel` (04-contract-types `ResolveResult.cancelled`). */
+const CANCEL_LISTS = [
+  "rows",
+  "reverted",
+  "restored",
+  "kept_superseded",
+  "kept_effective",
+  "rejudged",
+  "derived",
+] as const;
+
+/**
+ * A deletion's `cancel` receipt shortened (05 §3; `omitted: "lists"`, #1142): its lists keep their
+ * first entries, the largest cut first, only until the text fits; then the premise rows the same.
+ * The item, the decision and its version always stay.
+ */
+function shortenCancel(tool: ToolName, r: R, budget: number): R {
+  const ok = (x: R) => fits(tool, x, budget);
+  const omitted = new Set<string>(Array.isArray(r["omitted"]) ? (r["omitted"] as string[]) : []);
+  const done = (c: R): R => ({ ...r, cancelled: c, omitted: [...omitted] });
+  let c = r["cancelled"] as R;
+  const size = (x: unknown) => JSON.stringify(x ?? null).length;
+  const lists = CANCEL_LISTS.filter((k) => Array.isArray(c[k]) && (c[k] as unknown[]).length > KEPT)
+    .map((k) => ({ k, size: size(c[k]) }))
+    .sort((a, b) => b.size - a.size);
+  for (const { k } of lists) {
+    c = { ...c, [k]: (c[k] as unknown[]).slice(0, KEPT) };
+    omitted.add("lists");
+    if (ok(done(c))) return done(c);
+  }
+  const pa = c["premise_affected"];
+  if (isObj(pa) && Array.isArray(pa["rows"]) && pa["rows"].length > KEPT) {
+    c = { ...c, premise_affected: { ...pa, rows: pa["rows"].slice(0, KEPT) } };
+    omitted.add("lists");
+  }
+  return done(c);
+}
 
 /**
  * An Artifact read with an evaluation over the budget (05 §6 `artifact_get`): its queries' rows
