@@ -226,52 +226,98 @@ async function wholeSlotHead(
   return typeof id === "string" && kinds.byId.get(id) === true;
 }
 
-/**
- * The source predicate of `c`'s heads, with `$1` its readable slots, `$2` the frozen slots whose
- * deletion heads it reads, `$3` the slots deleted whole whose deletion heads it reads.
- */
-function sourceSql(c: Caller): string {
-  const deletions = `type IN ('${DELETION_TYPES.join("', '")}')`;
-  const parts = [
-    "slot = ANY($1)",
-    `(slot = ANY($2) AND ${deletions})`,
-    `(slot = ANY($3) AND ${deletions})`,
-  ];
-  if (c.user) parts.push("slot IS NULL");
-  if (!c.user && c.scopeSeq !== undefined) parts.push(`seq = ${c.scopeSeq}`);
-  return `seq = op AND (${parts.join(" OR ")})`;
+/** One source of heads, read in pages by its own index (02-architecture §8). */
+interface Source {
+  readonly where: string;
+  readonly params: readonly unknown[];
 }
 
-async function scan(
-  tx: ReadTx,
+const HEAD_COLUMNS = "seq, type, at, actor, slot, (header::jsonb ->> 'v')::int AS v";
+const DELETIONS = `type IN ('${DELETION_TYPES.join("', '")}')`;
+
+/**
+ * The sources of `c`'s heads: each readable slot's `(slot, seq)` range; each frozen slot's and
+ * each slot deleted whole's deletion heads; the heads with no slot, for a user session; a
+ * connection's latest range change. Each is read by an index of its own, so a read costs by the
+ * heads it takes and the number of sources, not by the length of the log.
+ */
+function sourcesOf(
   c: Caller,
   slots: { readable: readonly string[]; frozen: readonly string[]; deleted: readonly string[] },
+): Source[] {
+  const out: Source[] = slots.readable.map((s) => ({
+    where: "slot = $1 AND seq = op",
+    params: [s],
+  }));
+  for (const s of [...slots.frozen, ...slots.deleted])
+    out.push({ where: `slot = $1 AND seq = op AND ${DELETIONS}`, params: [s] });
+  if (c.user) out.push({ where: "slot IS NULL AND seq = op", params: [] });
+  if (!c.user && c.scopeSeq !== undefined)
+    out.push({ where: "seq = $1 AND seq = op", params: [c.scopeSeq] });
+  return out;
+}
+
+const toHead = (h: {
+  seq: unknown;
+  type: string;
+  at: string;
+  actor: string;
+  slot: string | null;
+  v: unknown;
+}): Head => ({
+  seq: Number(h.seq),
+  type: h.type,
+  at: h.at,
+  actor: h.actor,
+  slot: h.slot,
+  v: Number(h.v ?? 1),
+});
+
+/**
+ * The heads of `sources`, merged in order of `seq` (`asc`: above `bound` and at most `upto`;
+ * `desc`: below `bound`), taken one at a time: each source is read a page at a time as it is used.
+ */
+async function* merged(
+  tx: ReadTx,
+  sources: readonly Source[],
   order: "asc" | "desc",
   bound: number,
-  take: number,
-): Promise<Head[]> {
-  const cmp = order === "asc" ? ">" : "<";
-  const r = await tx.query<{
-    seq: unknown;
-    type: string;
-    at: string;
-    actor: string;
-    slot: string | null;
-    v: unknown;
-  }>(
-    `SELECT seq, type, at, actor, slot, (header::jsonb ->> 'v')::int AS v FROM log_events
-      WHERE ${sourceSql(c)} AND seq ${cmp} $4
-      ORDER BY seq ${order === "asc" ? "ASC" : "DESC"} LIMIT $5`,
-    [[...slots.readable], [...slots.frozen], [...slots.deleted], bound, take] as never,
-  );
-  return r.rows.map((h) => ({
-    seq: Number(h.seq),
-    type: h.type,
-    at: h.at,
-    actor: h.actor,
-    slot: h.slot,
-    v: Number(h.v ?? 1),
-  }));
+  upto = Number.MAX_SAFE_INTEGER,
+): AsyncGenerator<Head> {
+  const PAGE = 100;
+  const asc = order === "asc";
+  const cursors = sources.map((src) => ({ src, buf: [] as Head[], from: bound, done: false }));
+  const fill = async (c: (typeof cursors)[number]) => {
+    const n = c.src.params.length;
+    const r = await tx.query<Parameters<typeof toHead>[0]>(
+      `SELECT ${HEAD_COLUMNS} FROM log_events
+        WHERE ${c.src.where} AND seq ${asc ? ">" : "<"} $${n + 1}${asc ? ` AND seq <= $${n + 2}` : ""}
+        ORDER BY seq ${asc ? "ASC" : "DESC"} LIMIT ${PAGE}`,
+      [...c.src.params, c.from, ...(asc ? [upto] : [])] as never,
+    );
+    c.buf = r.rows.map(toHead);
+    if (c.buf.length < PAGE) c.done = true;
+    const last = c.buf.at(-1);
+    if (last !== undefined) c.from = last.seq;
+  };
+  for (const c of cursors) await fill(c);
+  let previous: number | undefined;
+  for (;;) {
+    let best: (typeof cursors)[number] | undefined;
+    for (const c of cursors) {
+      const h = c.buf[0];
+      if (h === undefined) continue;
+      const b = best?.buf[0];
+      if (b === undefined || (asc ? h.seq < b.seq : h.seq > b.seq)) best = c;
+    }
+    if (best === undefined) return;
+    const h = best.buf.shift() as Head;
+    if (best.buf.length === 0 && !best.done) await fill(best);
+    // A head found in two sources is taken once.
+    if (h.seq === previous) continue;
+    previous = h.seq;
+    yield h;
+  }
 }
 
 /**
@@ -316,30 +362,17 @@ async function endOf(
   }
   let end = c.scopeSeq ?? 0;
   // The latest entry among the heads of its readable slots and the frozen slots' deletion heads,
-  // walked back from the newest a page at a time (most heads there are entries).
-  let before = Number.MAX_SAFE_INTEGER;
-  for (;;) {
-    const page = await scan(
-      tx,
-      { ...c, scopeSeq: undefined },
-      { readable: c.readable, frozen: c.frozen, deleted: [] },
-      "desc",
-      before,
-      100,
-    );
-    if (page.length === 0) break;
-    let hit: number | undefined;
-    for (const h of page)
-      if (await isEntry(tx, c, h, false, kinds)) {
-        hit = h.seq;
-        break;
-      }
-    if (hit !== undefined) {
-      end = Math.max(end, hit);
+  // walked back from the newest (most heads there are entries).
+  const sources = sourcesOf(
+    { ...c, scopeSeq: undefined },
+    { readable: c.readable, frozen: c.frozen, deleted: [] },
+  );
+  for await (const h of merged(tx, sources, "desc", Number.MAX_SAFE_INTEGER)) {
+    if (h.seq <= end) break;
+    if (await isEntry(tx, c, h, false, kinds)) {
+      end = h.seq;
       break;
     }
-    before = (page[page.length - 1] as Head).seq;
-    if (before <= end) break;
   }
   return end;
 }
@@ -368,6 +401,19 @@ async function compiledNow(tx: ReadTx, slot: string): Promise<CompiledSchema | u
   return body === undefined ? undefined : (JSON.parse(body) as CompiledSchema);
 }
 
+/** The event types whose blocks an entry reads: the tables they touch or the items they name. */
+const BLOCK_TYPES = new Set([
+  "item.created",
+  "item.merged",
+  "item.resolved",
+  "item.superseded",
+  "schema.switched",
+  "deletion.confirmed",
+  "deletion.cancelled",
+  "deletion.executed",
+  "slot.removed",
+]);
+
 /** An entry's details from its operation's events. */
 async function entryOf(
   tx: ReadTx,
@@ -385,11 +431,21 @@ async function entryOf(
       at: string;
       actor: string;
       slot: string | null;
-    }>("SELECT seq, type, op, at, actor, slot FROM log_events WHERE op = $1 ORDER BY seq", [h.seq])
+      target_table: string | null;
+    }>(
+      "SELECT seq, type, op, at, actor, slot, target_table FROM log_events WHERE op = $1 ORDER BY seq",
+      [h.seq],
+    )
   ).rows;
   const touched = new Set<string>();
   const itemIds: string[] = [];
   for (const e of events) {
+    // A write's target table is an index column of its event: no block is read for it.
+    if (e.type === "write.base" || e.type === "write.derived") {
+      if (e.target_table !== null) touched.add(e.target_table);
+      continue;
+    }
+    if (!BLOCK_TYPES.has(e.type)) continue;
     const present = await activityBlocksOf(tx, Number(e.seq) as Seq);
     const ev: ActivityEvent = {
       type: e.type,
@@ -499,6 +555,10 @@ export async function activityInTx(
         current: { seq: end, restore_count: rc },
       } as never);
   };
+  // The restore count of a position is checked first (04-contract section 10 `activity`).
+  for (const k of ["after", "before"])
+    if (has(params, k) && get(params, k) !== "end")
+      checkRestore(activityPositionOf(get(params, k), k));
   /** A slot named by the caller: live, and its ID. */
   const slotNamed = (v: unknown): { id: string; frozen: boolean } => {
     if (typeof v !== "string" || v === "") throw invalid("malformed", "slot");
@@ -649,14 +709,23 @@ export async function activityInTx(
     readFrom = { seq: b === undefined ? 0 : Math.min(b.seq, end), restore_count: rc };
   }
 
-  const heads = await scan(tx, caller, slots, order, from, ACTIVITY_SCAN + 1);
+  // A connection reads no head beyond its visible end: what it cannot see stays unseen.
+  const heads = merged(
+    tx,
+    sourcesOf(caller, slots),
+    order,
+    from,
+    c.user ? Number.MAX_SAFE_INTEGER : end,
+  );
   const entries: ActivityEntry[] = [];
   const names = new Map<string, string | null>();
   const tableNameCache = new Map<string, Map<string, string>>();
   const tableNames = async (slot: string) => {
     let m = tableNameCache.get(slot);
     if (m === undefined) {
-      const compiled = await compiledNow(tx, slot);
+      // A table's name only while it exists: in a live slot that is not frozen.
+      const live = c.live.get(slot);
+      const compiled = live === undefined || live.frozen ? undefined : await compiledNow(tx, slot);
       m = new Map((compiled?.tables ?? []).map((t) => [t.id, t.name] as const));
       tableNameCache.set(slot, m);
     }
@@ -664,23 +733,25 @@ export async function activityInTx(
   };
   let last: Head | undefined;
   let stopped = false;
-  const scanned = heads.slice(0, ACTIVITY_SCAN);
-  for (let i = 0; i < scanned.length; i++) {
-    const h = scanned[i] as Head;
+  let scanned = 0;
+  for await (const h of heads) {
+    if (scanned === ACTIVITY_SCAN || entries.length === limit) {
+      // One more head there: the scan stopped before the end.
+      stopped = true;
+      break;
+    }
+    scanned++;
     last = h;
     if (!(await isEntry(tx, c, h, includePrincipals, kinds))) continue;
+    // What asks for a new baseline is never left out: a connection's own range change, and a
+    // whole slot's deletion confirmed or cancelled.
     const baseline =
-      (h.type === "principal.scope_changed" && h.slot === null) ||
+      (!c.user && h.type === "principal.scope_changed" && h.slot === null) ||
       ((h.type === "deletion.confirmed" || h.type === "deletion.cancelled") &&
         (await wholeSlotHead(tx, h, kinds)));
     if (exclude !== undefined && h.actor === exclude && !baseline) continue;
     entries.push(await entryOf(tx, c, h, names, tableNames));
-    if (entries.length === limit) {
-      stopped = i < heads.length - 1;
-      break;
-    }
   }
-  if (entries.length < limit && heads.length > ACTIVITY_SCAN) stopped = true;
   let next: ActivityPosition = last === undefined ? readFrom : { seq: last.seq, restore_count: rc };
   // A connection that got no entry learns no position beyond its visible end.
   if (!c.user && entries.length === 0 && next.seq > end) next = { seq: end, restore_count: rc };

@@ -13,6 +13,7 @@ import {
   createTenant,
   eventsOf,
   issueConnection,
+  removeSlot,
   schemaDraft,
   type TenantStore,
   write,
@@ -432,6 +433,61 @@ describe("activity: a connection's range change and a whole slot's deletion", ()
         (await s.read((tx) => tx.query("SELECT 1 FROM table_activity WHERE slot_id = $1", [slotB])))
           .rows,
       ).toEqual([]);
+    },
+    T,
+  );
+});
+
+describe("activity: a removed slot, the scan's end, the restore count first", () => {
+  it(
+    "a removed slot's entries: to a range of all slots, without the slot's or its tables' names; not to a listed range",
+    async () => {
+      await schemaDraft(s, ctx(), { document: slotDoc("gamma", "parts") });
+      const gamma = (
+        await s.read((tx) => tx.query<{ id: string }>("SELECT id FROM slots WHERE name = 'gamma'"))
+      ).rows[0]?.id as string;
+      await removeSlot(s, ctx(), { slot_id: gamma as never });
+      const all = await feed({});
+      const removed = all.entries.filter((e: Any) => e.slot_id === gamma);
+      expect(removed.map((e: Any) => e.event_type)).toEqual([
+        "schema.draft_submitted",
+        "slot.removed",
+      ]);
+      for (const e of removed) {
+        expect(e.slot).toBeUndefined();
+        for (const t of e.tables) expect(t.name).toBeUndefined();
+      }
+      expect(removed[0].tables).toHaveLength(1);
+      // A connection whose range is all slots sees them; one listing slots does not.
+      expect(
+        (await feed({}, ctx(CONN))).entries.filter((e: Any) => e.slot_id === gamma),
+      ).toHaveLength(2);
+      expect(
+        (await feed({}, ctx(CONN, { kind: "scoped", slots: [{ slot: slotA }] }))).entries.filter(
+          (e: Any) => e.slot_id === gamma,
+        ),
+      ).toEqual([]);
+      // Named, a removed slot is not found.
+      expect(await refusal(feed({ slot: "gamma" }))).toMatchObject({
+        code: "not_found",
+        reason: "slot",
+      });
+    },
+    T,
+  );
+
+  it(
+    "limit reached at the last head: has_more false; the restore count is checked before the rest",
+    async () => {
+      const all = await feed({});
+      const lastTwo = all.entries.slice(-2);
+      const before = lastTwo[0].seq - 1;
+      const exact = await feed({ after: { seq: before, restore_count: 0 }, limit: 2 });
+      expect(exact.entries.map((e: Any) => e.seq)).toEqual(lastTwo.map((e: Any) => e.seq));
+      expect(exact.has_more).toBe(false);
+      expect(
+        await refusal(feed({ slot: "no such slot", after: { seq: 1, restore_count: 9 } })),
+      ).toMatchObject({ code: "handle_expired", reason: "restored" });
     },
     T,
   );
