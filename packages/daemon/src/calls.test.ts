@@ -725,8 +725,18 @@ describe("a key the provider refuses", () => {
             },
           }),
         ];
-        for (const a of answers)
+        // The channel calls are not among the operations whose outcome is told (they are mostly a
+        // call to the provider); the draft committed nothing before the provider refused it: it
+        // changed nothing
+        // (04-contract «Outer errors», `not_applied`).
+        const [list, tables, draft] = answers;
+        for (const a of [list, tables])
           expect(a).toEqual({ refused: "internal", incident: expect.any(String) });
+        expect(draft).toEqual({
+          refused: "internal",
+          incident: expect.any(String),
+          reason: "not_applied",
+        });
         expect(seen).toEqual(
           answers.map((a) => [
             "internal",

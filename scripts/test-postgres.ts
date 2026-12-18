@@ -57,6 +57,7 @@ export const TESTED = [
   "packages/service/src/artifact-requests.test.ts",
   // A deletion's detail by another kind of item's ID: not found and not read, on the server mode's backend.
   "packages/service/src/deletion-detail-only.test.ts",
+  "packages/service/src/internal-outcome.test.ts",
   "packages/service/src/tenant-pool.test.ts",
   "packages/service/src/server-auth.test.ts",
   // The server mode's connection tokens: a control plane and a tenant store, both PostgreSQL there.
