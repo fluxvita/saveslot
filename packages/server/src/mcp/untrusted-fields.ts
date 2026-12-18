@@ -10,6 +10,9 @@
 
 import type { ToolName } from "./names.ts";
 
+/** record_lookup is held back in this version (05 §1): what it gives is shown nowhere. */
+const LOOKUP_HELD_BACK = "record_lookup is not offered in this version (05 §1)";
+
 /** Where a field is shown: on a tool, or nowhere in this version, and why. */
 export type Shown = { readonly tool: ToolName } | { readonly not: string };
 
@@ -23,23 +26,23 @@ export const UNTRUSTED_FIELDS = {
   "CatalogList.name": {
     not: "the caller's own name at the list level: slot_list does not show it",
   },
-  "CatalogTables.description": { tool: "slot_list" },
-  "CatalogTables.aliases": { tool: "slot_list" },
-  "CatalogTables.examples": { tool: "slot_list" },
-  "CatalogTables.sql": { tool: "slot_list" },
+  "CatalogTables.description": { tool: "slot_describe" },
+  "CatalogTables.aliases": { tool: "slot_describe" },
+  "CatalogTables.examples": { tool: "slot_describe" },
+  "CatalogTables.sql": { tool: "slot_describe" },
   "SourceRef.text": { tool: "history_show" },
   "SourcesListResult.excerpt": { tool: "source_find" },
   "SourcesListResult.name": { tool: "source_find" },
-  "SourcesGetResult.text": { tool: "source_find" },
-  "SourcesGetResult.name": { tool: "source_find" },
-  "SourcesGetResult.origin": { tool: "source_find" },
-  "SourcesGetResult.excerpt": { tool: "source_find" },
-  "ItemResolution.note": { tool: "pending_list" },
+  "SourcesGetResult.text": { tool: "source_get" },
+  "SourcesGetResult.name": { tool: "source_get" },
+  "SourcesGetResult.origin": { tool: "source_get" },
+  "SourcesGetResult.excerpt": { tool: "source_get" },
+  "ItemResolution.note": { tool: "pending_show" },
   EntityKeyText: { tool: "record_write" },
   "ValidationDetail.provider_reason": { tool: "slot_create" },
   "ChannelsListResult.name": { tool: "channel_list" },
   "ChannelsListResult.connect_at": { tool: "channel_list" },
-  "ChannelsTablesResult.description": { tool: "channel_list" },
+  "ChannelsTablesResult.description": { tool: "channel_tables" },
   "ChannelsTablesResult.aliases": { tool: "channel_tables" },
   "LinkedRead.reason": { tool: "record_read" },
   // The titles of the Artifacts a deletion or a schema change touches (05 §6), and the Artifacts'.
@@ -50,11 +53,11 @@ export const UNTRUSTED_FIELDS = {
   },
   "ArtifactSummary.title": { tool: "artifact_list" },
   "ArtifactGetResult.note": { tool: "artifact_get" },
-  "LookupMatched.term": { tool: "record_lookup" },
-  "LookupMatched.value": { tool: "record_lookup" },
-  "LookupAnswered.values": { tool: "record_lookup" },
-  "LookupCandidate.description": { tool: "record_lookup" },
-  "LookupNoMatch.description": { tool: "record_lookup" },
+  "LookupMatched.term": { not: LOOKUP_HELD_BACK },
+  "LookupMatched.value": { not: LOOKUP_HELD_BACK },
+  "LookupAnswered.values": { not: LOOKUP_HELD_BACK },
+  "LookupCandidate.description": { not: LOOKUP_HELD_BACK },
+  "LookupNoMatch.description": { not: LOOKUP_HELD_BACK },
   // A connection's name in the operation feed (04-contract §10 `activity`): no MCP tool.
   "ActivityEntry.name": { not: "activity has no MCP tool in this version (05 §1)" },
   "ResolveParams.note": {
