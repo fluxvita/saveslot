@@ -506,7 +506,15 @@ describe("the channels (06 §4.7)", () => {
                 link: { provider: "channels", target: "strava.activities" },
                 time: { type: "event", field: "start" },
                 structure_version: "3",
-                fields: [{ name: "distance", type: "quantity", unit: "km", description: "d" }],
+                fields: [
+                  {
+                    name: "distance",
+                    type: "quantity",
+                    unit: "km",
+                    description: "d",
+                    aliases: ["Distance", "距离"],
+                  },
+                ],
               },
               // Without a ready-made link: the target alone.
               {
@@ -542,6 +550,8 @@ describe("the channels (06 §4.7)", () => {
     expect(tables.out).toMatch(
       new RegExp(`^${u("laps")} · target ${u("strava\\.laps")} · no time field`, "m"),
     );
+    // A field's aliases, each inside the boundary, as MCP channel_tables gives them (05 §6).
+    expect(tables.out).toMatch(new RegExp(` · aliases: ${u("Distance")}, ${u("距离")}$`, "m"));
     expect(seen.map((x) => x.url)).toEqual(["/v1/channels", "/v1/channels/strava/tables"]);
     expect((await cli(["channel", "tables"])).code).toBe(2);
   });
