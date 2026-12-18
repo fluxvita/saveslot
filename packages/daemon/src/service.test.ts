@@ -766,6 +766,7 @@ describe("the service in process", () => {
       const body = (await health(h))?.body;
       expect(body).toMatchObject({ state: "ready", writer_lock: "held" });
       expect(Object.keys(body ?? {}).sort()).toEqual([
+        "left_in_entries",
         "low_memory",
         "pid",
         "since",
