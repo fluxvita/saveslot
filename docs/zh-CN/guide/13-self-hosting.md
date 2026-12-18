@@ -39,9 +39,9 @@ CREATE ROLE saveslot_app NOLOGIN;
 GRANT saveslot_app TO saveslot WITH INHERIT FALSE, SET TRUE;
 ```
 
-角色名是 `SAVESLOT_APP_ROLE`，默认 `saveslot_app`。角色属于整个服务器，所以同一服务器上的两个部署各取一个名字。两样都没有时，saveslot 只靠第一道运行。每个用户的 database 用哪一种，在建它的 schema 时决定，服务日志会记下（`app_storage_layer`）。只有第一道的 database 一直保持这样；后来有了这个角色，日志会在每个进程里说一次它本可以有两道，以及怎么做。
+角色名是 `SAVESLOT_APP_ROLE`，默认 `saveslot_app`。角色属于整个服务器，所以同一服务器上的两个部署各取一个名字。两样都没有时，saveslot 只靠第一道运行。每个用户的 database 用哪一种，在建它的 schema 时决定、每次打开时再判一次，服务日志会记下（`app_storage_layer`）：只有第一道的 database，在有了这个角色之后的一次打开时挪到第二道，日志会记下；那一次挪不成（别的进程的读持着某张表超过两秒），下一次打开再试，在此之前照常以第一道工作。
 
-第二道只在 saveslot 的角色自己碰不到这个 schema 时才成立。属于 `pg_read_all_data` 或 `pg_write_all_data` 的角色、超级用户、经会继承的授权成为这个角色成员的角色，都只有第一道，日志会说明原因。用这个角色建过 database 之后，请保留角色和授权：删了角色、撤了授权或改了 `SAVESLOT_APP_ROLE`，这些 database 的其他功能照常，但其中的 Artifact 会答 `unavailable`，直到角色恢复，日志会记下（`app_storage_unavailable`）。
+第二道只在 saveslot 的角色自己碰不到这个 schema 时才成立。属于 `pg_read_all_data` 或 `pg_write_all_data` 的角色、超级用户、经会继承的授权成为这个角色成员的角色，都只有第一道，日志会说明原因。用这个角色建过或挪过 database 之后，请保留角色和授权：删了角色、撤了授权或改了 `SAVESLOT_APP_ROLE`，这些 database 的其他功能照常，但其中的 Artifact 会答 `unavailable`，直到角色恢复，日志会记下（`app_storage_unavailable`）。saveslot 自己的角色读不了第二道的 database 里的 `saveslot_app` schema，所以用这个角色做的转储会在这里失败：请用能读它的角色做转储，比如服务器的超级用户。
 
 **删除之后的明文残留，还要四项授权。** 隐私删除到期后，saveslot 要让数据库的文件里（包括预写日志）也搜不到被删的明文。最快的做法是原地清理，它要这个角色多几项授权，实例还要关掉预写日志段的复用：
 
@@ -234,7 +234,7 @@ $ saveslot server init --user alice
 - **先停下所有进程。** 0.4 的进程还在跑时启动 0.5.0 的进程，它拒绝启动（退出码 5），不改任何东西。
 - **控制面库升级一次。** 控制面的格式从 4 升到 5（Artifact 的删除登记），远程授权的从 4 升到 5（只能由用户本人确认的事项的确认页）；`server start`（或 `server init`）在对外服务之前升级，照第 2 节做。这两步都只加表：不删任何一行，命令行的登录与已签发的连接照常可用。之后 0.4 在这个控制面库上拒绝启动（退出码 5），不改任何东西。
 - **每个租户第一次被打开时升级**，在这个租户的锁下升到格式 7，服务日志照第 9 节逐步记下。这一步只给读取记录加一列（Artifact 的读取从哪里来），不重写任何表，所以不论租户多大都只要几毫秒，也不用另留空间。
-- **在 0.5.0 第一次打开租户之前建好 `saveslot_app` 角色，或者给 saveslot 的角色 `CREATEROLE`，让它自己建。** 一个租户的 Artifact 是否由这个角色隔开，在建它的 `saveslot_app` schema 时决定，也就是 0.5.0 第一次打开这个租户时（第 1 节「Artifact 由一个专用角色隔开，前提是有这个角色。」）。没有这个角色时第一次打开的租户只有第一道隔离；服务日志（`app_storage_layer`）会写明，并写明怎样补上第二道。
+- **在 0.5.0 第一次打开租户之前建好 `saveslot_app` 角色，或者给 saveslot 的角色 `CREATEROLE`，让它自己建。** 一个租户的 Artifact 是否由这个角色隔开，在建它的 `saveslot_app` schema 时决定，也就是 0.5.0 第一次打开这个租户时（第 1 节「Artifact 由一个专用角色隔开，前提是有这个角色。」）。没有这个角色时第一次打开的租户，在有这个角色之前只有第一道隔离；有了之后的一次打开会把它挪到第二道，服务日志（`app_storage_layer`）会写明。
 - **导出只对三样都没有过的租户才是退回 0.4 的路：从没签发过带 `saveslot.artifact` 的连接，没有提供方给字段起了别名的外部只读表，从没设过 slot 的 `user_session_only`。** 有过其中任何一样，这个租户的导出写的就是事件格式 3，0.4 导入时拒绝（`unsupported_format`）：签发的连接本身、那张外部只读表的定义（`schema.compiled`，`v` = 4）、那条 slot 策略（`slot.policy_set`，`v` = 4）。之后把 `user_session_only` 清空也改不回来，已经写下的事件留在日志里。有删除还在宽限期内时，导出加 `--include-pending-deletion`，0.4 才能导入这个文件。
 
 规格：[`../spec/02-architecture.md`](../spec/02-architecture.md) §8「格式版本、导出、导入与恢复」的「升级机制」。

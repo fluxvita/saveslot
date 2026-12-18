@@ -18,11 +18,13 @@ import {
 import {
   APP_FORMAT,
   APP_SCHEMA,
+  AppStorageMoved,
   AppStorageUnavailable,
   openAppStorage,
   openAppStorageOf,
   withAppStorage,
 } from "./app-storage.ts";
+import { contractError } from "./contract-error.ts";
 
 const T = 120_000;
 const roots: string[] = [];
@@ -333,17 +335,254 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
       T,
     );
 
+    /** The owners of the schema's tables, as the server has them. */
+    const tableOwners = async (db: RoleDatabase) =>
+      (
+        await db.asServer(
+          "SELECT DISTINCT tableowner AS owner FROM pg_tables WHERE schemaname = $1",
+          [S],
+        )
+      ).rows.map((r) => r["owner"]);
+    /** A role the deployer makes and grants after the tenant's schema was made. */
+    const roleLater = async (db: RoleDatabase, app: string) => {
+      await db.asServer(`CREATE ROLE "${app}" NOLOGIN`);
+      await db.asServer(`GRANT "${app}" TO "${db.role}" WITH INHERIT FALSE, SET TRUE`);
+    };
+
     it(
-      "a tenant made with the first layer keeps it when the role appears later, and says it could have two",
+      "a tenant made with the first layer is moved to the role at an opening once the role can be used",
       async () => {
         const { db, app } = await service("app_late", false);
         expect((await open(db, app)).layers).toEqual({ layers: 1, why: "no_role" });
-        await db.asServer(`CREATE ROLE "${app}" NOLOGIN`);
-        await db.asServer(`GRANT "${app}" TO "${db.role}" WITH INHERIT FALSE, SET TRUE`);
+        await db.asRole((tx) =>
+          withAppStorage(tx, app, (a) =>
+            a.query(`INSERT INTO ${S}.app_meta (key, value) VALUES ('kept', 'yes')`),
+          ),
+        );
+        await roleLater(db, app);
         expect(await open(db, app)).toEqual({
+          made: false,
+          layers: { layers: 2 },
+          moved: true,
+          format: APP_FORMAT,
+        });
+        expect(await ownerOf(db)).toBe(app);
+        expect(await tableOwners(db)).toEqual([app]);
+        // The service's role holds no privilege of its own any longer, as with a schema made so.
+        expect(await usage(db)).toBe(false);
+        expect(await denied(db, (tx) => tx.query(`SELECT * FROM ${S}.app_meta`))).toBe("42501");
+        // What was there is kept, and used through the role.
+        const kept = await db.asRole((tx) =>
+          withAppStorage(tx, app, (a) =>
+            a.query<{ value: string }>(`SELECT value FROM ${S}.app_meta WHERE key = 'kept'`),
+          ),
+        );
+        expect(kept.rows).toEqual([{ value: "yes" }]);
+        // Opened again: nothing more to move.
+        expect(await open(db, app)).toEqual({
+          made: false,
+          layers: { layers: 2 },
+          format: APP_FORMAT,
+        });
+      },
+      T,
+    );
+
+    it(
+      "a read of another process holding a table: the move gives up after its wait, the first layer kept and usable, and the next opening moves it",
+      async () => {
+        const { db, app } = await service("app_held", false);
+        await open(db, app);
+        await roleLater(db, app);
+        let release = () => {};
+        const held = new Promise<void>((r) => {
+          release = r;
+        });
+        let holding = () => {};
+        const holds = new Promise<void>((r) => {
+          holding = r;
+        });
+        const reader = db.asRole(async (tx) => {
+          await withAppStorage(tx, app, (a) => a.query(`SELECT count(*) FROM ${S}.artifacts`));
+          holding();
+          await held;
+        });
+        await holds;
+        const { tried, after } = await db.asRole(async (tx) => {
+          await tx.query("SET LOCAL lock_timeout = '7s'");
+          const tried = await openAppStorage(tx, {
+            mode: "server",
+            role: app,
+            moveLockTimeoutMs: 200,
+          });
+          // The transaction goes on as before the move was tried: its own wait, its own role.
+          const after = (
+            await tx.query<{ t: string; me: string }>(
+              "SELECT current_setting('lock_timeout') AS t, current_user AS me",
+            )
+          ).rows[0];
+          return { tried, after };
+        });
+        expect(after).toEqual({ t: "7s", me: db.role });
+        expect(tried).toEqual({
           made: false,
           layers: { layers: 1, why: "no_role" },
           could: 2,
+          notMoved: "lock_timeout",
+          format: APP_FORMAT,
+        });
+        expect(await ownerOf(db)).toBe(db.role);
+        expect(await tableOwners(db)).toEqual([db.role]);
+        await db.asRole((tx) =>
+          withAppStorage(tx, app, (a) => a.query(`SELECT 1 FROM ${S}.artifacts`)),
+        );
+        release();
+        await reader;
+        expect((await open(db, app)).moved).toBe(true);
+        expect(await ownerOf(db)).toBe(app);
+      },
+      T,
+    );
+
+    it(
+      "a transaction whose snapshot predates the move meets the schema gone from its role: unavailable (busy), and the next finds the role",
+      async () => {
+        const { db, app } = await service("app_snap", false);
+        await open(db, app);
+        await roleLater(db, app);
+        let moved = () => {};
+        const done = new Promise<void>((r) => {
+          moved = r;
+        });
+        let begun = () => {};
+        const snapshot = new Promise<void>((r) => {
+          begun = r;
+        });
+        // A read as a read transaction is made (REPEATABLE READ), its snapshot taken before the move.
+        const reader = db.asRole(async (tx) => {
+          await tx.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+          await tx.query("SELECT 1");
+          begun();
+          await done;
+          return withAppStorage(tx, app, (a) => a.query(`SELECT 1 FROM ${S}.artifacts`)).then(
+            () => "read",
+            (e: unknown) => e,
+          );
+        });
+        await snapshot;
+        expect((await open(db, app)).moved).toBe(true);
+        moved();
+        const met = await reader;
+        expect(met).toBeInstanceOf(AppStorageMoved);
+        const answer = contractError(met, () => {});
+        expect([answer.code, answer.detail]).toEqual([
+          "unavailable",
+          { reason: "busy", retry_after: 1 },
+        ]);
+        await db.asRole((tx) =>
+          withAppStorage(tx, app, (a) => a.query(`SELECT 1 FROM ${S}.artifacts`)),
+        );
+      },
+      T,
+    );
+
+    it(
+      "a schema moved in part by hand is moved the rest of the way",
+      async () => {
+        const { db, app } = await service("app_part", false);
+        await open(db, app);
+        await roleLater(db, app);
+        await db.asServer(`ALTER SCHEMA ${S} OWNER TO "${app}"`);
+        await db.asServer(`ALTER TABLE ${S}.artifacts OWNER TO "${app}"`);
+        expect((await tableOwners(db)).sort()).toEqual([app, db.role].sort());
+        expect(await open(db, app)).toEqual({
+          made: false,
+          layers: { layers: 2 },
+          moved: true,
+          format: APP_FORMAT,
+        });
+        expect(await tableOwners(db)).toEqual([app]);
+        // The privilege granted for the move is taken back.
+        expect(await usage(db)).toBe(false);
+      },
+      T,
+    );
+
+    it(
+      "a moved tenant is read and written through the path of a schema the role owns, which the version before has the same",
+      async () => {
+        // The path of a schema owned by the role (the role set, the format read as the role, the
+        // role reset) is the earlier version's unchanged (compare v0.5.0's app-storage.ts): what a
+        // process of that version runs on a moved tenant.
+        const { db, app } = await service("app_prev", false);
+        await open(db, app);
+        await roleLater(db, app);
+        expect((await open(db, app)).moved).toBe(true);
+        const read = await db.asRole(async (tx) => {
+          await tx.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+          return withAppStorage(tx, app, (a) =>
+            a.query<{ n: string }>(`SELECT count(*)::text AS n FROM ${S}.artifacts`),
+          );
+        });
+        expect(read.rows).toEqual([{ n: "0" }]);
+        await db.asRole((tx) =>
+          withAppStorage(tx, app, (a) =>
+            a.query(`INSERT INTO ${S}.app_meta (key, value) VALUES ('written', 'yes')`),
+          ),
+        );
+        const back = await db.asServer(`SELECT value FROM ${S}.app_meta WHERE key = 'written'`);
+        expect(back.rows).toEqual([{ value: "yes" }]);
+      },
+      T,
+    );
+
+    it(
+      "a table with a serial column is moved with the sequence it owns",
+      async () => {
+        const { db, app } = await service("app_seq", false);
+        await open(db, app);
+        await db.asRole((tx) => tx.query(`CREATE TABLE ${S}.counted (id serial PRIMARY KEY)`));
+        await roleLater(db, app);
+        expect((await open(db, app)).moved).toBe(true);
+        const owners = await db.asServer(
+          `SELECT DISTINCT pg_get_userbyid(c.relowner) AS owner FROM pg_class c
+             JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1`,
+          [S],
+        );
+        expect(owners.rows).toEqual([{ owner: app }]);
+      },
+      T,
+    );
+
+    it(
+      "a table moved by hand alone, the schema still the service role's and the role not usable: refused as before, not taken for a move",
+      async () => {
+        const { db, app } = await service("app_lone", false);
+        await open(db, app);
+        await db.asServer(`CREATE ROLE "${app}" NOLOGIN`);
+        await db.asServer(`ALTER TABLE ${S}.app_meta OWNER TO "${app}"`);
+        const met = await db
+          .asRole((tx) => withAppStorage(tx, app, (a) => a.query(`SELECT 1 FROM ${S}.artifacts`)))
+          .then(
+            () => "used",
+            (e: unknown) => e,
+          );
+        expect(met).not.toBeInstanceOf(AppStorageMoved);
+        expect(sqlState(met)).toBe("42501");
+      },
+      T,
+    );
+
+    it(
+      "a membership that inherits: not moved, the first layer as before",
+      async () => {
+        const { db, app } = await service("app_inh_late", false);
+        await open(db, app);
+        await db.asServer(`CREATE ROLE "${app}" NOLOGIN`);
+        await db.asServer(`GRANT "${app}" TO "${db.role}" WITH INHERIT TRUE, SET TRUE`);
+        expect(await open(db, app)).toEqual({
+          made: false,
+          layers: { layers: 1, why: "inherits" },
           format: APP_FORMAT,
         });
         expect(await ownerOf(db)).toBe(db.role);

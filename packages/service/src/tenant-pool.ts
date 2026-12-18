@@ -202,8 +202,9 @@ export interface TenantPoolOptions {
    */
   readonly appRole?: string;
   /**
-   * A tenant's application-layer storage made at its opening, with its layers; or, once a process,
-   * one of the first layer that could have two (02-architecture §9 `app_storage_layer`).
+   * A tenant's application-layer storage made, or moved to the role, at its opening, with its
+   * layers; or, once a process, one of the first layer that could have two and was not moved
+   * (02-architecture §9 `app_storage_layer`).
    */
   readonly onAppStorage?: (tenant: TenantId, opened: AppStorageOpened) => void;
   /**
@@ -1514,8 +1515,12 @@ export class TenantPool {
       try {
         if (app instanceof AppStorageUnavailable)
           this.options.onAppStorageUnavailable?.(tenant, app);
-        else if (app.made || (app.could !== undefined && !this.#appCouldTold.has(tenant))) {
-          if (!app.made) this.#appCouldTold.add(tenant);
+        else if (
+          app.made ||
+          app.moved === true ||
+          (app.could !== undefined && !this.#appCouldTold.has(tenant))
+        ) {
+          if (app.could !== undefined) this.#appCouldTold.add(tenant);
           this.options.onAppStorage?.(tenant, app);
         }
       } catch {
