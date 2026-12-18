@@ -1,4 +1,5 @@
-// What the Artifact components guarantee a host page, held in a real browser (Chromium; Firefox and
+// What the Artifact components guarantee a host page (packages/ui/README.md "What they guarantee a
+// host page", with the attributes user content may be in), held in a real browser (Chromium; Firefox and
 // WebKit in the soak)
 // (decision record web-parts-for-host-consoles.md §4, §9): the hostile cases of ../browser/cases.ts,
 // every block type in both themes and locales and the layout editor, rendered on a page served
@@ -26,9 +27,11 @@ import {
 } from "playwright";
 import { build } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ECHARTS_KINDS, hostileArtifact, MARK } from "../browser/cases.ts";
+import { CHART_KINDS, ECHARTS_KINDS, HOSTILE, hostileArtifact, MARK } from "../browser/cases.ts";
 
 const T = 120_000;
+/** The views of the page (browser/main.tsx). */
+const VIEWS = 3;
 
 // The functions below run in the page, where these are the browser's; the tests' type check has no
 // DOM library.
@@ -45,19 +48,22 @@ const REQUIRED = process.env["SAVESLOT_TEST_BROWSER_REQUIRED"] === "1";
 const ENGINE = { chromium, firefox, webkit }[process.env["SAVESLOT_TEST_BROWSER"] ?? "chromium"];
 if (ENGINE === undefined) throw new Error("SAVESLOT_TEST_BROWSER: chromium, firefox or webkit");
 
-/** The page's policy: as the viewer's (13-web-viewer/01-origins §3), with Trusted Types allowing none. */
-const CSP = [
-  "default-src 'self'",
-  "script-src 'self'",
-  "style-src 'self'",
-  "img-src 'self' data:",
-  "connect-src 'self'",
-  "object-src 'none'",
-  "base-uri 'none'",
-  "form-action 'none'",
-  "require-trusted-types-for 'script'",
-  "trusted-types 'none'",
-].join("; ");
+/**
+ * The viewer's policy (VIEWER_CONTENT_SECURITY_POLICY, packages/server/src/web-files.ts; 13-web-viewer
+ * /01-origins §3), read from its source as this package may not import the server's, with Trusted
+ * Types required and allowing none.
+ */
+function viewerPolicy(): string[] {
+  const text = readFileSync(join(ROOT, "../server/src/web-files.ts"), "utf8");
+  const m = /VIEWER_CONTENT_SECURITY_POLICY = \[([^\]]*)\]/.exec(text);
+  const directives = [...(m?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((x) => x[1] as string);
+  if (directives.length < 5 || !directives.includes("script-src 'self'"))
+    throw new Error("VIEWER_CONTENT_SECURITY_POLICY not found as expected in web-files.ts");
+  return directives;
+}
+const CSP = [...viewerPolicy(), "require-trusted-types-for 'script'", "trusted-types 'none'"].join(
+  "; ",
+);
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -107,6 +113,18 @@ const PROBE = `(() => {
     window.BroadcastChannel = function (...a) { touched.push("BroadcastChannel"); return new B(...a); };
   }
   window.addEventListener("hashchange", () => touched.push("hashchange"));
+  // Every element added, and every attribute set, at any time: what shows only for a moment counts.
+  window.__added = [];
+  new MutationObserver((records) => {
+    for (const r of records) {
+      if (r.type === "attributes" && !(document.head && document.head.contains(r.target))) window.__added.push({ attr: r.attributeName, value: String(r.target.getAttribute(r.attributeName) || "") });
+      // The page's own document (<html>, <head> and what is in it) aside.
+      for (const n of r.addedNodes) if (n.nodeType === 1 && !["HTML", "HEAD", "BODY"].includes(n.tagName) && !(document.head && document.head.contains(n))) {
+        window.__added.push({ tag: n.tagName.toLowerCase() });
+        for (const a of n.attributes) window.__added.push({ attr: a.name, value: a.value });
+      }
+    }
+  }).observe(document, { subtree: true, childList: true, attributes: true });
   window.addEventListener("popstate", () => touched.push("popstate"));
   for (const name of ["pushState", "replaceState"]) {
     const f = History.prototype[name];
@@ -148,8 +166,8 @@ beforeAll(async () => {
     resolve: { conditions: ["source"] },
     define: {
       __CASES__: JSON.stringify(JSON.stringify(hostileArtifact())),
-      // ArtifactView twice (two themes): each ECharts kind once in each.
-      __CHARTS__: String(ECHARTS_KINDS.length * 2),
+      // ArtifactView three times (two themes, and a locale the components do not have).
+      __CHARTS__: String(ECHARTS_KINDS.length * VIEWS),
     },
     build: {
       outDir: out,
@@ -236,8 +254,13 @@ async function load(): Promise<Loaded> {
     .catch((e: unknown) => {
       throw new Error(`the page did not render: ${errors.join("; ")} (${String(e)})`);
     });
+  const crashed = (await page.evaluate(() => window.__crashed)) as string | undefined;
+  if (crashed !== undefined) throw new Error(`the page crashed: ${crashed}; ${errors.join("; ")}`);
   const timedOut = (await page.evaluate(() => window.__timedOut)) as number | undefined;
 
+  // Each chart's tooltip on each point (the pointer may miss a donut's ring or a scatter's points).
+  const tips = (await page.evaluate(() => window.__showTips())) as number;
+  if (tips < ECHARTS_KINDS.length * VIEWS) throw new Error(`only ${tips} tooltips shown`);
   for (const chart of await page.locator(".ss-chart-box, .ss-donut-canvas-inner").all()) {
     await chart.scrollIntoViewIfNeeded();
     const box = await chart.boundingBox();
@@ -258,6 +281,16 @@ async function load(): Promise<Loaded> {
 }
 
 describe("the Artifact components in a browser, under a strict policy", () => {
+  it("the cases cover every chart kind the schema takes", () => {
+    const covered = new Set(
+      (hostileArtifact().spec["blocks"] as { type: string; kind?: string }[])
+        .filter((b) => b.type === "chart")
+        .map((b) => b.kind),
+    );
+    expect(CHART_KINDS.length).toBeGreaterThan(5);
+    expect(CHART_KINDS.filter((k) => !covered.has(k))).toEqual([]);
+  });
+
   it(
     "the built files name no address but XML namespaces and React's documentation, which nothing fetches",
     (ctx) => {
@@ -266,9 +299,17 @@ describe("the Artifact components in a browser, under a strict policy", () => {
         [...files]
           .filter((f) => /\.(js|css|html)$/.test(f))
           .flatMap((f) => [
-            ...readFileSync(join(out, f), "utf8").matchAll(/https?:\/\/[A-Za-z0-9./_#?=%-]+/g),
+            ...readFileSync(join(out, f), "utf8").matchAll(
+              /(?:https?:|wss?:)?\/\/[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,}[A-Za-z0-9./_#?=%-]*/g,
+            ),
           ])
           .map((m) => m[0]),
+      );
+      // The addresses in the cases' own hostile texts, which the page holds as data.
+      const ours = new Set(
+        HOSTILE.flatMap((t) =>
+          [...t.matchAll(/(?:https?:)?\/\/[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g)].map((m) => m[0]),
+        ),
       );
       const known = new Set([
         "http://www.w3.org/1999/xlink",
@@ -279,9 +320,8 @@ describe("the Artifact components in a browser, under a strict policy", () => {
       ]);
       // React's messages link its documentation; they are text, never fetched.
       expect(
-        // The cases' own hostile texts aside: they carry the mark.
         [...names].filter(
-          (n) => !known.has(n) && !n.startsWith("https://react.dev/") && !n.includes(MARK),
+          (n) => !known.has(n) && !n.startsWith("https://react.dev/") && !ours.has(n),
         ),
       ).toEqual([]);
     },
@@ -323,10 +363,28 @@ describe("the Artifact components in a browser, under a strict policy", () => {
           blank: cards.filter((c) => !(c.textContent ?? "").toLowerCase().includes(mark)).length,
           states: document.querySelectorAll(".ss-empty-compact").length,
           pwned: window.__pwned,
+          // At any time, not only at the end.
+          addedTags: [
+            ...new Set(
+              window.__added
+                .filter((a: { tag?: string }) => a.tag)
+                .map((a: { tag: string }) => a.tag),
+            ),
+          ],
+          addedAttrs: window.__added
+            .filter(
+              (a: { attr?: string; value?: string }) =>
+                a.attr !== undefined &&
+                (a.attr.startsWith("on") ||
+                  ((a.value ?? "").toLowerCase().includes(mark) && !allowed.has(a.attr))),
+            )
+            .map((a: { attr: string; value: string }) => `${a.attr}=${a.value.slice(0, 40)}`),
+          // The view in a locale the components do not have shows English's texts.
+          fallback: document.querySelectorAll(".ss-artifact-view")[2]?.textContent ?? "",
         };
       }, MARK);
       const blocks = (hostileArtifact().spec["blocks"] as unknown[]).length;
-      expect(found.cards).toBe(blocks * 2);
+      expect(found.cards).toBe(blocks * VIEWS);
       expect(found.states).toBe(0);
       expect(found.blank).toBe(0);
       for (const t of [
@@ -345,6 +403,21 @@ describe("the Artifact components in a browser, under a strict policy", () => {
       expect(found.events).toEqual([]);
       expect(found.carried).toEqual([]);
       expect(found.pwned).toBeUndefined();
+      for (const t of [
+        "script",
+        "img",
+        "iframe",
+        "frame",
+        "object",
+        "embed",
+        "a",
+        "link",
+        "base",
+        "form",
+      ])
+        expect(found.addedTags).not.toContain(t);
+      expect(found.addedAttrs).toEqual([]);
+      expect(found.fallback).toContain("Data as of");
     },
     T,
   );

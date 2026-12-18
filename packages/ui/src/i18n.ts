@@ -10,6 +10,11 @@ export function normalizeLocale(input?: string | null): ViewerLocale {
   return "en";
 }
 
+/** The date range presets' labels of `locale`, English's for one the components do not have. */
+export function presetLabels(locale: ViewerLocale): Record<DateRangePreset, string> {
+  return PRESET_LABELS[locale] ?? PRESET_LABELS.en;
+}
+
 export const PRESET_LABELS: Record<ViewerLocale, Record<DateRangePreset, string>> = {
   "zh-CN": {
     today: "今天",
@@ -318,8 +323,9 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
   },
 };
 
+/** The texts of `locale`; one the components do not have (a host's mistake) gives English's. */
 export function getStrings(locale: ViewerLocale): UiStrings {
-  return STRINGS[locale];
+  return STRINGS[locale] ?? STRINGS.en;
 }
 
 export function trimDecimal(n: number, digits = 1): string {

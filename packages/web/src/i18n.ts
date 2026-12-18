@@ -343,5 +343,5 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
 };
 
 export function getStrings(locale: ViewerLocale): ViewerStrings {
-  return { ...uiStrings(locale), ...STRINGS[locale] };
+  return { ...uiStrings(locale), ...(STRINGS[locale] ?? STRINGS.en) };
 }
