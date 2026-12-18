@@ -20,7 +20,10 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { removalOwnDepsOnlyForTests } from "@fluxvita/saveslot-kernel/testing";
+import {
+  removalOwnDepsOnlyForTests,
+  writeBackRegistrarsOffForTests,
+} from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -105,6 +108,7 @@ beforeEach(async () => {
 }, T);
 afterEach(() => {
   removalOwnDepsOnlyForTests(false);
+  writeBackRegistrarsOffForTests(false);
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -1093,74 +1097,189 @@ for (const old of formats)
 
 // K5: B title from 10-01; g revokes [10-10, 10-20); the user undoes g (g registered as reverted
 // there); A undoes B (awaits); then C writes title on [10-10, 10-20), which refreshes the scope.
-// g covers nothing of B any more: no source of that scope. (An earlier scope of the item is
-// listed all the same, through the proposal's write-backs deleting g restates.)
-for (const old of formats)
-  it(
-    `K5, ${fmt(old)}: a write registered as reverted over its whole cover is no source of the scope`,
-    async () => {
-      await base(["title", "notes"]);
-      removalOwnDepsOnlyForTests(old);
-      const a = await w(
-        A,
+// g covers nothing of B any more, so it keeps nothing out of the scope: the scope this version
+// writes does not name it. (Which blocks deleting g lists says nothing here: g's deletion restates
+// the restore's write-backs, which the proposal's own write-backs name, and so lists the scope by
+// rule 1 all the same, a known behaviour of 09 §3.5.)
+it(
+  "K5: a write registered as reverted over its whole cover is no source of the scope",
+  async () => {
+    await base(["title", "notes"]);
+    const a = await w(
+      A,
+      {
+        intent: "insert",
+        table: "plans",
+        valid_from: "2026-09-01",
+        valid_to: OPEN,
+        set: { title: "aval" },
+      },
+      "src-a",
+    );
+    const on = { table: "plans", entity: a.ops[0].target.entity };
+    const b = await w(
+      B,
+      {
+        intent: "update",
+        ...on,
+        ver: a.ops[0].ver,
+        valid_from: "2026-10-01",
+        valid_to: OPEN,
+        set: { title: "bval" },
+      },
+      "src-b",
+    );
+    const g = await wn(
+      USER,
+      [
         {
-          intent: "insert",
-          table: "plans",
-          valid_from: "2026-09-01",
-          valid_to: OPEN,
-          set: { title: "aval" },
+          intent: "revoke",
+          ...on,
+          ver: b.ops[0].ver,
+          valid_from: "2026-10-10",
+          valid_to: "2026-10-20",
         },
-        "src-a",
-      );
-      const on = { table: "plans", entity: a.ops[0].target.entity };
-      const b = await w(
-        B,
+      ],
+      "src-g",
+    );
+    const ug = await wn(USER, [{ ...on, ver: g.ops[0].ver, revert: { undo: g.seq } }], "src-ug");
+    const u = await wn(A, [{ ...on, ver: ug.ops[0].ver, revert: { undo: b.seq } }], "src-u");
+    await wn(
+      C,
+      [
         {
           intent: "update",
           ...on,
-          ver: a.ops[0].ver,
-          valid_from: "2026-10-01",
-          valid_to: OPEN,
-          set: { title: "bval" },
+          ver: ug.ops[0].ver,
+          valid_from: "2026-10-10",
+          valid_to: "2026-10-20",
+          set: { title: "tval" },
         },
-        "src-b",
-      );
-      const g = await wn(
-        USER,
-        [
+      ],
+      "src-t",
+    );
+    expect(item(u)).toBeDefined();
+    const gEvent = Number(
+      (await q("SELECT seq FROM log_events WHERE type = 'write.base' AND op = $1", [g.seq]))[0].seq,
+    );
+    const deps = await q(
+      `SELECT d.dep_event FROM block_deps d
+       WHERE d.path = 'scope_valid' AND d.seq = (SELECT max(c.seq) FROM log_content c WHERE c.path = 'scope_valid')`,
+    );
+    expect(deps.length).toBeGreaterThan(0);
+    expect(deps.map((x) => Number(x.dep_event))).not.toContain(gEvent);
+  },
+  T,
+);
+
+// H4: a revoke g of [10-10, 10-20) over B's title; C fills notes on [10-12, 10-15) inside it; the
+// user undoes g, which restores around C's fill, so g stays in effect on [10-12, 10-15). A then
+// undoes B: its own write-back stops at 10-12 and starts again at 10-15, where g still covers B,
+// bounded by the restore's write-backs. Deleting C restates those; once carried out, nothing but
+// the deletion's own blocks holds C's dates, the undo's write-back included, open or closed.
+for (const old of formats)
+  for (const closed of [false, true])
+    it(
+      `H4, ${fmt(old)}, ${closed ? "closed" : "open"}: an undo's write-back names the write-backs that bound a covering revoke`,
+      async () => {
+        await base(["title", "notes"]);
+        removalOwnDepsOnlyForTests(old);
+        writeBackRegistrarsOffForTests(old);
+        const a = await w(
+          A,
           {
-            intent: "revoke",
-            ...on,
-            ver: b.ops[0].ver,
-            valid_from: "2026-10-10",
-            valid_to: "2026-10-20",
+            intent: "insert",
+            table: "plans",
+            valid_from: "2026-09-01",
+            valid_to: OPEN,
+            set: { title: "aval" },
           },
-        ],
-        "src-g",
-      );
-      const ug = await wn(USER, [{ ...on, ver: g.ops[0].ver, revert: { undo: g.seq } }], "src-ug");
-      const u = await wn(A, [{ ...on, ver: ug.ops[0].ver, revert: { undo: b.seq } }], "src-u");
-      await wn(
-        C,
-        [
+          "src-a",
+        );
+        const on = { table: "plans", entity: a.ops[0].target.entity };
+        const b = await w(
+          B,
           {
             intent: "update",
             ...on,
-            ver: ug.ops[0].ver,
-            valid_from: "2026-10-10",
-            valid_to: "2026-10-20",
-            set: { title: "tval" },
+            ver: a.ops[0].ver,
+            valid_from: "2026-10-01",
+            valid_to: OPEN,
+            set: { title: "bval" },
           },
-        ],
-        "src-t",
-      );
-      removalOwnDepsOnlyForTests(false);
-      expect(item(u)).toBeDefined();
-      const scopes = await q(
-        "SELECT c.seq FROM log_content c JOIN log_events e ON e.seq = c.seq WHERE e.type LIKE 'item.%' AND c.path = 'scope_valid' ORDER BY c.seq DESC LIMIT 1",
-      );
-      const latest = `${Number(scopes[0].seq)} scope_valid`;
-      expect((await deleteListing("src-g")).entries).not.toContain(latest);
-    },
-    T,
-  );
+          "src-b",
+        );
+        const g = await wn(
+          USER,
+          [
+            {
+              intent: "revoke",
+              ...on,
+              ver: b.ops[0].ver,
+              valid_from: "2026-10-10",
+              valid_to: "2026-10-20",
+            },
+          ],
+          "src-g",
+        );
+        const c = await wn(
+          C,
+          [
+            {
+              intent: "update",
+              ...on,
+              ver: g.ops[0].ver,
+              valid_from: "2026-10-12",
+              valid_to: "2026-10-15",
+              set: { notes: "cnote" },
+            },
+          ],
+          "src-t",
+        );
+        const ug = await wn(
+          USER,
+          [{ ...on, ver: c.ops[0].ver, revert: { undo: g.seq } }],
+          "src-ug",
+        );
+        const u = await wn(A, [{ ...on, ver: ug.ops[0].ver, revert: { undo: b.seq } }], "src-u");
+        removalOwnDepsOnlyForTests(false);
+        writeBackRegistrarsOffForTests(false);
+        const id = item(u) as string;
+        expect(id).toBeDefined();
+        if (!old) {
+          // This version names the restore's write-backs in the undo's own write-back.
+          const eventOf = async (op: number) =>
+            Number(
+              (await q("SELECT seq FROM log_events WHERE type = 'write.base' AND op = $1", [op]))[0]
+                .seq,
+            );
+          const [uEvent, ugEvent] = [await eventOf(u.seq), await eventOf(ug.seq)];
+          const deps = await q(
+            "SELECT dep_event FROM block_deps WHERE seq = $1 AND path LIKE 'span/%'",
+            [uEvent],
+          );
+          expect(deps.map((x) => Number(x.dep_event))).toContain(ugEvent);
+        }
+        if (closed) {
+          const det: Any = await pending(s.store, ctx(), { id } as never);
+          await resolve(
+            s.store,
+            ctx(USER),
+            { id, decision: "reject", item_ver: det.item_ver } as never,
+            { anchor } as never,
+          );
+        }
+        const holding = () =>
+          q(
+            `SELECT c.seq, c.path FROM log_content c JOIN log_events e ON e.seq = c.seq
+           WHERE c.removed_by IS NULL AND c.body LIKE '%2026-10-12%'
+             AND e.type NOT IN ('deletion.confirmed', 'deletion.executed')`,
+          ).then((r) => r.map((x) => `${Number(x.seq)} ${x.path}`));
+        expect((await holding()).length).toBeGreaterThan(0);
+        const { d } = await deleteListing("src-t");
+        await execute(d);
+        expect(await holding()).toEqual([]);
+        await replaysTheSame();
+      },
+      T,
+    );

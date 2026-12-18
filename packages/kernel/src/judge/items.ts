@@ -100,7 +100,7 @@ export function scopeSources(
   spans: IntervalSet,
   at: Limit,
 ): ItemRef[] {
-  const { zai, domainOf, coverOf, overOf } = coverageOf(state, entries, at);
+  const { zai, domainOf, coverOf, overOf, registrarsOf } = coverageOf(state, entries, at);
   const out: ItemRef[] = [];
   for (const y of zai) {
     const dom = meet(y.valid, domainOf(y));
@@ -109,14 +109,7 @@ export function scopeSources(
       if (!isNothing(minus(meet(coverOf(x), dom), spans))) out.push(refOf(x));
       // Where x is registered as reverted on a part of y inside the spans, the registering
       // revert's write-backs on x's target bound what x still covers.
-      for (const r of state.registrations(x, at)) {
-        if (isNothing(meet(meet(meet(r.valid, x.valid), dom), spans))) continue;
-        out.push(
-          ...state.items
-            .filter((h) => h.op === r.op && h.index === r.index && h.target === x.target)
-            .map(refOf),
-        );
-      }
+      out.push(...registrarsOf(x, meet(dom, spans)).map(refOf));
     }
   }
   return uniq(out);

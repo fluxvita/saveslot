@@ -63,19 +63,26 @@ import { slotVersions as shapesOf } from "../apply/shapes.ts";
 import { itemsResting, positionsOf, readPositionIndex } from "../delete/positions.ts";
 import type { DerivedWrite } from "../derive/index.ts";
 import { JudgeError } from "../judge/errors.ts";
-import type { BlockAddress, OpRecord, Restatement, TableShape } from "../judge/index.ts";
+import type {
+  BlockAddress,
+  OpRecord,
+  Restatement,
+  RevertEntry,
+  TableShape,
+} from "../judge/index.ts";
 import { endSources, scopeSources, stateFromRecord, view } from "../judge/index.ts";
 import { contributionKey } from "../judge/model.ts";
 import { removedByChange } from "../judge/others.ts";
 import { deletionResult, type ReplayOthers, replayDeletion } from "../judge/replay-deletion.ts";
 import { overlay } from "../judge/restate.ts";
-import { undoEntries } from "../judge/revert.ts";
+import { undoEntries, writeBackRegistrars } from "../judge/revert.ts";
 import type { RowState } from "../judge/state.ts";
 import { type BaseCitations, takenAway } from "../judge/taken.ts";
 import { readTail } from "../log/log.ts";
 import type { Visibility } from "../read/slots.ts";
 import { pendingDeletions, seesWhole } from "../read/sources.ts";
 import type { ReadTx } from "../store/ports.ts";
+import { rawContentOf } from "../store/readable-content.ts";
 import { restoreHistory } from "../store/restore-point.ts";
 import { readCitations } from "../write/citations.ts";
 import { compiledVersions, othersOf, priorDeletions, rowInputs } from "../write/deletion-row.ts";
@@ -626,6 +633,67 @@ async function removalEntriesResting(
 }
 
 /**
+ * Compatibility with logs written before 0.5.1 (#1171): a revert's write-back (`span/<target>/<k>`
+ * of an undo, a merge-base revert or a confirmation of an undo) named the writes covering the
+ * items it takes back, not the write-backs of the reverts that registered such a write as reverted
+ * on its stretch, which bound what it still covers and so where the write-back stops. They are
+ * worked out by `writeBackRegistrars`, as this version names them, on the row's judged records;
+ * the block is listed when one of them is an item this deletion takes away or restates on its own.
+ * On this version's blocks it gives nothing their `deps` do not already name. Write-backs are row
+ * operations' blocks, never a deletion's, so the records as written are the state they were
+ * worked out on.
+ */
+async function writeBacksResting(
+  tx: ReadTx,
+  records: readonly OpRecord[],
+  shape: TableShape,
+  deleted: ReadonlySet<string>,
+  restatedAlone: readonly Restatement[],
+): Promise<BlockAddress[]> {
+  const reverts = records.flatMap(
+    (
+      o,
+    ): {
+      o: { readonly op: OpNumber; readonly index: number; readonly event: Seq };
+      entries: readonly RevertEntry[];
+    }[] =>
+      o.kind === "undo" || o.kind === "take_previous"
+        ? [{ o, entries: o.revert.entries }]
+        : o.kind === "confirm" && o.revert !== undefined
+          ? [{ o, entries: o.revert.entries }]
+          : [],
+  );
+  if (reverts.length === 0) return [];
+  const present = new Set(
+    (
+      await tx.query<{ seq: unknown; path: string }>(
+        `SELECT b.seq, b.path FROM ${rawContentOf(
+          "$1",
+          "x.path LIKE 'span/%' AND x.body IS NOT NULL AND x.removed_by IS NULL",
+        )} b`,
+        [[...new Set(reverts.map((x) => x.o.event))] as never],
+      )
+    ).rows.map((x) => `${Number(x.seq)} ${x.path}`),
+  );
+  const restated = new Set(
+    restatedAlone.map((x) => `${x.item.event}/${x.item.target}/${x.item.k}`),
+  );
+  const away = (g: { event: number; target: string; k: number }) =>
+    deleted.has(contributionKey(g.event, g.target as never)) ||
+    restated.has(`${g.event}/${g.target}/${g.k}`);
+  const state = stateFromRecord(shape, records);
+  const out: BlockAddress[] = [];
+  for (const { o, entries } of reverts)
+    for (const x of state.items.filter((y) => y.event === o.event)) {
+      const path = `span/${x.target}/${x.k}`;
+      if (!present.has(`${o.event} ${path}`)) continue;
+      if (writeBackRegistrars(state, o, entries, x.target, x.valid).some(away))
+        out.push({ seq: o.event as Seq, path });
+    }
+  return out;
+}
+
+/**
  * The shapes of an affected row this version refuses before replaying it (see the file's head):
  * `external_key`, `premise`, `schema_const`, `schema_switch`. A cancellation refuses the same.
  */
@@ -934,6 +1002,7 @@ export async function planDeletionOf(
         restatedAlone,
         inputs.pendingBefore.size > 0 || inputs.keptEffective.size > 0 ? state : undefined,
       )),
+      ...(await writeBacksResting(tx, records, shape, deleted, restatedAlone)),
     );
     rows.push({
       table,
