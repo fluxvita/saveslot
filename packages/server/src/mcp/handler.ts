@@ -73,6 +73,7 @@ import { SHOWN_CHARS } from "./text.ts";
 import {
   describe,
   mayCall,
+  missingParam,
   notTaken,
   TOOLS,
   type Tool,
@@ -320,6 +321,15 @@ async function call(
         param: withheld,
         ...(why !== undefined ? { withheld: why } : {}),
       } as never);
+    }
+    // What the tool requires, checked here for every tool: an operation that also takes a call
+    // without it (pending without id lists the items) would answer another question.
+    const missing = missingParam(tool, read);
+    if (missing !== undefined) {
+      throw new ContractError("invalid_argument", `${missing} is required`, {
+        reason: "missing",
+        param: missing,
+      });
     }
     const { task, idempotency_key: idempotencyKey, ...own } = read;
     for (const [param, v] of [

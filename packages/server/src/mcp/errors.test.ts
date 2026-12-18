@@ -341,4 +341,29 @@ describe("refusals as text: what the samples do not show", () => {
       "saveslot is busy; try again shortly.",
     );
   });
+
+  it("not_found: where to find it again, by what was not found; a row keeps record_read", () => {
+    const next = (reason: string) =>
+      text({ code: "not_found", reason, param: "id", message: "m" }).split("\n").at(-1);
+    expect(next("item")).toContain("pending_list");
+    expect(next("source")).toContain("source_find");
+    expect(next("draft")).toContain("slot_definition");
+    expect(next("read")).toContain("as_of");
+    expect(next("channel")).toContain("channel_list");
+    expect(next("artifact")).toContain("artifact_list");
+    expect(next("revision")).toContain("artifact_get");
+    for (const reason of ["row", "entity"]) expect(next(reason)).toContain("record_read");
+    for (const reason of ["item", "source", "draft", "read", "channel", "artifact", "revision"])
+      expect(next(reason), reason).not.toContain("record_read");
+  });
+
+  it("one next step: a reason's own line, not the code's general one after it", () => {
+    const x = text({ code: "invalid_argument", reason: "candidate_required", param: "candidate" });
+    expect(x).toContain("ask the user which one");
+    expect(x).not.toContain("send the request again");
+    // No reason line of its own: the general one.
+    expect(text({ code: "invalid_argument", reason: "malformed", param: "slot" })).toContain(
+      "Check the parameter named, and send the request again.",
+    );
+  });
 });
