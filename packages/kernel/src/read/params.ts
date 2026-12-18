@@ -131,6 +131,24 @@ export const MAX_TASK_CHARS = 256;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it finds
 export const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 
+/**
+ * The task of the call: the parameters' own, else the context's. One rule for every read: a
+ * non-empty, well-formed string of at most 256 characters with no control character.
+ */
+export function taskOf(params: Obj, context: string | null): string | null {
+  if (!has(params, "task")) return context;
+  const v = get(params, "task");
+  if (
+    typeof v !== "string" ||
+    v === "" ||
+    !v.isWellFormed() ||
+    [...v].length > MAX_TASK_CHARS ||
+    CONTROL.test(v)
+  )
+    throw invalid("malformed", "task");
+  return v;
+}
+
 export function kindOf(t: CompiledBaseTable): TableKind {
   return t.time.type === "state" ? "state" : t.time.type === "event" ? "event" : "timeless";
 }
@@ -396,19 +414,7 @@ export function queryPlan(
   const warnings: ReadWarning[] = [];
 
   // task: as for writes (well-formed, at most 256 code points, no control characters).
-  let task = input.task;
-  if (has(params, "task")) {
-    const v = get(params, "task");
-    if (
-      typeof v !== "string" ||
-      v === "" ||
-      !v.isWellFormed() ||
-      [...v].length > MAX_TASK_CHARS ||
-      CONTROL.test(v)
-    )
-      throw invalid("malformed", "task");
-    task = v;
-  }
+  const task = taskOf(params, input.task);
 
   let detailed = false;
   if (has(params, "detail")) {
