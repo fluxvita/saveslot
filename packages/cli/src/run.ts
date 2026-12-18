@@ -2707,13 +2707,28 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
           throw new UsageError(TEXTS.perConnectionInvalid);
         if (each !== undefined && (o.limit !== undefined || o.cursor !== undefined))
           throw new UsageError(TEXTS.perConnectionNotPaged);
-        const r = await (await client()).readsList({
-          ...(connection !== undefined ? { connection } : {}),
-          ...(since !== undefined ? { since: sinceOf(since, new Date()) } : {}),
-          ...(each !== undefined ? { per_connection: Number(each) } : {}),
-          ...(o.limit !== undefined ? { limit: o.limit } : {}),
-          ...(o.cursor !== undefined ? { cursor: o.cursor } : {}),
-        });
+        const c = await client();
+        const r = await c
+          .readsList({
+            ...(connection !== undefined ? { connection } : {}),
+            ...(since !== undefined ? { since: sinceOf(since, new Date()) } : {}),
+            ...(each !== undefined ? { per_connection: Number(each) } : {}),
+            ...(o.limit !== undefined ? { limit: o.limit } : {}),
+            ...(o.cursor !== undefined ? { cursor: o.cursor } : {}),
+          })
+          .catch((e: unknown) => {
+            // n is in range, checked above: a service that has per_connection never refuses it as
+            // malformed, so this one predates it (04-contract `reads.list`). No fallback.
+            if (
+              each !== undefined &&
+              e instanceof ContractCallError &&
+              e.code === "invalid_argument" &&
+              e.body["reason"] === "malformed" &&
+              e.body["param"] === "per_connection"
+            )
+              throw new UsageError(TEXTS.perConnectionOlderService);
+            throw e;
+          });
         return { json: r, lines: readsList(r) };
       }),
     ),

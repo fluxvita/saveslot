@@ -11,9 +11,11 @@ import {
   createTenant,
   issueConnection,
   type ReadEntry,
+  revokeConnection,
   schemaDraft,
   writeReads,
 } from "@fluxvita/saveslot-kernel";
+import { scratchAnchorStore } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readsListInTx } from "../../kernel/src/read/reads-list.ts";
 import { readsListWholeInTx } from "../../kernel/src/read/reads-list-whole.fixture.ts";
@@ -320,4 +322,38 @@ describe("reads.list per_connection", () => {
       detail: { reason: "mutually_exclusive", param: "position" },
     });
   });
+
+  // Last: it revokes a connection and records a read of an actor no principal is.
+  it(
+    "the readers are the tenant's registered principals: a revoked connection still one, an actor that is none not grouped",
+    async () => {
+      const phone = connections.find((c) => c.name === "phone")?.id as string;
+      await revokeConnection(s.store, scratchAnchorStore(), ctx(), { id: phone as never });
+      const stranger = `ci_${"9".repeat(26)}`;
+      await s.store.write((tx) =>
+        writeReads(tx, [
+          {
+            read: `rd_${"9".repeat(26)}` as never,
+            actor: stranger as never,
+            task: null,
+            at: "2026-12-13T23:59:00.000Z" as never,
+            pos: 999 as never,
+            operation: "query",
+            rows: [],
+            coarse: [],
+            lastRead: [],
+          },
+        ]),
+      );
+      // Listed a page at a time, as any read is …
+      expect((await everyRead({})).some((r) => r.actor.id === stranger)).toBe(true);
+      // … but with per_connection, only the principals' reads, each at most n.
+      const { result } = await counted({ per_connection: 3 });
+      const by = new Map<string, number>();
+      for (const r of result.reads as Any[]) by.set(r.actor.id, (by.get(r.actor.id) ?? 0) + 1);
+      expect([...by.keys()].sort()).toEqual([USER, ...connections.map((c) => c.id)].sort());
+      expect([...by.values()]).toEqual([3, 3, 3]);
+    },
+    T,
+  );
 });
