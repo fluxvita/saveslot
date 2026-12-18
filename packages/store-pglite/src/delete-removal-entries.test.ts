@@ -959,3 +959,96 @@ for (const old of [false, true])
     },
     T,
   );
+
+/**
+ * The final review's X6: B writes, in one request, `title` from 10-01 and `note` on [09-25, 10-15);
+ * A undoes B and it awaits; then C, not having seen the undo, writes `title` from 10-15, and the
+ * item is refreshed. Its scope spans [09-25, 10-15): that end is C's for `title` and B's own for
+ * `note`, and the refreshed `title` entry ends on it too.
+ */
+async function scopeByField(old: boolean) {
+  const a = await w(
+    A,
+    [{ intent: "insert", table: "plans", valid_from: "2026-09-01", set: { title: "aval" } }],
+    "A from september",
+  );
+  const entity = a.ops[0].target.entity as string;
+  const on = { table: "plans", entity };
+  const ver = a.ops[0].ver as string;
+  const b = (await write(s.store, ctx(B), {
+    sv: 1,
+    evidence: [{ kind: "user_message", text: "B from october" }],
+    ops: [
+      { intent: "update", ...on, ver, valid_from: "2026-10-01", set: { title: "bval" } },
+      {
+        intent: "update",
+        ...on,
+        ver,
+        valid_from: "2026-09-25",
+        valid_to: "2026-10-15",
+        set: { note: "bnote" },
+      },
+    ],
+  } as never)) as Any;
+  const bv = b.ops.at(-1).ver as string;
+  removalOwnDepsOnlyForTests(old);
+  try {
+    const u = await w(A, [{ ...on, ver: bv, revert: { undo: b.seq } }], "A undoes B");
+    expect(u.pending?.[0]?.id).toBeDefined();
+    await w(
+      C,
+      [{ intent: "update", ...on, ver: bv, valid_from: "2026-10-15", set: { title: "tval" } }],
+      "C from the fifteenth",
+    );
+  } finally {
+    removalOwnDepsOnlyForTests(false);
+  }
+}
+const scopeHolding = (text: string) =>
+  s.store.read(async (tx) =>
+    (
+      await tx.query(
+        "SELECT seq, path FROM log_content WHERE removed_by IS NULL AND path = 'scope_valid' AND body LIKE $1",
+        [`%${text}%`],
+      )
+    ).rows.map((x: Any) => `${Number(x["seq"])} ${x["path"]}`),
+  );
+
+for (const old of [false, true])
+  it(
+    `by field (x6), ${old ? "earlier-version" : "this version's"} scope: once C's write is deleted and carried out, neither the scope nor a title entry keeps its start`,
+    async () => {
+      await scopeByField(old);
+      expect((await scopeHolding("2026-10-15")).length).toBeGreaterThan(0);
+      if (!old) {
+        // This version's scope names C's write, which stops the title write-back at 10-15.
+        const named = await s.store.read(async (tx) =>
+          (
+            await tx.query(
+              `SELECT c.seq,
+                 (SELECT json_agg(d.dep_event) FROM block_deps d WHERE d.seq = c.seq AND d.path = c.path) AS deps,
+                 (SELECT e.seq FROM log_events e JOIN log_content t ON t.seq = e.seq AND t.path = 'text'
+                  WHERE (t.body::jsonb ->> 'text') = 'C from the fifteenth') AS src
+               FROM log_content c WHERE c.removed_by IS NULL AND c.path = 'scope_valid' AND c.body LIKE '%2026-10-15%'`,
+            )
+          ).rows.map((x: Any) => ({
+            deps: (x["deps"] as number[]).map(Number),
+            src: Number(x["src"]),
+          })),
+        );
+        // C's write.base follows its source event (source.recorded) in the same operation.
+        for (const n of named) expect(n.deps.some((e) => e > n.src && e <= n.src + 2)).toBe(true);
+      }
+      const d = await deleteAndListed("C from the fifteenth");
+      await execute(d.id);
+      expect({
+        scope: await scopeHolding("2026-10-15"),
+        title: await titleImpactHolding("2026-10-15"),
+      }).toEqual({ scope: [], title: [] });
+      await scratch.reset();
+      expect((await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches).toEqual(
+        [],
+      );
+    },
+    T,
+  );

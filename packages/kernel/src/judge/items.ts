@@ -94,20 +94,22 @@ export function scopeCutters(
 ): ItemRef[] {
   const keys = new Set(own.map(refKey));
   const on: (FieldId | "any")[] = unit === "existence" ? ["any"] : [...unit.fields];
-  // Own ends by the unit's fields (or existence): an item on another field ending on the same date
-  // does not stop these write-backs.
-  const ownEnds = state.items
-    .filter(
-      (x) =>
-        keys.has(refKey(refOf(x))) &&
-        (unit === "existence" || x.target === "existence" || on.includes(x.target as FieldId)),
-    )
-    .flatMap((x) => (x.valid as IntervalSet).flatMap((v) => [v.from, v.to]));
+  // Field by field: an end is this field's write-back's own when an own item on this field (or on
+  // existence) ends there; otherwise this field's write-back was stopped there, and the givers on
+  // this field name what stopped it. Another field's write-back ending on the same date says
+  // nothing about this one.
+  const ownEnds = (f: FieldId | "any") =>
+    state.items
+      .filter(
+        (x) =>
+          keys.has(refKey(refOf(x))) && (f === "any" || x.target === "existence" || x.target === f),
+      )
+      .flatMap((x) => (x.valid as IntervalSet).flatMap((v) => [v.from, v.to]));
   return uniq(
     valid
       .flatMap((v) => [v.from, v.to])
       .flatMap((p) =>
-        p === null || ownEnds.includes(p) ? [] : on.flatMap((f) => state.givers(p, f, at)),
+        p === null ? [] : on.flatMap((f) => (ownEnds(f).includes(p) ? [] : state.givers(p, f, at))),
       ),
   );
 }

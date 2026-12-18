@@ -608,7 +608,9 @@ async function removalEntriesResting(
     const deps = new Set((x.deps ?? []).map((d) => `${d.e}/${d.f}/${d.k}`));
     // Only an undo's or a revoke's blocks, as §3.5 says: an undo's scope spans are write-backs a
     // later write may stop, a revoke's its own items'; other items' scopes are #1131's question,
-    // and a high-impact write's entries #1146's.
+    // and a high-impact write's entries #1146's. Defensive for the scopes: any other item's scope
+    // ends on its dep items' own ends, so the classification finds nothing there either way, and
+    // no reachable history tells the filter's absence apart.
     const kind = originRecord(x.origin)?.kind;
     if (kind !== "undo" && kind !== "revoke") continue;
     let from: { event: number; target: string; k: number }[];
@@ -616,15 +618,17 @@ async function removalEntriesResting(
       const fs = x.fields ?? [];
       const on: (FieldId | "any")[] =
         fs.length === 0 || fs.includes("existence") ? ["any"] : (fs as FieldId[]);
-      // Own ends by the unit's fields (or existence), as `scopeCutters` takes them.
-      const own = itemEnds(
-        (y) =>
-          deps.has(`${y.event}/${y.target}/${y.k}`) &&
-          (on.includes("any") || y.target === "existence" || on.includes(y.target as FieldId)),
+      // Field by field, as `scopeCutters`: an end is a field's own when a dep item on that field (or
+      // on existence) ends there; otherwise the givers on that field stopped its write-back.
+      const ownOn = (f: FieldId | "any") =>
+        itemEnds(
+          (y) =>
+            deps.has(`${y.event}/${y.target}/${y.k}`) &&
+            (f === "any" || y.target === "existence" || y.target === f),
+        );
+      from = endsOf(b.spans ?? []).flatMap((p) =>
+        on.flatMap((f) => (ownOn(f).has(p) ? [] : state.givers(p as BizPoint, f, at))),
       );
-      from = endsOf(b.spans ?? [])
-        .filter((p) => !own.has(p))
-        .flatMap((p) => on.flatMap((f) => state.givers(p as BizPoint, f, at)));
     } else {
       if (b.kind !== "overwritten_segment" || b.valid === undefined) continue;
       if (b.field === undefined || b.field === "existence") continue;
