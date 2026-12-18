@@ -558,6 +558,10 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 | `SAVESLOT_RATE_LIMIT` | 按租户限流：每个租户每分钟最多的请求数，正整数；设为 0 与不设都是关 | 不设：关（自部署默认关，[`02-architecture.md`](02-architecture.md) §9） |
 | `SAVESLOT_RATE_BURST` | 限流的突发容量：一个租户一次最多连着发多少个请求，正整数；限流关着时不起作用 | 等于 `SAVESLOT_RATE_LIMIT` |
 | `SAVESLOT_TENANT_REQUESTS_MAX` | 一个进程里一个租户在途的使用至多多少个，正整数；超过的请求当场回 429 `rate_limited`（`busy`）（[`02-architecture.md`](02-architecture.md) §5「限流与配额」）。不论限流开没开，始终开着 | 16 |
+| `SAVESLOT_ACTIVITY_WAITERS_PER_CONNECTION` | 一个进程里一个连接实例等待中的 `activity` 长轮询至多多少个，正整数，不大于 `SAVESLOT_ACTIVITY_WAITERS_MAX` 减去 `SAVESLOT_ACTIVITY_WAITERS_PER_USER`（三者的组合违反这一条或下一行的关系，启动时按取值不合规拒绝）；超过的当场回 429 `rate_limited`（`busy`）（[`05-surfaces.md`](05-surfaces.md) 第 14 节） | 2 |
+| `SAVESLOT_ACTIVITY_WAITERS_PER_USER` | 一个进程里用户的各个会话合起来等待中的 `activity` 长轮询至多多少个，正整数，小于 `SAVESLOT_ACTIVITY_WAITERS_MAX`；租户剩下的名额是连接实例合起来能占的全部 | 4 |
+| `SAVESLOT_ACTIVITY_RECHECK_SECONDS` | 等待中的 `activity` 长轮询每隔多少秒复查一次别的进程里的提交，不小于 0 的整秒数（别的值启动时按取值不合规拒绝）；0 关掉复查，用于只跑一个进程的部署（[`05-surfaces.md`](05-surfaces.md) 第 14 节） | 2 |
+| `SAVESLOT_ACTIVITY_WAITERS_MAX` | 一个进程里一个租户等待中的 `activity` 长轮询至多多少个，正整数；超过的当场回 429 `rate_limited`（`busy`）。不计入 `SAVESLOT_TENANT_REQUESTS_MAX` | 8 |
 | `SAVESLOT_IDENTITY_ISSUER` | 外部登录：签发身份声明与退出令牌的平台，两者的 `iss` 须与它相同（`aud` 须是 `SAVESLOT_PUBLIC_URL`）；身份声明必须带 `sid`，两者的核法见 [`02-architecture.md`](02-architecture.md) §12；平台的退出通知发到 `/oauth/identity/logout`（[`05-surfaces.md`](05-surfaces.md) 第 15 节「退出登录」），查发起登录的客户端问 `/oauth/identity/client`（同节「发起登录的客户端」）。三个 `SAVESLOT_IDENTITY_*` 要么全设、要么全不设（只有空白的值算没设）：全设时身份提供者是外部登录，全不设时是内置本地账户（[`02-architecture.md`](02-architecture.md) §12「身份提供者」）；只设了一部分按写法不对处理，报错写明缺了哪几个。自部署不用设 | 不设：内置本地账户 |
 | `SAVESLOT_IDENTITY_LOGIN_URL` | 外部登录：平台的登录地址，浏览器登录时被送到这里，带 `state`，需要重新登录或点"换一个账户登录"时另带 `prompt=login`，授权请求带有合规的 `login_hint` 时一并带去（[`05-surfaces.md`](05-surfaces.md) 第 15 节「`prompt` 与 `login_hint`」）。必须是 `https://`；只有主机是回环地址时才收 `http://` | 不设 |
 | `SAVESLOT_IDENTITY_KEYS_FILE` | 外部登录：平台的公钥文件，JWK Set（`{"keys": [...]}`），每把是带 `kid` 的 Ed25519 公钥。与 `SAVESLOT_HANDLE_KEY_FILE` 一样核对：跟随符号链接之后是普通文件，本进程读得到，"其他人"（other）没有任何权限位，不核对属主，组可读也可以；不是这样就拒绝启动；文件里有私钥（`d`）时也拒绝启动，报错写明原因：平台的签名私钥只该在平台上。要换公钥，就换掉这个文件再重启 | 不设 |
