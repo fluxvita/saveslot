@@ -545,10 +545,10 @@ export const TEXTS = {
   itemVersionNow: s("the item's version now:"),
   resolveArgs: s("give the item and the decision: saveslot pending resolve <pi_…> <decision>"),
   decisionNotYet: s(
-    "that decision is not in this version: confirm and reject (a change awaiting confirmation), keep_effective, take_candidate and take_previous (a conflict), keep and revoke (a flagged record); a deletion is cancelled with saveslot deletion cancel",
+    "that decision is not in this version: confirm and reject (a change awaiting confirmation, a schema change), keep_effective, take_candidate and take_previous (a conflict), keep and revoke (a flagged record); a deletion is cancelled with saveslot deletion cancel",
   ),
   itemTypeNotYet: s(
-    "this kind of item is not resolved by pending resolve in this version (a schema change comes later; a deletion is cancelled with saveslot deletion cancel)",
+    "this kind of item is not resolved by pending resolve in this version (a deletion is cancelled with saveslot deletion cancel)",
   ),
   /** A decision this version takes, given for an item of another kind: the ones that fit it. */
   decisionNotFor: (kind: string, decisions: readonly string[]) =>
