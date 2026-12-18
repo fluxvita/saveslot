@@ -18,6 +18,14 @@
       "source": "./src/blocks/chart-theme.ts",
       "types": "./dist/types/blocks/chart-theme.d.ts"
     },
+    "./icons": {
+      "source": "./src/icons.tsx",
+      "types": "./dist/types/icons.d.ts"
+    },
+    "./layout-patch": {
+      "source": "./src/layout-patch.ts",
+      "types": "./dist/types/layout-patch.d.ts"
+    },
     "./styles.css": "./src/styles.css"
   },
   "engines": {
@@ -33,6 +41,9 @@
   "devDependencies": {
     "@fluxvita/saveslot-artifact": "workspace:*",
     "@types/react": "19.3.3",
-    "react": "19.3.1"
+    "@types/react-dom": "19.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "vite": "8.3.8"
   }
 }

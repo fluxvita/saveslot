@@ -3,7 +3,10 @@
 // properties and emit events; they fetch nothing, hold no credential, have no router and touch no
 // storage. Their texts and value formatting are in ./i18n.ts.
 
+export { ArtifactView } from "./artifact-view.tsx";
 export { ArtifactBlocks } from "./blocks/ArtifactBlocks.tsx";
 export { buildEChartsTheme, type ThemeMode } from "./blocks/chart-theme.ts";
 export { isParamDecl } from "./blocks/spec-guards.ts";
 export { getStrings, type UiStrings, type ViewerLocale } from "./i18n.ts";
+export { LayoutEditor, type LayoutUpdate } from "./layout-editor.tsx";
+export { currentParams, Freshness, ParamsBar, paramsShown } from "./params.tsx";

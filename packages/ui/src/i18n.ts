@@ -105,6 +105,34 @@ export interface UiStrings {
     possiblyAffected: (n: number) => string;
     partiallyDeleted: string;
   };
+  cancel: string;
+  save: string;
+  saving: string;
+  dataAsOf: (time: string) => string;
+  unchangedBadge: string;
+  refreshNow: string;
+  paramsAria: string;
+  customRange: string;
+  applyRange: string;
+  rangeInvalidOrder: string;
+  rangeTooLong: (maxDays: number) => string;
+  layoutHint: string;
+  specTitleLabel: string;
+  specDescLabel: string;
+  blocksOrderHeading: string;
+  blockWidthLabel: string;
+  blockTitleLabel: string;
+  blockNoteLabel: string;
+  blockHide: string;
+  blockShow: string;
+  blockHiddenTag: string;
+  moveUp: string;
+  moveDown: string;
+  widthLabels: Record<"full" | "two_thirds" | "half" | "third", string>;
+  changeNoteLabel: string;
+  changeNotePlaceholder: string;
+  noLayoutChanges: string;
+  reloadLatest: string;
 }
 
 const STRINGS: Record<ViewerLocale, UiStrings> = {
@@ -164,6 +192,39 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
       possiblyAffected: (n) => `${n} 可能受影响`,
       partiallyDeleted: "部分已删除",
     },
+    cancel: "取消",
+    save: "保存布局",
+    saving: "保存中…",
+    dataAsOf: (time) => `数据截至 ${time}`,
+    unchangedBadge: "已是最新",
+    refreshNow: "立即刷新",
+    paramsAria: "页面筛选参数",
+    customRange: "自定义日期",
+    applyRange: "应用",
+    rangeInvalidOrder: "开始日期不能晚于结束日期",
+    rangeTooLong: (maxDays) => `日期跨度不能超过 ${maxDays} 天`,
+    layoutHint: "这里只调整标题、顺序、卡片宽度与显隐；查询与参数由你的 Agent 负责修改。",
+    specTitleLabel: "页面标题",
+    specDescLabel: "页面说明（可选）",
+    blocksOrderHeading: "区块顺序与展示",
+    blockWidthLabel: "宽度",
+    blockTitleLabel: "区块标题",
+    blockNoteLabel: "底部备注",
+    blockHide: "隐藏",
+    blockShow: "显示",
+    blockHiddenTag: "已隐藏",
+    moveUp: "上移",
+    moveDown: "下移",
+    widthLabels: {
+      full: "整行 (12/12)",
+      two_thirds: "三分之二 (8/12)",
+      half: "半宽 (6/12)",
+      third: "三分之一 (4/12)",
+    },
+    changeNoteLabel: "修改说明（可选）",
+    changeNotePlaceholder: "例如：调整指标卡片顺序",
+    noLayoutChanges: "当前没有改动",
+    reloadLatest: "加载最新版",
   },
   en: {
     loading: "Loading…",
@@ -220,6 +281,40 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
       possiblyAffected: (n) => `${n} possibly affected`,
       partiallyDeleted: "partly deleted",
     },
+    cancel: "Cancel",
+    save: "Save layout",
+    saving: "Saving…",
+    dataAsOf: (time) => `Data as of ${time}`,
+    unchangedBadge: "Up to date",
+    refreshNow: "Refresh",
+    paramsAria: "Artifact parameters",
+    customRange: "Custom range",
+    applyRange: "Apply",
+    rangeInvalidOrder: "Start date must be on or before end date",
+    rangeTooLong: (maxDays) => `Range cannot exceed ${maxDays} days`,
+    layoutHint:
+      "Only display settings (titles, block order, widths, visibility) can be changed here. Queries and parameters are edited by your agent.",
+    specTitleLabel: "Page title",
+    specDescLabel: "Description (optional)",
+    blocksOrderHeading: "Blocks & layout",
+    blockWidthLabel: "Width",
+    blockTitleLabel: "Block title",
+    blockNoteLabel: "Note",
+    blockHide: "Hide",
+    blockShow: "Show",
+    blockHiddenTag: "Hidden",
+    moveUp: "Up",
+    moveDown: "Down",
+    widthLabels: {
+      full: "Full (12/12)",
+      two_thirds: "Two-thirds (8/12)",
+      half: "Half (6/12)",
+      third: "Third (4/12)",
+    },
+    changeNoteLabel: "Revision note (optional)",
+    changeNotePlaceholder: "e.g. Reordered KPI cards",
+    noLayoutChanges: "No changes to save",
+    reloadLatest: "Reload latest",
   },
 };
 
