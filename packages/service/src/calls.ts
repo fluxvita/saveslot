@@ -78,6 +78,9 @@ export const OPERATIONS = {
   // Changes which schema changes take effect without a confirmation: the user's (06-cli §8.3).
   "policy.set": { scope: "user_session" },
   "reads.list": { scope: "user_session", paged: true },
+  // The operation feed and the tables changed after a position (04-contract section 10): its
+  // positions are its own, unsigned, not a cursor; no read record is written for it (K10).
+  activity: { scope: "saveslot.read" },
   "log.verify": { scope: "user_session" },
   "log.end": { scope: "user_session" },
   // Streams NDJSON, not a JSON result: `runExport`, not `runOperation`.

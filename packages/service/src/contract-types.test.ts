@@ -57,7 +57,10 @@ const fits = <B>(_: B) => true;
 const as = <A>() => undefined as unknown as A;
 
 export const checks = [
-  fits<C.CatalogResult>(as<Mutable<Out<typeof catalog>>>()),
+  // The list level's `caller` is the service's (operations.ts `catalogCaller`), not the kernel's.
+  fits<Omit<C.CatalogList, "caller"> | C.CatalogTables | C.CatalogSchema>(
+    as<Mutable<Out<typeof catalog>>>(),
+  ),
   fits<C.SchemaDraftResult>(as<Mutable<Out<typeof schemaDraft>>>()),
   fits<C.ReadsListResult>(as<Mutable<Out<typeof readsList>>>()),
   fits<C.LogVerifyResult>(as<Mutable<Out<typeof logVerify>>>()),

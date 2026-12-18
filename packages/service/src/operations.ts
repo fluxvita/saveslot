@@ -4,6 +4,7 @@
 // by ID.
 
 import {
+  activity,
   type CallEffect,
   type ConnectionRecord,
   catalog,
@@ -42,6 +43,8 @@ import {
   sources,
   sql,
   sqlStateOf,
+  type TenantStore,
+  type Visibility,
   write,
 } from "@fluxvita/saveslot-kernel";
 import {
@@ -209,8 +212,65 @@ async function withNotices(
   };
 }
 
+/** The moment each principal last called `activity` (02-architecture §8 `activity_last_seen`). */
+async function activitySeenOf(store: TenantStore): Promise<Map<string, string>> {
+  const r = await store.read((tx) =>
+    tx.query<{ actor: string; at: string }>("SELECT actor, at FROM activity_last_seen"),
+  );
+  return new Map(r.rows.map((x) => [x.actor, x.at]));
+}
+
+/**
+ * Who the caller is, at `catalog`'s list level (04-contract section 10 `catalog`, types
+ * `CatalogList.caller`): its principal ID and kind, a connection's name, its scopes, and its range
+ * (all, or the IDs of the slots in it that exist and are not frozen).
+ */
+async function catalogCaller(
+  store: TenantStore,
+  ctx: { readonly actor: string; readonly visibility: Visibility },
+  scopes: readonly string[],
+) {
+  const user = ctx.actor.startsWith("u_");
+  const { name, live } = await store.read(async (tx) => ({
+    name: user
+      ? undefined
+      : (
+          await tx.query<{ name: string | null }>("SELECT name FROM principals WHERE id = $1", [
+            ctx.actor,
+          ])
+        ).rows[0]?.name,
+    live: (
+      await tx.query<{ id: string }>("SELECT id FROM slots WHERE frozen_by IS NULL ORDER BY id")
+    ).rows.map((x) => x.id),
+  }));
+  const listed =
+    ctx.visibility.kind === "scoped"
+      ? new Set(ctx.visibility.slots.map((x) => x.slot as string))
+      : undefined;
+  return {
+    actor: ctx.actor,
+    kind: user ? ("user" as const) : ("connection" as const),
+    ...(typeof name === "string" ? { name } : {}),
+    scopes: [...scopes],
+    slots: listed === undefined ? ("all" as const) : live.filter((id) => listed.has(id)),
+  };
+}
+
+/** `last_activity_at` of connection `id`, when it has called activity. */
+const seenAt = (
+  lastSeen: ReadonlyMap<string, string> | undefined,
+  id: string,
+): { last_activity_at: string } | Record<string, never> => {
+  const at = lastSeen?.get(id);
+  return at === undefined ? {} : { last_activity_at: at };
+};
+
 /** A connection as the contract gives it (04-contract-types §8.1 `Connection`). */
-export function connectionOut(c: ConnectionRecord, names: Map<string, string>) {
+export function connectionOut(
+  c: ConnectionRecord,
+  names: Map<string, string>,
+  lastSeen?: ReadonlyMap<string, string>,
+) {
   return {
     id: c.id,
     name: c.name,
@@ -229,6 +289,8 @@ export function connectionOut(c: ConnectionRecord, names: Map<string, string>) {
     ...(c.client !== undefined ? { client: c.client } : {}),
     created_at: c.created_at,
     ...(c.state !== "active" ? { state: c.state } : {}),
+    // The moment it last called activity; not given when it never has (04-contract §17).
+    ...seenAt(lastSeen, c.id),
     ...(c.revoked_at !== undefined ? { revoked_at: c.revoked_at } : {}),
   };
 }
@@ -761,13 +823,18 @@ export async function runOperation(o: {
   try {
     const result = await (async (): Promise<unknown> => {
       switch (o.operation) {
-        case "catalog":
-          return catalog(store, ctx, params, fit, {
+        case "catalog": {
+          const r = await catalog(store, ctx, params, fit, {
             ...(o.tenant.linked !== undefined ? { linked: o.tenant.linked } : {}),
             // Its linked tables marked unavailable, catalog answered all the same; a provider at
             // fault (its key refused, an answer not of its shape, a throw) is logged as at a read.
             onLinkedProblem: (problem) => o.warn("linked_catalog", { linked_problem: problem }),
           });
+          // The list level says who the caller is (04-contract section 10 `catalog`).
+          return (r as { level?: unknown }).level === "list"
+            ? { ...r, caller: await catalogCaller(store, ctx, o.call.scopes) }
+            : r;
+        }
         case "query":
           return query(
             store,
@@ -901,6 +968,8 @@ export async function runOperation(o: {
         }
         case "reads.list":
           return readsList(store, ctx, params);
+        case "activity":
+          return activity(store, ctx, params);
         case "log.verify":
           keysOnly(params, []);
           return logVerify(store, ctx);
@@ -913,7 +982,11 @@ export async function runOperation(o: {
         case "connections.list": {
           const r = await listConnections(store, ctx, params as never);
           const names = (await slotNames(o.tenant)).name;
-          return { ...r, connections: r.connections.map((c) => connectionOut(c, names)) };
+          const lastSeen = await activitySeenOf(store);
+          return {
+            ...r,
+            connections: r.connections.map((c) => connectionOut(c, names, lastSeen)),
+          };
         }
         case "connections.issue": {
           keysOnly(params, ["name", "scopes", "slots"]);
