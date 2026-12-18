@@ -20,6 +20,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { scratchAnchorStore } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { stepGivesTheSame } from "./testing/activity-step.fixture.ts";
 import { testBackend } from "./testing/test-backend.fixture.ts";
 
 const T = 120_000;
@@ -589,6 +590,35 @@ describe("activity: what the review asked for", () => {
         code: "not_found",
         reason: "slot",
       });
+    },
+    T,
+  );
+});
+
+describe("activity: the step from format 7", () => {
+  it(
+    "fills table_activity and principals.scope_seq from the log as apply kept them: a range change, a whole slot frozen, cancelled and frozen again, a slot removed",
+    async () => {
+      // The range changes this file made: each principal's scope_seq is its latest one.
+      const changes = await s.read((tx) =>
+        tx.query<{ id: string; seq: string }>(
+          `SELECT c.body::jsonb ->> 'principal' AS id, max(e.seq)::text AS seq
+             FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'principal'
+            WHERE e.type = 'principal.scope_changed' GROUP BY 1`,
+        ),
+      );
+      expect(changes.rows.length).toBeGreaterThan(0);
+      const live = await s.read((tx) =>
+        tx.query<{ id: string; seq: string | null }>(
+          "SELECT id, scope_seq::text AS seq FROM principals WHERE scope_seq IS NOT NULL ORDER BY id",
+        ),
+      );
+      expect(live.rows).toEqual(
+        changes.rows
+          .map((r) => ({ id: r.id, seq: r.seq }))
+          .sort((a, b) => a.id.localeCompare(b.id)),
+      );
+      await stepGivesTheSame(s);
     },
     T,
   );

@@ -30,6 +30,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { lastOpOf, stepGivesTheSame } from "./testing/activity-step.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
@@ -302,8 +303,14 @@ describe("a deletion cancelled", () => {
       const receipt = await deleteWords("no, lunch was 35");
       expect(await amounts()).toEqual(["45"]);
       expect(await registryState(receipt.deletion.id)).toBe("pending");
+      // The confirmation by sources touches the table its results land in (table_activity).
+      const { table } = await idsOf("lunches");
+      expect(await lastOpOf(s.store, table)).toBe(await tail());
       const out = await cancel(receipt.deletion.id);
       const seq = await tail();
+      // So does its cancellation; the step from format 7 fills both from the log alike.
+      expect(await lastOpOf(s.store, table)).toBe(seq);
+      await stepGivesTheSame(s.store);
       expect(out).toMatchObject({
         id: receipt.deletion.id,
         type: "deletion",

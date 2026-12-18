@@ -1,6 +1,6 @@
 // The latest operation on each table, `table_activity` (02-architecture §8 «The current state», from
 // storage format 8): set by `apply` as operations touch tables, and filled by the step from format 7
-// from the log the same way (kernel apply/table-activity.ts, upgrade/format-8-activity.ts).
+// from the log the same way (kernel store/table-activity.ts, upgrade/format-8-activity.ts).
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,6 +9,7 @@ import {
   createOpsContext,
   createTenant,
   removeSlot,
+  resolve,
   schemaDraft,
   type TenantStore,
   write,
@@ -104,7 +105,8 @@ const tableIds = async (s: TenantStore): Promise<Record<string, string>> =>
     Object.fromEntries(
       (
         await tx.query<{ table_id: string; name: string }>(
-          "SELECT table_id, structure::jsonb ->> 'name' AS name FROM catalog",
+          `SELECT table_id, structure::jsonb ->> 'name' AS name FROM catalog c
+            WHERE sv = (SELECT max(sv) FROM catalog x WHERE x.slot_id = c.slot_id)`,
         )
       ).rows.map((r) => [r.name, r.table_id]),
     ),
@@ -174,14 +176,36 @@ describe("table_activity", () => {
             },
           ],
         },
-      })) as { status?: string };
-      expect(changed).toBeDefined();
+      })) as { outcome?: string };
+      expect(changed.outcome).toBe("applied");
       const afterSwitch = Object.fromEntries((await rowsOf(s)).map((r) => [r.table_id, r.last_op]));
       const newIds = await tableIds(s);
-      if (newIds["tags"] !== undefined) {
-        expect(afterSwitch[newIds["tags"] as string]).toBeGreaterThan(n.seq);
-        expect(afterSwitch[ids["notes"] as string]).toBe(n.seq);
-      }
+      expect(newIds["tags"]).toBeDefined();
+      expect(afterSwitch[newIds["tags"] as string]).toBeGreaterThan(n.seq);
+      expect(afterSwitch[ids["notes"] as string]).toBe(n.seq);
+      expect(afterSwitch[ids["expenses"] as string]).toBe(w.seq);
+
+      // A schema change dropping a table: its row goes; the tables kept keep theirs.
+      const dropped = (await schemaDraft(s, ctx(), {
+        document: {
+          slot: "ledger",
+          timezone: "Asia/Shanghai",
+          base_version: 2,
+          drop_tables: ["notes"],
+          tables: [],
+        },
+      })) as { outcome: string; item: { id: string; item_ver: string } };
+      expect(dropped.outcome).toBe("pending");
+      await resolve(s, ctx(), {
+        id: dropped.item.id,
+        decision: "confirm",
+        item_ver: dropped.item.item_ver,
+      } as never);
+      expect((await tableIds(s))["notes"]).toBeUndefined();
+      const afterDrop = Object.fromEntries((await rowsOf(s)).map((r) => [r.table_id, r.last_op]));
+      expect(afterDrop[ids["notes"] as string]).toBeUndefined();
+      expect(afterDrop[ids["expenses"] as string]).toBe(w.seq);
+      expect(afterDrop[newIds["tags"] as string]).toBe(afterSwitch[newIds["tags"] as string]);
       // An empty slot made and removed: its rows go with it.
       await schemaDraft(s, ctx(), {
         document: { ...structuredClone(LEDGER), slot: "spare", tables: [LEDGER.tables[2]] },
