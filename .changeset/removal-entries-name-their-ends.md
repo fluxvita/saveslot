@@ -11,4 +11,6 @@ The same held for an awaiting undo's range (`scope_valid`) where a later write s
 
 These entries and ranges now record every contribution their ends come from. A deletion also lists those written by earlier versions (0.4.0 to the 0.5.0 release candidates) when it takes away or restates the contribution one of their ends came from, worked out from the log, not from dates that match. An undo's gaps are now listed as one stretch where adjacent pieces are, as its values are.
 
-Deletions already carried out are not undone: dates they left in these entries stay in the log. An open item whose entries are judged again after the upgrade may be refreshed once, as its entries now carry more sources.
+Deletions already carried out are not undone: dates they left in these entries stay in the log.
+
+After the upgrade, an open revoke or undo awaiting confirmation may be refreshed once, the next time it is judged again (a write to its row): its entries now name more sources, and an undo's gaps are merged. Every open revoke of another principal's values is refreshed this way, since its entries now name the revoke at its range's ends; an undo whose stretches nothing cut is not. A confirmation obtained before that refresh, the confirmation page included, is answered with `confirmation_mismatch`: look at the item again and confirm it.

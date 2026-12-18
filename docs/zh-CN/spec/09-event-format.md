@@ -1314,7 +1314,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | 抹掉变化点（高影响 ①）、跨空洞填值 | `{"kind": "overwritten_segment", "field": …, "valid": {…}, "value": …, "op": <写下这一段的操作号>, "deps": […]}` |
 | 撤销仍被引用的行（高影响 ②） | `{"kind": "referencing_row", "table": …, "row": …, "field": …}`；引用方在状态类表上时写 `entity` 代替 `row` |
 | `undo` 带 `include_later`（高影响 ④） | `{"kind": "reverted_write", "op": <操作号>, "deps": […]}` |
-| 撤回、撤销的待确认事项，写入时策略的 `undo_revoke_others` 为 `user_confirms`、发起者是连接实例（不论成因）：确认之后会被去掉的段 | `{"kind": "overwritten_segment", …}`，与这个事项其余成因的条目（`reverted_write`、`referencing_row`）并列。撤销：撤销范围内此刻生效的各段，状态类表上 `valid` 只取撤销区间里的。撤回第 n 次写入：n 此刻仍然生效的段；n 是一次回掉时，是它写回、此刻仍生效的带值的项（只做登记的不列）；n 是撤销时，是它此刻撤着、确认之后会重新有值的部分，写带 `gap` 的段、`op` 是 n：状态类表上逐段，事件类表与无时间表上整行一条（见下） |
+| 撤回、撤销的待确认事项，写入时策略的 `undo_revoke_others` 为 `user_confirms`、发起者是连接实例（不论成因）：确认之后会被去掉的段 | `{"kind": "overwritten_segment", …}`，与这个事项其余成因的条目（`reverted_write`、`referencing_row`）并列。撤销：撤销范围内此刻生效的各段，状态类表上 `valid` 只取撤销区间里的。撤回第 n 次写入：n 此刻仍然生效的段；n 是一次回掉时，是它写回、此刻仍生效的带值的项（只做登记的不列）；n 是撤销时，是它此刻撤着、确认之后会重新有值的部分，写带 `gap` 的段、`op` 是 n：状态类表上每个字段一段，同一次撤销留下的、首尾相接的无值段合成一段（0.5.0 之前写下的是在任何项的端点处逐段切开的，删除怎么列它们见 §3.5），事件类表与无时间表上整行一条（见下） |
 | `conflict`：`take_previous` 会回掉的写入 | `{"kind": "reverted_write", "op": <操作号>, "deps": […]}` |
 | `conflict`：候选若生效会属高影响时，它会覆盖的段 | `{"kind": "overwritten_segment", …}`。只在把这个候选的各项放到当前状态之上生效会抹掉当前的变化点时列（与写入判高影响 ① 同一个判法，逐个候选判；只有状态类表有变化点）；`deps` 另含该候选的那几项，读的一方据此分出是哪个候选的 |
 

@@ -152,7 +152,7 @@ afterEach(() => {
  * and the item's refresh gives those entries. With `old`, entries are written as releases before
  * 0.5.0 wrote them.
  */
-async function history(remover: "revoke" | "undo", old: boolean, after = false) {
+async function history(remover: "revoke" | "undo", old: boolean, after = false, cutting = true) {
   const a = await w(
     A,
     [{ intent: "insert", table: "plans", valid_from: "2026-09-01", set: { title: "aval" } }],
@@ -202,7 +202,7 @@ async function history(remover: "revoke" | "undo", old: boolean, after = false) 
       ],
       "C for five days",
     );
-  const c = after ? undefined : await cut(x.ops[0].ver);
+  const c = after || !cutting ? undefined : await cut(x.ops[0].ver);
   const ver = c?.ops[0].ver ?? x.ops[0].ver;
   removalOwnDepsOnlyForTests(old);
   try {
@@ -556,6 +556,56 @@ for (const old of [false, true])
       expect(scope.length).toBeGreaterThan(0);
       const del = await deleteAndListed("a note from the twentieth");
       expect(del.positions.filter((p) => scope.includes(p))).toEqual([]);
+    },
+    T,
+  );
+
+/** The `item.refreshed` events after `seq`, by cause. */
+const refreshedAfter = (seq: number) =>
+  s.store.read(async (tx) =>
+    (
+      await tx.query(
+        `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
+         WHERE e.type = 'item.refreshed' AND e.seq > $1`,
+        [seq],
+      )
+    ).rows.map((x: Any) => JSON.parse(x["body"]).cause as string),
+  );
+
+for (const remover of ["revoke", "undo"] as const)
+  it(
+    `an earlier version's ${remover} item, no stretch of it cut, judged again on this version: ${remover === "undo" ? "its entries are the same and it is not refreshed" : "its entries now name the revoke at the range's ends, and it is refreshed once"}`,
+    async () => {
+      await history(remover, true, false, false);
+      const entity = await entityNow();
+      const before = await s.store.read(async (tx) =>
+        Number(((await tx.query("SELECT max(seq) AS m FROM log_events")).rows[0] as Any)["m"]),
+      );
+      const ver = await s.store.read(
+        async (tx) =>
+          (
+            await tx.query(
+              "SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq WHERE e.type = 'write.base' AND c.path = 'target' ORDER BY c.seq DESC LIMIT 1",
+            )
+          ).rows.map((x: Any) => JSON.parse(x["body"]).ver)[0],
+      );
+      // A write on the row away from the item's range: the item is judged again.
+      await w(
+        C,
+        [
+          {
+            intent: "update",
+            table: "plans",
+            entity,
+            ver,
+            valid_from: "2026-09-12",
+            valid_to: "2026-09-14",
+            set: { title: "yval" },
+          },
+        ],
+        "C in mid september",
+      );
+      expect(await refreshedAfter(before)).toEqual(remover === "undo" ? [] : ["entries_changed"]);
     },
     T,
   );
