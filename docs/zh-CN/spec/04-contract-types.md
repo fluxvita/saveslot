@@ -2179,6 +2179,7 @@ interface Connection {
   slots?: Array<{ slot: SlotName; slot_id: SlotId }>;   // slot 范围；不给 = 全部。给了而为空数组 = 范围里的 slot 都已移除，或恢复备份补回的范围为空（09 §5.3），看不到任何 slot（不是全部）
   via: "token" | "oauth";        // 本地令牌 / 静态令牌，或一次 OAuth 授权
   client?: string;               // via: oauth 时的客户端标识
+  issued_via?: "recent_login";   // 工作台会话凭最近登录、不经确认页签出的（13-web-viewer/04-reverification §2.1）；别的情形不给
   created_at: Instant;
   last_used_at?: Instant;        // 第一版不给（08-open-questions「连接实例的最近使用时刻」）
   /** 与 Actor.state 一致：已吊销（revoked）或因导入而停用（disabled）时给；有效时不给。 */

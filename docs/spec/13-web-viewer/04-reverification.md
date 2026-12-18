@@ -40,9 +40,17 @@ Sharing an Artifact with named people, claiming when there is no verified email 
 
 ### 2.1 A console session issues a connection: a recent login
 
-Connecting a new Agent is a daily operation in the deployer's front end, and going to the confirmation page every time is too heavy. So when a console session issues a connection, no pending confirmation is recorded; what is looked at is **a recent login**: the identity assertion this session came from carries the login instant (`auth_time`, the instant the person finished signing in on the platform, [`../02-architecture.md`](../02-architecture.md) §12), and at issuance it is no more than `SAVESLOT_RECENT_LOGIN_SECONDS` before the server's now (600 seconds by default, [`../06-cli.md`](../06-cli.md) 4.1). When that holds, it runs as a user session does, and the new token is in the `/v1` response; when the assertion has no `auth_time`, or it is older than that, it is like the other rows of the same table: a pending confirmation is recorded and `reverification_required` is answered.
+Connecting a new Agent is a daily operation in the deployer's front end, and going to the confirmation page every time is too heavy. So when a console session issues a connection and every condition below holds, no pending confirmation is recorded: it runs as a user session does, and the new token is in the `/v1` response:
 
-**The cost**: when a console session is stolen or the front end is injected, in the time after the person signed in it can connect a new Agent, with the scope and slot range it chooses, and the new token passes through the front end's script. The length can be tuned; set to 0, issuing from a console session also always goes through confirmation.
+- **A recent login**: the identity assertion this session came from carries the login instant `auth_time`, and at issuance it is no more than `SAVESLOT_RECENT_LOGIN_SECONDS` before the server's now (600 seconds by default, [`../06-cli.md`](../06-cli.md) 4.1). `auth_time` is the instant of the person's **last interactive authentication** in this platform session; a refresh, a silent sign-in or an upstream single sign-on that passes on its own does not move it ([`../02-architecture.md`](../02-architecture.md) §12 "The identity assertion"; the deployer must issue it that way).
+- **The scope is within the default**: the requested scope is a subset of the default of `connections.issue` (`saveslot.read`, `saveslot.write`, `saveslot.schema`); it holds neither `saveslot.delete` nor `saveslot.artifact`.
+- **The slot range lists slots**; it is not "all slots".
+
+When any of them fails (the assertion has no `auth_time`, the time is over, a larger scope or all slots is asked for), it is like the other rows of the table: a pending confirmation is recorded and `reverification_required` is answered. So issuing a new, wider connection needs confirmation just as widening an existing one does; the shortcut does not get round it. Set to 0, issuing from a console session always goes through confirmation.
+
+A connection issued this way records how it was issued (`recent_login`), and the list of connections marks it (`issued_via` of `Connection`, [`../04-contract-types.md`](../04-contract-types.md) §8); it is recorded in the control database (§7).
+
+**The cost**: when a console session is stolen or the front end is injected, in the time after the person's last interactive sign-in it can connect a new Agent with read, write, schema and the listed slots, and the new token passes through the front end's script. That connection **is long-lived, and signing out does not void it**: a connection does not end with a login ([`../02-architecture.md`](../02-architecture.md) §12 "Signing out"), and only revoking it stops it.
 
 ## 3. Pending confirmations
 
@@ -229,6 +237,7 @@ In server mode, in the control database's set of remote authorization ([`../02-a
 |---|---|
 | `pending_operations` | The items of §3.2; the execution result is not stored |
 | `confirmation_downloads` | The hash of an export download handle → the operation ID, that login, the expiry instant; deleted once used |
+| `recent_login_issues` | The connections a console session issued on a recent login: the tenant, the connection ID, the console authorization that issued it, and when (§2.1) |
 
 The confirmation page's form token follows the confirmation page for the user in person, and is not stored. The parameters may hold user content (a connection name, a slot name): it is stored only until the item is deleted, and is not written into the service log or the call record.
 

@@ -40,9 +40,17 @@
 
 ### 2.1 工作台会话签发连接实例：最近登录过
 
-部署方的前端里接一个新 Agent 是日常操作，每次都去确认页太重。所以工作台会话签发连接实例时不记下待确认的操作，而是看**最近登录过**：这个会话所来自的身份声明带登录时刻（`auth_time`，人在平台上完成登录的时刻，[`../02-architecture.md`](../02-architecture.md) §12），签发时它距服务端的现在不超过 `SAVESLOT_RECENT_LOGIN_SECONDS`（缺省 600 秒，[`../06-cli.md`](../06-cli.md) 4.1）。满足就照用户会话执行，新令牌在 `/v1` 的响应里；声明不带 `auth_time`、或已超过时，同表里其余各行，记下待确认的操作、答 `reverification_required`。
+部署方的前端里接一个新 Agent 是日常操作，每次都去确认页太重。所以工作台会话签发连接实例时，满足下面全部条件就不记下待确认的操作，照用户会话执行，新令牌在 `/v1` 的响应里：
 
-**代价**：工作台会话被盗用或前端被注入时，在人登录之后的这段时间内能接上一个新 Agent，拿到它所选的 scope 与 slot 范围，新令牌经过前端的脚本。时长可调；设成 0 时工作台会话签发也一律走确认。
+- **最近登录过**：这个会话所来自的身份声明带登录时刻 `auth_time`，签发时它距服务端的现在不超过 `SAVESLOT_RECENT_LOGIN_SECONDS`（缺省 600 秒，[`../06-cli.md`](../06-cli.md) 4.1）。`auth_time` 是人在这次平台会话里**最后一次交互式认证**的时刻；刷新、静默登录、上游单点登录自动通过都不改变它（[`../02-architecture.md`](../02-architecture.md) §12「身份声明」，部署方要照此签发）。
+- **scope 在缺省之内**：请求的 scope 是 `connections.issue` 缺省的那几项（`saveslot.read`、`saveslot.write`、`saveslot.schema`）的子集；不含 `saveslot.delete`，也不含 `saveslot.artifact`。
+- **slot 范围是列出的 slot**，不是「全部 slot」。
+
+有一条不满足（声明不带 `auth_time`、已超过时长、要更大的 scope 或全部 slot），就同表里其余各行：记下待确认的操作、答 `reverification_required`。所以签一个新的、更宽的连接实例与放宽一个已有的一样要确认，捷径绕不开它。设成 0 时工作台会话签发一律走确认。
+
+这样签出的连接实例记下签发方式（`recent_login`），连接实例列表把它标出来（[`../04-contract-types.md`](../04-contract-types.md) §8 `Connection` 的 `issued_via`）；记在控制面库（§7）。
+
+**代价**：工作台会话被盗用或前端被注入时，在人上次交互式登录之后的这段时间内，能接上一个新 Agent，拿到读、写、schema 与列出的 slot，新令牌经过前端的脚本。这个连接实例**长期有效，退出登录不作废它**：连接实例不随一次登录结束（[`../02-architecture.md`](../02-architecture.md) §12「退出登录」），要吊销才停。
 
 ## 3. 待确认的操作
 
@@ -229,6 +237,7 @@ interface ConfirmationStatus {
 |---|---|
 | `pending_operations` | §3.2 的各项；不存执行结果 |
 | `confirmation_downloads` | 导出下载句柄的哈希 → 操作 ID、那次登录、过期时刻；用过即删 |
+| `recent_login_issues` | 工作台会话凭最近登录签出的连接实例：租户、连接实例 ID、签发它的工作台授权、签发时刻（§2.1） |
 
 确认页的表单令牌照本人确认页，不存。参数里可能有用户内容（连接实例的名字、slot 名）：只存到这一项删掉为止，不写进服务日志与调用记录。
 

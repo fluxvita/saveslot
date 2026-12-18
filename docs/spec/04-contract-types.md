@@ -2176,6 +2176,7 @@ interface Connection {
   slots?: Array<{ slot: SlotName; slot_id: SlotId }>;   // slot scope; not given = all. Given but an empty array = the slots in the scope have all been removed, or a range put back by a restore is empty (09 §5.3), and no slot is visible (not all slots)
   via: "token" | "oauth";        // a local token / static token, or one OAuth authorization
   client?: string;               // the client identifier when via: oauth
+  issued_via?: "recent_login";   // issued by a console session on a recent login, without the confirmation page (13-web-viewer/04-reverification §2.1); not given otherwise
   created_at: Instant;
   last_used_at?: Instant;        // not given in the first version (08-open-questions "The last-used moment of a connection")
   /** Consistent with Actor.state: given when revoked (revoked) or disabled because of an import (disabled); not given when valid. */
