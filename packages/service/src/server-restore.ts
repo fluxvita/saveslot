@@ -16,7 +16,13 @@
 // (a new `tenant.restored`, the restore count raised once more).
 
 import { type RestoreResult, restoreTenant, type StorageBackend } from "@fluxvita/saveslot-kernel";
-import { AppStorageUnavailable, DEFAULT_APP_ROLE, openAppStorageOf } from "./app-storage.ts";
+import {
+  type AppStorageOpened,
+  AppStorageUnavailable,
+  DEFAULT_APP_ROLE,
+  moveToTell,
+  openAppStorageOf,
+} from "./app-storage.ts";
 import { settleArtifactRegister } from "./artifact-settle.ts";
 import type { TenantId } from "./control-plane.ts";
 import type { RevokedOAuth } from "./server-connections.ts";
@@ -67,6 +73,12 @@ export async function restoreTenantFromBackup(o: {
   readonly oauth?: RevokedOAuth;
   /** The application-layer role (06-cli §4.1 `SAVESLOT_APP_ROLE`); `DEFAULT_APP_ROLE` when absent. */
   readonly appRole?: string;
+  /**
+   * The tenant's application-layer storage moved to its role here, or not moved and why
+   * (02-architecture §9 `app_storage_layer`): a move done here is not done again at the next
+   * opening, so this is where it is told.
+   */
+  readonly onAppStorage?: (opened: AppStorageOpened) => void;
 }): Promise<RestoreResult & { readonly artifacts: RestoredArtifacts }> {
   const entry = await o.control.tenant(o.tenant);
   if (entry === undefined) {
@@ -105,6 +117,7 @@ export async function restoreTenantFromBackup(o: {
     const app = await openAppStorageOf(store, { mode: "server", role });
     if (app instanceof AppStorageUnavailable)
       return { ...restored, artifacts: { cameBack: [], redeleted: 0, unsettled: app.reason } };
+    if (moveToTell(app)) o.onAppStorage?.(app);
     const settled = await settleArtifactRegister({
       store,
       register: o.control.artifactRegister,

@@ -96,6 +96,7 @@ import {
   inOrder,
   LOGIN_FORM_PURPOSE,
   LOGOUT_PATH,
+  layerFields,
   normalizeAddress,
   type OAuthDeps,
   type OAuthStore,
@@ -949,19 +950,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           code: typeof code === "string" ? code : e instanceof Error ? e.name : "unknown",
         });
       },
-      onAppStorage: (tenant, app) =>
-        warn("app_storage_layer", {
-          tenant,
-          layers: String(app.layers.layers),
-          ...(app.layers.layers === 1 ? { why: app.layers.why } : {}),
-          ...(app.moved === true ? { moved: "1" } : {}),
-          ...(app.could !== undefined
-            ? {
-                could: String(app.could),
-                ...(app.notMoved !== undefined ? { not_moved: app.notMoved } : {}),
-              }
-            : {}),
-        }),
+      onAppStorage: (tenant, app) => warn("app_storage_layer", layerFields(tenant, app)),
       control,
       backend,
       idleMs: o.idleMs ?? config.tenants.idleSeconds * 1000,

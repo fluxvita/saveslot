@@ -120,6 +120,7 @@ import {
   type AppStorageOpened,
   AppStorageUnavailable,
   DEFAULT_APP_ROLE,
+  layerToTell,
   openAppStorageOf,
 } from "./app-storage.ts";
 import { cleanUpArtifactRequests } from "./artifact-requests.ts";
@@ -1515,11 +1516,7 @@ export class TenantPool {
       try {
         if (app instanceof AppStorageUnavailable)
           this.options.onAppStorageUnavailable?.(tenant, app);
-        else if (
-          app.made ||
-          app.moved === true ||
-          (app.could !== undefined && !this.#appCouldTold.has(tenant))
-        ) {
+        else if (layerToTell(app, this.#appCouldTold.has(tenant))) {
           if (app.could !== undefined) this.#appCouldTold.add(tenant);
           this.options.onAppStorage?.(tenant, app);
         }

@@ -19,7 +19,11 @@ import {
   APP_FORMAT,
   APP_SCHEMA,
   AppStorageMoved,
+  type AppStorageOpened,
   AppStorageUnavailable,
+  layerFields,
+  layerToTell,
+  moveToTell,
   openAppStorage,
   openAppStorageOf,
   withAppStorage,
@@ -359,15 +363,33 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
             a.query(`INSERT INTO ${S}.app_meta (key, value) VALUES ('kept', 'yes')`),
           ),
         );
+        // A sequence of its own in the schema, not a column's: a relation to move as the tables are.
+        await db.asRole((tx) => tx.query(`CREATE SEQUENCE ${S}.loose`));
         await roleLater(db, app);
-        expect(await open(db, app)).toEqual({
+        const { opened, after } = await db.asRole(async (tx) => {
+          await tx.query("SET LOCAL lock_timeout = '7s'");
+          const opened = await openAppStorage(tx, { mode: "server", role: app });
+          // The transaction's own wait is back once the move is done.
+          const after = (
+            await tx.query<{ t: string }>("SELECT current_setting('lock_timeout') AS t")
+          ).rows[0]?.t;
+          return { opened, after };
+        });
+        expect(opened).toEqual({
           made: false,
           layers: { layers: 2 },
           moved: true,
           format: APP_FORMAT,
         });
+        expect(after).toBe("7s");
         expect(await ownerOf(db)).toBe(app);
         expect(await tableOwners(db)).toEqual([app]);
+        const seq = await db.asServer(
+          `SELECT pg_get_userbyid(c.relowner) AS owner FROM pg_class c
+             JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relname = 'loose'`,
+          [S],
+        );
+        expect(seq.rows).toEqual([{ owner: app }]);
         // The service's role holds no privilege of its own any longer, as with a schema made so.
         expect(await usage(db)).toBe(false);
         expect(await denied(db, (tx) => tx.query(`SELECT * FROM ${S}.app_meta`))).toBe("42501");
@@ -408,6 +430,7 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
           await held;
         });
         await holds;
+        const began = Date.now();
         const { tried, after } = await db.asRole(async (tx) => {
           await tx.query("SET LOCAL lock_timeout = '7s'");
           const tried = await openAppStorage(tx, {
@@ -424,6 +447,8 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
           return { tried, after };
         });
         expect(after).toEqual({ t: "7s", me: db.role });
+        // Given up after its own wait, not the transaction's 7 seconds.
+        expect(Date.now() - began).toBeLessThan(3_000);
         expect(tried).toEqual({
           made: false,
           layers: { layers: 1, why: "no_role" },
@@ -561,6 +586,164 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
         await open(db, app);
         await db.asServer(`CREATE ROLE "${app}" NOLOGIN`);
         await db.asServer(`ALTER TABLE ${S}.app_meta OWNER TO "${app}"`);
+        const met = await db
+          .asRole((tx) => withAppStorage(tx, app, (a) => a.query(`SELECT 1 FROM ${S}.artifacts`)))
+          .then(
+            () => "used",
+            (e: unknown) => e,
+          );
+        expect(met).not.toBeInstanceOf(AppStorageMoved);
+        expect(sqlState(met)).toBe("42501");
+      },
+      T,
+    );
+
+    /** A lock held on each of `tables` by a transaction of the server's user, until `release`. */
+    const holding = async (db: RoleDatabase, tables: readonly string[]) => {
+      let release = () => {};
+      const held = new Promise<void>((r) => {
+        release = r;
+      });
+      let ready = () => {};
+      const holds = new Promise<void>((r) => {
+        ready = r;
+      });
+      const done = db.asServerTx(async (tx) => {
+        for (const t of tables) await tx.query(`LOCK TABLE ${S}.${t} IN ACCESS SHARE MODE`);
+        ready();
+        await held;
+      });
+      await holds;
+      return async () => {
+        release();
+        await done;
+      };
+    };
+
+    it(
+      "a schema moved in part by hand whose finishing cannot be done now: one layer, and why, and the next opening finishes it",
+      async () => {
+        const { db, app } = await service("app_part_held", false);
+        await open(db, app);
+        await roleLater(db, app);
+        await db.asServer(`ALTER SCHEMA ${S} OWNER TO "${app}"`);
+        await db.asServer(`ALTER TABLE ${S}.app_meta OWNER TO "${app}"`);
+        const release = await holding(db, ["artifacts"]);
+        const tried = await db.asRole((tx) =>
+          openAppStorage(tx, { mode: "server", role: app, moveLockTimeoutMs: 200 }),
+        );
+        expect(tried).toEqual({
+          made: false,
+          layers: { layers: 1, why: "partial" },
+          could: 2,
+          notMoved: "lock_timeout",
+          format: APP_FORMAT,
+        });
+        await release();
+        expect(await open(db, app)).toMatchObject({ layers: { layers: 2 }, moved: true });
+        expect(await tableOwners(db)).toEqual([app]);
+      },
+      T,
+    );
+
+    it(
+      "the move's wait is one budget for all its statements, not one each",
+      async () => {
+        const { db, app } = await service("app_budget", false);
+        await open(db, app);
+        await roleLater(db, app);
+        // The tables are moved by name: artifact_requests before artifacts. The first lock goes
+        // after 300 ms; the second stays. Each statement given the whole 400 ms would wait 700 ms.
+        const first = await holding(db, ["artifact_requests"]);
+        const second = await holding(db, ["artifacts"]);
+        const began = Date.now();
+        const tried = db.asRole((tx) =>
+          openAppStorage(tx, { mode: "server", role: app, moveLockTimeoutMs: 400 }),
+        );
+        await new Promise((r) => setTimeout(r, 300));
+        await first();
+        expect((await tried).notMoved).toBe("lock_timeout");
+        expect(Date.now() - began).toBeLessThan(600);
+        await second();
+      },
+      T,
+    );
+
+    it(
+      "an object in the schema other than a relation, not the role's: not moved, one layer, and why",
+      async () => {
+        const { db, app } = await service("app_func", false);
+        await open(db, app);
+        await db.asRole((tx) =>
+          tx.query(`CREATE FUNCTION ${S}.one() RETURNS int LANGUAGE sql AS 'SELECT 1'`),
+        );
+        await roleLater(db, app);
+        expect(await open(db, app)).toEqual({
+          made: false,
+          layers: { layers: 1, why: "no_role" },
+          could: 2,
+          notMoved: "objects",
+          format: APP_FORMAT,
+        });
+        expect(await ownerOf(db)).toBe(db.role);
+        // In a schema the role owns, such an object keeps it at one layer, said so.
+        const made = await service("app_func2", true);
+        await open(made.db, made.app);
+        await made.db.asServer(`CREATE DOMAIN ${S}.positive AS int CHECK (VALUE > 0)`);
+        await made.db.asServer(`ALTER DOMAIN ${S}.positive OWNER TO "${made.db.role}"`);
+        expect(await open(made.db, made.app)).toEqual({
+          made: false,
+          layers: { layers: 1, why: "partial" },
+          could: 2,
+          notMoved: "objects",
+          format: APP_FORMAT,
+        });
+      },
+      T,
+    );
+
+    it(
+      "a schema a third role owns is not moved: unopened, as before",
+      async () => {
+        const { db, app } = await service("app_third", false);
+        const third = roleName("app_third_other");
+        made.push({ db, others: [third] });
+        await open(db, app);
+        await db.asServer(`CREATE ROLE "${third}" NOLOGIN`);
+        await db.asServer(`ALTER SCHEMA ${S} OWNER TO "${third}"`);
+        // Even where the service's role could act for it: not the service role's, so not moved.
+        await db.asServer(`GRANT "${third}" TO "${db.role}" WITH INHERIT TRUE`);
+        await roleLater(db, app);
+        await expect(open(db, app)).rejects.toMatchObject({ reason: "unopened" });
+        expect(await ownerOf(db)).toBe(third);
+      },
+      T,
+    );
+
+    it(
+      "moved, then found reachable by the service role on its own: one layer, reaches, and said moved",
+      async () => {
+        const { db, app } = await service("app_reach_mv", false);
+        await open(db, app);
+        await roleLater(db, app);
+        await db.asServer(`GRANT pg_read_all_data TO "${db.role}"`);
+        expect(await open(db, app)).toEqual({
+          made: false,
+          layers: { layers: 1, why: "reaches" },
+          moved: true,
+          format: APP_FORMAT,
+        });
+      },
+      T,
+    );
+
+    it(
+      "the owner's own privilege revoked, the owner unchanged: refused as before, not taken for a move",
+      async () => {
+        const { db, app } = await service("app_selfrev", false);
+        await open(db, app);
+        await roleLater(db, app);
+        await db.asRole((tx) => tx.query(`REVOKE USAGE ON SCHEMA ${S} FROM CURRENT_USER`));
         const met = await db
           .asRole((tx) => withAppStorage(tx, app, (a) => a.query(`SELECT 1 FROM ${S}.artifacts`)))
           .then(
@@ -742,3 +925,46 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
     );
   },
 );
+
+describe("what the service log says of a tenant's storage opened (02-architecture §9 app_storage_layer)", () => {
+  const opened = (more: Partial<AppStorageOpened>): AppStorageOpened => ({
+    made: false,
+    layers: { layers: 2 },
+    format: APP_FORMAT,
+    ...more,
+  });
+  it("made or moved, each time; could have two and was not moved, once a process; else nothing", () => {
+    expect(layerToTell(opened({ made: true }), false)).toBe(true);
+    expect(layerToTell(opened({ moved: true }), true)).toBe(true);
+    const could = opened({ layers: { layers: 1, why: "no_role" }, could: 2, notMoved: "denied" });
+    expect([layerToTell(could, false), layerToTell(could, true)]).toEqual([true, false]);
+    expect(layerToTell(opened({}), false)).toBe(false);
+  });
+  it("a restore tells a move tried, made or not, and nothing else", () => {
+    expect(moveToTell(opened({ moved: true }))).toBe(true);
+    expect(
+      moveToTell(opened({ layers: { layers: 1, why: "partial" }, could: 2, notMoved: "objects" })),
+    ).toBe(true);
+    expect(moveToTell(opened({ made: true }))).toBe(false);
+    expect(moveToTell(opened({}))).toBe(false);
+  });
+  it("its fields: layers, why, moved, could with not_moved", () => {
+    expect(layerFields("t_1", opened({ moved: true }))).toEqual({
+      tenant: "t_1",
+      layers: "2",
+      moved: "1",
+    });
+    expect(
+      layerFields(
+        "t_1",
+        opened({ layers: { layers: 1, why: "partial" }, could: 2, notMoved: "lock_timeout" }),
+      ),
+    ).toEqual({
+      tenant: "t_1",
+      layers: "1",
+      why: "partial",
+      could: "2",
+      not_moved: "lock_timeout",
+    });
+  });
+});
