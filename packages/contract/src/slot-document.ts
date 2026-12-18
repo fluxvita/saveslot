@@ -21,7 +21,7 @@ export const SLOT_DOCUMENT_GUIDE: string = [
   "## The slot",
   "",
   "- `slot`: ASCII letters, digits, `_`, a letter first.",
-  "- `base_version`: `null` for a new slot (slot_change keeps the one slot_definition gives).",
+  "- `base_version`: `null`, or left out, for a new slot (slot_change keeps the one slot_definition gives).",
   "- `timezone`: an IANA name, the user's local one as your environment gives it (the local time zone, or the current local time you are told); not from the language, and a server's clock (often UTC) is not the user's. Only when you have none, ask the user.",
   "- `description`: one sentence, what the slot records and what it does not: other agents pick where to write by it.",
   "- `tables`: the tables below.",

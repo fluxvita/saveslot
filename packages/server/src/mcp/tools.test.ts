@@ -612,6 +612,32 @@ group("each tool's arguments as its operation takes them (05 §2)", () => {
     }
   });
 
+  it("a draft's document that is no object is refused as malformed document; what the service names inside it is named document/<path>", () => {
+    for (const document of [null, "x", 3, [{ slot: "x" }]]) {
+      for (const tool of ["slot_create", "slot_change"] as const) {
+        expect(() => to(tool, { document })).toThrow(
+          expect.objectContaining({
+            code: "invalid_argument",
+            detail: expect.objectContaining({ reason: "malformed", param: "document" }),
+          }),
+        );
+      }
+    }
+    const doc = { slot: "x", timezone: "UTC", tables: [], base_version: 2 };
+    const paramOf = to("slot_change", { document: doc })?.paramOf;
+    for (const [from, named] of [
+      ["slot", "document/slot"],
+      ["base_version", "document/base_version"],
+      ["document", "document"],
+      ["idempotency_key", "idempotency_key"],
+      ["task", "task"],
+    ] as const) {
+      expect(
+        namedBack({ code: "invalid_argument", reason: "malformed", param: from }, paramOf)["param"],
+      ).toBe(named);
+    }
+  });
+
   it("an error's parameter is named back as the tool's", () => {
     const e = { code: "invalid_argument", reason: "malformed", param: "ops/0/revert/undo" };
     expect(namedBack(e, to("record_undo", { table: "t", row: r, undo: 1 })?.paramOf)).toEqual({
