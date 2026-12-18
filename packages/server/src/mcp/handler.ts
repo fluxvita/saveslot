@@ -426,12 +426,10 @@ async function call(
     content: [
       {
         type: "text",
-        text: renderResult(
-          tool.name,
-          outcome.result,
-          new Date(ctx.now()),
-          renderForOf(principal, tenant),
-        ),
+        text: renderResult(tool.name, outcome.result, new Date(ctx.now()), {
+          ...renderForOf(principal, tenant),
+          args,
+        }),
       },
     ],
   };

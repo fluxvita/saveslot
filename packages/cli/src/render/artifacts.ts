@@ -167,8 +167,14 @@ function openLines(a: Record<string, unknown>, o: ArtifactPlace): Line[] {
  * `saveslot artifact get <ar_…>`: the summary with its revision token, the revisions, the Spec
  * source as stored; with `--eval`, each query's result; with a check, its health and problems.
  */
-export function artifactGot(r: ArtifactGetResult, o: ArtifactPlace = { local: false }): Line[] {
+export function artifactGot(
+  r: ArtifactGetResult,
+  o: ArtifactPlace = { local: false },
+  /** The revision --rev asked for: which revision's Spec this is (else the current). */
+  asked?: number,
+): Line[] {
   const a = obj(r.artifact);
+  const specRev = asked ?? a["rev"];
   const revisions = arr(r.revisions).map(obj);
   return [
     summaryLine(a),
@@ -182,7 +188,7 @@ export function artifactGot(r: ArtifactGetResult, o: ArtifactPlace = { local: fa
       }`;
     }),
     ...pageOf(r as unknown as R, revisions.length, () => t`revisions`),
-    t`Spec:`,
+    t`Spec of rev ${count(specRev)}${specRev === a["rev"] ? t` (the current)` : []}:`,
     ...jsonLines(r.spec),
     ...(isObj(r.evaluation) ? evaluationLines(r.evaluation) : []),
     ...(r.health !== undefined

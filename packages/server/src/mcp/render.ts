@@ -938,6 +938,11 @@ export interface RenderFor {
    * `saveslot open /artifacts/{id}` (13-web-viewer/01-origins §2).
    */
   readonly local?: boolean;
+  /**
+   * The call's arguments, for what a result does not say of itself: which revision's Spec
+   * artifact_get gives (its `rev`), and parameters given without `evaluate`.
+   */
+  readonly args?: Readonly<Record<string, unknown>>;
 }
 
 /**
@@ -3839,8 +3844,11 @@ function revTokenOf(x: unknown): Part[] {
 function artifactLine(
   x: unknown,
   open = false,
-  /** What the line leaves out: the revision a line above gave already, the place a deleted one had. */
-  o: { readonly rev?: false; readonly place?: false } = {},
+  /**
+   * What the line leaves out: the revision a line above gave already, the place a deleted one had;
+   * and whether it says when and by whom it was last changed (05 §6 `artifact_list`).
+   */
+  o: { readonly rev?: false; readonly place?: false; readonly changed?: true } = {},
 ): Line {
   const a = obj(x);
   need(typeof a["id"] === "string");
@@ -3856,7 +3864,22 @@ function artifactLine(
         : open
           ? t` · saveslot open /artifacts/${idOf(a["id"])}`
           : [];
-  return t`${head} ${untrusted(String(a["title"]))} · slot ${idOf(a["slot"])}${rev} · ${codeIn(a["health"], HEALTH)}${where}`;
+  const changed =
+    o.changed === true && a["updated_at"] !== undefined
+      ? t` · changed ${timeOf(a["updated_at"])} by ${actorOf(a["updated_by"])}`
+      : [];
+  return t`${head} ${untrusted(String(a["title"]))} · slot ${idOf(a["slot"])}${rev}${changed} · ${codeIn(a["health"], HEALTH)}${where}`;
+}
+
+/** Whether artifact_get's `params` (a JSON object, as text) gives any parameter. */
+function someParams(x: unknown): boolean {
+  if (typeof x !== "string") return false;
+  try {
+    const v: unknown = JSON.parse(x);
+    return isObj(v) && Object.keys(v).length > 0;
+  } catch {
+    return false;
+  }
 }
 
 /** The Artifacts (05 §6 `artifact_list`): one a line, then the next page. */
@@ -3866,7 +3889,7 @@ function artifactList(r: R, _now: Date, who?: RenderFor): Line[] {
   if (list.length === 0 && r["next_cursor"] === undefined) return [t`No Artifacts.`];
   return [
     list.length === 1 ? t`1 Artifact` : t`${num(list.length)} Artifacts`,
-    ...list.map((a) => artifactLine(a, who?.local === true)),
+    ...list.map((a) => artifactLine(a, who?.local === true, { changed: true })),
     // The page's end as every list writes it; only a slot narrows this one.
     ...pageOf(
       r,
@@ -4006,9 +4029,13 @@ function artifactGet(r: R, _now: Date, who?: RenderFor): Line[] {
       ? t`Earlier revisions: cursor=${as(next, cursorHandle)}`
       : t`No earlier revisions on another page.`,
   );
-  // The token a change carries is the current revision's, whichever revision's Spec this is.
+  // Which revision's Spec this is: the one asked for, else the current (no contract field says
+  // it: the request does). The token a change carries is the current revision's, whichever.
+  const current = obj(r["artifact"])["rev"];
+  const asked = who?.args?.["rev"];
+  const specRev = typeof asked === "number" ? asked : current;
   out.push(
-    t`The Spec, as stored (base_rev for a change: the current revision's token, ${revTokenOf(obj(r["artifact"])["rev_token"])}):`,
+    t`The Spec of revision ${count(specRev)}${specRev === current ? t` (the current)` : []}, as stored (base_rev for a change: the current revision's token, ${revTokenOf(obj(r["artifact"])["rev_token"])}):`,
     [jsonBlock(r["spec"])],
   );
   // A string shown in part is not to be handed back whole (05 §3 «Writing such a value back»).
@@ -4034,6 +4061,13 @@ function artifactGet(r: R, _now: Date, who?: RenderFor): Line[] {
         }`,
       );
     }
+  }
+  // Parameters given without an evaluation are not used (in this version they are not refused;
+  // 04-contract §18): said, so an agent does not take them as applied.
+  if (!isObj(r["evaluation"]) && someParams(who?.args?.["params"])) {
+    out.push(
+      t`The parameters given were not applied: they are used only with evaluate: true, which this call did not ask for.`,
+    );
   }
   if (isObj(r["evaluation"])) {
     const e = r["evaluation"];

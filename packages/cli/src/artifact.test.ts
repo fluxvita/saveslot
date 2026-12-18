@@ -197,8 +197,15 @@ describe("saveslot artifact get", () => {
     expect([r.code, seen[0]?.url]).toEqual([0, `/v1/artifacts/${AR}`]);
     expect(r.out).toContain("rev 3 (3.0) 2026-12-01T09:00:00Z");
     expect(r.out).toContain("rev 2 (2.0)");
-    expect(r.out).toContain("Spec:");
+    expect(r.out).toContain("Spec of rev 3 (the current):");
     expect(r.out).toContain('"SELECT 1"');
+  });
+
+  it("--rev of an earlier revision: the Spec says which revision it is", async () => {
+    answer = (_, res) => json(res, 200, gotten());
+    const r = await cli(["artifact", "get", AR, "--rev", "2"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("Spec of rev 2:");
   });
 
   it("--rev and --eval with its parameters: the query string; each query as saveslot record sql writes it", async () => {

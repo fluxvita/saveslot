@@ -255,7 +255,7 @@ describe("the Artifact tools over MCP", () => {
       expect(got.text).toContain("Revisions, newest first:\n  revision 1 (token 1.0)");
       // The Spec whole, in a boundary of its own lines, JSON as written, its keys in their order.
       const spec =
-        /The Spec, as stored[^\n]*\n<untrusted-data-([0-9a-f]{16})>\n(.*)\n<\/untrusted-data-\1>/.exec(
+        /The Spec of revision \d+ \(the current\), as stored[^\n]*\n<untrusted-data-([0-9a-f]{16})>\n(.*)\n<\/untrusted-data-\1>/.exec(
           got.text,
         );
       expect(spec).not.toBeNull();

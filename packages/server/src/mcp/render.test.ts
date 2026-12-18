@@ -523,6 +523,8 @@ const OUTSIDE = new RegExp(
     // the sources it names, the items it names, the stretches and the handle's expiry.
     "(^|\\.)(co_evidence\\.\\d+\\.sources|not_deleted\\.\\d+\\.sources|orphaned_sources|also_by|restored)\\.\\d+$",
     "(^|\\.)(from_item|confirm_expires_at)$",
+    // When an Artifact was last changed (04-contract-types §10.1 `updated_at`): the service's moment.
+    "(^|\\.)artifacts\\.\\d+\\.updated_at$",
     "(^|\\.)(spans\\.\\d+|valid)\\.(from|to)$",
     // A lookup's period and summary (05 §6 record_lookup): dates and numbers the service worked out.
     "^period\\.(from|to)$",
@@ -2725,11 +2727,11 @@ describe("the Artifact results (05 §6)", () => {
     );
   });
 
-  it("a list: ID, title inside, slot, revision and token, health, link inside; the next page", () => {
+  it("a list: ID, title inside, slot, revision and token, when and by whom last changed, health, link inside; the next page", () => {
     const t = text("artifact-list");
     expect(t).toMatch(
       new RegExp(
-        `\\n${AR} ${tag("Spending by day")} · slot sl_8VEZWJ3J7BMKMXTV · revision 2 \\(token 2\\.0\\) · broken · ${tag("https://saveslot\\.example/a/ar_8VEZWJ3J7BMKMXTV")}\\n`,
+        `\\n${AR} ${tag("Spending by day")} · slot sl_8VEZWJ3J7BMKMXTV · revision 2 \\(token 2\\.0\\) · changed 2026-12-01T10:00:00\\.000Z by ${tag("u_MR82KF91XP1TVCV5WQK6DD983K")} · broken · ${tag("https://saveslot\\.example/a/ar_8VEZWJ3J7BMKMXTV")}\\n`,
       ),
     );
     // The page's end as every list writes it; only a slot narrows this one.
@@ -2989,8 +2991,30 @@ describe("the Artifact results: what the tool review found (#1144)", () => {
     // The current revision is the current one: nothing to say.
     expect(t).not.toMatch(/\n {2}revision 2 \(token 2\.0\)[^\n]*same queries/);
     expect(t).toContain(
-      "The Spec, as stored (base_rev for a change: the current revision's token, 2.0):",
+      "The Spec of revision 2 (the current), as stored (base_rev for a change: the current revision's token, 2.0):",
     );
+    // An earlier revision asked for: its number, the token still the current's (the call's `rev`).
+    const earlier = renderStrict("artifact_get", base, new Date(), {
+      scoped: false,
+      schema: false,
+      args: { artifact: "ar_8VEZWJ3J7BMKMXTV", rev: 1 },
+    });
+    expect(earlier).toContain(
+      "The Spec of revision 1, as stored (base_rev for a change: the current revision's token, 2.0):",
+    );
+  });
+
+  it("parameters given without evaluate: said not to be applied (0.5.x takes them, 04-contract §18)", () => {
+    const { evaluation: _, ...unevaluated } = base;
+    const at = (args: R, r: R = unevaluated) =>
+      renderStrict("artifact_get", r, new Date(), { scoped: false, schema: false, args });
+    const said =
+      "The parameters given were not applied: they are used only with evaluate: true, which this call did not ask for.";
+    expect(at({ artifact: "a", params: '{"days": 7}' })).toContain(said);
+    expect(at({ artifact: "a", params: "{}" })).not.toContain(said);
+    expect(at({ artifact: "a" })).not.toContain(said);
+    // With an evaluation, they were used.
+    expect(at({ artifact: "a", params: '{"days": 7}', evaluate: true }, base)).not.toContain(said);
   });
 
   it("an evaluation: the slot's schema version, and when each insight was written", () => {
