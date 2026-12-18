@@ -12,7 +12,7 @@ export interface AppendedHead {
   readonly actor: string;
   /** The event's slot (`null` for an event with none). */
   readonly slot: string | null;
-  /** `principal.scope_changed`: the principal whose range changed. */
+  /** `principal.*` (a range change, a revocation, …): the principal it is about. */
   readonly principal?: string;
 }
 

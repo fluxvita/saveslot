@@ -9,6 +9,7 @@ export {
   type LinkedProviders,
   linkedProviders,
 } from "@fluxvita/saveslot-kernel";
+export * from "./activity-waits.ts";
 export * from "./admission.ts";
 export * from "./app-storage.ts";
 export * from "./artifact-register.ts";

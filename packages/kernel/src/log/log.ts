@@ -118,8 +118,9 @@ async function insertRows(
 
 /** What a waiter on the log is matched by (../store/appended.ts), from a head event. */
 function headOf(e: PreparedEvent): AppendedHead {
-  const b =
-    e.type === "principal.scope_changed" ? e.blocks.find((x) => x.path === "principal") : undefined;
+  const b = e.type.startsWith("principal.")
+    ? e.blocks.find((x) => x.path === "principal")
+    : undefined;
   // Its block `principal` is `{principal, …}` (09-event-format §5.3).
   const principal =
     b === undefined ? undefined : (JSON.parse(b.body) as { principal?: unknown }).principal;
