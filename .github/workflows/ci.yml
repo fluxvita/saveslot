@@ -228,6 +228,29 @@ jobs:
       - run: pnpm --silent ci:resources
       - run: pnpm test:unit --shard=${{ matrix.shard }}/2
 
+  # test:browser: what the Artifact components guarantee a host page, in Chromium under a strict
+  # content security policy with Trusted Types (packages/ui, decision record
+  # web-parts-for-host-consoles.md §9). Chromium only: Trusted Types is Chromium's; the same checks on
+  # Firefox and WebKit run in the soak on release branches, not on each pull request.
+  check-browser:
+    name: check-browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.3"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @fluxvita/saveslot-ui exec playwright install --with-deps chromium
+      - run: pnpm test:browser
+        env:
+          SAVESLOT_TEST_BROWSER_REQUIRED: "1"
+
   # test:prop in two shards, as test:unit, for the same reason: on a slower runner the whole of it
   # came to its 25 minutes. Vitest's `--shard` splits the files by the hash of their path, so which
   # shard a file is in does not change from run to run; one file can still take most of a shard

@@ -9,7 +9,7 @@ import type {
   DateStr,
   ParamValue,
 } from "@fluxvita/saveslot-contract";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { isParamDecl } from "./blocks/spec-guards.ts";
 import {
   formatInstantShort,
@@ -111,11 +111,13 @@ export function ParamsBar({
     [paramEntries, chosen, evaluation],
   );
   const [customOpen, setCustomOpen] = useState<Record<string, CustomDraft>>({});
+  // Controls are named by their place, never by a key the Spec wrote (no user content in `id`).
+  const baseId = useId();
   const update = (key: string, value: ParamValue) => onChange({ ...currentParamMap, [key]: value });
   if (paramEntries.length === 0) return null;
   return (
     <section className="wv-params-row" aria-label={s.paramsAria}>
-      {paramEntries.map(([key, decl]) => {
+      {paramEntries.map(([key, decl], index) => {
         const val = currentParamMap[key];
         const resolved = evaluation?.params[key];
 
@@ -137,12 +139,12 @@ export function ParamsBar({
           return (
             <div key={key} className="wv-param-chip">
               <CalendarIcon className="wv-param-icon" />
-              <label htmlFor={`wv-p-${key}`} className="wv-param-lbl">
+              <label htmlFor={`${baseId}-p${index}`} className="wv-param-lbl">
                 {decl.label}
               </label>
               <div className="wv-select-wrap">
                 <select
-                  id={`wv-p-${key}`}
+                  id={`${baseId}-p${index}`}
                   className="wv-param-select"
                   value={selectValue}
                   onChange={(e) => {
@@ -261,12 +263,12 @@ export function ParamsBar({
         const choiceVal = typeof val === "string" ? val : decl.default;
         return (
           <div key={key} className="wv-param-chip">
-            <label htmlFor={`wv-p-${key}`} className="wv-param-lbl">
+            <label htmlFor={`${baseId}-p${index}`} className="wv-param-lbl">
               {decl.label}
             </label>
             <div className="wv-select-wrap">
               <select
-                id={`wv-p-${key}`}
+                id={`${baseId}-p${index}`}
                 className="wv-param-select"
                 value={choiceVal}
                 onChange={(e) => update(key, e.target.value)}

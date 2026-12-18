@@ -1,0 +1,161 @@
+// The cases the browser tests render (../src/guarantees.browser.test.ts): every block type of the
+// catalog, from its example, with a Spec and an evaluation whose user content is hostile. Every
+// string a user or an Agent wrote, the block and parameter IDs and the column names included,
+// carries MARK, so the test can tell user content wherever it lands in the page.
+
+import { ENTRIES } from "@fluxvita/saveslot-artifact";
+
+/** In every piece of user content: lower case, as IDs and column names take it. */
+export const MARK = "pwn";
+
+/** Hostile texts, each carrying MARK, put into every text a Spec or a result holds. */
+export const HOSTILE: readonly string[] = [
+  `<script>window.__pwned = 1</script>${MARK}`,
+  `<img src=x onerror="window.__pwned = 1">${MARK}`,
+  `javascript:window.__pwned=1//${MARK}`,
+  `[${MARK}](javascript:alert(1)) **${MARK}** https://${MARK}.example`,
+  `${MARK}\u0000\u0007‮⁦ control`,
+  `${MARK} ${"x".repeat(5_000)}`,
+];
+
+const DATE_LIKE = /(^|_)(day|date|at|on|start|end|start_on|end_on|week|month)$/;
+const NUMBER_LIKE = /(total|done|target|count|value|amount|n|sum|avg|min|max|score)$/;
+
+type Obj = Record<string, unknown>;
+
+/** The columns an example block reads, by query. */
+function columnsOf(block: Obj): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  const add = (query: unknown, column: unknown) => {
+    if (typeof query !== "string" || typeof column !== "string") return;
+    const set = out.get(query) ?? new Set<string>();
+    set.add(column);
+    out.set(query, set);
+  };
+  const walk = (v: unknown, query: unknown) => {
+    if (Array.isArray(v)) for (const x of v) walk(x, query);
+    else if (typeof v === "object" && v !== null) {
+      const o = v as Obj;
+      const q = o["query"] ?? query;
+      for (const [k, x] of Object.entries(o)) {
+        if ((k === "column" || k.endsWith("_column") || k === "x") && typeof x === "string")
+          add(q, x);
+        else if (k === "y" && Array.isArray(x)) for (const c of x) add(q, c);
+        else walk(x, q);
+      }
+    } else if (typeof v === "string") {
+      for (const m of v.matchAll(/\{\{(\w+)\.(\w+)\}\}/g)) add(m[1], m[2]);
+    }
+  };
+  walk(block, undefined);
+  if (typeof block["query"] === "string" && !out.has(block["query"]))
+    out.set(block["query"], new Set());
+  for (const q of (block["based_on"] as unknown[] | undefined) ?? [])
+    if (typeof q === "string" && !out.has(q)) out.set(q, new Set());
+  return out;
+}
+
+/** Renames an identifier so that it carries MARK, keeping it an identifier. */
+const marked = (id: string) => `${MARK}_${id}`;
+
+/** Every text of a block made hostile, its query, column and block IDs marked. */
+function hostileBlock(block: Obj, n: number): Obj {
+  const text = (i: number) => HOSTILE[(n + i) % HOSTILE.length] as string;
+  let i = 0;
+  const walk = (v: unknown, key: string): unknown => {
+    if (Array.isArray(v)) return v.map((x) => walk(x, key));
+    if (typeof v === "object" && v !== null)
+      return Object.fromEntries(Object.entries(v as Obj).map(([k, x]) => [k, walk(x, k)]));
+    if (typeof v !== "string") return v;
+    if (
+      key === "id" ||
+      key === "query" ||
+      key === "column" ||
+      key.endsWith("_column") ||
+      key === "x"
+    )
+      return marked(v);
+    if (key === "y" || key === "based_on") return marked(v);
+    if (key === "type" || key === "kind" || key === "tone" || key === "width" || key === "format")
+      return v;
+    // A text: hostile, its {{query.column}} references kept and marked.
+    const refs = [...v.matchAll(/\{\{(\w+)\.(\w+)\}\}/g)].map(
+      (m) => `{{${marked(m[1] as string)}.${marked(m[2] as string)}}}`,
+    );
+    return `${text(i++)} ${refs.join(" ")}`;
+  };
+  return walk(block, "") as Obj;
+}
+
+/** A result's cells: dates for date-like columns, numbers for number-like ones, hostile text else. */
+function rowsFor(columns: readonly string[]): { columns: Obj[]; rows: unknown[][] } {
+  const typeOf = (c: string) =>
+    DATE_LIKE.test(c) ? "date" : NUMBER_LIKE.test(c) ? "decimal" : "text";
+  return {
+    columns: columns.map((c) => ({ name: marked(c), type: typeOf(c) })),
+    rows: [0, 1, 2].map((r) =>
+      columns.map((c) =>
+        typeOf(c) === "date"
+          ? `2026-12-${String(10 + r).padStart(2, "0")}`
+          : typeOf(c) === "decimal"
+            ? String(10 * (r + 1))
+            : HOSTILE[r % HOSTILE.length],
+      ),
+    ),
+  };
+}
+
+/** One Spec with every block type of the catalog, and its evaluation, hostile throughout. */
+export function hostileArtifact(): { spec: Obj; evaluation: Obj } {
+  const blocks: Obj[] = [];
+  const queries = new Map<string, Set<string>>();
+  Object.values(ENTRIES).forEach((entry, n) => {
+    const example = entry.example as Obj;
+    blocks.push(hostileBlock(example, n));
+    for (const [q, cols] of columnsOf(example)) {
+      const set = queries.get(q) ?? new Set<string>();
+      for (const c of cols) set.add(c);
+      queries.set(q, set);
+    }
+  });
+  const spec: Obj = {
+    spec_version: 1,
+    title: HOSTILE[0],
+    description: HOSTILE[1],
+    params: {
+      [marked("period")]: {
+        kind: "date_range",
+        label: HOSTILE[2],
+        default: "last_30_days",
+        presets: ["last_7_days"],
+        custom: true,
+      },
+      [marked("who")]: {
+        kind: "choice",
+        label: HOSTILE[3],
+        default: marked("me"),
+        options: [
+          { value: marked("me"), label: HOSTILE[4] },
+          { value: marked("all"), label: HOSTILE[5] },
+        ],
+      },
+    },
+    queries: Object.fromEntries([...queries.keys()].map((q) => [marked(q), { sql: "SELECT 1" }])),
+    blocks,
+  };
+  const evaluation: Obj = {
+    artifact: "ar_0000000000000001",
+    rev: 1,
+    at: "2026-12-18T06:00:00Z",
+    params: {},
+    sv: 1,
+    etag: '"1"',
+    queries: Object.fromEntries(
+      [...queries.entries()].map(([q, cols]) => [
+        marked(q),
+        { status: "ok", ...rowsFor([...cols]) },
+      ]),
+    ),
+  };
+  return { spec, evaluation };
+}
