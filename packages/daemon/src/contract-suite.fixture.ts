@@ -649,7 +649,8 @@ export function contractSuite(
       error: expect.objectContaining({
         code: "invalid_argument",
         reason: "malformed",
-        param: "tables/1/rule/time_dependency",
+        // MCP names a path inside the draft's document `document/<path>` (its own cases test that).
+        param: expect.stringMatching(/^(document\/)?tables\/1\/rule\/time_dependency$/),
         example: {
           sql: "SELECT sum(distance) AS total_distance, count(*) AS run_count FROM runs",
           time_dependency: "none",
