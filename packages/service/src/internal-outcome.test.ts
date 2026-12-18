@@ -25,7 +25,7 @@ type Loose = ReturnType<typeof JSON.parse>;
 
 const T = 120_000;
 const NOW = "2026-12-18T09:00:00.000Z";
-const root = mkdtempSync(join(tmpdir(), "saveslot-internal-outcome-"));
+const root = mkdtempSync(join(tmpdir(), "saveslot-not-applied-"));
 const backend: StorageBackend = testBackend();
 const noLock: HomeLock = { acquire: async () => ({ release: async () => {} }) };
 
