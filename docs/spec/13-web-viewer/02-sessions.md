@@ -10,7 +10,7 @@ A **web session** is the third kind of credential ([`../04-contract.md`](../04-c
 |---|---|---|
 | User session | The user | Everything |
 | Connection | The connection | According to scope and slot range |
-| **Web session** | The user | The operations listed one by one in the "What it does" table of [`README.md`](README.md); not the operations that need re-verification, such as issuing a connection, widening a slot range, changing a slot policy and export |
+| **Web session** | The user | The operations listed one by one in the "What it does" table of [`README.md`](README.md); issuing a connection, widening a slot range, changing a slot policy and export it can only start, and they are executed after confirmation ([`04-reverification.md`](04-reverification.md)) |
 
 - Reads, writes, confirmations and conflict decisions are all recorded under the **user principal**; `via` in events is still `call`, and the event format does not change.
 - A web session is valid only on the viewer origin and only for `/web/…`; `/v1` still accepts only a user session or connection token in `Authorization`.
@@ -45,13 +45,13 @@ When the viewer finds it has no web session:
 
 **Lifetime**: 12 hours, counted from the redemption; not ended when the login it was derived from expires (an external login's login state lasts only 10 minutes, and following it would drop the session every 10 minutes); not renewed, and after it expires the person logs in again.
 
-**Voiding**: a web session is voided together with the login it was derived from, by the same operation as the authorization server's "signing out" ([`../02-architecture.md`](../02-architecture.md) §12):
+**Voiding**: a web session is voided together with the login it was derived from, by the same operation as the authorization server's "signing out" ([`../02-architecture.md`](../02-architecture.md) §12); the pending confirmations it started that are still waiting are voided with it ([`04-reverification.md`](04-reverification.md) §3.2):
 
 - **Signing out on the web** (`POST /web/logout`, with the CSRF token): voids this web session and ends that login on the service origin; by §12, the command line user sessions obtained from this login end with it.
 - **The platform's sign-out notice** (external login): the web sessions and one-time codes to void are found by (user, platform session ID). A web session records the platform session ID of the login it was derived from, so after that login expires and its row is deleted, the platform's sign-out notice still reaches it.
 - **A password change**: voids all of this user's web sessions and one-time codes.
 - **An account disable**: nothing is deleted, and they are refused at authentication; once the account is enabled again they can be used as before, as with a user session ([`../06-cli.md`](../06-cli.md) 4.1 `server user disable`).
-- **After the control database is restored from a backup**: the control database cannot detect by itself that it was restored, so the deployer has to run `saveslot server web revoke-all`, which voids all web sessions and one-time codes ([`../06-cli.md`](../06-cli.md) 4.1); otherwise sessions that already signed out come back with the backup.
+- **After the control database is restored from a backup**: the control database cannot detect by itself that it was restored, so the deployer has to run `saveslot server web revoke-all`, which voids all web sessions and one-time codes, and all pending confirmations ([`../06-cli.md`](../06-cli.md) 4.1, [`04-reverification.md`](04-reverification.md) §3.2); otherwise sessions that already signed out come back with the backup.
 
 The order of voiding and the locks of redemption are in [`../02-architecture.md`](../02-architecture.md) §12 ("Lock order" and "Signing out"): the one-time codes are deleted first, then the web sessions; redemption takes shared locks on the account row and that login, and checks that the login still exists. So when a sign-out and a redemption happen at the same time, no session is left unvoided.
 
@@ -64,7 +64,8 @@ The path of `/web/…` is `/web` followed by the same `/v1` path (for example `P
 | Authentication | Only a web session; a request carrying `Authorization` is always refused, the two are never both accepted |
 | 401 | No OAuth `WWW-Authenticate` and no protected resource metadata; the body gives the login address, as `GET /web/session` does |
 | Operations allowed | The set of operations of §1 |
-| Operations outside the set | 403, `insufficient_scope`, `required_scope: "user_session"`; no `WWW-Authenticate` challenge |
+| Operations that need re-verification | Not executed; a pending confirmation is recorded, and 403 `reverification_required` is answered ([`04-reverification.md`](04-reverification.md) §3) |
+| The rest of the operations outside the set | 403, `insufficient_scope`, `required_scope: "user_session"`; no `WWW-Authenticate` challenge |
 | Operations the contract gives "only to a user session" | For those inside the set, a web session meets this requirement |
 | The "caller" of idempotency | The user principal the web session belongs to (the same caller as this user's user session); the other rules of section 14 of the contract hold as before. **The set of operations and "cannot change the query part" are checked before the idempotency record is looked up**: otherwise a web session resending a key a user session used, with the same content, could replay the result of an operation it cannot do |
 | `Idempotency-Key`, `X-Task-Id` | Accepted, as on `/v1` |
@@ -78,7 +79,7 @@ Local mode differs further; see [`03-local-access.md`](03-local-access.md).
 
 ## 4. Storage
 
-The control database gets a new set of tables, "web", with a format version of its own (a `web_format` row in `control_meta`, from 1), upgraded by "The control database's upgrade" ([`../02-architecture.md`](../02-architecture.md) §5, §8). Later features (re-verification, sharing, public links) each add tables by a step, and the format number goes up by one with each:
+The control database gets a new set of tables, "web", with a format version of its own (a `web_format` row in `control_meta`, from 1), upgraded by "The control database's upgrade" ([`../02-architecture.md`](../02-architecture.md) §5, §8). Later features (sharing, public links) each add tables by a step, and the format number goes up by one with each; the tables of re-verification are not in this set but in the set of remote authorization ([`04-reverification.md`](04-reverification.md) §7), and a deployment with the viewer turned off has them too:
 
 | Table | Content |
 |---|---|
