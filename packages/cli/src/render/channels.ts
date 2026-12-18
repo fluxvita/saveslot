@@ -68,8 +68,17 @@ export function channelsText(r: R): Line[] {
               t`, `,
             )}`
           : [];
+      // The provider's names of the field for people, as MCP `channel_tables` gives them (05 §6).
+      const aliases = arr(fd["aliases"]);
+      const called =
+        aliases.length > 0
+          ? t` · aliases: ${join(
+              aliases.map((v) => [text(v)]),
+              t`, `,
+            )}`
+          : [];
       out.push(
-        t`  ${text(fd["name"])}  ${code(String(fd["type"] ?? ""), TYPES)}${unit}  ${text(fd["description"])}${oneOf}`,
+        t`  ${text(fd["name"])}  ${code(String(fd["type"] ?? ""), TYPES)}${unit}  ${text(fd["description"])}${called}${oneOf}`,
       );
     }
     for (const x of arr(tb["registered"])) {
