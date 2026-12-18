@@ -11,6 +11,7 @@ import {
   ENTRY,
   ENTRY_HOMEPAGE,
   FILES,
+  FIRST_SHIPPED_CONSTANTS,
   filesOf,
   HOMEPAGE,
   homepageOf,
@@ -21,7 +22,6 @@ import {
   publishedRangeProblems,
   REPOSITORY,
   releaseProblems,
-  VERSION_CONSTANTS,
   versionWrittenIn,
   viewerProblems,
 } from "./smoke-install.ts";
@@ -142,7 +142,7 @@ describe("release set", () => {
       "packages/service/src/web-sessions.ts",
     ]);
     // Each listed constant says why, and is there to be passed over.
-    for (const c of VERSION_CONSTANTS) {
+    for (const c of FIRST_SHIPPED_CONSTANTS) {
       expect(c.why.length, c.file).toBeGreaterThan(20);
       expect(readFileSync(join(REPO, c.file), "utf8"), c.file).toMatch(
         new RegExp(`\\b${c.name}\\s*[:=]\\s*"\\d+\\.\\d+\\.\\d+"`),

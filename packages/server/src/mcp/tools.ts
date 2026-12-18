@@ -1141,10 +1141,10 @@ export interface ToolsWhere {
   readonly linked: boolean;
 }
 
-/** The tools listed to `principal`. */
 /** The tools this version does not offer (the contract package's), for the server's callers. */
 export { NOT_IN_THIS_VERSION };
 
+/** The tools listed to `principal`. */
 export function toolsFor(
   principal: Principal,
   where: ToolsWhere = { linked: false },
