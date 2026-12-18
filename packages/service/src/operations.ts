@@ -244,6 +244,23 @@ const keysOnly = (p: Obj, keys: readonly string[]) => {
   }
 };
 
+/**
+ * The parameters each Artifact operation takes (04-contract-types §10.2, §10.3): any other is
+ * refused (`malformed`), as every operation refuses one it does not take (04-contract §16). A
+ * page's `cursor` is here as `position`, the form the call unwraps it to.
+ */
+const ARTIFACT_KEYS: Readonly<Record<string, readonly string[]>> = {
+  "artifact.catalog": ["block_type", "task"],
+  "artifact.list": ["slot", "limit", "position", "task"],
+  "artifact.get": ["artifact", "rev", "evaluate", "params", "check", "limit", "position", "task"],
+  "artifact.evaluate": ["artifact", "params", "if_none_match", "task"],
+  "artifact.health": ["artifact", "task"],
+  "artifact.create": ["slot", "spec", "note", "task", "idempotency_key"],
+  "artifact.update": ["artifact", "base_rev", "spec", "patch", "note", "task", "idempotency_key"],
+  "artifact.restore": ["artifact", "base_rev", "to_rev", "task", "idempotency_key"],
+  "artifact.delete": ["artifact", "base_rev", "task", "idempotency_key"],
+};
+
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it finds
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 
@@ -788,6 +805,7 @@ export async function runOperation(o: {
             await pending(store, ctx, params, fit, o.tenant.local === true ? { local: true } : {}),
           );
         case "artifact.catalog":
+          keysOnly(params, ARTIFACT_KEYS[o.operation] ?? []);
           return artifactCatalog(params);
         case "artifact.list":
         case "artifact.get":
@@ -797,6 +815,7 @@ export async function runOperation(o: {
         case "artifact.update":
         case "artifact.restore":
         case "artifact.delete": {
+          keysOnly(params, ARTIFACT_KEYS[o.operation] ?? []);
           const call = {
             tenant: o.tenant,
             ctx,
