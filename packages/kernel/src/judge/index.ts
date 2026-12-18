@@ -3,11 +3,13 @@ export {
   awaitingImpact,
   candidateImpact,
   conflictImpact,
+  cutters,
   type ImpactEntry,
   proposalImpact,
   reaches,
   revertScope,
   scopeOf,
+  scopeSources,
   type UnitEntry,
   unitEntries,
 } from "./items.ts";
@@ -22,7 +24,9 @@ export {
 export type * from "./model.ts";
 export { seenOf } from "./model.ts";
 export {
+  endSources,
   opsOf,
+  removalOwnDepsOnlyNow,
   removedBy,
   removedByChange,
   removedByRevoke,

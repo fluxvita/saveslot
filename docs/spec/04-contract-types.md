@@ -1167,7 +1167,7 @@ interface AwaitingImpact {
    *  with revoked_by n: one per segment on state tables, one for the whole row without valid on event tables and timeless tables. Revoke: overwritten lists the segments in effect now within the revoke's range, on state tables only those within the revoked interval.
    *  On other undo items overwritten does not list n's own segments; reverted alone lists the later writes. */
   overwritten?: Array<{ field: FieldName; valid?: Interval; value: Value; seq: Seq; actor: Actor }>;  // the segments that will be overwritten
-  filled_gaps?: Array<{ valid?: Interval; revoked_by?: Seq }>;                                         // the intervals without a value that will be filled (listed here only)
+  filled_gaps?: Array<{ field?: FieldName; valid?: Interval; revoked_by?: Seq }>;                      // the intervals without a value that will be filled (listed here only), one per field on state tables, adjacent ones merged
   reverted?: Array<{ seq: Seq; actor: Actor; fields: Array<FieldName | "*"> }>;                        // later writes whose result as read will change after confirmation, whether or not they are in the revert record (write-and-read, "Undoing a write"); fields: the fields whose result will change, "*" is a revoke; one entry means at least part of it will change
   referrers?: Array<TargetRef & { field: FieldName }>;                                                 // rows that still reference this row, one entry per reference field; listed by the item's version's definition, without a referrer whose table or ref field that version no longer has
 }
