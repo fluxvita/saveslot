@@ -10,7 +10,9 @@
 //   node scripts/release-line.ts hide            the release workflow, before `changeset publish`:
 //                                               marks the packages on their own line private in
 //                                               the working tree, so a release of the fixed group
-//                                               publishes, tags and lists none of them
+//                                               publishes, tags and lists none of them (and lets
+//                                               Changesets take a tree where the group depends on
+//                                               one of them)
 //   node scripts/release-line.ts info <line>     the package, its version and its git tag, as
 //                                               `name=…`, `version=…`, `tag=…` lines
 //   node scripts/release-line.ts notes <line> <dist-tag>
@@ -490,8 +492,15 @@ function smoke(root: string, line: string, keep: boolean): number {
   }
 }
 
-/** Marks the packages on their own line private, in the working tree only (the release workflow). */
-function hide(root: string): void {
+/**
+ * Marks the packages on their own line private, in the working tree only (the release workflow), so
+ * that `changeset publish`, `next` and the release notes leave them out. Changesets takes a private
+ * package for one it skips (`privatePackages.version: false`), and refuses a tree where a package it
+ * does not skip depends on one it does (the fixed group's service on skills): so the working tree's
+ * `.changeset/config.json` is set to version private packages too. That changes nothing a publish
+ * does, which never publishes a private package, and tags none (`privatePackages.tag: false`).
+ */
+export function hide(root: string): void {
   for (const p of workspacePackages(root)) {
     if (lineOf(p.manifest.name) === undefined || p.manifest.private === true) continue;
     const file = join(root, p.dir, "package.json");
@@ -499,6 +508,16 @@ function hide(root: string): void {
     writeFileSync(file, `${JSON.stringify({ ...manifest, private: true }, null, 2)}\n`);
     console.log(`left out of this release: ${p.manifest.name} (a version line of its own)`);
   }
+  const file = join(root, ".changeset", "config.json");
+  const config = JSON.parse(readFileSync(file, "utf8")) as {
+    privatePackages?: { version?: boolean; tag?: boolean };
+  };
+  if (config.privatePackages?.tag === true)
+    throw new Error("privatePackages.tag is set: a publish would tag the packages left out");
+  writeFileSync(
+    file,
+    `${JSON.stringify({ ...config, privatePackages: { ...config.privatePackages, version: true } }, null, 2)}\n`,
+  );
 }
 
 function notes(root: string, line: string, distTag: string): void {

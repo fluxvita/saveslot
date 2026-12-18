@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   EXPECTED_EXPORTS,
   FIXED_LINE,
+  hide,
   holdsFor,
   ignoredFor,
   lineOf,
@@ -424,5 +425,57 @@ describe("the changesets of other lines while a line is versioned", () => {
     );
     expect(read(root, "skills.md")).toBe(changesetText({ [SKILLS]: "patch" }, "Skills."));
     expect(read(root, "both.md")).toBe(changesetText({ [SKILLS]: "patch" }, "Both."));
+  }, 30_000);
+
+  it("leave the packages on their own line out of a publish in a tree where the fixed group depends on one", () => {
+    const root = workspace();
+    for (const f of ["skills.md", "both.md", "core.md"]) rmSync(join(root, ".changeset", f));
+    const manifest = (dir: string) =>
+      JSON.parse(readFileSync(join(root, "packages", dir, "package.json"), "utf8")) as {
+        private?: boolean;
+      };
+    // Changesets reads the configuration and checks the tree first, as `publish` does (the fixed
+    // group's one changeset left to version).
+    const check = () =>
+      spawnSync(process.execPath, [CHANGESET[1] as string, "version"], {
+        cwd: root,
+        encoding: "utf8",
+      });
+    // Marking them private alone: the tree is refused, service depending on skills.
+    const bare = workspace();
+    for (const f of ["skills.md", "both.md", "core.md"]) rmSync(join(bare, ".changeset", f));
+    for (const dir of ["skills", "connector-core"]) {
+      const file = join(bare, "packages", dir, "package.json");
+      const m = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+      writeFileSync(file, JSON.stringify({ ...m, private: true }));
+    }
+    const refused = spawnSync(process.execPath, [CHANGESET[1] as string, "version"], {
+      cwd: bare,
+      encoding: "utf8",
+    });
+    expect(refused.status).not.toBe(0);
+    expect(refused.stdout + refused.stderr).toContain("depends on the skipped package");
+
+    hide(root);
+    expect([manifest("skills").private, manifest("connector-core").private]).toEqual([true, true]);
+    expect([manifest("service").private, manifest("kernel").private]).toEqual([
+      undefined,
+      undefined,
+    ]);
+    const config = JSON.parse(readFileSync(join(root, ".changeset", "config.json"), "utf8")) as {
+      privatePackages: { version: boolean; tag: boolean };
+    };
+    expect(config.privatePackages).toEqual({ version: true, tag: false });
+    const r = check();
+    expect(r.stdout + r.stderr).not.toContain("depends on the skipped package");
+    expect(r.status).toBe(0);
+    expect([versionOf(root, "service"), versionOf(root, "skills")]).toEqual(["0.5.0", "0.2.0"]);
+
+    // A configuration that would tag private packages: refused, as a publish would tag those left out.
+    const tagging = workspace();
+    const file = join(tagging, ".changeset", "config.json");
+    const c = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    writeFileSync(file, JSON.stringify({ ...c, privatePackages: { version: false, tag: true } }));
+    expect(() => hide(tagging)).toThrow("privatePackages.tag");
   }, 30_000);
 });
