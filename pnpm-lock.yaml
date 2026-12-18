@@ -453,11 +453,33 @@ importers:
         specifier: workspace:*
         version: link:../store-postgres
 
+  packages/ui:
+    dependencies:
+      '@fluxvita/saveslot-contract':
+        specifier: workspace:*
+        version: link:../contract
+      echarts:
+        specifier: 6.1.0
+        version: 6.1.0
+    devDependencies:
+      '@fluxvita/saveslot-artifact':
+        specifier: workspace:*
+        version: link:../artifact
+      '@types/react':
+        specifier: 19.3.3
+        version: 19.3.3
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+
   packages/web:
     dependencies:
       '@fluxvita/saveslot-contract':
         specifier: workspace:*
         version: link:../contract
+      '@fluxvita/saveslot-ui':
+        specifier: workspace:*
+        version: link:../ui
       echarts:
         specifier: 6.1.0
         version: 6.1.0

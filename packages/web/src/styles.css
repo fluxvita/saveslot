@@ -1,3 +1,2 @@
-@import "./styles/tokens.css";
-@import "./styles/blocks.css";
+@import "@fluxvita/saveslot-ui/styles.css";
 @import "./styles/viewer.css";

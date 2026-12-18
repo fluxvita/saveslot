@@ -1184,7 +1184,8 @@ schema 里由 Agent 写的说明与别名、写入回执里列出的已有的键
 | `store-pglite`、`store-postgres` | 两个后端 | kernel 的存储接口 |
 | `contract` | 对外契约：操作定义、外化面专用的字段与错误的类型 | contract-core |
 | `artifact` | Artifact Spec 的结构（Zod 为唯一定义，导出 JSON Schema 与区块目录的示例）与结构校验；纯函数，不带内核与存储（[`12-artifacts/`](12-artifacts/README.md)） | contract-core |
-| `web` | 网页查看界面：一个浏览器应用，构建成静态文件，经 `/web/…` 调用；含 Artifact 区块的渲染器（[`13-web-viewer/`](13-web-viewer/README.md)） | `contract`、`artifact`（只用类型与结构校验）；不依赖服务层与内核 |
+| `ui` | 网页查看界面与部署方的控制台共用的 Artifact 组件：Artifact 区块的渲染器，连同它的文字与主题。只吃契约里的数据、发事件；不取数、不持有凭证、不带路由（决定记录 [`../process/decisions/web-parts-for-host-consoles.md`](../process/decisions/web-parts-for-host-consoles.md)） | `contract`、`artifact`（只用类型）；不依赖服务层与内核 |
+| `web` | 网页查看界面：一个浏览器应用，构建成静态文件，经 `/web/…` 调用；用 `ui` 渲染 Artifact（[`13-web-viewer/`](13-web-viewer/README.md)） | `ui`、`contract`、`artifact`（只用类型与结构校验）；不依赖服务层与内核 |
 | `service` | §5 的全部组件，含控制面存储（文件、PostgreSQL 两个实现）与应用层存储（Artifact 的保存、求值、修订与幂等） | kernel、contract、artifact、skills（它在运行时读、对外给出的官方 skill：04-contract «skills»） |
 | `server` | HTTP 与 MCP 适配器、MCP 文本渲染器；`/web/…` 与查看界面静态文件的路由（按 `Host` 区分两个来源） | service、contract |
 | `daemon` | 组装入口：选存储后端、组合服务层与适配器、读配置、启动进程；后台任务的调度器 | server、service、store-* |
