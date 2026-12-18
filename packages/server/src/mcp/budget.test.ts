@@ -727,3 +727,36 @@ describe("a deletion over the budget", () => {
     expect(text).toContain(`${REPEATED}; ${ALSO}.`);
   });
 });
+
+describe("a refusal within the budget, as the text sent (05 §3 «Result budget»)", () => {
+  const bytes = (s: string) => new TextEncoder().encode(s).length;
+  const names = (n: number) =>
+    Array.from({ length: n }, (_, i) => `ledger.table_${i}_${"x".repeat(40)}`);
+
+  it("a small one as it is, its example included", () => {
+    const text = renderError({
+      code: "invalid_argument",
+      reason: "malformed",
+      param: "table",
+      message: "m",
+      example: { table: "ledger.expenses" },
+    });
+    expect(text).toContain("Example:");
+    expect(text).not.toContain("too large to show here");
+  });
+
+  it("over it: the first line and the next step kept, the rest said to be left out", () => {
+    const text = renderError({
+      code: "unknown_table",
+      message: "no such table",
+      name: "ledger.nope",
+      nearest: names(3_000),
+      example: { table: "ledger.expenses" },
+    });
+    expect(bytes(text)).toBeLessThanOrEqual(BUDGET);
+    const lines = text.split("\n");
+    expect(lines.some((l) => l.startsWith("Refused: unknown_table"))).toBe(true);
+    expect(text).toContain("The rest of this refusal is too large to show here.");
+    expect(lines.at(-1)).toBe("Use slot_list to see the tables.");
+  });
+});
