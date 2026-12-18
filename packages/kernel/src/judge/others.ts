@@ -190,7 +190,10 @@ export function removedByUndo(
       }
     }
   }
-  const ended = merged(gaps).map((e) => withEnds(state, at, e, valid, edge));
+  // Written piece by piece before 0.5.0 (the old-format switch keeps that, for tests).
+  const ended = (removalOwnDepsOnly ? gaps : merged(gaps)).map((e) =>
+    withEnds(state, at, e, valid, edge),
+  );
   // Only the later writes are taken from `awaitingImpact`: they are read from the record alone.
   const later = awaitingImpact(state, { record: j.record, overwritten: [] }).filter(
     (e) => e.kind === "reverted_write",

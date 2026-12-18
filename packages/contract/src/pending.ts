@@ -182,7 +182,7 @@ export interface AwaitingImpact {
   /** Segments that would be overwritten; `valid` on state tables only (other rows have none). */
   overwritten?: Array<{ field: FieldName; valid?: Interval; value: Value; seq: Seq; actor: Actor }>;
   /** Gaps without a value that would be filled; `valid` on state tables only. */
-  filled_gaps?: Array<{ valid?: Interval; revoked_by?: Seq }>;
+  filled_gaps?: Array<{ field?: FieldName; valid?: Interval; revoked_by?: Seq }>;
   /**
    * The later writes whose result a reader would see change once confirmed, in the revert's record
    * or not (03-data-model/04-write-and-read «Undoing a write (undo)»): each with the fields whose

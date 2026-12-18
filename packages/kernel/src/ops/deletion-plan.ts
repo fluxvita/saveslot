@@ -64,7 +64,7 @@ import { itemsResting, positionsOf, readPositionIndex } from "../delete/position
 import type { DerivedWrite } from "../derive/index.ts";
 import { JudgeError } from "../judge/errors.ts";
 import type { BlockAddress, OpRecord, Restatement, TableShape } from "../judge/index.ts";
-import { stateFromRecord, view } from "../judge/index.ts";
+import { opsOf, stateFromRecord, view } from "../judge/index.ts";
 import { contributionKey } from "../judge/model.ts";
 import { removedByChange } from "../judge/others.ts";
 import { deletionResult, type ReplayOthers, replayDeletion } from "../judge/replay-deletion.ts";
@@ -518,8 +518,8 @@ async function crossesRebuild(
  *
  * Each end is classified by where it comes from, as this version writes it (`withEnds`,
  * `scopeCutters`), never by a date that happens to match: an end of a dep item's own interval comes
- * from that item; an entry's end on the edge of the range the revoke or undo takes away (its own
- * items, the `origin_event` of the item) from them; any other end was cut, by the `givers` of that
+ * from that item; an entry's end on the edge of the range the revoke or undo takes away from the
+ * items bounding that range (`rangeItems`: the revoke's own; for an undo, the undone operation's); any other end was cut, by the `givers` of that
  * point as of the end of the block's operation (on the entry's field, or the item's fields as its
  * `current/<k>` entries name them; an undo's gap, written piece by piece, by any item seen then
  * bounding it). The block is listed when one of these is an item this deletion takes away or
@@ -575,6 +575,25 @@ async function removalEntriesResting(
     vs.flatMap((v) => [v.from, v.to]).filter((p): p is string => typeof p === "string");
   const itemEnds = (pick: (y: (typeof state.items)[number]) => boolean) =>
     new Set(endsOf(state.items.filter(pick).flatMap((y) => y.valid as never)));
+  const originRecord = (origin: unknown) =>
+    origin === null ? undefined : records.find((y) => y.event === Number(origin));
+  /**
+   * The items whose intervals bound the range a revoke or an undo takes away, as the write side
+   * takes them (`removedByRevoke`, `removedByUndo`): a revoke's own items; for an undo, the undone
+   * operation's (and the confirmations that put it in effect), not the undo's write-backs, which a
+   * later write may have split.
+   */
+  const rangeItems = (origin: unknown) => {
+    const o = originRecord(origin);
+    if (o === undefined) return [];
+    if (o.kind === "undo") {
+      // The undo resolved the operation it takes back when written (`revert.before`).
+      if (o.revert.before === undefined) return [];
+      const ops = opsOf(state, o.revert.before);
+      return state.items.filter((y) => ops.has(y.op));
+    }
+    return state.items.filter((y) => y.event === o.event);
+  };
   const out: BlockAddress[] = [];
   for (const x of r.rows) {
     const b = JSON.parse(x.body) as {
@@ -589,6 +608,10 @@ async function removalEntriesResting(
     const own = itemEnds((y) => deps.has(`${y.event}/${y.target}/${y.k}`));
     let from: { event: number; target: string; k: number }[];
     if (x.path === "scope_valid") {
+      // Only an undo's or a revoke's scope: an undo's spans are write-backs a later write may stop;
+      // a revoke's are its own items'. Other items' scopes are #1131's question, not this rule's.
+      const kind = originRecord(x.origin)?.kind;
+      if (kind !== "undo" && kind !== "revoke") continue;
       const fs = x.fields ?? [];
       const on: (FieldId | "any")[] =
         fs.length === 0 || fs.includes("existence") ? ["any"] : (fs as FieldId[]);
@@ -599,8 +622,7 @@ async function removalEntriesResting(
       if (b.kind !== "overwritten_segment" || b.valid === undefined) continue;
       if (b.field === undefined || b.field === "existence") continue;
       const field = b.field as FieldId;
-      const origin = x.origin === null ? undefined : Number(x.origin);
-      const remover = state.items.filter((y) => y.event === origin);
+      const remover = rangeItems(x.origin);
       const edge = new Set(endsOf(remover.flatMap((y) => y.valid as never)));
       from = endsOf([b.valid])
         .filter((p) => !own.has(p))

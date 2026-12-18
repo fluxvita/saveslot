@@ -609,3 +609,209 @@ for (const remover of ["revoke", "undo"] as const)
     },
     T,
   );
+
+/**
+ * A value-only write under the undone one: A inserts `aval` from 09-01 and writes `a2val` from
+ * 09-20; B writes `bval` from 10-01; C writes `tval` on [10-15, 10-20); A undoes B. The undo's
+ * write-backs (`a2val`) are split around C's stretch, and the item's entries are B's [10-01, 10-15)
+ * and [10-20, ∞): their inner ends are C's, not the undo's range.
+ */
+async function underUndone(old: boolean, twice = false) {
+  const a = await w(
+    A,
+    [{ intent: "insert", table: "plans", valid_from: "2026-09-01", set: { title: "aval" } }],
+    "A from september",
+  );
+  const entity = a.ops[0].target.entity as string;
+  const on = { table: "plans", entity };
+  const a2 = await w(
+    A,
+    [
+      {
+        intent: "update",
+        ...on,
+        ver: a.ops[0].ver,
+        valid_from: "2026-09-20",
+        set: { title: "a2val" },
+      },
+    ],
+    "A again from the twentieth",
+  );
+  const b = await w(
+    B,
+    [
+      {
+        intent: "update",
+        ...on,
+        ver: a2.ops[0].ver,
+        valid_from: "2026-10-01",
+        set: { title: "bval" },
+      },
+    ],
+    "B from october",
+  );
+  const c = await w(
+    C,
+    [
+      {
+        intent: "update",
+        ...on,
+        ver: b.ops[0].ver,
+        valid_from: "2026-10-15",
+        valid_to: "2026-10-20",
+        set: { title: "tval" },
+      },
+    ],
+    "C for five days",
+  );
+  const c2 = twice
+    ? await w(
+        C,
+        [
+          {
+            intent: "update",
+            ...on,
+            ver: c.ops[0].ver,
+            valid_from: "2026-10-25",
+            valid_to: "2026-10-28",
+            set: { title: "uval" },
+          },
+        ],
+        "C again late october",
+      )
+    : c;
+  removalOwnDepsOnlyForTests(old);
+  try {
+    const u = await w(A, [{ ...on, ver: c2.ops[0].ver, revert: { undo: b.seq } }], "A undoes B");
+    expect(u.pending?.[0]?.id).toBeDefined();
+  } finally {
+    removalOwnDepsOnlyForTests(false);
+  }
+}
+
+for (const old of [false, true]) {
+  it(
+    `undo split by a later write, ${old ? "earlier-version" : "this version's"} entries: deleting the value-only write under the undone one lists none of them`,
+    async () => {
+      await underUndone(old);
+      const impacts = await blocksAt("^impact/[0-9]+$");
+      expect(impacts.length).toBeGreaterThan(0);
+      const d = await deleteAndListed("A again from the twentieth");
+      expect(d.positions.filter((p) => impacts.includes(p))).toEqual([]);
+    },
+    T,
+  );
+  it(
+    `undo split by a later write, ${old ? "earlier-version" : "this version's"} entries: deleting the splitting write lists those ending or starting at its dates`,
+    async () => {
+      await underUndone(old);
+      const cut = [...(await impactHolding("2026-10-15")), ...(await impactHolding("2026-10-20"))];
+      expect(cut.length).toBeGreaterThan(0);
+      const d = await deleteAndListed("C for five days");
+      expect(cut.filter((p) => !d.positions.includes(p))).toEqual([]);
+    },
+    T,
+  );
+}
+
+for (const old of [false, true]) {
+  it(
+    `undo whose write-backs are cut on both sides, ${old ? "earlier-version" : "this version's"} entries: deleting the value-only write under the undone one lists none`,
+    async () => {
+      await underUndone(old, true);
+      const impacts = await blocksAt("^impact/[0-9]+$");
+      expect(impacts.length).toBeGreaterThan(0);
+      const d = await deleteAndListed("A again from the twentieth");
+      expect(d.positions.filter((p) => impacts.includes(p))).toEqual([]);
+    },
+    T,
+  );
+  it(
+    `undo whose write-backs are cut on both sides, ${old ? "earlier-version" : "this version's"} entries: deleting the second cutting write lists those at its dates`,
+    async () => {
+      await underUndone(old, true);
+      const cut = [...(await impactHolding("2026-10-25")), ...(await impactHolding("2026-10-28"))];
+      expect(cut.length).toBeGreaterThan(0);
+      const d = await deleteAndListed("C again late october");
+      expect(cut.filter((p) => !d.positions.includes(p))).toEqual([]);
+    },
+    T,
+  );
+}
+
+/**
+ * Gaps: A inserts `aval` from 09-01; the user revokes [10-01, 11-01); C, not having seen the revoke,
+ * writes `kval` on [10-03, 10-05), a candidate that fills nothing; A undoes the user's revoke. Its
+ * item lists the gaps it would fill: this version, one per field, merged; an earlier version,
+ * piece by piece, cut at the candidate's ends too.
+ */
+async function undoOfRevoke(old: boolean) {
+  const a = await w(
+    A,
+    [{ intent: "insert", table: "plans", valid_from: "2026-09-01", set: { title: "aval" } }],
+    "A from september",
+  );
+  const entity = a.ops[0].target.entity as string;
+  const on = { table: "plans", entity };
+  const r = await w(
+    USER,
+    [
+      {
+        intent: "revoke",
+        ...on,
+        ver: a.ops[0].ver,
+        valid_from: "2026-10-01",
+        valid_to: "2026-11-01",
+      },
+    ],
+    "the user takes october away",
+  );
+  const k = await w(
+    C,
+    [
+      {
+        intent: "update",
+        ...on,
+        ver: a.ops[0].ver,
+        valid_from: "2026-10-03",
+        valid_to: "2026-10-05",
+        set: { title: "kval" },
+      },
+    ],
+    "C, before the revoke",
+  );
+  expect(k.ops[0]?.fields?.title?.result ?? k.ops[0]?.result).not.toBe("applied");
+  removalOwnDepsOnlyForTests(old);
+  try {
+    const u = await w(A, [{ ...on, revert: { undo: r.seq } }], "A undoes the user's revoke");
+    expect(u.pending?.[0]?.id).toBeDefined();
+  } finally {
+    removalOwnDepsOnlyForTests(false);
+  }
+}
+const gaps = () =>
+  s.store.read(async (tx) =>
+    (
+      await tx.query(
+        `SELECT seq, path, body FROM log_content
+         WHERE removed_by IS NULL AND path ~ '^impact/[0-9]+$' AND body LIKE '%"gap":true%'`,
+      )
+    ).rows.map((x: Any) => ({ at: `${Number(x["seq"])} ${x["path"]}`, b: JSON.parse(x["body"]) })),
+  );
+
+for (const old of [false, true])
+  it(
+    `undo of a revoke, ${old ? "earlier-version" : "this version's"} gaps: ${old ? "piece by piece, and deleting the candidate that cut them lists them" : "merged per field, and deleting the candidate lists none"}`,
+    async () => {
+      await undoOfRevoke(old);
+      const gs = await gaps();
+      const title = gs.filter((g) => g.b.field === "f1");
+      if (old) expect(title.length).toBeGreaterThan(1);
+      else expect(title.map((g) => g.b.valid)).toEqual([{ from: "2026-10-01", to: "2026-11-01" }]);
+      const d = await deleteAndListed("C, before the revoke");
+      const listed = gs.filter((g) => d.positions.includes(g.at)).map((g) => g.b.valid);
+      if (old) expect(listed.length).toBeGreaterThan(0);
+      else expect(listed).toEqual([]);
+    },
+    T,
+  );
