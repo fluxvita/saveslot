@@ -145,13 +145,24 @@ export function coverageOf(
         (supersedes(x, y) || (y.content.kind === "revoke" && takenRevoke(x))),
     );
   const coveringOf = (y: Item) => overOf(y).filter((x) => !isNothing(meet(coverOf(x), y.valid)));
-  return { inR, isLater, zai, domainOf, coverOf, overOf, coveringOf };
+  /**
+   * Where `x` is registered as reverted on a part of `over`: the write-backs, on x's target, of the
+   * reverts that registered it. They bound what x still covers (09 §5.7, §5.8).
+   */
+  const registrarsOf = (x: Item, over: IntervalSet): Item[] =>
+    state
+      .registrations(x, cur)
+      .filter((r) => !isNothing(meet(meet(r.valid, x.valid), over)))
+      .flatMap((r) =>
+        state.items.filter((h) => h.op === r.op && h.index === r.index && h.target === x.target),
+      );
+  return { inR, isLater, zai, domainOf, coverOf, overOf, coveringOf, registrarsOf };
 }
 
 /** The pseudocode's steps 1–3 and 5–8 on the state now; step 4 is the caller's. */
 function compute(state: RowState, r: Revert) {
   const cur: Limit = { upTo: r.n - 1, request: { op: r.n, below: r.index } };
-  const { inR, isLater, zai, domainOf, coverOf, coveringOf } = coverageOf(
+  const { inR, isLater, zai, domainOf, coverOf, overOf, coveringOf, registrarsOf } = coverageOf(
     state,
     r.entries,
     cur,
@@ -199,7 +210,12 @@ function compute(state: RowState, r: Revert) {
           : {}),
         deps: withoutConstants(
           state,
-          writeBackDeps(state, t, valid, run.by, zai, coveringOf, posAt, r.k),
+          writeBackDeps(state, t, valid, run.by, zai, posAt, r.k, (y) => [
+            ...coveringOf(y),
+            ...(writeBackRegistrarsOff
+              ? []
+              : overOf(y).flatMap((x) => registrarsOf(x, meet(y.valid, valid)))),
+          ]),
         ),
       });
       run = undefined;
@@ -280,10 +296,40 @@ function revokesOver(state: RowState, s: Interval, at: Limit): Item[] {
 }
 
 /**
+ * What else a revert's write-back on `target` over `valid` rests on, past the writes covering the
+ * items it takes back: where such a write is registered as reverted on the write-back's stretch,
+ * the write-backs of the reverts that registered it (step 8). The same on the write side and in a
+ * deletion's compatibility with logs written before 0.5.1, which did not name them.
+ */
+export function writeBackRegistrars(
+  state: RowState,
+  r: { readonly op: OpNumber; readonly index: number },
+  entries: readonly RevertEntry[],
+  target: Target,
+  valid: IntervalSet,
+): Item[] {
+  const cur: Limit = { upTo: r.op - 1, request: { op: r.op, below: r.index } };
+  const { zai, overOf, registrarsOf } = coverageOf(state, entries, cur);
+  return zai
+    .filter((y) => y.target === target)
+    .flatMap((y) => overOf(y).flatMap((x) => registrarsOf(x, meet(y.valid, valid))));
+}
+
+let writeBackRegistrarsOff = false;
+/**
+ * Tests only: write a revert's write-backs as releases before 0.5.1 did, without the write-backs
+ * that bound a covering write's reach.
+ */
+export function writeBackRegistrarsOffForTests(on: boolean): void {
+  writeBackRegistrarsOff = on;
+}
+
+/**
  * Step 8: the contributions a write-back depends on: the items in effect of R, the ones giving its
- * state S (a value, or the revoke it is inside), the ones covering the items of R on its target,
- * the candidates (take_previous), and at each end of its interval the givers of the states on both
- * sides at the value position.
+ * state S (a value, or the revoke it is inside), the ones covering the items of R on its target and,
+ * where such a write is registered as reverted on the write-back's stretch, the write-backs that
+ * registered it (`kept`: they bound what it still covers), the candidates (take_previous), and at
+ * each end of its interval the givers of the states on both sides at the value position.
  */
 function writeBackDeps(
   state: RowState,
@@ -291,9 +337,9 @@ function writeBackDeps(
   valid: IntervalSet,
   by: readonly Item[],
   zai: readonly Item[],
-  coveringOf: (y: Item) => Item[],
   posAt: Limit,
   k: readonly Item[] | null,
+  kept: (y: Item) => Item[],
 ): ItemRef[] {
   const ends: Item[] = [];
   for (const v of valid) {
@@ -310,7 +356,7 @@ function writeBackDeps(
   return uniqueRefs([
     ...zai.map(refOf),
     ...by.map(refOf),
-    ...zai.filter((y) => y.target === t).flatMap((y) => coveringOf(y).map(refOf)),
+    ...zai.filter((y) => y.target === t).flatMap((y) => kept(y).map(refOf)),
     // A shadow in K: the interval it gives the domain rests on what cuts it (09 §3.5).
     ...(k ?? []).flatMap((c) => [refOf(c), ...(c.shadow === true ? c.deps : [])]),
     ...ends.map(refOf),

@@ -320,6 +320,8 @@ Revert(record R, value position pos, this operation's number n, contribution set
 
   8  The contributions the write-back items depend on (the basis for erasing and restating intervals):
          the items in "in"; the items that give S in step 6; the items that cover r in step 3; for take_previous, also the items in K that are not deleted;
+         plus: where an item that would cover r in step 3 is registered as reverted on a part of r's interval within the write-back item's,
+               the write-back items, on that item's target, of the revert that registered it (they bound what it still covers);
          plus: at each interval end point of a write-back item, the givers of the two adjacent segments' states at the value position (both sides listed;
                when one side has no contribution, only the other side is listed; when one side is inside a revoke, that revoke is listed).
          When any of the above is a schema-constant backfill (giving S, giving an end point, or covering r in step 3):
