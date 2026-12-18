@@ -160,6 +160,36 @@ export const duringBack =
     return undefined;
   };
 
+/**
+ * A refusal of the operation as the tool names things (05 §7): its `param`, and each of its
+ * `details[].path`, by `paramOf`. A `message` the operation wrote names its own parameter, so it is
+ * left out once that parameter is renamed: the code, the reason and the parameter say what it said.
+ */
+export function errorNamedBack<E extends Record<string, unknown>>(
+  error: E,
+  paramOf: ((path: string) => string) | undefined,
+): E {
+  if (paramOf === undefined) return error;
+  const out: Record<string, unknown> = { ...error };
+  const param = error["param"];
+  if (typeof param === "string") {
+    const named = paramOf(param);
+    if (named !== param) {
+      out["param"] = named;
+      delete out["message"];
+    }
+  }
+  const details = error["details"];
+  if (Array.isArray(details)) {
+    out["details"] = details.map((d: unknown) => {
+      if (d === null || typeof d !== "object" || Array.isArray(d)) return d;
+      const path = (d as Record<string, unknown>)["path"];
+      return typeof path === "string" ? { ...d, path: paramOf(path) } : d;
+    });
+  }
+  return out as E;
+}
+
 /** A path's first segments replaced: `ops/0/x` → `x` with `from: "ops/0/"`, `to: ""`. */
 export function under(path: string, from: string, to: string): string | undefined {
   if (path === from.replace(/\/$/, "")) return to.replace(/\/$/, "") || undefined;
