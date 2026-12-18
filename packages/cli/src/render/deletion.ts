@@ -51,16 +51,6 @@ const derived = (n: number): Part[] => (n === 1 ? t`1 derived value` : t`${num(n
 const writes = (n: number): Part[] => (n === 1 ? t`1 write` : t`${num(n)} writes`);
 const totalOf = (r: R, k: string): number => int(obj(r["totals"])[k]) ?? 0;
 
-/**
- * A stretch of business time a deletion gives: `{from, to}` as the preview's spans have it, or an
- * interval of the contract's form (`valid_from`, `valid_to`), as reads write periods.
- */
-function stretchOf(x: unknown): Part[] {
-  const v = obj(x);
-  if (Object.hasOwn(v, "valid_from") || Object.hasOwn(v, "valid_to")) return periodOf(v);
-  return periodOf({ valid_from: v["from"] ?? null, valid_to: v["to"] ?? null });
-}
-
 /** A list's count beyond the entries it gives (each list gives at most 50, with its total). */
 function moreOf(r: R, list: string, totalKey = `${list}_total`): Part[] {
   const total = int(r[totalKey]);
@@ -127,7 +117,7 @@ function rowLines(row: R, detailsOmitted = false): Line[] {
   for (const s of arr(after["spans"])) {
     const sp = obj(s);
     out.push(
-      t`  after, ${stretchOf(sp)}: ${sp["values"] === null ? t`no value` : namedValues(sp["values"])}`,
+      t`  after, ${periodOf(sp)}: ${sp["values"] === null ? t`no value` : namedValues(sp["values"])}`,
     );
   }
   const kept = basis.filter(([, v]) => arr(v).length > 0);
@@ -149,8 +139,8 @@ function rowLines(row: R, detailsOmitted = false): Line[] {
     const x = obj(g);
     out.push(
       x["cause"] === "revocation_extended"
-        ? t`  ${stretchOf(x["valid"])} will have no value: a revoke extends over it, and the writes there do not give every required field`
-        : t`  ${stretchOf(x["valid"])} will have no value: a required field has nothing left there`,
+        ? t`  ${periodOf(x["valid"])} will have no value: a revoke extends over it, and the writes there do not give every required field`
+        : t`  ${periodOf(x["valid"])} will have no value: a required field has nothing left there`,
     );
   }
   for (const c of arr(row["co_evidence"])) {
@@ -221,7 +211,7 @@ function sections(r: R, receipt: boolean): Line[] {
   if (effective.length === 0) out.push(t`  (none)`);
   for (const e of effective) {
     const x = obj(e);
-    const period = isObj(x["valid"]) ? t` · ${stretchOf(x["valid"])}` : [];
+    const period = isObj(x["valid"]) ? t` · ${periodOf(x["valid"])}` : [];
     const item =
       x["item_becomes"] === "open"
         ? t`its item ${idOf(x["item"])} stays open`
@@ -245,7 +235,7 @@ function sections(r: R, receipt: boolean): Line[] {
           t`  ${op(x["seq"])} ${targetOf(x["target"])} · item ${idOf(item["id"])} (version ${idOf(item["item_ver"])})`,
         );
       } else {
-        const period = isObj(x["valid"]) ? t` · ${stretchOf(x["valid"])}` : [];
+        const period = isObj(x["valid"]) ? t` · ${periodOf(x["valid"])}` : [];
         out.push(
           t`  ${op(x["seq"])} ${targetOf(x["target"])}: ${namedValues(x["fields"])}${period} · now in item ${idOf(x["from_item"])}`,
         );

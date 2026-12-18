@@ -96,12 +96,17 @@ describe("the preview's text (06 §5.3)", () => {
           result: "resegmented",
           after: {
             spans: [
-              { to: "2026-11-05", values: { kg: "70" } },
-              { from: "2026-11-05", values: null },
+              { valid_from: null, valid_to: "2026-11-05", values: { kg: "70" } },
+              { valid_from: "2026-11-05", valid_to: null, values: null },
             ],
           },
           basis: { kg: [21, 25] },
-          gaps_opened: [{ valid: { from: "2026-11-05" }, cause: "required_field_removed" }],
+          gaps_opened: [
+            {
+              valid: { valid_from: "2026-11-05", valid_to: null },
+              cause: "required_field_removed",
+            },
+          ],
         },
       ],
       now_effective: [
