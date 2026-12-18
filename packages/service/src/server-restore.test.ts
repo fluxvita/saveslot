@@ -24,7 +24,15 @@ import {
 import { deletionEntry } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
-import { APP_SCHEMA, DEFAULT_APP_ROLE, openAppStorage, withAppStorage } from "./app-storage.ts";
+import {
+  APP_FORMAT,
+  APP_SCHEMA,
+  type AppStorageOpened,
+  DEFAULT_APP_ROLE,
+  openAppStorage,
+  openAppStorageOf,
+  withAppStorage,
+} from "./app-storage.ts";
 import type { TenantId } from "./control-plane.ts";
 import { initControlPlane, type ServerControlPlane } from "./server-control-plane.ts";
 import { restoreTenantFromBackup, ServerRestoreError } from "./server-restore.ts";
@@ -256,6 +264,48 @@ describe("restoreTenantFromBackup", () => {
       const r = await restoreTenantFromBackup({ control: cp, backend, tenant: id, now: NOW });
       expect(r).toMatchObject({ restore: "rs_0000000000000001", resumed: true });
       expect((await cp.anchors.read(id)).restoreInProgress).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "a move of the application-layer storage tried there is told; a storage made or found as it was, not",
+    async () => {
+      const told: unknown[] = [];
+      // The storage opened as it is, its report the one given.
+      const as =
+        (opened: AppStorageOpened): typeof openAppStorageOf =>
+        async (store, o) => {
+          await openAppStorageOf(store, o);
+          return opened;
+        };
+      const moved: AppStorageOpened = {
+        made: false,
+        layers: { layers: 2 },
+        moved: true,
+        format: APP_FORMAT,
+      };
+      const notMoved: AppStorageOpened = {
+        made: false,
+        layers: { layers: 1, why: "no_role" },
+        could: 2,
+        notMoved: "lock_timeout",
+        format: APP_FORMAT,
+      };
+      const made: AppStorageOpened = { made: true, layers: { layers: 2 }, format: APP_FORMAT };
+      for (const opened of [moved, notMoved, made]) {
+        const id = await tenant();
+        await putBack(id, 3);
+        await restoreTenantFromBackup({
+          control: cp,
+          backend,
+          tenant: id,
+          now: NOW,
+          openApp: as(opened),
+          onAppStorage: (app) => told.push(app),
+        });
+      }
+      expect(told).toEqual([moved, notMoved]);
     },
     T,
   );
