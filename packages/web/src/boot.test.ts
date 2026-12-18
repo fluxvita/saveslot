@@ -78,6 +78,52 @@ describe("boot", () => {
     expect(store.m.has(SIGN_IN_KEY)).toBe(false);
   });
 
+  it("server mode, the first load with no session and no code: the sign-in started at once, the path kept", async () => {
+    const store = memory();
+    const gone: string[] = [];
+    const place: BootPlace = {
+      hash: "",
+      replace: () => {},
+      store,
+      start: { path: "/artifacts/ar_A?x=1", go: (url) => void gone.push(url) },
+    };
+    const s = await boot(clientOf(scenarioFrom("server,unauthenticated")), place);
+    expect(s).toEqual({ kind: "signing_in" });
+    expect(gone).toHaveLength(1);
+    expect(gone[0]).toMatch(/^\/oauth\/web\?code_challenge=[A-Za-z0-9_-]{43}$/);
+    expect(JSON.parse(store.m.get(SIGN_IN_KEY) ?? "{}")).toMatchObject({
+      path: "/artifacts/ar_A?x=1",
+    });
+  });
+
+  it("a redemption that failed, on the first load: the signed-out page, nothing started (no back and forth)", async () => {
+    const store = memory();
+    await beginSignIn(store, "/oauth/web", "/");
+    const gone: string[] = [];
+    const place: BootPlace = {
+      hash: "code=mock-code-9",
+      replace: () => {},
+      store,
+      start: { path: "/", go: (url) => void gone.push(url) },
+    };
+    const s = await boot(clientOf(scenarioFrom("server,unauthenticated")), place);
+    expect(s).toEqual({ kind: "signed_out", login: "/oauth/web", failed: "code_invalid" });
+    expect(gone).toEqual([]);
+  });
+
+  it("local mode, the first load with no session: signed out, nothing started (there is no login entry)", async () => {
+    const gone: string[] = [];
+    const place: BootPlace = {
+      hash: "",
+      replace: () => {},
+      store: memory(),
+      start: { path: "/", go: (url) => void gone.push(url) },
+    };
+    const s = await boot(clientOf(scenarioFrom("local,unauthenticated")), place);
+    expect(s).toEqual({ kind: "signed_out", login: undefined });
+    expect(gone).toEqual([]);
+  });
+
   it("no code and no session: signed out, with no login address in local mode", async () => {
     const s = await boot(clientOf(scenarioFrom("local,unauthenticated")), placeOf("").place);
     expect(s).toEqual({ kind: "signed_out", login: undefined });

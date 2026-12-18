@@ -1,16 +1,21 @@
 // What the page does once when it loads, outside React (React may run an effect twice): takes the
 // one-time code out of the address, redeems it once (in server mode with the `code_verifier` this
 // tab kept, then back to the path it kept; 02-sessions §2.1 step 3, 03-local-access §2), or reads
-// the session it has; then the Artifacts.
+// the session it has; then the Artifacts. In server mode, a page that loads with no session and no
+// code starts the sign-in itself (§2.1 step 1); a redemption that failed, a page signed out by the
+// person, and local mode (no login entry) stay on the signed-out page, so nothing redirects back
+// and forth.
 
 import type { ArtifactSummary } from "@fluxvita/saveslot-contract";
 import { type WebClient, WebError } from "./client.ts";
 import type { WebSession } from "./session.ts";
-import { takeSignIn } from "./signin.ts";
+import { beginSignIn, takeSignIn } from "./signin.ts";
 
 export type BootState =
   | { readonly kind: "signed_out"; readonly login: string | undefined; readonly failed?: string }
   | { readonly kind: "failed"; readonly error: string }
+  /** Gone to sign in (§2.1 step 1): the page is being replaced. */
+  | { readonly kind: "signing_in" }
   | { readonly kind: "ready"; readonly session: WebSession; readonly artifacts: ArtifactSummary[] };
 
 /** The page's surroundings, given so the steps can be tested without a browser. */
@@ -20,6 +25,12 @@ export interface BootPlace {
   /** Takes the fragment out of the address (or goes to `path`), not adding to the history. */
   readonly replace: (path: string | undefined) => void;
   readonly store: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+  /**
+   * Given on the page's first load only: with no session and no code, the sign-in is started at
+   * once, keeping `path` to come back to and going as a whole page to the login entry (`go`). Not
+   * given after the person signs out, or when the page reads its session again.
+   */
+  readonly start?: { readonly path: string; readonly go: (url: string) => void };
 }
 
 /** The one-time code in a fragment `code=…`. */
@@ -72,7 +83,14 @@ async function steps(client: WebClient, place: BootPlace): Promise<BootState> {
     try {
       session = await client.readSession();
     } catch (e) {
-      if (e instanceof WebError && e.status === 401) return { kind: "signed_out", login: e.login };
+      if (e instanceof WebError && e.status === 401) {
+        // Server mode, the first load: step 1 at once (§2.1). Local mode has no login entry.
+        if (e.login !== undefined && place.start !== undefined) {
+          place.start.go(await beginSignIn(place.store, e.login, place.start.path));
+          return { kind: "signing_in" };
+        }
+        return { kind: "signed_out", login: e.login };
+      }
       return { kind: "failed", error: failure(e) };
     }
   }
