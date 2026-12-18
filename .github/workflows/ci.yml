@@ -12,7 +12,8 @@
 #                      job that stands for both shards). Also changesets, not required yet: it
 #                      reads the description, and an edited description does not re-run it
 #                      (the jobs run on opened, synchronize and reopened), so it waits for that
-#                      to be settled before it is required.
+#                      to be settled before it is required. And check-browser (packages/ui's
+#                      guarantees to a host page, in Chromium), not required yet either.
 #   push to a main line: forbidden-terms, secrets; `pnpm check` on the pinned Node and on Node 26
 #                      LTS; test-postgres (in two shards, see below), age-interop
 #   nightly, by hand:  the same as a push to a main line but forbidden-terms and secrets, with the
@@ -231,7 +232,8 @@ jobs:
   # test:browser: what the Artifact components guarantee a host page, in Chromium under a strict
   # content security policy with Trusted Types (packages/ui, decision record
   # web-parts-for-host-consoles.md §9). Chromium only: Trusted Types is Chromium's; the same checks on
-  # Firefox and WebKit run in the soak on release branches, not on each pull request.
+  # Firefox and WebKit run in the soak (soak.yml: nightly on main, by hand before a release), not on
+  # each pull request.
   check-browser:
     name: check-browser
     runs-on: ubuntu-24.04

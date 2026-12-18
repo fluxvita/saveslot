@@ -16,10 +16,17 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Browser, chromium, firefox, type Page, webkit } from "playwright";
+import {
+  type Browser,
+  type BrowserContext,
+  chromium,
+  firefox,
+  type Page,
+  webkit,
+} from "playwright";
 import { build } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { hostileArtifact, MARK } from "../browser/cases.ts";
+import { ECHARTS_KINDS, hostileArtifact, MARK } from "../browser/cases.ts";
 
 const T = 120_000;
 
@@ -85,6 +92,22 @@ const PROBE = `(() => {
   const post = window.postMessage;
   window.postMessage = function (...a) { touched.push("postMessage"); return post.apply(this, a); };
   window.open = function () { touched.push("open"); return null; };
+  if (window.indexedDB) {
+    const open = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function (...a) { touched.push("indexedDB"); return open.apply(this, a); };
+  }
+  if (window.cookieStore) {
+    for (const name of ["get", "getAll", "set", "delete"]) {
+      const f = CookieStore.prototype[name];
+      CookieStore.prototype[name] = function (...a) { touched.push("cookieStore." + name); return f.apply(this, a); };
+    }
+  }
+  if (window.BroadcastChannel) {
+    const B = window.BroadcastChannel;
+    window.BroadcastChannel = function (...a) { touched.push("BroadcastChannel"); return new B(...a); };
+  }
+  window.addEventListener("hashchange", () => touched.push("hashchange"));
+  window.addEventListener("popstate", () => touched.push("popstate"));
   for (const name of ["pushState", "replaceState"]) {
     const f = History.prototype[name];
     History.prototype[name] = function (...a) { touched.push("history." + name); return f.apply(this, a); };
@@ -113,13 +136,21 @@ beforeAll(async () => {
     return;
   }
   out = mkdtempSync(join(tmpdir(), "saveslot-ui-browser-"));
+  // The production build a host ships: Vitest sets NODE_ENV to test, which Vite would keep.
+  const env = process.env["NODE_ENV"];
+  process.env["NODE_ENV"] = "production";
   await build({
+    mode: "production",
     root: join(ROOT, "browser"),
     configFile: false,
     logLevel: "silent",
     base: "./",
     resolve: { conditions: ["source"] },
-    define: { __CASES__: JSON.stringify(JSON.stringify(hostileArtifact())) },
+    define: {
+      __CASES__: JSON.stringify(JSON.stringify(hostileArtifact())),
+      // ArtifactView twice (two themes): each ECharts kind once in each.
+      __CHARTS__: String(ECHARTS_KINDS.length * 2),
+    },
     build: {
       outDir: out,
       emptyOutDir: true,
@@ -127,6 +158,8 @@ beforeAll(async () => {
       modulePreload: { polyfill: false },
     },
   });
+  if (env === undefined) delete process.env["NODE_ENV"];
+  else process.env["NODE_ENV"] = env;
   for (const f of walk(out)) files.add(`/${relative(out, f).split("\\").join("/")}`);
   server = createServer((req, res) => {
     const path = new URL(req.url ?? "/", "http://x").pathname;
@@ -148,19 +181,42 @@ beforeAll(async () => {
 }, T);
 
 afterAll(async () => {
+  for (const c of opened) await c.close();
   await browser?.close();
   await new Promise<void>((r) => (server ? server.close(() => r()) : r()));
   if (out !== "") rmSync(out, { recursive: true, force: true });
 }, T);
 
-/** The page loaded and rendered, with every request it made and those refused. */
-async function load(): Promise<{ page: Page; requested: string[]; refused: string[] }> {
+interface Loaded {
+  readonly page: Page;
+  /** Every request, and those refused (not a file of the page). */
+  readonly requested: string[];
+  readonly refused: string[];
+  /** Errors thrown in the page, and logged as errors. */
+  readonly errors: string[];
+  /** Navigations of the page after it loaded. */
+  readonly navigations: string[];
+  /** How many charts had drawn when the page gave up waiting for them; absent when all had. */
+  readonly timedOut: number | undefined;
+}
+
+const opened: BrowserContext[] = [];
+
+/**
+ * The page loaded and rendered, then used as a person would: each chart hovered, each parameter
+ * changed and a custom range applied, the refresh pressed, and in the layout editor a block moved,
+ * a width and a title changed and the update saved.
+ */
+async function load(): Promise<Loaded> {
   const context = await (browser as Browser).newContext();
+  opened.push(context);
   const page = await context.newPage();
   const requested: string[] = [];
   const refused: string[] = [];
+  const errors: string[] = [];
+  const navigations: string[] = [];
   await page.addInitScript(PROBE);
-  await page.route("**/*", (route) => {
+  await context.route("**/*", (route) => {
     const url = route.request().url();
     requested.push(url);
     const u = new URL(url);
@@ -169,48 +225,122 @@ async function load(): Promise<{ page: Page; requested: string[]; refused: strin
     refused.push(url);
     return route.abort();
   });
-  page.on("pageerror", (e) => requested.push(`pageerror: ${e.message}`));
+  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(`console: ${m.text()}`);
+  });
   await page.goto(`${origin}/`);
-  await page.waitForFunction(() => (window as unknown as { __rendered?: boolean }).__rendered);
-  return { page, requested, refused };
+  page.on("framenavigated", (f) => navigations.push(f.url()));
+  await page
+    .waitForFunction(() => window.__rendered === true, undefined, { timeout: 30_000 })
+    .catch((e: unknown) => {
+      throw new Error(`the page did not render: ${errors.join("; ")} (${String(e)})`);
+    });
+  const timedOut = (await page.evaluate(() => window.__timedOut)) as number | undefined;
+
+  for (const chart of await page.locator(".ss-chart-box, .ss-donut-canvas-inner").all()) {
+    await chart.scrollIntoViewIfNeeded();
+    const box = await chart.boundingBox();
+    if (box !== null) await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.waitForTimeout(50);
+  }
+  const selects = page.locator(".wv-param-select");
+  await selects.nth(0).selectOption("__custom__");
+  await page.locator(".wv-custom-range .wv-btn-primary").first().click();
+  await selects.nth(1).selectOption({ index: 1 });
+  await page.locator(".wv-freshness-row .wv-icon-btn").first().click();
+  await page.locator(".wv-layout-block-controls .wv-btn").nth(1).click();
+  await page.locator(".wv-layout-row-grid select").first().selectOption("half");
+  await page.locator(".wv-layout-row-grid input").first().fill(`${MARK} title`);
+  await page.locator(".wv-drawer-foot .wv-btn-primary").click();
+  await page.waitForTimeout(300);
+  return { page, requested, refused, errors, navigations, timedOut };
 }
 
 describe("the Artifact components in a browser, under a strict policy", () => {
   it(
-    "user content makes no element, no event attribute, and is never in id, name, href, src or style",
+    "the built files name no address but XML namespaces and React's documentation, which nothing fetches",
+    (ctx) => {
+      if (skip) return ctx.skip();
+      const names = new Set(
+        [...files]
+          .filter((f) => /\.(js|css|html)$/.test(f))
+          .flatMap((f) => [
+            ...readFileSync(join(out, f), "utf8").matchAll(/https?:\/\/[A-Za-z0-9./_#?=%-]+/g),
+          ])
+          .map((m) => m[0]),
+      );
+      const known = new Set([
+        "http://www.w3.org/1999/xlink",
+        "http://www.w3.org/2000/svg",
+        "http://www.w3.org/XML/1998/namespace",
+        "http://www.w3.org/1998/Math/MathML",
+        "http://www.w3.org/1999/xhtml",
+      ]);
+      // React's messages link its documentation; they are text, never fetched.
+      expect(
+        // The cases' own hostile texts aside: they carry the mark.
+        [...names].filter(
+          (n) => !known.has(n) && !n.startsWith("https://react.dev/") && !n.includes(MARK),
+        ),
+      ).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "every block renders its content; user content makes no element or event attribute, and is only text or a title, label, value or placeholder",
     async (ctx) => {
       if (skip) return ctx.skip();
-      const { page } = await load();
-      const found = await page.evaluate((mark) => {
-        const root = document.getElementById("root");
+      const { page, timedOut } = await load();
+      expect(timedOut).toBeUndefined();
+      const found = await page.evaluate((mark: string) => {
         const all: {
           tagName: string;
-          attributes: { name: string }[];
-          getAttribute(n: string): string | null;
-        }[] = [...root.querySelectorAll("*")];
+          attributes: { name: string; value: string }[];
+          textContent: string | null;
+          querySelectorAll(s: string): unknown[];
+        }[] = [...document.body.querySelectorAll("*")]; // the page's own <head> aside
         const tags = [...new Set(all.map((e) => e.tagName.toLowerCase()))];
         const events = all.flatMap((e) =>
           [...e.attributes].filter((a) => a.name.startsWith("on")).map((a) => a.name),
         );
+        // The only attributes user content may be in (the decision record's allowlist).
+        const allowed = new Set(["title", "aria-label", "value", "placeholder"]);
         const carried = all.flatMap((e) =>
-          ["id", "name", "href", "src", "style", "for", "srcset", "action", "formaction"]
-            .filter((n) => (e.getAttribute(n) ?? "").toLowerCase().includes(mark))
-            .map((n) => `${e.tagName.toLowerCase()}[${n}=${e.getAttribute(n)?.slice(0, 40)}]`),
+          [...e.attributes]
+            .filter((a) => a.value.toLowerCase().includes(mark) && !allowed.has(a.name))
+            .map((a) => `${e.tagName.toLowerCase()}[${a.name}=${a.value.slice(0, 40)}]`),
         );
-        const blocks = root.querySelectorAll(".ss-card").length;
+        // Each block, in each view: the grid's children.
+        const cards = [...document.querySelectorAll(".ss-bento > *")] as typeof all;
         return {
           tags,
           events,
           carried,
-          blocks,
-          pwned: (window as unknown as { __pwned?: unknown }).__pwned,
-          text: root.textContent?.includes(mark) ?? false,
+          cards: cards.length,
+          // A card without user content, or falling back to a state: it did not render what it was given.
+          blank: cards.filter((c) => !(c.textContent ?? "").toLowerCase().includes(mark)).length,
+          states: document.querySelectorAll(".ss-empty-compact").length,
+          pwned: window.__pwned,
         };
       }, MARK);
-      // The hostile texts are shown, as text.
-      expect(found.text).toBe(true);
-      expect(found.blocks).toBeGreaterThan(10);
-      for (const t of ["script", "img", "iframe", "object", "embed", "a", "link", "style", "base"])
+      const blocks = (hostileArtifact().spec["blocks"] as unknown[]).length;
+      expect(found.cards).toBe(blocks * 2);
+      expect(found.states).toBe(0);
+      expect(found.blank).toBe(0);
+      for (const t of [
+        "script",
+        "img",
+        "iframe",
+        "frame",
+        "object",
+        "embed",
+        "a",
+        "link",
+        "base",
+        "form",
+      ])
         expect(found.tags).not.toContain(t);
       expect(found.events).toEqual([]);
       expect(found.carried).toEqual([]);
@@ -223,29 +353,28 @@ describe("the Artifact components in a browser, under a strict policy", () => {
     "no violation of the policy (Trusted Types included) and no error",
     async (ctx) => {
       if (skip) return ctx.skip();
-      const { page, requested } = await load();
-      const state = await page.evaluate(() => {
-        const w = window as unknown as { __violations: string[]; __errors: string[] };
-        return { violations: w.__violations, errors: w.__errors };
-      });
+      const { page, errors } = await load();
+      const state = await page.evaluate(() => ({
+        violations: window.__violations,
+        errors: window.__errors,
+      }));
       expect(state.violations).toEqual([]);
       expect(state.errors).toEqual([]);
-      expect(requested.filter((r) => r.startsWith("pageerror:"))).toEqual([]);
+      expect(errors).toEqual([]);
     },
     T,
   );
 
   it(
-    "only the page's own files are requested; no storage, cookie, message or window is touched",
+    "only the page's own files are requested; no storage, cookie, message, window or navigation, while it is used",
     async (ctx) => {
       if (skip) return ctx.skip();
-      const { page, requested, refused } = await load();
-      const touched = await page.evaluate(
-        () => (window as unknown as { __touched: string[] }).__touched,
-      );
+      const { page, requested, refused, navigations } = await load();
+      const touched = await page.evaluate(() => window.__touched);
       expect(refused).toEqual([]);
       expect(requested.every((r) => r.startsWith(`${origin}/`))).toBe(true);
       expect(touched).toEqual([]);
+      expect(navigations).toEqual([]);
     },
     T,
   );

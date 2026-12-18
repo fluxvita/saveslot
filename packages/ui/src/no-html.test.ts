@@ -12,6 +12,8 @@ const SRC = dirname(fileURLToPath(import.meta.url));
 const FORBIDDEN = [
   /\.innerHTML\s*=/,
   /\.outerHTML\s*=/,
+  /\[\s*["'`](inner|outer)HTML["'`]\s*\]\s*=/,
+  /\b(setHTMLUnsafe|parseHTMLUnsafe)\b/,
   /\binsertAdjacentHTML\b/,
   /\bdocument\.write(ln)?\b/,
   /\bdangerouslySetInnerHTML\b/,
@@ -19,8 +21,8 @@ const FORBIDDEN = [
   /\bDOMParser\b/,
   /\bsrcdoc\b/,
   /(^|[^.\w])eval\s*\(/,
-  /\bnew\s+Function\s*\(/,
-  /\bsetTimeout\s*\(\s*["'`]/,
+  /(^|[^.\w])Function\s*\(/,
+  /\b(setTimeout|setInterval)\s*\(\s*["'`]/,
 ];
 
 const sources = (dir: string): string[] =>
@@ -52,6 +54,11 @@ describe("the components' sources", () => {
       "eval(x)",
       "new Function('return 1')",
       'setTimeout("alert(1)")',
+      "setInterval('x()', 1)",
+      "Function('return 1')()",
+      'el["innerHTML"] = x',
+      "el.setHTMLUnsafe(x)",
+      "Document.parseHTMLUnsafe(x)",
     ])
       expect([line, FORBIDDEN.some((re) => re.test(code(line)))]).toEqual([line, true]);
   });

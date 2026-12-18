@@ -6,8 +6,10 @@ import { createRoot } from "react-dom/client";
 import { ArtifactView, LayoutEditor } from "../src/index.ts";
 import "../src/styles.css";
 
-// Made in Node by the test (./cases.ts), so the page bundles nothing but the components.
+// Made in Node by the test (./cases.ts), so the page bundles nothing but the components; with the
+// number of charts ECharts is to draw.
 declare const __CASES__: string;
+declare const __CHARTS__: number;
 const { spec, evaluation } = JSON.parse(__CASES__) as {
   spec: Record<string, unknown>;
   evaluation: unknown;
@@ -51,7 +53,22 @@ function Page() {
 const root = document.getElementById("root");
 if (root === null) throw new Error("no #root");
 createRoot(root).render(<Page />);
-// Charts load their chunk and draw after the first frames.
-setTimeout(() => {
-  (window as unknown as { __rendered: boolean }).__rendered = true;
-}, 1_500);
+// Rendered once every chart has drawn its canvas (their chunk loads after the first frames); after
+// 20 s, rendered anyway, with how many had drawn, for the test to fail on.
+const started = Date.now();
+const done = (timedOut?: number) => {
+  const w = window as unknown as { __rendered: boolean; __timedOut?: number };
+  if (timedOut !== undefined) w.__timedOut = timedOut;
+  setTimeout(() => {
+    w.__rendered = true;
+  }, 200);
+};
+const check = () => {
+  const drawn = [...document.querySelectorAll(".ss-chart-box, .ss-donut-canvas-inner")].filter(
+    (host) => host.querySelector("canvas") !== null,
+  ).length;
+  if (drawn >= __CHARTS__) done();
+  else if (Date.now() - started > 20_000) done(drawn);
+  else setTimeout(check, 50);
+};
+check();
