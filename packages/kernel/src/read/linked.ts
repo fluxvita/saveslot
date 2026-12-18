@@ -30,6 +30,7 @@ import {
   normalizeValue,
   type Obj,
   parseDateTime,
+  validDate,
 } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { nextDay, startOfDay, valueOut, zonedText } from "../time/index.ts";
@@ -151,8 +152,6 @@ export class LinkedRowShape extends Error {
   override readonly name = "LinkedRowShape";
 }
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-
 /** A business time point: a date (its start in the slot's zone) or a moment. */
 /**
  * An end of `valid_during`, read as a base table's is (read/params.ts `bizPoint`): on a table
@@ -196,7 +195,9 @@ export function linkedRange(params: Obj, named: NamedTable, now: Instant): Linke
   }
   if (at) {
     const v = get(params, "valid_at");
-    if (typeof v !== "string" || !DATE.test(v)) throw invalid("malformed", "valid_at");
+    // A calendar day, as a base table's `valid_at` is (read/params.ts): 2026-02-31 is refused,
+    // never rolled over into March.
+    if (typeof v !== "string" || !validDate(v)) throw invalid("malformed", "valid_at");
     return {
       range: {
         from: instantText(startOfDay(v as never, zone)) as Instant,

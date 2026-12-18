@@ -91,7 +91,7 @@ function sideHtml(side: unknown): string {
   return valuesHtml(s["values"]);
 }
 
-function impactHtml(t: ConfirmTexts, impact: unknown): string {
+export function impactHtml(t: ConfirmTexts, impact: unknown): string {
   const i = obj(impact);
   const parts: string[] = [];
   const over = arr(i["overwritten"]).map(obj);
@@ -109,10 +109,16 @@ function impactHtml(t: ConfirmTexts, impact: unknown): string {
   if (gaps.length > 0) {
     parts.push(
       `<p>${escapeHtml(t.item.fills)}</p><ul>${gaps
-        .map(
-          (g) =>
-            `<li>${escapeHtml(`${intervalText(g["valid"]).trim() || "—"}${g["revoked_by"] !== undefined ? ` (${op(g["revoked_by"])})` : ""}`)}</li>`,
-        )
+        .map((g) => {
+          // One per field and stretch (04-contract-types `AwaitingImpact.filled_gaps`), named as
+          // the overwritten values are; a whole row on a table without time has no field.
+          const where =
+            g["field"] !== undefined
+              ? `${str(g["field"])}${intervalText(g["valid"]) || " —"}`
+              : intervalText(g["valid"]).trim() || "—";
+          const by = g["revoked_by"] !== undefined ? ` (${op(g["revoked_by"])})` : "";
+          return `<li>${escapeHtml(`${where}${by}`)}</li>`;
+        })
         .join("")}</ul>`,
     );
   }

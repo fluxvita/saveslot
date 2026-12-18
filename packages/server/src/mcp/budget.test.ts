@@ -274,6 +274,28 @@ describe("a receipt over the budget", () => {
       "The receipt was shortened to fit; the write is recorded, not all of it in effect.",
     );
     expect(text).toContain("pi_8VEZWJ3J7BMKMXTV");
+    // The field results are gone: the status says no more than the items tell (#1138).
+    expect(text.split("\n")[0]).toContain("Recorded, not all of it in effect");
+  });
+
+  it("a shortened receipt with an item awaiting confirmation still says it awaits", async () => {
+    const w = sample("write_conflict");
+    const ops = Array.from({ length: 30 }, () => (w["ops"] as R[])[0]);
+    const awaiting = {
+      ...w,
+      ops,
+      pending: [
+        { id: "pi_8VEZWJ3J7BMKMXTV", type: "awaiting_confirmation", reason: "nothing_to_revert" },
+      ],
+    };
+    const budget = sizeOfText(renderResult("record_write", awaiting)) - 100;
+    const out = await fit("record_write", awaiting, budget, async () => {
+      throw new Error("a receipt is not asked for again");
+    });
+    expect(out["omitted"]).toContain("field_results");
+    const text = renderResult("record_write", out);
+    expect(text.split("\n")[0]).toContain("Recorded, awaiting confirmation");
+    expect(text).not.toContain("Recorded, not in effect");
   });
 });
 

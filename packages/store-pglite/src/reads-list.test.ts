@@ -243,3 +243,81 @@ describe("reads.list a page at a time", () => {
     expect(read.rows).toBeLessThan(1200);
   });
 });
+
+describe("reads.list per_connection", () => {
+  /** Every read the filters keep, newest first, as the whole read gives them page by page. */
+  async function everyRead(f: Record<string, unknown>): Promise<Any[]> {
+    const all: Any[] = [];
+    let position: string | undefined;
+    do {
+      const r = await whole({ ...f, limit: 200, ...(position !== undefined ? { position } : {}) });
+      all.push(...(r.reads as Any[]));
+      position = r.next_position;
+    } while (position !== undefined);
+    return all;
+  }
+  /** Of those, each reader's latest n, in the same order. */
+  const latestOfEach = (all: Any[], n: number) => {
+    const seen = new Map<string, number>();
+    return all.filter((r) => {
+      const k = seen.get(r.actor.id) ?? 0;
+      seen.set(r.actor.id, k + 1);
+      return k < n;
+    });
+  };
+
+  const filters: [string, Record<string, unknown>][] = [
+    ["no filter", {}],
+    ["a connection", { connection: "desk" }],
+    ["a table", { table: "weights" }],
+    ["a task and since", { of_task: "t1", since: "2026-12-12T00:00:00Z" }],
+  ];
+
+  it.each(filters)(
+    "%s: each reader's latest n, newest first, in one call, at n 1, 3, 20 and 50",
+    async (_, f) => {
+      const all = await everyRead(f);
+      for (const n of [1, 3, 20, 50]) {
+        const { result, read } = await counted({ ...f, per_connection: n });
+        const expected = latestOfEach(all, n);
+        expect(result.reads).toEqual(expected);
+        expect(result.total).toBe(expected.length);
+        expect(result.next_position).toBeUndefined();
+        expect(result.covered_since).toBe((await whole(f)).covered_since);
+        // Read records of each reader: at most n of each, and a few more (a count, the latest).
+        const readers = new Set(all.map((r) => r.actor.id)).size;
+        expect(read.log).toBeLessThanOrEqual(n * readers + 4);
+      }
+    },
+    T,
+  );
+
+  it("the user session's own reads are one reader, beside each connection", async () => {
+    const { result } = await counted({ per_connection: 2 });
+    const by = new Map<string, number>();
+    for (const r of result.reads as Any[]) by.set(r.actor.id, (by.get(r.actor.id) ?? 0) + 1);
+    expect([...by.keys()].sort()).toEqual([USER, ...connections.map((c) => c.id)].sort());
+    expect([...by.values()]).toEqual([2, 2, 2]);
+  });
+
+  it.each([0, 51, 2.5, "3", -1])("per_connection %j: invalid_argument (malformed)", async (n) => {
+    await expect(counted({ per_connection: n })).rejects.toMatchObject({
+      code: "invalid_argument",
+      detail: { reason: "malformed", param: "per_connection" },
+    });
+  });
+
+  it("with limit or a position: invalid_argument (mutually_exclusive), naming the other", async () => {
+    await expect(counted({ per_connection: 5, limit: 5 })).rejects.toMatchObject({
+      code: "invalid_argument",
+      detail: { reason: "mutually_exclusive", param: "limit" },
+    });
+    const first = await whole({ limit: 1 });
+    await expect(
+      counted({ per_connection: 5, position: first.next_position }),
+    ).rejects.toMatchObject({
+      code: "invalid_argument",
+      detail: { reason: "mutually_exclusive", param: "position" },
+    });
+  });
+});

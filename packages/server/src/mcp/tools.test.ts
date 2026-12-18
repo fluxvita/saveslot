@@ -151,6 +151,53 @@ group("a parameter said in full on one tool (05 §9)", () => {
   });
 });
 
+group("slot_create's document: read on demand (05 §9)", () => {
+  it("slot_create says to read the built-in guide first; slot_change points to it", () => {
+    const p: Principal = {
+      kind: "connection",
+      actor: `ci_${"1".repeat(16)}`,
+      scopes: ["saveslot.read", "saveslot.write", "saveslot.schema"],
+      visibility: { kind: "all" },
+    };
+    const tools = toolsFor(p, { linked: false });
+    const names = new Set(tools.map((x) => x.name));
+    const doc = (name: string) => {
+      const t = tools.find((x) => x.name === name) as Tool;
+      const d = describe(t, names) as unknown as {
+        inputSchema: { properties: Record<string, { description: string }> };
+      };
+      return d.inputSchema.properties["document"]?.description ?? "";
+    };
+    expect(doc("slot_create")).toBe(
+      'First read how it is written: skill_read with `id: "slot-document"`; then give the whole document as it says.',
+    );
+    expect(doc("slot_change")).toContain('Otherwise as skill_read `id: "slot-document"` gives it.');
+    // The guide is readable wherever slot_create or slot_change is listed: all three need
+    // saveslot.schema, for every scope and range.
+    const all = [
+      "saveslot.read",
+      "saveslot.write",
+      "saveslot.schema",
+      "saveslot.delete",
+      "saveslot.artifact",
+    ] as const;
+    for (let mask = 0; mask < 1 << all.length; mask++)
+      for (const scoped of [false, true])
+        for (const linked of [false, true]) {
+          const listed = toolsFor(
+            {
+              ...p,
+              scopes: all.filter((_, i) => (mask & (1 << i)) !== 0),
+              visibility: scoped ? { kind: "scoped", slots: [] } : { kind: "all" },
+            } as Principal,
+            { linked },
+          ).map((x) => x.name);
+          if (listed.includes("slot_create") || listed.includes("slot_change"))
+            expect(listed, `${mask} ${scoped} ${linked}`).toContain("skill_read");
+        }
+  });
+});
+
 group("each tool's parameters are its operation's", () => {
   it("the spec's interfaces are read (the parser finds what it is checked on)", () => {
     expect([...paramsOf("CommonParams")]).toEqual(["task"]);

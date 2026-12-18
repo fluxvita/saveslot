@@ -10,7 +10,8 @@
 // `WITH INHERIT FALSE, SET TRUE`, and only a transaction that uses this storage sets the role, for
 // as long as it uses it. Restricted SQL runs as the service's role and never sets one, so it cannot
 // reach the schema. Which layer a tenant has is decided when its schema is made and told by the
-// schema's owner from then on.
+// schema's owner from then on; a schema of the first layer is moved to the role at an opening once
+// the role can be used (`moveToRole`).
 
 import type { Tx } from "@fluxvita/saveslot-kernel";
 
@@ -29,13 +30,21 @@ export type AppTx = Pick<Tx, "query">;
  * role it may set, and no `CREATEROLE` to make one); `role_attributes` (the role is not a `NOLOGIN`
  * role with no other attributes); `inherits` (the service's role has the role's privileges through
  * some membership that inherits); `superuser`; `reaches` (the service's role can use the schema on
- * its own all the same, by a predefined role such as `pg_read_all_data` or otherwise).
+ * its own all the same, by a predefined role such as `pg_read_all_data` or otherwise); `partial`
+ * (the schema is the role's, but an object in it is not, moved in part by hand and not finished).
  */
 export type AppLayers =
   | { readonly layers: 2 }
   | {
       readonly layers: 1;
-      readonly why: "local" | "no_role" | "role_attributes" | "inherits" | "superuser" | "reaches";
+      readonly why:
+        | "local"
+        | "no_role"
+        | "role_attributes"
+        | "inherits"
+        | "superuser"
+        | "reaches"
+        | "partial";
     };
 
 /**
@@ -59,6 +68,19 @@ export class AppStorageUnavailable extends Error {
     this.reason = reason;
     this.format = o.format;
     this.sqlState = o.sqlState;
+  }
+}
+
+/**
+ * A transaction that found the schema owned by the service's role in its snapshot, while another
+ * process moved it to the role since (02-architecture §8: the move at an opening): it holds no
+ * privilege on the schema any longer. Answered `unavailable` (`busy`): the call tried again finds
+ * the role. Only a transaction whose snapshot was taken before the move committed meets it.
+ */
+export class AppStorageMoved extends Error {
+  override readonly name = "AppStorageMoved";
+  constructor() {
+    super("the application-layer storage was moved to its role meanwhile");
   }
 }
 
@@ -229,14 +251,144 @@ async function makeRole(tx: AppTx, role: string, s: RoleState): Promise<void> {
     ]);
 }
 
+/** How long the move may wait for locks, in all, before it gives up for this opening. */
+export const MOVE_LOCK_TIMEOUT_MS = 2_000;
+
+/**
+ * The schema's tables (and any other relation in it) not owned by `role`. A sequence a table's
+ * column owns (serial, identity) is not one: it goes with its table's owner.
+ */
+async function strays(tx: AppTx, role: string): Promise<string[]> {
+  const r = await tx.query<{ name: string }>(
+    `SELECT c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = $1 AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+        AND pg_get_userbyid(c.relowner) <> $2
+        AND NOT EXISTS (
+          SELECT 1 FROM pg_depend d
+           WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
+             AND d.refclassid = 'pg_class'::regclass AND d.deptype IN ('a', 'i'))
+      ORDER BY c.relname`,
+    [S, role],
+  );
+  return r.rows.map((x) => x.name);
+}
+
+/**
+ * How many objects in the schema are not owned by `role`: every object the catalog has depending on
+ * the schema (`pg_depend`), of whatever kind (relations, types and domains, functions, operators and
+ * their classes and families, collations, and any kind a later PostgreSQL adds), whose owner is not
+ * the role (`pg_shdepend`; an object of the bootstrap superuser has no owner row there, and counts).
+ * What belongs to an object and goes with its owner (a table's indexes, row type and array type, a
+ * column's sequence) depends on that object, not on the schema, and is not counted apart.
+ */
+async function notTheRoles(tx: AppTx, role: string): Promise<number> {
+  const r = await tx.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM pg_depend d
+      WHERE d.refclassid = 'pg_namespace'::regclass AND d.deptype = 'n'
+        AND d.refobjid = (SELECT oid FROM pg_namespace WHERE nspname = $1)
+        AND NOT EXISTS (
+          SELECT 1 FROM pg_shdepend o
+           WHERE o.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+             AND o.classid = d.classid AND o.objid = d.objid AND o.deptype = 'o'
+             AND o.refclassid = 'pg_authid'::regclass
+             AND o.refobjid = (SELECT oid FROM pg_roles WHERE rolname = $2))`,
+    [S, role],
+  );
+  return Number(r.rows[0]?.n ?? "0");
+}
+
+/**
+ * Moves the schema and every relation in it to `role` (02-architecture §8: a tenant of the first
+ * layer, the role usable now), in a savepoint of `tx`, the opening's write transaction under the
+ * tenant's lock. The tables first, their indexes with them: their new owner needs `CREATE` on the
+ * schema, and the service's role, which changes their owner, needs `USAGE` on it; so the schema's
+ * owner grants the one missing for the moves and revokes it after, and the schema is moved last.
+ * A schema the role owns already (moved in part by hand) has only its tables moved. DDL is
+ * transactional: a process that stops midway leaves the schema as it was. A lock not had within `lockTimeoutMs` (a read of another process holding a
+ * table), a privilege missing, or any other failure: rolled back to the savepoint, the schema left
+ * with the first layer and usable, and why returned; the next opening tries again.
+ */
+async function moveToRole(
+  tx: AppTx,
+  role: string,
+  owner: string,
+  lockTimeoutMs: number,
+  now: () => number = Date.now,
+): Promise<{ readonly moved: true } | { readonly moved: false; readonly why: string }> {
+  const tables = await strays(tx, role);
+  const before = (await tx.query<{ t: string }>("SELECT current_setting('lock_timeout') AS t"))
+    .rows[0]?.t;
+  // One budget for the whole move: each statement may wait only for what is left of it.
+  const deadline = now() + lockTimeoutMs;
+  const run = async (statement: string) => {
+    const left = deadline - now();
+    if (left < 1) throw Object.assign(new Error("the move's wait is spent"), { code: "55P03" });
+    await tx.query("SELECT set_config('lock_timeout', $1, true)", [`${left}ms`]);
+    await tx.query(statement);
+  };
+  await tx.query("SAVEPOINT app_move");
+  try {
+    const me = ident(
+      (await tx.query<{ me: string }>("SELECT current_user AS me")).rows[0]?.me ?? "",
+    );
+    const asRole = async (statement: string) => {
+      await tx.query(`SET LOCAL ROLE ${ident(role)}`);
+      await run(statement);
+      await tx.query("RESET ROLE");
+    };
+    if (owner === role) await asRole(`GRANT USAGE ON SCHEMA ${S} TO ${me}`);
+    else await run(`GRANT CREATE ON SCHEMA ${S} TO ${ident(role)}`);
+    for (const t of tables) await run(`ALTER TABLE ${S}.${ident(t)} OWNER TO ${ident(role)}`);
+    if (owner === role) await asRole(`REVOKE USAGE ON SCHEMA ${S} FROM ${me}`);
+    else {
+      await run(`REVOKE CREATE ON SCHEMA ${S} FROM ${ident(role)}`);
+      await run(`ALTER SCHEMA ${S} OWNER TO ${ident(role)}`);
+    }
+    // Anything left not the role's (an object the moves do not take over: a function, a type or
+    // domain, an operator class, and the like): the move is not made.
+    if ((await notTheRoles(tx, role)) > 0)
+      throw Object.assign(new Error("objects not the role's"), { code: "objects" });
+    await tx.query("RELEASE SAVEPOINT app_move");
+  } catch (e) {
+    await tx.query("ROLLBACK TO SAVEPOINT app_move");
+    const state = sqlStateOf(e) ?? (e as { code?: unknown }).code;
+    return {
+      moved: false,
+      why:
+        state === "55P03"
+          ? "lock_timeout"
+          : state === "42501"
+            ? "denied"
+            : state === "objects"
+              ? "objects"
+              : typeof state === "string"
+                ? state
+                : "error",
+    };
+  }
+  await tx.query("SELECT set_config('lock_timeout', $1, true)", [before ?? "0"]);
+  return { moved: true };
+}
+
 /** What opening the storage found or did. */
 export interface AppStorageOpened {
   /** The schema was made now. */
   readonly made: boolean;
   /** Its layers, as they hold now (the schema's owner, then what the service's role can do). */
   readonly layers: AppLayers;
-  /** For a schema of the first layer in server mode: the role could give it two now. */
+  /** The schema and its tables were moved to the role now, from the service's role. */
+  readonly moved?: true;
+  /**
+   * For a schema of the first layer in server mode: the role could give it two now, but the move
+   * was not made (`notMoved` says why); it is tried again at the next opening.
+   */
   readonly could?: 2;
+  /**
+   * Why the move was not made: `lock_timeout`, `denied`, `objects` (an object in the schema the
+   * move does not take over is not the role's: anything but a relation), or the error's SQLSTATE
+   * (or `error`).
+   */
+  readonly notMoved?: string;
   /** The schema's format (this version's: another is refused with `AppStorageUnavailable`). */
   readonly format: number;
 }
@@ -250,9 +402,39 @@ export interface AppStorageOpened {
  */
 export async function openAppStorage(
   tx: AppTx,
-  o: { readonly mode: "local" | "server"; readonly role: string },
+  o: {
+    readonly mode: "local" | "server";
+    readonly role: string;
+    readonly moveLockTimeoutMs?: number;
+    /** The move's clock, for its wait (tests). */
+    readonly now?: () => number;
+  },
 ): Promise<AppStorageOpened> {
-  const owner = await ownerOf(tx);
+  let owner = await ownerOf(tx);
+  // A schema of the first layer, or one moved in part by hand, while the role can be used now:
+  // moved to it before the format is read, so that it is read as the role.
+  // Only from the service's role: a schema a third role owns (`SAVESLOT_APP_ROLE` renamed since)
+  // is `unopened`, as before.
+  let move: Awaited<ReturnType<typeof moveToRole>> | undefined;
+  if (owner !== undefined && o.mode === "server") {
+    const s = await roleStateOf(tx, o.role);
+    const ours = owner === s.me || owner === o.role;
+    if (
+      ours &&
+      layersOf(s).layers === 2 &&
+      (owner !== o.role || (await notTheRoles(tx, o.role)) > 0)
+    ) {
+      move = await moveToRole(
+        tx,
+        o.role,
+        owner,
+        o.moveLockTimeoutMs ?? MOVE_LOCK_TIMEOUT_MS,
+        o.now,
+      );
+      if (move.moved) owner = o.role;
+    }
+  }
+  const moved = move?.moved === true ? ({ moved: true } as const) : {};
   if (owner === undefined) {
     let layers: AppLayers = { layers: 1, why: "local" };
     if (o.mode === "server") {
@@ -295,9 +477,20 @@ export async function openAppStorage(
     // Owned by the role: two layers, unless the service's role reaches it on its own, or no
     // longer may not (the role become a superuser's, inherited, or the like) — checked each time.
     const now = layersOf(s);
+    // Something in it still not the role's (moved in part by hand, finished not yet): one layer,
+    // and why the move was not made. Counted once more only when no move was tried, or it failed.
+    const left = move?.moved === true ? 0 : await notTheRoles(tx, o.role);
+    if (left > 0)
+      return {
+        made: false,
+        layers: now.layers === 1 ? now : { layers: 1, why: "partial" },
+        format,
+        ...(now.layers === 2 ? { could: 2 as const } : {}),
+        ...(move !== undefined && !move.moved ? { notMoved: move.why } : {}),
+      };
     const layers: AppLayers =
       now.layers === 2 && (await reaches(tx)) ? { layers: 1, why: "reaches" } : now;
-    return { made: false, layers, format };
+    return { made: false, layers, format, ...moved };
   }
   const now = layersOf(s);
   return {
@@ -305,6 +498,7 @@ export async function openAppStorage(
     layers: now.layers === 1 ? now : { layers: 1, why: "no_role" },
     format,
     ...(now.layers === 2 ? { could: 2 as const } : {}),
+    ...(move !== undefined && !move.moved ? { notMoved: move.why } : {}),
   };
 }
 
@@ -359,6 +553,36 @@ async function withAppRole<T>(
 }
 
 /**
+ * The format, read as the service's role from a schema its snapshot has it owning. The read takes
+ * a lock on `app_meta` that a move must wait for, so a move can have committed only before it: then
+ * the privilege is gone (`42501`), and, the schema's owner the role as the catalog has it now, the
+ * transaction is told so (`AppStorageMoved`), the statement rolled back to a savepoint.
+ */
+async function formatOfOwn(tx: AppTx, role: string): Promise<number> {
+  await tx.query("SAVEPOINT app_format");
+  try {
+    const f = await formatOf(tx);
+    await tx.query("RELEASE SAVEPOINT app_format");
+    return f;
+  } catch (e) {
+    await tx.query("ROLLBACK TO SAVEPOINT app_format");
+    // Moved: the schema is the role's now, so the service's role has no use of it left. A
+    // privilege missing while it still has (a table moved by hand alone) is not that.
+    if (sqlStateOf(e) === "42501") {
+      // The owner changed to the role, as the catalog has it now (privileges are checked against
+      // it, not the snapshot): the owner's grant option has gone from the service's role to the role.
+      const r = await tx.query<{ moved: boolean }>(
+        `SELECT NOT has_schema_privilege(current_user, $1, 'CREATE WITH GRANT OPTION')
+            AND has_schema_privilege($2, $1, 'USAGE WITH GRANT OPTION') AS moved`,
+        [S, role],
+      );
+      if (r.rows[0]?.moved === true) throw new AppStorageMoved();
+    }
+    throw e;
+  }
+}
+
+/**
  * Uses the application-layer storage in `tx` (02-architecture §8): the role set when it owns the
  * schema, the format checked first, the role reset after, so the rest of the transaction runs as
  * the service's role again. A format not this version's, or none: `AppStorageUnavailable`.
@@ -372,7 +596,7 @@ export async function withAppStorage<T>(
   if (owner === undefined)
     throw new AppStorageUnavailable("unopened", "the tenant has no application-layer storage");
   return withAppRole(tx, role, owner, async () => {
-    const format = await formatOf(tx);
+    const format = owner === role ? await formatOf(tx) : await formatOfOwn(tx, role);
     if (format !== APP_FORMAT)
       throw new AppStorageUnavailable("outdated", `format ${format}, not this version's`, {
         format,
@@ -432,4 +656,37 @@ export async function openAppStorageOf(
       return unavailableOf(e);
     }
   }
+}
+
+/**
+ * Whether an opening's storage is told in the service log (02-architecture §9 `app_storage_layer`):
+ * made, or moved, each time; one that could have two and was not moved, once a process
+ * (`couldTold`: it was told already).
+ */
+export function layerToTell(app: AppStorageOpened, couldTold: boolean): boolean {
+  return app.made || app.moved === true || (app.could !== undefined && !couldTold);
+}
+
+/**
+ * Whether a move tried by `server restore` is told (02-architecture §9 `app_storage_layer`): made,
+ * or not made and why. The next opening does not move it again, so the restore tells it.
+ */
+export function moveToTell(app: AppStorageOpened): boolean {
+  return app.moved === true || app.notMoved !== undefined;
+}
+
+/** The fields of `app_storage_layer` for a tenant's storage opened (02-architecture §9). */
+export function layerFields(tenant: string, app: AppStorageOpened): Record<string, string> {
+  return {
+    tenant,
+    layers: String(app.layers.layers),
+    ...(app.layers.layers === 1 ? { why: app.layers.why } : {}),
+    ...(app.moved === true ? { moved: "1" } : {}),
+    ...(app.could !== undefined
+      ? {
+          could: String(app.could),
+          ...(app.notMoved !== undefined ? { not_moved: app.notMoved } : {}),
+        }
+      : {}),
+  };
 }

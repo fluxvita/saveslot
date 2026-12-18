@@ -38,6 +38,7 @@
 import {
   type AppendListener,
   AppendListeners,
+  countedCommit,
   formatV1Ddl,
   META_KEYS,
   OLDEST_UPGRADABLE_FORMAT,
@@ -1001,7 +1002,8 @@ export class PostgresTenantStore implements TenantStore {
   }
 
   write<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
-    return this.#enqueue(() => this.#transaction("write", fn));
+    // Counted against the call that made it (04-contract «Outer errors», `not_applied`).
+    return countedCommit(this.#enqueue(() => this.#transaction("write", fn)));
   }
 
   read<T>(fn: (tx: ReadTx) => Promise<T>): Promise<T> {

@@ -23,6 +23,7 @@ import {
   localUserContext,
   openLocalTenant,
 } from "../local-tenant.ts";
+import { runOperation } from "../operations.ts";
 import { parseBaselines } from "./hashes.ts";
 import { CheckIntervals } from "./interval.ts";
 import { type ArtifactCall, artifactGet } from "./reads.ts";
@@ -1180,6 +1181,68 @@ describe("the residue clean-up keeps every Artifact", () => {
       // And read as the contract gives them.
       const got = (await artifactGet(call({ artifact: a.id }))) as Loose;
       expect([got.artifact.rev, got.total]).toEqual([2, 2]);
+    },
+    T,
+  );
+});
+
+describe("the task of an Artifact operation, given as a parameter", () => {
+  /** An operation through the service, as HTTP, MCP and the command line send it: no task in the context. */
+  const run = (operation: string, params: Record<string, unknown>) =>
+    runOperation({
+      tenant: served(),
+      cursors: keys,
+      operation: operation as never,
+      call: { ctx: localUserContext(t, { now: NOW }), params, scopes: [] },
+      warn: () => {},
+    });
+  const tasksOf = async (id: string) => {
+    const { readBufferOf } = await import("@fluxvita/saveslot-kernel");
+    const written = await t.store.read(
+      async (tx) =>
+        (
+          await tx.query<{ task: string | null; origin: { artifact?: string } | null }>(
+            "SELECT task, origin FROM read_log WHERE origin IS NOT NULL",
+          )
+        ).rows,
+    );
+    return [...written, ...readBufferOf(t.store).entries()]
+      .filter((r) => r.origin?.artifact === id)
+      .map((r) => r.task);
+  };
+
+  it(
+    "is the call's: its reads are recorded under it, and an operation with another task is another request",
+    async () => {
+      const r = (await run("artifact.create", {
+        slot: "money",
+        spec: SPEND,
+        task: "spending board",
+      })) as Loose;
+      expect(new Set(await tasksOf(r.artifact.id))).toEqual(new Set(["spending board"]));
+      await run("artifact.get", { artifact: r.artifact.id, evaluate: true, task: "a look" });
+      expect(new Set(await tasksOf(r.artifact.id))).toEqual(new Set(["spending board", "a look"]));
+      // The same Spec under another task: another request, not the first one's receipt.
+      const again = (await run("artifact.create", {
+        slot: "money",
+        spec: SPEND,
+        task: "another board",
+      })) as Loose;
+      expect(again.artifact.id).not.toBe(r.artifact.id);
+    },
+    T,
+  );
+
+  it(
+    "a task that is not a well-formed label is refused, as every operation's",
+    async () => {
+      for (const task of ["", "a\u0007bell", "x".repeat(257)])
+        for (const operation of ["artifact.list", "artifact.catalog"])
+          expect(await refusal(run(operation, { task })), operation).toMatchObject({
+            code: "invalid_argument",
+            reason: "malformed",
+            param: "task",
+          });
     },
     T,
   );

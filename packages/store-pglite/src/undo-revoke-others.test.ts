@@ -949,15 +949,18 @@ describe("user_confirms: an undo of another writer's revoke", () => {
       const u = await w([{ table: "entities", entity, revert: { undo: r.seq } }], A);
       expect(u.pending).toEqual([expect.objectContaining({ reason: "other_writer" })]);
       const d = await detail(itemOf(u) as string);
-      expect(d.impact.filled_gaps).toEqual([
-        {
-          valid: {
-            valid_from: "2026-11-05",
-            valid_to: "2026-11-10",
-            valid_to_inclusive: "2026-11-09",
-          },
-          revoked_by: r.seq,
+      // One per field, each merged where adjacent.
+      const stretch = {
+        valid: {
+          valid_from: "2026-11-05",
+          valid_to: "2026-11-10",
+          valid_to_inclusive: "2026-11-09",
         },
+        revoked_by: r.seq,
+      };
+      expect(d.impact.filled_gaps).toEqual([
+        { field: "b", ...stretch },
+        { field: "c", ...stretch },
       ]);
       expect(await sameFromEmpty()).toEqual({ result: "applied", same: true });
     },

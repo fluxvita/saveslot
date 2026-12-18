@@ -121,7 +121,7 @@ export const VIEWER_FILES = "dist/web";
  * The check that no source or test file writes the current version (./smoke-install.test.ts)
  * passes over these, and only these, when that version is current; every entry says why.
  */
-export const VERSION_CONSTANTS: readonly {
+export const FIRST_SHIPPED_CONSTANTS: readonly {
   readonly file: string;
   readonly name: string;
   readonly why: string;
@@ -141,7 +141,7 @@ export const VERSION_CONSTANTS: readonly {
 export function versionWrittenIn(
   files: readonly { readonly path: string; readonly text: string }[],
   version: string,
-  allowed: typeof VERSION_CONSTANTS = VERSION_CONSTANTS,
+  allowed: typeof FIRST_SHIPPED_CONSTANTS = FIRST_SHIPPED_CONSTANTS,
 ): string[] {
   const quoted = `"${version}"`;
   const literal = quoted.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

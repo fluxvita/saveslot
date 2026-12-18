@@ -9,6 +9,7 @@ import {
   type ConnectionRecord,
   catalog,
   changeConnectionSlots,
+  committedNothing,
   confirmDeletion,
   createOpsContext,
   type DeletionBinding,
@@ -18,12 +19,14 @@ import {
   exportLog,
   type Fit,
   history,
+  inCommitCount,
   listConnections,
   logEnd,
   logVerify,
   lookup,
   NothingKept,
   type NoticeRefs,
+  noteOutsideWrite,
   type OpsContext,
   pending,
   pendingItemNow,
@@ -731,7 +734,8 @@ export const READ_ONLY_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "activity",
 ]);
 
-export async function runOperation(o: {
+/** What `runOperation` is given. */
+export type RunOperation = {
   /** The caller's tenant, lent for this call. */
   readonly tenant: ServedTenant;
   readonly cursors: CursorKeys;
@@ -770,7 +774,45 @@ export async function runOperation(o: {
    * recorded as read (its version would answer a later `item_ver` fallback).
    */
   readonly onlyType?: string;
-}): Promise<unknown> {
+};
+
+/**
+ * The operations whose every durable effect goes through their tenant store's write
+ * transactions: the reads, and `write` and `schema_draft`. Of these, a call that committed none
+ * (the kernel's `inCommitCount`) and ends in an `internal` error certainly changed nothing (04-contract
+ * «Outer errors», `not_applied`). The others also write elsewhere (the anchor, the control database,
+ * the local mode's Artifact register), which the count does not see: their `internal` stays without a
+ * reason. One of these that does write elsewhere says so (`noteOutsideWrite`: a `pending` detail
+ * issuing a confirmation page's address).
+ */
+export const COUNTED_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
+  ...READ_ONLY_OPERATIONS,
+  "write",
+  "schema_draft",
+]);
+
+export async function runOperation(o: RunOperation): Promise<unknown> {
+  return inCommitCount(async (commits) => {
+    try {
+      return await operate(o);
+    } catch (e) {
+      // An internal error of a call that committed nothing, and was in doubt over nothing: it
+      // changed nothing, and the caller is told so (05-surfaces: `internal`).
+      if (
+        e instanceof ContractError &&
+        e.code === "internal" &&
+        e.detail["reason"] === undefined &&
+        COUNTED_OPERATIONS.has(o.operation) &&
+        committedNothing(commits)
+      ) {
+        throw new ContractError("internal", e.message, { ...e.detail, reason: "not_applied" });
+      }
+      throw e;
+    }
+  });
+}
+
+async function operate(o: RunOperation): Promise<unknown> {
   const { ctx, params } = o.call;
   const store = o.tenant.store;
   const caller = o.fit;
@@ -783,6 +825,9 @@ export async function runOperation(o: {
     confirmUrl === undefined
       ? undefined
       : async (item: string, itemVer: string): Promise<string | undefined> => {
+          // Issuing writes to the control database (and may void the earlier addresses), which the
+          // call's count does not see: an internal error after it is not `not_applied`.
+          noteOutsideWrite();
           try {
             return await confirmUrl({
               tenant: o.tenant.tenant,
@@ -875,6 +920,8 @@ export async function runOperation(o: {
           );
         case "artifact.catalog":
           keysOnly(params, ARTIFACT_KEYS[o.operation] ?? []);
+          // A task is taken as every operation's is; the catalog records nothing.
+          label(params, "task");
           return artifactCatalog(params);
         case "artifact.list":
         case "artifact.get":
@@ -885,9 +932,12 @@ export async function runOperation(o: {
         case "artifact.restore":
         case "artifact.delete": {
           keysOnly(params, ARTIFACT_KEYS[o.operation] ?? []);
+          // The task, read here as `delete`'s is (04-contract «task»): the reads it records and the
+          // request key are the call's, whatever surface it came from.
+          const task = label(params, "task");
           const call = {
             tenant: o.tenant,
-            ctx,
+            ctx: task !== undefined ? { ...ctx, task } : ctx,
             principal: ctx.actor.startsWith("u_") ? ("user" as const) : ("connection" as const),
             cursors: o.cursors,
             params,

@@ -430,6 +430,21 @@ describe("query of a linked table", () => {
   );
 
   it(
+    "valid_at a day that is not on the calendar: refused as malformed, never rolled into the next month",
+    async () => {
+      for (const day of ["2026-02-31", "2026-13-01", "2026-04-31"]) {
+        expect(await refused(read({ table: "sleep", valid_at: day })), day).toMatchObject({
+          code: "invalid_argument",
+          detail: { reason: "malformed", param: "valid_at" },
+        });
+      }
+      // A real day reads as before.
+      expect((await read({ table: "sleep", valid_at: "2026-12-06" })).rows).toBeDefined();
+    },
+    T,
+  );
+
+  it(
     "valid_during's end is not in it: a row at its start is read, one at its end is not",
     async () => {
       const r = await read({

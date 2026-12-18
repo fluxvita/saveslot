@@ -1,9 +1,15 @@
 // The official skills (04-contract «skills»): the list, one file of one skill, the refusals, and
 // the skills a deployment hides.
 
+import {
+  FIELD_TYPES,
+  SLOT_DOCUMENT_DESCRIPTION,
+  SLOT_DOCUMENT_GUIDE,
+  SLOT_DOCUMENT_ID,
+} from "@fluxvita/saveslot-contract";
 import { officialCatalog, skillFiles } from "@fluxvita/saveslot-skills";
 import { describe, expect, it } from "vitest";
-import { readSkillsWith, skills } from "./skills.ts";
+import { readSkillsWith, releasedSkill, skills } from "./skills.ts";
 
 const ids = officialCatalog().skills.map((s) => s.id);
 const refused = (params: unknown, hidden?: ReadonlySet<string>) => {
@@ -17,9 +23,9 @@ const refused = (params: unknown, hidden?: ReadonlySet<string>) => {
 };
 
 describe("skills (04-contract «skills»)", () => {
-  it("without id: every skill of the package, by id, with when to use it", () => {
+  it("without id: the built-in guide first, then every skill of the package, by id, with when to use it", () => {
     const r = skills({}) as { skills: readonly { id: string; description: string }[] };
-    expect(r.skills.map((s) => s.id)).toEqual([...ids].sort());
+    expect(r.skills.map((s) => s.id)).toEqual([SLOT_DOCUMENT_ID, ...[...ids].sort()]);
     expect(r.skills.length).toBeGreaterThan(0);
     for (const s of r.skills) expect(s.description, s.id).not.toBe("");
     // task is every operation's, and changes nothing.
@@ -96,7 +102,7 @@ describe("skills: its task, and a package the check refuses", () => {
     }
   });
 
-  it("reads a refused package once: every later call fails the same way, not reading it again", () => {
+  it("reads a refused package once: every later call fails the same way, not reading it again, but for the built-in guide", () => {
     let reads = 0;
     const broken = new Error("the skills package's check refused it");
     readSkillsWith(() => {
@@ -106,9 +112,41 @@ describe("skills: its task, and a package the check refuses", () => {
     try {
       for (let i = 0; i < 3; i++) expect(() => skills({})).toThrow(broken);
       expect(reads).toBe(1);
+      // The built-in guide is the service's own: read all the same, so slot_create's document can
+      // still be written; another skill's id fails as the list does.
+      expect(skills({ id: SLOT_DOCUMENT_ID })).toMatchObject({ text: SLOT_DOCUMENT_GUIDE });
+      expect(releasedSkill(SLOT_DOCUMENT_ID)?.files.get("SKILL.md")).toBe(SLOT_DOCUMENT_GUIDE);
+      expect(() => skills({ id: "plant-care" })).toThrow(broken);
     } finally {
       readSkillsWith();
     }
     expect((skills({}) as { skills: unknown[] }).skills.length).toBeGreaterThan(0);
+  });
+
+  it("the built-in guide: how a slot's document is written, every field type in it; no deployment hides it", () => {
+    expect(skills({ id: SLOT_DOCUMENT_ID })).toEqual({
+      id: SLOT_DOCUMENT_ID,
+      file: "SKILL.md",
+      text: SLOT_DOCUMENT_GUIDE,
+      files: ["SKILL.md"],
+    });
+    for (const type of FIELD_TYPES) expect(SLOT_DOCUMENT_GUIDE, type).toContain(`\`${type}\``);
+    for (const key of ["`slot`", "`base_version`", "`timezone`", "`tables`", "`time`", "`fields`"])
+      expect(SLOT_DOCUMENT_GUIDE, key).toContain(key);
+    // Hidden by id: still listed first and read, as the service's own, not a package's skill.
+    const hidden = new Set([SLOT_DOCUMENT_ID]);
+    const listed = skills({}, hidden) as { skills: readonly { id: string; description: string }[] };
+    expect(listed.skills[0]).toEqual({
+      id: SLOT_DOCUMENT_ID,
+      description: SLOT_DOCUMENT_DESCRIPTION,
+    });
+    expect(skills({ id: SLOT_DOCUMENT_ID }, hidden)).toMatchObject({ text: SLOT_DOCUMENT_GUIDE });
+    // It has one file.
+    expect(refused({ id: SLOT_DOCUMENT_ID, file: "references/x.md" })).toMatchObject({
+      code: "not_found",
+      reason: "skill_file",
+    });
+    // A surface writes it as saveslot's own (05 §6 `skill_read`).
+    expect(releasedSkill(SLOT_DOCUMENT_ID)?.files.get("SKILL.md")).toBe(SLOT_DOCUMENT_GUIDE);
   });
 });

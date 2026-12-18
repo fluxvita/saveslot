@@ -11,7 +11,7 @@
 //      `not_in_this_version` (`operation`);
 //   4. the body (POST, PATCH): JSON, at most 1 MiB, read as it arrives and cut off past the limit
 //      (413 `too_large`); GET takes its parameters from the query string, by the contract's names,
-//      `limit` and `after_seq` numbers, `include_revoked` and
+//      `limit`, `after_seq` and `per_connection` numbers, `include_revoked` and
 //      `include_pending_deletion` booleans, `tables` a comma-separated list;
 //   5. `X-Task-Id` and `Idempotency-Key`: their bytes decoded as UTF-8, 400 `invalid_argument`
 //      (`malformed`) when they are not well-formed;
@@ -596,7 +596,8 @@ function queryParams(search: URLSearchParams): Obj {
     }
     const v = all[0] as string;
     out[key] =
-      (key === "limit" || key === "after_seq") && /^(0|[1-9][0-9]{0,8})$/.test(v)
+      (key === "limit" || key === "after_seq" || key === "per_connection") &&
+      /^(0|[1-9][0-9]{0,8})$/.test(v)
         ? Number(v)
         : (key === "include_revoked" ||
               key === "include_pending_deletion" ||

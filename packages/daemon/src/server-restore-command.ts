@@ -21,6 +21,7 @@
 import { parseArgs } from "node:util";
 import {
   ConnectionStateError,
+  layerFields,
   listLocalUsers,
   type OAuthStore,
   openControlPlane,
@@ -177,6 +178,7 @@ async function restoreHeld(
       now: (io.now ?? (() => new Date().toISOString()))(),
       ...(oauth === undefined ? {} : { oauth }),
       ...(config.appRole !== undefined ? { appRole: config.appRole } : {}),
+      onAppStorage: (app) => logLine(io)("app_storage_layer", layerFields(tenant, app)),
     });
     if ("user" in target) io.out(TEXTS.server.restoringAccount(target.user, tenant));
     io.out(TEXTS.server.restored(tenant, r));

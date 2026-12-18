@@ -11,6 +11,7 @@ import { type BootState, boot } from "./boot.ts";
 import { type WebClient, WebError } from "./client.ts";
 import { ArtifactDetailPage } from "./components/ArtifactDetailPage.tsx";
 import { ArtifactListPage } from "./components/ArtifactListPage.tsx";
+import { AsciiAmbientCanvas } from "./components/AsciiAmbientCanvas.tsx";
 import { CodeFailedView, FatalErrorView, SignedOutView } from "./components/AuthViews.tsx";
 import { TopBar } from "./components/TopBar.tsx";
 import { getStrings, normalizeLocale, type ViewerLocale } from "./i18n.ts";
@@ -194,6 +195,7 @@ export function App({
 
   return (
     <div className="wv-shell">
+      <AsciiAmbientCanvas theme={theme} />
       <TopBar
         session={activeSession}
         theme={theme}
@@ -207,6 +209,8 @@ export function App({
       />
 
       <main className="wv-main">
+        <span className="wv-eng-tk is-tl" aria-hidden="true" />
+        <span className="wv-eng-tk is-tr" aria-hidden="true" />
         {signOutError !== null && (
           <div className="wv-banner wv-banner-bad" role="alert">
             <span>{signOutError}</span>
@@ -220,7 +224,9 @@ export function App({
           </div>
         )}
 
-        {state === undefined && <div className="ss-empty-compact">{s.loading}</div>}
+        {(state === undefined || state.kind === "signing_in") && (
+          <div className="ss-empty-compact">{s.loading}</div>
+        )}
 
         {state?.kind === "signed_out" && isCodeFailure(state.failed) && (
           <CodeFailedView

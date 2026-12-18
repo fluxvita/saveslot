@@ -18,9 +18,11 @@ import { Worker } from "node:worker_threads";
 import {
   type AppendListener,
   AppendListeners,
+  countedCommit,
   formatV1Ddl,
   hashText,
   META_KEYS,
+  markCommitInDoubt,
   OLDEST_UPGRADABLE_FORMAT,
   type PurgeOptions,
   type PurgeOutcome,
@@ -579,7 +581,8 @@ export class PgliteTenantStore implements TenantStore {
   }
 
   write<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
-    return this.#enqueue(() => this.#transaction("write", fn));
+    // Counted against the call that made it (04-contract «Outer errors», `not_applied`).
+    return countedCommit(this.#enqueue(() => this.#transaction("write", fn)));
   }
 
   read<T>(fn: (tx: ReadTx) => Promise<T>): Promise<T> {
@@ -739,10 +742,16 @@ export class PgliteTenantStore implements TenantStore {
     if (mode === "write") this.#checkOwner();
     try {
       await this._call({ kind: "commit" });
-    } finally {
-      // Told even when the COMMIT's outcome is not known: a waiter woken for nothing reads again.
+    } catch (e) {
+      // A COMMIT the DB Worker answered with an error, the statements having succeeded: whether
+      // its commit record was written is not known, unless it says the transaction was rolled back
+      // (`transaction_failed`). Thrown as it is, marked so for the call's count; told when not known
+      // (a waiter woken for nothing reads again).
+      if ((e as { code?: unknown }).code === "transaction_failed") throw e;
       this.#appended.tell(tx);
+      throw markCommitInDoubt(e);
     }
+    this.#appended.tell(tx);
     // Queued behind this write, so the write's caller has its result before the checkpoint runs;
     // then the statistics, when stale, outside any transaction.
     if (mode === "write") {

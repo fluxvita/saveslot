@@ -27,6 +27,8 @@ export interface RoleDatabase {
   asRole<T>(fn: (tx: RoleTx) => Promise<T>): Promise<T>;
   /** The same, on a second database the role owns (made at the first call): another tenant. */
   asRoleOnSecond<T>(fn: (tx: RoleTx) => Promise<T>): Promise<T>;
+  /** Runs `fn` in one transaction as the server's own user, on the database. */
+  asServerTx<T>(fn: (tx: RoleTx) => Promise<T>): Promise<T>;
   /** One statement as the server's own user, on the database. */
   asServer(
     text: string,
@@ -68,8 +70,12 @@ export async function roleDatabase(o: {
   const cell: PostgresCell = { ...server, user: role };
   const second = `${database}_b`;
   let secondMade = false;
-  const asRoleOn = async <T>(on: string, fn: (tx: RoleTx) => Promise<T>): Promise<T> => {
-    const c = await Connection.connect(cell, on);
+  const asRoleOn = async <T>(
+    on: string,
+    fn: (tx: RoleTx) => Promise<T>,
+    as: PostgresCell = cell,
+  ): Promise<T> => {
+    const c = await Connection.connect(as, on);
     try {
       await c.run("BEGIN");
       try {
@@ -97,6 +103,7 @@ export async function roleDatabase(o: {
       }
       return asRoleOn(second, fn);
     },
+    asServerTx: (fn) => asRoleOn(database, fn, server),
     async asServer(text, params) {
       return (await sqlOn(server, database, text, params as never)) as never;
     },

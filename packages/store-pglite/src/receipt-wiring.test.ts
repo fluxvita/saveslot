@@ -265,7 +265,7 @@ describe("evidence_unreferenced", () => {
   );
 });
 
-describe("filled_gaps, once per stretch", () => {
+describe("filled_gaps, once per field and stretch", () => {
   it(
     "a write of two fields across a revoked stretch: one gap in the receipt and in the item's details",
     async () => {
@@ -300,12 +300,17 @@ describe("filled_gaps, once per stretch", () => {
         },
         revoked_by: v.seq,
       };
+      // One per field: each field's gap is merged where adjacent on its own.
+      const perField = [
+        { field: "b", ...gap },
+        { field: "c", ...gap },
+      ];
       for (const f of ["b", "c"]) {
-        expect(w.ops[0].fields[f][0].impact.filled_gaps).toEqual([gap]);
+        expect(w.ops[0].fields[f][0].impact.filled_gaps).toEqual(perField);
       }
       const item = w.pending[0].id as string;
       const d = (await pending(s.store, ctxOf(USER), { id: item } as never)) as Any;
-      expect(d.impact.filled_gaps).toEqual([gap]);
+      expect(d.impact.filled_gaps).toEqual(perField);
     },
     T,
   );
@@ -808,7 +813,7 @@ describe("resolved.filled: every stretch without a value the write fills, howeve
       });
       expect(w.status).toBe("pending");
       expect(resolvedOf(w)?.["b"]).not.toHaveProperty("filled");
-      const gap = [{ valid: span("2026-11-01", "2026-11-05") }];
+      const gap = [{ field: "b", valid: span("2026-11-01", "2026-11-05") }];
       expect(w.ops[0].fields.b[0].impact.filled_gaps).toEqual(gap);
       const d = (await pending(s.store, ctxOf(USER), { id: w.pending[0].id } as never)) as Any;
       expect(d.impact.filled_gaps).toEqual(gap);
