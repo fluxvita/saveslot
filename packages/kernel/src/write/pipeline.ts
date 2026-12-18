@@ -803,7 +803,7 @@ function proposedOf(state: RowState, t: TrackedItem) {
  */
 function awaitingImpactNow(state: RowState, t: TrackedItem, at: Limit) {
   if (!isUndoProposal(state, t)) {
-    const base = proposalImpact(state, t.refs, t.reverted, at);
+    const base = proposalImpact(state, t.refs, t.reverted, at, !removalOwnDepsOnlyNow());
     if (t.removes !== true) return base;
     // A revoke: the stretches in effect in its range now (§3 «Revoke»).
     const valid = state.items

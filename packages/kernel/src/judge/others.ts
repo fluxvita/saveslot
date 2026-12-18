@@ -26,8 +26,9 @@ import type { ItemRef, JudgeInput, Judgement, OpRecord } from "./model.ts";
 import { effective, type Item, type Limit, type RowState, refKey, refOf } from "./state.ts";
 
 /**
- * Tests only: write removal entries, and an undo proposal's `scope_valid`, as releases before 0.5.1
- * did, without the contributions that cut them.
+ * Tests only: write removal entries, an undo proposal's `scope_valid`, and the stretches a
+ * high-impact write would overwrite, as releases before 0.5.1 did, without the contributions that
+ * cut them or the proposal's items at its edges.
  */
 let removalOwnDepsOnly = false;
 export function removalOwnDepsOnlyForTests(on: boolean): void {
