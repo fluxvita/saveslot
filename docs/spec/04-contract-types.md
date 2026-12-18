@@ -125,7 +125,7 @@ type ZonedDateTime = string;
 type BizTime = DateStr | Instant;
 
 /** A point on recorded time: an operation number, or an instant (converted to the last operation number not later than it; a future instant equals the latest). */
-type RecordPoint = Seq | Instant;
+type RecordPoint = Seq | Instant;   // a moment without an offset is read in the slot time zone, with timezone_assumed (04-contract section 4)
 
 /** An interval on valid time, closed on the left and open on the right. */
 interface Interval {
@@ -878,7 +878,7 @@ interface SourcesParams extends CommonParams, PageParams {
   mode?: "list" | "search" | "get";   // default list
   slot?: SlotName;
   kind?: SourceKind;
-  from?: Instant;                     // recorded time, [from, to)
+  from?: Instant;                     // recorded time, [from, to); without an offset, in the time zone of the slot given, which is then needed (04-contract section 4)
   to?: Instant;
   q?: string;                         // search: required. In the first version, substring match
   id?: SourceId;                      // get: required

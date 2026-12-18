@@ -53,10 +53,11 @@ import { rawContentOf, readableContentOf } from "../store/readable-content.ts";
 import { isCorrection } from "./correction.ts";
 import { taskOf } from "./history.ts";
 import { digest, limitOf, positionOf } from "./page.ts";
+import { recordMoment } from "./params.ts";
 import { encodePosition, type KeySpec, rangeOf } from "./rows.ts";
 import { logPosition, restoreCount } from "./select.ts";
 import { type Visibility, type VisibleSlot, visibleSlots } from "./slots.ts";
-import { type Actor, invalid, ReadError } from "./types.ts";
+import { type Actor, invalid, ReadError, type ReadWarning } from "./types.ts";
 
 /** At most this many sources are looked at by one `search` call. */
 export const SEARCH_SCAN = 2000;
@@ -113,6 +114,8 @@ export interface SourcesListResult {
   readonly sources: readonly SourcesListItem[];
   /** The next page's position, unsigned (the service layer wraps it as `next_cursor`). */
   readonly next_position?: string;
+  /** How `from` and `to` were read: `timezone_assumed` and the like (./params.ts `recordMoment`). */
+  readonly warnings?: readonly ReadWarning[];
 }
 
 export interface SourcesGetResult {
@@ -365,13 +368,6 @@ export async function sourcesInTx(
     if (typeof v !== "string" || v === "") throw invalid("malformed", k);
     return v;
   };
-  const instant = (k: string) => {
-    const v = text(k);
-    if (v === undefined) return undefined;
-    const p = parseDateTime(v, "UTC", false);
-    if (!p.ok || p.assumed) throw invalid("malformed", k);
-    return instantText(p.epochMs);
-  };
   const slotName = text("slot");
   const slot =
     slotName === undefined
@@ -387,6 +383,19 @@ export async function sourcesInTx(
   if (kind !== undefined && !(SOURCE_KINDS as readonly string[]).includes(kind)) {
     throw invalid("malformed", "kind", { allowed_values: [...SOURCE_KINDS] });
   }
+  // A moment without an offset is read in the slot's time zone, as writes read one; with no slot
+  // there is no zone to read it in, and it is refused.
+  const warnings: ReadWarning[] = [];
+  const instant = (k: string) => {
+    const v = text(k);
+    if (v === undefined) return undefined;
+    if (slot === undefined) {
+      const p = parseDateTime(v, "UTC", false);
+      if (!p.ok || p.assumed) throw invalid("malformed", k);
+      return instantText(p.epochMs);
+    }
+    return instantText(recordMoment(v, k, slot.timezone, warnings));
+  };
   const from = instant("from");
   const to = instant("to");
   let needle: string | undefined;
@@ -617,6 +626,7 @@ export async function sourcesInTx(
       ...(total !== undefined ? { total } : {}),
       sources,
       ...(next !== undefined ? { next_position: next } : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
     },
     entry: entryOf({ pos: upTo, ...(slot !== undefined ? { slot: slot.slot } : {}) }),
   };

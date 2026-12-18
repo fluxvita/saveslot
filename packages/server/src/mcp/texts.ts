@@ -232,7 +232,7 @@ export const TOOL_TEXTS = {
       table: ["The table."],
       ...TARGET,
       as_of: [
-        "Record time: `#41`, a moment, `read:rd_…` (what that read saw) or `task:<label>`; not a business date.",
+        "Record time: `#41`, a moment (no offset: the slot's zone, warned), `read:rd_…` (what that read saw) or `task:<label>`; not a business date.",
       ],
       valid_at: ["State tables: one day of business time; else every stretch known then."],
       limit: LIMIT,
@@ -249,9 +249,9 @@ export const TOOL_TEXTS = {
       entity: TARGET.entity,
       entity_key: TARGET.entity_key,
       since: [
-        "Start, excluded: `#41`, a moment, or `my_last_read` (your last read under this `task`: of the whole table, paged to its end; of a row, that row's too; none: `read_first`).",
+        "Start, excluded: `#41`, a moment (no offset: the slot's zone, warned), or `my_last_read` (your last read under this `task`: of the whole table, paged to its end; of a row, that row's too; none: `read_first`).",
       ],
-      until: ["End, included: `#n` or a moment; default the latest."],
+      until: ["End, included: `#n` or a moment, as `since`; default the latest."],
       limit: LIMIT,
       cursor: CURSOR,
       task: TASK,
@@ -266,8 +266,10 @@ export const TOOL_TEXTS = {
       ],
       slot: ["Only this slot."],
       kind: ["Only this kind."],
-      from: ["Recorded from (included): when saveslot got it, not a date it mentions."],
-      to: ["Recorded before."],
+      from: [
+        "Recorded from (included): when saveslot got it, not a date it mentions. No offset: `slot`'s zone, warned; refused without `slot`.",
+      ],
+      to: ["Recorded before; as `from`."],
       limit: LIMIT,
       cursor: CURSOR,
       task: TASK,

@@ -125,7 +125,7 @@ type ZonedDateTime = string;
 type BizTime = DateStr | Instant;
 
 /** 记录时间上的一个点：操作号，或时刻（换算成不晚于它的最后一个操作号；未来的时刻等于最新）。 */
-type RecordPoint = Seq | Instant;
+type RecordPoint = Seq | Instant;   // 时刻不带偏移时按 slot 时区读，给 timezone_assumed（04-contract 第 4 节）
 
 /** 业务时间区间，左闭右开。 */
 interface Interval {
@@ -879,7 +879,7 @@ interface SourcesParams extends CommonParams, PageParams {
   mode?: "list" | "search" | "get";   // 默认 list
   slot?: SlotName;
   kind?: SourceKind;
-  from?: Instant;                     // 记录时间，[from, to)
+  from?: Instant;                     // 记录时间，[from, to)；不带偏移时按所给 slot 的时区读，这时要给 slot（04-contract 第 4 节）
   to?: Instant;
   q?: string;                         // search：必填。第一版是子串匹配
   id?: SourceId;                      // get：必填

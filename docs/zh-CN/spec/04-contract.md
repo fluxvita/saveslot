@@ -144,6 +144,7 @@
 
 - **区间一律左闭右开。** 结果里的区间在按日的表上同时给 `valid_to_inclusive`（区间里的最后一天）；一直延续的区间 `valid_to` 为 `null`。
 - **日期与时刻的换算**：按日的表收到时刻，按 slot 时区取所在日，`warnings` 给 `time_truncated`；按时刻的表收到日期，读写都报 `invalid_argument`（`granularity`），`example` 给出那一天在 slot 时区下的起止时刻。不带偏移的时间点落在时钟跳过或重复的本地时刻时，按时刻的表同样给 `local_time_shifted` / `local_time_ambiguous`（`to` 为取到的时刻）；按日的表只留日期，只有跳过使所在日变了时才给 `local_time_shifted`（`to` 为取到的日期）。
+- **记录时间上的时刻**：`history` 的 `as_of`、`since`、`until` 与 `sources` 的 `from` / `to` 给的时刻不带偏移时，与写入一样按 slot 时区读，`warnings` 给 `timezone_assumed`，落在时钟跳过或重复的本地时刻时另给 `local_time_shifted` / `local_time_ambiguous`（`to` 为取到的时刻）。`sources` 按 `slot` 参数那个 slot 的时区读；没给 `slot` 时没有时区可用，报 `invalid_argument`（`malformed`）。只写日期、带方括号时区名的，同样报 `malformed`。
 - **状态类表**：
   - 默认读取返回每个实体当前生效的那一段，带它的 `valid_from` / `valid_to`；当前没有值的实体不出现。"当前"取求值时刻 `at`（不传取入口时刻）：按日的表上是它在 slot 时区下的那一天，按时刻的表上就是这一刻。
   - `valid_at`：返回那一刻生效的段。
