@@ -541,6 +541,103 @@ async function judge(name: string, markers: string[]) {
     )
       c5.add(key(r));
   }
+  // C6: C4, and the block's value or an end is not explained by a live contribution of the same
+  // field: the value by one with that typed value whose interval covers the block's start; an end
+  // by a start or end of one.
+  const live = await q(
+    `SELECT b.event_seq, b.field_id, b.k, b.carried_event, b.carried_field, b.carried_k, b.valid_from, b.valid_to
+     FROM base_sources b WHERE b.status IN ('applied') AND b.field_id <> 'existence'`,
+  );
+  const fieldBlock = async (e: number, f: string, k: number) =>
+    (
+      await q("SELECT body FROM log_content WHERE seq = $1 AND path = $2 AND removed_by IS NULL", [
+        e,
+        `fields/${f}/${k}`,
+      ])
+    )[0]?.body;
+  const liveItems: {
+    field: string;
+    value: string | undefined;
+    from: string | null;
+    to: string | null;
+  }[] = [];
+  const seenItem = new Set<string>();
+  for (const b of live) {
+    const id = `${b.event_seq}/${b.field_id}/${b.k}`;
+    if (seenItem.has(id)) continue;
+    seenItem.add(id);
+    const src =
+      b.carried_event !== null
+        ? await fieldBlock(Number(b.carried_event), b.carried_field, Number(b.carried_k))
+        : await fieldBlock(Number(b.event_seq), b.field_id, Number(b.k));
+    if (src === undefined) continue; // its write block is cleared: not live
+    liveItems.push({
+      field: b.field_id,
+      value: JSON.stringify(JSON.parse(src).value),
+      from: b.valid_from,
+      to: b.valid_to,
+    });
+  }
+  const covers = (x: { from: string | null; to: string | null }, t: string | undefined) =>
+    t !== undefined && (x.from === null || x.from <= t) && (x.to === null || t < x.to);
+  const c6 = new Set<string>();
+  for (const r of props) {
+    if (!c4.has(key(r))) continue;
+    const b = JSON.parse(r.body);
+    const same = liveItems.filter((x) => x.field === b.field);
+    const valueOk = same.some(
+      (x) =>
+        x.value === JSON.stringify(b.value) &&
+        (b.valid?.from === undefined || covers(x, b.valid.from)),
+    );
+    const endOk = (e: string | undefined) =>
+      e === undefined || same.some((x) => x.from === e || x.to === e);
+    if (!(valueOk && endOk(b.valid?.from) && endOk(b.valid?.to))) c6.add(key(r));
+  }
+  // C7: as C6, explained by any contribution whose write blocks are not removed (a pending
+  // deletion's are not): value from its fields block, interval from its span block.
+  const spans = await q(
+    `SELECT c.seq, c.path, c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
+     WHERE e.type = 'write.base' AND c.removed_by IS NULL AND c.body IS NOT NULL AND c.path ~ '^span/f[0-9]+/[0-9]+$'`,
+  );
+  const kept: {
+    field: string;
+    value: string | undefined;
+    from: string | null;
+    to: string | null;
+  }[] = [];
+  for (const sp of spans) {
+    const [, f, k] = sp.path.split("/");
+    const fb = await fieldBlock(Number(sp.seq), f, Number(k));
+    if (fb === undefined) continue;
+    const v = JSON.parse(fb);
+    const iv = JSON.parse(sp.body);
+    kept.push({
+      field: f,
+      value: JSON.stringify(v.value),
+      from: iv.from ?? iv.valid?.from ?? null,
+      to: iv.to ?? iv.valid?.to ?? null,
+    });
+  }
+  const c7 = new Set<string>();
+  const c7why: Record<string, string> = {};
+  for (const r of props) {
+    if (!c4.has(key(r))) continue;
+    const b = JSON.parse(r.body);
+    const same = kept.filter((x) => x.field === b.field);
+    const valueOk = same.some(
+      (x) =>
+        x.value === JSON.stringify(b.value) &&
+        (b.valid?.from === undefined || covers(x, b.valid.from)),
+    );
+    const endOk = (e: string | undefined) =>
+      e === undefined || same.some((x) => x.from === e || x.to === e);
+    if (!(valueOk && endOk(b.valid?.from) && endOk(b.valid?.to))) {
+      c7.add(key(r));
+      c7why[key(r)] =
+        `${valueOk ? "" : "value "}${endOk(b.valid?.from) ? "" : "from "}${endOk(b.valid?.to) ? "" : "to"}`;
+    }
+  }
   const all = props.map(key);
   const bodies = Object.fromEntries(
     props.filter((r) => c4.has(key(r))).map((r) => [key(r), r.body]),
@@ -552,6 +649,10 @@ async function judge(name: string, markers: string[]) {
       anyHit,
       oldProposals: all.length,
       truth,
+      c7: [...c7],
+      c7why,
+      kept,
+      c6: [...c6],
       c5: [...c5],
       c4: [...c4],
       c1: [...c1],
@@ -699,3 +800,191 @@ it(
   },
   T,
 );
+
+type W = { set: Record<string, unknown>; from: string; to: string; text: string; ack?: boolean };
+async function buildFrom(writes: W[], undoText: string, extraFields: string[] = []) {
+  const dir = mkdtempSync(join(tmpdir(), "saveslot-entry-residue-anchor-"));
+  const anchor = openFileAnchorStore(join(dir, "anchor.json"));
+  await createTenant(s.store, ctx());
+  await schemaDraft(s.store, ctx(), {
+    document: {
+      slot: "home",
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "budget",
+          kind: "base",
+          description: "the budget over time",
+          time: { type: "state", granularity: "date" },
+          fields: ["f2", ...extraFields].map((name) => ({ name, type: "text", description: name })),
+        },
+      ],
+    },
+  });
+  let k = 0;
+  const say = (op: Any, text: string): Promise<Any> =>
+    write(s.store, ctx(), {
+      sv: 1,
+      idempotency_key: `k${++k}`,
+      evidence: [{ kind: "user_message", text }],
+      ops: [op],
+    });
+  let entity = "";
+  let ver = "";
+  const seqOf = new Map<string, number>();
+  for (const w of writes) {
+    const to = w.to === "next" ? "next_change" : w.to;
+    const r =
+      entity === ""
+        ? await say(
+            { intent: "insert", table: "budget", valid_from: w.from, valid_to: to, set: w.set },
+            w.text,
+          )
+        : await say(
+            {
+              intent: "update",
+              table: "budget",
+              entity,
+              ver,
+              valid_from: w.from,
+              valid_to: to,
+              set: w.set,
+              ...(w.ack ? { acknowledge: ["overwrite"] } : {}),
+            },
+            w.text,
+          );
+    if (entity === "") entity = r.ops[0].target.entity;
+    ver = r.ops[0].ver;
+    seqOf.set(w.text, r.seq);
+  }
+  await say(
+    { intent: "update", table: "budget", entity, ver, revert: { undo: seqOf.get(undoText) } },
+    "the undo",
+  );
+  const sourceOf = async (text: string) =>
+    (
+      (
+        await s.store.read((tx) =>
+          tx.query(
+            "SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq WHERE c.path = 'text' AND (c.body::jsonb ->> 'text') = $1",
+            [text],
+          ),
+        )
+      ).rows[0] as Any
+    )?.source_id as string;
+  let h = 0;
+  const del = async (text: string): Promise<Any> => {
+    const id = await sourceOf(text);
+    if (id === undefined) throw new Error(`no source ${text}`);
+    const { binding } = (await previewDeletion(s.store, { sources: [id] })) as Any;
+    return confirmDeletion(s.store, anchor, ctx(), { binding, handle: `dc_${++h}` });
+  };
+  const cancel = (id: string) =>
+    resolve(s.store, ctx(), { id, decision: "cancel" } as never, { anchor } as never);
+  const execute = (id: string) =>
+    executeDeletion(s.store, anchor, {
+      tenant: TENANT as never,
+      id,
+      now: "2026-11-30T09:00:00.000Z" as never,
+    });
+  return { dir, del, cancel, execute };
+}
+
+const SPANW = (fourFrom: string): W[] => [
+  { set: { f2: "one" }, from: "2026-10-01", to: "open", text: "src-one" },
+  { set: { f2: "two" }, from: "2026-11-01", to: "open", text: "src-two" },
+  { set: { f2: "four" }, from: fourFrom, to: "open", text: "src-four" },
+  { set: { f2: "three" }, from: "2026-10-15", to: "next", text: "src-three" },
+  { set: { f2: "eight" }, from: "2026-10-05", to: "next", text: "src-eight" },
+  { set: { f2: "yval" }, from: "2026-10-20", to: "2026-11-20", text: "src-y", ack: true },
+];
+const NEWH = [
+  {
+    name: "H1 same value",
+    writes: [
+      { set: { f2: "same" }, from: "2026-10-01", to: "open", text: "Q" },
+      { set: { f2: "pval" }, from: "2026-10-10", to: "open", text: "P" },
+      { set: { f2: "same" }, from: "2026-12-01", to: "open", text: "L", ack: true },
+      { set: { f2: "yval" }, from: "2026-10-20", to: "2026-10-25", text: "Y" },
+    ] as W[],
+    undo: "Y",
+    extra: [] as string[],
+    steps: [
+      ["del", "P"],
+      ["del", "Q"],
+    ],
+    exec: [1],
+    markers: ['"same"'],
+  },
+  {
+    name: "H6 end on another field",
+    writes: [
+      ...SPANW("2026-11-15"),
+      { set: { f3: "kk" }, from: "2026-11-15", to: "open", text: "src-kk" },
+    ] as W[],
+    undo: "src-y",
+    extra: ["f3"],
+    steps: [
+      ["del", "src-two"],
+      ["del", "src-four"],
+    ],
+    exec: [1],
+    markers: ['"four"', "2026-11-15"],
+  },
+  {
+    name: "H7 deleted start is today",
+    writes: SPANW("2026-11-10"),
+    undo: "src-y",
+    extra: [] as string[],
+    steps: [
+      ["del", "src-two"],
+      ["del", "src-four"],
+    ],
+    exec: [1],
+    markers: ['"four"', "2026-11-10"],
+  },
+];
+for (const c of NEWH)
+  it(
+    `probe ${c.name}`,
+    async () => {
+      old(true);
+      let dir = "";
+      try {
+        const b = await buildFrom(c.writes, c.undo, c.extra);
+        dir = b.dir;
+        const ds: Any[] = [];
+        for (const [k, v] of c.steps)
+          ds.push(
+            k === "del"
+              ? await b.del(v as string)
+              : (await b.cancel(ds[v as unknown as number].deletion.id), null),
+          );
+        for (const i of c.exec) await b.execute(ds[i].deletion.id);
+      } finally {
+        old(false);
+      }
+      await judge(c.name, [...c.markers]);
+      rmSync(dir, { recursive: true, force: true });
+    },
+    T,
+  );
+
+for (const cancelled of [true, false])
+  it(
+    `probe H8 confirmed old, executed new (${cancelled ? "cancel" : "nocancel"})`,
+    async () => {
+      old(true);
+      let b: Awaited<ReturnType<typeof build>>;
+      try {
+        b = await build(cancelled);
+      } finally {
+        old(false);
+      }
+      await b.execute(b.d2.deletion.id);
+      await judge(`H8 confirmed old, executed new ${cancelled ? "cancel" : "nocancel"}`, ["qval"]);
+      rmSync(b.dir, { recursive: true, force: true });
+    },
+    T,
+  );
