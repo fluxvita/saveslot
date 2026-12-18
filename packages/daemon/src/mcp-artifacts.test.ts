@@ -170,9 +170,7 @@ describe("the Artifact tools over MCP", () => {
     async () => {
       const bad = await call(session, "artifact_create", { slot: "ledger", spec: "{not json" });
       expect(bad.isError).toBe(true);
-      expect(bad.text).toMatch(
-        /\nRefused: invalid_argument \(malformed\) · parameter <untrusted-data-[0-9a-f]{16}>spec</,
-      );
+      expect(bad.text).toMatch(/\nRefused: invalid_argument \(malformed\) · parameter spec\n/);
       const array = await call(session, "artifact_create", { slot: "ledger", spec: "[]" });
       expect(array.text).toMatch(/\nRefused: invalid_argument \(malformed\)/);
       // JSON.parse keeps the last of two keys; the text as written has both, and a Spec's text
@@ -207,9 +205,7 @@ describe("the Artifact tools over MCP", () => {
         const r = await call(session, tool, args);
         expect(r.isError, `${tool}: ${r.text}`).toBe(true);
         expect(r.text).toMatch(
-          new RegExp(
-            `\\nRefused: invalid_argument \\(malformed\\) · parameter <untrusted-data-[0-9a-f]{16}>${param}<`,
-          ),
+          new RegExp(`\\nRefused: invalid_argument \\(malformed\\) · parameter ${param}\\n`),
         );
         expect(r.text).toContain("nests deeper than 63 levels");
       }
@@ -271,7 +267,7 @@ describe("the Artifact tools over MCP", () => {
         params: "x",
       });
       expect(badParams.text).toMatch(
-        /\nRefused: invalid_argument \(malformed\) · parameter <untrusted-data-[0-9a-f]{16}>params</,
+        /\nRefused: invalid_argument \(malformed\) · parameter params\n/,
       );
 
       const patched = await call(session, "artifact_update", {
