@@ -404,6 +404,64 @@ function shortenDraft(r: R, budget: number): R {
   return done(out);
 }
 
+/**
+ * The channels of linked tables shortened (05 §3): the service takes no `fit` for them, and
+ * neither tool takes a parameter that asks for less, so `too_large` would leave nothing to do.
+ * A channel's tables keep, each, the link, target, time field and structure version a draft
+ * copies: its fields' details go first (descriptions, aliases, values), then its fields, then the
+ * tables past those that fit, counted. The list of channels leaves out each one's tables (which
+ * `channel_tables` gives), then the channels past those that fit, counted.
+ */
+function shortenChannels(r: R, budget: number, who?: RenderFor): R {
+  const ok = (x: R) => within("channel_tables", x, budget, who);
+  const omitted: string[] = [];
+  const done = (x: R): R => ({ ...x, omitted: [...omitted] });
+  const key = Array.isArray(r["tables"]) ? "tables" : "channels";
+  let out: R = r;
+  const cuts: Array<[string, (x: R) => R]> =
+    key === "tables"
+      ? [
+          [
+            "field_details",
+            (x) => ({
+              ...x,
+              tables: (x["tables"] as R[]).map((t) => ({
+                ...t,
+                fields: (Array.isArray(t["fields"]) ? (t["fields"] as R[]) : []).map(
+                  ({ description: _d, aliases: _a, values: _v, ...f }) => f,
+                ),
+              })),
+            }),
+          ],
+          [
+            "fields",
+            (x) => ({ ...x, tables: (x["tables"] as R[]).map(({ fields: _, ...t }) => t) }),
+          ],
+        ]
+      : [
+          [
+            "tables",
+            (x) => ({ ...x, channels: (x["channels"] as R[]).map(({ tables: _, ...c }) => c) }),
+          ],
+        ];
+  for (const [name, cut] of cuts) {
+    out = cut(out);
+    omitted.push(name);
+    if (ok(done(out))) return done(out);
+  }
+  const kept = out[key] as R[];
+  let lo = 0;
+  let hi = kept.length;
+  const withFirst = (k: number): R =>
+    done({ ...out, [key]: kept.slice(0, k), truncated: { shown: k, total: kept.length } });
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (ok(withFirst(mid))) lo = mid;
+    else hi = mid - 1;
+  }
+  return withFirst(lo);
+}
+
 export function budgetFor(tool: ToolName, budget: number, operation?: Operation, who?: RenderFor) {
   let cutAt: { readonly shown: number; readonly total: number } | undefined;
   const fit = (raw: unknown): number | undefined => {
@@ -466,6 +524,9 @@ export function budgetFor(tool: ToolName, budget: number, operation?: Operation,
     if (kindOf(tool) === "artifact_catalog") {
       if (within(tool, result, budget, who)) return result;
       throw tooLarge(tool, result, false);
+    }
+    if (kindOf(tool) === "channels") {
+      return within(tool, result, budget, who) ? result : shortenChannels(result, budget, who);
     }
     if (cutAt === undefined) return result;
     // Shown of the page's own total: the first computation's numbers are not this result's.

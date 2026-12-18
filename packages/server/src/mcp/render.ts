@@ -3391,6 +3391,7 @@ function channels(r: R): Line[] {
             : []
         }`;
       }),
+      ...channelsShortened(r, "channels"),
     ];
   }
   const tables = arr(r["tables"]).map(obj);
@@ -3443,6 +3444,33 @@ function channels(r: R): Line[] {
           : t`  already linked as ${tableOf(`${String(g["slot"] ?? "")}.${String(g["table"] ?? "")}`)}`,
       );
     }
+  }
+  return [...out, ...channelsShortened(r, "tables")];
+}
+
+/** What a channels result shortened to the result budget left out (budget.ts `shortenChannels`). */
+function channelsShortened(r: R, of: "channels" | "tables"): Line[] {
+  const omitted = arr(r["omitted"]);
+  const cut = obj(r["truncated"] ?? {});
+  const out: Line[] = [];
+  if (of === "tables" && omitted.length > 0) {
+    out.push(
+      omitted.includes("fields")
+        ? t`Shortened to fit the result limit of ${num(BUDGET)} bytes: the tables' fields are left out; each table's link, time field and structure version are kept. Once a table is linked, slot_describe gives its fields.`
+        : t`Shortened to fit the result limit of ${num(BUDGET)} bytes: the fields' descriptions, aliases and values are left out. Once a table is linked, slot_describe gives them.`,
+    );
+  }
+  if (of === "channels" && omitted.includes("tables")) {
+    out.push(
+      t`Shortened to fit the result limit of ${num(BUDGET)} bytes: each channel's tables are left out; channel_tables gives a channel's.`,
+    );
+  }
+  if (typeof cut["shown"] === "number" && typeof cut["total"] === "number") {
+    out.push(
+      of === "tables"
+        ? t`Showing ${num(cut["shown"])} of ${num(cut["total"])} tables; all of them, in full: over HTTP, GET /v1/channels/{channel}/tables.`
+        : t`Showing ${num(cut["shown"])} of ${num(cut["total"])} channels; all of them: over HTTP, GET /v1/channels.`,
+    );
   }
   return out;
 }
