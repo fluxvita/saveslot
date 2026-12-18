@@ -3073,7 +3073,7 @@ function schemaChange(
   // The unconfirmed draft this one took the place of (04-contract-types §5.3 `superseded_draft`).
   if (typeof r["superseded_draft"] === "string") {
     out.push(
-      t`It replaces draft ${idOf(r["superseded_draft"])}, which was awaiting confirmation: that one can no longer be confirmed.`,
+      t`Superseded the unconfirmed draft ${idOf(r["superseded_draft"])}; its item is closed.`,
     );
   }
   if (applied) {
@@ -3109,26 +3109,10 @@ function schemaChange(
   );
   const shortened =
     omitted.length > 0
-      ? [
-          t`The receipt was shortened to fit; the draft was submitted all the same.${leftOutOf(omitted)}`,
-        ]
+      ? [t`The receipt was shortened to fit; the draft was submitted all the same.`]
       : [];
   return [...out, ...remindersOf(r, now), ...shortened];
 }
-
-/** The lists a shortened draft receipt left out besides its changes and document (budget.ts). */
-const LEFT_OUT = new Map<string, () => Part[]>([
-  ["affected_artifacts", () => t`the boards it affects`],
-  ["derived_changed", () => t`which derived tables change`],
-  ["warnings", () => t`its warnings`],
-]);
-const leftOutOf = (omitted: readonly unknown[]): Part[] => {
-  const lists = omitted.flatMap((o) => {
-    const say = typeof o === "string" ? LEFT_OUT.get(o) : undefined;
-    return say !== undefined ? [say()] : [];
-  });
-  return lists.length > 0 ? t` Also left out: ${join(lists, t`, `)}.` : [];
-};
 
 /**
  * A schema draft's receipt (05 §6 `slot_create`). A new slot, in effect at once: what

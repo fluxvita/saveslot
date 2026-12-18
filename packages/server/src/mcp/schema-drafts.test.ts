@@ -49,9 +49,7 @@ describe("schema drafts as text: what the samples do not show", () => {
         changes: [{ ...change, as_never_written: true }],
       },
     });
-    expect(x).toContain(
-      "It replaces draft d_8VEZWJ3J7BMKMXTV, which was awaiting confirmation: that one can no longer be confirmed.",
-    );
+    expect(x).toContain("Superseded the unconfirmed draft d_8VEZWJ3J7BMKMXTV; its item is closed.");
     expect(x).toContain(
       " · taken as on a table never written to: a write to it before confirming outdates the draft",
     );

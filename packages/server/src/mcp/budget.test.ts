@@ -503,7 +503,7 @@ describe("a schema draft's receipt over the budget (05 §3)", () => {
     expect(budgetFor("slot_create", 100_000).finish(created)).toBe(created);
   });
 
-  it("a change with long lists: those go before the document; the version it was written on stays", () => {
+  it("a change with long lists: only its changes and document go (05 §3); the version it was written on stays", () => {
     const pending = (
       JSON.parse(
         readFileSync(new URL("./schema-drafts.samples.json", import.meta.url), "utf8"),
@@ -520,18 +520,13 @@ describe("a schema draft's receipt over the budget (05 §3)", () => {
         derived_changed: Array.from({ length: 400 }, (_, i) => ({ table: `d.t_${i}`, rows: 3 })),
       },
     };
-    const budget = sizeOfText(renderResult("slot_change", { ...pending, changes: [] })) + 400;
-    const out = budgetFor("slot_change", budget).finish(r);
-    const text = renderResult("slot_change", out);
-    expect(sizeOfText(text)).toBeLessThanOrEqual(budget);
-    expect(out["omitted"]).toEqual(["changes", "affected_artifacts", "derived_changed"]);
-    expect(out["document"]).toEqual(pending["document"]);
-    expect(text).toContain("Also left out: the boards it affects, which derived tables change.");
-    // The document left out too: the head still says the version it was written on.
+    const out = budgetFor("slot_change", 200).finish(r);
+    expect(out["omitted"]).toEqual(["changes", "document"]);
+    expect(out["affected_artifacts"]).toEqual(r["affected_artifacts"]);
+    expect((out["impact"] as R)["derived_changed"]).toEqual((r["impact"] as R)["derived_changed"]);
+    // The document left out: the head still says the version it was written on.
     const base = (pending["document"] as R)["base_version"];
-    const tight = budgetFor("slot_change", 200).finish(r);
-    expect(tight["omitted"]).toContain("document");
-    expect(renderResult("slot_change", tight)).toContain(`schema v${base} → v`);
+    expect(renderResult("slot_change", out)).toContain(`schema v${base} → v`);
   });
 
   it("a waiting change whose changes were left out is never confirmed as one that loses no data", () => {

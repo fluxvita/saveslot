@@ -417,8 +417,8 @@ export const TEXTS = {
     "taken as on a table never written to: a write to it before confirming outdates the draft",
   ),
   derivedChange: s("derived values change in"),
-  supersededDraft: s("it replaces draft"),
-  supersededDraftTail: s(", which was awaiting confirmation: that one can no longer be confirmed"),
+  supersededDraft: s("superseded the unconfirmed draft"),
+  supersededDraftTail: s("; its item is closed"),
   affectedBoards: s(
     "the current revisions of these boards query what this change drops or renames; check each with saveslot artifact health and change it:",
   ),
