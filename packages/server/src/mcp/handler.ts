@@ -20,6 +20,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   MAX_JSON_DEPTH,
   NOT_IN_THIS_VERSION,
+  namedBack,
   nestsDeeperThan,
   SEGMENT_KEYS,
 } from "@fluxvita/saveslot-contract";
@@ -382,7 +383,10 @@ async function call(
     refused = contractError(e, ctx.warn, { tenant: tenant.tenant });
     if (closesConnection(refused)) closing.hit = true;
     outcome = {
-      error: withSegmentKeys(withExample(namedBack(errorBody(refused), paramOf), tool), args),
+      error: withSegmentKeys(
+        withExample(exampleBack(namedBack(errorBody(refused), paramOf), tool), tool),
+        args,
+      ),
     };
   }
   // Its record (02-architecture §9 «Call record»): one a tool call, the one answered.
@@ -468,15 +472,33 @@ export async function cutBack(
   return handedBackCut(base, change);
 }
 
-/** An error's parameter as the tool names it, when the operation named it by its own. */
-export function namedBack(
+/**
+ * The service's `example` as this tool is called (04-contract-types §9 `example`): the operation's
+ * `valid_during` as the tool's `valid_from` and `valid_to`, what the tool sets itself (`mode`,
+ * `level`, `kind`) left out. One that still names a parameter the tool does not take is not shown:
+ * the tool's own example is given instead (`withExample`).
+ */
+export function exampleBack(
   error: Record<string, unknown>,
-  paramOf: ((path: string) => string) | undefined,
+  tool: Pick<Tool, "params" | "fixed">,
 ): Record<string, unknown> {
-  const param = error["param"];
-  if (paramOf === undefined || typeof param !== "string") return error;
-  const named = paramOf(param);
-  return named === param ? error : { ...error, param: named };
+  const example = error["example"];
+  if (example === null || typeof example !== "object" || Array.isArray(example)) return error;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(example as Record<string, unknown>)) {
+    if (tool.fixed?.includes(k) === true) continue;
+    if (k === "valid_during" && Array.isArray(v) && Object.hasOwn(tool.params, "valid_from")) {
+      out["valid_from"] = v[0];
+      if (v[1] !== null && v[1] !== undefined) out["valid_to"] = v[1];
+      continue;
+    }
+    out[k] = v;
+  }
+  if (Object.keys(out).some((k) => !Object.hasOwn(tool.params, k))) {
+    const { example: _, ...rest } = error;
+    return rest;
+  }
+  return { ...error, example: out };
 }
 
 /**

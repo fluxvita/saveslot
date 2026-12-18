@@ -329,6 +329,13 @@ describe("contractError", () => {
     ).toEqual({
       param: "cursor",
     });
+    // The kernel's message names it too: as the caller's.
+    expect(
+      contractError(
+        new WriteError("invalid_argument", "position: malformed", { param: "position" }),
+        warn,
+      ).message,
+    ).toBe("cursor: malformed");
   });
 
   it("a slot's table another process dropped, or a drop past its wait: unavailable (busy), found under a cause, the relation named", () => {

@@ -34,6 +34,7 @@ import {
   ITEM_TYPES,
   JsonText,
   NOT_IN_THIS_VERSION,
+  namedBack,
   type PendingDetailResult,
   PROFILE_NAME,
   profileServer,
@@ -1964,10 +1965,10 @@ const writeCommand = (tool: WriteToolName): Command => ({
       });
       return { json: r, lines: writeReceipt(r) };
     } catch (e) {
-      // The parameter as the tool names it (`ops/0/revert/undo` is `undo`).
-      const param = e instanceof ContractCallError ? e.body["param"] : undefined;
-      if (e instanceof ContractCallError && typeof param === "string" && paramOf !== undefined)
-        throw new ContractCallError(e.status, { ...e.body, param: paramOf(param) });
+      // The parameters as the tool names them (`ops/0/revert/undo` is `undo`), in the message
+      // and the details' paths too: as MCP names them.
+      if (e instanceof ContractCallError && paramOf !== undefined)
+        throw new ContractCallError(e.status, namedBack(e.body, paramOf));
       throw e;
     }
   }),

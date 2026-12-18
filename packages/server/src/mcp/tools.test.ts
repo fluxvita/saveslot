@@ -9,6 +9,7 @@
 import { readFileSync } from "node:fs";
 import {
   LINKED_TOOLS,
+  namedBack,
   TOOL_SCOPES,
   toolsOfScopes,
   WRITE_TOOL_PARAMS,
@@ -18,7 +19,7 @@ import type { Principal } from "@fluxvita/saveslot-service";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { expect, describe as group, it } from "vitest";
 import { boundaryNumber } from "./boundary.ts";
-import { missingScope, namedBack, sdkHeaders, withExample, withSegmentKeys } from "./handler.ts";
+import { exampleBack, missingScope, sdkHeaders, withExample, withSegmentKeys } from "./handler.ts";
 import { compose, EFFECT } from "./texts.ts";
 import { describe, notTaken, TOOLS, type Tool, type ToolName, toolsFor } from "./tools.ts";
 import { UNTRUSTED_FIELDS } from "./untrusted-fields.ts";
@@ -618,7 +619,86 @@ group("each tool's arguments as its operation takes them (05 §2)", () => {
       ...e,
       param: "undo",
     });
-    expect(namedBack(e, undefined)).toBe(e);
+    expect(namedBack(e, undefined)).toEqual(e);
+  });
+
+  it("a refusal names the tool's parameters in its message and its details' paths too", () => {
+    const read = to("record_read", { table: "t", valid_from: "x" })?.paramOf;
+    expect(
+      namedBack(
+        {
+          code: "invalid_argument",
+          reason: "malformed",
+          param: "valid_during/0",
+          message: "valid_during/0: malformed",
+        },
+        read,
+      ),
+    ).toMatchObject({ param: "valid_from", message: "valid_from: malformed" });
+    // A message that does not start with the parameter is the service's own, kept.
+    expect(
+      namedBack(
+        { code: "invalid_argument", param: "valid_during", message: "a period is two dates" },
+        read,
+      ),
+    ).toMatchObject({ param: "valid_from", message: "a period is two dates" });
+    const upsert = to("record_upsert", {
+      table: "t",
+      records: [{ key: { id: "a" }, set: { x: 1 } }],
+    })?.paramOf;
+    expect(
+      namedBack(
+        {
+          code: "validation_failed",
+          details: [
+            { path: "ops/0/set/x", code: "type_mismatch" },
+            { path: "ops/0/external_key/id", code: "required" },
+            { field: "x", code: "required" },
+          ],
+        },
+        upsert,
+      )["details"],
+    ).toEqual([
+      { path: "records/0/set/x", code: "type_mismatch" },
+      { path: "records/0/key/id", code: "required" },
+      { field: "x", code: "required" },
+    ]);
+  });
+
+  it("the service's example as the tool is called: valid_during as valid_from and valid_to, the tool's own settings left out", () => {
+    const e = {
+      code: "invalid_argument",
+      reason: "event_table_valid_at",
+      param: "valid_at",
+      example: { valid_during: ["2026-11-05", "2026-11-06"] },
+    };
+    expect(exampleBack(e, tool("record_read"))["example"]).toEqual({
+      valid_from: "2026-11-05",
+      valid_to: "2026-11-06",
+    });
+    // An open end is left out, as the tool takes it.
+    expect(
+      exampleBack(
+        { ...e, example: { valid_during: ["2026-11-05T00:00:00Z", null] } },
+        tool("record_read"),
+      )["example"],
+    ).toEqual({ valid_from: "2026-11-05T00:00:00Z" });
+    // `mode` is history_as_of's own: left out.
+    expect(
+      exampleBack(
+        { ...e, example: { table: "a.b", row: "r_…", mode: "as_of", as_of: 25 } },
+        tool("history_as_of"),
+      )["example"],
+    ).toEqual({ table: "a.b", row: "r_…", as_of: 25 });
+    // One the tool cannot take is not shown; the tool's own is given instead.
+    const other = exampleBack(
+      { ...e, reason: "malformed", example: { table: "a.b", mode: "changes", since: 25 } },
+      tool("history_as_of"),
+    );
+    expect(other["example"]).toBeUndefined();
+    expect(Object.keys(withExample(other, tool("history_as_of"))["example"] as object)).toEqual(
+      expect.arrayContaining(["table"]),
+    );
   });
 });
 

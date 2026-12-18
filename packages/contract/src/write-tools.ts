@@ -56,6 +56,41 @@ export interface WriteToolCall {
   readonly paramOf?: (path: string) => string;
 }
 
+/**
+ * A refusal as the tool names its parameters, when the operation named them by its own: `param`,
+ * each detail's `path` (a `validation_failed` names its values there), and the head of `message`,
+ * which repeats the parameter (`ops/0/revert/undo: malformed` is `undo: malformed`). Anything
+ * else as it is. MCP and the CLI both answer a tool call's refusal through this.
+ */
+export function namedBack(
+  error: Readonly<Record<string, unknown>>,
+  paramOf: ((path: string) => string) | undefined,
+): Record<string, unknown> {
+  if (paramOf === undefined) return { ...error };
+  const out: Record<string, unknown> = { ...error };
+  const param = error["param"];
+  if (typeof param === "string") {
+    const named = paramOf(param);
+    if (named !== param) {
+      out["param"] = named;
+      const m = error["message"];
+      if (typeof m === "string" && m.startsWith(`${param}:`))
+        out["message"] = `${named}${m.slice(param.length)}`;
+    }
+  }
+  const details = error["details"];
+  if (Array.isArray(details)) {
+    out["details"] = details.map((d: unknown) => {
+      if (d === null || typeof d !== "object" || Array.isArray(d)) return d;
+      const path = (d as Record<string, unknown>)["path"];
+      if (typeof path !== "string") return d;
+      const named = paramOf(path);
+      return named === path ? d : { ...d, path: named };
+    });
+  }
+  return out;
+}
+
 /** The index of an evidence segment that carries `level`, if any (05 §2: not exposed). */
 function levelIn(evidence: unknown): number | undefined {
   if (!Array.isArray(evidence)) return undefined;

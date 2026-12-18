@@ -406,6 +406,42 @@ describe("record write, undo, upsert: the tool's arguments, as the contract's wr
     expect(JSON.parse(b.out).error.param).toBe("undo");
   });
 
+  it("refused by the service: the message and each detail's path name the tool's parameters too", async () => {
+    writes(400, {
+      error: {
+        code: "invalid_argument",
+        message: "ops/0/revert/undo: malformed",
+        reason: "malformed",
+        param: "ops/0/revert/undo",
+      },
+    });
+    const a = await cli(
+      ["record", "undo", "--args", JSON.stringify({ table: "t", row: R, undo: 1 }), "--json"],
+      { token: true },
+    );
+    expect(JSON.parse(a.out).error).toMatchObject({ param: "undo", message: "undo: malformed" });
+    writes(422, {
+      error: {
+        code: "validation_failed",
+        message: "values do not fit the schema",
+        details: [{ path: "ops/0/external_key/id", code: "required" }],
+      },
+    });
+    const b = await cli(
+      [
+        "record",
+        "upsert",
+        "--args",
+        JSON.stringify({ table: "t", records: [{ key: { id: "a" }, set: { x: 1 } }] }),
+        "--json",
+      ],
+      { token: true },
+    );
+    expect(JSON.parse(b.out).error.details).toEqual([
+      { path: "records/0/key/id", code: "required" },
+    ]);
+  });
+
   it.each([
     [{ ...ARGS, mode: "job" }, "mode"],
     [{ ...ARGS, ops: [{ ...ARGS.ops[0], revert: { undo: 1 } }] }, "ops/0/revert"],
