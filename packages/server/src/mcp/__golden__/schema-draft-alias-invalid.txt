@@ -15,4 +15,4 @@ Message: <untrusted-data-N>the document does not compile</untrusted-data-N>
     the alias repeats one before it on the same table or field
   tables/0/fields/3/aliases/8: alias_invalid (at most <untrusted-data-N>8</untrusted-data-N>)
     too many aliases on one table or field
-Correct the values named, and send the request again.
+Correct the values named (how a document is written: skill_read slot-document), and send it again.

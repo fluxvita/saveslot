@@ -3,6 +3,7 @@
 // written as saveslot's own, outside the boundary; anything else is untrusted. Every official
 // file fits the result budget.
 
+import { SLOT_DOCUMENT_ID } from "@fluxvita/saveslot-contract";
 import { releasedSkills } from "@fluxvita/saveslot-service";
 import { readSkillsWith } from "@fluxvita/saveslot-service/testing";
 import { describe, expect, it } from "vitest";
@@ -12,7 +13,8 @@ import { UNTRUSTED_NOTICE } from "./texts.ts";
 
 const released = releasedSkills();
 const catalog = [...released].map(([id, s]) => ({ id, description: s.description }));
-const first = catalog[0] as { id: string; description: string };
+/** The first of the skills package's (the built-in guide, listed before them, has one file). */
+const first = catalog.find((c) => c.id !== SLOT_DOCUMENT_ID) as { id: string; description: string };
 const NONE_FITS = "If none fits, draft the slot with slot_create as usual.";
 const fileOf = (id: string, path: string) => released.get(id)?.files.get(path);
 const skillFiles = (id: string) =>
@@ -65,7 +67,9 @@ describe("skill_read's text", () => {
     expect(changed.startsWith(UNTRUSTED_NOTICE)).toBe(true);
     expect(changed).toMatch(/<untrusted-data-[0-9a-f]{16}>/);
     // The text of one skill under another's id is not that skill's.
-    const other = catalog[1] as { id: string };
+    const other = catalog.find((c) => c.id !== SLOT_DOCUMENT_ID && c.id !== first.id) as {
+      id: string;
+    };
     expect(
       renderResult("skill_read", { id: other.id, file: "SKILL.md", text: real, files: [] }),
     ).toMatch(/<untrusted-data-/);
