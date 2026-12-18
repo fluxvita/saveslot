@@ -122,6 +122,14 @@ describe("refusals as text: what the samples do not show", () => {
     );
   });
 
+  it("internal, not_applied: the call changed nothing; nothing to read back first", () => {
+    const said = text({ code: "internal", reason: "not_applied", incident: "inc-2" });
+    expect(said).toContain(
+      "An error inside saveslot (the incident is logged); this call changed nothing. Sending it again may meet the same error: if it does, tell the user, with the incident.",
+    );
+    expect(said).not.toContain("whether this call took effect is not known");
+  });
+
   it("rate_limited: how long to wait when the service says, else to try again shortly", () => {
     expect(text({ code: "rate_limited", reason: "quota", retry_after: 12 })).toContain(
       "saveslot takes no more of these requests for now; try again in 12 s.",
@@ -136,6 +144,16 @@ describe("refusals as text: what the samples do not show", () => {
     expect(out).toContain(
       "Refused: sql_timeout\nStopped after 5000 ms\nThe statement took too long",
     );
+  });
+
+  it("a schema document refused: where to read how one is written; any other refusal as before", () => {
+    const schema = text({ code: "validation_failed", reason: "schema", details: [] });
+    expect(schema).toContain(
+      "Correct the values named (how a document is written: skill_read slot-document), and send it again.",
+    );
+    const write = text({ code: "validation_failed", reason: "write", details: [] });
+    expect(write).toContain("Correct the values named, and send the request again.");
+    expect(write).not.toContain("slot-document");
   });
 
   it("a cursor expired: run the query again", () => {

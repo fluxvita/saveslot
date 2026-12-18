@@ -144,7 +144,8 @@ export const DOMAIN_ERROR_CODES = Object.keys(DOMAIN_ERROR_REASONS) as DomainErr
  * the contract's for the same code (the service layer checks it at compile time). `internal`'s are
  * the kernel's own: `not_implemented` (a path this version stops on; the service layer gives it
  * as `not_in_this_version`) and `inconsistent` (the log or the storage contradicts itself; the
- * service layer gives an `internal` with an incident and no reason).
+ * service layer gives an `internal` with an incident, and with the contract's own reason
+ * `not_applied` when the call certainly changed nothing).
  */
 export const KERNEL_OUTER_ERROR_REASONS = {
   internal: ["not_implemented", "inconsistent"],

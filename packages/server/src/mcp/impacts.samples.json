@@ -275,6 +275,7 @@
                   ],
                   "filled_gaps": [
                     {
+                      "field": "notes",
                       "valid": {
                         "valid_from": "2026-11-15",
                         "valid_to": "2026-11-21",
@@ -283,6 +284,7 @@
                       "revoked_by": 10
                     },
                     {
+                      "field": "amount",
                       "valid": {
                         "valid_from": "2026-11-15",
                         "valid_to": "2026-11-21",
@@ -348,6 +350,7 @@
                   ],
                   "filled_gaps": [
                     {
+                      "field": "notes",
                       "valid": {
                         "valid_from": "2026-11-15",
                         "valid_to": "2026-11-21",
@@ -356,6 +359,7 @@
                       "revoked_by": 10
                     },
                     {
+                      "field": "amount",
                       "valid": {
                         "valid_from": "2026-11-15",
                         "valid_to": "2026-11-21",
@@ -737,6 +741,7 @@
         ],
         "filled_gaps": [
           {
+            "field": "notes",
             "valid": {
               "valid_from": "2026-11-15",
               "valid_to": "2026-11-21",
@@ -745,6 +750,7 @@
             "revoked_by": 10
           },
           {
+            "field": "amount",
             "valid": {
               "valid_from": "2026-11-15",
               "valid_to": "2026-11-21",

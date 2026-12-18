@@ -16,6 +16,7 @@ import {
   LinkedResolutionMalformed,
   ReadNotRecorded,
 } from "@fluxvita/saveslot-kernel";
+import { AppStorageMoved } from "./app-storage.ts";
 import { loggedName } from "./logged-errors.ts";
 
 // The outer codes the kernel raises are the contract's, with the contract's reasons, but for
@@ -313,6 +314,15 @@ export function contractError(
     return new ContractError("unavailable", "the read could not be recorded; try again", {
       reason: "busy",
       retry_after: READ_RETRY_AFTER,
+    });
+  }
+  // The application-layer storage moved to its role by another process's opening after this
+  // transaction's snapshot (02-architecture §8 «Application-layer storage»): the call tried again
+  // finds the role.
+  if (e instanceof AppStorageMoved) {
+    return new ContractError("unavailable", "the tenant is busy; try again", {
+      reason: "busy",
+      retry_after: LOST_RETRY_AFTER,
     });
   }
   // Logged where it was thrown (the try given up), once: answered as `connection_lost` is.

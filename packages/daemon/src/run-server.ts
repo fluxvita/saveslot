@@ -71,7 +71,6 @@ import {
   withRefusalPage,
 } from "@fluxvita/saveslot-server";
 import {
-  APP_SCHEMA,
   CallRecorder,
   type CellIdentity,
   CLIENT_PATH,
@@ -97,6 +96,7 @@ import {
   inOrder,
   LOGIN_FORM_PURPOSE,
   LOGOUT_PATH,
+  layerFields,
   normalizeAddress,
   type OAuthDeps,
   type OAuthStore,
@@ -926,8 +926,9 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       },
       // A seal no import accounts for, lifted on opening (02-architecture §8 «The hold across processes»).
       onSealLifted: (tenant) => warn("tenant_seal_lifted", { tenant }),
-      // Its application-layer storage made, with its layers; or one of the first layer that could
-      // have two (02-architecture §8 «Application-layer storage», §9 `app_storage_layer`).
+      // Its application-layer storage made, or moved to the role, with its layers; or one of the
+      // first layer that could have two and was not moved, with why (02-architecture §8
+      // «Application-layer storage», §9 `app_storage_layer`).
       appRole,
       // Its application-layer storage could not be opened: the tenant serves the kernel; only the
       // operations that use the storage are refused (02-architecture §9 `app_storage_unavailable`).
@@ -949,18 +950,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           code: typeof code === "string" ? code : e instanceof Error ? e.name : "unknown",
         });
       },
-      onAppStorage: (tenant, app) =>
-        warn("app_storage_layer", {
-          tenant,
-          layers: String(app.layers.layers),
-          ...(app.layers.layers === 1 ? { why: app.layers.why } : {}),
-          ...(app.could !== undefined
-            ? {
-                could: String(app.could),
-                message: `to give it two layers, make the schema ${APP_SCHEMA} and its tables owned by ${appRole}`,
-              }
-            : {}),
-        }),
+      onAppStorage: (tenant, app) => warn("app_storage_layer", layerFields(tenant, app)),
       control,
       backend,
       idleMs: o.idleMs ?? config.tenants.idleSeconds * 1000,

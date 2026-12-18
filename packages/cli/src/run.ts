@@ -178,6 +178,7 @@ const OWN_OPTIONS = {
   status: { type: "string" },
   connection: { type: "string" },
   since: { type: "string" },
+  "per-connection": { type: "string" },
   until: { type: "string" },
   order: { type: "string", multiple: true },
   fields: { type: "string" },
@@ -2696,13 +2697,21 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
   [
     "reads",
     userOnly(
-      command(["connection", "since"], async (o, client) => {
+      command(["connection", "since", "per-connection"], async (o, client) => {
         if (o.args.length > 0) throw new UsageError(TEXTS.readsArgs);
         const connection = ownString(o, "connection");
         const since = ownString(o, "since");
+        // Each connection's latest n, in one call, not paged (04-contract `reads.list`): the
+        // contract checks n's range; here, only that it is a whole number.
+        const each = ownString(o, "per-connection");
+        if (each !== undefined && !/^[1-9][0-9]{0,8}$/.test(each))
+          throw new UsageError(TEXTS.perConnectionInvalid);
+        if (each !== undefined && (o.limit !== undefined || o.cursor !== undefined))
+          throw new UsageError(TEXTS.perConnectionNotPaged);
         const r = await (await client()).readsList({
           ...(connection !== undefined ? { connection } : {}),
           ...(since !== undefined ? { since: sinceOf(since, new Date()) } : {}),
+          ...(each !== undefined ? { per_connection: Number(each) } : {}),
           ...(o.limit !== undefined ? { limit: o.limit } : {}),
           ...(o.cursor !== undefined ? { cursor: o.cursor } : {}),
         });

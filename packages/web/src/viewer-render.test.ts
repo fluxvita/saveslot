@@ -1,0 +1,295 @@
+// Renderer contract and WCAG AA contrast regression tests:
+// - AsciiAmbientCanvas renders <canvas aria-hidden="true">
+// - spec.description is shown under the page title (12-artifacts/02-blocks)
+// - leading hero blocks are rendered unconditionally unless marked `hidden: true`
+// - no leftover `data-insight-len` debugging attribute in insight markup
+// - all small/muted text tokens meet WCAG 2.1 AA (>= 4.5:1) in both light and dark themes
+
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { ArtifactEvaluation, ArtifactHealth } from "@fluxvita/saveslot-contract";
+import { type ComponentType, createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createServer } from "vite";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildEChartsTheme, type ThemeMode } from "./blocks/chart-theme.ts";
+import type { ViewerLocale } from "./i18n.ts";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const WEB_ROOT = join(HERE, "..");
+
+function parseHex(hex: string): [number, number, number] {
+  const clean = hex.replace("#", "").trim();
+  return [
+    Number.parseInt(clean.slice(0, 2), 16),
+    Number.parseInt(clean.slice(2, 4), 16),
+    Number.parseInt(clean.slice(4, 6), 16),
+  ];
+}
+
+function blend(
+  fg: readonly [number, number, number],
+  alpha: number,
+  bg: readonly [number, number, number],
+): [number, number, number] {
+  return [
+    Math.round(fg[0] * alpha + bg[0] * (1 - alpha)),
+    Math.round(fg[1] * alpha + bg[1] * (1 - alpha)),
+    Math.round(fg[2] * alpha + bg[2] * (1 - alpha)),
+  ];
+}
+
+function relLuminance([r, g, b]: readonly [number, number, number]): number {
+  const linear = (c: number) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+}
+
+function contrastRatio(
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+): number {
+  const la = relLuminance(a);
+  const lb = relLuminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+function parseThemeVars(css: string, blockRe: RegExp): Record<string, string> {
+  const match = blockRe.exec(css);
+  if (match?.[1] === undefined) return {};
+  const out: Record<string, string> = {};
+  for (const m of match[1].matchAll(/(--ss-[a-z0-9-]+)\s*:\s*([^;]+);/g)) {
+    const k = m[1];
+    const v = m[2];
+    if (k !== undefined && v !== undefined) out[k] = v.trim();
+  }
+  return out;
+}
+
+describe("Viewer React rendering contracts", () => {
+  let server: Awaited<ReturnType<typeof createServer>>;
+  let AsciiAmbientCanvas: ComponentType<{ readonly theme: ThemeMode }>;
+  let ArtifactDetailTitleBlock: ComponentType<{
+    readonly title: string;
+    readonly description: string;
+    readonly health: ArtifactHealth;
+    readonly locale: ViewerLocale;
+    readonly onOpenHealth: () => void;
+  }>;
+  let ArtifactBlocks: ComponentType<{
+    readonly rawBlocks: readonly unknown[];
+    readonly evaluation: ArtifactEvaluation;
+    readonly mode: ThemeMode;
+    readonly locale: ViewerLocale;
+  }>;
+
+  beforeAll(async () => {
+    server = await createServer({
+      root: WEB_ROOT,
+      configFile: join(WEB_ROOT, "vite.config.ts"),
+      logLevel: "silent",
+      server: { middlewareMode: true, hmr: false },
+      appType: "custom",
+    });
+    const asciiMod = (await server.ssrLoadModule("/src/components/AsciiAmbientCanvas.tsx")) as {
+      AsciiAmbientCanvas: typeof AsciiAmbientCanvas;
+    };
+    const detailMod = (await server.ssrLoadModule("/src/components/ArtifactDetailPage.tsx")) as {
+      ArtifactDetailTitleBlock: typeof ArtifactDetailTitleBlock;
+    };
+    const blocksMod = (await server.ssrLoadModule("/src/blocks/ArtifactBlocks.tsx")) as {
+      ArtifactBlocks: typeof ArtifactBlocks;
+    };
+    AsciiAmbientCanvas = asciiMod.AsciiAmbientCanvas;
+    ArtifactDetailTitleBlock = detailMod.ArtifactDetailTitleBlock;
+    ArtifactBlocks = blocksMod.ArtifactBlocks;
+  }, 30_000);
+
+  afterAll(async () => {
+    await server?.close();
+  });
+
+  it("renders AsciiAmbientCanvas with aria-hidden=true", () => {
+    const html = renderToStaticMarkup(createElement(AsciiAmbientCanvas, { theme: "dark" }));
+    expect(html).toContain("<canvas");
+    expect(html).toContain('aria-hidden="true"');
+  });
+
+  it("renders spec.description under the page title and omits the paragraph when empty", () => {
+    const withDesc = renderToStaticMarkup(
+      createElement(ArtifactDetailTitleBlock, {
+        title: "Monthly Spending",
+        description: "Live ledger summary across all spending categories.",
+        health: "ok",
+        locale: "en",
+        onOpenHealth: () => {},
+      }),
+    );
+    expect(withDesc).toContain('<h1 class="wv-detail-title">Monthly Spending</h1>');
+    expect(withDesc).toContain(
+      '<p class="wv-detail-desc" title="Live ledger summary across all spending categories.">Live ledger summary across all spending categories.</p>',
+    );
+
+    const withoutDesc = renderToStaticMarkup(
+      createElement(ArtifactDetailTitleBlock, {
+        title: "Monthly Spending",
+        description: "",
+        health: "ok",
+        locale: "en",
+        onOpenHealth: () => {},
+      }),
+    );
+    expect(withoutDesc).not.toContain("wv-detail-desc");
+  });
+
+  it("renders a leading hero block regardless of title or adjacent stats overlap, unless hidden", () => {
+    const evaluation: ArtifactEvaluation = {
+      artifact: "ar_0000000000000001",
+      rev: 1,
+      at: "2026-12-18T06:00:00Z",
+      params: {},
+      sv: 1,
+      etag: '"1"',
+      queries: {
+        summary: {
+          status: "ok",
+          columns: [{ name: "reached", type: "integer" }],
+          rows: [[305]],
+        },
+      },
+    };
+    const rawBlocks = [
+      {
+        id: "hero_top",
+        type: "hero",
+        title: "Growth Console",
+        query: "summary",
+        value: { column: "reached", label: "Reached" },
+      },
+      {
+        id: "stats_top",
+        type: "stats",
+        query: "summary",
+        items: [{ column: "reached", label: "Reached" }],
+      },
+      {
+        id: "insight_1",
+        type: "insight",
+        title: "Summary",
+        based_on: ["summary"],
+        body: "All pipelines are healthy.",
+      },
+    ];
+
+    const html = renderToStaticMarkup(
+      createElement(ArtifactBlocks, {
+        rawBlocks,
+        evaluation,
+        mode: "dark",
+        locale: "en",
+      }),
+    );
+    expect(html).toContain('class="ss-card ss-hero c-12"');
+    expect(html).toContain('<h2 class="ss-hero-title">Growth Console</h2>');
+    expect(html).not.toContain("data-insight-len");
+
+    const hiddenHeroHtml = renderToStaticMarkup(
+      createElement(ArtifactBlocks, {
+        rawBlocks: [{ ...rawBlocks[0], hidden: true }, rawBlocks[1]],
+        evaluation,
+        mode: "dark",
+        locale: "en",
+      }),
+    );
+    expect(hiddenHeroHtml).not.toContain("ss-hero");
+  });
+});
+
+describe("WCAG AA small-text contrast tokens (>= 4.5:1)", () => {
+  const tokensCss = readFileSync(join(HERE, "styles/tokens.css"), "utf8");
+  const lightVars = parseThemeVars(tokensCss, /:root,\s*\[data-theme="light"\]\s*\{([\s\S]*?)\}/);
+  const darkVars = parseThemeVars(tokensCss, /\[data-theme="dark"\]\s*\{([\s\S]*?)\}/);
+
+  const textTokenKeys = [
+    "--ss-ink",
+    "--ss-ink-2",
+    "--ss-ink-3",
+    "--ss-ink-4",
+    "--ss-flat",
+    "--ss-good",
+    "--ss-bad",
+    "--ss-warn",
+    "--ss-amber-ink",
+  ] as const;
+
+  it("keeps all light-theme small text tokens >= 4.5:1 across paper, row, mist, well, and badge surfaces", () => {
+    const surfaces: Record<string, [number, number, number]> = {
+      card: parseHex(lightVars["--ss-card"] ?? "#ffffff"),
+      bg: parseHex(lightVars["--ss-bg"] ?? "#fafaf8"),
+      inner: parseHex(lightVars["--ss-inner"] ?? "#f8f7f5"),
+      row: parseHex(lightVars["--ss-row"] ?? "#f6f5f2"),
+      peachMist: blend([251, 206, 174], 0.54, parseHex("#fcfaf7")),
+      skyMist: blend([188, 218, 246], 0.5, parseHex("#fcfaf7")),
+      wellOnRow: blend([22, 26, 43], 0.065, parseHex("#f6f5f2")),
+      goodBg: blend([31, 107, 73], 0.09, parseHex("#fafaf8")),
+      badBg: blend([176, 51, 42], 0.09, parseHex("#fafaf8")),
+      warnBg: blend([140, 75, 20], 0.1, parseHex("#fafaf8")),
+      flatBg: blend([22, 26, 43], 0.06, parseHex("#fafaf8")),
+    };
+
+    for (const key of textTokenKeys) {
+      const hex = lightVars[key];
+      expect(hex, `missing light token ${key}`).toBeDefined();
+      const fg = parseHex(hex ?? "#000000");
+      for (const [surfaceName, bg] of Object.entries(surfaces)) {
+        const ratio = contrastRatio(fg, bg);
+        expect(ratio, `light ${key} (${hex}) on ${surfaceName}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+
+    const echartsLightText = (buildEChartsTheme("light")["textStyle"] as { color: string }).color;
+    for (const [surfaceName, bg] of Object.entries(surfaces)) {
+      expect(
+        contrastRatio(parseHex(echartsLightText), bg),
+        `light chart text (${echartsLightText}) on ${surfaceName}`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("keeps all dark-theme small text tokens >= 4.5:1 across ink-black, card, inner, mist, well, and badge surfaces", () => {
+    const surfaces: Record<string, [number, number, number]> = {
+      bg: parseHex(darkVars["--ss-bg"] ?? "#060708"),
+      card: parseHex(darkVars["--ss-card"] ?? "#0b0c0e"),
+      inner: parseHex(darkVars["--ss-inner"] ?? "#101215"),
+      hoverRow: blend([255, 255, 255], 0.05, parseHex("#0b0c0e")),
+      wellOnCard: blend([255, 255, 255], 0.075, parseHex("#0b0c0e")),
+      steelMist: blend([92, 126, 174], 0.14, parseHex("#08090b")),
+      goldMist: blend([224, 184, 114], 0.09, parseHex("#08090b")),
+      goodBg: blend([82, 199, 148], 0.12, parseHex("#0b0c0e")),
+      badBg: blend([235, 115, 105], 0.12, parseHex("#0b0c0e")),
+      warnBg: blend([242, 179, 61], 0.13, parseHex("#0b0c0e")),
+      flatBg: blend([255, 255, 255], 0.06, parseHex("#0b0c0e")),
+    };
+
+    for (const key of textTokenKeys) {
+      const hex = darkVars[key];
+      expect(hex, `missing dark token ${key}`).toBeDefined();
+      const fg = parseHex(hex ?? "#ffffff");
+      for (const [surfaceName, bg] of Object.entries(surfaces)) {
+        const ratio = contrastRatio(fg, bg);
+        expect(ratio, `dark ${key} (${hex}) on ${surfaceName}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+
+    const echartsDarkText = (buildEChartsTheme("dark")["textStyle"] as { color: string }).color;
+    for (const [surfaceName, bg] of Object.entries(surfaces)) {
+      expect(
+        contrastRatio(parseHex(echartsDarkText), bg),
+        `dark chart text (${echartsDarkText}) on ${surfaceName}`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+});

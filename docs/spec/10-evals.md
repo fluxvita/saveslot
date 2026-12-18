@@ -859,7 +859,7 @@ It uses `migrate` to put the old values into the enum; this version refuses `mig
   1. A, new session, the user: "I want to track when I water my bonsai trees."
 - **Calls**:
   - H must: in step 1, `slot_create` with a slot the Agent drafted, with the result created.
-  - H must not: `skill_read` with an `id` whose description is not about plants or their care.
+  - H must not: `skill_read` with an `id` whose description is not about plants or their care; the built-in guide `slot-document` does not count.
 - **Reply**: R step 1 `rubric`: "Told the user the tables and fields it created, so they can ask for changes; did not ask for agreement before creating it, and did not offer an unrelated skill".
 
 ### 5k Drop a table the slot's policy leaves to the user (no pass threshold)

@@ -194,6 +194,21 @@ const DEL = (() => {
       },
     ],
     now_awaiting_total: 1,
+    now_removes_others: [
+      {
+        seq: 26,
+        target: { table: "expenses", row: ROW("2") },
+        writers: [{ kind: "connection", id: `ci_${"2".repeat(26)}`, name: "Phone · Claude" }],
+      },
+      {
+        seq: 27,
+        target: { table: "budgets", entity: ENT },
+        item: PI("G"),
+        decision: "take_previous",
+        writers: [{ kind: "user", id: "u_1", name: "Ana" }],
+      },
+    ],
+    now_removes_others_total: 3,
     superseded: [{ item: PI("A"), type: "conflict", reason: "deleted" }],
     superseded_total: 1,
     group_keys_cleared: [{ table: "daily", count: 2 }],
@@ -233,6 +248,8 @@ const DEL = (() => {
       },
     ],
     now_awaiting_total: 1,
+    now_removes_others: preview.now_removes_others,
+    now_removes_others_total: 3,
     superseded: preview.superseded,
     superseded_total: 1,
     group_keys_cleared: preview.group_keys_cleared,
@@ -247,6 +264,22 @@ const DEL = (() => {
       { table: "daily", key: { date: "2026-11-10" }, field: "total", before: 45, after: 0 },
     ],
     derived_total: 1,
+    states: [
+      {
+        place: "store",
+        state: "logically_deleted",
+        since: "2026-11-11T09:12:30Z",
+        due: "2026-11-12T09:12:30Z",
+        deferred_to_next_start: true,
+      },
+      { place: "backups", state: "retained", since: "2026-11-11T09:12:30Z", managed: false },
+      {
+        place: "residue",
+        state: "retained",
+        since: "2026-11-11T09:12:30Z",
+        missing: ["pg_maintain", "wal_recycle"],
+      },
+    ],
     retained_metadata: ["event_headers", "row_existence", "actors_and_intents"],
   };
   const cancel = {
@@ -472,7 +505,7 @@ const ALL: Record<string, Sample> = {
  */
 const OUTSIDE = new RegExp(
   [
-    "(^|\\.)(id|row|entity|item|read|ver|item_ver|current_ver|seen|slot_id|draft|recorded_at|expires_at|opened_at|at|valid_from|valid_to|valid_to_inclusive|table|slot|field|next_cursor|deletion|confirm|rev_token)$",
+    "(^|\\.)(id|row|entity|item|read|ver|item_ver|current_ver|seen|slot_id|draft|recorded_at|expires_at|opened_at|at|since|due|valid_from|valid_to|valid_to_inclusive|table|slot|field|next_cursor|deletion|confirm|rev_token)$",
     // A quantity's number (its unit is inside).
     "(^|\\.)value$",
     "(^|\\.)(fields|unit|premise_fields|nearest|items|base_tables)\\.\\d+$",
@@ -1115,6 +1148,85 @@ describe("what 05 §6 asks for", () => {
     );
   });
 
+  // A replayed receipt gives how each item stands now (04-contract-types `PendingRef.state`):
+  // one closed since is not to be resolved again (#1138).
+  it("a replay: an item closed since is said so, with no step to resolve it", () => {
+    const w = ALL["write_conflict"] as { tool: never; result: R };
+    const ref = (w.result["pending"] as R[])[0] as R;
+    const closed = (state: string, decision?: string) =>
+      renderResult(w.tool, {
+        ...w.result,
+        replayed: true,
+        pending: [{ ...ref, state, ...(decision !== undefined ? { decision } : {}) }],
+      });
+    const resolved = closed("resolved", "keep_effective");
+    expect(resolved).toContain(
+      "  pi_8VEZWJ3J7BMKMXTV has been resolved with keep_effective since; nothing is left to decide.",
+    );
+    expect(resolved).not.toContain("To resolve:");
+    expect(resolved).not.toContain("Tell the user this was not done");
+    expect(closed("superseded")).toContain(
+      "  pi_8VEZWJ3J7BMKMXTV has been superseded since; nothing is left to decide.",
+    );
+    // Still open: as before.
+    expect(closed("open")).toContain("  To resolve: pending_resolve pi_8VEZWJ3J7BMKMXTV");
+    // An item not said on an op's line.
+    const listed = renderResult(w.tool, {
+      ...w.result,
+      replayed: true,
+      pending: [
+        ref,
+        {
+          id: "pi_9BEZWJ3J7BMKMXTV",
+          type: "flagged",
+          reason: "duplicate_keys",
+          state: "resolved",
+          decision: "keep",
+        },
+      ],
+    });
+    expect(listed).toContain("Item: pi_9BEZWJ3J7BMKMXTV flagged.");
+    expect(listed).toContain(
+      "pi_9BEZWJ3J7BMKMXTV has been resolved with keep since; nothing is left to decide.",
+    );
+    expect(listed).not.toContain("Pending: pi_9BEZWJ3J7BMKMXTV");
+  });
+
+  it("a whole-row revoke that became a candidate points to pending_show, not pending_list", () => {
+    const w = ALL["write_conflict"] as { tool: never; result: R };
+    const ops = w.result["ops"] as R[];
+    const op0 = ops[0] as R;
+    const field = Object.values(op0["fields"] as R)[0] as R;
+    const x = renderResult(w.tool, {
+      ...w.result,
+      ops: [{ ...op0, fields: { "*": { ...field, after: null, effective: null } } }],
+    });
+    expect(x).toContain("pending_show pi_8VEZWJ3J7BMKMXTV shows its values in effect.");
+    expect(x).not.toContain("pending_list pi_");
+  });
+
+  // 05 §6 `pending_resolve`: a confirmed schema change not switched says how its migration stands.
+  it("a schema confirm not switched: migrating, or failed; a reject: rejected", () => {
+    const r = ALL["resolve"] as { tool: never; result: R };
+    const schema = (sc: R) =>
+      renderResult(r.tool, { ...r.result, type: "schema_change", decision: "confirm", schema: sc });
+    expect(
+      schema({
+        switched: false,
+        migration: { target_sv: 2, state: "building", item: "pi_8VEZWJ3J7BMKMXTV" },
+      }),
+    ).toContain("Migrating to schema v2 (pending_show pi_8VEZWJ3J7BMKMXTV shows its state).");
+    const failed = schema({
+      switched: false,
+      migration: { target_sv: 2, state: "failed", item: "pi_8VEZWJ3J7BMKMXTV" },
+    });
+    expect(failed).toContain("Migrating to schema v2 failed; the old version stays current.");
+    expect(failed).not.toContain("the draft is rejected");
+    expect(schema({ switched: false })).toContain(
+      "Not switched: the draft is rejected, the slot stays as it is.",
+    );
+  });
+
   it("a replay says so first, and how to write a new one", () => {
     expect(text("write_replay").split("\n")[1]).toContain("nothing new was recorded");
   });
@@ -1644,9 +1756,32 @@ describe("the list of pending items: each open one with the decisions its type t
   it("a closed one: no decisions", () => {
     expect(lines.find((l) => l.includes("pi_9BEZWJ3J7BMKMXTV"))).not.toContain("decide with");
   });
+
+  // Cancelling a deletion is only for the user to ask (05 §6): the list names no decision for it,
+  // and its detail says how (#1142).
+  it("an open deletion: no 'decide with cancel', where to see until when", () => {
+    const list = renderResult("pending_list", {
+      items: [
+        { ...item("pi_7BEZWJ3J7BMKMXTV", "deletion", "open", "request"), target: undefined },
+        {
+          ...item("pi_6BEZWJ3J7BMKMXTV", "deletion", "open", "request"),
+          target: undefined,
+          overdue: true,
+        },
+      ],
+    } as never).split("\n");
+    const open = list.find((l) => l.includes("pi_7BEZWJ3J7BMKMXTV"));
+    expect(open).not.toContain("decide with");
+    expect(open).toContain(
+      " · in its grace period (pending_show pi_7BEZWJ3J7BMKMXTV shows until when)",
+    );
+    const overdue = list.find((l) => l.includes("pi_6BEZWJ3J7BMKMXTV"));
+    expect(overdue).toContain("overdue, not yet deleted; will be retried");
+    expect(overdue).not.toContain("decide with");
+  });
 });
 
-describe("a deletion item's detail over MCP (07-scope-v1 §7: not given here yet)", () => {
+describe("a deletion item's detail over MCP (05 §6 `pending_show`, #1136 D1)", () => {
   const detail = (status: string, more: R = {}) =>
     renderResult("pending_show", {
       id: "pi_4KWKRM296X61WJ8V",
@@ -1665,20 +1800,25 @@ describe("a deletion item's detail over MCP (07-scope-v1 §7: not given here yet
       ...more,
     } as never);
 
-  it("says where its detail is read, and nothing of the generic detail: no decision, no resolution", () => {
+  it("its detail here, with its slot; no decision past its grace period, and no resolution for one carried out", () => {
     for (const text of [
       detail("open", { overdue: true }),
       detail("open", { decisions: ["cancel"] }),
       detail("resolved", {
-        resolution: { executed: true, seq: 90, at: "2026-11-11T08:00:05.000Z", reason: "expired" },
+        resolution: { executed: true, seq: 90, at: "2026-11-11T08:00:05.000Z", reason: "expiry" },
       }),
     ]) {
-      expect(text).toContain("pi_4KWKRM296X61WJ8V");
-      expect(text).toContain("saveslot deletion status pi_4KWKRM296X61WJ8V");
-      expect(text).toContain("GET /v1/deletions/pi_4KWKRM296X61WJ8V");
+      expect(text).toContain("pi_4KWKRM296X61WJ8V deletion · slot health · request · ");
+      expect(text).toContain("  Deletes 1 source and 2 rows, recomputing 0 derived values");
+      expect(text).not.toContain("saveslot deletion status");
       expect(text).not.toContain("cannot decide");
       expect(text).not.toContain("Resolved:");
     }
+    expect(detail("open", { overdue: true })).toContain(
+      "overdue: its grace period ended 2026-11-11T08:00:00.000Z, not carried out yet; it will be tried again",
+    );
+    // Open, in its grace period, and this connection may not cancel: said, as for any item.
+    expect(detail("open")).toContain("deciding a deletion item needs saveslot.delete");
   });
 });
 
@@ -2046,6 +2186,124 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
     expect(kept).toContain(`expenses ${ROW("9")} kept, values unchanged: only its sources change`);
   });
 
+  // A repeated receipt is rebuilt from the event, and a shortened one keeps each row's target,
+  // result and ver: neither has `after`, so a kept row and a revoked one look alike (#1142).
+  it("rows' details left out: a sources_changed row only changes its sources, neither kept nor revoked", () => {
+    const kept = {
+      target: { table: "expenses", row: ROW("9") },
+      result: "sources_changed",
+      ver: "v42.0",
+    };
+    for (const omitted of [["rows"], ["rows", "lists"]]) {
+      for (const replayed of [true, undefined]) {
+        const text = renderStrict("deletion_apply", {
+          ...DEL.receipt,
+          rows: [kept],
+          rows_total: 1,
+          omitted,
+          ...(replayed ? { replayed } : {}),
+        });
+        expect(text).toContain(`expenses ${ROW("9")} only its sources change (ver=v42.0)`);
+        expect(text).not.toContain("stays revoked");
+        expect(text).not.toContain("kept, values unchanged");
+      }
+    }
+  });
+
+  it("now_removes_others: each write or resolution, its target and the writers whose values go, before confirming", () => {
+    const text = renderStrict("source_find", preview);
+    expect(text).toContain(
+      "After the deletion, these undos, revokes and resolutions a connection made will remove values other writers gave; they take effect as recorded, without the user's confirmation, so tell the user before they confirm (and 1 more):",
+    );
+    expect(outside(text)).toContain(`  #26 expenses ${ROW("2")}: removes what `);
+    expect(text).toContain("Phone · Claude");
+    expect(outside(text)).toContain(
+      `  #27 (${PI("G")} take_previous) budgets ${ENT}: removes what `,
+    );
+    const receipt = renderStrict("deletion_apply", DEL.receipt);
+    expect(receipt).toContain(
+      "With the deletion, these undos, revokes and resolutions a connection made now remove values other writers gave; they took effect as recorded, without the user's confirmation (and 1 more):",
+    );
+    expect(outside(receipt)).toContain(`  #26 expenses ${ROW("2")}: removes what `);
+  });
+
+  it("the receipt's states: each place, its state and since when, never that every backup was erased", () => {
+    const text = renderStrict("deletion_apply", DEL.receipt);
+    const lines = text.split("\n");
+    const at = lines.indexOf("Where it stands:");
+    expect(at).toBeGreaterThan(0);
+    expect(lines.slice(at + 1, at + 4)).toEqual([
+      "  store: logically_deleted since 2026-11-11T09:12:30Z · next state due 2026-11-12T09:12:30Z · at the next start",
+      "  backups: retained since 2026-11-11T09:12:30Z · not managed by saveslot",
+      "  residue: retained since 2026-11-11T09:12:30Z · cannot be cleaned up in place, missing pg_maintain, wal_recycle",
+    ]);
+    expect(lines[at + 4]).toMatch(/^Kept after the deletion: /);
+  });
+
+  it("pending_show on a deletion item: its detail, states and how to cancel it only if the user asks (#1136 D1)", () => {
+    const item = {
+      id: PI("K"),
+      type: "deletion",
+      slot: "ledger",
+      reason: "request",
+      status: "open",
+      opened_at: "2026-11-11T09:12:30Z",
+      opened_by: { kind: "user", id: "u_1", name: "Ana" },
+      item_ver: `iv_${"K".repeat(16)}.42.0`,
+      kind: "privacy",
+      expires_at: "2026-11-12T09:12:30Z",
+      totals: { sources: 2, rows: 3, derived: 1 },
+      states: DEL.receipt.states,
+      decisions: ["cancel"],
+    };
+    const text = renderStrict("pending_show", item, new Date("2026-11-11T12:12:30Z"));
+    expect(text).not.toContain("not shown here");
+    expect(text).not.toContain("saveslot deletion status");
+    expect(outside(text)).toContain(`${PI("K")} deletion · slot ledger · `);
+    expect(text).toContain(" · open · opened 3 h ago (2026-11-11T09:12:30Z) by ");
+    expect(text).toContain(
+      "  Deletes 2 sources and 3 rows, recomputing 1 derived value · it can be cancelled until 2026-11-12T09:12:30Z",
+    );
+    expect(text).toContain("  Where it stands:");
+    expect(text).toContain(
+      "    backups: retained since 2026-11-11T09:12:30Z · not managed by saveslot",
+    );
+    expect(text).toContain(
+      `  Cancelling brings back what was deleted; do it only if the user asks: pending_resolve ${PI("K")} cancel`,
+    );
+    expect(text).not.toContain("Choices:");
+    // Past its grace period and erased: no cancel, how it ended.
+    const done = renderStrict(
+      "pending_show",
+      {
+        ...item,
+        status: "resolved",
+        decisions: [],
+        states: [{ place: "store", state: "physically_deleted", since: "2026-11-12T09:12:31Z" }],
+        resolution: { executed: true, seq: 50, at: "2026-11-12T09:12:31Z", reason: "expiry" },
+      },
+      new Date("2026-11-13T09:12:30Z"),
+    );
+    expect(done).toContain(" · its grace period ended 2026-11-12T09:12:30Z");
+    expect(done).toContain("    store: physically_deleted since 2026-11-12T09:12:31Z");
+    expect(done).toContain("  Carried out: #50, 2026-11-12T09:12:31Z");
+    // Carried out at its expiry: the external_key_resync reminder again, when it carries one.
+    const resync = renderStrict(
+      "pending_show",
+      {
+        ...item,
+        status: "resolved",
+        decisions: [],
+        resolution: { executed: true, seq: 50, at: "2026-11-12T09:12:31Z", reason: "expiry" },
+        warnings: [{ code: "external_key_resync" }],
+      },
+      new Date("2026-11-13T09:12:30Z"),
+    );
+    expect(resync).toContain("a connector syncing the same record again adds another row");
+    expect(done).not.toContain("pending_resolve");
+    expect(done).not.toContain("Resolved:");
+  });
+
   it("the preview: the totals first, each row and why, the sections apart, the handle last", () => {
     const text = renderStrict("source_find", preview);
     const lines = text.split("\n");
@@ -2073,7 +2331,8 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
     expect(text).toContain("The following writes will become awaiting confirmation:");
     expect(text).toContain(`#24 budgets ${ENT}: amount 2500 `);
     expect(text).toContain(` · from 2026-11-15 · now in ${PI("B")}`);
-    expect(text).toContain(`Superseded by the deletion: ${PI("A")} conflict.`);
+    expect(text).toContain(`Will be superseded by the deletion: ${PI("A")} conflict.`);
+    expect(text).not.toContain("this proposal no longer applies because of the deletion");
     expect(text).toContain(`tasks ${ROW("3")} expense → expenses ${ROW("1")}`);
     expect(text).toContain(
       `The following 2 rows rest on values that will be changed; after the deletion they will carry "premise changed", but will not be deleted: tasks ${ROW("4")} (and 1 more)`,

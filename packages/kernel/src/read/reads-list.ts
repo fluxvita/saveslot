@@ -1,7 +1,8 @@
 // `reads.list` (docs/zh-CN/spec/04-contract.md §17; 04-contract-types.md §8.3; 05-surfaces «HTTP»:
 // user sessions only): the read audit, newest first — who read what and when, the rows and the
 // versions read (at most 50 a read, with the count), tables recorded at table level, the business
-// time asked. Versions, never values. The ops layer writes the buffered reads first.
+// time asked. Versions, never values. With `per_connection`, each reader's latest reads in one
+// call, not paged. The ops layer writes the buffered reads first.
 
 import type { EntityId, RowId, SourceId } from "@fluxvita/saveslot-contract-core";
 import { isId } from "@fluxvita/saveslot-contract-core";
@@ -11,9 +12,11 @@ import {
   get,
   has,
   instantText,
+  isJsonNumber,
   isObj,
   keysOf,
   nearest,
+  type Obj,
   parseDateTime,
 } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
@@ -63,8 +66,23 @@ const KEYS = new Set([
   "until",
   "limit",
   "position",
+  "per_connection",
 ]);
 const ROWS_SHOWN = 50;
+/** The most `per_connection` takes (04-contract-types §8.3 `ReadsListParams`). */
+const PER_CONNECTION_MAX = 50;
+
+/** `per_connection` checked: an integer from 1 to 50, given with neither `limit` nor a position. */
+function perConnectionOf(params: Obj): number | undefined {
+  if (!has(params, "per_connection")) return undefined;
+  const v = get(params, "per_connection");
+  const n = typeof v === "number" ? v : isJsonNumber(v) ? Number(v.text) : Number.NaN;
+  if (!Number.isInteger(n) || n < 1 || n > PER_CONNECTION_MAX)
+    throw invalid("malformed", "per_connection");
+  // Not paged: a page size or a later page has nothing to mean here.
+  for (const k of ["limit", "position"]) if (has(params, k)) throw invalid("mutually_exclusive", k);
+  return n;
+}
 
 /**
  * The read origin as stored: JSONB, which a driver may give parsed or as text. Its keys in the
@@ -100,9 +118,11 @@ export async function readsListInTx(
       required_scope: "user_session",
     });
   }
-  const params = input.params;
-  if (!isObj(params)) throw invalid("malformed", "");
+  const given = input.params;
+  if (!isObj(given)) throw invalid("malformed", "");
+  const params: Obj = given;
   for (const k of keysOf(params)) if (!KEYS.has(k)) throw invalid("malformed", k);
+  const perConnection = perConnectionOf(params);
   const text = (k: string) => {
     if (!has(params, k)) return undefined;
     const v = get(params, k);
@@ -205,58 +225,102 @@ export async function readsListInTx(
     );
   }
 
-  // A later page lists the reads recorded up to the first page's last one (04-contract §15).
-  const latestRow = await tx.query<{ n: unknown }>("SELECT max(n) AS n FROM read_log");
-  const latestN = latestRow.rows[0]?.n;
-  const latest = latestN === null || latestN === undefined ? 0 : Number(latestN);
-  const identity = digest({
-    connection: actorFilter ?? null,
-    slot: slotId ?? null,
-    table: tableIds === undefined ? null : [...tableIds].sort(),
-    of_task: ofTask ?? null,
-    // Only when given: a cursor made before this filter existed stays good.
-    ...(originArtifact !== undefined ? { origin_artifact: originArtifact } : {}),
-    since: since ?? null,
-    until: until ?? null,
-  });
-  const specs: KeySpec[] = [{ type: "count", dir: "desc" }];
-  const restore = await restoreCount(tx);
-  const position = await positionOf(tx, params, {
-    identity,
-    specs,
-    restoreCount: restore,
-    // For user sessions only: the range is all slots.
-    range: rangeOf({ kind: "all" }),
-    latest,
-    // The state the first page's last read record read: no later than the first page, so a
-    // deletion changed since then only ever expires the position once too often, never misses.
-    // Looked up by its number, the point the position gives as it is checked (`readPosition`).
-    opOf: async (n) => {
-      const r = await tx.query<{ pos: unknown }>("SELECT pos FROM read_log WHERE n = $1", [
-        n,
-      ] as never);
-      const pos = r.rows[0]?.pos;
-      return pos === null || pos === undefined ? undefined : Number(pos);
-    },
-  });
-  const upTo = position?.seq ?? latest;
-  const limit = limitOf(params);
-  const listed = [...kept, `l.n <= ${arg(upTo, "::bigint")}`];
-  const counted = await tx.query<{ n: string }>(
-    `SELECT count(*)::text AS n FROM read_log l WHERE ${listed.join(" AND ")}`,
-    p as never,
-  );
-  const total = Number(counted.rows[0]?.n ?? 0);
-  // The page and one more (whether more follow), newest first, after the position's number.
-  const after = position?.keys[0];
-  const pageWhere = [
-    ...listed,
-    ...(typeof after === "number" ? [`l.n < ${arg(after, "::bigint")}`] : []),
-  ];
-  const written = await tx.query<Record<string, unknown>>(
-    `SELECT l.* FROM read_log l WHERE ${pageWhere.join(" AND ")} ORDER BY l.n DESC LIMIT ${arg(limit + 1, "::bigint")}`,
-    p as never,
-  );
+  // Without `per_connection`: a page of the reads, newest first, and its position.
+  async function paged() {
+    // A later page lists the reads recorded up to the first page's last one (04-contract §15).
+    const latestRow = await tx.query<{ n: unknown }>("SELECT max(n) AS n FROM read_log");
+    const latestN = latestRow.rows[0]?.n;
+    const latest = latestN === null || latestN === undefined ? 0 : Number(latestN);
+    const identity = digest({
+      connection: actorFilter ?? null,
+      slot: slotId ?? null,
+      table: tableIds === undefined ? null : [...tableIds].sort(),
+      of_task: ofTask ?? null,
+      // Only when given: a cursor made before this filter existed stays good.
+      ...(originArtifact !== undefined ? { origin_artifact: originArtifact } : {}),
+      since: since ?? null,
+      until: until ?? null,
+    });
+    const specs: KeySpec[] = [{ type: "count", dir: "desc" }];
+    const restore = await restoreCount(tx);
+    const position = await positionOf(tx, params, {
+      identity,
+      specs,
+      restoreCount: restore,
+      // For user sessions only: the range is all slots.
+      range: rangeOf({ kind: "all" }),
+      latest,
+      // The state the first page's last read record read: no later than the first page, so a
+      // deletion changed since then only ever expires the position once too often, never misses.
+      // Looked up by its number, the point the position gives as it is checked (`readPosition`).
+      opOf: async (n) => {
+        const r = await tx.query<{ pos: unknown }>("SELECT pos FROM read_log WHERE n = $1", [
+          n,
+        ] as never);
+        const pos = r.rows[0]?.pos;
+        return pos === null || pos === undefined ? undefined : Number(pos);
+      },
+    });
+    const upTo = position?.seq ?? latest;
+    const limit = limitOf(params);
+    const listed = [...kept, `l.n <= ${arg(upTo, "::bigint")}`];
+    const counted = await tx.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM read_log l WHERE ${listed.join(" AND ")}`,
+      p as never,
+    );
+    const total = Number(counted.rows[0]?.n ?? 0);
+    // The page and one more (whether more follow), newest first, after the position's number.
+    const after = position?.keys[0];
+    const pageWhere = [
+      ...listed,
+      ...(typeof after === "number" ? [`l.n < ${arg(after, "::bigint")}`] : []),
+    ];
+    const written = await tx.query<Record<string, unknown>>(
+      `SELECT l.* FROM read_log l WHERE ${pageWhere.join(" AND ")} ORDER BY l.n DESC LIMIT ${arg(limit + 1, "::bigint")}`,
+      p as never,
+    );
+    return {
+      written,
+      limit,
+      total,
+      pageOf: (items: Read[]) =>
+        pageAfter(
+          items.map((item) => ({ item, keys: [item.n] })),
+          {
+            specs,
+            identity,
+            position,
+            seq: upTo,
+            at: position?.at ?? input.now,
+            restoreCount: restore,
+            range: rangeOf({ kind: "all" }),
+            limit,
+          },
+        ),
+    };
+  }
+  // Each reader's latest `per_connection`, newest first (04-contract §17 `reads.list`): a reader
+  // is a principal (each connection, and the user session's own reads as one more), and its reads
+  // are found by the (actor, n) index, at most that many each. Not paged: no position, no next.
+  let written: { readonly rows: readonly Record<string, unknown>[] };
+  let limit: number;
+  let total: number;
+  let pageOf: (items: Read[]) => { page: Read[]; next?: string | undefined };
+  if (perConnection !== undefined) {
+    written = await tx.query<Record<string, unknown>>(
+      `SELECT x.* FROM principals p CROSS JOIN LATERAL (
+         SELECT l.* FROM read_log l WHERE ${["l.actor = p.id", ...kept].join(" AND ")}
+         ORDER BY l.n DESC LIMIT ${arg(perConnection, "::bigint")}) x
+       ORDER BY x.n DESC`,
+      p as never,
+    );
+    limit = written.rows.length;
+    total = limit;
+    pageOf = (items) => ({ page: items });
+  } else {
+    ({ written, limit, total, pageOf } = await paged());
+  }
+
   // Of the page's reads (not the one more, which only says more follow): the first ROWS_SHOWN rows
   // with a target (in their order), the table-level records, and how many rows with a target each
   // has.
@@ -323,20 +387,7 @@ export async function readsListInTx(
     };
     return { n: Number(x["n"]), entry, rowsTotal: rowsTotal.get(id) ?? 0 };
   });
-  const { page: pageItems, next } = pageAfter(
-    items.map((item) => ({ item, keys: [item.n] })),
-    {
-      specs,
-      identity,
-      position,
-      seq: upTo,
-      at: position?.at ?? input.now,
-      restoreCount: restore,
-      range: rangeOf({ kind: "all" }),
-      limit,
-    },
-  );
-  const page = pageItems;
+  const { page, next } = pageOf(items);
   const who = await actors(
     tx,
     page.map((x) => x.entry.actor),

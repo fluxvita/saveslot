@@ -1764,7 +1764,9 @@ function impactLines(x: unknown, pad: string): Line[] {
     if (!once("filled_gaps", e)) continue;
     const period = isObj(e["valid"]) ? periodOf(e["valid"]) : t`the whole time`;
     const why = e["revoked_by"] !== undefined ? t` (revoked by ${op(e["revoked_by"])})` : [];
-    out.push(indent(t`fill ${period}, which has no value${why}`));
+    // One per field and stretch (04-contract-types `AwaitingImpact.filled_gaps`): named as overwrite is.
+    const field = e["field"] !== undefined ? t`${fieldOf(e["field"])} ` : [];
+    out.push(indent(t`fill ${field}${period}, which has no value${why}`));
   }
   for (const v of arr(own(im, "reverted"))) {
     const e = obj(v);
@@ -2084,7 +2086,12 @@ function inPersonLines(r: R): Line[] {
  */
 function closedLines(r: R): Line[] {
   const out: Line[] = [];
-  if (isObj(r["resolution"])) {
+  // A deletion carried out at its expiry (04-contract-types `ItemResolution`): when, by which
+  // operation; no decision.
+  if (isObj(r["resolution"]) && r["resolution"]["executed"] === true) {
+    const res = obj(r["resolution"]);
+    out.push(t`  Carried out: ${op(res["seq"])}, ${timeOf(res["at"])}`);
+  } else if (isObj(r["resolution"])) {
     const res = obj(r["resolution"]);
     const note = res["note"] !== undefined ? t` · note ${stored(String(res["note"]))}` : [];
     // take_candidate: which candidate, by the index the candidates above are listed with.
@@ -2103,21 +2110,52 @@ function closedLines(r: R): Line[] {
   return out;
 }
 
+/** An item's first line (05 §6 `pending_show`): ID, type, where, reason, status, opened, version. */
+const itemHead = (r: R, where: Part[], now: Date): Line =>
+  t`${idOf(r["id"])} ${codeIn(r["type"], ITEM_TYPES)} · ${where}${reasonOf(r["reason"])} · ${codeIn(r["status"], ITEM_STATUS)} · opened ${openFor(r["opened_at"], now)} ago (${timeOf(r["opened_at"])}) by ${actorOf(r["opened_by"])}${r["item_ver"] !== undefined ? t` · version ${idOf(r["item_ver"])}` : []}`;
+
+/**
+ * A deletion item's detail (05 §6 `pending_show`; 04-contract-types `DeletionDetail`), as
+ * `saveslot deletion status` gives it (06-cli §5.3): the item, what it deletes and until when it
+ * can be cancelled, or that its grace period ended; each place's state, the same lines as the
+ * receipt's; how it ended. Cancelling is named only as the user's to ask for.
+ */
+function deletionItem(r: R, now: Date): Line[] {
+  const totals = obj(r["totals"]);
+  const until = timeOf(r["expires_at"]);
+  const open = r["status"] === "open";
+  const when = open
+    ? r["overdue"] === true
+      ? t` · overdue: its grace period ended ${until}, not carried out yet; it will be tried again`
+      : t` · it can be cancelled until ${until}`
+    : obj(r["resolution"])["decision"] === "cancel"
+      ? []
+      : t` · its grace period ended ${until}`;
+  // Its target names the slot only (04-contract-types `DeletionDetail`).
+  const slot = r["slot"] ?? obj(r["target"])["slot"];
+  const out: Line[] = [
+    itemHead(r, t`slot ${tableOf(slot)}`, now),
+    t`  Deletes ${sourceCount(int(totals["sources"]) ?? 0)} and ${rowCount(int(totals["rows"]) ?? 0)}, recomputing ${derivedCount(int(totals["derived"]) ?? 0)}${when}`,
+    ...deletionStates(r["states"], true),
+    ...closedLines(r),
+  ];
+  // Past its grace period nothing is left to decide, whatever the scope.
+  if (open && arr(r["decisions"]).includes("cancel")) {
+    out.push(
+      t`  Cancelling brings back what was deleted; do it only if the user asks: pending_resolve ${idOf(r["id"])} cancel`,
+    );
+  } else if (r["overdue"] !== true) out.push(...choicesOf(r));
+  return [...out, ...remindersOf(r, now)];
+}
+
 function pending(r: R, now: Date): Line[] {
   need(typeof r["id"] === "string" || Array.isArray(r["items"]));
   // The moments are as the service recorded them (UTC): a pending result does not give the slot's
   // time zone (05 §4.1 asks for it), and a second read only to learn it is not worth it.
   if (r["id"] !== undefined) {
     if (r["type"] === "schema_change") return schemaChangeItem(r, now);
-    // A deletion item's detail is not rendered here in this version (07-scope-v1 §7): where it is
-    // read instead, nothing of the generic detail (no decision, no resolution) said of it.
-    if (r["type"] === "deletion")
-      return [
-        t`${idOf(r["id"])} is a deletion item. Its detail (when it falls due, each place's state, whether it can still be cancelled) is not shown here in this version: read it with saveslot deletion status ${idOf(r["id"])}, or GET /v1/deletions/${idOf(r["id"])}.`,
-      ];
-    const out: Line[] = [
-      t`${idOf(r["id"])} ${codeIn(r["type"], ITEM_TYPES)} · ${itemTarget(r["target"])}${reasonOf(r["reason"])} · ${codeIn(r["status"], ITEM_STATUS)} · opened ${openFor(r["opened_at"], now)} ago (${timeOf(r["opened_at"])}) by ${actorOf(r["opened_by"])}${r["item_ver"] !== undefined ? t` · version ${idOf(r["item_ver"])}` : []}`,
-    ];
+    if (r["type"] === "deletion") return deletionItem(r, now);
+    const out: Line[] = [itemHead(r, itemTarget(r["target"]), now)];
     // A flagged item (04-contract-types §4.8 `FlaggedDetail`): the key group that matched, the
     // flagged row's values on it, and the rows it may duplicate.
     if (r["type"] === "flagged") {
@@ -2189,12 +2227,16 @@ function pending(r: R, now: Date): Line[] {
     const decide =
       open && x["blocked"] === true
         ? t` · no decision for now: a deletion still pending affects its target (pending_show ${idOf(x["id"])} says which)`
-        : open && takes !== undefined
-          ? t` · decide with ${join(
-              takes.map((d) => [codeIn(d, DECISIONS)]),
-              t` / `,
-            )}`
-          : [];
+        : open && x["type"] === "deletion"
+          ? x["overdue"] === true
+            ? []
+            : t` · in its grace period (pending_show ${idOf(x["id"])} shows until when)`
+          : open && takes !== undefined
+            ? t` · decide with ${join(
+                takes.map((d) => [codeIn(d, DECISIONS)]),
+                t` / `,
+              )}`
+            : [];
     out.push(
       t`${idOf(x["id"])} ${codeIn(x["type"], ITEM_TYPES)} · ${itemWhere(x)}${itemReason(x)}${status} · opened ${openFor(x["opened_at"], now)} ago${x["overdue"] === true ? t` · overdue, not yet deleted; will be retried` : []}${decide}`,
     );
@@ -2280,25 +2322,28 @@ function candidateLines(f: string, c: R, at: number, r: R): Line[] {
   // `effective` is null by the contract (04-contract-types FieldResult), which is not "no value".
   // The row existed at the version given (a revoke of a row that did not exist is no candidate)
   // and was changed since by another write, not revoked (a second revoke would be the same value).
+  // What to do about it, unless a replayed receipt's item has been closed since.
+  const closed = closedRef(ref, true);
+  const todo =
+    closed.length > 0
+      ? closed
+      : [
+          tell,
+          ...taking,
+          t`  To resolve: pending_resolve ${idOf(item)} (${join(
+            CONFLICT_DECISIONS.map((d) => [code(d, DECISIONS)]),
+            t` / `,
+          )})`,
+        ];
   if (f === "*" && (c["after"] === null || c["after"] === undefined) && prev["exists"] !== false) {
     return [
-      t`  The whole row: ${given} it existed; it has been changed since${who}, ver=${idOf(c["current_ver"])}, and still exists. Your revoke did not take effect: it is a candidate in conflict item ${idOf(item)}${version}; the row stays as it is. pending_list ${idOf(item)} shows its values in effect.`,
-      tell,
-      ...taking,
-      t`  To resolve: pending_resolve ${idOf(item)} (${join(
-        CONFLICT_DECISIONS.map((d) => [code(d, DECISIONS)]),
-        t` / `,
-      )})`,
+      t`  The whole row: ${given} it existed; it has been changed since${who}, ver=${idOf(c["current_ver"])}, and still exists. Your revoke did not take effect: it is a candidate in conflict item ${idOf(item)}${version}; the row stays as it is. pending_show ${idOf(item)} shows its values in effect.`,
+      ...todo,
     ];
   }
   return [
     t`  ${fieldOf(f)}: ${given} ${then}; now it is ${fieldValue(c["effective"])}, set${who}, ver=${idOf(c["current_ver"])}. Your value ${fieldValue(c["after"])} did not take effect: it is a candidate in conflict item ${idOf(item)}${version}; the value in effect stays ${fieldValue(c["effective"])}.`,
-    tell,
-    ...taking,
-    t`  To resolve: pending_resolve ${idOf(item)} (${join(
-      CONFLICT_DECISIONS.map((d) => [code(d, DECISIONS)]),
-      t` / `,
-    )})`,
+    ...todo,
   ];
 }
 
@@ -2325,6 +2370,11 @@ function awaitingLines(parts: readonly { f: string; c: R }[], r: R, isUndo: bool
     t`; `,
   );
   const lines = impactLines(first.c["impact"], "    ");
+  // A replayed receipt's item closed since: what it was, and how it ended; nothing to ask.
+  const closed = closedRef(ref, true);
+  if (closed.length > 0) {
+    return [t`  ${what}: awaited confirmation in ${idOf(item)}${version}.`, ...closed];
+  }
   // Only the user in person may confirm it (05 §6 "Items only the user in person can confirm"):
   // in a write receipt, every item of cause other_writer.
   if (ref?.["reason"] === "other_writer") {
@@ -2685,6 +2735,11 @@ function receiptTail(r: R, now: Date): Line[] {
     }
     // Said above with its version and what to do: not again.
     if (said.has(x["id"])) continue;
+    const closed = closedRef(x);
+    if (closed.length > 0) {
+      out.push(t`Item: ${idOf(x["id"])} ${codeIn(x["type"], ITEM_TYPES)}.`, ...closed);
+      continue;
+    }
     out.push(
       t`Pending: ${idOf(x["id"])} ${codeIn(x["type"], ITEM_TYPES)}${x["item_ver"] !== undefined ? t` (version ${idOf(x["item_ver"])})` : []}. Before resolving a change with a large effect, tell the user and get their agreement; then pending_resolve.`,
     );
@@ -2741,10 +2796,33 @@ const resultsOf = (r: R): string[] =>
 function statusOf(r: R): Part[] {
   if (r["status"] !== "pending") return t`Saved`;
   const results = resultsOf(r);
-  if (results.includes("awaiting")) return t`Recorded, awaiting confirmation`;
+  // A shortened receipt keeps no field results (budget.ts): its items say what awaits, and the
+  // rest cannot be told apart, so it says no more than is so.
+  const cut = arr(r["omitted"]).includes("field_results");
+  const awaits = arr(r["pending"]).some(
+    (p) => obj(p)["type"] === "awaiting_confirmation" && openRef(obj(p)),
+  );
+  if (results.includes("awaiting") || (cut && awaits)) return t`Recorded, awaiting confirmation`;
+  if (cut) return t`Recorded, not all of it in effect`;
   return results.some((x) => x === "applied" || x === "corroborated")
     ? t`Recorded, partly not in effect`
     : t`Recorded, not in effect`;
+}
+
+/** An item of a receipt still open: a replayed receipt says how each stands now (`PendingRef.state`). */
+const openRef = (x: R): boolean => x["state"] === undefined || x["state"] === "open";
+
+/** An item a replayed receipt names, closed since: how, and that nothing is left to decide. */
+function closedRef(x: R | undefined, nested = false): Line[] {
+  if (x === undefined || openRef(x)) return [];
+  const how =
+    x["state"] === "superseded"
+      ? t`superseded`
+      : x["decision"] !== undefined
+        ? t`resolved with ${codeIn(x["decision"], DECISIONS)}`
+        : t`resolved`;
+  const line = t`${idOf(x["id"])} has been ${how} since; nothing is left to decide.`;
+  return [nested ? [...t`  `, ...line] : line];
 }
 
 /** The slot of a receipt, from its targets' qualified table names (`slot.table`). */
@@ -2812,9 +2890,25 @@ function resolve(r: R, now: Date): Line[] {
             ? [t`Slot renamed to ${tableOf(sc["slot"])}: name it so from now on.`]
             : []),
         ]
-      : [t`Not switched: the draft is rejected, the slot stays as it is.`];
+      : migrationOf(sc);
   const cancelled = isObj(r["cancelled"]) ? cancelledLines(r) : [];
   return [head, ...replayed, ...undid, ...schema, ...cancelled, ...receipt, ...remindersOf(r, now)];
+}
+
+/**
+ * A schema decision that did not switch (05 §6 `pending_resolve`): confirmed, its migration still
+ * building or failed (04-contract-types `MigrationStatus`); otherwise rejected.
+ */
+function migrationOf(sc: R): Line[] {
+  const m = obj(sc["migration"]);
+  const v = count(m["target_sv"]);
+  if (m["state"] === "building") {
+    return [t`Migrating to schema v${v} (pending_show ${idOf(m["item"])} shows its state).`];
+  }
+  if (m["state"] === "failed") {
+    return [t`Migrating to schema v${v} failed; the old version stays current.`];
+  }
+  return [t`Not switched: the draft is rejected, the slot stays as it is.`];
 }
 
 /**
@@ -3276,7 +3370,7 @@ const opsOf = (xs: readonly unknown[]): Part[] =>
  * What a row of a deletion becomes, and why (05 §6 `deletion_preview`: "for each row the result
  * and the reason for the judgement"; 04-contract-types `DeletionRowResult`).
  */
-function deletionRowLines(row: R, withVer: boolean): Line[] {
+function deletionRowLines(row: R, withVer: boolean, detailsOmitted = false): Line[] {
   const basis = Object.entries(obj(row["basis"]));
   const ver = withVer && row["ver"] !== undefined ? t` (ver=${idOf(row["ver"])})` : [];
   const head = targetOf(row["target"]);
@@ -3292,6 +3386,12 @@ function deletionRowLines(row: R, withVer: boolean): Line[] {
   } else if (result === undefined) {
     // A row with no result said: its target and new ver, nothing guessed about what became of it.
     out.push(t`${head}${ver}`);
+    return out;
+  } else if (result === "sources_changed" && row["after"] === undefined && detailsOmitted) {
+    // The rows' details left out (a repeated receipt, rebuilt from the event, or one shortened to
+    // fit: 04-contract-types `DeleteResult.omitted`): no `after` here says nothing of whether the
+    // row exists, so neither "kept" nor "stays revoked" (#1142).
+    out.push(t`${head} only its sources change${ver}`);
     return out;
   } else if (result === "sources_changed" && row["after"] === undefined) {
     // No `after`: the row does not exist after the deletion, nor before (else it would be
@@ -3443,10 +3543,13 @@ function deletionSections(r: R, receipt: boolean): Line[] {
       }
     }
   }
+  out.push(...removesOthersLines(r, receipt));
   for (const s of arr(r["superseded"])) {
     const x = obj(s);
     out.push(
-      t`Superseded${receipt ? [] : t` by the deletion`}: ${idOf(x["item"])} ${codeIn(x["type"], ITEM_TYPES)}. Tell the user this proposal no longer applies because of the deletion.`,
+      receipt
+        ? t`Superseded: ${idOf(x["item"])} ${codeIn(x["type"], ITEM_TYPES)}. Tell the user this proposal no longer applies because of the deletion.`
+        : t`Will be superseded by the deletion: ${idOf(x["item"])} ${codeIn(x["type"], ITEM_TYPES)}. Once the deletion is carried out, this proposal no longer applies.`,
     );
   }
   const supMore = moreOf(r, "superseded");
@@ -3495,6 +3598,79 @@ function deletionSections(r: R, receipt: boolean): Line[] {
   }
   out.push(...affectedArtifacts(r["affected_artifacts"], AFFECTED_BY_DELETION));
   out.push(...notDeletedLine(r));
+  return out;
+}
+
+/**
+ * The undos, revokes and resolutions a connection made under `undo_revoke_others: user_confirms`
+ * that remove other writers' values only once the deletion is carried out (05 §6
+ * `deletion_preview`, `deletion_apply`; 04-contract-types `now_removes_others`): each with its
+ * operation (a resolution with its item and decision), its target and the writers whose values go.
+ * They take effect as recorded, with no confirmation by the user: listed so that whoever confirms
+ * the deletion knows it before confirming.
+ */
+function removesOthersLines(r: R, receipt: boolean): Line[] {
+  const list = arr(r["now_removes_others"]).map(obj);
+  if (list.length === 0) return [];
+  const out: Line[] = [
+    receipt
+      ? t`With the deletion, these undos, revokes and resolutions a connection made now remove values other writers gave; they took effect as recorded, without the user's confirmation${moreOf(r, "now_removes_others")}:`
+      : t`After the deletion, these undos, revokes and resolutions a connection made will remove values other writers gave; they take effect as recorded, without the user's confirmation, so tell the user before they confirm${moreOf(r, "now_removes_others")}:`,
+  ];
+  for (const x of list) {
+    const by =
+      x["item"] !== undefined ? t` (${idOf(x["item"])} ${codeIn(x["decision"], DECISIONS)})` : [];
+    out.push(
+      t`  ${op(x["seq"])}${by} ${targetOf(x["target"])}: removes what ${join(arr(x["writers"]).map(actorOf), t`, `)} wrote`,
+    );
+  }
+  return out;
+}
+
+/** A deletion's places and their states (04-contract-types `DeletionState`). */
+const PLACES: ReadonlySet<string> = new Set(["store", "backups", "residue"]);
+const PLACE_STATES: ReadonlySet<string> = new Set([
+  "logically_deleted",
+  "physically_deleted",
+  "retained",
+  "expired",
+]);
+const GRANTS: ReadonlySet<string> = new Set([
+  "pg_maintain",
+  "pg_checkpoint",
+  "pg_switch_wal",
+  "wal_recycle",
+]);
+
+/**
+ * Each place's state of a deletion (05 §6 `deletion_apply`; 04-contract-types `DeletionState`):
+ * the place, its state and since when, and as present when the next state is due, that it is
+ * overdue, deferred to the next start, not managed by saveslot, and the grants the deployment
+ * lacks to clean up in place. One function for an item's detail and a receipt (#1136 D1). Never
+ * says that every backup was erased.
+ */
+function deletionStates(x: unknown, nested: boolean): Line[] {
+  const states = arr(x).map(obj);
+  if (states.length === 0) return [];
+  const out: Line[] = [nested ? t`  Where it stands:` : t`Where it stands:`];
+  for (const st of states) {
+    const due = st["due"] !== undefined ? t` · next state due ${timeOf(st["due"])}` : [];
+    const overdue = st["overdue"] === true ? t` · overdue` : [];
+    const deferred = st["deferred_to_next_start"] === true ? t` · at the next start` : [];
+    const managed = st["managed"] === false ? t` · not managed by saveslot` : [];
+    const missing = arr(st["missing"]);
+    const lacks =
+      missing.length > 0
+        ? t` · cannot be cleaned up in place, missing ${join(
+            missing.map((g) => [codeIn(g, GRANTS)]),
+            t`, `,
+          )}`
+        : [];
+    out.push([
+      ...(nested ? t`    ` : t`  `),
+      ...t`${codeIn(st["place"], PLACES)}: ${codeIn(st["state"], PLACE_STATES)} since ${timeOf(st["since"])}${due}${overdue}${deferred}${managed}${lacks}`,
+    ]);
+  }
   return out;
 }
 
@@ -3570,13 +3746,14 @@ function deleteReceipt(r: R, now: Date): Line[] {
   out.push(
     t`Deleted ${sourceCount(int(totals["sources"]) ?? 0)}; ${rowCount(rowsN)} affected; ${derivedCount(int(totals["derived"]) ?? 0)} recomputed`,
   );
-  for (const row of arr(r["rows"])) out.push(...deletionRowLines(obj(row), true));
+  const detailsOmitted = arr(r["omitted"]).includes("rows");
+  for (const row of arr(r["rows"])) out.push(...deletionRowLines(obj(row), true, detailsOmitted));
   const total = int(r["rows_total"]);
   const shown = arr(r["rows"]).length;
   if (total !== undefined && total > shown) {
     out.push(t`${num(total - shown)} more rows are not listed in this receipt.`);
   }
-  out.push(...derivedLines(r), ...deletionSections(r, true));
+  out.push(...derivedLines(r), ...deletionSections(r, true), ...deletionStates(r["states"], false));
   const kept = arr(r["retained_metadata"]);
   if (kept.length > 0) {
     out.push(
@@ -4447,6 +4624,15 @@ function ownNext(error: R): Part[] | undefined {
   }
   if (c === "insufficient_scope" && isObj(error["in_person"]))
     return inPersonNext(error["in_person"]);
+  // A schema document refused: how one is written is the built-in guide, read on demand (05 §9).
+  if (c === "validation_failed" && reason === "schema") {
+    return t`Correct the values named (how a document is written: skill_read slot-document), and send it again.`;
+  }
+  // An internal error of a call that certainly changed nothing (05 §7, `internal`): nothing to read
+  // back; whether sending it again helps depends on what went wrong, which the incident logs.
+  if (c === "internal" && reason === "not_applied") {
+    return t`An error inside saveslot (the incident is logged); this call changed nothing. Sending it again may meet the same error: if it does, tell the user, with the incident.`;
+  }
   // A write whose version seen is before deletions that changed its row (04-contract-types
   // `not_in_this_version` `deletions`): which, as HTTP names them, and how to go on.
   if (c === "not_in_this_version" && reason === "not_implemented") {

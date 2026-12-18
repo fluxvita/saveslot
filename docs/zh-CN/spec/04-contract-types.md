@@ -1177,7 +1177,7 @@ interface AwaitingImpact {
    *  revoked_by 是 n：状态类表上逐段，事件类表与无时间表上整行一条、不带 valid。撤销：overwritten 列撤销范围里此刻生效的段，状态类表上只列撤销区间里的。
    *  其余撤回事项的 overwritten 不列 n 自己的段，只由 reverted 列后来的写入。 */
   overwritten?: Array<{ field: FieldName; valid?: Interval; value: Value; seq: Seq; actor: Actor }>;  // 会被覆盖的段
-  filled_gaps?: Array<{ valid?: Interval; revoked_by?: Seq }>;                                         // 会被填掉的无值区间（只列在这里）
+  filled_gaps?: Array<{ field?: FieldName; valid?: Interval; revoked_by?: Seq }>;                      // 会被填掉的无值区间（只列在这里）；状态类表上每个字段一条，相邻的合并
   reverted?: Array<{ seq: Seq; actor: Actor; fields: Array<FieldName | "*"> }>;                        // 确认后读到的结果会变的后来写入，不论在不在回退记录里（write-and-read「撤回某次写入」）；fields：结果会变的字段，"*" 是撤销；一条表示至少有一部分会变
   referrers?: Array<TargetRef & { field: FieldName }>;                                                 // 仍引用该行的行，一个引用字段一条；按事项版本的定义列，引用方的表或那个 ref 字段在这一版里已没有的不列
 }
@@ -2399,6 +2399,10 @@ interface ReadsListParams extends PageParams {
   of_task?: string;                     // 筛选：只列带这个任务标识的读取。HTTP 上是同名查询参数；不是 CommonParams.task
   since?: Instant; until?: Instant;    // [since, until)
   origin_artifact?: ArtifactId;         // 筛选：只列读取来源是这个 Artifact 的读取（10 节）
+  /** 一次读回每个读取方各自最近的读取：其余筛选留下的读取里，每个连接实例各自最近的 per_connection 条，用户会话自己的读取也算一个读取方、
+   *  同样最近的 per_connection 条；合在一起新的在前，同不带它时。取 1 到 50 的整数，超出报 invalid_argument（malformed，param: "per_connection"）。
+   *  不翻页：与 cursor 或 limit 同时给报 invalid_argument（mutually_exclusive，param: "cursor" 或 "limit"）；结果不带 next_cursor，total 是给出的读取条数。 */
+  per_connection?: number;
 }
 
 interface ReadsListResult extends PageResult {
@@ -2727,7 +2731,7 @@ type ValidationDetailCode =
 | `handle_expired` | `expired` / `restored` / `executed` / `derived_changed`（翻页期间派生表被刷新过，从首页重读）/ `deletion_changed`（首页之后有删除被确认或撤回，从首页重读）/ `scope_changed`（首页之后调用方的可见范围变了：连接实例的 slot 范围被放宽或收窄，从首页重读）/ `format_changed`（位置是这一版之前的格式：`history` 的 `as_of` 在状态类表上的位置多了一个键，所有位置多了调用方的范围；从首页重读，范围没变也一样）/ `definition_changed`（读外部只读表时，取数之后 slot 的 schema 版本或这张表的定义变了：照原请求重读即可，不用改请求） | `deletion?: ItemId`（已执行过的 `dc_`）；`current?: ActivityPosition`（`activity` 的位置因 `restored` 失效时：当前的恢复次数与调用方的末端，连接实例给它的可见末端） |
 | `not_in_this_version` | `parameter` / `value` / `operation` / `table_written`（只对从未被写入的表放开的改动用在写入过的表上）/ `not_implemented`（这一版的实现还走不到的情形：参数本身合法，不是留给后续版本的参数） | `param?`、`value?`（`reason` 为 `value` 且那个取值是契约里该参数的固定取值之一时带；调用方随手写的字符串不带）、`operation?`；`deletions?: ItemId[]`（写入带回的所见版本之后有删除确认或撤回删除、因 [`07-scope-v1.md`](07-scope-v1.md) §3.4 的三种情形之一被拒时：三种情形都给同一个列表，即所见版本之后有确认或撤回事件、其逐行结果列了目标的每个删除，不论结局（`sources_changed` 也算），按它第一条这样的事件的操作号排序；是哪种情形看错误的 `kind` 与文案，不看这个列表。除此之外只漏看了待执行或已撤回的删除的写入，照它们判，不报这个错）；`kind?: string`（`reason` 为 `not_implemented` 时这一版还走不到的是哪一种情形，取值见 [`07-scope-v1.md`](07-scope-v1.md) §7 隐私删除与撤回删除两段）；`item?: ItemId` 与 `items?: ItemId[]`（删除整次被拒、错误对象的 `kind` 为 `revoke_awaiting_now_effective` 时：要先处理的待确认撤销，`items` 列出这一行上的全部、`item` 是第一个，见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节） |
 | `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` / `linked_not_configured`（一个外部只读表提供方都没配，或已登记的外部只读表的提供方不再配置，不可重试）/ `linked_unreachable`（提供方取不到或超时）/ `linked_unsupported`（提供方的接口版本不支持这次调用，不可重试） | `retry_after?`（`linked_unreachable` 时必有；`linked_not_configured`、`linked_unsupported` 不带） |
-| `internal` | — | `incident: string`（供排查的编号，不含内容） |
+| `internal` | `not_applied`（这次调用确定没有生效，见 04-contract「外层错误」；不带时是否生效不知道） | `incident: string`（供排查的编号，不含内容） |
 | `import_rejected` | `unsupported_format` / `not_from_start` / `segment_order` / `chain_broken` / `checksum_mismatch` / `incomplete` / `replay_failed` | `seq?`、`path?`（只给位置，不回显内容）；`kind?`：`unsupported_format` 时一定有，`newer_version` / `unrecognized`；`replay_failed` 时只在这一版有意不接的形状上有，`pending_deletion_placeholder`（[`04-contract.md`](04-contract.md)） |
 | `referenced`（`@later`） | — | `referrers`、`alternatives` |
 | `lease_expired`（`@later`） | `expired` / `migration_abandoned` / `migration_switched` | — |

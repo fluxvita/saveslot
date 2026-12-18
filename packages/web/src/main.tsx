@@ -16,6 +16,11 @@ const started = boot(client, {
   replace: (path) =>
     history.replaceState(null, "", path ?? window.location.pathname + window.location.search),
   store: window.sessionStorage,
+  // The first load starts the sign-in itself when there is no session (02-sessions §2.1).
+  start: {
+    path: window.location.pathname + window.location.search,
+    go: (url) => window.location.assign(url),
+  },
 });
 createRoot(root).render(
   <StrictMode>

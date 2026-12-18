@@ -13,6 +13,7 @@ import {
   seenPending,
   writeReads,
 } from "../audit/index.ts";
+import { uncounted } from "../store/commit-count.ts";
 import type { TenantStore } from "../store/ports.ts";
 import type { OpsContext } from "./context.ts";
 import { OpsError } from "./errors.ts";
@@ -33,10 +34,16 @@ export async function flushReads(store: TenantStore, ctx: OpsContext): Promise<F
   let taken: readonly unknown[] = [];
   let putBack = () => {};
   try {
-    await store.write(async (tx) => {
-      taken = await flushBuffer(tx, buffer);
-      putBack = await flushSeen(tx, store);
-    });
+    // The local mode's read buffer (the server mode writes a read's record with `recordReads`, not
+    // here), and the moments principals last called activity. Not counted against the call it is
+    // made in: a read's record changes nothing the caller asked to change (04-contract «Outer
+    // errors», `not_applied`).
+    await uncounted(() =>
+      store.write(async (tx) => {
+        taken = await flushBuffer(tx, buffer);
+        putBack = await flushSeen(tx, store);
+      }),
+    );
   } catch (e) {
     // Written but not committed: back into the buffer, ahead of reads recorded since.
     if (taken.length > 0) buffer.restore(taken as never);

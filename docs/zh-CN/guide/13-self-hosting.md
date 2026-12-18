@@ -39,9 +39,9 @@ CREATE ROLE saveslot_app NOLOGIN;
 GRANT saveslot_app TO saveslot WITH INHERIT FALSE, SET TRUE;
 ```
 
-角色名是 `SAVESLOT_APP_ROLE`，默认 `saveslot_app`。角色属于整个服务器，所以同一服务器上的两个部署各取一个名字。两样都没有时，saveslot 只靠第一道运行。每个用户的 database 用哪一种，在建它的 schema 时决定，服务日志会记下（`app_storage_layer`）。只有第一道的 database 一直保持这样；后来有了这个角色，日志会在每个进程里说一次它本可以有两道，以及怎么做。
+角色名是 `SAVESLOT_APP_ROLE`，默认 `saveslot_app`。角色属于整个服务器，所以同一服务器上的两个部署各取一个名字。两样都没有时，saveslot 只靠第一道运行。每个用户的 database 用哪一种，在建它的 schema 时决定、每次打开时再判一次，服务日志会记下（`app_storage_layer`）：只有第一道的 database，在有了这个角色之后的一次打开时挪到第二道，日志会记下；那一次挪不成（别的进程的读持着某张表超过两秒），下一次打开再试，在此之前照常以第一道工作。
 
-第二道只在 saveslot 的角色自己碰不到这个 schema 时才成立。属于 `pg_read_all_data` 或 `pg_write_all_data` 的角色、超级用户、经会继承的授权成为这个角色成员的角色，都只有第一道，日志会说明原因。用这个角色建过 database 之后，请保留角色和授权：删了角色、撤了授权或改了 `SAVESLOT_APP_ROLE`，这些 database 的其他功能照常，但其中的 Artifact 会答 `unavailable`，直到角色恢复，日志会记下（`app_storage_unavailable`）。
+第二道只在 saveslot 的角色自己碰不到这个 schema 时才成立。属于 `pg_read_all_data` 或 `pg_write_all_data` 的角色、超级用户、经会继承的授权成为这个角色成员的角色，都只有第一道，日志会说明原因。用这个角色建过或挪过 database 之后，请保留角色和授权：删了角色、撤了授权或改了 `SAVESLOT_APP_ROLE`，这些 database 的其他功能照常，但其中的 Artifact 会答 `unavailable`，直到角色恢复，日志会记下（`app_storage_unavailable`）。这样的 database 的备份要用能读这个 schema 的角色（第 5 节）。
 
 **删除之后的明文残留，还要四项授权。** 隐私删除到期后，saveslot 要让数据库的文件里（包括预写日志）也搜不到被删的明文。最快的做法是原地清理，它要这个角色多几项授权，实例还要关掉预写日志段的复用：
 
@@ -177,6 +177,7 @@ $ saveslot server init --user alice
 
 - **要一起备份的**：控制面库，以及全部租户库。控制面库里有删除登记、连接状态与高水位：恢复一份旧的租户库时，恢复流程要按它们把备份之后的吊销与范围变化补回来、把备份之后删掉的内容再删一遍（第 11 章第 6 节「恢复之后为什么要走恢复流程」）。这一版还有一种做不到：在恢复出的库上补确认、补撤回或补执行一项删除，落在这一版会拒绝的情形里（例如备份之后处理掉的一项事项在备份里还开着，删除会碰到它）。这时 `server restore` 拒绝恢复这个租户，什么都不改（退出码 5），可以换一份更新的备份。其余情形照登记补确认删除（和任何已确认的删除一样，读不到了）、补撤回，或把登记里已经执行、恢复出的库里还没执行的删除当场执行掉（备份早于到期执行时）；`server restore` 的输出列出这次补了哪些删除。
 - **恢复一个租户**：先停服务器；只把这个租户的库从备份放回，**控制面库不放回**。这个库要有 saveslot 建库时的编码与 locale（UTF8，builtin 的 `C.UTF-8`，排序与字符类别都是 `C`）：用 `pg_restore --create` 照备份里的样子建它，或先建好再恢复进去，用 `CREATE DATABASE "<库名>" TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8' LOCALE 'C' OWNER saveslot;` 或 `createdb -T template0 -E UTF8 --locale-provider=builtin --builtin-locale=C.UTF-8 --lc-collate=C --lc-ctype=C -O saveslot <库名>`；否则下一条命令会拒绝并说明原因。然后运行 `saveslot server restore --tenant <租户>`（用本地账户的，也可以写 `--user <账户名>`，不用先查租户 ID）；再启动服务器。服务器在运行时这条命令什么都不做。没走这条命令就换了库的，按设计 saveslot 打开它时会发现，拒绝对外服务并提示运行这条命令。这一版能发现的是日志末尾低于高水位，以及删除登记里有日志不可能到达的删除；高水位在关闭租户时推进，吊销连接或改连接的范围一提交也随即推进；发现时对这个租户的请求答 `internal`，回复里不提这条命令。
+- **转储与恢复第二道的租户库**：它的 `saveslot_app` schema 归应用层角色，saveslot 自己的角色读不了。用 saveslot 的角色做转储会在这里失败（`permission denied for schema saveslot_app`）；含有它的转储用 saveslot 的角色恢复，会在这个 schema 的第一张表失败，而 `pg_restore` 默认继续往下做，恢复出的库就没有 Artifact 的表。请用既能读写 saveslot 的表、也能读写这个 schema 的角色转储与恢复：服务器的超级用户，或同时是 saveslot 的角色与应用层角色的成员、并继承它们权限的角色。恢复到的服务器上先建好应用层角色、给 saveslot 的角色授予它的成员关系（第 1 节），用 `pg_restore --exit-on-error` 恢复，恢复后核对 `saveslot_app` 里有它的表。**给租户还是第一道的部署加上这个角色之前，先照这样改好备份**：已有的租户会在下一次打开时挪到第二道，原来用 saveslot 的角色做的备份从那时起对它就不再能用。
 - **控制面库也丢了**：只能连它一起从备份放回，这是灾难恢复：备份之后的删除登记、连接状态（吊销与范围变化）、账户与凭证的变化都随之丢失，恢复流程补不回来。所以控制面库要比租户库备份得更勤、存得更稳。
 
 ## 6. 看用量：调用记录
@@ -234,7 +235,7 @@ $ saveslot server init --user alice
 - **先停下所有进程。** 0.4 的进程还在跑时启动 0.5.0 的进程，它拒绝启动（退出码 5），不改任何东西。
 - **控制面库升级一次。** 控制面的格式从 4 升到 5（Artifact 的删除登记），远程授权的从 4 升到 5（只能由用户本人确认的事项的确认页）；`server start`（或 `server init`）在对外服务之前升级，照第 2 节做。这两步都只加表：不删任何一行，命令行的登录与已签发的连接照常可用。之后 0.4 在这个控制面库上拒绝启动（退出码 5），不改任何东西。
 - **每个租户第一次被打开时升级**，在这个租户的锁下升到格式 7，服务日志照第 9 节逐步记下。这一步只给读取记录加一列（Artifact 的读取从哪里来），不重写任何表，所以不论租户多大都只要几毫秒，也不用另留空间。
-- **在 0.5.0 第一次打开租户之前建好 `saveslot_app` 角色，或者给 saveslot 的角色 `CREATEROLE`，让它自己建。** 一个租户的 Artifact 是否由这个角色隔开，在建它的 `saveslot_app` schema 时决定，也就是 0.5.0 第一次打开这个租户时（第 1 节「Artifact 由一个专用角色隔开，前提是有这个角色。」）。没有这个角色时第一次打开的租户只有第一道隔离；服务日志（`app_storage_layer`）会写明，并写明怎样补上第二道。
+- **在 0.5.0 第一次打开租户之前建好 `saveslot_app` 角色，或者给 saveslot 的角色 `CREATEROLE`，让它自己建。** 一个租户的 Artifact 是否由这个角色隔开，在建它的 `saveslot_app` schema 时决定，也就是 0.5.0 第一次打开这个租户时（第 1 节「Artifact 由一个专用角色隔开，前提是有这个角色。」）。没有这个角色时第一次打开的租户，在有这个角色之前只有第一道隔离；有了之后的一次打开会把它挪到第二道，服务日志（`app_storage_layer`）会写明。
 - **导出只对三样都没有过的租户才是退回 0.4 的路：从没签发过带 `saveslot.artifact` 的连接，没有提供方给字段起了别名的外部只读表，从没设过 slot 的 `user_session_only`。** 有过其中任何一样，这个租户的导出写的就是事件格式 3，0.4 导入时拒绝（`unsupported_format`）：签发的连接本身、那张外部只读表的定义（`schema.compiled`，`v` = 4）、那条 slot 策略（`slot.policy_set`，`v` = 4）。之后把 `user_session_only` 清空也改不回来，已经写下的事件留在日志里。有删除还在宽限期内时，导出加 `--include-pending-deletion`，0.4 才能导入这个文件。
 
 规格：[`../spec/02-architecture.md`](../spec/02-architecture.md) §8「格式版本、导出、导入与恢复」的「升级机制」。

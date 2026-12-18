@@ -6,6 +6,7 @@
 // values and names go inside the boundary.
 
 import {
+  DECISIONS,
   DELETION_ROW_RESULTS,
   type DeleteResult,
   type DeletionPreviewResult,
@@ -16,10 +17,11 @@ import {
 } from "@fluxvita/saveslot-client";
 import { TEXTS } from "../texts.ts";
 import { artifactsReferencing } from "./artifacts.ts";
-import { impactOf, premiseAffectedLines } from "./pending.ts";
+import { deletionStateLine, impactOf, premiseAffectedLines } from "./pending.ts";
 import { warningsAndNotices } from "./results.ts";
 import { code, confirmHandle, join, type Line, num, type Part, t, time, words } from "./text.ts";
 import {
+  actorOf,
   arr,
   count,
   fieldOf,
@@ -41,6 +43,7 @@ const ROW_RESULTS: ReadonlySet<string> = new Set<string>(DELETION_ROW_RESULTS);
 const TYPES: ReadonlySet<string> = new Set<string>(ITEM_TYPES);
 const NOT_DELETED: ReadonlySet<string> = new Set<string>(NOT_DELETED_KINDS);
 const RETAINED: ReadonlySet<string> = new Set<string>(RETAINED_METADATA);
+const DECISION: ReadonlySet<string> = new Set<string>(DECISIONS);
 
 const sources = (n: number): Part[] => (n === 1 ? t`1 source` : t`${num(n)} sources`);
 const rows = (n: number): Part[] => (n === 1 ? t`1 row` : t`${num(n)} rows`);
@@ -78,7 +81,7 @@ const RESULT_WORDS: ReadonlyMap<string, Part[]> = new Map([
  * row deleted names the required fields only the deleted sources give; a kept one, what it is
  * after and which writes still give each required field. With `ver`, the receipt's new version.
  */
-function rowLines(row: R): Line[] {
+function rowLines(row: R, detailsOmitted = false): Line[] {
   const head = targetOf(row["target"]);
   const ver = str(row["ver"]) !== undefined ? t` · ver ${idOf(row["ver"])}` : [];
   const basis = Object.entries(obj(row["basis"]));
@@ -93,6 +96,11 @@ function rowLines(row: R): Line[] {
     return [t`${head} whole row deleted${why}${ver}`];
   }
   if (result === undefined) return [t`${head}${ver}`];
+  // The rows' details left out (a repeated receipt, rebuilt from the event): no `after` says
+  // nothing of whether the row exists, so neither "kept" nor "stays revoked" (#1142).
+  if (result === "sources_changed" && row["after"] === undefined && detailsOmitted) {
+    return [t`${head} only its sources change${ver}`];
+  }
   // `sources_changed` and no `after`: the row does not exist after the deletion, nor before (else
   // it would be deleted): it stays revoked (04-contract-types `DeletionRowResult.after`). What the
   // deleted sources gave it goes with them; nothing after, nothing it rests on.
@@ -245,6 +253,27 @@ function sections(r: R, receipt: boolean): Line[] {
       out.push(...impactOf(x["impact"], false));
     }
   }
+  // The undos, revokes and resolutions a connection made under `undo_revoke_others:
+  // user_confirms` that remove other writers' values once the deletion is carried out (05 §6;
+  // 04-contract-types `now_removes_others`): they take effect as recorded, unconfirmed.
+  const removes = arr(r["now_removes_others"]);
+  if (removes.length > 0) {
+    out.push(
+      receipt
+        ? t`These undos, revokes and resolutions a connection made now remove values other writers gave; they took effect as recorded, unconfirmed${moreOf(r, "now_removes_others")}:`
+        : t`These undos, revokes and resolutions a connection made will remove values other writers gave; they take effect as recorded, unconfirmed${moreOf(r, "now_removes_others")}:`,
+    );
+    for (const e of removes) {
+      const x = obj(e);
+      const by =
+        x["item"] !== undefined
+          ? t` (${idOf(x["item"])} ${code(String(x["decision"] ?? ""), DECISION)})`
+          : [];
+      out.push(
+        t`  ${op(x["seq"])}${by} ${targetOf(x["target"])}: removes what ${join(arr(x["writers"]).map(actorOf), t`, `)} wrote`,
+      );
+    }
+  }
   const superseded = arr(r["superseded"]);
   if (superseded.length > 0) {
     out.push(
@@ -346,13 +375,15 @@ const LONG = 20;
 
 /**
  * What the confirmation prompt repeats of a preview (06 §5.3): the totals when the preview is
- * long, and the counts of the writes that will take effect and that will become awaiting
- * confirmation when there are any. Empty when it repeats nothing.
+ * long, and the counts of the writes that will take effect, that will become awaiting
+ * confirmation, and of the undos, revokes and resolutions that will remove other writers' values,
+ * when there are any. Empty when it repeats nothing.
  */
 export function deletionScale(p: DeletionPreviewResult, shown: number): Part[] {
   const r = p as unknown as R;
   const effective = int(r["now_effective_total"]) ?? arr(r["now_effective"]).length;
   const awaiting = int(r["now_awaiting_total"]) ?? arr(r["now_awaiting"]).length;
+  const removes = int(r["now_removes_others_total"]) ?? arr(r["now_removes_others"]).length;
   const parts: Part[][] = [];
   if (shown > LONG) {
     parts.push(
@@ -361,6 +392,11 @@ export function deletionScale(p: DeletionPreviewResult, shown: number): Part[] {
   }
   if (effective > 0) parts.push(t`${writes(effective)} will take effect`);
   if (awaiting > 0) parts.push(t`${writes(awaiting)} will become awaiting confirmation`);
+  if (removes > 0) {
+    parts.push(
+      t`${num(removes)} ${removes === 1 ? t`undo, revoke or resolution` : t`undos, revokes or resolutions`} will remove other writers' values`,
+    );
+  }
   return join(parts, t`; `);
 }
 
@@ -385,7 +421,8 @@ export function deleteReceipt(d: DeleteResult): Line[] {
   out.push(
     t`Deleted ${sources(totalOf(r, "sources"))}; ${rows(totalOf(r, "rows"))} affected; ${derived(totalOf(r, "derived"))} recomputed`,
   );
-  for (const row of arr(r["rows"])) out.push(...rowLines(obj(row)));
+  const detailsOmitted = arr(r["omitted"]).includes("rows");
+  for (const row of arr(r["rows"])) out.push(...rowLines(obj(row), detailsOmitted));
   const more = moreOf(r, "rows");
   if (more.length > 0) out.push(t`Rows${more}`);
   if (arr(r["omitted"]).length > 0) {
@@ -402,6 +439,9 @@ export function deleteReceipt(d: DeleteResult): Line[] {
     );
   }
   out.push(...sections(r, true));
+  // Each place's state (05 §6 `deletion_apply`), the lines of `saveslot deletion status`.
+  const states = arr(r["states"]);
+  if (states.length > 0) out.push(t`Where it stands:`, ...states.map(deletionStateLine));
   const kept = arr(r["retained_metadata"]).map(
     (k) => RETAINED_WORDS.get(String(k)) ?? [code(String(k), RETAINED)],
   );

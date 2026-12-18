@@ -1562,7 +1562,7 @@ describe("a value cleared to null and a gap (09-event-format §5.8 `impact`)", (
         filled_gaps?: unknown[];
       };
       expect(impact.filled_gaps).toEqual([
-        { valid: iv("2026-11-10", "2026-11-15", "2026-11-14"), revoked_by: v.seq },
+        { field: "b", valid: iv("2026-11-10", "2026-11-15", "2026-11-14"), revoked_by: v.seq },
       ]);
       expect(impact.overwritten?.map((o) => o.value)).not.toContain(null);
     },
