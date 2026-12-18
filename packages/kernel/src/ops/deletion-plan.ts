@@ -639,9 +639,13 @@ async function removalEntriesResting(
  * on its stretch, which bound what it still covers and so where the write-back stops. They are
  * worked out by `writeBackRegistrars`, as this version names them, on the row's judged records;
  * the block is listed when one of them is an item this deletion takes away or restates on its own.
- * On this version's blocks it gives nothing their `deps` do not already name. Write-backs are row
- * operations' blocks, never a deletion's, so the records as written are the state they were
- * worked out on.
+ * On this version's blocks it gives nothing their `deps` do not already name. Only the row
+ * operations' `write.base` blocks need it: a deletion's `restated/<k>` of a write-back names the
+ * item it restates in its `deps`, and a deletion that moves where a registrar bounds the write-back
+ * restates that item, so it lists such a block by its `deps`. The records as written are the state
+ * these blocks were worked out on: a row written after a deletion touched it, or touched by a
+ * deletion carried out, is refused before this runs (`ops_after_deletion`,
+ * `executed_deletion_on_row`).
  */
 async function writeBacksResting(
   tx: ReadTx,
