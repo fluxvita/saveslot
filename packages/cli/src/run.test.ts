@@ -143,7 +143,8 @@ describe("errors", () => {
     const r = await cli(["slot", "list"]);
     expect(r.code).toBe(7);
     expect(r.out).toBe("");
-    expect(r.err).toMatch(/^error unavailable \(<untrusted-data-/);
+    // The reason is saveslot's own code, written as it is; the message stays inside.
+    expect(r.err).toMatch(/^error unavailable \(starting\): <untrusted-data-/);
     const j = await cli(["slot", "list", "--json"]);
     expect(j.code).toBe(7);
     expect(JSON.parse(j.out)).toEqual(body);

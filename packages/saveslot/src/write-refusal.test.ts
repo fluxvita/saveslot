@@ -103,7 +103,7 @@ describe("validation_failed from the judgement of a write", () => {
     });
     expect(error.code).toBe("validation_failed");
     expect(error.body["reason"]).toBe("write");
-    expect(text).toContain("error validation_failed (「write」)");
+    expect(text).toContain("error validation_failed (write)");
     expect(text).toContain(
       "  required_in_gap  at op 0, table 「plan.budgets」, field 「amount」, valid 「2026-11-05」 to 「2026-11-06」 (inclusive)",
     );
