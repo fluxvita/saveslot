@@ -5,8 +5,7 @@
 
 import type { Block as KnownBlock } from "@fluxvita/saveslot-artifact";
 import type { ArtifactEvaluation } from "@fluxvita/saveslot-contract";
-import { type CSSProperties, lazy, Suspense } from "react";
-import { SparkleIcon } from "../components/Icons.tsx";
+import { type CSSProperties, lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
 import {
   formatInstantShort,
   formatValue,
@@ -80,6 +79,97 @@ function parseRenderableBlocks(rawBlocks: readonly unknown[]): RenderableBlock[]
     out.push({ known: false, block: { id, type, width, title, note, hidden } });
   }
   return out;
+}
+
+function InsightBlockCard({
+  title,
+  body,
+  basedOn,
+  writtenAt,
+  stale,
+  refQueries,
+  note,
+  widthCls,
+  evaluation,
+  locale,
+}: {
+  readonly title: string;
+  readonly body: string;
+  readonly basedOn: readonly string[];
+  readonly writtenAt: string | undefined;
+  readonly stale: boolean;
+  readonly refQueries: readonly string[];
+  readonly note: string | undefined;
+  readonly widthCls: string;
+  readonly evaluation: ArtifactEvaluation;
+  readonly locale: ViewerLocale;
+}) {
+  const s = getStrings(locale);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [canExpand, setCanExpand] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    if (el === null || expanded) return;
+    if (body.length === 0) {
+      setCanExpand(false);
+      return;
+    }
+    const measure = () => {
+      setCanExpand(el.scrollHeight > el.clientHeight + 2);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [body, expanded]);
+
+  return (
+    <section className={`ss-card ss-insight-card ${widthCls}`}>
+      <i className="ss-eng-tk is-tl" aria-hidden="true" />
+      <i className="ss-eng-tk is-br" aria-hidden="true" />
+      <div className="ss-card-head ss-insight-head">
+        <h3 className="ss-card-title ss-insight-heading">
+          <span className="ss-insight-dot" aria-hidden="true" />
+          <span>{title}</span>
+        </h3>
+        <div className="ss-insight-head-right">
+          {stale && <span className="ss-insight-stale">{s.staleShort}</span>}
+          <span className="ss-insight-meta num">
+            <span>
+              {writtenAt !== undefined
+                ? s.writtenAt(formatInstantShort(writtenAt, locale))
+                : s.agentInsight}
+            </span>
+            {basedOn.length > 0 && <span>· {s.basedOn([...basedOn])}</span>}
+          </span>
+          {(canExpand || expanded) && (
+            <button
+              type="button"
+              className="ss-fold-btn ss-insight-toggle"
+              aria-expanded={expanded}
+              onClick={() => setExpanded((prev) => !prev)}
+            >
+              {expanded ? s.collapseInsight : s.expandInsight}
+            </button>
+          )}
+        </div>
+      </div>
+      <div
+        ref={bodyRef}
+        className={`ss-text-body ss-insight-body ${expanded ? "is-expanded" : ""}`}
+      >
+        {body}
+      </div>
+      <MarksBanner marks={mergeQueryMarks(refQueries, evaluation)} locale={locale} />
+      <ResponseSizeNotice
+        show={hasResponseSizeTruncation(refQueries, evaluation)}
+        locale={locale}
+      />
+      {note !== undefined && note !== "" && <div className="ss-note-foot">{note}</div>}
+    </section>
+  );
 }
 
 export function ArtifactBlocks({
@@ -218,40 +308,37 @@ export function ArtifactBlocks({
           );
         }
 
-        if (b.type === "text" || b.type === "insight") {
+        if (b.type === "insight") {
           const meta = evaluation.blocks_meta?.[b.id];
-          const isInsight = b.type === "insight";
           const bodyQueries = extractReferencedQueries(b.body);
-          const refQueries = isInsight
-            ? [...new Set([...b.based_on, ...bodyQueries])]
-            : bodyQueries;
+          const refQueries = [...new Set([...b.based_on, ...bodyQueries])];
           return (
-            <section
+            <InsightBlockCard
               key={b.id}
-              className={`ss-card ${isInsight ? "ss-insight-card" : "ss-text-card"} ${wCls}`}
-            >
-              {(b.title !== undefined && b.title !== "") || isInsight ? (
+              title={b.title !== undefined && b.title !== "" ? b.title : s.insightDefault}
+              body={interpolateText(b.body, evaluation, locale)}
+              basedOn={b.based_on}
+              writtenAt={meta?.written_at}
+              stale={meta?.stale === true}
+              refQueries={refQueries}
+              note={b.note}
+              widthCls={wCls}
+              evaluation={evaluation}
+              locale={locale}
+            />
+          );
+        }
+
+        if (b.type === "text") {
+          const refQueries = extractReferencedQueries(b.body);
+          return (
+            <section key={b.id} className={`ss-card ss-text-card ${wCls}`}>
+              {b.title !== undefined && b.title !== "" && (
                 <div className="ss-card-head">
-                  <h3 className="ss-card-title ss-insight-heading">
-                    {isInsight && <SparkleIcon className="ss-insight-icon" />}
-                    <span>{b.title || s.insightDefault}</span>
-                  </h3>
-                  {isInsight && meta?.stale === true && (
-                    <span className="ss-insight-stale">{s.staleShort}</span>
-                  )}
-                </div>
-              ) : null}
-              <div className="ss-text-body">{interpolateText(b.body, evaluation, locale)}</div>
-              {isInsight && (
-                <div className="ss-insight-meta">
-                  <span>
-                    {meta?.written_at !== undefined
-                      ? s.writtenAt(formatInstantShort(meta.written_at, locale))
-                      : s.agentInsight}
-                  </span>
-                  {b.based_on.length > 0 && <span>· {s.basedOn(b.based_on)}</span>}
+                  <h3 className="ss-card-title">{b.title}</h3>
                 </div>
               )}
+              <div className="ss-text-body">{interpolateText(b.body, evaluation, locale)}</div>
               <MarksBanner marks={mergeQueryMarks(refQueries, evaluation)} locale={locale} />
               <ResponseSizeNotice
                 show={hasResponseSizeTruncation(refQueries, evaluation)}

@@ -10,28 +10,28 @@ export type ChartBandSpec = NonNullable<Extract<Block, { type: "chart" }>["band"
 
 // Curated low-fatigue editorial ink palette: slate, steel, sage, ochre, clay, stone.
 const PALETTES: Record<ThemeMode, readonly string[]> = {
-  light: ["#2E3A46", "#5D7791", "#528B77", "#C68B53", "#BA6A63", "#8D949E"],
-  dark: ["#D5DCE4", "#86A8CA", "#6FB79D", "#DDA26B", "#D6857E", "#8E96A4"],
+  light: ["#161A2B", "#4F647E", "#3D8B6B", "#D9951A", "#BA6A63", "#8D949E"],
+  dark: ["#ECECE7", "#8A96A8", "#5EB894", "#F2B33D", "#D6857E", "#626A78"],
 };
 
 const PRIMARY_BAR_COLOR: Record<ThemeMode, string> = {
-  light: "#2F3A45",
-  dark: "#CBD4DF",
+  light: "#161A2B",
+  dark: "#E8E8E2",
 };
 
 const HIGHLIGHT_COLORS: Record<ThemeMode, string> = {
-  light: "#C95D3A",
-  dark: "#E28362",
+  light: "#D9951A",
+  dark: "#F2B33D",
 };
 
 const OTHER_COLORS: Record<ThemeMode, string> = {
   light: "#D6D8DC",
-  dark: "#3A3D44",
+  dark: "#2C3038",
 };
 
 const SURFACE_BGS: Record<ThemeMode, string> = {
-  light: "#faf8f5",
-  dark: "#121214",
+  light: "#fafaf8",
+  dark: "#060708",
 };
 
 export function paletteColor(mode: ThemeMode, index: number): string {
@@ -78,8 +78,8 @@ export function escapeRichText(text: string): string {
 
 export function buildEChartsTheme(mode: ThemeMode): Record<string, unknown> {
   const isDark = mode === "dark";
-  const ink3 = isDark ? "#8E8D88" : "#787774";
-  const line1 = isDark ? "rgba(255,255,255,0.06)" : "rgba(55,53,47,0.075)";
+  const ink3 = isDark ? "#9DA2AE" : "#525666";
+  const line1 = isDark ? "rgba(255,255,255,0.08)" : "rgba(96,126,162,0.12)";
   return {
     color: [...PALETTES[mode]],
     backgroundColor: "transparent",
