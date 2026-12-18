@@ -61,7 +61,7 @@
   - 不承诺列头一定能分开：没有 `label` 的对象显示 `name`，它可能与另一个对象的展示名相同；`sql` 联表时不同表的字段也可能同名。这一条只保证两个展示名本身不同。
 - **不要求**与名字、别名不同：`label` 不解析，等于另一张表的名字也不会把请求带到那张表上（第 9 节反例 3）。
 - 违反报 `validation_failed`（`label_invalid`），`path` 指到那一项，`reason` 说是哪一条（标签不合法、标签重复、语言太多、值的内容、同作用域重复）。
-- **schema 文档要放得进 `slot_definition`**：MCP 上 `slot_definition` 的结果不分页，超过 36,000 字节的结果预算就报 `too_large`（05 第 3 节），只用 MCP 的 Agent 就读不回这个 slot、也改不了它。所以 `slot_create` / `slot_change` 编译时算出这份草稿生效后的文档按 `slot_definition` 渲染的字节数，超过预算、且比现在的文档大时拒绝，报 `too_large`（`schema_document`，带 `limit` 与 `actual`）。比现在小或一样大的草稿不拒，已经超了的 slot 照样能删减。
+- **schema 文档要放得进 `slot_definition`**：MCP 上 `slot_definition` 的结果不分页，超过 36,000 字节的结果预算就报 `too_large`（05 第 3 节），只用 MCP 的 Agent 就读不回这个 slot、也改不了它。所以 `slot_create` / `slot_change` 编译时算出这份草稿生效后的文档按 `slot_definition` 渲染的字节数，超过预算、且比现在的文档大时拒绝，报 `too_large`（`schema_document`，带 `limit` 与 `actual`）。比现在小或一样大的草稿不拒，已经超了的 slot 照样能删减。`slot_create` / `slot_change` 是契约操作，这一条对所有入口都成立：HTTP、CLI 与 MCP 一样拒，判据都是按 `slot_definition` 在 MCP 上的渲染算出的字节数，不是哪个入口自己的大小。
   - 这一条管的是整份文档，不只是 `label`：表数与字段数本来没有上限，说明（至多 500 个字符）与别名（8 × 64）早就可能撑满它，`label` 只是又加了一样。
   - 最坏情况：一个 `label` 至多 4 种语言，标签至多 10 个字节，值至多 40 个码点（至多 160 个 UTF-8 字节），加上 JSON 的引号与逗号，约 0.7 KB；常见的中英两种约 0.1 KB。一个字段在字段上限下（说明 500 字、8 个别名、`label`）约 4.9 KB，其中 `label` 占约 15%。
 - **按不可信文本处理**：契约里是不可信文本，渲染进不可信边界。它与说明、别名一样是 schema 作者写的文字，不在隐私删除的级联范围内，不要把用户的隐私原话写成展示名。
