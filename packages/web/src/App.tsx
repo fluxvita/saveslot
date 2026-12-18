@@ -220,7 +220,9 @@ export function App({
           </div>
         )}
 
-        {state === undefined && <div className="ss-empty-compact">{s.loading}</div>}
+        {(state === undefined || state.kind === "signing_in") && (
+          <div className="ss-empty-compact">{s.loading}</div>
+        )}
 
         {state?.kind === "signed_out" && isCodeFailure(state.failed) && (
           <CodeFailedView
