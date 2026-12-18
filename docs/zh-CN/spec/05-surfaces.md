@@ -1037,7 +1037,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 |---|---|
 | `invalid_argument` | 400 |
 | `unauthenticated` | 401，带 `WWW-Authenticate`（见下） |
-| `insufficient_scope` | 403，带 `WWW-Authenticate: Bearer error="insufficient_scope", scope="…"`；`required_scope` 不是 scope（`user_session`、`all_slots`）时不带 `scope` |
+| `insufficient_scope` | 403，带 `WWW-Authenticate: Bearer error="insufficient_scope", scope="…"`；`required_scope` 不是 scope（`user_session`、`cli_session`、`all_slots`）时不带 `scope` |
 | `reverification_required` | 403，不带 `WWW-Authenticate`；[`13-web-viewer/04-reverification.md`](13-web-viewer/04-reverification.md) §3.4 |
 | `unknown_table` / `unknown_field`、`not_found` | 404 |
 | `derived_readonly`、`revoked`、`read_first`、`schema_incompatible`、`draft_outdated`、`confirmation_mismatch`、`partially_shown`、`item_closed`、`preview_outdated`、`referenced`、`artifact_outdated` | 409 |
