@@ -66,7 +66,7 @@ export type ImpactEntry =
     }
   | { readonly kind: "reverted_write"; readonly op: OpNumber; readonly deps: readonly ItemRef[] };
 
-const uniq = (xs: readonly ItemRef[]): ItemRef[] => {
+export const uniq = (xs: readonly ItemRef[]): ItemRef[] => {
   const seen = new Map<string, ItemRef>();
   for (const x of xs) seen.set(refKey(x), x);
   return [...seen.values()].sort(
@@ -75,7 +75,7 @@ const uniq = (xs: readonly ItemRef[]): ItemRef[] => {
 };
 
 /** The contributions that cut a stretch where it is: those giving a blocking point at its ends. */
-function cutters(state: RowState, f: FieldId | "any", v: Interval, at: Limit): ItemRef[] {
+export function cutters(state: RowState, f: FieldId | "any", v: Interval, at: Limit): ItemRef[] {
   if (!state.isState) return [];
   return [v.from, v.to].flatMap((p) => (p === null ? [] : state.givers(p, f, at)));
 }

@@ -47,6 +47,7 @@
 
 import { createHash } from "node:crypto";
 import {
+  type BizPoint,
   type CompiledBaseTable,
   type CompiledSchema,
   canonicalize,
@@ -54,6 +55,7 @@ import {
   type FieldValue,
   isId,
   type JsonValue,
+  type OpNumber,
   type PartitionId,
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
@@ -63,6 +65,7 @@ import type { DerivedWrite } from "../derive/index.ts";
 import { JudgeError } from "../judge/errors.ts";
 import type { BlockAddress, OpRecord, Restatement, TableShape } from "../judge/index.ts";
 import { stateFromRecord, view } from "../judge/index.ts";
+import { contributionKey } from "../judge/model.ts";
 import { removedByChange } from "../judge/others.ts";
 import { deletionResult, type ReplayOthers, replayDeletion } from "../judge/replay-deletion.ts";
 import { givenByRecords, overlay } from "../judge/restate.ts";
@@ -507,6 +510,56 @@ async function crossesRebuild(
  * The shapes of an affected row this version refuses before replaying it (see the file's head):
  * `external_key`, `premise`, `schema_const`, `schema_switch`. A cancellation refuses the same.
  */
+/**
+ * Compatibility with logs written before 0.5.0 (#1119): the `impact/<k>` entries of what a revoke
+ * or an undo would remove (`overwritten_segment`) named only the stretch's writer in `deps`, not the
+ * contributions that cut the stretch (09 §5.8). Such an entry (one dep, on this row) is listed when
+ * a contribution giving one of its ends, as of just before the operation that gave the entry, is
+ * one this deletion takes away or restates on its own: by contribution, as rule 1 lists a block by
+ * its `deps`, never by comparing text. An entry this version writes names them in `deps` itself.
+ */
+async function removalEntriesResting(
+  tx: ReadTx,
+  rowSeqs: ReadonlySet<number>,
+  before: RowState,
+  deleted: ReadonlySet<string>,
+  restatedAlone: readonly Restatement[],
+): Promise<BlockAddress[]> {
+  const r = await tx.query<{ seq: unknown; path: string; body: string; op: unknown }>(
+    `SELECT c.seq, c.path, c.body, e.op FROM log_content c JOIN log_events e ON e.seq = c.seq
+     WHERE c.path ~ '^impact/[0-9]+$' AND c.body IS NOT NULL AND c.removed_by IS NULL
+       AND (SELECT count(*) FROM block_deps d WHERE d.seq = c.seq AND d.path = c.path) = 1
+       AND EXISTS (SELECT 1 FROM block_deps d
+                   WHERE d.seq = c.seq AND d.path = c.path AND d.dep_event = ANY($1))`,
+    [[...rowSeqs] as never],
+  );
+  const restated = new Set(
+    restatedAlone.map((x) => `${x.item.event}/${x.item.target}/${x.item.k}`),
+  );
+  const out: BlockAddress[] = [];
+  for (const x of r.rows) {
+    const b = JSON.parse(x.body) as {
+      kind?: string;
+      field?: string;
+      valid?: { from?: string | null; to?: string | null };
+    };
+    if (b.kind !== "overwritten_segment" || b.valid === undefined) continue;
+    if (b.field === undefined || b.field === "existence") continue;
+    const at = { upTo: (Number(x.op) - 1) as OpNumber };
+    const ends = [b.valid.from, b.valid.to].filter((p): p is string => typeof p === "string");
+    const givers = ends.flatMap((p) => before.givers(p as BizPoint, b.field as FieldId, at));
+    if (
+      givers.some(
+        (g) =>
+          deleted.has(contributionKey(g.event, g.target)) ||
+          restated.has(`${g.event}/${g.target}/${g.k}`),
+      )
+    )
+      out.push({ seq: Number(x.seq) as Seq, path: x.path });
+  }
+  return out;
+}
+
 export async function refuseRowShapes(
   tx: ReadTx,
   slot: string,
@@ -594,6 +647,8 @@ export async function planDeletionOf(
   const rows: RowPlan[] = [];
   /** Items whose value or ends rest on what this deletion takes away or restates on its own. */
   const resting = new Set<string>();
+  /** Removal entries written before 0.5.0 whose ends rest on what this deletion takes away. */
+  const removalEnds: BlockAddress[] = [];
   for (const [id, tableId] of [...byRow].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     const table = compiled.tables.find((t) => t.id === tableId);
     if (table === undefined || table.kind !== "base") {
@@ -800,6 +855,9 @@ export async function planDeletionOf(
     );
     for (const x of itemsResting(records, inputs.latest, deleted, restatedAlone, everGiven))
       resting.add(x);
+    removalEnds.push(
+      ...(await removalEntriesResting(tx, rowSeqs, result.before, deleted, restatedAlone)),
+    );
     rows.push({
       table,
       shape,
@@ -832,6 +890,8 @@ export async function planDeletionOf(
     resting,
   });
   const positions = positionsOf({ sources: seqs, deleted, restated: alone, index, self, resting });
+  for (const p of removalEnds)
+    if (!positions.some((q) => q.seq === p.seq && q.path === p.path)) positions.push(p);
   const listed = new Set(positions.map((p) => `${p.seq} ${p.path}`));
   const others = await otherItemsTouched(tx, positions, new Set(rows.map((r) => r.id)));
   if (others.length > 0) {

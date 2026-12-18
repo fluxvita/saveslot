@@ -1,0 +1,290 @@
+// What a revoke or an undo of another principal's values would remove is listed in its awaiting
+// item's impact (`overwritten_segment`). Each entry's deps name the writer of the stretch and the
+// contributions that cut it (09-event-format §5.8), so a deletion of a cutting write lists the entry
+// (§3.5 rule 1) and no deleted end is left readable once the deletion is carried out. Entries an
+// earlier version wrote name the writer only; a deletion lists them when a contribution giving one
+// of their ends is one it takes away (#1119). Fictional IDs and values.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type AnchorStore,
+  confirmDeletion,
+  createOpsContext,
+  createTenant,
+  executeDeletion,
+  policySet,
+  previewDeletion,
+  type ReadTx,
+  reconcileLog,
+  schemaDraft,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { removalOwnDepsOnlyForTests } from "@fluxvita/saveslot-kernel/testing";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
+import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+const T = 120_000;
+const TENANT = `tn_${"6".repeat(26)}`;
+const USER = `u_${"1".repeat(26)}`;
+const A = `ci_${"2".repeat(26)}`;
+const B = `ci_${"3".repeat(26)}`;
+const C = `ci_${"4".repeat(26)}`;
+
+const PLANS = {
+  name: "plans",
+  kind: "base",
+  description: "a plan over time",
+  time: { type: "state", granularity: "date" },
+  fields: [{ name: "title", type: "text", required: true, description: "what" }],
+};
+
+let s: ReusableStore;
+let scratch: ReusableStore;
+let dir: string;
+let anchor: AnchorStore;
+let minute = 0;
+const ctx = (actor: string = USER) =>
+  createOpsContext({
+    tenant: TENANT,
+    actor,
+    trigger: null,
+    task: "w",
+    visibility: { kind: "all" },
+    idempotency_window: 600_000,
+    idempotency_key_window: 86_400_000,
+    now: `2026-11-10T0${Math.floor(++minute / 60) % 10}:${String(minute % 60).padStart(2, "0")}:00.000Z`,
+    confirmation: null,
+  });
+const w = (actor: string, ops: unknown[], evidence: string): Promise<Any> =>
+  write(s.store, ctx(actor), {
+    sv: 1,
+    evidence: [{ kind: "user_message", text: evidence }],
+    ops,
+  });
+const sourceId = (text: string) =>
+  s.store.read(async (tx: ReadTx) => {
+    const r = await tx.query<{ source_id: string }>(
+      `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
+       WHERE c.path = 'text' AND c.body LIKE $1`,
+      [`%${text}%`],
+    );
+    return r.rows[0]?.source_id as string;
+  });
+/** Unremoved `impact/<k>` blocks whose body holds `text`, as `<seq> <path>`. */
+const impactHolding = (text: string) =>
+  s.store.read(async (tx) =>
+    (
+      await tx.query(
+        `SELECT seq, path FROM log_content
+         WHERE removed_by IS NULL AND path ~ '^impact/[0-9]+$' AND body LIKE $1 ORDER BY seq, path`,
+        [`%${text}%`],
+      )
+    ).rows.map((x: Any) => `${Number(x.seq)} ${x.path}`),
+  );
+/** Unremoved blocks anywhere holding `text`. */
+const anyHolding = (text: string) =>
+  s.store.read(async (tx) =>
+    (
+      await tx.query(
+        "SELECT seq, path FROM log_content WHERE removed_by IS NULL AND body LIKE $1",
+        [`%${text}%`],
+      )
+    ).rows.map((x: Any) => `${Number(x.seq)} ${x.path}`),
+  );
+const deleteAndListed = async (text: string) => {
+  const p: Any = await previewDeletion(s.store, { sources: [await sourceId(text)] });
+  const c: Any = await confirmDeletion(s.store, anchor, ctx(), {
+    binding: p.binding,
+    handle: "dc_test",
+  });
+  const positions = await s.store.read(async (tx) => {
+    const r = await tx.query<{ body: string }>(
+      "SELECT c.body FROM log_content c JOIN log_events e ON e.seq = c.seq WHERE e.type = 'deletion.confirmed' AND c.path = 'positions' ORDER BY c.seq DESC LIMIT 1",
+    );
+    return (JSON.parse(r.rows[0]?.body ?? "[]") as Any[]).map((x) => `${x.seq} ${x.path}`);
+  });
+  return { id: c.deletion.id as string, positions };
+};
+const execute = (id: string) =>
+  executeDeletion(s.store, anchor, {
+    tenant: TENANT as never,
+    id,
+    now: "2026-11-30T09:00:00.000Z" as never,
+  });
+
+beforeAll(async () => {
+  s = await openReusable("saveslot-removal-entries-");
+  scratch = await openReusable("saveslot-removal-entries-scratch-");
+}, T);
+afterAll(async () => {
+  await s?.close();
+  await scratch?.close();
+}, T);
+beforeEach(async () => {
+  await s.reset();
+  minute = 0;
+  dir = mkdtempSync(join(tmpdir(), "saveslot-removal-entries-anchor-"));
+  anchor = openFileAnchorStore(join(dir, "anchor.json"));
+  await createTenant(s.store, ctx());
+  await schemaDraft(s.store, ctx(), {
+    document: { slot: "home", base_version: null, timezone: "UTC", tables: [PLANS] },
+  });
+  await policySet(s.store, ctx(), { slot: "home", undo_revoke_others: "user_confirms" });
+}, T);
+afterEach(() => {
+  removalOwnDepsOnlyForTests(false);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+/**
+ * A inserts `aval` from 09-01; B writes `bval` from 10-01; C writes `tval` on [10-15, 10-20) and,
+ * `xval` on [09-05, 09-10), cutting only A's stretch. A then revokes [10-05, 11-01), or undoes B's write: the
+ * item awaiting confirmation lists B's stretches either side of C's, ending and starting at C's
+ * ends. With `old`, its entries are written as releases before 0.5.0 wrote them.
+ */
+async function history(remover: "revoke" | "undo", old: boolean) {
+  const a = await w(
+    A,
+    [{ intent: "insert", table: "plans", valid_from: "2026-09-01", set: { title: "aval" } }],
+    "A from september",
+  );
+  const entity = a.ops[0].target.entity as string;
+  const on = { table: "plans", entity };
+  const b = await w(
+    B,
+    [
+      {
+        intent: "update",
+        ...on,
+        ver: a.ops[0].ver,
+        valid_from: "2026-10-01",
+        set: { title: "bval" },
+      },
+    ],
+    "B from october",
+  );
+  const c = await w(
+    C,
+    [
+      {
+        intent: "update",
+        ...on,
+        ver: b.ops[0].ver,
+        valid_from: "2026-10-15",
+        valid_to: "2026-10-20",
+        set: { title: "tval" },
+      },
+    ],
+    "C for five days",
+  );
+  const x = await w(
+    C,
+    [
+      {
+        intent: "update",
+        ...on,
+        ver: c.ops[0].ver,
+        valid_from: "2026-09-05",
+        valid_to: "2026-09-10",
+        set: { title: "xval" },
+      },
+    ],
+    "C in early september",
+  );
+  removalOwnDepsOnlyForTests(old);
+  try {
+    const r =
+      remover === "revoke"
+        ? await w(
+            A,
+            [
+              {
+                intent: "revoke",
+                ...on,
+                ver: x.ops[0].ver,
+                valid_from: "2026-10-05",
+                valid_to: "2026-11-01",
+              },
+            ],
+            "A takes october back",
+          )
+        : await w(A, [{ ...on, ver: x.ops[0].ver, revert: { undo: b.seq } }], "A undoes B");
+    expect(r.pending?.[0]?.id).toBeDefined();
+  } finally {
+    removalOwnDepsOnlyForTests(false);
+  }
+}
+
+for (const remover of ["revoke", "undo"] as const)
+  for (const old of [false, true])
+    it(
+      `${remover}, entries written ${old ? "by an earlier version" : "by this version"}: once C's write is deleted and the deletion carried out, no entry keeps its ends`,
+      async () => {
+        await history(remover, old);
+        // Before: the item's impact lists B's stretches ending at C's start and starting at C's end.
+        expect((await impactHolding("2026-10-15")).length).toBeGreaterThan(0);
+        expect((await impactHolding("2026-10-20")).length).toBeGreaterThan(0);
+        if (!old) {
+          // This version's entries name C's write among the deps of each entry it cuts.
+          const cSeq = await s.store.read(async (tx) =>
+            Number(
+              (
+                await tx.query(
+                  `SELECT e.seq FROM log_events e JOIN log_content c ON c.seq = e.seq
+                   WHERE e.type = 'write.base' AND c.path = 'fields/f1/0' AND c.body LIKE '%tval%'`,
+                )
+              ).rows[0]?.seq,
+            ),
+          );
+          for (const at of ["2026-10-15", "2026-10-20"])
+            for (const b of await impactHolding(at)) {
+              const [seq, path] = b.split(" ");
+              const deps = await s.store.read(async (tx) =>
+                (
+                  await tx.query("SELECT dep_event FROM block_deps WHERE seq = $1 AND path = $2", [
+                    Number(seq),
+                    path,
+                  ])
+                ).rows.map((x: Any) => Number(x.dep_event)),
+              );
+              expect({ block: b, cut: deps.includes(cSeq) }).toEqual({ block: b, cut: true });
+            }
+        }
+        const d = await deleteAndListed("C for five days");
+        await execute(d.id);
+        expect({
+          start: await anyHolding("2026-10-15"),
+          end: await anyHolding("2026-10-20"),
+        }).toEqual({ start: [], end: [] });
+        await scratch.reset();
+        expect((await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches).toEqual(
+          [],
+        );
+      },
+      T,
+    );
+
+for (const remover of ["revoke", "undo"] as const)
+  for (const old of [false, true])
+    it(
+      `${remover}, entries written ${old ? "by an earlier version" : "by this version"}: deleting a write that gives none of their ends lists no impact entry`,
+      async () => {
+        await history(remover, old);
+        const impacts = await s.store.read(async (tx) =>
+          (
+            await tx.query(
+              "SELECT seq, path FROM log_content WHERE removed_by IS NULL AND path ~ '^impact/[0-9]+$'",
+            )
+          ).rows.map((x: Any) => `${Number(x.seq)} ${x.path}`),
+        );
+        expect(impacts.length).toBeGreaterThan(0);
+        const d = await deleteAndListed("C in early september");
+        expect(d.positions.filter((p) => impacts.includes(p))).toEqual([]);
+      },
+      T,
+    );

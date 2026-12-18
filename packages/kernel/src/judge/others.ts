@@ -14,9 +14,27 @@
 
 import type { OpNumber } from "@fluxvita/saveslot-contract-core";
 import { type IntervalSet, WHOLE } from "../time/index.ts";
-import { awaitingImpact, type ImpactEntry } from "./items.ts";
+import { awaitingImpact, cutters, type ImpactEntry, uniq } from "./items.ts";
 import type { JudgeInput, Judgement, OpRecord } from "./model.ts";
 import { effective, type Item, type Limit, type RowState, refKey, refOf } from "./state.ts";
+
+/** Tests only: write removal entries as releases before 0.5.0 did, naming the stretch's writer only. */
+let removalOwnDepsOnly = false;
+export function removalOwnDepsOnlyForTests(on: boolean): void {
+  removalOwnDepsOnly = on;
+}
+
+/**
+ * A removal entry with the contributions its stretch's ends come from added to its deps (09 §5.8:
+ * the one that wrote the value, and those that cut the stretch to its present shape), as
+ * `unitEntries` gives them: a deletion lists the entry when it takes away one of them (§3.5).
+ */
+function withEnds(state: RowState, at: Limit, e: ImpactEntry): ImpactEntry {
+  if (removalOwnDepsOnly) return e;
+  if (e.kind !== "overwritten_segment" || e.valid === undefined || e.field === "existence")
+    return e;
+  return { ...e, deps: uniq([...e.deps, ...cutters(state, e.field, e.valid, at)]) };
+}
 
 /** The stretches a field shows in `valid` at `at` that `keep` selects, merged where adjacent. */
 function shown(
@@ -52,7 +70,7 @@ function shown(
       });
     }
   }
-  return out;
+  return out.map((e) => withEnds(state, at, e));
 }
 
 /** What a revoke over `valid` (the whole row when not on a state table) would remove at `at`. */
@@ -119,11 +137,12 @@ export function removedByUndo(
       }
     }
   }
+  const ended = gaps.map((e) => withEnds(state, at, e));
   // Only the later writes are taken from `awaitingImpact`: they are read from the record alone.
   const later = awaitingImpact(state, { record: j.record, overwritten: [] }).filter(
     (e) => e.kind === "reverted_write",
   );
-  return [...values, ...gaps, ...later];
+  return [...values, ...ended, ...later];
 }
 
 /** The operations whose stretches `removed` lists (gaps by the revoke that left them). */
@@ -187,7 +206,7 @@ function inEffectWhere(
       }
     }
   }
-  return out;
+  return out.map((e) => withEnds(state, at, e));
 }
 
 /**
