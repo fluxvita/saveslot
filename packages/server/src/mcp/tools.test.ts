@@ -646,6 +646,60 @@ group("each tool's arguments as its operation takes them (05 §2)", () => {
     });
     expect(namedBack(e, undefined)).toBe(e);
   });
+
+  // The rest of a refusal in the tool's names too (#1145): the details' paths, no message that
+  // names the operation's parameter, and an example that is a call of this tool.
+  it("a refusal's details' paths are named back; a message naming the old parameter goes", () => {
+    const upsert = to("record_upsert", {
+      table: "t.x",
+      records: [{ key: { id: "a1" }, set: { n: 1 } }],
+    })?.paramOf;
+    expect(
+      namedBack(
+        {
+          code: "validation_failed",
+          param: "ops/0/external_key",
+          message: "ops/0/external_key: not allowed here",
+          details: [{ path: "ops/0/set/n", code: "type_mismatch" }, { path: "ops" }],
+        },
+        upsert,
+      ),
+    ).toEqual({
+      code: "validation_failed",
+      param: "records/0/key",
+      details: [{ path: "records/0/set/n", code: "type_mismatch" }, { path: "records" }],
+    });
+    // Not renamed: the message stays.
+    const kept = { code: "invalid_argument", param: "table", message: "no such table" };
+    expect(namedBack(kept, upsert)).toEqual(kept);
+  });
+
+  it("an operation's example is shown as a call of the tool, or not at all", () => {
+    const e = (example: Record<string, unknown>) => ({
+      code: "invalid_argument",
+      reason: "event_table_valid_at",
+      param: "valid_at",
+      example,
+    });
+    // record_read takes the period as valid_from and valid_to.
+    expect(
+      namedBack(e({ valid_during: ["2026-11-05", "2026-11-06"] }), undefined, tool("record_read")),
+    ).toMatchObject({ example: { valid_from: "2026-11-05", valid_to: "2026-11-06" } });
+    // history_as_of fixes its mode: an example of nothing else is none.
+    expect(namedBack(e({ mode: "as_of" }), undefined, tool("history_as_of"))).not.toHaveProperty(
+      "example",
+    );
+    // One naming what the tool does not take is left out.
+    expect(
+      namedBack(
+        e({ valid_during: ["2026-11-05", "2026-11-06"] }),
+        undefined,
+        tool("history_as_of"),
+      ),
+    ).not.toHaveProperty("example");
+    const where = { where: [{ field: "date", op: "=", value: "2026-11-05" }] };
+    expect(namedBack(e(where), undefined, tool("record_read"))).toMatchObject({ example: where });
+  });
 });
 
 /** The tool of this name. */

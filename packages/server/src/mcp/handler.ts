@@ -18,6 +18,7 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
+  errorNamedBack,
   MAX_JSON_DEPTH,
   NOT_IN_THIS_VERSION,
   nestsDeeperThan,
@@ -382,7 +383,7 @@ async function call(
     refused = contractError(e, ctx.warn, { tenant: tenant.tenant });
     if (closesConnection(refused)) closing.hit = true;
     outcome = {
-      error: withSegmentKeys(withExample(namedBack(errorBody(refused), paramOf), tool), args),
+      error: withSegmentKeys(withExample(namedBack(errorBody(refused), paramOf, tool), tool), args),
     };
   }
   // Its record (02-architecture §9 «Call record»): one a tool call, the one answered.
@@ -468,15 +469,44 @@ export async function cutBack(
   return handedBackCut(base, change);
 }
 
-/** An error's parameter as the tool names it, when the operation named it by its own. */
+/**
+ * A refusal of the operation as the tool names things (05 §7): its parameter and its details'
+ * paths by `paramOf` (`errorNamedBack`), and an example the operation gave in its own names: its
+ * `valid_during` becomes the tool's `valid_from` and `valid_to`, and a `mode` the tool fixes goes.
+ * One that still names them, or names nothing else, is left out: never shown as a call that would
+ * be refused. An example of a part of a value (a draft's rule) names no parameter and stays.
+ */
 export function namedBack(
   error: Record<string, unknown>,
   paramOf: ((path: string) => string) | undefined,
+  tool?: Pick<Tool, "params">,
 ): Record<string, unknown> {
-  const param = error["param"];
-  if (paramOf === undefined || typeof param !== "string") return error;
-  const named = paramOf(param);
-  return named === param ? error : { ...error, param: named };
+  const named = errorNamedBack(error, paramOf);
+  const example = named["example"];
+  if (tool === undefined || example === null || typeof example !== "object") return named;
+  const x = example as Record<string, unknown>;
+  if (!Object.hasOwn(x, "valid_during") && !Object.hasOwn(x, "mode")) return named;
+  const takes = (k: string) => Object.hasOwn(tool.params, k);
+  const { valid_during, mode, ...rest } = x;
+  const during =
+    Array.isArray(valid_during) && takes("valid_from")
+      ? {
+          ...(valid_during[0] != null ? { valid_from: valid_during[0] } : {}),
+          ...(valid_during[1] != null ? { valid_to: valid_during[1] } : {}),
+        }
+      : valid_during !== undefined
+        ? { valid_during }
+        : {};
+  const back: Record<string, unknown> = {
+    ...rest,
+    ...during,
+    ...(mode !== undefined && takes("mode") ? { mode } : {}),
+  };
+  const { example: _, ...without } = named;
+  return Object.keys(back).length > 0 &&
+    (!Object.hasOwn(back, "valid_during") || takes("valid_during"))
+    ? { ...named, example: back }
+    : without;
 }
 
 /**
