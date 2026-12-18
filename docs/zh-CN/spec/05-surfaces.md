@@ -26,7 +26,7 @@
 | `slot_list` | 读 | `catalog`（`level: "list"`；不暴露 `include_profiles`） | `saveslot.read` | 开 |
 | `slot_describe` | 读 | `catalog`（`level: "table"`） | `saveslot.read` | 开 |
 | `slot_definition` | 读 | `catalog`（`level: "schema"`） | `saveslot.read` | 开 |
-| `record_lookup` | 读 | `lookup` | `saveslot.read` | 0.5.0 起 |
+| `record_lookup` | 读 | `lookup` | `saveslot.read` | 这一版不提供（04-contract `lookup`）：不给任何凭证列出 |
 | `record_read` | 读 | `query` | `saveslot.read` | 开 |
 | `record_sql` | 读 | `sql`（不暴露 `cursor`） | `saveslot.read` | 开 |
 | `history_show` | 读 | `history`（`timeline`） | `saveslot.read` | 开 |
@@ -699,7 +699,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 |---|---|---|
 | 定位与何时读 | 始终 | saveslot 是这位用户的长期记录，他用的各个 Agent 共用同一份，内容随时间变化，每个值都留着来源与历史。用户问到自己的记录、数字、进度或过去的情况，而答案可能在列出的 slot 里时，先查再回答；回答以查到的为准，不以对话里的印象为准（这一条只写在这里，读工具的描述不重复） |
 | 术语表 | 始终 | slot：一个领域的一组表，表名写作 `slot.table`；基础表与派生表（派生表由基础表算出，只读）；事件类表与状态类表（状态类表的值在一段业务时间里有效，区间是 `[valid_from, valid_to)`）；`ver`（一行的版本，读到的原样带回）与 `sv`（slot 的 schema 版本）；待处理事项（`pi_…`，等用户决定的冲突、待确认的改动、schema 变更、可撤回的删除）；源数据（值的来源：用户原话、工具结果、文件）；〔有 `channel_list`〕外部只读表（行由接入的来源提供，只读）；skill 与 `help agent` 里另有 `task`（一次任务的短标签，不含用户内容）与 `cursor`（翻页句柄，原样带回），`instructions` 里不写，由收它的每个参数的说明交代（`task` 写在每个工具上：第 1 节） |
-| 选用表 | 始终，按本凭证的工具清单组合 | 什么问题用哪个工具，`record_lookup` 排第一：用户用自己的话问一个数、一段时间的合计或平均、最近几条 → `record_lookup`（不用先知道表名；它给的语句改了交给 `record_sql` 接着问）；要看有哪些表 → `slot_list`，再 `slot_describe`；一张表里的若干行、要改的那一行 → `record_read`；关联、时间窗口 → `record_sql`；一个值怎么变成现在这样、谁改的 → `history_show`；过去某时记成什么样 → `history_as_of`；一段时间里改了什么 → `history_changes`；用户的原话与交来的文件 → `source_find`、`source_get`；等用户决定的事 → `pending_list`、`pending_show`。只列本凭证工具清单里有的 |
+| 选用表 | 始终，按本凭证的工具清单组合 | 什么问题用哪个工具（这一版没有 `record_lookup`，从 `slot_list` 那一项起），`record_lookup` 排第一：用户用自己的话问一个数、一段时间的合计或平均、最近几条 → `record_lookup`（不用先知道表名；它给的语句改了交给 `record_sql` 接着问）；要看有哪些表 → `slot_list`，再 `slot_describe`；一张表里的若干行、要改的那一行 → `record_read`；关联、时间窗口 → `record_sql`；一个值怎么变成现在这样、谁改的 → `history_show`；过去某时记成什么样 → `history_as_of`；一段时间里改了什么 → `history_changes`；用户的原话与交来的文件 → `source_find`、`source_get`；等用户决定的事 → `pending_list`、`pending_show`。只列本凭证工具清单里有的 |
 | R1 别人也看得到回复时 | 始终 | 除了用户还有别人能看到回复时（群聊、频道、会议、共享的文档或屏幕），只在用户当场要求时才用 saveslot，只给他问到的；别人问起他的记录不去查，不主动提起，也不记下他顺口说的事 |
 | R2 主动记录 | 有 `saveslot.write` | 用户说的话或做的事与他已经建好的某个 slot 相关时（一件新的事实、决定、进展，或指出之前记错了），不等他提醒就记下：他建了那个 slot，就说明他要留着这类数据。把用户的原话放进证据；说了这样一件事又顺带问了别的，照样写下再回答，不改成问他要不要记；只是提问或假设时不写；没有合适的表时，〔有 `slot_change`〕这一轮里加上表、把记录存进去，事后告诉他（R3），〔没有 `slot_change`〕先告诉用户。缺了决定这条记录是什么的信息，或这句话自己前后对不上时，先问清再写，不先写一条不完整的；与已有记录不同不算矛盾，照做。设备连续产生的读数记每次活动或每天的汇总，不逐点写。写入之后，回复末尾说记下了什么，方便他改或撤销。别人也看得到回复的场合照 R1，不记下用户顺口说的事；要用户同意的（R3、R5、R8）照旧先问 |
 | R3 同意 | 始终；按本凭证的工具清单组合 | 描述里带 `Precondition:` 的工具，满足前提才调用（4.3「例外」）：〔有 `saveslot.schema`、slot 范围为全部〕用户要一个 slot、或要记录一类现有 slot 都不合适的事情时，建 slot；顺口提到、提问或假设都不算，拿不准就问；建好后告诉他它的表、字段与单位，方便他提改动；已有合适的 slot 时用它，不再新建。〔有 `slot_change`〕用户要的 slot 改动（包括为没有合适的表的事加一张表）直接做，做完告诉他改了什么；Agent 自己想做的改动先问；用户说要先看方案时，先给他看。〔有 `deletion_apply`〕删除先把预览里的范围告诉用户，得到同意再执行。回执或读取结果说有事项等用户决定时，在这次回复里把它是什么告诉用户，按他的决定用 `pending_resolve` 处理；他被告知会丢什么之后的同意才算，他要的、不丢数据的改动当场确认、事后告诉他；删一张有记录的表是丢数据的改动，他被告知是哪张表、有多少条记录之后同意了，才确认这一项，不论是在提交之前还是之后告诉他的。〔P3 起，且有 `pending_resolve`〕只在用户要求时才取消删除 |
@@ -715,7 +715,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | 持续更新的看板 | 有 `saveslot.artifact` | 用户要一个会随数据更新的看板或报告时，用 Artifact：先用 `artifact_blocks` 看区块目录，再写 Spec 交给 `artifact_create`；只要一次性的图或回答时不用 |
 | slot 清单 | 始终 | 见下面「slot 清单」 |
 
-开头的定位与何时读（4.3 第 7 条）在所有 scope 组合下都不超过 512 个字符，自成一体。整份 `instructions`（含 slot 清单）在所有 scope 组合下都不超过 4,096 个字符；规则每条一段、不写成长段落，腾出的地方给术语表与选用表；放不下时照下面「slot 清单」第 3 条：清单的上限按剩下的算，不低于 400 个字符，再不够就精简选用表，不删规则。精简选用表是从末项起去掉；选用表整段去掉后仍放不下，就把「持续更新的看板」那一段换成一行短的（"Boards: artifact_blocks → artifact_create."），还放不下才去掉，每一步都再试一次选用表：Artifact 工具的描述里仍写明何时用，以及 Spec 的结构从 `artifact_blocks` 看。这一版配置了外部只读表的提供方、slot 范围为全部时：默认 scope（read、write、schema）的选用表只留 `record_lookup`、`slot_list` 与 `record_read` 三项，`record_sql` 那一项起都不列；全部 scope 的选用表整段不列，「持续更新的看板」那一段换成那一行短的。这时选工具靠各工具的描述（Use for / Not for）与标题：要改的那一行用 `record_read`，写在 `record_lookup` 描述的 Not for 里；`record_lookup` 的标题带「从这里开始」（第 8 节）。R3 里取消删除那一句随规则出现（〔P3 起，且有 `pending_resolve`〕）；Agent 另从 `deletion_apply` 的描述、删除回执的第一行（`cancel_with`）与被待执行删除挡住的事项的文字里得知怎么取消。两条都由测试核对，覆盖所有 scope 组合与两种 slot 范围。
+开头的定位与何时读（4.3 第 7 条）在所有 scope 组合下都不超过 512 个字符，自成一体。整份 `instructions`（含 slot 清单）在所有 scope 组合下都不超过 4,096 个字符；规则每条一段、不写成长段落，腾出的地方给术语表与选用表；放不下时照下面「slot 清单」第 3 条：清单的上限按剩下的算，不低于 400 个字符，再不够就精简选用表，不删规则。精简选用表是从末项起去掉；选用表整段去掉后仍放不下，就把「持续更新的看板」那一段换成一行短的（"Boards: artifact_blocks → artifact_create."），还放不下才去掉，每一步都再试一次选用表：Artifact 工具的描述里仍写明何时用，以及 Spec 的结构从 `artifact_blocks` 看。这一版配置了外部只读表的提供方、slot 范围为全部时：默认 scope（read、write、schema）的选用表只留 `slot_list`、`record_read` 与 `record_sql` 三项，`history_show` 那一项起都不列；全部 scope 的选用表整段不列，「持续更新的看板」那一段换成那一行短的。这时选工具靠各工具的描述（Use for / Not for）与标题：要改的那一行用 `record_read`，合计与关联用 `record_sql`，各自的 Use for 与 Not for 里写着。R3 里取消删除那一句随规则出现（〔P3 起，且有 `pending_resolve`〕）；Agent 另从 `deletion_apply` 的描述、删除回执的第一行（`cancel_with`）与被待执行删除挡住的事项的文字里得知怎么取消。两条都由测试核对，覆盖所有 scope 组合与两种 slot 范围。
 
 **slot 清单**（最后一段）：
 
@@ -768,7 +768,7 @@ Returns: <要点>
 
 | 工具 | Use for / Not for | Effect / Precondition | 另要说清的 |
 |---|---|---|---|
-| `slot_list` | 要看用户记了哪些 slot 与表时，或要决定一件事写进哪个 slot 时；这次对话里看过、之后没收到 schema 更新的提示就不必再看。Not for：字段与单位 → `slot_describe`；数据 → `record_lookup`、`record_read`、`record_sql` | read | 每个 slot 的说明（记什么、不记什么）、时区、它的表与从数据算出的常见取值；〔P2 起〕别名是用户对表与字段的叫法，用来对上用户的说法，写请求时用名字 |
+| `slot_list` | 要看用户记了哪些 slot 与表时，或要决定一件事写进哪个 slot 时；这次对话里看过、之后没收到 schema 更新的提示就不必再看。Not for：字段与单位 → `slot_describe`；数据 → `record_read`、`record_sql` | read | 每个 slot 的说明（记什么、不记什么）、时区、它的表与从数据算出的常见取值；〔P2 起〕别名是用户对表与字段的叫法，用来对上用户的说法，写请求时用名字 |
 | `slot_describe` | 按字段名与单位读写、加条件之前。Not for：数据 → `record_read` | read | 每张表的种类（基础或派生；事件、状态或无时间）、字段与单位、引用、行数与时间范围 |
 | `slot_definition` | 〔有 `slot_change`〕要改一个 slot 时取完整文档，改完交给 `slot_change`。Not for：只看结构 → `slot_describe` | read | 返回 JSON 原文，带 ID 与 `base_version`，整份在一个边界里，交回前去掉标签；`draft` 读一份草稿的文档 |
 | `record_lookup` | 用户用自己的话问他记下的东西：一个数、一段时间的合计或平均、最近几条；不用先知道表名。Not for：要改的那一行（这里没有 `ver`）→ `record_read`；跨表关联、改它给的语句再问 → `record_sql` | read | 按表名、字段名、别名、选项值与最近行里反复出现的取值对上一张表（不读说明；哪些取值算数见契约 `lookup`）；返回用了哪张表、哪些字段与条件、汇总、可选的分组、最近几行，以及它跑的语句（改了交给 `record_sql`）；对上不止一张时不猜，列出候选，`about` 写成其中一张的 `slot.table` 再调；没对上时列出最接近的表或用户的 slot |
@@ -850,7 +850,7 @@ Returns: <要点>
 - **`skill_read`**：`id` 取清单里的 id；`file` 取指南里点名的路径，只和 `id` 一起用。
 - **`limit`** 在分页的工具上不另写说明：默认值照契约（contract-types «`PageParams`»），MCP 上结果预算（第 3 节）还可能显示得更少，工具说明里讲分页的那句已经说了。
 
-**预算**：工具列表的长度按 `{name, description, input_schema}` 的紧凑 JSON 用 o200k_base 计，由测试守住，两个口径各有上限：命令行签发的默认 scope（read、write、schema）合计不超过 6,933 token，配置了外部只读表的提供方时不超过 7,233（它的两个 channel 工具只在那时列出）；OAuth 授权时不请求 scope 的默认（全部 scope）合计不超过 8,513，其中六个 Artifact 工具不超过 1,000（它们自己的预算，见上文）。三个数都含 `record_lookup` 的 363（见本段末尾）。每个工具另有上限：它的文本定稿后的实测值加 10%。补回该说的话超出时在别处压缩，不抬上限；抬上限要写明哪句话必须说、为什么别处压不出来。全部 scope 的上限（不含 `record_lookup` 时 8,150）把六个 Artifact 工具自己的 1,000（Agent 接口那份决定给的）与其余放在一起：再小，就得删掉第 2 节与上面的工具描述写明必须说的话。按全部 scope、配置了外部只读表的提供方（托管服务的 OAuth 默认，这一档最长）实测 8,418 token，其中 Artifact 工具 980、`record_lookup` 362。默认的两个上限从 6,500、6,800 抬到 6,570、6,870，只为一件事：在 `record_write` 与 `record_upsert` 上暴露 `acknowledge: ["discard_unseen"]`（实测 46 与 16 token）。它必须写在 schema 里，因为模型要在 `partially_shown` 之后带上它；各工具的说明此前已压到它们的实测上限，别处压不出来。`record_write` 自己的文本连同 `op_evidence` 一起定稿（实测 1,165 token）：它必须写在 schema 里，因为模型只能通过它给某个 op 它自己的证据；这个工具的 10% 已被 `as` 与 `evidence_by_field` 用掉。0.5.0 加入 `record_lookup`，三个上限各加它的大小 363 token：这是配置了外部只读表的提供方时量出的，不配置时是 354，三档都按大的加。理由：它是新加的一件事，不是原有的话变长；不含它时默认 scope 已没有余量，再从别的工具里压就要删掉写明必须说的话。数字的由来与什么情况下退回，记在 Agent 接口那份决定第 8 节的修订里。
+**预算**：工具列表的长度按 `{name, description, input_schema}` 的紧凑 JSON 用 o200k_base 计，由测试守住，两个口径各有上限：命令行签发的默认 scope（read、write、schema）合计不超过 6,933 token，配置了外部只读表的提供方时不超过 7,233（它的两个 channel 工具只在那时列出）；OAuth 授权时不请求 scope 的默认（全部 scope）合计不超过 8,513，其中六个 Artifact 工具不超过 1,000（它们自己的预算，见上文）。三个数都含 `record_lookup` 的 363（见本段末尾）。每个工具另有上限：它的文本定稿后的实测值加 10%。补回该说的话超出时在别处压缩，不抬上限；抬上限要写明哪句话必须说、为什么别处压不出来。全部 scope 的上限（不含 `record_lookup` 时 8,150）把六个 Artifact 工具自己的 1,000（Agent 接口那份决定给的）与其余放在一起：再小，就得删掉第 2 节与上面的工具描述写明必须说的话。按全部 scope、配置了外部只读表的提供方（托管服务的 OAuth 默认，这一档最长）实测 8,053 token，其中 Artifact 工具 980。默认的两个上限从 6,500、6,800 抬到 6,570、6,870，只为一件事：在 `record_write` 与 `record_upsert` 上暴露 `acknowledge: ["discard_unseen"]`（实测 46 与 16 token）。它必须写在 schema 里，因为模型要在 `partially_shown` 之后带上它；各工具的说明此前已压到它们的实测上限，别处压不出来。`record_write` 自己的文本连同 `op_evidence` 一起定稿（实测 1,165 token）：它必须写在 schema 里，因为模型只能通过它给某个 op 它自己的证据；这个工具的 10% 已被 `as` 与 `evidence_by_field` 用掉。这一版不提供 `record_lookup`（04-contract `lookup`）：默认 scope 实测 6,512 token，配置了外部只读表的提供方时 6,801，上限保持不变，它那一份留着等放出来时用。放出来时加入 `record_lookup`，三个上限各加它的大小 363 token：这是配置了外部只读表的提供方时量出的，不配置时是 354，三档都按大的加。理由：它是新加的一件事，不是原有的话变长；不含它时默认 scope 已没有余量，再从别的工具里压就要删掉写明必须说的话。数字的由来与什么情况下退回，记在 Agent 接口那份决定第 8 节的修订里。
 
 ## 10. 增强（缺了流程照样走通）
 
@@ -1002,7 +1002,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `GET /v1/slots/{slot}/tables` | `catalog`（`table`，多张表） | `tables`（必填，最多 10 张） | `saveslot.read` | 200 |
 | `POST /v1/query` | `query` | 请求体 | `saveslot.read` | 200 |
 | `POST /v1/sql` | `sql` | 请求体 | `saveslot.read` | 200 |
-| `POST /v1/lookup` | `lookup` | 请求体 | `saveslot.read` | 200 |
+| `POST /v1/lookup` | `lookup` | 请求体 | `saveslot.read` | 200；这一版答 501 `not_in_this_version`（04-contract `lookup`） |
 | `POST /v1/history` | `history`（各模式，含表级 `changes`） | 请求体 | `saveslot.read` | 200 |
 | `GET /v1/sources` | `sources`（`list`；带 `q` 即 `search`） | `slot`、`kind`、`from`、`to`、`q`、`limit`、`cursor` | `saveslot.read` | 200 |
 | `GET /v1/sources/{id}` | `sources`（`get`） | — | `saveslot.read` | 200 |

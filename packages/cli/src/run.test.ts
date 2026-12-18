@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { NOT_IN_THIS_VERSION } from "@fluxvita/saveslot-client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CURRENT_OPTIONS, run } from "./run.ts";
 import { TEXTS } from "./texts.ts";
@@ -584,7 +585,18 @@ describe("sql", () => {
   });
 });
 
-describe("record lookup", () => {
+describe("record lookup, not in this version", () => {
+  it("is no command: a usage error, nothing sent", async () => {
+    const r = await cli(["record", "lookup", "sleep"]);
+    expect(r.code).toBe(2);
+    expect(r.err).not.toBe("");
+    expect(seen).toEqual([]);
+  });
+});
+
+// `record lookup` is not registered while its tool is not in this version (NOT_IN_THIS_VERSION):
+// these cases run again once it is offered.
+describe.skipIf(NOT_IN_THIS_VERSION.has("record_lookup"))("record lookup", () => {
   const ANSWERED = {
     status: "answered",
     table: "ledger.expenses",

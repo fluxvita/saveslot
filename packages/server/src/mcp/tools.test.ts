@@ -898,7 +898,6 @@ group("scope", () => {
       "slot_list",
       "slot_describe",
       "slot_definition",
-      "record_lookup",
       "record_read",
       "record_sql",
       "history_show",
@@ -951,6 +950,18 @@ group("scope", () => {
       } as Principal).map((t) => t.name),
     ).toContain("slot_create");
     expect(toolsFor(principal([]))).toEqual([]);
+    // A tool this version does not offer: listed to no credential, every scope and linked tables
+    // included, and a call of it is no tool's (the protocol's error), not a missing scope.
+    const every = principal([
+      "saveslot.read",
+      "saveslot.write",
+      "saveslot.schema",
+      "saveslot.delete",
+      "saveslot.artifact",
+    ]);
+    for (const linked of [false, true])
+      expect(toolsFor(every, { linked }).map((t) => t.name)).not.toContain("record_lookup");
+    expect(missingScope(call("record_lookup"), principal(["saveslot.write"]))).toBeUndefined();
   });
 
   it("channel_list and channel_tables: listed where a provider is configured, to a limited range too", () => {

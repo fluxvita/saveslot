@@ -24,7 +24,7 @@ English · [简体中文](../zh-CN/spec/04-contract.md)
 | `catalog` | Read | `saveslot.read` | The catalog: slots, tables, fields, relations, profile, rules; the full schema document | Yes (simplified overview) |
 | `query` | Read | `saveslot.read` | Simple queries, optionally by valid time | Yes |
 | `sql` | Read | `saveslot.read` | Read-only restricted SQL | Yes |
-| `lookup` | Read | `saveslot.read` | Finds a table from a few words and gives, in one call, a summary, the most recent rows and the SQL it ran | From 0.5.0 |
+| `lookup` | Read | `saveslot.read` | Finds a table from a few words and gives, in one call, a summary, the most recent rows and the SQL it ran | Written; not offered in this version (the `lookup` item) |
 | `history` | Read | `saveslot.read` | The timeline of a row / entity, how it looked at a recorded moment, the changes over a period, how a derived value is composed | Yes (no `composition`) |
 | `sources` | Read | `saveslot.read` | List, search and read source data | Yes (search is substring matching) |
 | `skills` | Read | `saveslot.read` | The official skills of this version: the list, and the files of one | Yes |
@@ -505,6 +505,8 @@ A linked table's rows (the data model's "Objects") are not in the log: they are 
 - **`catalog`** marks it `kind: "linked"` with its provider. At the `table` level, what has to be fetched (the row count, the earliest and latest business time) is asked of each provider once a `catalog`, in a batch, after the read transaction (the provider may answer from a short-lived cache), and given in `link.facts`, the moments in UTC; they are hints, not data. The provider is waited for within the interface's time bound (5 seconds); not configured, not reached, timed out, too old, or at fault (its key refused, an answer not of its shape, a throw), the tables are marked `{unavailable: true}`, and `catalog` answers all the same, neither refused nor held up; the last three are logged in the service log as at a read, with `linked_problem`. The `list` level gives none.
 
 ### `lookup`
+
+**Not offered in this version**: it waits for a stronger matching of the user's words. HTTP `POST /v1/lookup` answers 501 `not_in_this_version` (`reason: "operation"`), MCP lists no `record_lookup` to any credential, and the command line has no `saveslot record lookup`. What follows is the operation as written, kept for when it is offered; the hints of `catalog`'s `list` level are given as usual.
 
 The caller says what it wants in the user's words; the server matches a table, writes restricted SQL, runs it through `sql`, and gives the answer in one call. No model runs on the server: the matching is deterministic, and the same data and parameters give the same result. The types are in contract-types 4.10.
 

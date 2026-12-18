@@ -24,7 +24,7 @@
 | `catalog` | 读 | `saveslot.read` | 数据目录：slot、表、字段、关系、概况、规则；完整 schema 文档 | 做（概况简化） |
 | `query` | 读 | `saveslot.read` | 简单查询，可按业务时间 | 做 |
 | `sql` | 读 | `saveslot.read` | 只读受限 SQL | 做 |
-| `lookup` | 读 | `saveslot.read` | 用几个词找到表，一次给出汇总、最近几行和所跑的 SQL | 0.5.0 起 |
+| `lookup` | 读 | `saveslot.read` | 用几个词找到表，一次给出汇总、最近几行和所跑的 SQL | 已写好，这一版不提供（见 `lookup` 一条） |
 | `history` | 读 | `saveslot.read` | 一行 / 实体的时间线、某个记录时刻的样子、一段时间内的变化、派生值的构成 | 做（无 `composition`） |
 | `sources` | 读 | `saveslot.read` | 列出、搜索、读取源数据 | 做（搜索是子串匹配） |
 | `skills` | 读 | `saveslot.read` | 这个版本的官方 skill：清单，以及其中一个的文件 | 做 |
@@ -506,6 +506,8 @@
 - **`catalog`**：标出 `kind: "linked"` 与提供方。`table` 档里，行数与最早、最晚的业务时间这类要现取的信息，一次 `catalog` 在读事务之后对每个提供方批量问一次（提供方可以用短时间的缓存回答），写在 `link.facts` 里，时刻是 UTC；它们是提示，不是数据。等提供方照接口的时间上限（5 秒），没配置、取不到、超时、太旧或提供方的缺陷（密钥被拒、应答不合形状、抛错）都标 `{unavailable: true}`，`catalog` 照常回答、不报错，也不被提供方拖住；后三种照读时那样在服务日志记一行，带 `linked_problem`。`list` 档不给。
 
 ### `lookup`
+
+**这一版不提供**：等对上用户说法的办法更强了再放出来。HTTP 的 `POST /v1/lookup` 答 501 `not_in_this_version`（`reason: "operation"`），MCP 不给任何凭证列出 `record_lookup`，命令行没有 `saveslot record lookup`。下面是写好的这个操作，留着等放出来时用；`catalog` 在 `list` 一级的提示照常给。
 
 调用方用用户的说法说要什么，服务器对上一张表、写成受限 SQL、经 `sql` 执行，一次给出答案。服务器上不跑模型：对词是确定性的，同样的数据与参数得同样的结果。类型见 contract-types 4.10。
 

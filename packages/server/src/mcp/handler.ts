@@ -17,7 +17,12 @@
 // tools, status, milliseconds. Never a header, a parameter, a request body or a result.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { MAX_JSON_DEPTH, nestsDeeperThan, SEGMENT_KEYS } from "@fluxvita/saveslot-contract";
+import {
+  MAX_JSON_DEPTH,
+  NOT_IN_THIS_VERSION,
+  nestsDeeperThan,
+  SEGMENT_KEYS,
+} from "@fluxvita/saveslot-contract";
 import {
   type CallEffect,
   type CallEnd,
@@ -542,7 +547,9 @@ export function refusedTools(
       params?: { name?: unknown; arguments?: unknown };
     };
     if (method !== "tools/call") continue;
-    const tool = TOOLS.find((t) => t.name === params?.name);
+    // A tool this version does not offer is no tool at all, whatever the scopes (the protocol's
+    // error, below), not one a scope would open.
+    const tool = TOOLS.find((t) => t.name === params?.name && !NOT_IN_THIS_VERSION.has(t.name));
     if (tool === undefined || mayCall(principal, tool)) continue;
     const a = params?.arguments;
     out.push({

@@ -368,7 +368,6 @@ const ROUTES: readonly Route[] = [
   route("POST", "/v1/query", "query", { operation: "query", body: true }),
   route("POST", "/v1/history", "history", { operation: "history", body: true }),
   route("POST", "/v1/sql", "sql", { operation: "sql", body: true }),
-  route("POST", "/v1/lookup", "lookup", { operation: "lookup", body: true }),
   route("GET", "/v1/pending", "pending", { operation: "pending" }),
   route("GET", "/v1/pending/{}", "pending_item", {
     operation: "pending",
@@ -494,6 +493,9 @@ const ROUTES: readonly Route[] = [
     params: ([artifact], q) => ({ ...q, artifact }),
   }),
   // Later versions.
+  // `lookup` (04-contract): not offered in this version, which waits for a stronger matching of
+  // the user's words; the operation stays in the kernel.
+  route("POST", "/v1/lookup", "lookup"),
   route("POST", "/v1/deletions/preview", "deletion_preview", {
     operation: "deletion_preview",
     body: true,
