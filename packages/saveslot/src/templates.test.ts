@@ -170,7 +170,10 @@ describe("the templates, end to end", () => {
     expect(r.code).toBe(0);
     const lines = r.out.split("\n");
     expect(lines).toContain("runs (base · event, by date)  「每次跑步一行」");
-    expect(lines).toContain("  distance  quantity 「km」 6 decimal places · required  「距离」");
+    expect(lines).toContain(
+      "  distance  quantity 「km」 6 decimal places (half_up) · required · ≥ 「0」  「距离」",
+    );
+    expect(lines).toContain("  duplicate keys declared: date + distance");
     expect(lines.some((l) => l.startsWith("weekly_mileage (derived, read-only)  「"))).toBe(true);
     expect(lines.some((l) => l.startsWith("  rule (bucketed): 「SELECT date_trunc('week'"))).toBe(
       true,
