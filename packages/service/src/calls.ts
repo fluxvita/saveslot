@@ -34,6 +34,11 @@ interface OperationRule {
    */
   readonly pagedLater?: true;
   /**
+   * A parameter that asks for an answer not paged: given with `cursor`, the call is refused as
+   * `mutually_exclusive` before the cursor is checked, so a forged or expired one does not hide it.
+   */
+  readonly unpagedBy?: string;
+  /**
    * A management operation that a connection may call (04-contract: management operations take no
    * task), as `user_session` ones do not take one either.
    */
@@ -77,7 +82,8 @@ export const OPERATIONS = {
   "slots.remove": { scope: "user_session" },
   // Changes which schema changes take effect without a confirmation: the user's (06-cli §8.3).
   "policy.set": { scope: "user_session" },
-  "reads.list": { scope: "user_session", paged: true },
+  // `per_connection`: each reader's latest reads, not paged (04-contract `reads.list`).
+  "reads.list": { scope: "user_session", paged: true, unpagedBy: "per_connection" },
   "log.verify": { scope: "user_session" },
   "log.end": { scope: "user_session" },
   // Streams NDJSON, not a JSON result: `runExport`, not `runOperation`.
@@ -182,6 +188,11 @@ export function kernelCall(o: {
   }
   if (Object.hasOwn(params, "cursor") && rule.pagedLater === undefined) {
     if (rule.paged === undefined) throw invalid("cursor");
+    if (rule.unpagedBy !== undefined && Object.hasOwn(params, rule.unpagedBy))
+      throw new ContractError("invalid_argument", "cursor: mutually_exclusive", {
+        reason: "mutually_exclusive",
+        param: "cursor",
+      });
     params["position"] = o.cursors.verify(params["cursor"], o.principal.actor, o.now);
     delete params["cursor"];
   }

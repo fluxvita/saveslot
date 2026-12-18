@@ -1060,6 +1060,8 @@ describe("pending, reads, verify", () => {
     [["reads", "--since", "yesterday"], TEXTS.sinceBad],
     [["reads", "x"], TEXTS.readsArgs],
     [["reads", "--per-connection", "0"], TEXTS.perConnectionInvalid],
+    [["reads", "--per-connection", "51"], TEXTS.perConnectionInvalid],
+    [["reads", "--per-connection", "050"], TEXTS.perConnectionInvalid],
     [["reads", "--per-connection", "many"], TEXTS.perConnectionInvalid],
     [["reads", "--per-connection", "5", "--limit", "5"], TEXTS.perConnectionNotPaged],
     [["reads", "--per-connection", "5", "--cursor", "cur_x"], TEXTS.perConnectionNotPaged],

@@ -724,7 +724,7 @@ describe("HTTP's own", () => {
     expect(reads.reads.map((x) => x.task)).toContain(task);
   });
 
-  it("GET /v1/reads?per_connection=n: a number, each reader's latest n; with limit, 400 mutually_exclusive", async () => {
+  it("GET /v1/reads?per_connection=n: a number, each reader's latest n; with limit or cursor, 400 mutually_exclusive", async () => {
     // A read of the user session's own, so there is one whatever ran before.
     expect((await http({ method: "GET", path: "/v1/slots", token: session })).status).toBe(200);
     const got = await http({ method: "GET", path: "/v1/reads?per_connection=1", token: session });
@@ -743,6 +743,21 @@ describe("HTTP's own", () => {
     expect(both.status).toBe(400);
     expect(JSON.parse(both.body)).toMatchObject({
       error: { code: "invalid_argument", reason: "mutually_exclusive", param: "limit" },
+    });
+    // With a cursor, even one that is not good: mutually_exclusive on it, the message naming it.
+    const paged = await http({
+      method: "GET",
+      path: "/v1/reads?per_connection=1&cursor=cur_forged",
+      token: session,
+    });
+    expect(paged.status).toBe(400);
+    expect(JSON.parse(paged.body)).toMatchObject({
+      error: {
+        code: "invalid_argument",
+        reason: "mutually_exclusive",
+        param: "cursor",
+        message: "cursor: mutually_exclusive",
+      },
     });
     const over = await http({ method: "GET", path: "/v1/reads?per_connection=51", token: session });
     expect(over.status).toBe(400);
