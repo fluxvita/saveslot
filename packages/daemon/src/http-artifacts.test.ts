@@ -158,6 +158,58 @@ describe("the Artifact endpoints", () => {
   );
 
   it(
+    "a parameter an Artifact operation does not take: invalid_argument (malformed), naming it, as every operation does",
+    async () => {
+      const refused = async (method: string, path: string, body?: unknown) => {
+        const r = await http({
+          method,
+          path,
+          token: session,
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        });
+        return [r.status, err(r)["code"], err(r)["reason"], err(r)["param"]];
+      };
+      const bad = (param: string) => [400, "invalid_argument", "malformed", param];
+      expect(await refused("GET", "/v1/artifacts/catalog?block_typ=stats")).toEqual(
+        bad("block_typ"),
+      );
+      expect(await refused("GET", "/v1/artifacts?slots=ledger")).toEqual(bad("slots"));
+      expect(await refused("GET", `/v1/artifacts/${id}?revision=1`)).toEqual(bad("revision"));
+      expect(await refused("GET", `/v1/artifacts/${id}/health?deep=true`)).toEqual(bad("deep"));
+      expect(await refused("POST", `/v1/artifacts/${id}/evaluate`, { param: {} })).toEqual(
+        bad("param"),
+      );
+      expect(
+        await refused("POST", "/v1/artifacts", { slot: "ledger", spec: SPEC, title: "x" }),
+      ).toEqual(bad("title"));
+      const got = json(await http({ method: "GET", path: `/v1/artifacts/${id}`, token: session }));
+      const base = got.artifact.rev_token as string;
+      expect(
+        await refused("PATCH", `/v1/artifacts/${id}`, { base_rev: base, patch: [], notes: "x" }),
+      ).toEqual(bad("notes"));
+      expect(
+        await refused("POST", `/v1/artifacts/${id}/restore`, {
+          base_rev: base,
+          to_rev: 1,
+          force: true,
+        }),
+      ).toEqual(bad("force"));
+      expect(
+        await refused(
+          "DELETE",
+          `/v1/artifacts/${id}?base_rev=${encodeURIComponent(base)}&force=true`,
+        ),
+      ).toEqual(bad("force"));
+      // Nothing was changed by the writes refused.
+      const after = json(
+        await http({ method: "GET", path: `/v1/artifacts/${id}`, token: session }),
+      );
+      expect(after.artifact.rev_token).toBe(base);
+    },
+    T,
+  );
+
+  it(
     "the Spec is the body's text, not the object parsed from it: a key given twice in it is refused",
     async () => {
       // JSON.parse keeps the last of two keys; the text as written has both, and a Spec's text
@@ -322,14 +374,19 @@ describe("artifact.get's parameters in its query string (p.<name>)", () => {
   );
 
   it(
-    "a caller's own query_params is no way in: an ordinary parameter, the query string's taken apart",
+    "a caller's own query_params is no way in: a parameter the operation does not take, refused",
     async () => {
-      const r = await get("evaluate=true&query_params=x&p.kind=all");
-      expect(r.status).toBe(200);
+      for (const q of ["evaluate=true&query_params=x&p.kind=all", "query_params=x"]) {
+        const r = await get(q);
+        expect([r.status, err(r)["reason"], err(r)["param"]], q).toEqual([
+          400,
+          "malformed",
+          "query_params",
+        ]);
+      }
+      // The query string's p.<name> are taken apart as before.
+      const r = await get("evaluate=true&p.kind=all");
       expect(json(r).evaluation.params.kind).toEqual({ kind: "choice", value: "all" });
-      const alone = await get("query_params=x");
-      expect(alone.status).toBe(200);
-      expect(json(alone)).not.toHaveProperty("evaluation");
     },
     T,
   );
