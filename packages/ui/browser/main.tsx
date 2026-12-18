@@ -64,25 +64,42 @@ const w = window as unknown as {
   __rendered: boolean;
   __timedOut?: number;
   __crashed?: string;
-  __showTips: () => number;
+  __showTips: () => number[];
 };
 // A render that throws: told at once, for the test to fail on with the reason.
 window.addEventListener("error", (e) => {
   w.__crashed = String(e.message);
 });
-/** Shows each chart's tooltip on each of its points: how many were shown. */
+/**
+ * Shows each chart's tooltip on each of its points, its formatter wrapped to count its runs: how
+ * many times each chart's formatter ran (a chart whose tooltip never showed counts 0).
+ */
 w.__showTips = () => {
-  let shown = 0;
+  const runs: number[] = [];
   for (const host of document.querySelectorAll(".ss-chart-box, .ss-donut-canvas-inner")) {
     const chart = echarts.getInstanceByDom(host as HTMLElement);
-    if (chart === undefined) continue;
-    for (let dataIndex = 0; dataIndex < 3; dataIndex++) {
-      chart.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex });
-      shown++;
+    if (chart === undefined) {
+      runs.push(0);
+      continue;
     }
+    const n = runs.push(0) - 1;
+    const tooltip = (chart.getOption() as { tooltip?: { formatter?: unknown }[] }).tooltip?.[0];
+    const format = tooltip?.formatter;
+    if (typeof format === "function") {
+      chart.setOption({
+        tooltip: {
+          formatter: (...a: unknown[]) => {
+            runs[n] = (runs[n] ?? 0) + 1;
+            return (format as (...x: unknown[]) => unknown)(...a);
+          },
+        },
+      });
+    }
+    for (let dataIndex = 0; dataIndex < 3; dataIndex++)
+      chart.dispatchAction({ type: "showTip", seriesIndex: 0, dataIndex });
     chart.dispatchAction({ type: "hideTip" });
   }
-  return shown;
+  return runs;
 };
 
 const root = document.getElementById("root");

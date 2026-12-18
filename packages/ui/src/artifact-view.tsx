@@ -6,7 +6,7 @@ import type { ArtifactEvaluation, ParamValue } from "@fluxvita/saveslot-contract
 import { useMemo } from "react";
 import { ArtifactBlocks } from "./blocks/ArtifactBlocks.tsx";
 import type { ThemeMode } from "./blocks/chart-theme.ts";
-import { getStrings, type ViewerLocale } from "./i18n.ts";
+import { getStrings, normalizeLocale, type ViewerLocale } from "./i18n.ts";
 import { Freshness, ParamsBar, paramsShown } from "./params.tsx";
 
 export function ArtifactView({
@@ -15,7 +15,7 @@ export function ArtifactView({
   chosen,
   unchangedAt,
   refreshing = false,
-  locale,
+  locale: given,
   theme,
   onParamsChange,
   onRefresh,
@@ -34,6 +34,8 @@ export function ArtifactView({
   readonly onParamsChange: (params: Record<string, ParamValue>) => void;
   readonly onRefresh: () => void;
 }) {
+  // A locale the components do not have (a host's mistake) is English.
+  const locale = normalizeLocale(given);
   const s = getStrings(locale);
   const hasParams = useMemo(() => paramsShown(spec).length > 0, [spec]);
   const blocks = Array.isArray(spec["blocks"]) ? spec["blocks"] : [];

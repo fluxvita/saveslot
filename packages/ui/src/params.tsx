@@ -16,6 +16,7 @@ import {
   formatTimeOnly,
   formatValue,
   getStrings,
+  normalizeLocale,
   presetLabels,
   type ViewerLocale,
 } from "./i18n.ts";
@@ -93,7 +94,7 @@ export function ParamsBar({
   spec,
   evaluation,
   chosen,
-  locale,
+  locale: given,
   onChange,
 }: {
   readonly spec: Record<string, unknown>;
@@ -103,6 +104,8 @@ export function ParamsBar({
   readonly locale: ViewerLocale;
   readonly onChange: (params: Record<string, ParamValue>) => void;
 }) {
+  // A locale the components do not have (a host's mistake) is English.
+  const locale = normalizeLocale(given);
   const s = getStrings(locale);
   const labels = presetLabels(locale);
   const paramEntries = useMemo(() => paramsShown(spec), [spec]);
@@ -296,7 +299,7 @@ export function Freshness({
   evaluation,
   unchangedAt,
   refreshing,
-  locale,
+  locale: given,
   onRefresh,
 }: {
   readonly evaluation: ArtifactEvaluation | null;
@@ -307,6 +310,8 @@ export function Freshness({
   readonly locale: ViewerLocale;
   readonly onRefresh: () => void;
 }) {
+  // A locale the components do not have (a host's mistake) is English.
+  const locale = normalizeLocale(given);
   const s = getStrings(locale);
   return (
     <div className="wv-freshness-row">
