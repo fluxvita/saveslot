@@ -9,14 +9,20 @@
 // and G). Value and interval are taken apart; a restatement with no value (`no_value`, `uncovered`) is
 // a statement of the value too, one that does not state B's; a `dropped` one states neither.
 // - owed: I's latest recognizable statement (of the value or of the interval) was cleared;
-// - inconsistent: no recognizable statement; a schema switch in the slot between E and G (a
-//   conversion may have changed the value); a cleared restatement after the earlier of the two
+// - inconsistent, judged only when not owed: no recognizable statement; a schema switch in the
+//   slot between E and G that converted I's field (its type, dimension, unit or precision), so the
+//   copy may hold the value as it was before; a cleared restatement after the earlier of the two
 //   latest statements, in an event whose `results/*/target` names B's row, which may be a later
 //   statement of I that can no longer be read ("unknowable"); or the latest does not state B;
 // - kept: otherwise (not reported).
 // Reads `log_content`, `block_deps` and `log_events` only: no planner, no replay, no row state.
-// Blocks a pending deletion lists count as present (`removed_by` empty). A few set queries and an
-// index in memory: linear in the proposal entries with one dep and the deletion events' blocks.
+// Blocks a pending deletion lists count as present (`removed_by` empty).
+//
+// Cost: nothing past one indexed probe when the log has no deletion event. Otherwise a few set
+// queries, each starting from `log_events` by type (indexed) and reaching the blocks by their
+// event (the primary key): the item events' proposal entries with one dep, the deletion and
+// cancellation events' restatements and result targets, the tombstones' targets and the schema
+// switches. Linear in those, never a scan of the whole content table.
 //
 // Not only old logs have candidates: this version's proposal entries whose value and ends come from
 // the proposal alone have one dep too; their original is I's own blocks, which this rule keeps.
@@ -82,8 +88,16 @@ const parse = (s: string | null): Body | undefined =>
 
 /** The entries carried-out deletions left behind, over the whole log, as of now. */
 export async function entriesLeftBehind(tx: ReadTx): Promise<LeftInEntries> {
+  const owed: LeftEntry[] = [];
+  const inconsistent: LeftEntry[] = [];
+  // No deletion ever: nothing was left behind.
+  const any = await tx.query(
+    `SELECT 1 FROM log_events
+     WHERE type IN ('deletion.confirmed', 'deletion.cancelled', 'deletion.executed') LIMIT 1`,
+  );
+  if (any.rows.length === 0) return { owed, inconsistent };
   // Candidates: present `proposed/<m>` blocks of item events with exactly one dep, with the dep's
-  // own `fields` and `span` blocks and the row of its event.
+  // own `fields` and `span` blocks, and the table and row of its event.
   const cands = (
     await tx.query<{
       seq: unknown;
@@ -94,6 +108,7 @@ export async function entriesLeftBehind(tx: ReadTx): Promise<LeftInEntries> {
       dep_event: unknown;
       dep_field: string;
       dep_k: unknown;
+      tbl: string | null;
       row: string | null;
       f_body: string | null;
       f_removed: unknown;
@@ -103,26 +118,24 @@ export async function entriesLeftBehind(tx: ReadTx): Promise<LeftInEntries> {
       s_there: boolean | null;
     }>(
       `SELECT c.seq, c.path, c.body, e.slot, t.body AS target, d.dep_event, d.dep_field, d.dep_k,
-              ee.target_row AS row,
+              ee.target_table AS tbl, ee.target_row AS row,
               f.body AS f_body, f.removed_by AS f_removed, (f.seq IS NOT NULL) AS f_there,
               s.body AS s_body, s.removed_by AS s_removed, (s.seq IS NOT NULL) AS s_there
-       FROM log_content c
-       JOIN log_events e ON e.seq = c.seq
-       LEFT JOIN log_content t ON t.seq = c.seq AND t.path = 'target'
+       FROM log_events e
+       JOIN log_content c ON c.seq = e.seq AND c.path LIKE 'proposed/%'
+       LEFT JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
        JOIN block_deps d ON d.seq = c.seq AND d.path = c.path
        LEFT JOIN log_events ee ON ee.seq = d.dep_event
        LEFT JOIN log_content f
          ON f.seq = d.dep_event AND f.path = 'fields/' || d.dep_field || '/' || d.dep_k
        LEFT JOIN log_content s
          ON s.seq = d.dep_event AND s.path = 'span/' || d.dep_field || '/' || d.dep_k
-       WHERE c.path ~ '^proposed/[0-9]+$' AND c.removed_by IS NULL AND c.body IS NOT NULL
-         AND e.type LIKE 'item.%'
+       WHERE e.type IN ('item.created', 'item.refreshed', 'item.merged')
+         AND c.path ~ '^proposed/[0-9]+$' AND c.removed_by IS NULL AND c.body IS NOT NULL
          AND (SELECT count(*) FROM block_deps x WHERE x.seq = c.seq AND x.path = c.path) = 1
        ORDER BY c.seq, c.path`,
     )
   ).rows;
-  const owed: LeftEntry[] = [];
-  const inconsistent: LeftEntry[] = [];
   if (cands.length === 0) return { owed, inconsistent };
 
   // The deletion and cancellation events: their restatements, the rows their results name.
@@ -133,7 +146,8 @@ export async function entriesLeftBehind(tx: ReadTx): Promise<LeftInEntries> {
       body: string | null;
       removed_by: unknown;
     }>(
-      `SELECT c.seq, e.slot, c.body, c.removed_by FROM log_content c JOIN log_events e ON e.seq = c.seq
+      `SELECT c.seq, e.slot, c.body, c.removed_by
+       FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path LIKE 'restated/%'
        WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled') AND c.path ~ '^restated/[0-9]+$'
        ORDER BY c.seq`,
     )
@@ -141,7 +155,8 @@ export async function entriesLeftBehind(tx: ReadTx): Promise<LeftInEntries> {
   const rowsNamed = new Map<number, Set<string>>();
   for (const r of (
     await tx.query<{ seq: unknown; body: string | null }>(
-      `SELECT c.seq, c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
+      `SELECT c.seq, c.body
+       FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path LIKE 'results/%'
        WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled')
          AND c.path ~ '^results/[0-9]+/target$' AND c.body IS NOT NULL`,
     )
@@ -173,23 +188,55 @@ export async function entriesLeftBehind(tx: ReadTx): Promise<LeftInEntries> {
       }
     }
   }
-  // Schema switches by slot, for the conversion guard.
-  const switches = new Map<string, number[]>();
+  // Schema switches by slot, each with the fields it converted (`table/field`): a change of type,
+  // dimension, unit or precision, read from its draft's `changes` (09 §5.5).
+  const converting = new Set([
+    "change_type",
+    "change_dimension",
+    "change_unit",
+    "change_precision",
+  ]);
+  const convertedBy = new Map<string, Set<string>>();
   for (const r of (
-    await tx.query<{ seq: unknown; slot: string | null }>(
-      "SELECT seq, slot FROM log_events WHERE type = 'schema.switched' ORDER BY seq",
+    await tx.query<{ target: string | null; changes: string | null }>(
+      `SELECT t.body AS target, ch.body AS changes
+       FROM log_events e
+       JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
+       JOIN log_content ch ON ch.seq = e.seq AND ch.path = 'changes'
+       WHERE e.type = 'schema.compiled'`,
     )
   ).rows) {
+    const draft = (parse(r.target) as { draft_id?: string } | undefined)?.draft_id;
+    if (draft === undefined || r.changes === null) continue;
+    const fields = new Set<string>();
+    for (const x of JSON.parse(r.changes) as {
+      target?: { table?: string; field?: string };
+      change?: string;
+    }[])
+      if (converting.has(x.change ?? "") && x.target?.field !== undefined)
+        fields.add(`${x.target.table ?? ""}/${x.target.field}`);
+    convertedBy.set(draft, fields);
+  }
+  const switches = new Map<string, { seq: number; fields: ReadonlySet<string> }[]>();
+  for (const r of (
+    await tx.query<{ seq: unknown; slot: string | null; target: string | null }>(
+      `SELECT e.seq, e.slot, t.body AS target
+       FROM log_events e LEFT JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
+       WHERE e.type = 'schema.switched' ORDER BY e.seq`,
+    )
+  ).rows) {
+    const draft = (parse(r.target) as { draft_id?: string } | undefined)?.draft_id;
     const xs = switches.get(r.slot ?? "") ?? [];
-    xs.push(n(r.seq));
+    xs.push({ seq: n(r.seq), fields: (draft && convertedBy.get(draft)) || new Set() });
     switches.set(r.slot ?? "", xs);
   }
   // The deletion each tombstone carried out, for attribution.
   const deletionAt = new Map<number, string>();
   for (const r of (
     await tx.query<{ seq: unknown; body: string | null }>(
-      `SELECT c.seq, c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
-       WHERE e.type = 'deletion.executed' AND c.path = 'target' AND c.body IS NOT NULL`,
+      `SELECT c.seq, c.body
+       FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
+       WHERE e.type = 'deletion.executed' AND c.body IS NOT NULL`,
     )
   ).rows) {
     const d = (JSON.parse(r.body as string) as { deletion?: string }).deletion;
@@ -204,10 +251,6 @@ export async function entriesLeftBehind(tx: ReadTx): Promise<LeftInEntries> {
     const item = c.target === null ? "" : ((JSON.parse(c.target) as { item?: string }).item ?? "");
     const entry = { seq: G as Seq, path: c.path, item };
     const b = JSON.parse(c.body) as Body;
-    if ((switches.get(c.slot ?? "") ?? []).some((x) => x > E && x < G)) {
-      inconsistent.push(entry);
-      continue;
-    }
     const ownF = c.f_there === true ? parse(c.f_body) : undefined;
     const ownS = c.s_there === true ? parse(c.s_body) : undefined;
     const isState = c.s_there === true || intervalOf(b) !== undefined;
@@ -247,6 +290,14 @@ export async function entriesLeftBehind(tx: ReadTx): Promise<LeftInEntries> {
       // Owed: attributed to the earliest clearing among I's own blocks that were a latest statement.
       const deletion = deletionAt.get(Math.min(...cleared.map((s) => s.removedBy as number)));
       owed.push({ ...entry, ...(deletion !== undefined ? { deletion } : {}) });
+      continue;
+    }
+    // A switch that converted I's field between E and G: the copy may hold the value unconverted.
+    const conv = `${c.tbl ?? ""}/${f}`;
+    if (
+      (switches.get(c.slot ?? "") ?? []).some((x) => x.seq > E && x.seq < G && x.fields.has(conv))
+    ) {
+      inconsistent.push(entry);
       continue;
     }
     // Unknowable: a cleared restatement after the earlier latest statement, of an event naming B's row.

@@ -53,20 +53,23 @@ export interface LogVerifyResult {
   /**
    * Entries deletions carried out before 0.5.0 left behind; not problems. Worked out by
    * `log.verify` (../delete/left-in-entries.ts `entriesLeftBehind`), not by the pure verifier.
+   * `failed`: they could not be worked out; the rest of the check stands.
    */
-  readonly left_in_entries: {
-    readonly owed: readonly {
-      readonly seq: Seq;
-      readonly path: string;
-      readonly item: string;
-      readonly deletion?: string;
-    }[];
-    readonly inconsistent: readonly {
-      readonly seq: Seq;
-      readonly path: string;
-      readonly item: string;
-    }[];
-  };
+  readonly left_in_entries:
+    | { readonly failed: true }
+    | {
+        readonly owed: readonly {
+          readonly seq: Seq;
+          readonly path: string;
+          readonly item: string;
+          readonly deletion?: string;
+        }[];
+        readonly inconsistent: readonly {
+          readonly seq: Seq;
+          readonly path: string;
+          readonly item: string;
+        }[];
+      };
 }
 
 /** What the pure verifier gives: the result without the entries left behind, which need the store. */

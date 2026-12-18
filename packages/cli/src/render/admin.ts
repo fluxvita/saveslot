@@ -109,6 +109,8 @@ export function logVerified(r: LogVerifyResult): Line[] {
   // Entries deletions carried out before 0.5.0 left behind: not problems (06 §4.8), listed by
   // position only, those to clear naming the deletion that cleared their original.
   const left = obj(x["left_in_entries"]);
+  if (left["failed"] === true)
+    out.push(t`  entries deletions carried out before 0.5.0 left behind: could not be worked out`);
   const owed = arr(left["owed"]).map(obj);
   const inconsistent = arr(left["inconsistent"]).map(obj);
   if (owed.length > 0 || inconsistent.length > 0) {

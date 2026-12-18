@@ -218,10 +218,12 @@ export interface LogVerifyResult {
    * was cleared; an upper bound on what a clearing release clears; `deletion` the one whose
    * execution cleared it) and `inconsistent` (reported, never cleared). Positions only.
    */
-  left_in_entries?: {
-    owed: Array<{ seq: number; path: string; item: string; deletion?: string }>;
-    inconsistent: Array<{ seq: number; path: string; item: string }>;
-  };
+  left_in_entries?:
+    | { failed: true }
+    | {
+        owed: Array<{ seq: number; path: string; item: string; deletion?: string }>;
+        inconsistent: Array<{ seq: number; path: string; item: string }>;
+      };
 }
 
 // ---------------------------------------------------------------------------------------------

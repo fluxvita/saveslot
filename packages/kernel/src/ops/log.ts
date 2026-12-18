@@ -20,8 +20,19 @@ import { begin } from "./management.ts";
 export async function logVerify(store: TenantStore, ctx: OpsContext): Promise<LogVerifyResult> {
   return store.read(async (tx) => {
     await begin(tx, ctx);
-    // Entries deletions carried out before 0.5.0 left behind: reported apart, not problems.
-    return { ...(await verifyLog(tx)), left_in_entries: await entriesLeftBehind(tx) };
+    const checked = await verifyLog(tx);
+    // Entries deletions carried out before 0.5.0 left behind: reported apart, not problems. Its
+    // failure fails this part only, not the check of the log (behind a savepoint, so that a failed
+    // statement does not end the transaction).
+    await tx.query("SAVEPOINT left_in_entries");
+    try {
+      const left = await entriesLeftBehind(tx);
+      await tx.query("RELEASE SAVEPOINT left_in_entries");
+      return { ...checked, left_in_entries: left };
+    } catch {
+      await tx.query("ROLLBACK TO SAVEPOINT left_in_entries");
+      return { ...checked, left_in_entries: { failed: true as const } };
+    }
   });
 }
 

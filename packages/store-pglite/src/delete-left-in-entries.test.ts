@@ -367,3 +367,27 @@ for (const earlier of [true, false])
     },
     T,
   );
+
+it("a failure working the entries out fails that part of log.verify only", async () => {
+  await createTenant(s.store, ctx());
+  // A proposal entry whose body cannot be read, and a tombstone, written straight into the log.
+  await s.store.write(async (tx: Any) => {
+    for (const [seq, type] of [
+      [9000, "deletion.executed"],
+      [9001, "item.refreshed"],
+    ] as const)
+      await tx.query(
+        "INSERT INTO log_events (seq, header, header_hash_text, type, actor, at, op, slot) VALUES ($1, '{}', 'x', $2, 'system', '2026-11-01T00:00:00.000Z', $1, 'sl')",
+        [seq, type],
+      );
+    await tx.query(
+      "INSERT INTO log_content (seq, path, body, checksum_text) VALUES (9001, 'proposed/0', '{', 'x')",
+    );
+    await tx.query(
+      "INSERT INTO block_deps (seq, path, n, dep_event, dep_field, dep_k, dep_kind) VALUES (9001, 'proposed/0', 0, 1, 'f1', 0, 'deps')",
+    );
+  });
+  const r = await logVerify(s.store, ctx());
+  expect(r.left_in_entries).toEqual({ failed: true });
+  expect(typeof r.removed).toBe("number");
+});
