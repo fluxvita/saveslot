@@ -7,7 +7,7 @@
 > 3. **撤回的保持生效与保持已被取代**：`effectiveSince`、条件 ② 都按日志逐项算。条件 ② 的关闭在撤回时记下成员（`kept_superseded/<k>` 加可选键 `candidates`），之后的重放照记录读，不重算。候选所在的事项被宽限期内的写入关闭的（接替事项），不记，从事项事件读。
 > 4. **计划中这项删除自己算不算「整个单元改过」**：照 09 §3.5 规则 1 的全文（选项 ②），按事件顺序算到不动点。
 >
-> 改规格（07-scope-v1 §3、§7；03-deletion「撤回与宽限期」「重放规则」；08-open-questions；09-references「冲突判据」L 的区间；09-event-format §1.7、§5.9；04-contract-types 撤回的回执），改参考实现与内核。**改事件格式**：`deletion.cancelled` 的 `kept_superseded/<k>` 加可选键 `candidates`，用到它的事件 `v` 加一，归事件格式版本 4（09 §1.6、§1.7），不进 `release/0.5`。**抬高租户存储格式**：第一次写出这种事件的那一版抬高（那一版若已有一次抬高就并进去），只给已升级的租户写（规则 3）。不改 K1–K14。写入路径的放开不在这里（#1105）。
+> 改规格（07-scope-v1 §3、§7；03-deletion「撤回与宽限期」「重放规则」；08-open-questions；09-references「冲突判据」L 的区间；09-event-format §1.7、§5.9；04-contract-types 撤回的回执），改参考实现与内核。**改事件格式**：`deletion.cancelled` 的 `kept_superseded/<k>` 加可选键 `candidates`，用到它的事件 `v` 加一，归它首次写出那一版的事件格式版本（09 §1.6、§1.7；版本 3 之后的下一个，不进 `release/0.5`）。**抬高租户存储格式**：第一次写出这种事件的那一版抬高（那一版若已有一次抬高就并进去），只给已升级的租户写（规则 3）。不改 K1–K14。写入路径的放开不在这里（#1105）。
 
 ## 要解决什么
 
@@ -155,11 +155,11 @@ B3 就是规格「不论去掉它的是不是这一项删除」那半句。有�
 
 - 照 09 §1.6，`kept_superseded` 不为空的 `deletion.cancelled` 写 `v` = 2，它的每一条 `kept_superseded/<k>` 都带非空的 `candidates`；`kept_superseded` 为空的照旧写 `v` = 1，旧事件的字节不变。
 - `v` = 1 里 `candidates` 不合法（严格解析）。`v` = 1 里不为空、不带 `candidates` 的 `kept_superseded` 按格式合法，但没有一个发布的内核写过（这一版之前 `kept_*` 恒为空）；重放遇到它，把那个事项的全部成员当作保持关闭（只可能来自手工构造的日志）。
-- （`deletion.cancelled`，2）归事件格式版本 4（09 §1.7；版本 3 是 0.5.0 的），不进 `release/0.5`。导出含这种事件的存储时，清单写 `event_format` 4；0.4、0.5 导入时按 `unsupported_format` 拒。
+- （`deletion.cancelled`，2）归它首次写出那一版的事件格式版本（09 §1.7；版本 3 是 0.5.0 的，所以至少是 4；先发布的别的新形状占了 4 的话就是之后的号），不进 `release/0.5`。导出含这种事件的存储时，清单写那个版本号；0.4、0.5 导入时按 `unsupported_format` 拒。
 - **只靠 `v` 挡不住上一个版本**：打开存储不重放日志，0.5.x 照样能打开、照样服务读，到 `verify --replay`、导入才停下；它导出这样的存储，清单只按自己认识的类型算出 ≤ 3，新版本又把文件当作自相矛盾拒掉。所以照整个 slot 删除那份决定的做法（`delete-a-slot-with-its-records.md`）：**第一次写出（`deletion.cancelled`，2）的那一版抬高租户存储格式**（那一版若已有一次抬高就并进去，不另占号），只给存储已升级到这个格式的租户写这种事件；没升级的租户上，会写出它的撤回按下面的拒绝处理。读与写在同一版，不用分两版发布。发布说明写明：升级之后退回上一个版本，只能恢复升级前的备份。
 - 撤回回执 `cancelled.kept_superseded` 每一条带上 `candidates`。
 
-**一个事项一部分成员保持关闭、其余恢复**（推理）：这个事项同时在 `restored_items` 和 `kept_superseded` 里，恢复出来的事项要把保持关闭的候选显示为已去掉。今天 `dropped_candidates` 只随 `entries_deleted` 出现，`entries_restored` 的刷新表达不了。这一版对这种形状整次拒绝撤回：报 `not_in_this_version`（`reason` 为 `not_implemented`），`kind` 为 `cancellation_keeps_part_of_item`，07-scope-v1 §7 的拒绝列表加这一条。拒绝的只有一种形状：被撤回的删除取代了一个事项、去掉了它的全部成员，撤回时其中一部分保持关闭、其余放回（R4-4，跑过）。它在计划时就能从给出 `restored_items` 的同一次重放看出来；拒绝之外的撤回都满足「撤回还原」。今天走不到：这类撤回现在整次按 `ops_after_deletion` 拒，新的拒绝更窄。**被拒的后果**：这项删除撤不回，到期照样执行。**刷新原因为什么推后**：这次已经开了事件格式版本 4，加一种原因放进去并不多花一个版本；推后是因为它还要定恢复出来的事项怎么展示只放回一部分的成员、`resolve` 怎么对待它，参考实现也要先有事项身份（规则 4 的后续）才能对拍。等那一步一起做。
+**一个事项一部分成员保持关闭、其余恢复**（推理）：这个事项同时在 `restored_items` 和 `kept_superseded` 里，恢复出来的事项要把保持关闭的候选显示为已去掉。今天 `dropped_candidates` 只随 `entries_deleted` 出现，`entries_restored` 的刷新表达不了。这一版对这种形状整次拒绝撤回：报 `not_in_this_version`（`reason` 为 `not_implemented`），`kind` 为 `cancellation_keeps_part_of_item`，07-scope-v1 §7 的拒绝列表加这一条。拒绝的只有一种形状：被撤回的删除取代了一个事项、去掉了它的全部成员，撤回时其中一部分保持关闭、其余放回（R4-4，跑过）。它在计划时就能从给出 `restored_items` 的同一次重放看出来；拒绝之外的撤回都满足「撤回还原」。今天走不到：这类撤回现在整次按 `ops_after_deletion` 拒，新的拒绝更窄。**被拒的后果**：这项删除撤不回，到期照样执行。**刷新原因为什么推后**：这次已经开了一个新的事件格式版本，加一种原因放进去并不多花一个版本；推后是因为它还要定恢复出来的事项怎么展示只放回一部分的成员、`resolve` 怎么对待它，参考实现也要先有事项身份（规则 4 的后续）才能对拍。等那一步一起做。
 
 内核的缺口：`rowInputs` 只读 `keptEffective`，`keptSuperseded` 已能解码（`write/record.ts`）但没人读。要读 `candidates`，作为已关闭传进重放；字段组的候选在每个字段下都算。
 
@@ -284,8 +284,8 @@ B3 就是规格「不论去掉它的是不是这一项删除」那半句。有�
 - **09-event-format**：
   - §5.9 `deletion.cancelled`：`kept_superseded/<k>` 加可选键 `candidates`（保持关闭的候选下标）；之后的删除读它，列出的候选保持关闭（规则 3）。接替事项被宽限期写入关闭的不记（规则 4）。
   - §5.9 同时写明 `v` = 1 与 `v` = 2 里 `candidates` 的读法与约束（规则 3）。
-  - §1.7：事件格式版本 4 加上（`deletion.cancelled`，`v` = 2），`kept_superseded` 不为空时写。
-  - §8 导出清单：含这种事件的存储导出时 `event_format` 为 4。
+  - §1.7：它首次写出那一版的事件格式版本加上（`deletion.cancelled`，`v` = 2），`kept_superseded` 不为空时写。
+  - §8 导出清单：含这种事件的存储导出时，`event_format` 为上面那个版本号。
 - **02-architecture §8**：第一次写出它的那一版的升级步骤里加上存储格式的抬高（并进那一版唯一的一次），只给已升级的租户写；发布说明写明退回只能恢复升级前的备份。
 - **04-contract-types**：撤回回执 `cancelled.kept_superseded` 每一条加 `candidates`。
 - **07-scope-v1 §7**：撤回拒绝的 `kind` 加 `cancellation_keeps_part_of_item`（规则 3）。
