@@ -627,7 +627,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 | `rate_limited` | 多久后重试 |
 | `not_in_this_version` | "这个版本不支持 …"（例：HTTP 上 `mode: "job"`，MCP 没有这个参数），有替代做法时写出（"请拆成多批提交"）；`table_written`："budgets 已有写入，改时间类型只在从未写入的表上支持"；写入因带 `deletions` 被拒（它所见的版本早于列了这一行的删除事件）：列出这些删除，说重新读这一行、用读到的 `ver` 再写，并说撤回一项仍在宽限期内的删除会带回它去掉的内容、只在用户要求时做 |
 | `unavailable` | 按 `reason`：`busy` → "saveslot 正忙，N 秒后重试"；`restoring` → "数据正在恢复，暂时不能访问"；`reconciling` → "正在做一致性检查，写入暂时排队，稍后重试"；`starting` → "saveslot 正在启动"；`importing` → "数据正在导入，暂时不能访问"；`stopping` → "saveslot 正在停止，N 秒后重试"；`outdated` → "这台 saveslot 服务器比数据的存储格式旧，正在被换下，N 秒后重试"；`linked_unreachable` → "外部只读表的提供方暂时连不上，N 秒后重试"；`linked_not_configured` → "这个 saveslot 没有配置这里要用的外部只读表提供方，这张外部只读表在这里加不了也读不了"（一个都没配、已登记的表的提供方不再配置，两种都成立），写明重试没有用、要运行这个 saveslot 的人去配置（提供方名字写错是 `validation_failed` `link_provider_unknown`）；`linked_unsupported` → "外部只读表的提供方不支持这次调用"，写明重试没有用、要运行这个 saveslot 的人去升级。带 `retry_after` 时给出秒数，不带时写"稍后重试"，不重试的那两种除外 |
-| `internal` | "saveslot 内部出错（编号 …），这次调用是否生效不确定；先读一下相关的状态，再决定要不要重发" |
+| `internal` | 按 `reason`：`not_applied` → "saveslot 内部出错（编号 …），这次调用什么都没改；重发可能遇到同样的错误，再出错就告诉用户，附上编号"；不带 reason → "saveslot 内部出错（编号 …），这次调用是否生效不确定；先读一下相关的状态，再决定要不要重发" |
 | `referenced`、`lease_expired`（后续） | 列出引用方与可改用的做法；按 `reason` 说明租约为什么失效 |
 
 ## 8. 注解

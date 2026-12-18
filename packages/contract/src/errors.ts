@@ -54,7 +54,9 @@ export const OUTER_ERROR_REASONS = {
     "linked_unreachable",
     "linked_unsupported",
   ],
-  internal: [],
+  // An internal error of a call that certainly changed nothing (section 16): its tenant store
+  // committed no write for it, and none is in doubt. Without it, whether it took effect is unknown.
+  internal: ["not_applied"],
   import_rejected: [
     "unsupported_format",
     "not_from_start",
