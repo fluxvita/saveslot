@@ -15,6 +15,7 @@ import {
   during as contractDuring,
   duringBack,
   MAX_JSON_DEPTH,
+  NOT_IN_THIS_VERSION,
   nestsDeeperThan,
   refuseLevel,
   SOURCE_KINDS,
@@ -1141,11 +1142,19 @@ export interface ToolsWhere {
 }
 
 /** The tools listed to `principal`. */
+/** The tools this version does not offer (the contract package's), for the server's callers. */
+export { NOT_IN_THIS_VERSION };
+
 export function toolsFor(
   principal: Principal,
   where: ToolsWhere = { linked: false },
 ): readonly Tool[] {
-  return TOOLS.filter((t) => mayCall(principal, t) && (t.onlyWhere === undefined || where.linked));
+  return TOOLS.filter(
+    (t) =>
+      !NOT_IN_THIS_VERSION.has(t.name) &&
+      mayCall(principal, t) &&
+      (t.onlyWhere === undefined || where.linked),
+  );
 }
 
 /**

@@ -958,6 +958,8 @@ describe("HTTP's own", () => {
       ["GET", "/v1/jobs"],
       ["GET", "/v1/jobs/jb_1"],
       ["POST", "/v1/log/reconcile"],
+      // Written, not offered in this version (04-contract `lookup`).
+      ["POST", "/v1/lookup"],
     ];
     for (const [method, path] of later) {
       const r = await http({

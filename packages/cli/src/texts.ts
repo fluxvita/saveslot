@@ -110,8 +110,6 @@ export const TEXTS = {
       "        not covered: changing someone else's value to another; a connection's own privacy deletion (do not give it saveslot.delete)",
       "        --schema-changes user-confirms: a schema change awaiting confirmation that takes something away or changes it (dropping a table or a field, changing a field's type, a derived rule losing an output column; written or not) waits for the user's own confirmation, whoever proposed it",
       "        not covered: changes that only add; changes that take effect without confirmation (--allow, --deny); an Agent that can run this command line can confirm as the user",
-      "  record lookup <about> [--period <period>] [--group-by day|week|month|year] [--rows <n>]",
-      "        a few of the user's words, or slot.table; the summary, the latest rows and the SQL it ran",
       "  record read <table> [--where 'field<op>value']… [--where-json <json>] [--order f[:desc]] [--fields a,b]",
       "        quote a condition with < or > in it, or the shell takes it as a redirection",
       "  record sql '<SELECT …>' [--param <value>]… [--max-rows <n>] [--at <moment>]",

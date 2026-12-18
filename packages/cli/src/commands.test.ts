@@ -13,6 +13,7 @@ import {
   ALL_TOOLS,
   commandHelp,
   commandOf,
+  NOT_IN_THIS_VERSION,
   renderAgentRules,
   TOOL_NAMES,
 } from "@fluxvita/saveslot-client";
@@ -107,13 +108,18 @@ describe("the commands and the MCP tools, one to one (06 §4)", () => {
   const withTool = [...CURRENT_OPTIONS.keys()].filter((c) => !NO_TOOL.has(c) && c !== "pending");
 
   it("every tool has its command, and every command not listed has its tool", () => {
+    // The tools of this version: one it does not offer has no command registered either.
+    const offered = [...ALL_TOOLS];
     const commands = new Set(CURRENT_OPTIONS.keys());
-    for (const tool of TOOL_NAMES) {
+    for (const tool of offered) {
       expect(commands, tool).toContain(commandOf(tool).slice("saveslot ".length));
     }
-    const tools = new Set<string>(TOOL_NAMES.map((t) => commandOf(t).slice("saveslot ".length)));
+    for (const tool of NOT_IN_THIS_VERSION) {
+      expect(commands, tool).not.toContain(commandOf(tool).slice("saveslot ".length));
+    }
+    const tools = new Set<string>(offered.map((t) => commandOf(t).slice("saveslot ".length)));
     for (const c of withTool) expect(tools, c).toContain(c);
-    expect(withTool).toHaveLength(TOOL_NAMES.length);
+    expect(withTool).toHaveLength(offered.length);
   });
 
   it("the ones with none are of the list, and have no tool", () => {

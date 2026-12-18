@@ -33,6 +33,7 @@ import {
   ITEM_STATUSES,
   ITEM_TYPES,
   JsonText,
+  NOT_IN_THIS_VERSION,
   type PendingDetailResult,
   PROFILE_NAME,
   profileServer,
@@ -2854,29 +2855,34 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
       detailNotYet,
     ),
   ],
-  [
-    "record lookup",
-    command(["period", "group-by", "rows"], async (o, client) => {
-      // The words as given, several arguments as one (`saveslot record lookup food spending`).
-      const about = o.args.join(" ").trim();
-      if (about === "") throw new UsageError(TEXTS.lookupMissing);
-      if (o.limit !== undefined || o.cursor !== undefined)
-        throw new UsageError(TEXTS.lookupNoLimit);
-      const rows = ownString(o, "rows");
-      if (rows !== undefined && !(/^(0|[1-9][0-9]?)$/.test(rows) && Number(rows) <= 50))
-        throw new UsageError(TEXTS.lookupRowsInvalid);
-      const period = ownString(o, "period");
-      const groupBy = ownString(o, "group-by");
-      const r = await (await client()).lookup({
-        about,
-        ...(period !== undefined ? { period } : {}),
-        ...(groupBy !== undefined ? { group_by: groupBy as never } : {}),
-        ...(rows !== undefined ? { rows: Number(rows) } : {}),
-      });
-      // ambiguous and no_match are answers, exit code 0 (06 §4.4).
-      return { json: r, lines: lookupResult(r) };
-    }),
-  ],
+  // `record lookup`: not registered while its tool is not in this version (NOT_IN_THIS_VERSION).
+  ...(NOT_IN_THIS_VERSION.has("record_lookup")
+    ? []
+    : [
+        [
+          "record lookup",
+          command(["period", "group-by", "rows"], async (o, client) => {
+            // The words as given, several arguments as one (`saveslot record lookup food spending`).
+            const about = o.args.join(" ").trim();
+            if (about === "") throw new UsageError(TEXTS.lookupMissing);
+            if (o.limit !== undefined || o.cursor !== undefined)
+              throw new UsageError(TEXTS.lookupNoLimit);
+            const rows = ownString(o, "rows");
+            if (rows !== undefined && !(/^(0|[1-9][0-9]?)$/.test(rows) && Number(rows) <= 50))
+              throw new UsageError(TEXTS.lookupRowsInvalid);
+            const period = ownString(o, "period");
+            const groupBy = ownString(o, "group-by");
+            const r = await (await client()).lookup({
+              about,
+              ...(period !== undefined ? { period } : {}),
+              ...(groupBy !== undefined ? { group_by: groupBy as never } : {}),
+              ...(rows !== undefined ? { rows: Number(rows) } : {}),
+            });
+            // ambiguous and no_match are answers, exit code 0 (06 §4.4).
+            return { json: r, lines: lookupResult(r) };
+          }),
+        ] as const,
+      ]),
   [
     "record sql",
     command(["param", "max-rows", "at"], async (o, client) => {

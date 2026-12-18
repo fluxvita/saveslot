@@ -21,7 +21,7 @@ There are six read operations:
 | `catalog` | Which slots, tables and fields there are, and what the units are |
 | `query` | The rows of a table that match a condition |
 | `sql` | Complex queries such as joins and aggregations |
-| `lookup` | A question in the user's own words: finds the table and gives the summary, the latest rows and the SQL it ran (from 0.5.0) |
+| `lookup` | A question in the user's own words: finds the table and gives the summary, the latest rows and the SQL it ran (written; not offered yet) |
 | `history` | How a row became what it is now; what it was at some moment in the past |
 | `sources` | What the original words were; what data they produced |
 
@@ -117,6 +117,8 @@ Three reasons:
 Reads do not have these problems: a read does not change state, and only needs to be safe and deterministic.
 
 ### The answer in one call: `lookup`
+
+`lookup` is not offered yet: it waits for a stronger matching of the user's words. Until then, read with the catalog, `query` and `sql`. What follows describes it as it is written.
 
 Most of the time an agent wants the answer to a question such as "how much did I spend on food this month" or "how have I been sleeping lately". Going through the catalog, a query and SQL takes several calls, and is easy to get wrong. `lookup` makes it one call: the agent puts a few of the user's words in `about` and the period in `period` (fixed forms such as `this month`, `last 14 days`, `2026-11`, read in the user's time zone), and saveslot finds one table and gives the count and the sum, average, minimum and maximum of its numeric fields, optionally grouped by day, week, month or year, with the latest few rows.
 

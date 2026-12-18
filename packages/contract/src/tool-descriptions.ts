@@ -150,7 +150,7 @@ export const TOOL_DESCRIPTIONS = {
       { when: "fields and units", use: [ref("slot_describe")] },
       {
         when: "data",
-        use: [ref("record_lookup"), ", ", ref("record_read"), ", ", ref("record_sql")],
+        use: [ref("record_read"), ", ", ref("record_sql")],
       },
     ],
     effect: "read",
