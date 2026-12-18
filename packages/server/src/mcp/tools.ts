@@ -267,10 +267,11 @@ const fold = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
  */
 function recordPoint(v: unknown, withRead: boolean): unknown {
   if (typeof v !== "string") return v;
-  const n = /^#?(0|[1-9][0-9]{0,15})$/.exec(v.trim());
+  const s = v.trim();
+  const n = /^#?(0|[1-9][0-9]{0,15})$/.exec(s);
   if (n !== null) return Number(n[1]);
-  if (withRead && v.startsWith("read:")) return { read: v.slice("read:".length) };
-  if (withRead && v.startsWith("task:")) return { task: v.slice("task:".length) };
+  if (withRead && s.startsWith("read:")) return { read: s.slice("read:".length) };
+  if (withRead && s.startsWith("task:")) return { task: s.slice("task:".length) };
   return v;
 }
 

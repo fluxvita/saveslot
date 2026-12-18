@@ -1576,7 +1576,8 @@ function history(r: R, now: Date): Line[] {
     const at = obj(r["as_of"]);
     const rows = arr(r["rows"]);
     return [
-      t`As of ${op(at["seq"])} (${inZone(at["recorded_at"], r["timezone"])}) · schema v${count(r["sv"])}`,
+      // Before the first operation (`seq` 0) there is no moment to give (04-contract `as_of`).
+      t`As of ${op(at["seq"])}${at["recorded_at"] !== undefined ? t` (${inZone(at["recorded_at"], r["timezone"])})` : []} · schema v${count(r["sv"])}`,
       ...(rows.length > 0
         ? [...columnsOf(rows), ...rowsOf(rows, true)]
         : r["partially_deleted"] === true
