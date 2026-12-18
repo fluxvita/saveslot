@@ -342,6 +342,31 @@ describe("history (06 §4.7)", () => {
     ]);
   });
 
+  it("dropped, fields dropped since, and a stretch of history a deletion erased: each said, as on MCP", () => {
+    const [first, ...rest] = TIMELINE.entries;
+    const timeline = {
+      ...TIMELINE,
+      partially_deleted: true,
+      entries: [
+        {
+          ...first,
+          dropped_fields: true,
+          fields: { amount: { result: "dropped", after: { value: "54", unit: "CNY" } } },
+        },
+        ...rest,
+      ],
+    };
+    expect(
+      render(timelineResult(timeline as never), terminal)
+        .split("\n")
+        .slice(0, 3),
+    ).toEqual([
+      "ledger.expenses r_4KWKRM296X61WJ89DY5XJNVA4P · current ver=v12.0 · 2 changes",
+      "A deletion erased part of this record's history: the changes right after it do not show the value before.",
+      "#12 2026-11-10 14:00 correct  「MacBook · Codex」  amount 54 「CNY」 (no longer in effect after a deletion); also wrote fields dropped since (history as-of at #12 shows them)",
+    ]);
+  });
+
   it("the premises an entry declared, under it; a restatement and a clearing said for what they are", () => {
     const actor = { kind: "user", id: "u_1", name: "me" };
     const entry = (seq: number, fields: object, premises: unknown[]) => ({

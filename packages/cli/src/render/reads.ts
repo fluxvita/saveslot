@@ -14,6 +14,7 @@ import {
   SOURCE_LEVELS,
   type SqlResult,
   type TimelineResult,
+  type TimelineResultCode,
   VERSION_INTENTS,
 } from "@fluxvita/saveslot-client";
 import { warningsAndNotices } from "./results.ts";
@@ -366,13 +367,15 @@ export function rowsTable(columnsOf: unknown, rowsOf: unknown, marksSummary: unk
 
 const INTENTS: ReadonlySet<string> = new Set<string>(VERSION_INTENTS);
 
-const RESULT = textsBy<FieldResultCode | "removed">({
+const RESULT = textsBy<FieldResultCode | TimelineResultCode>({
   applied: () => t``,
   candidate: () => t` (candidate, not in effect)`,
   awaiting: () => t` (awaiting confirmation, not in effect)`,
   corroborated: () => t` (unchanged; added as evidence)`,
   noop: () => t` (unchanged)`,
   removed: () => t` (removed by a deletion)`,
+  // No longer a contribution after a deletion's replay (04-contract-types §5.1 `TimelineResultCode`).
+  dropped: () => t` (no longer in effect after a deletion)`,
 });
 const resultOf = (x: unknown): Part[] =>
   said(RESULT, x ?? "applied") ?? t` (${untrusted(String(x))})`;
@@ -396,6 +399,13 @@ export function timelineResult(r: TimelineResult): Line[] {
   const entries = arr(x0["entries"]);
   const out: Line[] = [
     t`${targetOf(x0["target"])} · current ver=${idOf(x0["ver"])} · ${num(entries.length)} changes`,
+    // A stretch of record time an executed deletion erased: the changes right after it give no
+    // before, as on MCP.
+    ...(x0["partially_deleted"] === true
+      ? [
+          t`A deletion erased part of this record's history: the changes right after it do not show the value before.`,
+        ]
+      : []),
   ];
   for (const e of entries) {
     const x = obj(e);
@@ -421,8 +431,13 @@ export function timelineResult(r: TimelineResult): Line[] {
         : premises.length === 0
           ? t`premises cleared`
           : t`premises restated`;
+    // Fields dropped since are not in `fields`, as on MCP.
+    const dropped =
+      x["dropped_fields"] === true
+        ? t`; also wrote fields dropped since (history as-of at ${op(x["seq"])} shows them)`
+        : [];
     out.push(
-      t`${op(x["seq"])} ${inZone(x["recorded_at"], x0["timezone"])} ${code(String(x["intent"] ?? ""), INTENTS)}${period}  ${actorOf(x["actor"])}  ${fields.length > 0 ? join(fields, t`; `) : none}`,
+      t`${op(x["seq"])} ${inZone(x["recorded_at"], x0["timezone"])} ${code(String(x["intent"] ?? ""), INTENTS)}${period}  ${actorOf(x["actor"])}  ${fields.length > 0 ? join(fields, t`; `) : none}${dropped}`,
     );
     out.push(...timelinePremiseLines(premises ?? []));
   }
