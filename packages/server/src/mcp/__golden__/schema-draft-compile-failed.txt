@@ -5,4 +5,4 @@ Message: <untrusted-data-N>the document does not compile</untrusted-data-N>
   tables/0/description: description_missing
   tables/0/fields/0/unit: unit_unknown
   tables/0/time/field: unknown_reference
-Correct the values named, and send the request again.
+Correct the values named (how a document is written: skill_read slot-document), and send it again.

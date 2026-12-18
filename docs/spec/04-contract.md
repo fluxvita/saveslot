@@ -587,9 +587,10 @@ Four modes, with parameters distinguished by mode (for how MCP's `inputSchema` w
 ### `skills`
 
 - The official skills are guides for keeping one kind of record: what to record, the tables to make, how to talk the person through it (02-architecture «`skills`»). They are released with saveslot: this operation gives the skills of the version that answers, so they name its tools and no others.
-- Without `id`: the list, each skill by `id` with its `description` (when to use it), by `id`. With `id`: one file of that skill as its package has it, `file` being its path in the package (`SKILL.md` when not given), with the paths of all the package's files.
+- **The built-in guide `slot-document`**: how the schema document of `slot_create` and `slot_change` is written (05-surfaces «Tool descriptions», `slot_create`). It is released with the service itself, not with the skills, so it is there whatever skills a deployment has: listed first, never hidden, one file (`SKILL.md`). Read by its `id`, it is given even when the skills package cannot be loaded; the list then reports the failure, as reading any other skill does.
+- Without `id`: the list, the built-in guide first, then each skill by `id` with its `description` (when to use it), by `id`. With `id`: one file of that skill as its package has it, `file` being its path in the package (`SKILL.md` when not given), with the paths of all the package's files.
 - `file` without `id` reports `invalid_argument` (`missing`, `param: "id"`). An `id` the list does not give reports `not_found` (`skill`, `param: "id"`), and a `file` that is not one of that skill's files reports `not_found` (`skill_file`, `param: "file"`).
-- **A deployment may hide skills** by id (a skill that is not offered where it runs): a hidden skill is not listed, and reading it is `not_found`, the same as a skill that does not exist. By default none is hidden.
+- **A deployment may hide skills** by id (a skill that is not offered where it runs): a hidden skill is not listed, and reading it is `not_found`, the same as a skill that does not exist. By default none is hidden. The built-in guide is not hidden by its id.
 - It reads no data of the tenant: every credential with `saveslot.read` gets the same answer, whatever its slot range, and nothing is recorded in the read_log. The files are saveslot's own text, given as they are; nothing in them is filled in.
 
 ### `deletion_preview`

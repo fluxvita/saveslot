@@ -4449,6 +4449,10 @@ function ownNext(error: R): Part[] | undefined {
   }
   if (c === "insufficient_scope" && isObj(error["in_person"]))
     return inPersonNext(error["in_person"]);
+  // A schema document refused: how one is written is the built-in guide, read on demand (05 §9).
+  if (c === "validation_failed" && reason === "schema") {
+    return t`Correct the values named (how a document is written: skill_read slot-document), and send it again.`;
+  }
   // A write whose version seen is before deletions that changed its row (04-contract-types
   // `not_in_this_version` `deletions`): which, as HTTP names them, and how to go on.
   if (c === "not_in_this_version" && reason === "not_implemented") {
