@@ -1,0 +1,86 @@
+{
+  "storage_format": 7,
+  "table_formats": {
+    "control": 5,
+    "oauth": 5,
+    "accounts": 1,
+    "external": 3,
+    "web": 1
+  },
+  "tenants": [
+    {
+      "name": "sample_one",
+      "tenant": "tn_QNNQ7FPA4HDM4FNTDGZ8HSFGAD",
+      "database": "tn_qnnq7fpa4hdm4fntdgz8hsfgad",
+      "session": "sls_85FR4LCYtHFMrgwAoIF_c1vJEzSV0-XkdC-D97-RNNM",
+      "expected": {
+        "storage_format": 7,
+        "log_end": 69,
+        "expenses": {
+          "snack": {
+            "date": "2026-11-04",
+            "amount": 9
+          },
+          "lunch": {
+            "date": "2026-11-02",
+            "amount": 54
+          },
+          "taxi": {
+            "date": "2026-11-02",
+            "amount": 32
+          }
+        },
+        "budget": {
+          "2026-10-05": 5000,
+          "2026-11-15": 4000
+        },
+        "rides": {
+          "k-1": 12,
+          "k-2": 21
+        },
+        "open_items": {
+          "conflict": 1,
+          "awaiting_confirmation": 1
+        },
+        "reads_at_least": 11
+      }
+    },
+    {
+      "name": "sample_two",
+      "tenant": "tn_67S429Y56AFNRVDQNEP4JK7ZAY",
+      "database": "tn_67s429y56afnrvdqnep4jk7zay",
+      "session": "sls_dQSvFvxKoDpHiAShjbBmQGUYs22mcuxabsTgpxxLKsc",
+      "expected": {
+        "storage_format": 7,
+        "log_end": 69,
+        "expenses": {
+          "snack": {
+            "date": "2026-11-04",
+            "amount": 9
+          },
+          "taxi": {
+            "date": "2026-11-02",
+            "amount": 32
+          },
+          "lunch": {
+            "date": "2026-11-02",
+            "amount": 54
+          }
+        },
+        "budget": {
+          "2026-10-05": 5000,
+          "2026-11-15": 4000
+        },
+        "rides": {
+          "k-1": 12,
+          "k-2": 21
+        },
+        "open_items": {
+          "conflict": 1,
+          "awaiting_confirmation": 1
+        },
+        "reads_at_least": 11
+      }
+    }
+  ]
+}
