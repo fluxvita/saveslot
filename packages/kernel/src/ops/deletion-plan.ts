@@ -558,6 +558,7 @@ async function removalEntriesResting(
     op: unknown;
     /** The item's origin event and its type, from the `item.created` that opened it. */
     origin: { event: unknown; type: unknown } | string | null;
+    dep_count: unknown;
     by_deletion: boolean;
   }>(
     `SELECT c.seq, c.path, c.body, e.op,
@@ -566,7 +567,8 @@ async function removalEntriesResting(
        (SELECT json_build_object('event', o.target_event, 'type', oc.body::jsonb ->> 'type')
         FROM log_events o JOIN log_content oc ON oc.seq = o.seq AND oc.path = 'target'
         WHERE o.type = 'item.created'
-          AND (oc.body::jsonb ->> 'item') = (t.body::jsonb ->> 'item') LIMIT 1) AS origin
+          AND (oc.body::jsonb ->> 'item') = (t.body::jsonb ->> 'item') LIMIT 1) AS origin,
+       (SELECT count(*) FROM block_deps d WHERE d.seq = c.seq AND d.path = c.path) AS dep_count
      FROM log_content c JOIN log_events e ON e.seq = c.seq
        JOIN log_content t ON t.seq = c.seq AND t.path = 'target'
      WHERE c.body IS NOT NULL AND c.removed_by IS NULL
@@ -631,6 +633,9 @@ async function removalEntriesResting(
       if (from.some(away)) out.push({ seq: Number(x.seq) as Seq, path: x.path });
       continue;
     }
+    // An undo's or a revoke's entry written before 0.5.1 named its stretch's writer alone: one
+    // with more deps is this version's, and names its ends already (#1129).
+    if (x.path !== "scope_valid" && Number(x.dep_count) !== 1) continue;
     const sourcesOn = (state: RowState): { event: number; target: string; k: number }[] => {
       if (x.path === "scope_valid") {
         if (o.kind !== "undo" || o.revert.before === undefined) return [];

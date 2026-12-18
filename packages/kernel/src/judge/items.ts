@@ -332,6 +332,10 @@ export function candidateImpact(
  * givers already name what is there (the stretch follows what has a value). The same on the write
  * side and in a deletion's compatibility with logs written before 0.5.1 (§3.5), where the entries
  * named the givers only.
+ *
+ * It rests on an item's proposal having one item on each field (a write gives a field one item per
+ * op, and an awaiting item is one op's): `proposal` is that one, and its interval is the whole
+ * area the entry's stretch is taken within.
  */
 export function proposalEndSources(
   state: RowState,

@@ -429,3 +429,75 @@ it(
   },
   T,
 );
+
+for (const old of [false, true])
+  it(
+    `a write after the proposal, whose own start an entry ends on, deleted, ${old ? "earlier" : "this"} version: none of its dates is left`,
+    async () => {
+      // A from 09-01; B, having seen A, from 10-01; D, having seen B, on [09-20, 10-10): it awaits.
+      // E, having seen B but not D, on [10-05, 10-20): in effect, and D's item, refreshed, lists
+      // E's stretch [10-05, 10-10), from E's own start to D's edge. That start comes from E, as the
+      // entry's givers name it: not from D.
+      const a = await w(
+        A,
+        [{ intent: "insert", table: "plans", valid_from: "2026-09-01", set: { title: "aval" } }],
+        "A from september",
+      );
+      const on = { table: "plans", entity: a.ops[0].target.entity as string };
+      const b = await w(
+        B,
+        [
+          {
+            intent: "update",
+            ...on,
+            ver: a.ops[0].ver,
+            valid_from: "2026-10-01",
+            set: { title: "bval" },
+          },
+        ],
+        "B from october",
+      );
+      removalOwnDepsOnlyForTests(old);
+      try {
+        const d = await w(
+          D,
+          [
+            {
+              intent: "update",
+              ...on,
+              ver: b.ops[0].ver,
+              valid_from: "2026-09-20",
+              valid_to: "2026-10-10",
+              set: { title: "pval" },
+            },
+          ],
+          "D late september to early october",
+        );
+        expect(d.pending?.[0]?.reason).toBe("overwrites_change_point");
+        await w(
+          B,
+          [
+            {
+              intent: "update",
+              ...on,
+              ver: b.ops[0].ver,
+              valid_from: "2026-10-05",
+              valid_to: "2026-10-20",
+              set: { title: "eval" },
+            },
+          ],
+          "E early to late october",
+        );
+      } finally {
+        removalOwnDepsOnlyForTests(false);
+      }
+      expect((await impactHolding("2026-10-05")).length).toBeGreaterThan(0);
+      const del = await deleteAndListed("E early to late october");
+      await execute(del.id);
+      expect({ start: await anyHolding("2026-10-05"), value: await anyHolding("eval") }).toEqual({
+        start: [],
+        value: [],
+      });
+    },
+    T,
+  );
