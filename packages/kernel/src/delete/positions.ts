@@ -167,6 +167,12 @@ export function itemsResting(
   return out;
 }
 
+/** Prototype only: plan as releases before 0.5.0 did, without listing old proposal entries. */
+let oldPlanForTests = false;
+export function oldPlanForTests_(on: boolean): void {
+  oldPlanForTests = on;
+}
+
 const SOURCE_PATHS = new Set(["text", "file", "request", "stated_at"]);
 const HEAD_IDS = new Set(["task", "request_key", "idempotency"]);
 
@@ -281,6 +287,7 @@ export function positionsOf(input: PositionsInput): BlockAddress[] {
     }
     if (gone || re) add(d.seq, d.path);
     else if (
+      !oldPlanForTests &&
       d.kind === "deps" &&
       /^proposed\/\d+$/.test(d.path) &&
       index.soleDep?.has(`${d.seq} ${d.path}`) === true &&

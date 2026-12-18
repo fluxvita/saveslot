@@ -30,6 +30,7 @@ export * from "./apply/slot.fixture.ts";
 // The block model of a row's deletions: each one's list of positions by 09 §3.5 rule 1, apart from
 // the delete operation's code (store-pglite delete-log.prop).
 export { type Block, BlockModel } from "./delete/blocks.fixture.ts";
+export { oldPlanForTests_ } from "./delete/positions.ts";
 export {
   cancellationReplayForTests,
   DeletionSessionForTests,
