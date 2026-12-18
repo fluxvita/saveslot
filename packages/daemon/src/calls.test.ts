@@ -440,6 +440,7 @@ describe("the operations run once more on a lost connection", () => {
     deletion_preview: { kind: "privacy" },
     "connections.list": {},
     "reads.list": {},
+    activity: {},
     "log.verify": {},
     "log.end": {},
   };

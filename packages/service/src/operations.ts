@@ -727,6 +727,8 @@ export const READ_ONLY_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "reads.list",
   "log.verify",
   "log.end",
+  // Its last-seen moment is not the log's, and a run once more only notes it again.
+  "activity",
 ]);
 
 export async function runOperation(o: {

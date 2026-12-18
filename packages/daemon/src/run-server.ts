@@ -71,6 +71,8 @@ import {
   withRefusalPage,
 } from "@fluxvita/saveslot-server";
 import {
+  ACTIVITY_WAIT_DEFAULTS,
+  ActivityWaits,
   APP_SCHEMA,
   CallRecorder,
   type CellIdentity,
@@ -619,6 +621,8 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     fail();
   });
   let pool: TenantPool | undefined;
+  /** The waiting long polls of `activity` in this process (05-surfaces section 14). */
+  const activityWaits = new ActivityWaits(config.activityWaits ?? ACTIVITY_WAIT_DEFAULTS);
   // The residue clean-up after the execution of due deletions (02-architecture §7 «Physical erasure on time»):
   // one for the process, its lock across processes on the process's own control connection.
   let residue: ResidueRunner | undefined;
@@ -914,6 +918,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
     });
     pool = new TenantPool({
       holders,
+      onAppended: (tenant, heads) => activityWaits.appended(tenant, heads),
       // Always on in server mode: one tenant's uses must not queue without bound in a process
       // (02-architecture §5 «Rate limiting and quotas»).
       admission: new TenantAdmission(config.tenantRequestsMax ?? TENANT_REQUESTS_MAX, {
@@ -1073,6 +1078,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       external: config.publicUrl,
     });
     const ctx: ApiContext = {
+      activityWaits,
       callers: serverCallers({
         control,
         pool,
@@ -1570,6 +1576,9 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         });
         stepStarted = now;
       };
+      // The service starts to stop: each waiting `activity` is answered at once with its last
+      // read, and `wait_ms` counts as 0 from now (05-surfaces section 14).
+      activityWaits.stop();
       // Step 1: out of the load balancer's rotation, still serving. A lost control database, or
       // one being got back to, serves nothing already: no drain.
       if (!lost && !broken) {

@@ -62,6 +62,7 @@ import type {
 } from "@fluxvita/saveslot-server";
 import { hashedFiles, listenLocal, listenLocalViewer } from "@fluxvita/saveslot-server";
 import {
+  ActivityWaits,
   ArtifactRegisterError,
   type BackupEvent,
   type BackupFound,
@@ -80,6 +81,7 @@ import {
   flushLocalReads,
   importLocalTenant,
   type LinkedProviders,
+  LOCAL_ACTIVITY_WAIT_LIMITS,
   LocalBackupError,
   type LocalBackupOptions,
   type LocalTenant,
@@ -423,6 +425,13 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
   let state: ServiceState = "starting";
   let reason: string | undefined;
   let tenant: LocalTenant | undefined;
+  /** The waiting long polls of `activity` (05-surfaces section 14): the local mode's bounds. */
+  const activityWaits = new ActivityWaits(LOCAL_ACTIVITY_WAIT_LIMITS);
+  /** The tenant opened: its writes wake the waits on it. */
+  const opened = (t: LocalTenant): LocalTenant => {
+    t.store.listen?.((heads) => activityWaits.appended(t.tenant, heads));
+    return t;
+  };
   let credentials: Credentials | undefined;
   let cursors: CursorKeys | undefined;
   const currentTenant = (): LocalTenant => {
@@ -587,6 +596,8 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
     stopped.abort();
     stopping ??= (async () => {
       if (state !== "failed") state = "stopping";
+      // Each waiting `activity` answered at once, `wait_ms` 0 from now (05-surfaces section 14).
+      activityWaits.stop();
       // From here no loopback listener is opened: a `web/open` still in flight is `unavailable`.
       viewerClosed = true;
       say("stopping");
@@ -714,6 +725,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
     credentials !== undefined &&
     cursors !== undefined
       ? {
+          activityWaits,
           // The tenant as it is when a request is served, not as it was when it came in.
           callers: localCallers({
             tenant: currentTenant,
@@ -767,6 +779,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
     const { webOpen: _o, evalClock: _c, import: _i, ...rest } = c;
     return {
       ...rest,
+      activityWaits,
       callers: localCallers({
         tenant: currentTenant,
         credentials,
@@ -962,7 +975,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         void stop(1);
         return;
       }
-      tenant = r.tenant;
+      tenant = opened(r.tenant);
       void residue.opened(r.tenant.tenant, r);
       if (credentials !== undefined) {
         const dropped = await pruneCredentials(r.tenant, credentials);
@@ -1063,7 +1076,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         say("failed", { reason });
         return;
       }
-      tenant = r.tenant;
+      tenant = opened(r.tenant);
       void residue.opened(r.tenant.tenant, r);
     } catch (e) {
       if (stopping !== undefined) return;

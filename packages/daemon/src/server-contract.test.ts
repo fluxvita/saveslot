@@ -186,6 +186,9 @@ function serverFixture(shape: Shape) {
       allowedOrigins: [],
       shutdown: { drainSeconds: 0, timeoutSeconds: 30 },
       tenants: { maxOpen: 50, idleSeconds: 300 },
+      // No check again: a waiting activity is woken by this process's commits alone, which its
+      // test then holds to.
+      activityWaits: { perConnection: 2, perUser: 4, max: 8, recheckMs: 0 },
       ...(shape.rateLimit !== undefined ? { rateLimit: shape.rateLimit } : {}),
       // A deployment that hides an official skill (SAVESLOT_HIDDEN_SKILLS); the suite reads none.
       hiddenSkills: new Set([HIDDEN_SKILL]),
@@ -289,6 +292,40 @@ for (const shape of SHAPES) {
         });
         // Still there for its own tenant.
         expect(JSON.stringify(result(await http(b.session, "catalog", {})))).toContain(slotId);
+      },
+      T,
+    );
+
+    it(
+      "activity's long poll (05-surfaces section 14): woken by a write to its tenant in this process, not by another tenant's",
+      async () => {
+        const a = await s.user();
+        const b = await s.user();
+        for (const u of [a, b]) {
+          result(await http(u.session, "schema_draft", { document: LEDGER }));
+        }
+        const endOf = async (session: string) =>
+          (result(await http(session, "activity", { after: "end" })) as Record<string, unknown>)[
+            "next_position"
+          ];
+        const write = (session: string) =>
+          http(session, "write", {
+            sv: 1,
+            ops: [
+              { intent: "insert", table: "expenses", set: { date: "2026-12-01", note: "tea" } },
+            ],
+          });
+        const pa = await endOf(a.session);
+        const t0 = Date.now();
+        const waiting = http(a.session, "activity", { after: pa, wait_ms: 20_000 });
+        await new Promise((r) => setTimeout(r, 300));
+        // Another tenant's write: not an entry for a, and wakes nothing of a's.
+        result(await write(b.session));
+        await new Promise((r) => setTimeout(r, 300));
+        result(await write(a.session));
+        const page = result(await waiting) as { entries: { event_type: string }[] };
+        expect(page.entries.map((e) => e.event_type)).toEqual(["write.head"]);
+        expect(Date.now() - t0).toBeLessThan(10_000);
       },
       T,
     );

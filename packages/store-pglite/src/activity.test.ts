@@ -193,7 +193,7 @@ describe("activity: feed", () => {
   );
 
   it(
-    "refused: a position of another restore (with the current one and the caller's end), wait_ms not provided yet, after with desc, a user's after beyond the end",
+    "refused: a position of another restore (with the current one and the caller's end), wait_ms out of range or with desc, after with desc, a user's after beyond the end; wait_ms above 0 is one read here (the wait is the surfaces')",
     async () => {
       const r = await feed({});
       expect(await refusal(feed({ after: { seq: 1, restore_count: 3 } }))).toMatchObject({
@@ -201,9 +201,10 @@ describe("activity: feed", () => {
         reason: "restored",
         current: { seq: r.head_seq, restore_count: 0 },
       });
-      expect(await refusal(feed({ wait_ms: 1000 }))).toMatchObject({
-        code: "not_in_this_version",
-        reason: "parameter",
+      expect(await feed({ wait_ms: 1000 })).toEqual(r);
+      expect(await refusal(feed({ order: "desc", wait_ms: 1000 }))).toMatchObject({
+        code: "invalid_argument",
+        reason: "mutually_exclusive",
       });
       expect(await refusal(feed({ wait_ms: 30_001 }))).toMatchObject({ reason: "malformed" });
       expect(

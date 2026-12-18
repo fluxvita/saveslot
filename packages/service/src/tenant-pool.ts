@@ -97,6 +97,7 @@
 
 import {
   type AnchorStore,
+  type AppendedHead,
   abortImportOnOpen,
   currentRole,
   finishImport,
@@ -146,6 +147,11 @@ export interface OpenTenant {
 export interface TenantPoolOptions {
   readonly control: ControlPlane;
   readonly backend: StorageBackend;
+  /**
+   * Told the head events each write appended to a tenant's storage this pool opened, once it has
+   * committed (05-surfaces section 14, what wakes a waiting `activity`); absent, no one is.
+   */
+  readonly onAppended?: (tenant: TenantId, heads: readonly AppendedHead[]) => void;
   /**
    * A tenant's uses in flight in this process, bounded (02-architecture §5 «Rate limiting and quotas»;
    * `SAVESLOT_TENANT_REQUESTS_MAX`): the server mode's; absent, none.
@@ -1289,6 +1295,8 @@ export class TenantPool {
     if (refused !== undefined) throw refused.error;
     try {
       const store = await this.options.backend.open(ref, {});
+      const told = this.options.onAppended;
+      if (told !== undefined) store.listen?.((heads) => told(tenant, heads));
       this.#upgradeFailed.delete(tenant);
       return store;
     } catch (e) {
