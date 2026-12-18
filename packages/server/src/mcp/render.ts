@@ -15,6 +15,7 @@
 
 import {
   type AffectedReason,
+  CANDIDATE_CAUSES,
   CHANGE_CLASSES,
   DECISIONS as CONTRACT_DECISIONS,
   FIELD_TYPES as CONTRACT_FIELD_TYPES,
@@ -931,6 +932,8 @@ export interface RenderFor {
   readonly schema: boolean;
   /** It has `saveslot.delete` (`deletion_apply` is among its tools); unknown when not given. */
   readonly delete?: boolean;
+  /** It has `saveslot.write` (`record_write` is among its tools); unknown when not given. */
+  readonly write?: boolean;
   /** It has `saveslot.artifact` (`artifact_get` is among its tools); unknown when not given. */
   readonly artifact?: boolean;
   /**
@@ -1756,7 +1759,9 @@ const itemReason = (x: R): Part[] => (x["reason"] === x["type"] ? [] : reasonOf(
 function itemTarget(x: unknown): Part[] {
   const tg = obj(x);
   const unit = arr(tg["unit"]);
-  return t`${targetOf(tg)}${unit.length > 0 ? t` ${join(unit.map(fieldOf), t`, `)}` : []}`;
+  // A state table's item: the stretches it is about (04-contract-types `ItemTarget.spans`).
+  const spans = arr(tg["spans"]);
+  return t`${targetOf(tg)}${unit.length > 0 ? t` ${join(unit.map(fieldOf), t`, `)}` : []}${spans.length > 0 ? t` (${join(spans.map(periodOf), t`; `)})` : []}`;
 }
 
 /**
@@ -1870,8 +1875,9 @@ function padded(pad: string): Part[] {
 /** The proposal of an awaiting item (04-contract-types §4.8 `proposal`): what it would write. */
 function proposalOf(x: unknown): Part[] {
   const p = obj(x);
+  // `include_later`: the later writes on what it undoes go with it (04-contract-types `revert`).
   const what = isObj(p["revert"])
-    ? t`undo ${op(obj(p["revert"])["undo"])}`
+    ? t`undo ${op(obj(p["revert"])["undo"])}${obj(p["revert"])["include_later"] === true ? t` and the later writes on what it wrote` : []}`
     : p["set"] !== undefined
       ? namedValues(p["set"])
       : t`revoke`;
@@ -1993,6 +1999,21 @@ const DECISION_SCOPE: ReadonlyMap<string, string> = new Map([
 const SCOPES: ReadonlySet<string> = new Set(DECISION_SCOPE.values());
 
 /**
+ * Whether this credential has the scope deciding on an item of the type takes (05 §6
+ * `pending_list`): not when it lacks it, as a read-only one does; yes when that is not known.
+ */
+function mayDecide(type: unknown, who: RenderFor | undefined): boolean {
+  const need = DECISION_SCOPE.get(String(type));
+  if (who === undefined || need === undefined) return true;
+  if (need === "saveslot.write") return who.write !== false;
+  if (need === "saveslot.schema") return who.schema;
+  return true;
+}
+
+/** Why a candidate is one (04-contract-types `CandidateCause`). */
+const CAUSES: ReadonlySet<string> = new Set<string>(CANDIDATE_CAUSES);
+
+/**
  * A target deletions still pending affect (05 §6 `pending_list`, §7 `pending_deletion_target`):
  * which deletions, when the last of them is due, and that a decision waits until they have run;
  * cancelling them, what that brings back, that it is only for the user to ask, and what it needs.
@@ -2101,7 +2122,10 @@ function inPersonLines(r: R): Line[] {
   const way =
     typeof url === "string"
       ? t`hand them this address to do it in their browser, signed in as themselves (valid 10 minutes, once): ${confirmUrl(url)}`
-      : t`hand them the command: saveslot pending resolve ${idOf(r["id"])} ${codeIn(only[0], DECISIONS)}`;
+      : t`hand them the ${one(only.length, t`command`, t`commands`)}: ${join(
+          only.map((d) => t`saveslot pending resolve ${idOf(r["id"])} ${codeIn(d, DECISIONS)}`),
+          t`; `,
+        )}`;
   const tell = r["type"] === "schema_change" ? t`the changes (above)` : t`whose (above)`;
   return [
     t`  Only the user in person can take ${taken}: ${whyInPerson(r["type"])}. Tell them ${tell}, and ${way}. Do not do it on their behalf; this connection can still ${stillYours(r["id"], r["type"])}.`,
@@ -2176,7 +2200,7 @@ function deletionItem(r: R, now: Date): Line[] {
   return [...out, ...remindersOf(r, now)];
 }
 
-function pending(r: R, now: Date): Line[] {
+function pending(r: R, now: Date, who?: RenderFor): Line[] {
   need(typeof r["id"] === "string" || Array.isArray(r["items"]));
   // The moments are as the service recorded them (UTC): a pending result does not give the slot's
   // time zone (05 §4.1 asks for it), and a second read only to learn it is not worth it.
@@ -2207,14 +2231,21 @@ function pending(r: R, now: Date): Line[] {
       const x = obj(c);
       const what = x["values"] !== undefined ? namedValues(x["values"]) : t`revoke`;
       const period = isObj(x["valid"]) ? t` ${periodOf(x["valid"])}` : [];
+      // The version it carried and why it is a candidate (04-contract-types `Candidate`).
+      const ver = x["ver"] !== undefined ? t`, ver=${idOf(x["ver"])}` : [];
+      const cause = x["cause"] !== undefined ? t`, ${codeIn(x["cause"], CAUSES)}` : [];
       out.push(
-        t`  Candidate ${count(x["index"])}: ${what}${period} (${op(x["seq"])}, ${actorOf(x["actor"])}, ${codeIn(x["intent"], INTENTS)})`,
+        t`  Candidate ${count(x["index"])}: ${what}${period} (${op(x["seq"])}, ${actorOf(x["actor"])}, ${codeIn(x["intent"], INTENTS)}${ver}${cause})`,
       );
       // Taking it would be high impact: what it would change.
       const im = own(candidateImpact, String(x["index"]));
       if (isObj(im)) {
         out.push(t`    Taking candidate ${count(x["index"])} would:`, ...impactLines(im, "      "));
       }
+    }
+    // A candidate put back by a cancelled deletion: the item it came from (`related_item`).
+    if (r["related_item"] !== undefined) {
+      out.push(t`  Its candidate came from ${idOf(r["related_item"])} (pending_show shows it).`);
     }
     if (isObj(r["previous"])) {
       const p = r["previous"];
@@ -2259,12 +2290,14 @@ function pending(r: R, now: Date): Line[] {
           ? x["overdue"] === true
             ? []
             : t` · in its grace period (pending_show ${idOf(x["id"])} shows until when)`
-          : open && takes !== undefined
-            ? t` · decide with ${join(
-                takes.map((d) => [codeIn(d, DECISIONS)]),
-                t` / `,
-              )}`
-            : [];
+          : open && takes !== undefined && !mayDecide(x["type"], who)
+            ? t` · this connection cannot decide on it (needs ${codeIn(DECISION_SCOPE.get(String(x["type"])), SCOPES)})`
+            : open && takes !== undefined
+              ? t` · decide with ${join(
+                  takes.map((d) => [codeIn(d, DECISIONS)]),
+                  t` / `,
+                )}`
+              : [];
     out.push(
       t`${idOf(x["id"])} ${codeIn(x["type"], ITEM_TYPES)} · ${itemWhere(x)}${itemReason(x)}${status} · opened ${openFor(x["opened_at"], now)} ago${x["overdue"] === true ? t` · overdue, not yet deleted; will be retried` : []}${decide}`,
     );
