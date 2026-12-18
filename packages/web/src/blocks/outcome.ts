@@ -1,5 +1,6 @@
 // Pure query outcome normalization, marks aggregation, timeline sorting, and plain-text template interpolation (no JSX / DOM globals).
 
+import type { Block } from "@fluxvita/saveslot-artifact";
 import type { ArtifactColumn, ArtifactEvaluation, QueryOutcome } from "@fluxvita/saveslot-contract";
 import { formatValue, getStrings, type MarksSummaryInput, type ViewerLocale } from "../i18n.ts";
 
@@ -29,6 +30,46 @@ export function rowKey(row: QueryRow): string {
     rowKeys.set(row, k);
   }
   return k;
+}
+
+export type LeadingHeroMode = "full" | "omit_title" | "skip";
+
+/**
+ * Deduplicates a leading `hero` block when its title repeats the page `<h1>` (`spec.title`):
+ * - `"skip"`: no unique note AND either no value, or its value column is already shown by an
+ *   immediately following `stats` block on the same healthy 1-row query (never hides errors/marks).
+ * - `"omit_title"`: title duplicates `pageTitle`, but the hero carries a unique value, note, or
+ *   non-ok state that must remain visible.
+ * - `"full"`: distinct title or non-hero leading block.
+ */
+export function resolveLeadingHeroMode(
+  firstBlock: Block | undefined,
+  secondBlock: Block | undefined,
+  pageTitle: string | undefined,
+  evaluation: ArtifactEvaluation,
+): LeadingHeroMode {
+  if (firstBlock === undefined || firstBlock.type !== "hero") return "full";
+  const normPage = pageTitle?.trim().toLowerCase() ?? "";
+  const normHero = firstBlock.title?.trim().toLowerCase() ?? "";
+  if (normPage === "" || (normHero !== "" && normHero !== normPage)) return "full";
+
+  const hasNote = firstBlock.note !== undefined && firstBlock.note.trim() !== "";
+  if (hasNote) return "omit_title";
+
+  if (firstBlock.value === undefined) return "skip";
+
+  if (
+    secondBlock !== undefined &&
+    secondBlock.type === "stats" &&
+    firstBlock.query !== undefined &&
+    secondBlock.query === firstBlock.query &&
+    secondBlock.items.some((it) => it.column === firstBlock.value?.column)
+  ) {
+    const out = outcomeToObjects(evaluation.queries[firstBlock.query]);
+    if (out.status === "ok" && out.rows.length === 1) return "skip";
+  }
+
+  return "omit_title";
 }
 
 export function outcomeToObjects(outcome: QueryOutcome | undefined): ParsedOutcome {

@@ -376,12 +376,40 @@ export function ArtifactDetailPage({
   }
 
   const displayTitle = specTitle ?? data.artifact.title;
-  const specDesc = typeof data.spec["description"] === "string" ? data.spec["description"] : "";
+  const hasParams = paramEntries.length > 0;
 
   const openDrawer = (kind: DrawerKind) => {
     setMenuOpen(false);
     setDrawer(kind);
   };
+
+  const freshnessControls = (
+    <div className="wv-freshness-row">
+      <span className="wv-freshness-meta num">
+        {wasUnchanged && lastCheckedAt !== null ? (
+          <span className="wv-uptodate-pill">
+            <span className="ss-lamp ok" />
+            <span>
+              {s.unchangedBadge} · {formatTimeOnly(lastCheckedAt, locale)}
+            </span>
+          </span>
+        ) : evaluation !== null ? (
+          <span>{s.dataAsOf(formatInstantShort(evaluation.at, locale))}</span>
+        ) : null}
+      </span>
+
+      <button
+        type="button"
+        className="wv-icon-btn"
+        aria-label={s.refreshNow}
+        title={s.refreshNow}
+        disabled={refreshing}
+        onClick={() => void evaluateNow(undefined, true)}
+      >
+        <RefreshIcon className={refreshing ? "wv-spin" : undefined} />
+      </button>
+    </div>
+  );
 
   return (
     <div className="wv-detail-page">
@@ -400,10 +428,10 @@ export function ArtifactDetailPage({
               </button>
             )}
           </div>
-          {specDesc !== "" && <p className="wv-detail-desc">{specDesc}</p>}
         </div>
 
         <div className="wv-detail-actions">
+          {!hasParams && freshnessControls}
           <button
             type="button"
             className="wv-btn wv-btn-subtle"
@@ -516,30 +544,157 @@ export function ArtifactDetailPage({
         </div>
       )}
 
-      <div className="wv-controls-strip">
-        <section className="wv-params-row" aria-label={s.paramsAria}>
-          {paramEntries.map(([key, decl]) => {
-            const val = currentParamMap[key];
-            const resolved = evaluation?.params[key];
+      {hasParams && (
+        <div className="wv-controls-strip">
+          <section className="wv-params-row" aria-label={s.paramsAria}>
+            {paramEntries.map(([key, decl]) => {
+              const val = currentParamMap[key];
+              const resolved = evaluation?.params[key];
 
-            if (decl.kind === "date_range") {
-              const offeredPresets: DateRangePreset[] = [decl.default];
-              for (const p of decl.presets ?? []) {
-                if (!offeredPresets.includes(p)) offeredPresets.push(p);
+              if (decl.kind === "date_range") {
+                const offeredPresets: DateRangePreset[] = [decl.default];
+                for (const p of decl.presets ?? []) {
+                  if (!offeredPresets.includes(p)) offeredPresets.push(p);
+                }
+                const isCustomSelected =
+                  customOpen[key] !== undefined ||
+                  (typeof val === "object" && val !== null && "from" in val);
+                const selectValue = isCustomSelected
+                  ? "__custom__"
+                  : typeof val === "object" && val !== null && "preset" in val
+                    ? val.preset
+                    : decl.default;
+                const draftCustom = customOpen[key];
+
+                return (
+                  <div key={key} className="wv-param-chip">
+                    <CalendarIcon className="wv-param-icon" />
+                    <label htmlFor={`wv-p-${key}`} className="wv-param-lbl">
+                      {decl.label}
+                    </label>
+                    <div className="wv-select-wrap">
+                      <select
+                        id={`wv-p-${key}`}
+                        className="wv-param-select"
+                        value={selectValue}
+                        onChange={(e) => {
+                          const chosen = e.target.value;
+                          if (chosen === "__custom__") {
+                            const initFrom =
+                              resolved?.kind === "date_range"
+                                ? resolved.from
+                                : new Date().toISOString().slice(0, 10);
+                            const initTo =
+                              resolved?.kind === "date_range"
+                                ? resolved.to
+                                : new Date().toISOString().slice(0, 10);
+                            setCustomOpen((prev) => ({
+                              ...prev,
+                              [key]: { from: initFrom, to: initTo },
+                            }));
+                            return;
+                          }
+                          setCustomOpen((prev) => {
+                            const copy = { ...prev };
+                            delete copy[key];
+                            return copy;
+                          });
+                          const matched = offeredPresets.find((p) => p === chosen);
+                          if (matched !== undefined) {
+                            handleParamUpdate(key, { preset: matched });
+                          }
+                        }}
+                      >
+                        {offeredPresets.map((p) => (
+                          <option key={p} value={p}>
+                            {presetLabels[p]}
+                          </option>
+                        ))}
+                        {decl.custom === true && (
+                          <option value="__custom__">{s.customRange}</option>
+                        )}
+                      </select>
+                      <ChevronDownIcon className="wv-select-chevron" />
+                    </div>
+
+                    {draftCustom !== undefined ? (
+                      <span className="wv-custom-range">
+                        <input
+                          type="date"
+                          className="wv-date-input"
+                          value={draftCustom.from}
+                          onChange={(e) =>
+                            setCustomOpen((prev) => ({
+                              ...prev,
+                              [key]: { from: e.target.value, to: draftCustom.to },
+                            }))
+                          }
+                        />
+                        <span>—</span>
+                        <input
+                          type="date"
+                          className="wv-date-input"
+                          value={draftCustom.to}
+                          onChange={(e) =>
+                            setCustomOpen((prev) => ({
+                              ...prev,
+                              [key]: { from: draftCustom.from, to: e.target.value },
+                            }))
+                          }
+                        />
+                        <button
+                          type="button"
+                          className="wv-btn wv-btn-sm wv-btn-primary"
+                          onClick={() => {
+                            const fromStr = draftCustom.from;
+                            const toStr = draftCustom.to;
+                            const days = dayDiffInclusive(fromStr, toStr);
+                            if (
+                              !isDateStr(fromStr) ||
+                              !isDateStr(toStr) ||
+                              !Number.isFinite(days) ||
+                              days < 1
+                            ) {
+                              setCustomOpen((prev) => ({
+                                ...prev,
+                                [key]: { ...draftCustom, error: s.rangeInvalidOrder },
+                              }));
+                              return;
+                            }
+                            const maxDays = decl.max_days;
+                            if (maxDays !== undefined && days > maxDays) {
+                              setCustomOpen((prev) => ({
+                                ...prev,
+                                [key]: { ...draftCustom, error: s.rangeTooLong(maxDays) },
+                              }));
+                              return;
+                            }
+                            setCustomOpen((prev) => ({
+                              ...prev,
+                              [key]: { from: fromStr, to: toStr },
+                            }));
+                            handleParamUpdate(key, { from: fromStr, to: toStr });
+                          }}
+                        >
+                          {s.applyRange}
+                        </button>
+                        {draftCustom.error !== undefined && (
+                          <span className="td-bad">{draftCustom.error}</span>
+                        )}
+                      </span>
+                    ) : resolved?.kind === "date_range" ? (
+                      <span className="wv-param-dates num">
+                        {formatValue(resolved.from, { name: "from", type: "date" }, { locale })} –{" "}
+                        {formatValue(resolved.to, { name: "to", type: "date" }, { locale })}
+                      </span>
+                    ) : null}
+                  </div>
+                );
               }
-              const isCustomSelected =
-                customOpen[key] !== undefined ||
-                (typeof val === "object" && val !== null && "from" in val);
-              const selectValue = isCustomSelected
-                ? "__custom__"
-                : typeof val === "object" && val !== null && "preset" in val
-                  ? val.preset
-                  : decl.default;
-              const draftCustom = customOpen[key];
 
+              const choiceVal = typeof val === "string" ? val : decl.default;
               return (
                 <div key={key} className="wv-param-chip">
-                  <CalendarIcon className="wv-param-icon" />
                   <label htmlFor={`wv-p-${key}`} className="wv-param-lbl">
                     {decl.label}
                   </label>
@@ -547,172 +702,25 @@ export function ArtifactDetailPage({
                     <select
                       id={`wv-p-${key}`}
                       className="wv-param-select"
-                      value={selectValue}
-                      onChange={(e) => {
-                        const chosen = e.target.value;
-                        if (chosen === "__custom__") {
-                          const initFrom =
-                            resolved?.kind === "date_range"
-                              ? resolved.from
-                              : new Date().toISOString().slice(0, 10);
-                          const initTo =
-                            resolved?.kind === "date_range"
-                              ? resolved.to
-                              : new Date().toISOString().slice(0, 10);
-                          setCustomOpen((prev) => ({
-                            ...prev,
-                            [key]: { from: initFrom, to: initTo },
-                          }));
-                          return;
-                        }
-                        setCustomOpen((prev) => {
-                          const copy = { ...prev };
-                          delete copy[key];
-                          return copy;
-                        });
-                        const matched = offeredPresets.find((p) => p === chosen);
-                        if (matched !== undefined) {
-                          handleParamUpdate(key, { preset: matched });
-                        }
-                      }}
+                      value={choiceVal}
+                      onChange={(e) => handleParamUpdate(key, e.target.value)}
                     >
-                      {offeredPresets.map((p) => (
-                        <option key={p} value={p}>
-                          {presetLabels[p]}
+                      {decl.options.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
                         </option>
                       ))}
-                      {decl.custom === true && <option value="__custom__">{s.customRange}</option>}
                     </select>
                     <ChevronDownIcon className="wv-select-chevron" />
                   </div>
-
-                  {draftCustom !== undefined ? (
-                    <span className="wv-custom-range">
-                      <input
-                        type="date"
-                        className="wv-date-input"
-                        value={draftCustom.from}
-                        onChange={(e) =>
-                          setCustomOpen((prev) => ({
-                            ...prev,
-                            [key]: { from: e.target.value, to: draftCustom.to },
-                          }))
-                        }
-                      />
-                      <span>—</span>
-                      <input
-                        type="date"
-                        className="wv-date-input"
-                        value={draftCustom.to}
-                        onChange={(e) =>
-                          setCustomOpen((prev) => ({
-                            ...prev,
-                            [key]: { from: draftCustom.from, to: e.target.value },
-                          }))
-                        }
-                      />
-                      <button
-                        type="button"
-                        className="wv-btn wv-btn-sm wv-btn-primary"
-                        onClick={() => {
-                          const fromStr = draftCustom.from;
-                          const toStr = draftCustom.to;
-                          const days = dayDiffInclusive(fromStr, toStr);
-                          if (
-                            !isDateStr(fromStr) ||
-                            !isDateStr(toStr) ||
-                            !Number.isFinite(days) ||
-                            days < 1
-                          ) {
-                            setCustomOpen((prev) => ({
-                              ...prev,
-                              [key]: { ...draftCustom, error: s.rangeInvalidOrder },
-                            }));
-                            return;
-                          }
-                          const maxDays = decl.max_days;
-                          if (maxDays !== undefined && days > maxDays) {
-                            setCustomOpen((prev) => ({
-                              ...prev,
-                              [key]: { ...draftCustom, error: s.rangeTooLong(maxDays) },
-                            }));
-                            return;
-                          }
-                          setCustomOpen((prev) => ({
-                            ...prev,
-                            [key]: { from: fromStr, to: toStr },
-                          }));
-                          handleParamUpdate(key, { from: fromStr, to: toStr });
-                        }}
-                      >
-                        {s.applyRange}
-                      </button>
-                      {draftCustom.error !== undefined && (
-                        <span className="td-bad">{draftCustom.error}</span>
-                      )}
-                    </span>
-                  ) : resolved?.kind === "date_range" ? (
-                    <span className="wv-param-dates num">
-                      {formatValue(resolved.from, { name: "from", type: "date" }, { locale })} –{" "}
-                      {formatValue(resolved.to, { name: "to", type: "date" }, { locale })}
-                    </span>
-                  ) : null}
                 </div>
               );
-            }
+            })}
+          </section>
 
-            const choiceVal = typeof val === "string" ? val : decl.default;
-            return (
-              <div key={key} className="wv-param-chip">
-                <label htmlFor={`wv-p-${key}`} className="wv-param-lbl">
-                  {decl.label}
-                </label>
-                <div className="wv-select-wrap">
-                  <select
-                    id={`wv-p-${key}`}
-                    className="wv-param-select"
-                    value={choiceVal}
-                    onChange={(e) => handleParamUpdate(key, e.target.value)}
-                  >
-                    {decl.options.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDownIcon className="wv-select-chevron" />
-                </div>
-              </div>
-            );
-          })}
-        </section>
-
-        <div className="wv-freshness-row">
-          <span className="wv-freshness-meta num">
-            {wasUnchanged && lastCheckedAt !== null ? (
-              <span className="wv-uptodate-pill">
-                <span className="ss-lamp ok" />
-                <span>
-                  {s.unchangedBadge} · {formatTimeOnly(lastCheckedAt, locale)}
-                </span>
-              </span>
-            ) : evaluation !== null ? (
-              <span>{s.dataAsOf(formatInstantShort(evaluation.at, locale))}</span>
-            ) : null}
-          </span>
-
-          <button
-            type="button"
-            className="wv-icon-btn"
-            aria-label={s.refreshNow}
-            title={s.refreshNow}
-            disabled={refreshing}
-            onClick={() => void evaluateNow(undefined, true)}
-          >
-            <RefreshIcon className={refreshing ? "wv-spin" : undefined} />
-          </button>
+          {freshnessControls}
         </div>
-      </div>
+      )}
 
       {hiddenCount > 0 && (
         <div className="wv-banner wv-banner-neutral">
@@ -729,6 +737,7 @@ export function ArtifactDetailPage({
           evaluation={evaluation}
           mode={theme}
           locale={locale}
+          pageTitle={displayTitle}
         />
       ) : (
         <div className="ss-empty-compact">{s.loading}</div>

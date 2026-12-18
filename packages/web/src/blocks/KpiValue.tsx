@@ -33,7 +33,14 @@ export function KpiValue({
     let cancelled = false;
     const fit = () => {
       if (cancelled) return;
-      const avail = el.clientWidth;
+      const parent = el.parentElement;
+      const parentStyle = parent !== null ? window.getComputedStyle(parent) : null;
+      const avail =
+        parent !== null && parentStyle !== null && parentStyle.flexDirection === "row"
+          ? parent.clientWidth -
+            Number.parseFloat(parentStyle.paddingLeft || "0") -
+            Number.parseFloat(parentStyle.paddingRight || "0")
+          : el.clientWidth;
       if (avail <= 0) return;
       const prevWhiteSpace = el.style.whiteSpace;
       const prevOverflow = el.style.overflow;

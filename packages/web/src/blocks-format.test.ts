@@ -1,6 +1,7 @@
 // Unit tests for value formatting, timezone-aware dates, strict #607 marks_summary normalization,
 // template interpolation, timeline sorting, band resolution, richText escaping, and Wilkinson Y-axis scaling.
 
+import type { Block } from "@fluxvita/saveslot-artifact";
 import type { ArtifactEvaluation } from "@fluxvita/saveslot-contract";
 import { describe, expect, it } from "vitest";
 import {
@@ -15,6 +16,7 @@ import {
   interpolateText,
   mergeQueryMarks,
   outcomeToObjects,
+  resolveLeadingHeroMode,
   sortTimelineRows,
 } from "./blocks/outcome.ts";
 import {
@@ -314,5 +316,91 @@ describe("computeNiceYAxis & computeCartesianYAxis", () => {
     const bar = computeCartesianYAxis("bar", rows, ["a", "b"], []);
     expect(bar.niceY).toBeNull();
     expect(bar.axisMax).toBe(50);
+  });
+});
+
+describe("resolveLeadingHeroMode", () => {
+  const okEval: ArtifactEvaluation = {
+    artifact: "ar_0000000000000001",
+    rev: 1,
+    at: "2026-12-18T06:00:00Z",
+    params: {},
+    sv: 1,
+    etag: '"1"',
+    queries: {
+      summary: {
+        status: "ok",
+        columns: [
+          { name: "reached", type: "integer" },
+          { name: "converted", type: "integer" },
+        ],
+        rows: [[305, 23]],
+      },
+    },
+  };
+
+  it("skips a leading hero whose title and metric duplicate the page header and adjacent stats", () => {
+    const hero: Block = {
+      id: "h1",
+      type: "hero",
+      title: "Growth Console",
+      query: "summary",
+      value: { column: "reached", label: "Reached" },
+    };
+    const stats: Block = {
+      id: "s1",
+      type: "stats",
+      query: "summary",
+      items: [
+        { column: "reached", label: "Reached" },
+        { column: "converted", label: "Converted" },
+      ],
+    };
+    expect(resolveLeadingHeroMode(hero, stats, "growth console", okEval)).toBe("skip");
+  });
+
+  it("skips a title-only leading hero duplicating the page title", () => {
+    const hero: Block = { id: "h1", type: "hero", title: "Growth Console" };
+    expect(resolveLeadingHeroMode(hero, undefined, "Growth Console", okEval)).toBe("skip");
+  });
+
+  it("omits only the duplicate title when the hero carries a unique metric or non-ok state", () => {
+    const hero: Block = {
+      id: "h1",
+      type: "hero",
+      title: "Growth Console",
+      query: "summary",
+      value: { column: "reached", label: "Reached" },
+    };
+    const otherStats: Block = {
+      id: "s1",
+      type: "stats",
+      query: "summary",
+      items: [{ column: "converted", label: "Converted" }],
+    };
+    expect(resolveLeadingHeroMode(hero, otherStats, "Growth Console", okEval)).toBe("omit_title");
+
+    const failedEval: ArtifactEvaluation = {
+      ...okEval,
+      queries: { summary: { status: "failed", error: { code: "invalid_argument" } } },
+    };
+    const dupStats: Block = {
+      id: "s1",
+      type: "stats",
+      query: "summary",
+      items: [{ column: "reached", label: "Reached" }],
+    };
+    expect(resolveLeadingHeroMode(hero, dupStats, "Growth Console", failedEval)).toBe("omit_title");
+  });
+
+  it("keeps full rendering when the leading hero title differs from the page title", () => {
+    const hero: Block = {
+      id: "h1",
+      type: "hero",
+      title: "Q4 North Star",
+      query: "summary",
+      value: { column: "reached", label: "Reached" },
+    };
+    expect(resolveLeadingHeroMode(hero, undefined, "Growth Console", okEval)).toBe("full");
   });
 });

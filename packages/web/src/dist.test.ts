@@ -34,6 +34,7 @@ describe("the built viewer", () => {
     const built = files(out).map((f) => relative(out, f));
     const pages = built.filter((f) => f.endsWith(".html"));
     expect(pages).toEqual(["index.html"]);
+    expect(built).toContain("favicon.svg");
     const problems = pages.flatMap((p) => inlineProblems(p, readFileSync(join(out, p), "utf8")));
     expect(problems).toEqual([]);
     const assets = built.filter((f) => f.startsWith("assets/"));

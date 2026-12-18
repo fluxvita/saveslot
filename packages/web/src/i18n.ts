@@ -198,6 +198,8 @@ export interface ViewerStrings {
   staleSuffix: string;
   staleShort: string;
   basedOn: (qs: string[]) => string;
+  expandInsight: string;
+  collapseInsight: string;
   truncatedBadge: string;
   truncatedResponseSize: string;
   donutTruncated: string;
@@ -240,7 +242,7 @@ export interface ViewerStrings {
 
 const STRINGS: Record<ViewerLocale, ViewerStrings> = {
   "zh-CN": {
-    appTitle: "saveslot",
+    appTitle: "SaveSlot",
     navArtifacts: "页面",
     backToList: "返回列表",
     modeLocal: "本地模式",
@@ -388,6 +390,8 @@ const STRINGS: Record<ViewerLocale, ViewerStrings> = {
     staleSuffix: " · 之后数据有更新",
     staleShort: "数据已更新",
     basedOn: (qs) => `依据查询：${qs.join("、")}`,
+    expandInsight: "展开",
+    collapseInsight: "收起",
     truncatedBadge: "已截断",
     truncatedResponseSize: "结果过大，仅展示部分数据",
     donutTruncated: "数据过多，无法完整显示占比",
@@ -433,7 +437,7 @@ const STRINGS: Record<ViewerLocale, ViewerStrings> = {
     },
   },
   en: {
-    appTitle: "saveslot",
+    appTitle: "SaveSlot",
     navArtifacts: "Artifacts",
     backToList: "All Artifacts",
     modeLocal: "Local",
@@ -593,6 +597,8 @@ const STRINGS: Record<ViewerLocale, ViewerStrings> = {
     staleSuffix: " · Updated since",
     staleShort: "Data updated",
     basedOn: (qs) => `Based on: ${qs.join(", ")}`,
+    expandInsight: "Expand",
+    collapseInsight: "Collapse",
     truncatedBadge: "Truncated",
     truncatedResponseSize: "The result is too large; only part of it is shown",
     donutTruncated: "Too many records to show proportions accurately",

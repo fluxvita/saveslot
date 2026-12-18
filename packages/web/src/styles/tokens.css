@@ -1,35 +1,43 @@
-/* SaveSlot Web Viewer Design Tokens — Frameless Dawn Warm Mist (Light + Dark).
+/* SaveSlot Web Viewer Design Tokens — Ink-Black Flat Graphic (Dark) + Dawn Paper Mist (Light).
  * Local system font stack only: zero remote font/asset requests.
  */
 
 :root,
 [data-theme="light"] {
   color-scheme: light;
-  --ss-bg: #faf8f5;
-  --ss-chrome: rgba(252, 250, 247, 0.54);
+  --ss-bg: #fafaf8;
+  --ss-chrome: rgba(252, 250, 247, 0.72);
   --ss-card: #ffffff;
-  --ss-inner: #faf9f7;
-  --ss-row: #f7f5f1;
-  --ss-well: rgba(55, 53, 47, 0.08);
-  --ss-glass: rgba(255, 255, 255, 0.56);
-  --ss-glass-border: rgba(55, 53, 47, 0.09);
+  --ss-inner: #f8f7f5;
+  --ss-row: #f6f5f2;
+  --ss-well: rgba(22, 26, 43, 0.065);
+  --ss-glass: rgba(255, 255, 255, 0.64);
+  --ss-glass-border: rgba(96, 126, 162, 0.22);
 
-  --ss-line-1: rgba(55, 53, 47, 0.065);
-  --ss-line-2: rgba(55, 53, 47, 0.105);
-  --ss-line-3: rgba(55, 53, 47, 0.18);
+  --ss-line-1: rgba(22, 26, 43, 0.075);
+  --ss-line-2: rgba(22, 26, 43, 0.12);
+  --ss-line-3: rgba(22, 26, 43, 0.18);
+
+  /* Architectural steel-blue drafting lines & crosshair ticks */
+  --ss-eng-g0: rgba(96, 126, 162, 0);
+  --ss-eng-g1: rgba(96, 126, 162, 0.42);
+  --ss-eng-g2: rgba(96, 126, 162, 0.24);
+  --ss-eng-g3: rgba(96, 126, 162, 0.14);
+  --ss-eng-tk: rgba(82, 114, 152, 0.72);
+  --ss-eng-wash: rgba(96, 126, 162, 0.06);
 
   --ss-card-shadow: none;
   --ss-card-border: 1px solid var(--ss-line-2);
   --ss-inner-border: inset 0 0 0 1px var(--ss-line-1);
-  --ss-popover-shadow: 0 12px 32px rgba(15, 23, 42, 0.1), 0 0 0 1px var(--ss-line-2);
+  --ss-popover-shadow: 0 12px 32px rgba(22, 26, 43, 0.11), 0 0 0 1px var(--ss-line-2);
 
-  --ss-ink: #1f1f1d;
-  --ss-ink-2: #4a4945;
-  --ss-ink-3: #787774;
-  --ss-ink-4: #a2a09a;
+  --ss-ink: #161a2b;
+  --ss-ink-2: #4a4e5e;
+  --ss-ink-3: #6e717e;
+  --ss-ink-4: #9598a4;
 
-  --ss-blue: #2e3a46;
-  --ss-blue-soft: rgba(46, 58, 70, 0.075);
+  --ss-blue: #161a2b;
+  --ss-blue-soft: rgba(22, 26, 43, 0.065);
   --ss-violet: #5d7791;
   --ss-violet-soft: rgba(93, 119, 145, 0.1);
   --ss-mint: #3d8b6b;
@@ -39,6 +47,7 @@
   --ss-cyan: #488c99;
   --ss-rose: #ba6a63;
   --ss-other: #d6d8dc;
+  --ss-amber: #d9951a;
 
   --ss-good: #287a56;
   --ss-good-bg: rgba(40, 122, 86, 0.09);
@@ -46,8 +55,8 @@
   --ss-bad-bg: rgba(196, 69, 59, 0.09);
   --ss-warn: #b66724;
   --ss-warn-bg: rgba(182, 103, 36, 0.1);
-  --ss-flat: #787774;
-  --ss-flat-bg: rgba(55, 53, 47, 0.06);
+  --ss-flat: #6e717e;
+  --ss-flat-bg: rgba(22, 26, 43, 0.06);
 
   --ss-lamp-ok: #2e9968;
   --ss-lamp-inf: #8075d8;
@@ -55,63 +64,73 @@
   --ss-lamp-warn: #cc7628;
   --ss-lamp-bad: #cf4c42;
 
-  --ss-radius-card: 14px;
-  --ss-radius-inner: 9px;
-  --ss-radius-bar: 5px;
-  --ss-gap: 20px;
-  --ss-stage-max: 1000px;
+  --ss-radius-card: 6px;
+  --ss-radius-inner: 5px;
+  --ss-radius-bar: 3px;
+  --ss-gap: 14px;
+  --ss-stage-max: 1020px;
   --ss-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", Roboto, sans-serif;
   --ss-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
 }
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --ss-bg: #121214;
-  --ss-chrome: rgba(19, 19, 22, 0.56);
-  --ss-card: #1b1b1e;
-  --ss-inner: #212124;
-  --ss-row: rgba(255, 255, 255, 0.04);
-  --ss-well: rgba(255, 255, 255, 0.09);
-  --ss-glass: rgba(255, 255, 255, 0.055);
-  --ss-glass-border: rgba(255, 255, 255, 0.11);
+  --ss-bg: #060708;
+  --ss-chrome: rgba(6, 7, 8, 0.84);
+  --ss-card: #0b0c0e;
+  --ss-inner: #101215;
+  --ss-row: #0b0c0e;
+  --ss-well: rgba(255, 255, 255, 0.075);
+  --ss-glass: #0b0c0e;
+  --ss-glass-border: rgba(255, 255, 255, 0.14);
 
-  --ss-line-1: rgba(255, 255, 255, 0.065);
-  --ss-line-2: rgba(255, 255, 255, 0.1);
-  --ss-line-3: rgba(255, 255, 255, 0.17);
+  --ss-line-1: rgba(255, 255, 255, 0.08);
+  --ss-line-2: rgba(255, 255, 255, 0.14);
+  --ss-line-3: rgba(255, 255, 255, 0.24);
+
+  /* Crisp flat monochrome-steel drafting lines + SaveSlot amber anchor ticks */
+  --ss-eng-g0: rgba(164, 184, 210, 0);
+  --ss-eng-g1: rgba(164, 184, 210, 0.28);
+  --ss-eng-g2: rgba(164, 184, 210, 0.15);
+  --ss-eng-g3: rgba(164, 184, 210, 0.08);
+  --ss-eng-tk: rgba(242, 179, 61, 0.85);
+  --ss-eng-wash: rgba(164, 184, 210, 0.05);
 
   --ss-card-shadow: none;
   --ss-card-border: 1px solid var(--ss-line-2);
   --ss-inner-border: inset 0 0 0 1px var(--ss-line-1);
-  --ss-popover-shadow: 0 14px 36px rgba(0, 0, 0, 0.52), 0 0 0 1px var(--ss-line-2);
+  --ss-popover-shadow: 0 14px 36px rgba(0, 0, 0, 0.72), 0 0 0 1px var(--ss-line-2);
 
-  --ss-ink: #efefea;
-  --ss-ink-2: #c2c0b8;
-  --ss-ink-3: #8e8d87;
-  --ss-ink-4: #62615c;
+  --ss-ink: #f2f2ee;
+  --ss-ink-2: #b8babf;
+  --ss-ink-3: #767a84;
+  --ss-ink-4: #4d515a;
 
-  --ss-blue: #d5dce4;
-  --ss-blue-soft: rgba(213, 220, 228, 0.11);
-  --ss-violet: #86a8ca;
-  --ss-violet-soft: rgba(134, 168, 202, 0.13);
+  --ss-blue: #ecece7;
+  --ss-blue-soft: rgba(236, 236, 231, 0.09);
+  --ss-violet: #8a96a8;
+  --ss-violet-soft: rgba(138, 150, 168, 0.12);
   --ss-mint: #5eb894;
-  --ss-mint-soft: rgba(94, 184, 148, 0.13);
+  --ss-mint-soft: rgba(94, 184, 148, 0.12);
   --ss-orange: #e28362;
-  --ss-orange-soft: rgba(226, 131, 98, 0.13);
+  --ss-orange-soft: rgba(226, 131, 98, 0.12);
   --ss-cyan: #67b2bf;
   --ss-rose: #d6857e;
-  --ss-other: #3a3d44;
+  --ss-other: #2c3038;
+  --ss-amber: #f2b33d;
 
   --ss-good: #52c794;
   --ss-good-bg: rgba(82, 199, 148, 0.12);
   --ss-bad: #eb7369;
   --ss-bad-bg: rgba(235, 115, 105, 0.12);
-  --ss-warn: #e59a54;
-  --ss-warn-bg: rgba(229, 154, 84, 0.12);
-  --ss-flat: #8e8d87;
+  --ss-warn: #f2b33d;
+  --ss-warn-bg: rgba(242, 179, 61, 0.13);
+  --ss-flat: #767a84;
   --ss-flat-bg: rgba(255, 255, 255, 0.06);
 
   --ss-lamp-ok: #52c794;
-  --ss-lamp-unk: #86a8ca;
-  --ss-lamp-warn: #e59a54;
+  --ss-lamp-inf: #a699eb;
+  --ss-lamp-unk: #8a96a8;
+  --ss-lamp-warn: #f2b33d;
   --ss-lamp-bad: #eb7369;
 }
