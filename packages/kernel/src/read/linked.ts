@@ -3,9 +3,10 @@
 // by `where`, ordered and cut at `limit`. The fetch itself is the caller's (ops/read.ts), outside
 // any transaction: this module has no provider, only the rows.
 //
-// - The range asked of the provider (`linkedRange`): an event table's `valid_during` (`valid_at`, a
-//   date, as that day), else the default window: the last 30 days up to the context's "now", or the
-//   provider's shorter default read window. A timeless table is read with no range.
+// - The range asked of the provider (`linkedRange`): an event table's `valid_during`, else the
+//   default window: the last 30 days up to the context's "now", or the provider's shorter default
+//   read window. A timeless table is read with no range. `valid_at` is refused as on a base event
+//   table (`event_table_valid_at`): an event has no interval in effect.
 // - Rows carry `marks.linked` and no `ver`; no paging (no `next_position`); `total` counts every
 //   row that meets the conditions. `detail: "detailed"` is not in this version.
 // - A row the provider gave that does not fit the compiled types is the provider's defect: thrown
@@ -30,7 +31,6 @@ import {
   normalizeValue,
   type Obj,
   parseDateTime,
-  validDate,
 } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { nextDay, startOfDay, valueOut, zonedText } from "../time/index.ts";
@@ -40,6 +40,7 @@ import {
   bool,
   type Condition,
   condition,
+  eventTableValidAt,
   fieldNamed,
   QUERY_KEYS,
   taskOf,
@@ -192,18 +193,7 @@ export function linkedRange(params: Obj, named: NamedTable, now: Instant): Linke
     if (during || at) throw invalid("no_time_table", at ? "valid_at" : "valid_during");
     return {};
   }
-  if (at) {
-    const v = get(params, "valid_at");
-    // A calendar day, as a base table's `valid_at` is (read/params.ts): 2026-02-31 is refused,
-    // never rolled over into March.
-    if (typeof v !== "string" || !validDate(v)) throw invalid("malformed", "valid_at");
-    return {
-      range: {
-        from: instantText(startOfDay(v as never, zone)) as Instant,
-        to: instantText(startOfDay(nextDay(v as never), zone)) as Instant,
-      },
-    };
-  }
+  if (at) throw eventTableValidAt(t, get(params, "valid_at"));
   if (during) {
     const v = get(params, "valid_during");
     if (!Array.isArray(v) || v.length !== 2) throw invalid("malformed", "valid_during");
