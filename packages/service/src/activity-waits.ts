@@ -187,11 +187,6 @@ export class ActivityWaits {
     else this.#stoppers.set(w, fn);
   }
 
-  /** Whether a tenant has any waiter (a store's listener does nothing when it has none). */
-  has(tenant: string): boolean {
-    return this.#byTenant.has(tenant);
-  }
-
   /** A commit appended `heads` to `tenant`'s log: wakes the waiters one of them could match. */
   appended(tenant: string, heads: readonly AppendedHead[]): void {
     for (const w of this.#byTenant.get(tenant) ?? [])
@@ -201,10 +196,5 @@ export class ActivityWaits {
   /** Wakes every waiter of `tenant` (an import done, its connections disabled). */
   wakeTenant(tenant: string): void {
     for (const w of this.#byTenant.get(tenant) ?? []) w.wake();
-  }
-
-  /** Wakes a connection's waiters (revoked, disabled or its range changed outside the log). */
-  wakeConnection(tenant: string, actor: string): void {
-    for (const w of this.#byTenant.get(tenant) ?? []) if (w.of.actor === actor) w.wake();
   }
 }

@@ -10,6 +10,8 @@ import {
 
 type Obj = Record<string, unknown>;
 
+/** A slot ID's shape (04-contract-types: `sl_` and 16 Crockford base32 characters). */
+const SLOT_ID = /^sl_[0-9A-HJKMNP-TV-Z]{16}$/;
 const POSITION = /^(0|[1-9][0-9]{0,15}):(0|[1-9][0-9]{0,8})$/;
 const INTEGER = /^(0|[1-9][0-9]{0,8})$/;
 
@@ -19,9 +21,9 @@ const malformed = (param: string) =>
     param,
   });
 
-/** A position in the query string: `<seq>:<restore_count>`, or `end`. */
+/** A position in the query string: `<seq>:<restore_count>`, or for `after` `end`. */
 function positionOf(v: unknown, param: string): unknown {
-  if (v === "end") return v;
+  if (v === "end" && param === "after") return v;
   const m = typeof v === "string" ? POSITION.exec(v) : null;
   if (m === null) throw malformed(param);
   return { seq: Number(m[1]), restore_count: Number(m[2]) };
@@ -66,7 +68,7 @@ export function waiterOf(tenant: string, who: Principal, params: Obj): ActivityW
     actor: who.actor,
     visibility: who.visibility,
     // A slot by its ID; a name matches every slot the caller sees (woken more, never less).
-    ...(typeof slot === "string" && slot.startsWith("sl_") ? { slot } : {}),
+    ...(typeof slot === "string" && SLOT_ID.test(slot) ? { slot } : {}),
     ...(typeof exclude === "string"
       ? { excludeActor: exclude === "self" ? who.actor : exclude }
       : {}),
@@ -86,9 +88,11 @@ export interface ActivityRead {
   first(): Promise<unknown>;
   /**
    * A read after a wake-up or at the timeout, made as a new request: authentication first (an
-   * error of it ends the wait), then the read. `busy` when no use of the tenant can be taken.
+   * error of it ends the wait), then the read, on from `after` (the page before's
+   * `next_position`: `end` stands for the end at the first read, 04-contract section 10). `busy`
+   * when no use of the tenant can be taken.
    */
-  again(): Promise<unknown | "busy">;
+  again(after: unknown): Promise<unknown | "busy">;
   /** Lets the request's hold on its tenant go for the wait. */
   release(): void;
 }
@@ -124,7 +128,7 @@ export async function longPoll(o: {
     for (;;) {
       const end = await w.wait(until, o.closed);
       if (end === "closed" || end === "stopping") return last;
-      const page = await o.read.again();
+      const page = await o.read.again((last as { next_position?: unknown }).next_position);
       if (page === "busy") {
         if (end === "timeout") return last;
         continue;

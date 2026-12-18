@@ -194,6 +194,45 @@ describe("the long poll", () => {
     T,
   );
 
+  it(
+    "after=end stands for the end at the first read: the write that wakes it is answered, not skipped",
+    async () => {
+      const waiting = poll("after=end&wait_ms=20000");
+      await sleep(200);
+      await insert("five");
+      const { r, ms } = await waiting;
+      expect(json(r).entries.map((e: Any) => e.event_type)).toEqual(["write.head"]);
+      expect(ms).toBeLessThan(10_000);
+    },
+    T,
+  );
+
+  it(
+    "a connection revoked while it waits: woken, and its read after is 401 with the challenge, as any request's",
+    async () => {
+      const issued = (await call("connections.issue", { name: "watcher", slots: ["alpha"] }))
+        .result;
+      const token = issued.token as string;
+      const p = json(
+        await http({ method: "GET", path: "/v1/activity?after=end", token }),
+      ).next_position;
+      const t0 = Date.now();
+      const waiting = http({
+        method: "GET",
+        path: `/v1/activity?after=${at(p)}&exclude_actor=self&wait_ms=20000`,
+        token,
+      });
+      await sleep(200);
+      await call("connections.revoke", { id: issued.id });
+      const r = await waiting;
+      expect(r.status).toBe(401);
+      expect(r.headers["www-authenticate"]).toMatch(/^Bearer/);
+      expect(json(r).error).toMatchObject({ code: "unauthenticated", reason: "revoked" });
+      expect(Date.now() - t0).toBeLessThan(10_000);
+    },
+    T,
+  );
+
   // Last: it stops the service.
   it(
     "the stop answers each waiting poll at once with its last read; wait_ms counts as 0 from then",

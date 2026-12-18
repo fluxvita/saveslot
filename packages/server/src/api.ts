@@ -202,6 +202,15 @@ export interface Api {
 /** An operation whose answer was streamed as it was made (`export`): nothing more to send. */
 const STREAMED: unique symbol = Symbol("streamed");
 
+/** A long poll's read after a wake-up found its credential no longer good (05-surfaces section 14). */
+class Reauthentication extends Error {
+  readonly failure: AuthFailure;
+  constructor(failure: AuthFailure) {
+    super("the credential is no longer good");
+    this.failure = failure;
+  }
+}
+
 /** The viewer's address (`saveslot open`), the user session's only (05-surfaces §15). */
 export const WEB_OPEN_PATH = "/v1/web/open";
 
@@ -1164,9 +1173,11 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       const task = textHeader(req, "x-task-id", "task");
       const idempotencyKey = textHeader(req, "idempotency-key", "idempotency_key");
       const operation = r.operation;
-      const now = ctx.now();
+      const requestNow = ctx.now();
       let effect: CallEffect | undefined;
-      const readWith = (caller: ResolvedCaller) => {
+      const request = params;
+      // `params` the request's; a long poll's later reads read on from the page before.
+      const readWith = (caller: ResolvedCaller, params: Obj = request, now = requestNow) => {
         const who = caller.principal;
         return caller.use(async (tenant) => {
           // A `resolve` the credential may make on no item names the scope its item needs.
@@ -1217,7 +1228,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
         });
       };
       const waits = ctx.activityWaits;
-      const waitMs = operation === "activity" ? waitMsOf(params) : 0;
+      const waitMs = operation === "activity" && params["mode"] === "feed" ? waitMsOf(params) : 0;
       const result =
         waitMs > 0 && waits !== undefined && !waits.stopping
           ? await longPoll({
@@ -1231,11 +1242,12 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
               read: {
                 first: () => readWith(caller),
                 release: () => caller.release?.(),
-                again: async () => {
+                again: async (after) => {
                   // As a new request: authenticated again, with the principal's current state;
                   // the tenant's uses at their bound, in that or in the read: no read, waiting on.
                   const busy = (e: unknown) => {
-                    const c = contractError(e, ctx.warn);
+                    // Only judged: told once, by the answer it ends in.
+                    const c = contractError(e, () => {});
                     return c.code === "rate_limited" && c.detail["reason"] === "busy";
                   };
                   let again: Awaited<ReturnType<CallerResolver["resolve"]>>;
@@ -1247,13 +1259,9 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
                     if (busy(e)) return "busy";
                     throw e;
                   }
-                  if (!("principal" in again)) {
-                    throw new ContractError("unauthenticated", "the credential is not valid", {
-                      reason: again.reason,
-                    });
-                  }
+                  if (!("principal" in again)) throw new Reauthentication(again);
                   try {
-                    return await readWith(again);
+                    return await readWith(again, { ...params, after }, ctx.now());
                   } catch (e) {
                     if (busy(e)) return "busy";
                     throw e;
@@ -1272,6 +1280,29 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       record?.({ ok: true, ...(effect !== undefined ? { effect } : {}) });
       finish(ok);
     } catch (e) {
+      // A long poll's credential no longer good: its 401 as any request's (05-surfaces section 14).
+      if (e instanceof Reauthentication) {
+        finish(
+          web
+            ? sendWebUnauthenticated(
+                req,
+                res,
+                e.failure,
+                ctx.web?.mode === "local" ? undefined : ctx.web,
+              )
+            : sendUnauthenticated(req, res, e.failure, ctx.resourceMetadata, ctx.setupUrl),
+        );
+        record?.({
+          ok: false,
+          error: contractError(
+            new ContractError("unauthenticated", "the credential is not valid", {
+              reason: e.failure.reason,
+            }),
+            ctx.warn,
+          ),
+        });
+        return;
+      }
       const c = contractError(e, ctx.warn);
       finish(sendError(req, res, c, web ? { challenge: false } : {}));
       record?.({ ok: false, error: c });

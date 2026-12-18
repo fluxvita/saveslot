@@ -160,17 +160,13 @@ describe("how a wait ends", () => {
     expect(await waits.register(user()).wait(waits.now() + 60_000, never)).toBe("stopping");
   });
 
-  it("wakeConnection and wakeTenant", async () => {
+  it("wakeTenant: every waiter of the tenant", async () => {
     const waits = new ActivityWaits(LOCAL_ACTIVITY_WAIT_LIMITS);
     const x = waits.register(conn(X));
-    const y = waits.register(conn(Y));
     const u = waits.register(user());
-    waits.wakeConnection(TENANT, X);
-    const soon = () => waits.now() + 20;
-    expect(await x.wait(soon(), never)).toBe("woken");
-    expect(await y.wait(soon(), never)).toBe("timeout");
     waits.wakeTenant(TENANT);
-    expect(await Promise.all([y.wait(soon(), never), u.wait(soon(), never)])).toEqual([
+    const soon = () => waits.now() + 20;
+    expect(await Promise.all([x.wait(soon(), never), u.wait(soon(), never)])).toEqual([
       "woken",
       "woken",
     ]);
