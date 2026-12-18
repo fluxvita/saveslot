@@ -45,6 +45,7 @@ import {
 } from "@fluxvita/saveslot-contract";
 import { blockCatalog, CHANNELS_PROVIDER, releasedSkill } from "@fluxvita/saveslot-service";
 import { RESULT_KIND, type ResultKind, type ToolName } from "./names.ts";
+import { narrowBy } from "./narrow.ts";
 import { BUDGET, SHORTENED } from "./result-budget.ts";
 import { shownInPart } from "./spec-shown.ts";
 import {
@@ -509,15 +510,17 @@ function pageOf(
   r: R,
   shown: number,
   unit: () => Part[],
-  /** What the request can be narrowed by; by default a date range or fewer fields. */
-  narrow: () => Part[] = () => t`a date range, fewer fields`,
+  /** The kind of result: what its tool can be narrowed by, as a refusal for its size names it. */
+  kind: ResultKind,
   /** How to read the latest first, where the result is not already in that order. */
   latest?: () => Part[],
 ): Line[] {
   const next = str(r["next_cursor"]);
   if (next === undefined && !isObj(r["truncated"])) return [];
+  // A smaller limit gives a smaller page, not a narrower request.
+  const narrow = narrowParts(narrowBy(kind, r, false).filter((n) => n !== "limit"));
   return [
-    t`Showing ${ofTotal(shown, r["total"])} ${unit()}${cutAt(r)}${next !== undefined ? t`; next page: cursor=${as(next, cursorHandle)}` : []}; or narrow the request (${narrow()})${latest !== undefined ? latestOf(r, latest) : []}`,
+    t`Showing ${ofTotal(shown, r["total"])} ${unit()}${cutAt(r)}${next !== undefined ? t`; next page: cursor=${as(next, cursorHandle)}` : []}${narrow.length > 0 ? t`; or narrow the request (${join(narrow, t`, `)})` : []}${latest !== undefined ? latestOf(r, latest) : []}`,
   ];
 }
 
@@ -1043,7 +1046,7 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
     );
   // With no credential to go by, the bare fact; on MCP the credential's next step (05 §6).
   if (out.length === 0) out.push(who === undefined ? t`No slots yet.` : noSlotsLine(who));
-  return [...out, ...pageOf(r, tablesIn(r), () => t`tables`), ...remindersOf(r, now)];
+  return [...out, ...pageOf(r, tablesIn(r), () => t`tables`, "catalog"), ...remindersOf(r, now)];
 }
 
 /** The orders of magnitude of a slot's rows (04-contract-types §4.2 `hints.rows_about`). */
@@ -1148,7 +1151,7 @@ function query(r: R, now: Date): Line[] {
       r,
       rows.length,
       () => t`rows`,
-      undefined,
+      "query",
       () => t`pass order with the table's date field and dir desc`,
     ),
     ...remindersOf(r, now),
@@ -1248,16 +1251,7 @@ function sources(r: R, now: Date, who?: RenderFor): Line[] {
       t`${idOf(s["id"])} ${kindOf(s)} · ${tableOf(s["slot"])} · ${timeOf(s["recorded_at"])} · ${actorOf(s["actor"])}${said}`,
     );
   }
-  return [
-    ...out,
-    ...pageOf(
-      r,
-      items.length,
-      () => t`sources`,
-      () => t`a slot, a kind, or a date range`,
-    ),
-    ...remindersOf(r, now),
-  ];
+  return [...out, ...pageOf(r, items.length, () => t`sources`, "sources"), ...remindersOf(r, now)];
 }
 
 /** The marks over the rows a statement read (05 §6 `record_sql`): how many, and where to look. */
@@ -1570,7 +1564,7 @@ function history(r: R, now: Date): Line[] {
       ...(r["partially_deleted"] === true
         ? [t`Part of what was recorded then has since been deleted and is left out.`]
         : []),
-      ...pageOf(r, rows.length, () => t`rows`),
+      ...pageOf(r, rows.length, () => t`rows`, "history"),
       ...remindersOf(r, now),
     ];
   }
@@ -1622,7 +1616,11 @@ function history(r: R, now: Date): Line[] {
       )}`,
     );
   }
-  return [...out, ...pageOf(r, entries.length, () => t`changes`), ...remindersOf(r, now)];
+  return [
+    ...out,
+    ...pageOf(r, entries.length, () => t`changes`, "history"),
+    ...remindersOf(r, now),
+  ];
 }
 
 /**
@@ -1700,7 +1698,7 @@ function changesOf(r: R, now: Date): Line[] {
       t`${op(x["seq"])} ${inZone(x["recorded_at"], r["timezone"])} ${codeIn(x["intent"], INTENTS)}  ${actorOf(x["actor"])}  ${idOf(target["row"] ?? target["entity"])}  ${join(fields, t`; `)}${deleted ? t` · partly deleted: what is not shown came from content deleted since` : []}`,
     );
   }
-  return [...out, ...pageOf(r, list.length, () => t`changes`), ...remindersOf(r, now)];
+  return [...out, ...pageOf(r, list.length, () => t`changes`, "history"), ...remindersOf(r, now)];
 }
 
 // --- pending ------------------------------------------------------------------------------------
@@ -2199,7 +2197,7 @@ function pending(r: R, now: Date): Line[] {
       t`${idOf(x["id"])} ${codeIn(x["type"], ITEM_TYPES)} · ${itemWhere(x)}${itemReason(x)}${status} · opened ${openFor(x["opened_at"], now)} ago${x["overdue"] === true ? t` · overdue, not yet deleted; will be retried` : []}${decide}`,
     );
   }
-  return [...out, ...pageOf(r, items.length, () => t`items`), ...remindersOf(r, now)];
+  return [...out, ...pageOf(r, items.length, () => t`items`, "pending"), ...remindersOf(r, now)];
 }
 
 // --- write and resolve ---------------------------------------------------------------------------
@@ -4006,7 +4004,16 @@ const NARROW: ReadonlyMap<string, () => Part[]> = new Map([
   ["sources", () => t`preview fewer sources at a time (sources)`],
   ["block_type", () => t`one kind of block at a time (block_type)`],
   ["evaluate", () => t`read it without the evaluation, or add conditions in its queries`],
+  ["kind", () => t`one kind of source at a time (kind)`],
+  ["from", () => t`a shorter date range (from, to)`],
 ]);
+
+/** How to ask for less, each in words; `to` is said with `from`. Unknown names inside the boundary. */
+function narrowParts(names: readonly unknown[]): Part[][] {
+  return names
+    .filter((n) => !(n === "to" && names.includes("from")))
+    .map((n) => said(NARROW, n) ?? [untrusted(String(n))]);
+}
 
 /**
  * Where in the request a detail is (a JSON pointer's segments, `tables/0/fields/2/unit`): its
@@ -4392,12 +4399,7 @@ function errorLines(error: R, now: Date): Line[] {
   }
   const narrow = arr(error["narrow_by"]);
   if (narrow.length > 0) {
-    lines.push(
-      t`To read less: ${join(
-        narrow.map((n) => said(NARROW, n) ?? [untrusted(String(n))]),
-        t`; or `,
-      )}.`,
-    );
+    lines.push(t`To read less: ${join(narrowParts(narrow), t`; or `)}.`);
   }
   if (error["incident"] !== undefined) {
     lines.push(t`Incident ${untrusted(String(error["incident"]))}`);
