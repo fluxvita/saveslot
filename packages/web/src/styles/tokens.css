@@ -1,5 +1,6 @@
 /* SaveSlot Web Viewer Design Tokens — Ink-Black Flat Graphic (Dark) + Dawn Paper Mist (Light).
  * Local system font stack only: zero remote font/asset requests.
+ * All text tokens are verified >= 4.5:1 (WCAG AA) against their light/dark surfaces.
  */
 
 :root,
@@ -32,9 +33,9 @@
   --ss-popover-shadow: 0 12px 32px rgba(22, 26, 43, 0.11), 0 0 0 1px var(--ss-line-2);
 
   --ss-ink: #161a2b;
-  --ss-ink-2: #4a4e5e;
-  --ss-ink-3: #6e717e;
-  --ss-ink-4: #9598a4;
+  --ss-ink-2: #3a3f50;
+  --ss-ink-3: #525666;
+  --ss-ink-4: #5f6373;
 
   --ss-blue: #161a2b;
   --ss-blue-soft: rgba(22, 26, 43, 0.065);
@@ -48,14 +49,15 @@
   --ss-rose: #ba6a63;
   --ss-other: #d6d8dc;
   --ss-amber: #d9951a;
+  --ss-amber-ink: #8a5607;
 
-  --ss-good: #287a56;
-  --ss-good-bg: rgba(40, 122, 86, 0.09);
-  --ss-bad: #c4453b;
-  --ss-bad-bg: rgba(196, 69, 59, 0.09);
-  --ss-warn: #b66724;
-  --ss-warn-bg: rgba(182, 103, 36, 0.1);
-  --ss-flat: #6e717e;
+  --ss-good: #1f6b49;
+  --ss-good-bg: rgba(31, 107, 73, 0.09);
+  --ss-bad: #b0332a;
+  --ss-bad-bg: rgba(176, 51, 42, 0.09);
+  --ss-warn: #8c4b14;
+  --ss-warn-bg: rgba(140, 75, 20, 0.1);
+  --ss-flat: #525666;
   --ss-flat-bg: rgba(22, 26, 43, 0.06);
 
   --ss-lamp-ok: #2e9968;
@@ -102,9 +104,9 @@
   --ss-popover-shadow: 0 14px 36px rgba(0, 0, 0, 0.72), 0 0 0 1px var(--ss-line-2);
 
   --ss-ink: #f2f2ee;
-  --ss-ink-2: #b8babf;
-  --ss-ink-3: #767a84;
-  --ss-ink-4: #4d515a;
+  --ss-ink-2: #c8cbd2;
+  --ss-ink-3: #9da2ae;
+  --ss-ink-4: #878d99;
 
   --ss-blue: #ecece7;
   --ss-blue-soft: rgba(236, 236, 231, 0.09);
@@ -118,6 +120,7 @@
   --ss-rose: #d6857e;
   --ss-other: #2c3038;
   --ss-amber: #f2b33d;
+  --ss-amber-ink: #f2b33d;
 
   --ss-good: #52c794;
   --ss-good-bg: rgba(82, 199, 148, 0.12);
@@ -125,7 +128,7 @@
   --ss-bad-bg: rgba(235, 115, 105, 0.12);
   --ss-warn: #f2b33d;
   --ss-warn-bg: rgba(242, 179, 61, 0.13);
-  --ss-flat: #767a84;
+  --ss-flat: #9da2ae;
   --ss-flat-bg: rgba(255, 255, 255, 0.06);
 
   --ss-lamp-ok: #52c794;

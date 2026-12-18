@@ -78,7 +78,7 @@ export function escapeRichText(text: string): string {
 
 export function buildEChartsTheme(mode: ThemeMode): Record<string, unknown> {
   const isDark = mode === "dark";
-  const ink3 = isDark ? "#7A7E88" : "#6E717E";
+  const ink3 = isDark ? "#9DA2AE" : "#525666";
   const line1 = isDark ? "rgba(255,255,255,0.08)" : "rgba(96,126,162,0.12)";
   return {
     color: [...PALETTES[mode]],

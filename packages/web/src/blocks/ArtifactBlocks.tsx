@@ -26,7 +26,6 @@ import {
 } from "./DataBlocks.tsx";
 import { KpiValue } from "./KpiValue.tsx";
 import { FunnelBlockView, HbarBlockView } from "./NativeChartBlocks.tsx";
-import { resolveLeadingHeroMode } from "./outcome.ts";
 import {
   extractReferencedQueries,
   hasResponseSizeTruncation,
@@ -113,7 +112,10 @@ function InsightBlockCard({
   useLayoutEffect(() => {
     const el = bodyRef.current;
     if (el === null || expanded) return;
-    el.dataset["insightLen"] = String(body.length);
+    if (body.length === 0) {
+      setCanExpand(false);
+      return;
+    }
     const measure = () => {
       setCanExpand(el.scrollHeight > el.clientHeight + 2);
     };
@@ -175,23 +177,18 @@ export function ArtifactBlocks({
   evaluation,
   mode,
   locale,
-  pageTitle,
 }: {
   readonly rawBlocks: readonly unknown[];
   readonly evaluation: ArtifactEvaluation;
   readonly mode: ThemeMode;
   readonly locale: ViewerLocale;
-  readonly pageTitle?: string | undefined;
 }) {
   const s = getStrings(locale);
   const blocks = parseRenderableBlocks(rawBlocks).filter((entry) => entry.block.hidden !== true);
-  const firstKnown = blocks[0]?.known ? blocks[0].block : undefined;
-  const secondKnown = blocks[1]?.known ? blocks[1].block : undefined;
-  const leadingHeroMode = resolveLeadingHeroMode(firstKnown, secondKnown, pageTitle, evaluation);
 
   return (
     <div className="ss-bento">
-      {blocks.map((entry, idx) => {
+      {blocks.map((entry) => {
         if (!entry.known) {
           const ub = entry.block;
           const wCls = widthClass(ub.width);
@@ -227,10 +224,6 @@ export function ArtifactBlocks({
         }
 
         if (b.type === "hero") {
-          const heroMode = idx === 0 ? leadingHeroMode : "full";
-          if (heroMode === "skip") return null;
-          const showHeroTitle =
-            heroMode !== "omit_title" && b.title !== undefined && b.title !== "";
           const res =
             b.query !== undefined ? outcomeToObjects(evaluation.queries[b.query]) : undefined;
           const row0 = res?.rows[0];
@@ -273,17 +266,15 @@ export function ArtifactBlocks({
 
           return (
             <div key={b.id} className={`ss-card ss-hero ${wCls}`}>
-              <div
-                className={`ss-hero-top ${!showHeroTitle && (b.note === undefined || b.note === "") ? "is-value-only" : ""}`}
-              >
-                {(showHeroTitle || (b.note !== undefined && b.note !== "")) && (
-                  <div>
-                    {showHeroTitle && <h2 className="ss-hero-title">{b.title}</h2>}
-                    {b.note !== undefined && b.note !== "" && (
-                      <p className="ss-hero-note">{b.note}</p>
-                    )}
-                  </div>
-                )}
+              <div className="ss-hero-top">
+                <div>
+                  {b.title !== undefined && b.title !== "" && (
+                    <h2 className="ss-hero-title">{b.title}</h2>
+                  )}
+                  {b.note !== undefined && b.note !== "" && (
+                    <p className="ss-hero-note">{b.note}</p>
+                  )}
+                </div>
                 {b.value !== undefined && (
                   <div className="ss-hero-val">
                     <div className="ss-kpi-lbl">{b.value.label}</div>

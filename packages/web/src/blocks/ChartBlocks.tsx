@@ -274,7 +274,7 @@ function CartesianChartBox({
 
     const bandFill = mode === "dark" ? "rgba(111,183,157,0.12)" : "rgba(82,139,119,0.10)";
     const bandStroke = mode === "dark" ? "rgba(111,183,157,0.52)" : "rgba(82,139,119,0.48)";
-    const bandLabelColor = mode === "dark" ? "#8E8D88" : "#6B6A66";
+    const bandLabelColor = mode === "dark" ? "#9DA2AE" : "#525666";
     const resolvedBand = resolveBand(block.band, rows);
 
     const constantMarkArea =

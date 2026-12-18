@@ -174,9 +174,6 @@
   gap: 10px 16px;
   flex-wrap: wrap;
 }
-.ss-hero-top.is-value-only {
-  justify-content: flex-start;
-}
 .ss-hero-title {
   margin: 0;
   font-size: 15px;
@@ -193,9 +190,6 @@
 }
 .ss-hero-val {
   text-align: right;
-}
-.ss-hero-top.is-value-only .ss-hero-val {
-  text-align: left;
 }
 
 /* Dashboard-First Compact KPI Metric Strip + Drafting Axis Ticks */
@@ -543,7 +537,7 @@
   flex: none;
 }
 .ss-hbar-val.is-highlight {
-  color: var(--ss-orange);
+  color: var(--ss-amber-ink);
 }
 .ss-hbar-val.is-other {
   color: var(--ss-ink-3);
@@ -1358,7 +1352,7 @@
   white-space: nowrap;
 }
 .ss-funnel-val.is-terminal {
-  color: var(--ss-amber);
+  color: var(--ss-amber-ink);
 }
 
 /* Board */

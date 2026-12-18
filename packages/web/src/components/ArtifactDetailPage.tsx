@@ -82,6 +82,43 @@ function healthLamp(health: ArtifactHealth): string {
   return "bad";
 }
 
+export function ArtifactDetailTitleBlock({
+  title,
+  description,
+  health,
+  locale,
+  onOpenHealth,
+}: {
+  readonly title: string;
+  readonly description: string;
+  readonly health: ArtifactHealth;
+  readonly locale: ViewerLocale;
+  readonly onOpenHealth: () => void;
+}) {
+  return (
+    <div className="wv-detail-title-col">
+      <div className="wv-detail-title-row">
+        <h1 className="wv-detail-title">{title}</h1>
+        {health !== "ok" && (
+          <button
+            type="button"
+            className={`wv-health-pill wv-health-btn is-${health}`}
+            onClick={onOpenHealth}
+          >
+            <span className={`ss-lamp ${healthLamp(health)}`} />
+            <span>{healthLabel(health, locale)}</span>
+          </button>
+        )}
+      </div>
+      {description !== "" && (
+        <p className="wv-detail-desc" title={description}>
+          {description}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function ArtifactDetailPage({
   client,
   artifactId,
@@ -376,6 +413,7 @@ export function ArtifactDetailPage({
   }
 
   const displayTitle = specTitle ?? data.artifact.title;
+  const specDesc = typeof data.spec["description"] === "string" ? data.spec["description"] : "";
   const hasParams = paramEntries.length > 0;
 
   const openDrawer = (kind: DrawerKind) => {
@@ -414,21 +452,13 @@ export function ArtifactDetailPage({
   return (
     <div className="wv-detail-page">
       <header className="wv-detail-head">
-        <div className="wv-detail-title-col">
-          <div className="wv-detail-title-row">
-            <h1 className="wv-detail-title">{displayTitle}</h1>
-            {data.artifact.health !== "ok" && (
-              <button
-                type="button"
-                className={`wv-health-pill wv-health-btn is-${data.artifact.health}`}
-                onClick={() => openDrawer("health")}
-              >
-                <span className={`ss-lamp ${healthLamp(data.artifact.health)}`} />
-                <span>{healthLabel(data.artifact.health, locale)}</span>
-              </button>
-            )}
-          </div>
-        </div>
+        <ArtifactDetailTitleBlock
+          title={displayTitle}
+          description={specDesc}
+          health={data.artifact.health}
+          locale={locale}
+          onOpenHealth={() => openDrawer("health")}
+        />
 
         <div className="wv-detail-actions">
           {!hasParams && freshnessControls}
@@ -737,7 +767,6 @@ export function ArtifactDetailPage({
           evaluation={evaluation}
           mode={theme}
           locale={locale}
-          pageTitle={displayTitle}
         />
       ) : (
         <div className="ss-empty-compact">{s.loading}</div>
