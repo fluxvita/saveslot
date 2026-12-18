@@ -13,10 +13,18 @@
 
 import type { FieldId, FieldValue, OpNumber } from "@fluxvita/saveslot-contract-core";
 import { sameValue } from "../delta/index.ts";
-import { canonical, type Interval, type IntervalSet, WHOLE } from "../time/index.ts";
-import type { ItemRef, Judgement, Unit } from "./model.ts";
+import {
+  canonical,
+  type Interval,
+  type IntervalSet,
+  isNothing,
+  meet,
+  minus,
+  WHOLE,
+} from "../time/index.ts";
+import type { ItemRef, Judgement, RevertEntry, Unit } from "./model.ts";
 import { changedResults } from "./result.ts";
-import { undoResult } from "./revert.ts";
+import { coverageOf, undoResult } from "./revert.ts";
 import { effective, type Limit, type RowState, refKey, refOf } from "./state.ts";
 import { overwrittenBy } from "./write.ts";
 
@@ -66,7 +74,7 @@ export type ImpactEntry =
     }
   | { readonly kind: "reverted_write"; readonly op: OpNumber; readonly deps: readonly ItemRef[] };
 
-const uniq = (xs: readonly ItemRef[]): ItemRef[] => {
+export const uniq = (xs: readonly ItemRef[]): ItemRef[] => {
   const seen = new Map<string, ItemRef>();
   for (const x of xs) seen.set(refKey(x), x);
   return [...seen.values()].sort(
@@ -75,9 +83,43 @@ const uniq = (xs: readonly ItemRef[]): ItemRef[] => {
 };
 
 /** The contributions that cut a stretch where it is: those giving a blocking point at its ends. */
-function cutters(state: RowState, f: FieldId | "any", v: Interval, at: Limit): ItemRef[] {
+export function cutters(state: RowState, f: FieldId | "any", v: Interval, at: Limit): ItemRef[] {
   if (!state.isState) return [];
   return [v.from, v.to].flatMap((p) => (p === null ? [] : state.givers(p, f, at)));
+}
+
+/**
+ * What an undo proposal's scope rests on besides the items it takes back (09 §5.8):
+ * the scope is those items' intervals less where a later write covers them (03-deletion, reverting,
+ * step 3), so every covering item that keeps part of a taken item out of `spans`, and the
+ * write-backs of a revert that registers a covering item where the taken item is inside `spans`.
+ */
+export function scopeSources(
+  state: RowState,
+  entries: readonly RevertEntry[],
+  spans: IntervalSet,
+  at: Limit,
+): ItemRef[] {
+  const { zai, domainOf, coverOf, overOf } = coverageOf(state, entries, at);
+  const out: ItemRef[] = [];
+  for (const y of zai) {
+    const dom = meet(y.valid, domainOf(y));
+    for (const x of overOf(y)) {
+      // What keeps part of y out of the scope: x's cover of y, outside the spans.
+      if (!isNothing(minus(meet(coverOf(x), dom), spans))) out.push(refOf(x));
+      // Where x is registered as reverted on a part of y inside the spans, the registering
+      // revert's write-backs on x's target bound what x still covers.
+      for (const r of state.registrations(x, at)) {
+        if (isNothing(meet(meet(meet(r.valid, x.valid), dom), spans))) continue;
+        out.push(
+          ...state.items
+            .filter((h) => h.op === r.op && h.index === r.index && h.target === x.target)
+            .map(refOf),
+        );
+      }
+    }
+  }
+  return uniq(out);
 }
 
 /**
@@ -192,6 +234,8 @@ export function revertScope(
   state: RowState,
   j: Judgement,
   proposal: readonly ItemRef[],
+  /** Whether to name the writes that keep part of a taken item out (false: as before 0.5.1). */
+  sources = true,
 ): { readonly valid: IntervalSet; readonly deps: ItemRef[] } {
   const r = j.record;
   const entries = r.kind === "confirm" ? (r.revert?.entries ?? []) : [];
@@ -199,10 +243,13 @@ export function revertScope(
   const taken = state.items
     .filter((x) => entries.some((e) => e.event === x.event && e.target === x.target))
     .map(refOf);
-  return {
-    valid: canonical(items.flatMap((x) => x.valid)),
-    deps: uniq([...proposal, ...taken]),
-  };
+  const valid = canonical(items.flatMap((x) => x.valid));
+  // What keeps part of a taken item out of the scope (09 §5.8), as of the confirmation judged.
+  const cut =
+    !sources || r.kind !== "confirm"
+      ? []
+      : scopeSources(state, entries, valid, { upTo: (r.op - 1) as OpNumber });
+  return { valid, deps: uniq([...proposal, ...taken, ...cut]) };
 }
 
 /**

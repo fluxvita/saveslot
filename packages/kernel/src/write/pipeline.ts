@@ -71,6 +71,7 @@ import {
   proposalImpact,
   type RowState,
   reaches,
+  removalOwnDepsOnlyNow,
   removedBy,
   removedByRevoke,
   removedByUndo,
@@ -718,7 +719,7 @@ export function itemContents(state: RowState, t: TrackedItem, at: Limit): ItemCo
   // judge).
   const now = confirmNow(state, t, at.upTo);
   if (now !== undefined) {
-    const revert = revertScope(state, now, t.refs);
+    const revert = revertScope(state, now, t.refs, !removalOwnDepsOnlyNow());
     return {
       ...(state.isState ? { scope: revert } : {}),
       current: unitEntries(state, t.unit, state.isState ? revert.valid : [WHOLE], at, t.refs),
@@ -810,7 +811,7 @@ function awaitingImpactNow(state: RowState, t: TrackedItem, at: Limit) {
         t.refs.some((r) => r.event === x.event && r.target === x.target && r.k === x.k),
       )
       .flatMap((x) => x.valid as IntervalSet);
-    return [...removedByRevoke(state, valid, at), ...base];
+    return [...removedByRevoke(state, valid, at, t.refs), ...base];
   }
   const again = undoNow(state, t, at);
   if (again === undefined) return [];

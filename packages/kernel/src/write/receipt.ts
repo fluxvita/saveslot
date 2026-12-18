@@ -212,7 +212,11 @@ export interface Impact {
     readonly seq: number;
     readonly actor: Actor;
   }[];
-  readonly filled_gaps?: readonly { readonly valid?: Interval; readonly revoked_by?: number }[];
+  readonly filled_gaps?: readonly {
+    readonly field?: string;
+    readonly valid?: Interval;
+    readonly revoked_by?: number;
+  }[];
   readonly reverted?: readonly {
     readonly seq: number;
     readonly actor: Actor;

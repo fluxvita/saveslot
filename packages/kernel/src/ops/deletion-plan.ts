@@ -47,6 +47,7 @@
 
 import { createHash } from "node:crypto";
 import {
+  type BizPoint,
   type CompiledBaseTable,
   type CompiledSchema,
   canonicalize,
@@ -54,6 +55,7 @@ import {
   type FieldValue,
   isId,
   type JsonValue,
+  type OpNumber,
   type PartitionId,
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
@@ -62,17 +64,18 @@ import { itemsResting, positionsOf, readPositionIndex } from "../delete/position
 import type { DerivedWrite } from "../derive/index.ts";
 import { JudgeError } from "../judge/errors.ts";
 import type { BlockAddress, OpRecord, Restatement, TableShape } from "../judge/index.ts";
-import { stateFromRecord, view } from "../judge/index.ts";
+import { endSources, scopeSources, stateFromRecord, view } from "../judge/index.ts";
+import { contributionKey } from "../judge/model.ts";
 import { removedByChange } from "../judge/others.ts";
 import { deletionResult, type ReplayOthers, replayDeletion } from "../judge/replay-deletion.ts";
-import { givenByRecords, overlay } from "../judge/restate.ts";
+import { overlay } from "../judge/restate.ts";
+import { undoEntries } from "../judge/revert.ts";
 import type { RowState } from "../judge/state.ts";
 import { type BaseCitations, takenAway } from "../judge/taken.ts";
 import { readTail } from "../log/log.ts";
 import type { Visibility } from "../read/slots.ts";
 import { pendingDeletions, seesWhole } from "../read/sources.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { restoreHistory } from "../store/restore-point.ts";
 import { readCitations } from "../write/citations.ts";
 import { compiledVersions, othersOf, priorDeletions, rowInputs } from "../write/deletion-row.ts";
@@ -80,12 +83,7 @@ import { WriteError } from "../write/errors.ts";
 import { replayShape } from "../write/plan.ts";
 import { everConfirmsOthers, proposalPolicies, readSlots, rowEvents } from "../write/reads.ts";
 import { actorsOf } from "../write/receipt.ts";
-import {
-  decodeDeletionRecords,
-  decodeRecords,
-  type RowContext,
-  type StoredEvent,
-} from "../write/record.ts";
+import { decodeDeletionRecords, type RowContext, type StoredEvent } from "../write/record.ts";
 import { type ItemEventsOut, itemEventsOf, itemsFromLog, type LogItem } from "./deletion-items.ts";
 
 /** The kinds of deletion this version refuses (see the file's head). */
@@ -504,6 +502,130 @@ async function crossesRebuild(
 }
 
 /**
+ * Compatibility with logs written before 0.5.1 (#1119). Two blocks named in `deps` only the items
+ * their content is about, not the contributions their ends come from (09 §3.5, §5.8):
+ *
+ * - an `impact/<k>` entry of what a revoke or an undo would remove (`overwritten_segment`), with the
+ *   stretch's writer as its one dep;
+ * - an undo proposal's `scope_valid`, naming the proposal and the revert entries.
+ *
+ * The missing contributions are worked out by the rule this version writes them by, with the same
+ * two functions (`endSources`, `scopeSources`), on the row's judged records as of the end of the
+ * operation that gave the block: an end by what lies just beyond it, a scope by the writes that
+ * keep part of a taken item out of it; never by a date that happens to match, except at a piece
+ * boundary of a gap an earlier release wrote piece by piece. The block is listed when one of them
+ * is an item this deletion takes away or restates on its own. From the records alone, not the state
+ * with the other pending deletions (each deletion lists its own blocks in full). On this version's
+ * blocks it gives nothing their `deps` do not already name.
+ *
+ * One exception: a block a deletion or a cancellation gave in its own item event (its operation is
+ * that event's) was worked out on the replay with that deletion, not on the records as written; a
+ * deletion confirmed before 0.5.1 and still pending leaves such blocks in the earlier form. For
+ * those, the sources are also worked out on `replayed`, the state with the row's pending deletions
+ * (as this deletion's plan takes it), and the two are joined. `replayed` may hold deletions
+ * confirmed after the one that gave the block, so on a closed item this may list a block more than
+ * needed, never fewer: what is left never holds deleted content (09 §3.5).
+ */
+async function removalEntriesResting(
+  tx: ReadTx,
+  rowSeqs: ReadonlySet<number>,
+  records: readonly OpRecord[],
+  shape: TableShape,
+  deleted: ReadonlySet<string>,
+  restatedAlone: readonly Restatement[],
+  replayed: RowState | undefined,
+): Promise<BlockAddress[]> {
+  const r = await tx.query<{
+    seq: unknown;
+    path: string;
+    body: string;
+    op: unknown;
+    origin: unknown;
+    by_deletion: boolean;
+  }>(
+    `SELECT c.seq, c.path, c.body, e.op,
+       EXISTS (SELECT 1 FROM log_events dl WHERE dl.seq = e.op
+               AND dl.type IN ('deletion.confirmed', 'deletion.cancelled')) AS by_deletion,
+       (SELECT o.target_event FROM log_events o JOIN log_content oc ON oc.seq = o.seq AND oc.path = 'target'
+        WHERE o.type = 'item.created'
+          AND (oc.body::jsonb ->> 'item') = (t.body::jsonb ->> 'item') LIMIT 1) AS origin
+     FROM log_content c JOIN log_events e ON e.seq = c.seq
+       JOIN log_content t ON t.seq = c.seq AND t.path = 'target'
+     WHERE c.body IS NOT NULL AND c.removed_by IS NULL
+       AND (c.path = 'scope_valid'
+            OR (c.path ~ '^impact/[0-9]+$'
+                AND (SELECT count(*) FROM block_deps d WHERE d.seq = c.seq AND d.path = c.path) = 1))
+       AND EXISTS (SELECT 1 FROM block_deps d
+                   WHERE d.seq = c.seq AND d.path = c.path AND d.dep_event = ANY($1))
+     ORDER BY c.seq, c.path`,
+    [[...rowSeqs] as never],
+  );
+  if (r.rows.length === 0) return [];
+  const restated = new Set(
+    restatedAlone.map((x) => `${x.item.event}/${x.item.target}/${x.item.k}`),
+  );
+  const away = (g: { event: number; target: string; k: number }) =>
+    deleted.has(contributionKey(g.event, g.target as never)) ||
+    restated.has(`${g.event}/${g.target}/${g.k}`);
+  const atWrite = stateFromRecord(shape, records);
+  const iv = (v: { from?: string | null; to?: string | null }) => ({
+    from: (v.from ?? null) as BizPoint | null,
+    to: (v.to ?? null) as BizPoint | null,
+  });
+  const out: BlockAddress[] = [];
+  for (const x of r.rows) {
+    const b = JSON.parse(x.body) as {
+      kind?: string;
+      field?: string;
+      gap?: boolean;
+      op?: unknown;
+      valid?: { from?: string | null; to?: string | null };
+      spans?: { from?: string | null; to?: string | null }[];
+    };
+    const at = { upTo: Number(x.op) as OpNumber };
+    // Only an undo's or a revoke's blocks (§3.5): other items' scopes are the union of their own
+    // items' intervals, and a high-impact write's entries are #1146's.
+    const o = x.origin === null ? undefined : records.find((y) => y.event === Number(x.origin));
+    if (o === undefined || (o.kind !== "undo" && o.kind !== "revoke")) continue;
+    const sourcesOn = (state: RowState): { event: number; target: string; k: number }[] => {
+      if (x.path === "scope_valid") {
+        if (o.kind !== "undo" || o.revert.before === undefined) return [];
+        const entries = undoEntries(
+          state,
+          o.revert.before,
+          o.includeLater === true,
+          (at.upTo + 1) as OpNumber,
+          0,
+        );
+        return scopeSources(state, entries, (b.spans ?? []).map(iv), at);
+      } else {
+        if (b.kind !== "overwritten_segment" || b.valid === undefined) return [];
+        if (b.field === undefined || b.field === "existence") return [];
+        if (typeof b.op !== "number") return [];
+        const range = o.kind === "revoke" ? state.items.filter((y) => y.event === o.event) : null;
+        return endSources(
+          state,
+          at,
+          {
+            field: b.field as FieldId,
+            valid: iv(b.valid),
+            op: b.op as OpNumber,
+            gap: b.gap === true,
+          },
+          range === null ? null : { area: range.flatMap((y) => y.valid as never), items: range },
+        );
+      }
+    };
+    const from = [
+      ...sourcesOn(atWrite),
+      ...(x.by_deletion && replayed !== undefined ? sourcesOn(replayed) : []),
+    ];
+    if (from.some(away)) out.push({ seq: Number(x.seq) as Seq, path: x.path });
+  }
+  return out;
+}
+
+/**
  * The shapes of an affected row this version refuses before replaying it (see the file's head):
  * `external_key`, `premise`, `schema_const`, `schema_switch`. A cancellation refuses the same.
  */
@@ -594,6 +716,8 @@ export async function planDeletionOf(
   const rows: RowPlan[] = [];
   /** Items whose value or ends rest on what this deletion takes away or restates on its own. */
   const resting = new Set<string>();
+  /** Removal entries written before 0.5.1 whose ends rest on what this deletion takes away. */
+  const removalEnds: BlockAddress[] = [];
   for (const [id, tableId] of [...byRow].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     const table = compiled.tables.find((t) => t.id === tableId);
     if (table === undefined || table.kind !== "base") {
@@ -800,6 +924,17 @@ export async function planDeletionOf(
     );
     for (const x of itemsResting(records, inputs.latest, deleted, restatedAlone, everGiven))
       resting.add(x);
+    removalEnds.push(
+      ...(await removalEntriesResting(
+        tx,
+        rowSeqs,
+        records,
+        shape,
+        deleted,
+        restatedAlone,
+        inputs.pendingBefore.size > 0 || inputs.keptEffective.size > 0 ? state : undefined,
+      )),
+    );
     rows.push({
       table,
       shape,
@@ -832,6 +967,10 @@ export async function planDeletionOf(
     resting,
   });
   const positions = positionsOf({ sources: seqs, deleted, restated: alone, index, self, resting });
+  for (const p of removalEnds)
+    if (!positions.some((q) => q.seq === p.seq && q.path === p.path)) positions.push(p);
+  if (removalEnds.length > 0)
+    positions.sort((a, b) => a.seq - b.seq || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const listed = new Set(positions.map((p) => `${p.seq} ${p.path}`));
   const others = await otherItemsTouched(tx, positions, new Set(rows.map((r) => r.id)));
   if (others.length > 0) {
