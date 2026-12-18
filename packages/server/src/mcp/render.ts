@@ -20,6 +20,7 @@ import {
   FIELD_TYPES as CONTRACT_FIELD_TYPES,
   GRANULARITIES as CONTRACT_GRANULARITIES,
   ITEM_TYPES as CONTRACT_ITEM_TYPES,
+  SCOPES as CONTRACT_SCOPES,
   DELETION_ORIGINS,
   ERROR_REASONS,
   type ErrorCode,
@@ -27,6 +28,7 @@ import {
   HISTORY_MODES,
   ITEM_CREATED_REASONS,
   ITEM_STATUSES,
+  LOOKUP_GROUP_BY,
   type PremiseReason,
   REF_TARGETS,
   ROUNDINGS,
@@ -4013,19 +4015,33 @@ const NARROW: ReadonlyMap<string, () => Part[]> = new Map([
  * numbers and names as they are, any other segment (a key the caller wrote) inside the boundary.
  */
 function pathOf(x: unknown): Part[] {
-  return join(
-    String(x ?? "")
+  const path = String(x ?? "");
+  // An Artifact's paths are JSON pointers (`/spec_version`): the leading slash is no segment.
+  const rooted = path.startsWith("/");
+  const segments = join(
+    (rooted ? path.slice(1) : path)
       .split("/")
       .map((seg) => (/^(0|[1-9][0-9]{0,8})$/.test(seg) ? [num(Number(seg))] : [as(seg, name)])),
     t`/`,
   );
+  return rooted ? [...t`/`, ...segments] : segments;
 }
 
-/** Allowed values that are the service's own codes: field types, a rule's time dependencies. */
+/**
+ * Allowed values that are the service's own codes (04-contract-types §9 `allowed_values`): field
+ * types, a rule's time dependencies, an item's decisions, the kinds of source, the ways a lookup
+ * groups. An enum field's values are the user's, inside the boundary unless they are one of these.
+ */
 const ALLOWED_CODES: ReadonlySet<string> = new Set<string>([
   ...CONTRACT_FIELD_TYPES,
   ...TIME_DEPENDENCIES,
+  ...CONTRACT_DECISIONS,
+  ...SOURCE_KINDS,
+  ...LOOKUP_GROUP_BY,
 ]);
+
+/** The scopes a connection can have (04-contract-types `Scope`): the service's own codes. */
+const SCOPE_CODES: ReadonlySet<string> = new Set<string>(CONTRACT_SCOPES);
 
 /** Allowed values as given: the service's own codes as they are, anything else inside the boundary. */
 const allowedOf = (xs: readonly unknown[]): Part[] =>
@@ -4388,7 +4404,7 @@ function errorLines(error: R, now: Date): Line[] {
       t`This needs a connection whose range is every slot; this connection reaches only some of them.`,
     );
   } else if (error["required_scope"] !== undefined) {
-    lines.push(t`Needs: ${untrusted(String(error["required_scope"]))}`);
+    lines.push(t`Needs: ${codeIn(error["required_scope"], SCOPE_CODES)}`);
   }
   const narrow = arr(error["narrow_by"]);
   if (narrow.length > 0) {

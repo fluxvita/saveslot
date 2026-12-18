@@ -2712,6 +2712,39 @@ describe("a decision only the user in person may take: the reason by the item's 
   });
 });
 
+// saveslot's own codes are written as they are (05 §5): a scope, an allowed value that is one of
+// its codes; an Artifact's JSON pointer has no empty first segment (#1144, #1145).
+describe("own codes in a refusal, outside the boundary", () => {
+  it("a scope needed; a pointer's leading slash", () => {
+    const scope = renderError({
+      code: "insufficient_scope",
+      message: "m",
+      required_scope: "saveslot.write",
+    });
+    expect(scope).toContain("Needs: saveslot.write");
+    const pointer = renderError({
+      code: "validation_failed",
+      reason: "spec",
+      details: [{ path: "/spec_version", code: "malformed" }],
+    });
+    expect(pointer).toContain("/spec_version");
+    expect(pointer).not.toMatch(
+      /<untrusted-data-[0-9a-f]{16}><\/untrusted-data-[0-9a-f]{16}>\/spec_version/,
+    );
+  });
+
+  it("an allowed value that is one of saveslot's codes as it is; a user's enum value inside", () => {
+    const x = renderError({
+      code: "invalid_argument",
+      reason: "malformed",
+      param: "kind",
+      allowed_values: ["user_message", "file"],
+    });
+    expect(x).toContain("user_message");
+    expect(x).not.toMatch(/<untrusted-data-[0-9a-f]{16}>user_message/);
+  });
+});
+
 describe("an Artifact's spec_version, as a Spec writes it (#1049)", () => {
   it("artifact_blocks gives the version with its key, not the number alone", () => {
     const text = renderStrict("artifact_blocks", blockCatalog() as unknown as R);
