@@ -320,17 +320,27 @@ export async function flushBuffer(tx: Tx, buffer: ReadBuffer): Promise<ReadEntry
   return taken;
 }
 
-/** Of the reads given, the IDs of those already in `read_log`. */
+/**
+ * Of the reads given, the IDs of those already in `read_log`. One stored with another actor or
+ * position is not this read written before, but another with its ID: never expected (IDs are
+ * random), and logged, the database's values left out; it is not written either.
+ */
 async function writtenReads(tx: Tx, entries: readonly ReadEntry[]): Promise<Set<string>> {
   const found = new Set<string>();
-  for (let from = 0; from < entries.length; from += ROWS_PER_INSERT) {
-    const ids = entries.slice(from, from + ROWS_PER_INSERT).map((e) => e.read as string);
-    const list = ids.map((_, i) => `$${i + 1}`).join(", ");
-    const r = await tx.query<{ read_id: string }>(
-      `SELECT read_id FROM read_log WHERE read_id IN (${list})`,
-      ids,
-    );
-    for (const row of r.rows) found.add(row.read_id);
+  if (entries.length === 0) return found;
+  const r = await tx.query<{ read_id: string; actor: string; pos: number | bigint | string }>(
+    "SELECT read_id, actor, pos FROM read_log WHERE read_id = ANY($1)",
+    [entries.map((e) => e.read as string)] as never,
+  );
+  const byId = new Map(entries.map((e) => [e.read as string, e]));
+  for (const row of r.rows) {
+    found.add(row.read_id);
+    const e = byId.get(row.read_id);
+    if (e !== undefined && (row.actor !== e.actor || Number(row.pos) !== Number(e.pos))) {
+      console.error(
+        `reads: a buffered read's ID is stored for another read (another actor or position): ${row.read_id}; not written`,
+      );
+    }
   }
   return found;
 }

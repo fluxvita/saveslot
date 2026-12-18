@@ -13,7 +13,7 @@ import {
   type TenantStore,
   writeReads,
 } from "@fluxvita/saveslot-kernel";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const A = `ci_${"A".repeat(26)}` as ReadEntry["actor"];
@@ -264,6 +264,30 @@ describe("flushReads", () => {
     expect(await rowsOf("SELECT count(*)::int AS n FROM read_log_rows")).toEqual([{ n: 6 }]);
     // And a write after it goes through.
     await store.write(async () => {});
+  });
+
+  it("a buffered read whose ID another read has stored: not written, and logged; one stored as it is: not logged", async () => {
+    const [mine, again] = [entry(), entry()];
+    // Another read with the first one's ID (another actor), and the second one stored as it is.
+    const other = `ci_${"B".repeat(26)}` as ReadEntry["actor"];
+    await store.write((tx) =>
+      writeReads(tx, [{ ...entry(), read: mine.read, actor: other }, again]),
+    );
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      readBufferOf(store).record(mine);
+      readBufferOf(store).record(again);
+      expect(await flushReads(store, ctx("flushReads"))).toEqual({ flushed: 2 });
+      expect(logged.mock.calls.map((c) => String(c[0]))).toEqual([
+        expect.stringContaining(mine.read),
+      ]);
+    } finally {
+      logged.mockRestore();
+    }
+    expect(await rowsOf("SELECT actor FROM read_log ORDER BY n")).toEqual([
+      { actor: other },
+      { actor: A },
+    ]);
   });
 
   it("runs only as the flushReads or closeTenant task", async () => {
