@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type AppendedHead,
+  appendOperation,
   changeConnectionSlots,
   createOpsContext,
   createTenant,
@@ -150,6 +151,33 @@ describe("the head events a write appended", () => {
         }),
       ).rejects.toThrow("rolled back");
       expect(told).toEqual([]);
+    },
+    T,
+  );
+
+  // Last: it appends tombstones with nothing applied, as only the log append is under test.
+  it(
+    "a whole slot's tombstone (its target carries upto) is marked so; one of a deletion by sources is not",
+    async () => {
+      told.length = 0;
+      const tombstone = (target: Record<string, unknown>) =>
+        s.write((tx) =>
+          appendOperation(tx, {
+            actor: "system" as never,
+            now: "2026-12-18T07:59:30.000Z" as never,
+            events: [
+              {
+                type: "deletion.executed",
+                trigger: "deletion_expiry",
+                slot,
+                blocks: { target, positions: [] },
+              } as never,
+            ],
+          }),
+        );
+      await tombstone({ deletion: `pi_${"7".repeat(16)}`, reason: "expiry", upto: 3 });
+      await tombstone({ deletion: `pi_${"8".repeat(16)}`, reason: "expiry" });
+      expect(told.map((h) => h.map((x) => x.whole_slot))).toEqual([[true], [undefined]]);
     },
     T,
   );

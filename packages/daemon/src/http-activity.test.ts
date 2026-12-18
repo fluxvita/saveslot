@@ -4,6 +4,7 @@
 // nothing, its timeout, the local mode's bounds, and the stop answering at once.
 
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initLocalHome, sessionFile } from "@fluxvita/saveslot-service";
@@ -11,7 +12,7 @@ import { osFileLock } from "@fluxvita/saveslot-store-pglite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../store-pglite/src/testing/test-backend.fixture.ts";
 import { httpDriver, httpRequest, type Reply } from "./http-driver.fixture.ts";
-import { type RunningService, runService } from "./service.ts";
+import { type RunningService, runService, socketFile } from "./service.ts";
 
 const T = 60_000;
 const root = mkdtempSync(join(tmpdir(), "saveslot-http-activity-"));
@@ -40,6 +41,18 @@ const poll = async (q: string) => {
   return { r, ms: Date.now() - t0 };
 };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** A request on the socket the client then drops; the function returned drops it. */
+const abandoned = (path: string) => {
+  const req = request({
+    socketPath: socketFile(home),
+    method: "GET",
+    path,
+    headers: { authorization: `Bearer ${session}` },
+  });
+  req.on("error", () => {});
+  req.end();
+  return () => req.destroy();
+};
 
 beforeAll(async () => {
   await initLocalHome({
@@ -190,6 +203,24 @@ describe("the long poll", () => {
       await insert("four");
       for (const { r } of await Promise.all(four))
         expect(json(r).entries.map((e: Any) => e.event_type)).toEqual(["write.head"]);
+    },
+    T,
+  );
+
+  it(
+    "clients gone while they wait give their places back",
+    async () => {
+      const q = `/v1/activity?after=${at(await end())}&wait_ms=20000`;
+      const gone = [1, 2, 3, 4].map(() => abandoned(q));
+      await sleep(500);
+      expect((await get(q)).status).toBe(429);
+      for (const drop of gone) drop();
+      await sleep(300);
+      const four = [1, 2, 3, 4].map(() => get(q));
+      await sleep(500);
+      expect((await get(q)).status).toBe(429);
+      await insert("six");
+      for (const r of await Promise.all(four)) expect(r.status).toBe(200);
     },
     T,
   );

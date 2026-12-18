@@ -14,6 +14,8 @@ export interface AppendedHead {
   readonly slot: string | null;
   /** `principal.*` (a range change, a revocation, …): the principal it is about. */
   readonly principal?: string;
+  /** A whole slot's deletion carried out (its tombstone's `target` carries `upto`). */
+  readonly whole_slot?: true;
 }
 
 export type AppendListener = (heads: readonly AppendedHead[]) => void;

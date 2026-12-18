@@ -61,6 +61,15 @@ describe("whom a commit wakes", () => {
     );
   });
 
+  it("a whole slot's deletion carried out: the user session only; a deletion by sources carried out: the slot's readers", () => {
+    const whole = head({ type: "deletion.executed", actor: "system", whole_slot: true });
+    expect(wakes(whole, user())).toBe(true);
+    expect(wakes(whole, user({ slot: A }))).toBe(true);
+    expect(wakes(whole, conn())).toBe(false);
+    expect(wakes(whole, conn(X, [A], { slot: A }))).toBe(false);
+    expect(wakes(head({ type: "deletion.executed", actor: "system" }), conn())).toBe(true);
+  });
+
   it("an operation with no slot: a user session with include_principals; a connection whose own range or state it changed, whatever its filters", () => {
     const scope = head({ type: "principal.scope_changed", slot: null, principal: X });
     expect(wakes(scope, user({ includePrincipals: true }))).toBe(true);

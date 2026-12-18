@@ -52,8 +52,9 @@ import {
   type ServedTenant,
   type TenantRateLimiter,
   WEB_OPERATIONS,
+  waiterOf,
 } from "@fluxvita/saveslot-service";
-import { activityParams, longPoll, waiterOf, waitMsOf } from "./activity-http.ts";
+import { activityParams, longPoll, waitMsOf } from "./activity-http.ts";
 import { header, isJson, readBody, readBodyText, readBytes, send } from "./http-io.ts";
 import { memberText } from "./spec-text.ts";
 import { HTTP_STATUS } from "./status.ts";

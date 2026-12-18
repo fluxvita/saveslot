@@ -5,13 +5,12 @@ import {
   type ActivityWaiterOf,
   type ActivityWaits,
   ContractError,
-  type Principal,
 } from "@fluxvita/saveslot-service";
 
 type Obj = Record<string, unknown>;
 
-/** A slot ID's shape (04-contract-types: `sl_` and 16 Crockford base32 characters). */
-const SLOT_ID = /^sl_[0-9A-HJKMNP-TV-Z]{16}$/;
+/** How long after a read that found the uses at their bound it is tried again. */
+const BUSY_RETRY_MS = 1_000;
 const POSITION = /^(0|[1-9][0-9]{0,15}):(0|[1-9][0-9]{0,8})$/;
 const INTEGER = /^(0|[1-9][0-9]{0,8})$/;
 
@@ -56,24 +55,6 @@ export function activityParams(q: Obj, mode: "feed" | "tables", slot?: string): 
 export function waitMsOf(params: Obj): number {
   const v = params["wait_ms"];
   return typeof v === "number" && v > 0 ? v : 0;
-}
-
-/** What a call waits on, from its principal and parameters. */
-export function waiterOf(tenant: string, who: Principal, params: Obj): ActivityWaiterOf {
-  const slot = params["slot"];
-  const exclude = params["exclude_actor"];
-  return {
-    tenant,
-    kind: who.kind,
-    actor: who.actor,
-    visibility: who.visibility,
-    // A slot by its ID; a name matches every slot the caller sees (woken more, never less).
-    ...(typeof slot === "string" && SLOT_ID.test(slot) ? { slot } : {}),
-    ...(typeof exclude === "string"
-      ? { excludeActor: exclude === "self" ? who.actor : exclude }
-      : {}),
-    includePrincipals: params["include_principals"] === true,
-  };
 }
 
 /** Whether a page is one a long poll answers at once: an entry, or more to read. */
@@ -125,12 +106,19 @@ export async function longPoll(o: {
     }
     o.read.release();
     const until = o.waits.now() + o.waitMs;
+    // With no check again (the local mode, or RECHECK 0), a wake-up whose read found the uses at
+    // their bound is tried again a second later, not left to the timeout.
+    let retryAt: number | undefined;
     for (;;) {
-      const end = await w.wait(until, o.closed);
+      const cap = retryAt !== undefined ? Math.min(until, retryAt) : until;
+      retryAt = undefined;
+      let end = await w.wait(cap, o.closed);
+      if (end === "timeout" && cap < until) end = "recheck";
       if (end === "closed" || end === "stopping") return last;
       const page = await o.read.again((last as { next_position?: unknown }).next_position);
       if (page === "busy") {
         if (end === "timeout") return last;
+        if (o.waits.limits.recheckMs === 0) retryAt = o.waits.now() + BUSY_RETRY_MS;
         continue;
       }
       last = page;

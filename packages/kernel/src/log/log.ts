@@ -124,12 +124,16 @@ function headOf(e: PreparedEvent): AppendedHead {
   // Its block `principal` is `{principal, …}` (09-event-format §5.3).
   const principal =
     b === undefined ? undefined : (JSON.parse(b.body) as { principal?: unknown }).principal;
+  // A whole slot's tombstone: its `target` carries `upto` (09-event-format §3.2, §5.9).
+  const t = e.type === "deletion.executed" ? e.blocks.find((x) => x.path === "target") : undefined;
+  const whole = t !== undefined && Object.hasOwn(JSON.parse(t.body) as object, "upto");
   return {
     seq: e.seq,
     type: e.type,
     actor: e.actor,
     slot: e.slot,
     ...(typeof principal === "string" ? { principal } : {}),
+    ...(whole ? { whole_slot: true as const } : {}),
   };
 }
 

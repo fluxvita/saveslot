@@ -3,7 +3,8 @@
 // again for commits made in other processes, and the stop. The surfaces run the loop (read, wait,
 // read again); this keeps the waiters.
 
-import type { AppendedHead, Visibility } from "@fluxvita/saveslot-kernel";
+import { type AppendedHead, hasSlotIdShape, type Visibility } from "@fluxvita/saveslot-kernel";
+import type { Principal } from "./auth.ts";
 
 /** The bounds (06-cli 4.1, the `SAVESLOT_ACTIVITY_*` settings). */
 export interface ActivityWaitLimits {
@@ -46,6 +47,29 @@ export interface ActivityWaiterOf {
   readonly includePrincipals: boolean;
 }
 
+/** What a call waits on, from its principal and its parameters. */
+export function waiterOf(
+  tenant: string,
+  who: Principal,
+  params: Record<string, unknown>,
+): ActivityWaiterOf {
+  const slot = params["slot"];
+  const exclude = params["exclude_actor"];
+  return {
+    tenant,
+    kind: who.kind,
+    actor: who.actor,
+    visibility: who.visibility,
+    // A slot by its ID; a name, one of the shape `sl_…` included, matches every slot the caller
+    // sees (woken more, never less).
+    ...(typeof slot === "string" && hasSlotIdShape(slot) ? { slot } : {}),
+    ...(typeof exclude === "string"
+      ? { excludeActor: exclude === "self" ? who.actor : exclude }
+      : {}),
+    includePrincipals: params["include_principals"] === true,
+  };
+}
+
 /** Why a wait ended. */
 export type WaitEnd = "woken" | "recheck" | "timeout" | "closed" | "stopping";
 
@@ -60,6 +84,8 @@ export function wakes(head: AppendedHead, w: ActivityWaiterOf): boolean {
   // A principal's own events (its range changed, revoked): that connection's waiters.
   if (head.principal !== undefined && head.principal === w.actor) return true;
   if (head.slot === null) return w.kind === "user" && w.includePrincipals;
+  // A whole slot's deletion carried out: the user session only (contract section 10, "Deletion").
+  if (head.whole_slot === true && w.kind !== "user") return false;
   if (w.visibility.kind === "scoped" && !w.visibility.slots.some((s) => s.slot === head.slot))
     return false;
   if (w.slot !== undefined && w.slot !== head.slot) return false;

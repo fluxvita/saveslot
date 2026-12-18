@@ -72,6 +72,8 @@ interface Shape {
   /** Users are local accounts (self-hosted), or accounts of a platform's external login (hosted). */
   readonly accounts: "local" | "external";
   readonly rateLimit?: ServerConfig["rateLimit"];
+  /** A tenant's uses in flight in a process, at most (SAVESLOT_TENANT_REQUESTS_MAX); default 16. */
+  readonly tenantRequestsMax?: number;
 }
 
 /** The official skill the servers here hide (06-cli §4.1 SAVESLOT_HIDDEN_SKILLS). */
@@ -190,6 +192,9 @@ function serverFixture(shape: Shape) {
       // test then holds to.
       activityWaits: { perConnection: 2, perUser: 4, max: 8, recheckMs: 0 },
       ...(shape.rateLimit !== undefined ? { rateLimit: shape.rateLimit } : {}),
+      ...(shape.tenantRequestsMax !== undefined
+        ? { tenantRequestsMax: shape.tenantRequestsMax }
+        : {}),
       // A deployment that hides an official skill (SAVESLOT_HIDDEN_SKILLS); the suite reads none.
       hiddenSkills: new Set([HIDDEN_SKILL]),
     };
@@ -402,3 +407,33 @@ for (const shape of SHAPES) {
     );
   });
 }
+
+// A waiting long poll holds no use of its tenant (05-surfaces section 14): with one use a tenant,
+// the tenant's writes still go through while it waits.
+describe("the server mode, one use a tenant in flight", () => {
+  const s = serverFixture({ name: "one use a tenant", accounts: "local", tenantRequestsMax: 1 });
+  const http = httpDriver(s.at);
+
+  it(
+    "a write while activity waits: saved, not refused busy; the wait answered with it",
+    async () => {
+      const u = await s.user();
+      result(await http(u.session, "schema_draft", { document: LEDGER }));
+      const end = (
+        result(await http(u.session, "activity", { after: "end" })) as Record<string, unknown>
+      )["next_position"];
+      const waiting = http(u.session, "activity", { after: end, wait_ms: 20_000 });
+      await new Promise((r) => setTimeout(r, 300));
+      const w = result(
+        await http(u.session, "write", {
+          sv: 1,
+          ops: [{ intent: "insert", table: "expenses", set: { date: "2026-12-01", note: "tea" } }],
+        }),
+      );
+      expect(w).toMatchObject({ status: "saved" });
+      const page = result(await waiting) as { entries: { event_type: string }[] };
+      expect(page.entries.map((e) => e.event_type)).toEqual(["write.head"]);
+    },
+    T,
+  );
+});
