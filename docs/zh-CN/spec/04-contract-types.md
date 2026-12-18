@@ -2303,6 +2303,13 @@ interface LogVerifyResult {
   removed: number;                                            // 已按删除移除的内容块数
   /** 恢复留下的 seq 空档；不算断裂。 */
   gaps: Array<{ after: number; before: number; restore: number /* 恢复事件的 seq */ }>;
+  /** 0.5.0 之前执行的删除留在事项条目里的块（决定记录 residue-in-item-entries-from-carried-out-deletions.md），不算问题：
+   *  owed：它抄的原件已被清掉，deletion 是清掉原件的那次删除；这一版分不出「该清但清不了」，一并报在这里，是之后清理的上限；
+   *  inconsistent：日志里认不出，只报不清。只给位置，不含内容。服务器模式按租户给。 */
+  left_in_entries: {
+    owed: Array<{ seq: number; path: string; item: ItemId; deletion?: ItemId }>;
+    inconsistent: Array<{ seq: number; path: string; item: ItemId }>;
+  };
 }
 
 interface LogReconcileResult {

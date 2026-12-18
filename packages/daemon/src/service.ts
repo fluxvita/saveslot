@@ -86,6 +86,7 @@ import {
   LocalTenantGate,
   LocalWebSessions,
   localCallers,
+  localEntriesLeftBehind,
   localLogEnd,
   openLocalTenant,
   probeLocalTenant,
@@ -449,6 +450,35 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
     now: () => now(),
     warn: (event, fields) => say(event, fields),
   });
+  // The entries deletions carried out before 0.5.0 left behind, for `/health` and `doctor`: worked
+  // out in the background over the whole log (local mode: one tenant), once ready and again after
+  // due deletions are carried out. The whole log each time, since a due run does not say which
+  // slots it touched: a read of every old-format proposal entry, as long as the log is old; nothing
+  // waits on it, and requests go on meanwhile.
+  let leftInEntries: HealthBody["left_in_entries"];
+  let leftRun = 0;
+  const workOutLeftInEntries = () => {
+    const t = tenant;
+    if (t === undefined || gate.importing) return;
+    const run = ++leftRun;
+    leftInEntries = { state: "computing" };
+    gate
+      .use(() => localEntriesLeftBehind(t))
+      .then(
+        (r) => {
+          if (run === leftRun)
+            leftInEntries = {
+              state: "done",
+              owed: r.owed.length,
+              inconsistent: r.inconsistent.length,
+            };
+        },
+        (e: unknown) => {
+          if (run === leftRun) leftInEntries = undefined;
+          say("left_in_entries_failed", { code: codeOf(e) });
+        },
+      );
+  };
   let importRun: Promise<unknown> | undefined;
   /** Aborts the import still reading its body: a stop does not wait on a client that stalled. */
   let importAbort: AbortController | undefined;
@@ -854,6 +884,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
       writer_lock: "held",
       // As this process was started, whatever config.toml says now (./low-memory.ts).
       low_memory: runsLowMemory(),
+      ...(leftInEntries !== undefined ? { left_in_entries: leftInEntries } : {}),
       ...((r) => (r !== undefined ? { residue: residueHealth(r) } : {}))(
         tenant === undefined ? undefined : residue.notDone(tenant.tenant),
       ),
@@ -1128,6 +1159,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
     state = "ready";
     served = true;
     say("ready");
+    workOutLeftInEntries();
     let probing = false;
     probe = setInterval(() => {
       const t = tenant;
@@ -1185,6 +1217,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
             executing = false;
             for (const f of r.failed) say("deletion_overdue", { deletion: f.id, reason: f.reason });
             void residue.afterDue(t.tenant, r);
+            if (r.executed.length > 0) workOutLeftInEntries();
           },
           (e: unknown) => {
             executing = false;

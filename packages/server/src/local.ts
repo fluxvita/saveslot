@@ -49,6 +49,16 @@ export interface HealthBody {
    * showed it), the step whose lock wait ran out, or what is missing. Given by the local service; no
    * paths, no user data.
    */
+  /**
+   * The entries deletions carried out before 0.5.0 left behind (decision record
+   * residue-in-item-entries-from-carried-out-deletions.md), worked out in the background after the
+   * start and again after due deletions are carried out: `computing` until it is done, then how many
+   * blocks are owed (their original was cleared; an upper bound on what a clearing release clears)
+   * and inconsistent (reported only). Given by the local service; counts only, never positions.
+   */
+  readonly left_in_entries?:
+    | { readonly state: "computing" }
+    | { readonly state: "done"; readonly owed: number; readonly inconsistent: number };
   readonly residue?: {
     readonly from: number;
     readonly why: string;

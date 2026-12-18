@@ -106,6 +106,28 @@ export function logVerified(r: LogVerifyResult): Line[] {
       t`  a gap a restore left: after ${op(gap["after"])}, before ${op(gap["before"])} (restore ${op(gap["restore"])})`,
     );
   }
+  // Entries deletions carried out before 0.5.0 left behind: not problems (06 §4.8), listed by
+  // position only, those to clear naming the deletion that cleared their original.
+  const left = obj(x["left_in_entries"]);
+  const owed = arr(left["owed"]).map(obj);
+  const inconsistent = arr(left["inconsistent"]).map(obj);
+  if (owed.length > 0 || inconsistent.length > 0) {
+    out.push(
+      t`  entries deletions carried out before 0.5.0 left behind: ${num(owed.length)} to clear, ${num(inconsistent.length)} inconsistent`,
+    );
+    for (const e of owed) {
+      const by =
+        e["deletion"] !== undefined ? t`, deletion ${untrusted(String(e["deletion"]))}` : [];
+      out.push(
+        t`    to clear: ${op(e["seq"])} at ${untrusted(String(e["path"] ?? ""))} (item ${untrusted(String(e["item"] ?? ""))}${by})`,
+      );
+    }
+    for (const e of inconsistent) {
+      out.push(
+        t`    inconsistent, reported only: ${op(e["seq"])} at ${untrusted(String(e["path"] ?? ""))} (item ${untrusted(String(e["item"] ?? ""))})`,
+      );
+    }
+  }
   out.push(verifyFound(r) ? t`problems found` : t`no problems found`);
   return out;
 }

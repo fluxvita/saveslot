@@ -18,7 +18,14 @@ import { osFileLock } from "@fluxvita/saveslot-store-pglite";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { testBackend } from "../../store-pglite/src/testing/test-backend.fixture.ts";
 import { installAutostart, type System } from "./autostart.ts";
-import { doctor, type Finding, findings, notReadyFix, notRunning } from "./doctor.ts";
+import {
+  doctor,
+  type Finding,
+  findings,
+  leftInEntriesFinding,
+  notReadyFix,
+  notRunning,
+} from "./doctor.ts";
 import { homeTemplate } from "./home-copy.fixture.ts";
 import { httpRequest } from "./http-driver.fixture.ts";
 import { daemonVersion } from "./main.ts";
@@ -415,5 +422,22 @@ describe("a service that is not ready: what doctor says to do", () => {
         says: TEXTS.doctorNotRunning,
         fix: "saveslot start",
       });
+  });
+});
+
+describe("entries left by deletions carried out before 0.5.0 (the local service's /health)", () => {
+  it("none, or not given: nothing; still being worked out: skipped; some: a reminder, not a failure", () => {
+    expect(leftInEntriesFinding(undefined)).toBeUndefined();
+    expect(leftInEntriesFinding({ state: "done", owed: 0, inconsistent: 0 })).toBeUndefined();
+    expect(leftInEntriesFinding({ state: "computing" })).toEqual({
+      verdict: "skipped",
+      item: "entries left",
+      says: "still being worked out",
+    });
+    expect(leftInEntriesFinding({ state: "done", owed: 2, inconsistent: 3 })).toEqual({
+      verdict: "remind",
+      item: "entries left",
+      says: "deletions carried out before 0.5.0 left 2 to clear and 3 inconsistent in item entries; saveslot verify lists them",
+    });
   });
 });

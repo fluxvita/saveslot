@@ -71,6 +71,25 @@ export function residueFinding(r: HealthBody["residue"] | undefined): Finding | 
   return { verdict: "remind", item: "residue", says: residueLine(r) };
 }
 
+/**
+ * Entries deletions carried out before 0.5.0 left behind, as the service's `/health` counts them
+ * (decision record residue-in-item-entries-from-carried-out-deletions.md): a reminder, not a
+ * failure; nothing when there are none; skipped while the service is still working them out.
+ */
+export function leftInEntriesFinding(
+  l: HealthBody["left_in_entries"] | undefined,
+): Finding | undefined {
+  if (l === undefined) return undefined;
+  if (l.state === "computing")
+    return { verdict: "skipped", item: "entries left", says: "still being worked out" };
+  if (l.owed === 0 && l.inconsistent === 0) return undefined;
+  return {
+    verdict: "remind",
+    item: "entries left",
+    says: `deletions carried out before 0.5.0 left ${l.owed} to clear and ${l.inconsistent} inconsistent in item entries; saveslot verify lists them`,
+  };
+}
+
 /** A path's mode problem as `checkMode` says it; undefined when it is as it should be. */
 async function modeProblem(path: string, mode: 0o600 | 0o700): Promise<string | undefined> {
   try {
@@ -476,6 +495,9 @@ export async function findings(
     // A residue clean-up not done (02-architecture §7 «Physical erasure on time»): a reminder, not a failure.
     const residue = residueFinding(h.residue);
     if (residue !== undefined) add(residue);
+    // Entries deletions carried out before 0.5.0 left behind: a reminder, not a failure.
+    const left = leftInEntriesFinding(h.left_in_entries);
+    if (left !== undefined) add(left);
     // The low-memory setting (./low-memory.ts): as the service was started, against config.toml
     // now. A reminder only: the service works either way.
     if (typeof h.low_memory === "boolean") {

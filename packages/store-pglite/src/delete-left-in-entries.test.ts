@@ -12,6 +12,7 @@ import {
   createOpsContext,
   createTenant,
   executeDeletion,
+  logVerify,
   previewDeletion,
   reconcileLog,
   resolve,
@@ -192,6 +193,8 @@ for (const cancelled of [true, false])
           }
           const holding = await readable("qval");
           const r = await left();
+          // log.verify gives the same, apart from its problems.
+          expect((await logVerify(s.store, ctx())).left_in_entries).toEqual(r);
           if (!earlier) {
             expect(holding).toEqual([]);
             expect(r).toEqual({ owed: [], inconsistent: [] });

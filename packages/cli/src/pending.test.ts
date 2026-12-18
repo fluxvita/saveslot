@@ -568,6 +568,7 @@ const VERIFY: LogVerifyResult = {
   index_mismatch: [],
   removed: 2,
   gaps: [],
+  left_in_entries: { owed: [], inconsistent: [] },
 };
 
 describe("verify (06 §4.8)", () => {
@@ -605,6 +606,31 @@ describe("verify (06 §4.8)", () => {
     ] as LogVerifyResult[]) {
       expect(verifyFound(one)).toBe(true);
     }
+  });
+  it("entries deletions carried out before 0.5.0 left behind: listed by position, not problems", () => {
+    const left: LogVerifyResult = {
+      ...VERIFY,
+      left_in_entries: {
+        owed: [
+          {
+            seq: 21,
+            path: "proposed/0",
+            item: "pi_7777777777777777",
+            deletion: "pi_8888888888888888",
+          },
+        ],
+        inconsistent: [{ seq: 30, path: "proposed/1", item: "pi_9999999999999999" }],
+      },
+    };
+    expect(render(logVerified(left), terminal).split("\n")).toEqual([
+      "120 events · chain intact",
+      "  content removed by deletions: 2",
+      "  entries deletions carried out before 0.5.0 left behind: 1 to clear, 1 inconsistent",
+      "    to clear: #21 at 「proposed/0」 (item 「pi_7777777777777777」, deletion 「pi_8888888888888888」)",
+      "    inconsistent, reported only: #30 at 「proposed/1」 (item 「pi_9999999999999999」)",
+      "no problems found",
+    ]);
+    expect(verifyFound(left)).toBe(false);
   });
 });
 
