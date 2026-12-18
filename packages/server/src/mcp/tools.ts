@@ -543,7 +543,7 @@ export const TOOLS: readonly Tool[] = [
     fixed: ["mode"],
     withheld: {
       external_key: "a read takes no source key (04-contract-types §1.5)",
-      key: "05 §9.1 gives history no derived-row target",
+      key: "history takes no derived row as its target (05 §9.1)",
     },
     read: tableNamed,
     toContract: historyOf("timeline"),
@@ -1211,6 +1211,25 @@ export function describe(tool: Tool, listed: ReadonlySet<ToolName>) {
  * list (answered by the MCP side with `invalid_argument`: 05 §9 "Sentences that do not appear in
  * this version"), or a field inside one that MCP does not expose (05 §2).
  */
+/** A reference to the spec in a text, `(05 §2)`, `(04-contract-types §0.2)`: not for an agent. */
+const SPEC_REF = /\s*\([0-9]{2}[^()]*§[^()]*\)/g;
+
+/** Why a tool does not take a parameter, as an agent is told it: the text without spec references. */
+export function withheldWhy(tool: Pick<Tool, "withheld">, param: string): string | undefined {
+  const why = Object.hasOwn(tool.withheld, param) ? tool.withheld[param] : undefined;
+  return why?.replace(SPEC_REF, "");
+}
+
 export function notTaken(tool: Tool, args: Args): string | undefined {
   return Object.keys(args).find((k) => !Object.hasOwn(tool.params, k)) ?? tool.refuse?.(args);
 }
+
+/** Every tool's reasons for what it does not take, as `withheldWhy` gives them: saveslot's own words. */
+export const WITHHELD_WHY: ReadonlySet<string> = new Set(
+  TOOLS.flatMap((t) =>
+    Object.keys(t.withheld).flatMap((k) => {
+      const why = withheldWhy(t, k);
+      return why !== undefined ? [why] : [];
+    }),
+  ),
+);

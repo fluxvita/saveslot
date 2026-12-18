@@ -69,7 +69,16 @@ import { promptGet, promptList } from "./prompts.ts";
 import { type RenderFor, renderError, renderResult } from "./render.ts";
 import { handedBackCut } from "./spec-shown.ts";
 import { SHOWN_CHARS } from "./text.ts";
-import { describe, mayCall, notTaken, TOOLS, type Tool, type ToolName, toolsFor } from "./tools.ts";
+import {
+  describe,
+  mayCall,
+  notTaken,
+  TOOLS,
+  type Tool,
+  type ToolName,
+  toolsFor,
+  withheldWhy,
+} from "./tools.ts";
 
 /** How long a `server/discover` result may be cached (05 §11; 08-open-questions). */
 const DISCOVER_TTL_MS = 5 * 60_000;
@@ -303,10 +312,13 @@ async function call(
     // the operation itself might take it.
     const withheld = notTaken(tool, read);
     if (withheld !== undefined) {
+      // Why, where the tool says why it does not take it (05 §2): an agent then knows the way on.
+      const why = withheldWhy(tool, withheld);
       throw new ContractError("invalid_argument", "not a parameter of this tool", {
         reason: "malformed",
         param: withheld,
-      });
+        ...(why !== undefined ? { withheld: why } : {}),
+      } as never);
     }
     const { task, idempotency_key: idempotencyKey, ...own } = read;
     for (const [param, v] of [
