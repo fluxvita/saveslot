@@ -178,6 +178,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       why: "the step to format 8: each connection's latest range change (`principal`, metadata)",
       readers: { activity7To8: 1 },
     },
+    "read/activity.ts": {
+      why: "activity: a deletion head's `target` (metadata), a slot's current compiled definition (metadata), a write head's `request` and the addresses of a deletion's `results/<k>/target` (metadata; their count only): it reads no data block",
+      readers: { wholeSlotHead: 1, compiledNow: 1, entryOf: 2, isWholeSlotConfirmation: 1 },
+    },
     "store/table-activity.ts": {
       why: "table_activity: a switch's two versions' compiled definitions, and a slot's version at a whole slot's cancellation (metadata); the blocks it is set from (`target` and `results/<k>/target`, metadata; a switch's backfill blocks by their addresses only, never their bodies)",
       readers: { compiledOf: 1, activityBlocksOf: 1 },

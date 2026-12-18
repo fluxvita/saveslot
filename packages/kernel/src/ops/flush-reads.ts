@@ -5,7 +5,14 @@
 // in its own transaction, so the reads are written even when the operation is refused. A store
 // with `recordReads` buffers nothing (`keepRead` writes each read at once): there is nothing to flush.
 
-import { flushBuffer, type ReadEntry, readBufferOf, writeReads } from "../audit/index.ts";
+import {
+  flushBuffer,
+  flushSeen,
+  type ReadEntry,
+  readBufferOf,
+  seenPending,
+  writeReads,
+} from "../audit/index.ts";
 import type { TenantStore } from "../store/ports.ts";
 import type { OpsContext } from "./context.ts";
 import { OpsError } from "./errors.ts";
@@ -21,15 +28,19 @@ export async function flushReads(store: TenantStore, ctx: OpsContext): Promise<F
     throw new OpsError("internal", "flushReads runs as the flushReads or closeTenant task");
   }
   const buffer = readBufferOf(store);
-  if (buffer.size === 0) return { flushed: 0 };
+  // The moments principals last called activity go with the reads (../audit/activity-seen.ts).
+  if (buffer.size === 0 && seenPending(store) === 0) return { flushed: 0 };
   let taken: readonly unknown[] = [];
+  let putBack = () => {};
   try {
     await store.write(async (tx) => {
       taken = await flushBuffer(tx, buffer);
+      putBack = await flushSeen(tx, store);
     });
   } catch (e) {
     // Written but not committed: back into the buffer, ahead of reads recorded since.
     if (taken.length > 0) buffer.restore(taken as never);
+    putBack();
     throw e;
   }
   return { flushed: taken.length };
