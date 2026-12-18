@@ -769,10 +769,20 @@ export function renderTable(
   return `${UNTRUSTED_NOTICE}\n${build(numberFor(build, before.tags + after.tags + 1, draw))}`;
 }
 
-/** JSON as written (05 §5): the whole of it inside one boundary, with `lead` before it. */
-export function renderJson(lead: readonly Line[], json: unknown, draw?: Draw): string {
+/**
+ * JSON as written (05 §5): the whole of it inside one boundary, with `lead` before it and `tail`
+ * after it. The lead is saveslot's wording only; the tail, past the JSON's boundary, may hold
+ * untrusted parts, each in a boundary of its own, as any line does.
+ */
+export function renderJson(
+  lead: readonly Line[],
+  json: unknown,
+  draw?: Draw,
+  tail: readonly Line[] = [],
+): string {
   const parts = readParts(lead);
   check(parts);
+  const after = readLines(tail);
   // Nothing is nested: what leads the JSON is saveslot's wording and checked values only.
   if (
     parts.some((l) =>
@@ -802,6 +812,7 @@ export function renderJson(lead: readonly Line[], json: unknown, draw?: Draw): s
     [
       ...parts.map((l) => l.map((p) => p.text).join("")),
       `<untrusted-data-${n}>${content}</untrusted-data-${n}>`,
+      ...drawn(after.parts, n),
     ].join("\n");
-  return `${UNTRUSTED_NOTICE}\n${build(numberFor(build, 1, draw))}`;
+  return `${UNTRUSTED_NOTICE}\n${build(numberFor(build, 1 + after.tags, draw))}`;
 }

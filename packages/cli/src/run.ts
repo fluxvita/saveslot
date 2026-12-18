@@ -122,6 +122,7 @@ import {
   schemaTemplates,
   slotChanged,
   slotCreated,
+  warningsAndNotices,
 } from "./render/results.ts";
 import { skillsText } from "./render/skills.ts";
 import { sourceDetail, sourcesList } from "./render/sources.ts";
@@ -1824,11 +1825,13 @@ const historyAsOfCommand = command(
  * `saveslot slot definition <slot> [-o <file>]` (06 §4.3): the slot's whole schema document, as
  * `slot change` takes it back; `-o` writes it to a new file (0600), refusing one that is there.
  */
-const slotDefinitionCommand = command(["output"], async (o, client) => {
+const slotDefinitionCommand = command(["output"], async (o, client, io, env) => {
   const [slot, ...extra] = o.args;
   if (slot === undefined || extra.length > 0) throw new UsageError(TEXTS.definitionArgs);
   const r = await (await client()).catalog({ level: "schema", slot });
   const text = `${JSON.stringify(r.document, null, 2)}\n`;
+  // Its warnings and notices, as every result's (06 §6.1): never in the document itself.
+  const reminders = warningsAndNotices(r);
   const file = ownString(o, "output");
   if (file !== undefined) {
     try {
@@ -1837,7 +1840,14 @@ const slotDefinitionCommand = command(["output"], async (o, client) => {
       if ((e as NodeJS.ErrnoException).code === "EEXIST") throw new UsageError(TEXTS.outputExists);
       throw e;
     }
-    return { json: r, lines: [t`${words(TEXTS.definitionWritten)} ${untrusted(file)}`] };
+    return {
+      json: r,
+      lines: [t`${words(TEXTS.definitionWritten)} ${untrusted(file)}`, ...reminders],
+    };
+  }
+  // The document alone on stdout, as slot change takes it back: the rest on stderr.
+  if (reminders.length > 0 && !o.json) {
+    io.err(`${render(reminders, boundaryFor(io.stderrIsTTY, o.tags, env))}\n`);
   }
   return { json: r, lines: pasteLines(text.trimEnd()) };
 });
