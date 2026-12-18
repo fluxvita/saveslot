@@ -16,6 +16,8 @@ import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import {
+  type AppendListener,
+  AppendListeners,
   formatV1Ddl,
   hashText,
   META_KEYS,
@@ -536,6 +538,12 @@ export class PgliteTenantStore implements TenantStore {
   /** Whether a clean-up is running on this store: a second is refused while it does. */
   #purging = false;
   #state: State = "open";
+  /** Who is told of the head events a write appended (05-surfaces section 14). */
+  readonly #appended = new AppendListeners();
+
+  listen(fn: AppendListener): () => void {
+    return this.#appended.listen(fn);
+  }
   #tail: Promise<unknown> = Promise.resolve();
   #closed: Promise<void> | undefined;
 
@@ -729,7 +737,12 @@ export class PgliteTenantStore implements TenantStore {
     }
     tx.end();
     if (mode === "write") this.#checkOwner();
-    await this._call({ kind: "commit" });
+    try {
+      await this._call({ kind: "commit" });
+    } finally {
+      // Told even when the COMMIT's outcome is not known: a waiter woken for nothing reads again.
+      this.#appended.tell(tx);
+    }
     // Queued behind this write, so the write's caller has its result before the checkpoint runs;
     // then the statistics, when stale, outside any transaction.
     if (mode === "write") {

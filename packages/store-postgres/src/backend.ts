@@ -36,6 +36,8 @@
 //   the format, read again under the tenant's lock             format_too_new
 
 import {
+  type AppendListener,
+  AppendListeners,
   formatV1Ddl,
   META_KEYS,
   OLDEST_UPGRADABLE_FORMAT,
@@ -948,6 +950,12 @@ export class PostgresTenantStore implements TenantStore {
   readonly #switchWal: (() => Promise<void>) | undefined;
   /** The running clean-up's signal (`purgeResidue`'s `signal`), between its steps. */
   #purgeSignal: AbortSignal | undefined;
+  /** Who is told of the head events a write appended (05-surfaces section 14). */
+  readonly #appended = new AppendListeners();
+
+  listen(fn: AppendListener): () => void {
+    return this.#appended.listen(fn);
+  }
   /** Whether a clean-up is running on this store: a second is refused while it does. */
   #purging = false;
   readonly #conn: Connection;
@@ -1432,7 +1440,15 @@ export class PostgresTenantStore implements TenantStore {
       );
     }
     // Only a write's COMMIT leaves anything in doubt when the connection ends under it.
-    const done = await this._run("COMMIT", undefined, mode !== "read");
+    let done: Awaited<ReturnType<typeof this._run>>;
+    try {
+      done = await this._run("COMMIT", undefined, mode !== "read");
+    } catch (e) {
+      // Its outcome not known: told, as a waiter woken for nothing reads again.
+      this.#appended.tell(tx);
+      throw e;
+    }
+    if (done.command !== "ROLLBACK") this.#appended.tell(tx);
     if (done.command === "ROLLBACK") {
       // The server answers COMMIT in an aborted transaction with ROLLBACK and no error: a
       // statement failed whose error the callback never waited for.
