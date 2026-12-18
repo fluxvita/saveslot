@@ -147,9 +147,9 @@ Some clients give only the text to the model; the renderer tests check that ever
 
 | Flag | How it is written in the text |
 |---|---|
-| `disputed` | `⚠ disputed (pi_…: distance)`; when whether the row exists is in question, "whether this row exists" is written |
-| `awaiting` | `⚠ a change awaiting confirmation (pi_…): proposed: 3000 CNY`; when the mark carries no proposal (the read result has neither `proposed` nor `proposed_revert`), only the item is written, with no empty "proposed" |
-| `flagged` | `⚠ flagged (pi_…): may duplicate r_…` |
+| `disputed` | `⚠ disputed (pi_…: distance)`; when whether the row exists is in question, "whether this row exists" is written; when the flag carries `spans`, the stretches it covers follow the fields, written like an interval in 4.1: `⚠ disputed (pi_…: distance, 2026-11-01 to 2026-11-30 (inclusive))` |
+| `awaiting` | `⚠ a change awaiting confirmation (pi_…: amount): proposed: 3000 CNY`; the fields go in the parentheses, and with `spans` the stretches follow them as for `disputed`; when the mark carries no proposal (the read result has neither `proposed` nor `proposed_revert`), only the item is written, with no empty "proposed" |
+| `flagged` | The reason is written (`reason`; `duplicate_keys` → the same duplicate keys as another record): `⚠ flagged (pi_…: the same duplicate keys as another record): may duplicate r_…`; without `related`, "may duplicate r_…" is not written |
 | `corrected` | `corrected` |
 | `revoked` | `revoked (#n)` |
 | `possibly_affected` | By `reason`: `correct` → `⚠ a value you read was corrected since`; `revoke` → `⚠ a record in a value you read was revoked since`; `retroactive` → `⚠ the value at the business time you read was changed afterwards`; `plan_changed` → `⚠ the future arrangement you read has changed` |
@@ -323,14 +323,14 @@ weekly_mileage (derived · read-only) distance per week and record coverage, wee
 
 `slot_definition`: the JSON document as it is, wrapped as described in section 5; a separate paragraph gives the slot policy (read-only). When the document has at least one table, the text also gives this sentence: "Dropping a table (drop_tables) takes its records out of current reads; they stay in the history, and it cannot be made a current table again. slot_describe gives each table's record count."
 
-**`record_read`**: the first line gives the table, the slot, the schema version, and the rows shown / the total. The second line gives the column names: after the start of the row (the ID and `ver`, the entity's key, the group key of a derived row), what each column is in turn. A state table first has the interval, then the fields, in the order given in the rows (the requested `fields` if they were requested, otherwise all fields); field names are restricted values and are placed outside the boundary (section 4); when there are no rows this line is not written. After that, each row gives the full ID, `ver`, the value of each field, and the flags; the values share the row's boundary, written as JSON, `null` when there is no value (section 5, "Per-row boundary"); a row with `changed_by` ends with `last changed by ‹name›` (the name goes inside the untrusted boundary). Rows read by `history_as_of` likewise begin with the line of column names. Reading a linked table, a sentence after the rows says which time range was fetched from the provider (whether it was the default window, and how to ask for another), and which stretches the provider did not show you and why (the reason is outside text, inside the untrusted boundary).
+**`record_read`**: the first line gives the table, the slot, the schema version, and the rows shown / the total. The second line gives the column names: what each column after the start of the row is in turn, the line worded by that start: "Columns after the row's ID and ver" when it is the ID and `ver`, "Columns after the row's group key" for a derived table, "Columns after the row's ID" for a linked table. A state table first has the interval, then the fields, in the order given in the rows (the requested `fields` if they were requested, otherwise all fields); field names are restricted values and are placed outside the boundary (section 4); when there are no rows this line is not written. After that, each row gives the full ID, `ver`, the value of each field, and the flags; the values share the row's boundary, written as JSON, `null` when there is no value (section 5, "Per-row boundary"); a row with `changed_by` ends with `last changed by ‹name›` (the name goes inside the untrusted boundary). Rows read by `history_as_of` likewise begin with the line of column names. When the result carries `partially_deleted`, a sentence after the rows says "Rows that lie at this moment in a stretch a deletion erased are left out." Reading a linked table, a sentence after the rows says which time range was fetched from the provider (whether it was the default window, and how to ask for another), and which stretches the provider did not show you and why (the reason is outside text, inside the untrusted boundary).
 
 ```
 runs · health schema v2 · 3 of 3 rows
 Columns after the row's ID and ver: date | distance
 r_01JC… ver=v57.0 | <untrusted-data-7f3a9c0e5b1d48a2>"2026-11-03" | "5 km"</untrusted-data-7f3a9c0e5b1d48a2> | corrected
 r_01JD… ver=v44.0 | <untrusted-data-7f3a9c0e5b1d48a2>"2026-11-05" | "7 km"</untrusted-data-7f3a9c0e5b1d48a2>
-r_01JE… ver=v49.0 | <untrusted-data-7f3a9c0e5b1d48a2>"2026-11-07" | "7 km"</untrusted-data-7f3a9c0e5b1d48a2> | ⚠ flagged (pi_3F…): may duplicate r_01JD…
+r_01JE… ver=v49.0 | <untrusted-data-7f3a9c0e5b1d48a2>"2026-11-07" | "7 km"</untrusted-data-7f3a9c0e5b1d48a2> | ⚠ flagged (pi_3F…: the same duplicate keys as another record): may duplicate r_01JD…
 ```
 
 For a row with `premise_changed`, the flag goes on a separate indented line, one line per premise:

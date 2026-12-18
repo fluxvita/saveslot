@@ -147,9 +147,9 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 
 | 标记 | 文本写法 |
 |---|---|
-| `disputed` | `⚠ 有争议（pi_…：distance）`；涉及是否存在时写"这条是否存在" |
-| `awaiting` | `⚠ 有待确认的改动（pi_…）：提议 3000 CNY`；标记里没有提议（读取结果不带 `proposed` 与 `proposed_revert`）时只写到事项，不留空的"提议" |
-| `flagged` | `⚠ 已标记（pi_…）：疑似与 r_… 重复` |
+| `disputed` | `⚠ 有争议（pi_…：distance）`；涉及是否存在时写"这条是否存在"；标记带 `spans` 时在字段后写出它覆盖的各段，写法同 4.1 的区间：`⚠ 有争议（pi_…：distance，2026-11-01 至 2026-11-30（含））` |
+| `awaiting` | `⚠ 有待确认的改动（pi_…：amount）：提议 3000 CNY`；括号里写字段，带 `spans` 时同 `disputed` 写出各段；标记里没有提议（读取结果不带 `proposed` 与 `proposed_revert`）时只写到事项，不留空的"提议" |
+| `flagged` | 写出原因（`reason`；`duplicate_keys` → 与另一条记录的重复判定键相同）：`⚠ 已标记（pi_…：与另一条记录的重复判定键相同）：疑似与 r_… 重复`；没有 `related` 时不写"疑似与 r_… 重复" |
 | `corrected` | `已纠错` |
 | `revoked` | `已撤销（#n）` |
 | `possibly_affected` | 按 `reason`：`correct` → `⚠ 你曾读到的值已被纠正`；`revoke` → `⚠ 你曾读到的值所含的一条记录已被撤销`；`retroactive` → `⚠ 你读取的业务时间上的值后来被追溯修改`；`plan_changed` → `⚠ 你读过的未来安排已变更` |
@@ -323,14 +323,14 @@ weekly_mileage（派生 · 只读）每周跑量与记录覆盖，周一起算 �
 
 `slot_definition`：JSON 原文，包法见第 5 节；另起一段写 slot 策略（只读）。文档里至少有一张表时，还要写这一句："Dropping a table (drop_tables) takes its records out of current reads; they stay in the history, and it cannot be made a current table again. slot_describe gives each table's record count."
 
-**`record_read`**：第一行写表、slot、schema 版本、显示行数 / 总数。第二行写列名：行首（ID 与 `ver`、实体的键、派生行的分组键）之后各列依次是什么——状态类表先是区间，再是各字段，按行里给出的次序（请求了 `fields` 就是那几列，否则是全部字段）；字段名是受限的值，放在边界外（第 4 节）；没有行时不写这一行。之后每行写完整的 ID、`ver`、各字段的值、标记；各字段的值合在这一行的边界里，按 JSON 写，没有值写 `null`（第 5 节「按行的边界」）；行带 `changed_by` 时末尾写 `last changed by ‹名字›`（名字进不可信边界）。`history_as_of` 读出的行同样先写列名这一行。读外部只读表时，行后另写一句从提供方取了哪段时间（是不是缺省窗口、怎样换一段），以及提供方没给你看的时间段与原因（原因是外来文字，进不可信边界）。
+**`record_read`**：第一行写表、slot、schema 版本、显示行数 / 总数。第二行写列名：行首之后各列依次是什么，这一行按行首写——行首是 ID 与 `ver` 的写"行首 ID 与 ver 之后的列"，派生表写"行首分组键之后的列"，外部只读表写"行首 ID 之后的列"——状态类表先是区间，再是各字段，按行里给出的次序（请求了 `fields` 就是那几列，否则是全部字段）；字段名是受限的值，放在边界外（第 4 节）；没有行时不写这一行。之后每行写完整的 ID、`ver`、各字段的值、标记；各字段的值合在这一行的边界里，按 JSON 写，没有值写 `null`（第 5 节「按行的边界」）；行带 `changed_by` 时末尾写 `last changed by ‹名字›`（名字进不可信边界）。`history_as_of` 读出的行同样先写列名这一行。结果带 `partially_deleted` 时，行后另写一句"这一时刻落在已执行删除抹掉区间里的行未列出。"读外部只读表时，行后另写一句从提供方取了哪段时间（是不是缺省窗口、怎样换一段），以及提供方没给你看的时间段与原因（原因是外来文字，进不可信边界）。
 
 ```
 runs · health schema v2 · 3 / 3 行
 行首 ID 与 ver 之后的列：date | distance
 r_01JC… ver=v57.0 | <untrusted-data-7f3a9c0e5b1d48a2>"2026-11-03" | "5 km"</untrusted-data-7f3a9c0e5b1d48a2> | 已纠错
 r_01JD… ver=v44.0 | <untrusted-data-7f3a9c0e5b1d48a2>"2026-11-05" | "7 km"</untrusted-data-7f3a9c0e5b1d48a2>
-r_01JE… ver=v49.0 | <untrusted-data-7f3a9c0e5b1d48a2>"2026-11-07" | "7 km"</untrusted-data-7f3a9c0e5b1d48a2> | ⚠ 已标记（pi_3F…）：疑似与 r_01JD… 重复
+r_01JE… ver=v49.0 | <untrusted-data-7f3a9c0e5b1d48a2>"2026-11-07" | "7 km"</untrusted-data-7f3a9c0e5b1d48a2> | ⚠ 已标记（pi_3F…：与另一条记录的重复判定键相同）：疑似与 r_01JD… 重复
 ```
 
 带 `premise_changed` 的行，标记另起缩进行，一条前提一行：
