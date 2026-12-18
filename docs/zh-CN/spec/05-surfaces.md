@@ -1038,6 +1038,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `invalid_argument` | 400 |
 | `unauthenticated` | 401，带 `WWW-Authenticate`（见下） |
 | `insufficient_scope` | 403，带 `WWW-Authenticate: Bearer error="insufficient_scope", scope="…"`；`required_scope` 不是 scope（`user_session`、`all_slots`）时不带 `scope` |
+| `reverification_required` | 403，不带 `WWW-Authenticate`；[`13-web-viewer/04-reverification.md`](13-web-viewer/04-reverification.md) §3.4 |
 | `unknown_table` / `unknown_field`、`not_found` | 404 |
 | `derived_readonly`、`revoked`、`read_first`、`schema_incompatible`、`draft_outdated`、`confirmation_mismatch`、`partially_shown`、`item_closed`、`preview_outdated`、`referenced`、`artifact_outdated` | 409 |
 | `handle_expired`、`lease_expired` | 410 |
@@ -1073,6 +1074,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `GET /v1/log/verify` | `log.verify` | — | 用户会话 |
 | `GET /v1/log/end` | `log.end` | — | 用户会话 |
 | `GET /v1/channels` | `channels.list` | — | `saveslot.read`，范围为全部 slot |
+| `GET /v1/confirmations`、`GET /v1/confirmations/{id}`、`POST /v1/confirmations/{id}/approve`、`POST /v1/confirmations/{id}/reject`、`POST /v1/confirmations/reject` | 列出、查状态、执行、拒绝（或拒绝全部）网页会话与工作台会话发起的待确认操作；执行的回应同直接调用那个操作（[`13-web-viewer/04-reverification.md`](13-web-viewer/04-reverification.md) §6） | — | 用户会话；`approve` 只给命令行登录的用户会话 |
 | `GET /v1/channels/{channel}/tables` | `channels.tables` | — | `saveslot.read`，范围为全部 slot |
 | `POST /v1/log/reconcile` | `log.reconcile`：同步返回，耗时随日志大小增长 | — | 用户会话 |
 | `GET /v1/export` | `export` | `after_seq`、`include_pending_deletion` | 用户会话 |
@@ -1198,7 +1200,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
   - 验证页：没有登录、或 `GET` 带 `prompt=login` 时经身份提供者登录，回到这一页（连同 `user_code`，去掉 `prompt`）；登录剩下的时间不到一个授权码的有效期（60 秒）时也一样，GET 与提交答复都这样，批准记下的是这次登录。页面明说这是在登录 saveslot 命令行、能完全访问用户的 saveslot，只有自己运行了 `saveslot login --device`、而且代码与终端上的一致时才批准；用户码一栏（带 `user_code` 打开时预填）、"批准"与"拒绝"两个按钮，以及下面的"换一个账户登录"（`decision=switch`，结束这次登录、保留 `user_code` 并带 `prompt=login` 重新登录，不计入错误码次数，见上「换一个账户」）。换一个账户时填的用户码随之进了页面地址，所以会留在浏览器历史、反向代理的访问日志，以及外部登录等平台回来时记下的返回地址里（至多 10 分钟）；它不进 Referer（去平台登录地址的跳转不带来源，页面只对同源发来源），也不带给平台的登录地址（那里只有 `state`、`prompt` 与 `login_hint`）。泄露的用户码仍要一个已登录的浏览器加一次性的表单令牌才能答复，只能批给持有它的人自己的账户，与发起时给出的带 `user_code` 的完整地址相同。用户码不分大小写，横线与空格不计。表单令牌与授权页的一样一次有效，绑在身份提供者的这次登录与这个验证页上：授权页的令牌在这里用不了，反之亦然。令牌失效时与授权页一样重新给一张表单（400），用户码一栏留空；点击之后不再提交、不填回也与授权页一样。页面不缓存、不能被嵌入。
   - 错误的用户码（形状不对、不认得、已过期、已答复过）在进程内计数：15 分钟内同一次登录满 5 次，或同一来源满 20 次（与登录失败的计数同一口径：IPv6 地址按它所在的 /64 计），或同一个 IPv6 /48 满 100 次（不分 /64），拒绝到这个窗口结束，报 429，正确的代码也不收。一次尝试在等待任何结果之前就记入计数，同时发来的尝试不能越过上限；代码正确时这一次不计。各张计数表都有条目上限：满了先清到期的，仍满就把新来的当作已到上限拒绝，不为腾地方删掉还在窗口里的计数。
 
-**本人确认页**（服务器模式；本机模式没有这一页，本机给的是命令）。凡是要由用户本人在浏览器里确认的操作都用这一套机制；被确认的东西分**种类**，这一版只有一种 `pending_item`：只能由用户本人确认的事项（`user_session_only`，contract 第 6 节），事项详情与回执带它的地址（`confirm_url`，types「待处理事项」），由 Agent 交给用户。别的种类（网页查看界面发起的操作：签发连接、导出、改 slot 策略、公开）由定义它们的请求经下面的扩展点加进来。
+**本人确认页**（服务器模式；本机模式没有这一页，本机给的是命令）。凡是要由用户本人在浏览器里确认的操作都用这一套机制；被确认的东西分**种类**，现有两种。`pending_item`：只能由用户本人确认的事项（`user_session_only`，contract 第 6 节），事项详情与回执带它的地址（`confirm_url`，types「待处理事项」），由 Agent 交给用户。种类 `operation` 是重新验证：网页会话与工作台会话发起的高后果操作（签发连接、放宽 slot 范围、导出、改 slot 策略，以及随各自规格加入的共享与公开），打开「够新的登录」，见 [`13-web-viewer/04-reverification.md`](13-web-viewer/04-reverification.md) §4。别的种类由定义它们的请求经下面的扩展点加进来。
 
 | 端点 | 做什么 |
 |---|---|
@@ -1213,7 +1215,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 - **页面**：只接受 `POST` 执行，带 `form_token`（同登录页，防跨站请求伪造）；应答带 `Cache-Control: no-store`，以及与登录页相同的 `Content-Security-Policy`（`default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`）、`X-Frame-Options: DENY`、`Cross-Origin-Opener-Policy: same-origin` 与 `Referrer-Policy: same-origin`（不用 `no-referrer`：用它时浏览器会把同源表单提交的 `Origin` 写成 `null`），不让别的页面嵌入或持有它的句柄、不加载外部资源。登录页的 `Origin` 检查同样适用于 `POST /confirm/{令牌}`：`Origin` 存在而不是本服务的公开地址、或是 `null` 时回 403，什么也不执行。**防骗来的点击**：页面显示后 1 秒内到达的 `POST` 由服务端拒绝（不执行，也不消耗令牌）；页面不带脚本（它的 `Content-Security-Policy`），所以浏览器那边不另外延迟按钮。
 - **防不住的照实写**：在用户已登录的浏览器里运行的 Agent（computer use、浏览器扩展）能自己打开这一页并点确认；页面上写出发起的连接实例与写入者，让用户看得出是谁在要求。
 
-**本地账户的登录页**（服务器自部署、用内置本地账户时；身份提供者见 architecture §12）。授权页、设备码页发现没有登录时，把浏览器送到这里，登录后回到原来的页面。
+**本地账户的登录页**（服务器自部署、用内置本地账户时；身份提供者见 architecture §12）。授权页、设备码页、本人确认页发现没有登录时（重新验证的确认页在登录不够新时也是），把浏览器送到这里，登录后回到原来的页面。
 
 | 端点 | 用途 |
 |---|---|
