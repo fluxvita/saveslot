@@ -4,7 +4,7 @@
 // patch would pass 50 operations); the host submits it and tells it how that went.
 
 import type { ArtifactPatchOp, ArtifactSpec } from "@fluxvita/saveslot-contract";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { getStrings, type ViewerLocale } from "./i18n.ts";
 import {
   type BlockWidth,
@@ -47,6 +47,8 @@ export function LayoutEditor({
   readonly onReload: () => void;
 }) {
   const s = getStrings(locale);
+  // Fields are named by their place, never by a block ID the Spec wrote (no user content in `id`).
+  const baseId = useId();
   const original = useMemo(() => extractEditableSpec(rawSpec), [rawSpec]);
   const [draft, setDraft] = useState<SpecLayoutDraft>(() => draftFromSpec(original));
   const [note, setNote] = useState("");
@@ -107,9 +109,9 @@ export function LayoutEditor({
         )}
 
         <div className="wv-field">
-          <label htmlFor="wv-edit-title">{s.specTitleLabel}</label>
+          <label htmlFor={`${baseId}-title`}>{s.specTitleLabel}</label>
           <input
-            id="wv-edit-title"
+            id={`${baseId}-title`}
             type="text"
             className="wv-input"
             maxLength={80}
@@ -119,9 +121,9 @@ export function LayoutEditor({
         </div>
 
         <div className="wv-field">
-          <label htmlFor="wv-edit-desc">{s.specDescLabel}</label>
+          <label htmlFor={`${baseId}-desc`}>{s.specDescLabel}</label>
           <textarea
-            id="wv-edit-desc"
+            id={`${baseId}-desc`}
             className="wv-textarea"
             rows={2}
             maxLength={500}
@@ -167,9 +169,9 @@ export function LayoutEditor({
 
               <div className="wv-layout-row-grid">
                 <div className="wv-field">
-                  <label htmlFor={`wv-blk-w-${b.id}`}>{s.blockWidthLabel}</label>
+                  <label htmlFor={`${baseId}-w${idx}`}>{s.blockWidthLabel}</label>
                   <select
-                    id={`wv-blk-w-${b.id}`}
+                    id={`${baseId}-w${idx}`}
                     className="wv-select"
                     value={b.width}
                     onChange={(e) => {
@@ -193,9 +195,9 @@ export function LayoutEditor({
                 </div>
 
                 <div className="wv-field">
-                  <label htmlFor={`wv-blk-t-${b.id}`}>{s.blockTitleLabel}</label>
+                  <label htmlFor={`${baseId}-t${idx}`}>{s.blockTitleLabel}</label>
                   <input
-                    id={`wv-blk-t-${b.id}`}
+                    id={`${baseId}-t${idx}`}
                     type="text"
                     className="wv-input"
                     maxLength={60}
@@ -206,9 +208,9 @@ export function LayoutEditor({
               </div>
 
               <div className="wv-field">
-                <label htmlFor={`wv-blk-n-${b.id}`}>{s.blockNoteLabel}</label>
+                <label htmlFor={`${baseId}-n${idx}`}>{s.blockNoteLabel}</label>
                 <input
-                  id={`wv-blk-n-${b.id}`}
+                  id={`${baseId}-n${idx}`}
                   type="text"
                   className="wv-input"
                   maxLength={200}
@@ -221,9 +223,9 @@ export function LayoutEditor({
         </div>
 
         <div className="wv-field">
-          <label htmlFor="wv-edit-note">{s.changeNoteLabel}</label>
+          <label htmlFor={`${baseId}-note`}>{s.changeNoteLabel}</label>
           <input
-            id="wv-edit-note"
+            id={`${baseId}-note`}
             type="text"
             className="wv-input"
             maxLength={200}

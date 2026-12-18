@@ -47,6 +47,31 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
 
+  # The Artifact components' guarantees in the browsers besides Chromium's (which ci.yml runs on each
+  # pull request): the content security policy and the requests, storage and messages, in Firefox
+  # and WebKit (packages/ui guarantees.browser.test.ts). A failure shows on the run; it opens no
+  # issue, the report below being the property soak's.
+  browser-soak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.22.3
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @fluxvita/saveslot-ui exec playwright install --with-deps ${{ matrix.browser }}
+      - run: pnpm test:browser
+        env:
+          SAVESLOT_TEST_BROWSER: ${{ matrix.browser }}
+          SAVESLOT_TEST_BROWSER_REQUIRED: "1"
+
   # Only after a failed soak. Without the artifact (the soak stopped before it wrote one) the script
   # still runs, and reports that the soak did not report.
   report:
