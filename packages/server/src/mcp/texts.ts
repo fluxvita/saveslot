@@ -60,8 +60,11 @@ export interface ToolTexts {
 /** `task`, on every tool that takes it: a privacy rule, so it is said on each. */
 export const TASK: Text = ["Task label for all its calls; never user words or data."];
 
-/** `cursor`: the value after `cursor=` in the text of a page, which is how the text gives it. */
-export const CURSOR: Text = ["A page's `cursor=` as given, same request."];
+/**
+ * `cursor`: the value after `cursor=` in the text of a page, which is how the text gives it. As
+ * many tokens as the `next_cursor` wording it replaces (05 §9 «Budget»: nothing grows unpaid).
+ */
+export const CURSOR: Text = ["The value after `cursor=`, same request."];
 
 /** `limit`: what a page shows over MCP is the result budget's (05 §3), so the default goes unsaid. */
 export const LIMIT: Text = [];
