@@ -473,7 +473,7 @@ export async function cutBack(
 }
 
 /**
- * The service's `example` as this tool is called (04-contract-types §9 `example`): the operation's
+ * The service's `example` of a whole call, as this tool is called (04-contract-types §9 `example`): the operation's
  * `valid_during` as the tool's `valid_from` and `valid_to`, what the tool sets itself (`mode`,
  * `level`, `kind`) left out. One that still names a parameter the tool does not take is not shown:
  * the tool's own example is given instead (`withExample`).
@@ -484,6 +484,9 @@ export function exampleBack(
 ): Record<string, unknown> {
   const example = error["example"];
   if (example === null || typeof example !== "object" || Array.isArray(example)) return error;
+  // An example of a value inside a parameter (a derived table's rule at `tables/1/rule/…`) is
+  // that value's, not a call's: as it is.
+  if (typeof error["param"] === "string" && error["param"].includes("/")) return error;
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(example as Record<string, unknown>)) {
     if (tool.fixed?.includes(k) === true) continue;

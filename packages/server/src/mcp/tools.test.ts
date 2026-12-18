@@ -696,6 +696,14 @@ group("each tool's arguments as its operation takes them (05 §2)", () => {
       tool("history_as_of"),
     );
     expect(other["example"]).toBeUndefined();
+    // The example of a value inside a parameter is that value's: as the service gave it.
+    const rule = {
+      code: "invalid_argument",
+      reason: "malformed",
+      param: "tables/1/rule/time_dependency",
+      example: { sql: "SELECT count(*) AS n FROM runs", time_dependency: "none" },
+    };
+    expect(exampleBack(rule, tool("slot_create"))).toEqual(rule);
     expect(Object.keys(withExample(other, tool("history_as_of"))["example"] as object)).toEqual(
       expect.arrayContaining(["table"]),
     );
