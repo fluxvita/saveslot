@@ -159,10 +159,23 @@ class FileAnchorStore implements AnchorStore {
     }
     if (v === null || typeof v !== "object" || Array.isArray(v)) throw corrupt("not an object");
     const o = v as Record<string, unknown>;
+    // The format first: a file of a newer format may hold what this version does not know, and
+    // was written by a newer saveslot, not damaged (02-architecture §8): refused as newer, as a
+    // store of a newer format is, nothing changed. A format that is no positive integer is damage.
+    const format = o["format"];
+    if (typeof format !== "number" || !Number.isSafeInteger(format) || format < 1) {
+      throw corrupt("format");
+    }
+    if (format > FORMAT) {
+      throw new AnchorStoreError(
+        "too_new",
+        `anchor file ${this.#path}: format ${format}: written by a newer saveslot`,
+      );
+    }
     for (const k of Object.keys(o)) {
       if (!["format", "generation", "tenants"].includes(k)) throw corrupt("an unknown key");
     }
-    if (!READ_FORMATS.includes(o["format"])) throw corrupt(`format is not ${FORMAT}`);
+    if (!READ_FORMATS.includes(format)) throw corrupt("format");
     const upgrade = o["format"] === 1;
     if (!isCount(o["generation"])) throw corrupt("generation");
     const tenants = o["tenants"];

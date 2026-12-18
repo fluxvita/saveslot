@@ -290,6 +290,34 @@ describe("start, the deletion register holding an entry a newer release wrote", 
   );
 });
 
+describe("start, the anchor file of a format a newer release wrote", () => {
+  it(
+    "exit 5, the text for it, the anchor left as it was; doctor says to upgrade (02-architecture §8)",
+    async () => {
+      const home = await freshHome();
+      const quiet = { out: () => {}, err: () => {} };
+      expect(await start(home, quiet)).toBe(0);
+      expect(await stop(home, quiet)).toBe(0);
+      const path = join(home, "control", "anchor.json");
+      const anchor = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+      // A newer format may hold what this version does not know: a key of its own here.
+      const text = JSON.stringify({ ...anchor, format: 3, sealed: true });
+      writeFileSync(path, text);
+      const c = capture();
+      expect(await start(home, c.io)).toBe(5);
+      expect(c.err).toEqual([TEXTS.startAnchorTooNew]);
+      expect(readFileSync(path, "utf8")).toBe(text);
+      // What doctor reads when the service is not running: the last start's reason. Its write is
+      // not awaited before the process exits, so it is waited for here (a few seconds at most).
+      const failure = lastFailureFile(home);
+      for (let i = 0; i < 50 && !existsSync(failure); i++) await sleep(100);
+      expect(JSON.parse(readFileSync(failure, "utf8"))).toMatchObject({ reason: "anchor_too_new" });
+      await stop(home, quiet).catch(() => {});
+    },
+    T,
+  );
+});
+
 describe("start, asked to stop while it waits (a signal to setup)", () => {
   it(
     "no longer waits for the service: 1; one it started is said once, one running already is not",
