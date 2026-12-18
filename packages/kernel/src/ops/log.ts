@@ -2,6 +2,7 @@
 // header chain, content checksums, index columns, removals and restore gaps, in one read
 // transaction. `log.end` (§8.5): the newest event's seq and recorded time. For user sessions only.
 
+import { entriesLeftBehind } from "../delete/left-in-entries.ts";
 import {
   ExportError,
   type ExportSummary,
@@ -19,7 +20,19 @@ import { begin } from "./management.ts";
 export async function logVerify(store: TenantStore, ctx: OpsContext): Promise<LogVerifyResult> {
   return store.read(async (tx) => {
     await begin(tx, ctx);
-    return verifyLog(tx);
+    const checked = await verifyLog(tx);
+    // Entries deletions carried out before 0.5.0 left behind: reported apart, not problems. Its
+    // failure fails this part only, not the check of the log (behind a savepoint, so that a failed
+    // statement does not end the transaction).
+    await tx.query("SAVEPOINT left_in_entries");
+    try {
+      const left = await entriesLeftBehind(tx);
+      await tx.query("RELEASE SAVEPOINT left_in_entries");
+      return { ...checked, left_in_entries: left };
+    } catch {
+      await tx.query("ROLLBACK TO SAVEPOINT left_in_entries");
+      return { ...checked, left_in_entries: { failed: true as const } };
+    }
   });
 }
 

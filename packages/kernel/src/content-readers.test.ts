@@ -227,9 +227,13 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
         writesPlaceholder: 1,
       },
     },
+    "delete/left-in-entries.ts": {
+      why: "the entries carried-out deletions left behind (entriesLeftBehind, decision record residue-in-item-entries-from-carried-out-deletions.md): blocks a pending deletion lists count as present on purpose, so it reads `log_content` itself; proposal entries and their item's own `fields`/`span` blocks (value and interval, compared, never returned), the item events' `target` (the item), deletion and cancellation events' `restated/*` (identity, value and interval, compared) and `results/*/target` (the rows named), tombstones' `target` (the deletion), and the schema compilations' and switches' `target` and `changes` (the fields a switch converted; metadata); it returns positions, item and deletion IDs only",
+      readers: { entriesLeftBehind: 10 },
+    },
     "ops/deletion-plan.ts": {
-      why: "the delete operation's plan: the awaiting items whose impact names a row it touches (only open items' current entries: a deletion listing an entry gives the impact again in the same transaction, and reading one only makes the deletion refused, never shows it); the entries and scopes written before 0.5.1 that a deletion lists by their ends (removalEntriesResting, #1119): `impact/<k>` and `scope_valid` on the row, pending blocks included on purpose (a block another pending deletion lists must still be listed by this one, or cancelling that deletion leaves it behind), only their intervals, kind, field, `op` and `gap` read, to list them; with, metadata, the item's `target` (its ID) and its creation's `target` (the origin event), never a value; else metadata (compiled)",
-      readers: { awaitingReferredBy: 1, removalEntriesResting: 3 },
+      why: "the delete operation's plan: the awaiting items whose impact names a row it touches (only open items' current entries: a deletion listing an entry gives the impact again in the same transaction, and reading one only makes the deletion refused, never shows it); the entries and scopes written before 0.5.1 that a deletion lists by their ends (removalEntriesResting, #1119): `impact/<k>` and `scope_valid` on the row, pending blocks included on purpose (a block another pending deletion lists must still be listed by this one, or cancelling that deletion leaves it behind), only their intervals, kind, field, `op` and `gap` read, to list them; the row's revert write-backs' `span/*` blocks written before 0.5.1 (writeBacksResting, #1171), pending blocks included on purpose for the same reason, only whether they are there; with, metadata, the item's `target` (its ID) and its creation's `target` (the origin event), never a value; else metadata (compiled)",
+      readers: { awaitingReferredBy: 1, removalEntriesResting: 3, writeBacksResting: 1 },
     },
     "pending/pending-targets.ts": {
       why: "the rows pending deletions affect: their own deletion.confirmed blocks (positions, restated/*'s event, results/*/target), read as stored, which a later deletion may list",

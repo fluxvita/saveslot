@@ -29,8 +29,8 @@ import { decodeCanonical } from "./encode.ts";
 import type { ExportedEvent } from "./import-file.ts";
 import {
   isMetaBlock,
+  type LogCheckResult,
   LogVerifier,
-  type LogVerifyResult,
   type StoredBlockRow,
   type StoredEventRow,
 } from "./verify.ts";
@@ -436,7 +436,7 @@ export async function wholeSlotTombstones(tx: ReadTx): Promise<ReadonlySet<strin
 }
 
 /** `verify` over the whole log, read in batches. */
-export async function verifyLog(tx: ReadTx, batch = 1000): Promise<LogVerifyResult> {
+export async function verifyLog(tx: ReadTx, batch = 1000): Promise<LogCheckResult> {
   const v = new LogVerifier();
   let after = 0;
   for (;;) {
