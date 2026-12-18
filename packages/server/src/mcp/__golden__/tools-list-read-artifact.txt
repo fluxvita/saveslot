@@ -18,7 +18,7 @@
         },
         "cursor": {
           "type": "string",
-          "description": "`next_cursor` as given, same request."
+          "description": "A page's `cursor=` as given, same request."
         },
         "task": {
           "type": "string",
@@ -163,7 +163,7 @@
         },
         "cursor": {
           "type": "string",
-          "description": "`next_cursor` as given, same request."
+          "description": "A page's `cursor=` as given, same request."
         },
         "task": {
           "type": "string",
@@ -256,7 +256,7 @@
         },
         "cursor": {
           "type": "string",
-          "description": "`next_cursor` as given, same request."
+          "description": "A page's `cursor=` as given, same request."
         },
         "task": {
           "type": "string",
@@ -311,7 +311,7 @@
         },
         "cursor": {
           "type": "string",
-          "description": "`next_cursor` as given, same request."
+          "description": "A page's `cursor=` as given, same request."
         },
         "task": {
           "type": "string",
@@ -367,7 +367,7 @@
         },
         "cursor": {
           "type": "string",
-          "description": "`next_cursor` as given, same request."
+          "description": "A page's `cursor=` as given, same request."
         },
         "task": {
           "type": "string",
@@ -427,7 +427,7 @@
         },
         "cursor": {
           "type": "string",
-          "description": "`next_cursor` as given, same request."
+          "description": "A page's `cursor=` as given, same request."
         },
         "task": {
           "type": "string",
@@ -508,7 +508,7 @@
         },
         "cursor": {
           "type": "string",
-          "description": "`next_cursor` as given, same request."
+          "description": "A page's `cursor=` as given, same request."
         },
         "task": {
           "type": "string",
@@ -618,7 +618,7 @@
         },
         "cursor": {
           "type": "string",
-          "description": "`next_cursor` as given, same request."
+          "description": "A page's `cursor=` as given, same request."
         },
         "task": {
           "type": "string",
@@ -663,7 +663,7 @@
         },
         "cursor": {
           "type": "string",
-          "description": "`next_cursor` as given, same request."
+          "description": "A page's `cursor=` as given, same request."
         },
         "task": {
           "type": "string",
