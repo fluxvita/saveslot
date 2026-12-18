@@ -70,6 +70,7 @@ import { removedByChange } from "../judge/others.ts";
 import { deletionResult, type ReplayOthers, replayDeletion } from "../judge/replay-deletion.ts";
 import { givenByRecords, overlay } from "../judge/restate.ts";
 import type { RowState } from "../judge/state.ts";
+import { effective } from "../judge/state.ts";
 import { type BaseCitations, takenAway } from "../judge/taken.ts";
 import { readTail } from "../log/log.ts";
 import type { Visibility } from "../read/slots.ts";
@@ -507,59 +508,96 @@ async function crossesRebuild(
 }
 
 /**
- * The shapes of an affected row this version refuses before replaying it (see the file's head):
- * `external_key`, `premise`, `schema_const`, `schema_switch`. A cancellation refuses the same.
- */
-/**
  * Compatibility with logs written before 0.5.0 (#1119): the `impact/<k>` entries of what a revoke
  * or an undo would remove (`overwritten_segment`) named only the stretch's writer in `deps`, not the
- * contributions that cut the stretch (09 §5.8). Such an entry (one dep, on this row) is listed when
- * a contribution giving one of its ends, as of just before the operation that gave the entry, is
- * one this deletion takes away or restates on its own: by contribution, as rule 1 lists a block by
- * its `deps`, never by comparing text. An entry this version writes names them in `deps` itself.
+ * contributions that cut the stretch or the revoke or undo whose range ends it (09 §5.8). Such an
+ * entry (one dep, on this row) is listed when an item this deletion takes away or restates on its
+ * own, of the entry's operation or earlier, on its field, on existence or on a field defining "has a
+ * value" (on any field for a gap, which was written piece by piece), has one of the entry's ends as
+ * an end of its interval, whatever its status. An item's `scope_valid` named the proposal's and the
+ * revert entries' items, not the contributions that stop the write-backs: it is listed when an item
+ * in effect that this deletion takes away or restates has an end of one of its spans as an end. By item, as
+ * rule 1 lists a block by its `deps`, never by comparing text, and from the records alone, not the
+ * state with the other pending deletions (each deletion lists its own blocks in full). An entry
+ * this version writes names them in `deps` itself; one that has a single dep goes through the same
+ * test, which lists it only where such an item bounds it.
  */
 async function removalEntriesResting(
   tx: ReadTx,
   rowSeqs: ReadonlySet<number>,
-  before: RowState,
+  records: readonly OpRecord[],
+  shape: TableShape,
   deleted: ReadonlySet<string>,
   restatedAlone: readonly Restatement[],
 ): Promise<BlockAddress[]> {
   const r = await tx.query<{ seq: unknown; path: string; body: string; op: unknown }>(
     `SELECT c.seq, c.path, c.body, e.op FROM log_content c JOIN log_events e ON e.seq = c.seq
-     WHERE c.path ~ '^impact/[0-9]+$' AND c.body IS NOT NULL AND c.removed_by IS NULL
-       AND (SELECT count(*) FROM block_deps d WHERE d.seq = c.seq AND d.path = c.path) = 1
+     WHERE c.body IS NOT NULL AND c.removed_by IS NULL
+       AND (c.path = 'scope_valid'
+            OR (c.path ~ '^impact/[0-9]+$'
+                AND (SELECT count(*) FROM block_deps d WHERE d.seq = c.seq AND d.path = c.path) = 1))
        AND EXISTS (SELECT 1 FROM block_deps d
-                   WHERE d.seq = c.seq AND d.path = c.path AND d.dep_event = ANY($1))`,
+                   WHERE d.seq = c.seq AND d.path = c.path AND d.dep_event = ANY($1))
+     ORDER BY c.seq, c.path`,
     [[...rowSeqs] as never],
   );
+  if (r.rows.length === 0) return [];
   const restated = new Set(
     restatedAlone.map((x) => `${x.item.event}/${x.item.target}/${x.item.k}`),
+  );
+  const defining = new Set<string>(shape.valued.length > 0 ? shape.valued : shape.fields);
+  // The items taken away or restated, with the operation that wrote them.
+  const away = stateFromRecord(shape, records).items.filter(
+    (x) =>
+      deleted.has(contributionKey(x.event, x.target)) ||
+      restated.has(`${x.event}/${x.target}/${x.k}`),
   );
   const out: BlockAddress[] = [];
   for (const x of r.rows) {
     const b = JSON.parse(x.body) as {
       kind?: string;
       field?: string;
+      gap?: boolean;
       valid?: { from?: string | null; to?: string | null };
+      spans?: { from?: string | null; to?: string | null }[];
     };
+    const op = Number(x.op);
+    const bounding = (y: (typeof away)[number], ends: readonly string[]) =>
+      y.op <= op &&
+      (y.valid as readonly { from: string | null; to: string | null }[]).some((v) =>
+        ends.some((p) => v.from === p || v.to === p),
+      );
+    if (x.path === "scope_valid") {
+      // An item's range: the write-backs or candidates it covers, cut where a contribution in
+      // effect stops them. Only such contributions count, as this version's deps name them.
+      const ends = (b.spans ?? []).flatMap((v) =>
+        [v.from, v.to].filter((p): p is string => typeof p === "string"),
+      );
+      if (away.some((y) => effective(y.status) && bounding(y, ends)))
+        out.push({ seq: Number(x.seq) as Seq, path: x.path });
+      continue;
+    }
     if (b.kind !== "overwritten_segment" || b.valid === undefined) continue;
     if (b.field === undefined || b.field === "existence") continue;
-    const at = { upTo: (Number(x.op) - 1) as OpNumber };
     const ends = [b.valid.from, b.valid.to].filter((p): p is string => typeof p === "string");
-    const givers = ends.flatMap((p) => before.givers(p as BizPoint, b.field as FieldId, at));
-    if (
-      givers.some(
-        (g) =>
-          deleted.has(contributionKey(g.event, g.target)) ||
-          restated.has(`${g.event}/${g.target}/${g.k}`),
-      )
-    )
-      out.push({ seq: Number(x.seq) as Seq, path: x.path });
+    const bounds = away.some(
+      (y) =>
+        // A gap was written piece by piece, cut where any field's item ends.
+        (b.gap === true ||
+          y.target === b.field ||
+          y.target === "existence" ||
+          defining.has(y.target)) &&
+        bounding(y, ends),
+    );
+    if (bounds) out.push({ seq: Number(x.seq) as Seq, path: x.path });
   }
   return out;
 }
 
+/**
+ * The shapes of an affected row this version refuses before replaying it (see the file's head):
+ * `external_key`, `premise`, `schema_const`, `schema_switch`. A cancellation refuses the same.
+ */
 export async function refuseRowShapes(
   tx: ReadTx,
   slot: string,
@@ -856,7 +894,7 @@ export async function planDeletionOf(
     for (const x of itemsResting(records, inputs.latest, deleted, restatedAlone, everGiven))
       resting.add(x);
     removalEnds.push(
-      ...(await removalEntriesResting(tx, rowSeqs, result.before, deleted, restatedAlone)),
+      ...(await removalEntriesResting(tx, rowSeqs, records, shape, deleted, restatedAlone)),
     );
     rows.push({
       table,
@@ -892,6 +930,8 @@ export async function planDeletionOf(
   const positions = positionsOf({ sources: seqs, deleted, restated: alone, index, self, resting });
   for (const p of removalEnds)
     if (!positions.some((q) => q.seq === p.seq && q.path === p.path)) positions.push(p);
+  if (removalEnds.length > 0)
+    positions.sort((a, b) => a.seq - b.seq || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const listed = new Set(positions.map((p) => `${p.seq} ${p.path}`));
   const others = await otherItemsTouched(tx, positions, new Set(rows.map((r) => r.id)));
   if (others.length > 0) {

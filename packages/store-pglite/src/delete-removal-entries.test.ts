@@ -142,12 +142,14 @@ afterEach(() => {
 });
 
 /**
- * A inserts `aval` from 09-01; B writes `bval` from 10-01; C writes `tval` on [10-15, 10-20) and,
- * `xval` on [09-05, 09-10), cutting only A's stretch. A then revokes [10-05, 11-01), or undoes B's write: the
- * item awaiting confirmation lists B's stretches either side of C's, ending and starting at C's
- * ends. With `old`, its entries are written as releases before 0.5.0 wrote them.
+ * A inserts `aval` from 09-01; B writes `bval` from 10-01; C writes `xval` on [09-05, 09-10),
+ * cutting only A's stretch, and `tval` on [10-15, 10-20). A revokes [10-05, 11-01), or undoes B's
+ * write: the item awaiting confirmation lists B's stretches either side of C's, ending and starting
+ * at C's ends. With `after`, C's [10-15, 10-20) comes after the revoke or undo, not having seen it,
+ * and the item's refresh gives those entries. With `old`, entries are written as releases before
+ * 0.5.0 wrote them.
  */
-async function history(remover: "revoke" | "undo", old: boolean) {
+async function history(remover: "revoke" | "undo", old: boolean, after = false) {
   const a = await w(
     A,
     [{ intent: "insert", table: "plans", valid_from: "2026-09-01", set: { title: "aval" } }],
@@ -168,27 +170,13 @@ async function history(remover: "revoke" | "undo", old: boolean) {
     ],
     "B from october",
   );
-  const c = await w(
-    C,
-    [
-      {
-        intent: "update",
-        ...on,
-        ver: b.ops[0].ver,
-        valid_from: "2026-10-15",
-        valid_to: "2026-10-20",
-        set: { title: "tval" },
-      },
-    ],
-    "C for five days",
-  );
   const x = await w(
     C,
     [
       {
         intent: "update",
         ...on,
-        ver: c.ops[0].ver,
+        ver: b.ops[0].ver,
         valid_from: "2026-09-05",
         valid_to: "2026-09-10",
         set: { title: "xval" },
@@ -196,25 +184,35 @@ async function history(remover: "revoke" | "undo", old: boolean) {
     ],
     "C in early september",
   );
+  const cut = (ver: string) =>
+    w(
+      C,
+      [
+        {
+          intent: "update",
+          ...on,
+          ver,
+          valid_from: "2026-10-15",
+          valid_to: "2026-10-20",
+          set: { title: "tval" },
+        },
+      ],
+      "C for five days",
+    );
+  const c = after ? undefined : await cut(x.ops[0].ver);
+  const ver = c?.ops[0].ver ?? x.ops[0].ver;
   removalOwnDepsOnlyForTests(old);
   try {
     const r =
       remover === "revoke"
         ? await w(
             A,
-            [
-              {
-                intent: "revoke",
-                ...on,
-                ver: x.ops[0].ver,
-                valid_from: "2026-10-05",
-                valid_to: "2026-11-01",
-              },
-            ],
+            [{ intent: "revoke", ...on, ver, valid_from: "2026-10-05", valid_to: "2026-11-01" }],
             "A takes october back",
           )
-        : await w(A, [{ ...on, ver: x.ops[0].ver, revert: { undo: b.seq } }], "A undoes B");
+        : await w(A, [{ ...on, ver, revert: { undo: b.seq } }], "A undoes B");
     expect(r.pending?.[0]?.id).toBeDefined();
+    if (after) await cut(x.ops[0].ver);
   } finally {
     removalOwnDepsOnlyForTests(false);
   }
@@ -288,3 +286,82 @@ for (const remover of ["revoke", "undo"] as const)
       },
       T,
     );
+
+for (const remover of ["revoke", "undo"] as const)
+  for (const old of [false, true])
+    it(
+      `${remover}, C's write after it and the item refreshed, entries written ${old ? "by an earlier version" : "by this version"}: once C's write is deleted and carried out, no entry keeps its ends`,
+      async () => {
+        await history(remover, old, true);
+        expect((await impactHolding("2026-10-15")).length).toBeGreaterThan(0);
+        if (!old) {
+          // This version's blocks name C's write: the impact entries and an undo's range alike.
+          const held = await s.store.read(
+            async (tx) =>
+              (
+                await tx.query(
+                  `SELECT c.seq, c.path,
+                   (SELECT json_agg(d.dep_event) FROM block_deps d WHERE d.seq = c.seq AND d.path = c.path) AS deps
+                 FROM log_content c
+                 WHERE c.removed_by IS NULL AND c.body LIKE '%2026-10-15%'
+                   AND (c.path = 'scope_valid' OR c.path ~ '^impact/[0-9]+$')`,
+                )
+              ).rows,
+          );
+          const cSeq = await s.store.read(async (tx) =>
+            Number(
+              (
+                await tx.query(
+                  `SELECT e.seq FROM log_events e JOIN log_content c ON c.seq = e.seq
+                   WHERE e.type = 'write.base' AND c.path = 'fields/f1/0' AND c.body LIKE '%tval%'`,
+                )
+              ).rows[0]?.seq,
+            ),
+          );
+          expect(held.length).toBeGreaterThan(0);
+          for (const h of held as Any[])
+            expect({
+              block: `${h.seq} ${h.path}`,
+              cut: (h.deps as number[]).map(Number).includes(cSeq),
+            }).toEqual({
+              block: `${h.seq} ${h.path}`,
+              cut: true,
+            });
+        }
+        expect((await impactHolding("2026-10-20")).length).toBeGreaterThan(0);
+        const d = await deleteAndListed("C for five days");
+        await execute(d.id);
+        expect({
+          start: await anyHolding("2026-10-15"),
+          end: await anyHolding("2026-10-20"),
+        }).toEqual({ start: [], end: [] });
+        await scratch.reset();
+        expect((await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches).toEqual(
+          [],
+        );
+      },
+      T,
+    );
+
+for (const old of [false, true])
+  it(
+    `the revoke's own source deleted, entries written ${old ? "by an earlier version" : "by this version"}: no entry keeps the ends of its range`,
+    async () => {
+      await history("revoke", old);
+      expect((await impactHolding("2026-10-05")).length).toBeGreaterThan(0);
+      const d = await deleteAndListed("A takes october back");
+      await execute(d.id);
+      expect({
+        start: await anyHolding("2026-10-05"),
+        end: await anyHolding("2026-11-01"),
+      }).toEqual({
+        start: [],
+        end: [],
+      });
+      await scratch.reset();
+      expect((await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches).toEqual(
+        [],
+      );
+    },
+    T,
+  );

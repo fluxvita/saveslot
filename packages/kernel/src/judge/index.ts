@@ -23,6 +23,7 @@ export type * from "./model.ts";
 export { seenOf } from "./model.ts";
 export {
   opsOf,
+  removalOwnDepsOnlyNow,
   removedBy,
   removedByChange,
   removedByRevoke,

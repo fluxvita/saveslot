@@ -15,25 +15,65 @@
 import type { OpNumber } from "@fluxvita/saveslot-contract-core";
 import { type IntervalSet, WHOLE } from "../time/index.ts";
 import { awaitingImpact, cutters, type ImpactEntry, uniq } from "./items.ts";
-import type { JudgeInput, Judgement, OpRecord } from "./model.ts";
+import type { ItemRef, JudgeInput, Judgement, OpRecord } from "./model.ts";
 import { effective, type Item, type Limit, type RowState, refKey, refOf } from "./state.ts";
 
-/** Tests only: write removal entries as releases before 0.5.0 did, naming the stretch's writer only. */
+/**
+ * Tests only: write removal entries, and an undo proposal's `scope_valid`, as releases before 0.5.0
+ * did, without the contributions that cut them.
+ */
 let removalOwnDepsOnly = false;
 export function removalOwnDepsOnlyForTests(on: boolean): void {
   removalOwnDepsOnly = on;
 }
+/** Whether entries are written as releases before 0.5.0 wrote them (tests only). */
+export const removalOwnDepsOnlyNow = (): boolean => removalOwnDepsOnly;
 
 /**
  * A removal entry with the contributions its stretch's ends come from added to its deps (09 §5.8:
  * the one that wrote the value, and those that cut the stretch to its present shape), as
- * `unitEntries` gives them: a deletion lists the entry when it takes away one of them (§3.5).
+ * `unitEntries` gives them: a deletion lists the entry when it takes away one of them (§3.5). An end
+ * on the edge of `area`, the range the revoke or undo takes away, comes from `edge`, its items.
  */
-function withEnds(state: RowState, at: Limit, e: ImpactEntry): ImpactEntry {
+function withEnds(
+  state: RowState,
+  at: Limit,
+  e: ImpactEntry,
+  area: IntervalSet,
+  edge: readonly ItemRef[],
+): ImpactEntry {
   if (removalOwnDepsOnly) return e;
   if (e.kind !== "overwritten_segment" || e.valid === undefined || e.field === "existence")
     return e;
-  return { ...e, deps: uniq([...e.deps, ...cutters(state, e.field, e.valid, at)]) };
+  const v = e.valid;
+  const onEdge = area.some((a) => a.from === v.from || a.to === v.to);
+  return {
+    ...e,
+    deps: uniq([...e.deps, ...cutters(state, e.field, v, at), ...(onEdge ? edge : [])]),
+  };
+}
+
+/** Adjacent entries of one writer on one field, merged (the stretches a reader sees as one). */
+function merged(es: readonly ImpactEntry[]): ImpactEntry[] {
+  const out: ImpactEntry[] = [];
+  for (const e of es) {
+    const last = out.at(-1);
+    if (
+      e.kind === "overwritten_segment" &&
+      last?.kind === "overwritten_segment" &&
+      last.field === e.field &&
+      last.op === e.op &&
+      last.gap === e.gap &&
+      last.valid !== undefined &&
+      e.valid !== undefined &&
+      last.valid.to === e.valid.from
+    ) {
+      out[out.length - 1] = { ...last, valid: { from: last.valid.from, to: e.valid.to } };
+      continue;
+    }
+    out.push(e);
+  }
+  return out;
 }
 
 /** The stretches a field shows in `valid` at `at` that `keep` selects, merged where adjacent. */
@@ -42,6 +82,7 @@ function shown(
   valid: IntervalSet,
   at: Limit,
   keep: (by: Item) => boolean,
+  edge: readonly ItemRef[] = [],
 ): ImpactEntry[] {
   const out: ImpactEntry[] = [];
   for (const f of state.table.fields) {
@@ -70,12 +111,17 @@ function shown(
       });
     }
   }
-  return out.map((e) => withEnds(state, at, e));
+  return out.map((e) => withEnds(state, at, e, valid, edge));
 }
 
 /** What a revoke over `valid` (the whole row when not on a state table) would remove at `at`. */
-export function removedByRevoke(state: RowState, valid: IntervalSet, at: Limit): ImpactEntry[] {
-  return shown(state, valid, at, () => true);
+export function removedByRevoke(
+  state: RowState,
+  valid: IntervalSet,
+  at: Limit,
+  revoke: readonly ItemRef[] = [],
+): ImpactEntry[] {
+  return shown(state, valid, at, () => true, revoke);
 }
 
 /**
@@ -104,7 +150,8 @@ export function removedByUndo(
   const ops = opsOf(state, n);
   const own = state.items.filter((x) => ops.has(x.op) && effective(x.status) && state.sees(x, at));
   const valid = own.flatMap((x) => x.valid as IntervalSet);
-  const values = shown(state, valid, at, (by) => ops.has(by.op));
+  const edge = own.map(refOf);
+  const values = shown(state, valid, at, (by) => ops.has(by.op), edge);
   const gaps: ImpactEntry[] = [];
   for (const x of own) {
     if (x.target !== "existence" || x.content.kind !== "revoke") continue;
@@ -137,7 +184,7 @@ export function removedByUndo(
       }
     }
   }
-  const ended = gaps.map((e) => withEnds(state, at, e));
+  const ended = merged(gaps).map((e) => withEnds(state, at, e, valid, edge));
   // Only the later writes are taken from `awaitingImpact`: they are read from the record alone.
   const later = awaitingImpact(state, { record: j.record, overwritten: [] }).filter(
     (e) => e.kind === "reverted_write",
@@ -206,7 +253,7 @@ function inEffectWhere(
       }
     }
   }
-  return out.map((e) => withEnds(state, at, e));
+  return out;
 }
 
 /**

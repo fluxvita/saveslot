@@ -192,6 +192,7 @@ export function revertScope(
   state: RowState,
   j: Judgement,
   proposal: readonly ItemRef[],
+  at?: Limit,
 ): { readonly valid: IntervalSet; readonly deps: ItemRef[] } {
   const r = j.record;
   const entries = r.kind === "confirm" ? (r.revert?.entries ?? []) : [];
@@ -199,10 +200,10 @@ export function revertScope(
   const taken = state.items
     .filter((x) => entries.some((e) => e.event === x.event && e.target === x.target))
     .map(refOf);
-  return {
-    valid: canonical(items.flatMap((x) => x.valid)),
-    deps: uniq([...proposal, ...taken]),
-  };
+  const valid = canonical(items.flatMap((x) => x.valid));
+  // The contributions that cut the write-backs where they stop: their segments' ends (09 §5.8).
+  const cut = at === undefined ? [] : valid.flatMap((v) => cutters(state, "any", v, at));
+  return { valid, deps: uniq([...proposal, ...taken, ...cut]) };
 }
 
 /**
