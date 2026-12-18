@@ -816,9 +816,14 @@ export async function runOperation(o: {
         case "artifact.restore":
         case "artifact.delete": {
           keysOnly(params, ARTIFACT_KEYS[o.operation] ?? []);
+          // The task goes into the context, as `delete`'s does (04-contract «task»): the reads an
+          // Artifact's queries make are recorded under it, and it is part of a write's request key.
+          // Left in the parameters only, the reads were recorded with no task, and a later write
+          // under that task relying on the `sv` fallback met `task_mismatch` (#1144).
+          const task = label(params, "task");
           const call = {
             tenant: o.tenant,
-            ctx,
+            ctx: task !== undefined ? { ...ctx, task } : ctx,
             principal: ctx.actor.startsWith("u_") ? ("user" as const) : ("connection" as const),
             cursors: o.cursors,
             params,

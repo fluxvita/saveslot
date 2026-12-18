@@ -1,6 +1,6 @@
 // `affected_artifacts` in the receipts of `slots.remove` and `schema_draft` (04-contract-types §8.6,
 // §5.3; 12-artifacts/04-lifecycle §3, §5), through the operations as a local user session calls
-// them. Fictional data.
+// them; and the task those operations take. Fictional data.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -822,6 +822,49 @@ describe("a read for the answer after the write committed", () => {
       });
       const listed = (await op("connections.list", {})) as Loose;
       expect(listed.connections.map((c: Loose) => c.name)).toContain("desk-2");
+    },
+    T,
+  );
+});
+
+describe("the task of an Artifact operation", () => {
+  it(
+    "is the context's: the reads its queries make are recorded under the task the call gave (#1144)",
+    async () => {
+      // A slot of its own: the tests above remove or change theirs.
+      await schemaDraft(t.store, ctx(), {
+        document: { slot: "porch", base_version: null, timezone: "UTC", tables: [PLANTS] },
+      } as never);
+      const id = await artifact("porch", "Plants by kind", { q: "SELECT kind AS x FROM plants" });
+      // As a surface calls it: the context without a task, the task in the parameters.
+      await runOperation({
+        tenant: served(),
+        cursors: keys,
+        operation: "artifact.get",
+        call: {
+          ctx: { ...ctx(), task: null },
+          params: { artifact: id, evaluate: true, task: "board-review" },
+          scopes: [],
+        },
+        warn: () => {},
+      });
+      const { readBufferOf } = await import("@fluxvita/saveslot-kernel");
+      const buffered = readBufferOf(t.store)
+        .entries()
+        .map((e) => ({ task: e.task, origin: e.origin }));
+      const written = (
+        await t.store.read((tx) =>
+          tx.query<{ task: string | null; origin: unknown }>(
+            "SELECT task, origin FROM read_log WHERE origin IS NOT NULL",
+          ),
+        )
+      ).rows;
+      const evaluated = [...written, ...buffered].filter((r) => {
+        const o = r.origin as { artifact?: string; trial?: true } | null | undefined;
+        return o?.artifact === id && o.trial !== true;
+      });
+      expect(evaluated.length).toBeGreaterThan(0);
+      expect(evaluated.map((r) => r.task)).toEqual(evaluated.map(() => "board-review"));
     },
     T,
   );
