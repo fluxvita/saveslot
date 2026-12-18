@@ -375,6 +375,9 @@ describe("the receipt's text (06 §5.3)", () => {
     expect(lines.at(-1)).toBe(
       "Kept after the deletion: each operation's header (when, which operation); which rows existed; who did what with which intent",
     );
+    // The metadata kept is said there, not again in "Will not be deleted" (#1142).
+    expect(lines).toContain("Will not be deleted: the enum values and descriptions in the schema");
+    expect(lines.join("\n")).not.toContain("the metadata kept after deletion");
   });
 
   it("replayed: said so, and where to see the rows' details", () => {

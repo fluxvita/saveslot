@@ -553,17 +553,20 @@ async function repreviewIn(
     if ((await confirmedAs(tx, input.binding.deletion)) !== undefined) {
       throw new WriteError("handle_expired", "this deletion was confirmed already", {
         reason: "executed",
+        param: "confirm",
         deletion: input.binding.deletion,
       });
     }
     if (input.expired === true) {
       throw new WriteError("handle_expired", "the confirmation has expired; preview again", {
         reason: "expired",
+        param: "confirm",
       });
     }
     if (input.binding.restoreCount !== (await restoreCount(tx))) {
       throw new WriteError("handle_expired", "the tenant was restored since the preview", {
         reason: "restored",
+        param: "confirm",
       });
     }
     let plan: DeletionPlan;
@@ -1080,11 +1083,13 @@ export async function confirmDeletion(
       if (input.expired === true) {
         throw new WriteError("handle_expired", "the confirmation has expired; preview again", {
           reason: "expired",
+          param: "confirm",
         });
       }
       if (input.binding.restoreCount !== rc) {
         throw new WriteError("handle_expired", "the tenant was restored since the preview", {
           reason: "restored",
+          param: "confirm",
         });
       }
       // 3. Worked out again on the state now. What the preview worked out it works out again on

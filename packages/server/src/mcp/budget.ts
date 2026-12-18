@@ -332,6 +332,10 @@ const DELETE_LISTS = [
   "superseded",
   "dangling_refs",
   "orphaned_sources",
+  "derived",
+  "group_keys_cleared",
+  "affected_artifacts",
+  "not_deleted",
   "warnings",
 ] as const;
 
