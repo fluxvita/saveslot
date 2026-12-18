@@ -703,6 +703,49 @@ describe.skipIf(TEST_BACKEND !== "postgres")(
     );
 
     it(
+      "the move stops when its wait is spent, before a statement, whatever lock there is or not",
+      async () => {
+        const { db, app } = await service("app_clock", false);
+        await open(db, app);
+        await roleLater(db, app);
+        // A clock that has passed the deadline by the first statement: no lock is held anywhere.
+        let calls = 0;
+        const now = () => (calls++ === 0 ? 0 : 10_000);
+        const tried = await db.asRole((tx) =>
+          openAppStorage(tx, { mode: "server", role: app, now }),
+        );
+        expect(tried.notMoved).toBe("lock_timeout");
+        expect(await ownerOf(db)).toBe(db.role);
+      },
+      T,
+    );
+
+    it(
+      "objects of any kind the catalog has in the schema count, a composite type or an operator family included",
+      async () => {
+        for (const [name, make, own] of [
+          ["app_comp", `CREATE TYPE ${S}.pair AS (a int, b int)`, `ALTER TYPE ${S}.pair`],
+          [
+            "app_opf",
+            `CREATE OPERATOR FAMILY ${S}.fam USING btree`,
+            `ALTER OPERATOR FAMILY ${S}.fam USING btree`,
+          ],
+        ] as const) {
+          const m = await service(name, true);
+          await open(m.db, m.app);
+          await m.db.asServer(make);
+          await m.db.asServer(`${own} OWNER TO "${m.db.role}"`);
+          expect(await open(m.db, m.app), name).toMatchObject({
+            layers: { layers: 1, why: "partial" },
+            could: 2,
+            notMoved: "objects",
+          });
+        }
+      },
+      T,
+    );
+
+    it(
       "a schema a third role owns is not moved: unopened, as before",
       async () => {
         const { db, app } = await service("app_third", false);

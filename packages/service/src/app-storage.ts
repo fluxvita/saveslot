@@ -274,26 +274,24 @@ async function strays(tx: AppTx, role: string): Promise<string[]> {
 }
 
 /**
- * How many objects in the schema other than relations are not owned by `role`: functions,
- * procedures and aggregates, types and domains (an array type and a relation's row type go with
- * what they belong to), operators, collations, conversions, text search configurations and
- * dictionaries, extended statistics. The move does not take them over; while any is there, the
- * schema is not moved, and one the role owns is reported with the first layer.
+ * How many objects in the schema are not owned by `role`: every object the catalog has depending on
+ * the schema (`pg_depend`), of whatever kind (relations, types and domains, functions, operators and
+ * their classes and families, collations, and any kind a later PostgreSQL adds), whose owner is not
+ * the role (`pg_shdepend`; an object of the bootstrap superuser has no owner row there, and counts).
+ * What belongs to an object and goes with its owner (a table's indexes, row type and array type, a
+ * column's sequence) depends on that object, not on the schema, and is not counted apart.
  */
-async function foreignObjects(tx: AppTx, role: string): Promise<number> {
+async function notTheRoles(tx: AppTx, role: string): Promise<number> {
   const r = await tx.query<{ n: string }>(
-    `WITH ns AS (SELECT oid FROM pg_namespace WHERE nspname = $1), r AS (SELECT oid FROM pg_roles WHERE rolname = $2)
-     SELECT (
-       (SELECT count(*) FROM pg_proc WHERE pronamespace IN (SELECT oid FROM ns) AND proowner NOT IN (SELECT oid FROM r))
-     + (SELECT count(*) FROM pg_type WHERE typnamespace IN (SELECT oid FROM ns) AND typowner NOT IN (SELECT oid FROM r)
-          AND typrelid = 0 AND typcategory <> 'A')
-     + (SELECT count(*) FROM pg_operator WHERE oprnamespace IN (SELECT oid FROM ns) AND oprowner NOT IN (SELECT oid FROM r))
-     + (SELECT count(*) FROM pg_collation WHERE collnamespace IN (SELECT oid FROM ns) AND collowner NOT IN (SELECT oid FROM r))
-     + (SELECT count(*) FROM pg_conversion WHERE connamespace IN (SELECT oid FROM ns) AND conowner NOT IN (SELECT oid FROM r))
-     + (SELECT count(*) FROM pg_ts_config WHERE cfgnamespace IN (SELECT oid FROM ns) AND cfgowner NOT IN (SELECT oid FROM r))
-     + (SELECT count(*) FROM pg_ts_dict WHERE dictnamespace IN (SELECT oid FROM ns) AND dictowner NOT IN (SELECT oid FROM r))
-     + (SELECT count(*) FROM pg_statistic_ext WHERE stxnamespace IN (SELECT oid FROM ns) AND stxowner NOT IN (SELECT oid FROM r))
-     )::text AS n`,
+    `SELECT count(*)::text AS n FROM pg_depend d
+      WHERE d.refclassid = 'pg_namespace'::regclass AND d.deptype = 'n'
+        AND d.refobjid = (SELECT oid FROM pg_namespace WHERE nspname = $1)
+        AND NOT EXISTS (
+          SELECT 1 FROM pg_shdepend o
+           WHERE o.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+             AND o.classid = d.classid AND o.objid = d.objid AND o.deptype = 'o'
+             AND o.refclassid = 'pg_authid'::regclass
+             AND o.refobjid = (SELECT oid FROM pg_roles WHERE rolname = $2))`,
     [S, role],
   );
   return Number(r.rows[0]?.n ?? "0");
@@ -315,15 +313,15 @@ async function moveToRole(
   role: string,
   owner: string,
   lockTimeoutMs: number,
+  now: () => number = Date.now,
 ): Promise<{ readonly moved: true } | { readonly moved: false; readonly why: string }> {
-  if ((await foreignObjects(tx, role)) > 0) return { moved: false, why: "objects" };
   const tables = await strays(tx, role);
   const before = (await tx.query<{ t: string }>("SELECT current_setting('lock_timeout') AS t"))
     .rows[0]?.t;
   // One budget for the whole move: each statement may wait only for what is left of it.
-  const deadline = Date.now() + lockTimeoutMs;
+  const deadline = now() + lockTimeoutMs;
   const run = async (statement: string) => {
-    const left = deadline - Date.now();
+    const left = deadline - now();
     if (left < 1) throw Object.assign(new Error("the move's wait is spent"), { code: "55P03" });
     await tx.query("SELECT set_config('lock_timeout', $1, true)", [`${left}ms`]);
     await tx.query(statement);
@@ -346,6 +344,10 @@ async function moveToRole(
       await run(`REVOKE CREATE ON SCHEMA ${S} FROM ${ident(role)}`);
       await run(`ALTER SCHEMA ${S} OWNER TO ${ident(role)}`);
     }
+    // Anything left not the role's (an object the moves do not take over: a function, a type or
+    // domain, an operator class, and the like): the move is not made.
+    if ((await notTheRoles(tx, role)) > 0)
+      throw Object.assign(new Error("objects not the role's"), { code: "objects" });
     await tx.query("RELEASE SAVEPOINT app_move");
   } catch (e) {
     await tx.query("ROLLBACK TO SAVEPOINT app_move");
@@ -357,18 +359,15 @@ async function moveToRole(
           ? "lock_timeout"
           : state === "42501"
             ? "denied"
-            : typeof state === "string"
-              ? state
-              : "error",
+            : state === "objects"
+              ? "objects"
+              : typeof state === "string"
+                ? state
+                : "error",
     };
   }
   await tx.query("SELECT set_config('lock_timeout', $1, true)", [before ?? "0"]);
   return { moved: true };
-}
-
-/** Whether anything in the schema is not `role`'s: a relation, or another object. */
-async function unmoved(tx: AppTx, role: string): Promise<boolean> {
-  return (await strays(tx, role)).length > 0 || (await foreignObjects(tx, role)) > 0;
 }
 
 /** What opening the storage found or did. */
@@ -385,8 +384,8 @@ export interface AppStorageOpened {
    */
   readonly could?: 2;
   /**
-   * Why the move was not made: `lock_timeout`, `denied`, `objects` (an object in the schema other
-   * than a relation is not the role's, which the move does not take over), or the error's SQLSTATE
+   * Why the move was not made: `lock_timeout`, `denied`, `objects` (an object in the schema the
+   * move does not take over is not the role's: anything but a relation), or the error's SQLSTATE
    * (or `error`).
    */
   readonly notMoved?: string;
@@ -407,6 +406,8 @@ export async function openAppStorage(
     readonly mode: "local" | "server";
     readonly role: string;
     readonly moveLockTimeoutMs?: number;
+    /** The move's clock, for its wait (tests). */
+    readonly now?: () => number;
   },
 ): Promise<AppStorageOpened> {
   let owner = await ownerOf(tx);
@@ -418,8 +419,18 @@ export async function openAppStorage(
   if (owner !== undefined && o.mode === "server") {
     const s = await roleStateOf(tx, o.role);
     const ours = owner === s.me || owner === o.role;
-    if (ours && layersOf(s).layers === 2 && (owner !== o.role || (await unmoved(tx, o.role)))) {
-      move = await moveToRole(tx, o.role, owner, o.moveLockTimeoutMs ?? MOVE_LOCK_TIMEOUT_MS);
+    if (
+      ours &&
+      layersOf(s).layers === 2 &&
+      (owner !== o.role || (await notTheRoles(tx, o.role)) > 0)
+    ) {
+      move = await moveToRole(
+        tx,
+        o.role,
+        owner,
+        o.moveLockTimeoutMs ?? MOVE_LOCK_TIMEOUT_MS,
+        o.now,
+      );
       if (move.moved) owner = o.role;
     }
   }
@@ -467,8 +478,9 @@ export async function openAppStorage(
     // longer may not (the role become a superuser's, inherited, or the like) — checked each time.
     const now = layersOf(s);
     // Something in it still not the role's (moved in part by hand, finished not yet): one layer,
-    // and why the move was not made.
-    if (await unmoved(tx, o.role))
+    // and why the move was not made. Counted once more only when no move was tried, or it failed.
+    const left = move?.moved === true ? 0 : await notTheRoles(tx, o.role);
+    if (left > 0)
       return {
         made: false,
         layers: now.layers === 1 ? now : { layers: 1, why: "partial" },

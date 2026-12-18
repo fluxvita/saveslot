@@ -79,6 +79,8 @@ export async function restoreTenantFromBackup(o: {
    * opening, so this is where it is told.
    */
   readonly onAppStorage?: (opened: AppStorageOpened) => void;
+  /** How the storage is opened: `openAppStorageOf` (tests give their own). */
+  readonly openApp?: typeof openAppStorageOf;
 }): Promise<RestoreResult & { readonly artifacts: RestoredArtifacts }> {
   const entry = await o.control.tenant(o.tenant);
   if (entry === undefined) {
@@ -114,7 +116,7 @@ export async function restoreTenantFromBackup(o: {
     // output is given (12-artifacts/04-lifecycle §2): the output lists only those that came back.
     const role = o.appRole ?? DEFAULT_APP_ROLE;
     // A transient failure tried once more; one that recurs, or any other, leaves it unsettled.
-    const app = await openAppStorageOf(store, { mode: "server", role });
+    const app = await (o.openApp ?? openAppStorageOf)(store, { mode: "server", role });
     if (app instanceof AppStorageUnavailable)
       return { ...restored, artifacts: { cameBack: [], redeleted: 0, unsettled: app.reason } };
     if (moveToTell(app)) o.onAppStorage?.(app);
