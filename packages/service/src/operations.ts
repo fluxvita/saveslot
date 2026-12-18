@@ -806,6 +806,8 @@ export async function runOperation(o: {
           );
         case "artifact.catalog":
           keysOnly(params, ARTIFACT_KEYS[o.operation] ?? []);
+          // A task is taken as every operation's is; the catalog records nothing.
+          label(params, "task");
           return artifactCatalog(params);
         case "artifact.list":
         case "artifact.get":
@@ -816,9 +818,12 @@ export async function runOperation(o: {
         case "artifact.restore":
         case "artifact.delete": {
           keysOnly(params, ARTIFACT_KEYS[o.operation] ?? []);
+          // The task, read here as `delete`'s is (04-contract «task»): the reads it records and the
+          // request key are the call's, whatever surface it came from.
+          const task = label(params, "task");
           const call = {
             tenant: o.tenant,
-            ctx,
+            ctx: task !== undefined ? { ...ctx, task } : ctx,
             principal: ctx.actor.startsWith("u_") ? ("user" as const) : ("connection" as const),
             cursors: o.cursors,
             params,
