@@ -1,5 +1,15 @@
 # @fluxvita/saveslot-server
 
+## 0.5.0-rc.2
+
+### Patch Changes
+
+- 6e035d8: `record_read`'s `clip` and `coalesce` now say in the tool list that they apply only to a state table read with `valid_from`. Agents often sent `coalesce: false` without an interval, which the server refuses; what the server accepts and refuses is unchanged.
+- 8e16a54: Three tool descriptions now say a rule agents often missed: `record_read`'s `where` gives `op` in every condition, `=` included; `entity` and `entity_key` are for state tables (other tables are named by `row`); and a write's `premises` are other records, not the op's own. What the server accepts and refuses is unchanged.
+- Updated dependencies [9d301b4]
+  - @fluxvita/saveslot-service@0.5.0-rc.2
+  - @fluxvita/saveslot-contract@0.5.0-rc.2
+
 ## 0.5.0-rc.1
 
 ### Patch Changes
