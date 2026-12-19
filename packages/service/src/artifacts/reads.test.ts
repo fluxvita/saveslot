@@ -468,7 +468,7 @@ describe("artifact.get", () => {
     "params without evaluate: refused before anything is read (04-contract §18 «Parameters»)",
     async () => {
       const refused = { code: "invalid_argument", reason: "malformed", param: "params" };
-      const params = { period: { preset: "last_7_days" } };
+      const params = { period: { preset: "today" } };
       for (const p of [
         { artifact: A, params },
         { artifact: A, params: {} },
@@ -483,7 +483,7 @@ describe("artifact.get", () => {
         string,
         Loose
       >;
-      expect(r["evaluation"]["params"]["period"]).toMatchObject({ preset: "last_7_days" });
+      expect(r["evaluation"]["params"]["period"]).toMatchObject({ preset: "today" });
     },
     T,
   );
