@@ -82,8 +82,9 @@ export const INSTRUCTIONS_MAX = 4096;
 
 /**
  * The paragraphs before the slot list, for a credential with these tools and range (05 §9): while
- * the rest would leave the list less than its cap (`listAtLeast`, the cap by default; 0 to see them
- * whole), Live boards in its short line, then the routing table's last entries left out.
+ * the rest would leave the list less than `listAtLeast` (the list's cap by default, the most it can
+ * take; the list itself in `instructionsFor`; 0 to see them whole), Live boards in its short line,
+ * then the routing table's last entries left out.
  */
 export function instructionsHead(
   tools: ReadonlySet<ToolName>,
@@ -121,7 +122,12 @@ export function instructionsHead(
     : [...before, ...rules];
 }
 
-/** The whole of `instructions` for a credential with these tools and slots. */
+/**
+ * The whole of `instructions` for a credential with these tools and slots. The slot list is built
+ * first, within its cap, and the paragraphs before it are given what it leaves (05 §9 «The slot
+ * list» 3): with a few slots the routing table is kept whole where a full list would cut it, and
+ * the routing table a user sees can shrink as slots are added.
+ */
 export function instructionsFor(
   tools: ReadonlySet<ToolName>,
   slots: readonly ListedSlot[],
@@ -131,5 +137,5 @@ export function instructionsFor(
     scoped: o.scoped,
     schema: tools.has("slot_create") || tools.has("slot_change"),
   });
-  return [...instructionsHead(tools, o), list].join("\n");
+  return [...instructionsHead(tools, { ...o, listAtLeast: length(list) }), list].join("\n");
 }
