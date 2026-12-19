@@ -9,11 +9,11 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ArtifactEvaluation, ArtifactHealth } from "@fluxvita/saveslot-contract";
+import { buildEChartsTheme, type ThemeMode } from "@fluxvita/saveslot-ui/chart-theme";
 import { type ComponentType, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { buildEChartsTheme, type ThemeMode } from "./blocks/chart-theme.ts";
 import type { ViewerLocale } from "./i18n.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -100,7 +100,7 @@ describe("Viewer React rendering contracts", () => {
     const detailMod = (await server.ssrLoadModule("/src/components/ArtifactDetailPage.tsx")) as {
       ArtifactDetailTitleBlock: typeof ArtifactDetailTitleBlock;
     };
-    const blocksMod = (await server.ssrLoadModule("/src/blocks/ArtifactBlocks.tsx")) as {
+    const blocksMod = (await server.ssrLoadModule("@fluxvita/saveslot-ui")) as {
       ArtifactBlocks: typeof ArtifactBlocks;
     };
     AsciiAmbientCanvas = asciiMod.AsciiAmbientCanvas;
@@ -209,7 +209,7 @@ describe("Viewer React rendering contracts", () => {
 });
 
 describe("WCAG AA small-text contrast tokens (>= 4.5:1)", () => {
-  const tokensCss = readFileSync(join(HERE, "styles/tokens.css"), "utf8");
+  const tokensCss = readFileSync(join(HERE, "../../ui/src/styles/tokens.css"), "utf8");
   const lightVars = parseThemeVars(tokensCss, /:root,\s*\[data-theme="light"\]\s*\{([\s\S]*?)\}/);
   const darkVars = parseThemeVars(tokensCss, /\[data-theme="dark"\]\s*\{([\s\S]*?)\}/);
 

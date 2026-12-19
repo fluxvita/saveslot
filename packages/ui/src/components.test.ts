@@ -1,0 +1,222 @@
+// The Artifact components' interfaces (12-artifacts/01-spec-format §3; 13-web-viewer): the
+// parameters shown and their current values, and what the parameter bar, the data's time, the
+// composite view and the layout editor render from the data they are given. The components are
+// loaded through Vite, as the tests' type check takes no JSX; their events are exercised in a
+// browser.
+
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { ArtifactEvaluation } from "@fluxvita/saveslot-contract";
+import { type ComponentType, createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createServer, type ViteDevServer } from "vite";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+// biome-ignore lint/suspicious/noExplicitAny: the components' props, as each case gives them
+type Component = ComponentType<any>;
+let server: ViteDevServer;
+let ui: {
+  ParamsBar: Component;
+  Freshness: Component;
+  ArtifactView: Component;
+  LayoutEditor: Component;
+  paramsShown: (spec: Record<string, unknown>) => readonly (readonly [string, unknown])[];
+  currentParams: (
+    shown: readonly (readonly [string, unknown])[],
+    chosen: Record<string, unknown> | undefined,
+    evaluation: ArtifactEvaluation | null,
+  ) => Record<string, unknown>;
+};
+
+beforeAll(async () => {
+  server = await createServer({
+    root: ROOT,
+    configFile: false,
+    logLevel: "silent",
+    server: { middlewareMode: true, hmr: false },
+    appType: "custom",
+    resolve: { conditions: ["source"] },
+    ssr: { resolve: { conditions: ["source"], externalConditions: ["source"] } },
+  });
+  ui = (await server.ssrLoadModule("/src/index.ts")) as typeof ui;
+}, 30_000);
+afterAll(async () => {
+  await server?.close();
+});
+
+const SPEC = {
+  spec_version: 1,
+  title: "Spending",
+  params: {
+    period: {
+      kind: "date_range",
+      label: "Period",
+      default: "last_30_days",
+      presets: ["last_7_days"],
+      custom: true,
+      max_days: 366,
+    },
+    who: {
+      kind: "choice",
+      label: "Who",
+      default: "me",
+      options: [
+        { value: "me", label: "Me" },
+        { value: "all", label: "Everyone" },
+      ],
+    },
+    third: { kind: "choice", label: "Third", default: "a", options: [{ value: "a", label: "A" }] },
+    fourth: {
+      kind: "choice",
+      label: "Fourth",
+      default: "a",
+      options: [{ value: "a", label: "A" }],
+    },
+    broken: { kind: "nonsense" },
+  },
+  queries: { summary: { sql: "SELECT 1 AS reached" } },
+  blocks: [
+    {
+      id: "hero_top",
+      type: "hero",
+      query: "summary",
+      value: { column: "reached", label: "Reached" },
+    },
+    { id: "note_1", type: "insight", title: "Summary", based_on: ["summary"], body: "Fine." },
+  ],
+};
+const EVALUATION: ArtifactEvaluation = {
+  artifact: "ar_0000000000000001",
+  rev: 1,
+  at: "2026-12-18T06:00:00Z",
+  params: {
+    period: { kind: "date_range", preset: "last_30_days", from: "2026-11-19", to: "2026-12-18" },
+    who: { kind: "choice", value: "all" },
+  },
+  sv: 1,
+  etag: '"1"',
+  queries: {
+    summary: { status: "ok", columns: [{ name: "reached", type: "integer" }], rows: [[305]] },
+  },
+} as never;
+
+describe("the parameters shown and their values", () => {
+  it("the first three a Spec declares, in their order; a declaration not of its form is left out", () => {
+    expect(ui.paramsShown(SPEC).map(([k]) => k)).toEqual(["period", "who", "third"]);
+    expect(ui.paramsShown({ ...SPEC, params: [] })).toEqual([]);
+    expect(ui.paramsShown({})).toEqual([]);
+  });
+
+  it("the value chosen, else the one the evaluation resolved, else the default", () => {
+    const shown = ui.paramsShown(SPEC);
+    expect(ui.currentParams(shown, undefined, EVALUATION)).toEqual({
+      period: { preset: "last_30_days" },
+      who: "all",
+      third: "a",
+    });
+    expect(ui.currentParams(shown, { who: "me" }, EVALUATION)).toMatchObject({ who: "me" });
+    expect(ui.currentParams(shown, undefined, null)).toEqual({
+      period: { preset: "last_30_days" },
+      who: "me",
+      third: "a",
+    });
+  });
+});
+
+describe("what the components render from their data", () => {
+  const render = (c: Component, props: Record<string, unknown>) =>
+    renderToStaticMarkup(createElement(c, props));
+  const noop = () => {};
+
+  it("the parameter bar: a control a parameter, its presets and the custom range; nothing with no parameter", () => {
+    const html = render(ui.ParamsBar, {
+      spec: SPEC,
+      evaluation: EVALUATION,
+      locale: "en",
+      onChange: noop,
+    });
+    expect(html.match(/<select/g)).toHaveLength(3);
+    for (const label of ["Period", "Who", "Third", "Everyone"]) expect(html).toContain(label);
+    expect(html).not.toContain("Fourth");
+    expect(html).toContain('value="last_7_days"');
+    expect(html).toContain('value="__custom__"');
+    expect(render(ui.ParamsBar, { spec: {}, evaluation: null, locale: "en", onChange: noop })).toBe(
+      "",
+    );
+  });
+
+  it("the data's time: the evaluation's instant, or the unchanged badge; the button disabled while refreshing", () => {
+    const html = render(ui.Freshness, {
+      evaluation: EVALUATION,
+      refreshing: false,
+      locale: "en",
+      onRefresh: noop,
+    });
+    expect(html).toContain("wv-freshness-row");
+    expect(html).not.toContain("wv-uptodate-pill");
+    expect(html).not.toContain("disabled");
+    const unchanged = render(ui.Freshness, {
+      evaluation: EVALUATION,
+      unchangedAt: new Date("2026-12-18T07:00:00Z"),
+      refreshing: true,
+      locale: "en",
+      onRefresh: noop,
+    });
+    expect(unchanged).toContain("wv-uptodate-pill");
+    expect(unchanged).toContain("disabled");
+    expect(unchanged).toContain("wv-spin");
+  });
+
+  it("the composite view: the bar and the time, then the blocks; loading until there is an evaluation", () => {
+    const html = render(ui.ArtifactView, {
+      spec: SPEC,
+      evaluation: EVALUATION,
+      locale: "en",
+      theme: "light",
+      onParamsChange: noop,
+      onRefresh: noop,
+    });
+    expect(html).toContain("wv-controls-strip");
+    expect(html).toContain("ss-hero");
+    const loading = render(ui.ArtifactView, {
+      spec: { blocks: [] },
+      evaluation: null,
+      locale: "zh-CN",
+      theme: "dark",
+      onParamsChange: noop,
+      onRefresh: noop,
+    });
+    expect(loading).not.toContain("wv-controls-strip");
+    expect(loading).toContain("ss-empty-compact");
+  });
+
+  it("the layout editor: each block's fields; save disabled with nothing changed; the refusal the host words, with reload when outdated", () => {
+    const html = render(ui.LayoutEditor, {
+      spec: SPEC,
+      baseRev: "rv_1",
+      locale: "en",
+      saving: false,
+      onSave: noop,
+      onCancel: noop,
+      onReload: noop,
+    });
+    expect(html.match(/wv-layout-block-item/g)).toHaveLength(2);
+    expect(html).toMatch(/<button[^>]*class="wv-btn wv-btn-primary"[^>]*disabled/);
+    const refused = render(ui.LayoutEditor, {
+      spec: SPEC,
+      baseRev: "rv_1",
+      locale: "en",
+      saving: false,
+      error: "Someone changed it",
+      outdated: true,
+      onSave: noop,
+      onCancel: noop,
+      onReload: noop,
+    });
+    expect(refused).toContain("Someone changed it");
+    expect(refused.match(/wv-btn wv-btn-sm/g)?.length).toBeGreaterThan(0);
+    expect(refused).toContain('role="alert"');
+  });
+});

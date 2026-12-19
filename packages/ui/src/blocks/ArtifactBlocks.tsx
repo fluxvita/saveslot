@@ -11,6 +11,7 @@ import {
   formatValue,
   formatValueParts,
   getStrings,
+  normalizeLocale,
   type ViewerLocale,
 } from "../i18n.ts";
 import type { ThemeMode } from "./chart-theme.ts";
@@ -176,13 +177,15 @@ export function ArtifactBlocks({
   rawBlocks,
   evaluation,
   mode,
-  locale,
+  locale: given,
 }: {
   readonly rawBlocks: readonly unknown[];
   readonly evaluation: ArtifactEvaluation;
   readonly mode: ThemeMode;
   readonly locale: ViewerLocale;
 }) {
+  // A locale the components do not have (a host's mistake) is English.
+  const locale = normalizeLocale(given);
   const s = getStrings(locale);
   const blocks = parseRenderableBlocks(rawBlocks).filter((entry) => entry.block.hidden !== true);
 
