@@ -500,6 +500,14 @@ export async function repreviewSlotDeletion(
   });
 }
 
+/**
+ * The storage format a tenant must be at for a whole slot's deletion to be written (02-architecture
+ * §8 «Whole-slot deletion and the storage format»). It keeps older processes out only if whole-slot
+ * deletion opens in the release that first writes this format: the release that opens it to the
+ * surfaces checks that it still does, and raises the format and this number if not.
+ */
+export const SLOT_DELETION_FORMAT = 8;
+
 /** The tenant's storage format, as its `meta` has it. */
 async function storageFormat(tx: ReadTx): Promise<number> {
   const r = await tx.query<{ value: string }>("SELECT value FROM meta WHERE key = $1", [
@@ -638,10 +646,14 @@ export async function confirmSlotDeletion(
         );
       }
       const format = await storageFormat(tx);
-      if (format !== STORAGE_FORMAT_VERSION || format < 8) {
-        throw new WriteError("internal", "a whole slot's deletion needs storage format 8", {
-          reason: "inconsistent",
-        });
+      if (format !== STORAGE_FORMAT_VERSION || format < SLOT_DELETION_FORMAT) {
+        throw new WriteError(
+          "internal",
+          `a whole slot's deletion needs storage format ${SLOT_DELETION_FORMAT}`,
+          {
+            reason: "inconsistent",
+          },
+        );
       }
       const slot = (await slotNow(tx, b.slot)) as SlotNow;
       const items = await openItemsOf(tx, b.slot);
