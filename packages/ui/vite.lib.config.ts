@@ -1,4 +1,4 @@
-// The package's build (docs/zh-CN/process/decisions/web-parts-for-host-consoles.md): ESM only, one
+// The package's build (13-web-viewer/04-host-components «One implementation»): ESM only, one
 // file for each entry the package exports and a chunk for each `import()` (the charts), in dist/lib;
 // the declarations are tsc's, in dist/types. React, react-dom and ECharts stay imports: React is a
 // peer dependency, ECharts a dependency of the package at an exact version, so a host installs the

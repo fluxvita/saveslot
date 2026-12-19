@@ -38,7 +38,7 @@ export const INTERNAL_NOTE = "**Internal package of saveslot.**";
 /**
  * The fixed group's packages whose interface is promised, so their README does not call them
  * internal: the entry, and the Artifact components, whose properties and events host pages build
- * on (02-architecture §11 «Publishing»; 13-web-viewer/04-host-components).
+ * on (02-architecture §11 «Publishing»; 13-web-viewer/04-host-components «Versions and compatibility»).
  */
 export const PROMISED: readonly string[] = [ENTRY, UI];
 /** Where every published package says its source, home page and issues are. */

@@ -20,9 +20,9 @@ The host keeps its side: it serves the page with such a policy, shows no data it
 ## Installing and versions
 
 ```sh
-npm install @fluxvita/saveslot-ui react@19.3.1 react-dom@19.3.1
+npm install @fluxvita/saveslot-ui react react-dom
 ```
 
-React and react-dom are peer dependencies; ECharts comes with the package, at the exact version its browser tests ran on, and is loaded only when a chart is drawn. ESM only. Import `@fluxvita/saveslot-ui/styles.css` once in the host page.
+React and react-dom (19.3.1 or later on the 19 line) are peer dependencies, at the version the host chooses; ECharts comes with the package, at the exact version its browser tests ran on, and is loaded only when a chart is drawn. ESM only. Import `@fluxvita/saveslot-ui/styles.css` once in the host page.
 
 The package is released with saveslot, at saveslot's version. Install the version of the service the page talks to, or a newer one: what a newer service saves or returns shows as a placeholder in older components, and the rest renders. The layout editor edits only when the components and the service are the same minor version, and is read-only otherwise; give it the service's version (`serviceVersion`), as `GET /ready` gives it. The components' properties and events may change with saveslot's minor versions before 1.0, as the changelog says; from 1.0 they follow semantic versioning.
