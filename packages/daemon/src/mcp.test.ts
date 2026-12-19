@@ -356,6 +356,16 @@ describe("MCP's own", () => {
         r: { error: { code: "invalid_argument", ...error } },
       });
     }
+    // What a tool does not take on purpose: why, in the tool's own words, without spec references.
+    const sql = await c.callTool({
+      name: "record_sql",
+      arguments: { sql: "SELECT 1 AS one", cursor: "cur_x" },
+    });
+    expect(sql.isError).toBe(true);
+    expect(textOnly(sql)).toContain(
+      "Not taken here: no next page over MCP: the text says there are more rows, to narrow or aggregate.",
+    );
+    expect(textOnly(sql)).not.toContain("§");
     await c.close();
   });
 

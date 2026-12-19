@@ -20,7 +20,16 @@ import { expect, describe as group, it } from "vitest";
 import { boundaryNumber } from "./boundary.ts";
 import { missingScope, namedBack, sdkHeaders, withExample, withSegmentKeys } from "./handler.ts";
 import { compose, EFFECT } from "./texts.ts";
-import { describe, notTaken, TOOLS, type Tool, type ToolName, toolsFor } from "./tools.ts";
+import {
+  describe,
+  notTaken,
+  TOOLS,
+  type Tool,
+  type ToolName,
+  toolsFor,
+  WITHHELD_WHY,
+  withheldWhy,
+} from "./tools.ts";
 import { UNTRUSTED_FIELDS } from "./untrusted-fields.ts";
 
 const SPEC = readFileSync(
@@ -1400,6 +1409,19 @@ group("the contract's table of the tools' scopes", () => {
             .sort(),
         ]);
       }
+    }
+  });
+});
+
+group("why a tool does not take a parameter, as an agent is told it (05 §2)", () => {
+  it("each tool's reason without its spec references", () => {
+    expect(withheldWhy(tool("record_sql"), "cursor")).toBe(
+      "no next page over MCP: the text says there are more rows, to narrow or aggregate",
+    );
+    expect(withheldWhy(tool("record_sql"), "sql")).toBeUndefined();
+    for (const why of WITHHELD_WHY) {
+      expect(why).not.toMatch(/§|\(0[0-9]/);
+      expect(why).not.toMatch(/[\r\n]|untrusted-data/);
     }
   });
 });
