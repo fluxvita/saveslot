@@ -484,7 +484,7 @@ async function imported(file: string): Promise<{ store: TenantStore; anchor: Anc
     // sealed for the import where the storage seals (PostgreSQL); this test empties and reuses
     // it for the next sample, so its seal is lifted here, as discarding it would.
     swap: async () => {
-      await target.store.unseal?.(importId);
+      await (target.store as TenantStore).unseal?.(importId);
       return staging.store;
     },
   });
