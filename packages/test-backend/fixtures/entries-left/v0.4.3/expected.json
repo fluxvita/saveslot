@@ -2,11 +2,11 @@
   "summary": {
     "histories": 47,
     "judged": 43,
-    "expected_to_clear": 24,
+    "expected_to_clear": 26,
     "owed": 1,
     "inconsistent": 28,
     "kept": 59,
-    "unknown": 2,
+    "unknown": 0,
     "clear": 1,
     "counterexamples": 0
   },
@@ -159,7 +159,8 @@
       "inconsistent": [],
       "expected_to_clear": [],
       "unknown": [],
-      "kept": ["22 proposed/0"]
+      "kept": ["22 proposed/0"],
+      "model_differs": ["P"]
     },
     "H4 corroborated same-span": {
       "owed": [],
@@ -209,8 +210,8 @@
     "H1 partial-cover": {
       "owed": [],
       "inconsistent": ["24 proposed/0"],
-      "expected_to_clear": [],
-      "unknown": ["24 proposed/0"],
+      "expected_to_clear": ["24 proposed/0"],
+      "unknown": [],
       "kept": ["22 proposed/0", "22 proposed/1"]
     },
     "H1 same-field-end": {
@@ -258,8 +259,8 @@
     "H1 undone-same": {
       "owed": [],
       "inconsistent": ["29 proposed/0"],
-      "expected_to_clear": [],
-      "unknown": ["29 proposed/0"],
+      "expected_to_clear": ["29 proposed/0"],
+      "unknown": [],
       "kept": ["19 proposed/0", "27 proposed/0"]
     },
     "O-restated pending": {

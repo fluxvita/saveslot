@@ -441,6 +441,7 @@ const RUN = ONLY === undefined ? H : H.filter((h) => h.name.includes(ONLY));
 
 // ---- Running a history with the release's kernel ----
 
+const CLOCK_START = "2026-11-10T08:00:00.000Z";
 let clock = 0;
 const ctx = () =>
   createOpsContext({
@@ -452,7 +453,7 @@ const ctx = () =>
     idempotency_window: 600_000,
     idempotency_key_window: 86_400_000,
     // Seconds apart, on one day, the same for every release.
-    now: new Date(Date.parse("2026-11-10T08:00:00.000Z") + 10_000 * ++clock).toISOString(),
+    now: new Date(Date.parse(CLOCK_START) + 10_000 * ++clock).toISOString(),
     confirmation: null,
   });
 
@@ -466,6 +467,13 @@ const qq = async (store: TenantStore, sql: string, p: unknown[] = []) =>
       .replaceAll("{content}", old.old ? "content" : "log_content");
     return (await tx.query(named, p as never)).rows as Any[];
   });
+
+/** What a write's value block said when it was written: its path, status and stretch. */
+interface Stated {
+  readonly path: string;
+  readonly status: string;
+  readonly valid?: unknown;
+}
 
 /** The log's last `seq`. */
 const logEnd = async (store: TenantStore) =>
@@ -482,7 +490,7 @@ async function run(
   slot: string,
   prefix: string,
   allLate: boolean,
-): Promise<{ late: string[]; seqs: [number, number][] }> {
+): Promise<{ late: string[]; seqs: [number, number][]; stated: (Stated | undefined)[] }> {
   const sd: Any = await schemaDraft(store, ctx(), {
     document: {
       slot,
@@ -501,7 +509,7 @@ async function run(
   } as never);
   if (sd?.error !== undefined) throw new Error(`schema ${JSON.stringify(sd)}`);
   let k = 0;
-  const ents: Record<string, { entity: string; ver: string }> = {};
+  const ents: Record<string, { entity: string; ver: string; at: string }> = {};
   const seqOf = new Map<string, number>();
   const say = async (op: Any, texts: string[]): Promise<Any> => {
     const r: Any = await write(store, ctx(), {
@@ -522,23 +530,47 @@ async function run(
       )
     )[0]?.source_id as string | undefined;
   // The row's `ver` as it is now: a confirmation of a deletion may have changed it (0.3.0 does).
-  const current = async (e: { entity: string; ver: string }) => {
-    const r: Any = await query(store, ctx(), { table: `${slot}.budget` } as never).catch(
-      () => undefined,
-    );
+  // Read at the row's first start: a row need not be in effect today.
+  const current = async (e: { entity: string; ver: string; at: string }) => {
+    const r: Any = await query(store, ctx(), { table: `${slot}.budget`, valid_at: e.at } as never);
     const row = (r?.rows ?? []).find((x: Any) => (x.row ?? x.entity) === e.entity);
-    if (typeof row?.ver === "string") e.ver = row.ver;
+    if (typeof row?.ver !== "string")
+      throw new Error(`no ver for ${e.entity}: ${JSON.stringify(r)}`);
+    e.ver = row.ver;
   };
   const ds: Any[] = [];
   const late: string[] = [];
   const seqs: [number, number][] = [];
   let h2 = 0;
+  const stated: (Stated | undefined)[] = [];
   for (const s of h.steps) {
     const first = (await logEnd(store)) + 1;
     await step(s);
-    seqs.push([first, await logEnd(store)]);
+    const last = await logEnd(store);
+    seqs.push([first, last]);
+    // What a write stated, read back from its value and span blocks while they are there.
+    let st: Stated | undefined;
+    if ("w" in s) {
+      const blocks = await qq(
+        store,
+        "SELECT c.path, c.body FROM {content} c JOIN {events} e ON e.seq = c.seq WHERE e.type = 'write.base' AND e.seq BETWEEN $1 AND $2 AND (c.path LIKE 'fields/%' OR c.path LIKE 'span/%') ORDER BY c.seq, c.path",
+        [first, last],
+      );
+      const f = blocks.filter((b) => b.path.startsWith("fields/"));
+      if (f.length > 1) throw new Error(`write ${s.w}: more than one value block`);
+      if (f.length === 1) {
+        const path = f[0].path as string;
+        const span = blocks.find((b) => b.path === path.replace(/^fields/, "span"));
+        st = {
+          path,
+          status: JSON.parse(f[0].body).status,
+          ...(span === undefined ? {} : { valid: JSON.parse(span.body).valid }),
+        };
+      }
+    }
+    stated.push(st);
   }
-  return { late, seqs };
+  return { late, seqs, stated };
 
   async function step(s: Step) {
     if ("w" in s) {
@@ -564,11 +596,16 @@ async function run(
               s.texts ?? [s.w],
             );
       if (r.ops[0].target?.entity === undefined) throw new Error(`write ${JSON.stringify(r)}`);
-      if (e === undefined) ents[row] = { entity: r.ops[0].target.entity, ver: r.ops[0].ver };
+      if (e === undefined)
+        ents[row] = {
+          entity: r.ops[0].target.entity,
+          ver: r.ops[0].ver,
+          at: s.from ?? CLOCK_START.slice(0, 10),
+        };
       else if (r.ops[0].ver !== undefined) e.ver = r.ops[0].ver;
       seqOf.set(s.w, r.seq);
     } else if ("undo" in s) {
-      const e = ents["r"] as { entity: string; ver: string };
+      const e = ents["r"] as { entity: string; ver: string; at: string };
       await current(e);
       const r = await say(
         {
@@ -631,13 +668,22 @@ async function run(
 
 /**
  * A history as `histories.json` gives it: its name, schema and steps, each step with the `seq`s of
- * the events its operation appended, and the entries the rule must find owed.
+ * the events its operation appended (a write also with what its value block said when written, or
+ * null when the release appended none), and the entries the rule must find owed.
  */
-const described = (h: History, seqs: readonly [number, number][]) => ({
+const described = (
+  h: History,
+  seqs: readonly [number, number][],
+  stated: readonly (Stated | undefined)[],
+) => ({
   name: h.name,
   fields: h.fields,
   ...(h.granularity === undefined ? {} : { granularity: h.granularity }),
-  steps: h.steps.map((s, i) => ({ ...s, seqs: seqs[i] })),
+  steps: h.steps.map((s, i) => ({
+    ...s,
+    seqs: seqs[i],
+    ...("w" in s ? { stated: stated[i] ?? null } : {}),
+  })),
   clear: h.clear ?? [],
 });
 
@@ -739,7 +785,7 @@ it.skipIf(OUT === undefined)(
         clock = 0;
         try {
           await createTenant(store, ctx());
-          const { late, seqs } = await run(store, anchor, h, "home", "", false);
+          const { late, seqs, stated } = await run(store, anchor, h, "home", "", false);
           const pending = await qq(store, "SELECT id FROM deletions WHERE state = 'pending'");
           const lines: string[] = [];
           await store.read((tx) =>
@@ -756,7 +802,7 @@ it.skipIf(OUT === undefined)(
           );
           const file = `${slug(h.name)}.ndjson.gz`;
           writeFileSync(join(out, file), gzip(Buffer.from(lines.join(""))));
-          index.push({ ...described(h, seqs), file, late });
+          index.push({ ...described(h, seqs, stated), file, late });
         } catch (e) {
           index.push({ name: h.name, error: String(e).slice(0, 2000) });
         } finally {
@@ -775,8 +821,8 @@ it.skipIf(OUT === undefined)(
         for (const [i, h] of RUN.entries()) {
           const slot = `h${String(i).padStart(2, "0")}`;
           try {
-            const { late, seqs } = await run(store, anchor, h, slot, `${slot} `, true);
-            index.push({ ...described(h, seqs), slot, late });
+            const { late, seqs, stated } = await run(store, anchor, h, slot, `${slot} `, true);
+            index.push({ ...described(h, seqs, stated), slot, late });
           } catch (e) {
             index.push({ name: h.name, slot, error: String(e).slice(0, 2000) });
           }

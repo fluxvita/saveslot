@@ -14,18 +14,21 @@
 //   steps name are carried out here, in step order (the release carried out none). A deletion no
 //   `exec` step names stays pending. Each history's entries are those given in its events.
 //
-// What an entry holds is worked out from the history's own steps, not from the rule: its value is
-// traced to the writes of the history on the entry's row and field that stated that value over a
-// stretch meeting the entry's interval, each end of its interval to the writes that stated that
-// date as a start or an end. A write the release appended no value block for (the value the row
-// already had) states nothing in the log and is not counted. Where both deleted and present writes
-// stated the value, the `sources` of the statement the entry copies decide, as the release recorded
-// them: the latest present restatement of its item before it, else the item's own blocks, only
-// where that statement gives the entry's value and interval as they are and no cleared restatement
-// follows it. An entry holding something only deleted writes stated is expected-to-clear; one
-// holding only what present writes stated is clean; any other is unknown, and must not be owed. A
-// write is deleted when the deletions its history's `exec` steps carry out take every text it was
-// given with.
+// What an entry holds is worked out from the history and the log, not from the rule. Its value is
+// traced stretch by stretch to the write that gives the field there when the entry was given: the
+// item's own write when it is a write left awaiting; otherwise the row's state then, the applied
+// writes before the entry less those a deletion confirmed by then (and not cancelled) lists and
+// less the write an undo takes back, the latest write that changed the value at that point giving
+// it (a write of the value already there changes nothing). Each end of its interval is traced to
+// the writes in play that start there or end there by their own `to`. Each write's stretch is the
+// one the release recorded when it was written, checked against the history's own terms (an
+// implicit start is the day the writes were made); one given "to the next change" ends at the next
+// start, or fixed end, of another write in the state then. A write the release appended no value
+// block for states nothing. A write is deleted when the log says so (its value block cleared);
+// where the history's own texts say otherwise it is listed in `model_differs`. An entry with any
+// part given by a deleted write is expected-to-clear; one wholly given by present writes is clean;
+// one with a part that cannot be shown from the history and the log (no write gives it, the giver
+// states another value, or writes of both kinds give an end) is unknown, and must not be owed.
 //
 // The gate (the record's §5), each part a list of counterexamples that must be empty: every entry
 // judged owed is expected-to-clear; every expected-to-clear entry is judged owed or inconsistent
@@ -80,7 +83,10 @@ interface Step {
   readonly undo?: string;
   readonly del?: readonly string[];
   readonly exec?: number;
+  readonly cancel?: number;
   readonly seqs: readonly [number, number];
+  /** A write: what its value block said when written; null when the release appended none. */
+  readonly stated?: { path: string; status: string; valid?: unknown } | null;
 }
 interface Sample {
   readonly name: string;
@@ -95,6 +101,24 @@ interface Sample {
   /** The release could not run the history. */
   readonly error?: string;
 }
+/** A write that stated a value, as `judge` traces entries to it. */
+interface W {
+  readonly step: number;
+  readonly text: string;
+  /** Its `write.base` event, and its value block's address. */
+  readonly seq: number;
+  readonly key: string;
+  readonly field: string;
+  readonly row: string;
+  readonly value: string;
+  readonly applied: boolean;
+  /** Its stretch, as the release recorded it (`hi` null: open). */
+  readonly lo: string;
+  readonly hi: string | null;
+  /** Given "to the next change": its end moves with the row's state (see `judge`'s `end`). */
+  readonly next: boolean;
+  readonly deleted: boolean;
+}
 interface Judged {
   owed: string[];
   inconsistent: string[];
@@ -106,6 +130,8 @@ interface Judged {
   kept: string[];
   /** The history's `clear`, placed. */
   clear: string[];
+  /** Writes the log and the history's own steps disagree on, deleted or not (the log is taken). */
+  model_differs: string[];
   /** The gate's counterexamples. */
   counterexamples: string[];
 }
@@ -130,6 +156,9 @@ const parse = (b: string | null) => (b === null ? undefined : (JSON.parse(b) as 
 const intervals = (v: unknown): Any[] =>
   v === undefined || v === null ? [] : Array.isArray(v) ? v : [v];
 
+/** The day the histories' writes were made (the generator's context `now`): an implicit start. */
+const TODAY = "2026-11-10";
+
 /** What the entries of `h` hold, traced to its writes, and how the rule judges them. */
 async function judge(store: TenantStore, h: Sample): Promise<Judged> {
   const steps = h.steps ?? [];
@@ -141,85 +170,92 @@ async function judge(store: TenantStore, h: Sample): Promise<Judged> {
   const stepOf = (seq: number) => steps.findIndex((s) => seq >= s.seqs[0] && seq <= s.seqs[1]);
   const q = (sql: string, p: unknown[] = []) =>
     store.read(async (tx) => (await tx.query(sql, p as never)).rows as Any[]);
-  const block = async (seq: number, path: string) =>
-    (
-      await q("SELECT body, removed_by FROM log_content WHERE seq = $1 AND path = $2", [seq, path])
-    )[0];
-
-  // The writes, the deleted ones, and each write's field ID (the path of its blocks).
-  const dels = steps.filter((s) => s.del !== undefined);
-  const deletedTexts = new Set(
-    steps.flatMap((s) => (s.exec === undefined ? [] : (dels[s.exec]?.del ?? []))),
-  );
-  const writes = await Promise.all(
-    steps.flatMap((s, i) =>
-      s.w === undefined
-        ? []
-        : [
-            (async () => {
-              const [key, value] = Object.entries(s.set ?? {})[0] as [string, unknown];
-              const ids = await q(
-                `SELECT DISTINCT split_part(c.path, '/', 2) AS id FROM log_content c
-                 JOIN log_events e ON e.seq = c.seq
-                 WHERE e.type = 'write.base' AND e.seq BETWEEN $1 AND $2 AND c.path LIKE 'fields/%'`,
-                [s.seqs[0], s.seqs[1]],
-              );
-              // A write the release appended no value block for (the value it already had, over
-              // a stretch that had it) states nothing in the log: no entry can hold it.
-              if (ids.length === 0) return undefined;
-              if (ids.length !== 1) throw new Error(`${h.name}: the field of ${s.w} (${key})`);
-              return {
-                step: i,
-                field: ids[0].id as string,
-                row: s.row ?? "r",
-                value: canon(value),
-                ends: [s.from, s.to].filter(
-                  (x): x is string => x !== undefined && x !== "open" && x !== "next",
-                ),
-                // The stretch the write stated, open where it is (to its next change, at most).
-                lo: s.from ?? null,
-                hi: s.to === undefined || s.to === "open" || s.to === "next" ? null : s.to,
-                deleted: (s.texts ?? [s.w as string]).every((t) => deletedTexts.has(t)),
-              };
-            })(),
-          ],
-    ),
-  );
-  const stated = writes.filter((w) => w !== undefined);
   const date = (x: string) => (h.granularity === "instant" ? new Date(x).toISOString() : x);
-  const rowOfStep = (i: number) => {
-    const s = steps[i];
-    return s === undefined
-      ? undefined
-      : s.w !== undefined
-        ? (s.row ?? "r")
-        : s.undo !== undefined
-          ? "r"
-          : undefined;
+  const eventIn = async (s: Step, type: string) => {
+    const e = await q("SELECT seq FROM log_events WHERE type = $1 AND seq BETWEEN $2 AND $3", [
+      type,
+      s.seqs[0],
+      s.seqs[1],
+    ]);
+    if (e.length !== 1)
+      throw new Error(`${h.name}: ${e.length} ${type} in step ${steps.indexOf(s)}`);
+    return n(e[0].seq);
   };
-  /** The write a statement's `sources` name, following carried values through reverts. */
-  const sourceWrite = async (
-    sources: Any,
-    at: number,
-    field: string,
-    depth = 0,
-  ): Promise<number | undefined> => {
-    if (!Array.isArray(sources) || sources.length !== 1 || depth > 8) return undefined;
-    const x = sources[0];
-    const event = x.carried !== undefined ? n(x.carried.event) : at;
-    const i = stepOf(event);
-    const s = steps[i];
-    if (s?.w !== undefined) return i;
-    if (s?.undo !== undefined && x.carried !== undefined) {
-      const own = await block(event, `sources/${x.carried.field}/${x.carried.k}`);
-      return sourceWrite(parse(own?.body ?? null), event, field, depth + 1);
+
+  // The deletions, in the order confirmed: where each was confirmed, the blocks its confirmation
+  // lists, when it was cancelled (if it was).
+  const dels: { at: number; lists: Set<string>; cancelledAt: number; texts: readonly string[] }[] =
+    [];
+  for (const s of steps)
+    if (s.del !== undefined) {
+      const at = await eventIn(s, "deletion.confirmed");
+      const positions = parse(
+        (await q("SELECT body FROM log_content WHERE seq = $1 AND path = 'positions'", [at]))[0]
+          ?.body ?? null,
+      ) as { seq: number; path: string }[] | undefined;
+      dels.push({
+        at,
+        lists: new Set((positions ?? []).map((x) => `${n(x.seq)} ${x.path}`)),
+        cancelledAt: Number.POSITIVE_INFINITY,
+        texts: s.del,
+      });
     }
-    return undefined;
-  };
+  steps.forEach((s, i) => {
+    const d = s.cancel === undefined ? undefined : dels[s.cancel];
+    if (d !== undefined) d.cancelledAt = Math.min(d.cancelledAt, steps[i]?.seqs[0] ?? 0);
+  });
+  const carriedTexts = new Set(
+    steps.flatMap((s) => (s.exec === undefined ? [] : (dels[s.exec]?.texts ?? []))),
+  );
+
+  // The writes that stated a value (a write the release appended no value block for states
+  // nothing), each with its stretch as the release recorded it, checked against the history's own
+  // terms, and whether it is deleted: by the log (its value block cleared), not by the history.
+  const writes: W[] = [];
+  const modelDiffers: string[] = [];
+  for (const [i, s] of steps.entries()) {
+    if (s.w === undefined || s.stated === undefined || s.stated === null) continue;
+    const st = s.stated;
+    const seq = await eventIn(s, "write.base");
+    const iv = (st.valid ?? {}) as { from?: string; to?: string };
+    const wantFrom = s.from ?? TODAY;
+    const agrees =
+      iv.from !== undefined &&
+      date(iv.from) === date(wantFrom) &&
+      (s.to === "open"
+        ? iv.to === undefined
+        : s.to === "next"
+          ? iv.to !== undefined && date(iv.to) > date(iv.from)
+          : iv.to !== undefined && s.to !== undefined && date(iv.to) === date(s.to));
+    if (!agrees)
+      throw new Error(`${h.name}: ${s.w} stated ${JSON.stringify(iv)}, the history says otherwise`);
+    const block = (
+      await q("SELECT removed_by FROM log_content WHERE seq = $1 AND path = $2", [seq, st.path])
+    )[0];
+    const deleted = block?.removed_by !== null && block?.removed_by !== undefined;
+    if (deleted !== (s.texts ?? [s.w]).every((t) => carriedTexts.has(t))) modelDiffers.push(s.w);
+    writes.push({
+      step: i,
+      text: s.w,
+      seq,
+      key: `${seq} ${st.path}`,
+      field: st.path.split("/")[1] as string,
+      row: s.row ?? "r",
+      value: canon(Object.values(s.set ?? {})[0]),
+      applied: st.status === "applied",
+      lo: date(iv.from as string),
+      hi: iv.to === undefined ? null : date(iv.to),
+      next: s.to === "next",
+      deleted,
+    });
+  }
+  /** A write a deletion confirmed before `G`, and not cancelled by then, lists: hidden at `G`. */
+  const hiddenAt = (w: W, G: number) =>
+    dels.some((d) => d.at < G && d.cancelledAt > G && d.lists.has(w.key));
 
   const r = await store.read((tx) => entriesLeftBehind(tx));
   const cands = await q(
-    `SELECT c.seq, c.path, c.body, d.dep_event, d.dep_field, d.dep_k FROM log_content c
+    `SELECT c.seq, c.path, c.body, d.dep_event, d.dep_field FROM log_content c
      JOIN block_deps d ON d.seq = c.seq AND d.path = c.path
      WHERE c.removed_by IS NULL AND c.body IS NOT NULL AND c.path ~ '^proposed/[0-9]+$'
        AND (SELECT count(*) FROM block_deps x WHERE x.seq = c.seq AND x.path = c.path) = 1
@@ -229,71 +265,88 @@ async function judge(store: TenantStore, h: Sample): Promise<Judged> {
   for (const c of cands) {
     const G = n(c.seq);
     if (!inRange(G)) continue;
-    const E = n(c.dep_event);
-    const f = c.dep_field as string;
-    const k = n(c.dep_k);
     const b = JSON.parse(c.body);
-    const row = rowOfStep(stepOf(E));
+    const own = steps[stepOf(n(c.dep_event))];
+    const row = own?.w !== undefined ? (own.row ?? "r") : own?.undo !== undefined ? "r" : undefined;
+    const pool = writes.filter((w) => w.row === row && w.field === c.dep_field);
+    // The item's own write, when it is a write left awaiting: its value is the proposal.
+    const self = own?.w === undefined ? undefined : pool.find((w) => w.text === own.w);
+    // The write an undo item takes back: not in the row's state it proposes.
+    const undone = own?.undo === undefined ? undefined : pool.find((w) => w.text === own.undo);
+    // The row's state when G was given: the applied writes before it, but those a pending or
+    // carried-out deletion hid, and the undone write.
+    const state = pool.filter(
+      (w) => w.applied && w.seq < G && !hiddenAt(w, G) && w !== undone && w !== self,
+    );
+    // A stretch "to the next change" ends at the next start, or fixed end, of another write in
+    // the state after its own start: with the writes a deletion hides gone, it reaches further.
+    const end = (w: W) =>
+      !w.next
+        ? w.hi
+        : ([...state, ...(self ? [self] : [])]
+            .filter((x) => x !== w)
+            .flatMap((x) => [x.lo, ...(x.next ? [] : [x.hi])])
+            .filter((x): x is string => x !== null && x > w.lo)
+            .sort()[0] ?? null);
+    const covers = (w: W, t: string) => {
+      const hi = end(w);
+      return w.lo <= t && (hi === null || t < hi);
+    };
+    /** The write that gives the field at `t`: the latest that changed it there (a write of the
+     * value already there changes nothing). */
+    const giver = (t: string) => {
+      if (self !== undefined && covers(self, t)) return self;
+      let cur: W | undefined;
+      for (const w of state)
+        if (covers(w, t) && (cur === undefined || cur.value !== w.value)) cur = w;
+      return cur;
+    };
+    const items: ("deleted" | "present" | "unknown")[] = [];
     const ivs = intervals(b.valid ?? b.seen_valid);
-    // A write can be where the value comes from only if what it stated meets the entry's interval.
-    const meets = (w: (typeof stated)[number]) =>
-      ivs.length === 0 ||
-      ivs.some(
-        (iv) =>
-          (w.lo === null || typeof iv.to !== "string" || date(w.lo) < date(iv.to)) &&
-          (w.hi === null || typeof iv.from !== "string" || date(iv.from) < date(w.hi)),
-      );
-    const same = stated.filter((w) => w.row === row && w.field === f);
-    const side = (ws: typeof same) =>
-      ws.length === 0 || ws.every((w) => !w.deleted)
-        ? "present"
-        : ws.every((w) => w.deleted)
-          ? "deleted"
-          : "both";
-    const items: string[] = [];
-    if ("value" in b) {
-      let v = side(same.filter((w) => w.value === canon(b.value) && meets(w)));
-      if (v === "both") {
-        // The statement the entry copies, where the log shows it: the latest present restatement
-        // of I before G, else I's own blocks, stating the entry's value and interval as they are,
-        // with no cleared restatement after it (which may have been a later one); its `sources`
-        // name the write.
-        const rest = await q(
-          `SELECT c.seq, c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
-           WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled') AND c.path ~ '^restated/[0-9]+$'
-             AND c.seq > $1 AND c.seq < $2 ORDER BY c.seq DESC`,
-          [E, G],
-        );
-        const named = rest.find((x) => {
-          const o = parse(x.body);
-          return o !== undefined && n(o.event) === E && o.field === f && n(o.k) === k;
-        });
-        const at = named === undefined ? E : n(named.seq);
-        const statement =
-          named !== undefined
-            ? JSON.parse(named.body)
-            : {
-                ...parse((await block(E, `fields/${f}/${k}`))?.body ?? null),
-                ...(parse((await block(E, `span/${f}/${k}`))?.body ?? null) ?? {}),
-                sources: parse((await block(E, `sources/${f}/${k}`))?.body ?? null),
-              };
-        const copied =
-          "value" in statement &&
-          canon(statement.value) === canon(b.value) &&
-          canon(statement.valid ?? null) === canon(b.valid ?? b.seen_valid ?? null) &&
-          !rest.some((x) => x.body === null && n(x.seq) > at);
-        const w = copied ? await sourceWrite(statement.sources, E, f) : undefined;
-        const found = stated.find((x) => x.step === w);
-        v = found === undefined ? "unknown" : found.deleted ? "deleted" : "present";
+    if (ivs.length === 0 || !("value" in b)) items.push("unknown");
+    for (const iv of ivs) {
+      if (typeof iv.from !== "string") {
+        items.push("unknown");
+        continue;
       }
-      items.push(v);
-    }
-    for (const iv of intervals(b.valid ?? b.seen_valid))
-      for (const d of [iv.from, iv.to])
-        if (typeof d === "string") {
-          const s = side(same.filter((w) => w.ends.some((e) => date(e) === date(d))));
-          items.push(s === "both" ? "unknown" : s);
+      const from = date(iv.from);
+      const to = typeof iv.to === "string" ? date(iv.to) : null;
+      // The value, stretch by stretch: cut at every start and end of the writes in play.
+      const cuts = [
+        ...new Set(
+          [from, ...[...state, ...(self ? [self] : [])].flatMap((w) => [w.lo, end(w)])].filter(
+            (x): x is string => x !== null && x >= from && (to === null || x < to),
+          ),
+        ),
+      ].sort();
+      for (const t of cuts) {
+        const g = giver(t);
+        items.push(
+          g === undefined || g.value !== canon(b.value)
+            ? "unknown"
+            : g.deleted
+              ? "deleted"
+              : "present",
+        );
+      }
+      // Each end: the writes in play that start there, or end there by their own `to`.
+      for (const d of [from, to])
+        if (d !== null) {
+          const at = [...state, ...(self ? [self] : []), ...(undone ? [undone] : [])].filter(
+            // A stretch "to the next change" ends where another starts: that one gives the end.
+            (w) => w.lo === d || (!w.next && w.hi === d),
+          );
+          items.push(
+            at.length === 0
+              ? "unknown"
+              : at.every((w) => w.deleted)
+                ? "deleted"
+                : at.every((w) => !w.deleted)
+                  ? "present"
+                  : "unknown",
+          );
         }
+    }
     truth.set(
       `${G} ${c.path}`,
       items.includes("deleted")
@@ -338,6 +391,7 @@ async function judge(store: TenantStore, h: Sample): Promise<Judged> {
     unknown: of("unknown"),
     kept: [...truth.keys()].filter((x) => !owed.includes(x) && !inconsistent.includes(x)).sort(),
     clear: clear.sort(),
+    model_differs: modelDiffers,
     counterexamples: [
       ...owed
         .filter((x) => truth.get(x) !== "clear")
@@ -487,6 +541,7 @@ for (const tag of tags) {
                     expected_to_clear: j.expected_to_clear,
                     unknown: j.unknown,
                     kept: j.kept,
+                    ...(j.model_differs.length > 0 ? { model_differs: j.model_differs } : {}),
                   }
                 : j,
             ]),

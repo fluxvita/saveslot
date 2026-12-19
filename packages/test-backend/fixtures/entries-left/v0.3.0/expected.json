@@ -2,11 +2,11 @@
   "summary": {
     "histories": 47,
     "judged": 31,
-    "expected_to_clear": 20,
+    "expected_to_clear": 21,
     "owed": 1,
     "inconsistent": 20,
     "kept": 39,
-    "unknown": 1,
+    "unknown": 0,
     "clear": 1,
     "counterexamples": 0
   },
@@ -115,7 +115,8 @@
       "inconsistent": [],
       "expected_to_clear": [],
       "unknown": [],
-      "kept": ["545 proposed/0"]
+      "kept": ["545 proposed/0"],
+      "model_differs": ["P"]
     },
     "H4 corroborated same-span": {
       "owed": [],
@@ -165,8 +166,8 @@
     "H1 partial-cover": {
       "owed": [],
       "inconsistent": ["719 proposed/0"],
-      "expected_to_clear": [],
-      "unknown": ["719 proposed/0"],
+      "expected_to_clear": ["719 proposed/0"],
+      "unknown": [],
       "kept": ["717 proposed/0", "717 proposed/1"]
     },
     "H1 same-field-end": {

@@ -3,6 +3,6 @@
   "tag_commit": "922ad8b17b8d6d2fecd21cadacbef444d7f3bcaf",
   "changed_since_tag": ["packages/store-pglite/src/entries-left-samples-make.test.ts"],
   "uncommitted": false,
-  "generator_sha256": "febd3440b814250321e809db18e50ca281dab88ffed4235a25206de42e081271",
+  "generator_sha256": "c0a98147bdd2673faa62641192596df1de91dbbdce489a4a95abe0b99184a8f0",
   "mode": "store"
 }

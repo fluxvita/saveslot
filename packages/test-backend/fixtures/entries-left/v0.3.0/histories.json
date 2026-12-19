@@ -30,7 +30,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [70, 72]
+        "seqs": [70, 72],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "P from the tenth",
@@ -39,7 +46,14 @@
         },
         "from": "2026-10-10",
         "to": "open",
-        "seqs": [73, 75]
+        "seqs": [73, 75],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-10"
+          }
+        }
       },
       {
         "w": "Y for five days",
@@ -48,7 +62,15 @@
         },
         "from": "2026-10-20",
         "to": "2026-10-25",
-        "seqs": [76, 78]
+        "seqs": [76, 78],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-10-25"
+          }
+        }
       },
       {
         "undo": "Y for five days",
@@ -70,7 +92,7 @@
     ],
     "clear": [],
     "slot": "h03",
-    "late": ["pi_QVG89V1E1DF3VJ1C"]
+    "late": ["pi_TQ8WVCBXRZD74C06"]
   },
   {
     "name": "carry nocancel D1 cancelled",
@@ -93,7 +115,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [112, 114]
+        "seqs": [112, 114],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "P from the tenth",
@@ -102,7 +131,14 @@
         },
         "from": "2026-10-10",
         "to": "open",
-        "seqs": [115, 117]
+        "seqs": [115, 117],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-10"
+          }
+        }
       },
       {
         "w": "Y for five days",
@@ -111,7 +147,15 @@
         },
         "from": "2026-10-20",
         "to": "2026-10-25",
-        "seqs": [118, 120]
+        "seqs": [118, 120],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-10-25"
+          }
+        }
       },
       {
         "undo": "Y for five days",
@@ -142,7 +186,7 @@
       }
     ],
     "slot": "h05",
-    "late": ["pi_2RW06XS0R4GXBGN4", "pi_27PKQGST5JJ35CP5"]
+    "late": ["pi_YK3P8QFXAEM33Y6P", "pi_VCYMDVX6BC6VYFAK"]
   },
   {
     "name": "carry D1 alone executed old",
@@ -160,7 +204,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [133, 135]
+        "seqs": [133, 135],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "P from the tenth",
@@ -169,7 +220,14 @@
         },
         "from": "2026-10-10",
         "to": "open",
-        "seqs": [136, 138]
+        "seqs": [136, 138],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-10"
+          }
+        }
       },
       {
         "w": "Y for five days",
@@ -178,7 +236,15 @@
         },
         "from": "2026-10-20",
         "to": "2026-10-25",
-        "seqs": [139, 141]
+        "seqs": [139, 141],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-10-25"
+          }
+        }
       },
       {
         "undo": "Y for five days",
@@ -196,7 +262,7 @@
     ],
     "clear": [],
     "slot": "h06",
-    "late": ["pi_V2BZ5KZ5EMWFB6FX"]
+    "late": ["pi_2HJVQW3A1W812RD1"]
   },
   {
     "name": "carry D1 alone executed new",
@@ -214,7 +280,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [153, 155]
+        "seqs": [153, 155],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "P from the tenth",
@@ -223,7 +296,14 @@
         },
         "from": "2026-10-10",
         "to": "open",
-        "seqs": [156, 158]
+        "seqs": [156, 158],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-10"
+          }
+        }
       },
       {
         "w": "Y for five days",
@@ -232,7 +312,15 @@
         },
         "from": "2026-10-20",
         "to": "2026-10-25",
-        "seqs": [159, 161]
+        "seqs": [159, 161],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-10-25"
+          }
+        }
       },
       {
         "undo": "Y for five days",
@@ -251,7 +339,7 @@
     ],
     "clear": [],
     "slot": "h07",
-    "late": ["pi_T00CBFMCV087E3R4"]
+    "late": ["pi_19DBWJ43CAAV1R8W"]
   },
   {
     "name": "span redelete",
@@ -274,7 +362,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [204, 206]
+        "seqs": [204, 206],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "src-two",
@@ -283,7 +378,14 @@
         },
         "from": "2026-11-01",
         "to": "open",
-        "seqs": [207, 209]
+        "seqs": [207, 209],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-11-01"
+          }
+        }
       },
       {
         "w": "src-four",
@@ -292,7 +394,14 @@
         },
         "from": "2026-11-15",
         "to": "open",
-        "seqs": [210, 212]
+        "seqs": [210, 212],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-11-15"
+          }
+        }
       },
       {
         "w": "src-three",
@@ -301,7 +410,15 @@
         },
         "from": "2026-10-15",
         "to": "next",
-        "seqs": [213, 215]
+        "seqs": [213, 215],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-15",
+            "to": "2026-11-01"
+          }
+        }
       },
       {
         "w": "src-eight",
@@ -310,7 +427,15 @@
         },
         "from": "2026-10-05",
         "to": "next",
-        "seqs": [216, 218]
+        "seqs": [216, 218],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-05",
+            "to": "2026-10-15"
+          }
+        }
       },
       {
         "w": "src-y",
@@ -320,7 +445,15 @@
         "from": "2026-10-20",
         "to": "2026-11-20",
         "ack": true,
-        "seqs": [219, 221]
+        "seqs": [219, 221],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-11-20"
+          }
+        }
       },
       {
         "undo": "src-y",
@@ -342,7 +475,7 @@
     ],
     "clear": [],
     "slot": "h09",
-    "late": ["pi_A562X1FJZGQCHND3"]
+    "late": ["pi_J57V5GG3ZD0ZNMNF"]
   },
   {
     "name": "span x",
@@ -385,7 +518,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [375, 377]
+        "seqs": [375, 377],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "P",
@@ -394,7 +534,14 @@
         },
         "from": "2026-10-10",
         "to": "open",
-        "seqs": [378, 380]
+        "seqs": [378, 380],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-10"
+          }
+        }
       },
       {
         "w": "L",
@@ -404,7 +551,14 @@
         "from": "2026-12-01",
         "to": "open",
         "ack": true,
-        "seqs": [381, 383]
+        "seqs": [381, 383],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-12-01"
+          }
+        }
       },
       {
         "w": "Y",
@@ -413,7 +567,15 @@
         },
         "from": "2026-10-20",
         "to": "2026-10-25",
-        "seqs": [384, 386]
+        "seqs": [384, 386],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-10-25"
+          }
+        }
       },
       {
         "undo": "Y",
@@ -435,7 +597,7 @@
     ],
     "clear": [],
     "slot": "h15",
-    "late": ["pi_WBV3PNEMCX2HJNF1"]
+    "late": ["pi_037XESMKXWVE4WBD"]
   },
   {
     "name": "H6 end on another field",
@@ -457,7 +619,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [399, 401]
+        "seqs": [399, 401],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "src-two",
@@ -466,7 +635,14 @@
         },
         "from": "2026-11-01",
         "to": "open",
-        "seqs": [402, 404]
+        "seqs": [402, 404],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-11-01"
+          }
+        }
       },
       {
         "w": "src-four",
@@ -475,7 +651,14 @@
         },
         "from": "2026-11-15",
         "to": "open",
-        "seqs": [405, 407]
+        "seqs": [405, 407],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-11-15"
+          }
+        }
       },
       {
         "w": "src-three",
@@ -484,7 +667,15 @@
         },
         "from": "2026-10-15",
         "to": "next",
-        "seqs": [408, 410]
+        "seqs": [408, 410],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-15",
+            "to": "2026-11-01"
+          }
+        }
       },
       {
         "w": "src-eight",
@@ -493,7 +684,15 @@
         },
         "from": "2026-10-05",
         "to": "next",
-        "seqs": [411, 413]
+        "seqs": [411, 413],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-05",
+            "to": "2026-10-15"
+          }
+        }
       },
       {
         "w": "src-y",
@@ -503,7 +702,15 @@
         "from": "2026-10-20",
         "to": "2026-11-20",
         "ack": true,
-        "seqs": [414, 416]
+        "seqs": [414, 416],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-11-20"
+          }
+        }
       },
       {
         "w": "src-kk",
@@ -512,7 +719,14 @@
         },
         "from": "2026-11-15",
         "to": "open",
-        "seqs": [417, 419]
+        "seqs": [417, 419],
+        "stated": {
+          "path": "fields/f2/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-11-15"
+          }
+        }
       },
       {
         "undo": "src-y",
@@ -534,7 +748,7 @@
     ],
     "clear": [],
     "slot": "h16",
-    "late": ["pi_9QVMQRJ8FEE2086Y"]
+    "late": ["pi_CGNG95J3DQEHPR6M"]
   },
   {
     "name": "H7 deleted start is today",
@@ -552,7 +766,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [433, 435]
+        "seqs": [433, 435],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "src-two",
@@ -561,7 +782,14 @@
         },
         "from": "2026-11-01",
         "to": "open",
-        "seqs": [436, 438]
+        "seqs": [436, 438],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-11-01"
+          }
+        }
       },
       {
         "w": "src-four",
@@ -570,7 +798,14 @@
         },
         "from": "2026-11-10",
         "to": "open",
-        "seqs": [439, 441]
+        "seqs": [439, 441],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-11-10"
+          }
+        }
       },
       {
         "w": "src-three",
@@ -579,7 +814,15 @@
         },
         "from": "2026-10-15",
         "to": "next",
-        "seqs": [442, 444]
+        "seqs": [442, 444],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-15",
+            "to": "2026-11-01"
+          }
+        }
       },
       {
         "w": "src-eight",
@@ -588,7 +831,15 @@
         },
         "from": "2026-10-05",
         "to": "next",
-        "seqs": [445, 447]
+        "seqs": [445, 447],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-05",
+            "to": "2026-10-15"
+          }
+        }
       },
       {
         "w": "src-y",
@@ -598,7 +849,15 @@
         "from": "2026-10-20",
         "to": "2026-11-20",
         "ack": true,
-        "seqs": [448, 450]
+        "seqs": [448, 450],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-11-20"
+          }
+        }
       },
       {
         "undo": "src-y",
@@ -620,7 +879,7 @@
     ],
     "clear": [],
     "slot": "h17",
-    "late": ["pi_JFNAECXWYAQYA75F"]
+    "late": ["pi_VZ239SVT1R2MZ0NK"]
   },
   {
     "name": "H8 confirmed old, executed new cancel",
@@ -643,7 +902,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [485, 487]
+        "seqs": [485, 487],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "P from the tenth",
@@ -652,7 +918,14 @@
         },
         "from": "2026-10-10",
         "to": "open",
-        "seqs": [488, 490]
+        "seqs": [488, 490],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-10"
+          }
+        }
       },
       {
         "w": "Y for five days",
@@ -661,7 +934,15 @@
         },
         "from": "2026-10-20",
         "to": "2026-10-25",
-        "seqs": [491, 493]
+        "seqs": [491, 493],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-10-25"
+          }
+        }
       },
       {
         "undo": "Y for five days",
@@ -684,7 +965,7 @@
     ],
     "clear": [],
     "slot": "h19",
-    "late": ["pi_N2634K9FW4CSJ96W"]
+    "late": ["pi_9945KY7EFTXWVNBR"]
   },
   {
     "name": "H2 later write refreshes the item",
@@ -707,7 +988,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [530, 532]
+        "seqs": [530, 532],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "P",
@@ -717,7 +1005,14 @@
         "from": "2026-10-10",
         "to": "open",
         "texts": ["P", "P again"],
-        "seqs": [533, 536]
+        "seqs": [533, 536],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-10"
+          }
+        }
       },
       {
         "w": "Y",
@@ -726,7 +1021,15 @@
         },
         "from": "2026-10-20",
         "to": "2026-10-25",
-        "seqs": [537, 539]
+        "seqs": [537, 539],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-10-25"
+          }
+        }
       },
       {
         "undo": "Y",
@@ -744,7 +1047,7 @@
     ],
     "clear": [],
     "slot": "h21",
-    "late": ["pi_JQSF091E1RVC4JXG"]
+    "late": ["pi_TMGZAZPGZYG0C3MA"]
   },
   {
     "name": "H4 corroborated same-span",
@@ -762,7 +1065,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [551, 553]
+        "seqs": [551, 553],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "C",
@@ -771,7 +1081,8 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [554, 555]
+        "seqs": [554, 555],
+        "stated": null
       },
       {
         "w": "P",
@@ -780,7 +1091,14 @@
         },
         "from": "2026-10-10",
         "to": "open",
-        "seqs": [556, 558]
+        "seqs": [556, 558],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-10"
+          }
+        }
       },
       {
         "w": "Y",
@@ -789,7 +1107,15 @@
         },
         "from": "2026-10-20",
         "to": "2026-10-25",
-        "seqs": [559, 561]
+        "seqs": [559, 561],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-10-25"
+          }
+        }
       },
       {
         "undo": "Y",
@@ -811,7 +1137,7 @@
     ],
     "clear": [],
     "slot": "h22",
-    "late": ["pi_TS7RF1CEBH0MD4AH"]
+    "late": ["pi_NENHBNQ21Q5R6Y9E"]
   },
   {
     "name": "H4 corroborated inside",
@@ -829,7 +1155,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [574, 576]
+        "seqs": [574, 576],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "C",
@@ -838,7 +1171,8 @@
         },
         "from": "2026-10-05",
         "to": "2026-10-30",
-        "seqs": [577, 578]
+        "seqs": [577, 578],
+        "stated": null
       },
       {
         "w": "P",
@@ -847,7 +1181,14 @@
         },
         "from": "2026-10-10",
         "to": "open",
-        "seqs": [579, 581]
+        "seqs": [579, 581],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-10"
+          }
+        }
       },
       {
         "w": "Y",
@@ -856,7 +1197,15 @@
         },
         "from": "2026-10-20",
         "to": "2026-10-25",
-        "seqs": [582, 584]
+        "seqs": [582, 584],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-10-25"
+          }
+        }
       },
       {
         "undo": "Y",
@@ -878,7 +1227,7 @@
     ],
     "clear": [],
     "slot": "h23",
-    "late": ["pi_CKXTQ5ZGC6ZBKHT5"]
+    "late": ["pi_XAWZC1QS34WQCSRZ"]
   },
   {
     "name": "H5 X=src-two",
@@ -896,7 +1245,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [597, 599]
+        "seqs": [597, 599],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "src-two",
@@ -905,7 +1261,14 @@
         },
         "from": "2026-11-01",
         "to": "open",
-        "seqs": [600, 602]
+        "seqs": [600, 602],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-11-01"
+          }
+        }
       },
       {
         "w": "src-four",
@@ -914,7 +1277,14 @@
         },
         "from": "2026-11-15",
         "to": "open",
-        "seqs": [603, 605]
+        "seqs": [603, 605],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-11-15"
+          }
+        }
       },
       {
         "w": "src-w",
@@ -923,7 +1293,15 @@
         },
         "from": "2026-10-15",
         "to": "2026-11-20",
-        "seqs": [606, 609]
+        "seqs": [606, 609],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "awaiting",
+          "valid": {
+            "from": "2026-10-15",
+            "to": "2026-11-20"
+          }
+        }
       },
       {
         "del": ["src-two"],
@@ -936,7 +1314,7 @@
     ],
     "clear": [],
     "slot": "h24",
-    "late": ["pi_1XSYWFYT5A70VKZY"]
+    "late": ["pi_N459BPK6W5HS0GKK"]
   },
   {
     "name": "H5 X=src-one",
@@ -954,7 +1332,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [617, 619]
+        "seqs": [617, 619],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "src-two",
@@ -963,7 +1348,14 @@
         },
         "from": "2026-11-01",
         "to": "open",
-        "seqs": [620, 622]
+        "seqs": [620, 622],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-11-01"
+          }
+        }
       },
       {
         "w": "src-four",
@@ -972,7 +1364,14 @@
         },
         "from": "2026-11-15",
         "to": "open",
-        "seqs": [623, 625]
+        "seqs": [623, 625],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-11-15"
+          }
+        }
       },
       {
         "w": "src-w",
@@ -981,7 +1380,15 @@
         },
         "from": "2026-10-15",
         "to": "2026-11-20",
-        "seqs": [626, 629]
+        "seqs": [626, 629],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "awaiting",
+          "valid": {
+            "from": "2026-10-15",
+            "to": "2026-11-20"
+          }
+        }
       },
       {
         "del": ["src-one"],
@@ -994,7 +1401,7 @@
     ],
     "clear": [],
     "slot": "h25",
-    "late": ["pi_DNF2KN9RZX2RF7S7"]
+    "late": ["pi_272NZVFV4D8QYKSW"]
   },
   {
     "name": "H5 X=src-one-closed",
@@ -1012,7 +1419,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [637, 639]
+        "seqs": [637, 639],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "src-two",
@@ -1021,7 +1435,14 @@
         },
         "from": "2026-11-01",
         "to": "open",
-        "seqs": [640, 642]
+        "seqs": [640, 642],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-11-01"
+          }
+        }
       },
       {
         "w": "src-four",
@@ -1030,7 +1451,14 @@
         },
         "from": "2026-11-15",
         "to": "open",
-        "seqs": [643, 645]
+        "seqs": [643, 645],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-11-15"
+          }
+        }
       },
       {
         "w": "src-w",
@@ -1039,7 +1467,15 @@
         },
         "from": "2026-10-15",
         "to": "2026-11-20",
-        "seqs": [646, 649]
+        "seqs": [646, 649],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "awaiting",
+          "valid": {
+            "from": "2026-10-15",
+            "to": "2026-11-20"
+          }
+        }
       },
       {
         "reject": true,
@@ -1056,7 +1492,7 @@
     ],
     "clear": [],
     "slot": "h26",
-    "late": ["pi_A3C52E19346HA363"]
+    "late": ["pi_ARB72RJNEVMD3G5Y"]
   },
   {
     "name": "H1 enum",
@@ -1075,7 +1511,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [657, 659]
+        "seqs": [657, 659],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "P",
@@ -1084,7 +1527,14 @@
         },
         "from": "2026-10-10",
         "to": "open",
-        "seqs": [660, 662]
+        "seqs": [660, 662],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-10"
+          }
+        }
       },
       {
         "w": "L",
@@ -1094,7 +1544,14 @@
         "from": "2026-12-01",
         "to": "open",
         "ack": true,
-        "seqs": [663, 665]
+        "seqs": [663, 665],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-12-01"
+          }
+        }
       },
       {
         "w": "Y",
@@ -1103,7 +1560,15 @@
         },
         "from": "2026-10-20",
         "to": "2026-10-25",
-        "seqs": [666, 668]
+        "seqs": [666, 668],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-10-25"
+          }
+        }
       },
       {
         "undo": "Y",
@@ -1125,7 +1590,7 @@
     ],
     "clear": [],
     "slot": "h27",
-    "late": ["pi_58GC59YXBNC3VW4Z"]
+    "late": ["pi_XNJMBJXS4ZT6Q42X"]
   },
   {
     "name": "H1 boolean2",
@@ -1148,7 +1613,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [702, 704]
+        "seqs": [702, 704],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "P",
@@ -1157,7 +1629,14 @@
         },
         "from": "2026-10-10",
         "to": "open",
-        "seqs": [705, 707]
+        "seqs": [705, 707],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-10"
+          }
+        }
       },
       {
         "w": "L",
@@ -1167,7 +1646,15 @@
         "from": "2026-10-18",
         "to": "2026-10-22",
         "ack": true,
-        "seqs": [708, 710]
+        "seqs": [708, 710],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-18",
+            "to": "2026-10-22"
+          }
+        }
       },
       {
         "w": "Y",
@@ -1177,7 +1664,15 @@
         "from": "2026-10-20",
         "to": "2026-10-25",
         "ack": true,
-        "seqs": [711, 713]
+        "seqs": [711, 713],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-10-25"
+          }
+        }
       },
       {
         "undo": "Y",
@@ -1199,7 +1694,7 @@
     ],
     "clear": [],
     "slot": "h29",
-    "late": ["pi_KPVV7VXF7EBRVYD7"]
+    "late": ["pi_9KJCR65FPF47KX9J"]
   },
   {
     "name": "H1 same-field-end",
@@ -1217,7 +1712,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [726, 728]
+        "seqs": [726, 728],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "P",
@@ -1226,7 +1728,14 @@
         },
         "from": "2026-10-10",
         "to": "open",
-        "seqs": [729, 731]
+        "seqs": [729, 731],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-10"
+          }
+        }
       },
       {
         "w": "K",
@@ -1235,7 +1744,15 @@
         },
         "from": "2026-12-10",
         "to": "2026-12-20",
-        "seqs": [732, 734]
+        "seqs": [732, 734],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-12-10",
+            "to": "2026-12-20"
+          }
+        }
       },
       {
         "w": "Y",
@@ -1245,7 +1762,15 @@
         "from": "2026-10-20",
         "to": "2026-12-10",
         "ack": true,
-        "seqs": [735, 737]
+        "seqs": [735, 737],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-12-10"
+          }
+        }
       },
       {
         "undo": "Y",
@@ -1267,7 +1792,7 @@
     ],
     "clear": [],
     "slot": "h30",
-    "late": ["pi_HH9H2KRCAWY6B0FA"]
+    "late": ["pi_ECXKQTBF2R9V4GSY"]
   },
   {
     "name": "H1 other-row-same",
@@ -1286,7 +1811,14 @@
         "from": "2026-09-01",
         "to": "open",
         "row": "r2",
-        "seqs": [750, 752]
+        "seqs": [750, 752],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-09-01"
+          }
+        }
       },
       {
         "w": "Q",
@@ -1295,7 +1827,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [753, 755]
+        "seqs": [753, 755],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "P",
@@ -1304,7 +1843,14 @@
         },
         "from": "2026-10-10",
         "to": "open",
-        "seqs": [756, 758]
+        "seqs": [756, 758],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-10"
+          }
+        }
       },
       {
         "w": "Y",
@@ -1314,7 +1860,15 @@
         "from": "2026-10-20",
         "to": "2026-10-25",
         "ack": true,
-        "seqs": [759, 761]
+        "seqs": [759, 761],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-10-25"
+          }
+        }
       },
       {
         "undo": "Y",
@@ -1336,7 +1890,7 @@
     ],
     "clear": [],
     "slot": "h31",
-    "late": ["pi_TFX8DW6119KQWRGM"]
+    "late": ["pi_Y9DDPGDPKWWESPMQ"]
   },
   {
     "name": "H1 pending-same Q old",
@@ -1354,7 +1908,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [774, 776]
+        "seqs": [774, 776],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "Q2",
@@ -1363,7 +1924,8 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [777, 778]
+        "seqs": [777, 778],
+        "stated": null
       },
       {
         "w": "P",
@@ -1372,7 +1934,14 @@
         },
         "from": "2026-10-10",
         "to": "open",
-        "seqs": [779, 781]
+        "seqs": [779, 781],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-10"
+          }
+        }
       },
       {
         "w": "Y",
@@ -1382,7 +1951,15 @@
         "from": "2026-10-20",
         "to": "2026-10-25",
         "ack": true,
-        "seqs": [782, 784]
+        "seqs": [782, 784],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-10-25"
+          }
+        }
       },
       {
         "undo": "Y",
@@ -1408,7 +1985,7 @@
     ],
     "clear": [],
     "slot": "h32",
-    "late": ["pi_TQHM39WWRWVHPQTK"]
+    "late": ["pi_XH48B4M19G129BFK"]
   },
   {
     "name": "H1 pending-same Q old, Q2 old",
@@ -1426,7 +2003,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [798, 800]
+        "seqs": [798, 800],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "Q2",
@@ -1435,7 +2019,8 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [801, 802]
+        "seqs": [801, 802],
+        "stated": null
       },
       {
         "w": "P",
@@ -1444,7 +2029,14 @@
         },
         "from": "2026-10-10",
         "to": "open",
-        "seqs": [803, 805]
+        "seqs": [803, 805],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-10"
+          }
+        }
       },
       {
         "w": "Y",
@@ -1454,7 +2046,15 @@
         "from": "2026-10-20",
         "to": "2026-10-25",
         "ack": true,
-        "seqs": [806, 808]
+        "seqs": [806, 808],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-10-25"
+          }
+        }
       },
       {
         "undo": "Y",
@@ -1484,7 +2084,7 @@
     ],
     "clear": [],
     "slot": "h33",
-    "late": ["pi_5GFDX1FBMFZ01HEK", "pi_TTTHWTQBR762H2NN"]
+    "late": ["pi_TAV7QSJ2GAJNQG35", "pi_KB2N5Z6EPV709YNX"]
   },
   {
     "name": "H1 pending-same Q new",
@@ -1502,7 +2102,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [822, 824]
+        "seqs": [822, 824],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "Q2",
@@ -1511,7 +2118,8 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [825, 826]
+        "seqs": [825, 826],
+        "stated": null
       },
       {
         "w": "P",
@@ -1520,7 +2128,14 @@
         },
         "from": "2026-10-10",
         "to": "open",
-        "seqs": [827, 829]
+        "seqs": [827, 829],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-10"
+          }
+        }
       },
       {
         "w": "Y",
@@ -1530,7 +2145,15 @@
         "from": "2026-10-20",
         "to": "2026-10-25",
         "ack": true,
-        "seqs": [830, 832]
+        "seqs": [830, 832],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-10-25"
+          }
+        }
       },
       {
         "undo": "Y",
@@ -1557,7 +2180,7 @@
     ],
     "clear": [],
     "slot": "h34",
-    "late": ["pi_FK0127BSXEQYGY2J"]
+    "late": ["pi_DJP2P5Y733T587QK"]
   },
   {
     "name": "H1 pending-same Q new, Q2 new",
@@ -1575,7 +2198,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [846, 848]
+        "seqs": [846, 848],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "Q2",
@@ -1584,7 +2214,8 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [849, 850]
+        "seqs": [849, 850],
+        "stated": null
       },
       {
         "w": "P",
@@ -1593,7 +2224,14 @@
         },
         "from": "2026-10-10",
         "to": "open",
-        "seqs": [851, 853]
+        "seqs": [851, 853],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-10"
+          }
+        }
       },
       {
         "w": "Y",
@@ -1603,7 +2241,15 @@
         "from": "2026-10-20",
         "to": "2026-10-25",
         "ack": true,
-        "seqs": [854, 856]
+        "seqs": [854, 856],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-10-25"
+          }
+        }
       },
       {
         "undo": "Y",
@@ -1635,7 +2281,7 @@
     ],
     "clear": [],
     "slot": "h35",
-    "late": ["pi_KBWDY3QFSF81XE28", "pi_6VF91GJ3DYM6YX8E"]
+    "late": ["pi_0APRDCESVFN5MM1G", "pi_QZMX2HYYGKKGVH8P"]
   },
   {
     "name": "H1 undone-same",
@@ -1663,7 +2309,15 @@
         },
         "from": "2026-09-01",
         "to": "2026-09-10",
-        "seqs": [917, 919]
+        "seqs": [917, 919],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-09-01",
+            "to": "2026-09-10"
+          }
+        }
       },
       {
         "w": "src-p",
@@ -1672,7 +2326,14 @@
         },
         "from": "2026-10-12",
         "to": "open",
-        "seqs": [920, 922]
+        "seqs": [920, 922],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-12"
+          }
+        }
       },
       {
         "w": "src-one",
@@ -1681,7 +2342,15 @@
         },
         "from": "2026-10-01",
         "to": "next",
-        "seqs": [923, 925]
+        "seqs": [923, 925],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01",
+            "to": "2026-10-12"
+          }
+        }
       },
       {
         "w": "src-three",
@@ -1691,7 +2360,15 @@
         "from": "2026-10-28",
         "to": "2026-11-01",
         "ack": true,
-        "seqs": [926, 928]
+        "seqs": [926, 928],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-28",
+            "to": "2026-11-01"
+          }
+        }
       },
       {
         "w": "src-two",
@@ -1701,7 +2378,14 @@
         "from": "2026-11-01",
         "to": "open",
         "ack": true,
-        "seqs": [929, 931]
+        "seqs": [929, 931],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-11-01"
+          }
+        }
       },
       {
         "w": "src-y",
@@ -1711,7 +2395,15 @@
         "from": "2026-10-20",
         "to": "2026-10-27",
         "ack": true,
-        "seqs": [932, 934]
+        "seqs": [932, 934],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-10-27"
+          }
+        }
       },
       {
         "undo": "src-y",
@@ -1733,7 +2425,7 @@
     ],
     "clear": [],
     "slot": "h38",
-    "late": ["pi_2HJCBX4QEC9XV247"]
+    "late": ["pi_TTYSYYR6QZBE04K7"]
   },
   {
     "name": "O-restated executed-after",
@@ -1756,7 +2448,15 @@
         },
         "from": "2026-09-01",
         "to": "2026-09-10",
-        "seqs": [968, 970]
+        "seqs": [968, 970],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-09-01",
+            "to": "2026-09-10"
+          }
+        }
       },
       {
         "w": "src-p",
@@ -1765,7 +2465,14 @@
         },
         "from": "2026-10-12",
         "to": "open",
-        "seqs": [971, 973]
+        "seqs": [971, 973],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-12"
+          }
+        }
       },
       {
         "w": "src-one",
@@ -1774,7 +2481,15 @@
         },
         "from": "2026-10-01",
         "to": "next",
-        "seqs": [974, 976]
+        "seqs": [974, 976],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01",
+            "to": "2026-10-12"
+          }
+        }
       },
       {
         "w": "src-three",
@@ -1784,7 +2499,15 @@
         "from": "2026-10-28",
         "to": "2026-11-01",
         "ack": true,
-        "seqs": [977, 979]
+        "seqs": [977, 979],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-28",
+            "to": "2026-11-01"
+          }
+        }
       },
       {
         "w": "src-two",
@@ -1794,7 +2517,14 @@
         "from": "2026-11-01",
         "to": "open",
         "ack": true,
-        "seqs": [980, 982]
+        "seqs": [980, 982],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-11-01"
+          }
+        }
       },
       {
         "w": "src-y",
@@ -1804,7 +2534,15 @@
         "from": "2026-10-20",
         "to": "2026-10-27",
         "ack": true,
-        "seqs": [983, 985]
+        "seqs": [983, 985],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-10-27"
+          }
+        }
       },
       {
         "undo": "src-y",
@@ -1830,7 +2568,7 @@
     ],
     "clear": [],
     "slot": "h40",
-    "late": ["pi_J74KQY3BFVV6VPEA", "pi_ZQJ37HXGKWS81GJY"]
+    "late": ["pi_NTBFJ77TZJFHA21Q", "pi_SH60PSMHT2T0HX9N"]
   },
   {
     "name": "O-now",
@@ -1848,7 +2586,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [998, 1000]
+        "seqs": [998, 1000],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "src-two-now",
@@ -1856,7 +2601,14 @@
           "f2": "two"
         },
         "to": "open",
-        "seqs": [1001, 1003]
+        "seqs": [1001, 1003],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-11-10"
+          }
+        }
       },
       {
         "w": "src-y",
@@ -1866,7 +2618,15 @@
         "from": "2026-10-20",
         "to": "2026-11-20",
         "ack": true,
-        "seqs": [1004, 1006]
+        "seqs": [1004, 1006],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-11-20"
+          }
+        }
       },
       {
         "undo": "src-y",
@@ -1884,7 +2644,7 @@
     ],
     "clear": [],
     "slot": "h41",
-    "late": ["pi_A3P2M5TSWHG7H5W2"]
+    "late": ["pi_DXVCXXMQDYFBTY31"]
   },
   {
     "name": "O-instant",
@@ -1903,7 +2663,14 @@
         },
         "from": "2026-10-01T00:00:00Z",
         "to": "open",
-        "seqs": [1018, 1020]
+        "seqs": [1018, 1020],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01T00:00:00.000Z"
+          }
+        }
       },
       {
         "w": "src-two",
@@ -1912,7 +2679,14 @@
         },
         "from": "2026-11-01T10:00:00+08:00",
         "to": "open",
-        "seqs": [1021, 1023]
+        "seqs": [1021, 1023],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-11-01T02:00:00.000Z"
+          }
+        }
       },
       {
         "w": "src-four",
@@ -1921,7 +2695,14 @@
         },
         "from": "2026-11-15T00:00:00.000+00:00",
         "to": "open",
-        "seqs": [1024, 1026]
+        "seqs": [1024, 1026],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-11-15T00:00:00.000Z"
+          }
+        }
       },
       {
         "w": "src-y",
@@ -1931,7 +2712,15 @@
         "from": "2026-10-20T00:00:00Z",
         "to": "2026-11-20T00:00:00Z",
         "ack": true,
-        "seqs": [1027, 1029]
+        "seqs": [1027, 1029],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20T00:00:00.000Z",
+            "to": "2026-11-20T00:00:00.000Z"
+          }
+        }
       },
       {
         "undo": "src-y",
@@ -1949,7 +2738,7 @@
     ],
     "clear": [],
     "slot": "h42",
-    "late": ["pi_KPF68ZJ0SRWCCMMV"]
+    "late": ["pi_1HMH78SC2M467ASJ"]
   },
   {
     "name": "PEND after Q old",
@@ -1967,7 +2756,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [1041, 1043]
+        "seqs": [1041, 1043],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "Q2",
@@ -1977,7 +2773,8 @@
         "from": "2026-10-05",
         "to": "2026-11-30",
         "ack": true,
-        "seqs": [1044, 1045]
+        "seqs": [1044, 1045],
+        "stated": null
       },
       {
         "w": "P",
@@ -1987,7 +2784,14 @@
         "from": "2026-10-10",
         "to": "open",
         "ack": true,
-        "seqs": [1046, 1048]
+        "seqs": [1046, 1048],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-10"
+          }
+        }
       },
       {
         "w": "Y",
@@ -1997,7 +2801,15 @@
         "from": "2026-10-20",
         "to": "2026-10-25",
         "ack": true,
-        "seqs": [1049, 1051]
+        "seqs": [1049, 1051],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-10-25"
+          }
+        }
       },
       {
         "undo": "Y",
@@ -2023,7 +2835,7 @@
     ],
     "clear": [],
     "slot": "h43",
-    "late": ["pi_YAE02F3YDWD73YYG"]
+    "late": ["pi_F1FKK0MV1NYAZBKX"]
   },
   {
     "name": "PEND after Q2 old",
@@ -2041,7 +2853,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [1065, 1067]
+        "seqs": [1065, 1067],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "Q2",
@@ -2051,7 +2870,8 @@
         "from": "2026-10-05",
         "to": "2026-11-30",
         "ack": true,
-        "seqs": [1068, 1069]
+        "seqs": [1068, 1069],
+        "stated": null
       },
       {
         "w": "P",
@@ -2061,7 +2881,14 @@
         "from": "2026-10-10",
         "to": "open",
         "ack": true,
-        "seqs": [1070, 1072]
+        "seqs": [1070, 1072],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-10"
+          }
+        }
       },
       {
         "w": "Y",
@@ -2071,7 +2898,15 @@
         "from": "2026-10-20",
         "to": "2026-10-25",
         "ack": true,
-        "seqs": [1073, 1075]
+        "seqs": [1073, 1075],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-10-25"
+          }
+        }
       },
       {
         "undo": "Y",
@@ -2101,7 +2936,7 @@
     ],
     "clear": [],
     "slot": "h44",
-    "late": ["pi_29CSPVB0E912WP1Y", "pi_7N5TZ2PGY4M94BTW"]
+    "late": ["pi_D8VD2BY7G0R3KFMR", "pi_ZEHKCT1ZFGXJYVYX"]
   },
   {
     "name": "PEND after Q new",
@@ -2119,7 +2954,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [1089, 1091]
+        "seqs": [1089, 1091],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "Q2",
@@ -2129,7 +2971,8 @@
         "from": "2026-10-05",
         "to": "2026-11-30",
         "ack": true,
-        "seqs": [1092, 1093]
+        "seqs": [1092, 1093],
+        "stated": null
       },
       {
         "w": "P",
@@ -2139,7 +2982,14 @@
         "from": "2026-10-10",
         "to": "open",
         "ack": true,
-        "seqs": [1094, 1096]
+        "seqs": [1094, 1096],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-10"
+          }
+        }
       },
       {
         "w": "Y",
@@ -2149,7 +2999,15 @@
         "from": "2026-10-20",
         "to": "2026-10-25",
         "ack": true,
-        "seqs": [1097, 1099]
+        "seqs": [1097, 1099],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-10-25"
+          }
+        }
       },
       {
         "undo": "Y",
@@ -2176,7 +3034,7 @@
     ],
     "clear": [],
     "slot": "h45",
-    "late": ["pi_2WNQM85SKC2FBXD4"]
+    "late": ["pi_98062NSM33KE9P9H"]
   },
   {
     "name": "PEND after Q2 new",
@@ -2194,7 +3052,14 @@
         },
         "from": "2026-10-01",
         "to": "open",
-        "seqs": [1113, 1115]
+        "seqs": [1113, 1115],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-01"
+          }
+        }
       },
       {
         "w": "Q2",
@@ -2204,7 +3069,8 @@
         "from": "2026-10-05",
         "to": "2026-11-30",
         "ack": true,
-        "seqs": [1116, 1117]
+        "seqs": [1116, 1117],
+        "stated": null
       },
       {
         "w": "P",
@@ -2214,7 +3080,14 @@
         "from": "2026-10-10",
         "to": "open",
         "ack": true,
-        "seqs": [1118, 1120]
+        "seqs": [1118, 1120],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-10"
+          }
+        }
       },
       {
         "w": "Y",
@@ -2224,7 +3097,15 @@
         "from": "2026-10-20",
         "to": "2026-10-25",
         "ack": true,
-        "seqs": [1121, 1123]
+        "seqs": [1121, 1123],
+        "stated": {
+          "path": "fields/f1/0",
+          "status": "applied",
+          "valid": {
+            "from": "2026-10-20",
+            "to": "2026-10-25"
+          }
+        }
       },
       {
         "undo": "Y",
@@ -2256,6 +3137,6 @@
     ],
     "clear": [],
     "slot": "h46",
-    "late": ["pi_TCSC9MHZKY7S5KYA", "pi_RNAGAC61GTAVRGKT"]
+    "late": ["pi_PK5TSCFTM59G3A0M", "pi_WZBT804MT6X6ZC0H"]
   }
 ]
