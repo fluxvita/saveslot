@@ -8,6 +8,8 @@ The Artifact components of saveslot. The web viewer renders Artifacts with them,
 - `getStrings`, `buildEChartsTheme`, `isParamDecl`.
 - Entry points besides the root: `./i18n` (texts and value formatting), `./chart-theme`, `./icons`, `./layout-patch` (the editor's JSON Patch builders), and `./styles.css`.
 
+Their styles are in `@fluxvita/saveslot-ui/styles.css`: the theme's custom properties (`--ss-*`), the blocks', and the controls'.
+
 They take contract data (an Artifact's Spec and its evaluation) as properties and emit events. They do not fetch, hold no credential, have no router, and read or write no storage; the host fetches with its own credentials over `/v1`.
 
 ## What they guarantee a host page
