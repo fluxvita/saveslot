@@ -224,6 +224,30 @@ describe("display names, stored", () => {
   );
 
   it(
+    "sql: the display name of the version the read uses, the current one, a past `at` included",
+    async () => {
+      await draft({ document: structuredClone(DOCUMENT) });
+      await write(s.store, ctx(), {
+        sv: 1,
+        ops: [{ intent: "insert", table: "runs", set: { date: "2026-11-01", distance: "5.2" } }],
+      });
+      const doc = (await read({ level: "schema", slot: "fitness" })).document;
+      doc.tables[0].fields[1].label = { en: "Distance" };
+      await draft({ document: doc });
+      const statement = { sql: "SELECT distance FROM runs" };
+      const now = (await sql(s.store, ctx(), statement)) as Any;
+      expect(now.columns[0].label).toEqual({ en: "Distance" });
+      // Read as of before the change: the rows then, the definition the read uses now.
+      const past = (await sql(s.store, ctx(), {
+        ...statement,
+        at: "2026-11-05T03:01:30.000Z",
+      })) as Any;
+      expect(past.columns[0].label).toEqual({ en: "Distance" });
+    },
+    T,
+  );
+
+  it(
     "is rebuilt as it was: the log replayed into an empty storage gives the same state",
     async () => {
       await draft({ document: structuredClone(DOCUMENT) });

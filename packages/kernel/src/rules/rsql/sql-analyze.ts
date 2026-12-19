@@ -179,8 +179,9 @@ interface SrcCol {
   /** A column merged by JOIN … USING: the two it merges. */
   readonly using?: { readonly l: SrcCol; readonly r: SrcCol; readonly join: JoinRef["type"] };
   /**
-   * An output column of a subquery or CTE that is a declared field taken as it is, under its own
-   * name: that field's display name, passed on (11 «Output columns and their fields»).
+   * The display name of the declared field it is: a base or derived table's field's own, or, for
+   * an output column of a subquery or CTE that is such a field taken as it is under its own name,
+   * passed on (11 «Output columns and their fields»).
    */
   readonly label?: Label;
 }
@@ -454,6 +455,9 @@ class SqlAnalyzer extends ExprTyper {
         field: f.id,
         derived,
       },
+      // A base or derived table's field's display name (07 «Display names»); a linked table's
+      // fields have none in this version, whatever its definition holds.
+      ...(table.kind !== "linked" && f.label !== undefined ? { label: f.label } : {}),
     }));
     const renamed = ref.columns;
     if (renamed !== undefined && renamed.length > cols.length) {
@@ -945,11 +949,6 @@ class SqlAnalyzer extends ExprTyper {
   }
 
   /**
-   * An output column is named for a query outside it only by AS or by being a plain column; every
-   * other output (a function, a CASE, a subquery…) has no name another query can use, whatever the
-   * database would call it: the two would have to agree on it (11 «Names»).
-   */
-  /**
    * The display name of an output column that is a declared field taken as it is (11 «Output
    * columns and their fields»): a plain reference to a field of a base or derived table, or to a
    * subquery's or CTE's column that is one, whose output name is the name written (ASCII case
@@ -969,9 +968,14 @@ class SqlAnalyzer extends ExprTyper {
     // Renamed by a table alias's column list: the author's own name for it. (Written by an old
     // name, it is still the field under its own name: the source column keeps the field's.)
     if (fold(src.name) !== fold(c.field.name)) return undefined;
-    return c.field.label;
+    return src.label;
   }
 
+  /**
+   * An output column is named for a query outside it only by AS or by being a plain column; every
+   * other output (a function, a CASE, a subquery…) has no name another query can use, whatever the
+   * database would call it: the two would have to agree on it (11 «Names»).
+   */
   #anon(t: Target): boolean {
     if (t.name !== undefined) return false;
     if (t.expr.k !== "col") return true;

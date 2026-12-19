@@ -73,6 +73,9 @@ describe("an output column that is a declared field taken as it is carries its d
       },
     });
     expect(labels("SELECT km_run FROM runs", [slot])).toEqual([L("km_run", DISTANCE)]);
+    // The old name renamed by AS to the field's name now: the output name is not the name written,
+    // so the author named the column; none, as for any AS that renames.
+    expect(labels("SELECT km_run AS distance FROM runs", [slot])).toEqual(["distance"]);
   });
 
   it("`*`: each declared field, not a column JOIN … USING merges", () => {
@@ -131,6 +134,43 @@ describe("an output column that is a declared field taken as it is carries its d
         "distance",
       ]);
     expect(labels("SELECT row_id, feeling FROM runs")).toEqual(["row_id", "feeling"]);
+  });
+
+  it("a state table's system columns: none; its declared fields: theirs", () => {
+    const h = health();
+    const slot = health({
+      tables: h.tables.map((t) =>
+        t.name === "budgets" ? withLabels(t, { category: { en: "Category" } }) : t,
+      ),
+    });
+    expect(labels("SELECT valid_from, valid_to, entity_id, category FROM budgets", [slot])).toEqual(
+      ["valid_from", "valid_to", "entity_id", L("category", { en: "Category" })],
+    );
+  });
+
+  it("a linked table's field: none, even were its definition to hold one", () => {
+    const sleep = {
+      id: "t90",
+      name: "sleep",
+      kind: "linked",
+      description: "nights, from the watch",
+      label: { en: "Sleep" },
+      link: { provider: "channels", target: "watch/sleep", structure_version: "1" },
+      time: { type: "event", field: "f1" },
+      fields: [
+        { id: "f1", name: "start_at", type: "zoned_datetime", description: "when it began" },
+        {
+          id: "f2",
+          name: "minutes",
+          type: "integer",
+          description: "how long",
+          label: { en: "Minutes" },
+        },
+      ],
+    };
+    const slot = labelled({ tables: [...labelled().tables, sleep as never] });
+    expect(labels("SELECT minutes FROM sleep", [slot])).toEqual(["minutes"]);
+    expect(labels("SELECT * FROM sleep", [slot]).every((c) => !c.includes("="))).toBe(true);
   });
 
   it("a derived table's field, and each slot's own when a query reads several", () => {

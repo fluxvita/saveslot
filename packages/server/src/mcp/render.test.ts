@@ -2773,6 +2773,19 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
   });
 });
 
+describe("record_sql does not show a column's display name (03-data-model/11, 05 §6)", () => {
+  it("the text has the column's name and no word of its label", () => {
+    const sq = TAKEN["sql"] as Sample;
+    const columns = (sq.result["columns"] as Record<string, unknown>[]).map((c, i) =>
+      i === 0 ? { ...c, label: { en: "LABEL-SHOWN-NOWHERE", "zh-CN": "不显示的展示名" } } : c,
+    );
+    const text = renderStrict(sq.tool, { ...sq.result, columns });
+    expect(text).not.toContain("LABEL-SHOWN-NOWHERE");
+    expect(text).not.toContain("不显示的展示名");
+    expect(text).toContain(String((columns[0] as { name: string }).name));
+  });
+});
+
 describe("record_sql over linked tables: a sentence a table after the rows (05 §6)", () => {
   const sq = TAKEN["sql"] as Sample;
   const linked = [
