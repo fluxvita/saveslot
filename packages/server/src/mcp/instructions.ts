@@ -81,9 +81,9 @@ export function slotList(
 export const INSTRUCTIONS_MAX = 4096;
 
 /**
- * The paragraphs before the slot list, for a credential with these tools and range (05 §9): the
- * routing table's last entries left out while the rest would leave the list less than its cap
- * (`listAtLeast`, the cap by default; 0 to see them whole).
+ * The paragraphs before the slot list, for a credential with these tools and range (05 §9): while
+ * the rest would leave the list less than its cap (`listAtLeast`, the cap by default; 0 to see them
+ * whole), Live boards in its short line, then the routing table's last entries left out.
  */
 export function instructionsHead(
   tools: ReadonlySet<ToolName>,
@@ -106,14 +106,19 @@ export function instructionsHead(
   };
   const size = (ls: readonly string[]) => length(ls.join("\n")) + 1;
   const fits = (ls: readonly string[]) => size(ls) <= INSTRUCTIONS_MAX - listAtLeast;
-  // The routing table cut first; with none of it, Live boards in its short line, then left out,
-  // the routing table tried again each time; never a rule (05 §9).
-  for (const after of [[...rules, ...boards], [...rules, ...boardsShort], rules]) {
-    let k = entries;
-    while (k > 0 && !fits([...before, ...routing(k), ...after])) k--;
-    if (fits([...before, ...routing(k), ...after])) return [...before, ...routing(k), ...after];
+  // Live boards in its short line first, before any routing entry is cut: the routing table helps
+  // every choice of a tool, the whole paragraph only requests about boards. Then the routing table
+  // from its last entry; the short line goes only once the whole routing table is gone; never a
+  // rule (05 §9).
+  const whole = [...before, ...routing(entries), ...rules, ...boards];
+  if (fits(whole)) return whole;
+  for (let k = entries; k > 0; k--) {
+    const cut = [...before, ...routing(k), ...rules, ...boardsShort];
+    if (fits(cut)) return cut;
   }
-  return [...before, ...rules];
+  return fits([...before, ...rules, ...boardsShort])
+    ? [...before, ...rules, ...boardsShort]
+    : [...before, ...rules];
 }
 
 /** The whole of `instructions` for a credential with these tools and slots. */

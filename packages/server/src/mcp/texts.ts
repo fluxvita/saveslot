@@ -585,9 +585,9 @@ export const INSTRUCTIONS = {
     ],
   ],
   /**
-   * Live boards (05 §9), after the rest: the last thing left out when even with no routing table
-   * the text would leave the slot list less than its cap; the Artifact tools' own descriptions
-   * still say when to use one, and that a Spec's structure is artifact_blocks'.
+   * Live boards (05 §9), after the rest: the first thing shortened, to its short line, when the
+   * text would leave the slot list less than its cap; the Artifact tools' own descriptions still
+   * say when to use one, and that a Spec's structure is artifact_blocks'.
    */
   boards: [
     {
@@ -595,7 +595,7 @@ export const INSTRUCTIONS = {
       needs: ["artifact_blocks", "artifact_create"],
     },
   ],
-  /** Live boards in one short line, where the paragraph does not fit even with no routing table. */
+  /** Live boards in one short line, before any routing entry is cut; left out only after them all. */
   boardsShort: [
     {
       text: "Boards: artifact_blocks → artifact_create.",
