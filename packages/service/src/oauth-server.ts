@@ -306,8 +306,8 @@ export interface RedeemHooks {
 /**
  * The control plane as a redemption hands it to `issueServerConnection`:
  * the same, except that a credential is written only for `grant`, and only while the grant is not
- * voided (`OAuthStore.putGrantCredential`, one statement); voided, the write is refused with
- * `invalid_grant`. A replayed code voids its grant whenever it comes; without this, a credential
+ * voided and its tenant not frozen (`OAuthStore.putGrantCredential`, one transaction); else the write
+ * is refused with `invalid_grant`. A replayed code voids its grant whenever it comes; without this, a credential
  * written after the voiding would work. It wraps the control plane rather than changing those two
  * functions, which the local mode and `connections.issue` share.
  */
@@ -326,9 +326,13 @@ export function grantGuardedControl(
       control.removeCredentials(tenant, principals, opts),
     putCredential: async (e: CredentialEntry) => {
       if (e.grant !== grant) throw new Error("a redemption writes credentials of its grant only");
-      if (!(await store.putGrantCredential({ ...e, grant }))) {
+      const written = await store.putGrantCredential({ ...e, grant });
+      if (written === "voided") {
         throw new TokenError("invalid_grant", "the code was used twice: its grant is void");
       }
+      // Frozen since the account was looked at (a deletion's start between the two): refused as
+      // the look would have refused it (02-architecture §9 «Deleting a whole tenant (server mode)»).
+      if (written === "frozen") throw new TokenError("invalid_grant", "the account is not active");
       await afterCredential?.();
     },
   };

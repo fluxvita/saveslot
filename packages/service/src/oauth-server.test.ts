@@ -759,6 +759,40 @@ describe("redeeming a code", () => {
   }
 
   it(
+    "a connection's code, its tenant frozen by a whole tenant's deletion: invalid_grant, nothing registered or issued, the grant void",
+    async () => {
+      const name = freshName();
+      const c = await code({ name });
+      const at = later(30);
+      const freeze = (on: boolean) =>
+        control.write((tx) =>
+          tx.query(
+            on
+              ? `UPDATE tenants SET state = 'deleting', deletion = 'td_${"F".repeat(26)}',
+                   deletion_started_at = $2, deletion_due_at = $2, deletion_prior = 'active'
+                 WHERE id = $1`
+              : `UPDATE tenants SET state = 'active', deletion = NULL, deletion_started_at = NULL,
+                   deletion_due_at = NULL, deletion_prior = NULL WHERE id = $1`,
+            on ? [TENANT, NOW] : [TENANT],
+          ),
+        );
+      await freeze(true);
+      try {
+        expect(await refused(redeemCode(deps(), form(c), at))).toBe("invalid_grant");
+      } finally {
+        await freeze(false);
+      }
+      expect(await registered(name)).toEqual([]);
+      expect(await count("credentials")).toBe(0);
+      const g = await control.read((tx) =>
+        tx.query<{ voided_at: string | null }>("SELECT voided_at FROM oauth_grants"),
+      );
+      expect(g.rows).toEqual([{ voided_at: at }]);
+    },
+    T,
+  );
+
+  it(
     "the CLI's code is redeemed from the login it was consented under, not another of the user's",
     async () => {
       const c = await code({
@@ -1672,7 +1706,10 @@ describe.runIf(TEST_BACKEND === "postgres")(
           ]);
           release();
           await voiding;
-          expect({ first, written: await writing }).toEqual({ first: "waiting", written: false });
+          expect({ first, written: await writing }).toEqual({
+            first: "waiting",
+            written: "voided",
+          });
           const left = await control.read((tx) =>
             tx.query("SELECT 1 FROM credentials WHERE grant_id = $1", [grant]),
           );

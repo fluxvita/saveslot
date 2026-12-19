@@ -782,26 +782,37 @@ export class OAuthStore {
   }
 
   /**
-   * Records a credential of a grant only while the grant is not voided: false when it is, and
-   * nothing is written. The grant's row is locked shared in the same transaction (02-architecture
-   * «The authorization is checked when a credential is written»): a voiding that commits first is seen, and one under way waits for this write and
-   * then deletes what it wrote. A replayed code or a sign-out voids a grant at any moment of a
-   * redemption; a credential written after that would outlive the voiding.
+   * Records a credential of a grant only while the grant is not voided (else `voided`) and its tenant
+   * is not frozen by a whole tenant's deletion (else `frozen`); refused, nothing is written. The
+   * grant's row is locked shared in the same transaction (02-architecture «The authorization is
+   * checked when a credential is written»): a voiding that commits first is seen, and one under way
+   * waits for this write and then deletes what it wrote. A replayed code or a sign-out voids a grant
+   * at any moment of a redemption; a credential written after that would outlive the voiding. The
+   * directory row is locked shared too (§12 «Lock order»): a deletion's start that commits first is
+   * seen, and one under way waits for this write.
    */
-  async putGrantCredential(e: CredentialEntry & { readonly grant: string }): Promise<boolean> {
+  async putGrantCredential(
+    e: CredentialEntry & { readonly grant: string },
+  ): Promise<"written" | "voided" | "frozen"> {
     return inserting("a credential of that hash", () =>
       this.#db.write(async (tx) => {
         const g = await tx.query(
           "SELECT 1 FROM oauth_grants WHERE id = $1 AND voided_at IS NULL FOR SHARE",
           [e.grant],
         );
-        if (g.rows.length === 0) return false;
+        if (g.rows.length === 0) return "voided";
+        const t = await tx.query<{ state: string }>(
+          "SELECT state FROM tenants WHERE id = $1 FOR SHARE",
+          [e.tenant],
+        );
+        const state = t.rows[0]?.state;
+        if (state === "deleting" || state === "purging") return "frozen";
         await tx.query(
           `INSERT INTO credentials (hash, kind, principal, tenant, expires_at, grant_id)
              VALUES ($1, $2, $3, $4, $5, $6)`,
           [e.hash, e.kind, e.principal, e.tenant, e.expiresAt ?? null, e.grant],
         );
-        return true;
+        return "written";
       }),
     );
   }

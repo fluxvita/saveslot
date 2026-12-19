@@ -1037,6 +1037,36 @@ describe("tenantsWithDueDeletions", () => {
     },
     T,
   );
+
+  it(
+    "leaves out a tenant frozen by a whole tenant's deletion, and finds it again once withdrawn",
+    async () => {
+      const { cp, db } = await controlPlane();
+      await db.write((tx) =>
+        tx.query(
+          `INSERT INTO tenants (id, owner, cell, database, state)
+             VALUES ($1, 'u_${"3".repeat(26)}', 'a', 'db_frozen', 'active')`,
+          [TENANT],
+        ),
+      );
+      await cp.anchors.putDeletion(TENANT, deletionEntry(1, { dueAt: "2026-11-11T04:00:00.000Z" }));
+      const at = "2026-11-11T05:00:00.000Z";
+      expect(await cp.tenantsWithDueDeletions(at)).toEqual([TENANT]);
+      for (const state of ["deleting", "purging"]) {
+        await db.write((tx) =>
+          tx.query("UPDATE tenants SET state = $2 WHERE id = $1", [TENANT, state]),
+        );
+        expect(await cp.tenantsWithDueDeletions(at)).toEqual([]);
+      }
+      for (const state of ["unconfirmed", "active"]) {
+        await db.write((tx) =>
+          tx.query("UPDATE tenants SET state = $2 WHERE id = $1", [TENANT, state]),
+        );
+        expect(await cp.tenantsWithDueDeletions(at)).toEqual([TENANT]);
+      }
+    },
+    T,
+  );
 });
 
 describe("the control database's format 4: the due-time index", () => {

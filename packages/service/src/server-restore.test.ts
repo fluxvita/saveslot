@@ -10,6 +10,7 @@ import {
   confirmDeletion,
   createOpsContext,
   issueConnection,
+  META_KEYS,
   previewDeletion,
   readEvents,
   readTail,
@@ -539,6 +540,69 @@ describe("restoreTenantFromBackup", () => {
       expect(e).toBeInstanceOf(ServerRestoreError);
       expect(e).toMatchObject({ code: "tenant_not_active" });
       expect(closes).toBe(before);
+    },
+    T,
+  );
+
+  it(
+    "a tenant being deleted whole, or deleted: refused, nothing opened; a freeze the backup brought back: cleared",
+    async () => {
+      const id = await tenant();
+      const freezeIn = async (value?: string) => {
+        const s = await backend.open(await refOf(id), {});
+        try {
+          if (value !== undefined) {
+            await s.write((tx) =>
+              tx.query("INSERT INTO meta (key, value) VALUES ($1, $2)", [
+                META_KEYS.deletionFreeze,
+                value,
+              ]),
+            );
+          }
+          return (
+            await s.read((tx) =>
+              tx.query<{ value: string }>("SELECT value FROM meta WHERE key = $1", [
+                META_KEYS.deletionFreeze,
+              ]),
+            )
+          ).rows[0]?.value;
+        } finally {
+          await s.close();
+        }
+      };
+      const setRow = (sql: string, params: readonly string[]) =>
+        control.write((tx) => tx.query(sql, params));
+      const before = closes;
+      for (const state of ["deleting", "purging"]) {
+        await setRow(
+          `UPDATE tenants SET state = $2, deletion = 'td_${"F".repeat(26)}', deletion_started_at = $3,
+             deletion_due_at = $3, deletion_prior = 'active' WHERE id = $1`,
+          [id, state, NOW],
+        );
+        await expect(
+          restoreTenantFromBackup({ control: cp, backend, tenant: id, now: NOW }),
+        ).rejects.toMatchObject({ name: "ServerRestoreError", code: "tenant_deleting" });
+      }
+      expect(closes).toBe(before);
+      // Withdrawn; a backup taken in that grace period brings the freeze back: the restore clears it.
+      await setRow(
+        `UPDATE tenants SET state = 'active', deletion = NULL, deletion_started_at = NULL,
+           deletion_due_at = NULL, deletion_prior = NULL WHERE id = $1`,
+        [id],
+      );
+      expect(await freezeIn(`td_${"F".repeat(26)}`)).toBe(`td_${"F".repeat(26)}`);
+      await putBack(id, 3);
+      await restoreTenantFromBackup({ control: cp, backend, tenant: id, now: NOW });
+      expect(await freezeIn()).toBeUndefined();
+      // Deleted: the directory row gone, its minimal record kept.
+      const gone = `tn_${"7".repeat(26)}` as TenantId;
+      await setRow(
+        "INSERT INTO deleted_tenants (deletion, tenant, started_at, completed_at) VALUES ($1, $2, $3, $3)",
+        [`td_${"G".repeat(26)}`, gone, NOW],
+      );
+      await expect(
+        restoreTenantFromBackup({ control: cp, backend, tenant: gone, now: NOW }),
+      ).rejects.toMatchObject({ code: "tenant_deleted" });
     },
     T,
   );

@@ -690,7 +690,10 @@ export class TenantDeletions {
     );
   }
 
-  /** A user's web logins, with the answer forms bound to them. */
+  /**
+   * A user's web logins, with the answer forms bound to them, and the viewer's one-time codes and
+   * web sessions (when the web tables are there).
+   */
   async #deleteLogins(tx: Tx, user: UserId): Promise<void> {
     const table = loginTable(this.#d.identity);
     const logins = await tx.query<{ id: string }>(
@@ -704,6 +707,10 @@ export class TenantDeletions {
       );
     }
     await tx.query(`DELETE FROM ${table} WHERE user_id = $1`, [user]);
+    if (await this.#has(tx, "web_sessions")) {
+      await tx.query("DELETE FROM web_codes WHERE user_id = $1", [user]);
+      await tx.query("DELETE FROM web_sessions WHERE user_id = $1", [user]);
+    }
   }
 
   async #has(tx: { query: Tx["query"] }, table: string): Promise<boolean> {
@@ -915,7 +922,9 @@ export class TenantDeletions {
         "catalog",
         deletion,
         () => this.#stepFour(entry, deletion, residue),
-        (s) => s === "40P01" || s === "23503",
+        // A deadlock with a credential's write is a retry (§12 «Lock order»); a foreign key failure
+        // is not: it means a row of the tenant this step does not delete, a fault to be logged.
+        (s) => s === "40P01",
       );
       if (four === "retry") return four;
       return { residue, cell, deletion };
@@ -977,8 +986,9 @@ export class TenantDeletions {
   }
 
   /**
-   * ② (and again in ④): the tenant's web logins with their forms, its codes and device codes, then
-   * its grants with their credentials and refresh tokens, and any credential left (§12 «Lock order»).
+   * ② (and again in ④): the tenant's web logins with their forms and the viewer's codes and
+   * sessions, its codes and device codes, then its grants with their credentials and refresh
+   * tokens, any credential left, and its confirmation page tokens (§12 «Lock order»).
    */
   async #clearCredentials(tx: Tx, e: TenantEntry): Promise<void> {
     await this.#deleteLogins(tx, e.owner);
@@ -994,6 +1004,9 @@ export class TenantDeletions {
       await tx.query("DELETE FROM oauth_grants WHERE tenant = $1", [e.id]);
     }
     await tx.query("DELETE FROM credentials WHERE tenant = $1", [e.id]);
+    if (await this.#has(tx, "confirmations")) {
+      await tx.query("DELETE FROM confirmations WHERE tenant = $1", [e.id]);
+    }
   }
 
   /** ④: the directory row, its anchor and the account gone; the deletion's record completed. */
@@ -1030,6 +1043,9 @@ export class TenantDeletions {
       if (r.rows[0]?.state !== "purging" || r.rows[0]?.deletion !== deletion) return;
       await this.#clearCredentials(tx, e);
       await tx.query("DELETE FROM anchor_deletions WHERE tenant = $1", [e.id]);
+      await tx.query("DELETE FROM anchor_principals WHERE tenant = $1", [e.id]);
+      await tx.query("DELETE FROM anchor_artifact_deletions WHERE tenant = $1", [e.id]);
+      await tx.query("DELETE FROM anchor_artifacts WHERE tenant = $1", [e.id]);
       await tx.query("DELETE FROM anchors WHERE tenant = $1", [e.id]);
       await tx.query("DELETE FROM tenants WHERE id = $1", [e.id]);
       await tx.query(`DELETE FROM ${table} WHERE ${key} = $1`, [e.owner]);

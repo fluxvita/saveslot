@@ -102,11 +102,24 @@ describe.skipIf(cell === undefined)("against a server", () => {
   }, 300_000);
 
   it("runs the instance's step, or says what it lacks", async () => {
+    const segment = async () =>
+      (
+        (await pg.admin("SELECT pg_walfile_name(pg_current_wal_lsn()) AS f")).rows[0] as {
+          f: string;
+        }
+      ).f;
+    const before = await segment();
     const r = await instanceResidue(pg.cell);
+    const after = await segment();
     const wal = (await pg.admin("SELECT current_setting('wal_recycle') AS v")).rows[0] as {
       v: string;
     };
-    if (wal.v === "off") expect(r).toEqual({ done: true });
-    else expect(r).toEqual({ missing: ["wal_recycle"] });
+    if (wal.v === "off") {
+      expect(r).toEqual({ done: true });
+      // The segment written before the step was switched out: the log goes on in a later one.
+      expect(after > before).toBe(true);
+    } else {
+      expect(r).toEqual({ missing: ["wal_recycle"] });
+    }
   }, 300_000);
 });

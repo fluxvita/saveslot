@@ -20,6 +20,7 @@ import { isFrozen, type TenantEntry, type TenantId } from "./control-plane.ts";
 import type { ImportHold, ImportHolders } from "./import-holders.ts";
 import { addLocalUser, initLocalAccounts, type LocalAccounts } from "./local-accounts.ts";
 import { useScryptForTests } from "./local-passwords.ts";
+import { initOAuthTables } from "./oauth-store.ts";
 import { initControlPlane, type ServerControlPlane } from "./server-control-plane.ts";
 import {
   DELETION_ID,
@@ -30,6 +31,7 @@ import {
   TenantDeletionError,
   TenantDeletions,
 } from "./tenant-deletion.ts";
+import { initWebTables } from "./web-sessions.ts";
 
 const T = 120_000;
 const NOW = "2026-12-04T10:00:00.000Z";
@@ -81,6 +83,8 @@ beforeAll(async () => {
   );
   cp = await initControlPlane(control);
   accounts = await initLocalAccounts(control);
+  await initOAuthTables(control);
+  await initWebTables(control);
 }, T);
 afterAll(async () => {
   await control?.close();
@@ -502,6 +506,110 @@ describe("carrying it out", () => {
           .map((x) => x.tenant)
           .sort(),
       ).toEqual([a.tenant, b.tenant].sort());
+    },
+    T,
+  );
+
+  it(
+    "deletes every row of the tenant in the control database, a revoked connection's state among them",
+    async () => {
+      const a = await account();
+      const o = a.entry.owner;
+      // What a revocation writes (03-deletion «Connection state»), and the rest a tenant may have:
+      // the Artifact deletion register, a confirmation page token, the viewer's code and session.
+      await cp.anchors.putPrincipal(a.tenant, {
+        principal: `ci_${"A".repeat(26)}`,
+        state: "revoked",
+        scopes: ["saveslot.read"],
+      });
+      await control.write(async (tx) => {
+        await tx.query("INSERT INTO anchor_artifacts (tenant, redeleted_up_to) VALUES ($1, 0)", [
+          a.tenant,
+        ]);
+        await tx.query(
+          `INSERT INTO anchor_artifact_deletions (tenant, artifact, at, attempt, state)
+             VALUES ($1, 'art_1', $2, 'at_1', 'deleted')`,
+          [a.tenant, NOW],
+        );
+        await tx.query(
+          `INSERT INTO confirmations (hash, id, key_id, return_hash, account, tenant, kind, object,
+             version, issuer, issued_at, expires_at)
+             VALUES ($1, $1, 'k1', $2, $3, $4, 'deletion', 'obj', 'v1', 'ci_x', $5, $5)`,
+          [`h_${a.tenant}`, `r_${a.tenant}`, o, a.tenant, NOW],
+        );
+        await tx.query(
+          `INSERT INTO web_codes (code_hash, user_id, login, code_challenge, expires_at)
+             VALUES ($1, $2, 'l1', 'c', $3)`,
+          [`c_${a.tenant}`, o, NOW],
+        );
+        await tx.query(
+          `INSERT INTO web_sessions (token_hash, user_id, login, name, code_hash, established_at, expires_at)
+             VALUES ($1, $2, 'l1', $3, $4, $5, $5)`,
+          [`s_${a.tenant}`, o, a.name, `c_${a.tenant}`, NOW],
+        );
+      });
+      const d = deletions();
+      const s = await d.start({ tenant: a.tenant }, { graceS: 0 });
+      if (s.kind === "no_tenant") throw new Error("a tenant");
+      expect(await d.carryOut(a.tenant)).toMatchObject({ deletion: s.deletion });
+      const left = await control.read(async (tx) => {
+        const n: Record<string, number> = {};
+        for (const [table, col, v] of [
+          ["anchors", "tenant", a.tenant],
+          ["anchor_deletions", "tenant", a.tenant],
+          ["anchor_principals", "tenant", a.tenant],
+          ["anchor_artifacts", "tenant", a.tenant],
+          ["anchor_artifact_deletions", "tenant", a.tenant],
+          ["confirmations", "tenant", a.tenant],
+          ["credentials", "tenant", a.tenant],
+          ["web_codes", "user_id", o],
+          ["web_sessions", "user_id", o],
+          ["tenants", "id", a.tenant],
+        ] as const) {
+          const r = await tx.query(`SELECT 1 FROM ${table} WHERE ${col} = $1`, [v]);
+          n[table] = r.rows.length;
+        }
+        return n;
+      });
+      expect(Object.entries(left).filter(([, n]) => n > 0)).toEqual([]);
+      expect(await d.status(s.deletion)).toMatchObject({ state: "completed" });
+    },
+    T,
+  );
+
+  it(
+    "logs a row ④ cannot delete past (a foreign key failure), and completes once it is gone",
+    async () => {
+      const a = await account();
+      // A table this version does not know of, pointing at the directory row.
+      await control.write(async (tx) => {
+        await tx.exec(
+          "CREATE TABLE IF NOT EXISTS unknown_child (tenant text NOT NULL REFERENCES tenants (id))",
+        );
+        await tx.query("INSERT INTO unknown_child (tenant) VALUES ($1)", [a.tenant]);
+      });
+      try {
+        const d = deletions();
+        const s = await d.start({ tenant: a.tenant }, { graceS: 0 });
+        if (s.kind === "no_tenant") throw new Error("a tenant");
+        const failed: DeletionStepFailed[] = [];
+        await d.scan(
+          () => {},
+          (_, f) => failed.push(f),
+        );
+        expect(
+          failed
+            .filter((f) => f.deletion === s.deletion)
+            .map((f) => [f.step, (f.cause as { sqlState?: unknown }).sqlState]),
+        ).toEqual([["catalog", "23503"]]);
+        expect(await rowOf(a.tenant)).toMatchObject({ state: "purging" });
+        await control.write((tx) =>
+          tx.query("DELETE FROM unknown_child WHERE tenant = $1", [a.tenant]),
+        );
+        expect(await d.carryOut(a.tenant)).toMatchObject({ deletion: s.deletion });
+      } finally {
+        await control.write((tx) => tx.exec("DROP TABLE IF EXISTS unknown_child"));
+      }
     },
     T,
   );

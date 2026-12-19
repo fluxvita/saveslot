@@ -1670,6 +1670,57 @@ describe("a user session issued by the local accounts", () => {
   );
 
   it(
+    "while its tenant is frozen by a whole tenant's deletion: no login taken or written, no session from a login or a refresh, the account not enabled; withdrawn, all as before",
+    async () => {
+      const a = await owner();
+      const p = id();
+      const signIn = async () =>
+        loginCookie(
+          await post(p, {
+            form_token: await formToken(p),
+            return_to: TO,
+            name: a.name,
+            password: PASSWORD,
+          }),
+        );
+      const cookie = await signIn();
+      expect(cookie).toBeDefined();
+      const req = request({ cookies: new Map([[LOGIN, cookie as string]]) });
+      const login = await webLogin(a.user);
+      const granted = "2026-11-19T10:00:00.000Z";
+      const freeze = (on: boolean) =>
+        db.write((tx) =>
+          tx.query(
+            on
+              ? `UPDATE tenants SET state = 'deleting', deletion = 'td_${"F".repeat(26)}',
+                   deletion_started_at = $2, deletion_due_at = $2, deletion_prior = 'active'
+                 WHERE id = $1`
+              : `UPDATE tenants SET state = 'active', deletion = NULL, deletion_started_at = NULL,
+                   deletion_due_at = NULL, deletion_prior = NULL WHERE id = $1`,
+            on ? [a.tenant, NOW] : [a.tenant],
+          ),
+        );
+      await freeze(true);
+      expect(await signIn()).toBeUndefined();
+      expect(await p.currentUser(req)).toBeUndefined();
+      expect(await sessionCode(issue(a.user, login))).toBe("account_inactive");
+      expect(await sessionCode(refresh(a.user, granted))).toBe("account_inactive");
+      expect(await sessionsOf(a.user)).toBe(0);
+      await disableLocalUser(accounts, { name: a.name });
+      await expect(enableLocalUser(accounts, { name: a.name })).rejects.toMatchObject({
+        code: "tenant_deleting",
+      });
+      await freeze(false);
+      await enableLocalUser(accounts, { name: a.name });
+      expect((await p.currentUser(req))?.user).toBe(a.user);
+      expect(await signIn()).toBeDefined();
+      expect(await issue(a.user, login)).toMatch(/^sls_/);
+      expect(await refresh(a.user, granted)).toMatch(/^sls_/);
+    },
+    T,
+  );
+
+  it(
     "from a refresh while the account is disabled: not now; enabled again, issued",
     async () => {
       const a = await owner();

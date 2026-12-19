@@ -1919,6 +1919,48 @@ describe.runIf(TEST_BACKEND === "postgres")("an import across processes", () => 
     );
 
   it(
+    "into a tenant frozen by a whole tenant's deletion: refused (tenant_deleting), no mark left, nothing imported",
+    async () => {
+      const b = await processOf();
+      const { tenant, owner } = await newTenant();
+      const tail = (await tailOf(b.pool, tenant))?.seq;
+      await controlStore.write((tx) =>
+        tx.query(
+          `UPDATE tenants SET state = 'deleting', deletion = 'td_${"F".repeat(26)}',
+             deletion_started_at = $2, deletion_due_at = $2, deletion_prior = 'active' WHERE id = $1`,
+          [tenant, NOW],
+        ),
+      );
+      try {
+        await expect(
+          importServerTenant({
+            control: b.control,
+            backend,
+            pool: b.pool,
+            discardDatabase,
+            tenant,
+            user: owner,
+            body: bodyOf(file),
+            now: "2026-11-21T10:30:00.000Z" as never,
+            holders: b.holders,
+          }),
+        ).rejects.toMatchObject({ code: "tenant_deleting" });
+        expect((await entryOf(tenant))?.importHolder).toBeUndefined();
+      } finally {
+        await controlStore.write((tx) =>
+          tx.query(
+            `UPDATE tenants SET state = 'active', deletion = NULL, deletion_started_at = NULL,
+               deletion_due_at = NULL, deletion_prior = NULL WHERE id = $1`,
+            [tenant],
+          ),
+        );
+      }
+      expect((await tailOf(b.pool, tenant))?.seq).toBe(tail);
+    },
+    T,
+  );
+
+  it(
     "while one process imports, another's use is refused (importing) and its import is busy; then it reads what was imported",
     async () => {
       const a = await processOf();
