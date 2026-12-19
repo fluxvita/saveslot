@@ -2295,7 +2295,8 @@ interface SlotDeleteResult extends CommonResult {
   slot: { slot_id: SlotId; name?: SlotName };
   /** 只在 immediate 时有：executed = 执行已完成；deferred = 已确认，稍后由到期执行完成（如删表等不到锁）。 */
   execution?: "executed" | "deferred";
-  /** 从 totals 到 local_deferred：按确认时的状态重算的预览内容，上限同预览；items_closed 是已关闭的事项。 */
+  /** 从 totals 到 local_deferred：按确认时的状态重算的预览内容，上限同预览；items_closed 是已关闭的事项。
+   *  重放的回执按重放时的状态重算它们与 states，items_closed 除外（04-contract «delete»）。 */
   totals: SlotDeletionPreviewResult["totals"];
   items_closed: SlotDeletionPreviewResult["items_closed"];
   items_closed_total: number;

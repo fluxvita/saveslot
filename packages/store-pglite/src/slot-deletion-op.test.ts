@@ -618,12 +618,25 @@ describe("the confirmation (04-contract «delete», kind slot)", () => {
       const diary = await slotId("diary");
       await note("tea");
       await note("tea");
+      const limited = await connection([diary]);
       const { binding } = await preview(diary);
       const first = await confirm(binding);
       const at = await tail();
       const again = await confirm(binding);
       expect(again).toEqual({ ...first, replayed: true, states: again.states });
       expect(await tail()).toBe(at);
+      // Not the first receipt again: worked out on the state at the replay (04-contract «delete»),
+      // the confirmation's own parts aside.
+      expect(first.scoped_connections_total).toBe(1);
+      await revokeConnection(s.store, anchor, ctx(), { id: limited.actor as never });
+      const later = await confirm(binding);
+      expect(later).toEqual({
+        ...first,
+        replayed: true,
+        scoped_connections: [],
+        scoped_connections_total: 0,
+        states: later.states,
+      });
       expect(await thrown(() => repreviewSlotDeletion(s.store, ctx(), { binding }))).toEqual({
         code: "handle_expired",
         reason: "executed",
