@@ -2,12 +2,15 @@
 // both are the same minor version (the editor does not edit across versions; elsewhere it is
 // read-only and asks for an upgrade).
 
+import pkg from "../package.json" with { type: "json" };
+
 /**
- * The fixed group's version these components ship with. Set by hand while the package is private;
- * once it joins the fixed group it follows the group's version. A test checks it against the
- * `@fluxvita/saveslot` package's minor version.
+ * The version these components ship with, from their package.json. While the package is private
+ * Changesets does not move it, so it is kept at the fixed group's version by hand; once the package
+ * joins the fixed group it moves with the group. A test checks it against the `@fluxvita/saveslot`
+ * package's minor version.
  */
-export const UI_VERSION = "0.5.0";
+export const UI_VERSION: string = pkg.version;
 
 /** `major.minor` of a version (`0.6.0`, `0.6.0-rc.1`), or undefined when it is not one. */
 function minorOf(version: string): string | undefined {

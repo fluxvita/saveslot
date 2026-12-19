@@ -1,6 +1,6 @@
 {
   "name": "@fluxvita/saveslot-ui",
-  "version": "0.0.0",
+  "version": "0.5.0",
   "private": true,
   "description": "The Artifact components shared by the web viewer and a deployer's console: they take contract data and emit events, and fetch nothing (docs/zh-CN/process/decisions/web-parts-for-host-consoles.md).",
   "license": "Apache-2.0",
