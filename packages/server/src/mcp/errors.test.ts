@@ -66,6 +66,19 @@ describe("refusals as text: what the samples do not show", () => {
     expect(x).not.toContain("note");
   });
 
+  // The kinds of block are saveslot's own codes (05 §6 `artifact_blocks`): as they are, with the
+  // tool that lists them.
+  it("a kind of block that is none: the kinds there are as they are, and artifact_blocks to list them", () => {
+    const x = text({
+      code: "invalid_argument",
+      reason: "unknown_block_type",
+      param: "block_type",
+      allowed_values: ["stats", "chart", "table"],
+    });
+    expect(x.split("\n")).toContain("Allowed: stats, chart, table");
+    expect(x).toContain("artifact_blocks without block_type lists the kinds there are.");
+  });
+
   it("two premises on one record without their indices: what to do, and no indices made up", () => {
     const x = text({
       code: "invalid_argument",

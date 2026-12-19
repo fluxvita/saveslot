@@ -10,6 +10,7 @@
 import {
   type ArtifactSpec,
   atDefaults,
+  BLOCK_TYPES,
   catalog,
   checkBindings,
   paramsFromQuery,
@@ -112,6 +113,28 @@ export const notFound = (reason: "artifact" | "revision" | "slot") =>
   new ContractError("not_found", `no such ${reason}`, { reason });
 export const invalid = (param: string, reason: "malformed" | "unknown_block_type" = "malformed") =>
   new ContractError("invalid_argument", `${param} is not accepted here`, { reason, param });
+/** A parameter the operation requires, not given (`missing`, 04-contract-types §9). */
+export const missing = (param: string) =>
+  new ContractError("invalid_argument", `${param} is required`, { reason: "missing", param });
+
+/** ASCII letters in lower case: slot names are unique without ASCII case (04-contract §3). */
+const foldAscii = (s: string): string => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+
+/** `slot` as given: absent `missing`, not a non-empty string `malformed`. */
+export function slotGiven(want: unknown): string {
+  if (want === undefined) throw missing("slot");
+  if (typeof want !== "string" || want === "") throw invalid("slot");
+  return want;
+}
+
+/**
+ * The visible slot `want` names, by its ID or by its name without ASCII case, as every operation
+ * takes a slot.
+ */
+export function slotNamed(visible: readonly VisibleSlot[], want: string): VisibleSlot | undefined {
+  const folded = foldAscii(want);
+  return visible.find((v) => v.slot === want || foldAscii(v.name) === folded);
+}
 
 export function settingOf(t: ServedTenant): ArtifactSetting {
   const s = t.artifacts;
@@ -150,7 +173,10 @@ export interface Seen {
 }
 
 export async function seen(c: ArtifactCall, s: ArtifactSetting, id: unknown): Promise<Seen> {
-  if (typeof id !== "string" || !/^ar_[0-9A-Za-z]{16}$/.test(id)) throw notFound("artifact");
+  if (id === undefined) throw missing("artifact");
+  if (typeof id !== "string") throw invalid("artifact");
+  // A string that is no Artifact's ID names none: the one answer, whatever it is.
+  if (!/^ar_[0-9A-Za-z]{16}$/.test(id)) throw notFound("artifact");
   const found = await c.tenant.store.read(async (tx) => {
     const artifact = await withAppStorage(tx, s.role, (a) => readArtifact(a, id));
     return artifact === undefined
@@ -199,7 +225,13 @@ export function artifactCatalog(params: Readonly<Record<string, unknown>>): unkn
   const type = params["block_type"];
   if (type !== undefined && typeof type !== "string") throw invalid("block_type");
   const r = catalog(type);
-  if (r === undefined) throw invalid("block_type", "unknown_block_type");
+  // The kinds there are, so that the caller picks one (04-contract-types §9 `allowed_values`).
+  if (r === undefined)
+    throw new ContractError("invalid_argument", "block_type is not a kind of block", {
+      reason: "unknown_block_type",
+      param: "block_type",
+      allowed_values: [...BLOCK_TYPES],
+    });
   return r;
 }
 
@@ -233,11 +265,9 @@ export async function artifactList(c: ArtifactCall): Promise<unknown> {
       c.principal === "connection"
         ? (await visibleSlots(tx, c.ctx.visibility)).map((v) => v.slot)
         : undefined;
-    const want = c.params["slot"];
-    if (want !== undefined) {
-      if (typeof want !== "string") throw invalid("slot");
-      const visible = await visibleSlots(tx, c.ctx.visibility);
-      const hit = visible.find((v) => v.slot === want || v.name === want);
+    if (c.params["slot"] !== undefined) {
+      const want = slotGiven(c.params["slot"]);
+      const hit = slotNamed(await visibleSlots(tx, c.ctx.visibility), want);
       // A user session may name a removed slot by ID: its Artifacts are still listed.
       const id = hit?.slot ?? (c.principal === "user" && want.startsWith("sl_") ? want : undefined);
       if (id === undefined) throw notFound("slot");

@@ -27,6 +27,9 @@ import {
   validateSpec,
 } from "@fluxvita/saveslot-artifact";
 import {
+  canonicalize,
+  JcsError,
+  type JcsValue,
   keepRead,
   type OpsContext,
   type ReadEntry,
@@ -36,6 +39,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { APP_SCHEMA, type AppTx, withAppStorage } from "../app-storage.ts";
 import { ContractError, lostConnectionOf } from "../contract-error.ts";
+import { label } from "../label.ts";
 import { ARTIFACT_BUDGET_MS, type Evaluated, evaluateQueries } from "./evaluate.ts";
 import {
   BASELINE_PURPOSE,
@@ -47,12 +51,15 @@ import {
 import {
   type ArtifactCall,
   invalid,
+  missing,
   narrowed,
   notFound,
   restoresOf,
   type Seen,
   seen,
   settingOf,
+  slotGiven,
+  slotNamed,
   summaryOf,
 } from "./reads.ts";
 import type { ArtifactSetting } from "./setting.ts";
@@ -97,24 +104,55 @@ interface RequestKey {
   readonly key: string;
   readonly hash: string;
   readonly expiresAt: string;
+  /**
+   * The key and hash computed for the same request before 0.5.2, over `JSON.stringify` and not JCS: a
+   * request recorded before the upgrade and sent again within its window still replays, and is not
+   * refused as `idempotency_key_reuse` (nor, without a key, carried out twice). The longest window
+   * is a day, so this can go in the next minor version.
+   */
+  readonly before: { readonly key: string; readonly hash: string };
 }
 
-function requestKeyOf(ctx: OpsContext, given: unknown, content: unknown): RequestKey {
-  const hash = sha256(JSON.stringify(content));
+/**
+ * The request content in its canonical form (JCS, 04-contract §14 «Normalization»), so that the
+ * same request written with its members in another order is the same request. A value JCS cannot
+ * take (a lone surrogate in a patch, say) is the parameter's that holds it, `malformed`.
+ */
+function canonical(content: Readonly<Record<string, unknown>>): string {
+  try {
+    return canonicalize(content as JcsValue);
+  } catch (e) {
+    if (!(e instanceof JcsError)) throw e;
+    const param = /^\$\.([a-z_]+)/.exec(e.message)?.[1];
+    throw invalid(param !== undefined && Object.hasOwn(content, param) ? param : "spec");
+  }
+}
+
+function requestKeyOf(
+  ctx: OpsContext,
+  params: Readonly<Record<string, unknown>>,
+  content: Readonly<Record<string, unknown>>,
+): RequestKey {
+  const text = canonical(content);
+  const hash = sha256(text);
+  const beforeHash = sha256(JSON.stringify(content));
+  // Checked as every operation's (04-contract «Idempotency»).
+  const given = label(params, "idempotency_key");
   if (given !== undefined) {
-    if (typeof given !== "string" || given.length < 1 || given.length > 128)
-      throw invalid("idempotency_key");
     // The key's hash, not the key: a record holds no text the caller wrote (02-architecture §8).
+    const key = `k:${sha256(given)}`;
     return {
-      key: `k:${sha256(given)}`,
+      key,
       hash,
       expiresAt: new Date(Date.parse(ctx.now) + ctx.idempotency_key_window).toISOString(),
+      before: { key, hash: beforeHash },
     };
   }
   return {
-    key: `r:${sha256(JSON.stringify([ctx.task, content]))}`,
+    key: `r:${sha256(canonicalize([ctx.task, text]))}`,
     hash,
     expiresAt: new Date(Date.parse(ctx.now) + ctx.idempotency_window).toISOString(),
+    before: { key: `r:${sha256(JSON.stringify([ctx.task, content]))}`, hash: beforeHash },
   };
 }
 
@@ -125,22 +163,27 @@ interface Recorded {
   readonly revisionsDeleted: number | null;
 }
 
-/** The record of `key` still in its window; a key reused with other content refused. */
+/**
+ * The record of `key` (or of the key computed before 0.5.2, `before`) still in its window; a key reused
+ * with other content refused.
+ */
 async function recordOf(a: AppTx, ctx: OpsContext, k: RequestKey): Promise<Recorded | undefined> {
   const r = await a.query<{
+    request_key: string;
     request_hash: string;
     artifact_id: string;
     rev: number | string;
     rev_token: string;
     revisions_deleted: number | string | null;
   }>(
-    `SELECT request_hash, artifact_id, rev, rev_token, revisions_deleted FROM ${S}.artifact_requests
-      WHERE caller = $1 AND request_key = $2 AND expires_at > $3`,
-    [ctx.actor, k.key, ctx.now],
+    `SELECT request_key, request_hash, artifact_id, rev, rev_token, revisions_deleted
+       FROM ${S}.artifact_requests
+      WHERE caller = $1 AND request_key IN ($2, $3) AND expires_at > $4`,
+    [ctx.actor, k.key, k.before.key, ctx.now],
   );
-  const row = r.rows[0];
+  const row = r.rows.find((x) => x.request_key === k.key) ?? r.rows[0];
   if (row === undefined) return undefined;
-  if (row.request_hash !== k.hash)
+  if (row.request_hash !== k.hash && row.request_hash !== k.before.hash)
     throw new ContractError(
       "invalid_argument",
       "the idempotency key was used for another request",
@@ -233,7 +276,7 @@ async function replayed(c: ArtifactCall, s: ArtifactSetting, r: Recorded): Promi
 function specText(c: ArtifactCall, x: WriteExtras): string {
   if (x.specText !== undefined) return x.specText;
   const spec = c.params["spec"];
-  if (spec === undefined) throw invalid("spec", "malformed");
+  if (spec === undefined) throw missing("spec");
   return JSON.stringify(spec);
 }
 
@@ -256,6 +299,7 @@ function noteOf(v: unknown): string | null {
 
 /** `base_rev`: a revision token. */
 function baseRevOf(v: unknown): string {
+  if (v === undefined) throw missing("base_rev");
   if (typeof v !== "string" || !/^[1-9][0-9]*\.[0-9]+$/.test(v)) throw invalid("base_rev");
   return v;
 }
@@ -400,22 +444,22 @@ const warningsOut = (w: readonly SpecWarning[]) =>
 
 export async function artifactCreate(c: ArtifactCall, x: WriteExtras = {}): Promise<unknown> {
   const s = settingOf(c.tenant);
+  // Its form first: a request without a slot is none a request key could name.
+  const want = slotGiven(c.params["slot"]);
   const content = {
     op: "create",
-    slot: c.params["slot"],
+    slot: want,
     spec: specText(c, x),
     note: c.params["note"] ?? null,
   };
-  const k = requestKeyOf(c.ctx, c.params["idempotency_key"], content);
+  const k = requestKeyOf(c.ctx, c.params, content);
   return onceKeyed(async () => {
     const prior = await c.tenant.store.read((tx) =>
       withAppStorage(tx, s.role, (a) => recordOf(a, c.ctx, k)),
     );
     if (prior !== undefined) return replayed(c, s, prior);
-    const want = c.params["slot"];
-    if (typeof want !== "string") throw invalid("slot");
     const slot = await c.tenant.store.read(async (tx) =>
-      (await visibleSlots(tx, c.ctx.visibility)).find((v) => v.slot === want || v.name === want),
+      slotNamed(await visibleSlots(tx, c.ctx.visibility), want),
     );
     if (slot === undefined) throw notFound("slot");
     const text = content.spec;
@@ -621,10 +665,12 @@ export async function artifactUpdate(c: ArtifactCall, x: WriteExtras = {}): Prom
   const s = settingOf(c.tenant);
   const hasSpec = c.params["spec"] !== undefined || x.specText !== undefined;
   const hasPatch = c.params["patch"] !== undefined;
-  if (hasSpec === hasPatch)
+  // Neither: the Spec is what an update gives, `missing`; both: one too many.
+  if (!hasSpec && !hasPatch) throw missing("spec");
+  if (hasSpec && hasPatch)
     throw new ContractError("invalid_argument", "give exactly one of spec and patch", {
       reason: "mutually_exclusive",
-      param: hasSpec ? "patch" : "spec",
+      param: "patch",
     });
   const base = baseRevOf(c.params["base_rev"]);
   const content = {
@@ -634,7 +680,7 @@ export async function artifactUpdate(c: ArtifactCall, x: WriteExtras = {}): Prom
     ...(hasSpec ? { spec: specText(c, x) } : { patch: c.params["patch"] }),
     note: c.params["note"] ?? null,
   };
-  const k = requestKeyOf(c.ctx, c.params["idempotency_key"], content);
+  const k = requestKeyOf(c.ctx, c.params, content);
   await displayPartOnly(c, s, base, (at) => {
     if (hasSpec) return (content as { spec: string }).spec;
     const r = applyPatch(JSON.parse(at), c.params["patch"]);
@@ -662,9 +708,10 @@ export async function artifactRestore(c: ArtifactCall): Promise<unknown> {
   const s = settingOf(c.tenant);
   const base = baseRevOf(c.params["base_rev"]);
   const to = c.params["to_rev"];
+  if (to === undefined) throw missing("to_rev");
   if (typeof to !== "number" || !Number.isSafeInteger(to) || to < 1) throw invalid("to_rev");
   const content = { op: "restore", artifact: c.params["artifact"], base_rev: base, to_rev: to };
-  const k = requestKeyOf(c.ctx, c.params["idempotency_key"], content);
+  const k = requestKeyOf(c.ctx, c.params, content);
   await displayPartOnly(c, s, base, async () => {
     const found = await seen(c, s, c.params["artifact"]).catch(() => undefined);
     if (found === undefined) return undefined;
@@ -712,7 +759,7 @@ export async function artifactDelete(c: ArtifactCall): Promise<unknown> {
     });
   const base = baseRevOf(c.params["base_rev"]);
   const content = { op: "delete", artifact: c.params["artifact"], base_rev: base };
-  const k = requestKeyOf(c.ctx, c.params["idempotency_key"], content);
+  const k = requestKeyOf(c.ctx, c.params, content);
   return onceKeyed(async () => {
     const prior = await c.tenant.store.read((tx) =>
       withAppStorage(tx, s.role, (a) => recordOf(a, c.ctx, k)),

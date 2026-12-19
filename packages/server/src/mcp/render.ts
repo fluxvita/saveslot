@@ -15,6 +15,7 @@
 
 import {
   type AffectedReason,
+  ARTIFACT_BLOCK_TYPES,
   AUTO_APPLY_CLASSES,
   CHANGE_CLASSES,
   DECISIONS as CONTRACT_DECISIONS,
@@ -4414,7 +4415,8 @@ function pathOf(x: unknown): Part[] {
 /**
  * Allowed values that are the service's own codes (04-contract-types §9 `allowed_values`): field
  * types, a rule's time dependencies, an item's decisions, the kinds of source, the ways a lookup
- * groups. An enum field's values are the user's, inside the boundary unless they are one of these.
+ * groups, the kinds of block. An enum field's values are the user's, inside the boundary unless
+ * they are one of these.
  */
 const ALLOWED_CODES: ReadonlySet<string> = new Set<string>([
   ...CONTRACT_FIELD_TYPES,
@@ -4422,6 +4424,7 @@ const ALLOWED_CODES: ReadonlySet<string> = new Set<string>([
   ...CONTRACT_DECISIONS,
   ...SOURCE_KINDS,
   ...LOOKUP_GROUP_BY,
+  ...ARTIFACT_BLOCK_TYPES,
 ]);
 
 /** The scopes a connection can have (04-contract-types `Scope`): the service's own codes. */
@@ -4530,6 +4533,11 @@ const DETAILS_SHOWN = 20;
 
 /** What to do about an `invalid_argument`, by its reason, where the reason alone does not say. */
 const REASON_NEXT: ReadonlyMap<string, () => Part[]> = new Map([
+  // 05 §6 `artifact_blocks`: without block_type it lists every kind, with its shape.
+  [
+    "unknown_block_type",
+    () => t`Not a kind of block: artifact_blocks without block_type lists the kinds there are.`,
+  ],
   [
     "insert_with_entity_key",
     () =>
