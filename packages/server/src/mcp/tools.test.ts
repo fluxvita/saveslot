@@ -1323,6 +1323,14 @@ group(
       });
     });
 
+    it("source_find: a moment refused without slot comes with one that has an offset (05 §6)", () => {
+      const find = tool("source_find");
+      for (const param of ["from", "to"])
+        expect(
+          withExample({ code: "invalid_argument", reason: "malformed", param }, find)["example"],
+        ).toEqual({ from: "2026-11-03T00:00:00+08:00", to: "2026-11-04T00:00:00+08:00" });
+    });
+
     it("an example the service gives is kept; no other refusal gets one", () => {
       const q = tool("record_read");
       const own = { code: "invalid_argument", reason: "malformed", param: "x", example: { a: 1 } };

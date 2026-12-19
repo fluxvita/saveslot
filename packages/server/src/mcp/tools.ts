@@ -640,7 +640,13 @@ export const TOOLS: readonly Tool[] = [
       params: { ...args, mode: args["q"] !== undefined ? "search" : "list" },
     }),
     annotations: read,
-    examples: [{}, { slot: "ledger", kind: "user_message", limit: 5 }, { q: "lunch" }],
+    examples: [
+      {},
+      { slot: "ledger", kind: "user_message", limit: 5 },
+      { q: "lunch" },
+      // Without `slot`, a moment needs its offset: the refusal of one without it shows this (05 §6).
+      { from: "2026-11-03T00:00:00+08:00", to: "2026-11-04T00:00:00+08:00" },
+    ],
   },
   {
     name: "source_get",
