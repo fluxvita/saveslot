@@ -221,7 +221,7 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
 - **不用模板时**：`saveslot slot create <名字> --file schema.json`，文件可以是让 Agent 起草后保存的；也可以给某个 Agent 勾选 `saveslot.schema`，让它经 `slot_create` 直接建 slot。
 - 官方 schema 第一版只在编译后的定义里留位、不实现（data-model「官方 schema 与用户 schema」；细则见 open-questions「官方 schema 的细则」）；实现之后，模板改为官方 schema 的 `extends` 形式，已用旧模板建的 slot 不受影响。除这三份之外的新模板（健康、营养等）在结构定下之后再写。
 
-**三份模板的内容。** 单位取自单位词表，精度不写、用默认值（货币按 ISO 4217 的最小单位位数，其余 6 位，舍入 `half_up`，见 data-model「字段类型、同值与单位」）。`slot` 与 `timezone` 由命令行的值替换。评测的夹具（[`10-evals.md`](10-evals.md)「公共夹具」）用的就是这三份。
+**三份模板的内容。** 单位取自单位词表，精度不写、用默认值（货币按 ISO 4217 的最小单位位数，其余 6 位，舍入 `half_up`，见 data-model「字段类型、同值与单位」）。`slot` 与 `timezone` 由命令行的值替换。每张表、每个字段都带中英两种展示名（`label`，03-data-model/07「展示名」），用模板建的 slot 在查看器里一开始就按它显示；用模板建的 slot，第一条 `schema.compiled` 就是 `v` = 5（09-event-format §5.5），之前已建的 slot 照旧，不自动补。评测的夹具（[`10-evals.md`](10-evals.md)「公共夹具」）用的就是这三份。
 
 `running`（跑步记录）：
 
@@ -230,29 +230,29 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
   "slot": "health", "base_version": null, "timezone": "Asia/Shanghai",
   "tables": [
     {
-      "name": "runs", "kind": "base", "description": "每次跑步一行",
+      "name": "runs", "kind": "base", "description": "每次跑步一行", "label": { "zh-CN": "跑步记录", "en": "Runs" },
       "time": { "type": "event", "field": "date" },
       "fields": [
-        { "name": "date", "type": "date", "required": true, "description": "跑步当天（slot 时区的自然日）" },
-        { "name": "distance", "type": "quantity", "unit": "km", "required": true, "min": 0, "description": "距离" },
-        { "name": "duration", "type": "quantity", "unit": "min", "min": 0, "description": "用时" },
-        { "name": "feeling", "type": "text", "description": "跑后感受，用户原话" }
+        { "name": "date", "type": "date", "required": true, "description": "跑步当天（slot 时区的自然日）", "label": { "zh-CN": "日期", "en": "Date" } },
+        { "name": "distance", "type": "quantity", "unit": "km", "required": true, "min": 0, "description": "距离", "label": { "zh-CN": "距离", "en": "Distance" } },
+        { "name": "duration", "type": "quantity", "unit": "min", "min": 0, "description": "用时", "label": { "zh-CN": "用时", "en": "Duration" } },
+        { "name": "feeling", "type": "text", "description": "跑后感受，用户原话", "label": { "zh-CN": "感受", "en": "Feeling" } }
       ],
       "duplicate_keys": [["date", "distance"]]
     },
     {
-      "name": "weekly_mileage", "kind": "derived", "description": "每周跑量与记录覆盖，周一起算。某一周没有行表示那一周没有任何跑步记录",
+      "name": "weekly_mileage", "kind": "derived", "description": "每周跑量与记录覆盖，周一起算。某一周没有行表示那一周没有任何跑步记录", "label": { "zh-CN": "每周跑量", "en": "Weekly mileage" },
       "rule": {
         "sql": "SELECT date_trunc('week', date::timestamp)::date AS week_start, sum(distance) AS total_distance, count(*) AS run_count, count(DISTINCT date) AS days_recorded, min(date) AS first_date, max(date) AS last_date FROM runs GROUP BY 1",
         "time_dependency": "bucketed"
       },
       "fields": [
-        { "name": "week_start", "description": "该周周一" },
-        { "name": "total_distance", "description": "该周总距离（km）；只含已记录的跑步" },
-        { "name": "run_count", "description": "该周跑步次数" },
-        { "name": "days_recorded", "description": "该周有跑步记录的天数（一周 7 天；不是每天都该跑，少于 7 不代表漏记）" },
-        { "name": "first_date", "description": "该周第一条记录的日期" },
-        { "name": "last_date", "description": "该周最后一条记录的日期" }
+        { "name": "week_start", "description": "该周周一", "label": { "zh-CN": "周起始", "en": "Week of" } },
+        { "name": "total_distance", "description": "该周总距离（km）；只含已记录的跑步", "label": { "zh-CN": "总距离", "en": "Total distance" } },
+        { "name": "run_count", "description": "该周跑步次数", "label": { "zh-CN": "跑步次数", "en": "Run count" } },
+        { "name": "days_recorded", "description": "该周有跑步记录的天数（一周 7 天；不是每天都该跑，少于 7 不代表漏记）", "label": { "zh-CN": "记录天数", "en": "Days recorded" } },
+        { "name": "first_date", "description": "该周第一条记录的日期", "label": { "zh-CN": "首次记录", "en": "First run" } },
+        { "name": "last_date", "description": "该周最后一条记录的日期", "label": { "zh-CN": "末次记录", "en": "Last run" } }
       ]
     }
   ]
@@ -266,28 +266,28 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
   "slot": "ledger", "base_version": null, "timezone": "Asia/Shanghai",
   "tables": [
     {
-      "name": "expenses", "kind": "base", "description": "每笔支出一行",
+      "name": "expenses", "kind": "base", "description": "每笔支出一行", "label": { "zh-CN": "支出", "en": "Expenses" },
       "time": { "type": "event", "field": "date" },
       "fields": [
-        { "name": "date", "type": "date", "required": true, "description": "支出当天（slot 时区的自然日）" },
-        { "name": "category", "type": "text", "required": true, "description": "类别，如餐饮、交通" },
-        { "name": "amount", "type": "quantity", "unit": "CNY", "required": true, "min": 0, "description": "金额" },
-        { "name": "note", "type": "text", "description": "备注" }
+        { "name": "date", "type": "date", "required": true, "description": "支出当天（slot 时区的自然日）", "label": { "zh-CN": "日期", "en": "Date" } },
+        { "name": "category", "type": "text", "required": true, "description": "类别，如餐饮、交通", "label": { "zh-CN": "类别", "en": "Category" } },
+        { "name": "amount", "type": "quantity", "unit": "CNY", "required": true, "min": 0, "description": "金额", "label": { "zh-CN": "金额", "en": "Amount" } },
+        { "name": "note", "type": "text", "description": "备注", "label": { "zh-CN": "备注", "en": "Note" } }
       ],
       "duplicate_keys": [["date", "category", "amount"]]
     },
     {
-      "name": "monthly_total", "kind": "derived", "description": "每月支出合计与记录覆盖。某个月没有行表示那个月没有任何支出记录",
+      "name": "monthly_total", "kind": "derived", "description": "每月支出合计与记录覆盖。某个月没有行表示那个月没有任何支出记录", "label": { "zh-CN": "月度支出", "en": "Monthly spending" },
       "rule": {
         "sql": "SELECT date_trunc('month', date::timestamp)::date AS month, sum(amount) AS total, count(DISTINCT date) AS days_recorded, min(date) AS first_date, max(date) AS last_date FROM expenses GROUP BY 1",
         "time_dependency": "bucketed"
       },
       "fields": [
-        { "name": "month", "description": "该月第一天" },
-        { "name": "total", "description": "该月支出合计（CNY）；只含已记录的支出" },
-        { "name": "days_recorded", "description": "该月有支出记录的天数（不是每天都有支出，少于当月天数不代表漏记）" },
-        { "name": "first_date", "description": "该月第一条记录的日期" },
-        { "name": "last_date", "description": "该月最后一条记录的日期" }
+        { "name": "month", "description": "该月第一天", "label": { "zh-CN": "月份", "en": "Month" } },
+        { "name": "total", "description": "该月支出合计（CNY）；只含已记录的支出", "label": { "zh-CN": "合计", "en": "Total" } },
+        { "name": "days_recorded", "description": "该月有支出记录的天数（不是每天都有支出，少于当月天数不代表漏记）", "label": { "zh-CN": "记录天数", "en": "Days recorded" } },
+        { "name": "first_date", "description": "该月第一条记录的日期", "label": { "zh-CN": "首笔日期", "en": "First expense" } },
+        { "name": "last_date", "description": "该月最后一条记录的日期", "label": { "zh-CN": "末笔日期", "en": "Last expense" } }
       ]
     }
   ]
@@ -301,12 +301,12 @@ $ saveslot reads --connection "MacBook · Claude Code" --since 10m
   "slot": "plan", "base_version": null, "timezone": "Asia/Shanghai",
   "tables": [
     {
-      "name": "budgets", "kind": "base", "description": "各类别的月度预算",
+      "name": "budgets", "kind": "base", "description": "各类别的月度预算", "label": { "zh-CN": "预算", "en": "Budgets" },
       "time": { "type": "state", "granularity": "date" },
       "entity_key": ["category"],
       "fields": [
-        { "name": "category", "type": "text", "required": true, "description": "预算类别" },
-        { "name": "amount", "type": "quantity", "unit": "CNY", "required": true, "min": 0, "description": "月度预算金额" }
+        { "name": "category", "type": "text", "required": true, "description": "预算类别", "label": { "zh-CN": "类别", "en": "Category" } },
+        { "name": "amount", "type": "quantity", "unit": "CNY", "required": true, "min": 0, "description": "月度预算金额", "label": { "zh-CN": "预算金额", "en": "Budget" } }
       ]
     }
   ]
@@ -605,7 +605,7 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 | 命令 | 契约操作 | 关键参数 | 输出要点 | 出现于 |
 |---|---|---|---|---|
 | `saveslot slot list` | `catalog`（`level: list`） | — | slot（有说明时接着写它的说明；有提示时另起一行写常见取值、最近一条与行数量级，同 MCP `slot_list`）→ 表名、一句话说明、派生表标"只读" | P1 |
-| `saveslot slot describe <slot> [表…]` | `catalog`（`level: table`） | `--tables` | 字段、类型、单位、说明、规则原文、数据概况（同 MCP `slot_describe` 的文本） | P1 |
+| `saveslot slot describe <slot> [表…]` | `catalog`（`level: table`） | `--tables` | 字段、类型、单位、说明、别名与展示名、规则原文、数据概况（同 MCP `slot_describe` 的文本）；`--json` 给契约结果，含展示名。CLI 其余输出里表格的列头照旧用名字、不用展示名：CLI 的文本就是 MCP 的文本，Agent 照它写下一条命令 | P1 |
 | `saveslot slot remove <slot 名或 sl_…>` | `slots.remove` | `--yes` | 移除的 slot 名与 ID；名字之后可以重用。先在全部 slot 里按 ID 精确匹配，没有才按名字；把名字解析成 `slot_id` 后在确认屏上显示，再按 `slot_id` 发（名字可以重用，按名字发的重试可能删掉同名新建的 slot）。没有终端可问、又没给 `--yes` 时不执行。有记录的 slot 拒绝（`slot_not_empty`）；整个 slot 的删除提供之后，提示改用 `saveslot slot delete`（这一版尚未提供，07-scope-v1 §7）。有引用这个 slot 的 Artifact 时，确认屏与结果列出它们（它们保留，健康状态变为 `source_removed`） | P1 |
 | `saveslot slot delete <slot 名或 sl_…>` | `deletion_preview`（`kind: slot`）→ 人确认 → `delete` | `--now`（不留宽限期，`immediate`）、`--preview`（只预览，输出预览与 `dc_…`，不提问） | 预览全文、确认提示、删除回执（撤回期限与方法）。名字的解析同 `slot remove`，解析出的 `slot_id` 显示在确认屏上，请求按 `slot_id` 发。见 5.3 | P3 |
 | `saveslot slot templates` | 无（列 CLI 自带的模板） | — | 模板名、包含的表 | P1 |

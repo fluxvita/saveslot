@@ -221,7 +221,7 @@ Key points of each step:
 - **When not using a template**: `saveslot slot create <name> --file schema.json`, where the file can be one saved after having an Agent draft it; or give an Agent `saveslot.schema` and let it create the slot directly through `slot_create`.
 - The official schema is in the first version only a reserved place in the compiled definition and is not implemented (the data model, "The official schema and user schemas"; the details are in the open questions, "Details of the official schema"); once it is implemented, the templates change to the `extends` form of the official schema, and slots already created from the old templates are not affected. New templates beyond these three (health, nutrition and so on) are written after the structure is settled.
 
-**The content of the three templates.** Units are taken from the unit vocabulary, precision is not written and the default is used (for currencies the number of digits of the ISO 4217 minor unit, for the rest 6 digits, rounding `half_up`, see the data model, "Field types, same value and units"). `slot` and `timezone` are replaced by the command-line values. The evals' fixtures ([`10-evals.md`](10-evals.md), "Shared fixtures") use exactly these three.
+**The content of the three templates.** Units are taken from the unit vocabulary, precision is not written and the default is used (for currencies the number of digits of the ISO 4217 minor unit, for the rest 6 digits, rounding `half_up`, see the data model, "Field types, same value and units"). `slot` and `timezone` are replaced by the command-line values. Each table and field carries a display name in Chinese and English (`label`, 03-data-model/07 "Display names"), so a slot made from a template is shown in the viewer by them from the start; a slot made from one has a first `schema.compiled` at `v` = 5 (09-event-format §5.5), and slots made before keep theirs as they were. The evals' fixtures ([`10-evals.md`](10-evals.md), "Shared fixtures") use exactly these three.
 
 `running` (running records):
 
@@ -230,29 +230,29 @@ Key points of each step:
   "slot": "health", "base_version": null, "timezone": "Asia/Shanghai",
   "tables": [
     {
-      "name": "runs", "kind": "base", "description": "One row per run",
+      "name": "runs", "kind": "base", "description": "One row per run", "label": { "zh-CN": "跑步记录", "en": "Runs" },
       "time": { "type": "event", "field": "date" },
       "fields": [
-        { "name": "date", "type": "date", "required": true, "description": "The day of the run (a calendar day in the slot's time zone)" },
-        { "name": "distance", "type": "quantity", "unit": "km", "required": true, "min": 0, "description": "Distance" },
-        { "name": "duration", "type": "quantity", "unit": "min", "min": 0, "description": "Duration" },
-        { "name": "feeling", "type": "text", "description": "How it felt after the run, in the user's own words" }
+        { "name": "date", "type": "date", "required": true, "description": "The day of the run (a calendar day in the slot's time zone)", "label": { "zh-CN": "日期", "en": "Date" } },
+        { "name": "distance", "type": "quantity", "unit": "km", "required": true, "min": 0, "description": "Distance", "label": { "zh-CN": "距离", "en": "Distance" } },
+        { "name": "duration", "type": "quantity", "unit": "min", "min": 0, "description": "Duration", "label": { "zh-CN": "用时", "en": "Duration" } },
+        { "name": "feeling", "type": "text", "description": "How it felt after the run, in the user's own words", "label": { "zh-CN": "感受", "en": "Feeling" } }
       ],
       "duplicate_keys": [["date", "distance"]]
     },
     {
-      "name": "weekly_mileage", "kind": "derived", "description": "Weekly mileage and record coverage, weeks starting on Monday. A week with no row means that week has no run records at all",
+      "name": "weekly_mileage", "kind": "derived", "description": "Weekly mileage and record coverage, weeks starting on Monday. A week with no row means that week has no run records at all", "label": { "zh-CN": "每周跑量", "en": "Weekly mileage" },
       "rule": {
         "sql": "SELECT date_trunc('week', date::timestamp)::date AS week_start, sum(distance) AS total_distance, count(*) AS run_count, count(DISTINCT date) AS days_recorded, min(date) AS first_date, max(date) AS last_date FROM runs GROUP BY 1",
         "time_dependency": "bucketed"
       },
       "fields": [
-        { "name": "week_start", "description": "The Monday of that week" },
-        { "name": "total_distance", "description": "Total distance of that week (km); only runs that were recorded" },
-        { "name": "run_count", "description": "Number of runs in that week" },
-        { "name": "days_recorded", "description": "Days in that week with a run record (a week has 7 days; not every day is meant to have a run, so fewer than 7 does not mean a missed record)" },
-        { "name": "first_date", "description": "Date of the first record in that week" },
-        { "name": "last_date", "description": "Date of the last record in that week" }
+        { "name": "week_start", "description": "The Monday of that week", "label": { "zh-CN": "周起始", "en": "Week of" } },
+        { "name": "total_distance", "description": "Total distance of that week (km); only runs that were recorded", "label": { "zh-CN": "总距离", "en": "Total distance" } },
+        { "name": "run_count", "description": "Number of runs in that week", "label": { "zh-CN": "跑步次数", "en": "Run count" } },
+        { "name": "days_recorded", "description": "Days in that week with a run record (a week has 7 days; not every day is meant to have a run, so fewer than 7 does not mean a missed record)", "label": { "zh-CN": "记录天数", "en": "Days recorded" } },
+        { "name": "first_date", "description": "Date of the first record in that week", "label": { "zh-CN": "首次记录", "en": "First run" } },
+        { "name": "last_date", "description": "Date of the last record in that week", "label": { "zh-CN": "末次记录", "en": "Last run" } }
       ]
     }
   ]
@@ -266,28 +266,28 @@ Key points of each step:
   "slot": "ledger", "base_version": null, "timezone": "Asia/Shanghai",
   "tables": [
     {
-      "name": "expenses", "kind": "base", "description": "One row per expense",
+      "name": "expenses", "kind": "base", "description": "One row per expense", "label": { "zh-CN": "支出", "en": "Expenses" },
       "time": { "type": "event", "field": "date" },
       "fields": [
-        { "name": "date", "type": "date", "required": true, "description": "The day of the expense (a calendar day in the slot's time zone)" },
-        { "name": "category", "type": "text", "required": true, "description": "Category, such as dining or transport" },
-        { "name": "amount", "type": "quantity", "unit": "CNY", "required": true, "min": 0, "description": "Amount" },
-        { "name": "note", "type": "text", "description": "Note" }
+        { "name": "date", "type": "date", "required": true, "description": "The day of the expense (a calendar day in the slot's time zone)", "label": { "zh-CN": "日期", "en": "Date" } },
+        { "name": "category", "type": "text", "required": true, "description": "Category, such as dining or transport", "label": { "zh-CN": "类别", "en": "Category" } },
+        { "name": "amount", "type": "quantity", "unit": "CNY", "required": true, "min": 0, "description": "Amount", "label": { "zh-CN": "金额", "en": "Amount" } },
+        { "name": "note", "type": "text", "description": "Note", "label": { "zh-CN": "备注", "en": "Note" } }
       ],
       "duplicate_keys": [["date", "category", "amount"]]
     },
     {
-      "name": "monthly_total", "kind": "derived", "description": "Monthly spending total and record coverage. A month with no row means that month has no expense records at all",
+      "name": "monthly_total", "kind": "derived", "description": "Monthly spending total and record coverage. A month with no row means that month has no expense records at all", "label": { "zh-CN": "月度支出", "en": "Monthly spending" },
       "rule": {
         "sql": "SELECT date_trunc('month', date::timestamp)::date AS month, sum(amount) AS total, count(DISTINCT date) AS days_recorded, min(date) AS first_date, max(date) AS last_date FROM expenses GROUP BY 1",
         "time_dependency": "bucketed"
       },
       "fields": [
-        { "name": "month", "description": "The first day of that month" },
-        { "name": "total", "description": "Spending total of that month (CNY); only expenses that were recorded" },
-        { "name": "days_recorded", "description": "Days in that month with an expense record (not every day has an expense, so fewer than the days of the month does not mean a missed record)" },
-        { "name": "first_date", "description": "Date of the first record in that month" },
-        { "name": "last_date", "description": "Date of the last record in that month" }
+        { "name": "month", "description": "The first day of that month", "label": { "zh-CN": "月份", "en": "Month" } },
+        { "name": "total", "description": "Spending total of that month (CNY); only expenses that were recorded", "label": { "zh-CN": "合计", "en": "Total" } },
+        { "name": "days_recorded", "description": "Days in that month with an expense record (not every day has an expense, so fewer than the days of the month does not mean a missed record)", "label": { "zh-CN": "记录天数", "en": "Days recorded" } },
+        { "name": "first_date", "description": "Date of the first record in that month", "label": { "zh-CN": "首笔日期", "en": "First expense" } },
+        { "name": "last_date", "description": "Date of the last record in that month", "label": { "zh-CN": "末笔日期", "en": "Last expense" } }
       ]
     }
   ]
@@ -301,12 +301,12 @@ Key points of each step:
   "slot": "plan", "base_version": null, "timezone": "Asia/Shanghai",
   "tables": [
     {
-      "name": "budgets", "kind": "base", "description": "Monthly budget per category",
+      "name": "budgets", "kind": "base", "description": "Monthly budget per category", "label": { "zh-CN": "预算", "en": "Budgets" },
       "time": { "type": "state", "granularity": "date" },
       "entity_key": ["category"],
       "fields": [
-        { "name": "category", "type": "text", "required": true, "description": "Budget category" },
-        { "name": "amount", "type": "quantity", "unit": "CNY", "required": true, "min": 0, "description": "Monthly budget amount" }
+        { "name": "category", "type": "text", "required": true, "description": "Budget category", "label": { "zh-CN": "类别", "en": "Category" } },
+        { "name": "amount", "type": "quantity", "unit": "CNY", "required": true, "min": 0, "description": "Monthly budget amount", "label": { "zh-CN": "预算金额", "en": "Budget" } }
       ]
     }
   ]
@@ -605,7 +605,7 @@ When a required variable is missing or its value is malformed, the command does 
 | Command | Contract operation | Key parameters | Output highlights | Appears in |
 |---|---|---|---|---|
 | `saveslot slot list` | `catalog` (`level: list`) | — | slot (followed by its description when it has one; when it has hints, a new line with the common values, the latest record and the order of magnitude of rows, as MCP `slot_list`) → table names, a one-line description, derived tables marked "read-only" | P1 |
-| `saveslot slot describe <slot> [table…]` | `catalog` (`level: table`) | `--tables` | Fields, types, units, descriptions, the original text of rules, the data profile (the same text as MCP `slot_describe`) | P1 |
+| `saveslot slot describe <slot> [table…]` | `catalog` (`level: table`) | `--tables` | Fields, types, units, descriptions, aliases and display names, the original text of rules, the data profile (the same text as MCP `slot_describe`); `--json` gives the contract's result, display names included. A table's columns in the CLI's other outputs keep their names as headers, not display names: the CLI's text is MCP's, and an Agent writes its next command from it | P1 |
 | `saveslot slot remove <slot name or sl_…>` | `slots.remove` | `--yes` | The removed slot's name and ID; the name can be reused afterwards. It first matches the ID exactly among all slots and matches by name only when there is none; the name is resolved to a `slot_id`, shown on the confirmation screen, and then sent by `slot_id` (names can be reused, and a retry sent by name might delete a new slot created under the same name). With no terminal to ask on and no `--yes` it is not run. A slot with records is refused (`slot_not_empty`); once whole-slot deletion is provided, with a hint to use `saveslot slot delete` (not provided yet in this version, 07-scope-v1 §7). When Artifacts reference this slot, the confirmation screen and the result list them (they are kept, and their health state becomes `source_removed`) | P1 |
 | `saveslot slot delete <slot name or sl_…>` | `deletion_preview` (`kind: slot`) → person confirms → `delete` | `--now` (no grace period, `immediate`), `--preview` (preview only: prints the preview and the `dc_…`, asks nothing) | The full preview, the confirmation prompt, the deletion receipt (cancellation deadline and how). The name is resolved as in `slot remove`; the resolved `slot_id` is shown on the confirmation screen and the request is sent by `slot_id`. See 5.3 | P3 |
 | `saveslot slot templates` | None (lists the templates bundled with the CLI) | — | Template names and the tables they contain | P1 |

@@ -264,7 +264,7 @@ quality:
 
 ### 3.1 `health`（跑步）
 
-模板的完整 schema 文档见 [`06-cli.md`](06-cli.md) 3.1，`health`、`ledger`、`plan` 三套夹具用的就是 CLI 自带的那三份；`project` 的 schema 直接写在夹具里。
+模板的完整 schema 文档见 [`06-cli.md`](06-cli.md) 3.1，`health`、`ledger`、`plan` 三套夹具用的就是 CLI 自带的那三份，连同展示名（`label`），所以它们的 slot 与用户建的一样带着展示名；`project` 的 schema 直接写在夹具里。
 
 模板 `running`：基础表 `runs`（`date` 必填、`distance` 必填 km、`duration` min、`feeling`；`duplicate_keys: [date, distance]`），派生表 `weekly_mileage`（`week_start`、`total_distance`、`run_count`，以及覆盖列 `days_recorded`、`first_date`、`last_date`；周一起算）。时区 `Asia/Shanghai`，时钟 2026-11-10（周二）09:00。
 
