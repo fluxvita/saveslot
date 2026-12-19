@@ -171,6 +171,17 @@ describe("warnings and notices (06 §6.1)", () => {
     );
   });
 
+  it("a moment of record time read in the slot's zone: the instant taken, when given", () => {
+    const text = (w: Warning) => render(warningsAndNotices({ warnings: [w] }), plain);
+    const w = { code: "timezone_assumed", param: "as_of", timezone: "Asia/Shanghai" } as Warning;
+    expect(text(w)).toBe(
+      `${TEXTS.warning}: as_of: a moment without a time zone was taken in Asia/Shanghai`,
+    );
+    expect(text({ ...w, to: "2026-11-03T13:05:00.000Z" } as Warning)).toBe(
+      `${TEXTS.warning}: as_of: a moment without a time zone was taken in Asia/Shanghai: 2026-11-03T13:05:00.000Z`,
+    );
+  });
+
   it("a notice ends with the CLI command that shows more", () => {
     const text = (n: Notice) => render(warningsAndNotices({ notices: [n] }), plain);
     expect(text(NOTICES.pending_items)).toBe(

@@ -205,4 +205,15 @@ describe("notices (05 §4.3)", () => {
       ]);
     }
   });
+  it("a moment of record time read in the slot's zone: the instant taken, when given", () => {
+    const s = sample(READS, "history-timeline-state");
+    s.result["warnings"] = [
+      { code: "timezone_assumed", param: "as_of", timezone: "Asia/Shanghai", to: INJECTED },
+    ];
+    const x = text(s);
+    held(x);
+    expect(plain(x)).toContain(
+      `Note (timezone_assumed): as_of: a moment without a time zone was taken in Asia/Shanghai: ${INJECTED}`,
+    );
+  });
 });

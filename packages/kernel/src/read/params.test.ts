@@ -104,7 +104,14 @@ describe("recordMoment: a moment of record time without an offset, in the slot's
   it("read in the zone and said; with an offset or Z, as written and not said", () => {
     expect(read("2026-11-03T21:05:00")).toEqual({
       at: "2026-11-03T13:05:00.000Z",
-      warnings: [{ code: "timezone_assumed", param: "as_of", timezone: "Asia/Shanghai" }],
+      warnings: [
+        {
+          code: "timezone_assumed",
+          param: "as_of",
+          timezone: "Asia/Shanghai",
+          to: "2026-11-03T13:05:00.000Z",
+        },
+      ],
     });
     expect(read("2026-11-03T21:05:00+08:00")).toEqual({
       at: "2026-11-03T13:05:00.000Z",
@@ -117,7 +124,12 @@ describe("recordMoment: a moment of record time without an offset, in the slot's
     expect(read("2026-03-29T02:30:00", "Europe/Paris")).toEqual({
       at: "2026-03-29T01:30:00.000Z",
       warnings: [
-        { code: "timezone_assumed", param: "as_of", timezone: "Europe/Paris" },
+        {
+          code: "timezone_assumed",
+          param: "as_of",
+          timezone: "Europe/Paris",
+          to: "2026-03-29T01:30:00.000Z",
+        },
         {
           code: "local_time_shifted",
           param: "as_of",

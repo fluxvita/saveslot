@@ -626,7 +626,8 @@ export async function sourcesInTx(
       ...(total !== undefined ? { total } : {}),
       sources,
       ...(next !== undefined ? { next_position: next } : {}),
-      ...(warnings.length > 0 ? { warnings } : {}),
+      // Said on the first page, as `changes` says it: a later page reads the same `from` / `to`.
+      ...(position === undefined && warnings.length > 0 ? { warnings } : {}),
     },
     entry: entryOf({ pos: upTo, ...(slot !== undefined ? { slot: slot.slot } : {}) }),
   };

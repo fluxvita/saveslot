@@ -197,7 +197,7 @@ function intervalOnly(
 /**
  * A moment of record time at `param` (`history`'s `as_of`, `since` and `until`; `sources`' `from`
  * and `to`): written without an offset, it is read in `zone`, the slot's, as writes read one
- * (`timezone_assumed`; a time the zone's clock skips or reads twice is said as `local_time_shifted`
+ * (`timezone_assumed`, with `to` the instant taken; a time the zone's clock skips or reads twice is said as `local_time_shifted`
  * / `local_time_ambiguous`). A date alone, or a zone in brackets, is `malformed`.
  */
 export function recordMoment(
@@ -209,7 +209,7 @@ export function recordMoment(
   const p = typeof v === "string" ? parseDateTime(v, zone, false) : undefined;
   if (p === undefined || !p.ok) throw invalid("malformed", param);
   if (p.assumed) {
-    warnings.push({ code: "timezone_assumed", param, timezone: zone });
+    warnings.push({ code: "timezone_assumed", param, timezone: zone, to: instantText(p.epochMs) });
     if (p.local !== "exact") {
       const code = p.local === "gap" ? "local_time_shifted" : "local_time_ambiguous";
       warnings.push({ code, param, from: v as string, to: instantText(p.epochMs) });

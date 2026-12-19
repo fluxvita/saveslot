@@ -640,7 +640,7 @@ function warningDetail(w: R): Part[] | undefined {
         : w["param"] !== undefined
           ? t`${untrusted(String(w["param"]))}: `
           : [];
-    return t`${where}a moment without a time zone was taken in ${untrusted(String(w["timezone"] ?? ""))}`;
+    return t`${where}a moment without a time zone was taken in ${untrusted(String(w["timezone"] ?? ""))}${w["to"] !== undefined ? t`: ${untrusted(String(w["to"]))}` : []}`;
   }
   // A local time its zone skips or shows twice (04-contract-types §1.3): the caller's
   // text and what it was taken as, both inside the boundary.
