@@ -32,7 +32,15 @@ import { intervalOf } from "./interval.ts";
 import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
 import { declaringOps } from "./premise-entries.ts";
 import { cmpKeys, type KeySpec, rangeOf } from "./rows.ts";
-import { decode, INSTANT_TEXT, logPosition, physical, restoreCount, selectOf } from "./select.ts";
+import {
+  decode,
+  INSTANT_TEXT,
+  logPosition,
+  physical,
+  reachOf,
+  restoreCount,
+  selectOf,
+} from "./select.ts";
 import {
   type Actor,
   invalid,
@@ -190,6 +198,7 @@ export async function timelineInTx(
     restoreCount: restore,
     range: rangeOf(input.visibility),
     latest,
+    reach: reachOf(input.visibility, [target.named.slot.slot]),
   });
   const upTo = position?.seq ?? latest;
   const events = (await baseEvents(tx, t.id, target.id)).filter((e) => e.op <= upTo);

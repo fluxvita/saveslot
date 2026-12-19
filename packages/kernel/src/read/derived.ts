@@ -65,6 +65,7 @@ import {
   logPosition,
   Params,
   physical,
+  reachOf,
   readTableFlags,
   restoreCount,
 } from "./select.ts";
@@ -290,6 +291,7 @@ export async function queryDerived(
     restoreCount: restore,
     range: rangeOf(input.visibility),
     latest,
+    reach: reachOf(input.visibility, [named.slot.slot]),
   });
   const atRead = computedAtRead(t);
   const bases = named.slot.compiled.tables.filter(
