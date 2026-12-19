@@ -336,6 +336,63 @@ describe("saveslot server user add and list", () => {
   );
 });
 
+describe("saveslot server tenant delete: preview, start, status and withdrawal", () => {
+  it(
+    "a preview starts nothing; a start freezes the tenant (no sign-in, no enable) and gives its number; status; withdrawn, as before",
+    async () => {
+      const d = await deployment();
+      expect(
+        (await d.run(["user", "add", "blair", "--password-file", passwordFile(FIRST)])).code,
+      ).toBe(0);
+      const s = await serve(d);
+      try {
+        expect((await login(s, "blair", FIRST)).cookie).toBeDefined();
+        const preview = await d.run(["tenant", "delete", "--user", "blair", "--preview"]);
+        expect(preview.code).toBe(0);
+        expect(preview.out).toContain("tn_");
+        expect((await login(s, "blair", FIRST)).cookie).toBeDefined();
+
+        // No terminal and no --yes: nothing started.
+        const asked = await d.run(["tenant", "delete", "--user", "blair", "--grace", "3600"]);
+        expect(asked.code).toBe(8);
+        const started = await d.run([
+          "tenant",
+          "delete",
+          "--user",
+          "blair",
+          "--grace",
+          "3600",
+          "--yes",
+        ]);
+        expect(started.code).toBe(0);
+        const deletion = /Started deletion (td_\w+)/.exec(started.out)?.[1];
+        expect(deletion).toMatch(/^td_[0-9A-Z]{26}$/);
+        expect((await login(s, "blair", FIRST)).cookie).toBeUndefined();
+        expect((await d.run(["user", "disable", "blair"])).code).toBe(0);
+        const enable = await d.run(["user", "enable", "blair"]);
+        expect(enable.code).toBe(5);
+        const status = await d.run(["tenant", "delete", "--status", deletion as string]);
+        expect(status.out).toContain("in its grace period");
+        expect((await d.run(["user", "list"])).out).toMatch(
+          /^blair +disabled +tn_\w+ \(deleting\)\n$/,
+        );
+
+        const withdrawn = await d.run(["tenant", "delete", "--cancel", deletion as string]);
+        expect(withdrawn).toMatchObject({ code: 0 });
+        expect(withdrawn.out).toContain(`Withdrew deletion ${deletion}`);
+        expect((await d.run(["tenant", "delete", "--status", deletion as string])).out).toContain(
+          "withdrawn at",
+        );
+        expect((await d.run(["user", "enable", "blair"])).code).toBe(0);
+        expect((await login(s, "blair", FIRST)).cookie).toBeDefined();
+      } finally {
+        await s.close();
+      }
+    },
+    T,
+  );
+});
+
 describe("the password: from a file or the terminal, never without one", () => {
   it(
     "no terminal and no file: 8, the control database not opened (add, passwd, init --user)",

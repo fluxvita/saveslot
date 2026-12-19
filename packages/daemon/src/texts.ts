@@ -552,7 +552,7 @@ export const TEXTS = {
             `Deletion ${s.deletion} of tenant ${s.tenant}: done`,
             `Started: ${s.startedAt}; completed: ${s.completedAt}`,
             s.residue === "done"
-              ? "saveslot's storage no longer holds the tenant; the instance's write-ahead log was cleaned up."
+              ? "saveslot's storage no longer holds the tenant; the instance's clean-up was run (checkpoints and a switch to a new write-ahead log segment). Segments a replication slot, wal_keep_size or archiving keeps still hold the tenant until they let them go."
               : `saveslot's storage no longer holds the tenant; the instance's write-ahead log was not cleaned up (missing: ${s.residue.join(", ")}) and holds it until the server recycles its old segments.`,
             "Rows deleted from the control database stay in its free pages, write-ahead log and backups until those are cleaned up or expire; deleted files stay in the file system's free blocks; backups hold copies until their retention period ends.",
           ].join("\n");
