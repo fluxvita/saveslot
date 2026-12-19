@@ -926,7 +926,7 @@
 - 窗口内真的又发生了一笔内容与证据都一字不差的写入时，调用方要带一个不同的 `idempotency_key`；否则按重发处理。
 - 同一请求键的请求还在执行时，后到的等待前一个的结果，不并行执行。
 - `resolve` 对已解决事项、同一处理方式的重发返回原结果；其中触发的写入（`write`）按上面写入重放的规则重建，重建不出的部分同样列在 `write.omitted[]` 里，`derived_total` 同样按派生写入条数给；同一 `dc_` 的 `delete` 重发返回原结果；整个 slot 的删除，日志里没记的部分省略并列进 `omitted[]`（第 10 节 `delete`）。
-- `schema_draft` 的重发，若它的 slot 此后被整个 slot 的删除冻结，不重放：回执会交出被冻结 slot 的文档。建这个 slot 的，按新请求判：名字仍是被冻结 slot 的，用户会话得到 `invalid_argument`（`name_pending_deletion`），别的调用方得到名字已被占用的回答，什么都不写。改这个 slot 的，得到 `not_found`（`slot`），同 slot 不在范围内。撤回删除后照常重放。
+- `schema_draft` 的重发，若它的 slot 此后被整个 slot 的删除冻结，不重放：回执会交出被冻结 slot 的文档。建这个 slot 的，按新请求判：名字仍是被冻结 slot 的，用户会话得到 `invalid_argument`（`name_pending_deletion`），别的调用方得到名字已被占用的回答，什么都不写。这个 slot 此后改过名的，它要的名字已不是被冻结 slot 的，对所有调用方都答 `not_found`（`slot`）：一个请求键只有一个结果，什么都不写，也不透露改过名。改这个 slot 的，得到 `not_found`（`slot`），同 slot 不在范围内。撤回删除后照常重放。
 
 ## 15. 句柄与令牌
 
