@@ -28,6 +28,7 @@ import {
 import { build } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CHART_KINDS, ECHARTS_KINDS, HOSTILE, hostileArtifact, MARK } from "../browser/cases.ts";
+import { uiVersionOnly } from "../version-plugin.ts";
 
 const T = 120_000;
 /** The views of the page (browser/main.tsx). */
@@ -170,6 +171,7 @@ beforeAll(async () => {
     configFile: false,
     logLevel: "silent",
     base: "./",
+    plugins: [uiVersionOnly()],
     resolve: { conditions: ["source"] },
     define: {
       __CASES__: JSON.stringify(JSON.stringify(hostileArtifact())),

@@ -455,6 +455,9 @@ importers:
 
   packages/ui:
     dependencies:
+      '@fluxvita/saveslot-artifact':
+        specifier: workspace:*
+        version: link:../artifact
       '@fluxvita/saveslot-contract':
         specifier: workspace:*
         version: link:../contract
@@ -462,9 +465,6 @@ importers:
         specifier: 6.1.0
         version: 6.1.0
     devDependencies:
-      '@fluxvita/saveslot-artifact':
-        specifier: workspace:*
-        version: link:../artifact
       '@types/react':
         specifier: 19.3.3
         version: 19.3.3

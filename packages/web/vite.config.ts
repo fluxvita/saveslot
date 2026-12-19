@@ -5,6 +5,7 @@
 
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
+import { uiVersionOnly } from "../ui/version-plugin.ts";
 import { createMockStore, handleMock, type MockRequest, scenarioFrom } from "./src/mock/handler.ts";
 
 /**
@@ -44,7 +45,8 @@ function mockWeb(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), mockWeb()],
+  // The components' version alone of their package.json.
+  plugins: [react(), mockWeb(), uiVersionOnly()],
   resolve: {
     conditions: ["source"],
   },

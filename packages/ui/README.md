@@ -23,4 +23,24 @@ Held by tests in a real browser (`src/guarantees.browser.test.ts`) and a check o
 
 The host keeps its side: it serves the page with such a policy, shows no data it gave the components through an HTML interface, and passes only contract data.
 
-Not published yet: the package is private while it is split out of the viewer.
+## Installing and versions
+
+```sh
+npm install @fluxvita/saveslot-ui react react-dom
+```
+
+React and react-dom (19.3.1 or later on the 19 line) are peer dependencies, at the version the host chooses; ECharts comes with the package, at the exact version its browser tests ran on, and is loaded only when a chart is drawn. ESM only. Import `@fluxvita/saveslot-ui/styles.css` once in the host page.
+
+## Theme
+
+`theme` (`light` or `dark`) sets the charts' colours, which the custom properties do not change. The rest takes its colours from the nearest `data-theme` attribute, which the host sets to the same value on the page's root or on an element around the components; without one they are light. A host may override these custom properties, and only these, after importing the stylesheet:
+
+- Text: `--ss-ink`, `--ss-ink-2`, `--ss-ink-3`, `--ss-ink-4`.
+- Surfaces and lines: `--ss-bg`, `--ss-card`, `--ss-row`, `--ss-well`, `--ss-glass`, `--ss-glass-border`, `--ss-line-1`, `--ss-line-2`, `--ss-line-3`, `--ss-card-shadow`.
+- Accents: `--ss-blue`, `--ss-blue-soft`, `--ss-mint`, `--ss-orange`, `--ss-amber`, `--ss-amber-ink`.
+- States: `--ss-good`, `--ss-good-bg`, `--ss-bad`, `--ss-bad-bg`, `--ss-warn`, `--ss-warn-bg`, `--ss-flat`, `--ss-lamp-ok`, `--ss-lamp-warn`, `--ss-lamp-bad`, `--ss-lamp-unk`.
+- Fonts and corners: `--ss-sans`, `--ss-mono`, `--ss-radius-card`.
+
+The stylesheet's other `--ss-*` properties are the viewer's or the components' own and may change in any version.
+
+The package is released with saveslot, at saveslot's version. Install the version of the service the page talks to, or a newer one: what a newer service saves or returns shows as a placeholder in older components, and the rest renders. The layout editor edits only when the components and the service are the same minor version, and is read-only otherwise; give it the service's version (`serviceVersion`), as `GET /ready` gives it. The components' properties and events may change with saveslot's minor versions before 1.0, as the changelog says; from 1.0 they follow semantic versioning.

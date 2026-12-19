@@ -5,9 +5,8 @@
 import pkg from "../package.json" with { type: "json" };
 
 /**
- * The version these components ship with, from their package.json. While the package is private
- * Changesets does not move it, so it is kept at the fixed group's version by hand; once the package
- * joins the fixed group it moves with the group. A test checks it against the `@fluxvita/saveslot`
+ * The version these components ship with, from their package.json (the build puts it in): the
+ * fixed group's, which Changesets moves. A test checks it against the `@fluxvita/saveslot`
  * package's minor version.
  */
 export const UI_VERSION: string = pkg.version;
