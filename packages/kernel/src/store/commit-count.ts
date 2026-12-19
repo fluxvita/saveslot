@@ -6,9 +6,11 @@
 //
 // Counted where `write` is called, not inside the transaction: a store may run its transactions
 // from a queue, whose callbacks need not run in the caller's context. A read's record is not
-// counted, whether written by `recordReads` (server mode) or flushed from the read buffer by a
-// write of its own (`uncounted`, local mode): it records that a read was made, and changes nothing
-// the caller asked to change. A call that writes somewhere other than its tenant's store (the
+// counted, whether written by `recordReads` (server mode), flushed from the read buffer by a write
+// of its own (`uncounted`, local mode), or written by a store's write ahead of the transaction it
+// was asked for (local mode: a failure there is marked `markReadsNotWritten`, the transaction asked
+// for never opened): it records that a read was made, and changes nothing the caller asked to
+// change. A call that writes somewhere other than its tenant's store (the
 // control database) says so (`noteOutsideWrite`), and is then in doubt.
 
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -48,7 +50,21 @@ export function markCommitInDoubt<E>(e: E): E {
   return e;
 }
 
+/**
+ * Errors of a write that failed writing the reads it keeps, before the transaction it was asked for
+ * was opened (`markReadsNotWritten`): that transaction certainly did not commit, and the reads' own
+ * outcome is not the caller's to count.
+ */
+const readsOnly = new WeakSet<object>();
+
+/** Marks `e` as a failure to write a store's kept reads, ahead of a write (see `readsOnly`). */
+export function markReadsNotWritten<E>(e: E): E {
+  if (typeof e === "object" && e !== null) readsOnly.add(e);
+  return e;
+}
+
 const inDoubt = (e: unknown): boolean =>
+  !(typeof e === "object" && e !== null && readsOnly.has(e)) &&
   [e, e instanceof Error ? e.cause : undefined].some(
     (x) =>
       (typeof x === "object" && x !== null && doubted.has(x)) ||

@@ -638,6 +638,9 @@ describe("a decision made in a transaction that is then rolled back", () => {
       );
       const item = (b2.pending as Any[]).find((q) => q.type === "conflict")?.id as string;
       const d = await detail(item);
+      // The reads so far written first, as the store's write does before any write transaction:
+      // what follows is then the decision's transaction alone.
+      await s.store.write(async () => {});
       const buffer = readBufferOf(s.store);
       const size = buffer.size;
       const before = await s.store.read(snapshot);

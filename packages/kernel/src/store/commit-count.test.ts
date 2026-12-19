@@ -7,6 +7,7 @@ import {
   countedCommit,
   inCommitCount,
   markCommitInDoubt,
+  markReadsNotWritten,
   noteOutsideWrite,
   uncounted,
 } from "./commit-count.ts";
@@ -123,5 +124,28 @@ describe("a call's write transactions", () => {
     expect(committedNothing({ committed: 1, unknown: false, inFlight: 0 })).toBe(false);
     expect(committedNothing({ committed: 0, unknown: true, inFlight: 0 })).toBe(false);
     expect(committedNothing({ committed: 0, unknown: false, inFlight: 1 })).toBe(false);
+  });
+});
+
+describe("a store's write failing on the reads it keeps, ahead of the transaction asked for", () => {
+  it("is not in doubt, whatever its code: that transaction was never opened", async () => {
+    for (const code of ["worker_failed", "commit_unknown"]) {
+      const count = await inCommitCount(async (c) => {
+        const failing = Promise.reject(
+          markReadsNotWritten(Object.assign(new Error("the reads were not written"), { code })),
+        );
+        await countedCommit(failing).catch(() => {});
+        return { ...c };
+      });
+      expect(count).toEqual({ committed: 0, unknown: false, inFlight: 0 });
+    }
+    // Unmarked, the same failure is in doubt.
+    const unmarked = await inCommitCount(async (c) => {
+      await countedCommit(
+        Promise.reject(Object.assign(new Error("gone"), { code: "worker_failed" })),
+      ).catch(() => {});
+      return { ...c };
+    });
+    expect(unmarked.unknown).toBe(true);
   });
 });

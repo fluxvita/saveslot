@@ -41,6 +41,7 @@ import {
   countedCommit,
   formatV1Ddl,
   META_KEYS,
+  markReadsNotWritten,
   OLDEST_UPGRADABLE_FORMAT,
   type PurgeHolder,
   type PurgeOptions,
@@ -57,6 +58,7 @@ import {
   type SnapshotRef,
   type SqlValue,
   STORAGE_FORMAT_VERSION,
+  STORE_IDENTITY,
   type StorageBackend,
   type TenantRef,
   type TenantStore,
@@ -68,6 +70,7 @@ import {
   type UpgradeTx,
   upgradePath,
   upgradeStepOf,
+  writeBufferedReads,
 } from "@fluxvita/saveslot-kernel";
 import { Connection, Gone, type MakeClient, type PostgresCell, Refused } from "./connection.ts";
 import { PostgresStoreError } from "./errors.ts";
@@ -1002,9 +1005,26 @@ export class PostgresTenantStore implements TenantStore {
   }
 
   write<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
-    // Counted against the call that made it (04-contract «Outer errors», `not_applied`).
-    return countedCommit(this.#enqueue(() => this.#transaction("write", fn)));
+    // Counted against the call that made it (04-contract «Outer errors», `not_applied`). The reads
+    // the store keeps go first, in a transaction of their own in the same turn of the queue, so no
+    // write transaction comes before the reads made ahead of it (02-architecture §7 «Durability of
+    // read_log»); one with `recordReads` keeps none, and nothing is opened for them.
+    return countedCommit(
+      this.#enqueue(async () => {
+        // Failing there, the transaction asked for is not opened: certainly not committed.
+        await writeBufferedReads(this, (f) => this.#transaction("write", f)).catch((e) => {
+          throw markReadsNotWritten(e);
+        });
+        return this.#transaction("write", fn);
+      }),
+    );
   }
+
+  /**
+   * What the kernel keeps this store's read buffer by, through any proxy or object derived from it
+   * (the kernel's `storeIdentity`): its own value, whatever the receiver.
+   */
+  readonly [STORE_IDENTITY]: object = this;
 
   read<T>(fn: (tx: ReadTx) => Promise<T>): Promise<T> {
     return this.#enqueue(() => this.#transaction("read", fn));

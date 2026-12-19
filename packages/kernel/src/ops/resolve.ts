@@ -25,9 +25,8 @@ import {
   WriteError,
 } from "../write/index.ts";
 import type { OpsContext } from "./context.ts";
-import { createOpsContext } from "./context.ts";
 import { cancelDeletion } from "./deletion-cancel.ts";
-import { flushReads, keepRead } from "./flush-reads.ts";
+import { keepRead } from "./flush-reads.ts";
 import { newReadId, randomCrockford } from "./ids.ts";
 import { migrationOfItem, migrationStanding, migrationStep } from "./migration-build.ts";
 import { resolveSchemaChangeInTx } from "./schema-resolve.ts";
@@ -56,8 +55,8 @@ export async function resolve(
   params: unknown,
   hooks: ResolveHooks = {},
 ): Promise<ResolveReceipt> {
-  // The reads so far are written first, in a transaction of their own (as for `write`).
-  await flushReads(store, createOpsContext({ ...ctx, actor: "system", trigger: "flushReads" }));
+  // The reads so far are written first by the store's write, in a transaction of their own (as
+  // for `write`).
   // A `deletion` item (its ID the deletion's): ./deletion-cancel.ts.
   const named = normalizeResolve(params);
   if (named.ok && (await store.read((tx) => isDeletion(tx, named.request.id)))) {

@@ -132,8 +132,9 @@ async function use(store: TenantStore) {
       },
     ],
   });
-  await query(store, ctx(), { table: "expenses", limit: 10 });
   await store.write((tx) => tx.exec("CREATE SCHEMA scratch; CREATE TABLE scratch.t (x integer)"));
+  // Last: a write writes the reads kept before it, so the read stays in the buffer only after one.
+  await query(store, ctx(), { table: "expenses", limit: 10 });
 }
 
 interface Log {
