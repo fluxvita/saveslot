@@ -455,22 +455,40 @@ export async function planRebuildRow(
     { kind: "rows_insert", table: next.versions, columns, rows: carried },
     ...changes.filter((c) => c.kind !== "counts_add").map(withoutEmpty),
   ];
-  const sources: Change[] =
-    consts.length === 0
-      ? []
-      : [
-          {
-            kind: "rows_insert",
-            table: "base_sources",
-            columns: BASE_SOURCE_COLUMNS,
-            rows: consts.flatMap((x) =>
-              sourceRows(spec.switchSeq, rowId, x, {}, null, {
-                sources: [{ kind: "schema_const", sv: spec.sv, field: x.target }],
-              }),
-            ),
-          },
-        ];
-  return { table, sources };
+  return { table, sources: constSources(spec, rowId, consts) };
+}
+
+/**
+ * The source table's rows of the switch's constants on row or entity `rowId`, registered at the
+ * switch: `consts` when the caller has them, else read from the switch's positions.
+ */
+export function constSources(
+  spec: RebuildSpec,
+  rowId: string,
+  consts: readonly SettleItem[] = constItems(spec, rowId),
+): Change[] {
+  return consts.length === 0
+    ? []
+    : [
+        {
+          kind: "rows_insert",
+          table: "base_sources",
+          columns: BASE_SOURCE_COLUMNS,
+          rows: consts.flatMap((x) =>
+            sourceRows(spec.switchSeq, rowId, x, {}, null, {
+              sources: [{ kind: "schema_const", sv: spec.sv, field: x.target }],
+            }),
+          ),
+        },
+      ];
+}
+
+/** The rows and entities the switch's constants fill (each has source rows to register). */
+export function filledRows(spec: RebuildSpec): string[] {
+  const ids = new Set<string>();
+  for (const rows of spec.backfill.rows.values()) for (const id of rows) ids.add(id);
+  for (const id of spec.backfill.stretches.keys()) ids.add(id);
+  return [...ids].sort();
 }
 
 /** A cell of a field empty where nothing gives it a value. */
