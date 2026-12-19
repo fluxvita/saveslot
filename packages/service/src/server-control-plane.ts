@@ -466,13 +466,16 @@ export const FROZEN_STATES = "('deleting', 'purging')";
 
 /**
  * Whether the user's tenant is frozen by a whole tenant's deletion, read in `tx`: where a session or
- * a web login is issued, after the account's row is locked (§12 «Lock order»).
+ * a web login is issued, after the account's row is locked (§12 «Lock order»). The directory row is
+ * locked shared until `tx` ends, so a deletion's start, which locks it to write the freeze, waits for
+ * the issuing to commit, or the issuing for the start (and then sees the freeze).
  */
-export async function ownerFrozen(tx: ReadTx, user: string): Promise<boolean> {
-  const r = await tx.query(`SELECT 1 FROM tenants WHERE owner = $1 AND state IN ${FROZEN_STATES}`, [
-    user,
-  ]);
-  return r.rows.length > 0;
+export async function ownerFrozen(tx: Tx, user: string): Promise<boolean> {
+  const r = await tx.query<{ state: string }>(
+    "SELECT state FROM tenants WHERE owner = $1 FOR SHARE",
+    [user],
+  );
+  return r.rows.some((x) => x.state === "deleting" || x.state === "purging");
 }
 
 /** The directory row's columns `tenantEntry` reads. */
@@ -633,14 +636,17 @@ export class ServerControlPlane implements ServerControl {
 
   /**
    * The tenants with a deletion due by `now` in their registry (02-architecture «Background tasks»: the
-   * server's scan opens them to carry it out), by the index of pending entries' due times.
+   * server's scan opens them to carry it out), by the index of pending entries' due times. A tenant
+   * frozen by a whole tenant's deletion is left out: nothing of it runs (§7 «Background tasks»); withdrawn,
+   * the next scan finds its deletions again.
    */
   async tenantsWithDueDeletions(now: string): Promise<TenantId[]> {
     const r = await this.#db.read((tx) =>
       tx.query<{ tenant: string }>(
-        `SELECT DISTINCT tenant FROM anchor_deletions
-         WHERE entry::jsonb ->> 'state' = 'pending' AND (entry::jsonb ->> 'dueAt') <= $1
-         ORDER BY tenant`,
+        `SELECT DISTINCT d.tenant FROM anchor_deletions d
+         WHERE d.entry::jsonb ->> 'state' = 'pending' AND (d.entry::jsonb ->> 'dueAt') <= $1
+           AND NOT EXISTS (SELECT 1 FROM tenants t WHERE t.id = d.tenant AND t.state IN ${FROZEN_STATES})
+         ORDER BY d.tenant`,
         [now],
       ),
     );

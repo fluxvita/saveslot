@@ -330,6 +330,33 @@ describe("ResidueRunner", () => {
   );
 
   it(
+    "a tenant frozen by a whole tenant's deletion: not run, nothing logged, nothing kept as failed; tried again later",
+    async () => {
+      const scheduled: number[] = [];
+      const events: string[] = [];
+      const runner = new ResidueRunner({
+        open: async () => {
+          throw Object.assign(new Error("the tenant is being deleted"), {
+            code: "tenant_deleting",
+          });
+        },
+        ctxFor,
+        now: () => NOW,
+        warn: (e) => events.push(e),
+        schedule: (ms) => {
+          scheduled.push(ms);
+          return { cancel() {} };
+        },
+      });
+      expect(await runner.run(TENANT)).toEqual({ outcome: "busy" });
+      expect(events).toEqual([]);
+      expect(runner.notDone(TENANT)).toBeUndefined();
+      expect(scheduled).toEqual([60_000]);
+    },
+    T,
+  );
+
+  it(
     "a run that fails lets go of the lock it had",
     async () => {
       const { store } = await storeAnswering([{ ok: true }]);

@@ -1782,6 +1782,102 @@ describe("TenantPool.runDue: the deletions that fell due", () => {
   );
 
   it(
+    "a tenant past its point of no return (purging): any use refused, an open one closed and not opened again",
+    async () => {
+      const u = owner();
+      const e = await tenantOf(u);
+      const reopenedOrOpened = () =>
+        opened.get(e.ref.kind === "postgres" ? e.ref.database : "") ?? 0;
+      const p = pool(60_000);
+      await p.use(e.id, async () => {});
+      const before = reopenedOrOpened();
+      await control.write((tx) =>
+        tx.query(
+          `UPDATE tenants SET state = 'purging', deletion = 'td_${"P".repeat(26)}',
+             deletion_started_at = $2, deletion_due_at = $2, deletion_prior = 'active' WHERE id = $1`,
+          [e.id, NOW],
+        ),
+      );
+      for (const o of [{}, { internal: true as const }, { background: true as const }]) {
+        await expect(p.use(e.id, async () => "x", o)).rejects.toMatchObject({
+          code: "tenant_deleting",
+        });
+      }
+      expect(reopenedOrOpened()).toBe(before);
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "a tenant frozen by a whole tenant's deletion: no due deletion carried out, no internal or background use; a request's opening (a revocation) carries out nothing; withdrawn, the next use opens it again and does",
+    async () => {
+      const freeze = (t: TenantId, state: "deleting" | "active") =>
+        control.write((tx) =>
+          tx.query(
+            state === "deleting"
+              ? `UPDATE tenants SET state = 'deleting', deletion = 'td_${"F".repeat(26)}',
+                   deletion_started_at = $2, deletion_due_at = $2, deletion_prior = 'active'
+                 WHERE id = $1`
+              : `UPDATE tenants SET state = 'active', deletion = NULL, deletion_started_at = NULL,
+                   deletion_due_at = NULL, deletion_prior = NULL WHERE id = $1`,
+            state === "deleting" ? [t, NOW] : [t],
+          ),
+        );
+      const told: string[] = [];
+      const residue = {
+        afterDue: async (t: string) => {
+          told.push(`afterDue ${t}`);
+          return undefined;
+        },
+        opened: async (t: string) => {
+          told.push(`opened ${t}`);
+          return undefined;
+        },
+      };
+      const reopened: string[] = [];
+      const first = pool(60_000);
+      const a = await tenantWithDeletion(first);
+      await first.closeAll();
+      // Open when the freeze comes: the scan's use and the upkeep's are refused.
+      const deferred: string[] = [];
+      const p0 = pool(60_000, {
+        residue,
+        now: () => NOW,
+        onDeletionDeferred: (t, _d, r) => deferred.push(`${t} ${r}`),
+      });
+      await p0.use(a.id, async () => {});
+      await freeze(a.id, "deleting");
+      await p0.runDue([a.id], DUE);
+      expect(deferred).toEqual([`${a.id} tenant_deleting`]);
+      await expect(p0.use(a.id, async () => "x", { internal: true })).rejects.toMatchObject({
+        code: "tenant_deleting",
+      });
+      await p0.cleanUpArtifactRequests(DUE);
+      await p0.closeAll();
+
+      // Closed when the freeze comes: a request's use (what a revocation makes) opens it with no
+      // due deletion carried out and no residue clean-up told.
+      told.length = 0;
+      const p = pool(60_000, {
+        residue,
+        now: () => DUE,
+        onReopen: (t, why) => reopened.push(`${t} ${why}`),
+      });
+      expect(await stateOf(p, a.id, a.deletion)).toBe("pending");
+      expect(await tombstones(p, a.id)).toBe(0);
+      expect(told).toEqual([]);
+      // Withdrawn: the next use opens it again, and that opening carries it out.
+      await freeze(a.id, "active");
+      expect(await stateOf(p, a.id, a.deletion)).toBe("executed");
+      expect(reopened).toEqual([`${a.id} withdrawn`]);
+      expect(told).toEqual([`opened ${a.id}`]);
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
     "the residue clean-up is told after a scan that carried out deletions, and after every opening with what it carried out",
     async () => {
       const told: string[] = [];

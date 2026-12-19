@@ -90,6 +90,20 @@ beforeEach(async () => {
 });
 
 const deps = (): OAuthDeps => bed.deps;
+
+/** The test tenant frozen by a whole tenant's deletion (`on`), or as it was. */
+const freezeTenant = (db: OAuthTestBed["control"], tenant: string, on: boolean) =>
+  db.write((tx) =>
+    tx.query(
+      on
+        ? `UPDATE tenants SET state = 'deleting', deletion = 'td_${"F".repeat(26)}',
+             deletion_started_at = $2, deletion_due_at = $2, deletion_prior = 'active'
+           WHERE id = $1`
+        : `UPDATE tenants SET state = 'active', deletion = NULL, deletion_started_at = NULL,
+             deletion_due_at = NULL, deletion_prior = NULL WHERE id = $1`,
+      on ? [tenant, NOW] : [tenant],
+    ),
+  );
 let names = 0;
 
 /** A redeemed authorization: a connection instance's, or the CLI's sign-in. */
@@ -423,6 +437,59 @@ describe("exchanging a refresh token", () => {
       const r = await exchange(refreshForm(s.refresh_token), later(20));
       expect(r.access_token).toMatch(/^slt_/);
       expect(await authenticates(r.access_token)).toBe(s.principal);
+    },
+    T,
+  );
+
+  it(
+    "a connection whose tenant is frozen by a whole tenant's deletion: invalid_grant, nothing written, the grant and token kept; withdrawn, the same token works",
+    async () => {
+      const s = await signedIn();
+      const credentials = async () =>
+        (
+          await bed.control.read((tx) =>
+            tx.query("SELECT 1 FROM credentials WHERE grant_id = $1", [s.grant]),
+          )
+        ).rows.length;
+      const before = await credentials();
+      await freezeTenant(bed.control, TENANT, true);
+      try {
+        expect(await refused(exchange(refreshForm(s.refresh_token), later(10)))).toBe(
+          "invalid_grant",
+        );
+        expect(await credentials()).toBe(before);
+        expect(await voidedAt(s.grant)).toBeUndefined();
+        expect(
+          (await bed.oauth.refreshToken(tokenHash(s.refresh_token)))?.replacedBy,
+        ).toBeUndefined();
+      } finally {
+        await freezeTenant(bed.control, TENANT, false);
+      }
+      const r = await exchange(refreshForm(s.refresh_token), later(20));
+      expect(await authenticates(r.access_token)).toBe(s.principal);
+    },
+    T,
+  );
+
+  it(
+    "a credential's write meets a freeze the look before it missed: refused, nothing written",
+    async () => {
+      const s = await signedIn();
+      await freezeTenant(bed.control, TENANT, true);
+      try {
+        expect(
+          await bed.oauth.putGrantCredential({
+            hash: tokenHash("slt_written-in-the-freeze"),
+            kind: "connection",
+            principal: s.principal as never,
+            tenant: TENANT,
+            grant: s.grant,
+          }),
+        ).toBe("frozen");
+        expect(await bed.cp.credential(tokenHash("slt_written-in-the-freeze"))).toBeUndefined();
+      } finally {
+        await freezeTenant(bed.control, TENANT, false);
+      }
     },
     T,
   );
