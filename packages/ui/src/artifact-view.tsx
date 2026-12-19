@@ -7,7 +7,7 @@ import { useMemo } from "react";
 import { ArtifactBlocks } from "./blocks/ArtifactBlocks.tsx";
 import type { ThemeMode } from "./blocks/chart-theme.ts";
 import { getStrings, normalizeLocale, type ViewerLocale } from "./i18n.ts";
-import { Freshness, ParamsBar, paramsShown } from "./params.tsx";
+import { Freshness, ParamsBar, paramsDeclared } from "./params.tsx";
 
 export function ArtifactView({
   spec,
@@ -37,7 +37,7 @@ export function ArtifactView({
   // A locale the components do not have (a host's mistake) is English.
   const locale = normalizeLocale(given);
   const s = getStrings(locale);
-  const hasParams = useMemo(() => paramsShown(spec).length > 0, [spec]);
+  const hasParams = useMemo(() => paramsDeclared(spec).length > 0, [spec]);
   const blocks = Array.isArray(spec["blocks"]) ? spec["blocks"] : [];
   const freshness = (
     <Freshness
@@ -65,7 +65,13 @@ export function ArtifactView({
         freshness
       )}
       {evaluation !== null ? (
-        <ArtifactBlocks rawBlocks={blocks} evaluation={evaluation} mode={theme} locale={locale} />
+        <ArtifactBlocks
+          rawBlocks={blocks}
+          evaluation={evaluation}
+          mode={theme}
+          locale={locale}
+          specVersion={spec["spec_version"]}
+        />
       ) : (
         <div className="ss-empty-compact">{s.loading}</div>
       )}

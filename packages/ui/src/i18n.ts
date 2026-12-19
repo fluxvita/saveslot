@@ -69,6 +69,10 @@ export interface UiStrings {
   skippedTimeout: string;
   blockUnavailable: string;
   unknownBlock: (type: string) => string;
+  /** Something a newer version saved that this one cannot draw (12-artifacts/01-spec-format §7). */
+  updateRequired: string;
+  /** A query state or a cell encoding a newer version returns (same section). */
+  valueNeedsUpdate: string;
   scalarMultiRowReason: string;
   insightDefault: string;
   agentInsight: string;
@@ -151,6 +155,8 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     skippedTimeout: "查询超时已跳过",
     blockUnavailable: "该区块暂不可用",
     unknownBlock: (type) => `这个区块需要更新（未知类型：${type}）`,
+    updateRequired: "需要更新",
+    valueNeedsUpdate: "这个值需要更新才能显示",
     scalarMultiRowReason: "标量查询返回了多行",
     insightDefault: "解读",
     agentInsight: "Agent 解读",
@@ -241,6 +247,8 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     skippedTimeout: "Skipped (timed out)",
     blockUnavailable: "Block unavailable",
     unknownBlock: (type) => `Update required (unknown block: ${type})`,
+    updateRequired: "Update required",
+    valueNeedsUpdate: "This value needs an update to be shown",
     scalarMultiRowReason: "Scalar query returned multiple rows",
     insightDefault: "Insight",
     agentInsight: "Agent insight",
