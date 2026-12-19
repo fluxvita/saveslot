@@ -1370,6 +1370,31 @@ describe("what 05 §6 asks for", () => {
     );
   });
 
+  it("read_first: a tool that takes no sv is not asked to pass it (05 §7, record_undo)", () => {
+    const noSv = (p: string) => p !== "sv";
+    const slot = { code: "read_first", target: "slot", ref: "ledger", param: "sv" };
+    const mismatch = renderError(
+      { ...slot, reason: "task_mismatch", read_task: "t-1", task: "t-2" },
+      undefined,
+      noSv,
+    );
+    expect(mismatch).toMatch(new RegExp(`It was read under task ${B}t-1`));
+    expect(mismatch).toContain(
+      "Read the slot once under this task with slot_describe or record_read, or use the same task.",
+    );
+    expect(mismatch).not.toMatch(/pass sv|left-out sv/);
+    const none = renderError({ ...slot, reason: "no_read" }, undefined, noSv);
+    expect(none).toContain("Read the slot once first with slot_describe or record_read.");
+    expect(none).not.toContain("Pass sv");
+    // A tool that takes it is still told to pass it.
+    const takes = renderError(
+      { ...slot, reason: "task_mismatch", read_task: "t-1", task: "t-2" },
+      undefined,
+      () => true,
+    );
+    expect(takes).toContain("pass sv, or use the same task.");
+  });
+
   it("a task_mismatch on a table names the way out of a my_last_read, not a ver (05 §7)", () => {
     const text = renderError({
       code: "read_first",
