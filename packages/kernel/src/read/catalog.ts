@@ -53,7 +53,7 @@ import { taskOf } from "./history.ts";
 import { digest, pageAfter, positionOf } from "./page.ts";
 import { profileOf, SCALE_BOUNDS, type ScaleBounds, type TableProfile } from "./profile.ts";
 import { type KeySpec, rangeOf } from "./rows.ts";
-import { logPosition, restoreCount } from "./select.ts";
+import { logPosition, reachOf, restoreCount } from "./select.ts";
 import {
   type NamedTable,
   resolveTableAt,
@@ -420,6 +420,10 @@ export async function catalogInTx(
       restoreCount: restore,
       range: rangeOf(input.visibility),
       latest,
+      reach: reachOf(
+        input.visibility,
+        has(params, "slot") ? [(only[0] as VisibleSlot).slot] : undefined,
+      ),
     });
     const { page, next } = pageAfter(items, {
       specs,

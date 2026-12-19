@@ -9,8 +9,9 @@
 // checks the rest when it is confirmed, in this order:
 //
 // 0. A caller that does not see the bound slot whole now (also when a user session narrowed its
-//    range since the preview, 04-contract `delete`) gets the answer for a handle the service never
-//    gave (`seenOrNotGiven`), before anything else: a confirmed handle is not replayed either.
+//    range since the preview, 04-contract `delete`), or whose slot a whole slot's deletion froze
+//    since, gets the answer for a handle the service never gave (`seenOrNotGiven`), before anything
+//    else: a confirmed handle is not replayed either.
 // 1. `replayed`: the deletion table has the bound ID: this handle was confirmed already. Its
 //    receipt again, `replayed: true`, rebuilt from the event: each row's target, outcome and new
 //    `ver`, the totals; the rows' details are not (`omitted: ["rows"]`). Answered even past the
@@ -97,10 +98,20 @@ export const CONFIRM_NOT_GIVEN = "the confirmation is not one this service gave"
 /**
  * A handle whose targets the caller does not all see: answered as one the service never gave,
  * byte for byte, so that it tells nothing of what it binds (04-contract §12, «deletion_preview»).
- * Every target is in the binding's slot, and a preview needs that slot seen whole.
+ * Every target is in the binding's slot, and a preview needs that slot seen whole. A slot frozen by
+ * a whole slot's deletion since does not exist for any caller during its grace period (03-deletion
+ * «During the grace period»): the same answer, before a replay or an expiry.
  */
-function seenOrNotGiven(visibility: Visibility, binding: DeletionBinding): void {
-  if (!seesWhole(visibility, binding.slot)) {
+async function seenOrNotGiven(
+  tx: ReadTx,
+  visibility: Visibility,
+  binding: DeletionBinding,
+): Promise<void> {
+  const frozen = await tx.query<{ id: string }>(
+    "SELECT id FROM slots WHERE id = $1 AND frozen_by IS NOT NULL",
+    [binding.slot],
+  );
+  if (!seesWhole(visibility, binding.slot) || frozen.rows.length > 0) {
     throw new WriteError("invalid_argument", CONFIRM_NOT_GIVEN, {
       reason: "malformed",
       param: "confirm",
@@ -538,7 +549,7 @@ async function repreviewIn(
   },
 ): Promise<PreviewOutcome> {
   return withPlan(store, async (tx, derive) => {
-    seenOrNotGiven(input.visibility ?? { kind: "all" }, input.binding);
+    await seenOrNotGiven(tx, input.visibility ?? { kind: "all" }, input.binding);
     if ((await confirmedAs(tx, input.binding.deletion)) !== undefined) {
       throw new WriteError("handle_expired", "this deletion was confirmed already", {
         reason: "executed",
@@ -1001,7 +1012,7 @@ export async function confirmDeletion(
         sources: readonly Seq[];
       };
     }> => {
-      seenOrNotGiven(ctx.visibility, input.binding);
+      await seenOrNotGiven(tx, ctx.visibility, input.binding);
       if (input.immediate === true) {
         throw new WriteError("invalid_argument", "immediate is for a whole slot's deletion", {
           reason: "malformed",

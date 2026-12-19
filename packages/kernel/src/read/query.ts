@@ -38,6 +38,7 @@ import {
   logPosition,
   type Narrowing,
   premiseFacts,
+  reachOf,
   restoreCount,
   rowFacts,
   type SelectedRow,
@@ -408,7 +409,10 @@ export async function queryInTx(tx: ReadTx, input: QueryInput): Promise<QueryOut
           range: rangeOf(input.visibility),
           latest,
           total: true,
-          deletionChangedAt: await deletionChangedAt(tx),
+          deletionChangedAt: await deletionChangedAt(
+            tx,
+            reachOf(input.visibility, [named.slot.slot]),
+          ),
         });
   const plan =
     position === undefined || has(params, "at")

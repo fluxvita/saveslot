@@ -54,7 +54,15 @@ import {
 import { intervalOf } from "./interval.ts";
 import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
 import { type KeySpec, rangeOf } from "./rows.ts";
-import { decode, INSTANT_TEXT, logPosition, physical, restoreCount, selectOf } from "./select.ts";
+import {
+  decode,
+  INSTANT_TEXT,
+  logPosition,
+  physical,
+  reachOf,
+  restoreCount,
+  selectOf,
+} from "./select.ts";
 import {
   type Actor,
   type ChangedField,
@@ -287,6 +295,7 @@ export async function changesInTx(
     range: rangeOf(input.visibility),
     latest,
     since: true,
+    reach: reachOf(input.visibility, [target.named.slot.slot]),
   });
 
   // The window, fixed on the first page and carried on.
