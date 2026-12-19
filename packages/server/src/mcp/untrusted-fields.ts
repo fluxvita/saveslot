@@ -28,8 +28,12 @@ export const UNTRUSTED_FIELDS = {
   },
   "CatalogTables.description": { tool: "slot_describe" },
   "CatalogTables.aliases": { tool: "slot_describe" },
-  "CatalogTables.examples": { tool: "slot_describe" },
-  "CatalogTables.sql": { tool: "slot_describe" },
+  // A field's examples are not given in this version (04-contract-types §0.2); a derived table's
+  // rule is shown by its ID, version and depends_on, not its SQL.
+  "CatalogTables.examples": {
+    not: "a field's examples are not given in this version (04-contract-types §0.2)",
+  },
+  "CatalogTables.sql": { not: "slot_describe shows a derived table's rule by its ID, not its SQL" },
   "SourceRef.text": { tool: "history_show" },
   "SourcesListResult.excerpt": { tool: "source_find" },
   "SourcesListResult.name": { tool: "source_find" },
