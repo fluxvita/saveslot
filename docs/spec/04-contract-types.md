@@ -3004,6 +3004,7 @@ type ArtifactId = string;              // "ar_" + 16 characters, unique within t
 interface ArtifactSummary {
   id: ArtifactId;
   slot: SlotId;                        // the referenced slot; cannot be changed after creation
+  slot_name?: SlotName;  // name of the referenced slot as of this read; filled in by the service when it reads, not stored. Absent when the slot has been removed (its name may now belong to another slot); only a user session sees such Artifacts
   title: UntrustedText;
   rev: number;                         // the current revision number, starting from 1; for display
   rev_token: string;                   // the current revision's token, "<rev>.<restore count>" (such as "3.0"); passed back as base_rev when changing it (12-artifacts/04-lifecycle §1)

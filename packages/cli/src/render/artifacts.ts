@@ -88,7 +88,7 @@ export function artifactBlocks(r: ArtifactCatalogResult, oneType: boolean): Line
 
 /** An Artifact's summary on one line: ID, title, slot, revision, health. */
 function summaryLine(a: R): Line {
-  return t`${idOf(a["id"])} ${untrusted(String(a["title"] ?? ""))} · slot ${idOf(a["slot"])} · rev ${count(a["rev"])} (${tokenOf(a["rev_token"])}) · ${healthOf(a["health"])}`;
+  return t`${idOf(a["id"])} ${untrusted(String(a["title"] ?? ""))} · slot ${slotNamed(a)} · rev ${count(a["rev"])} (${tokenOf(a["rev_token"])}) · ${healthOf(a["health"])}`;
 }
 
 /** `saveslot artifact list`: one line per Artifact, the page. */
@@ -238,11 +238,17 @@ export function artifactWritten(
   ];
 }
 
+/** An Artifact's slot (04-contract-types §10.1): its name and ID, only its ID once it is removed. */
+const slotNamed = (a: R): Part[] =>
+  typeof a["slot_name"] === "string"
+    ? t`${name(a["slot_name"])} (${idOf(a["slot"])})`
+    : t`${idOf(a["slot"])}`;
+
 /** What `artifact delete` shows before it asks (06 §4): the Artifact, its revisions, the slot untouched. */
 export function artifactDeletePreview(a: R, revisions: number, given?: string): Line[] {
   return [
     t`Will delete ${idOf(a["id"])} ${untrusted(String(a["title"] ?? ""))} (current revision ${count(a["rev"])}, token ${tokenOf(a["rev_token"])}) and ${revisions === 1 ? t`its one revision` : t`all its ${num(revisions)} revisions`}; this cannot be undone`,
-    t`The data in slot ${idOf(a["slot"])} is not touched`,
+    t`The data in slot ${slotNamed(a)} is not touched`,
     // The token the deletion carries is not the current one: the service will refuse it, so it is
     // said before the user answers rather than after (12-artifacts/04-lifecycle §1).
     ...(given !== undefined && given !== a["rev_token"]

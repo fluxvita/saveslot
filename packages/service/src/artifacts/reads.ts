@@ -27,6 +27,7 @@ import type {
   ArtifactRevisionEntry,
   ArtifactSummary,
   QueryOutcome,
+  SlotName,
 } from "@fluxvita/saveslot-contract";
 import {
   actorsNow,
@@ -199,13 +200,20 @@ export async function summaryOf(
   a: StoredArtifact,
   restores: number,
   actors?: ReadonlyMap<string, Actor>,
+  names?: ReadonlyMap<string, string>,
 ): Promise<ArtifactSummary> {
   const who =
     actors?.get(a.updatedBy) ??
     (await c.tenant.store.read((tx) => actorsNow(tx, [a.updatedBy]))).get(a.updatedBy);
+  // The slot's name now, not stored: it follows a rename, and a removed slot has none.
+  const name =
+    names !== undefined
+      ? names.get(a.slot)
+      : (await c.tenant.store.read((tx) => slotState(tx, a.slot)))?.name;
   return {
     id: a.id,
     slot: a.slot as SlotId,
+    ...(name !== undefined ? { slot_name: name as SlotName } : {}),
     title: titleOf(a.spec),
     rev: a.rev,
     rev_token: revToken(a.rev, restores),
@@ -281,6 +289,11 @@ export async function artifactList(c: ArtifactCall): Promise<unknown> {
       }),
       total: await countArtifacts(a, slots !== undefined ? { slots } : {}),
     }));
+    const names = new Map<string, string>();
+    for (const id of new Set(list.map((x) => x.slot))) {
+      const state = await slotState(tx, id);
+      if (state !== undefined) names.set(id, state.name);
+    }
     return {
       list,
       total,
@@ -288,10 +301,13 @@ export async function artifactList(c: ArtifactCall): Promise<unknown> {
         tx,
         list.map((x) => x.updatedBy),
       ),
+      names,
     };
   });
   const page = rows.list.slice(0, limit);
-  const artifacts = await Promise.all(page.map((a) => summaryOf(c, s, a, restores, rows.actors)));
+  const artifacts = await Promise.all(
+    page.map((a) => summaryOf(c, s, a, restores, rows.actors, rows.names)),
+  );
   const last = page[page.length - 1];
   const out = {
     artifacts,
@@ -829,7 +845,15 @@ export async function artifactGet(c: ArtifactCall): Promise<unknown> {
   });
   const last = listed[listed.length - 1];
   const out: Record<string, unknown> = {
-    artifact: await summaryOf(c, s, found.artifact, restores, actors),
+    artifact: await summaryOf(
+      c,
+      s,
+      found.artifact,
+      restores,
+      actors,
+      // Its slot as `seen` read it: no second read for the name.
+      new Map(found.slot !== undefined ? [[found.slot.slot as string, found.slot.name]] : []),
+    ),
     spec: specOf(shown.spec).source,
     revisions,
     // PageResult's total (04-contract-types): every revision it keeps, whatever the page.

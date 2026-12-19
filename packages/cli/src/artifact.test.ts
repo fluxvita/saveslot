@@ -163,7 +163,11 @@ describe("saveslot artifact list", () => {
   it("one line each: ID, title, slot, revision with its token, health; --slot and the page", async () => {
     answer = (_, res) =>
       json(res, 200, {
-        artifacts: [summary(), summary({ id: "ar_FEDCBA9876543210", health: "source_removed" })],
+        artifacts: [
+          summary(),
+          summary({ id: "ar_FEDCBA9876543210", health: "source_removed" }),
+          summary({ id: "ar_FEDCBA9876543211", slot_name: "health" }),
+        ],
         next_cursor: `cur_abc.${"A".repeat(43)}`,
       });
     const r = await cli(["artifact", "list", "--slot", "health", "--limit", "2"]);
@@ -171,6 +175,8 @@ describe("saveslot artifact list", () => {
     expect(r.out).toContain(`${AR} `);
     expect(r.out).toContain(`slot ${SL} · rev 3 (3.0) · ok`);
     expect(r.out).toContain("source_removed");
+    // The slot's name as it is now, beside its ID; none when it is removed.
+    expect(r.out).toContain(`slot health (${SL}) · rev 3 (3.0) · ok`);
     expect(r.out).toContain("--cursor cur_abc.");
     // The title is the caller's: inside.
     expect(r.out).toMatch(/<untrusted-data-[0-9a-f]{16}>[^\n]*Weekly weight/);

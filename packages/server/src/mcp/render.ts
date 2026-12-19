@@ -4018,8 +4018,14 @@ function artifactLine(
     o.changed === true && a["updated_at"] !== undefined
       ? t` · changed ${timeOf(a["updated_at"])} by ${actorOf(a["updated_by"])}`
       : [];
-  return t`${head} ${untrusted(String(a["title"]))} · slot ${idOf(a["slot"])}${rev}${changed} · ${codeIn(a["health"], HEALTH)}${where}`;
+  return t`${head} ${untrusted(String(a["title"]))} · slot ${slotNamed(a)}${rev}${changed} · ${codeIn(a["health"], HEALTH)}${where}`;
 }
+
+/** An Artifact's slot (04-contract-types §10.1): its name and ID, only its ID once it is removed. */
+const slotNamed = (a: R): Part[] =>
+  a["slot_name"] !== undefined
+    ? t`${as(String(a["slot_name"]), name)} (${idOf(a["slot"])})`
+    : t`${idOf(a["slot"])}`;
 
 /** The Artifacts (05 §6 `artifact_list`): one a line, then the next page. */
 function artifactList(r: R, _now: Date, who?: RenderFor): Line[] {

@@ -38,6 +38,8 @@ export interface ArtifactSummary {
   id: ArtifactId;
   /** The referenced slot; cannot be changed after creation. */
   slot: SlotId;
+  /** The referenced slot's name as it is now, filled when read, not stored; none when the slot is removed. */
+  slot_name?: SlotName;
   title: UntrustedText;
   /** The current revision number, from 1; for display. */
   rev: number;

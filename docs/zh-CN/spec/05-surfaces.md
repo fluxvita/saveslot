@@ -590,7 +590,7 @@ expenses r_01JC… 整行删除：date、category 只来自这句话
 
 **`artifact_blocks`**：先按 Spec 的写法给出 Spec 的版本（`"spec_version": 1`），再每种区块一行（类型、形状、一句说明），给了 `block_type` 时附它的 JSON Schema 与最小示例，最后是页面套路与写法指引；区块目录是 saveslot 自己的文字，不在边界里。
 
-**`artifact_list`**：每个 Artifact 一行：ID、标题（不可信）、引用的 slot、修订号、最后修改的时间与修改人（`updated_at`、`updated_by`）、健康状态、链接（有 `link` 时；本机模式写 `saveslot open /artifacts/{id}`，[`13-web-viewer/01-origins.md`](13-web-viewer/01-origins.md) §2）。只列这个连接实例看得到的：引用的 slot 在它范围内、而且没有被移除（[`04-contract.md`](04-contract.md) §18「可见性」）；slot 已被移除的 Artifact 只有用户会话看得到，所以这里不会出现 `source_removed`。
+**`artifact_list`**：每个 Artifact 一行：ID、标题（不可信）、引用的 slot 的名字（`slot_name`）、修订号、最后修改的时间与修改人（`updated_at`、`updated_by`）、健康状态、链接（有 `link` 时；本机模式写 `saveslot open /artifacts/{id}`，[`13-web-viewer/01-origins.md`](13-web-viewer/01-origins.md) §2）。只列这个连接实例看得到的：引用的 slot 在它范围内、而且没有被移除（[`04-contract.md`](04-contract.md) §18「可见性」）；slot 已被移除的 Artifact 只有用户会话看得到，所以这里不会出现 `source_removed`。
 
 **`artifact_get`**：写摘要（含修订标记 `rev_token`，以及按 `artifact_list` 同一规则写的链接）、修订列表（按页，写明还有没有更早的）与 Spec 的 JSON 原文（存下的原文，整份放进一个边界，第 5 节）；带 `check: true` 时写健康状态与每个问题的 `path`、错误码、受影响的区块；附带求值时，每条查询按 `record_sql` 的写法给列、单位、行、标记与截断，放在边界里，失败的给错误码；超出结果预算时按查询逐条截断，每条写明显示了几行、共几行，并提示在查询里加条件少读一些，或经命令行（`saveslot artifact get --eval --json`）或 HTTP（`GET /v1/artifacts/{id}` 带 `evaluate=true`）读这次求值的完整结果（MCP 的 `record_sql` 不给 `cursor`，不能分页）。
 
