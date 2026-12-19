@@ -117,6 +117,24 @@ const SPEC_TEXT = `{
 }
 `;
 
+describe("a replayed receipt", () => {
+  it("whose Artifact moved on since: the revision it saved, then the current one with its token", () => {
+    const lines = render(
+      artifactWritten(
+        written({
+          artifact: summary({ rev: 7, rev_token: "7.0" }),
+          rev: 5,
+          replayed: true,
+        }) as never,
+        { local: false },
+      ),
+      terminal,
+    );
+    expect(lines).toContain("revision 5; it is now at revision 7 (revision token 7.0)");
+    expect(lines).not.toContain("revision 5 (revision token 7.0)");
+  });
+});
+
 describe("saveslot artifact create", () => {
   it("on the local service, which gives no link: saveslot open /artifacts/{id} in its place", async () => {
     answer = (_, res) => json(res, 200, written());
@@ -372,6 +390,21 @@ describe("saveslot artifact delete", () => {
     // The token given is not the current one: said before the question.
     expect(r.asked[0]).toContain("--base-rev 3.0 is not its current revision token 5.0");
     expect(r.out).toContain("and its 5 revisions; the data in its slot was not touched");
+  });
+
+  it("one revision is said so, before and after", async () => {
+    answer = (req, res) => {
+      if (req.method === "GET")
+        return json(res, 200, { artifact: summary(), spec: {}, revisions: [], total: 1 });
+      if (req.method === "DELETE") return json(res, 200, { artifact: summary(), revisions: 1 });
+      json(res, 404, { error: { code: "not_found", message: "no route" } });
+    };
+    const r = await cli(["artifact", "delete", "--id", AR, "--base-rev", "5.0"], {
+      answers: ["y"],
+    });
+    expect(r.code).toBe(0);
+    expect(r.asked[0]).toContain("and its one revision; this cannot be undone");
+    expect(r.out).toContain("and its one revision; the data in its slot was not touched");
   });
 
   it.each([["n"], [""], ["delete"]])("answered %j: not done (8), nothing deleted", async (a) => {

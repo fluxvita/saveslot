@@ -542,7 +542,7 @@ export const TOOL_DESCRIPTIONS = {
     useFor: ["which boards exist; opening or changing one"],
     notFor: [],
     effect: "read",
-    returns: ["ID, title, slot, revision, health, link."],
+    returns: ["ID, title, slot, revision, when and by whom last changed, health, link."],
   },
   artifact_get: {
     what: ["Reads an Artifact's Spec and revisions."],
@@ -568,7 +568,7 @@ export const TOOL_DESCRIPTIONS = {
     notFor: [{ when: "a one-off chart", use: "just answer" }],
     effect: "view-save",
     returns: [
-      "revision, token, link; or each error's `path` and code. `{{query.column}}` shows its unit.",
+      "revision, token, link, warnings; or each error's `path` and code. `{{query.column}}` shows its unit.",
     ],
   },
   artifact_update: {
@@ -576,7 +576,7 @@ export const TOOL_DESCRIPTIONS = {
     useFor: ["changing a board"],
     notFor: [{ when: "another one", use: [ref("artifact_create")] }],
     effect: "view-save",
-    returns: ["revision, token, warnings."],
+    returns: ["revision, token, link, warnings."],
     facts: [["Restoring is the user's (viewer, `saveslot artifact restore`)."]],
   },
   artifact_delete: {

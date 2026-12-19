@@ -102,6 +102,38 @@ describe("the base read for the check (handler's cutBack)", () => {
     },
   );
 
+  // What the update refuses before it reads any Spec is its own answer, not partially_shown.
+  it("an update the operation refuses first: not told here (both spec and patch, a base_rev of another form or not current)", async () => {
+    const read = async () => ({ spec: base, artifact: { rev_token: "2.0" } });
+    expect(await cutBack(params, read)).toMatchObject({ path: "/queries/q/sql" });
+    expect(await cutBack({ ...params, patch: [] }, read)).toBeUndefined();
+    expect(await cutBack({ ...params, spec: undefined }, read)).toBeUndefined();
+    expect(await cutBack({ ...params, base_rev: "2" }, read)).toBeUndefined();
+    expect(await cutBack({ ...params, base_rev: 2 }, read)).toBeUndefined();
+    // A revision past the safe integers is never read (as another, rounded `rev`).
+    const reads: number[] = [];
+    const counted = async (rev: number) => (reads.push(rev), read());
+    expect(
+      await cutBack({ ...params, base_rev: "99999999999999999999.0" }, counted),
+    ).toBeUndefined();
+    expect(await cutBack({ ...params, base_rev: "9007199254740992.0" }, counted)).toBeUndefined();
+    expect(reads).toEqual([]);
+    // Another restore count, or an older revision: artifact_outdated is the update's.
+    expect(
+      await cutBack(params, async () => ({ spec: base, artifact: { rev_token: "2.1" } })),
+    ).toBeUndefined();
+    expect(
+      await cutBack(params, async () => ({ spec: base, artifact: { rev_token: "3.0" } })),
+    ).toBeUndefined();
+    // A restore count written with a leading zero is the operation's form too.
+    expect(
+      await cutBack({ ...params, base_rev: "2.00" }, async () => ({
+        spec: base,
+        artifact: { rev_token: "2.00" },
+      })),
+    ).toMatchObject({ path: "/queries/q/sql" });
+  });
+
   it.each(["unavailable", "rate_limited", "internal", "insufficient_scope"])(
     "any other refusal of the read (%s) is the update's refusal: never skipped",
     async (code) => {

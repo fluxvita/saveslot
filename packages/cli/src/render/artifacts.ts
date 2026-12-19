@@ -15,6 +15,7 @@ import {
   type ArtifactWriteResult,
   BLOCK_SHAPES,
   ERROR_CODES,
+  SQL_REASONS,
   VALIDATION_DETAIL_CODES,
 } from "@fluxvita/saveslot-client";
 import { pageOf, rowsTable } from "./reads.ts";
@@ -40,6 +41,8 @@ const PROBLEM_CODES: ReadonlySet<string> = new Set<string>([
   ...VALIDATION_DETAIL_CODES,
 ]);
 const QUERY_STATUSES: ReadonlySet<string> = new Set(["ok", "failed", "skipped", "source_removed"]);
+/** Why a query of the Spec was refused, or `timeout` (04-contract-types §9): saveslot's own codes. */
+const SQL_REASON: ReadonlySet<string> = new Set<string>([...SQL_REASONS, "timeout"]);
 
 const healthOf = (x: unknown): Part => code(String(x ?? ""), HEALTH);
 const tokenOf = (x: unknown): Part => revToken(String(x ?? ""));
@@ -105,7 +108,7 @@ function problemLine(x: unknown): Line {
   const reason = str(p["sql_reason"]);
   const blocks = arr(p["blocks"]).map((b) => [untrusted(String(b))]);
   return t`- ${untrusted(String(p["path"] ?? ""))}: ${code(String(p["code"] ?? ""), PROBLEM_CODES)}${
-    reason !== undefined ? t` (${untrusted(reason)})` : []
+    reason !== undefined ? t` (${code(reason, SQL_REASON)})` : []
   }${blocks.length > 0 ? t` · blocks ${join(blocks, t`, `)}` : []}`;
 }
 
@@ -164,8 +167,14 @@ function openLines(a: Record<string, unknown>, o: ArtifactPlace): Line[] {
  * `saveslot artifact get <ar_…>`: the summary with its revision token, the revisions, the Spec
  * source as stored; with `--eval`, each query's result; with a check, its health and problems.
  */
-export function artifactGot(r: ArtifactGetResult, o: ArtifactPlace = { local: false }): Line[] {
+export function artifactGot(
+  r: ArtifactGetResult,
+  o: ArtifactPlace = { local: false },
+  /** The revision --rev asked for: which revision's Spec this is (else the current). */
+  asked?: number,
+): Line[] {
   const a = obj(r.artifact);
+  const specRev = asked ?? a["rev"];
   const revisions = arr(r.revisions).map(obj);
   return [
     summaryLine(a),
@@ -179,11 +188,15 @@ export function artifactGot(r: ArtifactGetResult, o: ArtifactPlace = { local: fa
       }`;
     }),
     ...pageOf(r as unknown as R, revisions.length, () => t`revisions`),
-    t`Spec:`,
+    t`Spec of rev ${count(specRev)}${specRev === a["rev"] ? t` (the current)` : []}:`,
     ...jsonLines(r.spec),
     ...(isObj(r.evaluation) ? evaluationLines(r.evaluation) : []),
     ...(r.health !== undefined
-      ? [t`health ${healthOf(r.health)}`, ...arr(r.problems).map(problemLine)]
+      ? // The check is of the current revision, whichever revision's Spec --rev showed.
+        [
+          t`health of the current revision ${healthOf(r.health)}`,
+          ...arr(r.problems).map(problemLine),
+        ]
       : []),
     ...warningsAndNotices(r),
   ];
@@ -193,7 +206,7 @@ export function artifactGot(r: ArtifactGetResult, o: ArtifactPlace = { local: fa
 export function artifactHealth(r: ArtifactHealthResult): Line[] {
   const problems = arr(r.problems);
   return [
-    t`health ${healthOf(r.health)}${problems.length > 0 ? t` · ${num(problems.length)} problems` : []}`,
+    t`health ${healthOf(r.health)}${problems.length > 0 ? t` · ${num(problems.length)} ${problems.length === 1 ? t`problem` : t`problems`}` : []}`,
     ...problems.map(problemLine),
     ...warningsAndNotices(r),
   ];
@@ -210,11 +223,16 @@ export function artifactWritten(
 ): Line[] {
   const a = obj(r.artifact);
   const title = str(a["title"]);
+  // A replay is rebuilt from the Artifact as it is now: the revision the request saved, and the
+  // current one with its token, apart, when they differ (04-contract §18 «Writes»).
+  const moved = r.replayed === true && a["rev"] !== undefined && a["rev"] !== r.rev;
   return [
     ...(r.replayed === true
       ? [t`This request was made already: its receipt again; nothing new was saved`]
       : []),
-    t`Saved ${idOf(a["id"])}${title !== undefined ? t` ${untrusted(title)}` : []}, revision ${count(r.rev)} (revision token ${tokenOf(a["rev_token"])})`,
+    moved
+      ? t`Saved ${idOf(a["id"])}${title !== undefined ? t` ${untrusted(title)}` : []}, revision ${count(r.rev)}; it is now at revision ${count(a["rev"])} (revision token ${tokenOf(a["rev_token"])})`
+      : t`Saved ${idOf(a["id"])}${title !== undefined ? t` ${untrusted(title)}` : []}, revision ${count(r.rev)} (revision token ${tokenOf(a["rev_token"])})`,
     ...(title !== undefined ? openLines(a, o) : []),
     ...warningsAndNotices(r),
   ];
@@ -223,7 +241,7 @@ export function artifactWritten(
 /** What `artifact delete` shows before it asks (06 §4): the Artifact, its revisions, the slot untouched. */
 export function artifactDeletePreview(a: R, revisions: number, given?: string): Line[] {
   return [
-    t`Will delete ${idOf(a["id"])} ${untrusted(String(a["title"] ?? ""))} (current revision ${count(a["rev"])}, token ${tokenOf(a["rev_token"])}) and all its ${num(revisions)} revisions; this cannot be undone`,
+    t`Will delete ${idOf(a["id"])} ${untrusted(String(a["title"] ?? ""))} (current revision ${count(a["rev"])}, token ${tokenOf(a["rev_token"])}) and ${revisions === 1 ? t`its one revision` : t`all its ${num(revisions)} revisions`}; this cannot be undone`,
     t`The data in slot ${idOf(a["slot"])} is not touched`,
     // The token the deletion carries is not the current one: the service will refuse it, so it is
     // said before the user answers rather than after (12-artifacts/04-lifecycle §1).
@@ -243,7 +261,7 @@ export function artifactDeleted(r: ArtifactDeleteResult): Line[] {
     ...(r.replayed === true
       ? [t`This deletion was made already: its receipt again; nothing new was deleted`]
       : []),
-    t`Deleted ${idOf(a["id"])}${title !== undefined ? t` ${untrusted(title)}` : []} and its ${count(r.revisions)} revisions; the data in its slot was not touched`,
+    t`Deleted ${idOf(a["id"])}${title !== undefined ? t` ${untrusted(title)}` : []} and ${r.revisions === 1 ? t`its one revision` : t`its ${count(r.revisions)} revisions`}; the data in its slot was not touched`,
     ...warningsAndNotices(r),
   ];
 }

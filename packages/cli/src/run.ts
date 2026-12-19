@@ -2618,7 +2618,10 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
         ...(o.limit !== undefined ? { limit: o.limit } : {}),
         ...(o.cursor !== undefined ? { cursor: o.cursor } : {}),
       });
-      return { json: r, lines: artifactGot(r, placeOf(c)) };
+      return {
+        json: r,
+        lines: artifactGot(r, placeOf(c), rev !== undefined ? Number(rev) : undefined),
+      };
     }),
   ],
   ["artifact create", command(["note"], artifactCreateCommand)],
