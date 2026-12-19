@@ -939,7 +939,7 @@ export interface RenderFor {
   readonly local?: boolean;
   /**
    * The call's arguments, for what a result does not say of itself: which revision's Spec
-   * artifact_get gives (its `rev`), and parameters given without `evaluate`.
+   * artifact_get gives (its `rev`).
    */
   readonly args?: Readonly<Record<string, unknown>>;
 }
@@ -3955,17 +3955,6 @@ function artifactLine(
   return t`${head} ${untrusted(String(a["title"]))} · slot ${idOf(a["slot"])}${rev}${changed} · ${codeIn(a["health"], HEALTH)}${where}`;
 }
 
-/** Whether artifact_get's `params` (a JSON object, as text) gives any parameter. */
-function someParams(x: unknown): boolean {
-  if (typeof x !== "string") return false;
-  try {
-    const v: unknown = JSON.parse(x);
-    return isObj(v) && Object.keys(v).length > 0;
-  } catch {
-    return false;
-  }
-}
-
 /** The Artifacts (05 §6 `artifact_list`): one a line, then the next page. */
 function artifactList(r: R, _now: Date, who?: RenderFor): Line[] {
   need(Array.isArray(r["artifacts"]));
@@ -4145,13 +4134,6 @@ function artifactGet(r: R, _now: Date, who?: RenderFor): Line[] {
         }`,
       );
     }
-  }
-  // Parameters given without an evaluation are not used (in this version they are not refused;
-  // 04-contract §18): said, so an agent does not take them as applied.
-  if (!isObj(r["evaluation"]) && someParams(who?.args?.["params"])) {
-    out.push(
-      t`The parameters given were not applied: they are used only with evaluate: true, which this call did not ask for.`,
-    );
   }
   if (isObj(r["evaluation"])) {
     const e = r["evaluation"];
