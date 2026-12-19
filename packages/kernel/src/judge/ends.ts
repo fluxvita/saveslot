@@ -5,7 +5,7 @@
 import type { FieldId, OpNumber } from "@fluxvita/saveslot-contract-core";
 import { bounds, canonical, type Interval, type IntervalSet, within } from "../time/index.ts";
 import type { ItemRef } from "./model.ts";
-import { effective, type Item, type Limit, type RowState, refKey, refOf } from "./state.ts";
+import { type Item, type Limit, type RowState, refKey, refOf } from "./state.ts";
 
 /**
  * Where the ends of a removal entry's stretch come from (09 §5.8), the same rule on the write side
@@ -115,24 +115,59 @@ export function proposalEndSources(
 }
 
 /**
+ * What gives `f`'s state on the two sides of `p` (`inner`, `outer`), where its interval has `p` as an
+ * end: the item a reader sees there (the best, a write-back and a revoke's hole included: a revoke
+ * ending there is named as the hole it leaves on the field). When the
+ * state changes across `p` and neither ends there (a covered item's end showing through), every
+ * item applied and seen on `f` with the point as an end, as a cut.
+ */
+function stateSources(
+  state: RowState,
+  at: Limit,
+  f: FieldId,
+  p: NonNullable<Interval["from"]>,
+  inner: Interval,
+  outer: Interval,
+): ItemRef[] {
+  const a = state.fieldState(f, inner, at);
+  const b = state.fieldState(f, outer, at);
+  const out: ItemRef[] = [];
+  for (const x of [a, b])
+    if (x.kind !== "none" && bounds(x.by.valid as IntervalSet, p)) out.push(refOf(x.by));
+  if (out.length > 0 || sameState(a, b)) return out;
+  return state.items
+    .filter(
+      (x) =>
+        state.sees(x, at) &&
+        x.status === "applied" &&
+        x.target === f &&
+        bounds(x.valid as IntervalSet, p),
+    )
+    .map(refOf);
+}
+
+type FieldStateOf = ReturnType<RowState["fieldState"]>;
+const sameState = (a: FieldStateOf, b: FieldStateOf): boolean =>
+  a.kind === b.kind &&
+  (a.kind === "none" || (b.kind !== "none" && refKey(refOf(a.by)) === refKey(refOf(b.by))));
+
+/**
  * Where the ends of a stretch a high-impact write would overwrite come from (09 §5.8), on the write
  * side; the stretch's giver is named apart. The proposal's edge, as `proposalEndSources`. Any other
- * end is where what the field shows changes, classified by what lies just beyond it:
+ * end is where what the field shows changes, classified by what lies on its two sides:
  *
- * - by `endSources`' rule with the stretch's writer as `op`: its own end, or a cut by a later item
- *   applied on the field or on existence. A stretch no write ever gave (a gap without `op`) has no
- *   writer: such an end is a cut by every item applied and seen on the field or on existence with
- *   the point as an end;
- * - and, where the field is given by the same item on both sides (or by none) and only whether the
- *   entity has a value changes, the fields that define "has a value": every item in effect and seen
- *   on them with the point as an end. The split comes from them (`overwrittenBy` splits on whether
- *   the entity has a value), and the field's own items say nothing there: a note written alone, by
- *   another writer, bounds the stretch a title never had; an undo's write-back of no value on a
- *   required field ends a value under a title that goes on.
+ * - where the field is given by the same item on both sides (or by none) and only whether the
+ *   entity has a value changes (`overwrittenBy` splits on it), the fields that define "has a value"
+ *   give it: on each, the item a reader sees on either side with the point as an end
+ *   (`stateSources`);
+ * - a stretch no write gave (a gap without `op`) has no writer: the field's own state on either
+ *   side, as `stateSources`;
+ * - otherwise by `endSources`' rule with the stretch's writer as `op`: its own end, or a cut by a
+ *   later item applied on the field or on existence.
  *
  * Never `givers` as such: another field's item ending on the same day where the field's own value
- * ends (#1209's first shape), or an earlier item long covered on the field (its second), says
- * nothing about where this stretch ends.
+ * ends (#1209's first shape), or an earlier item covered on the field or a corroboration (its
+ * second), says nothing about where this stretch ends.
  */
 export function overwrittenEnds(
   state: RowState,
@@ -147,8 +182,8 @@ export function overwrittenEnds(
 ): ItemRef[] {
   const out: ItemRef[] = [...proposalEndSources(state, e, proposal)];
   const area = canonical(proposal.flatMap((x) => x.valid as IntervalSet));
-  // The ends that are not the proposal's edge; null: open, or the edge.
-  const rest: { from: Interval["from"]; to: Interval["to"] } = { from: null, to: null };
+  // The ends `endSources` classifies; null: open, the edge, or classified here.
+  const ruled: { from: Interval["from"]; to: Interval["to"] } = { from: null, to: null };
   for (const side of ["from", "to"] as const) {
     const p = e.valid[side];
     if (p === null) continue;
@@ -156,46 +191,19 @@ export function overwrittenEnds(
     const i = segs.findIndex((s) => s.from === p);
     const outer = side === "from" ? segs[i - 1] : segs[i];
     const inner = side === "from" ? segs[i] : segs[i - 1];
-    if (outer === undefined || !within(outer, area)) continue;
-    rest[side] = p;
-    if (inner === undefined || state.hasValue(inner, at) === state.hasValue(outer, at)) continue;
-    const a = state.fieldState(e.field, inner, at);
-    const b = state.fieldState(e.field, outer, at);
-    const same =
-      a.kind === b.kind &&
-      (a.kind === "none" || (b.kind !== "none" && refKey(refOf(a.by)) === refKey(refOf(b.by))));
-    if (!same) continue;
-    out.push(
-      ...state.items
-        .filter(
-          (x) =>
-            effective(x.status) &&
-            state.sees(x, at) &&
-            (x.target === "existence" || state.defines(x.target)) &&
-            bounds(x.valid as IntervalSet, p),
-        )
-        .map(refOf),
+    if (outer === undefined || inner === undefined || !within(outer, area)) continue;
+    const same = sameState(
+      state.fieldState(e.field, inner, at),
+      state.fieldState(e.field, outer, at),
     );
+    if (same && state.hasValue(inner, at) !== state.hasValue(outer, at)) {
+      for (const d of state.table.fields)
+        if (state.defines(d)) out.push(...stateSources(state, at, d, p, inner, outer));
+    } else if (e.op === undefined) {
+      out.push(...stateSources(state, at, e.field, p, inner, outer));
+    } else ruled[side] = p;
   }
-  if (rest.from === null && rest.to === null) return out;
-  if (e.op !== undefined) {
-    out.push(...endSources(state, at, { ...e, valid: rest, op: e.op }, null));
-    return out;
-  }
-  for (const side of ["from", "to"] as const) {
-    const p = rest[side];
-    if (p === null) continue;
-    out.push(
-      ...state.items
-        .filter(
-          (x) =>
-            state.sees(x, at) &&
-            x.status === "applied" &&
-            (x.target === e.field || x.target === "existence") &&
-            bounds(x.valid as IntervalSet, p),
-        )
-        .map(refOf),
-    );
-  }
+  if (e.op !== undefined && (ruled.from !== null || ruled.to !== null))
+    out.push(...endSources(state, at, { ...e, valid: ruled, op: e.op }, null));
   return out;
 }

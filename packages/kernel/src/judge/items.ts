@@ -22,7 +22,7 @@ import {
   minus,
   WHOLE,
 } from "../time/index.ts";
-import { overwrittenEnds, proposalEndSources } from "./ends.ts";
+import { overwrittenEnds } from "./ends.ts";
 import type { ItemRef, Judgement, RevertEntry, Unit } from "./model.ts";
 import { changedResults } from "./result.ts";
 import { coverageOf, undoResult } from "./revert.ts";
@@ -343,22 +343,10 @@ export function proposalImpact(
   // releases before 0.5.2 named the givers at its ends instead (and before 0.5.1, not the
   // proposal at its edges), the old formats a test can still write.
   const segments = proposal.flatMap((x) =>
+    // As releases before 0.5.1 wrote them (the test switch), and on an event or a timeless table,
+    // whose entries have no interval and so no ends.
     !ends || !state.isState
-      ? segmentsOf(state, { ...x, status: "applied" }, at).map((e) =>
-          !ends || e.kind !== "overwritten_segment" || e.valid === undefined
-            ? e
-            : {
-                ...e,
-                deps: uniq([
-                  ...e.deps,
-                  ...proposalEndSources(
-                    state,
-                    { field: e.field as FieldId, valid: e.valid },
-                    proposal.filter((y) => y.target === e.field),
-                  ),
-                ]),
-              },
-        )
+      ? segmentsOf(state, { ...x, status: "applied" }, at)
       : overwrittenBy(state, { ...x, status: "applied" }, at).flatMap((o): ImpactEntry[] => {
           if (o.was.kind !== "value" && o.was.kind !== "no_value") return [];
           const was = o.was;

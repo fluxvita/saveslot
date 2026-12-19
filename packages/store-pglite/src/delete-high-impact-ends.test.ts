@@ -1,7 +1,7 @@
 // The ends of a high-impact write's entries (09 §5.8), the stretches it would overwrite: an end
-// that is not the write's edge comes from what lies just beyond it, a later item applied on the
-// field or on existence, and, where the field goes on as it was and only whether the entity has a
-// value changes, the items on the fields that define it. Not from another field's item that merely ends on the same date (#1209's first
+// that is not the write's edge comes from what lies on its two sides: the item giving the state
+// there, on the field or, where only whether the entity has a value changes, on the fields that
+// define it, or a later item applied on the field or on existence that cut the stretch. Not from another field's item that merely ends on the same date (#1209's first
 // shape), nor from an earlier item long covered on the field (its second): deleting either lists
 // none of the item's entries. Entries written before 0.5.2 named the givers at their ends, and a
 // deletion of such a write lists them still (09 §3.5): the `known` cases hold that. Fictional IDs
@@ -437,6 +437,118 @@ it(
     const ending = (await entryDeps(item, "2026-10-01")).filter((d) => d.length > 0);
     expect(ending.length).toBeGreaterThan(0);
     for (const deps of ending) expect(deps).toContain(bBase);
+  },
+  T,
+);
+
+/** No field required; `before` writes what the case needs; then B's title from 10-20 and P over it. */
+async function overP(
+  before: (on: { table: string; entity: string }, ver: string) => Promise<string>,
+) {
+  await schema(["title", "note"]);
+  const a = await w(
+    A,
+    [
+      {
+        intent: "insert",
+        table: "plans",
+        valid_from: "2026-01-01",
+        valid_to: "2026-02-01",
+        set: { note: "anote" },
+      },
+    ],
+    "A in january",
+  );
+  const on = { table: "plans", entity: a.ops[0].target.entity as string };
+  const ver = await before(on, a.ops[0].ver);
+  const b = await w(
+    B,
+    [upd(on, ver, "2026-10-20", undefined, { title: "bval" })],
+    "B from late october",
+  );
+  const p = await w(
+    C,
+    [upd(on, b.ops[0].ver, "2026-09-15", "2026-10-25", { title: "pval" })],
+    "P over it",
+  );
+  expect(p.pending?.[0]?.reason).toBe("overwrites_change_point");
+  return itemCreated();
+}
+
+for (const [name, before, deleted] of [
+  [
+    "a note long covered by another on the field defining a value",
+    async (on: { table: string; entity: string }, ver: string) => {
+      // Z's note on [10-05, 10-15), covered by N's on [10-01, 10-15), acknowledged.
+      const z = await w(
+        A,
+        [upd(on, ver, "2026-10-05", "2026-10-15", { note: "znote" })],
+        "Z's note",
+      );
+      const n = await w(
+        A,
+        [
+          {
+            ...upd(on, z.ops[0].ver, "2026-10-01", "2026-10-15", { note: "nnote" }),
+            acknowledge: ["overwrite"],
+          },
+        ],
+        "N's note",
+      );
+      return n.ops[0].ver as string;
+    },
+    "Z's note",
+  ],
+  [
+    "a corroboration of the note defining a value",
+    async (on: { table: string; entity: string }, ver: string) => {
+      // N's note on [10-01, 10-15); B says the same on [10-05, 10-15).
+      const n = await w(
+        A,
+        [upd(on, ver, "2026-10-01", "2026-10-15", { note: "nnote" })],
+        "N's note",
+      );
+      const d = await w(
+        B,
+        [
+          {
+            ...upd(on, n.ops[0].ver, "2026-10-05", "2026-10-15", { note: "nnote" }),
+            evidence_by_field: { note: [0] },
+          },
+        ],
+        "B says the same",
+      );
+      return d.ops[0].ver as string;
+    },
+    "B says the same",
+  ],
+] as const)
+  it(
+    `${name}, where a stretch the title never had ends: deleting it lists none of the high-impact write's entries`,
+    async () => {
+      const item = await overP(before);
+      expect((await impactListed((await deleteAndListed(deleted)).positions, item)).length).toBe(0);
+    },
+    T,
+  );
+
+it(
+  "a revoke's hole bounds the stretches the title never had: deleting the revoke leaves none of its dates",
+  async () => {
+    await overP(async (on, ver) => {
+      const r = await w(
+        A,
+        [{ intent: "revoke", ...on, ver, valid_from: "2026-10-01", valid_to: "2026-10-10" }],
+        "A takes early october back",
+      );
+      return r.ops[0].ver as string;
+    });
+    const del = await deleteAndListed("A takes early october back");
+    await execute(del.id);
+    expect({ from: await anyHolding("2026-10-01"), to: await anyHolding("2026-10-10") }).toEqual({
+      from: [],
+      to: [],
+    });
   },
   T,
 );
