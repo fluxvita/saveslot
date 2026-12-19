@@ -263,7 +263,7 @@ describe("the Artifact tools over MCP", () => {
       // Its ID and revision outside the boundary; its title inside.
       expect(made.text).toMatch(
         new RegExp(
-          `${id} <untrusted-data-([0-9a-f]{16})>Spending by day</untrusted-data-\\1> · slot sl_`,
+          `${id} <untrusted-data-([0-9a-f]{16})>Spending by day</untrusted-data-\\1> · slot ledger \\(sl_`,
         ),
       );
 
