@@ -381,6 +381,27 @@ describe("artifact.list", () => {
   );
 
   it(
+    "each with its slot's name as it is now; one whose slot is removed has only its ID",
+    async () => {
+      const listed = (await artifactList(call({}))) as {
+        artifacts: { id: string; slot: string; slot_name?: string }[];
+      };
+      const byId = new Map(listed.artifacts.map((a) => [a.id, a]));
+      expect(byId.get(A)?.slot_name).toBe("money");
+      expect(byId.get(B)?.slot_name).toBe("money");
+      expect(byId.get(R)?.slot).toBe(spare);
+      expect(byId.get(R)).not.toHaveProperty("slot_name");
+      const got = (await artifactGet(call({ artifact: A }))) as {
+        artifact: { slot_name?: string };
+      };
+      expect(got.artifact.slot_name).toBe("money");
+      const gone = (await artifactGet(call({ artifact: R }))) as { artifact: object };
+      expect(gone.artifact).not.toHaveProperty("slot_name");
+    },
+    T,
+  );
+
+  it(
     "pages by ID: limit, then the position after the last",
     async () => {
       const first = (await artifactList(call({ limit: 2 }))) as {

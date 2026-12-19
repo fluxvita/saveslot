@@ -349,7 +349,14 @@ const ARTIFACT_SAMPLES: Record<string, Sample> = {
   },
   "artifact-list": {
     tool: "artifact_list",
-    result: { artifacts: [SUMMARY], next_cursor: `cur_abc.${"A".repeat(43)}` },
+    result: {
+      // The first with its slot's name, the second's slot removed: only its ID (04-contract-types §10.1).
+      artifacts: [
+        { ...SUMMARY, slot_name: "ledger" },
+        { ...SUMMARY, id: "ar_9WFZXK4K8CNYNYVW" },
+      ],
+      next_cursor: `cur_abc.${"A".repeat(43)}`,
+    },
   },
   "artifact-get": {
     tool: "artifact_get",
@@ -527,6 +534,8 @@ const OUTSIDE = new RegExp(
     "(^|\\.)(from_item|confirm_expires_at)$",
     // When an Artifact was last changed (04-contract-types §10.1 `updated_at`): the service's moment.
     "(^|\\.)artifacts\\.\\d+\\.updated_at$",
+    // An Artifact's slot by name (04-contract-types §10.1 `slot_name`): a name, checked for its shape.
+    "(^|\\.)(artifacts\\.\\d+|artifact)\\.slot_name$",
     "(^|\\.)(spans\\.\\d+|valid)\\.(from|to)$",
     // A lookup's period and summary (05 §6 record_lookup): dates and numbers the service worked out.
     "^period\\.(from|to)$",
@@ -2886,12 +2895,15 @@ describe("the Artifact results (05 §6)", () => {
     const t = text("artifact-list");
     expect(t).toMatch(
       new RegExp(
-        `\\n${AR} ${tag("Spending by day")} · slot sl_8VEZWJ3J7BMKMXTV · revision 2 \\(token 2\\.0\\) · changed 2026-12-01T10:00:00\\.000Z by ${tag("u_MR82KF91XP1TVCV5WQK6DD983K")} · broken · ${tag("https://saveslot\\.example/a/ar_8VEZWJ3J7BMKMXTV")}\\n`,
+        `\\n${AR} ${tag("Spending by day")} · slot ledger \\(sl_8VEZWJ3J7BMKMXTV\\) · revision 2 \\(token 2\\.0\\) · changed 2026-12-01T10:00:00\\.000Z by ${tag("u_MR82KF91XP1TVCV5WQK6DD983K")} · broken · ${tag("https://saveslot\\.example/a/ar_8VEZWJ3J7BMKMXTV")}\\n`,
       ),
     );
+    // A removed slot: only its ID.
+    expect(t).toContain("\nar_9WFZXK4K8CNYNYVW ");
+    expect(t).toMatch(/\nar_9WFZXK4K8CNYNYVW .* · slot sl_8VEZWJ3J7BMKMXTV · revision 2 /);
     // The page's end as every list writes it; only a slot narrows this one.
     expect(t).toMatch(
-      /\nShowing 1 Artifact; next page: cursor=cur_abc\.A{43}; or narrow the request \(one slot at a time \(slot\)\)$/,
+      /\nShowing 2 Artifacts; next page: cursor=cur_abc\.A{43}; or narrow the request \(one slot at a time \(slot\)\)$/,
     );
   });
 
