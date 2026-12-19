@@ -51,7 +51,13 @@ import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
 import { restoreCount, restoreHistory } from "../store/restore-point.ts";
 import { readCitations } from "../write/citations.ts";
-import { compiledVersions, othersOf, priorDeletions, rowInputs } from "../write/deletion-row.ts";
+import {
+  compiledVersions,
+  othersOf,
+  type PriorLog,
+  priorDeletions,
+  rowInputs,
+} from "../write/deletion-row.ts";
 import { WriteError } from "../write/errors.ts";
 import { replayShape } from "../write/plan.ts";
 import { everConfirmsOthers, readSlots, rowEvents } from "../write/reads.ts";
@@ -352,13 +358,8 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
       },
       removes: replayOthers.confirms,
       listed: without.cancelling.listed,
-      lastOnRow: !prior.deletions.some(
-        (x) =>
-          x.id !== d.id &&
-          x.state === "pending" &&
-          x.seq > d.confirmed &&
-          withIt.touchedBy.includes(x.seq),
-      ),
+      lastOnRow: lastOnRow(prior, d, withIt.touchedBy),
+      orphans: logItems.orphans,
     });
     rows.push({ table: { id: table.id, name: table.name }, id, isState, result, items });
   }
@@ -371,6 +372,29 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
     restated: rows.flatMap((r) => r.result.replay.restated),
     self,
   };
+}
+
+/**
+ * The deletion `d` cancelled is the last of the deletions that touched the row (`touchedBy`) to
+ * change it: the state after its cancellation is the one it was confirmed on, as the log had it.
+ * Not so with a deletion confirmed after it still pending, or one confirmed before it and cancelled
+ * after its confirmation (the state after is then one the log never had).
+ */
+function lastOnRow(prior: PriorLog, d: DeletionRow, touchedBy: readonly Seq[]): boolean {
+  const cancelledAt = new Map<string, number>();
+  for (const e of prior.events) {
+    if (e.header.type !== "deletion.cancelled") continue;
+    const id = (e.blocks["target"] as { deletion?: string } | undefined)?.deletion;
+    if (id !== undefined) cancelledAt.set(id, Math.max(cancelledAt.get(id) ?? 0, e.header.seq));
+  }
+  return !prior.deletions.some((x) => {
+    if (x.id === d.id) return false;
+    const at = cancelledAt.get(x.id);
+    if (!touchedBy.includes(x.seq) && (at === undefined || !touchedBy.includes(at as Seq)))
+      return false;
+    if (x.state === "pending") return x.seq > d.confirmed;
+    return x.state === "cancelled" && x.seq < d.confirmed && (at ?? 0) > d.confirmed;
+  });
 }
 
 /**

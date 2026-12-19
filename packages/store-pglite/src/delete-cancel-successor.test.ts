@@ -405,6 +405,60 @@ describe("a later deletion cancelled while an earlier one that opened an awaitin
   );
 
   it(
+    "an earlier deletion cancelled after the later one was confirmed: the later one's cancellation still refused (cancellation_opens_item), nothing written",
+    async () => {
+      // D0 deletes the insert's source, Dp "five": W takes effect, the conflict item superseded,
+      // no successor opened. d deletes W. D0 cancelled (W back a candidate with d pending, in no
+      // item). Cancelling d would leave W awaiting (Dp pending) in no item, a state the log never
+      // had: an item to open, as before.
+      await history(false);
+      const d0 = await deleteSaid("three", "D0");
+      const dp = await deleteSaid("five", "Dp");
+      const d = await deleteSaid("nine wide", "d");
+      expect(await refusal(d0.id)).toBeUndefined();
+      const at = await tail();
+      expect(await refusal(d.id)).toEqual([
+        "internal",
+        "not_implemented",
+        "cancellation_opens_item",
+      ]);
+      expect(await tail()).toBe(at);
+      expect(await deletionState(d.id)).toBe("pending");
+      expect(await deletionState(dp.id)).toBe("pending");
+      expect(await replaysTheSame()).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "two candidates, an earlier deletion cancelled after the later one was confirmed: refused (cancellation_opens_item), though W2 is left in no item by the log",
+    async () => {
+      // D1 deletes "five": S opened for W, W2 awaiting in no item. D0 deletes the insert's source
+      // (both in effect, S superseded); d deletes W2. D0 cancelled: S restored. Cancelling d would
+      // leave W2 awaiting in no item; d is the last pending deletion on the row, but D0, confirmed
+      // before it, was cancelled after its confirmation: the state after is not read as one the
+      // log had, and the cancellation is refused as before.
+      await history(true);
+      const d1 = await deleteSaid("five", "D1");
+      const d0 = await deleteSaid("three", "D0");
+      const d = await deleteSaid("nine narrow", "d");
+      expect(await refusal(d0.id)).toBeUndefined();
+      expect(await named()).toEqual([`${C}: superseded`, `${S}: open`].sort());
+      const at = await tail();
+      expect(await refusal(d.id)).toEqual([
+        "internal",
+        "not_implemented",
+        "cancellation_opens_item",
+      ]);
+      expect(await tail()).toBe(at);
+      expect(await deletionState(d.id)).toBe("pending");
+      expect(await deletionState(d1.id)).toBe("pending");
+      expect(await replaysTheSame()).toEqual([]);
+    },
+    T,
+  );
+
+  it(
     "deleted, cancelled, deleted again from the same source: the new successor is restored, not the one the first cancellation superseded",
     async () => {
       await history(false);

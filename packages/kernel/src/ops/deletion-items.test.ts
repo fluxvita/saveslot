@@ -90,10 +90,11 @@ describe("a cancellation that would open an item: refused, each original item na
 });
 
 // A cancellation whose item layer would open an item (a write awaiting after it, with no item of
-// that kind to go back to). Refused, unless the deletion cancelled is the last pending one on the
-// row (`lastOnRow`): the state after is then the one it was confirmed on, where the write was
-// awaiting in no item already (a deletion that turned the candidates of one conflict item awaiting
-// opened an item for one write only). Nothing is opened then (03-deletion «Cancelling a deletion and the grace period»).
+// that kind to go back to). Refused, unless the deletion cancelled is the last one to change the
+// row (`lastOnRow`): the state after is then the one it was confirmed on; and each member is a write
+// the log has awaiting in no item (`orphans`: a deletion that turned the candidates of one conflict
+// item awaiting opened an item for another write only). Nothing is opened then (03-deletion
+// «Cancelling a deletion and the grace period»).
 describe("a cancellation whose item layer opens an item", () => {
   const layer: ItemsResult = {
     fates: new Map([
@@ -113,7 +114,7 @@ describe("a cancellation whose item layer opens an item", () => {
     ],
     unheld: [],
   };
-  const input = (lastOnRow: boolean) => ({
+  const input = (lastOnRow: boolean, orphans: readonly string[] = ["41/f2"]) => ({
     slot: "sl_home",
     events: [],
     items: new Map(),
@@ -123,9 +124,18 @@ describe("a cancellation whose item layer opens an item", () => {
     cancelled: 28,
     opOf: (seq: Seq) => seq as number,
     lastOnRow,
+    orphans: new Set(orphans),
+  });
+  const refused = expect.objectContaining({
+    code: "internal",
+    detail: expect.objectContaining({
+      reason: "not_implemented",
+      kind: "cancellation_opens_item",
+      items: [ITEM],
+    }),
   });
 
-  it("the last pending deletion on the row: not refused, nothing opened, no item event", () => {
+  it("the last deletion on the row, its member left in no item by the log: not refused, nothing opened, no item event", () => {
     expect(cancellationItemEventsOf(input(true))).toEqual({
       events: [],
       superseded: [],
@@ -134,15 +144,11 @@ describe("a cancellation whose item layer opens an item", () => {
   });
 
   it("another pending deletion after it on the row: refused, cancellation_opens_item", () => {
-    expect(() => cancellationItemEventsOf(input(false))).toThrow(
-      expect.objectContaining({
-        code: "internal",
-        detail: expect.objectContaining({
-          reason: "not_implemented",
-          kind: "cancellation_opens_item",
-          items: [ITEM],
-        }),
-      }),
-    );
+    expect(() => cancellationItemEventsOf(input(false))).toThrow(refused);
+  });
+
+  it("the last deletion on the row, its member not one the log left in no item: refused, cancellation_opens_item", () => {
+    expect(() => cancellationItemEventsOf(input(true, []))).toThrow(refused);
+    expect(() => cancellationItemEventsOf(input(true, ["41/f3"]))).toThrow(refused);
   });
 });
