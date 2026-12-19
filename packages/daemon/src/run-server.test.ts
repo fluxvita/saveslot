@@ -6359,7 +6359,7 @@ describe("runServer: the scan for deletions that fell due", () => {
           fn({
             ...tx,
             query: ((sql: string, params?: readonly unknown[]) =>
-              failScan && sql.includes("DISTINCT tenant FROM anchor_deletions")
+              failScan && /SELECT DISTINCT \S*tenant FROM anchor_deletions/.test(sql)
                 ? Promise.reject(new Error("PROBE the scan's read failed"))
                 : tx.query(sql, params as never)) as Tx["query"],
           }),
