@@ -228,8 +228,13 @@ export function connectionsList(r: unknown): Line[] {
         : e["state"] === "disabled"
           ? t`  ${words(TEXTS.disabled)}`
           : [];
+    // The moment it last called `activity` (06 §4.9), only once it has.
+    const last =
+      typeof e["last_activity_at"] === "string"
+        ? t`  ${words(TEXTS.lastActivity)} ${time(e["last_activity_at"])}`
+        : [];
     out.push(
-      t`${untrusted(String(e["name"] ?? ""))}  ${id(String(e["id"] ?? ""))}  ${scopesOf(e["scopes"])}  ${range}  ${words(TEXTS.issuedAt)} ${time(String(e["created_at"] ?? ""))}${state}`,
+      t`${untrusted(String(e["name"] ?? ""))}  ${id(String(e["id"] ?? ""))}  ${scopesOf(e["scopes"])}  ${range}  ${words(TEXTS.issuedAt)} ${time(String(e["created_at"] ?? ""))}${last}${state}`,
     );
   }
   const next = str(x["next_cursor"]);
