@@ -2,6 +2,10 @@
   "name": "bills_renewals",
   "kind": "base",
   "description": "Bills & renewals. One row per subscription, trial, bill or card payment, with the next charge and the last day to act. One row per item; correct a row in place.",
+  "label": {
+    "zh-CN": "账单与续费",
+    "en": "Bills & renewals"
+  },
   "time": {
     "type": "none"
   },
@@ -11,77 +15,133 @@
       "name": "name",
       "type": "text",
       "description": "Name",
+      "label": {
+        "zh-CN": "名称",
+        "en": "Name"
+      },
       "required": true
     },
     {
       "name": "type",
       "type": "enum",
       "description": "Type",
+      "label": {
+        "zh-CN": "类型",
+        "en": "Type"
+      },
       "values": ["subscription", "trial", "bill", "card_payment", "insurance", "other"]
     },
     {
       "name": "category",
       "type": "text",
-      "description": "Category"
+      "description": "Category",
+      "label": {
+        "zh-CN": "类别",
+        "en": "Category"
+      }
     },
     {
       "name": "amount",
       "type": "decimal",
       "description": "Amount",
+      "label": {
+        "zh-CN": "金额",
+        "en": "Amount"
+      },
       "scale": 4,
       "min": 0
     },
     {
       "name": "currency",
       "type": "text",
-      "description": "Currency (ISO 4217 code, such as USD)"
+      "description": "Currency (ISO 4217 code, such as USD)",
+      "label": {
+        "zh-CN": "币种",
+        "en": "Currency"
+      }
     },
     {
       "name": "frequency",
       "type": "enum",
       "description": "Frequency",
+      "label": {
+        "zh-CN": "周期",
+        "en": "Frequency"
+      },
       "values": ["weekly", "monthly", "quarterly", "yearly", "one_time", "other"]
     },
     {
       "name": "next_payment",
       "type": "date",
-      "description": "Next payment"
+      "description": "Next payment",
+      "label": {
+        "zh-CN": "下次付款",
+        "en": "Next payment"
+      }
     },
     {
       "name": "act_by",
       "type": "date",
-      "description": "Act by"
+      "description": "Act by",
+      "label": {
+        "zh-CN": "操作截止",
+        "en": "Act by"
+      }
     },
     {
       "name": "auto_pay",
       "type": "boolean",
-      "description": "Auto-pay"
+      "description": "Auto-pay",
+      "label": {
+        "zh-CN": "自动扣费",
+        "en": "Auto-pay"
+      }
     },
     {
       "name": "status",
       "type": "enum",
       "description": "Status",
+      "label": {
+        "zh-CN": "状态",
+        "en": "Status"
+      },
       "values": ["active", "trial", "paused", "cancelled", "ended"]
     },
     {
       "name": "to_do",
       "type": "text",
-      "description": "To do"
+      "description": "To do",
+      "label": {
+        "zh-CN": "待办操作",
+        "en": "To do"
+      }
     },
     {
       "name": "payment_method",
       "type": "text",
-      "description": "Payment method"
+      "description": "Payment method",
+      "label": {
+        "zh-CN": "支付方式",
+        "en": "Payment method"
+      }
     },
     {
       "name": "manage_link",
       "type": "text",
-      "description": "Manage or cancel"
+      "description": "Manage or cancel",
+      "label": {
+        "zh-CN": "管理/取消入口",
+        "en": "Manage or cancel"
+      }
     },
     {
       "name": "source",
       "type": "text",
-      "description": "Source"
+      "description": "Source",
+      "label": {
+        "zh-CN": "依据",
+        "en": "Source"
+      }
     }
   ]
 }

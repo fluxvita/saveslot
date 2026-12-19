@@ -2,6 +2,10 @@
   "name": "content",
   "kind": "base",
   "description": "Content. One row per piece of content, from idea to published. One row per item; correct a row in place.",
+  "label": {
+    "zh-CN": "内容",
+    "en": "Content"
+  },
   "time": {
     "type": "none"
   },
@@ -10,38 +14,66 @@
       "name": "title",
       "type": "text",
       "description": "Title",
+      "label": {
+        "zh-CN": "标题",
+        "en": "Title"
+      },
       "required": true
     },
     {
       "name": "format",
       "type": "text",
-      "description": "Format"
+      "description": "Format",
+      "label": {
+        "zh-CN": "内容类型",
+        "en": "Format"
+      }
     },
     {
       "name": "status",
       "type": "enum",
       "description": "Status",
+      "label": {
+        "zh-CN": "状态",
+        "en": "Status"
+      },
       "values": ["idea", "drafting", "ready", "published", "archived"]
     },
     {
       "name": "hook",
       "type": "text",
-      "description": "Hook / key point"
+      "description": "Hook / key point",
+      "label": {
+        "zh-CN": "核心观点",
+        "en": "Hook / key point"
+      }
     },
     {
       "name": "draft",
       "type": "text",
-      "description": "Draft"
+      "description": "Draft",
+      "label": {
+        "zh-CN": "草稿",
+        "en": "Draft"
+      }
     },
     {
       "name": "assets",
       "type": "text",
-      "description": "Assets"
+      "description": "Assets",
+      "label": {
+        "zh-CN": "素材",
+        "en": "Assets"
+      }
     },
     {
       "name": "brand_deal",
       "type": "ref",
       "description": "Brand deal",
+      "label": {
+        "zh-CN": "关联合作",
+        "en": "Brand deal"
+      },
       "ref": {
         "table": "brand_deals",
         "target": "row"
@@ -50,12 +82,20 @@
     {
       "name": "due",
       "type": "date",
-      "description": "Due"
+      "description": "Due",
+      "label": {
+        "zh-CN": "截止日期",
+        "en": "Due"
+      }
     },
     {
       "name": "next_step",
       "type": "text",
-      "description": "Next step"
+      "description": "Next step",
+      "label": {
+        "zh-CN": "下一步",
+        "en": "Next step"
+      }
     }
   ]
 }

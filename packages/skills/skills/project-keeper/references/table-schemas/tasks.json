@@ -2,6 +2,10 @@
   "name": "tasks",
   "kind": "base",
   "description": "Tasks. One row per task. One row per item; correct a row in place.",
+  "label": {
+    "zh-CN": "任务",
+    "en": "Tasks"
+  },
   "time": {
     "type": "none"
   },
@@ -9,23 +13,39 @@
     {
       "name": "project",
       "type": "text",
-      "description": "Project"
+      "description": "Project",
+      "label": {
+        "zh-CN": "项目",
+        "en": "Project"
+      }
     },
     {
       "name": "task",
       "type": "text",
       "description": "Task",
+      "label": {
+        "zh-CN": "任务",
+        "en": "Task"
+      },
       "required": true
     },
     {
       "name": "owner",
       "type": "text",
-      "description": "Owner"
+      "description": "Owner",
+      "label": {
+        "zh-CN": "谁在做",
+        "en": "Owner"
+      }
     },
     {
       "name": "state",
       "type": "enum",
       "description": "State",
+      "label": {
+        "zh-CN": "状态",
+        "en": "State"
+      },
       "values": ["todo", "doing", "blocked", "done"]
     }
   ]

@@ -2,6 +2,10 @@
   "name": "children",
   "kind": "base",
   "description": "Children. One row per child, with school, class and usual pickup. One row per item; correct a row in place.",
+  "label": {
+    "zh-CN": "孩子档案",
+    "en": "Children"
+  },
   "time": {
     "type": "none"
   },
@@ -10,12 +14,20 @@
       "name": "name",
       "type": "text",
       "description": "Child",
+      "label": {
+        "zh-CN": "孩子",
+        "en": "Child"
+      },
       "required": true
     },
     {
       "name": "school",
       "type": "ref",
       "description": "School",
+      "label": {
+        "zh-CN": "学校",
+        "en": "School"
+      },
       "ref": {
         "table": "schools",
         "target": "row"
@@ -24,32 +36,56 @@
     {
       "name": "grade_and_class",
       "type": "text",
-      "description": "Grade and class"
+      "description": "Grade and class",
+      "label": {
+        "zh-CN": "年级与班级",
+        "en": "Grade and class"
+      }
     },
     {
       "name": "usual_dismissal",
       "type": "text",
-      "description": "Usual dismissal (such as 15:30)"
+      "description": "Usual dismissal (such as 15:30)",
+      "label": {
+        "zh-CN": "常规放学",
+        "en": "Usual dismissal"
+      }
     },
     {
       "name": "usual_pickup",
       "type": "text",
-      "description": "Usual pickup person"
+      "description": "Usual pickup person",
+      "label": {
+        "zh-CN": "默认接送人",
+        "en": "Usual pickup person"
+      }
     },
     {
       "name": "notes",
       "type": "text",
-      "description": "Notes"
+      "description": "Notes",
+      "label": {
+        "zh-CN": "备注",
+        "en": "Notes"
+      }
     },
     {
       "name": "school_year",
       "type": "text",
-      "description": "School year"
+      "description": "School year",
+      "label": {
+        "zh-CN": "学年",
+        "en": "School year"
+      }
     },
     {
       "name": "primary_caregiver",
       "type": "text",
-      "description": "Primary caregiver"
+      "description": "Primary caregiver",
+      "label": {
+        "zh-CN": "主要照护人",
+        "en": "Primary caregiver"
+      }
     }
   ]
 }

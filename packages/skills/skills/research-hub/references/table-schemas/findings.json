@@ -2,6 +2,10 @@
   "name": "findings",
   "kind": "base",
   "description": "Findings. One row per conclusion, with the evidence for and against it. One row per item; correct a row in place.",
+  "label": {
+    "zh-CN": "研究发现与结论",
+    "en": "Findings"
+  },
   "time": {
     "type": "none"
   },
@@ -10,12 +14,20 @@
       "name": "finding",
       "type": "text",
       "description": "Finding",
+      "label": {
+        "zh-CN": "结论",
+        "en": "Finding"
+      },
       "required": true
     },
     {
       "name": "topic",
       "type": "ref",
       "description": "Topic",
+      "label": {
+        "zh-CN": "关联主题",
+        "en": "Topic"
+      },
       "ref": {
         "table": "research_topics",
         "target": "row"
@@ -24,44 +36,76 @@
     {
       "name": "type",
       "type": "text",
-      "description": "Type"
+      "description": "Type",
+      "label": {
+        "zh-CN": "类型",
+        "en": "Type"
+      }
     },
     {
       "name": "supporting_evidence",
       "type": "text",
-      "description": "Supporting evidence"
+      "description": "Supporting evidence",
+      "label": {
+        "zh-CN": "支持证据",
+        "en": "Supporting evidence"
+      }
     },
     {
       "name": "counter_evidence",
       "type": "text",
-      "description": "Counter-evidence"
+      "description": "Counter-evidence",
+      "label": {
+        "zh-CN": "反面证据",
+        "en": "Counter-evidence"
+      }
     },
     {
       "name": "confidence",
       "type": "enum",
       "description": "Confidence",
+      "label": {
+        "zh-CN": "可信程度",
+        "en": "Confidence"
+      },
       "values": ["high", "medium", "low"]
     },
     {
       "name": "why_it_matters",
       "type": "text",
-      "description": "Why it matters"
+      "description": "Why it matters",
+      "label": {
+        "zh-CN": "对决策的影响",
+        "en": "Why it matters"
+      }
     },
     {
       "name": "still_to_verify",
       "type": "text",
-      "description": "Still to verify"
+      "description": "Still to verify",
+      "label": {
+        "zh-CN": "待验证问题",
+        "en": "Still to verify"
+      }
     },
     {
       "name": "status",
       "type": "enum",
       "description": "Status",
+      "label": {
+        "zh-CN": "状态",
+        "en": "Status"
+      },
       "values": ["draft", "supported", "disputed", "retired"]
     },
     {
       "name": "last_updated",
       "type": "date",
-      "description": "Last updated"
+      "description": "Last updated",
+      "label": {
+        "zh-CN": "最后更新",
+        "en": "Last updated"
+      }
     }
   ]
 }

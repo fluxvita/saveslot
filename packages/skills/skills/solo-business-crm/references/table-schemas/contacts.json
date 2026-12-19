@@ -2,6 +2,10 @@
   "name": "contacts",
   "kind": "base",
   "description": "Contacts. The people you sell to or work with, one row per person. One row per item; correct a row in place.",
+  "label": {
+    "zh-CN": "联系人",
+    "en": "Contacts"
+  },
   "time": {
     "type": "none"
   },
@@ -10,12 +14,20 @@
       "name": "name",
       "type": "text",
       "description": "Name",
+      "label": {
+        "zh-CN": "姓名",
+        "en": "Name"
+      },
       "required": true
     },
     {
       "name": "company",
       "type": "ref",
       "description": "Company",
+      "label": {
+        "zh-CN": "公司",
+        "en": "Company"
+      },
       "ref": {
         "table": "companies",
         "target": "row"
@@ -24,32 +36,56 @@
     {
       "name": "role",
       "type": "text",
-      "description": "Role"
+      "description": "Role",
+      "label": {
+        "zh-CN": "职位",
+        "en": "Role"
+      }
     },
     {
       "name": "email",
       "type": "text",
-      "description": "Email or channel"
+      "description": "Email or channel",
+      "label": {
+        "zh-CN": "邮箱或联系方式",
+        "en": "Email or channel"
+      }
     },
     {
       "name": "relationship",
       "type": "text",
-      "description": "Relationship"
+      "description": "Relationship",
+      "label": {
+        "zh-CN": "关系",
+        "en": "Relationship"
+      }
     },
     {
       "name": "lead_source",
       "type": "text",
-      "description": "Lead source"
+      "description": "Lead source",
+      "label": {
+        "zh-CN": "来源",
+        "en": "Lead source"
+      }
     },
     {
       "name": "next_contact",
       "type": "date",
-      "description": "Next contact"
+      "description": "Next contact",
+      "label": {
+        "zh-CN": "下次联系",
+        "en": "Next contact"
+      }
     },
     {
       "name": "notes",
       "type": "text",
-      "description": "Notes"
+      "description": "Notes",
+      "label": {
+        "zh-CN": "备注",
+        "en": "Notes"
+      }
     }
   ]
 }

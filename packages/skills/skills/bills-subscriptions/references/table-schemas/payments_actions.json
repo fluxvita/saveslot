@@ -2,6 +2,10 @@
   "name": "payments_actions",
   "kind": "base",
   "description": "Payments & actions. What happened to a bill: one row per payment, cancellation or other action. The latest is the row with the latest time.",
+  "label": {
+    "zh-CN": "付款与操作记录",
+    "en": "Payments & actions"
+  },
   "time": {
     "type": "event",
     "field": "date"
@@ -12,12 +16,20 @@
       "name": "date",
       "type": "date",
       "description": "Date",
+      "label": {
+        "zh-CN": "发生日期",
+        "en": "Date"
+      },
       "required": true
     },
     {
       "name": "item",
       "type": "ref",
       "description": "Item",
+      "label": {
+        "zh-CN": "关联事项",
+        "en": "Item"
+      },
       "ref": {
         "table": "bills_renewals",
         "target": "row"
@@ -26,34 +38,58 @@
     {
       "name": "event",
       "type": "text",
-      "description": "Event"
+      "description": "Event",
+      "label": {
+        "zh-CN": "事件",
+        "en": "Event"
+      }
     },
     {
       "name": "amount",
       "type": "decimal",
       "description": "Amount",
+      "label": {
+        "zh-CN": "金额",
+        "en": "Amount"
+      },
       "scale": 4,
       "min": 0
     },
     {
       "name": "currency",
       "type": "text",
-      "description": "Currency (ISO 4217 code, such as USD)"
+      "description": "Currency (ISO 4217 code, such as USD)",
+      "label": {
+        "zh-CN": "币种",
+        "en": "Currency"
+      }
     },
     {
       "name": "result",
       "type": "text",
-      "description": "Result"
+      "description": "Result",
+      "label": {
+        "zh-CN": "结果",
+        "en": "Result"
+      }
     },
     {
       "name": "evidence",
       "type": "text",
-      "description": "Evidence"
+      "description": "Evidence",
+      "label": {
+        "zh-CN": "凭据",
+        "en": "Evidence"
+      }
     },
     {
       "name": "notes",
       "type": "text",
-      "description": "Notes"
+      "description": "Notes",
+      "label": {
+        "zh-CN": "备注",
+        "en": "Notes"
+      }
     }
   ]
 }

@@ -2,6 +2,10 @@
   "name": "school_messages",
   "kind": "base",
   "description": "School Messages. One row per notice received, with its original text. The latest is the row with the latest time.",
+  "label": {
+    "zh-CN": "学校通知与沟通",
+    "en": "School Messages"
+  },
   "time": {
     "type": "event",
     "field": "received"
@@ -11,18 +15,30 @@
       "name": "received",
       "type": "zoned_datetime",
       "description": "Received (00:00 if day only)",
+      "label": {
+        "zh-CN": "收到时间",
+        "en": "Received"
+      },
       "required": true
     },
     {
       "name": "notice",
       "type": "text",
       "description": "Notice",
+      "label": {
+        "zh-CN": "通知",
+        "en": "Notice"
+      },
       "required": true
     },
     {
       "name": "child",
       "type": "ref",
       "description": "Child",
+      "label": {
+        "zh-CN": "孩子",
+        "en": "Child"
+      },
       "ref": {
         "table": "children",
         "target": "row"
@@ -31,28 +47,48 @@
     {
       "name": "sender",
       "type": "text",
-      "description": "Sender or channel"
+      "description": "Sender or channel",
+      "label": {
+        "zh-CN": "发件人或渠道",
+        "en": "Sender or channel"
+      }
     },
     {
       "name": "original",
       "type": "text",
-      "description": "Original notice"
+      "description": "Original notice",
+      "label": {
+        "zh-CN": "通知原文",
+        "en": "Original notice"
+      }
     },
     {
       "name": "review_status",
       "type": "enum",
       "description": "Review status",
+      "label": {
+        "zh-CN": "整理状态",
+        "en": "Review status"
+      },
       "values": ["new", "sorted", "needs_review"]
     },
     {
       "name": "source_link",
       "type": "text",
-      "description": "Source link or file"
+      "description": "Source link or file",
+      "label": {
+        "zh-CN": "原文链接或文件",
+        "en": "Source link or file"
+      }
     },
     {
       "name": "linked_plan",
       "type": "ref",
       "description": "Linked plan",
+      "label": {
+        "zh-CN": "关联安排",
+        "en": "Linked plan"
+      },
       "ref": {
         "table": "school_events",
         "target": "row"
@@ -62,6 +98,10 @@
       "name": "school",
       "type": "ref",
       "description": "School",
+      "label": {
+        "zh-CN": "关联学校",
+        "en": "School"
+      },
       "ref": {
         "table": "schools",
         "target": "row"
@@ -70,17 +110,29 @@
     {
       "name": "source_channel",
       "type": "text",
-      "description": "Source channel"
+      "description": "Source channel",
+      "label": {
+        "zh-CN": "来源渠道",
+        "en": "Source channel"
+      }
     },
     {
       "name": "summary",
       "type": "text",
-      "description": "Summary"
+      "description": "Summary",
+      "label": {
+        "zh-CN": "内容摘要",
+        "en": "Summary"
+      }
     },
     {
       "name": "attachment",
       "type": "text",
-      "description": "Attachment reference"
+      "description": "Attachment reference",
+      "label": {
+        "zh-CN": "附件引用",
+        "en": "Attachment reference"
+      }
     }
   ]
 }

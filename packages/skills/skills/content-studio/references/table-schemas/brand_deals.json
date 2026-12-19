@@ -2,6 +2,10 @@
   "name": "brand_deals",
   "kind": "base",
   "description": "Brand deals. One row per brand deal. A status change corrects this row. One row per item; correct a row in place.",
+  "label": {
+    "zh-CN": "品牌合作",
+    "en": "Brand deals"
+  },
   "time": {
     "type": "none"
   },
@@ -11,61 +15,105 @@
       "name": "brand",
       "type": "text",
       "description": "Brand",
+      "label": {
+        "zh-CN": "品牌",
+        "en": "Brand"
+      },
       "required": true
     },
     {
       "name": "project",
       "type": "text",
-      "description": "Project"
+      "description": "Project",
+      "label": {
+        "zh-CN": "合作项目",
+        "en": "Project"
+      }
     },
     {
       "name": "contact",
       "type": "text",
-      "description": "Contact"
+      "description": "Contact",
+      "label": {
+        "zh-CN": "联系人",
+        "en": "Contact"
+      }
     },
     {
       "name": "status",
       "type": "enum",
       "description": "Status",
+      "label": {
+        "zh-CN": "合作状态",
+        "en": "Status"
+      },
       "values": ["prospect", "negotiating", "signed", "delivering", "delivered", "cancelled"]
     },
     {
       "name": "fee",
       "type": "decimal",
       "description": "Fee",
+      "label": {
+        "zh-CN": "报价",
+        "en": "Fee"
+      },
       "scale": 4,
       "min": 0
     },
     {
       "name": "currency",
       "type": "text",
-      "description": "Currency (ISO 4217 code, such as USD)"
+      "description": "Currency (ISO 4217 code, such as USD)",
+      "label": {
+        "zh-CN": "币种",
+        "en": "Currency"
+      }
     },
     {
       "name": "deliverables",
       "type": "text",
-      "description": "Deliverables"
+      "description": "Deliverables",
+      "label": {
+        "zh-CN": "交付要求",
+        "en": "Deliverables"
+      }
     },
     {
       "name": "due",
       "type": "date",
-      "description": "Due"
+      "description": "Due",
+      "label": {
+        "zh-CN": "截止日期",
+        "en": "Due"
+      }
     },
     {
       "name": "payment",
       "type": "enum",
       "description": "Payment",
+      "label": {
+        "zh-CN": "收款",
+        "en": "Payment"
+      },
       "values": ["unpaid", "deposit", "paid", "refunded"]
     },
     {
       "name": "usage_rights_until",
       "type": "date",
-      "description": "Usage rights until"
+      "description": "Usage rights until",
+      "label": {
+        "zh-CN": "授权截止",
+        "en": "Usage rights until"
+      }
     },
     {
       "name": "source",
       "type": "text",
-      "description": "Source"
+      "description": "Source",
+      "label": {
+        "zh-CN": "依据",
+        "en": "Source"
+      }
     }
   ]
 }

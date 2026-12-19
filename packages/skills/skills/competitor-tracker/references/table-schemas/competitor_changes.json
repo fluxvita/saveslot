@@ -2,6 +2,10 @@
   "name": "competitor_changes",
   "kind": "base",
   "description": "Competitor changes. One row per change, on the day you found it; the day it happened may be unknown. The latest is the row with the latest time.",
+  "label": {
+    "zh-CN": "竞品变化记录",
+    "en": "Competitor changes"
+  },
   "time": {
     "type": "event",
     "field": "found"
@@ -11,12 +15,20 @@
       "name": "found",
       "type": "date",
       "description": "Found",
+      "label": {
+        "zh-CN": "发现日期",
+        "en": "Found"
+      },
       "required": true
     },
     {
       "name": "competitor",
       "type": "ref",
       "description": "Competitor",
+      "label": {
+        "zh-CN": "竞品",
+        "en": "Competitor"
+      },
       "ref": {
         "table": "competitors",
         "target": "row"
@@ -25,44 +37,76 @@
     {
       "name": "type",
       "type": "text",
-      "description": "Type"
+      "description": "Type",
+      "label": {
+        "zh-CN": "变化类型",
+        "en": "Type"
+      }
     },
     {
       "name": "what_changed",
       "type": "text",
       "description": "What changed",
+      "label": {
+        "zh-CN": "变化内容",
+        "en": "What changed"
+      },
       "required": true
     },
     {
       "name": "before",
       "type": "text",
-      "description": "Before"
+      "description": "Before",
+      "label": {
+        "zh-CN": "变化前",
+        "en": "Before"
+      }
     },
     {
       "name": "after",
       "type": "text",
-      "description": "After"
+      "description": "After",
+      "label": {
+        "zh-CN": "变化后",
+        "en": "After"
+      }
     },
     {
       "name": "happened",
       "type": "date",
-      "description": "Happened"
+      "description": "Happened",
+      "label": {
+        "zh-CN": "事件日期",
+        "en": "Happened"
+      }
     },
     {
       "name": "evidence",
       "type": "text",
-      "description": "Evidence"
+      "description": "Evidence",
+      "label": {
+        "zh-CN": "证据链接",
+        "en": "Evidence"
+      }
     },
     {
       "name": "importance",
       "type": "enum",
       "description": "Importance",
+      "label": {
+        "zh-CN": "重要性",
+        "en": "Importance"
+      },
       "values": ["high", "medium", "low"]
     },
     {
       "name": "verification",
       "type": "enum",
       "description": "Verification",
+      "label": {
+        "zh-CN": "核实状态",
+        "en": "Verification"
+      },
       "values": ["unverified", "single_source", "confirmed", "disputed"]
     }
   ]

@@ -2,6 +2,10 @@
   "name": "activities_programs",
   "kind": "base",
   "description": "Activities & Programs. One row per ongoing team, class or camp, with enrollment and fees. One row per item; correct a row in place.",
+  "label": {
+    "zh-CN": "课外项目与报名",
+    "en": "Activities & Programs"
+  },
   "time": {
     "type": "none"
   },
@@ -11,12 +15,20 @@
       "name": "program",
       "type": "text",
       "description": "Program",
+      "label": {
+        "zh-CN": "项目",
+        "en": "Program"
+      },
       "required": true
     },
     {
       "name": "child",
       "type": "ref",
       "description": "Child",
+      "label": {
+        "zh-CN": "孩子",
+        "en": "Child"
+      },
       "ref": {
         "table": "children",
         "target": "row"
@@ -25,71 +37,123 @@
     {
       "name": "type",
       "type": "text",
-      "description": "Type"
+      "description": "Type",
+      "label": {
+        "zh-CN": "类型",
+        "en": "Type"
+      }
     },
     {
       "name": "organization",
       "type": "text",
-      "description": "Organization"
+      "description": "Organization",
+      "label": {
+        "zh-CN": "机构",
+        "en": "Organization"
+      }
     },
     {
       "name": "coach",
       "type": "text",
-      "description": "Coach or instructor"
+      "description": "Coach or instructor",
+      "label": {
+        "zh-CN": "教练或老师",
+        "en": "Coach or instructor"
+      }
     },
     {
       "name": "usual_location",
       "type": "text",
-      "description": "Usual location"
+      "description": "Usual location",
+      "label": {
+        "zh-CN": "常用地点",
+        "en": "Usual location"
+      }
     },
     {
       "name": "recurring_schedule",
       "type": "text",
-      "description": "Recurring schedule"
+      "description": "Recurring schedule",
+      "label": {
+        "zh-CN": "周期安排",
+        "en": "Recurring schedule"
+      }
     },
     {
       "name": "enrollment",
       "type": "enum",
       "description": "Enrollment",
+      "label": {
+        "zh-CN": "报名状态",
+        "en": "Enrollment"
+      },
       "values": ["interested", "waitlisted", "enrolled", "withdrawn", "ended"]
     },
     {
       "name": "starts",
       "type": "date",
-      "description": "Starts"
+      "description": "Starts",
+      "label": {
+        "zh-CN": "开始日期",
+        "en": "Starts"
+      }
     },
     {
       "name": "ends",
       "type": "date",
-      "description": "Ends"
+      "description": "Ends",
+      "label": {
+        "zh-CN": "结束日期",
+        "en": "Ends"
+      }
     },
     {
       "name": "fee",
       "type": "decimal",
       "description": "Fee",
+      "label": {
+        "zh-CN": "费用",
+        "en": "Fee"
+      },
       "scale": 4,
       "min": 0
     },
     {
       "name": "currency",
       "type": "text",
-      "description": "Currency (ISO 4217 code, such as USD)"
+      "description": "Currency (ISO 4217 code, such as USD)",
+      "label": {
+        "zh-CN": "币种",
+        "en": "Currency"
+      }
     },
     {
       "name": "payment_status",
       "type": "enum",
       "description": "Payment status",
+      "label": {
+        "zh-CN": "缴费状态",
+        "en": "Payment status"
+      },
       "values": ["unpaid", "partial", "paid", "refunded"]
     },
     {
       "name": "enrollment_deadline",
       "type": "date",
-      "description": "Enrollment deadline"
+      "description": "Enrollment deadline",
+      "label": {
+        "zh-CN": "报名截止",
+        "en": "Enrollment deadline"
+      }
     },
     {
       "name": "source_notice",
       "type": "ref",
       "description": "Source notice",
+      "label": {
+        "zh-CN": "来源通知",
+        "en": "Source notice"
+      },
       "ref": {
         "table": "school_messages",
         "target": "row"

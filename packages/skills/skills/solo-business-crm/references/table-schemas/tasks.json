@@ -2,6 +2,10 @@
   "name": "tasks",
   "kind": "base",
   "description": "Tasks. What happens next: follow-ups you owe and replies you are waiting for. One row per item; correct a row in place.",
+  "label": {
+    "zh-CN": "待办",
+    "en": "Tasks"
+  },
   "time": {
     "type": "none"
   },
@@ -10,12 +14,20 @@
       "name": "task",
       "type": "text",
       "description": "Task",
+      "label": {
+        "zh-CN": "事项",
+        "en": "Task"
+      },
       "required": true
     },
     {
       "name": "contact",
       "type": "ref",
       "description": "Contact",
+      "label": {
+        "zh-CN": "联系人",
+        "en": "Contact"
+      },
       "ref": {
         "table": "contacts",
         "target": "row"
@@ -25,6 +37,10 @@
       "name": "deal",
       "type": "ref",
       "description": "Deal",
+      "label": {
+        "zh-CN": "商机",
+        "en": "Deal"
+      },
       "ref": {
         "table": "deals",
         "target": "row"
@@ -33,24 +49,40 @@
     {
       "name": "due",
       "type": "date",
-      "description": "Due"
+      "description": "Due",
+      "label": {
+        "zh-CN": "截止日期",
+        "en": "Due"
+      }
     },
     {
       "name": "status",
       "type": "enum",
       "description": "Status",
+      "label": {
+        "zh-CN": "状态",
+        "en": "Status"
+      },
       "values": ["open", "waiting", "done", "cancelled"]
     },
     {
       "name": "priority",
       "type": "enum",
       "description": "Priority",
+      "label": {
+        "zh-CN": "优先级",
+        "en": "Priority"
+      },
       "values": ["high", "medium", "low"]
     },
     {
       "name": "basis",
       "type": "text",
-      "description": "Basis"
+      "description": "Basis",
+      "label": {
+        "zh-CN": "依据",
+        "en": "Basis"
+      }
     }
   ]
 }

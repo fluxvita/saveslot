@@ -2,6 +2,10 @@
   "name": "introductions",
   "kind": "base",
   "description": "Introductions. Who introduced whom and what came of it, one row per introduction asked for or made. The latest is the row with the latest time.",
+  "label": {
+    "zh-CN": "引荐",
+    "en": "Introductions"
+  },
   "time": {
     "type": "event",
     "field": "date"
@@ -11,12 +15,20 @@
       "name": "date",
       "type": "date",
       "description": "Date",
+      "label": {
+        "zh-CN": "日期",
+        "en": "Date"
+      },
       "required": true
     },
     {
       "name": "person",
       "type": "ref",
       "description": "Person",
+      "label": {
+        "zh-CN": "被引荐人",
+        "en": "Person"
+      },
       "ref": {
         "table": "contacts",
         "target": "row"
@@ -26,6 +38,10 @@
       "name": "introduced_to",
       "type": "ref",
       "description": "Introduced to",
+      "label": {
+        "zh-CN": "引荐给",
+        "en": "Introduced to"
+      },
       "ref": {
         "table": "contacts",
         "target": "row"
@@ -35,6 +51,10 @@
       "name": "introducer",
       "type": "ref",
       "description": "Introducer",
+      "label": {
+        "zh-CN": "引荐人",
+        "en": "Introducer"
+      },
       "ref": {
         "table": "contacts",
         "target": "row"
@@ -44,28 +64,48 @@
       "name": "direction",
       "type": "enum",
       "description": "Direction",
+      "label": {
+        "zh-CN": "方向",
+        "en": "Direction"
+      },
       "values": ["received", "given"]
     },
     {
       "name": "purpose",
       "type": "text",
-      "description": "Purpose"
+      "description": "Purpose",
+      "label": {
+        "zh-CN": "目的",
+        "en": "Purpose"
+      }
     },
     {
       "name": "status",
       "type": "enum",
       "description": "Status",
+      "label": {
+        "zh-CN": "状态",
+        "en": "Status"
+      },
       "values": ["asked", "made", "declined", "done"]
     },
     {
       "name": "outcome",
       "type": "text",
-      "description": "Outcome"
+      "description": "Outcome",
+      "label": {
+        "zh-CN": "结果",
+        "en": "Outcome"
+      }
     },
     {
       "name": "source",
       "type": "text",
-      "description": "Source"
+      "description": "Source",
+      "label": {
+        "zh-CN": "来源",
+        "en": "Source"
+      }
     }
   ]
 }

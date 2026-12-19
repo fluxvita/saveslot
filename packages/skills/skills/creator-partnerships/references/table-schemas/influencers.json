@@ -2,6 +2,10 @@
   "name": "influencers",
   "kind": "base",
   "description": "Influencers. Every influencer once, one row each. One row per item; correct a row in place.",
+  "label": {
+    "zh-CN": "达人库",
+    "en": "Influencers"
+  },
   "time": {
     "type": "none"
   },
@@ -10,38 +14,66 @@
       "name": "handle",
       "type": "text",
       "description": "Handle",
+      "label": {
+        "zh-CN": "达人",
+        "en": "Handle"
+      },
       "required": true
     },
     {
       "name": "platform",
       "type": "text",
-      "description": "Platform"
+      "description": "Platform",
+      "label": {
+        "zh-CN": "平台",
+        "en": "Platform"
+      }
     },
     {
       "name": "profile_link",
       "type": "text",
-      "description": "Profile link"
+      "description": "Profile link",
+      "label": {
+        "zh-CN": "主页链接",
+        "en": "Profile link"
+      }
     },
     {
       "name": "niche",
       "type": "text",
-      "description": "Niche"
+      "description": "Niche",
+      "label": {
+        "zh-CN": "领域",
+        "en": "Niche"
+      }
     },
     {
       "name": "followers",
       "type": "integer",
       "description": "Followers",
+      "label": {
+        "zh-CN": "粉丝量",
+        "en": "Followers"
+      },
       "min": 0
     },
     {
       "name": "contact",
       "type": "text",
-      "description": "Email or channel"
+      "description": "Email or channel",
+      "label": {
+        "zh-CN": "联系方式",
+        "en": "Email or channel"
+      }
     },
     {
       "name": "notes",
       "type": "text",
-      "description": "Notes"
+      "description": "Notes",
+      "label": {
+        "zh-CN": "备注",
+        "en": "Notes"
+      }
     }
   ]
 }

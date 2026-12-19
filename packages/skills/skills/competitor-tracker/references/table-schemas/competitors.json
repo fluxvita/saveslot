@@ -2,6 +2,10 @@
   "name": "competitors",
   "kind": "base",
   "description": "Competitors. One row per competitor. One row per item; correct a row in place.",
+  "label": {
+    "zh-CN": "竞品档案",
+    "en": "Competitors"
+  },
   "time": {
     "type": "none"
   },
@@ -10,57 +14,101 @@
       "name": "competitor",
       "type": "text",
       "description": "Competitor",
+      "label": {
+        "zh-CN": "竞品名称",
+        "en": "Competitor"
+      },
       "required": true
     },
     {
       "name": "website",
       "type": "text",
-      "description": "Website"
+      "description": "Website",
+      "label": {
+        "zh-CN": "官网",
+        "en": "Website"
+      }
     },
     {
       "name": "category",
       "type": "text",
-      "description": "Category"
+      "description": "Category",
+      "label": {
+        "zh-CN": "产品类别",
+        "en": "Category"
+      }
     },
     {
       "name": "for_whom",
       "type": "text",
-      "description": "For whom"
+      "description": "For whom",
+      "label": {
+        "zh-CN": "目标用户",
+        "en": "For whom"
+      }
     },
     {
       "name": "core_value",
       "type": "text",
-      "description": "Core value"
+      "description": "Core value",
+      "label": {
+        "zh-CN": "核心价值",
+        "en": "Core value"
+      }
     },
     {
       "name": "main_features",
       "type": "text",
-      "description": "Main features"
+      "description": "Main features",
+      "label": {
+        "zh-CN": "主要功能",
+        "en": "Main features"
+      }
     },
     {
       "name": "pricing",
       "type": "text",
-      "description": "Pricing"
+      "description": "Pricing",
+      "label": {
+        "zh-CN": "定价模式",
+        "en": "Pricing"
+      }
     },
     {
       "name": "how_it_competes",
       "type": "text",
-      "description": "How it competes"
+      "description": "How it competes",
+      "label": {
+        "zh-CN": "竞争关系",
+        "en": "How it competes"
+      }
     },
     {
       "name": "strengths",
       "type": "text",
-      "description": "Strengths"
+      "description": "Strengths",
+      "label": {
+        "zh-CN": "主要优势",
+        "en": "Strengths"
+      }
     },
     {
       "name": "weaknesses",
       "type": "text",
-      "description": "Weaknesses"
+      "description": "Weaknesses",
+      "label": {
+        "zh-CN": "主要弱点",
+        "en": "Weaknesses"
+      }
     },
     {
       "name": "last_verified",
       "type": "date",
-      "description": "Last verified"
+      "description": "Last verified",
+      "label": {
+        "zh-CN": "最近核实",
+        "en": "Last verified"
+      }
     }
   ]
 }

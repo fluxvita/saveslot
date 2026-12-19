@@ -3,8 +3,8 @@
  * ("How a skill's tables are written"); `check.ts` holds the ones a machine can check.
  *
  * A definition is language-neutral except for what people read: every table and field carries its
- * label in English and Chinese, and `tablesOf` turns a definition into kernel schema tables in one
- * of them. Names (`body`, `measured_at`) and enum values (`breakfast`) are the same in both.
+ * label in English and Chinese, and `tablesOf` turns a definition into kernel schema tables
+ * described in one of them, with both labels as their display names (`label`). Names (`body`, `measured_at`) and enum values (`breakfast`) are the same in both.
  */
 
 /** Text in the two languages a template is written in: English, then Chinese. */
@@ -163,12 +163,16 @@ export function tableDescription(t: TableDef, locale: Locale): string {
     : `${pick(t.label, locale)}. ${sentences}`;
 }
 
+/** A display name in both languages (03-data-model/07 «Display names»), whichever one describes. */
+const labelOf = (t: Text) => ({ "zh-CN": t[1], en: t[0] });
+
 /** A template's tables as kernel schema tables, described in one language. */
 export function tablesOf(template: TemplateDef, locale: Locale): SchemaTable[] {
   return template.tables.map((t) => ({
     name: t.name,
     kind: "base",
     description: tableDescription(t, locale),
+    label: labelOf(t.label),
     time: t.time,
     ...(t.entityKey ? { entity_key: [...t.entityKey] } : {}),
     ...(t.together ? { together: t.together.map((group) => [...group]) } : {}),
@@ -176,6 +180,7 @@ export function tablesOf(template: TemplateDef, locale: Locale): SchemaTable[] {
       name: f.name,
       type: f.type,
       description: fieldDescription(f, locale),
+      label: labelOf(f.label),
       ...(f.required ? { required: true } : {}),
       ...(f.unit !== undefined ? { unit: f.unit } : {}),
       ...(f.scale !== undefined ? { scale: f.scale } : {}),

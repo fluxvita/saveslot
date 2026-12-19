@@ -2,6 +2,10 @@
   "name": "opportunities",
   "kind": "base",
   "description": "Opportunities. Fundraising, partnerships, hires and customers, one row each. A stage change corrects this row. One row per item; correct a row in place.",
+  "label": {
+    "zh-CN": "合作机会",
+    "en": "Opportunities"
+  },
   "time": {
     "type": "none"
   },
@@ -11,17 +15,29 @@
       "name": "name",
       "type": "text",
       "description": "Opportunity",
+      "label": {
+        "zh-CN": "机会",
+        "en": "Opportunity"
+      },
       "required": true
     },
     {
       "name": "type",
       "type": "text",
-      "description": "Type"
+      "description": "Type",
+      "label": {
+        "zh-CN": "类型",
+        "en": "Type"
+      }
     },
     {
       "name": "contact",
       "type": "ref",
       "description": "Contact",
+      "label": {
+        "zh-CN": "联系人",
+        "en": "Contact"
+      },
       "ref": {
         "table": "contacts",
         "target": "row"
@@ -31,6 +47,10 @@
       "name": "company",
       "type": "ref",
       "description": "Company",
+      "label": {
+        "zh-CN": "公司",
+        "en": "Company"
+      },
       "ref": {
         "table": "companies",
         "target": "row"
@@ -40,34 +60,58 @@
       "name": "stage",
       "type": "enum",
       "description": "Stage",
+      "label": {
+        "zh-CN": "阶段",
+        "en": "Stage"
+      },
       "values": ["exploring", "in_talks", "committed", "closed", "dropped"]
     },
     {
       "name": "amount",
       "type": "decimal",
       "description": "Amount",
+      "label": {
+        "zh-CN": "金额",
+        "en": "Amount"
+      },
       "scale": 4,
       "min": 0
     },
     {
       "name": "currency",
       "type": "text",
-      "description": "Currency (ISO 4217 code, such as USD)"
+      "description": "Currency (ISO 4217 code, such as USD)",
+      "label": {
+        "zh-CN": "币种",
+        "en": "Currency"
+      }
     },
     {
       "name": "next_action",
       "type": "text",
-      "description": "Next action"
+      "description": "Next action",
+      "label": {
+        "zh-CN": "下一步",
+        "en": "Next action"
+      }
     },
     {
       "name": "next_action_date",
       "type": "date",
-      "description": "Next action date"
+      "description": "Next action date",
+      "label": {
+        "zh-CN": "下一步日期",
+        "en": "Next action date"
+      }
     },
     {
       "name": "basis",
       "type": "text",
-      "description": "Basis"
+      "description": "Basis",
+      "label": {
+        "zh-CN": "依据",
+        "en": "Basis"
+      }
     }
   ]
 }

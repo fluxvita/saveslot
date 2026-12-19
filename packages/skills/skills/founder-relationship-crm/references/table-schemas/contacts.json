@@ -2,6 +2,10 @@
   "name": "contacts",
   "kind": "base",
   "description": "Contacts. The people in your network, one row per person. One row per item; correct a row in place.",
+  "label": {
+    "zh-CN": "联系人",
+    "en": "Contacts"
+  },
   "time": {
     "type": "none"
   },
@@ -10,12 +14,20 @@
       "name": "name",
       "type": "text",
       "description": "Name",
+      "label": {
+        "zh-CN": "姓名",
+        "en": "Name"
+      },
       "required": true
     },
     {
       "name": "company",
       "type": "ref",
       "description": "Company",
+      "label": {
+        "zh-CN": "公司",
+        "en": "Company"
+      },
       "ref": {
         "table": "companies",
         "target": "row"
@@ -24,38 +36,66 @@
     {
       "name": "role",
       "type": "text",
-      "description": "Role"
+      "description": "Role",
+      "label": {
+        "zh-CN": "职位",
+        "en": "Role"
+      }
     },
     {
       "name": "email",
       "type": "text",
-      "description": "Email or channel"
+      "description": "Email or channel",
+      "label": {
+        "zh-CN": "邮箱或联系方式",
+        "en": "Email or channel"
+      }
     },
     {
       "name": "relationship_type",
       "type": "text",
-      "description": "Relationship type"
+      "description": "Relationship type",
+      "label": {
+        "zh-CN": "关系类型",
+        "en": "Relationship type"
+      }
     },
     {
       "name": "closeness",
       "type": "enum",
       "description": "Closeness",
+      "label": {
+        "zh-CN": "熟悉程度",
+        "en": "Closeness"
+      },
       "values": ["close", "familiar", "acquainted", "new"]
     },
     {
       "name": "how_met",
       "type": "text",
-      "description": "How you met"
+      "description": "How you met",
+      "label": {
+        "zh-CN": "如何认识",
+        "en": "How you met"
+      }
     },
     {
       "name": "next_contact",
       "type": "date",
-      "description": "Next contact"
+      "description": "Next contact",
+      "label": {
+        "zh-CN": "下次联系",
+        "en": "Next contact"
+      }
     },
     {
       "name": "background",
       "type": "text",
-      "description": "Background"
+      "description": "Background",
+      "label": {
+        "zh-CN": "背景备注",
+        "en": "Background"
+      }
     }
   ]
 }

@@ -2,6 +2,10 @@
   "name": "research_topics",
   "kind": "base",
   "description": "Research topics. One row per question you are researching. One row per item; correct a row in place.",
+  "label": {
+    "zh-CN": "研究主题",
+    "en": "Research topics"
+  },
   "time": {
     "type": "none"
   },
@@ -10,49 +14,85 @@
       "name": "topic",
       "type": "text",
       "description": "Topic",
+      "label": {
+        "zh-CN": "主题名称",
+        "en": "Topic"
+      },
       "required": true
     },
     {
       "name": "research_question",
       "type": "text",
-      "description": "Research question"
+      "description": "Research question",
+      "label": {
+        "zh-CN": "研究问题",
+        "en": "Research question"
+      }
     },
     {
       "name": "scope",
       "type": "text",
-      "description": "Scope"
+      "description": "Scope",
+      "label": {
+        "zh-CN": "研究范围",
+        "en": "Scope"
+      }
     },
     {
       "name": "tags",
       "type": "text",
-      "description": "Tags"
+      "description": "Tags",
+      "label": {
+        "zh-CN": "分类标签",
+        "en": "Tags"
+      }
     },
     {
       "name": "priority",
       "type": "enum",
       "description": "Priority",
+      "label": {
+        "zh-CN": "优先级",
+        "en": "Priority"
+      },
       "values": ["high", "medium", "low"]
     },
     {
       "name": "status",
       "type": "enum",
       "description": "Status",
+      "label": {
+        "zh-CN": "状态",
+        "en": "Status"
+      },
       "values": ["active", "paused", "done"]
     },
     {
       "name": "started",
       "type": "date",
-      "description": "Started"
+      "description": "Started",
+      "label": {
+        "zh-CN": "开始日期",
+        "en": "Started"
+      }
     },
     {
       "name": "last_researched",
       "type": "date",
-      "description": "Last researched"
+      "description": "Last researched",
+      "label": {
+        "zh-CN": "最近研究",
+        "en": "Last researched"
+      }
     },
     {
       "name": "review_on",
       "type": "date",
-      "description": "Review on"
+      "description": "Review on",
+      "label": {
+        "zh-CN": "下次复查",
+        "en": "Review on"
+      }
     }
   ]
 }

@@ -2,6 +2,10 @@
   "name": "orders_and_custom_requests",
   "kind": "base",
   "description": "Orders and custom requests. One row per order or custom request. The latest is the row with the latest time.",
+  "label": {
+    "zh-CN": "订单与定制",
+    "en": "Orders and custom requests"
+  },
   "time": {
     "type": "event",
     "field": "order_date"
@@ -12,17 +16,29 @@
       "name": "order_date",
       "type": "date",
       "description": "Order date",
+      "label": {
+        "zh-CN": "下单日期",
+        "en": "Order date"
+      },
       "required": true
     },
     {
       "name": "buyer",
       "type": "text",
-      "description": "Buyer"
+      "description": "Buyer",
+      "label": {
+        "zh-CN": "买家",
+        "en": "Buyer"
+      }
     },
     {
       "name": "product",
       "type": "ref",
       "description": "Product",
+      "label": {
+        "zh-CN": "商品",
+        "en": "Product"
+      },
       "ref": {
         "table": "products",
         "target": "row"
@@ -32,41 +48,69 @@
       "name": "qty",
       "type": "integer",
       "description": "Qty",
+      "label": {
+        "zh-CN": "数量",
+        "en": "Qty"
+      },
       "min": 0
     },
     {
       "name": "amount",
       "type": "decimal",
       "description": "Amount",
+      "label": {
+        "zh-CN": "金额",
+        "en": "Amount"
+      },
       "scale": 4,
       "min": 0
     },
     {
       "name": "currency",
       "type": "text",
-      "description": "Currency (ISO 4217 code, such as USD)"
+      "description": "Currency (ISO 4217 code, such as USD)",
+      "label": {
+        "zh-CN": "币种",
+        "en": "Currency"
+      }
     },
     {
       "name": "custom_request",
       "type": "text",
-      "description": "Custom request"
+      "description": "Custom request",
+      "label": {
+        "zh-CN": "定制需求",
+        "en": "Custom request"
+      }
     },
     {
       "name": "progress",
       "type": "enum",
       "description": "Progress",
+      "label": {
+        "zh-CN": "进度",
+        "en": "Progress"
+      },
       "values": ["new", "making", "ready", "shipped", "delivered", "cancelled"]
     },
     {
       "name": "payment",
       "type": "enum",
       "description": "Payment",
+      "label": {
+        "zh-CN": "收款",
+        "en": "Payment"
+      },
       "values": ["unpaid", "deposit", "paid", "refunded"]
     },
     {
       "name": "ship_by",
       "type": "date",
-      "description": "Ship by"
+      "description": "Ship by",
+      "label": {
+        "zh-CN": "承诺发货",
+        "en": "Ship by"
+      }
     }
   ]
 }
