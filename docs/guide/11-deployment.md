@@ -508,7 +508,7 @@ Related to deployment and integration:
 | Slots shared by several people | One tenant is one user |
 | Encryption | saveslot does no application-layer encryption; encryption at rest is the deployer's choice in server mode and the disk encryption's in local mode, and the operator of a server, the cloud service included, can read the data. Deletion relies on physical erasure. An export file can be encrypted with a passphrase (section 6) |
 | Confirmation pop-ups (MCP elicitation) | The agent obtains the user's agreement in the conversation before calling |
-| Deleting a whole account or a whole slot | Privacy deletion one item at a time; in local mode, delete the data directory and the configuration directory (chapter 8, section 8). Deleting a whole slot is in the first version's design (chapter 8, section 12), not in this version yet |
+| Deleting a whole slot | Privacy deletion one item at a time. Deleting a whole slot is in the first version's design (chapter 8, section 12), not in this version yet. Deleting a whole account: in server mode the operator does it with `server tenant delete` (chapter 13, section 3); in local mode, delete the data directory and the configuration directory (chapter 8, section 8) |
 | Connectors (programs that periodically sync external systems) | Not part of saveslot; the first version provides the credential range, external keys and resend recognition that they need (section 2) |
 | Windows support for local mode | macOS, Linux |
 | saveslot calling a model itself | Understanding and extraction are both done by the user's agent |

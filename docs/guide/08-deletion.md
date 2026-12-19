@@ -409,7 +409,7 @@ The preview explains these one by one.
 
 **Writing the same content again.** saveslot cannot recognize it. The tombstone stores no value computed from content, so there is no way to compare by content. This is the cost of "no way to compare after deletion".
 
-**Deleting a whole account.** The first version has no such operation (deleting a whole slot it has, see section 12). Per-source privacy deletion cannot do this: event headers and metadata blocks stay forever by design. In local mode, deleting the data directory and the configuration directory is all there is; before the cloud service goes live it must be defined clearly, and the questions to answer are listed under "Deleting a whole tenant" in [`../spec/08-open-questions.md`](../spec/08-open-questions.md).
+**Deleting a whole account.** Per-source privacy deletion cannot do this: event headers and metadata blocks stay forever by design; deleting a whole slot (section 12) is another operation, for one slot. In server mode, the operator deletes an account and all of its data with `saveslot server tenant delete` (chapter 13, section 3): once started, its logins and connections stop working at once, and it can be withdrawn during the grace period (7 days by default, at most 21); when that ends the server deletes it by itself, everything gone within 30 days of the start, leaving only a minimal record that names neither the account nor the user. In local mode, deleting the data directory and the configuration directory is all there is. What is deleted and what remains: [`../spec/02-architecture.md`](../spec/02-architecture.md) §9 "Deleting a whole tenant (server mode)".
 
 ## 9. When restoring a backup, deleted things must not come back
 
@@ -534,7 +534,7 @@ Spec: [`../spec/03-data-model/03-deletion.md`](../spec/03-data-model/03-deletion
 | Deletion and premises: when to attach them, when to remove "premise changed" | [`../spec/03-data-model/02-integrity-and-records.md`](../spec/03-data-model/02-integrity-and-records.md) "The premises of a write" |
 | Rows with an external key: what happens to the key on deletion, why it syncs in again | [`../spec/03-data-model/04-write-and-read.md`](../spec/03-data-model/04-write-and-read.md) "Writing by external key" |
 | Deleting a whole slot: the flow, the grace period, what is deleted and what is kept, the deletion register | [`../spec/03-data-model/03-deletion.md`](../spec/03-data-model/03-deletion.md) "Deleting a whole slot", "The deletion register" |
-| Deleting a whole tenant (undecided) | [`../spec/08-open-questions.md`](../spec/08-open-questions.md) "Deleting a whole tenant" |
+| Deleting a whole tenant (server mode) | [`../spec/02-architecture.md`](../spec/02-architecture.md) §9 "Deleting a whole tenant (server mode)" |
 | References and "whether they block a deletion" | [`../spec/03-data-model/09-references-conflict-sync.md`](../spec/03-data-model/09-references-conflict-sync.md) "References: strong and weak" |
 | Content blocks, keeping no values computed from content | [`../spec/03-data-model/02-integrity-and-records.md`](../spec/03-data-model/02-integrity-and-records.md) "Integrity and provenance" |
 | The shape of deletion events, what remains after deletion | [`../spec/09-event-format.md`](../spec/09-event-format.md) sections 4.4, 5.9 and 9 |
