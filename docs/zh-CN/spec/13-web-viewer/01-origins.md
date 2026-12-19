@@ -41,4 +41,4 @@
 
 - 页面上显示的一切用户内容（slot、表、字段的名字与说明，记录的值，Artifact 的标题与文字，查询结果）一律按纯文本显示，不解释 HTML、Markdown、链接。
 - 不加载任何远程资源（字体、图片、图标、统计脚本）；图表与表格组件随应用一起打包。
-- Artifact 的区块由渲染器画出，规则见 [`../12-artifacts/02-blocks.md`](../12-artifacts/02-blocks.md)。
+- Artifact 的区块由渲染器画出，规则见 [`../12-artifacts/02-blocks.md`](../12-artifacts/02-blocks.md)；渲染器在组件包里，查看界面与别的宿主页面用同一份（[`04-host-components.md`](04-host-components.md)）。
