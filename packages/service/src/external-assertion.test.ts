@@ -1,11 +1,12 @@
 // An identity assertion of the external login verified (02-architecture §12): one good assertion
-// for each purpose, then each way one is refused, one case each — a wrong signature, another
-// `alg`, an unknown `kid`, `crit`, the wrong `iss` or `aud`, expired, valid too long, issued in the
+// for each purpose, then each way one is refused, one case each — a wrong signature, another `alg`,
+// an unknown `kid`, `crit`, the wrong `iss` or `aud`, expired, valid too long, issued in the
 // future, `sub` too long or with a control character, a purpose used in the other's place, a
-// `nonce` of another login, a logout token in an assertion's place, and what is not an assertion at
-// all. Then a logout token: taken with and without a session, refused on the shared checks and on
-// each of its own. Then a client token: taken with its state, refused on the shared checks, and no
-// kind passing for another. Fictional accounts.
+// `nonce` of another login, a browser's source address that is not one bare address, a logout token
+// in an assertion's place, and what is not an assertion at all. Then a logout token: taken with and
+// without a session, refused on the shared checks and on each of its own. Then a client token:
+// taken with its state, refused on the shared checks, and no kind passing for another. Fictional
+// accounts.
 
 import { describe, expect, it } from "vitest";
 import {
@@ -145,6 +146,52 @@ describe("an identity assertion", () => {
     expect(refusal(check(authorize((c) => ({ ...c, sid: "s".repeat(129) }))))).toBe("sid");
     expect(refusal(check(authorize((c) => ({ ...c, sid: "" }))))).toBe("sid");
     expect(refusal(check(authorize((c) => ({ ...c, sid: 7 }))))).toBe("sid");
+  });
+
+  it("with the browser's source address, a single IPv4 or IPv6 one, is taken with it", () => {
+    const source = (v: unknown) => {
+      const r = check(authorize((c) => ({ ...c, source_address: v })));
+      return "refused" in r ? r.refused : r.source;
+    };
+    expect(source("203.0.113.5")).toBe("203.0.113.5");
+    expect(source("2001:DB8:0:0::1")).toBe("2001:db8::1");
+    expect(source("::ffff:203.0.113.5")).toBe("203.0.113.5");
+    const s = signAssertion(GOOD_HEADER, {
+      ...goodClaims(NOW, { purpose: "session" }),
+      source_address: "198.51.100.9",
+    });
+    expect(check(s, "session", undefined)).toMatchObject({ source: "198.51.100.9" });
+    // Without it, none: the request's own source is counted.
+    const none = check(authorize());
+    expect("refused" in none || none.source).toBeUndefined();
+  });
+
+  it("with a source address that is not a single bare address is refused", () => {
+    const bad: unknown[] = [
+      "",
+      "203.0.113.5:443",
+      "[2001:db8::1]",
+      "[2001:db8::1]:443",
+      "fe80::1%eth0",
+      "203.0.113.0/24",
+      "2001:db8::/64",
+      " 203.0.113.5",
+      "203.0.113.5 ",
+      "256.1.1.1",
+      "203.0.113",
+      "example.com",
+      "203.0.113.5, 198.51.100.9",
+      7,
+      null,
+      ["203.0.113.5"],
+      { address: "203.0.113.5" },
+    ];
+    for (const v of bad) {
+      expect([v, refusal(check(authorize((c) => ({ ...c, source_address: v }))))]).toEqual([
+        v,
+        "source_address",
+      ]);
+    }
   });
 
   it("of one purpose is refused where the other is taken", () => {

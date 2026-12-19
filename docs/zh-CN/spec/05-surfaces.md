@@ -1094,7 +1094,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `GET /.well-known/oauth-protected-resource` | 受保护资源元数据（RFC 9728）：指向授权服务器，列出五个 scope；配置了接入说明页（`SAVESLOT_SETUP_URL`，06-cli §4.1）时另给 `resource_documentation` |
 | `GET /.well-known/oauth-authorization-server` | 授权服务器元数据（RFC 8414）；配置了接入说明页时另给 `service_documentation`，与上面是同一个地址 |
 | `GET /oauth/authorize` | 授权页：用户给这次接入起名字、选 scope，或换一个账户登录 |
-| `POST /oauth/token` | 换取与刷新令牌：`authorization_code`、`refresh_token`；CLI 登录另用设备码（RFC 8628）；身份提供者收身份声明时（外部登录），另收 `urn:ietf:params:oauth:grant-type:jwt-bearer`（RFC 7523）：表单里每个参数至多一次、`assertion` 恰好一个且非空，先核这些再问提供者；声明由身份提供者核（第一次见到的账户按请求的来源计数），换来 15 分钟的用户会话，不发刷新令牌；这个会话记在以提供者给的 `session` 为 ID、客户端为 `saveslot-console` 的授权下，先记授权再签会话，提供者不签（账户此间被停用、租户不在启用状态）时这次授权作废。提供者不收声明时回 `unsupported_grant_type`，声明不被接受或用户没有租户时回 `invalid_grant`。授权服务器元数据的 `grant_types_supported` 只在收声明时列出它 |
+| `POST /oauth/token` | 换取与刷新令牌：`authorization_code`、`refresh_token`；CLI 登录另用设备码（RFC 8628）；身份提供者收身份声明时（外部登录），另收 `urn:ietf:params:oauth:grant-type:jwt-bearer`（RFC 7523）：表单里每个参数至多一次、`assertion` 恰好一个且非空，先核这些再问提供者；声明由身份提供者核（第一次见到的账户按请求的来源计数，声明带浏览器的来源地址时按它，02-architecture §12「浏览器的来源地址」），换来 15 分钟的用户会话，不发刷新令牌；这个会话记在以提供者给的 `session` 为 ID、客户端为 `saveslot-console` 的授权下，先记授权再签会话，提供者不签（账户此间被停用、租户不在启用状态）时这次授权作废。提供者不收声明时回 `unsupported_grant_type`，声明不被接受或用户没有租户时回 `invalid_grant`。授权服务器元数据的 `grant_types_supported` 只在收声明时列出它 |
 | `POST /oauth/device` | 设备码授权的发起（`saveslot login --device`） |
 | `GET`、`POST /oauth/device/verify` | 设备码的验证页：用户在已登录的浏览器里输入终端上显示的代码，批准、拒绝或换一个账户登录 |
 | `GET /oauth/web?code_challenge=…` | 网页查看界面的登录入口：已登录就签一次性码（绑定这次登录与 `code_challenge`）、跳回查看界面的来源；没登录、或登录剩下不到 60 秒时，先送去登录（打开了查看界面时才有，[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md) §2.1） |

@@ -31,9 +31,11 @@
 // - (issuer, account) → user is the table `external_users`, with the account's state. An account
 //   first seen gets a new user and, through `createServerTenant`, its tenant; two of its assertions
 //   at once meet at that table's key and get the same user. New users are counted per source (an
-//   IPv6 one by its /64, and by its /48 too): at most `NEW_USERS_PER_SOURCE` an hour per source and
-//   `NEW_USERS_PER_WIDE_SOURCE` per /48, in this process, each counted before it is made; a count
-//   table full of live counts refuses a new source.
+//   IPv6 one by its /64, and by its /48 too; the browser's source the assertion carries, when it
+//   carries one, in place of the request's, 02-architecture §12 «The browser's source address»):
+//   at most `NEW_USERS_PER_SOURCE` an hour per source and `NEW_USERS_PER_WIDE_SOURCE` per /48, in
+//   this process, each counted before it is made; a count table full of live counts refuses a new
+//   source.
 // - A user session is issued from a login while it lasts, from an assertion just taken, or from a
 //   refresh, for an account still active: the account's row in `external_users` locked, then the
 //   login's, the order a disable keeps too. A disabled account is `account_inactive` (enabled
@@ -916,13 +918,15 @@ export class ExternalIdentity implements IdentityProvider {
       if (await this.#db.read((tx) => signedOut(tx, issuer, a, now))) return "signed_out";
       // Counted before the user is made, so assertions sent at once see each other's; taken back
       // when another assertion of the account made it first. A full table refuses a new source.
-      // An IPv6 source's /48 is checked, and counted, before its /64.
-      const wide = wideSourceKey(remote);
+      // An IPv6 source's /48 is checked, and counted, before its /64. The browser's source the
+      // platform signed in, when there, is counted in place of the request's: nothing else uses it.
+      const from = a.source ?? remote;
+      const wide = wideSourceKey(from);
       const counts: [Counts, string, number][] = [
         ...(wide === undefined
           ? []
           : [[this.#newUsersWide, wide, NEW_USERS_PER_WIDE_SOURCE] as [Counts, string, number]]),
-        [this.#newUsers, sourceKey(remote), NEW_USERS_PER_SOURCE],
+        [this.#newUsers, sourceKey(from), NEW_USERS_PER_SOURCE],
       ];
       if (counts.some(([c, key, limit]) => c.get(key, now) >= limit)) return "limited";
       const added: [Counts, string][] = [];
