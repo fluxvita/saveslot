@@ -1,0 +1,39 @@
+{
+  "name": "topic_evidence_summary",
+  "kind": "derived",
+  "description": "Per-topic finding counts split by primary-backed support, weak or unlinked support, disputes, open hypotheses and retired claims. Reads findings only: excludes orphan findings without a topic and does not check whether linked sources are unread or retracted.",
+  "rule": {
+    "sql": "SELECT topic, count(*) FILTER (WHERE status IS NULL OR status <> 'retired') AS active_findings, count(*) FILTER (WHERE status = 'supported' AND primary_source IS NOT NULL AND evidence_type IN ('empirical', 'primary_doc')) AS primary_supported, count(*) FILTER (WHERE status = 'supported' AND (primary_source IS NULL OR evidence_type IS NULL OR evidence_type NOT IN ('empirical', 'primary_doc'))) AS weak_or_unlinked_supported, count(*) FILTER (WHERE status = 'disputed') AS disputed_count, count(*) FILTER (WHERE status = 'draft' OR status IS NULL) AS open_hypotheses, count(*) FILTER (WHERE status = 'retired') AS retired_count FROM findings WHERE topic IS NOT NULL GROUP BY topic",
+    "time_dependency": "none"
+  },
+  "fields": [
+    {
+      "name": "topic",
+      "description": "Topic"
+    },
+    {
+      "name": "active_findings",
+      "description": "Active findings"
+    },
+    {
+      "name": "primary_supported",
+      "description": "Primary-backed supported"
+    },
+    {
+      "name": "weak_or_unlinked_supported",
+      "description": "Weak or unlinked supported"
+    },
+    {
+      "name": "disputed_count",
+      "description": "Disputed findings"
+    },
+    {
+      "name": "open_hypotheses",
+      "description": "Drafts and hypotheses"
+    },
+    {
+      "name": "retired_count",
+      "description": "Retired findings"
+    }
+  ]
+}

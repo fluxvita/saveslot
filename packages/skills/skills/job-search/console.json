@@ -4,8 +4,8 @@
     "zh-CN": "求职追踪"
   },
   "summary": {
-    "en": "Every role you are going after in one list, each with its stage and the next thing to do. Tell your Agent about a posting, an email or an interview; it keeps the record current and tells you what needs you this week.",
-    "zh-CN": "你在跟进的每个岗位放在一张表里，每个都有当前阶段和下一步。把岗位链接、招聘邮件或面试情况告诉 Agent，它负责更新记录，并告诉你这周该处理什么"
+    "en": "Every role you are pursuing and every interview round in one place, with saved JD snapshots, hard deadline alerts, 14-day silence radar, stated comp history, and offer comparisons.",
+    "zh-CN": "一站追踪所有在投岗位与面试轮次，支持 JD 防失联存档、硬性截止红警、14 天沉默雷达、已报薪资防矛盾与多 Offer 对比"
   },
   "category": "personal",
   "tags": ["work"],
@@ -15,22 +15,22 @@
   },
   "scenarios": [
     {
-      "en": "Anyone applying to several roles at once: graduates, people changing jobs, or anyone tired of keeping a spreadsheet up to date by hand.",
-      "zh-CN": "同时在投多个岗位的人：应届生、准备跳槽的人，以及不想再手动维护求职表格的人"
+      "en": "Candidates applying to multiple roles at once — graduates, job changers, or anyone juggling referrals, recruiter screens, take-homes and competing offers.",
+      "zh-CN": "同时推进多个岗位的求职者：应届生、跳槽期候选人，以及需要管内推、多轮面试、笔试死线和谈薪比价的人"
     }
   ],
   "examples": [
     {
-      "en": "Add this job to my tracker: https://jobs.example.com/northwind/growth-pm",
-      "zh-CN": "把这个岗位加到我的求职追踪：https://jobs.example.com/northwind/growth-pm"
+      "en": "Applied for Senior PM at Northwind via Maya Lin's referral, remote US, used pm-v2-ai resume. Posting says $190k–$220k base — save this JD text too.",
+      "zh-CN": "今天通过 Maya 内推投了 Northwind 的 Senior PM，美国远程，用的 pm-v2-ai 简历，薪资区间 190k–220k，顺手把这段 JD 存下来。"
     },
     {
-      "en": "Just finished the first round at Northwind: metrics, a growth experiment and a churn case. I was weak on the case. Round two is probably next Wednesday.",
-      "zh-CN": "刚面完 Northwind 一面，问了指标体系、增长实验和一个流失分析 Case，Case 答得一般，二面大概下周三"
+      "en": "Northwind offered $205k base + 0.15% equity/4yr + $15k sign-on with a Friday exploding deadline. Compare it against my Kestrel offer.",
+      "zh-CN": "Northwind 发了 Offer：205k 底薪 + 0.15% 期权四年归属 + 15k 签字费，周五截止。帮我跟 Kestrel 的 Offer 放一起对比一下。"
     },
     {
-      "en": "What do I need to do this week, and which applications have gone quiet for two weeks?",
-      "zh-CN": "这周我要处理哪些事？哪些投递已经两周没消息了？"
+      "en": "What hard deadlines and interviews do I have this week, which roles have gone quiet for 14 days, and which resume version converts better?",
+      "zh-CN": "这周有哪些硬截止和面试？哪些岗位沉默超过 14 天了？哪版简历过筛率更高？"
     }
   ]
 }

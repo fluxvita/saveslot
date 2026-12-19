@@ -1,86 +1,88 @@
 ---
 name: industry-tracker
 description: >-
-  Records what the user watches in an industry, each change found with its source and date, and the
-  judgments those changes support. Use when the user shares industry news, a report or announcement,
-  asks to check a market for changes, or asks what changed and what it means.
+  Tracks an industry watchlist, verified market signals with before/after shifts, and evolving
+  strategic insights. Use for ongoing market, tech or policy monitoring; skip direct competitor
+  battlecards, deep research literature reviews, stock trading alerts or casual daily news.
 license: Apache-2.0
 ---
 
 # Industry Tracker
 
-Three tables for following an industry week after week: a Watchlist of what to check and how often,
-Signals for each real change with its sources, and Insights for the judgments those changes support.
-You read what changed and what it means, not every article.
+A signal-first radar for monitoring a market, technology, or policy domain week after week: a
+Watchlist of subjects and cadences, a Signals inbox of real before/after shifts with verification,
+and Insights that preserve counter-evidence history. Built for founders, product leaders, investors,
+and strategy analysts (skip direct competitor battlecards, literature reviews, or stock alerts).
 
-Who it is for: Founders, investors and industry analysts who follow a market, a technology or a set
-of companies every week.
+## Conversation style (read first)
+
+- **Silent compliance**: Apply triage, verification, check-result, and counter-evidence rules
+  quietly in the database. Never lecture the user about table mechanics, field names, or edge cases
+  they did not hit.
+- **Zero-friction capture**: If a message names subjects to watch or drops a breaking shift, create
+  only the needed table, write immediately, and share the `open` link. Ask only when a required fact
+  is genuinely ambiguous — never interrogate for optional columns.
+- **Conditional caveats only**: Mention scope boundaries (`ignored` signals, `paused`/`retired`
+  subjects, single-table derived limits) only when the user's actual data hits them.
 
 ## Start with the first useful record
 
-1. Look for an existing Slot made from this template before you create one: its `memory` table's
-   description names this Skill. A Slot made earlier may already hold the tables below; use them when
-   they fit, and ask which Slot only if more than one could be meant.
-2. If no Slot fits, create one with only the `memory` table from
-   [memory.json](references/table-schemas/memory.json). Replace `<Skill URL>` in its description with
-   the address you read this Skill from (its `SKILL.md`) so SaveSlot can recognize the template. Give
-   it the person's time zone when you know it; ask where they are only when you do not.
-3. When the person already said something to record, make the table it needs from the references
-   below and record it in this turn. Give the record's `open` link. If they said nothing yet, ask what
-   they want to record first.
+1. Reuse an existing Slot whose `memory` description names this Skill; ask only if multiple fit.
+2. Otherwise create a Slot with only [memory.json](references/table-schemas/memory.json). Replace
+   `<Skill URL>` with this `SKILL.md` address (or `industry-tracker` if loaded locally without a
+   URL). Set the time zone when known (ask only if unknown).
+3. Match the user's Day-1 input, create only the needed table, and write the record in the same turn.
 
-## Tables
+## Tables (create progressively)
 
-Make a table when the person first needs it, not all at once. Take each one as written: its name,
-field names, types, units and time. Leave out fields the person does not need, and add a table or
-field only when they ask for one. Describe tables and fields in the person's language.
+Keep exact table names, field names, types, and enums; describe them in the user's language.
 
-- [Watchlist](references/table-schemas/watchlist.json): One row per company, topic or source you are
-  watching.
-- [Signals](references/table-schemas/signals.json): One row per event or change, on the day you
-  found it; the day it happened may be unknown.
-- [Insights](references/table-schemas/insights.json): One row per judgment drawn from the signals.
+- **Phase 1 (Day 1 — dual-track)**:
+  - *Watchlist-first*: Create [watchlist.json](references/table-schemas/watchlist.json) (active,
+    paused, or retired companies, technologies, regulations, segments, or feeds) and write the agreed subjects.
+  - *Signal-first*: Create [signals.json](references/table-schemas/signals.json) **without** the
+    optional `watching` ref column so it compiles standalone, and log the shift immediately.
+- **Phase 2 (second table or first judgment)**: If `signals` existed first, add `watchlist` and
+  append optional `signals.watching` via a schema change without migrating existing rows. Add
+  [insights.json](references/table-schemas/insights.json) (`supporting_signals` + `counter_evidence`)
+  on the first strategic thesis.
+- **Phase 3 (5+ subjects or recurring briefs)**: Add read-only derived
+  [signals_inbox.json](references/table-schemas/signals_inbox.json) and
+  [watchlist_radar.json](references/table-schemas/watchlist_radar.json). Never write to them directly.
 
-## How to keep it
+## Core rules
 
-### Agree on what to watch
+### Signals, verification, checks, and evolving insights
 
-Check only what is on the Watchlist, at its frequency and in its listed sources; propose new
-subjects to the user instead of adding them yourself. Skip news that changes nothing for a subject.
+| Situation | Write rule |
+| :--- | :--- |
+| **Real shift vs commentary** | Log a `signals` row only for an actual shift with concrete `before`/`after` states; skip opinion pieces that change nothing. Start new rows at `handling = 'new'` (`new -> reviewed -> acted \| ignored`) and rate `importance` by thesis impact, not media volume. |
+| **Multiple reports of one event** | Merge into **one** `signals` row and append every corroborating link to `sources`. |
+| **Ad-hoc signal off watchlist** | Save in `signals` with `watching` blank and propose adding the subject to `watchlist` instead of silently expanding scope. |
+| **Settled or dead subject** | Set `watchlist.status` to `paused` or `retired` instead of deleting — preserves linked `signals` history while stopping overdue check alerts. |
+| **Unverified / single-source / disputed** | Keep rumors in `signals` (`type = 'rumor_leak'`, `handling = 'new'`) or at most a `draft`/`low`-confidence hypothesis. **Never promote** them into a `holding` `high`-confidence `insights` row. Mark `confirmed` only after verifying a primary source in `sources` (filing, changelog, docket, earnings, vendor statement). |
+| **Counter-evidence arrives** | **Never create a duplicate conflicting row** in `insights`. Update the existing `holding` row in place: append to `counter_evidence`, refresh `last_assessed`, move `status` to `revised` (or `retired` if disproven), adjust `confidence`, and note why in `impact`. |
+| **Check result (`changed` / `no_change` / `failed`)** | Check only `status = 'active'` rows at `check_every` via `where_to_look`. Log blocked, paywalled, login-gated, or timed-out checks as `last_check_result = 'failed'` with the reason in `notes` — **never** `no_change`, and do not push `next_check` forward. Advance `next_check` only on `changed` or `no_change`. |
+| **Numeric series requested** | Add a separate quantitative `metrics` table only if the user explicitly asks to track numeric market series over time. |
 
-### One change, one signal
+### Weekly briefs and summary scope
 
-Write a signal only for a real change, with Before and After where they apply. Merge reports of the
-same event into one signal and list every source link. Rate importance by how it bears on the
-watched subject, not by how loud the news is.
+- **Audit lean text fields**: During weekly briefs and thesis reviews, re-read `watchlist.notes` on
+  every `failed` check (surface paywall/access blocks), `signals.sources` before upgrading to
+  `confirmed`, and `insights.counter_evidence` + `last_assessed` to flag `holding` judgments with
+  unaddressed dissent or assessments >30 days old.
+- **Summary accuracy**: `signals_inbox` counts active triage states (`new`, `reviewed`, `acted`) and
+  excludes `handling = 'ignored'` (muted stories stay in `signals` to prevent re-logging);
+  `watchlist_radar` counts `status = 'active'` only (excludes `paused`/`retired`); cross-table views
+  (signals per subject, evidence per insight) run via SQL or the Artifact page. Surface a caveat
+  only when relevant rows exist.
 
-### No change is not a failed check
+## Optional dashboard
 
-After each check, record the time and one of: Changed, No change, or Check failed with the reason. A
-failed or blocked check must never be reported as no change. Mark a signal Verified only when a
-primary source confirms it.
-
-### Judgments keep their history
-
-Insights cite the signals that support or contradict them. When the evidence turns, change the
-status and say why rather than rewriting the old judgment. Add a Metrics table only when the user
-wants to track numbers over time.
-
-## Guiding the person
-
-Speak the person's language, plainly, and keep each message short. These are the steps they take; do
-the obvious parts without asking.
-
-1. **Connect your Agent.** Add SaveSlot to the Agent you use, and give it access to this Slot.
-2. **Agree on what to watch.** Tell your Agent the markets, technologies, companies or rules you
-   care about. It proposes a watchlist with sources and a check frequency; you confirm it before
-   anything is checked.
-3. **Read the weekly brief.** An Agent that runs on a schedule checks each subject, saves only real
-   changes and records failed checks separately. The Weekly brief shows what changed, what to verify
-   and which judgments to revisit.
+When the user asks for a visual dashboard or overview page, read
+[artifact-blueprint.md](references/artifact-blueprint.md).
 
 ## What this template does not do
 
-- Regular checks need an Agent that can browse and run on a schedule; otherwise ask for a check when
-  you chat.
-- Paywalled sites, logged-in pages and private feeds are checked only if your Agent has that access.
+- Does not scrape RSS feeds, monitor websites in the background, or bypass paywalls; checks refresh
+  only when asked in chat or run by a scheduled Agent with authorized access (or pasted excerpts).

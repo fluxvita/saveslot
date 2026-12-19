@@ -1,12 +1,12 @@
 {
   "name": "orders",
   "kind": "base",
-  "description": "Orders. One row per order. The latest is the row with the latest time.",
+  "description": "Orders. One additive row per line item; multi-item parcels share order_ref. Omit optional product ref until products_and_stock exists.",
   "time": {
     "type": "event",
     "field": "order_date"
   },
-  "together": [["amount", "currency"]],
+  "together": [["amount", "amount_paid", "currency"]],
   "fields": [
     {
       "name": "order_date",
@@ -15,9 +15,30 @@
       "required": true
     },
     {
+      "name": "order_ref",
+      "type": "text",
+      "description": "Order ref"
+    },
+    {
       "name": "buyer",
       "type": "text",
       "description": "Buyer"
+    },
+    {
+      "name": "contact",
+      "type": "text",
+      "description": "Handle or phone"
+    },
+    {
+      "name": "item",
+      "type": "text",
+      "description": "Item",
+      "required": true
+    },
+    {
+      "name": "variant",
+      "type": "text",
+      "description": "Variant"
     },
     {
       "name": "product",
@@ -42,6 +63,13 @@
       "min": 0
     },
     {
+      "name": "amount_paid",
+      "type": "decimal",
+      "description": "Amount paid",
+      "scale": 4,
+      "min": 0
+    },
+    {
       "name": "currency",
       "type": "text",
       "description": "Currency (ISO 4217 code, such as USD)"
@@ -53,15 +81,36 @@
       "values": ["unpaid", "deposit", "paid", "refunded"]
     },
     {
+      "name": "fulfillment_type",
+      "type": "enum",
+      "description": "Fulfillment",
+      "values": ["shipping", "pickup", "digital"]
+    },
+    {
       "name": "shipping",
       "type": "enum",
-      "description": "Shipping",
+      "description": "Fulfillment status",
       "values": ["pending", "shipped", "delivered", "returned", "cancelled"]
     },
     {
-      "name": "channel",
+      "name": "tracking",
       "type": "text",
-      "description": "Channel"
+      "description": "Tracking or pickup"
+    },
+    {
+      "name": "channel",
+      "type": "enum",
+      "description": "Channel",
+      "values": [
+        "instagram",
+        "whatsapp",
+        "wechat",
+        "tiktok",
+        "facebook",
+        "in_person",
+        "website",
+        "other"
+      ]
     },
     {
       "name": "notes",

@@ -1,7 +1,7 @@
 {
   "name": "companies",
   "kind": "base",
-  "description": "Companies. Funds, startups and companies your contacts belong to, one row each. One row per item; correct a row in place.",
+  "description": "Optional Phase 3 table for multi-partner funds, startups and organizations. Create only when tracking 2+ partners at the same firm; link via an added optional account field.",
   "time": {
     "type": "none"
   },
@@ -9,18 +9,38 @@
     {
       "name": "name",
       "type": "text",
-      "description": "Company",
+      "description": "Company or fund",
       "required": true
     },
     {
       "name": "type",
+      "type": "enum",
+      "description": "Organization type",
+      "values": [
+        "vc_fund",
+        "angel_group",
+        "startup",
+        "enterprise",
+        "partner",
+        "accelerator",
+        "other"
+      ]
+    },
+    {
+      "name": "stage_focus",
+      "type": "enum",
+      "description": "Stage focus",
+      "values": ["pre_seed", "seed", "series_a", "series_b_plus", "multi_stage", "other"]
+    },
+    {
+      "name": "check_size",
       "type": "text",
-      "description": "Type"
+      "description": "Typical check size range (text, e.g. $500k-$2M)"
     },
     {
       "name": "focus",
       "type": "text",
-      "description": "Focus"
+      "description": "Investment or sector focus"
     },
     {
       "name": "website",

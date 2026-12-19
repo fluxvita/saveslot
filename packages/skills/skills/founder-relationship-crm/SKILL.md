@@ -1,84 +1,101 @@
 ---
 name: founder-relationship-crm
 description: >-
-  Records investors, partners and other contacts, their companies, each conversation, introductions,
-  opportunities and promised follow-ups. Use when the user mentions meeting or hearing from an
-  investor or partner, an intro made or asked for, a fundraising lead, or what they owe someone.
+  Tracks investors, partners, double opt-in warm intros, fundraising stages (soft circles vs signed
+  SAFEs), data room status and promised follow-ups. Use for founder network and raises; skip client
+  sales (use solo-business-crm), bulk recruiting, or generic fundraising advice.
 license: Apache-2.0
 ---
 
 # Founder Relationship CRM
 
-Contacts, companies, opportunities, interactions, tasks and introductions for founders. Remember who
-you met and how, what you promised and who introduced whom.
+Contacts, fundraising/partnership threads, double opt-in warm intros, conversations, promised
+follow-ups, and raise rollups for founders, indie builders, and solo BD managing investors, angels,
+partners, advisors, and key hires (use `solo-business-crm` for client sales).
 
-Who it is for: Founders, indie developers and solo business developers keeping up with investors,
-partners and peers.
+## Conversation style (read first)
+
+- **Silent compliance**: Apply deduplication, intro direction, fundraising certainty, and syndicate
+  rules quietly. Never lecture the founder on table mechanics, field names, or edge cases not hit.
+- **Zero-friction capture**: If a message has enough to write, write it immediately and share the
+  `open` link. Ask only when a required fact is genuinely ambiguous — never ask for optional columns.
+- **Conditional caveats only**: Mention rollup exclusions (non-fundraising rows, blank
+  `amount`/`currency`, blank `waiting_on`, separate `tasks`/`contacts.next_contact`, verbal
+  `soft_circled` vs signed) only when actual data contains them.
 
 ## Start with the first useful record
 
-1. Look for an existing Slot made from this template before you create one: its `memory` table's
-   description names this Skill. A Slot made earlier may already hold the tables below; use them when
-   they fit, and ask which Slot only if more than one could be meant.
-2. If no Slot fits, create one with only the `memory` table from
-   [memory.json](references/table-schemas/memory.json). Replace `<Skill URL>` in its description with
-   the address you read this Skill from (its `SKILL.md`) so SaveSlot can recognize the template. Give
-   it the person's time zone when you know it; ask where they are only when you do not.
-3. When the person already said something to record, make the table it needs from the references
-   below and record it in this turn. Give the record's `open` link. If they said nothing yet, ask what
-   they want to record first.
+1. Reuse an existing Slot whose `memory` description names this Skill; ask only if multiple fit.
+2. Otherwise create a Slot with only [memory.json](references/table-schemas/memory.json). Replace
+   `<Skill URL>` with this `SKILL.md` address (or `founder-relationship-crm` if loaded locally
+   without a URL). Set time zone when known (ask only if unknown).
+3. Create only needed tables (`contacts`, plus `tasks` or `interactions` omitting optional
+   `opportunity` until `opportunities` exists) and write the record in the same turn.
 
-## Tables
+## Tables (create progressively)
 
-Make a table when the person first needs it, not all at once. Take each one as written: its name,
-field names, types, units and time. Leave out fields the person does not need, and add a table or
-field only when they ask for one. Describe tables and fields in the person's language.
+Keep exact table names, field names, types, enums, and `together` groups; describe them in the
+founder's language.
 
-- [Contacts](references/table-schemas/contacts.json): The people in your network, one row per
-  person.
-- [Companies](references/table-schemas/companies.json): Funds, startups and companies your contacts
-  belong to, one row each.
-- [Interactions](references/table-schemas/interactions.json): Conversations that already happened,
-  one row each.
-- [Introductions](references/table-schemas/introductions.json): Who introduced whom and what came of
-  it, one row per introduction asked for or made.
-- [Opportunities](references/table-schemas/opportunities.json): Fundraising, partnerships, hires and
-  customers, one row each. A stage change corrects this row.
-- [Tasks](references/table-schemas/tasks.json): Promises you made, follow-ups you owe and replies
-  you are waiting for.
+- **Phase 1 (Day 1)**: [contacts.json](references/table-schemas/contacts.json) (plain-text `company`,
+  `relationship_type`, `stage_focus`, `check_size` text — no empty fund tables); add
+  [interactions.json](references/table-schemas/interactions.json) and
+  [tasks.json](references/table-schemas/tasks.json) on first touchpoint/promise (omit `opportunity`
+  ref until `opportunities` exists).
+- **Phase 2 (active raise, partnerships, hires, intros)**: Add
+  [opportunities.json](references/table-schemas/opportunities.json) and
+  [introductions.json](references/table-schemas/introductions.json), attaching optional `opportunity`
+  ref to `interactions` and `tasks` in the same update.
+- **Phase 3 (weekly review & live desk)**: Read-only derived
+  [fundraising_summary.json](references/table-schemas/fundraising_summary.json) (`none`) and
+  [opportunity_radar.json](references/table-schemas/opportunity_radar.json) (`now`); never write directly.
+- **Phase 3 Optional (multi-partner firms)**: Add [companies.json](references/table-schemas/companies.json)
+  only for 2+ partners sharing firm data; add optional `account` ref to `contacts`/`opportunities`
+  without altering `contacts.company`.
 
-## How to keep it
+## Core rules
 
-### Remember people and how you met
+### People, warm intros, fundraising stages, and syndicates
 
-Read existing contacts before writing and reuse them; match by email or company plus name and ask
-when unsure. Keep how you met, background and closeness; change closeness only when the user says
-so.
+Read `contacts` first and reuse existing people (match by email or `company` + `name`; ask if unsure).
+Change `closeness` only when asked. **Never create a fake `"Me"` or founder row in `contacts`.** For
+intro candidates, cite recorded `contacts` as a labeled suggestion — never store `"might know"` in `introductions`.
 
-### Keep every promise visible
+| Situation | Write rule |
+| :--- | :--- |
+| **Warm intro `received`** | One row in `introductions` updated in place (`asked` -> `opt_in_pending` -> `made` -> `done`, or `declined`), keeping original `date`. `introducer` = connector, `introduced_to` = target, **`person = NULL`** (founder). |
+| **Warm intro `given`** | Same lifecycle; `person` = Contact A, `introduced_to` = Contact B, **`introducer = NULL`** (founder). |
+| **Opt-in & thank-you loop** | `opt_in_pending` once connector forwards blurb awaiting opt-in. Set `done` only after meeting **and** thanking the introducer; log thank-you reminder in `tasks` while `status` is `made`. |
+| **Verbal / conditional commit** | `soft_circled` with stated check in `amount`, contingencies in `basis` (never probability-weight `amount`). **Never** mark `committed` without a signed SAFE, note, or term sheet. |
+| **Signed vs wired cash** | `committed` = legally signed SAFE/note/term sheet awaiting wire; `closed` = funds wired in bank (or partnership/hire live). |
+| **`passed` vs `dropped`** | Declined -> `passed` + `pass_reason` (`traction`, `timing`, `stage_fit`, etc.) so warm passes stay on monthly `investor_update` lists (`contacts.next_contact`). Archived dead lead -> `dropped`. |
+| **Syndicate / SPV check** | **One** `opportunities` row linked to syndicate lead (`contact`) with total SPV `amount`; list angel backers in `basis` (angels may have `contacts` rows with SPV note in `background`). Separate row with `amount` only for a direct check outside the SPV. |
+| **Multi-partner fund** | **One** `opportunities` row per fund check linked to lead partner; list co-partners in `basis` so one fund's allocation is never double-counted. |
 
-When someone, including the user, promises something, put it in Tasks with a due date and its
-source. Offered introductions are tasks too, until they are made. Log what happened in Interactions;
-never invent a follow-up date.
+### Promises, periodic reviews, and rollup scope
 
-### Recorded relationships only
+- **Ball ownership & promises**: Log deliverables (deck, cohorts, intro offer, thank-you loop) in
+  `tasks` with `due` (never invent unstated dates) and `basis`. Keep `waiting_on` (`me`/`them`/`none`),
+  `data_room_status` (`not_sent`/`sent`/`viewed`), and `next_action_date` current on open `opportunities`.
+- **Re-read unstructured fields**: Check `contacts.stage_focus`, `contacts.check_size`,
+  `contacts.background`, and `opportunities.basis` when (1) screening investors / prepping intro asks
+  (compare stage/check range vs round target in `memory`), (2) running weekly reviews / closing
+  (contingencies, lead/cohort gates, co-investors, co-partners, cap/side-letter notes), and (3)
+  prepping monthly `investor_update` runs (`passed` contacts with `timing`/`traction` + recent
+  `investor_update` interactions).
+- **Rollup scope accuracy**: `fundraising_summary` sums `type = 'fundraising'` per `currency` only
+  (excludes non-fundraising types, blank `amount`/`currency`, `passed`/`dropped`; separates
+  `soft_circled` from `committed`/`closed`). `opportunity_radar` covers open rows (not
+  `closed`/`passed`/`dropped`) by `type` and `waiting_on` (blank `waiting_on` sits outside
+  `waiting_on = 'me'` overdue counts; promises live in `tasks`; warm passes live in
+  `contacts.next_contact`). Surface a caveat only when relevant rows exist.
 
-Introductions hold only what was asked for or actually happened. When suggesting who might connect
-the user to someone, label it a suggestion and cite the recorded contacts; never store "might know"
-as a relationship.
+## Optional dashboard
 
-## Guiding the person
-
-Speak the person's language, plainly, and keep each message short. These are the steps they take; do
-the obvious parts without asking.
-
-1. **Connect your Agent.** Add SaveSlot to the Agent you use, and give it access to this Slot.
-2. **Bring your notes on people.** Share meeting notes, an investor list or a few emails. Your Agent
-   saves each person once, with how you met and what is in play.
-3. **Say what you promised.** When you offer an intro or a deck, tell your Agent. It becomes a task
-   with a date, and appears on Today until it is done.
+When the founder asks for a visual dashboard or overview page, read
+[artifact-blueprint.md](references/artifact-blueprint.md).
 
 ## What this template does not do
 
-- Recording an introduction does not send any message; make it through your own channels.
-- Fundraising amounts and stages are your notes, not commitments or legal terms.
+- Does not send emails, messages, or calendar invites; amounts/stages are tracking notes (not legal
+  terms, contracts, or cap-table math); not a client CRM (`solo-business-crm`) or bulk ATS.

@@ -1,7 +1,7 @@
 {
   "name": "tasks",
   "kind": "base",
-  "description": "Tasks. One row per task. One row per item; correct a row in place.",
+  "description": "Tasks. One row per engineering task with module area, priority, conflict/blocker reason and branch anchor; correct a row in place.",
   "time": {
     "type": "none"
   },
@@ -10,6 +10,11 @@
       "name": "project",
       "type": "text",
       "description": "Project"
+    },
+    {
+      "name": "area",
+      "type": "text",
+      "description": "Area (module, e.g. auth)"
     },
     {
       "name": "task",
@@ -26,7 +31,23 @@
       "name": "state",
       "type": "enum",
       "description": "State",
-      "values": ["todo", "doing", "blocked", "done"]
+      "values": ["todo", "doing", "blocked", "done", "needs_review", "cancelled"]
+    },
+    {
+      "name": "priority",
+      "type": "enum",
+      "description": "Priority",
+      "values": ["urgent", "high", "normal", "low"]
+    },
+    {
+      "name": "blocked_by",
+      "type": "text",
+      "description": "Blocked by (blocker or conflict)"
+    },
+    {
+      "name": "branch_or_pr",
+      "type": "text",
+      "description": "Branch or PR"
     }
   ]
 }

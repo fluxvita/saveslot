@@ -1,0 +1,18 @@
+{
+  "name": "watchlist_radar",
+  "kind": "derived",
+  "description": "Live check health across active watched subjects by subject type and priority, counting overdue checks, due-within-7-days checks, failed checks, and never-checked items. Excludes paused and retired subjects.",
+  "rule": {
+    "sql": "SELECT type, priority, count(*) AS watched_count, count(*) FILTER (WHERE next_check IS NOT NULL AND next_check < saveslot_today()) AS overdue_checks, count(*) FILTER (WHERE next_check IS NOT NULL AND next_check >= saveslot_today() AND next_check <= saveslot_today() + 7) AS due_7d_checks, count(*) FILTER (WHERE last_check_result = 'failed') AS failed_checks, count(*) FILTER (WHERE last_check IS NULL) AS never_checked FROM watchlist WHERE status = 'active' GROUP BY 1, 2",
+    "time_dependency": "now"
+  },
+  "fields": [
+    { "name": "type", "description": "Subject type" },
+    { "name": "priority", "description": "Priority" },
+    { "name": "watched_count", "description": "Active subjects" },
+    { "name": "overdue_checks", "description": "Overdue checks" },
+    { "name": "due_7d_checks", "description": "Checks due within 7 days" },
+    { "name": "failed_checks", "description": "Failed last check" },
+    { "name": "never_checked", "description": "Never checked yet" }
+  ]
+}

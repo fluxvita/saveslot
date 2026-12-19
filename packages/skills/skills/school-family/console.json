@@ -4,8 +4,8 @@
     "zh-CN": "上学事务助手"
   },
   "summary": {
-    "en": "Turn school emails into a plan for dates, deadlines and who does what",
-    "zh-CN": "把学校邮件整理成活动、截止日期和家长分工"
+    "en": "Sort school newsletters into schedule exceptions, pickup handoffs, and parent to-dos with deadlines, owners, and weekly radars.",
+    "zh-CN": "把学校长通知分流成作息例外、接送分工与家长待办，支持签字未交闭环、双亲周会雷达与原通知溯源"
   },
   "category": "family",
   "tags": ["family"],
@@ -16,26 +16,22 @@
   },
   "scenarios": [
     {
-      "en": "Parents juggling school messages, after-school activities and pickup for one or more children.",
-      "zh-CN": "要同时跟进学校通知、课外班和接送的家长，尤其是多孩家庭"
+      "en": "Parents juggling school newsletters, schedule changes, after-school activities, and pickup handoffs for one or more children.",
+      "zh-CN": "要同时跟进学校长周报、作息变动、课外班和双亲/老人接送分工的家长，尤其是多孩家庭"
     }
   ],
   "examples": [
     {
-      "en": "In Gmail, find school and club messages about my children from the last 30 days. Save the relevant notices, events and action items in School Parent Organizer. Keep the original email links. Show what is due, who is responsible and what I still need to confirm.",
-      "zh-CN": "在 Gmail 找出过去 30 天与我家孩子有关的学校和课外班邮件。把通知、活动和家长待办整理到「上学事务助手」，保留原邮件链接。列出截止时间、负责人和还需要我确认的事项。"
+      "en": "Here is our school newsletter — pull out schedule exceptions, pickup gaps, and parent to-dos, and ignore the fluff.",
+      "zh-CN": "这是刚收到的学校周报，帮我拆出作息例外、接送缺口和家长待办，忽略寒暄和无关年级通知。"
     },
     {
-      "en": "What do the children need to bring tomorrow? Include any special pickups.",
-      "zh-CN": "明天两个孩子分别要带什么，有没有特别的接送安排"
+      "en": "What do the kids need to bring tomorrow, and who is doing pickup?",
+      "zh-CN": "明天两个孩子分别要带什么，有没有特别的接送安排？"
     },
     {
-      "en": "What forms or payments are still due this week? Show the original notices.",
-      "zh-CN": "这周还有哪些没签字或缴费的事？带上原通知"
-    },
-    {
-      "en": "When is the field trip now, and what changed?",
-      "zh-CN": "郊游最后改到哪天了？后来改了什么"
+      "en": "Sunday sync: what is weird next week, which forms or fees are still open, and are there any pickup conflicts?",
+      "zh-CN": "周日晚家庭同步：下周有哪些作息异常、未交回执或缴费，两个娃有没有接送撞车？"
     }
   ]
 }

@@ -1,16 +1,16 @@
 {
   "name": "school_events",
   "kind": "base",
-  "description": "School Events. One row per activity, early dismissal or pickup, on the time it starts. A reschedule corrects this row. The latest is the row with the latest time.",
+  "description": "School Events. One row per schedule exception, early dismissal, pickup override, field trip, or activity on its local event date. A reschedule corrects this row.",
   "time": {
     "type": "event",
-    "field": "starts"
+    "field": "event_date"
   },
   "fields": [
     {
-      "name": "starts",
-      "type": "zoned_datetime",
-      "description": "Starts (00:00 if day only)",
+      "name": "event_date",
+      "type": "date",
+      "description": "Event date",
       "required": true
     },
     {
@@ -21,22 +21,34 @@
     },
     {
       "name": "child",
-      "type": "ref",
-      "description": "Child",
-      "ref": {
-        "table": "children",
-        "target": "row"
-      }
+      "type": "text",
+      "description": "Child (name or All)"
     },
     {
       "name": "type",
-      "type": "text",
-      "description": "Type"
+      "type": "enum",
+      "description": "Type",
+      "values": [
+        "early_dismissal",
+        "late_arrival",
+        "no_school",
+        "pickup_change",
+        "spirit_day",
+        "field_trip",
+        "activity",
+        "conference",
+        "other"
+      ]
     },
     {
-      "name": "ends",
-      "type": "zoned_datetime",
-      "description": "Ends"
+      "name": "start_time",
+      "type": "text",
+      "description": "Start time (HH:MM)"
+    },
+    {
+      "name": "end_time",
+      "type": "text",
+      "description": "End time (HH:MM)"
     },
     {
       "name": "place",
@@ -81,21 +93,6 @@
         "table": "activities_programs",
         "target": "row"
       }
-    },
-    {
-      "name": "special_instructions",
-      "type": "text",
-      "description": "Special instructions"
-    },
-    {
-      "name": "calendar_event_id",
-      "type": "text",
-      "description": "Calendar event ID"
-    },
-    {
-      "name": "arrival_override",
-      "type": "text",
-      "description": "Arrival time override (such as 08:30)"
     }
   ]
 }

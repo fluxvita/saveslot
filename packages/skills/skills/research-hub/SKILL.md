@@ -1,88 +1,98 @@
 ---
 name: research-hub
 description: >-
-  Records research questions, the sources read for each, and the findings drawn from them with how
-  well supported they are. Use when the user starts researching a question, shares a paper, article
-  or link to keep, notes a conclusion, or asks what they found and why.
+  Tracks multi-session research questions, cited sources, and atomic findings with quotes,
+  evidence types and disputes. Use for ongoing research synthesis; skip quick web Q&A,
+  read-it-later bookmarks, competitor profiles (competitor-tracker) or news feeds
+  (industry-tracker).
 license: Apache-2.0
 ---
 
 # Research Hub
 
-Three tables for research that lasts longer than one chat: Research topics for the questions you are
-answering, Sources for everything you read, and Findings for what you now believe, with evidence for
-and against. Any Agent can continue the research instead of starting over.
+Structured memory for multi-session research: **Research topics** (questions), deduplicated
+**Sources** (papers, reports, interviews), and atomic **Findings** (verbatim quotes, locators,
+supporting/counter-evidence) so provenance stays intact across sessions. Built for independent
+researchers, consultants, PMs, analysts, and writers.
 
-Who it is for: Independent researchers, consultants, product managers and writers who research
-several questions over weeks or months.
+## Conversation style (read first)
+
+- **Silent compliance**: Enforce deduplication, citation grounding, secondary-citation gates, and
+  retraction cascades quietly in the database. Never lecture the researcher on table mechanics,
+  field names, or edge cases not hit.
+- **Zero-friction capture**: If a message has enough to write, write it immediately and share the
+  `open` link. Ask only when a required fact is genuinely ambiguous — never ask for optional columns.
+- **Conditional caveats only**: Mention derived-table limits (orphan findings, unjoined
+  `unread`/`retracted` status in `topic_evidence_summary`) or verification gaps only when actual
+  data contains them.
 
 ## Start with the first useful record
 
-1. Look for an existing Slot made from this template before you create one: its `memory` table's
-   description names this Skill. A Slot made earlier may already hold the tables below; use them when
-   they fit, and ask which Slot only if more than one could be meant.
-2. If no Slot fits, create one with only the `memory` table from
-   [memory.json](references/table-schemas/memory.json). Replace `<Skill URL>` in its description with
-   the address you read this Skill from (its `SKILL.md`) so SaveSlot can recognize the template. Give
-   it the person's time zone when you know it; ask where they are only when you do not.
-3. When the person already said something to record, make the table it needs from the references
-   below and record it in this turn. Give the record's `open` link. If they said nothing yet, ask what
-   they want to record first.
+1. Reuse an existing Slot whose `memory` description names this Skill; ask only if multiple fit.
+2. Otherwise create a Slot with only [memory.json](references/table-schemas/memory.json). Replace
+   `<Skill URL>` with this `SKILL.md` address (or `research-hub` if loaded locally without a URL).
+   Set time zone when known (ask only if unknown).
+3. Create only the tables needed for the first question or source and write the record in the same
+   turn.
 
-## Tables
+## Tables (create progressively)
 
-Make a table when the person first needs it, not all at once. Take each one as written: its name,
-field names, types, units and time. Leave out fields the person does not need, and add a table or
-field only when they ask for one. Describe tables and fields in the person's language.
+Keep exact table names, field names, types, and enums; describe them in the researcher's language.
 
-- [Research topics](references/table-schemas/research_topics.json): One row per question you are
-  researching.
-- [Sources](references/table-schemas/sources.json): One row per article, report or file you
-  collected.
-- [Findings](references/table-schemas/findings.json): One row per conclusion, with the evidence for
-  and against it.
+- **Phase 1 (Day 1 — question or source)**:
+  [research_topics.json](references/table-schemas/research_topics.json) (zero FKs; starts alone for
+  a question). If starting with a source, create `research_topics` (one row naming its question)
+  with [sources.json](references/table-schemas/sources.json) in the same turn so no source becomes
+  an unthemed bookmark.
+- **Phase 2 (first atomic claim or synthesis)**:
+  [findings.json](references/table-schemas/findings.json) (one row per atomic claim linked to
+  `topic` and `primary_source`, with `quote`, `locator`, `type`, `evidence_type`,
+  `supporting_evidence`, `counter_evidence`, `still_to_verify`).
+- **Phase 3 (multiple topics or evidence audit)**: Read-only derived
+  [topic_evidence_summary.json](references/table-schemas/topic_evidence_summary.json)
+  (`active_findings`, `primary_supported`, `weak_or_unlinked_supported`, `disputed_count`,
+  `open_hypotheses`, `retired_count` per `topic`). Never write to it directly.
 
-## How to keep it
+## Core rules
 
-### Topics, sources and findings stay apart
+### Separation, provenance, evidence gates, and retractions
 
-Read Topics and Sources before writing. Add a source once, matched by link or title plus publisher,
-and link it to its topic; never save the same article twice. Create a topic only for a new question,
-not for each report.
+Read `research_topics` and `sources` first. Create a topic only per distinct question, not per
+article. Deduplicate `sources` by canonical `link` (DOI/normalized URL), `cite_key`, or `title` +
+`author`/`publisher`; update in place as `reading` (`unread` -> `skimmed` -> `read`) or
+`credibility` changes. Put single-source summaries in `sources.what_it_says` and atomic,
+falsifiable claims in `findings.finding` (never paste full summaries into `findings`).
 
-### Every finding points to sources
+| Situation | Write rule |
+| :--- | :--- |
+| **New atomic claim** | Link `findings.primary_source` to the anchoring `sources` row. For any number, mechanism, or direct assertion, preserve verbatim `quote` and exact `locator` (`p. 14`, `Table 3`, `Sec. 4.2`, `18:40`). Leave unknown dates, authors, and figures blank. |
+| **Fact vs inference / hypothesis** | Set `type` strictly to `fact`, `inference`, or `hypothesis`. Only an assertion directly stated by a read, credible source is a `fact`; cross-source synthesis is `inference` or `hypothesis` until confirmed. |
+| **Secondary citation** | Blog/op-ed/podcast/review citing an unread study: save the piece actually read in `sources`; tag the finding `evidence_type: secondary_citation`, `status: draft` (or `confidence: low`), and note the underlying study in `still_to_verify`. Upgrade to `evidence_type: empirical` and `status: supported` only after the primary paper is saved in `sources`, marked `reading: read`, and linked as `primary_source`. |
+| **Unread source (collector's fallacy)** | Saving a link (`reading: unread`) is a queue action, not verification. **Never** mark a finding `status: supported` while its `primary_source` is still `unread`. |
+| **Contradictory evidence** | Never overwrite an earlier claim to hide disagreement. Set `status: disputed`, log opposing source, locator, and reasoning in `counter_evidence`, adjust `confidence` if needed, and keep both sides visible (or add a competing finding linked to the counter-source). |
+| **Retracted / superseded source** | Set `sources.credibility = 'retracted'` and audit every finding whose `primary_source` points to it: set invalidated findings to `status: retired` (**never delete**) and log the retraction/supersession note in `counter_evidence`. |
 
-A finding names the sources behind it in Supporting evidence and, when there is any,
-Counter-evidence. A source summary says what one source claims; a finding says what you now think
-after weighing several. Do not copy a summary into Findings.
+### Freshness, periodic audits, and derived scope
 
-### Fact, inference or hypothesis
+- **Topic tracking**: Update `research_topics.last_researched` after substantive work and set
+  `review_on` when a follow-up check is wanted.
+- **Periodic audit loop**: On topic reviews, `review_on` dates, or memo drafts, re-read
+  `findings.still_to_verify`, `findings.counter_evidence`, and `sources.key_data` on every active,
+  draft, or disputed row to surface open caveats, sample-size limits, and unverified primary papers.
+- **Derived scope accuracy**: `topic_evidence_summary` aggregates only findings with `topic IS NOT
+  NULL` (excluding orphans). Because it reads only `findings`, `primary_supported` checks
+  `primary_source IS NOT NULL` and `evidence_type IN ('empirical', 'primary_doc')` — **not**
+  whether the linked row in `sources` is still `unread` or `retracted`. Join against `sources`
+  before treating claims as settled, and surface a scope caveat only when orphan, unread-backed, or
+  retracted-backed rows exist.
 
-Mark each finding as Fact, Inference or Hypothesis. Only something a credible source states directly
-is a fact; an Agent’s reasoning is an inference or a hypothesis until the user confirms it. Unknown
-dates and numbers stay blank.
+## Optional dashboard
 
-### Revise, never overwrite
-
-When new evidence changes a finding, update its status to Confirmed, Disputed or Outdated, say why,
-and keep the earlier version in the history. Set Last researched on the topic, and Review on when
-the user wants to look again.
-
-## Guiding the person
-
-Speak the person's language, plainly, and keep each message short. These are the steps they take; do
-the obvious parts without asking.
-
-1. **Connect your Agent.** Add SaveSlot to the Agent you use, and give it access to this Slot.
-2. **Start with one question.** Tell your Agent what you want to understand. It creates the topic,
-   saves each source it reads with a link and summary, and writes first findings marked as fact,
-   inference or hypothesis.
-3. **Add sources, revise conclusions.** Whenever you find an article or report, hand it over; the
-   Agent checks for duplicates and links it to the topic. When new evidence changes a finding, the old
-   version stays in its history.
+When the researcher asks for a visual dashboard or overview page, read
+[artifact-blueprint.md](references/artifact-blueprint.md).
 
 ## What this template does not do
 
-- SaveSlot does not search the web by itself. Your Agent does the research and saves what it found
-  here.
-- Links are saved, not archived: if a page goes offline, only the summary you saved remains.
+- Does not browse the web, check retraction databases, or archive full PDFs (your Agent runs web
+  research and saves notes here); preserving verbatim `quote`, `locator`, and `key_data` keeps
+  evidence auditable even if external links rot.

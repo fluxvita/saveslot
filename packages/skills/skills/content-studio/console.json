@@ -4,8 +4,8 @@
     "zh-CN": "社媒创作者工作台"
   },
   "summary": {
-    "en": "Ideas worth making, every piece from draft to delivery, where each one was posted and how it did, and the brand deals behind them. Any Agent can pick up where the last one left off.",
-    "zh-CN": "值得做的灵感、每条内容从草稿到交付、发到了哪些平台和表现，以及背后的品牌合作；换一个 Agent 也能接着上次继续做"
+    "en": "Creator inspirations, drafts, brand-review pipeline, multi-platform posts, and inbound brand deals with Net invoices, agency payers, paid-ad usage windows and exclusivity locks.",
+    "zh-CN": "个人创作者的灵感库、草稿与品牌审片进度、多平台分发表现，以及商单开票、Net 账期催款、投流授权到期与品类排他预警"
   },
   "category": "work",
   "tags": ["work"],
@@ -15,22 +15,22 @@
   },
   "scenarios": [
     {
-      "en": "Social creators, influencers and UGC creators who post on X, LinkedIn, Instagram, TikTok, YouTube or Xiaohongshu and take brand deals.",
-      "zh-CN": "在 X、LinkedIn、Instagram、TikTok、YouTube、小红书发内容并接品牌合作的个人创作者、博主和 UGC 创作者"
+      "en": "Individual social creators, influencers and UGC creators posting on YouTube, TikTok, Instagram, X, LinkedIn or Xiaohongshu who juggle multi-platform drafts and inbound brand deals.",
+      "zh-CN": "在 YouTube、TikTok、Instagram、X、LinkedIn 或小红书持续创作并接商单/UGC 合作的个人创作者与博主"
     }
   ],
   "examples": [
     {
-      "en": "Save the AI agents point we just discussed as an idea. I want to turn it into a LinkedIn post next time.",
-      "zh-CN": "把刚才聊的 AI Agent 观点存成一个选题，下次我要写成 LinkedIn 长帖"
+      "en": "Log a new YouTube video idea on creator workflow friction — next step is outlining 3 traps.",
+      "zh-CN": "记一条新的 YouTube 选题「创作者工作流摩擦」，下一步是列 3 个痛点提纲。"
     },
     {
-      "en": "Pick up last week’s LinkedIn post. Where did the draft leave off?",
-      "zh-CN": "继续写上周那条 LinkedIn 内容，草稿写到哪了？"
+      "en": "Which delivered brand deals are still uninvoiced or past Net 30, and are any whitelisting rights expiring soon?",
+      "zh-CN": "哪些已交付商单还没开票或超了 Net 30？最近有投流授权快到期吗？"
     },
     {
-      "en": "Which brand deals are delivered but not paid yet?",
-      "zh-CN": "哪些品牌合作已经交付了，但还没收款？"
+      "en": "A skincare brand pitched me a January TikTok — do I have any active category exclusivity locks?",
+      "zh-CN": "有护肤品牌找我接 1 月的 TikTok 商单，我现在有生效中的品类排他锁吗？"
     }
   ]
 }

@@ -1,0 +1,17 @@
+{
+  "name": "search_funnel",
+  "kind": "derived",
+  "description": "Job search counts by current status and acquisition channel, tracking high-priority roles, remote roles, and offers with a numeric base salary. Reflects current status only (previously interviewed rejections appear under rejected).",
+  "rule": {
+    "sql": "SELECT status, found_via, count(*) AS role_count, count(*) FILTER (WHERE priority = 'high') AS high_priority_count, count(*) FILTER (WHERE work_mode = 'remote') AS remote_count, count(*) FILTER (WHERE offer_base IS NOT NULL) AS offers_with_base FROM job_applications GROUP BY status, found_via",
+    "time_dependency": "none"
+  },
+  "fields": [
+    { "name": "status", "description": "Status" },
+    { "name": "found_via", "description": "Channel" },
+    { "name": "role_count", "description": "Roles" },
+    { "name": "high_priority_count", "description": "High-priority roles" },
+    { "name": "remote_count", "description": "Remote roles" },
+    { "name": "offers_with_base", "description": "Offers with base salary" }
+  ]
+}

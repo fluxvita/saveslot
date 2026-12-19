@@ -4,8 +4,8 @@
     "zh-CN": "个人生意 CRM"
   },
   "summary": {
-    "en": "Contacts, deals and follow-ups for one-person businesses. Know who to contact today, which deal is stuck and where each conversation left off.",
-    "zh-CN": "一个人做生意的客户、商机与跟进。知道今天该联系谁、哪笔商机停住了、上次聊到哪里"
+    "en": "Contacts, deals, interactions and follow-ups for one-person businesses. Separates one-time projects from monthly retainers, tracks ball ownership (me vs. client) and surfaces overdue or going-cold deals.",
+    "zh-CN": "一人公司与独立顾问的客户、商机与跟进台账。严格拆算一次性项目与月度顾问费，明确球在谁手里，自动标出超期与变冷商机"
   },
   "category": "work",
   "tags": ["work"],
@@ -15,22 +15,22 @@
   },
   "scenarios": [
     {
-      "en": "Independent consultants, freelancers, solo sales people and small service providers.",
-      "zh-CN": "独立顾问、自由职业者、个人销售和小型服务商"
+      "en": "Independent consultants, freelancers, solo sales people and small service providers managing client relationships, proposals, retainers and referrals.",
+      "zh-CN": "独立顾问、自由职业者、个人销售与小型服务商，日常管客户关系、报价方案、长期顾问费与老客转介绍"
     }
   ],
   "examples": [
     {
-      "en": "Just had a call with Li at ABC. They want a CNY 50,000 AI project; I owe them a proposal next Tuesday.",
-      "zh-CN": "刚跟 ABC 公司的李总通完电话，他们想做一个 5 万元的 AI 项目，我下周二要发正式方案"
+      "en": "Sarah Lin referred Mike Ross (VP Product at NovaPay). He wants a $15,000 fixed-scope onboarding redesign; I need to book a discovery call by Thursday.",
+      "zh-CN": "Sarah 推荐了 NovaPay 产品副总裁 Mike，想做一个 1.5 万美元的一口价引导页改版，我周四前要约一次需求沟通"
     },
     {
-      "en": "Which five clients should I follow up with today, and why?",
-      "zh-CN": "今天我最应该跟进哪 5 个客户？为什么？"
+      "en": "Monday review: who am I dropping the ball on, which deals have gone quiet for 14 days, and what is my active one-time pipeline vs. retainer MRR?",
+      "zh-CN": "周一复盘：哪些商机卡在我手里超期了、哪些超过 14 天没进展，以及我的一次性项目管线和月度顾问 MRR 各是多少？"
     },
     {
-      "en": "Find deals with no progress for 14 days and draft a different follow-up for each.",
-      "zh-CN": "找出 14 天没有推进的商机，按各自情况帮我起草跟进邮件"
+      "en": "Mike replied wanting to cut mobile screens and see a revised deck by Friday — flip the ball back to me and update my tasks.",
+      "zh-CN": "Mike 回复想砍掉移动端页面、周五前看新版方案，把球权切回我这边并更新待办"
     }
   ]
 }

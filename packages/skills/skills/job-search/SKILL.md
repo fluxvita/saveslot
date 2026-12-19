@@ -1,86 +1,93 @@
 ---
 name: job-search
 description: >-
-  Records job applications with their stage and next step, and each interview. Use when the user
-  shares a job posting, applies, gets a recruiter or company email, has or prepares for an
-  interview, receives an offer or rejection, or asks what needs doing next.
+  Tracks your own job applications, saved JDs, interview rounds, hard deadlines, and offers. Use
+  when saving roles, logging interviews, or reviewing pipeline; skip hiring candidates as a
+  recruiter (use hiring-tracker), freelance client pitches, or generic resume and career advice.
 license: Apache-2.0
 ---
 
 # Job Search Tracker
 
-Job applications and interviews in two tables. Each role keeps its stage, the next step and when to
-do it, so your Agent can record a posting, an email or an interview from one sentence and tell you
-what needs you this week.
+Tracks every role you pursue and every interview round in two progressive tables plus automatic
+funnel and deadline radars. Built for candidates juggling referrals, screens, take-homes, and
+competing offers (use `hiring-tracker` for recruiters or hiring managers).
 
-Who it is for: Anyone applying to several roles at once: graduates, people changing jobs, or anyone
-tired of keeping a spreadsheet up to date by hand.
+## Conversation style (read first)
+
+- **Silent compliance**: Apply stage, deadline, and compensation rules quietly in the database.
+  Never lecture the candidate about table mechanics, field names, or edge cases they did not hit.
+- **Zero-friction capture**: If a message has enough to write (a posting, recruiter email,
+  interview, or offer), write it immediately and share the `open` link. Ask only when a required
+  fact is genuinely ambiguous — never interrogate for optional columns.
+- **Conditional caveats only**: Mention a summary exclusion (current-status funnel vs. historical
+  reach, terminal-state exclusions, equity/bonus in `offer_details`, or small-sample directional
+  rates) only when the candidate's actual data contains it.
 
 ## Start with the first useful record
 
-1. Look for an existing Slot made from this template before you create one: its `memory` table's
-   description names this Skill. A Slot made earlier may already hold the tables below; use them when
-   they fit, and ask which Slot only if more than one could be meant.
-2. If no Slot fits, create one with only the `memory` table from
-   [memory.json](references/table-schemas/memory.json). Replace `<Skill URL>` in its description with
-   the address you read this Skill from (its `SKILL.md`) so SaveSlot can recognize the template. Give
-   it the person's time zone when you know it; ask where they are only when you do not.
-3. When the person already said something to record, make the table it needs from the references
-   below and record it in this turn. Give the record's `open` link. If they said nothing yet, ask what
-   they want to record first.
+1. Reuse an existing Slot whose `memory` description names this Skill; ask only if multiple fit.
+2. Otherwise create a Slot with only [memory.json](references/table-schemas/memory.json). Replace
+   `<Skill URL>` with this `SKILL.md` address (or `job-search` if loaded locally without a URL).
+   Set the candidate's time zone when known (ask only if unknown).
+3. Create only the table needed right now (`job_applications` first) and write the record in the
+   same turn.
 
-## Tables
+## Tables (create progressively)
 
-Make a table when the person first needs it, not all at once. Take each one as written: its name,
-field names, types, units and time. Leave out fields the person does not need, and add a table or
-field only when they ask for one. Describe tables and fields in the person's language.
+Keep exact table names, field names, types, enums, and `together` groups; describe them in the
+candidate's language.
 
-- [Job applications](references/table-schemas/job_applications.json): One row per role you are
-  pursuing. A stage change corrects this row; interviews are in their own table.
-- [Interviews](references/table-schemas/interviews.json): One row per interview round.
+- **Phase 1 (Day 1)** — [job_applications.json](references/table-schemas/job_applications.json):
+  One row per role pursued (0 FKs), holding JD snapshots, referrer vs. recruiter contact, stated
+  comp, hard deadlines, and offer terms.
+- **Phase 2 (first screen, take-home, or interview)** —
+  [interviews.json](references/table-schemas/interviews.json): Immutable event log (one row per
+  round or take-home, linked via `role -> job_applications`).
+- **Phase 3 (10+ roles or first funnel/radar review)**: Add read-only derived
+  [search_funnel.json](references/table-schemas/search_funnel.json) and
+  [search_radar.json](references/table-schemas/search_radar.json). Never write to them directly.
 
-## How to keep it
+## Core rules
 
-### One role, one row
+### Applications, stages, interviews, and compensation
 
-Read existing applications before writing. Match by job link, or by company and role; ask when
-unsure instead of adding a duplicate. From a posting link, fill company, role, location, salary and
-a short job description, and start at Saved. Leave anything the posting does not say blank.
+Match existing rows by `job_link` first, then `company` + `role` (and team); ask if unsure.
+Active stages are `saved`, `applied`, `screening`, `interviewing`, `offer`; closed stages are
+`accepted`, `rejected`, `withdrawn`, `ghosted`, `closed` (frozen or cancelled reqs).
 
-### Every open role has a next step
+| Situation | Write rule |
+| :--- | :--- |
+| **Multi-role / re-apply** | Keep two different roles or teams at the same company (or re-applications months later) as **separate rows**. Distill JD requirements, level, and stack into `jd_snapshot` right away; put personal red flags in `notes`. |
+| **Contacts (3 fields)** | Keep `referrer` (**never overwrite** when a recruiter replies), `contact` (current recruiter/coordinator), and `interviews.interviewer` (round interviewer/HM) separate. |
+| **Auto-receipt vs. activity** | Move stages only on concrete evidence logged in `source`. An automated "thanks for applying" receipt is **not** a human reply and must not advance `status` or reset `last_activity_date`. |
+| **Fresh activity date** | Update `last_activity_date` on every real milestone (application sent, human reply, interview logged/completed, follow-up sent, offer update) so active roles aren't falsely flagged `quiet_over_14d`. |
+| **Deadlines vs. follow-ups** | Reserve `deadline` for binding external cutoffs (offer expiry, take-home cutoff, closing date). Set `next_action_date` earlier for buffer or soft follow-ups; active roles keep `next_step` + `next_action_date` (propose if missing, save once confirmed). |
+| **Rescheduled interview** | Set the prior `interviews` row `status = 'rescheduled'` and insert a new `scheduled` row for the new time so scheduling churn stays visible. |
+| **Silence vs. ghosted** | Never guess `rejected` after silence. Keep active while nudging, or mark `ghosted` only once confirmed — clearing `next_step`, `next_action_date`, and `deadline` on any terminal status. |
+| **Comp & offers** | Keep posting `salary_range` separate from `comp_stated` (exact target + date told). On an offer, put **annual guaranteed base only** in `offer_base` + ISO `currency` (`together`); put equity/RSUs/sign-on/bonus (or hourly/contract rates, leaving `offer_base` blank) in `offer_details`. |
 
-Every role that is not closed keeps a Next step and a Next action date. When something happens,
-update both. If the person has nothing planned, suggest one, such as following up after two quiet
-weeks, and save it only after they agree.
+### Prep, reviews, and summary accuracy
 
-### Stages move on evidence
+- **Before interviews**: Re-read `jd_snapshot`, `comp_stated`, `notes`, and prior
+  `interviews.questions` / `feedback` so answers stay consistent with past comp statements and JD
+  criteria.
+- **Comparing offers**: Read `offer_details` alongside `offer_base`, `currency`, and `deadline` —
+  never compare on base salary alone or sum across currencies.
+- **Weekly review**: Check `referrer` for anyone owed an update/thank-you, scan `notes` for red
+  flags, and aggregate `interviews` by `round_type` + `outcome` (plus `resume_used`) for conversion
+  bottlenecks; treat small-sample patterns as directional hints.
+- **Summary accuracy**: `search_funnel` counts **current `status` only** (join `job_applications`
+  with `interviews` via `EXISTS` in read-only SQL for true historical reach); `search_radar`
+  excludes terminal states and excludes `saved` from `quiet_over_14d`; `offers_with_base` counts
+  numeric `offer_base` rows only. Surface a caveat only if relevant rows exist.
 
-Move the stage only on evidence: an invitation, a scheduled call, a rejection or an offer, and keep
-the email or message in Source. An automatic "thanks for applying" is not a reply, and three quiet
-weeks are not a rejection. Never mark Rejected or Accepted on a guess.
+## Optional dashboard
 
-### Interviews are rows, not stages
-
-Main stages are Saved, Applied, Screening, Interview, Offer, then Accepted, Rejected, Withdrawn or
-Closed. Each round is a row in Interviews linked to the role; after an interview, save the
-questions, how it went and any promised next date. Add a Contacts or Resume versions table only when
-the person asks.
-
-## Guiding the person
-
-Speak the person's language, plainly, and keep each message short. These are the steps they take; do
-the obvious parts without asking.
-
-1. **Connect your Agent.** Add SaveSlot to the Agent you use, and give it access to this Slot.
-2. **Bring what you already have.** Paste a job link, share your current spreadsheet or let your
-   Agent read recruiter emails. It matches roles you already track instead of adding duplicates;
-   anything unclear stays blank.
-3. **Say what happened.** After an interview or a reply, tell your Agent. It logs the round, moves
-   the stage only when there is evidence and sets the next step and date.
+When the candidate asks for a visual dashboard or overview page, read
+[artifact-blueprint.md](references/artifact-blueprint.md).
 
 ## What this template does not do
 
-- SaveSlot does not apply for jobs, send emails or read your inbox on its own. Your Agent does that
-  work if it has those tools, and saves what it finds here.
-- Response rates and conversion are only as good as the records. With a handful of applications,
-  treat any pattern as a hint, not a cause.
+- Does not submit applications, read your inbox, or send emails on its own; conversion insights
+  depend on logged records and sample size.

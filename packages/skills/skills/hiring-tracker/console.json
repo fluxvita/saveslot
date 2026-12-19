@@ -4,8 +4,8 @@
     "zh-CN": "招聘追踪"
   },
   "summary": {
-    "en": "Every candidate in one list, each with the role, the stage and the next thing to do. Tell your Agent about a resume, an email or an interview; it keeps the record current and tells you who is waiting on you this week.",
-    "zh-CN": "每位候选人放在一张表里，各有应聘职位、当前阶段和下一步。把简历、邮件或面试情况告诉 Agent，它负责更新记录，并告诉你这周谁在等你"
+    "en": "Track open roles, candidates, 1-4 interview scorecards, offer deadlines, work authorization, notice periods and exit reasons in one structured ledger. Tell your Agent about a resume, debrief or status change to see who is waiting on you right now.",
+    "zh-CN": "把在招职位、候选人进度、1-4 分面试评分卡、Offer 截止日、工作签证、离职通知期与流失原因收进同一套结构化账本。把简历、面试复盘或进展告诉 Agent，随时看清谁在等你推进"
   },
   "category": "work",
   "tags": ["work"],
@@ -15,22 +15,22 @@
   },
   "scenarios": [
     {
-      "en": "Founders, team leads and small teams hiring for a few roles without an applicant tracking system, or anyone tired of chasing candidates across email, calendar and a spreadsheet.",
-      "zh-CN": "没有招聘系统、同时在招几个职位的创始人、团队负责人和小团队；以及不想再在邮件、日历和表格之间来回追进度的人"
+      "en": "Founders, hiring managers and small teams hiring for active roles without a heavy applicant tracking system, who want clean 1-4 scorecards, zero forgotten candidates and early visibility into notice periods or visa constraints.",
+      "zh-CN": "没有重型招聘系统、同时推进多个在招职位的创始人、用人经理和小团队，希望用 1-4 分评分卡规范评估、不漏跟任何候选人，并提前识别离职通知期和签证限制"
     }
   ],
   "examples": [
     {
-      "en": "Add this candidate to my hiring tracker: Priya Nair, product designer, came in through the job board. Her portfolio is attached.",
-      "zh-CN": "把这位候选人加到招聘追踪：Priya Nair，应聘产品设计师，来自招聘网站，作品集在附件里"
+      "en": "We opened a Senior Product Designer role (1 headcount, $160k-$185k + equity, target start Feb 1). Add Priya Nair from a referral — portfolio attached, authorized to work in the US, 2 weeks notice.",
+      "zh-CN": "我们新开了高级产品设计师职位（招 1 人，160k-185k 美元加期权，目标 2 月 1 日到岗）。录入内推候选人 Priya Nair，作品集已附，有本地工作许可，两周通知期"
     },
     {
-      "en": "Sam Rivera finished round one for the designer role. Iris liked the component work and wants to see more research depth. Round two is on the 20th at 4 pm.",
-      "zh-CN": "Sam Rivera 面完了设计师一面，Iris 觉得组件做得好，想再看看研究深度；二面定在 20 号下午 4 点"
+      "en": "Sam Rivera finished the portfolio round with Iris: strong systems craft, needs deeper research evidence, 3 out of 4 Yes, advance. Also reschedule tomorrow's final round for Marco to Friday 2 pm.",
+      "zh-CN": "Sam Rivera 完成了 Iris 的作品集面试：组件功底强，研究深度待补，评分 3/4 Yes，推进下一轮。另外把 Marco 明天的终面改期到周五下午 2 点"
     },
     {
-      "en": "Who is waiting on me this week, and which interviews still have no feedback?",
-      "zh-CN": "这周有哪些候选人在等我？哪些面试还没写评价？"
+      "en": "Who is waiting on us this week, which completed interviews are still missing scorecards, and are any candidates stranded on paused roles?",
+      "zh-CN": "这周有哪些候选人在等我们反馈？哪些已结束的面试还没交评分卡？有没有候选人被滞留在已暂停的职位上？"
     }
   ]
 }

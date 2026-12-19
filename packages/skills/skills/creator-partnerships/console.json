@@ -1,11 +1,11 @@
 {
   "name": {
-    "en": "Influencer Collabs",
-    "zh-CN": "达人合作投放"
+    "en": "Creator Partnerships",
+    "zh-CN": "品牌达人投放"
   },
   "summary": {
-    "en": "Run paid influencer collaborations on your own: every influencer once, every collab with its quote, deliverables, post date and next follow-up. Know who to chase today and who is worth booking again.",
-    "zh-CN": "一个人管好付费达人投放：每位达人只存一次，每次合作单独记下报价、交付内容、发布日期和下次跟进；知道今天该催谁、下一轮值得再约谁"
+    "en": "Brand-side tracker for paid influencer collabs, gifting/seeding, true total spend (including product COGS, shipping and ghosted boxes), usage-rights expiry, verified CPM/ROAS and repeat-booking picks.",
+    "zh-CN": "品牌侧达人付费合作与寄样管理台账：统一追踪现金费用、寄样 COGS/运费与跑单鬼盒真成本、投流授权到期预警、播放与优惠码归因 ROI，以及复投达人筛选"
   },
   "category": "work",
   "tags": ["work"],
@@ -15,22 +15,22 @@
   },
   "scenarios": [
     {
-      "en": "In-house influencer marketers working solo and freelance influencer managers running paid collabs for brands.",
-      "zh-CN": "独自负责达人投放的品牌营销专员，以及替品牌做付费合作的独立达人投放顾问"
+      "en": "In-house influencer marketers working solo, DTC founders running paid UGC and seeding campaigns, and freelance influencer managers running brand partnerships.",
+      "zh-CN": "独自操盘达人付费投放与产品寄样的品牌营销专员、DTC 品牌创始人及独立达人投放顾问"
     }
   ],
   "examples": [
     {
-      "en": "Alice replied: USD 300 for two Reels, posting next Friday. Update it and remind me to check the script on Tuesday.",
-      "zh-CN": "Alice 回复了，报价 300 美金，两条 Reel，下周五发；帮我更新一下，下周二提醒我确认脚本"
+      "en": "@alex.unboxes on TikTok replied for Holiday Glow: quoted $600 for 2 Reels, I countered at $350. Log it and remind me to follow up Dec 15.",
+      "zh-CN": "TikTok 达人 @alex.unboxes 回复了 Holiday Glow 活动，报价 600 美金两条 Reel，我还价 350，帮我记下并提醒我 12 月 15 日跟进。"
     },
     {
-      "en": "Who do I need to chase today, and what is posting this week?",
-      "zh-CN": "今天该催谁？这周有哪些内容要发布？"
+      "en": "Whose paid usage rights expire in the next 14 days, who do I need to chase today, and which posted collabs still need metrics?",
+      "zh-CN": "未来 14 天有哪些达人投流授权即将到期？今天该催谁？哪些已发帖还没录播放和营收？"
     },
     {
-      "en": "I have USD 2,000 next month for about 10 beauty influencers. Shortlist people from past collabs and say why.",
-      "zh-CN": "下个月有 2000 美金预算，想做 10 位美妆达人，结合过去的合作帮我筛一份名单并说明理由"
+      "en": "Including seeding COGS, shipping and ghosted boxes, what is our true CPM and ROAS by campaign, and who should I rebook with $2,000 next month?",
+      "zh-CN": "算上寄样成本、运费和跑单样品盒后，各场活动的真实 CPM 和 ROAS 是多少？下个月 2000 美金最值得复投哪几位达人？"
     }
   ]
 }

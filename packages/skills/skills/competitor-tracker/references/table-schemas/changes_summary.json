@@ -1,0 +1,31 @@
+{
+  "name": "changes_summary",
+  "kind": "derived",
+  "description": "Total and high-impact competitor changes grouped by change type and verification status. Keeps unverified and disputed rumors separate from confirmed moves; includes historical events from archived rivals unless joined against competitors.status.",
+  "rule": {
+    "sql": "SELECT type, verification, count(*) AS total_changes, count(*) FILTER (WHERE importance = 'high') AS high_impact_changes, max(found) AS latest_found FROM competitor_changes GROUP BY type, verification",
+    "time_dependency": "none"
+  },
+  "fields": [
+    {
+      "name": "type",
+      "description": "Change category"
+    },
+    {
+      "name": "verification",
+      "description": "Verification status"
+    },
+    {
+      "name": "total_changes",
+      "description": "Total logged changes"
+    },
+    {
+      "name": "high_impact_changes",
+      "description": "High-importance changes"
+    },
+    {
+      "name": "latest_found",
+      "description": "Most recent date found"
+    }
+  ]
+}

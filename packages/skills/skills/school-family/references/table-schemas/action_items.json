@@ -1,7 +1,7 @@
 {
   "name": "action_items",
   "kind": "base",
-  "description": "Action Items. One row per form, payment, reply or piece of homework, with a deadline and an owner. One row per item; correct a row in place.",
+  "description": "Action Items. One row per form, permission slip, fee, RSVP, supply, or reply with a local due date and owner. Correct a row in place.",
   "time": {
     "type": "none"
   },
@@ -15,22 +15,19 @@
     },
     {
       "name": "child",
-      "type": "ref",
-      "description": "Child",
-      "ref": {
-        "table": "children",
-        "target": "row"
-      }
+      "type": "text",
+      "description": "Child (name or All)"
     },
     {
       "name": "type",
-      "type": "text",
-      "description": "Type"
+      "type": "enum",
+      "description": "Type",
+      "values": ["permission_slip", "fee", "rsvp", "form", "supply", "homework", "reply", "other"]
     },
     {
       "name": "due",
-      "type": "zoned_datetime",
-      "description": "Due"
+      "type": "date",
+      "description": "Due date"
     },
     {
       "name": "owner",
@@ -41,7 +38,7 @@
       "name": "status",
       "type": "enum",
       "description": "Status",
-      "values": ["open", "done", "not_participating", "needs_review"]
+      "values": ["open", "in_progress", "done", "not_participating", "needs_review"]
     },
     {
       "name": "linked_plan",

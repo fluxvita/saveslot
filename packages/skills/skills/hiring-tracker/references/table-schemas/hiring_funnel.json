@@ -1,0 +1,31 @@
+{
+  "name": "hiring_funnel",
+  "kind": "derived",
+  "description": "Current candidate headcount snapshot by stage and source channel, plus sponsorship and offer-deadline counts. Reflects current stage only (not historical pass-through of later-rejected candidates).",
+  "rule": {
+    "sql": "SELECT stage, source_channel, count(*) AS candidate_count, count(*) FILTER (WHERE work_auth = 'needs_sponsorship') AS needs_sponsorship_count, count(*) FILTER (WHERE offer_deadline IS NOT NULL) AS offer_deadline_count FROM candidates GROUP BY 1, 2",
+    "time_dependency": "none"
+  },
+  "fields": [
+    {
+      "name": "stage",
+      "description": "Current stage"
+    },
+    {
+      "name": "source_channel",
+      "description": "Source channel"
+    },
+    {
+      "name": "candidate_count",
+      "description": "Candidates currently in stage"
+    },
+    {
+      "name": "needs_sponsorship_count",
+      "description": "Candidates needing work sponsorship"
+    },
+    {
+      "name": "offer_deadline_count",
+      "description": "Candidates with a logged offer deadline"
+    }
+  ]
+}

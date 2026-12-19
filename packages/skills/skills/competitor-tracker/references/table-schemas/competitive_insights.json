@@ -1,7 +1,7 @@
 {
   "name": "competitive_insights",
   "kind": "base",
-  "description": "Competitive insights. One row per question you analysed. One row per item; correct a row in place.",
+  "description": "Competitive insights. One row per strategic question or thesis analyzed from changes and battlecards.",
   "time": {
     "type": "none"
   },
@@ -9,44 +9,44 @@
     {
       "name": "question",
       "type": "text",
-      "description": "Question",
+      "description": "Strategic question or thesis",
       "required": true
     },
     {
       "name": "competitors",
       "type": "text",
-      "description": "Competitors"
+      "description": "Competitors covered"
     },
     {
       "name": "what_we_found",
       "type": "text",
-      "description": "What we found"
+      "description": "Key finding (facts separated from judgment)"
     },
     {
       "name": "evidence",
       "type": "text",
-      "description": "Evidence"
+      "description": "Supporting and counter-evidence"
     },
     {
       "name": "confidence",
       "type": "enum",
-      "description": "Confidence",
+      "description": "Confidence level",
       "values": ["high", "medium", "low"]
     },
     {
       "name": "impact",
       "type": "text",
-      "description": "Impact on us"
+      "description": "Impact on positioning, roadmap or deals"
     },
     {
       "name": "suggested_response",
       "type": "text",
-      "description": "Suggested response"
+      "description": "Suggested response or battlecard update"
     },
     {
       "name": "status",
       "type": "enum",
-      "description": "Status",
+      "description": "Thesis status",
       "values": ["draft", "holding", "revised", "retired"]
     },
     {

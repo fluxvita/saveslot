@@ -1,0 +1,17 @@
+{
+  "name": "action_radar",
+  "kind": "derived",
+  "description": "Open parent action items by type, counting overdue items, items due within 7 days, unassigned owners, and items needing review.",
+  "rule": {
+    "sql": "SELECT type, count(*) AS open_count, count(*) FILTER (WHERE due < saveslot_today()) AS overdue_count, count(*) FILTER (WHERE due >= saveslot_today() AND due <= saveslot_today() + 7) AS due_7d_count, count(*) FILTER (WHERE owner IS NULL) AS unassigned_count, count(*) FILTER (WHERE status = 'needs_review') AS needs_review_count FROM action_items WHERE status = 'open' OR status = 'in_progress' OR status = 'needs_review' GROUP BY type",
+    "time_dependency": "now"
+  },
+  "fields": [
+    { "name": "type", "description": "Action type" },
+    { "name": "open_count", "description": "Open action items" },
+    { "name": "overdue_count", "description": "Overdue items" },
+    { "name": "due_7d_count", "description": "Due within 7 days" },
+    { "name": "unassigned_count", "description": "Missing owner" },
+    { "name": "needs_review_count", "description": "Needs review" }
+  ]
+}

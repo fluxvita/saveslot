@@ -1,58 +1,47 @@
 {
   "name": "products",
   "kind": "base",
-  "description": "Products. One row per product you make. One row per item; correct a row in place.",
+  "description": "One row per product you make, with materials, packaging cost, single-unit making time and ready-made stock.\n你做的每个商品一行，记录材料、包装成本、单件制作工时与现货预警。",
   "time": {
     "type": "none"
   },
-  "together": [["making_cost", "price", "currency"]],
+  "together": [["making_cost", "packaging_cost", "price", "currency"]],
   "fields": [
-    {
-      "name": "photo",
-      "type": "text",
-      "description": "Photo"
-    },
-    {
-      "name": "product",
-      "type": "text",
-      "description": "Product",
-      "required": true
-    },
-    {
-      "name": "materials",
-      "type": "text",
-      "description": "Main materials"
-    },
+    { "name": "photo", "type": "text", "description": "Photo · 图片" },
+    { "name": "product", "type": "text", "required": true, "description": "Product · 商品" },
+    { "name": "materials", "type": "text", "description": "Main materials · 主要材料" },
     {
       "name": "making_cost",
       "type": "decimal",
-      "description": "Making cost",
       "scale": 4,
-      "min": 0
+      "min": 0,
+      "description": "Making cost · 制作成本"
     },
     {
-      "name": "price",
+      "name": "packaging_cost",
       "type": "decimal",
-      "description": "Price",
       "scale": 4,
-      "min": 0
+      "min": 0,
+      "description": "Packaging cost · 包装成本"
     },
+    { "name": "price", "type": "decimal", "scale": 4, "min": 0, "description": "Price · 售价" },
+    { "name": "currency", "type": "text", "description": "Currency (ISO 4217) · 币种" },
     {
-      "name": "currency",
-      "type": "text",
-      "description": "Currency (ISO 4217 code, such as USD)"
+      "name": "labor_time",
+      "type": "quantity",
+      "unit": "min",
+      "scale": 0,
+      "min": 0,
+      "description": "Making time · 制作工时"
     },
-    {
-      "name": "in_stock",
-      "type": "integer",
-      "description": "In stock",
-      "min": 0
-    },
+    { "name": "in_stock", "type": "integer", "min": 0, "description": "In stock · 现货" },
+    { "name": "restock_at", "type": "integer", "min": 0, "description": "Restock at · 补货提醒" },
     {
       "name": "status",
       "type": "enum",
-      "description": "Status",
-      "values": ["active", "made_to_order", "paused", "retired"]
-    }
+      "values": ["active", "made_to_order", "paused", "retired"],
+      "description": "Status · 状态"
+    },
+    { "name": "notes", "type": "text", "description": "Notes · 备注" }
   ]
 }

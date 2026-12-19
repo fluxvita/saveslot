@@ -1,7 +1,7 @@
 {
   "name": "competitors",
   "kind": "base",
-  "description": "Competitors. One row per competitor. One row per item; correct a row in place.",
+  "description": "Competitors. One row per competing product (current battlecard). Correct in place only after primary verification; never delete acquired, pivoted or shut-down rivals.",
   "time": {
     "type": "none"
   },
@@ -9,28 +9,40 @@
     {
       "name": "competitor",
       "type": "text",
-      "description": "Competitor",
+      "description": "Competitor name",
       "required": true
     },
     {
       "name": "website",
       "type": "text",
-      "description": "Website"
+      "description": "Website or pricing page URL"
+    },
+    {
+      "name": "tier",
+      "type": "enum",
+      "description": "Threat tier",
+      "values": ["primary", "secondary", "emerging", "niche"]
+    },
+    {
+      "name": "status",
+      "type": "enum",
+      "description": "Lifecycle status",
+      "values": ["active", "watching", "acquired", "pivoted", "shut_down"]
     },
     {
       "name": "category",
       "type": "text",
-      "description": "Category"
+      "description": "Product category or segment"
     },
     {
       "name": "for_whom",
       "type": "text",
-      "description": "For whom"
+      "description": "Target buyer or ICP"
     },
     {
       "name": "core_value",
       "type": "text",
-      "description": "Core value"
+      "description": "Core value proposition"
     },
     {
       "name": "main_features",
@@ -38,29 +50,40 @@
       "description": "Main features"
     },
     {
-      "name": "pricing",
-      "type": "text",
-      "description": "Pricing"
+      "name": "pricing_model",
+      "type": "enum",
+      "description": "Headline pricing model",
+      "values": ["seat", "usage", "flat", "freemium", "custom", "open_source"]
     },
     {
-      "name": "how_it_competes",
+      "name": "pricing",
       "type": "text",
-      "description": "How it competes"
+      "description": "Public list pricing, tier gates and fee traps"
     },
     {
       "name": "strengths",
       "type": "text",
-      "description": "Strengths"
+      "description": "Legitimate strengths (where they win)"
     },
     {
       "name": "weaknesses",
       "type": "text",
-      "description": "Weaknesses"
+      "description": "Structural weaknesses (where we win)"
+    },
+    {
+      "name": "landmine_questions",
+      "type": "text",
+      "description": "2-3 trap-setting discovery questions for buyer calls"
+    },
+    {
+      "name": "win_loss_notes",
+      "type": "text",
+      "description": "Real buyer objections, private discounting and why we win or lose"
     },
     {
       "name": "last_verified",
       "type": "date",
-      "description": "Last verified"
+      "description": "Date last verified against a primary source"
     }
   ]
 }

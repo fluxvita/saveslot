@@ -1,0 +1,17 @@
+{
+  "name": "content_pipeline",
+  "kind": "derived",
+  "description": "Active content production summary by status, counting total pieces, brand-sponsored pieces, overdue due dates, items due within 7 days, and items missing a next step. Excludes published and archived pieces.",
+  "rule": {
+    "sql": "SELECT status, count(*) AS piece_count, count(*) FILTER (WHERE brand_deal IS NOT NULL) AS sponsored_count, count(*) FILTER (WHERE due < saveslot_today()) AS overdue_count, count(*) FILTER (WHERE due >= saveslot_today() AND due <= saveslot_today() + 7) AS due_within_7d, count(*) FILTER (WHERE next_step IS NULL) AS missing_next_step FROM content WHERE status <> 'published' AND status <> 'archived' GROUP BY status",
+    "time_dependency": "now"
+  },
+  "fields": [
+    { "name": "status", "description": "Status" },
+    { "name": "piece_count", "description": "Pieces" },
+    { "name": "sponsored_count", "description": "Sponsored pieces" },
+    { "name": "overdue_count", "description": "Overdue pieces" },
+    { "name": "due_within_7d", "description": "Due within 7 days" },
+    { "name": "missing_next_step", "description": "Missing next step" }
+  ]
+}

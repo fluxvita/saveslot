@@ -1,7 +1,7 @@
 {
   "name": "interactions",
   "kind": "base",
-  "description": "Interactions. Conversations that already happened, one row each. The latest is the row with the latest time.",
+  "description": "Interactions. Conversations, pitches, partner meetings and monthly investor updates that already happened, one row each.",
   "time": {
     "type": "event",
     "field": "time"
@@ -15,8 +15,18 @@
     },
     {
       "name": "type",
-      "type": "text",
-      "description": "Type"
+      "type": "enum",
+      "description": "Interaction type",
+      "values": [
+        "pitch",
+        "coffee",
+        "call",
+        "email",
+        "message",
+        "investor_update",
+        "partner_meeting",
+        "other"
+      ]
     },
     {
       "name": "contact",
@@ -30,7 +40,7 @@
     {
       "name": "opportunity",
       "type": "ref",
-      "description": "Opportunity",
+      "description": "Opportunity (omit in Phase 1 before opportunities table exists)",
       "ref": {
         "table": "opportunities",
         "target": "row"
@@ -44,7 +54,7 @@
     {
       "name": "commitments",
       "type": "text",
-      "description": "Commitments"
+      "description": "Commitments made"
     },
     {
       "name": "source",

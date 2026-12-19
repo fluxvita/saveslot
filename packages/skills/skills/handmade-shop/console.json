@@ -4,8 +4,8 @@
     "zh-CN": "手作商品管家"
   },
   "summary": {
-    "en": "Products with their making cost and stock; orders with custom requests and progress.",
-    "zh-CN": "商品记下制作成本和现货，订单跟进定制需求和制作进度"
+    "en": "Handmade products with material, packaging, making time and ready-made stock; custom and standard orders with ship-by deadlines, deposits, channel fees and true hourly wage.",
+    "zh-CN": "手作商品记清材料、包装、制作工时与现货预警，订单管住定制原话、截单排期、定金尾款、平台抽成与真实时薪"
   },
   "category": "work",
   "tags": ["work"],
@@ -15,22 +15,22 @@
   },
   "scenarios": [
     {
-      "en": "Makers selling jewellery, candles, clothing and other handmade goods on Etsy or on their own.",
-      "zh-CN": "在 Etsy 等平台或自己接单，做饰品、香薰、服饰等手作商品的卖家"
+      "en": "Makers crafting jewellery, candles, ceramics or custom goods on Etsy, Instagram, craft fairs or their own shop who need bench scheduling, deposit tracking and honest hourly-wage pricing.",
+      "zh-CN": "在 Etsy、Instagram、市集或独立站售卖饰品、香薰、陶艺与定制手作的创作者，需要排期、定金尾款跟进与真实时薪核算"
     }
   ],
   "examples": [
     {
-      "en": "Mia ordered a custom size 16 bracelet with her initials. Ship by Friday.",
-      "zh-CN": "Mia 定制一条 16 码手链，刻首字母，周五前发"
+      "en": "Mia ordered a custom size 16 bracelet with her initials on Etsy, $68 + $6 shipping, ship by Friday.",
+      "zh-CN": "Mia 在 Etsy 定制了一条 16 码刻首字母手链，68 美元加 6 美元运费，周五前发。"
     },
     {
-      "en": "What do I need to make this week, and what is running low?",
-      "zh-CN": "这周要做哪些？哪些现货快没了？"
+      "en": "What do I need to make this week, how much bench time is left, and who still owes a deposit balance?",
+      "zh-CN": "这周要做哪些单、工作台还剩多少工时，还有谁欠定制尾款？"
     },
     {
-      "en": "Which products have the thinnest margin?",
-      "zh-CN": "哪些商品利润最薄？"
+      "en": "Which products pay the lowest hourly wage after materials, packaging and Etsy fees, and what ready-made stock is low?",
+      "zh-CN": "扣掉材料、包装和平台费后哪款真实时薪最低？哪些现货快没了？"
     }
   ]
 }
