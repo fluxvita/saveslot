@@ -27,6 +27,7 @@ import {
   tokenHash,
   wideSourceKey,
 } from "@fluxvita/saveslot-service";
+import { requestUrl } from "../request-host.ts";
 import {
   type ConsentContext,
   cookiesOf,
@@ -202,7 +203,7 @@ export async function handleDeviceVerify(
     res.end();
     return 405;
   }
-  const url = new URL(req.url ?? "/", "http://x");
+  const url = requestUrl(req);
   const returnTo = safeReturnTo(`${DEVICE_VERIFY_PATH}${url.search}`);
   if (returnTo === undefined) return errorPage(res, t, 400, t.errors.tooLong);
   const now = ctx.now();

@@ -5,6 +5,7 @@
 // A cookie is set only through the service's `setCookieHeader`.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { requestUrl } from "@fluxvita/saveslot-server";
 import {
   type Fields,
   type IdentityRequest,
@@ -78,7 +79,7 @@ export function identityRequest(
   remote: string,
   form?: ReadForm,
 ): IdentityRequest {
-  const url = new URL(req.url ?? "/", "http://local");
+  const url = requestUrl(req);
   const headers = headerPairs(req);
   return {
     method: req.method ?? "GET",

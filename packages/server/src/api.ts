@@ -56,6 +56,7 @@ import {
 } from "@fluxvita/saveslot-service";
 import { activityParams, longPoll, waitMsOf } from "./activity-http.ts";
 import { header, isJson, readBody, readBodyText, readBytes, send } from "./http-io.ts";
+import { requestUrl } from "./request-host.ts";
 import { memberText } from "./spec-text.ts";
 import { HTTP_STATUS } from "./status.ts";
 import {
@@ -781,7 +782,7 @@ export function requestField(req: IncomingMessage): { readonly request?: string 
 }
 
 export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): boolean {
-  const url = new URL(req.url ?? "/", "http://local");
+  const url = requestUrl(req);
   // `/web/…` is `/v1/…` with a web session (13-web-viewer/02-sessions §3): the same routes, matched
   // by their `/v1` path. Answered only with the viewer turned on (`ctx.web`, read when it is ready).
   const web = url.pathname === "/web" || url.pathname.startsWith("/web/");

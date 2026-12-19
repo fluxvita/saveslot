@@ -1234,8 +1234,8 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           return;
         }
         const { host, path } = target;
-        // A path that begins `//`: no route has one, and the handlers below, which read the target
-        // again, would take what follows for a host. Not found, whatever the host.
+        // A path that begins `//`: no route has one (the handlers below read it with `requestUrl`,
+        // which keeps it a path). Not found, whatever the host.
         if (path.startsWith("//")) {
           res.writeHead(404, { "content-length": 0 });
           res.end();
