@@ -70,6 +70,7 @@ import {
   DERIVED_SHOWN,
   type DerivedChange,
   derivedChangesOf,
+  type Interval,
   intervalOut,
 } from "../write/receipt.ts";
 import { findRequest, type RequestKey, requestKeyOf } from "../write/request-key.ts";
@@ -125,7 +126,7 @@ export interface NowEffective {
   readonly seq: Seq;
   readonly target: { readonly table: string; readonly row?: string; readonly entity?: string };
   readonly fields: Readonly<Record<string, unknown>>;
-  readonly valid?: { readonly from?: string; readonly to?: string };
+  readonly valid?: Interval;
   readonly item: string;
   readonly item_becomes: "superseded" | "open";
 }
@@ -139,7 +140,7 @@ export interface NowAwaiting {
   readonly seq: Seq;
   readonly target: { readonly table: string; readonly row?: string; readonly entity?: string };
   readonly fields: Readonly<Record<string, unknown>>;
-  readonly valid?: { readonly from?: string; readonly to?: string };
+  readonly valid?: Interval;
   readonly from_item: string;
   readonly impact: Readonly<Record<string, unknown>>;
 }
@@ -359,9 +360,10 @@ function previewOf(
             .map((v) => v.to as string)
             .sort()
             .at(-1);
+      const byDate = r.table.time.type === "state" && r.table.time.granularity === "date";
       const valid =
         r.isState && ends.length > 0
-          ? { ...(from != null ? { from } : {}), ...(to != null ? { to } : {}) }
+          ? intervalOut({ from: from ?? null, to: to ?? null }, byDate)
           : undefined;
       return { fields, ...(valid !== undefined ? { valid } : {}) };
     };

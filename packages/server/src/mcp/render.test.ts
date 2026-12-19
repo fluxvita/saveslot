@@ -163,12 +163,19 @@ const DEL = (() => {
         result: "resegmented",
         after: {
           spans: [
-            { from: "2026-11-01", to: "2026-11-10", values: null },
-            { from: "2026-11-10", values: { amount: { value: "3000", unit: "CNY" } } },
+            { valid_from: "2026-11-01", valid_to: "2026-11-10", values: null },
+            {
+              valid_from: "2026-11-10",
+              valid_to: null,
+              values: { amount: { value: "3000", unit: "CNY" } },
+            },
           ],
         },
         gaps_opened: [
-          { valid: { from: "2026-11-01", to: "2026-11-10" }, cause: "required_field_removed" },
+          {
+            valid: { valid_from: "2026-11-01", valid_to: "2026-11-10" },
+            cause: "required_field_removed",
+          },
         ],
         external_key_frozen: { also_by: [PI("F")] },
         basis: { amount: [30] },
@@ -190,7 +197,7 @@ const DEL = (() => {
         seq: 24,
         target: { table: "budgets", entity: ENT },
         fields: { amount: { value: "2500", unit: "CNY" } },
-        valid: { from: "2026-11-15" },
+        valid: { valid_from: "2026-11-15", valid_to: null },
         from_item: PI("B"),
         impact: {},
       },
