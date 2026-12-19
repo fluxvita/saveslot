@@ -96,6 +96,19 @@ describe("an output column that is a declared field taken as it is carries its d
       L("route", ROUTE),
     ]);
     expect(labels("WITH w(d) AS (SELECT distance FROM runs) SELECT d FROM w")).toEqual(["d"]);
+    // Two deep; a column list that writes the same name again is no rename.
+    expect(
+      labels("SELECT distance FROM (SELECT distance FROM (SELECT distance FROM runs) a) b"),
+    ).toEqual([L("distance", DISTANCE)]);
+    expect(
+      labels("WITH w(distance) AS (SELECT distance FROM runs) SELECT distance FROM w"),
+    ).toEqual([L("distance", DISTANCE)]);
+    expect(labels("SELECT distance FROM (SELECT distance FROM runs) s(distance)")).toEqual([
+      L("distance", DISTANCE),
+    ]);
+    expect(labels("SELECT r.distance FROM runs AS r(date, distance)")).toEqual([
+      L("distance", DISTANCE),
+    ]);
     expect(labels("SELECT x FROM (SELECT distance AS x FROM runs) s")).toEqual(["x"]);
     expect(labels("SELECT distance FROM (SELECT distance * 2 AS distance FROM runs) s")).toEqual([
       "distance",
@@ -113,9 +126,10 @@ describe("an output column that is a declared field taken as it is carries its d
   });
 
   it("set operations, system columns and fields without one: none", () => {
-    expect(labels("SELECT distance FROM runs UNION SELECT distance FROM runs")).toEqual([
-      "distance",
-    ]);
+    for (const op of ["UNION", "INTERSECT", "EXCEPT"])
+      expect(labels(`SELECT distance FROM runs ${op} SELECT distance FROM runs`), op).toEqual([
+        "distance",
+      ]);
     expect(labels("SELECT row_id, feeling FROM runs")).toEqual(["row_id", "feeling"]);
   });
 

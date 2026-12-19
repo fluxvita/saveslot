@@ -2949,7 +2949,7 @@ type ResolvedParam =
 type QueryOutcome =
   | {
       status: "ok";
-      columns: Array<{ name: string; type: FieldType | "unknown"; unit?: string; label?: Record<string, string> }>;   // label 同 SqlResult.columns[].label
+      columns: Array<{ name: string; type: FieldType | "unknown"; unit?: string; label?: Record<string, UntrustedText> }>;   // label 同 SqlResult.columns[].label
       rows: Array<Array<string | number | boolean | null>>;   // 同 SqlResult.rows，不可信文本
       truncated?: true;
       truncated_by?: "response_size";             // 截断因为整个响应超过 4 MiB；不给是超过 max_rows（12-artifacts/03-evaluation §4）

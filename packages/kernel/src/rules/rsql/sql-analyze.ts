@@ -539,8 +539,12 @@ class SqlAnalyzer extends ExprTyper {
         resolved: { kind: "out", source: id, index },
         phys: printed[index] as string,
         ...(anon[index] ? { anon: true } : {}),
-        // Renamed by an alias list, it is the author's column: no display name.
-        ...(c.label !== undefined && renamed?.[index] === undefined ? { label: c.label } : {}),
+        // Renamed by an alias list, it is the author's column: no display name (the same name
+        // written again is no rename).
+        ...(c.label !== undefined &&
+        (renamed?.[index] === undefined || fold(renamed[index] as string) === fold(c.name))
+          ? { label: c.label }
+          : {}),
       })),
       sys: new Map(),
       former: new Map(),
@@ -773,8 +777,12 @@ class SqlAnalyzer extends ExprTyper {
       name: c.columns?.[i] ?? x.name,
       ty: x.ty,
       ...(x.anon === true && c.columns?.[i] === undefined ? { anon: true } : {}),
-      // Renamed by the CTE's column list: the author's own column, no display name.
-      ...(x.label !== undefined && c.columns?.[i] === undefined ? { label: x.label } : {}),
+      // Renamed by the CTE's column list: the author's own column, no display name (the same
+      // name written again is no rename).
+      ...(x.label !== undefined &&
+      (c.columns?.[i] === undefined || fold(c.columns[i] as string) === fold(x.name))
+        ? { label: x.label }
+        : {}),
     }));
     const info: CteInfo = {
       id,

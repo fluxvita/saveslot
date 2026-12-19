@@ -2948,7 +2948,7 @@ type ResolvedParam =
 type QueryOutcome =
   | {
       status: "ok";
-      columns: Array<{ name: string; type: FieldType | "unknown"; unit?: string; label?: Record<string, string> }>;   // label as SqlResult.columns[].label
+      columns: Array<{ name: string; type: FieldType | "unknown"; unit?: string; label?: Record<string, UntrustedText> }>;   // label as SqlResult.columns[].label
       rows: Array<Array<string | number | boolean | null>>;   // as SqlResult.rows; untrusted text
       truncated?: true;
       truncated_by?: "response_size";             // truncated because the whole response exceeds 4 MiB; absent when it exceeds max_rows (12-artifacts/03-evaluation §4)

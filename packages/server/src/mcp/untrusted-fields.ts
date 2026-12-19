@@ -45,6 +45,10 @@ export const UNTRUSTED_FIELDS = {
   // A column's display name (03-data-model/11 «Output columns and their fields»): for people, so
   // record_sql's text, which an Agent reads and writes the next query from, leaves it out.
   "SqlResult.label": { not: "record_sql does not show display names: they are for people" },
+  // The same in an Artifact query's outcome: artifact_get shows a column's name and unit only.
+  "QueryOutcome.label": {
+    not: "artifact_get shows a column's name and unit, not its display name",
+  },
   "SourceRef.text": { tool: "history_show" },
   "SourcesListResult.excerpt": { tool: "source_find" },
   "SourcesListResult.name": { tool: "source_find" },

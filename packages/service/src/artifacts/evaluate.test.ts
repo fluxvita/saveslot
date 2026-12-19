@@ -3,7 +3,7 @@
 
 import type { QueryOutcome } from "@fluxvita/saveslot-contract";
 import { describe, expect, it } from "vitest";
-import { columnsOf, cutToSize } from "./evaluate.ts";
+import { boundColumns, columnsOf, cutToSize } from "./evaluate.ts";
 import { CheckIntervals } from "./interval.ts";
 import { readsOnlyTheLog } from "./reads.ts";
 
@@ -101,6 +101,20 @@ describe("columnsOf (12-artifacts/03-evaluation, QueryOutcome.columns)", () => {
     } as unknown as Parameters<typeof columnsOf>[0];
     expect(columnsOf(r)).toEqual([
       { name: "distance", type: "decimal", label: { en: "Distance" } },
+      { name: "km", type: "quantity", unit: "km" },
+    ]);
+  });
+});
+
+describe("boundColumns", () => {
+  it("what a block binds to and a binding error names: no display name", () => {
+    expect(
+      boundColumns([
+        { name: "distance", type: "decimal", label: { en: "Distance" } },
+        { name: "km", type: "quantity", unit: "km" },
+      ]),
+    ).toEqual([
+      { name: "distance", type: "decimal" },
       { name: "km", type: "quantity", unit: "km" },
     ]);
   });
