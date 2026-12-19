@@ -442,7 +442,7 @@ describe("two deletions in turn: the original item is the one when written", () 
       succeeds: "31:f2",
       as: "awaiting",
     });
-    const successor = "31:f2>awaiting";
+    const successor = "31:f2>awaiting>31";
     expect(Object.fromEntries(two.items.fates)).toEqual({
       "28/f2": { kind: "now_effective", item: "28:f2" },
       "31/f2": { kind: "restored", item: successor, restores: "31:f2" },
@@ -608,9 +608,9 @@ describe("the original item still open (only refreshed): back to its kind, back 
     );
     expect(Object.fromEntries(two.items.fates)).toEqual({
       "28/f2": { kind: "now_effective", item: "28:f2" },
-      "31/f2": { kind: "rejoined", item: "pi_a>awaiting", into: "pi_a" },
+      "31/f2": { kind: "rejoined", item: "pi_a>awaiting>31", into: "pi_a" },
     });
-    expect(two.items.superseded).toEqual(["28:f2", "pi_a>awaiting"]);
+    expect(two.items.superseded).toEqual(["28:f2", "pi_a>awaiting>31"]);
     expect(two.items.refreshed).toEqual([
       { item: "pi_a", cause: "entries_restored", left: [], back: ["31/f2"] },
     ]);

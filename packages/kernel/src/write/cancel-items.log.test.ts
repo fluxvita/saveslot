@@ -34,7 +34,7 @@ describe("a part going back pending as its original item's kind, the records rea
       ["S1"],
       ["S5"],
     );
-    expect(r.g2.of.get("61/f2")).toBe("61:existence>awaiting");
+    expect(r.g2.of.get("61/f2")).toBe("61:existence>awaiting>61");
     expect(r.cA.items.restored).toEqual(["61:existence"]);
     expect(openItems(r.end, r.cA.replay.state)).toEqual(openItems(r.g0, r.cA.replay.state));
     expect(openItems(r.end, r.cA.replay.state)).toEqual(["61:existence conflict: 61/f2"]);

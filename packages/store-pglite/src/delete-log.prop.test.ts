@@ -2482,6 +2482,44 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
   );
 
   it.runIf(isState)(
+    "two candidates of one conflict item still high impact once its cause is deleted: an awaiting item each (fixed sample)",
+    async () => {
+      // Seed 90001 (path 45:0:0:0:0:0:0:0:0:7:8:11:11:18), reduced: 3 on [11-05, 11-11) (#10); 5 on
+      // [11-05, 11-09) (#20); 9 on [11-03, 11-05) (#30); 9 on [11-01, 11-07) and on [11-05, 11-07),
+      // both having seen #10 (#40, #50): candidates of one conflict item. Deleting #20's source
+      // leaves both high impact, so each turns awaiting in an item of its own (01-objects «Targets
+      // and merging»; 09-event-format §4.4), as the reference has it; the kernel opened one item for
+      // the two, with #40's proposal only.
+      const g = (v: string) => ({ mode: "given", value: v });
+      const w = (op: number, from: string, to: string, value: string, seenOp?: number) => ({
+        kind: "write",
+        op,
+        event: op + 1,
+        ...(seenOp !== undefined ? { seen: seenOp } : {}),
+        valid: { from: g(from), to: g(to) },
+        fields: { f2: { value, sources: [`S${op}`] } },
+      });
+      const before = seen.deletions;
+      await checkSample(
+        [
+          w(10, "2026-11-05", "2026-11-11", "3"),
+          w(20, "2026-11-05", "2026-11-09", "5"),
+          w(30, "2026-11-03", "2026-11-05", "9"),
+          w(40, "2026-11-01", "2026-11-07", "9", 10),
+          w(50, "2026-11-05", "2026-11-07", "9", 10),
+        ] as unknown as Op[],
+        [],
+        [1],
+        0,
+      );
+      expect({ deletions: seen.deletions - before, refused }).toEqual({
+        deletions: 1,
+        refused: {},
+      });
+    },
+  );
+
+  it.runIf(isState)(
     "the days check: a revoke whose cell a deletion's replay took away gives no day only a removed write states (fixed sample)",
     async () => {
       // Seed 777777 (path 15:0:0:0:0:0:0:0:0:0:0:0:0:4:4:4:4:6:9:14:12:14:15:11:6:6:11:13:13:10):
