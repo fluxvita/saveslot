@@ -13,7 +13,7 @@ import {
   ArtifactBlocks,
   Freshness,
   ParamsBar,
-  paramsShown,
+  paramsDeclared,
   type ThemeMode,
 } from "@fluxvita/saveslot-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -284,7 +284,7 @@ export function ArtifactDetailPage({
     return () => window.clearInterval(id);
   }, [refreshSeconds, data, drawer, evaluateNow]);
 
-  const hasParams = useMemo(() => data !== null && paramsShown(data.spec).length > 0, [data]);
+  const hasParams = useMemo(() => data !== null && paramsDeclared(data.spec).length > 0, [data]);
 
   const handleParamsChange = (next: Record<string, ParamValue>) => {
     nextAllowedCheckAtRef.current = 0;
@@ -523,6 +523,7 @@ export function ArtifactDetailPage({
           evaluation={evaluation}
           mode={theme}
           locale={locale}
+          specVersion={data.spec["spec_version"]}
         />
       ) : (
         <div className="ss-empty-compact">{s.loading}</div>

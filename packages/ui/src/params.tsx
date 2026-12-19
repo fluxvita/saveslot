@@ -10,7 +10,7 @@ import type {
   ParamValue,
 } from "@fluxvita/saveslot-contract";
 import { useId, useMemo, useState } from "react";
-import { isParamDecl } from "./blocks/spec-guards.ts";
+import { isParamDecl, specTooNew } from "./blocks/spec-guards.ts";
 import {
   formatInstantShort,
   formatTimeOnly,
@@ -28,17 +28,35 @@ interface CustomDraft {
   readonly error?: string;
 }
 
-/** The parameters a Spec declares that the bar shows: the first three, in their order. */
+/**
+ * The parameters a Spec declares that the bar shows: the first three, in their order, each with its
+ * declaration, or only its label when its kind is one these components do not know (12-artifacts/
+ * 01-spec-format §7: shown, not changeable, left out of the values emitted). None when the Spec is
+ * newer than these components draw.
+ */
+export function paramsDeclared(
+  spec: Record<string, unknown>,
+): readonly (readonly [string, ParamDecl | { readonly label: string }])[] {
+  const raw = spec["params"];
+  if (specTooNew(spec) || typeof raw !== "object" || raw === null || Array.isArray(raw)) return [];
+  const out: [string, ParamDecl | { readonly label: string }][] = [];
+  for (const [key, val] of Object.entries(raw)) {
+    if (isParamDecl(val)) out.push([key, val]);
+    else if (
+      typeof val === "object" &&
+      val !== null &&
+      typeof (val as { label?: unknown }).label === "string"
+    )
+      out.push([key, { label: (val as { label: string }).label }]);
+  }
+  return out.slice(0, 3);
+}
+
+/** The parameters the bar shows whose kind these components know: those it emits values of. */
 export function paramsShown(
   spec: Record<string, unknown>,
 ): readonly (readonly [string, ParamDecl])[] {
-  const raw = spec["params"];
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return [];
-  const out: [string, ParamDecl][] = [];
-  for (const [key, val] of Object.entries(raw)) {
-    if (isParamDecl(val)) out.push([key, val]);
-  }
-  return out.slice(0, 3);
+  return paramsDeclared(spec).filter((e): e is readonly [string, ParamDecl] => "kind" in e[1]);
 }
 
 function isDateStr(v: string): v is DateStr {
@@ -108,6 +126,7 @@ export function ParamsBar({
   const locale = normalizeLocale(given);
   const s = getStrings(locale);
   const labels = presetLabels(locale);
+  const declared = useMemo(() => paramsDeclared(spec), [spec]);
   const paramEntries = useMemo(() => paramsShown(spec), [spec]);
   const currentParamMap = useMemo(
     () => currentParams(paramEntries, chosen, evaluation),
@@ -117,10 +136,19 @@ export function ParamsBar({
   // Controls are named by their place, never by a key the Spec wrote (no user content in `id`).
   const baseId = useId();
   const update = (key: string, value: ParamValue) => onChange({ ...currentParamMap, [key]: value });
-  if (paramEntries.length === 0) return null;
+  if (declared.length === 0) return null;
   return (
     <section className="wv-params-row" aria-label={s.paramsAria}>
-      {paramEntries.map(([key, decl], index) => {
+      {declared.map(([key, declaredAs], index) => {
+        // A kind these components do not know: its label, no control, no value.
+        if (!("kind" in declaredAs)) {
+          return (
+            <div key={key} className="wv-param-chip is-unknown">
+              <span className="wv-param-lbl">{declaredAs.label}</span>
+            </div>
+          );
+        }
+        const decl = declaredAs;
         const val = currentParamMap[key];
         const resolved = evaluation?.params[key];
 

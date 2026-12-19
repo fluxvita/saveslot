@@ -6,7 +6,7 @@
 export { ArtifactView } from "./artifact-view.tsx";
 export { ArtifactBlocks } from "./blocks/ArtifactBlocks.tsx";
 export { buildEChartsTheme, type ThemeMode } from "./blocks/chart-theme.ts";
-export { isParamDecl } from "./blocks/spec-guards.ts";
+export { isParamDecl, KNOWN_SPEC_VERSION, specTooNew } from "./blocks/spec-guards.ts";
 export { getStrings, type UiStrings, type ViewerLocale } from "./i18n.ts";
 export { LayoutEditor, type LayoutUpdate } from "./layout-editor.tsx";
-export { currentParams, Freshness, ParamsBar, paramsShown } from "./params.tsx";
+export { currentParams, Freshness, ParamsBar, paramsDeclared, paramsShown } from "./params.tsx";
