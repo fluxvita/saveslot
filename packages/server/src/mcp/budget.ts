@@ -19,6 +19,7 @@
 
 import { ContractError, type Operation } from "@fluxvita/saveslot-service";
 import { RESULT_KIND, type ResultKind, type ToolName } from "./names.ts";
+import { narrowBy } from "./narrow.ts";
 import { renderResult } from "./render.ts";
 import { SHORTENED } from "./result-budget.ts";
 
@@ -174,45 +175,6 @@ function shorten(tool: ToolName, r: R, budget: number): R {
   return shortenWrite(r, (x) => fits(tool, x, budget));
 }
 
-/** How a read over the budget can ask for less (04-contract-types §9 `narrow_by`), by tool and case. */
-function narrowBy(tool: ToolName, r: R, page: boolean): string[] {
-  switch (kindOf(tool)) {
-    case "query":
-      return page ? ["fields"] : ["fields", "where", "valid_from", "limit"];
-    // A row too long to show: the statement itself selects less.
-    case "sql":
-      return ["sql"];
-    // The summary, the words matched and the statements always stay: fewer rows, a shorter period.
-    case "lookup":
-      return ["period", "rows"];
-    case "history":
-      return r["mode"] === "as_of"
-        ? ["valid_at"]
-        : r["mode"] === "changes"
-          ? ["limit"]
-          : ["expand_sources", "limit"];
-    case "catalog":
-      return r["level"] === "schema" ? ["level"] : r["level"] === "table" ? ["tables"] : ["slot"];
-    case "pending":
-      return r["id"] === undefined ? ["slot", "type"] : [];
-    case "sources":
-      return isPreview(r)
-        ? ["sources"]
-        : r["mode"] === "get"
-          ? []
-          : ["slot", "kind", "from", "to", "limit"];
-    case "artifact_catalog":
-      return ["block_type"];
-    // Not limit: MCP does not take it for these two (05 §2).
-    case "artifact_list":
-      return ["slot"];
-    case "artifact_get":
-      return isObj(r["evaluation"]) ? ["evaluate"] : [];
-    default:
-      return [];
-  }
-}
-
 const isObj = (x: unknown): x is R => typeof x === "object" && x !== null && !Array.isArray(x);
 
 /**
@@ -271,10 +233,8 @@ function shortenGet(tool: ToolName, r: R, budget: number): R {
 }
 
 /** A deletion preview (04-contract-types `DeletionPreviewResult`): its handle and totals. */
-const isPreview = (r: R) => typeof r["confirm"] === "string" && typeof r["totals"] === "object";
-
 const tooLarge = (tool: ToolName, r: R, page: boolean) => {
-  const narrow = narrowBy(tool, r, page);
+  const narrow = narrowBy(kindOf(tool), r, page);
   return new ContractError("too_large", "the result is larger than a result may be", {
     reason: "result_budget",
     narrow_by: narrow,
@@ -286,8 +246,12 @@ const tooLarge = (tool: ToolName, r: R, page: boolean) => {
 /** A result as plain JSON: what is measured and written is what JSON would give. */
 export const plain = (r: unknown): R => JSON.parse(JSON.stringify(r)) as R;
 
-/** The text of `r` with one more line's room kept, should it be cut: does it fit? */
-const fitsCut = (tool: ToolName, r: R, budget: number) => within(tool, r, budget - HANDLE_ROOM);
+/**
+ * The text of `r` with room kept for the next page's handle, should it be cut: does it fit? Not
+ * for record_sql, which gives no handle over MCP (its `cursor` is withheld, 05 §6).
+ */
+const fitsCut = (tool: ToolName, r: R, budget: number) =>
+  within(tool, r, kindOf(tool) === "sql" ? budget : budget - HANDLE_ROOM);
 
 /**
  * The budget of one call: `fit` for the operation, measuring its result as the contract gives it

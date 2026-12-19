@@ -10,7 +10,7 @@ import {
   type SourcesGetResult,
   type SourcesListResult,
 } from "@fluxvita/saveslot-client";
-import { code, join, type Line, name, num, t, time, untrusted } from "./text.ts";
+import { code, handle, join, type Line, name, num, t, time, untrusted } from "./text.ts";
 import { actorOf, arr, idOf, isObj, obj, op, type R, str, targetOf } from "./values.ts";
 
 const KINDS: ReadonlySet<string> = new Set<string>(SOURCE_KINDS);
@@ -25,9 +25,9 @@ const fileOf = (f: R) =>
 export function sourcesList(r: SourcesListResult): Line[] {
   const x = r as unknown as R;
   const items = arr(x["sources"]);
-  const more = str(x["next_cursor"]) !== undefined;
+  const next = str(x["next_cursor"]);
   const out: Line[] = [
-    more
+    next !== undefined
       ? t`the latest ${num(items.length)} sources (more on the next page)`
       : t`${num(items.length)} sources`,
   ];
@@ -43,6 +43,8 @@ export function sourcesList(r: SourcesListResult): Line[] {
       t`${idOf(s["id"])} ${code(String(s["kind"] ?? ""), KINDS)}${s["correction"] === true ? t` (correction)` : []} · ${name(String(s["slot"] ?? ""))} · ${time(String(s["recorded_at"] ?? ""))} · ${actorOf(s["actor"])}${said}`,
     );
   }
+  // The handle of the next page, as every other list command gives it: without it the text cannot be paged.
+  if (next !== undefined) out.push(t`next page: the same command with --cursor ${handle(next)}`);
   return out;
 }
 

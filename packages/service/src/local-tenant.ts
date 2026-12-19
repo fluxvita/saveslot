@@ -460,7 +460,10 @@ export async function localLogEnd(
   return tail === undefined ? undefined : { seq: tail.seq, at: tail.at };
 }
 
-/** Writes the tenant's buffered reads (the internal operation `flushReads`); how many were written. */
+/**
+ * Writes the tenant's buffered reads (the internal operation `flushReads`); how many were taken from
+ * the buffer and stored, those already stored (and so not written again) included.
+ */
 export async function flushLocalReads(
   t: LocalTenant,
   now: string = new Date().toISOString(),

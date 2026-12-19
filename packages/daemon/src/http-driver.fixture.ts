@@ -70,6 +70,24 @@ const query = (p: Record<string, unknown>) => {
   return t === "" ? "" : `?${t}`;
 };
 
+/**
+ * `activity`'s parameters as its query string takes them: positions as `<seq>:<restore_count>`,
+ * no mode (the route's), and a `tables` slot in the path.
+ */
+const activityQuery = (p: Record<string, unknown>): Record<string, unknown> => {
+  const { mode, ...rest } = p;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(rest)) {
+    if (mode === "tables" && k === "slot") continue;
+    const pos = v as { seq?: unknown; restore_count?: unknown } | null;
+    out[k] =
+      (k === "after" || k === "before") && typeof pos === "object" && pos !== null
+        ? `${String(pos.seq)}:${String(pos.restore_count)}`
+        : v;
+  }
+  return out;
+};
+
 /** The contract's operations over HTTP (05-surfaces §14, §15), on the service at `home()`. */
 export const httpDriver =
   (home: () => Target): Driver =>
@@ -143,6 +161,14 @@ export const httpDriver =
       "connections.revoke": { method: "DELETE", path: `/v1/connections/${id}` },
       "slots.remove": { method: "DELETE", path: `/v1/slots/${String(rest["slot_id"])}` },
       "reads.list": { method: "GET", path: "/v1/reads" },
+      // The feed, or a slot's tables (05-surfaces section 14): the mode is the route's.
+      activity: {
+        method: "GET",
+        path:
+          rest["mode"] === "tables"
+            ? `/v1/slots/${String(rest["slot"])}/activity/tables`
+            : "/v1/activity",
+      },
       "log.verify": { method: "GET", path: "/v1/log/verify" },
       "log.end": { method: "GET", path: "/v1/log/end" },
       // A stream, not a JSON answer: the cases that use it read the body themselves.
@@ -170,13 +196,15 @@ export const httpDriver =
           : withoutArtifact
         : operation === "slots.remove"
           ? withoutSlot
-          : operation === "sources"
-            ? withoutMode
-            : operation === "policy.get" || operation === "policy.set"
-              ? withoutSlotName
-              : inPath
-                ? rest
-                : (params as Record<string, unknown>);
+          : operation === "activity"
+            ? activityQuery(rest)
+            : operation === "sources"
+              ? withoutMode
+              : operation === "policy.get" || operation === "policy.set"
+                ? withoutSlotName
+                : inPath
+                  ? rest
+                  : (params as Record<string, unknown>);
     const reply = await httpRequest(home(), {
       method: r.method,
       path: r.body ? r.path : `${r.path}${query(p)}`,

@@ -464,6 +464,14 @@ interface CatalogList extends CommonResult, PageResult {
   }>;
   /** 本页有几个 slot 没给 hints：提示的总长到了上限，或它还有表留给之后的调用去算；都给了时不给。 */
   hints_omitted?: number;
+  /** 调用方是谁（04-contract 第 10 节 catalog）。list 档的结果里总有；MCP 的 slot_list 文本不显示它。 */
+  caller: {
+    actor: PrincipalId;
+    kind: "user" | "connection";
+    name?: UntrustedText;            // 连接实例的名字；用户会话不给
+    scopes: Scope[];                 // 用户会话给全部 scope
+    slots: "all" | SlotId[];
+  };
 }
 
 interface CatalogTables extends CommonResult {
@@ -1431,6 +1439,130 @@ interface LookupNoMatch extends CommonResult {
 
 ---
 
+### 4.11 `activity`
+
+```ts
+/** activity 的持久位置：操作号与恢复次数。不签名、不过期；恢复次数与当前不符报 handle_expired（restored）。 */
+interface ActivityPosition {
+  seq: Seq;
+  restore_count: number;
+}
+
+interface ActivityFeedParams extends CommonParams {
+  mode?: "feed";                       // 缺省
+  slot?: SlotName;                     // 只看这一个 slot；须可见，或被整个 slot 的删除冻结且在调用方范围内（只给那项删除的条目）；否则 not_found（slot）
+  order?: "asc" | "desc";              // 缺省 "asc"
+  after?: ActivityPosition | "end";    // 只在 asc；不给 = 从日志开头；"end" = 从调用头一次读时的末端
+  before?: ActivityPosition;           // 只在 desc；不给或超过末端 = 从末端往旧读
+  exclude_actor?: PrincipalId | "self"; // 不列这个主体的操作；"self" = 调用方自己；不认得的 ID 不报错；两种写法都不是报 invalid_argument（malformed）
+  include_principals?: boolean;        // 只给用户会话：是否列 principal 与 tenant 两类；缺省 false
+  limit?: number;                      // 1–200，缺省 50；超出报 invalid_argument（malformed）
+  wait_ms?: number;                    // 只在 asc：0–30000，缺省 0；大于 0 时读完没有条目且 has_more 为假就等（04-contract 第 10 节 activity；surfaces 第 14 节）
+}
+
+type ActivityKind = "write" | "resolve" | "schema_change" | "slot" | "deletion" | "principal" | "tenant";
+
+interface ActivityEntry {
+  seq: Seq;                            // 操作号（头事件的 seq）
+  at: Instant;                         // 头事件的记录时刻
+  slot_id: SlotId | null;              // principal 与 tenant 两类为 null
+  slot?: SlotName;                     // slot 现在还在、没有冻结时给
+  actor: {
+    id: PrincipalId;
+    kind: "user" | "connection" | "system";
+    name?: UntrustedText;              // 连接实例的当前名字；用户与 system 不给
+  };
+  kind: ActivityKind;
+  event_type: string;                  // 头事件的 type（09 §4.1）
+  tables: Array<{ table_id: TableId; name?: TableName }>;   // name：表现在还在、且所在 slot 没被冻结时给（同 `slot`）
+  item_count?: number;                 // 下表写明有计数的种类才给
+  item_kinds?: ItemType[];          // 这次操作新开、并入候选或关闭的事项的类型（取自各事项的 item.created；对应 item.created、item.merged、item.resolved、item.superseded），去重；item.refreshed 不算
+}
+
+interface ActivityFeedResult extends CommonResult {
+  mode: "feed";
+  restore_count: number;
+  /** 给出应答的那次读的末端（等待过的，是唤醒后那次读的；after: "end" 只在头一次读时取一次）。用户会话：日志最后一个事件的 seq，与 log.end 给的相同；连接实例：它的可见末端（04-contract 第 10 节 activity），没有时为 0。 */
+  head_seq: Seq;
+  entries: ActivityEntry[];
+  /** 扫到的最后一个头事件，下次接着传的位置（asc 当 after，desc 当 before）。什么也没扫到时：读起的那个位置；asc 没给 after 时是末端；desc 没给 before 时是 {seq: 0}。连接实例传入超过可见末端的 after 时原样回显它。 */
+  next_position: ActivityPosition;
+  /** 扫描在到达末端（desc 是日志开头）之前停下了：凑满了 limit，或扫满了 1,000 个头事件的上限；一页可能是空的而 has_more 为真。 */
+  has_more: boolean;
+}
+
+interface ActivityTablesParams extends CommonParams {
+  mode: "tables";
+  slot: SlotName;                      // 必填；不可见、已冻结或已删除报 not_found（slot）
+  after?: ActivityPosition;            // 不给 = 列出每张受过操作影响的表；恢复次数与超过末端的 after 照 feed
+}
+
+interface ActivityTablesResult extends CommonResult {
+  mode: "tables";
+  slot: SlotName;
+  slot_id: SlotId;
+  restore_count: number;
+  head_seq: Seq;                       // 同 ActivityFeedResult
+  sv: Sv;                              // 这个 slot 当前的 schema 版本：变了说明结构变了
+  tables: Array<{                      // last_op 在 after 之后的表，按 last_op 降序；外部只读表不列
+    table_id: TableId;
+    table: TableName;
+    kind: "base" | "derived";
+    last_op: Seq;                      // 最近一次影响它的内容或结构、或解决了它上面事项的操作号
+    last_at: Instant;
+    last_actor: PrincipalId;
+  }>;
+}
+```
+
+头事件怎样成为条目（09 §4.1 的全部头事件；非头事件不单独成为一条）。「这个 slot 的读者」指能读这个 slot 的凭证（04-contract 第 10 节 `activity`「可见范围与末端」）。
+
+| 头事件 | `kind` | 谁看得见 | `tables` | `item_count` |
+|---|---|---|---|---|
+| `write.head` | `write` | 这个 slot 的读者 | 这次操作各 `write.base` 与 `write.derived` 的目标表（写的字段全都没变时没有） | 进了事件的 op 数 |
+| `item.resolved` | `resolve` | 这个 slot 的读者 | 被解决事项的表（取自它的 `item.created`；没有表的事项类型没有），以及同一操作里基础写入、派生写入与切换的表 | 1 |
+| `schema.draft_submitted`、`schema.switched` | `schema_change` | 这个 slot 的读者 | 同一操作里切换的表（草稿等确认时没有）与它的派生写入的表 | 不给 |
+| `schema.migration_failed` | `schema_change` | 这个 slot 的读者 | 空 | 不给 |
+| `slot.policy_set`（`v` ≥ 2）、`slot.removed` | `slot` | 这个 slot 的读者 | 空 | 不给 |
+| 隐私删除的 `deletion.confirmed`、`deletion.cancelled` | `deletion` | 这个 slot 的读者 | 结果的目标表与同一操作里派生写入的表 | 结果里目标的个数 |
+| 隐私删除的 `deletion.executed` | `deletion` | 这个 slot 的读者 | 空 | 不给 |
+| 整个 slot 的删除的 `deletion.confirmed` | `deletion` | 这个 slot 的读者，不论冻结与否，直到这个 slot 的一项删除被执行；之后只给用户会话（04-contract 第 10 节 `activity`「删除」） | 空 | 不给 |
+| 整个 slot 的删除的 `deletion.cancelled` | `deletion` | 同上：这个 slot 的读者，直到它的一项删除被执行；之后只给用户会话 | 它在 `table_activity` 里写了行的表：这个 slot 里每张不是外部只读的表 | 不给 |
+| 整个 slot 的删除的 `deletion.executed` | `deletion` | 只给用户会话 | 空 | 不给 |
+| 关于连接实例自己的 `principal.scope_changed` | `principal` | 这个连接实例（只给最近一次）；带 `include_principals` 的用户会话 | 空 | 不给 |
+| 其余 `principal.*` | `principal` | 只给用户会话，且 `include_principals` | 空 | 不给 |
+| `tenant.genesis`、`tenant.restored`、`tenant.imported` | `tenant` | 同上 | 空 | 不给 |
+
+每张表只列一次。除了删去一个 slot 的行的 `slot.removed` 与整个 slot 的墓碑，条目的 `tables` 恰是这次操作在 `table_activity` 里写了或删了行的表（architecture §8），所以 `tables` 与 `feed` 对「哪次操作最后碰了这张表」说法一致。整个 slot 的删除确认之后，这个 slot 的其余条目对谁都不返回，撤回后又可见（04-contract 第 10 节 `activity`）。这张表没有列出的头事件对谁都不成为条目，位置照常越过它。
+
+例：连接实例从上次停下的地方接着读，不列自己的操作，至多等 25 秒。
+
+```json
+{ "mode": "feed", "after": { "seq": 120, "restore_count": 0 }, "exclude_actor": "self", "wait_ms": 25000 }
+```
+```json
+{
+  "mode": "feed",
+  "restore_count": 0,
+  "head_seq": 131,
+  "entries": [
+    {
+      "seq": 131,
+      "at": "2026-12-18T09:12:04.512Z",
+      "slot_id": "sl_4KTZ…",
+      "slot": "health",
+      "actor": { "id": "ci_7HQ2…", "kind": "connection", "name": "Agent A" },
+      "kind": "write",
+      "event_type": "write.head",
+      "tables": [{ "table_id": "t1", "name": "runs" }],
+      "item_count": 1
+    }
+  ],
+  "next_position": { "seq": 131, "restore_count": 0 },
+  "has_more": false
+}
+```
+
 ## 5. 写操作
 
 ### 5.1 `write`
@@ -2181,6 +2313,7 @@ interface Connection {
   client?: string;               // via: oauth 时的客户端标识
   created_at: Instant;
   last_used_at?: Instant;        // 第一版不给（08-open-questions「连接实例的最近使用时刻」）
+  last_activity_at?: Instant;    // 最近一次调用 activity 的时刻；没调用过时不给（data-model「读取记录」）
   /** 与 Actor.state 一致：已吊销（revoked）或因导入而停用（disabled）时给；有效时不给。 */
   state?: "revoked" | "disabled";
   revoked_at?: Instant;
@@ -2603,8 +2736,8 @@ type ValidationDetailCode =
 | `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `account_disabled`（服务器模式：租户属主的账户已停用） | — |
 | `artifact_outdated` | — | `current_rev`、`current_rev_token`（10 节） |
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"`（`all_slots`：这项操作需要范围为全部 slot 的凭证——限定了 slot 范围的凭证新建 slot。只对可见的目标报，不泄露范围外的东西） |
-| `rate_limited` | `quota` / `busy`（同一租户已有一次对拍或导入在跑，或服务器模式下它在这个进程里在途的使用已到上限）/ `min_interval`（`artifact.evaluate` 带 `if_none_match`：同一调用方、Artifact、参数 30 秒内再来） | `retry_after` |
-| `handle_expired` | `expired` / `restored` / `executed` / `derived_changed`（翻页期间派生表被刷新过，从首页重读）/ `deletion_changed`（首页之后有删除被确认或撤回，从首页重读）/ `scope_changed`（首页之后调用方的可见范围变了：连接实例的 slot 范围被放宽或收窄，从首页重读）/ `format_changed`（位置是这一版之前的格式：`history` 的 `as_of` 在状态类表上的位置多了一个键，所有位置多了调用方的范围；从首页重读，范围没变也一样）/ `definition_changed`（读外部只读表时，取数之后 slot 的 schema 版本或这张表的定义变了：照原请求重读即可，不用改请求） | `deletion?: ItemId`（已执行过的 `dc_`） |
+| `rate_limited` | `quota` / `busy`（同一租户已有一次对拍或导入在跑，或服务器模式下它在这个进程里在途的使用已到上限，或 `activity` 等待中的长轮询到了某一道上限）/ `min_interval`（`artifact.evaluate` 带 `if_none_match`：同一调用方、Artifact、参数 30 秒内再来） | `retry_after` |
+| `handle_expired` | `expired` / `restored` / `executed` / `derived_changed`（翻页期间派生表被刷新过，从首页重读）/ `deletion_changed`（首页之后有删除被确认或撤回，从首页重读）/ `scope_changed`（首页之后调用方的可见范围变了：连接实例的 slot 范围被放宽或收窄，从首页重读）/ `format_changed`（位置是这一版之前的格式：`history` 的 `as_of` 在状态类表上的位置多了一个键，所有位置多了调用方的范围；从首页重读，范围没变也一样）/ `definition_changed`（读外部只读表时，取数之后 slot 的 schema 版本或这张表的定义变了：照原请求重读即可，不用改请求） | `deletion?: ItemId`（已执行过的 `dc_`）；`current?: ActivityPosition`（`activity` 的位置因 `restored` 失效时：当前的恢复次数与调用方的末端，连接实例给它的可见末端） |
 | `not_in_this_version` | `parameter` / `value` / `operation` / `table_written`（只对从未被写入的表放开的改动用在写入过的表上）/ `not_implemented`（这一版的实现还走不到的情形：参数本身合法，不是留给后续版本的参数） | `param?`、`value?`（`reason` 为 `value` 且那个取值是契约里该参数的固定取值之一时带；调用方随手写的字符串不带）、`operation?`；`deletions?: ItemId[]`（写入带回的所见版本之后有删除确认或撤回删除、因 [`07-scope-v1.md`](07-scope-v1.md) §3.4 的三种情形之一被拒时：三种情形都给同一个列表，即所见版本之后有确认或撤回事件、其逐行结果列了目标的每个删除，不论结局（`sources_changed` 也算），按它第一条这样的事件的操作号排序；是哪种情形看错误的 `kind` 与文案，不看这个列表。除此之外只漏看了待执行或已撤回的删除的写入，照它们判，不报这个错）；`kind?: string`（`reason` 为 `not_implemented` 时这一版还走不到的是哪一种情形，取值见 [`07-scope-v1.md`](07-scope-v1.md) §7 隐私删除与撤回删除两段）；`item?: ItemId` 与 `items?: ItemId[]`（删除整次被拒、错误对象的 `kind` 为 `revoke_awaiting_now_effective` 时：要先处理的待确认撤销，`items` 列出这一行上的全部、`item` 是第一个，见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节） |
 | `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` / `linked_not_configured`（一个外部只读表提供方都没配，或已登记的外部只读表的提供方不再配置，不可重试）/ `linked_unreachable`（提供方取不到或超时）/ `linked_unsupported`（提供方的接口版本不支持这次调用，不可重试） | `retry_after?`（`linked_unreachable` 时必有；`linked_not_configured`、`linked_unsupported` 不带） |
 | `internal` | `not_applied`（这次调用确定没有生效，见 04-contract「外层错误」；不带时是否生效不知道） | `incident: string`（供排查的编号，不含内容） |
@@ -2621,6 +2754,7 @@ type ValidationDetailCode =
 | `query` | `unknown_table`、`unknown_field`、`handle_expired`；读外部只读表时另有 `too_large`（`linked`）、`unavailable`（`linked_*`）、`invalid_argument`（`linked_structure_changed`）、`invalid_argument`（`linked_target_not_found`） |
 | `sql` | `sql_rejected`（含 `unknown_name`：表不存在或不可见）、`sql_timeout`、`handle_expired`；读外部只读表时另有 `too_large`（`linked`）、`unavailable`（`linked_*`）、`invalid_argument`（`linked_structure_changed`）、`invalid_argument`（`linked_target_not_found`） |
 | `history` | `unknown_table`、`unknown_field`、`not_found`（含 `as_of: {read}` 指向不可见的读取）、`read_first`、`handle_expired` |
+| `activity` | `not_found`（`slot`）、`insufficient_scope`（连接实例传 `include_principals`）、`invalid_argument`（`mutually_exclusive`；`missing`：`tables` 不给 `slot`；`malformed`：位置为负，`limit` 或 `wait_ms` 超出范围，或用户会话的 `after` 超过末端）、`handle_expired`（`restored`）、`rate_limited`（`busy`：长轮询满了上限，surfaces 第 14 节） |
 | `sources` | `not_found`（含 `slot`）、`handle_expired` |
 | `deletion_preview` | `not_found`、`handle_expired`、`preview_outdated`、`too_large`（`result_budget`） |
 | `pending` | `not_found`（含 `slot`）、`handle_expired`、`too_large`（`result_budget`） |

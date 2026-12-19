@@ -13,6 +13,7 @@ import {
   type JsonValue,
   type Seq,
 } from "@fluxvita/saveslot-contract-core";
+import { type AppendedHead, noteAppended } from "../store/appended.ts";
 import { hashParams, hashText } from "../store/log-columns.ts";
 import type { ReadTx, SqlValue, Tx } from "../store/ports.ts";
 import { READABLE_CONTENT, rawContentOf } from "../store/readable-content.ts";
@@ -22,6 +23,7 @@ import {
   type LogTail,
   type NewEvent,
   type NewOperation,
+  type PreparedEvent,
   type PreparedOperation,
   targetIndex,
 } from "./build.ts";
@@ -114,12 +116,34 @@ async function insertRows(
   }
 }
 
+/** What a waiter on the log is matched by (../store/appended.ts), from a head event. */
+function headOf(e: PreparedEvent): AppendedHead {
+  const b = e.type.startsWith("principal.")
+    ? e.blocks.find((x) => x.path === "principal")
+    : undefined;
+  // Its block `principal` is `{principal, …}` (09-event-format §5.3).
+  const principal =
+    b === undefined ? undefined : (JSON.parse(b.body) as { principal?: unknown }).principal;
+  // A whole slot's tombstone: its `target` carries `upto` (09-event-format §3.2, §5.9).
+  const t = e.type === "deletion.executed" ? e.blocks.find((x) => x.path === "target") : undefined;
+  const whole = t !== undefined && Object.hasOwn(JSON.parse(t.body) as object, "upto");
+  return {
+    seq: e.seq,
+    type: e.type,
+    actor: e.actor,
+    slot: e.slot,
+    ...(typeof principal === "string" ? { principal } : {}),
+    ...(whole ? { whole_slot: true as const } : {}),
+  };
+}
+
 /**
  * A prepared operation's events and their blocks, the events first, each table's rows in one
  * statement a batch, not one an event or a block. The rows and their order of `seq` are those
  * one statement each would insert.
  */
 async function insertEvents(tx: Tx, prepared: PreparedOperation): Promise<void> {
+  noteAppended(tx, prepared.events.filter((e) => e.seq === e.op).map(headOf));
   await insertRows(
     tx,
     "log_events",

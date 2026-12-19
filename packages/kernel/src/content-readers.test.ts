@@ -174,6 +174,18 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       why: "apply: a row's items in effect and the content that gives them, as settling them must see it (moved from readRow); a version's compiled definition (metadata)",
       readers: { rowItems: 2, constsOf: 1 },
     },
+    "upgrade/format-8-activity.ts": {
+      why: "the step to format 8: each connection's latest range change (`principal`, metadata)",
+      readers: { activity7To8: 1 },
+    },
+    "read/activity.ts": {
+      why: "activity: a deletion head's `target` (metadata), a slot's current compiled definition (metadata), the addresses of a write head's `ops/<i>/target` and of a deletion's `results/<k>/target` (their count only), and the items' `target` (metadata): it reads no data block",
+      readers: { wholeSlotHead: 1, compiledNow: 1, entryOf: 3, isWholeSlotConfirmation: 1 },
+    },
+    "store/table-activity.ts": {
+      why: "table_activity: a switch's two versions' compiled definitions, and a slot's version at a whole slot's cancellation (metadata); the blocks it is set from (`target` and `results/<k>/target`, metadata; a switch's backfill blocks by their addresses only, never their bodies)",
+      readers: { compiledOf: 1, activityBlocksOf: 1 },
+    },
     "apply/shapes.ts": {
       why: "a slot's versions: their compiled definitions and changes (metadata)",
       readers: { slotVersions: 2 },
@@ -220,8 +232,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { entriesLeftBehind: 10 },
     },
     "ops/deletion-plan.ts": {
-      why: "the delete operation's plan: the awaiting items whose impact names a row it touches (only open items' current entries: a deletion listing an entry gives the impact again in the same transaction, and reading one only makes the deletion refused, never shows it); the entries and scopes written before 0.5.1 that a deletion lists by their ends (removalEntriesResting, #1119): `impact/<k>` and `scope_valid` on the row, pending blocks included on purpose (a block another pending deletion lists must still be listed by this one, or cancelling that deletion leaves it behind), only their intervals, kind, field, `op` and `gap` read, to list them; with, metadata, the item's `target` (its ID) and its creation's `target` (the origin event), never a value; else metadata (compiled)",
-      readers: { awaitingReferredBy: 1, removalEntriesResting: 3 },
+      why: "the delete operation's plan: the awaiting items whose impact names a row it touches (only open items' current entries: a deletion listing an entry gives the impact again in the same transaction, and reading one only makes the deletion refused, never shows it); the entries and scopes written before 0.5.1 that a deletion lists by their ends (removalEntriesResting, #1119): `impact/<k>` and `scope_valid` on the row, pending blocks included on purpose (a block another pending deletion lists must still be listed by this one, or cancelling that deletion leaves it behind), only their intervals, kind, field, `op` and `gap` read, to list them; the row's revert write-backs' `span/*` blocks written before 0.5.1 (writeBacksResting, #1171), pending blocks included on purpose for the same reason, only whether they are there; with, metadata, the item's `target` (its ID) and its creation's `target` (the origin event), never a value; else metadata (compiled)",
+      readers: { awaitingReferredBy: 1, removalEntriesResting: 3, writeBacksResting: 1 },
     },
     "pending/pending-targets.ts": {
       why: "the rows pending deletions affect: their own deletion.confirmed blocks (positions, restated/*'s event, results/*/target), read as stored, which a later deletion may list",

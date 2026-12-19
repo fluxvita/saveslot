@@ -31,6 +31,7 @@ import {
   writeInTx,
 } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { lastOpOf, stepGivesTheSame } from "./testing/activity-step.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 60_000;
@@ -308,6 +309,18 @@ describe("the decisions of this version (04-contract §6)", () => {
       });
       // Neither evidence nor a note, and no write: no source.
       expect(ev?.blocks).not.toHaveProperty("op_sources");
+      // The resolution alone touches the item's table (table_activity), and the step from format
+      // 7 fills it the same from the log.
+      const table = (
+        await s.store.read((tx) =>
+          tx.query<{ t: string }>("SELECT target_table AS t FROM pending_items WHERE id = $1", [
+            item,
+          ]),
+        )
+      ).rows[0]?.t as string;
+      expect(table).toMatch(/^t\d+$/);
+      expect(await lastOpOf(s.store, table)).toBe(Number(r.item_ver.split(".")[1]));
+      await stepGivesTheSame(s.store);
     },
     T,
   );

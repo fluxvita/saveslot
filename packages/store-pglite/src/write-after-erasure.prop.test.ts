@@ -58,6 +58,10 @@ import { asGivenSeen, expectAsGiven, expectNoGuard } from "./testing/as-given.fi
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 600_000;
+// The property over 40 generated histories: on CI with the default seed it has taken 262 to 371 s
+// on one runner and over 600 s on a slower one, with the same code (locally about 85 s). Twice
+// the file's limit leaves that spread room without hiding a real slowdown of several times.
+const T_PROPERTY = 1_200_000;
 const TENANT = `tn_${"7".repeat(26)}`;
 const ACTORS = [`u_${"1".repeat(26)}`, `u_${"2".repeat(26)}`] as const;
 const U = ACTORS[0];
@@ -1278,7 +1282,7 @@ describe("a ver the row had: a write's and a premise's answer, without and with 
         counts,
       });
     },
-    T,
+    T_PROPERTY,
   );
 });
 

@@ -5,14 +5,24 @@
 // in its own transaction, so the reads are written even when the operation is refused. A store
 // with `recordReads` buffers nothing (`keepRead` writes each read at once): there is nothing to flush.
 
-import { flushBuffer, type ReadEntry, readBufferOf, writeReads } from "../audit/index.ts";
+import {
+  flushBuffer,
+  flushSeen,
+  type ReadEntry,
+  readBufferOf,
+  seenPending,
+  writeReads,
+} from "../audit/index.ts";
 import { uncounted } from "../store/commit-count.ts";
 import type { TenantStore } from "../store/ports.ts";
 import type { OpsContext } from "./context.ts";
 import { OpsError } from "./errors.ts";
 
 export interface FlushReadsResult {
-  /** Reads written. */
+  /**
+   * Reads taken from the buffer and stored: those already stored included (a flush whose COMMIT
+   * went through, answered with an error, put them back), not written again.
+   */
   readonly flushed: number;
 }
 
@@ -22,20 +32,25 @@ export async function flushReads(store: TenantStore, ctx: OpsContext): Promise<F
     throw new OpsError("internal", "flushReads runs as the flushReads or closeTenant task");
   }
   const buffer = readBufferOf(store);
-  if (buffer.size === 0) return { flushed: 0 };
+  // The moments principals last called activity go with the reads (../audit/activity-seen.ts).
+  if (buffer.size === 0 && seenPending(store) === 0) return { flushed: 0 };
   let taken: readonly unknown[] = [];
+  let putBack = () => {};
   try {
     // The local mode's read buffer (the server mode writes a read's record with `recordReads`, not
-    // here). Not counted against the call it is made in: a read's record changes nothing the caller
-    // asked to change (04-contract «Outer errors», `not_applied`).
+    // here), and the moments principals last called activity. Not counted against the call it is
+    // made in: a read's record changes nothing the caller asked to change (04-contract «Outer
+    // errors», `not_applied`).
     await uncounted(() =>
       store.write(async (tx) => {
         taken = await flushBuffer(tx, buffer);
+        putBack = await flushSeen(tx, store);
       }),
     );
   } catch (e) {
     // Written but not committed: back into the buffer, ahead of reads recorded since.
     if (taken.length > 0) buffer.restore(taken as never);
+    putBack();
     throw e;
   }
   return { flushed: taken.length };

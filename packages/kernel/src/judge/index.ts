@@ -5,6 +5,7 @@ export {
   conflictImpact,
   cutters,
   type ImpactEntry,
+  proposalEndSources,
   proposalImpact,
   reaches,
   revertScope,

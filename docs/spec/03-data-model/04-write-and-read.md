@@ -614,3 +614,5 @@ Each call carries a visible scope, given by the service layer according to the c
 The read_log records "who read which version at what time", so saveslot can compute "what has changed since the last read" (for example "last time W45 was read it was 22,
 now it is 12, because the record of 11-03 was corrected to 5 km"), and provides it as an optional query item. When to notify, whom to notify and in what form
 are features of the product layer.
+
+The two reads divide the work. **"Which operations happened after a point, by whom, touching which tables"** is answered by `activity` (contract section 10): it reads no rows, gives no values and is not recorded in the read record; it can read on from a persistent position, or ask once which tables of a slot changed after a position. **"How the values in a table changed"** is answered by `changes` of `history`, which reads the values before and after and is recorded in the read record. A caller learns from the first where to look, and reads the values with the second.

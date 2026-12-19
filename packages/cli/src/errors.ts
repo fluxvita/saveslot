@@ -6,10 +6,17 @@ import {
   ClientUsageError,
   ContractCallError,
   CredentialError,
+  DECISIONS,
   ERROR_CODES,
+  ERROR_REASONS,
   type ErrorCode,
   type ErrorReason,
+  FIELD_TYPES,
+  LOOKUP_GROUP_BY,
   OAuthError,
+  SOURCE_KINDS,
+  SQL_REASONS,
+  TIME_DEPENDENCIES,
   TransportError,
   VALIDATION_DETAIL_CODES,
 } from "@fluxvita/saveslot-client";
@@ -65,6 +72,20 @@ export const EXIT_BY_CODE: ReadonlyMap<ErrorCode, number> = new Map<ErrorCode, n
 /** The contract's codes, for writing a code outside the boundary. */
 const CODES: ReadonlySet<string> = new Set<string>(ERROR_CODES);
 const DETAIL_CODES: ReadonlySet<string> = new Set<string>(VALIDATION_DETAIL_CODES);
+/** The contract's reasons, every code's (04-contract-types §9): saveslot's own words, as MCP shows them. */
+const REASONS: ReadonlySet<string> = new Set<string>(Object.values(ERROR_REASONS).flat());
+const SQL_REASON: ReadonlySet<string> = new Set<string>(SQL_REASONS);
+/**
+ * Allowed values that are saveslot's own codes, as MCP has them (render.ts `ALLOWED_CODES`): an
+ * enum field's values are the user's, inside the boundary unless they are one of these.
+ */
+const ALLOWED_CODES: ReadonlySet<string> = new Set<string>([
+  ...FIELD_TYPES,
+  ...TIME_DEPENDENCIES,
+  ...DECISIONS,
+  ...SOURCE_KINDS,
+  ...LOOKUP_GROUP_BY,
+]);
 
 // The reasons the exit code goes by, checked against the contract's table at compile time.
 const BUSY: ErrorReason<"rate_limited"> = "busy";
@@ -109,7 +130,7 @@ export function describeError(
     const lines: Line[] = [
       [
         ...head,
-        ...(typeof reason === "string" ? t` (${untrusted(reason)})` : []),
+        ...(typeof reason === "string" ? t` (${code(reason, REASONS)})` : []),
         ...(typeof message === "string" ? t`: ${untrusted(message)}` : []),
       ],
     ];
@@ -139,7 +160,7 @@ export function describeError(
         ...(x["min"] !== undefined ? [t`${words(TEXTS.detailMin)} ${n(x["min"])}`] : []),
         // Why a rule's SQL was refused, as the MCP text gives it (05 §7): the contract's code.
         ...(typeof x["sql_reason"] === "string"
-          ? [t`${words(TEXTS.detailSqlReason)} ${untrusted(x["sql_reason"])}`]
+          ? [t`${words(TEXTS.detailSqlReason)} ${code(x["sql_reason"], SQL_REASON)}`]
           : []),
         // A provider's reason for `link_refused`: outside text, inside the boundary (05 §5).
         ...(typeof x["provider_reason"] === "string"
@@ -252,7 +273,7 @@ export function describeError(
     if (Array.isArray(allowed) && allowed.length > 0) {
       lines.push(
         t`  ${words(TEXTS.allowedValues)} ${join(
-          allowed.map((v) => [untrusted(String(v))]),
+          allowed.map((v) => [code(String(v), ALLOWED_CODES)]),
           t` / `,
         )}`,
       );

@@ -19,6 +19,10 @@ export const UNTRUSTED_FIELDS = {
   "CatalogList.aliases": { tool: "slot_list" },
   // A slot's hints at the list level: values taken from its rows (04-contract §10 `catalog`).
   "CatalogList.common": { tool: "slot_list" },
+  // Who the caller is (04-contract §10 `catalog`): a connection's name. slot_list does not show it.
+  "CatalogList.name": {
+    not: "the caller's own name at the list level: slot_list does not show it",
+  },
   "CatalogTables.description": { tool: "slot_list" },
   "CatalogTables.aliases": { tool: "slot_list" },
   "CatalogTables.examples": { tool: "slot_list" },
@@ -51,6 +55,8 @@ export const UNTRUSTED_FIELDS = {
   "LookupAnswered.values": { tool: "record_lookup" },
   "LookupCandidate.description": { tool: "record_lookup" },
   "LookupNoMatch.description": { tool: "record_lookup" },
+  // A connection's name in the operation feed (04-contract §10 `activity`): no MCP tool.
+  "ActivityEntry.name": { not: "activity has no MCP tool in this version (05 §1)" },
   "ResolveParams.note": {
     not: "a parameter: what the caller sends, shown back as ItemResolution.note",
   },

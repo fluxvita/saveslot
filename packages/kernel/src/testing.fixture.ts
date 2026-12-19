@@ -42,6 +42,7 @@ export { stateAt, targetDelta } from "./delta/index.ts";
 // One judgement on a state, for a test asking what a decision would do now.
 export { judgeOp } from "./judge/index.ts";
 export { removalOwnDepsOnlyForTests } from "./judge/others.ts";
+export { writeBackRegistrarsOffForTests } from "./judge/revert.ts";
 export {
   type Decision,
   deletedContributions,
@@ -103,6 +104,8 @@ export { versionOps } from "./store/version-ops.ts";
 // backend (store-pglite, store-postgres).
 export { toFormat5InTx } from "./upgrade/format-5.fixture.ts";
 export { toFormat6InTx } from "./upgrade/format-6.fixture.ts";
+export { toFormat7InTx } from "./upgrade/format-7.fixture.ts";
+export { activity7To8 } from "./upgrade/format-8-activity.ts";
 export { failPremiseDetectionForTests } from "./write/detect-premises.ts";
 export {
   createKeyCache,

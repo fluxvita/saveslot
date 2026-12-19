@@ -9,6 +9,8 @@
 import { isIP } from "node:net";
 import { isAbsolute } from "node:path";
 import {
+  ACTIVITY_WAIT_DEFAULTS,
+  type ActivityWaitLimits,
   DEFAULT_APP_ROLE,
   type ProxyEntryProblem,
   parseProxyEntry,
@@ -32,6 +34,10 @@ export const SERVER_VARIABLES = [
   "SAVESLOT_RATE_LIMIT",
   "SAVESLOT_RATE_BURST",
   "SAVESLOT_TENANT_REQUESTS_MAX",
+  "SAVESLOT_ACTIVITY_WAITERS_PER_CONNECTION",
+  "SAVESLOT_ACTIVITY_WAITERS_PER_USER",
+  "SAVESLOT_ACTIVITY_WAITERS_MAX",
+  "SAVESLOT_ACTIVITY_RECHECK_SECONDS",
   "SAVESLOT_IDENTITY_ISSUER",
   "SAVESLOT_IDENTITY_LOGIN_URL",
   "SAVESLOT_IDENTITY_KEYS_FILE",
@@ -112,6 +118,11 @@ export interface ServerConfig {
    * in tests): the default.
    */
   readonly tenantRequestsMax?: number;
+  /**
+   * The waiting long polls of `activity` (`SAVESLOT_ACTIVITY_*`, 06-cli §4.1; 05-surfaces section
+   * 14): the bounds and the check again. Absent (a configuration built by hand): the defaults.
+   */
+  readonly activityWaits?: ActivityWaitLimits;
   /**
    * Whether each call writes its record on the standard output (`SAVESLOT_CALL_RECORDS`, `on` or
    * `off`, off by default; 02-architecture §9 «Call record»). Absent: off.
@@ -590,6 +601,38 @@ export function readServerConfig(
   const burst = take("SAVESLOT_RATE_BURST", false, (s) => count(s, 1));
   const requestsMax =
     take("SAVESLOT_TENANT_REQUESTS_MAX", false, (s) => count(s, 1)) ?? TENANT_REQUESTS_MAX;
+  const waitsFrom = problems.length;
+  const waiters = {
+    perConnection:
+      take("SAVESLOT_ACTIVITY_WAITERS_PER_CONNECTION", false, (s) => count(s, 1)) ??
+      ACTIVITY_WAIT_DEFAULTS.perConnection,
+    perUser:
+      take("SAVESLOT_ACTIVITY_WAITERS_PER_USER", false, (s) => count(s, 1)) ??
+      ACTIVITY_WAIT_DEFAULTS.perUser,
+    max:
+      take("SAVESLOT_ACTIVITY_WAITERS_MAX", false, (s) => count(s, 1)) ??
+      ACTIVITY_WAIT_DEFAULTS.max,
+    recheckMs:
+      (take("SAVESLOT_ACTIVITY_RECHECK_SECONDS", false, (s) => count(s, 0)) ??
+        ACTIVITY_WAIT_DEFAULTS.recheckMs / 1000) * 1000,
+  };
+  // Their relations (06-cli §4.1), once each is of its form: the user's sessions keep room of
+  // their own, and a connection fits in the connections' share.
+  if (problems.length === waitsFrom) {
+    if (waiters.perUser >= waiters.max) {
+      problems.push({
+        kind: "malformed",
+        variable: "SAVESLOT_ACTIVITY_WAITERS_PER_USER",
+        what: "not below SAVESLOT_ACTIVITY_WAITERS_MAX",
+      });
+    } else if (waiters.perConnection > waiters.max - waiters.perUser) {
+      problems.push({
+        kind: "malformed",
+        variable: "SAVESLOT_ACTIVITY_WAITERS_PER_CONNECTION",
+        what: "above SAVESLOT_ACTIVITY_WAITERS_MAX less SAVESLOT_ACTIVITY_WAITERS_PER_USER",
+      });
+    }
+  }
   // The external login takes all three or none: some set and not the others is a mistake, refused
   // naming the ones missing rather than taken as either identity provider.
   const set = IDENTITY_VARIABLES.filter((v) => (env[v] ?? "") !== "");
@@ -685,6 +728,7 @@ export function readServerConfig(
     // The burst means nothing while the limit is off (06-cli §4.1).
     ...(perMinute > 0 ? { rateLimit: { perMinute, burst: burst ?? perMinute } } : {}),
     tenantRequestsMax: requestsMax,
+    activityWaits: waiters,
     ...(identity !== undefined
       ? {
           identity: {

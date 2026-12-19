@@ -23,6 +23,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { type ImportResult, SCOPES } from "@fluxvita/saveslot-contract";
 import {
+  type ActivityWaits,
   type AuthFailure,
   CALL_HEADER,
   type CallEffect,
@@ -51,7 +52,9 @@ import {
   type ServedTenant,
   type TenantRateLimiter,
   WEB_OPERATIONS,
+  waiterOf,
 } from "@fluxvita/saveslot-service";
+import { activityParams, longPoll, waitMsOf } from "./activity-http.ts";
 import { header, isJson, readBody, readBodyText, readBytes, send } from "./http-io.ts";
 import { memberText } from "./spec-text.ts";
 import { HTTP_STATUS } from "./status.ts";
@@ -100,6 +103,11 @@ export interface ApiContext {
   readonly setupUrl?: string;
   /** The per-tenant request limit (02-architecture §5 «Rate limiting and quotas»); absent: none. */
   readonly rateLimit?: TenantRateLimiter;
+  /**
+   * The waiting long polls of `activity` in this process (05-surfaces section 14); absent: a call
+   * with `wait_ms` above 0 is answered with its first read.
+   */
+  readonly activityWaits?: ActivityWaits;
   /**
    * Where the server mode's call records go when the deployer turned them on
    * (`SAVESLOT_CALL_RECORDS`, 02-architecture §9 «Call record»); absent: none written.
@@ -194,6 +202,15 @@ export interface Api {
 
 /** An operation whose answer was streamed as it was made (`export`): nothing more to send. */
 const STREAMED: unique symbol = Symbol("streamed");
+
+/** A long poll's read after a wake-up found its credential no longer good (05-surfaces section 14). */
+class Reauthentication extends Error {
+  readonly failure: AuthFailure;
+  constructor(failure: AuthFailure) {
+    super("the credential is no longer good");
+    this.failure = failure;
+  }
+}
 
 /** The viewer's address (`saveslot open`), the user session's only (05-surfaces §15). */
 export const WEB_OPEN_PATH = "/v1/web/open";
@@ -414,6 +431,16 @@ const ROUTES: readonly Route[] = [
     params: ([id], q) => ({ ...q, id }),
   }),
   route("GET", "/v1/reads", "reads", { operation: "reads.list" }),
+  // The operation feed and a slot's tables changed after a position (05-surfaces section 14).
+  route("GET", "/v1/activity", "activity", {
+    operation: "activity",
+    params: (_, q) => activityParams(q, "feed"),
+  }),
+  route("GET", "/v1/slots/{}/activity/tables", "activity_tables", {
+    operation: "activity",
+    parts: ["slot"],
+    params: ([slot], q) => activityParams(q, "tables", slot),
+  }),
   route("GET", "/v1/log/verify", "log_verify", { operation: "log.verify" }),
   route("GET", "/v1/log/end", "log_end", { operation: "log.end" }),
   // A list, or with `q` a search (05-surfaces §14); one source by its ID.
@@ -837,6 +864,8 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
           );
       };
       let webCaller: ResolvedCaller | undefined;
+      // Its token, to authenticate a long poll's reads again (05-surfaces section 14).
+      let webToken: string | undefined;
       if (web && viewer?.mode === "local" && resolveWeb !== undefined) {
         // Local mode (13-web-viewer/03-local-access §2, §3): the short-lived token in
         // `X-Web-Session`, never `Authorization`; no cookie, no CSRF token.
@@ -887,6 +916,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
           return;
         }
         webCaller = found;
+        webToken = token;
       } else if (
         web &&
         viewer !== undefined &&
@@ -955,6 +985,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
           return;
         }
         webCaller = found;
+        webToken = sent.token;
       }
       const caller = await (webCaller !== undefined
         ? Promise.resolve(webCaller)
@@ -1060,7 +1091,10 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       }
       if (r.name === "import" && ctx.import !== undefined) {
         // Not inside `caller.use`: the import holds the tenant, and waits for every use to end.
-        const result = await importRequest(req, url, ctx, who, caller.tenant, ctx.import);
+        const result = await importRequest(req, url, ctx, who, caller.tenant, ctx.import).finally(
+          // Its connections disabled and its restore count new: each waiter reads again.
+          () => ctx.activityWaits?.wakeTenant(caller.tenant),
+        );
         send(req, res, 200, result);
         record?.({ ok: true });
         finish(200);
@@ -1141,55 +1175,105 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       const task = textHeader(req, "x-task-id", "task");
       const idempotencyKey = textHeader(req, "idempotency-key", "idempotency_key");
       const operation = r.operation;
-      const now = ctx.now();
+      const requestNow = ctx.now();
       let effect: CallEffect | undefined;
-      const result = await caller.use(async (tenant) => {
-        // A `resolve` the credential may make on no item names the scope its item needs.
-        if (operation === "resolve" && !operationAllowed(who, operation)) {
-          throw new ContractError(
-            "insufficient_scope",
-            "the credential may not call this operation",
-            {
-              required_scope: await resolveScopeNeeded({
-                tenant,
-                principal: who,
-                id: (params as Obj)["id"],
-                now,
-              }),
+      const request = params;
+      // `params` the request's; a long poll's later reads read on from the page before.
+      const readWith = (caller: ResolvedCaller, params: Obj = request, now = requestNow) => {
+        const who = caller.principal;
+        return caller.use(async (tenant) => {
+          // A `resolve` the credential may make on no item names the scope its item needs.
+          if (operation === "resolve" && !operationAllowed(who, operation)) {
+            throw new ContractError(
+              "insufficient_scope",
+              "the credential may not call this operation",
+              {
+                required_scope: await resolveScopeNeeded({
+                  tenant,
+                  principal: who,
+                  id: (params as Obj)["id"],
+                  now,
+                }),
+              },
+            );
+          }
+          const call = kernelCall({
+            principal: who,
+            tenant,
+            operation,
+            body: params,
+            ...(task !== undefined ? { task } : {}),
+            ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+            now,
+            windows: ctx.windows,
+            cursors: ctx.cursors,
+          });
+          // The export is written while the tenant is lent: its read runs on the tenant's store.
+          if (operation === "export") {
+            await streamExport(api, req, res, { ctx, tenant, call, finish, record });
+            return STREAMED;
+          }
+          return runOperation({
+            tenant,
+            cursors: ctx.cursors,
+            operation,
+            call,
+            warn: ctx.warn,
+            ...(extras !== undefined ? { extras } : {}),
+            onEffect: (e) => {
+              effect = e;
             },
-          );
-        }
-        const call = kernelCall({
-          principal: who,
-          tenant,
-          operation,
-          body: params,
-          ...(task !== undefined ? { task } : {}),
-          ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
-          now,
-          windows: ctx.windows,
-          cursors: ctx.cursors,
+            ...(web ? { web: true as const } : {}),
+            ...(ctx.confirmUrl !== undefined ? { confirmUrl: ctx.confirmUrl } : {}),
+            ...(r.onlyType !== undefined ? { onlyType: r.onlyType } : {}),
+          });
         });
-        // The export is written while the tenant is lent: its read runs on the tenant's store.
-        if (operation === "export") {
-          await streamExport(api, req, res, { ctx, tenant, call, finish, record });
-          return STREAMED;
-        }
-        return runOperation({
-          tenant,
-          cursors: ctx.cursors,
-          operation,
-          call,
-          warn: ctx.warn,
-          ...(extras !== undefined ? { extras } : {}),
-          onEffect: (e) => {
-            effect = e;
-          },
-          ...(web ? { web: true as const } : {}),
-          ...(ctx.confirmUrl !== undefined ? { confirmUrl: ctx.confirmUrl } : {}),
-          ...(r.onlyType !== undefined ? { onlyType: r.onlyType } : {}),
-        });
-      });
+      };
+      const waits = ctx.activityWaits;
+      const waitMs = operation === "activity" && params["mode"] === "feed" ? waitMsOf(params) : 0;
+      const result =
+        waitMs > 0 && waits !== undefined && !waits.stopping
+          ? await longPoll({
+              waits,
+              of: waiterOf(caller.tenant, who, params),
+              waitMs,
+              closed: new Promise<void>((resolve) => {
+                if (res.closed) resolve();
+                else res.once("close", () => resolve());
+              }),
+              read: {
+                first: () => readWith(caller),
+                release: () => caller.release?.(),
+                again: async (after) => {
+                  // As a new request: authenticated again, with the principal's current state;
+                  // the tenant's uses at their bound, in that or in the read: no read, waiting on.
+                  const busy = (e: unknown) => {
+                    // Only judged: told once, by the answer it ends in.
+                    const c = contractError(e, () => {});
+                    return c.code === "rate_limited" && c.detail["reason"] === "busy";
+                  };
+                  let again: Awaited<ReturnType<CallerResolver["resolve"]>>;
+                  try {
+                    again = await (webCaller !== undefined && resolveWeb !== undefined
+                      ? resolveWeb(webToken)
+                      : ctx.callers.resolve(header(req, "authorization")));
+                  } catch (e) {
+                    if (busy(e)) return "busy";
+                    throw e;
+                  }
+                  if (!("principal" in again)) throw new Reauthentication(again);
+                  try {
+                    return await readWith(again, { ...params, after }, ctx.now());
+                  } catch (e) {
+                    if (busy(e)) return "busy";
+                    throw e;
+                  } finally {
+                    again.release?.();
+                  }
+                },
+              },
+            })
+          : await readWith(caller);
       if (result === STREAMED) return;
       // A confirmed deletion is accepted, its grace period, erasure and backups later states
       // (05-surfaces §15): 202. Every other result is 200.
@@ -1198,6 +1282,29 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       record?.({ ok: true, ...(effect !== undefined ? { effect } : {}) });
       finish(ok);
     } catch (e) {
+      // A long poll's credential no longer good: its 401 as any request's (05-surfaces section 14).
+      if (e instanceof Reauthentication) {
+        finish(
+          web
+            ? sendWebUnauthenticated(
+                req,
+                res,
+                e.failure,
+                ctx.web?.mode === "local" ? undefined : ctx.web,
+              )
+            : sendUnauthenticated(req, res, e.failure, ctx.resourceMetadata, ctx.setupUrl),
+        );
+        record?.({
+          ok: false,
+          error: contractError(
+            new ContractError("unauthenticated", "the credential is not valid", {
+              reason: e.failure.reason,
+            }),
+            ctx.warn,
+          ),
+        });
+        return;
+      }
       const c = contractError(e, ctx.warn);
       finish(sendError(req, res, c, web ? { challenge: false } : {}));
       record?.({ ok: false, error: c });

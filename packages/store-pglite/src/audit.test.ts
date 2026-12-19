@@ -13,7 +13,7 @@ import {
   type TenantStore,
   writeReads,
 } from "@fluxvita/saveslot-kernel";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const A = `ci_${"A".repeat(26)}` as ReadEntry["actor"];
@@ -191,19 +191,30 @@ describe("flushReads", () => {
   });
 
   it("puts the reads back when the transaction fails", async () => {
+    // A statement of the flush fails: nothing commits.
+    const failing = {
+      ...store,
+      write: (fn: (tx: never) => Promise<unknown>) =>
+        store.write((tx) =>
+          fn({
+            query: (sql: string, params?: unknown[]) =>
+              sql.includes("INSERT INTO read_log_rows")
+                ? Promise.reject(new Error("statement failed"))
+                : tx.query(sql, params as never),
+          } as never),
+        ),
+    } as unknown as TenantStore;
     const e = entry();
-    readBufferOf(store).record(e);
-    // A read whose ID is already written: the INSERT fails, nothing commits.
-    await store.write((tx) => writeReads(tx, [{ ...entry(), read: e.read }]));
+    readBufferOf(failing).record(e);
     const later = entry();
-    await expect(flushReads(store, ctx("flushReads"))).rejects.toThrow();
-    readBufferOf(store).record(later);
+    await expect(flushReads(failing, ctx("flushReads"))).rejects.toThrow("statement failed");
+    readBufferOf(failing).record(later);
     expect(
-      readBufferOf(store)
+      readBufferOf(failing)
         .take()
         .map((x) => x.read),
     ).toEqual([e.read, later.read]);
-    expect(await rowsOf("SELECT count(*)::int AS n FROM read_log_rows")).toEqual([{ n: 2 }]);
+    expect(await rowsOf("SELECT count(*)::int AS n FROM read_log")).toEqual([{ n: 0 }]);
   });
 
   it("puts the reads back when the commit fails after writing", async () => {
@@ -220,6 +231,63 @@ describe("flushReads", () => {
     await expect(flushReads(failing, ctx("flushReads"))).rejects.toThrow("commit failed");
     expect(readBufferOf(failing).take()).toEqual([e]);
     expect(await rowsOf("SELECT count(*)::int AS n FROM read_log")).toEqual([{ n: 0 }]);
+  });
+
+  it("a COMMIT that went through, answered with an error: the reads put back are written once, and the next flush goes through", async () => {
+    // The flush commits, then its caller is told it failed (a commit record written, the answer
+    // lost): the reads are put back, though written.
+    const committedThenFailed = {
+      ...store,
+      write: async (fn: (tx: never) => Promise<unknown>) => {
+        await store.write(fn as never);
+        throw new Error("an answer that did not come back");
+      },
+    } as unknown as TenantStore;
+    const [e1, e2] = [entry(), entry()];
+    readBufferOf(committedThenFailed).record(e1);
+    readBufferOf(committedThenFailed).record(e2);
+    await expect(flushReads(committedThenFailed, ctx("flushReads"))).rejects.toThrow(
+      "did not come back",
+    );
+    const back = readBufferOf(committedThenFailed).take();
+    expect(back.map((x) => x.read)).toEqual([e1.read, e2.read]);
+    // The next flush, as a write's own flush before it: with them and a read recorded since.
+    const later = entry();
+    for (const x of [...back, later]) readBufferOf(store).record(x);
+    expect(await flushReads(store, ctx("flushReads"))).toEqual({ flushed: 3 });
+    expect(readBufferOf(store).size).toBe(0);
+    expect(
+      await rowsOf(
+        "SELECT read_id, count(*)::int AS copies FROM read_log GROUP BY read_id ORDER BY min(n)",
+      ),
+    ).toEqual([e1, e2, later].map((x) => ({ read_id: x.read, copies: 1 })));
+    expect(await rowsOf("SELECT count(*)::int AS n FROM read_log_rows")).toEqual([{ n: 6 }]);
+    // And a write after it goes through.
+    await store.write(async () => {});
+  });
+
+  it("a buffered read whose ID another read has stored: not written, and logged; one stored as it is: not logged", async () => {
+    const [mine, again] = [entry(), entry()];
+    // Another read with the first one's ID (another actor), and the second one stored as it is.
+    const other = `ci_${"B".repeat(26)}` as ReadEntry["actor"];
+    await store.write((tx) =>
+      writeReads(tx, [{ ...entry(), read: mine.read, actor: other }, again]),
+    );
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      readBufferOf(store).record(mine);
+      readBufferOf(store).record(again);
+      expect(await flushReads(store, ctx("flushReads"))).toEqual({ flushed: 2 });
+      expect(logged.mock.calls.map((c) => String(c[0]))).toEqual([
+        expect.stringContaining(mine.read),
+      ]);
+    } finally {
+      logged.mockRestore();
+    }
+    expect(await rowsOf("SELECT actor FROM read_log ORDER BY n")).toEqual([
+      { actor: other },
+      { actor: A },
+    ]);
   });
 
   it("runs only as the flushReads or closeTenant task", async () => {

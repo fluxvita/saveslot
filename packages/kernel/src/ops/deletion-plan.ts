@@ -63,19 +63,32 @@ import { slotVersions as shapesOf } from "../apply/shapes.ts";
 import { itemsResting, positionsOf, readPositionIndex } from "../delete/positions.ts";
 import type { DerivedWrite } from "../derive/index.ts";
 import { JudgeError } from "../judge/errors.ts";
-import type { BlockAddress, OpRecord, Restatement, TableShape } from "../judge/index.ts";
-import { endSources, scopeSources, stateFromRecord, view } from "../judge/index.ts";
+import type {
+  BlockAddress,
+  OpRecord,
+  Restatement,
+  RevertEntry,
+  TableShape,
+} from "../judge/index.ts";
+import {
+  endSources,
+  proposalEndSources,
+  scopeSources,
+  stateFromRecord,
+  view,
+} from "../judge/index.ts";
 import { contributionKey } from "../judge/model.ts";
 import { removedByChange } from "../judge/others.ts";
 import { deletionResult, type ReplayOthers, replayDeletion } from "../judge/replay-deletion.ts";
 import { overlay } from "../judge/restate.ts";
-import { undoEntries } from "../judge/revert.ts";
+import { undoEntries, writeBackRegistrars } from "../judge/revert.ts";
 import type { RowState } from "../judge/state.ts";
 import { type BaseCitations, takenAway } from "../judge/taken.ts";
 import { readTail } from "../log/log.ts";
 import type { Visibility } from "../read/slots.ts";
 import { pendingDeletions, seesWhole } from "../read/sources.ts";
 import type { ReadTx } from "../store/ports.ts";
+import { rawContentOf } from "../store/readable-content.ts";
 import { restoreHistory } from "../store/restore-point.ts";
 import { readCitations } from "../write/citations.ts";
 import { compiledVersions, othersOf, priorDeletions, rowInputs } from "../write/deletion-row.ts";
@@ -507,10 +520,13 @@ async function crossesRebuild(
  *
  * - an `impact/<k>` entry of what a revoke or an undo would remove (`overwritten_segment`), with the
  *   stretch's writer as its one dep;
- * - an undo proposal's `scope_valid`, naming the proposal and the revert entries.
+ * - an undo proposal's `scope_valid`, naming the proposal and the revert entries;
+ * - an `impact/<k>` entry of what a high-impact write awaiting confirmation would overwrite
+ *   (#1146), naming the stretch's givers, not the write's own items where the stretch ends on its
+ *   edge.
  *
  * The missing contributions are worked out by the rule this version writes them by, with the same
- * two functions (`endSources`, `scopeSources`), on the row's judged records as of the end of the
+ * functions (`endSources`, `scopeSources`, `proposalEndSources`), on the row's judged records as of the end of the
  * operation that gave the block: an end by what lies just beyond it, a scope by the writes that
  * keep part of a taken item out of it; never by a date that happens to match, except at a piece
  * boundary of a gap an earlier release wrote piece by piece. The block is listed when one of them
@@ -540,21 +556,23 @@ async function removalEntriesResting(
     path: string;
     body: string;
     op: unknown;
-    origin: unknown;
+    /** The item's origin event and its type, from the `item.created` that opened it. */
+    origin: { event: unknown; type: unknown } | string | null;
+    dep_count: unknown;
     by_deletion: boolean;
   }>(
     `SELECT c.seq, c.path, c.body, e.op,
        EXISTS (SELECT 1 FROM log_events dl WHERE dl.seq = e.op
                AND dl.type IN ('deletion.confirmed', 'deletion.cancelled')) AS by_deletion,
-       (SELECT o.target_event FROM log_events o JOIN log_content oc ON oc.seq = o.seq AND oc.path = 'target'
+       (SELECT json_build_object('event', o.target_event, 'type', oc.body::jsonb ->> 'type')
+        FROM log_events o JOIN log_content oc ON oc.seq = o.seq AND oc.path = 'target'
         WHERE o.type = 'item.created'
-          AND (oc.body::jsonb ->> 'item') = (t.body::jsonb ->> 'item') LIMIT 1) AS origin
+          AND (oc.body::jsonb ->> 'item') = (t.body::jsonb ->> 'item') LIMIT 1) AS origin,
+       (SELECT count(*) FROM block_deps d WHERE d.seq = c.seq AND d.path = c.path) AS dep_count
      FROM log_content c JOIN log_events e ON e.seq = c.seq
        JOIN log_content t ON t.seq = c.seq AND t.path = 'target'
      WHERE c.body IS NOT NULL AND c.removed_by IS NULL
-       AND (c.path = 'scope_valid'
-            OR (c.path ~ '^impact/[0-9]+$'
-                AND (SELECT count(*) FROM block_deps d WHERE d.seq = c.seq AND d.path = c.path) = 1))
+       AND (c.path = 'scope_valid' OR c.path ~ '^impact/[0-9]+$')
        AND EXISTS (SELECT 1 FROM block_deps d
                    WHERE d.seq = c.seq AND d.path = c.path AND d.dep_event = ANY($1))
      ORDER BY c.seq, c.path`,
@@ -583,10 +601,41 @@ async function removalEntriesResting(
       spans?: { from?: string | null; to?: string | null }[];
     };
     const at = { upTo: Number(x.op) as OpNumber };
-    // Only an undo's or a revoke's blocks (§3.5): other items' scopes are the union of their own
-    // items' intervals, and a high-impact write's entries are #1146's.
-    const o = x.origin === null ? undefined : records.find((y) => y.event === Number(x.origin));
-    if (o === undefined || (o.kind !== "undo" && o.kind !== "revoke")) continue;
+    const opened = (typeof x.origin === "string" ? JSON.parse(x.origin) : x.origin) as {
+      event: unknown;
+      type: unknown;
+    } | null;
+    const o =
+      opened === null || opened.event === null
+        ? undefined
+        : records.find((y) => y.event === Number(opened.event));
+    if (o === undefined) continue;
+    // A high-impact write awaiting confirmation: the stretches it would overwrite named their
+    // givers, not the write's own items where they end on its edge (#1146). Its scope is the union
+    // of its own items' intervals, every end its own. A conflict's entries name their candidate
+    // already (`candidateImpact`), and no other item has these blocks.
+    if (o.kind !== "undo" && o.kind !== "revoke") {
+      if (opened?.type !== "awaiting_confirmation") continue;
+      if (x.path === "scope_valid" || b.kind !== "overwritten_segment" || b.valid === undefined)
+        continue;
+      if (b.field === undefined || b.field === "existence") continue;
+      const field = b.field as FieldId;
+      const sourcesOf = (state: RowState) =>
+        proposalEndSources(
+          state,
+          { field, valid: iv(b.valid as never) },
+          state.items.filter((y) => y.event === o.event && y.target === field),
+        );
+      const from = [
+        ...sourcesOf(atWrite),
+        ...(x.by_deletion && replayed !== undefined ? sourcesOf(replayed) : []),
+      ];
+      if (from.some(away)) out.push({ seq: Number(x.seq) as Seq, path: x.path });
+      continue;
+    }
+    // An undo's or a revoke's entry written before 0.5.1 named its stretch's writer alone: one
+    // with more deps is this version's, and names its ends already (#1129).
+    if (x.path !== "scope_valid" && Number(x.dep_count) !== 1) continue;
     const sourcesOn = (state: RowState): { event: number; target: string; k: number }[] => {
       if (x.path === "scope_valid") {
         if (o.kind !== "undo" || o.revert.before === undefined) return [];
@@ -622,6 +671,75 @@ async function removalEntriesResting(
     ];
     if (from.some(away)) out.push({ seq: Number(x.seq) as Seq, path: x.path });
   }
+  return out;
+}
+
+/**
+ * Compatibility with logs written before 0.5.1 (#1171): a revert's write-back (`span/<target>/<k>`
+ * of an undo, a merge-base revert or a confirmation of an undo) named the writes covering the
+ * items it takes back, not the write-backs of the reverts that registered such a write as reverted
+ * on its stretch, which bound what it still covers and so where the write-back stops. They are
+ * worked out by `writeBackRegistrars`, as this version names them, on the row's judged records;
+ * the block is listed when one of them is an item this deletion takes away or restates on its own.
+ * On this version's blocks it gives nothing their `deps` do not already name. Only the row
+ * operations' `write.base` blocks need it: a deletion's `restated/<k>` of a write-back names the
+ * item it restates in its `deps`, and a deletion that moves where a registrar bounds the write-back
+ * restates that item, so it lists such a block by its `deps`. The records as written are the state
+ * these blocks were worked out on: a row written after a deletion touched it, or touched by a
+ * deletion carried out, is refused before this runs (`ops_after_deletion`,
+ * `executed_deletion_on_row`). Cost: nothing on a row with no revert record; otherwise one read of
+ * those events' `span/*` blocks by their `seq`, and steps 1 to 3 of the revert worked out once per
+ * write-back on the row's state, as the replay already does for each of them.
+ */
+async function writeBacksResting(
+  tx: ReadTx,
+  records: readonly OpRecord[],
+  shape: TableShape,
+  deleted: ReadonlySet<string>,
+  restatedAlone: readonly Restatement[],
+): Promise<BlockAddress[]> {
+  const reverts = records.flatMap(
+    (
+      o,
+    ): {
+      o: { readonly op: OpNumber; readonly index: number; readonly event: Seq };
+      entries: readonly RevertEntry[];
+    }[] =>
+      o.kind === "undo" || o.kind === "take_previous"
+        ? [{ o, entries: o.revert.entries }]
+        : o.kind === "confirm" && o.revert !== undefined
+          ? [{ o, entries: o.revert.entries }]
+          : [],
+  );
+  if (reverts.length === 0) return [];
+  const present = new Set(
+    (
+      await tx.query<{ seq: unknown; path: string }>(
+        `SELECT b.seq, b.path FROM ${rawContentOf(
+          "$1",
+          "x.path LIKE 'span/%' AND x.body IS NOT NULL AND x.removed_by IS NULL",
+        )} b`,
+        [[...new Set(reverts.map((x) => x.o.event))] as never],
+      )
+    ).rows.map((x) => `${Number(x.seq)} ${x.path}`),
+  );
+  const restated = new Set(
+    restatedAlone.map((x) => `${x.item.event}/${x.item.target}/${x.item.k}`),
+  );
+  const away = (g: { event: number; target: string; k: number }) =>
+    deleted.has(contributionKey(g.event, g.target as never)) ||
+    restated.has(`${g.event}/${g.target}/${g.k}`);
+  const state = stateFromRecord(shape, records);
+  const out: BlockAddress[] = [];
+  for (const { o, entries } of reverts)
+    for (const x of state.items.filter(
+      (y) => y.event === o.event && y.op === o.op && y.index === o.index,
+    )) {
+      const path = `span/${x.target}/${x.k}`;
+      if (!present.has(`${o.event} ${path}`)) continue;
+      if (writeBackRegistrars(state, o, entries, x.target, x.valid).some(away))
+        out.push({ seq: o.event as Seq, path });
+    }
   return out;
 }
 
@@ -934,6 +1052,7 @@ export async function planDeletionOf(
         restatedAlone,
         inputs.pendingBefore.size > 0 || inputs.keptEffective.size > 0 ? state : undefined,
       )),
+      ...(await writeBacksResting(tx, records, shape, deleted, restatedAlone)),
     );
     rows.push({
       table,

@@ -612,6 +612,32 @@ group("each tool's arguments as its operation takes them (05 §2)", () => {
     }
   });
 
+  it("a draft's document that is no object is refused as malformed document; what the service names inside it is named document/<path>", () => {
+    for (const document of [null, "x", 3, [{ slot: "x" }]]) {
+      for (const tool of ["slot_create", "slot_change"] as const) {
+        expect(() => to(tool, { document })).toThrow(
+          expect.objectContaining({
+            code: "invalid_argument",
+            detail: expect.objectContaining({ reason: "malformed", param: "document" }),
+          }),
+        );
+      }
+    }
+    const doc = { slot: "x", timezone: "UTC", tables: [], base_version: 2 };
+    const paramOf = to("slot_change", { document: doc })?.paramOf;
+    for (const [from, named] of [
+      ["slot", "document/slot"],
+      ["base_version", "document/base_version"],
+      ["document", "document"],
+      ["idempotency_key", "idempotency_key"],
+      ["task", "task"],
+    ] as const) {
+      expect(
+        namedBack({ code: "invalid_argument", reason: "malformed", param: from }, paramOf)["param"],
+      ).toBe(named);
+    }
+  });
+
   it("an error's parameter is named back as the tool's", () => {
     const e = { code: "invalid_argument", reason: "malformed", param: "ops/0/revert/undo" };
     expect(namedBack(e, to("record_undo", { table: "t", row: r, undo: 1 })?.paramOf)).toEqual({
@@ -619,6 +645,60 @@ group("each tool's arguments as its operation takes them (05 §2)", () => {
       param: "undo",
     });
     expect(namedBack(e, undefined)).toBe(e);
+  });
+
+  // The rest of a refusal in the tool's names too (#1145): the details' paths, no message that
+  // names the operation's parameter, and an example that is a call of this tool.
+  it("a refusal's details' paths are named back; a message naming the old parameter goes", () => {
+    const upsert = to("record_upsert", {
+      table: "t.x",
+      records: [{ key: { id: "a1" }, set: { n: 1 } }],
+    })?.paramOf;
+    expect(
+      namedBack(
+        {
+          code: "validation_failed",
+          param: "ops/0/external_key",
+          message: "ops/0/external_key: not allowed here",
+          details: [{ path: "ops/0/set/n", code: "type_mismatch" }, { path: "ops" }],
+        },
+        upsert,
+      ),
+    ).toEqual({
+      code: "validation_failed",
+      param: "records/0/key",
+      details: [{ path: "records/0/set/n", code: "type_mismatch" }, { path: "records" }],
+    });
+    // Not renamed: the message stays.
+    const kept = { code: "invalid_argument", param: "table", message: "no such table" };
+    expect(namedBack(kept, upsert)).toEqual(kept);
+  });
+
+  it("an operation's example is shown as a call of the tool, or not at all", () => {
+    const e = (example: Record<string, unknown>) => ({
+      code: "invalid_argument",
+      reason: "event_table_valid_at",
+      param: "valid_at",
+      example,
+    });
+    // record_read takes the period as valid_from and valid_to.
+    expect(
+      namedBack(e({ valid_during: ["2026-11-05", "2026-11-06"] }), undefined, tool("record_read")),
+    ).toMatchObject({ example: { valid_from: "2026-11-05", valid_to: "2026-11-06" } });
+    // history_as_of fixes its mode: an example of nothing else is none.
+    expect(namedBack(e({ mode: "as_of" }), undefined, tool("history_as_of"))).not.toHaveProperty(
+      "example",
+    );
+    // One naming what the tool does not take is left out.
+    expect(
+      namedBack(
+        e({ valid_during: ["2026-11-05", "2026-11-06"] }),
+        undefined,
+        tool("history_as_of"),
+      ),
+    ).not.toHaveProperty("example");
+    const where = { where: [{ field: "date", op: "=", value: "2026-11-05" }] };
+    expect(namedBack(e(where), undefined, tool("record_read"))).toMatchObject({ example: where });
   });
 });
 

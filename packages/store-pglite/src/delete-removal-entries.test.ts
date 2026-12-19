@@ -1116,12 +1116,12 @@ for (const old of [false, true])
 
 for (const old of [false, true])
   it(
-    `a high-impact write's entries (#1146), ${old ? "earlier-version" : "this version's"}: the compatibility rule keeps to undo and revoke items and does not list them`,
+    `a high-impact write's entries (#1146), ${old ? "earlier-version" : "this version's"}: deleting the write lists those ending on its edge`,
     async () => {
       // A from 09-01, B from 10-01; C writes [09-25, 10-05) across B's change point without
       // acknowledging it, so the write awaits confirmation and its item lists what it would
-      // overwrite. Those entries are not an undo's or a revoke's: deleting C's source does not list
-      // the single-dep ones by this rule (their own question is #1146).
+      // overwrite, A's stretch from C's start and B's up to C's end. Deleting C's source lists both
+      // (delete-item-ends.test.ts has the rest of #1146).
       const a = await w(
         A,
         [{ intent: "insert", table: "plans", valid_from: "2026-09-01", set: { title: "aval" } }],
@@ -1162,18 +1162,18 @@ for (const old of [false, true])
       } finally {
         removalOwnDepsOnlyForTests(false);
       }
-      const single = await s.store.read(async (tx) =>
+      const edged = await s.store.read(async (tx) =>
         (
           await tx.query(
             `SELECT c.seq, c.path FROM log_content c
              WHERE c.removed_by IS NULL AND c.path ~ '^impact/[0-9]+$' AND c.body LIKE '%overwritten_segment%'
-               AND (SELECT count(*) FROM block_deps d WHERE d.seq = c.seq AND d.path = c.path) = 1`,
+               AND (c.body LIKE '%2026-09-25%' OR c.body LIKE '%2026-10-05%')`,
           )
         ).rows.map((x: Any) => `${Number(x["seq"])} ${x["path"]}`),
       );
-      expect(single.length).toBeGreaterThan(0);
+      expect(edged.length).toBe(2);
       const d = await deleteAndListed("C across the change");
-      expect(d.positions.filter((p) => single.includes(p))).toEqual([]);
+      expect(d.positions.filter((p) => edged.includes(p))).toEqual(edged);
     },
     T,
   );

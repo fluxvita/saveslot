@@ -33,7 +33,7 @@
  * service gives a read made for an Artifact (../upgrade/format-7.ts). A store of format 5 or later
  * is upgraded in place (../upgrade); an older one is refused, not migrated.
  */
-export const STORAGE_FORMAT_VERSION = 7;
+export const STORAGE_FORMAT_VERSION = 8;
 
 /** Where a table's state comes from (§3 «The log is the only source of truth»). */
 export type StateClass = "fact" | "materialized" | "local";
@@ -63,6 +63,35 @@ export const SESSION_SETTINGS = [
 ] as const;
 
 /** `erased_stretches`: the same statement where the tables are made and where format 6 adds it. */
+/**
+ * The latest operation on each table (§8 «The current state», from format 8): read by the `tables`
+ * mode of `activity`. One row per table some operation has touched; a linked table has none.
+ */
+export const TABLE_ACTIVITY_DDL = `CREATE TABLE table_activity (
+  table_id ${T} PRIMARY KEY,
+  slot_id ${T} NOT NULL,
+  last_op BIGINT NOT NULL,          -- operation number of the latest operation that touched it
+  at ${T} NOT NULL,                 -- that operation's recorded instant
+  actor ${T} NOT NULL               -- and its principal
+);
+CREATE INDEX table_activity_slot ON table_activity (slot_id, last_op);`;
+
+/** The moment each principal last called `activity` (§8, from format 8): not a read record. */
+export const ACTIVITY_LAST_SEEN_DDL = `CREATE TABLE activity_last_seen (
+  actor ${T} PRIMARY KEY,
+  at ${T} NOT NULL
+);`;
+
+/**
+ * The head events' partial indexes of `log_events` (§8 «The index columns of `log_events`», from
+ * format 8): those with a slot, those with none, and the deletions', each by `seq` within.
+ */
+export const LOG_EVENTS_HEAD_INDEXES: readonly string[] = [
+  "CREATE INDEX log_events_head_slot ON log_events (slot, seq) WHERE seq = op AND slot IS NOT NULL;",
+  "CREATE INDEX log_events_head_unslotted ON log_events (seq) WHERE seq = op AND slot IS NULL;",
+  "CREATE INDEX log_events_head_deletion ON log_events (slot, seq) WHERE seq = op AND type IN ('deletion.confirmed', 'deletion.cancelled', 'deletion.executed');",
+];
+
 export const ERASED_STRETCHES_DDL = `CREATE TABLE erased_stretches (
   table_id ${T} NOT NULL,           -- the base table's ID
   row_id ${T} NOT NULL,             -- row or entity ID
@@ -142,7 +171,8 @@ CREATE INDEX log_events_op ON log_events (op);
 CREATE INDEX log_events_type ON log_events (type);
 CREATE INDEX log_events_slot ON log_events (slot, seq);
 CREATE INDEX log_events_target_row ON log_events (target_table, target_row, seq);
-CREATE INDEX log_events_target_event ON log_events (target_event);`,
+CREATE INDEX log_events_target_event ON log_events (target_event);
+${LOG_EVENTS_HEAD_INDEXES.join("\n")}`,
   },
   {
     name: "log_content",
@@ -180,7 +210,8 @@ CREATE INDEX log_events_target_event ON log_events (target_event);`,
   via ${T},
   client ${T},
   state ${T} NOT NULL CHECK (state IN ('active', 'revoked', 'disabled')),
-  registered_seq BIGINT NOT NULL
+  registered_seq BIGINT NOT NULL,
+  scope_seq BIGINT                  -- seq of its latest principal.scope_changed (activity)
 );`,
   },
   {
@@ -361,6 +392,12 @@ CREATE INDEX pending_blocks_deletion ON pending_blocks (deletion_seq);`,
   row_count BIGINT NOT NULL,
   PRIMARY KEY (table_id, partition_key)
 );`,
+  },
+  {
+    name: "table_activity",
+    class: "materialized",
+    reconciled: true,
+    ddl: TABLE_ACTIVITY_DDL,
   },
   {
     name: "pending_items",
@@ -615,6 +652,11 @@ CREATE INDEX read_log_rows_target ON read_log_rows (table_id, target);`,
   read_id ${T} NOT NULL,            -- the read it came from
   PRIMARY KEY (actor, task, target, kind)
 );`,
+  },
+  {
+    name: "activity_last_seen",
+    class: "local",
+    ddl: ACTIVITY_LAST_SEEN_DDL,
   },
   {
     name: "possibly_affected",

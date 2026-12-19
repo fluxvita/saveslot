@@ -236,7 +236,7 @@
 
 这样，日志里由某个贡献求得的内容，在这个贡献被删除时都找得到、删得掉；删除事件自己的块同样带 `deps`，后来的删除照此清掉它们。
 
-0.5.0 之前写下的日志里，`proposed/<k>` 条目（§5.8）的 `deps` 只有提议自己那一项，没有写值与区间端点来自哪些贡献。为兼容这些日志，这个事项给出过的块（含在后来被撤回的删除之下给出的）只要有一个的值或区间端点依赖这次删除删掉或重述的贡献，这样的条目就列入这次删除。同样，0.5.1 之前（0.4.0 到 0.5.0）写下的日志里有两种块，`deps` 只写了块所说的那几项，没有写区间端点来自哪些贡献：撤销或撤回会去掉的段的 `impact/<k>` 条目（`overwritten_segment`，只写了写下这一段的那一项），以及待确认撤回的 `scope_valid`（只写了提议与回退条目的项）。对这两种块，删除按 §5.8「去掉段的端点从哪来」与 `scope_valid` 一行的规则补算缺的贡献：与本版本写这个块时用的是同一条规则、同一个计算。它在这一行判定过的记录上算，截到给出这个块的那次操作结束时：只算到那次操作为止的项，回退条目也按那时列出的取。补算出的贡献里有这次删除删掉或重述的，块就列入这次删除。有一种情况只在那些日志里有：撤回留下的空档当时是在任何项的端点处逐段切开写的，所以同一个空档越过这样一段的端点还在延续时，这个端点是分段的边界，来自截到那时、以这一点为端点的全部项，不论字段与状态。删除或撤销删除在自己的 item 事件里给出的块，是在带着那次删除的重放上算出的，不是在记录原样上算的；对这样的块（0.5.1 之前确认、仍待执行的删除留下的是旧写法），删除另在带着这一行全部待执行删除的重放上（按它自己的判定取）再补算一遍，两者合起来。其中可能有比给出这个块的那次删除更晚确认的删除，所以在已关闭的事项上，可能列入本不必列的块；但不会留下存着被删内容的块。在本版本的块上，这条规则补算出的不会超出它们 `deps` 已写的。日期恰好相同不是判据：除那个分段边界外，只有撤销自己的项、写下这一段的那一项，或写在它之后（或在被撤回的条目之后）、盖在它上面的项，才会被算作来源。
+0.5.0 之前写下的日志里，`proposed/<k>` 条目（§5.8）的 `deps` 只有提议自己那一项，没有写值与区间端点来自哪些贡献。为兼容这些日志，这个事项给出过的块（含在后来被撤回的删除之下给出的）只要有一个的值或区间端点依赖这次删除删掉或重述的贡献，这样的条目就列入这次删除。同样，0.5.1 之前（0.4.0 到 0.5.0）写下的日志里有三种块，`deps` 只写了块所说的那几项，没有写区间端点来自哪些贡献：撤销或撤回会去掉的段的 `impact/<k>` 条目（`overwritten_segment`，只写了写下这一段的那一项），待确认撤回的 `scope_valid`（只写了提议与回退条目的项），以及因高影响写入而待确认的事项里、这次写入会覆盖的段的 `impact/<k>` 条目（写了这一段的挡点，没写段落在提议边上时提议的项）。对这三种块，删除按 §5.8「去掉段的端点从哪来」「高影响写入条目的端点从哪来」与 `scope_valid` 一行的规则补算缺的贡献：与本版本写这个块时用的是同一条规则、同一个计算。它在这一行判定过的记录上算，截到给出这个块的那次操作结束时：只算到那次操作为止的项，回退条目也按那时列出的取。补算出的贡献里有这次删除删掉或重述的，块就列入这次删除。有一种情况只在那些日志里有：撤回留下的空档当时是在任何项的端点处逐段切开写的，所以同一个空档越过这样一段的端点还在延续时，这个端点是分段的边界，来自截到那时、以这一点为端点的全部项，不论字段与状态。删除或撤销删除在自己的 item 事件里给出的块，是在带着那次删除的重放上算出的，不是在记录原样上算的；对这样的块（0.5.1 之前确认、仍待执行的删除留下的是旧写法），删除另在带着这一行全部待执行删除的重放上（按它自己的判定取）再补算一遍，两者合起来。其中可能有比给出这个块的那次删除更晚确认的删除，所以在已关闭的事项上，可能列入本不必列的块；但不会留下存着被删内容的块。在本版本的块上，这条规则补算出的不会超出它们 `deps` 已写的。日期恰好相同不是判据：除那个分段边界外，只有撤销自己的项、写下这一段的那一项，或写在它之后（或在被撤回的条目之后）、盖在它上面的项，才会被算作来源。同理，0.5.1 之前写下的回掉的写回（回退、回到合并基、确认一次回退写下的 `span/<目标>/<k>`）没有写界定「会盖住被回掉项的写入」还盖着多少的那些写回（§5.7；03-deletion 伪代码步骤 8）；删除在这一行判定过的记录上用同一个计算补算它们，其中有这次删除删掉或重述的，块就列入。
 
 规则 1（「无论重述成什么结果」）有一处已知的后果，只在一种块上：回退的 `scope_valid` 写着提议的写回（§5.8），所以一次删除重述了其中任何一项，即使重述没有改动 scope 所陈述的那一段（例如删掉写回所给的那个值），scope 也会列入。事项还开着时，刷新会再给出同样的 scope；已关闭的回退，scope 就此清掉，事项详情里不再有它。损失的是已关闭事项详情里的这一项，不留被删的内容，所以规则保持原样：按重述的结果判，需要在删除之后把事项的回退重新算一遍，而被删除碰过的行常常算不出来。
 
@@ -268,6 +268,7 @@
 | `schema.draft_submitted` | 提交一份 schema 草稿 |
 | `schema.switched`、`schema.migration_failed` | 迁移走到切换或失败 |
 | `slot.policy_set` | slot 策略。`v` = 1：建 slot 时的初始策略，属于 `schema.draft_submitted` 的操作；`v` = 2、3、4：改策略（契约 `policy.set`），头事件，由用户会话产生；策略的 `user_session_only` 不为空时写 `v` = 4，否则 `undo_revoke_others` 为 `user_confirms` 时写 `v` = 3（§5.4） |
+| `slot.removed` | 移除一个空的 slot（契约 `slots.remove`） |
 | `principal.registered`、`principal.renamed`、`principal.scope_changed`、`principal.revoked` | 主体管理。`principal.revoked` 的 `v` = 1：用户吊销，或 `system` 因刷新令牌重放吊销；`v` = 2：恢复流程按连接状态补回的吊销（§5.3） |
 | `tenant.genesis`、`tenant.restored`、`tenant.imported` | 建租户、恢复、导入到空租户 |
 
@@ -648,7 +649,7 @@
 | `target` | 元 | `{"slot_id": <slot ID>, "sv": <移除时的当前版本>}`。`slot_id` 与事件头的 `slot` 相同 |
 | `name` | 数 | `{"name": <移除时的 slot 名>}`。用户起的名字。来源：无，不在隐私删除的级联范围内（同 `principal.registered` 的 `name`） |
 
-只有空的 slot 才能移除，是否为空在写入时按日志判定（契约 §17），`apply` 不再判。`apply`：删 `slots` 行、这个 slot 的数据目录（`catalog`）与行数计数（`counts`），DROP 它当前版本的物理表（基础表与它的版本表、派生表）。**保留** schema 版本表里它的各版本：表号与 `slot_id` 不再使用（按 §1.4：新的表号排在 schema 版本表里已有的最大号与编号下限两者中较大的那个之后，新 `slot_id` 与 schema 版本表里出现过的、`deleted_slot_ids` 里记着的（整个 slot 的墓碑的事件头 `slot`）查重）；保留建它那次操作的请求键（窗口内重发那次 `schema_draft` 返回原回执，不会再建一个）；`principals` 不变（连接实例的 slot 范围里留着这个 ID，读取与鉴权时滤掉）；读取记录不变。`target.slot_id` 与事件头不符、这个 slot 不存在或当前版本不是 `target.sv` 时，`apply` 停止。
+只有空的 slot 才能移除，是否为空在写入时按日志判定（契约 §17），`apply` 不再判。`apply`：删 `slots` 行、这个 slot 的数据目录（`catalog`）、行数计数（`counts`）与表的最近操作（`table_activity`），DROP 它当前版本的物理表（基础表与它的版本表、派生表）。**保留** schema 版本表里它的各版本：表号与 `slot_id` 不再使用（按 §1.4：新的表号排在 schema 版本表里已有的最大号与编号下限两者中较大的那个之后，新 `slot_id` 与 schema 版本表里出现过的、`deleted_slot_ids` 里记着的（整个 slot 的墓碑的事件头 `slot`）查重）；保留建它那次操作的请求键（窗口内重发那次 `schema_draft` 返回原回执，不会再建一个）；`principals` 不变（连接实例的 slot 范围里留着这个 ID，读取与鉴权时滤掉）；读取记录不变。`target.slot_id` 与事件头不符、这个 slot 不存在或当前版本不是 `target.sv` 时，`apply` 停止。
 
 ### 5.5 schema 生命周期
 
@@ -964,7 +965,7 @@
 |---|---|
 | `valid` | 这一项解析后的生效区间（逐字段、逐项）。`status` 为 `applied`、`awaiting`、`corroborated` 时按写入当时的状态解析 |
 | `seen_valid` | 只有 `candidate`：按写入方所见版本解析的区间。候选的区间就是它，此时没有 `valid` |
-| `deps` | 解析这个区间时用到的别的贡献（§3.5）：默认终点、`corrected_span` 停在的挡点是谁给出的（两侧都算）；把这次写入切成几项的那些贡献（所见版本之后改过值的写入）；这一项是搬运来的时，`sources/<字段ID>/<k>` 里 `carried` 指向的那一项。**回掉写回的项**（回退、回到合并基）另含：回退记录的条目覆盖的各项、盖住被跳过部分的各次写入的贡献、这一项每个区间端点处取值位置上相邻两段状态的给出者；回到合并基的另含事项的各候选。其中出自状态类表补值段的，抄那一块 `backfill/…` 的 `deps`（§3.5）。普通写入两端都由本次请求显式给出、又只有一项时没有 `deps` |
+| `deps` | 解析这个区间时用到的别的贡献（§3.5）：默认终点、`corrected_span` 停在的挡点是谁给出的（两侧都算）；把这次写入切成几项的那些贡献（所见版本之后改过值的写入）；这一项是搬运来的时，`sources/<字段ID>/<k>` 里 `carried` 指向的那一项。**回掉写回的项**（回退、回到合并基）另含：回退记录的条目覆盖的各项、盖住被跳过部分的各次写入的贡献（按步骤 3 会盖住回退记录某一项的写入，不论登记之后还盖不盖着，在那一项的区间与这一项区间之交上被登记为已被回掉时，另含做这次登记的那次回掉在该写入目标上的写回：它们界定它还盖着多少；03-deletion 伪代码步骤 8）、这一项每个区间端点处取值位置上相邻两段状态的给出者；回到合并基的另含事项的各候选。其中出自状态类表补值段的，抄那一块 `backfill/…` 的 `deps`（§3.5）。普通写入两端都由本次请求显式给出、又只有一项时没有 `deps` |
 
 - 请求里出现、且不是无操作的字段至少有一项。请求里没出现的字段、无操作的字段都没有块。
 - **来源键的键字段**只在得到键的那次写入里有一项（`fields/<键字段ID>/0`，`applied`，来源是这次写入的证据）：按来源键新增，或给没有来源键的行补键。按来源键命中已有行时键字段是无操作，不记佐证。
@@ -1076,7 +1077,7 @@
 
 **写回的项**（两种取法规则相同）：
 
-- `span/…`（及重述）的 `deps` 含：回退记录的条目覆盖的各项、给出取值位置上状态的贡献、盖住被跳过部分的写入；`take_previous` 另含各候选。另含：**写回项每个区间端点处，取值位置上相邻两段状态的给出者**，两侧都列（一侧没有任何贡献时只列另一侧；一侧在撤销之内时列那次撤销）。以上任何一项是状态类表的常量补值段时，常量本身不列，抄那一块 `backfill/…` 的 `deps`。例：#12 显式 `[10-01, 11-20) 5000`；#42 显式 `[11-10, 11-25) 4800`；`undo` #42 写回 `f2/0` 5000 `[11-10, 11-20)` 与 `f2/1` `no_value` `[11-20, 11-25)`。`f2/1` 的端点 11-20 是取值位置上 #12 那一段的终点，`f2/1` 的 `deps` 是 `[#42/f2/0, #12/f2/0]`；删除 #12 的来源时这一块随之清除。
+- `span/…`（及重述）的 `deps` 含：回退记录的条目覆盖的各项、给出取值位置上状态的贡献、盖住被跳过部分的写入（按步骤 3 会盖住回退记录某一项的写入，在那一项的区间与写回项区间之交上被登记为已被回掉时，不论它还盖不盖着，连同做这次登记的那次回掉在那条写入目标上的写回）；`take_previous` 另含各候选。另含：**写回项每个区间端点处，取值位置上相邻两段状态的给出者**，两侧都列（一侧没有任何贡献时只列另一侧；一侧在撤销之内时列那次撤销）。以上任何一项是状态类表的常量补值段时，常量本身不列，抄那一块 `backfill/…` 的 `deps`。例：#12 显式 `[10-01, 11-20) 5000`；#42 显式 `[11-10, 11-25) 4800`；`undo` #42 写回 `f2/0` 5000 `[11-10, 11-20)` 与 `f2/1` `no_value` `[11-20, 11-25)`。`f2/1` 的端点 11-20 是取值位置上 #12 那一段的终点，`f2/1` 的 `deps` 是 `[#42/f2/0, #12/f2/0]`；删除 #12 的来源时这一块随之清除。
 - 它们与普通贡献一样参加删除重放的同值重算（§5.9），有两条限定：
   - 回退记录的条目覆盖的项里还有在重放里是贡献的（含佐证）、且范围非空时，写回的项**不因为与之前同值而被丢掉**（它的作用是让那些项不生效）。
   - 回退记录的条目覆盖的项在重放里全都不是贡献，或范围为空时，写回的项成为 `dropped`。例：`take_previous` 之后候选全被删，事项的区间为空，生效的一方照常生效；生效的一方全被删而候选还在，写回的项为 `dropped`，候选保持已关闭。
@@ -1325,6 +1326,8 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 事件类表与无时间表上撤回一次撤销（上表撤回、撤销那一行），被撤着的整行写一条 `{"kind": "overwritten_segment", "field": "existence", "gap": true, "value": null, "op": <那次撤销的操作号>, "deps": […]}`，不带 `valid`；契约里它进 `filled_gaps`。`overwritten_segment` 的 `field` 是 `existence` 的只有这一种。
 
 **去掉段的端点从哪来。** 待确认的撤回或撤销里带 `valid` 的 `overwritten_segment`，`deps` 写给出这一段起点处状态的那项贡献，以及每个不开口的端点所来自的贡献。记 *w* 为条目的 `op`，*写入者的项* 为第 *w* 次操作在条目字段上生效（applied）的项（`gap` 时是 *w* 的撤销项），*端点外侧* 为紧挨着这一段外面、到下一个任何项区间端点为止的那一截。(1) 端点内侧给出这一段的贡献以这一点为自己区间的端点的，列它。(2) 再按下列顺序取第一个成立的：*范围边上*（只有撤销）：端点外侧在撤销的区间之外 → 撤销里以这一点为端点的项；*写入者自己的端点*：写入者的项都不盖端点外侧 → 不再列；*被切开*：写入者的项盖着端点外侧、却不在那里给出这个字段的状态 → 第 *w* 次操作之后写下、生效（applied）、在这个字段或「存在」上、以这一点为端点的每项贡献。只算截到计算这个条目的位置为止写下的贡献。一个端点别的都不列：别的字段上的贡献、候选与待确认的贡献、*w* 之前写下的贡献，不论它们与条目有哪些日期相同；这里不用「给出挡点的贡献」的定义（§3.5），因为这些条目跟着字段走，不看实体有没有值。
+
+**高影响写入条目的端点从哪来。** 因高影响写入而待确认的事项（上表第一行）里的 `overwritten_segment`，`deps` 除已写的（给出这一段的那项贡献、两端的挡点）之外，端点落在提议的边上时，还写提议的项：端点外侧在提议于这个字段上的项之外 → 其中以这一点为端点的项。这就是上面的 *范围边上*，由提议充当撤销的角色。
 
 `apply`：`pending_items` 加一行（状态未决，事项版本 = 本操作号；成因 `other_writer` 本身就是"成立过"的记录，`apply` 不另记，见 `item.refreshed` 的 `target.other_writer`）；`pending_entries` 登记各条目块的位置；按事项类型设标记：`conflict` → `disputed`（带事项、`unit` 里的字段、区间），`awaiting_confirmation` → `awaiting`（同上），`flagged` → `flagged`。
 
@@ -1618,7 +1621,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 
 - **确认**：这个 slot 从此冻结（`slots` 的 `frozen_by` 记这次删除的 ID），对读写与目录都不存在，它的块都是待删除（§3.3）；关闭的事项由随后的 `item.superseded` 落账；`deletions` 加一行（种类 `slot`，待执行，填 `slot_id`）。这一行不派生 `deletion` 事项：这个 slot 里的一切对调用方都不存在。`max_ids` 与 `deletions` 到墓碑才用。这个 slot 已冻结时 `apply` 停止。
 - **撤回**：`frozen_by` 置空，slot 回到确认之前，`deletions` 置为已撤回，`restored_items` 恢复为未决。宽限期内没有任何东西被物理删除，撤回不需要恢复什么。`frozen_by` 不是这次删除时 `apply` 停止。
-- **墓碑**：清空位置所指的每一个块，记 `removed_by` = 本事件的 `seq`（已被更早的墓碑清空的不动）；删掉这个 slot 的物理表（各版本的基础表、版本表、派生表与索引）与物化状态里属于它的一切：`slots`、`schema_versions`、`migrations`、`catalog`、`counts`、`base_sources`、`block_deps`、`row_origins`、`sources`、`partitions`、`derived_reads`、`pending_items` 与 `pending_entries`（含它里面逐条删除的 `deletion` 事项）、`flags`、`request_keys` 里这个 slot 的操作的那几行（它按（请求键，操作号）存，别的操作在窗口之后复用同一个键的行不动）、它里面逐条删除的 `pending_blocks`、这个 slot 的表在 `erased_stretches` 与 `deletion_versions` 里的行、`external_keys`、`premise_decls`、`premise_edges`、读取记录（`read_log`、`read_log_rows`、`last_read`）与全文索引里属于它的行（表名见 [`02-architecture.md`](02-architecture.md) §8「存储格式 v1」）。留下的是租户级的四样（§5.12）：`deletions` 里这次删除的一行，状态为已执行，到期时刻与确认 `seq` 取自 `confirmed`；`deletions/<k>` 每一项一行，种类按它的 `kind`，状态按列出的，到期时刻与确认 `seq` 取自这一块，另填 `slot_id` 与收尾它的这次删除的 ID（已有这一行的，只改状态、填这两列）；编号下限：表号与规则号各自取原来的下限与 `max_ids` 里的号中较大的那个；这个 `slot_id`，记为用过的。这个 slot 在而 `frozen_by` 不是这次删除时 `apply` 停止。墓碑的这些在一个事务里做完：slot 很大时是一个大事务，持租户写锁的时间、WAL 与这个 slot 的行数成正比，期间这个租户的写入等它；这是现在的代价，分批执行留待以后。
+- **墓碑**：清空位置所指的每一个块，记 `removed_by` = 本事件的 `seq`（已被更早的墓碑清空的不动）；删掉这个 slot 的物理表（各版本的基础表、版本表、派生表与索引）与物化状态里属于它的一切：`slots`、`schema_versions`、`migrations`、`catalog`、`counts`、`table_activity`、`base_sources`、`block_deps`、`row_origins`、`sources`、`partitions`、`derived_reads`、`pending_items` 与 `pending_entries`（含它里面逐条删除的 `deletion` 事项）、`flags`、`request_keys` 里这个 slot 的操作的那几行（它按（请求键，操作号）存，别的操作在窗口之后复用同一个键的行不动）、它里面逐条删除的 `pending_blocks`、这个 slot 的表在 `erased_stretches` 与 `deletion_versions` 里的行、`external_keys`、`premise_decls`、`premise_edges`、读取记录（`read_log`、`read_log_rows`、`last_read`）与全文索引里属于它的行（表名见 [`02-architecture.md`](02-architecture.md) §8「存储格式 v1」）。留下的是租户级的四样（§5.12）：`deletions` 里这次删除的一行，状态为已执行，到期时刻与确认 `seq` 取自 `confirmed`；`deletions/<k>` 每一项一行，种类按它的 `kind`，状态按列出的，到期时刻与确认 `seq` 取自这一块，另填 `slot_id` 与收尾它的这次删除的 ID（已有这一行的，只改状态、填这两列）；编号下限：表号与规则号各自取原来的下限与 `max_ids` 里的号中较大的那个；这个 `slot_id`，记为用过的。这个 slot 在而 `frozen_by` 不是这次删除时 `apply` 停止。墓碑的这些在一个事务里做完：slot 很大时是一个大事务，持租户写锁的时间、WAL 与这个 slot 的行数成正比，期间这个租户的写入等它；这是现在的代价，分批执行留待以后。
 - **这个 slot 不在物化状态里时**，确认不冻结什么、墓碑不删什么，`apply` 不停止，其余照做（删除表的行、编号下限、用过的 `slot_id`）；这与 `slot.removed` 遇到不存在的 slot 就停止不同（§5.4）。有两种情形：重放时被整体删除的 slot 的事件不落账，到它的墓碑时这个 slot 本来就不在（下面）；恢复流程按删除登记补出的确认与墓碑，所属的 slot 在恢复出的日志里根本没有（备份早于它的建立）。
 
 **重放：被整体删除的 slot 不落账。** 任何一次重放（从空存储 `apply`、导入、`verify --replay`、对拍）在落账之前先取得被整体删除的 slot 的集合（§3.2）：存储里是日志里 `target` 带 `upto` 的墓碑的事件头 `slot`；导出文件里是清单的 `slot_deletions`（两种，§8）。
@@ -1681,7 +1684,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 
 | 物化状态 | 由哪些事件的哪些部分重建 |
 |---|---|
-| 主体登记（含 scope、slot 范围、状态） | `tenant.genesis` 的 `user`、`system`；`principal.*`；`tenant.imported` 的 `user` 与停用 |
+| 主体登记（含 scope、slot 范围、状态，以及每个主体最近一次 `principal.scope_changed` 的 `seq`） | `tenant.genesis` 的 `user`、`system`；`principal.*`；`tenant.imported` 的 `user` 与停用 |
 | 当前恢复次数 | 最近一条 `tenant.restored` 或 `tenant.imported` 的 `restore_count`（都没有则为 0） |
 | 当前租户 ID | 最近一条 `tenant.genesis` 或 `tenant.imported` 的 `tenant` |
 | slot、当前版本指针、当前策略 | `schema.compiled` 的 `compiled`；`schema.switched` 的 `target`；`slot.policy_set`；`slot.removed`（删去）；`target.kind` 为 `slot` 的 `deletion.confirmed`（冻结，记进 `frozen_by`）、`deletion.cancelled`（解冻）与整个 slot 的墓碑（删去） |
@@ -1689,6 +1692,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | 编号下限（表号、规则号各一个） | 整个 slot 的墓碑的 `max_ids`（各自取较大的；都没有时没有下限；`deleted_slot_ids`） |
 | schema 版本表、迁移状态、数据目录的结构部分 | `schema.*`；`slot.removed`（删去它的数据目录，schema 版本表保留） |
 | 业务表当前版本、版本表、行数计数 | `write.base` 的 `target`、`fields/*/*`（`applied`）、`existence/*`；`write.base` 的 `span/*/*`、`span/existence/*`；`deletion.confirmed` / `deletion.cancelled` 的 `results/*`、`restated/*`；`schema.switched`（按 `compiled` 转换旧版写入）；`deletion.executed`（清空；版本表上去掉被碰到的行在一段记录时间里的格，见下一行）；`slot.removed`（删去物理表与计数） |
+| 表的最近操作 `table_activity` | 头事件的 `seq`、`at`、`actor`，写在这次操作碰到的表上：它各 `write.base`、`write.derived` 的目标表；`item.resolved` 时被解决事项的表，取自它 `item.created` 的 `target`（没有表的事项类型不记行）；`schema.switched`（`compiled` 里 `from_version` 与 `to_version` 之间新增、删去的表，或定义按 JCS 比较不相同的表（省略的 `physical.since` 按那个版本自己的号读），`rebuilt_tables` 里的表，它 `backfill_rows/*` 与 `backfill/*` 块的表；删表时删去它的行）；逐条删除的 `deletion.confirmed` / `deletion.cancelled` 的 `results/*/target`；被撤回的是整个 slot 的删除（看那项删除的 `deletion.confirmed` 的 `target.kind` 是不是 `slot`）时，`deletion.cancelled` 写这个 slot 的每张表（已不在物化状态里的 slot 不记行）。外部只读表没有行。`deletion.executed` 不动它；`slot.removed` 与整个 slot 的墓碑删去这个 slot 的行 |
 | 抹掉的记录时间段 `erased_stretches` | `deletion.executed`，连同对应 `deletion.confirmed` 的 `positions`、各 `write.base` 的 `target`，以及被列入的 `restated/*` 所在的删除确认或撤回事件的 `results/*/target`（[`03-data-model/03-deletion.md`](03-data-model/03-deletion.md)「删除执行时的版本表」）；`slot.removed` 与整个 slot 的墓碑（删去这个 slot 的表的行） |
 | 删除给出的行版本 `deletion_versions` | `deletion.confirmed` / `deletion.cancelled` 的 `results/*/target`（结果不是 `sources_changed` 的）；`slot.removed` 与整个 slot 的墓碑（删去这个 slot 的表的行） |
 | 来源表（含每项贡献的当前区间、首次创建的登记、佐证端点） | `write.base` 的 `fields/*/*` 与 `existence/*` 的 `status`、`span/*/*`、`span/existence/*`、`sources/*/*`、`valid_sources`、`op_sources`、`target.created`、`revert`（"已被回掉"的登记）；`write.head` 的 `ops/<i>/valid`（判别显式终点）、`ops/<i>/target.by_external_key`（哪些贡献是同步贡献，供同步基线）；`deletion.*` 的 `restated/*`、`recreated/*`；`schema.switched`（按 `compiled` 转换旧版各项，登记常量 `backfill` 补出的贡献） |

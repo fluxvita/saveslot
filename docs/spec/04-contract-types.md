@@ -463,6 +463,14 @@ interface CatalogList extends CommonResult, PageResult {
   }>;
   /** How many slots on this page were given no hints: the hints' total length reached the limit, or the slot has tables left for a later call to work out; not given when all were given. */
   hints_omitted?: number;
+  /** Who the caller is (04-contract section 10 catalog). Always in the result of the list level; MCP's slot_list text does not show it. */
+  caller: {
+    actor: PrincipalId;
+    kind: "user" | "connection";
+    name?: UntrustedText;            // a connection's name; not given for a user session
+    scopes: Scope[];                 // every scope for a user session
+    slots: "all" | SlotId[];
+  };
 }
 
 interface CatalogTables extends CommonResult {
@@ -1429,6 +1437,130 @@ interface LookupNoMatch extends CommonResult {
 
 ---
 
+### 4.11 `activity`
+
+```ts
+/** A position of activity: operation number and restore count. Unsigned, never expires; a restore count that differs from the current one reports handle_expired (restored). */
+interface ActivityPosition {
+  seq: Seq;
+  restore_count: number;
+}
+
+interface ActivityFeedParams extends CommonParams {
+  mode?: "feed";                       // the default
+  slot?: SlotName;                     // only this slot; visible, or frozen by a whole-slot deletion in the caller's range (only that deletion's entries); otherwise not_found (slot)
+  order?: "asc" | "desc";              // default "asc"
+  after?: ActivityPosition | "end";    // asc only; not given = from the start of the log; "end" = from the end at the call's first read
+  before?: ActivityPosition;           // desc only; not given, or beyond the end = older from the end
+  exclude_actor?: PrincipalId | "self"; // leaves out this principal's operations; "self" = the caller; an unknown ID is not an error; a value of neither form is invalid_argument (malformed)
+  include_principals?: boolean;        // user sessions only: whether to list the principal and tenant kinds; default false
+  limit?: number;                      // 1–200, default 50; otherwise invalid_argument (malformed)
+  wait_ms?: number;                    // asc only: 0–30000, default 0; above 0, waits when the read gives no entry and has_more is false (04-contract section 10 activity; surfaces section 14)
+}
+
+type ActivityKind = "write" | "resolve" | "schema_change" | "slot" | "deletion" | "principal" | "tenant";
+
+interface ActivityEntry {
+  seq: Seq;                            // operation number (the head event's seq)
+  at: Instant;                         // the head event's recorded instant
+  slot_id: SlotId | null;              // null for the principal and tenant kinds
+  slot?: SlotName;                     // given while the slot still exists and is not frozen
+  actor: {
+    id: PrincipalId;
+    kind: "user" | "connection" | "system";
+    name?: UntrustedText;              // a connection's current name; not given for a user or system
+  };
+  kind: ActivityKind;
+  event_type: string;                  // the head event's type (09 §4.1)
+  tables: Array<{ table_id: TableId; name?: TableName }>;   // name: given while the table still exists and its slot is not frozen (as `slot`)
+  item_count?: number;                 // given only for the kinds the table below gives a count for
+  item_kinds?: ItemType[];          // the types (from each item's item.created) of the items the operation created, merged a candidate into, or closed (item.created, item.merged, item.resolved, item.superseded), deduplicated; item.refreshed does not count
+}
+
+interface ActivityFeedResult extends CommonResult {
+  mode: "feed";
+  restore_count: number;
+  /** The end of the read that answers (after a wait, of the read after the wake-up; after: "end" is taken once, at the first read). A user session: the seq of the log's last event, as log.end gives it; a connection: its visible end (04-contract section 10 activity), 0 when there is none. */
+  head_seq: Seq;
+  entries: ActivityEntry[];
+  /** The last head event scanned, the position to pass next time (asc as after, desc as before). With nothing scanned: the position read from; asc without after, the end; desc without before, {seq: 0}. A connection that passed an after beyond its visible end gets it back. */
+  next_position: ActivityPosition;
+  /** The scan stopped before the end (desc: before the start of the log), at limit or at the bound of 1,000 head events scanned; a page can be empty with has_more true. */
+  has_more: boolean;
+}
+
+interface ActivityTablesParams extends CommonParams {
+  mode: "tables";
+  slot: SlotName;                      // required; not visible, frozen or deleted reports not_found (slot)
+  after?: ActivityPosition;            // not given = every table some operation has affected; the restore count, and an after beyond the end, as in feed
+}
+
+interface ActivityTablesResult extends CommonResult {
+  mode: "tables";
+  slot: SlotName;
+  slot_id: SlotId;
+  restore_count: number;
+  head_seq: Seq;                       // as in ActivityFeedResult
+  sv: Sv;                              // the slot's current schema version: a change says its structure changed
+  tables: Array<{                      // tables whose last_op is after `after`, in descending order of last_op; linked tables are not listed
+    table_id: TableId;
+    table: TableName;
+    kind: "base" | "derived";
+    last_op: Seq;                      // the latest operation that affected its content or structure, or resolved an item on it
+    last_at: Instant;
+    last_actor: PrincipalId;
+  }>;
+}
+```
+
+How a head event becomes an entry (every head event of 09 §4.1; an event that is not a head event is never an entry on its own). "Readers of the slot" are the credentials that can read the slot (04-contract section 10 `activity`, "Visible range and the end").
+
+| Head event | `kind` | Who sees it | `tables` | `item_count` |
+|---|---|---|---|---|
+| `write.head` | `write` | readers of the slot | the target tables of the `write.base` and `write.derived` events of the operation (none when every field written was unchanged) | the number of ops that went into the event |
+| `item.resolved` | `resolve` | readers of the slot | the resolved item's table (from its `item.created`; none for an item kind with no table), and those of the base writes, derived writes and switch in the same operation | 1 |
+| `schema.draft_submitted`, `schema.switched` | `schema_change` | readers of the slot | the tables of the switch in the same operation (none while the draft awaits confirmation) and of its derived writes | not given |
+| `schema.migration_failed` | `schema_change` | readers of the slot | empty | not given |
+| `slot.policy_set` (`v` ≥ 2), `slot.removed` | `slot` | readers of the slot | empty | not given |
+| `deletion.confirmed`, `deletion.cancelled` of a privacy deletion | `deletion` | readers of the slot | the target tables of its results and the tables of derived writes in the same operation | the number of targets in its results |
+| `deletion.executed` of a privacy deletion | `deletion` | readers of the slot | empty | not given |
+| `deletion.confirmed` of the deletion of a whole slot | `deletion` | readers of the slot, frozen or not, until a deletion of the slot is carried out; after that, user sessions only (04-contract section 10 `activity`, "Deletion") | empty | not given |
+| `deletion.cancelled` of the deletion of a whole slot | `deletion` | the same: readers of the slot until a deletion of it is carried out; after that, user sessions only | the tables whose row in `table_activity` it set: every table of the slot that is not linked | not given |
+| `deletion.executed` of the deletion of a whole slot | `deletion` | user sessions only | empty | not given |
+| `principal.scope_changed` of the connection itself | `principal` | that connection (its latest only); user sessions with `include_principals` | empty | not given |
+| other `principal.*` | `principal` | user sessions only, with `include_principals` | empty | not given |
+| `tenant.genesis`, `tenant.restored`, `tenant.imported` | `tenant` | as above | empty | not given |
+
+Tables are listed once each. Apart from `slot.removed` and the tombstone of a whole slot, which remove a slot's rows, the `tables` of an entry are exactly the tables whose row in `table_activity` the operation sets or removes (architecture §8), so `tables` and `feed` agree on which operation last touched a table. Once the deletion of a whole slot is confirmed, the slot's other entries are returned to no one; they are visible again after it is cancelled (04-contract section 10 `activity`). A head event this table does not list is an entry for no one, and positions move past it as usual.
+
+Example: a connection reads on from where it stopped, leaving out its own operations, and waits up to 25 seconds.
+
+```json
+{ "mode": "feed", "after": { "seq": 120, "restore_count": 0 }, "exclude_actor": "self", "wait_ms": 25000 }
+```
+```json
+{
+  "mode": "feed",
+  "restore_count": 0,
+  "head_seq": 131,
+  "entries": [
+    {
+      "seq": 131,
+      "at": "2026-12-18T09:12:04.512Z",
+      "slot_id": "sl_4KTZ…",
+      "slot": "health",
+      "actor": { "id": "ci_7HQ2…", "kind": "connection", "name": "Agent A" },
+      "kind": "write",
+      "event_type": "write.head",
+      "tables": [{ "table_id": "t1", "name": "runs" }],
+      "item_count": 1
+    }
+  ],
+  "next_position": { "seq": 131, "restore_count": 0 },
+  "has_more": false
+}
+```
+
 ## 5. Write operations
 
 ### 5.1 `write`
@@ -2178,6 +2310,7 @@ interface Connection {
   client?: string;               // the client identifier when via: oauth
   created_at: Instant;
   last_used_at?: Instant;        // not given in the first version (08-open-questions "The last-used moment of a connection")
+  last_activity_at?: Instant;    // the moment it last called activity; not given when it never has (data model "Read records")
   /** Consistent with Actor.state: given when revoked (revoked) or disabled because of an import (disabled); not given when valid. */
   state?: "revoked" | "disabled";
   revoked_at?: Instant;
@@ -2602,8 +2735,8 @@ The accompanying fields of each error code:
 | `unauthenticated` | `missing` / `invalid` / `revoked` / `expired` / `account_disabled` (server mode: the account of the tenant owner is disabled) | — |
 | `artifact_outdated` | — | `current_rev`, `current_rev_token` (section 10) |
 | `insufficient_scope` | — | `required_scope: Scope \| "user_session" \| "all_slots"` (`all_slots`: this operation needs a credential whose scope is all slots, as when a credential limited to some slots creates a slot. Reported only for visible targets and does not reveal anything outside the visible range) |
-| `rate_limited` | `quota` / `busy` (the same tenant already has a reconcile or an import running, or, in server mode, its uses in flight in this process at their bound) / `min_interval` (`artifact.evaluate` with `if_none_match`: the same caller, Artifact and parameters again within 30 seconds) | `retry_after` |
-| `handle_expired` | `expired` / `restored` / `executed` / `derived_changed` (a derived table was refreshed during paging; re-read from the first page) / `deletion_changed` (a deletion was confirmed or cancelled after the first page; re-read from the first page) / `scope_changed` (the caller's visible range changed after the first page: a connection's slot range was widened or narrowed; re-read from the first page) / `format_changed` (the position is of a format before this version: `history`'s `as_of` on a state table gained a key in its positions, and every position gained the caller's range; re-read from the first page, also when the range did not change) / `definition_changed` (reading a linked table, the slot's schema version or the table's definition changed after the fetch: send the same request again, unchanged) | `deletion?: ItemId` (the `dc_` that has already been executed) |
+| `rate_limited` | `quota` / `busy` (the same tenant already has a reconcile or an import running, or, in server mode, its uses in flight in this process at their bound, or the waiting long polls of `activity` at one of their bounds) / `min_interval` (`artifact.evaluate` with `if_none_match`: the same caller, Artifact and parameters again within 30 seconds) | `retry_after` |
+| `handle_expired` | `expired` / `restored` / `executed` / `derived_changed` (a derived table was refreshed during paging; re-read from the first page) / `deletion_changed` (a deletion was confirmed or cancelled after the first page; re-read from the first page) / `scope_changed` (the caller's visible range changed after the first page: a connection's slot range was widened or narrowed; re-read from the first page) / `format_changed` (the position is of a format before this version: `history`'s `as_of` on a state table gained a key in its positions, and every position gained the caller's range; re-read from the first page, also when the range did not change) / `definition_changed` (reading a linked table, the slot's schema version or the table's definition changed after the fetch: send the same request again, unchanged) | `deletion?: ItemId` (the `dc_` that has already been executed); `current?: ActivityPosition` (when a position of `activity` expired as `restored`: the current restore count and the caller's end; for a connection, its visible end) |
 | `not_in_this_version` | `parameter` / `value` / `operation` / `table_written` (a change allowed only on a table never written is used on a table that has been written) / `not_implemented` (a case that the implementation of this version cannot reach yet: the parameter itself is valid, and it is not a parameter reserved for a later version) | `param?`, `value?` (carried when `reason` is `value` and that value is one of the fixed values of the parameter in the contract; a string the caller wrote casually is not carried), `operation?`; `deletions?: ItemId[]` (a write whose version seen is followed by deletion confirmations or cancellations, refused in one of the three cases of [`07-scope-v1.md`](07-scope-v1.md) §3.4: in each of them, every deletion with a confirmation or a cancellation after the version seen whose per-row results list the target, whatever the outcome (`sources_changed` included), by the operation number of its first such event; the case is the error's `kind` and message, not this list. A write that missed only pending or cancelled deletions otherwise is judged against them and gets no such refusal); `kind?: string` (with `reason` `not_implemented`: which case this version cannot reach yet, the values in [`07-scope-v1.md`](07-scope-v1.md) §7, the paragraphs on privacy deletion and on cancelling a deletion); `item?: ItemId` and `items?: ItemId[]` (a deletion refused whole with the error's `kind` `revoke_awaiting_now_effective`: the undecided revokes to decide first, every one of the row in `items` and the first in `item`, see [`07-scope-v1.md`](07-scope-v1.md) section 7) |
 | `unavailable` | `busy` / `restoring` / `importing` / `reconciling` / `starting` / `stopping` / `outdated` / `linked_not_configured` (no provider of linked tables is configured at all, or a registered linked table's provider is no longer configured; not retryable) / `linked_unreachable` (the provider cannot be reached or timed out) / `linked_unsupported` (the provider's interface version does not support the call; not retryable) | `retry_after?` (always with `linked_unreachable`; never with `linked_not_configured` or `linked_unsupported`) |
 | `internal` | `not_applied` (the call certainly changed nothing, 04-contract «Outer errors»; without it, whether it took effect is not known) | `incident: string` (a number for troubleshooting, with no content) |
@@ -2620,6 +2753,7 @@ Which operations return which error codes:
 | `query` | `unknown_table`, `unknown_field`, `handle_expired`; reading a linked table also `too_large` (`linked`), `unavailable` (`linked_*`), `invalid_argument` (`linked_structure_changed`), `invalid_argument` (`linked_target_not_found`) |
 | `sql` | `sql_rejected` (including `unknown_name`: the table does not exist or is not visible), `sql_timeout`, `handle_expired`; reading a linked table also `too_large` (`linked`), `unavailable` (`linked_*`), `invalid_argument` (`linked_structure_changed`), `invalid_argument` (`linked_target_not_found`) |
 | `history` | `unknown_table`, `unknown_field`, `not_found` (including `as_of: {read}` pointing to a read that is not visible), `read_first`, `handle_expired` |
+| `activity` | `not_found` (`slot`), `insufficient_scope` (a connection passing `include_principals`), `invalid_argument` (`mutually_exclusive`; `missing`: `tables` without `slot`; `malformed`: a negative position, `limit` or `wait_ms` out of its range, or an `after` beyond the end for a user session), `handle_expired` (`restored`), `rate_limited` (`busy`: long polls at their bound, surfaces section 14) |
 | `sources` | `not_found` (including `slot`), `handle_expired` |
 | `deletion_preview` | `not_found`, `handle_expired`, `preview_outdated`, `too_large` (`result_budget`) |
 | `pending` | `not_found` (including `slot`), `handle_expired`, `too_large` (`result_budget`) |

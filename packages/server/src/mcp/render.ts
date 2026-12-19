@@ -20,6 +20,7 @@ import {
   FIELD_TYPES as CONTRACT_FIELD_TYPES,
   GRANULARITIES as CONTRACT_GRANULARITIES,
   ITEM_TYPES as CONTRACT_ITEM_TYPES,
+  SCOPES as CONTRACT_SCOPES,
   DELETION_ORIGINS,
   ERROR_REASONS,
   type ErrorCode,
@@ -27,6 +28,7 @@ import {
   HISTORY_MODES,
   ITEM_CREATED_REASONS,
   ITEM_STATUSES,
+  LOOKUP_GROUP_BY,
   type PremiseReason,
   REF_TARGETS,
   ROUNDINGS,
@@ -38,6 +40,7 @@ import {
   SQL_REASONS,
   SUPERSEDED_REASONS,
   TIME_DEPENDENCIES,
+  type TimelineResultCode,
   VALIDATION_DETAIL_CODES,
   VERSION_INTENTS,
   type Warning,
@@ -45,6 +48,7 @@ import {
 } from "@fluxvita/saveslot-contract";
 import { blockCatalog, CHANNELS_PROVIDER, releasedSkill } from "@fluxvita/saveslot-service";
 import { RESULT_KIND, type ResultKind, type ToolName } from "./names.ts";
+import { pageNarrowBy } from "./narrow.ts";
 import { BUDGET, SHORTENED } from "./result-budget.ts";
 import { shownInPart } from "./spec-shown.ts";
 import {
@@ -509,15 +513,16 @@ function pageOf(
   r: R,
   shown: number,
   unit: () => Part[],
-  /** What the request can be narrowed by; by default a date range or fewer fields. */
-  narrow: () => Part[] = () => t`a date range, fewer fields`,
+  /** The kind of result: what its tool can be narrowed by, as a refusal for its size names it. */
+  kind: ResultKind,
   /** How to read the latest first, where the result is not already in that order. */
   latest?: () => Part[],
 ): Line[] {
   const next = str(r["next_cursor"]);
   if (next === undefined && !isObj(r["truncated"])) return [];
+  const narrow = narrowParts(pageNarrowBy(kind, r));
   return [
-    t`Showing ${ofTotal(shown, r["total"])} ${unit()}${cutAt(r)}${next !== undefined ? t`; next page: cursor=${as(next, cursorHandle)}` : []}; or narrow the request (${narrow()})${latest !== undefined ? latestOf(r, latest) : []}`,
+    t`Showing ${ofTotal(shown, r["total"])} ${unit()}${cutAt(r)}${next !== undefined ? t`; next page: cursor=${as(next, cursorHandle)}` : []}${narrow.length > 0 ? t`; or narrow the request (${join(narrow, t`, `)})` : []}${latest !== undefined ? latestOf(r, latest) : []}`,
   ];
 }
 
@@ -970,12 +975,18 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
   }
   if (r["level"] === "table") {
     const out: Line[] = [];
+    let slotShown: string | undefined;
     for (const x of arr(r["tables"])) {
       const tb = obj(x);
       const kind = tableKind(tb);
-      out.push(
-        t`${tableOf(tb["slot"])} · schema v${count(tb["sv"])} · ${untrusted(String(tb["timezone"] ?? ""))}`,
-      );
+      // The slot's line once for its tables in a row: not again before each table of it.
+      const head = JSON.stringify([tb["slot"], tb["sv"], tb["timezone"]]);
+      if (head !== slotShown) {
+        out.push(
+          t`${tableOf(tb["slot"])} · schema v${count(tb["sv"])} · ${untrusted(String(tb["timezone"] ?? ""))}`,
+        );
+        slotShown = head;
+      }
       // A derived table's rule: its ID and version, and the base fields it depends on.
       const rule = obj(tb["rule"]);
       const ruled = isObj(tb["rule"])
@@ -1016,8 +1027,16 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
     // The slot's description after its time zone, inside the boundary (05 §6 `slot_list`).
     const described =
       typeof slot["description"] === "string" ? t` · ${stored(slot["description"])}` : [];
+    // A migration under way (04-contract-types §4.2 `migration`): to which version; a failed
+    // build's item, which says why.
+    const m = obj(slot["migration"]);
+    const migrating = !isObj(slot["migration"])
+      ? []
+      : m["state"] === "failed" && m["item"] !== undefined
+        ? t` · migrating to schema v${count(m["target_sv"])}: it failed; pending_show ${idOf(m["item"])} says why`
+        : t` · migrating to schema v${count(m["target_sv"])}`;
     out.push(
-      t`${tableOf(slot["slot"])} · schema v${count(slot["sv"])} · ${untrusted(String(slot["timezone"] ?? ""))}${described}`,
+      t`${tableOf(slot["slot"])} · schema v${count(slot["sv"])} · ${untrusted(String(slot["timezone"] ?? ""))}${described}${migrating}`,
     );
     const hints = hintsOf(slot["hints"]);
     if (hints.length > 0) out.push(t`  ${hints}`);
@@ -1043,7 +1062,7 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
     );
   // With no credential to go by, the bare fact; on MCP the credential's next step (05 §6).
   if (out.length === 0) out.push(who === undefined ? t`No slots yet.` : noSlotsLine(who));
-  return [...out, ...pageOf(r, tablesIn(r), () => t`tables`), ...remindersOf(r, now)];
+  return [...out, ...pageOf(r, tablesIn(r), () => t`tables`, "catalog"), ...remindersOf(r, now)];
 }
 
 /** The orders of magnitude of a slot's rows (04-contract-types §4.2 `hints.rows_about`). */
@@ -1148,7 +1167,7 @@ function query(r: R, now: Date): Line[] {
       r,
       rows.length,
       () => t`rows`,
-      undefined,
+      "query",
       () => t`pass order with the table's date field and dir desc`,
     ),
     ...remindersOf(r, now),
@@ -1248,16 +1267,7 @@ function sources(r: R, now: Date, who?: RenderFor): Line[] {
       t`${idOf(s["id"])} ${kindOf(s)} · ${tableOf(s["slot"])} · ${timeOf(s["recorded_at"])} · ${actorOf(s["actor"])}${said}`,
     );
   }
-  return [
-    ...out,
-    ...pageOf(
-      r,
-      items.length,
-      () => t`sources`,
-      () => t`a slot, a kind, or a date range`,
-    ),
-    ...remindersOf(r, now),
-  ];
+  return [...out, ...pageOf(r, items.length, () => t`sources`, "sources"), ...remindersOf(r, now)];
 }
 
 /** The marks over the rows a statement read (05 §6 `record_sql`): how many, and where to look. */
@@ -1501,13 +1511,15 @@ function lookup(r: R, now: Date): Line[] | Table {
 /** A version's intent (04-contract-types §5.1 `VersionIntent`). */
 const INTENTS: ReadonlySet<string> = new Set<string>(VERSION_INTENTS);
 
-const RESULT = textsBy<FieldResultCode | "removed">({
+const RESULT = textsBy<FieldResultCode | TimelineResultCode>({
   applied: () => t``,
   candidate: () => t` (candidate, not in effect)`,
   awaiting: () => t` (awaiting confirmation, not in effect)`,
   corroborated: () => t` (unchanged; added as evidence)`,
   noop: () => t` (unchanged)`,
   removed: () => t` (removed by a deletion)`,
+  // No longer a contribution after a deletion's replay (04-contract-types §5.1 `TimelineResultCode`).
+  dropped: () => t` (no longer in effect after a deletion)`,
 });
 const resultOf = (x: unknown): Part[] =>
   said(RESULT, x ?? "applied") ?? t` (${untrusted(String(x))})`;
@@ -1570,13 +1582,20 @@ function history(r: R, now: Date): Line[] {
       ...(r["partially_deleted"] === true
         ? [t`Part of what was recorded then has since been deleted and is left out.`]
         : []),
-      ...pageOf(r, rows.length, () => t`rows`),
+      ...pageOf(r, rows.length, () => t`rows`, "history"),
       ...remindersOf(r, now),
     ];
   }
   const entries = arr(r["entries"]);
   const out: Line[] = [
     t`${targetOf(r["target"])} · current ver=${idOf(r["ver"])} · ${ofTotal(entries.length, r["total"])} changes`,
+    // A stretch of record time an executed deletion erased (04-contract-types `TimelineResult`):
+    // the changes right after it give no before; not "no value then".
+    ...(r["partially_deleted"] === true
+      ? [
+          t`A deletion erased part of this record's history: the changes right after it do not show the value before.`,
+        ]
+      : []),
   ];
   for (const e of entries) {
     const x = obj(e);
@@ -1604,8 +1623,13 @@ function history(r: R, now: Date): Line[] {
         : premises.length === 0
           ? t`premises cleared`
           : t`premises restated`;
+    // Fields dropped since are not in `fields` (04-contract-types `TimelineEntry.dropped_fields`).
+    const dropped =
+      x["dropped_fields"] === true
+        ? t`; also wrote fields dropped since (history_as_of at ${op(x["seq"])} shows them)`
+        : [];
     out.push(
-      t`${op(x["seq"])} ${inZone(x["recorded_at"], r["timezone"])} ${intentOf(x)}${period}  ${actorOf(x["actor"])}  ${fields.length > 0 ? join(fields, t`; `) : none}`,
+      t`${op(x["seq"])} ${inZone(x["recorded_at"], r["timezone"])} ${intentOf(x)}${period}  ${actorOf(x["actor"])}  ${fields.length > 0 ? join(fields, t`; `) : none}${dropped}`,
     );
     out.push(...timelinePremiseLines(premises ?? []));
   }
@@ -1622,7 +1646,11 @@ function history(r: R, now: Date): Line[] {
       )}`,
     );
   }
-  return [...out, ...pageOf(r, entries.length, () => t`changes`), ...remindersOf(r, now)];
+  return [
+    ...out,
+    ...pageOf(r, entries.length, () => t`changes`, "history"),
+    ...remindersOf(r, now),
+  ];
 }
 
 /**
@@ -1700,7 +1728,7 @@ function changesOf(r: R, now: Date): Line[] {
       t`${op(x["seq"])} ${inZone(x["recorded_at"], r["timezone"])} ${codeIn(x["intent"], INTENTS)}  ${actorOf(x["actor"])}  ${idOf(target["row"] ?? target["entity"])}  ${join(fields, t`; `)}${deleted ? t` · partly deleted: what is not shown came from content deleted since` : []}`,
     );
   }
-  return [...out, ...pageOf(r, list.length, () => t`changes`), ...remindersOf(r, now)];
+  return [...out, ...pageOf(r, list.length, () => t`changes`, "history"), ...remindersOf(r, now)];
 }
 
 // --- pending ------------------------------------------------------------------------------------
@@ -2241,7 +2269,7 @@ function pending(r: R, now: Date): Line[] {
       t`${idOf(x["id"])} ${codeIn(x["type"], ITEM_TYPES)} · ${itemWhere(x)}${itemReason(x)}${status} · opened ${openFor(x["opened_at"], now)} ago${x["overdue"] === true ? t` · overdue, not yet deleted; will be retried` : []}${decide}`,
     );
   }
-  return [...out, ...pageOf(r, items.length, () => t`items`), ...remindersOf(r, now)];
+  return [...out, ...pageOf(r, items.length, () => t`items`, "pending"), ...remindersOf(r, now)];
 }
 
 // --- write and resolve ---------------------------------------------------------------------------
@@ -4183,26 +4211,55 @@ const NARROW: ReadonlyMap<string, () => Part[]> = new Map([
   ["sources", () => t`preview fewer sources at a time (sources)`],
   ["block_type", () => t`one kind of block at a time (block_type)`],
   ["evaluate", () => t`read it without the evaluation, or add conditions in its queries`],
+  ["kind", () => t`one kind of source at a time (kind)`],
+  ["from", () => t`a shorter date range (from, to)`],
+  ["since", () => t`a shorter span of operations (since, until)`],
 ]);
+
+/**
+ * How to ask for less, each in words; `to` is said with `from`, `until` with `since`. Unknown names
+ * inside the boundary.
+ */
+function narrowParts(names: readonly unknown[]): Part[][] {
+  return names
+    .filter(
+      (n) => !(n === "to" && names.includes("from")) && !(n === "until" && names.includes("since")),
+    )
+    .map((n) => said(NARROW, n) ?? [untrusted(String(n))]);
+}
 
 /**
  * Where in the request a detail is (a JSON pointer's segments, `tables/0/fields/2/unit`): its
  * numbers and names as they are, any other segment (a key the caller wrote) inside the boundary.
  */
 function pathOf(x: unknown): Part[] {
-  return join(
-    String(x ?? "")
+  const path = String(x ?? "");
+  // An Artifact's paths are JSON pointers (`/spec_version`): the leading slash is no segment.
+  const rooted = path.startsWith("/");
+  const segments = join(
+    (rooted ? path.slice(1) : path)
       .split("/")
       .map((seg) => (/^(0|[1-9][0-9]{0,8})$/.test(seg) ? [num(Number(seg))] : [as(seg, name)])),
     t`/`,
   );
+  return rooted ? [...t`/`, ...segments] : segments;
 }
 
-/** Allowed values that are the service's own codes: field types, a rule's time dependencies. */
+/**
+ * Allowed values that are the service's own codes (04-contract-types §9 `allowed_values`): field
+ * types, a rule's time dependencies, an item's decisions, the kinds of source, the ways a lookup
+ * groups. An enum field's values are the user's, inside the boundary unless they are one of these.
+ */
 const ALLOWED_CODES: ReadonlySet<string> = new Set<string>([
   ...CONTRACT_FIELD_TYPES,
   ...TIME_DEPENDENCIES,
+  ...CONTRACT_DECISIONS,
+  ...SOURCE_KINDS,
+  ...LOOKUP_GROUP_BY,
 ]);
+
+/** The scopes a connection can have (04-contract-types `Scope`): the service's own codes. */
+const SCOPE_CODES: ReadonlySet<string> = new Set<string>(CONTRACT_SCOPES);
 
 /** Allowed values as given: the service's own codes as they are, anything else inside the boundary. */
 const allowedOf = (xs: readonly unknown[]): Part[] =>
@@ -4565,16 +4622,11 @@ function errorLines(error: R, now: Date): Line[] {
       t`This needs a connection whose range is every slot; this connection reaches only some of them.`,
     );
   } else if (error["required_scope"] !== undefined) {
-    lines.push(t`Needs: ${untrusted(String(error["required_scope"]))}`);
+    lines.push(t`Needs: ${codeIn(error["required_scope"], SCOPE_CODES)}`);
   }
   const narrow = arr(error["narrow_by"]);
   if (narrow.length > 0) {
-    lines.push(
-      t`To read less: ${join(
-        narrow.map((n) => said(NARROW, n) ?? [untrusted(String(n))]),
-        t`; or `,
-      )}.`,
-    );
+    lines.push(t`To read less: ${join(narrowParts(narrow), t`; or `)}.`);
   }
   if (error["incident"] !== undefined) {
     lines.push(t`Incident ${untrusted(String(error["incident"]))}`);
@@ -4626,6 +4678,13 @@ function ownNext(error: R): Part[] | undefined {
     return inPersonNext(error["in_person"]);
   // A schema document refused: how one is written is the built-in guide, read on demand (05 §9).
   if (c === "validation_failed" && reason === "schema") {
+    // A new slot named as one there already (`duplicate_name` at `slot`): another name, or its
+    // tables added to that slot.
+    const taken = arr(error["details"]).some(
+      (d) => obj(d)["code"] === "duplicate_name" && obj(d)["path"] === "slot",
+    );
+    if (taken)
+      return t`A slot of that name is there already: pick another name, or add the tables to that slot with slot_change (its document: slot_definition).`;
     return t`Correct the values named (how a document is written: skill_read slot-document), and send it again.`;
   }
   // An internal error of a call that certainly changed nothing (05 §7, `internal`): nothing to read
@@ -4647,7 +4706,9 @@ function ownNext(error: R): Part[] | undefined {
     }
   }
   if (c === "sql_rejected" && error["use"] === "history") {
-    return t`record_sql reads the record as it is now (at a business time with at); for what was recorded before, use history_as_of.`;
+    // `at` is the evaluation's moment, not a business time (04-contract §4): a business
+    // time is FOR VALID_TIME AS OF (05 §9 `record_sql`).
+    return t`record_sql reads the record as it is now; a state table at a business time is read with FOR VALID_TIME AS OF …; for what was recorded before, use history_as_of.`;
   }
   // An official skill, or a file of one, that is not there (05 §7 `not_found`): the list has them.
   if (c === "not_found" && (reason === "skill" || reason === "skill_file")) {

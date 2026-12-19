@@ -410,7 +410,11 @@ export const TEXTS = {
   changeAwaits: s("awaits confirmation"),
   rowsAffected: s("rows affected:"),
   derived: s("derived, read-only"),
+  /** A linked table: read from its provider, not written here (05 §6 `slot_list`). */
+  linked: s("linked, read-only"),
   migrating: s("migrating"),
+  migratingTo: s("migrating to schema v"),
+  migrationFailed: s("its migration failed; saveslot pending show"),
   hintsCommon: s("common:"),
   hintsLatest: s("latest:"),
   /** `rows_about`, one of its fixed values (04-contract-types §4.2). */
@@ -428,6 +432,19 @@ export const TEXTS = {
   eventBy: s("base · event, by"),
   stateBy: s("base · state, by"),
   noTime: s("base · without time"),
+  linkedEventBy: s("linked · event, by"),
+  linkedStateBy: s("linked · state, by"),
+  linkedNoTime: s("linked · without time"),
+  entityKey: s("entity key:"),
+  tableSourceKey: s("source key:"),
+  duplicateKeys: s("duplicate keys declared:"),
+  fieldGroup: s("field group (one conflict unit):"),
+  oneOf: s("one of"),
+  refersTo: s("refers to"),
+  fromProvider: s("from its provider"),
+  providerRows: (n: number) => s(`about ${n} rows`),
+  providerUnavailable: s("from its provider; its rows and time span cannot be told now"),
+  asItSaysNow: s("(as it says now)"),
   decimals: s(" decimal places"),
   required: s("required"),
   aliases: s("aliases:"),
@@ -545,10 +562,10 @@ export const TEXTS = {
   itemVersionNow: s("the item's version now:"),
   resolveArgs: s("give the item and the decision: saveslot pending resolve <pi_…> <decision>"),
   decisionNotYet: s(
-    "that decision is not in this version: confirm and reject (a change awaiting confirmation), keep_effective, take_candidate and take_previous (a conflict), keep and revoke (a flagged record); a deletion is cancelled with saveslot deletion cancel",
+    "that decision is not in this version: confirm and reject (a change awaiting confirmation, a schema change), keep_effective, take_candidate and take_previous (a conflict), keep and revoke (a flagged record); a deletion is cancelled with saveslot deletion cancel",
   ),
   itemTypeNotYet: s(
-    "this kind of item is not resolved by pending resolve in this version (a schema change comes later; a deletion is cancelled with saveslot deletion cancel)",
+    "this kind of item is not resolved by pending resolve in this version (a deletion is cancelled with saveslot deletion cancel)",
   ),
   /** A decision this version takes, given for an item of another kind: the ones that fit it. */
   decisionNotFor: (kind: string, decisions: readonly string[]) =>

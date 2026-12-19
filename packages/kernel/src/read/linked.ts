@@ -38,12 +38,11 @@ import { limitOf } from "./page.ts";
 import {
   bizPoint,
   bool,
-  CONTROL,
   type Condition,
   condition,
   fieldNamed,
-  MAX_TASK_CHARS,
   QUERY_KEYS,
+  taskOf,
 } from "./params.ts";
 import type { QueryInput, QueryOutput } from "./query-io.ts";
 import { cmpKeys, type KeySpec, keyType, keyValue } from "./rows.ts";
@@ -346,19 +345,7 @@ export async function queryLinked(
   for (const k of Object.keys(params)) if (!QUERY_KEYS.has(k)) throw invalid("malformed", k);
   const warnings: ReadWarning[] = [...(asked.warnings ?? [])];
 
-  let task = input.task;
-  if (has(params, "task")) {
-    const v = get(params, "task");
-    if (
-      typeof v !== "string" ||
-      v === "" ||
-      !v.isWellFormed() ||
-      [...v].length > MAX_TASK_CHARS ||
-      CONTROL.test(v)
-    )
-      throw invalid("malformed", "task");
-    task = v;
-  }
+  const task = taskOf(params, input.task);
   if (has(params, "detail")) {
     const d = get(params, "detail");
     if (d === "detailed") throw detailedNotInThisVersion();
