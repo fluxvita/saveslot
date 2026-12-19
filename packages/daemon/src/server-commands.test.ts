@@ -19,6 +19,7 @@ import {
 } from "@fluxvita/saveslot-service";
 import { type ControlDatabase, openControlDatabase } from "@fluxvita/saveslot-store-postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { AS_CONTROL_FORMAT_1 } from "../../service/src/control-format.fixture.ts";
 import { TEST_KEY } from "../../service/src/external-assertion.fixture.ts";
 import { cellFromEnv } from "../../store-postgres/src/testing/server.fixture.ts";
 import { testPostgres } from "../../store-postgres/src/testing/test-postgres.fixture.ts";
@@ -304,12 +305,7 @@ describe("saveslot server init: a control database of an older format (06-cli §
   const formatOf = async (store: TenantStore) =>
     (await store.read((tx) => tx.query("SELECT value FROM control_meta WHERE key = 'format'")))
       .rows[0]?.["value"];
-  const asFormat1 = (store: TenantStore) =>
-    store.write((tx) =>
-      tx.exec(
-        "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; DROP INDEX anchor_deletions_due; DROP TABLE anchor_artifact_deletions; DROP TABLE anchor_artifacts; DROP TABLE anchor_principals; UPDATE control_meta SET value = '1' WHERE key = 'format'",
-      ),
-    );
+  const asFormat1 = (store: TenantStore) => store.write((tx) => tx.exec(AS_CONTROL_FORMAT_1));
 
   it(
     "with no server running: upgraded, and said so; run again, nothing more",
@@ -321,9 +317,9 @@ describe("saveslot server init: a control database of an older format (06-cli §
       const r = await server(["init"], { env: env(keyFile), openControl: db.open });
       expect(r).toMatchObject({ code: 0, err: "" });
       expect(r.out).toContain(
-        "Upgraded the control database's control plane tables from format 1 to 5",
+        "Upgraded the control database's control plane tables from format 1 to 6",
       );
-      expect(await formatOf(db.store)).toBe("5");
+      expect(await formatOf(db.store)).toBe("6");
       const again = await server(["init"], { env: env(keyFile), openControl: db.open });
       expect(again.code).toBe(0);
       expect(again.out).not.toContain("Upgraded");
@@ -357,7 +353,7 @@ describe("saveslot server init: a control database of an older format (06-cli §
           tx.query("SELECT pg_advisory_unlock($1)", [SERVER_LOCK.toString()]),
         );
         expect((await server(["init"], { env: env(keyFile), openControl: db.open })).code).toBe(0);
-        expect(await formatOf(db.store)).toBe("5");
+        expect(await formatOf(db.store)).toBe("6");
         // Of this format, a running server does not stop init.
         await holder.write((tx) =>
           tx.query("SELECT pg_try_advisory_lock($1)", [SERVER_LOCK.toString()]),

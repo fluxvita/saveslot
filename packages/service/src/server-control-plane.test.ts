@@ -21,6 +21,7 @@ import {
   testBackend,
 } from "../../test-backend/src/index.fixture.ts";
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
+import { AS_CONTROL_FORMAT_1, AS_CONTROL_FORMAT_3 } from "./control-format.fixture.ts";
 import {
   type ControlUpgradeEvent,
   TableFormatError,
@@ -150,11 +151,7 @@ describe("initControlPlane", () => {
 
 /** Turns a control database of this version back into format 1, as 0.1.0 made it. */
 async function asFormat1(db: TenantStore): Promise<void> {
-  await db.write((tx) =>
-    tx.exec(
-      "ALTER TABLE tenants DROP COLUMN import_holder; DROP INDEX credentials_grant; DELETE FROM control_meta WHERE key = 'server_generation'; DROP INDEX anchor_deletions_due; DROP TABLE anchor_artifact_deletions; DROP TABLE anchor_artifacts; DROP TABLE anchor_principals; UPDATE control_meta SET value = '1' WHERE key = 'format'",
-    ),
-  );
+  await db.write((tx) => tx.exec(AS_CONTROL_FORMAT_1));
 }
 
 const formatIn = async (db: TenantStore): Promise<string | undefined> =>
@@ -195,11 +192,7 @@ describe("the server generation", () => {
     async () => {
       const { db } = await database();
       await initControlPlane(db);
-      await db.write((tx) =>
-        tx.exec(
-          "DELETE FROM control_meta WHERE key = 'server_generation'; DROP INDEX anchor_deletions_due; DROP TABLE anchor_artifact_deletions; DROP TABLE anchor_artifacts; DROP TABLE anchor_principals; UPDATE control_meta SET value = '3' WHERE key = 'format'",
-        ),
-      );
+      await db.write((tx) => tx.exec(AS_CONTROL_FORMAT_3));
       const told: ControlUpgradeEvent[] = [];
       await upgradeTables(db, [CONTROL_TABLES], { onEvent: (e) => told.push(e) });
       expect(told).toContainEqual({
@@ -235,12 +228,13 @@ describe("the control database's upgrade (02-architecture §8 «The control data
       await upgradeTables(db, [CONTROL_TABLES], { onEvent: (e) => told.push(e) });
       const cp = await initControlPlane(db);
       expect(told).toEqual([
-        { event: "control_upgrading", tables: "control", from: 1, to: 5 },
+        { event: "control_upgrading", tables: "control", from: 1, to: 6 },
         { event: "control_upgrade_step", tables: "control", step: "1->2" },
         { event: "control_upgrade_step", tables: "control", step: "2->3" },
         { event: "control_upgrade_step", tables: "control", step: "3->4" },
         { event: "control_upgrade_step", tables: "control", step: "4->5" },
-        { event: "control_upgraded", tables: "control", from: 1, to: 5 },
+        { event: "control_upgrade_step", tables: "control", step: "5->6" },
+        { event: "control_upgraded", tables: "control", from: 1, to: 6 },
       ]);
       expect(await formatIn(db)).toBe(String(CONTROL_FORMAT));
       expect(await hasHolder(db)).toBe(true);
@@ -1042,11 +1036,7 @@ describe("the control database's format 4: the due-time index", () => {
       const { db } = await database();
       const cp = await initControlPlane(db);
       await cp.anchors.putDeletion(TENANT, deletionEntry(1));
-      await db.write((tx) =>
-        tx.exec(
-          "DELETE FROM control_meta WHERE key = 'server_generation'; DROP INDEX anchor_deletions_due; DROP TABLE anchor_artifact_deletions; DROP TABLE anchor_artifacts; DROP TABLE anchor_principals; UPDATE control_meta SET value = '3' WHERE key = 'format'",
-        ),
-      );
+      await db.write((tx) => tx.exec(AS_CONTROL_FORMAT_3));
       const told: ControlUpgradeEvent[] = [];
       await upgradeTables(db, [CONTROL_TABLES], { onEvent: (e) => told.push(e) });
       expect(told).toContainEqual({
