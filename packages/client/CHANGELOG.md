@@ -1,5 +1,13 @@
 # @fluxvita/saveslot-client
 
+## 0.5.1
+
+### Patch Changes
+
+- Updated dependencies [8c290d6]
+- Updated dependencies [6084440]
+  - @fluxvita/saveslot-contract@0.5.1
+
 ## 0.5.0
 
 ### Minor Changes

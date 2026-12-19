@@ -1,5 +1,36 @@
 # @fluxvita/saveslot
 
+## 0.5.1
+
+### Patch Changes
+
+- d3a8d55: In local mode, an anchor file (`control/anchor.json`) of a format newer than this version reads is now refused as written by a newer saveslot, not as damaged: `saveslot start` reports `anchor_too_new` with exit code 5 and says to upgrade, nothing is changed, and `saveslot doctor` says the same and not to repair or delete the file, which holds the deletion register. A file that does not parse, or whose format is missing or not a positive whole number, is still reported as damaged.
+- f11192c: In local mode, a flush of the read records whose `COMMIT` went through but was answered with an error no longer holds up every later write. Its reads were put back into the buffer though already written, so the next flush failed on their IDs, and so did every write after it, until the service restarted. A flush now skips, by its ID, a read already written, so each read is recorded once.
+- 7e001a9: Deleting a high-impact write awaiting confirmation now takes its dates out of its item's entries too. The stretches the write would overwrite named who gave them, but not the write itself where they ended on its edge, so once the deletion was carried out the item still showed the deleted write's start and end. The entries now name the write's items there, and a deletion works the same out for entries written by earlier releases.
+- 8c290d6: Carrying out a deletion no longer leaves the deleted write's dates in an awaiting item's impact. Where a revoke or an undo would remove another principal's values, the item lists the stretches it would take away; a stretch cut by another write ended or started at that write's dates, and only the stretch's own writer was recorded as its source. Deleting the cutting write left those dates readable in the item's entries and in exports, though the item's details and the rows were clean.
+  
+  The same held for an awaiting undo's range (`scope_valid`) where a later write stopped its write-back.
+  
+  These entries and ranges now record every contribution their ends come from. A deletion also lists those written by earlier versions (0.4.0 to 0.5.0) when it takes away or restates the contribution one of their ends came from, worked out from the log by the same rule, not from dates that match: an end comes from the range's edge, from the writer's own item, or from a later write in effect on the same field that cuts it, and an undo's range from the later writes that keep part of it out. A write on another field, an earlier write or a candidate that merely ends on the same date is not a source, so deleting it no longer clears such an entry. An undo's gaps are now listed as one stretch where adjacent pieces are, as its values are; an item's `impact.filled_gaps` now name their `field`, one per field and stretch, and the agent's and the command line's item views name the field on each gap line.
+  
+  Deletions already carried out are not undone: dates they left in these entries stay in the log.
+  
+  After the upgrade, an open revoke or undo awaiting confirmation may be refreshed once, the next time it is judged again (a write to its row): its entries now name more sources, and an undo's gaps are merged. Every open revoke of another principal's values is refreshed this way, since its entries now name the revoke at its range's ends; an undo whose stretches nothing cut is not. A confirmation obtained before that refresh, the confirmation page included, is answered with `confirmation_mismatch`: look at the item again and confirm it.
+- 6084440: `saveslot verify` and `log.verify` now report the blocks that deletions carried out before 0.5.0 left in awaiting items' entries: a value or a date the deletion should have cleared, still readable and exported. They are listed by position and item, never by content, in two kinds:
+  - **to clear**: the original the entry copied was cleared. The deletion that cleared it is named. This release cannot tell the entries that will not be clearable, so the count is an upper bound on what a later release clears.
+  - **inconsistent**: the log cannot tell. Reported only, never cleared.
+  
+  They are not problems: `verify`'s exit code does not change. In local mode `saveslot doctor` reminds you of how many there are. The service works the count out in the background after it starts and after due deletions run, and skips this check until it is done. In server mode, `log.verify` gives the list per tenant.
+  
+  Nothing is cleared in this release. Exports made before a deletion was carried out still hold what it deleted; discard them.
+- 8feea43: When the local service fails to start, the record of why (`run/last-failure.json`, which `saveslot status` and `saveslot doctor` read) is now written before the service stops and releases the home. Before, a service that stopped right after a failed start could release the home first, so the record could be missing.
+- Updated dependencies [d3a8d55]
+- Updated dependencies [8c290d6]
+- Updated dependencies [6084440]
+- Updated dependencies [8feea43]
+  - @fluxvita/saveslot-daemon@0.5.1
+  - @fluxvita/saveslot-cli@0.5.1
+
 ## 0.5.0
 
 ### Minor Changes
