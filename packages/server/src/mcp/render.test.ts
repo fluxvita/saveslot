@@ -1715,7 +1715,11 @@ describe("a stretch of record time an executed deletion erased (05 §6 `changes`
       entry(44, { "*": { before: true } }),
     ]);
     expect(x).toContain("the records after this were deleted and cannot be read");
-    expect(x).toMatch(/the deleted stretch ends here; amount .*150/);
+    // The end entry: its other fields as any change marked partly deleted (05 §6 `changes`).
+    const end = x.split("\n").find((l) => l.startsWith("#57 "));
+    expect(end).toMatch(
+      /^#57 .* {2}the deleted stretch ends here; amount not shown → .*150.* · partly deleted: what is not shown came from content deleted since$/,
+    );
     expect(x).not.toMatch(/\brevoked\b|\brestored\b/);
   });
 
