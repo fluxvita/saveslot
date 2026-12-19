@@ -93,6 +93,7 @@ const ALLOWED_CODES: ReadonlySet<string> = new Set<string>([
 // The reasons the exit code goes by, checked against the contract's table at compile time.
 const BUSY: ErrorReason<"rate_limited"> = "busy";
 const CANDIDATE_REQUIRED: ErrorReason<"invalid_argument"> = "candidate_required";
+const SCHEMA: ErrorReason<"validation_failed"> = "schema";
 
 /** The exit code of a contract error: §6.2; `rate_limited` with reason `busy` is 7. */
 export function exitOf(errorCode: string, reason: unknown): number {
@@ -300,7 +301,7 @@ export function describeError(
         )}`,
       );
     }
-    const hint = o.nextStep === false ? undefined : TEXTS.nextStep.get(e.code as ErrorCode);
+    const hint = o.nextStep === false ? undefined : nextStepOf(e, reason);
     if (hint !== undefined) lines.push(t`  ${words(hint)}`);
     return { lines, exit: exitOf(e.code, reason) };
   }
@@ -327,6 +328,24 @@ export function describeError(
     return { lines: [t`error: ${untrusted(e.message)}`], exit: 2 };
   }
   return { lines: [[words(TEXTS.internal)]], exit: 1 };
+}
+
+/** The next step of a contract error (06 §6.3): by its code, a schema document's by what it says. */
+function nextStepOf(e: ContractCallError, reason: unknown) {
+  if (e.code === "validation_failed" && reason === SCHEMA) {
+    const details = Object.hasOwn(e.body, "details") ? e.body["details"] : undefined;
+    const taken =
+      Array.isArray(details) &&
+      details.some(
+        (d) =>
+          typeof d === "object" &&
+          d !== null &&
+          (d as { code?: unknown }).code === "duplicate_name" &&
+          (d as { path?: unknown }).path === "slot",
+      );
+    return taken ? TEXTS.slotNameTaken : TEXTS.schemaRefused;
+  }
+  return TEXTS.nextStep.get(e.code as ErrorCode);
 }
 
 /** Whether an error's details point at `path` in the document. */

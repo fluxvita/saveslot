@@ -151,10 +151,6 @@ const GAPS: Readonly<Record<string, readonly string[]>> = {
   ],
   // The command line leaves out the kind of item resolved (#1142).
   resolve: ["mcp only: state conflict"],
-  // The command line's refusals leave out the next step that MCP's name (#1145).
-  "error error_link_refused": ["mcp only: next skill_read"],
-  "error error_schema_bounds": ["mcp only: next skill_read"],
-  "error error_unknown_field": ["mcp only: next slot_describe"],
 };
 
 const sample = (k: string) => structuredClone(SAMPLES[k]) as (typeof SAMPLES)[string];

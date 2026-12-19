@@ -238,12 +238,23 @@ export const TEXTS = {
   optionTwice: s("an option that takes one value was given twice"),
   untrustedTagsInvalid: s("--untrusted-tags takes auto, always or never"),
 
+  /**
+   * A schema document refused (`validation_failed`, reason `schema`): how one is written, as MCP
+   * points to it (05 §7); a slot named as one there already, another name or that slot's change.
+   */
+  schemaRefused: s(
+    "Correct the values named (how a document is written: saveslot skill read slot-document), and send it again.",
+  ),
+  slotNameTaken: s(
+    "A slot of that name is there already: pick another name, or add the tables to that slot with saveslot slot change (its document: saveslot slot definition).",
+  ),
   /** The next step after a contract error, by code (06 §6.3); none for the codes not listed. */
   nextStep: new Map<ErrorCode, Static>([
     ["unauthenticated", s("Check SAVESLOT_TOKEN, or unset it to run as the user session.")],
     ["insufficient_scope", s("This connection instance has no scope for that.")],
     ["unavailable", s("Try again shortly; see saveslot status.")],
     ["unknown_table", s("See the tables with saveslot slot list.")],
+    ["unknown_field", s("See the fields with saveslot slot describe.")],
     ["internal", s("The service log is in run/saveslot.log under the home.")],
   ]),
   /** Before the path of the directory or file a `permissions` refusal is about. */

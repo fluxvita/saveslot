@@ -124,7 +124,36 @@ describe("an error's text (06 §6.3)", () => {
       name: "价钱",
       nearest: ["amount", "fee"],
     });
-    expect(text(e).split("\n")).toEqual(['error unknown_field: 「unknown field "价钱"」']);
+    expect(text(e).split("\n")).toEqual([
+      'error unknown_field: 「unknown field "价钱"」',
+      `  ${TEXTS.nextStep.get("unknown_field")}`,
+    ]);
+  });
+
+  it("a schema document refused: how one is written; a slot's name taken, another name or that slot's change", () => {
+    const refused = (details: unknown[]) =>
+      new ContractCallError(422, {
+        code: "validation_failed",
+        reason: "schema",
+        message: "the document does not compile",
+        details,
+      });
+    const bounds = text(refused([{ path: "tables/0/fields", code: "out_of_bounds", min: "1" }]));
+    expect(bounds.split("\n").at(-1)).toBe(`  ${TEXTS.schemaRefused}`);
+    expect(bounds).toContain("saveslot skill read slot-document");
+    const taken = text(refused([{ path: "slot", code: "duplicate_name" }]));
+    expect(taken.split("\n").at(-1)).toBe(`  ${TEXTS.slotNameTaken}`);
+    expect(taken).not.toContain(TEXTS.schemaRefused);
+    // A write's validation is not a document's: no document guide.
+    const write = text(
+      new ContractCallError(422, {
+        code: "validation_failed",
+        reason: "write",
+        message: "a value is not taken",
+        details: [{ op: 0, field: "note", code: "type_mismatch" }],
+      }),
+    );
+    expect(write).not.toContain("slot-document");
   });
 
   it("a bound passed is said; as many slots as the tenant may have, with no way yet to make room", () => {
