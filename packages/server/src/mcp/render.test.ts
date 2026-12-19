@@ -2818,6 +2818,59 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
   });
 });
 
+describe("display names (07 «Display names»; 05 §6 slot_describe, §7 label_invalid)", () => {
+  const B = "<untrusted-data-[0-9a-f]{16}>";
+  it("slot_describe: each table's and field's, every language, inside the boundary", () => {
+    const s = sample("catalog_table");
+    const tables = (s.result["tables"] as R[]).map((tb, i) =>
+      i === 0
+        ? {
+            ...tb,
+            label: { "zh-CN": "支出", en: "Expenses" },
+            fields: (tb["fields"] as R[]).map((f, j) =>
+              j === 0 ? { ...f, label: { en: "Day" } } : f,
+            ),
+          }
+        : tb,
+    );
+    const x = renderResult(s.tool, { ...s.result, tables });
+    expect(x).toMatch(
+      // One boundary for all of an object's languages.
+      new RegExp(` · label: ${B}zh-CN 支出, en Expenses</untrusted-data-`),
+    );
+    expect(x).toMatch(new RegExp(` · label: ${B}en Day</untrusted-data-`));
+    // Without one, no label part.
+    expect(renderResult(s.tool, s.result)).not.toContain(" · label: ");
+  });
+
+  it("slot_list: none, even where the catalog gives one", () => {
+    const s = sample("catalog_list");
+    const slots = (s.result["slots"] as R[]).map((sl) => ({
+      ...sl,
+      tables: (sl["tables"] as R[]).map((tb) => ({ ...tb, label: { en: "LABEL-IN-LIST" } })),
+    }));
+    expect(renderResult(s.tool, { ...s.result, slots })).not.toContain("LABEL-IN-LIST");
+  });
+
+  it.each([
+    ["count", "too many languages in one label (at most 4)"],
+    ["tag", "the language tag is not of the form language, script, region"],
+    ["tag_repeat", "the language tag repeats one before it in the same label, its case aside"],
+    ["length", "the display name is too long (at most 40 characters, counted after NFC)"],
+    ["empty", "the label, or its display name, is empty"],
+    ["control", "the display name holds a line break or a control character"],
+    ["surrounding_space", "the display name starts or ends with white space"],
+    ["repeat", "for a reader of that language"],
+  ])("label_invalid %s: the rule in our words, not the name", (reason, words) => {
+    const x = renderError({
+      code: "validation_failed",
+      reason: "schema",
+      details: [{ path: "tables/0/label/en", code: "label_invalid", reason }],
+    });
+    expect(x).toContain(words);
+  });
+});
+
 describe("record_sql over linked tables: a sentence a table after the rows (05 §6)", () => {
   const sq = TAKEN["sql"] as Sample;
   const linked = [
@@ -3541,6 +3594,7 @@ describe("each UntrustedText field is drawn by the tool that untrusted-fields.ts
     "CatalogList.common": { result: of("catalog_list"), at: ["slots", 0, "hints", "common", 0] },
     "CatalogTables.description": { result: of("catalog_table"), at: ["tables", 0, "description"] },
     "CatalogTables.aliases": { result: of("catalog_table"), at: ["tables", 0, "aliases", 0] },
+    "CatalogTables.label": { result: of("catalog_table"), at: ["tables", 0, "label", "en"] },
     "SourceRef.text": {
       result: of("history"),
       at: ["entries", 0, "fields", "amount", "sources", "value", 0, "text"],

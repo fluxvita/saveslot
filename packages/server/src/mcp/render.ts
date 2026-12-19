@@ -846,6 +846,20 @@ const tablesIn = (r: R) =>
 const ROUNDING: ReadonlySet<string> = new Set<string>(ROUNDINGS);
 const REF_TARGET: ReadonlySet<string> = new Set<string>(REF_TARGETS);
 
+/**
+ * A table's or field's display names (07 «Display names»; 05 §6 `slot_describe`): every language
+ * given, `tag name` each, all of them inside one boundary (one pair of tags an object, not one a
+ * language: a table of 200 fields stays within the result budget). None: nothing. slot_list does
+ * not show them.
+ */
+function labelOf(v: unknown): Line {
+  if (!isObj(v)) return [];
+  const entries = Object.entries(v);
+  return entries.length > 0
+    ? t` · label: ${untrusted(entries.map(([tag, name]) => `${tag} ${String(name)}`).join(", "))}`
+    : [];
+}
+
 /** ` · aliases: …` for a table or field that has aliases: stored text of the schema's author. */
 function aliasesOf(v: unknown): Line {
   const aliases = arr(v);
@@ -883,7 +897,7 @@ function catalogField(fd: R): Line {
   const refers = isObj(fd["ref"])
     ? t` · refers to ${tableOf(ref["table"])} (${codeIn(ref["target"], REF_TARGET)})`
     : [];
-  return t`  ${fieldOf(fd["name"])}  ${codeIn(fd["type"], FIELD_TYPES)}${unit}${decimals}  ${stored(String(fd["description"] ?? ""))}${aliasesOf(fd["aliases"])}${required}${min}${max}${oneOf}${refers}`;
+  return t`  ${fieldOf(fd["name"])}  ${codeIn(fd["type"], FIELD_TYPES)}${unit}${decimals}  ${stored(String(fd["description"] ?? ""))}${aliasesOf(fd["aliases"])}${labelOf(fd["label"])}${required}${min}${max}${oneOf}${refers}`;
 }
 
 /**
@@ -1087,7 +1101,7 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | JsonResult {
           }`
         : [];
       out.push(
-        t`${tableOf(tb["table"])} (${kind}) ${stored(String(tb["description"] ?? ""))}${aliasesOf(tb["aliases"])}${ruled}${profileOf(tb)}${linkFactsOf(tb)}`,
+        t`${tableOf(tb["table"])} (${kind}) ${stored(String(tb["description"] ?? ""))}${aliasesOf(tb["aliases"])}${labelOf(tb["label"])}${ruled}${profileOf(tb)}${linkFactsOf(tb)}`,
       );
       const rows = obj(tb["profile"])["rows"];
       if (tb["kind"] !== "linked" && typeof rows === "number" && rows > 0) {
@@ -4484,6 +4498,24 @@ const allowedOf = (xs: readonly unknown[]): Part[] =>
     t`, `,
   );
 
+/** What each rule of a display name says when broken (04-contract-types §9 `reason` of `label_invalid`). */
+const LABEL_RULES: ReadonlyMap<string, Part[]> = new Map([
+  ["count", t`too many languages in one label (at most 4)`],
+  [
+    "tag",
+    t`the language tag is not of the form language, script, region (as zh, zh-CN, zh-Hant-TW, es-419)`,
+  ],
+  ["tag_repeat", t`the language tag repeats one before it in the same label, its case aside`],
+  ["length", t`the display name is too long (at most 40 characters, counted after NFC)`],
+  ["empty", t`the label, or its display name, is empty`],
+  ["control", t`the display name holds a line break or a control character`],
+  ["surrounding_space", t`the display name starts or ends with white space`],
+  [
+    "repeat",
+    t`the display name is another's of the same scope (the tables of a slot, the fields of a table) for a reader of that language`,
+  ],
+]);
+
 /** What each rule of an alias says when broken (04-contract-types §9 `reason` of `alias_invalid`). */
 const ALIAS_RULES: ReadonlyMap<string, Part[]> = new Map([
   ["count", t`too many aliases on one table or field`],
@@ -4511,6 +4543,11 @@ function detailGuide(x: R): Line[] {
   // The rule an alias breaks (07 «Schema document format · Aliases»), in our words: not the alias itself.
   if (x["code"] === "alias_invalid") {
     const rule = ALIAS_RULES.get(String(x["reason"]));
+    if (rule !== undefined) lines.push(t`    ${rule}`);
+  }
+  // The rule a display name breaks (07 «Display names»), in our words: not the name itself.
+  if (x["code"] === "label_invalid") {
+    const rule = LABEL_RULES.get(String(x["reason"]));
     if (rule !== undefined) lines.push(t`    ${rule}`);
   }
   // A name not of a name's form and a reserved name are one code (03-data-model/10 «Names»).

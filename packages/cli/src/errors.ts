@@ -205,11 +205,16 @@ export function describeError(
         ...(where.length > 0 ? t`${words(TEXTS.detail)} ${join(where, t`, `)}` : []),
       ]);
       // The rule an alias breaks, in the CLI's words (07 «Schema document format · Aliases»).
+      const rules =
+        x["code"] === "alias_invalid"
+          ? TEXTS.aliasRule
+          : x["code"] === "label_invalid"
+            ? TEXTS.labelRule
+            : undefined;
+      // The rule a display name breaks, likewise (07 «Display names»).
       const rule =
-        x["code"] === "alias_invalid" &&
-        typeof x["reason"] === "string" &&
-        Object.hasOwn(TEXTS.aliasRule, x["reason"])
-          ? TEXTS.aliasRule[x["reason"]]
+        rules !== undefined && typeof x["reason"] === "string" && Object.hasOwn(rules, x["reason"])
+          ? rules[x["reason"]]
           : undefined;
       if (rule !== undefined) lines.push(t`    ${words(rule)}`);
       // A fix the service worked out from what the caller wrote: inside the boundary.

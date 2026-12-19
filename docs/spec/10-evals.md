@@ -266,7 +266,7 @@ The names of the connections are fixed, regardless of which host it runs on: A "
 
 ### 3.1 `health` (running)
 
-The complete schema document of the template is in [`06-cli.md`](06-cli.md) 3.1; the three fixtures `health`, `ledger` and `plan` use exactly the three documents shipped with the CLI; the schema of `project` is written directly in the fixture.
+The complete schema document of the template is in [`06-cli.md`](06-cli.md) 3.1; the three fixtures `health`, `ledger` and `plan` use exactly the three documents shipped with the CLI, display names (`label`) included, so their slots show them as a user's would; the schema of `project` is written directly in the fixture.
 
 The template `running`: base table `runs` (`date` required, `distance` required in km, `duration` in min, `feeling`; `duplicate_keys: [date, distance]`), derived table `weekly_mileage` (`week_start`, `total_distance`, `run_count`, and the coverage columns `days_recorded`, `first_date`, `last_date`; weeks start on Monday). Time zone `Asia/Shanghai`, clock 2026-11-10 (Tuesday) 09:00.
 

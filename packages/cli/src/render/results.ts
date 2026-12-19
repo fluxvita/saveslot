@@ -101,6 +101,18 @@ function aliasesOf(aliases: readonly string[] | undefined): Line {
   )}`;
 }
 
+/**
+ * ` · label: …` of a table or field that has display names (07 «Display names»), as MCP
+ * slot_describe writes them: every language, `tag name` each, all inside one boundary. The list of
+ * slots has none.
+ */
+function labelOf(label: unknown): Line {
+  if (label === null || typeof label !== "object" || Array.isArray(label)) return [];
+  const entries = Object.entries(label as Record<string, unknown>);
+  if (entries.length === 0) return [];
+  return t` · ${words(TEXTS.label)} ${untrusted(entries.map(([tag, v]) => `${tag} ${String(v)}`).join(", "))}`;
+}
+
 const ROWS_ABOUT: ReadonlySet<string> = new Set(["<10", "10+", "100+", "1k+", "10k+", "100k+"]);
 
 /**
@@ -212,7 +224,7 @@ export function catalogTables(r: CatalogTables): Line[] {
       slotShown = head;
     }
     out.push(
-      t`${table(tb.table)} (${kind})  ${untrusted(tb.description)}${aliasesOf(tb.aliases)}${providerFactsOf(tb)}`,
+      t`${table(tb.table)} (${kind})  ${untrusted(tb.description)}${aliasesOf(tb.aliases)}${labelOf(tb.label)}${providerFactsOf(tb)}`,
     );
     const x = tb as unknown as Record<string, unknown>;
     const names = (v: unknown, sep: Line) =>
@@ -277,7 +289,7 @@ function fieldLine(f: Record<string, unknown>): Line {
     ref !== undefined
       ? t` · ${words(TEXTS.refersTo)} ${table(String(ref["table"] ?? ""))} (${code(String(ref["target"] ?? ""), REF_TARGET)})`
       : [];
-  return t`  ${name(String(f["name"] ?? ""))}  ${code(String(f["type"] ?? ""), TYPES)}${unit}${decimals}${required}${min}${max}${oneOf}${refers}  ${untrusted(String(f["description"] ?? ""))}${aliasesOf(f["aliases"] as readonly string[] | undefined)}`;
+  return t`  ${name(String(f["name"] ?? ""))}  ${code(String(f["type"] ?? ""), TYPES)}${unit}${decimals}${required}${min}${max}${oneOf}${refers}  ${untrusted(String(f["description"] ?? ""))}${aliasesOf(f["aliases"] as readonly string[] | undefined)}${labelOf(f["label"])}`;
 }
 
 /** A linked table's facts from its provider, as MCP gives them; nothing for another table. */
