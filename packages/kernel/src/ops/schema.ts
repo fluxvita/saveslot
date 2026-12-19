@@ -130,16 +130,19 @@ async function replay(tx: ReadTx, op: number): Promise<SchemaDraftReceipt> {
 }
 
 /**
- * Whether the slot of a draft's operation (its events' `slot`: the slot it created or changed) is
- * frozen by a whole-slot deletion's confirmation (`slots.frozen_by`).
+ * The slot of a draft's operation (its events' `slot`: the slot it created or changed) when a
+ * whole-slot deletion's confirmation has frozen it (`slots.frozen_by`): its current name.
  */
-async function opSlotFrozen(tx: ReadTx, op: number): Promise<boolean> {
-  const r = await tx.query(
-    `SELECT 1 FROM log_events e JOIN slots s ON s.id = e.slot
+async function opSlotFrozen(
+  tx: ReadTx,
+  op: number,
+): Promise<{ readonly name: string } | undefined> {
+  const r = await tx.query<{ name: string }>(
+    `SELECT s.name FROM log_events e JOIN slots s ON s.id = e.slot
      WHERE e.op = $1 AND e.type = 'schema.draft_submitted' AND s.frozen_by IS NOT NULL`,
     [op],
   );
-  return r.rows.length > 0;
+  return r.rows[0];
 }
 
 /** A draft's write transaction asking to be run again with its linked tables resolved. */
@@ -244,7 +247,8 @@ export async function schemaDraft(
       // Sent again: the first submission's result, a replay of its operation; unless a whole-slot
       // deletion has frozen its slot since, whose receipt would hand over the frozen slot's
       // document (04-contract §14). A cancelled deletion unfreezes it: replayed again.
-      if (!(await opSlotFrozen(tx, Number(hit.op))))
+      const frozen = await opSlotFrozen(tx, Number(hit.op));
+      if (frozen === undefined)
         return noteEffect(
           created === false
             ? await replayChange(tx, Number(hit.op), true)
@@ -262,8 +266,17 @@ export async function schemaDraft(
           `no slot ${isObject(document) ? String(document["slot"]) : ""}`,
           { reason: "slot", param: "slot" },
         );
-      // One that created it: judged as a new request below (the name is still the frozen slot's),
-      // which resolves its linked tables first: asked again with them resolved.
+      // One that created it, the slot renamed since: the name it asks for is no longer the frozen
+      // slot's, and judged as new it would create another slot under the same request key. As for
+      // a slot outside the range, for every caller: nothing written, nothing told of the renaming.
+      const asked = isObject(document) ? String(document["slot"]) : "";
+      if (fold(frozen.name) !== fold(asked))
+        throw new SchemaDraftError("not_found", `no slot ${asked}`, {
+          reason: "slot",
+          param: "slot",
+        });
+      // The name still the frozen slot's: judged as a new request below, refused as the name is
+      // taken, nothing written; it resolves its linked tables first: asked again with them resolved.
       if (linkedResolutions === undefined) return AGAIN;
     }
     if (changing) {

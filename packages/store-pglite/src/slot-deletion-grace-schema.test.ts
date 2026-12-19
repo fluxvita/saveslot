@@ -15,6 +15,7 @@ import {
   policySet,
   previewSlotDeletion,
   readTail,
+  resolve,
   schemaDraft,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
@@ -177,6 +178,43 @@ describe("a schema_draft of the frozen slot sent again (04-contract §14)", () =
         },
         T,
       );
+});
+
+describe("a slot created, renamed, then frozen: the creation sent again (04-contract §14)", () => {
+  it(
+    "not_found (slot), for every caller: no second slot under the same request key, nothing written",
+    async () => {
+      const first = (await schemaDraft(s.store, ctx(), created("k-garden"))) as Any;
+      expect(first.replayed).toBeUndefined();
+      // garden renamed to yard: the name garden is free again.
+      const renamed = (await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "garden",
+          base_version: 1,
+          timezone: "UTC",
+          rename_to: "yard",
+          tables: [NOTES, PLANTS],
+        },
+      })) as Any;
+      // A renaming waits for its confirmation: the user confirms it.
+      if (renamed.outcome === "pending")
+        await resolve(s.store, ctx(), {
+          id: renamed.item.id,
+          decision: "confirm",
+          item_ver: renamed.item.item_ver,
+        });
+      expect(await slotId("yard")).toBe(first.slot_id);
+      await freeze("yard");
+      const at = await tail();
+      const again = await thrown(() => schemaDraft(s.store, ctx(), created("k-garden")));
+      expect(again).toMatchObject({ code: "not_found", reason: "slot", param: "slot" });
+      expect(JSON.stringify(again)).not.toContain("yard");
+      expect(JSON.stringify(again)).not.toContain(first.slot_id);
+      expect(await tail()).toBe(at);
+      expect(await slotId("garden")).toBeUndefined();
+    },
+    T,
+  );
 });
 
 describe("the same, the slot not frozen: replayed as before", () => {
