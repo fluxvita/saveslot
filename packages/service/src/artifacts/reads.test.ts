@@ -814,6 +814,41 @@ describe("the check interval, by the parameters as resolved", () => {
   );
 });
 
+describe("a page kept to what the caller keeps (fit, as MCP's result budget gives it)", () => {
+  it(
+    "the Artifacts and the revisions: as many as kept, the next page from the first not kept",
+    async () => {
+      const seen: unknown[] = [];
+      const keepOne = (r: unknown) => {
+        seen.push(r);
+        return 1;
+      };
+      const whole = (await artifactList(call({}))) as Loose;
+      const ids = whole.artifacts.map((a: { id: string }) => a.id) as string[];
+      expect(ids.length).toBeGreaterThan(1);
+      const list = (await artifactList({ ...call({}), fit: keepOne })) as Loose;
+      expect(list.artifacts.map((a: { id: string }) => a.id)).toEqual(ids.slice(0, 1));
+      expect(list.next_position).toBe(`ar:${ids[0]}`);
+      expect(list.total).toBe(whole.total);
+      const rest = (await artifactList(call({ position: list.next_position }))) as Loose;
+      expect(rest.artifacts.map((a: { id: string }) => a.id)).toEqual(ids.slice(1));
+      const revs = ((await artifactGet(call({ artifact: A }))) as Loose).revisions.length;
+      expect(revs).toBeGreaterThan(1);
+      const got = (await artifactGet({ ...call({ artifact: A }), fit: keepOne })) as Loose;
+      expect(got.revisions).toHaveLength(1);
+      expect(got.next_position).toBe(`rev:${got.revisions[0].rev}`);
+      // Measured whole: the caller saw every entry before it chose.
+      expect((seen[0] as Loose).artifacts).toHaveLength(ids.length);
+      expect((seen[1] as Loose).revisions).toHaveLength(revs);
+      // Kept all, or more than there are: the page as it is.
+      const all = (await artifactGet({ ...call({ artifact: A }), fit: () => revs })) as Loose;
+      expect(all.revisions).toHaveLength(revs);
+      expect(all.next_position).toBeUndefined();
+    },
+    T,
+  );
+});
+
 describe("page positions", () => {
   it(
     "one not of the operation's form is refused, not ignored",

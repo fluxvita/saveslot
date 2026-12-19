@@ -30,7 +30,9 @@ import type {
 import {
   actorsNow,
   analyzeSql,
+  type Fit,
   lastExecutedDeletion,
+  NothingKept,
   type OpsContext,
   readTail,
   type SlotState,
@@ -92,6 +94,13 @@ export interface ArtifactCall {
    */
   readonly queryParams?: Readonly<Record<string, string>>;
   readonly warn?: (event: string, fields: Readonly<Record<string, string>>) => void;
+  /**
+   * `artifact.list` and `artifact.get`: how many of the page's entries (the Artifacts, the
+   * revisions) the caller keeps, measuring the result as the contract gives it (the kernel's
+   * `Fit`; MCP's result budget, 05 §3); undefined keeps the page as it is. The next page starts at
+   * the first not kept.
+   */
+  readonly fit?: Fit;
 }
 
 const REVISIONS_DEFAULT = 20;
@@ -254,12 +263,27 @@ export async function artifactList(c: ArtifactCall): Promise<unknown> {
   const page = rows.list.slice(0, limit);
   const artifacts = await Promise.all(page.map((a) => summaryOf(c, s, a, restores, rows.actors)));
   const last = page[page.length - 1];
-  return {
+  const out = {
     artifacts,
     // PageResult's total (04-contract-types): every one the caller lists, whatever the page.
     total: rows.total,
     ...(rows.list.length > limit && last !== undefined ? { next_position: `ar:${last.id}` } : {}),
   };
+  // As many as the caller keeps; the next page from the first not kept.
+  const keep = kept(c, out, artifacts.length);
+  if (keep === undefined) return out;
+  return { ...out, artifacts: artifacts.slice(0, keep), next_position: `ar:${page[keep - 1]?.id}` };
+}
+
+/**
+ * How many of a page's `n` entries the caller's `fit` keeps, when fewer than all; undefined: all.
+ * Keeping none is no page (the kernel's `NothingKept`, which the caller answers `too_large`).
+ */
+function kept(c: ArtifactCall, result: unknown, n: number): number | undefined {
+  const keep = c.fit?.(result);
+  if (keep === undefined || keep >= n) return undefined;
+  if (keep < 1) throw new NothingKept();
+  return keep;
 }
 
 // --- evaluation --------------------------------------------------------------------------------
@@ -782,5 +806,12 @@ export async function artifactGet(c: ArtifactCall): Promise<unknown> {
     out["health"] = h.health;
     if (h.problems !== undefined) out["problems"] = h.problems;
   }
-  return out;
+  // The revisions are the page: as many as the caller keeps, the earlier ones on the next page.
+  const keep = kept(c, out, revisions.length);
+  if (keep === undefined) return out;
+  return {
+    ...out,
+    revisions: revisions.slice(0, keep),
+    next_position: `rev:${listed[keep - 1]?.rev}`,
+  };
 }

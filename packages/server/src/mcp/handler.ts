@@ -328,7 +328,7 @@ async function call(
     const params = contract.params;
     called = params;
     // Within the result budget (05 §3): a read is kept to what fits, and recorded so.
-    const budget = budgetFor(tool.name, BUDGET, operation);
+    const budget = budgetFor(tool.name, BUDGET, operation, renderForOf(principal, tenant));
     const run = async (body: Record<string, unknown>, op: Operation = operation) =>
       (await runOperation({
         tenant,
