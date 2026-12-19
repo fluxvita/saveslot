@@ -263,16 +263,24 @@ export interface SlotDeleteResult extends CommonResult {
   slot: { slot_id: SlotId; name?: SlotName };
   /** Only with `immediate`. */
   execution?: "executed" | "deferred";
-  totals: SlotDeletionPreviewResult["totals"];
+  /** Not in a replayed receipt (`omitted`), as `pending_deletions`, `scoped_connections*` and `not_deleted`. */
+  totals?: SlotDeletionPreviewResult["totals"];
   items_closed: SlotDeletionPreviewResult["items_closed"];
   items_closed_total: number;
-  pending_deletions: SlotDeletionPreviewResult["pending_deletions"];
+  pending_deletions?: SlotDeletionPreviewResult["pending_deletions"];
   scoped_connections?: SlotDeletionPreviewResult["scoped_connections"];
-  scoped_connections_total: number;
+  scoped_connections_total?: number;
   affected_artifacts?: SlotDeletionPreviewResult["affected_artifacts"];
-  not_deleted: SlotDeletionPreviewResult["not_deleted"];
+  not_deleted?: SlotDeletionPreviewResult["not_deleted"];
   local_deferred?: true;
   states: DeletionState[];
   retained_metadata: Array<(typeof RETAINED_METADATA)[number]>;
   replayed?: true;
+  /**
+   * A replayed receipt's only (04-contract §14 «What a replay returns»): the parts worked out on
+   * the state at the confirmation, which the log does not record.
+   */
+  omitted?: Array<
+    "totals" | "pending_deletions" | "scoped_connections" | "affected_artifacts" | "not_deleted"
+  >;
 }

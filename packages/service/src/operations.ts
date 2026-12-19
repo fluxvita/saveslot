@@ -1106,12 +1106,13 @@ async function operate(o: RunOperation): Promise<unknown> {
               ),
             );
             // Read again at the confirmation; their health is `source_removed` once it is
-            // confirmed (12-artifacts/04-lifecycle §2, §3), marked by the confirmation itself only:
-            // one sent again lists them as they are.
+            // confirmed (12-artifacts/04-lifecycle §2, §3), marked by the confirmation itself only.
+            // One sent again does not list them: the log does not record them, and the replayed
+            // receipt lists them in `omitted` (04-contract §14 «What a replay returns»).
             const affected =
               effectOf(receipt)?.effect === "appended"
                 ? await slotDeletedArtifacts(o.tenant, slotBinding.slot, o.warn)
-                : await deletionArtifacts(o.tenant, slotBinding.slot, "delete", o.warn);
+                : [];
             const { local_deferred, states, retained_metadata, replayed, ...rest } = receipt;
             return {
               ...rest,

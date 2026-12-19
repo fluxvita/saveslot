@@ -2293,19 +2293,22 @@ interface SlotDeleteResult extends CommonResult {
   /** Only with immediate: executed = the execution has completed; deferred = confirmed, due execution completes it later (for example dropping the tables could not get its lock). */
   execution?: "executed" | "deferred";
   /** From totals to local_deferred: the preview content recomputed on the state at confirmation, with the same limits; items_closed are the items closed.
-   *  A replayed receipt recomputes them, and states, on the state at the replay, items_closed aside (04-contract «delete»). */
-  totals: SlotDeletionPreviewResult["totals"];
+   *  A replayed receipt gives items_closed, items_closed_total and local_deferred only: the others are not in the log (omitted). */
+  totals?: SlotDeletionPreviewResult["totals"];
   items_closed: SlotDeletionPreviewResult["items_closed"];
   items_closed_total: number;
-  pending_deletions: SlotDeletionPreviewResult["pending_deletions"];
+  pending_deletions?: SlotDeletionPreviewResult["pending_deletions"];
   scoped_connections?: SlotDeletionPreviewResult["scoped_connections"];
-  scoped_connections_total: number;
+  scoped_connections_total?: number;
   affected_artifacts?: SlotDeletionPreviewResult["affected_artifacts"];
-  not_deleted: SlotDeletionPreviewResult["not_deleted"];
+  not_deleted?: SlotDeletionPreviewResult["not_deleted"];
   local_deferred?: true;
+  /** The deletion's state at each place: in a replayed receipt, its current one. */
   states: DeletionState[];
   retained_metadata: Array<"event_headers" | "row_existence" | "actors_and_intents">;
   replayed?: true;
+  /** A replayed receipt's only: what the log does not record (04-contract section 14 "What a replay returns"); scoped_connections stands for it and scoped_connections_total. */
+  omitted?: Array<"totals" | "pending_deletions" | "scoped_connections" | "affected_artifacts" | "not_deleted">;
 }
 ```
 

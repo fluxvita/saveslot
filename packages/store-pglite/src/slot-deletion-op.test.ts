@@ -623,20 +623,37 @@ describe("the confirmation (04-contract «delete», kind slot)", () => {
       const first = await confirm(binding);
       const at = await tail();
       const again = await confirm(binding);
-      expect(again).toEqual({ ...first, replayed: true, states: again.states });
-      expect(await tail()).toBe(at);
-      // Not the first receipt again: worked out on the state at the replay (04-contract «delete»),
-      // the confirmation's own parts aside.
+      // Rebuilt from the log (04-contract §14 «What a replay returns»): what the preview worked
+      // out at the confirmation is left out and listed, the deletion's states are its current ones.
+      const {
+        totals: _t,
+        pending_deletions: _p,
+        scoped_connections: _c,
+        scoped_connections_total: _ct,
+        not_deleted: _n,
+        ...kept
+      } = first;
       expect(first.scoped_connections_total).toBe(1);
-      await revokeConnection(s.store, anchor, ctx(), { id: limited.actor as never });
-      const later = await confirm(binding);
-      expect(later).toEqual({
-        ...first,
+      expect(again).toEqual({
+        ...kept,
+        states: again.states,
         replayed: true,
-        scoped_connections: [],
-        scoped_connections_total: 0,
-        states: later.states,
+        omitted: [
+          "totals",
+          "pending_deletions",
+          "scoped_connections",
+          "affected_artifacts",
+          "not_deleted",
+        ],
       });
+      // What both give comes in the same order.
+      const shared = (r: object) => Object.keys(r).filter((k) => k in kept && k !== "states");
+      expect(shared(again)).toEqual(shared(first));
+      expect(await tail()).toBe(at);
+      // Never worked out again on the state at the replay: a connection revoked since changes
+      // nothing of it.
+      await revokeConnection(s.store, anchor, ctx(), { id: limited.actor as never });
+      expect(await confirm(binding)).toEqual(again);
       expect(await thrown(() => repreviewSlotDeletion(s.store, ctx(), { binding }))).toEqual({
         code: "handle_expired",
         reason: "executed",

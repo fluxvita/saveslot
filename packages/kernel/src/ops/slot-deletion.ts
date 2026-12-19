@@ -113,8 +113,30 @@ export interface SlotPreviewOutcome {
 }
 
 /** 04-contract-types §5.4 `SlotDeleteResult`, but the Artifacts, which the service lists. */
+/**
+ * What a replayed whole slot's receipt leaves out and lists in `omitted` (04-contract §14 «What a
+ * replay returns»): worked out on the state at the confirmation, which the log does not record, and
+ * never worked out again on the state at the replay. `affected_artifacts` is the service's.
+ */
+export const SLOT_REPLAY_OMITTED = [
+  "totals",
+  "pending_deletions",
+  "scoped_connections",
+  "affected_artifacts",
+  "not_deleted",
+] as const;
+
+/** The preview's parts a replayed receipt leaves out. */
+type NotReplayed =
+  | "totals"
+  | "pending_deletions"
+  | "scoped_connections"
+  | "scoped_connections_total"
+  | "not_deleted";
+
 export interface SlotDeletionReceipt
-  extends Omit<SlotDeletionPreview, "kind" | "slot" | "grace_until"> {
+  extends Omit<SlotDeletionPreview, "kind" | "slot" | "grace_until" | NotReplayed>,
+    Partial<Pick<SlotDeletionPreview, NotReplayed>> {
   readonly deletion: {
     readonly id: string;
     readonly expires_at: string;
@@ -126,6 +148,8 @@ export interface SlotDeletionReceipt
   readonly states: readonly PlaceState[];
   readonly retained_metadata: typeof RETAINED_METADATA;
   readonly replayed?: true;
+  /** A replayed receipt's only: the parts it leaves out. */
+  readonly omitted?: readonly (typeof SLOT_REPLAY_OMITTED)[number][];
 }
 
 /** The slot as a whole slot's deletion reads it: frozen or not, with its current definition. */
@@ -742,23 +766,34 @@ async function replayedReceipt(
   const states = await deletionStatesOf(tx, statesInput);
   const s = await slotNow(tx, b.slot);
   if (s === undefined) {
-    // Carried out: the slot's name is cleared with it, and nothing of it is left to count. Not
-    // reached in this version, which carries out no whole slot's deletion.
+    // Carried out: the slot's name is cleared with it. Not reached in this version, which carries
+    // out no whole slot's deletion.
     throw new WriteError("not_in_this_version", "a carried out whole slot's receipt again", {
       reason: "not_implemented",
     });
   }
-  const { preview } = await previewIn(tx, s, {
-    now: look.now,
-    user: await isUser(tx, look.actor),
-    ...(look.local !== undefined ? { local: look.local } : {}),
-  });
-  return receiptOf(
-    preview,
-    { id: b.deletion, seq: was.seq, dueAt: was.dueAt, items },
+  // Rebuilt from the log only (04-contract §14 «What a replay returns»): the confirmation records
+  // the deletion, its expiry and the items it closed; what the preview worked out on the state at
+  // the confirmation is not recorded, and is left out rather than worked out again now. The
+  // deletion's states are its current ones, as an item's are.
+  return {
+    deletion: {
+      id: b.deletion,
+      expires_at: was.dueAt,
+      cancel_with: { op: "slots.cancel_deletion", deletion: b.deletion },
+    },
+    seq: was.seq,
+    kind: "slot",
+    slot: { slot_id: s.slot, name: s.name },
+    // In the first receipt's order (`receiptOf`): the parts both give are the same byte for byte.
+    items_closed_total: items.length,
+    ...(look.local === true ? { local_deferred: true as const } : {}),
+    items_closed: items.slice(0, LIST_LIMIT),
     states,
-    true,
-  );
+    retained_metadata: RETAINED_METADATA,
+    replayed: true,
+    omitted: SLOT_REPLAY_OMITTED,
+  };
 }
 
 /**

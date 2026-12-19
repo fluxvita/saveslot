@@ -2296,19 +2296,22 @@ interface SlotDeleteResult extends CommonResult {
   /** 只在 immediate 时有：executed = 执行已完成；deferred = 已确认，稍后由到期执行完成（如删表等不到锁）。 */
   execution?: "executed" | "deferred";
   /** 从 totals 到 local_deferred：按确认时的状态重算的预览内容，上限同预览；items_closed 是已关闭的事项。
-   *  重放的回执按重放时的状态重算它们与 states，items_closed 除外（04-contract «delete»）。 */
-  totals: SlotDeletionPreviewResult["totals"];
+   *  重放的回执只给 items_closed、items_closed_total 与 local_deferred：其余日志里没有（omitted）。 */
+  totals?: SlotDeletionPreviewResult["totals"];
   items_closed: SlotDeletionPreviewResult["items_closed"];
   items_closed_total: number;
-  pending_deletions: SlotDeletionPreviewResult["pending_deletions"];
+  pending_deletions?: SlotDeletionPreviewResult["pending_deletions"];
   scoped_connections?: SlotDeletionPreviewResult["scoped_connections"];
-  scoped_connections_total: number;
+  scoped_connections_total?: number;
   affected_artifacts?: SlotDeletionPreviewResult["affected_artifacts"];
-  not_deleted: SlotDeletionPreviewResult["not_deleted"];
+  not_deleted?: SlotDeletionPreviewResult["not_deleted"];
   local_deferred?: true;
+  /** 这次删除在每处的状态：重放的回执给现在的。 */
   states: DeletionState[];
   retained_metadata: Array<"event_headers" | "row_existence" | "actors_and_intents">;
   replayed?: true;
+  /** 只在重放的回执里有：日志里没记的部分（04-contract 第 14 节「重放返回什么」）；scoped_connections 代表它与 scoped_connections_total。 */
+  omitted?: Array<"totals" | "pending_deletions" | "scoped_connections" | "affected_artifacts" | "not_deleted">;
 }
 ```
 
