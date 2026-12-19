@@ -608,6 +608,7 @@ async function deletionPreview(
     const v = o.cursors.verifyConfirm(params["confirm"], o.tenant.tenant, ctx.now);
     if (isSlotBinding(v.binding)) {
       if (o.wholeSlotDeletion !== true) throw wholeSlotNotYet();
+      needsDeleteScope(o.call);
       const again = await outdatedSigned(o, ctx, "deletion_preview", () =>
         repreviewSlotDeletion(store, ctx, {
           binding: v.binding as unknown as SlotDeletionBinding,
@@ -699,6 +700,18 @@ async function slotPreviewShown(
 }
 
 /**
+ * A whole slot's preview, by its `slot_id` or again by its handle, needs `saveslot.delete`
+ * (04-contract «Callers: credentials and scope»); a handle alone does not stand for the scope.
+ */
+function needsDeleteScope(call: KernelCall): void {
+  if (!call.scopes.includes("saveslot.delete")) {
+    throw new ContractError("insufficient_scope", "deleting a slot needs saveslot.delete", {
+      required_scope: "saveslot.delete",
+    });
+  }
+}
+
+/**
  * `deletion_preview` of a whole slot (04-contract «deletion_preview»): by its `slot_id`, never by
  * name; with `saveslot.delete`, as a user session has it. The kernel judges the slot and its range.
  */
@@ -722,11 +735,7 @@ async function slotDeletionPreview(
     );
   }
   keysOnly(params, ["kind", "slot_id", "task"]);
-  if (!o.call.scopes.includes("saveslot.delete")) {
-    throw new ContractError("insufficient_scope", "deleting a slot needs saveslot.delete", {
-      required_scope: "saveslot.delete",
-    });
-  }
+  needsDeleteScope(o.call);
   const out = await previewSlotDeletion(
     o.tenant.store,
     ctx,

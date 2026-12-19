@@ -1091,6 +1091,17 @@ describe("a whole slot's deletion through the service", () => {
     });
     expect(theirs).not.toHaveProperty("scoped_connections");
     expect(theirs["confirm"]).toMatch(/^dc_/);
+    // A handle does not stand for the scope: the preview given again by it needs it too.
+    const byHandle = (who: typeof reader, confirm: unknown) =>
+      call(who, "deletion_preview", { confirm }, open);
+    expect(await byHandle(reader, theirs["confirm"])).toEqual({
+      refused: "insufficient_scope",
+      required_scope: "saveslot.delete",
+    });
+    expect(await byHandle(agent, theirs["confirm"])).toMatchObject({
+      kind: "slot",
+      confirm: theirs["confirm"],
+    });
     expect(await call(agent, "delete", { confirm: theirs["confirm"] }, open)).toEqual({
       refused: "insufficient_scope",
       required_scope: "user_session",
@@ -1098,6 +1109,11 @@ describe("a whole slot's deletion through the service", () => {
     const mine = await call(user, "deletion_preview", { kind: "slot", slot_id: id }, open);
     expect(mine["scoped_connections"]).toEqual([]);
     expect(await add("hoe")).not.toHaveProperty("refused");
+    // Nor a new handle for an outdated one, without the scope.
+    expect(await byHandle(reader, mine["confirm"])).toEqual({
+      refused: "insufficient_scope",
+      required_scope: "saveslot.delete",
+    });
     const outdated = await call(user, "delete", { confirm: mine["confirm"] }, open);
     expect(outdated).toMatchObject({
       refused: "preview_outdated",
