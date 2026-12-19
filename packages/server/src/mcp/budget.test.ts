@@ -871,6 +871,15 @@ describe("the channels of linked tables over the budget: shortened, never refuse
     expect(text).toContain("watch/table_59");
   });
 
+  it("further over: a table already linked still says so, its fields gone", () => {
+    const wide = many(60, 100);
+    const tables = wide["tables"] as R[];
+    tables[0] = { ...tables[0], registered: [{ slot: "health", table: "sleep" }] };
+    const { out, text } = shorten(wide);
+    expect(out["omitted"]).toEqual(["field_details", "fields"]);
+    expect(text).toMatch(/already linked as .*health.*sleep/);
+  });
+
   it("more tables than fit even so: the first that fit, counted, and where all of them are", () => {
     const { out, text } = shorten(many(2_000, 1));
     const cut = out["truncated"] as { shown: number; total: number };
