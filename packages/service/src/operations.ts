@@ -828,6 +828,8 @@ export async function runOperation(o: {
             cursors: o.cursors,
             params,
             warn: o.warn,
+            // A page (the Artifacts, an Artifact's revisions) kept to what the caller keeps.
+            ...(fit !== undefined ? { fit } : {}),
             ...(o.web === true ? { web: true as const } : {}),
             ...(o.operation === "artifact.get" && o.extras?.queryParams !== undefined
               ? { queryParams: o.extras.queryParams }

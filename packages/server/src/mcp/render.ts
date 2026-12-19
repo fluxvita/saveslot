@@ -3946,7 +3946,7 @@ function queryOutcome(name: string, x: unknown): Line[] {
   const total = int(cut["total"]);
   const shown =
     total !== undefined
-      ? t`the first ${num(rows.length)} of ${num(total)} rows (cut at the result limit of ${num(BUDGET)} bytes; add conditions in the query, or read page by page with record_sql)`
+      ? t`the first ${num(rows.length)} of ${num(total)} rows (cut at the result limit of ${num(BUDGET)} bytes; add conditions in the query to read fewer rows, or read the evaluation's whole result through the CLI, saveslot artifact get --eval --json, or HTTP, GET /v1/artifacts/{id} with evaluate=true)`
       : q["truncated"] === true
         ? t`the first ${rowCount(rows.length)}; there are more${q["truncated_by"] === "response_size" ? t` (cut at the evaluation's size limit)` : t` (cut at its max_rows)`}`
         : rowCount(rows.length);
