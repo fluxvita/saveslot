@@ -119,6 +119,7 @@ interface WebSession {
   /** 这个部署打开的可选能力。每一项随定义它的规格加入（如共享、公开链接）；现在为空数组。界面只按这里与 mode 决定显示什么，不认得的项忽略。 */
   features: string[];
   help_url?: string;                    // 部署方配置的帮助链接（SAVESLOT_WEB_HELP_URL）；没配时不给
+  version: string;                      // 服务的版本，与 /ready 的 version 相同；版式编辑器只在与界面同一个小版本时可用，否则只读
 }
 ```
 

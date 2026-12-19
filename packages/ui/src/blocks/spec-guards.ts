@@ -118,3 +118,38 @@ export function isParamDecl(raw: unknown): raw is ParamDecl {
   }
   return false;
 }
+
+/** The newest `spec_version` these components draw (12-artifacts/01-spec-format §7). */
+export const KNOWN_SPEC_VERSION = 1;
+
+/** Whether a Spec was saved by a newer version than these components draw: then nothing is drawn. */
+export function specTooNew(spec: Readonly<Record<string, unknown>>): boolean {
+  const v = spec["spec_version"];
+  return typeof v === "number" && v > KNOWN_SPEC_VERSION;
+}
+
+/**
+ * The enumerations that decide a block's kind or how it is drawn, by block type, with the values
+ * these components know (12-artifacts/01-spec-format §7): a value not here makes the block show
+ * "Update required". Other enumerations (`width`, a stat's `polarity`) are read as not written
+ * when their value is unknown.
+ */
+export const DRAWING_ENUMS: Readonly<
+  Record<string, Readonly<Record<string, ReadonlySet<string>>>>
+> = {
+  chart: {
+    kind: new Set(["line", "area", "bar", "stacked_bar", "hbar", "donut", "scatter"]),
+  },
+  callout: { tone: new Set(["info", "success", "warning"]) },
+};
+
+/** The first enumeration of a block whose value these components do not know, as `key: value`. */
+export function unknownDrawing(raw: Readonly<Record<string, unknown>>): string | undefined {
+  const known = DRAWING_ENUMS[String(raw["type"])];
+  if (known === undefined) return undefined;
+  for (const [key, values] of Object.entries(known)) {
+    const v = raw[key];
+    if (typeof v === "string" && !values.has(v)) return `${key}: ${v}`;
+  }
+  return undefined;
+}

@@ -5,8 +5,8 @@
 // Uses `started` from `src/boot.ts` (run once outside React) for single-use `#code=` redemption
 // in local and server PKCE modes, and manages session expiry, logout, theme, and locale.
 
+import type { ThemeMode } from "@fluxvita/saveslot-ui";
 import { useCallback, useEffect, useState } from "react";
-import type { ThemeMode } from "./blocks/chart-theme.ts";
 import { type BootState, boot } from "./boot.ts";
 import { type WebClient, WebError } from "./client.ts";
 import { ArtifactDetailPage } from "./components/ArtifactDetailPage.tsx";
@@ -275,6 +275,7 @@ export function App({
             client={client}
             artifactId={route.id}
             sessionMode={state.session.mode}
+            serviceVersion={state.session.version}
             theme={theme}
             locale={locale}
             onTitleChange={setBreadcrumbTitle}

@@ -362,6 +362,7 @@ describe("the web viewer's routes, server mode", () => {
         csrf: expect.stringMatching(/^k[0-9a-f]{16}\.[A-Za-z0-9_-]{43}$/),
         features: [],
         help_url: "https://help.saveslot.example/viewer",
+        version: "0.0.0-test",
       });
       const again = await redeem(c2);
       expect([again.status, json(again).error.code]).toEqual([400, "code_used"]);

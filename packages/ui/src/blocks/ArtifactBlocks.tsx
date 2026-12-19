@@ -11,6 +11,7 @@ import {
   formatValue,
   formatValueParts,
   getStrings,
+  normalizeLocale,
   type ViewerLocale,
 } from "../i18n.ts";
 import type { ThemeMode } from "./chart-theme.ts";
@@ -36,7 +37,7 @@ import {
   ResponseSizeNotice,
   StateBox,
 } from "./StateParts.tsx";
-import { isKnownBlock } from "./spec-guards.ts";
+import { isKnownBlock, KNOWN_BLOCK_TYPES, specTooNew, unknownDrawing } from "./spec-guards.ts";
 
 const LazyEChartsBlockView = lazy(() => import("./ChartBlocks.tsx"));
 
@@ -47,6 +48,8 @@ interface UnknownBlockShape {
   readonly title?: string | undefined;
   readonly note?: string | undefined;
   readonly hidden?: boolean | undefined;
+  /** Its type is known, an enumeration deciding its drawing is not. */
+  readonly newer: boolean;
 }
 
 type RenderableBlock =
@@ -65,7 +68,7 @@ function parseRenderableBlocks(rawBlocks: readonly unknown[]): RenderableBlock[]
   for (let i = 0; i < rawBlocks.length; i++) {
     const raw = rawBlocks[i];
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
-    if (isKnownBlock(raw)) {
+    if (isKnownBlock(raw) && unknownDrawing(raw) === undefined) {
       out.push({ known: true, block: raw });
       continue;
     }
@@ -76,7 +79,9 @@ function parseRenderableBlocks(rawBlocks: readonly unknown[]): RenderableBlock[]
     const title = typeof obj["title"] === "string" ? obj["title"] : undefined;
     const note = typeof obj["note"] === "string" ? obj["note"] : undefined;
     const hidden = obj["hidden"] === true;
-    out.push({ known: false, block: { id, type, width, title, note, hidden } });
+    // A type it knows with a value it does not: "Update required"; a type it does not know: named.
+    const newer = KNOWN_BLOCK_TYPES.has(type);
+    out.push({ known: false, block: { id, type, width, title, note, hidden, newer } });
   }
   return out;
 }
@@ -176,14 +181,21 @@ export function ArtifactBlocks({
   rawBlocks,
   evaluation,
   mode,
-  locale,
+  locale: given,
+  specVersion,
 }: {
   readonly rawBlocks: readonly unknown[];
   readonly evaluation: ArtifactEvaluation;
   readonly mode: ThemeMode;
   readonly locale: ViewerLocale;
+  /** The Spec's `spec_version`: newer than these components draw, and only "Update required" shows. */
+  readonly specVersion?: unknown;
 }) {
+  // A locale the components do not have (a host's mistake) is English.
+  const locale = normalizeLocale(given);
   const s = getStrings(locale);
+  if (specTooNew({ spec_version: specVersion }))
+    return <div className="ss-empty-compact">{s.updateRequired}</div>;
   const blocks = parseRenderableBlocks(rawBlocks).filter((entry) => entry.block.hidden !== true);
 
   return (
@@ -200,7 +212,9 @@ export function ArtifactBlocks({
                 </div>
               )}
               <div className="ss-card-body">
-                <div className="ss-empty-compact">{s.unknownBlock(ub.type)}</div>
+                <div className="ss-empty-compact">
+                  {ub.newer ? s.updateRequired : s.unknownBlock(ub.type)}
+                </div>
               </div>
               {ub.note !== undefined && ub.note !== "" && (
                 <div className="ss-note-foot">{ub.note}</div>
@@ -225,7 +239,9 @@ export function ArtifactBlocks({
 
         if (b.type === "hero") {
           const res =
-            b.query !== undefined ? outcomeToObjects(evaluation.queries[b.query]) : undefined;
+            b.query !== undefined
+              ? outcomeToObjects(evaluation.queries[b.query], s.valueNeedsUpdate)
+              : undefined;
           const row0 = res?.rows[0];
           const valCol = b.value?.column;
 
@@ -353,6 +369,7 @@ export function ArtifactBlocks({
 
         const res = outcomeToObjects(
           b.query !== undefined ? evaluation.queries[b.query] : undefined,
+          s.valueNeedsUpdate,
         );
 
         if (b.type === "stats") {
@@ -407,7 +424,11 @@ export function ArtifactBlocks({
                       const deltaNum =
                         deltaRaw !== null && deltaRaw !== undefined ? Number(deltaRaw) : Number.NaN;
                       const hasDelta = !Number.isNaN(deltaNum);
-                      const polarity = it.polarity ?? "neutral";
+                      // A polarity it does not know is read as not written (neutral).
+                      const polarity =
+                        it.polarity === "up_good" || it.polarity === "down_good"
+                          ? it.polarity
+                          : "neutral";
                       const deltaTone =
                         !hasDelta || deltaNum === 0 || polarity === "neutral"
                           ? "flat"

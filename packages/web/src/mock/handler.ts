@@ -4,7 +4,8 @@
 // and parameter switching can be exercised interactively end-to-end.
 //
 // Imported directly by `vite.config.ts`, so this module must keep workspace imports type-only
-// (`import type`) and avoid runtime imports from unbuilt workspace packages.
+// (`import type`) and avoid runtime imports from unbuilt workspace packages; a workspace package's
+// package.json, which needs no build, is read as JSON.
 
 import type {
   ArtifactDeleteResult,
@@ -18,6 +19,7 @@ import type {
   DateRangePreset,
   DateStr,
 } from "@fluxvita/saveslot-contract";
+import uiPackage from "../../../ui/package.json" with { type: "json" };
 import type { WebErrorBody, WebSession } from "../session.ts";
 import { challengeOf } from "../signin.ts";
 import { ARTIFACTS, type MockArtifact, REVISION_ACTOR, USER } from "./fixtures.ts";
@@ -117,6 +119,8 @@ export interface MockAnswer {
 const CSRF = "mock-csrf-token";
 const TOKEN = "mock-local-token";
 const EXPIRES = "2026-12-14T20:00:00.000Z";
+/** The service's version the mock gives: the components' own, so its layout editor edits. */
+export const MOCK_SERVICE_VERSION: string = uiPackage.version;
 
 const session = (mode: MockScenario["mode"]): WebSession => ({
   user: { id: USER.id, name: USER.name },
@@ -124,6 +128,7 @@ const session = (mode: MockScenario["mode"]): WebSession => ({
   expires_at: EXPIRES,
   ...(mode === "server" ? { csrf: CSRF } : {}),
   features: [],
+  version: MOCK_SERVICE_VERSION,
 });
 
 const error = (status: number, code: string, more: Record<string, unknown> = {}): MockAnswer => {

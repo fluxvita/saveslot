@@ -2,7 +2,7 @@
 // Kept free of DOM globals so both the browser React wrapper (`AsciiAmbientCanvas.tsx`) and
 // Node Vitest unit tests can drive it directly under strict TypeScript checks.
 
-import type { ThemeMode } from "../blocks/chart-theme.ts";
+import type { ThemeMode } from "@fluxvita/saveslot-ui/chart-theme";
 
 const GLYPHS = [" ", "·", "·", ":", "-", "~", "+", "/", "=", "×", "#"] as const;
 const CELL_W = 16;

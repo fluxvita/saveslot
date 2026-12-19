@@ -1,26 +1,17 @@
-// Display-only layout editor drawer (`PATCH /web/artifacts/{id}`).
-// Only edits title, description, block order, width, block title/note, and hidden flag.
-// Never sends patch operations on `/queries` or `/params`, and falls back to whole-Spec
-// (display part only) if a layout edit would exceed the 50-op JSON Patch limit.
+// The layout editor's drawer (`PATCH /web/artifacts/{id}`): the editor is the Artifact components'
+// (LayoutEditor, display part only); the drawer sends the update it emits and words a refusal.
 
-import { useMemo, useState } from "react";
+import { LayoutEditor, type LayoutUpdate } from "@fluxvita/saveslot-ui";
+import { useState } from "react";
 import { type WebClient, WebError } from "../client.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
-import {
-  type BlockWidth,
-  buildLayoutUpdate,
-  draftFromSpec,
-  extractEditableSpec,
-  type SpecLayoutDraft,
-} from "../layout-patch.ts";
-
-const WIDTH_OPTIONS: readonly BlockWidth[] = ["full", "two_thirds", "half", "third"];
 
 export function LayoutEditorDrawer({
   client,
   artifactId,
   baseRev,
   rawSpec,
+  serviceVersion,
   locale,
   onClose,
   onSaved,
@@ -31,6 +22,7 @@ export function LayoutEditorDrawer({
   readonly artifactId: string;
   readonly baseRev: string;
   readonly rawSpec: Record<string, unknown>;
+  readonly serviceVersion: string;
   readonly locale: ViewerLocale;
   readonly onClose: () => void;
   readonly onSaved: (rev: number) => void;
@@ -38,61 +30,15 @@ export function LayoutEditorDrawer({
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
 }) {
   const s = getStrings(locale);
-  const original = useMemo(() => extractEditableSpec(rawSpec), [rawSpec]);
-  const [draft, setDraft] = useState<SpecLayoutDraft>(() => draftFromSpec(original));
-  const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [outdated, setOutdated] = useState(false);
-
-  const updatePayload = useMemo(
-    () => buildLayoutUpdate(rawSpec, original, draft),
-    [rawSpec, original, draft],
-  );
-  const hasChanges = updatePayload.kind !== "none";
-
-  const moveBlock = (index: number, delta: -1 | 1) => {
-    const target = index + delta;
-    if (target < 0 || target >= draft.blocks.length) return;
-    const next = [...draft.blocks];
-    const [moved] = next.splice(index, 1);
-    if (moved !== undefined) {
-      next.splice(target, 0, moved);
-      setDraft({ ...draft, blocks: next });
-    }
-  };
-
-  const updateBlock = (
-    index: number,
-    updater: (b: SpecLayoutDraft["blocks"][number]) => SpecLayoutDraft["blocks"][number],
-  ) => {
-    setDraft({
-      ...draft,
-      blocks: draft.blocks.map((b, i) => (i === index ? updater(b) : b)),
-    });
-  };
-
-  const handleSave = async () => {
-    if (updatePayload.kind === "none") return;
+  const handleSave = async (update: LayoutUpdate) => {
     setSaving(true);
     setError(null);
     setOutdated(false);
     try {
-      const trimmedNote = note.trim();
-      const res = await client.updateArtifact(
-        artifactId,
-        updatePayload.kind === "patch"
-          ? {
-              base_rev: baseRev,
-              patch: updatePayload.patch,
-              ...(trimmedNote !== "" ? { note: trimmedNote } : {}),
-            }
-          : {
-              base_rev: baseRev,
-              spec: updatePayload.spec,
-              ...(trimmedNote !== "" ? { note: trimmedNote } : {}),
-            },
-      );
+      const res = await client.updateArtifact(artifactId, update);
       onSaved(res.rev);
     } catch (err) {
       if (err instanceof WebError && err.status === 401) {
@@ -125,164 +71,18 @@ export function LayoutEditorDrawer({
           </button>
         </div>
 
-        <div className="wv-drawer-body">
-          <p className="wv-hint-text">{s.layoutHint}</p>
-
-          {error !== null && (
-            <div className="wv-banner wv-banner-bad" role="alert">
-              <span>{error}</span>
-              {outdated && (
-                <button type="button" className="wv-btn wv-btn-sm" onClick={onOutdated}>
-                  {s.reloadLatest}
-                </button>
-              )}
-            </div>
-          )}
-
-          <div className="wv-field">
-            <label htmlFor="wv-edit-title">{s.specTitleLabel}</label>
-            <input
-              id="wv-edit-title"
-              type="text"
-              className="wv-input"
-              maxLength={80}
-              value={draft.title}
-              onChange={(e) => setDraft({ ...draft, title: e.target.value.replace(/[\r\n]/g, "") })}
-            />
-          </div>
-
-          <div className="wv-field">
-            <label htmlFor="wv-edit-desc">{s.specDescLabel}</label>
-            <textarea
-              id="wv-edit-desc"
-              className="wv-textarea"
-              rows={2}
-              maxLength={500}
-              value={draft.description}
-              onChange={(e) => setDraft({ ...draft, description: e.target.value })}
-            />
-          </div>
-
-          <div className="wv-field">
-            <div className="wv-field-heading">{s.blocksOrderHeading}</div>
-            {draft.blocks.map((b, idx) => (
-              <div key={b.id} className={`wv-layout-block-item ${b.hidden ? "is-hidden" : ""}`}>
-                <div className="wv-layout-block-top">
-                  <span className="wv-layout-block-id">
-                    {b.id} ({b.type}) {b.hidden ? `· ${s.blockHiddenTag}` : ""}
-                  </span>
-                  <div className="wv-layout-block-controls">
-                    <button
-                      type="button"
-                      className="wv-btn wv-btn-sm"
-                      disabled={idx === 0}
-                      onClick={() => moveBlock(idx, -1)}
-                    >
-                      {s.moveUp}
-                    </button>
-                    <button
-                      type="button"
-                      className="wv-btn wv-btn-sm"
-                      disabled={idx === draft.blocks.length - 1}
-                      onClick={() => moveBlock(idx, 1)}
-                    >
-                      {s.moveDown}
-                    </button>
-                    <button
-                      type="button"
-                      className="wv-btn wv-btn-sm"
-                      onClick={() => updateBlock(idx, (cur) => ({ ...cur, hidden: !cur.hidden }))}
-                    >
-                      {b.hidden ? s.blockShow : s.blockHide}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="wv-layout-row-grid">
-                  <div className="wv-field">
-                    <label htmlFor={`wv-blk-w-${b.id}`}>{s.blockWidthLabel}</label>
-                    <select
-                      id={`wv-blk-w-${b.id}`}
-                      className="wv-select"
-                      value={b.width}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        if (
-                          val === "full" ||
-                          val === "two_thirds" ||
-                          val === "half" ||
-                          val === "third"
-                        ) {
-                          updateBlock(idx, (cur) => ({ ...cur, width: val }));
-                        }
-                      }}
-                    >
-                      {WIDTH_OPTIONS.map((w) => (
-                        <option key={w} value={w}>
-                          {s.widthLabels[w]}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="wv-field">
-                    <label htmlFor={`wv-blk-t-${b.id}`}>{s.blockTitleLabel}</label>
-                    <input
-                      id={`wv-blk-t-${b.id}`}
-                      type="text"
-                      className="wv-input"
-                      maxLength={60}
-                      value={b.title}
-                      onChange={(e) =>
-                        updateBlock(idx, (cur) => ({ ...cur, title: e.target.value }))
-                      }
-                    />
-                  </div>
-                </div>
-
-                <div className="wv-field">
-                  <label htmlFor={`wv-blk-n-${b.id}`}>{s.blockNoteLabel}</label>
-                  <input
-                    id={`wv-blk-n-${b.id}`}
-                    type="text"
-                    className="wv-input"
-                    maxLength={200}
-                    value={b.note}
-                    onChange={(e) => updateBlock(idx, (cur) => ({ ...cur, note: e.target.value }))}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="wv-field">
-            <label htmlFor="wv-edit-note">{s.changeNoteLabel}</label>
-            <input
-              id="wv-edit-note"
-              type="text"
-              className="wv-input"
-              maxLength={200}
-              placeholder={s.changeNotePlaceholder}
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-            />
-          </div>
-        </div>
-
-        <div className="wv-drawer-foot">
-          {!hasChanges && <span className="wv-rev-meta">{s.noLayoutChanges}</span>}
-          <button type="button" className="wv-btn" disabled={saving} onClick={onClose}>
-            {s.cancel}
-          </button>
-          <button
-            type="button"
-            className="wv-btn wv-btn-primary"
-            disabled={saving || !hasChanges || draft.title.trim() === ""}
-            onClick={() => void handleSave()}
-          >
-            {saving ? s.saving : s.save}
-          </button>
-        </div>
+        <LayoutEditor
+          spec={rawSpec}
+          baseRev={baseRev}
+          serviceVersion={serviceVersion}
+          locale={locale}
+          saving={saving}
+          {...(error !== null ? { error } : {})}
+          outdated={outdated}
+          onSave={(update) => void handleSave(update)}
+          onCancel={onClose}
+          onReload={onOutdated}
+        />
       </div>
     </div>
   );
