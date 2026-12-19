@@ -12,10 +12,8 @@ import type {
   DateStr,
   ParamValue,
 } from "@fluxvita/saveslot-contract";
+import { ArtifactBlocks, isParamDecl, type ThemeMode } from "@fluxvita/saveslot-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArtifactBlocks } from "../blocks/ArtifactBlocks.tsx";
-import type { ThemeMode } from "../blocks/chart-theme.ts";
-import { isParamDecl } from "../blocks/spec-guards.ts";
 import { type WebClient, WebError } from "../client.ts";
 import {
   formatInstantShort,
