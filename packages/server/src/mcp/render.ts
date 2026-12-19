@@ -15,6 +15,7 @@
 
 import {
   type AffectedReason,
+  AUTO_APPLY_CLASSES,
   CHANGE_CLASSES,
   DECISIONS as CONTRACT_DECISIONS,
   FIELD_TYPES as CONTRACT_FIELD_TYPES,
@@ -951,7 +952,55 @@ export function noSlotsLine(who: RenderFor): Line {
     : t`This user has no slots yet; they make one on the command line with saveslot slot create.`;
 }
 
-function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead: Line[] } {
+/** A result given as JSON as written (05 §5): its lead, the JSON, and the lines after it. */
+interface JsonResult {
+  readonly json: true;
+  readonly lead: Line[];
+  /** What goes inside the boundary; the whole result when not given. */
+  readonly body?: unknown;
+  readonly tail?: Line[];
+}
+
+const AUTO_APPLY: ReadonlySet<string> = new Set<string>(AUTO_APPLY_CLASSES);
+
+/**
+ * The slot's policy, read-only, as a paragraph of its own (05 §6 `slot_definition`): the lines
+ * of the CLI's `saveslot policy show`, the high-impact tables included, with the rule for values
+ * in effect and the source ranks.
+ */
+function policyLines(x: unknown): Line[] {
+  const p = obj(x);
+  const auto = arr(p["auto_apply"]).map((c) => [codeIn(c, AUTO_APPLY)]);
+  const rank = obj(p["rank"]);
+  const high = arr(p["high_impact"]).map((h) => {
+    const e = obj(h);
+    const fields = arr(e["fields"]).map((f) => [untrusted(String(f))]);
+    return t`${untrusted(String(e["table"] ?? ""))}${fields.length > 0 ? t` (${join(fields, t`, `)})` : []}`;
+  });
+  const only = arr(p["user_session_only"]).some(
+    (e) => obj(e)["type"] === "schema_change" && obj(e)["decision"] === "confirm",
+  );
+  return [
+    t`The slot's policy (read-only): version ${count(p["policy_version"])}, set by ${actorOf(p["set_by"])} at ${timeOf(p["set_at"])} in ${op(p["seq"])}`,
+    auto.length > 0
+      ? t`  take effect without confirmation: ${join(auto, t`, `)}`
+      : t`  every schema change awaits confirmation`,
+    p["undo_revoke_others"] === "user_confirms"
+      ? t`  an Agent undoing or revoking what others wrote: needs the user's own confirmation`
+      : t`  an Agent undoing or revoking what others wrote: takes effect at once`,
+    only
+      ? t`  a schema change awaiting confirmation that takes something away or changes it: only the user can confirm it, in person`
+      : t`  a schema change awaiting confirmation that takes something away or changes it: any connection with saveslot.schema can confirm it`,
+    high.length > 0
+      ? t`  high impact besides the defaults: ${join(high, t`; `)}`
+      : t`  high impact: the defaults only`,
+    t`  value in effect: ${codeIn(p["effective_value_rule"], EFFECTIVE_VALUE)}; source ranks: user stated ${count(rank["user_stated"])}, agent inferred ${count(rank["agent_inferred"])}, miss ${count(rank["miss"])}`,
+  ];
+}
+
+const EFFECTIVE_VALUE: ReadonlySet<string> = new Set(["keep_current"]);
+
+function catalog(r: R, now: Date, who?: RenderFor): Line[] | JsonResult {
   need(
     (r["level"] === "schema" && isObj(r["document"])) ||
       (r["level"] === "table" && Array.isArray(r["tables"])) ||
@@ -959,15 +1008,23 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | { json: true; lead:
   );
   if (r["level"] === "schema") {
     const doc = obj(r["document"]);
+    // A draft's document is the version it would become (04-contract-types §4.2 `draft`).
+    const which =
+      r["draft"] !== undefined
+        ? t`${tableOf(r["slot"])} · schema v${count(r["sv"])} as draft ${idOf(r["draft"])} would make it`
+        : t`${tableOf(r["slot"])} · schema v${count(r["sv"])}`;
     return {
       json: true,
       lead: [
         // For a credential that can submit a draft, how to change the schema (05 §5 «A JSON source result»).
         who?.schema === true
-          ? t`${tableOf(r["slot"])} · schema v${count(r["sv"])}: the full schema document and the slot's policy (read-only), as JSON. To change the schema, edit this document and submit it without the tags.`
-          : t`${tableOf(r["slot"])} · schema v${count(r["sv"])}: the full schema document and the slot's policy (read-only), as JSON.`,
+          ? t`${which}: the full schema document, as JSON. To change the schema, edit this document and submit it without the tags.`
+          : t`${which}: the full schema document, as JSON.`,
         ...(arr(doc["tables"]).length > 0 ? [DROP_TABLE_NOTE] : []),
       ],
+      // Only the document inside the boundary: what slot_change takes back (05 §6).
+      body: r["document"],
+      tail: [...(isObj(r["policy"]) ? policyLines(r["policy"]) : []), ...remindersOf(r, now)],
     };
   }
   if (r["level"] === "table") {
@@ -4067,7 +4124,7 @@ interface Table {
   readonly rows: readonly (readonly unknown[])[];
   readonly tail: Line[];
 }
-type Renderer = (r: R, now: Date, who?: RenderFor) => Line[] | { json: true; lead: Line[] } | Table;
+type Renderer = (r: R, now: Date, who?: RenderFor) => Line[] | JsonResult | Table;
 /** The renderers, by the kind of result: tools that share an operation share its renderer. */
 const RENDER: ReadonlyMap<ResultKind, Renderer> = new Map<ResultKind, Renderer>([
   ["catalog", catalog],
@@ -4111,7 +4168,7 @@ export function renderStrict(
   const out = f(result, now, who);
   if (Array.isArray(out)) return render(out);
   if ("table" in out) return renderTable(out.lead, out.header, out.rows, out.tail);
-  return renderJson(out.lead, result);
+  return renderJson(out.lead, out.body ?? result, undefined, out.tail);
 }
 
 /** A tool's result as text; JSON as written when its renderer cannot give it. */

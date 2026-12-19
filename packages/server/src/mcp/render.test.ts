@@ -505,7 +505,7 @@ const ALL: Record<string, Sample> = {
  */
 const OUTSIDE = new RegExp(
   [
-    "(^|\\.)(id|row|entity|item|read|ver|item_ver|current_ver|seen|slot_id|draft|recorded_at|expires_at|opened_at|at|since|due|valid_from|valid_to|valid_to_inclusive|table|slot|field|next_cursor|deletion|confirm|rev_token)$",
+    "(^|\\.)(id|row|entity|item|read|ver|item_ver|current_ver|seen|slot_id|draft|recorded_at|expires_at|opened_at|set_at|at|since|due|valid_from|valid_to|valid_to_inclusive|table|slot|field|next_cursor|deletion|confirm|rev_token)$",
     // A quantity's number (its unit is inside).
     "(^|\\.)value$",
     "(^|\\.)(fields|unit|premise_fields|nearest|items|base_tables)\\.\\d+$",
@@ -970,14 +970,44 @@ describe("what 05 §6 asks for", () => {
     expect(x.findIndex((l) => l.includes("Keys already in the table:"))).toBeGreaterThan(alike);
   });
 
-  it("catalog schema: the JSON as written, whole, in one boundary", () => {
+  it("catalog schema: the document alone as JSON, whole, in one boundary; the policy a paragraph after it (05 §6)", () => {
     const x = text("catalog_schema").split("\n");
     expect(x[1]).toContain("ledger · schema v1");
     const jsonLine = x.find((l) => l.startsWith("<untrusted-data-"));
     const json = /^<untrusted-data-([0-9a-f]{16})>(.*)<\/untrusted-data-\1>$/.exec(
       jsonLine ?? "",
     )?.[2];
-    expect(JSON.parse(json ?? "null")).toEqual(SAMPLES["catalog_schema"]?.result);
+    // What slot_change takes back, nothing around it.
+    expect(JSON.parse(json ?? "null")).toEqual(SAMPLES["catalog_schema"]?.result["document"]);
+    const after = x.slice(x.indexOf(jsonLine ?? "") + 1);
+    expect(after[0]).toMatch(/^The slot's policy \(read-only\): version \d+, set by /);
+    expect(
+      after.some((l) => l.startsWith("  an Agent undoing or revoking what others wrote: ")),
+    ).toBe(true);
+    expect(after.some((l) => l.startsWith("  value in effect: keep_current; source ranks: "))).toBe(
+      true,
+    );
+    expect(after).toContain("  high impact: the defaults only");
+  });
+
+  it("catalog schema: the policy's high-impact tables and fields, as `saveslot policy show` gives them", () => {
+    const s = sample("catalog_schema");
+    const policy = {
+      ...(s.result["policy"] as R),
+      high_impact: [{ table: "expenses", fields: ["amount", "note"] }, { table: "budgets" }],
+    };
+    const x = renderStrict(s.tool, { ...s.result, policy })
+      .split("\n")
+      .map((l) => l.replace(/<\/?untrusted-data-[0-9a-f]{16}>/g, ""));
+    expect(x).toContain("  high impact besides the defaults: expenses (amount, note); budgets");
+  });
+
+  it("catalog schema of a draft: the version it would make, the draft named", () => {
+    const s = sample("catalog_schema");
+    const x = renderStrict(s.tool, { ...s.result, sv: 2, draft: "d_8VEZWJ3J7BMKMXTV" });
+    expect(x).toContain(
+      "ledger · schema v2 as draft d_8VEZWJ3J7BMKMXTV would make it: the full schema document, as JSON.",
+    );
   });
 
   it("query: table, slot, schema version, shown of total; each row its ID, ver, its values in one boundary, marks", () => {
