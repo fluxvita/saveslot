@@ -2,6 +2,10 @@
   "name": "products",
   "kind": "base",
   "description": "Products. One row per product you make. One row per item; correct a row in place.",
+  "label": {
+    "zh-CN": "商品",
+    "en": "Products"
+  },
   "time": {
     "type": "none"
   },
@@ -10,23 +14,39 @@
     {
       "name": "photo",
       "type": "text",
-      "description": "Photo"
+      "description": "Photo",
+      "label": {
+        "zh-CN": "图片",
+        "en": "Photo"
+      }
     },
     {
       "name": "product",
       "type": "text",
       "description": "Product",
+      "label": {
+        "zh-CN": "商品",
+        "en": "Product"
+      },
       "required": true
     },
     {
       "name": "materials",
       "type": "text",
-      "description": "Main materials"
+      "description": "Main materials",
+      "label": {
+        "zh-CN": "主要材料",
+        "en": "Main materials"
+      }
     },
     {
       "name": "making_cost",
       "type": "decimal",
       "description": "Making cost",
+      "label": {
+        "zh-CN": "制作成本",
+        "en": "Making cost"
+      },
       "scale": 4,
       "min": 0
     },
@@ -34,24 +54,40 @@
       "name": "price",
       "type": "decimal",
       "description": "Price",
+      "label": {
+        "zh-CN": "售价",
+        "en": "Price"
+      },
       "scale": 4,
       "min": 0
     },
     {
       "name": "currency",
       "type": "text",
-      "description": "Currency (ISO 4217 code, such as USD)"
+      "description": "Currency (ISO 4217 code, such as USD)",
+      "label": {
+        "zh-CN": "币种",
+        "en": "Currency"
+      }
     },
     {
       "name": "in_stock",
       "type": "integer",
       "description": "In stock",
+      "label": {
+        "zh-CN": "现货",
+        "en": "In stock"
+      },
       "min": 0
     },
     {
       "name": "status",
       "type": "enum",
       "description": "Status",
+      "label": {
+        "zh-CN": "状态",
+        "en": "Status"
+      },
       "values": ["active", "made_to_order", "paused", "retired"]
     }
   ]

@@ -2,6 +2,10 @@
   "name": "schools",
   "kind": "base",
   "description": "Schools. One row per school, with its calendar and bell times. One row per item; correct a row in place.",
+  "label": {
+    "zh-CN": "学校档案",
+    "en": "Schools"
+  },
   "time": {
     "type": "none"
   },
@@ -10,62 +14,110 @@
       "name": "name",
       "type": "text",
       "description": "School",
+      "label": {
+        "zh-CN": "学校",
+        "en": "School"
+      },
       "required": true
     },
     {
       "name": "district",
       "type": "text",
-      "description": "District"
+      "description": "District",
+      "label": {
+        "zh-CN": "学区",
+        "en": "District"
+      }
     },
     {
       "name": "usual_arrival",
       "type": "text",
-      "description": "Usual arrival (such as 08:00)"
+      "description": "Usual arrival (such as 08:00)",
+      "label": {
+        "zh-CN": "常规到校",
+        "en": "Usual arrival"
+      }
     },
     {
       "name": "usual_dismissal",
       "type": "text",
-      "description": "Usual dismissal (such as 15:30)"
+      "description": "Usual dismissal (such as 15:30)",
+      "label": {
+        "zh-CN": "常规放学",
+        "en": "Usual dismissal"
+      }
     },
     {
       "name": "time_zone",
       "type": "text",
-      "description": "Time zone"
+      "description": "Time zone",
+      "label": {
+        "zh-CN": "时区",
+        "en": "Time zone"
+      }
     },
     {
       "name": "website",
       "type": "text",
-      "description": "Website"
+      "description": "Website",
+      "label": {
+        "zh-CN": "学校网站",
+        "en": "Website"
+      }
     },
     {
       "name": "calendar_link",
       "type": "text",
-      "description": "Calendar link"
+      "description": "Calendar link",
+      "label": {
+        "zh-CN": "校历链接",
+        "en": "Calendar link"
+      }
     },
     {
       "name": "school_year_starts",
       "type": "date",
-      "description": "School year starts"
+      "description": "School year starts",
+      "label": {
+        "zh-CN": "学年开始",
+        "en": "School year starts"
+      }
     },
     {
       "name": "school_year_ends",
       "type": "date",
-      "description": "School year ends"
+      "description": "School year ends",
+      "label": {
+        "zh-CN": "学年结束",
+        "en": "School year ends"
+      }
     },
     {
       "name": "email_domain",
       "type": "text",
-      "description": "Email domain"
+      "description": "Email domain",
+      "label": {
+        "zh-CN": "邮件域名",
+        "en": "Email domain"
+      }
     },
     {
       "name": "school_office",
       "type": "text",
-      "description": "School office"
+      "description": "School office",
+      "label": {
+        "zh-CN": "学校联系方式",
+        "en": "School office"
+      }
     },
     {
       "name": "known_closures",
       "type": "text",
-      "description": "Known closures"
+      "description": "Known closures",
+      "label": {
+        "zh-CN": "放假与停课",
+        "en": "Known closures"
+      }
     }
   ]
 }

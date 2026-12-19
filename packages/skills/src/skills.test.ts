@@ -118,4 +118,41 @@ describe("the official templates' Skill packages", () => {
     // The derived tables were compiled with the rest, not passed over.
     expect(derived).toBeGreaterThan(0);
   });
+
+  it("gives every table reference, and each of its fields, a display name in Chinese and English", () => {
+    // A Slot made from a reference is shown by them from the start (03-data-model/07 «Display names»).
+    const without: string[] = [];
+    for (const id of ids)
+      for (const file of skillFiles(id).filter((f) =>
+        /^references\/table-schemas\/[^/]+\.json$/.test(f.path),
+      )) {
+        const table = JSON.parse(file.content) as Record<string, unknown> & {
+          fields: Record<string, unknown>[];
+        };
+        for (const [at, label] of [
+          ["", table["label"]],
+          ...table.fields.map((f) => [`.${String(f["name"])}`, f["label"]] as const),
+        ] as const) {
+          const tags = label && typeof label === "object" ? Object.keys(label).sort() : [];
+          if (tags.join() !== "en,zh-CN") without.push(`${id}/${file.path}${at}`);
+        }
+      }
+    expect(without).toEqual([]);
+  });
+
+  it.each(ids)(
+    "%s says how to write and keep display names where it guides writing tables",
+    (id) => {
+      // The same words as the built-in guide `slot-document`, which it points to for the rest.
+      const guide = skillFiles(id).find((f) => f.path === "SKILL.md")?.content ?? "";
+      for (const words of [
+        "`label`",
+        "`aliases`",
+        "`slot_definition`",
+        "`label_invalid`",
+        "skill_read slot-document",
+      ])
+        expect(guide).toContain(words);
+    },
+  );
 });

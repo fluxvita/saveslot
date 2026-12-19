@@ -2,6 +2,10 @@
   "name": "job_applications",
   "kind": "base",
   "description": "Job applications. One row per role you are pursuing. A stage change corrects this row; interviews are in their own table. One row per item; correct a row in place.",
+  "label": {
+    "zh-CN": "求职机会",
+    "en": "Job applications"
+  },
   "time": {
     "type": "none"
   },
@@ -10,17 +14,29 @@
       "name": "company",
       "type": "text",
       "description": "Company",
+      "label": {
+        "zh-CN": "公司",
+        "en": "Company"
+      },
       "required": true
     },
     {
       "name": "role",
       "type": "text",
-      "description": "Role"
+      "description": "Role",
+      "label": {
+        "zh-CN": "岗位",
+        "en": "Role"
+      }
     },
     {
       "name": "status",
       "type": "enum",
       "description": "Status",
+      "label": {
+        "zh-CN": "阶段",
+        "en": "Status"
+      },
       "values": [
         "saved",
         "applied",
@@ -36,62 +52,110 @@
       "name": "priority",
       "type": "enum",
       "description": "Priority",
+      "label": {
+        "zh-CN": "优先级",
+        "en": "Priority"
+      },
       "values": ["high", "medium", "low"]
     },
     {
       "name": "date_applied",
       "type": "date",
-      "description": "Date applied"
+      "description": "Date applied",
+      "label": {
+        "zh-CN": "投递日期",
+        "en": "Date applied"
+      }
     },
     {
       "name": "next_step",
       "type": "text",
-      "description": "Next step"
+      "description": "Next step",
+      "label": {
+        "zh-CN": "下一步",
+        "en": "Next step"
+      }
     },
     {
       "name": "next_action_date",
       "type": "date",
-      "description": "Next action date"
+      "description": "Next action date",
+      "label": {
+        "zh-CN": "下一步日期",
+        "en": "Next action date"
+      }
     },
     {
       "name": "job_link",
       "type": "text",
-      "description": "Job link"
+      "description": "Job link",
+      "label": {
+        "zh-CN": "岗位链接",
+        "en": "Job link"
+      }
     },
     {
       "name": "location",
       "type": "text",
-      "description": "Location & work type"
+      "description": "Location & work type",
+      "label": {
+        "zh-CN": "地点与办公方式",
+        "en": "Location & work type"
+      }
     },
     {
       "name": "salary_range",
       "type": "text",
-      "description": "Salary range"
+      "description": "Salary range",
+      "label": {
+        "zh-CN": "薪资范围",
+        "en": "Salary range"
+      }
     },
     {
       "name": "found_via",
       "type": "text",
-      "description": "Found via"
+      "description": "Found via",
+      "label": {
+        "zh-CN": "渠道",
+        "en": "Found via"
+      }
     },
     {
       "name": "resume_used",
       "type": "text",
-      "description": "Resume used"
+      "description": "Resume used",
+      "label": {
+        "zh-CN": "使用的简历",
+        "en": "Resume used"
+      }
     },
     {
       "name": "contact",
       "type": "text",
-      "description": "Recruiter or contact"
+      "description": "Recruiter or contact",
+      "label": {
+        "zh-CN": "招聘联系人",
+        "en": "Recruiter or contact"
+      }
     },
     {
       "name": "notes",
       "type": "text",
-      "description": "Notes & job description"
+      "description": "Notes & job description",
+      "label": {
+        "zh-CN": "备注与职位描述",
+        "en": "Notes & job description"
+      }
     },
     {
       "name": "source",
       "type": "text",
-      "description": "Source"
+      "description": "Source",
+      "label": {
+        "zh-CN": "依据",
+        "en": "Source"
+      }
     }
   ]
 }

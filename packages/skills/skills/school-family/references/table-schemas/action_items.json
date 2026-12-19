@@ -2,6 +2,10 @@
   "name": "action_items",
   "kind": "base",
   "description": "Action Items. One row per form, payment, reply or piece of homework, with a deadline and an owner. One row per item; correct a row in place.",
+  "label": {
+    "zh-CN": "家长待办事项",
+    "en": "Action Items"
+  },
   "time": {
     "type": "none"
   },
@@ -11,12 +15,20 @@
       "name": "to_do",
       "type": "text",
       "description": "To-do",
+      "label": {
+        "zh-CN": "待办",
+        "en": "To-do"
+      },
       "required": true
     },
     {
       "name": "child",
       "type": "ref",
       "description": "Child",
+      "label": {
+        "zh-CN": "孩子",
+        "en": "Child"
+      },
       "ref": {
         "table": "children",
         "target": "row"
@@ -25,28 +37,48 @@
     {
       "name": "type",
       "type": "text",
-      "description": "Type"
+      "description": "Type",
+      "label": {
+        "zh-CN": "类型",
+        "en": "Type"
+      }
     },
     {
       "name": "due",
       "type": "zoned_datetime",
-      "description": "Due"
+      "description": "Due",
+      "label": {
+        "zh-CN": "截止时间",
+        "en": "Due"
+      }
     },
     {
       "name": "owner",
       "type": "text",
-      "description": "Owner"
+      "description": "Owner",
+      "label": {
+        "zh-CN": "执行人",
+        "en": "Owner"
+      }
     },
     {
       "name": "status",
       "type": "enum",
       "description": "Status",
+      "label": {
+        "zh-CN": "状态",
+        "en": "Status"
+      },
       "values": ["open", "done", "not_participating", "needs_review"]
     },
     {
       "name": "linked_plan",
       "type": "ref",
       "description": "Linked plan",
+      "label": {
+        "zh-CN": "关联安排",
+        "en": "Linked plan"
+      },
       "ref": {
         "table": "school_events",
         "target": "row"
@@ -56,6 +88,10 @@
       "name": "source_notice",
       "type": "ref",
       "description": "Source notice",
+      "label": {
+        "zh-CN": "来源通知",
+        "en": "Source notice"
+      },
       "ref": {
         "table": "school_messages",
         "target": "row"
@@ -65,34 +101,58 @@
       "name": "amount",
       "type": "decimal",
       "description": "Amount",
+      "label": {
+        "zh-CN": "金额",
+        "en": "Amount"
+      },
       "scale": 4,
       "min": 0
     },
     {
       "name": "currency",
       "type": "text",
-      "description": "Currency (ISO 4217 code, such as USD)"
+      "description": "Currency (ISO 4217 code, such as USD)",
+      "label": {
+        "zh-CN": "币种",
+        "en": "Currency"
+      }
     },
     {
       "name": "completion_note",
       "type": "text",
-      "description": "Completion note"
+      "description": "Completion note",
+      "label": {
+        "zh-CN": "完成依据",
+        "en": "Completion note"
+      }
     },
     {
       "name": "priority",
       "type": "enum",
       "description": "Priority",
+      "label": {
+        "zh-CN": "优先级",
+        "en": "Priority"
+      },
       "values": ["high", "medium", "low"]
     },
     {
       "name": "link",
       "type": "text",
-      "description": "Form or payment link"
+      "description": "Form or payment link",
+      "label": {
+        "zh-CN": "表单或缴费链接",
+        "en": "Form or payment link"
+      }
     },
     {
       "name": "completed_at",
       "type": "zoned_datetime",
-      "description": "Completed at"
+      "description": "Completed at",
+      "label": {
+        "zh-CN": "完成时间",
+        "en": "Completed at"
+      }
     }
   ]
 }

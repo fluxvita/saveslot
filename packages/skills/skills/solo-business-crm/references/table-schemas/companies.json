@@ -2,6 +2,10 @@
   "name": "companies",
   "kind": "base",
   "description": "Companies. Organizations behind your contacts and deals, one row each. One row per item; correct a row in place.",
+  "label": {
+    "zh-CN": "公司",
+    "en": "Companies"
+  },
   "time": {
     "type": "none"
   },
@@ -10,27 +14,47 @@
       "name": "name",
       "type": "text",
       "description": "Company",
+      "label": {
+        "zh-CN": "公司",
+        "en": "Company"
+      },
       "required": true
     },
     {
       "name": "website",
       "type": "text",
-      "description": "Website"
+      "description": "Website",
+      "label": {
+        "zh-CN": "官网",
+        "en": "Website"
+      }
     },
     {
       "name": "industry",
       "type": "text",
-      "description": "Industry"
+      "description": "Industry",
+      "label": {
+        "zh-CN": "行业",
+        "en": "Industry"
+      }
     },
     {
       "name": "size",
       "type": "text",
-      "description": "Size"
+      "description": "Size",
+      "label": {
+        "zh-CN": "规模",
+        "en": "Size"
+      }
     },
     {
       "name": "notes",
       "type": "text",
-      "description": "Notes"
+      "description": "Notes",
+      "label": {
+        "zh-CN": "备注",
+        "en": "Notes"
+      }
     }
   ]
 }

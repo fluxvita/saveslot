@@ -26,15 +26,17 @@ names two tools for one job. Install the skills that match the saveslot the agen
 | skills | saveslot | Tools named |
 |---|---|---|
 | 0.1.x | 0.4 | `saveslot_channels`, `saveslot_schema_draft` and the other `saveslot_*` tools |
-| 0.2 and later | 0.5 and later | `channel_list`, `channel_tables`, `slot_create`, `slot_change` and the other `group_action` tools |
+| 0.2.x | 0.5 | `channel_list`, `channel_tables`, `slot_create`, `slot_change` and the other `group_action` tools |
+| 0.3 and later | 0.6 and later | the same as 0.2; the table references and the built-in tables carry display names (`label`), which saveslot 0.5 refuses as an unknown key |
 
-A host that upgrades its saveslot server to 0.5 upgrades this package with it.
+A host that upgrades its saveslot server to 0.5 or 0.6 upgrades this package with it.
 
 saveslot itself depends on the line that names its tools (saveslot 0.5 on `^0.2.0`) and serves
 those skills to agents: over MCP with `skill_read`, over HTTP at `/v1/skills`. A release on the
 line reaches users when they install or upgrade saveslot, and a hosted service when it is deployed
-again. When saveslot renames its tools again, the skills start a new line, and saveslot moves to
-its range.
+again. When saveslot renames its tools again, or the skills' tables come to use what an older
+saveslot refuses (display names, from 0.3), the skills start a new line, and saveslot moves to its
+range.
 
 What a host decides on its own is not here: which skills it lists and in what order, which of the
 recommended data sources it offers, and any older addresses it keeps serving.
@@ -76,8 +78,10 @@ Node 24.22.1 or later on the 24 line, or 26.12.1 or later. ESM only.
   - `name` cannot be `saveslot`, the name of saveslot's own skill (above).
   - The body says when the skill fits, the conversation steps and how to record things.
 - **`references/`**: what the agent reads as it needs it. `table-schemas/*.json` are references
-  only; nothing makes the tables automatically. The description in `memory.json` contains
-  `<Skill URL>`, which the agent replaces with the address it read the Skill from.
+  only; nothing makes the tables automatically. Each table and field in them has a display name
+  (`label`) in Chinese and English, and a host's skill page shows a table by it. The description in
+  `memory.json` contains `<Skill URL>`, which the agent replaces with the address it read the Skill
+  from.
 - **`recommended-sources.json`**: `[{"id", "name"}]`, in the order recommended.
 - **`console.json`**: what a host shows for the skill.
   - `name`, `summary` (each in `en` and `zh-CN`) and `category` (`personal`, `work` or `family`)

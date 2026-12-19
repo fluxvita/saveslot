@@ -2,6 +2,10 @@
   "name": "run_events",
   "kind": "base",
   "description": "Run events. One row per thing that happened while working. The latest is the row with the latest time.",
+  "label": {
+    "zh-CN": "运行事件",
+    "en": "Run events"
+  },
   "time": {
     "type": "event",
     "field": "at"
@@ -11,18 +15,30 @@
       "name": "at",
       "type": "zoned_datetime",
       "description": "When (00:00 if day only)",
+      "label": {
+        "zh-CN": "时间",
+        "en": "When"
+      },
       "required": true
     },
     {
       "name": "event",
       "type": "text",
       "description": "Event",
+      "label": {
+        "zh-CN": "事件",
+        "en": "Event"
+      },
       "required": true
     },
     {
       "name": "host",
       "type": "text",
-      "description": "Host"
+      "description": "Host",
+      "label": {
+        "zh-CN": "宿主",
+        "en": "Host"
+      }
     }
   ]
 }

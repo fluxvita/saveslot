@@ -2,21 +2,46 @@
   "name": "growth_measurements",
   "kind": "base",
   "description": "Growth measurements. One row per session with whichever measurements were taken.",
-  "time": { "type": "event", "field": "measured_at" },
+  "label": {
+    "zh-CN": "成长测量",
+    "en": "Growth measurements"
+  },
+  "time": {
+    "type": "event",
+    "field": "measured_at"
+  },
   "fields": [
     {
       "name": "measured_at",
       "type": "zoned_datetime",
       "required": true,
-      "description": "Measured at"
+      "description": "Measured at",
+      "label": {
+        "zh-CN": "测量时间",
+        "en": "Measured at"
+      }
     },
-    { "name": "weight", "type": "quantity", "unit": "kg", "min": 0, "description": "Weight" },
+    {
+      "name": "weight",
+      "type": "quantity",
+      "unit": "kg",
+      "min": 0,
+      "description": "Weight",
+      "label": {
+        "zh-CN": "体重",
+        "en": "Weight"
+      }
+    },
     {
       "name": "length",
       "type": "quantity",
       "unit": "cm",
       "min": 0,
-      "description": "Length or height"
+      "description": "Length or height",
+      "label": {
+        "zh-CN": "身长",
+        "en": "Length"
+      }
     }
   ]
 }

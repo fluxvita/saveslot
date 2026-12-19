@@ -487,8 +487,15 @@ function tableOf(path: string, value: unknown, issues: Issues): TemplateTableVie
         ok = false;
       }
   if (!ok) return null;
+  // Shown by its display name in each language, picked as a reader picks one (03-data-model/07
+  // «Display names»: the tag, then the tag less its last subtag), else by its name.
+  const label = isRecord(value["label"]) ? value["label"] : {};
+  const shown = (...tags: string[]) => {
+    const found = tags.map((tag) => label[tag]).find((v) => typeof v === "string" && v);
+    return (found as string | undefined) ?? (name as string);
+  };
   return {
-    name: { en: name as string, "zh-CN": name as string },
+    name: { en: shown("en"), "zh-CN": shown("zh-CN", "zh") },
     columns: (fields as { name: string }[]).map((field) => field.name),
   };
 }

@@ -2,6 +2,10 @@
   "name": "interactions",
   "kind": "base",
   "description": "Interactions. What already happened: one row per call, email or meeting. The latest is the row with the latest time.",
+  "label": {
+    "zh-CN": "互动记录",
+    "en": "Interactions"
+  },
   "time": {
     "type": "event",
     "field": "time"
@@ -11,17 +15,29 @@
       "name": "time",
       "type": "zoned_datetime",
       "description": "Time (00:00 if day only)",
+      "label": {
+        "zh-CN": "时间",
+        "en": "Time"
+      },
       "required": true
     },
     {
       "name": "type",
       "type": "text",
-      "description": "Type"
+      "description": "Type",
+      "label": {
+        "zh-CN": "方式",
+        "en": "Type"
+      }
     },
     {
       "name": "contact",
       "type": "ref",
       "description": "Contact",
+      "label": {
+        "zh-CN": "联系人",
+        "en": "Contact"
+      },
       "ref": {
         "table": "contacts",
         "target": "row"
@@ -31,6 +47,10 @@
       "name": "deal",
       "type": "ref",
       "description": "Deal",
+      "label": {
+        "zh-CN": "商机",
+        "en": "Deal"
+      },
       "ref": {
         "table": "deals",
         "target": "row"
@@ -39,17 +59,29 @@
     {
       "name": "summary",
       "type": "text",
-      "description": "Summary"
+      "description": "Summary",
+      "label": {
+        "zh-CN": "摘要",
+        "en": "Summary"
+      }
     },
     {
       "name": "commitments",
       "type": "text",
-      "description": "Commitments"
+      "description": "Commitments",
+      "label": {
+        "zh-CN": "承诺事项",
+        "en": "Commitments"
+      }
     },
     {
       "name": "source",
       "type": "text",
-      "description": "Source"
+      "description": "Source",
+      "label": {
+        "zh-CN": "来源",
+        "en": "Source"
+      }
     }
   ]
 }

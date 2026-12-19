@@ -2,6 +2,10 @@
   "name": "companies",
   "kind": "base",
   "description": "Companies. Funds, startups and companies your contacts belong to, one row each. One row per item; correct a row in place.",
+  "label": {
+    "zh-CN": "公司",
+    "en": "Companies"
+  },
   "time": {
     "type": "none"
   },
@@ -10,27 +14,47 @@
       "name": "name",
       "type": "text",
       "description": "Company",
+      "label": {
+        "zh-CN": "公司",
+        "en": "Company"
+      },
       "required": true
     },
     {
       "name": "type",
       "type": "text",
-      "description": "Type"
+      "description": "Type",
+      "label": {
+        "zh-CN": "类型",
+        "en": "Type"
+      }
     },
     {
       "name": "focus",
       "type": "text",
-      "description": "Focus"
+      "description": "Focus",
+      "label": {
+        "zh-CN": "关注方向",
+        "en": "Focus"
+      }
     },
     {
       "name": "website",
       "type": "text",
-      "description": "Website"
+      "description": "Website",
+      "label": {
+        "zh-CN": "官网",
+        "en": "Website"
+      }
     },
     {
       "name": "notes",
       "type": "text",
-      "description": "Notes"
+      "description": "Notes",
+      "label": {
+        "zh-CN": "备注",
+        "en": "Notes"
+      }
     }
   ]
 }

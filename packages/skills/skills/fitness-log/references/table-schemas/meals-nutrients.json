@@ -2,6 +2,10 @@
   "name": "meals",
   "kind": "base",
   "description": "Meals, as the person tells them, one row per meal, snack or drink, with what is known of energy and nutrients. A reference with every common nutrient: keep only the fields this person needs.",
+  "label": {
+    "zh-CN": "饮食",
+    "en": "Meals"
+  },
   "time": {
     "type": "event",
     "field": "eaten_at"
@@ -11,235 +15,375 @@
       "name": "eaten_at",
       "type": "zoned_datetime",
       "description": "Eaten at (00:00 if day only)",
+      "label": {
+        "zh-CN": "进食时间",
+        "en": "Eaten at"
+      },
       "required": true
     },
     {
       "name": "date",
       "type": "date",
       "description": "The local day it counts for",
+      "label": {
+        "zh-CN": "日期",
+        "en": "Date"
+      },
       "required": true
     },
     {
       "name": "meal",
       "type": "text",
-      "description": "Which meal, in the person's words (早餐, 午餐, 加餐…)"
+      "description": "Which meal, in the person's words (早餐, 午餐, 加餐…)",
+      "label": {
+        "zh-CN": "餐次",
+        "en": "Meal"
+      }
     },
     {
       "name": "original",
       "type": "text",
-      "description": "What the person said"
+      "description": "What the person said",
+      "label": {
+        "zh-CN": "原始信息",
+        "en": "Original"
+      }
     },
     {
       "name": "food",
       "type": "text",
-      "description": "Food"
+      "description": "Food",
+      "label": {
+        "zh-CN": "食物",
+        "en": "Food"
+      }
     },
     {
       "name": "portion",
       "type": "text",
-      "description": "How much, as said (一碗, 200 g)"
+      "description": "How much, as said (一碗, 200 g)",
+      "label": {
+        "zh-CN": "份量",
+        "en": "Portion"
+      }
     },
     {
       "name": "basis",
       "type": "enum",
       "values": ["label", "stated", "estimated"],
-      "description": "Where the numbers come from"
+      "description": "Where the numbers come from",
+      "label": {
+        "zh-CN": "依据",
+        "en": "Basis"
+      }
     },
     {
       "name": "energy",
       "type": "quantity",
       "unit": "kcal",
       "min": 0,
-      "description": "Energy"
+      "description": "Energy",
+      "label": {
+        "zh-CN": "热量",
+        "en": "Energy"
+      }
     },
     {
       "name": "protein",
       "type": "quantity",
       "unit": "g",
       "min": 0,
-      "description": "Protein"
+      "description": "Protein",
+      "label": {
+        "zh-CN": "蛋白质",
+        "en": "Protein"
+      }
     },
     {
       "name": "fat",
       "type": "quantity",
       "unit": "g",
       "min": 0,
-      "description": "Fat"
+      "description": "Fat",
+      "label": {
+        "zh-CN": "脂肪",
+        "en": "Fat"
+      }
     },
     {
       "name": "saturated_fat",
       "type": "quantity",
       "unit": "g",
       "min": 0,
-      "description": "Saturated fat"
+      "description": "Saturated fat",
+      "label": {
+        "zh-CN": "饱和脂肪",
+        "en": "Saturated fat"
+      }
     },
     {
       "name": "carbs",
       "type": "quantity",
       "unit": "g",
       "min": 0,
-      "description": "Carbohydrate"
+      "description": "Carbohydrate",
+      "label": {
+        "zh-CN": "碳水",
+        "en": "Carbs"
+      }
     },
     {
       "name": "sugar",
       "type": "quantity",
       "unit": "g",
       "min": 0,
-      "description": "Sugars"
+      "description": "Sugars",
+      "label": {
+        "zh-CN": "糖",
+        "en": "Sugar"
+      }
     },
     {
       "name": "fiber",
       "type": "quantity",
       "unit": "g",
       "min": 0,
-      "description": "Dietary fibre"
+      "description": "Dietary fibre",
+      "label": {
+        "zh-CN": "膳食纤维",
+        "en": "Fiber"
+      }
     },
     {
       "name": "sodium",
       "type": "quantity",
       "unit": "mg",
       "min": 0,
-      "description": "Sodium"
+      "description": "Sodium",
+      "label": {
+        "zh-CN": "钠",
+        "en": "Sodium"
+      }
     },
     {
       "name": "cholesterol",
       "type": "quantity",
       "unit": "mg",
       "min": 0,
-      "description": "Cholesterol"
+      "description": "Cholesterol",
+      "label": {
+        "zh-CN": "胆固醇",
+        "en": "Cholesterol"
+      }
     },
     {
       "name": "potassium",
       "type": "quantity",
       "unit": "mg",
       "min": 0,
-      "description": "Potassium"
+      "description": "Potassium",
+      "label": {
+        "zh-CN": "钾",
+        "en": "Potassium"
+      }
     },
     {
       "name": "calcium",
       "type": "quantity",
       "unit": "mg",
       "min": 0,
-      "description": "Calcium"
+      "description": "Calcium",
+      "label": {
+        "zh-CN": "钙",
+        "en": "Calcium"
+      }
     },
     {
       "name": "iron",
       "type": "quantity",
       "unit": "mg",
       "min": 0,
-      "description": "Iron"
+      "description": "Iron",
+      "label": {
+        "zh-CN": "铁",
+        "en": "Iron"
+      }
     },
     {
       "name": "magnesium",
       "type": "quantity",
       "unit": "mg",
       "min": 0,
-      "description": "Magnesium"
+      "description": "Magnesium",
+      "label": {
+        "zh-CN": "镁",
+        "en": "Magnesium"
+      }
     },
     {
       "name": "zinc",
       "type": "quantity",
       "unit": "mg",
       "min": 0,
-      "description": "Zinc"
+      "description": "Zinc",
+      "label": {
+        "zh-CN": "锌",
+        "en": "Zinc"
+      }
     },
     {
       "name": "phosphorus",
       "type": "quantity",
       "unit": "mg",
       "min": 0,
-      "description": "Phosphorus"
+      "description": "Phosphorus",
+      "label": {
+        "zh-CN": "磷",
+        "en": "Phosphorus"
+      }
     },
     {
       "name": "selenium",
       "type": "quantity",
       "unit": "ug",
       "min": 0,
-      "description": "Selenium"
+      "description": "Selenium",
+      "label": {
+        "zh-CN": "硒",
+        "en": "Selenium"
+      }
     },
     {
       "name": "vitamin_a",
       "type": "quantity",
       "unit": "ug",
       "min": 0,
-      "description": "Vitamin A (RAE)"
+      "description": "Vitamin A (RAE)",
+      "label": {
+        "zh-CN": "维生素 A",
+        "en": "Vitamin A"
+      }
     },
     {
       "name": "vitamin_c",
       "type": "quantity",
       "unit": "mg",
       "min": 0,
-      "description": "Vitamin C"
+      "description": "Vitamin C",
+      "label": {
+        "zh-CN": "维生素 C",
+        "en": "Vitamin C"
+      }
     },
     {
       "name": "vitamin_d",
       "type": "quantity",
       "unit": "ug",
       "min": 0,
-      "description": "Vitamin D"
+      "description": "Vitamin D",
+      "label": {
+        "zh-CN": "维生素 D",
+        "en": "Vitamin D"
+      }
     },
     {
       "name": "vitamin_e",
       "type": "quantity",
       "unit": "mg",
       "min": 0,
-      "description": "Vitamin E"
+      "description": "Vitamin E",
+      "label": {
+        "zh-CN": "维生素 E",
+        "en": "Vitamin E"
+      }
     },
     {
       "name": "vitamin_k",
       "type": "quantity",
       "unit": "ug",
       "min": 0,
-      "description": "Vitamin K"
+      "description": "Vitamin K",
+      "label": {
+        "zh-CN": "维生素 K",
+        "en": "Vitamin K"
+      }
     },
     {
       "name": "thiamin",
       "type": "quantity",
       "unit": "mg",
       "min": 0,
-      "description": "Vitamin B1"
+      "description": "Vitamin B1",
+      "label": {
+        "zh-CN": "维生素 B1",
+        "en": "Vitamin B1"
+      }
     },
     {
       "name": "riboflavin",
       "type": "quantity",
       "unit": "mg",
       "min": 0,
-      "description": "Vitamin B2"
+      "description": "Vitamin B2",
+      "label": {
+        "zh-CN": "维生素 B2",
+        "en": "Vitamin B2"
+      }
     },
     {
       "name": "niacin",
       "type": "quantity",
       "unit": "mg",
       "min": 0,
-      "description": "Vitamin B3"
+      "description": "Vitamin B3",
+      "label": {
+        "zh-CN": "维生素 B3",
+        "en": "Vitamin B3"
+      }
     },
     {
       "name": "vitamin_b6",
       "type": "quantity",
       "unit": "mg",
       "min": 0,
-      "description": "Vitamin B6"
+      "description": "Vitamin B6",
+      "label": {
+        "zh-CN": "维生素 B6",
+        "en": "Vitamin B6"
+      }
     },
     {
       "name": "folate",
       "type": "quantity",
       "unit": "ug",
       "min": 0,
-      "description": "Folate (DFE)"
+      "description": "Folate (DFE)",
+      "label": {
+        "zh-CN": "叶酸",
+        "en": "Folate"
+      }
     },
     {
       "name": "vitamin_b12",
       "type": "quantity",
       "unit": "ug",
       "min": 0,
-      "description": "Vitamin B12"
+      "description": "Vitamin B12",
+      "label": {
+        "zh-CN": "维生素 B12",
+        "en": "Vitamin B12"
+      }
     },
     {
       "name": "water",
       "type": "quantity",
       "unit": "mL",
       "min": 0,
-      "description": "Water from food and drink"
+      "description": "Water from food and drink",
+      "label": {
+        "zh-CN": "饮水",
+        "en": "Water"
+      }
     }
   ]
 }

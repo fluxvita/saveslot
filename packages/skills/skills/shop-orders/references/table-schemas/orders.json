@@ -2,6 +2,10 @@
   "name": "orders",
   "kind": "base",
   "description": "Orders. One row per order. The latest is the row with the latest time.",
+  "label": {
+    "zh-CN": "订单",
+    "en": "Orders"
+  },
   "time": {
     "type": "event",
     "field": "order_date"
@@ -12,17 +16,29 @@
       "name": "order_date",
       "type": "date",
       "description": "Order date",
+      "label": {
+        "zh-CN": "下单日期",
+        "en": "Order date"
+      },
       "required": true
     },
     {
       "name": "buyer",
       "type": "text",
-      "description": "Buyer"
+      "description": "Buyer",
+      "label": {
+        "zh-CN": "买家",
+        "en": "Buyer"
+      }
     },
     {
       "name": "product",
       "type": "ref",
       "description": "Product",
+      "label": {
+        "zh-CN": "商品",
+        "en": "Product"
+      },
       "ref": {
         "table": "products_and_stock",
         "target": "row"
@@ -32,41 +48,69 @@
       "name": "qty",
       "type": "integer",
       "description": "Qty",
+      "label": {
+        "zh-CN": "数量",
+        "en": "Qty"
+      },
       "min": 0
     },
     {
       "name": "amount",
       "type": "decimal",
       "description": "Amount",
+      "label": {
+        "zh-CN": "金额",
+        "en": "Amount"
+      },
       "scale": 4,
       "min": 0
     },
     {
       "name": "currency",
       "type": "text",
-      "description": "Currency (ISO 4217 code, such as USD)"
+      "description": "Currency (ISO 4217 code, such as USD)",
+      "label": {
+        "zh-CN": "币种",
+        "en": "Currency"
+      }
     },
     {
       "name": "payment",
       "type": "enum",
       "description": "Payment",
+      "label": {
+        "zh-CN": "收款",
+        "en": "Payment"
+      },
       "values": ["unpaid", "deposit", "paid", "refunded"]
     },
     {
       "name": "shipping",
       "type": "enum",
       "description": "Shipping",
+      "label": {
+        "zh-CN": "发货",
+        "en": "Shipping"
+      },
       "values": ["pending", "shipped", "delivered", "returned", "cancelled"]
     },
     {
       "name": "channel",
       "type": "text",
-      "description": "Channel"
+      "description": "Channel",
+      "label": {
+        "zh-CN": "渠道",
+        "en": "Channel"
+      }
     },
     {
       "name": "notes",
       "type": "text",
-      "description": "Notes"
+      "description": "Notes",
+      "label": {
+        "zh-CN": "备注",
+        "en": "Notes"
+      }
     }
   ]
 }

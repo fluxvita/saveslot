@@ -2,6 +2,10 @@
   "name": "interviews",
   "kind": "base",
   "description": "Interviews. One row per interview round. The latest is the row with the latest time.",
+  "label": {
+    "zh-CN": "面试记录",
+    "en": "Interviews"
+  },
   "time": {
     "type": "event",
     "field": "at"
@@ -11,12 +15,20 @@
       "name": "at",
       "type": "zoned_datetime",
       "description": "Date & time (00:00 if day only)",
+      "label": {
+        "zh-CN": "时间",
+        "en": "Date & time"
+      },
       "required": true
     },
     {
       "name": "candidate",
       "type": "ref",
       "description": "Candidate",
+      "label": {
+        "zh-CN": "候选人",
+        "en": "Candidate"
+      },
       "ref": {
         "table": "candidates",
         "target": "row"
@@ -25,39 +37,67 @@
     {
       "name": "round",
       "type": "text",
-      "description": "Round"
+      "description": "Round",
+      "label": {
+        "zh-CN": "轮次",
+        "en": "Round"
+      }
     },
     {
       "name": "format",
       "type": "text",
-      "description": "Format"
+      "description": "Format",
+      "label": {
+        "zh-CN": "形式",
+        "en": "Format"
+      }
     },
     {
       "name": "interviewer",
       "type": "text",
-      "description": "Interviewer"
+      "description": "Interviewer",
+      "label": {
+        "zh-CN": "面试官",
+        "en": "Interviewer"
+      }
     },
     {
       "name": "status",
       "type": "enum",
       "description": "Status",
+      "label": {
+        "zh-CN": "状态",
+        "en": "Status"
+      },
       "values": ["scheduled", "done", "cancelled", "no_show"]
     },
     {
       "name": "feedback",
       "type": "text",
-      "description": "Feedback"
+      "description": "Feedback",
+      "label": {
+        "zh-CN": "评价",
+        "en": "Feedback"
+      }
     },
     {
       "name": "decision",
       "type": "enum",
       "description": "Decision",
+      "label": {
+        "zh-CN": "结论",
+        "en": "Decision"
+      },
       "values": ["advance", "hold", "reject", "hire"]
     },
     {
       "name": "source",
       "type": "text",
-      "description": "Source"
+      "description": "Source",
+      "label": {
+        "zh-CN": "依据",
+        "en": "Source"
+      }
     }
   ]
 }

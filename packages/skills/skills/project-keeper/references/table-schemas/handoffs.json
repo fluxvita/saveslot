@@ -2,6 +2,10 @@
   "name": "handoffs",
   "kind": "base",
   "description": "Handoffs. One row per handoff between agents or people. The latest is the row with the latest time.",
+  "label": {
+    "zh-CN": "交接记录",
+    "en": "Handoffs"
+  },
   "time": {
     "type": "event",
     "field": "at"
@@ -11,23 +15,39 @@
       "name": "at",
       "type": "zoned_datetime",
       "description": "When (00:00 if day only)",
+      "label": {
+        "zh-CN": "时间",
+        "en": "When"
+      },
       "required": true
     },
     {
       "name": "project",
       "type": "text",
-      "description": "Project"
+      "description": "Project",
+      "label": {
+        "zh-CN": "项目",
+        "en": "Project"
+      }
     },
     {
       "name": "handoff",
       "type": "text",
       "description": "Handoff",
+      "label": {
+        "zh-CN": "交接",
+        "en": "Handoff"
+      },
       "required": true
     },
     {
       "name": "handed_by",
       "type": "text",
-      "description": "From"
+      "description": "From",
+      "label": {
+        "zh-CN": "来自",
+        "en": "From"
+      }
     }
   ]
 }

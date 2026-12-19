@@ -2,6 +2,10 @@
   "name": "competitive_insights",
   "kind": "base",
   "description": "Competitive insights. One row per question you analysed. One row per item; correct a row in place.",
+  "label": {
+    "zh-CN": "竞品分析",
+    "en": "Competitive insights"
+  },
   "time": {
     "type": "none"
   },
@@ -10,49 +14,85 @@
       "name": "question",
       "type": "text",
       "description": "Question",
+      "label": {
+        "zh-CN": "分析主题",
+        "en": "Question"
+      },
       "required": true
     },
     {
       "name": "competitors",
       "type": "text",
-      "description": "Competitors"
+      "description": "Competitors",
+      "label": {
+        "zh-CN": "关联竞品",
+        "en": "Competitors"
+      }
     },
     {
       "name": "what_we_found",
       "type": "text",
-      "description": "What we found"
+      "description": "What we found",
+      "label": {
+        "zh-CN": "关键发现",
+        "en": "What we found"
+      }
     },
     {
       "name": "evidence",
       "type": "text",
-      "description": "Evidence"
+      "description": "Evidence",
+      "label": {
+        "zh-CN": "支持证据",
+        "en": "Evidence"
+      }
     },
     {
       "name": "confidence",
       "type": "enum",
       "description": "Confidence",
+      "label": {
+        "zh-CN": "可信程度",
+        "en": "Confidence"
+      },
       "values": ["high", "medium", "low"]
     },
     {
       "name": "impact",
       "type": "text",
-      "description": "Impact on us"
+      "description": "Impact on us",
+      "label": {
+        "zh-CN": "竞争影响",
+        "en": "Impact on us"
+      }
     },
     {
       "name": "suggested_response",
       "type": "text",
-      "description": "Suggested response"
+      "description": "Suggested response",
+      "label": {
+        "zh-CN": "应对建议",
+        "en": "Suggested response"
+      }
     },
     {
       "name": "status",
       "type": "enum",
       "description": "Status",
+      "label": {
+        "zh-CN": "状态",
+        "en": "Status"
+      },
       "values": ["draft", "holding", "revised", "retired"]
     },
     {
       "name": "last_updated",
       "type": "date",
-      "description": "Last updated"
+      "description": "Last updated",
+      "label": {
+        "zh-CN": "最后更新",
+        "en": "Last updated"
+      }
     }
   ]
 }

@@ -2,42 +2,105 @@
   "name": "meals",
   "kind": "base",
   "description": "Meals, as the person tells them. One row per meal, snack or drink. Made from the conversation: this person wanted protein per meal and how full they felt.",
-  "time": { "type": "event", "field": "eaten_at" },
+  "label": {
+    "zh-CN": "饮食",
+    "en": "Meals"
+  },
+  "time": {
+    "type": "event",
+    "field": "eaten_at"
+  },
   "fields": [
     {
       "name": "eaten_at",
       "type": "zoned_datetime",
       "description": "Eaten at (00:00 if day only)",
+      "label": {
+        "zh-CN": "进食时间",
+        "en": "Eaten at"
+      },
       "required": true
     },
     {
       "name": "date",
       "type": "date",
       "description": "The local day it counts for",
+      "label": {
+        "zh-CN": "日期",
+        "en": "Date"
+      },
       "required": true
     },
     {
       "name": "meal",
       "type": "enum",
       "values": ["breakfast", "lunch", "dinner", "snack", "drink"],
-      "description": "Meal"
+      "description": "Meal",
+      "label": {
+        "zh-CN": "餐次",
+        "en": "Meal"
+      }
     },
-    { "name": "original", "type": "text", "description": "What the person said" },
-    { "name": "food", "type": "text", "description": "Food" },
-    { "name": "energy", "type": "quantity", "unit": "kcal", "min": 0, "description": "Energy" },
-    { "name": "protein", "type": "quantity", "unit": "g", "min": 0, "description": "Protein" },
+    {
+      "name": "original",
+      "type": "text",
+      "description": "What the person said",
+      "label": {
+        "zh-CN": "原始信息",
+        "en": "Original"
+      }
+    },
+    {
+      "name": "food",
+      "type": "text",
+      "description": "Food",
+      "label": {
+        "zh-CN": "食物",
+        "en": "Food"
+      }
+    },
+    {
+      "name": "energy",
+      "type": "quantity",
+      "unit": "kcal",
+      "min": 0,
+      "description": "Energy",
+      "label": {
+        "zh-CN": "热量",
+        "en": "Energy"
+      }
+    },
+    {
+      "name": "protein",
+      "type": "quantity",
+      "unit": "g",
+      "min": 0,
+      "description": "Protein",
+      "label": {
+        "zh-CN": "蛋白质",
+        "en": "Protein"
+      }
+    },
     {
       "name": "basis",
       "type": "enum",
       "values": ["label", "stated", "estimated"],
-      "description": "Where the numbers come from"
+      "description": "Where the numbers come from",
+      "label": {
+        "zh-CN": "依据",
+        "en": "Basis"
+      }
     },
     {
       "name": "fullness",
       "type": "integer",
       "min": 1,
       "max": 5,
-      "description": "How full afterwards (1–5)"
+      "description": "How full afterwards (1–5)",
+      "label": {
+        "zh-CN": "饱腹感",
+        "en": "Fullness"
+      }
     }
   ]
 }

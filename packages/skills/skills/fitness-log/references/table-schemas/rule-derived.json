@@ -2,6 +2,10 @@
   "name": "meals_daily",
   "kind": "derived",
   "description": "Energy and nutrients by day, worked out from meals by SaveSlot; nobody writes it. One row per day.",
+  "label": {
+    "zh-CN": "每日营养",
+    "en": "Daily nutrition"
+  },
   "rule": {
     "sql": "SELECT date, sum(energy) AS energy, sum(protein) AS protein, sum(fat) AS fat, sum(carbs) AS carbs, sum(fiber) AS fiber, sum(sodium) AS sodium, count(*) AS meals FROM meals GROUP BY date",
     "time_dependency": "bucketed"
@@ -9,35 +13,67 @@
   "fields": [
     {
       "name": "date",
-      "description": "Day"
+      "description": "Day",
+      "label": {
+        "zh-CN": "日期",
+        "en": "Date"
+      }
     },
     {
       "name": "energy",
-      "description": "Energy"
+      "description": "Energy",
+      "label": {
+        "zh-CN": "热量",
+        "en": "Energy"
+      }
     },
     {
       "name": "protein",
-      "description": "Protein"
+      "description": "Protein",
+      "label": {
+        "zh-CN": "蛋白质",
+        "en": "Protein"
+      }
     },
     {
       "name": "fat",
-      "description": "Fat"
+      "description": "Fat",
+      "label": {
+        "zh-CN": "脂肪",
+        "en": "Fat"
+      }
     },
     {
       "name": "carbs",
-      "description": "Carbohydrate"
+      "description": "Carbohydrate",
+      "label": {
+        "zh-CN": "碳水",
+        "en": "Carbs"
+      }
     },
     {
       "name": "fiber",
-      "description": "Dietary fibre"
+      "description": "Dietary fibre",
+      "label": {
+        "zh-CN": "膳食纤维",
+        "en": "Fiber"
+      }
     },
     {
       "name": "sodium",
-      "description": "Sodium"
+      "description": "Sodium",
+      "label": {
+        "zh-CN": "钠",
+        "en": "Sodium"
+      }
     },
     {
       "name": "meals",
-      "description": "Meals recorded"
+      "description": "Meals recorded",
+      "label": {
+        "zh-CN": "餐数",
+        "en": "Meal count"
+      }
     }
   ]
 }

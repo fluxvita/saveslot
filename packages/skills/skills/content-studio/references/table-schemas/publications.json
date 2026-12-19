@@ -2,6 +2,10 @@
   "name": "publications",
   "kind": "base",
   "description": "Publications. One row per post on one platform, planned or published. A planned post has no published time yet. One row per item; correct a row in place.",
+  "label": {
+    "zh-CN": "发布",
+    "en": "Publications"
+  },
   "time": {
     "type": "none"
   },
@@ -10,6 +14,10 @@
       "name": "content",
       "type": "ref",
       "description": "Content",
+      "label": {
+        "zh-CN": "关联内容",
+        "en": "Content"
+      },
       "ref": {
         "table": "content",
         "target": "row"
@@ -19,44 +27,76 @@
       "name": "platform",
       "type": "text",
       "description": "Platform",
+      "label": {
+        "zh-CN": "平台",
+        "en": "Platform"
+      },
       "required": true
     },
     {
       "name": "platform_copy",
       "type": "text",
-      "description": "Platform copy"
+      "description": "Platform copy",
+      "label": {
+        "zh-CN": "平台文案",
+        "en": "Platform copy"
+      }
     },
     {
       "name": "planned",
       "type": "zoned_datetime",
-      "description": "Planned"
+      "description": "Planned",
+      "label": {
+        "zh-CN": "计划时间",
+        "en": "Planned"
+      }
     },
     {
       "name": "published",
       "type": "zoned_datetime",
-      "description": "Published"
+      "description": "Published",
+      "label": {
+        "zh-CN": "实际发布时间",
+        "en": "Published"
+      }
     },
     {
       "name": "post_link",
       "type": "text",
-      "description": "Post link"
+      "description": "Post link",
+      "label": {
+        "zh-CN": "发布链接",
+        "en": "Post link"
+      }
     },
     {
       "name": "views",
       "type": "integer",
       "description": "Views",
+      "label": {
+        "zh-CN": "浏览",
+        "en": "Views"
+      },
       "min": 0
     },
     {
       "name": "engagement",
       "type": "integer",
       "description": "Engagement",
+      "label": {
+        "zh-CN": "互动",
+        "en": "Engagement"
+      },
       "min": 0
     },
     {
       "name": "stats_as_of",
       "type": "date",
-      "description": "Stats as of"
+      "description": "Stats as of",
+      "label": {
+        "zh-CN": "数据更新",
+        "en": "Stats as of"
+      }
     }
   ]
 }

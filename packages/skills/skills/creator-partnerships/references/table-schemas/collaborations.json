@@ -2,6 +2,10 @@
   "name": "collaborations",
   "kind": "base",
   "description": "Collaborations. One row per collaboration. A status change corrects this row. One row per item; correct a row in place.",
+  "label": {
+    "zh-CN": "合作跟进",
+    "en": "Collaborations"
+  },
   "time": {
     "type": "none"
   },
@@ -11,6 +15,10 @@
       "name": "influencer",
       "type": "ref",
       "description": "Influencer",
+      "label": {
+        "zh-CN": "达人",
+        "en": "Influencer"
+      },
       "ref": {
         "table": "influencers",
         "target": "row"
@@ -20,12 +28,20 @@
       "name": "campaign",
       "type": "text",
       "description": "Campaign",
+      "label": {
+        "zh-CN": "项目名称",
+        "en": "Campaign"
+      },
       "required": true
     },
     {
       "name": "status",
       "type": "enum",
       "description": "Status",
+      "label": {
+        "zh-CN": "合作状态",
+        "en": "Status"
+      },
       "values": [
         "prospect",
         "contacted",
@@ -39,45 +55,77 @@
     {
       "name": "deliverables",
       "type": "text",
-      "description": "Deliverables"
+      "description": "Deliverables",
+      "label": {
+        "zh-CN": "合作内容",
+        "en": "Deliverables"
+      }
     },
     {
       "name": "fee",
       "type": "decimal",
       "description": "Fee",
+      "label": {
+        "zh-CN": "报价",
+        "en": "Fee"
+      },
       "scale": 4,
       "min": 0
     },
     {
       "name": "currency",
       "type": "text",
-      "description": "Currency (ISO 4217 code, such as USD)"
+      "description": "Currency (ISO 4217 code, such as USD)",
+      "label": {
+        "zh-CN": "币种",
+        "en": "Currency"
+      }
     },
     {
       "name": "post_date",
       "type": "date",
-      "description": "Post date"
+      "description": "Post date",
+      "label": {
+        "zh-CN": "发布日期",
+        "en": "Post date"
+      }
     },
     {
       "name": "next_follow_up",
       "type": "date",
-      "description": "Next follow-up"
+      "description": "Next follow-up",
+      "label": {
+        "zh-CN": "下次跟进",
+        "en": "Next follow-up"
+      }
     },
     {
       "name": "payment",
       "type": "enum",
       "description": "Payment",
+      "label": {
+        "zh-CN": "付款",
+        "en": "Payment"
+      },
       "values": ["unpaid", "deposit", "paid", "refunded"]
     },
     {
       "name": "content_link",
       "type": "text",
-      "description": "Content link"
+      "description": "Content link",
+      "label": {
+        "zh-CN": "内容链接",
+        "en": "Content link"
+      }
     },
     {
       "name": "basis",
       "type": "text",
-      "description": "Basis"
+      "description": "Basis",
+      "label": {
+        "zh-CN": "依据",
+        "en": "Basis"
+      }
     }
   ]
 }

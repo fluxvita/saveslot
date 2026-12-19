@@ -2,6 +2,10 @@
   "name": "candidates",
   "kind": "base",
   "description": "Candidates. One row per candidate. A stage change corrects this row; interviews are in their own table. One row per item; correct a row in place.",
+  "label": {
+    "zh-CN": "候选人",
+    "en": "Candidates"
+  },
   "time": {
     "type": "none"
   },
@@ -10,12 +14,20 @@
       "name": "name",
       "type": "text",
       "description": "Name",
+      "label": {
+        "zh-CN": "姓名",
+        "en": "Name"
+      },
       "required": true
     },
     {
       "name": "role",
       "type": "ref",
       "description": "Role",
+      "label": {
+        "zh-CN": "应聘职位",
+        "en": "Role"
+      },
       "ref": {
         "table": "open_roles",
         "target": "row"
@@ -25,52 +37,92 @@
       "name": "stage",
       "type": "enum",
       "description": "Stage",
+      "label": {
+        "zh-CN": "阶段",
+        "en": "Stage"
+      },
       "values": ["applied", "screening", "interviewing", "offer", "hired", "rejected", "withdrawn"]
     },
     {
       "name": "source_channel",
       "type": "text",
-      "description": "Source channel"
+      "description": "Source channel",
+      "label": {
+        "zh-CN": "来源渠道",
+        "en": "Source channel"
+      }
     },
     {
       "name": "date_added",
       "type": "date",
-      "description": "Date added"
+      "description": "Date added",
+      "label": {
+        "zh-CN": "进入日期",
+        "en": "Date added"
+      }
     },
     {
       "name": "next_step",
       "type": "text",
-      "description": "Next step"
+      "description": "Next step",
+      "label": {
+        "zh-CN": "下一步",
+        "en": "Next step"
+      }
     },
     {
       "name": "next_action_date",
       "type": "date",
-      "description": "Next action date"
+      "description": "Next action date",
+      "label": {
+        "zh-CN": "下一步日期",
+        "en": "Next action date"
+      }
     },
     {
       "name": "owner",
       "type": "text",
-      "description": "Owner"
+      "description": "Owner",
+      "label": {
+        "zh-CN": "负责人",
+        "en": "Owner"
+      }
     },
     {
       "name": "resume",
       "type": "text",
-      "description": "Resume or portfolio"
+      "description": "Resume or portfolio",
+      "label": {
+        "zh-CN": "简历与作品",
+        "en": "Resume or portfolio"
+      }
     },
     {
       "name": "expected_pay",
       "type": "text",
-      "description": "Expected pay"
+      "description": "Expected pay",
+      "label": {
+        "zh-CN": "期望薪资",
+        "en": "Expected pay"
+      }
     },
     {
       "name": "notes",
       "type": "text",
-      "description": "Notes"
+      "description": "Notes",
+      "label": {
+        "zh-CN": "备注",
+        "en": "Notes"
+      }
     },
     {
       "name": "source",
       "type": "text",
-      "description": "Source"
+      "description": "Source",
+      "label": {
+        "zh-CN": "依据",
+        "en": "Source"
+      }
     }
   ]
 }

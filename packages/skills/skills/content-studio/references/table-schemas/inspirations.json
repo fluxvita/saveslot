@@ -2,6 +2,10 @@
   "name": "inspirations",
   "kind": "base",
   "description": "Inspirations. One row per idea worth keeping. One row per item; correct a row in place.",
+  "label": {
+    "zh-CN": "灵感库",
+    "en": "Inspirations"
+  },
   "time": {
     "type": "none"
   },
@@ -10,55 +14,95 @@
       "name": "inspiration",
       "type": "text",
       "description": "Inspiration",
+      "label": {
+        "zh-CN": "灵感",
+        "en": "Inspiration"
+      },
       "required": true
     },
     {
       "name": "what_happened",
       "type": "text",
-      "description": "What happened"
+      "description": "What happened",
+      "label": {
+        "zh-CN": "内容摘要",
+        "en": "What happened"
+      }
     },
     {
       "name": "source",
       "type": "text",
-      "description": "Source"
+      "description": "Source",
+      "label": {
+        "zh-CN": "来源",
+        "en": "Source"
+      }
     },
     {
       "name": "source_link",
       "type": "text",
-      "description": "Source link"
+      "description": "Source link",
+      "label": {
+        "zh-CN": "来源链接",
+        "en": "Source link"
+      }
     },
     {
       "name": "suggested_angle",
       "type": "text",
-      "description": "Suggested angle"
+      "description": "Suggested angle",
+      "label": {
+        "zh-CN": "创作建议",
+        "en": "Suggested angle"
+      }
     },
     {
       "name": "topics",
       "type": "text",
-      "description": "Topics"
+      "description": "Topics",
+      "label": {
+        "zh-CN": "主题标签",
+        "en": "Topics"
+      }
     },
     {
       "name": "fit",
       "type": "integer",
       "description": "Fit (1–5)",
+      "label": {
+        "zh-CN": "推荐度",
+        "en": "Fit"
+      },
       "min": 1,
       "max": 5
     },
     {
       "name": "found",
       "type": "zoned_datetime",
-      "description": "Found"
+      "description": "Found",
+      "label": {
+        "zh-CN": "发现时间",
+        "en": "Found"
+      }
     },
     {
       "name": "status",
       "type": "enum",
       "description": "Status",
+      "label": {
+        "zh-CN": "状态",
+        "en": "Status"
+      },
       "values": ["new", "shortlisted", "used", "dropped"]
     },
     {
       "name": "became",
       "type": "ref",
       "description": "Became",
+      "label": {
+        "zh-CN": "转成内容",
+        "en": "Became"
+      },
       "ref": {
         "table": "content",
         "target": "row"
