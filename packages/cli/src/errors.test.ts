@@ -71,6 +71,25 @@ describe("an error's text (06 §6.3)", () => {
     ]);
   });
 
+  it("a block bound to a column its query does not give: the columns the query gives, as MCP says them", () => {
+    const e = new ContractCallError(400, {
+      code: "validation_failed",
+      reason: "artifact",
+      message: "the Spec does not validate",
+      details: [
+        {
+          path: "/blocks/0/items/0/column",
+          code: "binding_column_missing",
+          columns: [
+            { name: "total", type: "decimal", unit: "CNY" },
+            { name: "day", type: "date" },
+          ],
+        },
+      ],
+    });
+    expect(text(e)).toContain("the query gives 「total」 「decimal」 (「CNY」), 「day」 「date」");
+  });
+
   it("a parameter of a few values refused: saveslot's own codes as they are, others inside", () => {
     const e = new ContractCallError(400, {
       code: "invalid_argument",

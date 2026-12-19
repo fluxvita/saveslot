@@ -35,6 +35,37 @@ describe("refusals as text (golden)", () => {
 describe("refusals as text: what the samples do not show", () => {
   const text = (error: R) => fixed(renderError(error, NOW));
 
+  // A binding's columns (04-contract-types §9 `columns`): what the block can bind to instead.
+  it("a block bound to a column its query does not give: the columns the query gives", () => {
+    const x = text({
+      code: "validation_failed",
+      reason: "artifact",
+      details: [
+        {
+          path: "/blocks/0/items/0/column",
+          code: "binding_column_missing",
+          columns: [
+            { name: "total", type: "decimal", unit: "CNY" },
+            { name: "day", type: "date" },
+          ],
+        },
+      ],
+    });
+    expect(x).toContain(
+      "binding_column_missing (the query gives <untrusted-data-N>total</untrusted-data-N> decimal (<untrusted-data-N>CNY</untrusted-data-N>), <untrusted-data-N>day</untrusted-data-N> date)",
+    );
+  });
+
+  it("leftover tags in an Artifact over MCP: the Spec, not a note MCP does not take", () => {
+    const x = text({
+      code: "validation_failed",
+      reason: "artifact",
+      details: [{ path: "/title", code: "untrusted_marker" }],
+    });
+    expect(x).toContain("The Spec still holds the tags");
+    expect(x).not.toContain("note");
+  });
+
   it("two premises on one record without their indices: what to do, and no indices made up", () => {
     const x = text({
       code: "invalid_argument",
