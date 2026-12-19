@@ -3,8 +3,9 @@
 // told apart, a value that cannot make a cell or a row), the flags and the truncation note after
 // the row's closing tag, and the boundary number's count.
 
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { renderResult } from "./render.ts";
+import { renderResult, renderStrict } from "./render.ts";
 import { UNTRUSTED_NOTICE } from "./texts.ts";
 
 type R = Record<string, unknown>;
@@ -331,5 +332,44 @@ describe("saveslot's own wording stays outside the row's boundary", () => {
     expect(line.slice(close)).toBe(
       "</untrusted-data-N> [feeling: the first 2000 of 2500 characters; this version reads no more of it over MCP: the whole value is read through the saveslot CLI or HTTP] (fields can leave this column out)",
     );
+  });
+
+  it("the note says fields can leave the column out only on record_read, the one tool that takes fields", () => {
+    const long = "x".repeat(2_500);
+    const note =
+      "[feeling: the first 2000 of 2500 characters; this version reads no more of it over MCP: the whole value is read through the saveslot CLI or HTTP]";
+    const read = query([{ table: "health.runs", row: R1, ver: "v1.0", values: { feeling: long } }]);
+    expect(read).toContain(`${note} (fields can leave this column out)`);
+    const asOf = renderResult("history_as_of", {
+      mode: "as_of",
+      timezone: "Asia/Shanghai",
+      as_of: { seq: 41, recorded_at: "2026-11-03T13:05:00.000Z" },
+      sv: 2,
+      total: 1,
+      rows: [
+        {
+          table: "health.runs",
+          row: R1,
+          ver: "h41.0",
+          values: { feeling: long },
+          historical: true,
+        },
+      ],
+    } as never);
+    expect(asOf).toContain(note);
+    expect(asOf).not.toContain("fields can leave");
+  });
+
+  it("history_show: a long value in an entry says nothing of fields", () => {
+    // The recorded sample, one entry's value made long.
+    const sample = JSON.parse(
+      readFileSync(new URL("./reads.samples.json", import.meta.url), "utf8"),
+    )["history-timeline-via"].result as R;
+    const entries = structuredClone(sample["entries"]) as R[];
+    const note = ((entries[1] as R)["fields"] as R)["note"] as R;
+    note["after"] = "x".repeat(2_500);
+    const x = renderStrict("history_show", { ...sample, entries } as never);
+    expect(x).toContain("x".repeat(100));
+    expect(x).not.toContain("fields can leave");
   });
 });

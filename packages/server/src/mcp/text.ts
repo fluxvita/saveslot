@@ -48,11 +48,19 @@ class Piece {
   readonly #text: string;
   readonly #cells: readonly Cell[];
   readonly #block: Block | undefined;
-  constructor(kind: Kind, text: string, cells: readonly Cell[] = [], block?: Block) {
+  readonly #leavable: boolean;
+  constructor(
+    kind: Kind,
+    text: string,
+    cells: readonly Cell[] = [],
+    block?: Block,
+    leavable = false,
+  ) {
     this.#kind = kind;
     this.#text = text;
     this.#cells = cells;
     this.#block = block;
+    this.#leavable = leavable;
     Object.freeze(this);
   }
   get kind(): Kind {
@@ -67,6 +75,10 @@ class Piece {
   get block(): Block | undefined {
     return this.#block;
   }
+  /** For cells: whether the tool's `fields` can leave a column out (the note on a value cut says so). */
+  get leavable(): boolean {
+    return this.#leavable;
+  }
   static is(x: unknown): x is Piece {
     return typeof x === "object" && x !== null && #kind in x && MADE.has(x as Piece);
   }
@@ -75,8 +87,14 @@ class Piece {
 /** Every part made here. */
 const MADE = new WeakSet<Piece>();
 
-const make = (kind: Kind, text: string, cells?: readonly Cell[], block?: Block): Piece => {
-  const p = new Piece(kind, text, cells, block);
+const make = (
+  kind: Kind,
+  text: string,
+  cells?: readonly Cell[],
+  block?: Block,
+  leavable?: boolean,
+): Piece => {
+  const p = new Piece(kind, text, cells, block, leavable);
   MADE.add(p);
   return p;
 };
@@ -111,13 +129,16 @@ export const released = (text: string): Line[] =>
  * they are, copied so that nothing outside can change them. At least one cell: a row with none
  * has no boundary.
  */
-export function cells(of: readonly (readonly [string, unknown])[]): Part {
+export function cells(
+  of: readonly (readonly [string, unknown])[],
+  o: { readonly leavable?: boolean } = {},
+): Part {
   if (of.length === 0) throw new Error("a row's cells are at least one");
   const copied = of.map(([f, v]): Cell => {
     if (!SHAPES.name.test(mustString(f))) throw new Error("not of the shape of a name");
     return Object.freeze([f, structuredClone(v)] as const);
   });
-  return make("cells", "", Object.freeze(copied));
+  return make("cells", "", Object.freeze(copied), undefined, o.leavable === true);
 }
 
 /**
@@ -532,7 +553,7 @@ function readParts(lines: readonly Line[]): Read[][] {
   return lines.map((l) =>
     flat(l).map((p) =>
       p.kind === "cells"
-        ? cellsText(p.cells)
+        ? cellsText(p.cells, p.leavable)
         : p.kind === "block"
           ? blockText(p.block)
           : { kind: p.kind, text: p.text },
@@ -590,7 +611,7 @@ const isQuantity = (v: unknown): v is { value: string | number; unit: string } =
  * ` | ` between them; a string past SHOWN_CHARS cut first, then written, so it is still a closed
  * JSON string. Each cell so cut gets a note, after the row's closing tag, naming its column.
  */
-function cellsText(of: readonly Cell[]): Read {
+function cellsText(of: readonly Cell[], leavable: boolean): Read {
   const written: string[] = [];
   const notes: string[] = [];
   for (const [field, raw] of of) {
@@ -601,7 +622,7 @@ function cellsText(of: readonly Cell[]): Read {
     } finally {
       const n = cut.n;
       cut = undefined;
-      if (n > 0) notes.push(cellNote(field, v, n));
+      if (n > 0) notes.push(cellNote(field, v, n, leavable));
     }
   }
   return { kind: "cells", text: written.join(" | "), note: notes.join("") };
@@ -613,15 +634,18 @@ const stringsBelow = (n: number): string =>
     ? `1 string below shows its first ${SHOWN_CHARS} characters only; this version reads no more of it over MCP: the whole value is read through the saveslot CLI or HTTP.`
     : `${n} strings below show their first ${SHOWN_CHARS} characters only; this version reads no more of them over MCP: the whole values are read through the saveslot CLI or HTTP.`;
 
-/** The note after a row whose cell `field` shows its first part only: the column, and how long. */
-function cellNote(field: string, v: unknown, n: number): string {
+/**
+ * The note after a row whose cell `field` shows its first part only: the column, and how long;
+ * that `fields` can leave the column out only where the tool takes `fields` (`leavable`).
+ */
+function cellNote(field: string, v: unknown, n: number, leavable: boolean): string {
   const how =
     typeof v === "string"
       ? `the first ${SHOWN_CHARS} of ${Array.from(v).length} characters; this version reads no more of it over MCP: the whole value is read through the saveslot CLI or HTTP`
       : n === 1
         ? `1 string shows its first ${SHOWN_CHARS} characters only; this version reads no more of it over MCP: the whole value is read through the saveslot CLI or HTTP`
         : `${n} strings show their first ${SHOWN_CHARS} characters only; this version reads no more of them over MCP: the whole values are read through the saveslot CLI or HTTP`;
-  return ` [${field}: ${how}] (fields can leave this column out)`;
+  return ` [${field}: ${how}]${leavable ? " (fields can leave this column out)" : ""}`;
 }
 
 /** Each part checked again, by its kind. */
