@@ -1,0 +1,329 @@
+{
+  "summary": {
+    "histories": 47,
+    "judged": 43,
+    "expected_to_clear": 26,
+    "owed": 1,
+    "inconsistent": 28,
+    "kept": 59,
+    "unknown": 0,
+    "clear": 1,
+    "counterexamples": 0
+  },
+  "histories": {
+    "carry cancel D1 pending": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": []
+    },
+    "carry cancel D1 cancelled": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": ["27 proposed/0"]
+    },
+    "carry cancel D1 executed": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": []
+    },
+    "carry nocancel D1 pending": {
+      "owed": [],
+      "inconsistent": ["21 proposed/0"],
+      "expected_to_clear": ["21 proposed/0"],
+      "unknown": [],
+      "kept": ["19 proposed/0"]
+    },
+    "carry nocancel D1 cancelled": {
+      "owed": [],
+      "inconsistent": ["21 proposed/0"],
+      "expected_to_clear": ["21 proposed/0"],
+      "unknown": [],
+      "kept": ["19 proposed/0", "24 proposed/0"]
+    },
+    "carry nocancel D1 executed": {
+      "owed": ["21 proposed/0"],
+      "inconsistent": [],
+      "expected_to_clear": ["21 proposed/0"],
+      "unknown": [],
+      "kept": []
+    },
+    "carry D1 alone executed old": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": ["21 proposed/0"]
+    },
+    "carry D1 alone executed new": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": ["21 proposed/0"]
+    },
+    "span redelete": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": ["36 proposed/0"]
+    },
+    "span pending-only": {
+      "owed": [],
+      "inconsistent": ["30 proposed/0"],
+      "expected_to_clear": ["30 proposed/0"],
+      "unknown": [],
+      "kept": ["28 proposed/0", "32 proposed/0"]
+    },
+    "span x": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": ["36 proposed/0", "36 proposed/1"]
+    },
+    "span two-after": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": ["36 proposed/0"]
+    },
+    "span old-cancelled end": {
+      "owed": [],
+      "inconsistent": ["30 proposed/0"],
+      "expected_to_clear": ["30 proposed/0"],
+      "unknown": [],
+      "kept": ["28 proposed/0", "32 proposed/0", "34 proposed/0", "34 proposed/1"]
+    },
+    "span old-cancelled three": {
+      "owed": [],
+      "inconsistent": ["30 proposed/0", "30 proposed/1", "30 proposed/2", "32 proposed/2"],
+      "expected_to_clear": ["30 proposed/0"],
+      "unknown": [],
+      "kept": ["28 proposed/0", "28 proposed/1", "28 proposed/2", "32 proposed/0", "32 proposed/1"]
+    },
+    "carry old-cancelled": {
+      "owed": [],
+      "inconsistent": ["21 proposed/0"],
+      "expected_to_clear": ["21 proposed/0"],
+      "unknown": [],
+      "kept": ["19 proposed/0", "23 proposed/0"]
+    },
+    "H1 same value": {
+      "owed": [],
+      "inconsistent": ["24 proposed/0"],
+      "expected_to_clear": ["24 proposed/0"],
+      "unknown": [],
+      "kept": ["22 proposed/0"]
+    },
+    "H6 end on another field": {
+      "owed": [],
+      "inconsistent": ["33 proposed/0"],
+      "expected_to_clear": ["33 proposed/0"],
+      "unknown": [],
+      "kept": ["31 proposed/0", "35 proposed/0"]
+    },
+    "H7 deleted start is today": {
+      "owed": [],
+      "inconsistent": ["30 proposed/0"],
+      "expected_to_clear": ["30 proposed/0"],
+      "unknown": [],
+      "kept": ["28 proposed/0", "32 proposed/0"]
+    },
+    "H8 confirmed old, executed new cancel": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": []
+    },
+    "H8 confirmed old, executed new nocancel": {
+      "owed": [],
+      "inconsistent": ["21 proposed/0"],
+      "expected_to_clear": ["21 proposed/0"],
+      "unknown": [],
+      "kept": ["19 proposed/0"]
+    },
+    "H2 later write refreshes the item": {
+      "skipped": "WriteError: judging a row whose items a pending deletion restates is not implemented"
+    },
+    "H3 value kept by a second source": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": ["22 proposed/0"],
+      "model_differs": ["P"]
+    },
+    "H4 corroborated same-span": {
+      "owed": [],
+      "inconsistent": ["23 proposed/0"],
+      "expected_to_clear": ["23 proposed/0"],
+      "unknown": [],
+      "kept": ["21 proposed/0"]
+    },
+    "H4 corroborated inside": {
+      "owed": [],
+      "inconsistent": ["23 proposed/0"],
+      "expected_to_clear": ["23 proposed/0"],
+      "unknown": [],
+      "kept": ["21 proposed/0"]
+    },
+    "H5 X=src-two": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": ["19 proposed/0", "21 proposed/0"]
+    },
+    "H5 X=src-one": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": ["19 proposed/0", "21 proposed/0"]
+    },
+    "H5 X=src-one-closed": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": ["19 proposed/0"]
+    },
+    "H1 enum": {
+      "owed": [],
+      "inconsistent": ["24 proposed/0"],
+      "expected_to_clear": ["24 proposed/0"],
+      "unknown": [],
+      "kept": ["22 proposed/0"]
+    },
+    "H1 boolean2": {
+      "skipped": "WriteError: a deletion putting members back into an item is not implemented"
+    },
+    "H1 partial-cover": {
+      "owed": [],
+      "inconsistent": ["24 proposed/0"],
+      "expected_to_clear": ["24 proposed/0"],
+      "unknown": [],
+      "kept": ["22 proposed/0", "22 proposed/1"]
+    },
+    "H1 same-field-end": {
+      "owed": [],
+      "inconsistent": ["24 proposed/0"],
+      "expected_to_clear": ["24 proposed/0"],
+      "unknown": [],
+      "kept": ["22 proposed/0"]
+    },
+    "H1 other-row-same": {
+      "owed": [],
+      "inconsistent": ["24 proposed/0"],
+      "expected_to_clear": ["24 proposed/0"],
+      "unknown": [],
+      "kept": ["22 proposed/0"]
+    },
+    "H1 pending-same Q old": {
+      "owed": [],
+      "inconsistent": ["23 proposed/0"],
+      "expected_to_clear": ["23 proposed/0"],
+      "unknown": [],
+      "kept": ["21 proposed/0"]
+    },
+    "H1 pending-same Q old, Q2 old": {
+      "owed": [],
+      "inconsistent": ["23 proposed/0"],
+      "expected_to_clear": ["23 proposed/0"],
+      "unknown": [],
+      "kept": ["21 proposed/0"]
+    },
+    "H1 pending-same Q new": {
+      "owed": [],
+      "inconsistent": ["23 proposed/0"],
+      "expected_to_clear": ["23 proposed/0"],
+      "unknown": [],
+      "kept": ["21 proposed/0"]
+    },
+    "H1 pending-same Q new, Q2 new": {
+      "owed": [],
+      "inconsistent": ["23 proposed/0"],
+      "expected_to_clear": ["23 proposed/0"],
+      "unknown": [],
+      "kept": ["21 proposed/0"]
+    },
+    "H1 undone-same": {
+      "owed": [],
+      "inconsistent": ["29 proposed/0"],
+      "expected_to_clear": ["29 proposed/0"],
+      "unknown": [],
+      "kept": ["19 proposed/0", "27 proposed/0"]
+    },
+    "O-restated pending": {
+      "skipped": "WriteError: judging a row whose items a pending deletion restates is not implemented"
+    },
+    "O-restated2 pending": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": ["28 proposed/0", "30 proposed/0"]
+    },
+    "O-restated executed-after": {
+      "skipped": "WriteError: judging a row whose items a pending deletion restates is not implemented"
+    },
+    "O-restated2 executed-after": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": ["30 proposed/0"]
+    },
+    "O-now": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": ["21 proposed/0"]
+    },
+    "O-instant": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": ["22 proposed/2", "24 proposed/0", "24 proposed/1"]
+    },
+    "PEND after Q old": {
+      "owed": [],
+      "inconsistent": ["23 proposed/0"],
+      "expected_to_clear": ["23 proposed/0"],
+      "unknown": [],
+      "kept": ["21 proposed/0"]
+    },
+    "PEND after Q2 old": {
+      "owed": [],
+      "inconsistent": ["23 proposed/0"],
+      "expected_to_clear": ["23 proposed/0"],
+      "unknown": [],
+      "kept": ["21 proposed/0"]
+    },
+    "PEND after Q new": {
+      "owed": [],
+      "inconsistent": ["23 proposed/0"],
+      "expected_to_clear": ["23 proposed/0"],
+      "unknown": [],
+      "kept": ["21 proposed/0"]
+    },
+    "PEND after Q2 new": {
+      "owed": [],
+      "inconsistent": ["23 proposed/0"],
+      "expected_to_clear": ["23 proposed/0"],
+      "unknown": [],
+      "kept": ["21 proposed/0"]
+    }
+  }
+}

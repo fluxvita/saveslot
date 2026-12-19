@@ -1,0 +1,281 @@
+{
+  "summary": {
+    "histories": 47,
+    "judged": 31,
+    "expected_to_clear": 21,
+    "owed": 1,
+    "inconsistent": 20,
+    "kept": 39,
+    "unknown": 0,
+    "clear": 1,
+    "counterexamples": 0
+  },
+  "histories": {
+    "carry cancel D1 pending": {
+      "skipped": "WriteError: the request is refused: not_in_this_version"
+    },
+    "carry cancel D1 cancelled": {
+      "skipped": "WriteError: the request is refused: not_in_this_version"
+    },
+    "carry cancel D1 executed": {
+      "skipped": "WriteError: the request is refused: not_in_this_version"
+    },
+    "carry nocancel D1 pending": {
+      "owed": [],
+      "inconsistent": ["84 proposed/0"],
+      "expected_to_clear": ["84 proposed/0"],
+      "unknown": [],
+      "kept": ["82 proposed/0"]
+    },
+    "carry nocancel D1 cancelled": {
+      "skipped": "WriteError: the request is refused: not_in_this_version"
+    },
+    "carry nocancel D1 executed": {
+      "owed": ["126 proposed/0"],
+      "inconsistent": [],
+      "expected_to_clear": ["126 proposed/0"],
+      "unknown": [],
+      "kept": []
+    },
+    "carry D1 alone executed old": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": ["147 proposed/0"]
+    },
+    "carry D1 alone executed new": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": ["167 proposed/0"]
+    },
+    "span redelete": {
+      "skipped": "WriteError: the request is refused: not_in_this_version"
+    },
+    "span pending-only": {
+      "owed": [],
+      "inconsistent": ["227 proposed/0"],
+      "expected_to_clear": ["227 proposed/0"],
+      "unknown": [],
+      "kept": ["225 proposed/0", "229 proposed/0"]
+    },
+    "span x": {
+      "skipped": "WriteError: the request is refused: not_in_this_version"
+    },
+    "span two-after": {
+      "skipped": "WriteError: the request is refused: not_in_this_version"
+    },
+    "span old-cancelled end": {
+      "skipped": "WriteError: the request is refused: not_in_this_version"
+    },
+    "span old-cancelled three": {
+      "skipped": "WriteError: the request is refused: not_in_this_version"
+    },
+    "carry old-cancelled": {
+      "skipped": "WriteError: the request is refused: not_in_this_version"
+    },
+    "H1 same value": {
+      "owed": [],
+      "inconsistent": ["392 proposed/0"],
+      "expected_to_clear": ["392 proposed/0"],
+      "unknown": [],
+      "kept": ["390 proposed/0"]
+    },
+    "H6 end on another field": {
+      "owed": [],
+      "inconsistent": ["425 proposed/0"],
+      "expected_to_clear": ["425 proposed/0"],
+      "unknown": [],
+      "kept": ["423 proposed/0", "427 proposed/0"]
+    },
+    "H7 deleted start is today": {
+      "owed": [],
+      "inconsistent": ["456 proposed/0"],
+      "expected_to_clear": ["456 proposed/0"],
+      "unknown": [],
+      "kept": ["454 proposed/0", "458 proposed/0"]
+    },
+    "H8 confirmed old, executed new cancel": {
+      "skipped": "WriteError: the request is refused: not_in_this_version"
+    },
+    "H8 confirmed old, executed new nocancel": {
+      "owed": [],
+      "inconsistent": ["499 proposed/0"],
+      "expected_to_clear": ["499 proposed/0"],
+      "unknown": [],
+      "kept": ["497 proposed/0"]
+    },
+    "H2 later write refreshes the item": {
+      "skipped": "WriteError: a deletion on a row written or decided on after an earlier deletion is not implemented"
+    },
+    "H3 value kept by a second source": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": ["545 proposed/0"],
+      "model_differs": ["P"]
+    },
+    "H4 corroborated same-span": {
+      "owed": [],
+      "inconsistent": ["567 proposed/0"],
+      "expected_to_clear": ["567 proposed/0"],
+      "unknown": [],
+      "kept": ["565 proposed/0"]
+    },
+    "H4 corroborated inside": {
+      "owed": [],
+      "inconsistent": ["590 proposed/0"],
+      "expected_to_clear": ["590 proposed/0"],
+      "unknown": [],
+      "kept": ["588 proposed/0"]
+    },
+    "H5 X=src-two": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": ["609 proposed/0", "611 proposed/0"]
+    },
+    "H5 X=src-one": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": ["629 proposed/0", "631 proposed/0"]
+    },
+    "H5 X=src-one-closed": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": ["649 proposed/0"]
+    },
+    "H1 enum": {
+      "owed": [],
+      "inconsistent": ["674 proposed/0"],
+      "expected_to_clear": ["674 proposed/0"],
+      "unknown": [],
+      "kept": ["672 proposed/0"]
+    },
+    "H1 boolean2": {
+      "skipped": "WriteError: a deletion's replay of an awaiting undo no longer of high impact"
+    },
+    "H1 partial-cover": {
+      "owed": [],
+      "inconsistent": ["719 proposed/0"],
+      "expected_to_clear": ["719 proposed/0"],
+      "unknown": [],
+      "kept": ["717 proposed/0", "717 proposed/1"]
+    },
+    "H1 same-field-end": {
+      "owed": [],
+      "inconsistent": ["743 proposed/0"],
+      "expected_to_clear": ["743 proposed/0"],
+      "unknown": [],
+      "kept": ["741 proposed/0"]
+    },
+    "H1 other-row-same": {
+      "owed": [],
+      "inconsistent": ["767 proposed/0"],
+      "expected_to_clear": ["767 proposed/0"],
+      "unknown": [],
+      "kept": ["765 proposed/0"]
+    },
+    "H1 pending-same Q old": {
+      "owed": [],
+      "inconsistent": ["790 proposed/0"],
+      "expected_to_clear": ["790 proposed/0"],
+      "unknown": [],
+      "kept": ["788 proposed/0"]
+    },
+    "H1 pending-same Q old, Q2 old": {
+      "owed": [],
+      "inconsistent": ["814 proposed/0"],
+      "expected_to_clear": ["814 proposed/0"],
+      "unknown": [],
+      "kept": ["812 proposed/0"]
+    },
+    "H1 pending-same Q new": {
+      "owed": [],
+      "inconsistent": ["838 proposed/0"],
+      "expected_to_clear": ["838 proposed/0"],
+      "unknown": [],
+      "kept": ["836 proposed/0"]
+    },
+    "H1 pending-same Q new, Q2 new": {
+      "owed": [],
+      "inconsistent": ["862 proposed/0"],
+      "expected_to_clear": ["862 proposed/0"],
+      "unknown": [],
+      "kept": ["860 proposed/0"]
+    },
+    "H1 undone-same": {
+      "skipped": "WriteError: a deletion's replay of an awaiting undo no longer of high impact"
+    },
+    "O-restated pending": {
+      "skipped": "WriteError: decodeRecords: the interval of fields/f1/0 (seq 904) is not readable: judging a row whose blocks a deletion lists or removed is not implemented"
+    },
+    "O-restated2 pending": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": ["938 proposed/0", "940 proposed/0"]
+    },
+    "O-restated executed-after": {
+      "skipped": "WriteError: decodeRecords: the interval of fields/f1/0 (seq 955) is not readable: judging a row whose blocks a deletion lists or removed is not implemented"
+    },
+    "O-restated2 executed-after": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": ["991 proposed/0"]
+    },
+    "O-now": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": ["1012 proposed/0"]
+    },
+    "O-instant": {
+      "owed": [],
+      "inconsistent": [],
+      "expected_to_clear": [],
+      "unknown": [],
+      "kept": ["1033 proposed/2", "1035 proposed/0", "1035 proposed/1"]
+    },
+    "PEND after Q old": {
+      "owed": [],
+      "inconsistent": ["1057 proposed/0"],
+      "expected_to_clear": ["1057 proposed/0"],
+      "unknown": [],
+      "kept": ["1055 proposed/0"]
+    },
+    "PEND after Q2 old": {
+      "owed": [],
+      "inconsistent": ["1081 proposed/0"],
+      "expected_to_clear": ["1081 proposed/0"],
+      "unknown": [],
+      "kept": ["1079 proposed/0"]
+    },
+    "PEND after Q new": {
+      "owed": [],
+      "inconsistent": ["1105 proposed/0"],
+      "expected_to_clear": ["1105 proposed/0"],
+      "unknown": [],
+      "kept": ["1103 proposed/0"]
+    },
+    "PEND after Q2 new": {
+      "owed": [],
+      "inconsistent": ["1129 proposed/0"],
+      "expected_to_clear": ["1129 proposed/0"],
+      "unknown": [],
+      "kept": ["1127 proposed/0"]
+    }
+  }
+}
