@@ -1,6 +1,8 @@
 # @fluxvita/saveslot-ui
 
-The Artifact components of saveslot: the blocks, and (to come) the parameter bar and the layout editor. The web viewer renders Artifacts with them, and so can a deployer's console.
+The Artifact components of saveslot: the blocks, the parameter bar with the data's time and its refresh, the layout editor, and `ArtifactView`, which puts the bar and the blocks together. The web viewer renders Artifacts with them, and so can a deployer's console.
+
+Their styles are in `@fluxvita/saveslot-ui/styles.css`: the theme's custom properties (`--ss-*`), the blocks', and the controls'.
 
 They take contract data (an Artifact's Spec and its evaluation) as properties and emit events. They do not fetch, hold no credential, have no router, and read or write no storage; the host fetches with its own credentials over `/v1`.
 
