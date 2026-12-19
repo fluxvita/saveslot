@@ -681,7 +681,7 @@ interface SqlParams extends CommonParams {
 
 interface SqlResult extends CommonResult {
   sv: Record<SlotName, Sv>;      // the schema version of each slot the query involves
-  columns: Array<{ name: string; type: FieldType | "unknown"; unit?: string }>;
+  columns: Array<{ name: string; type: FieldType | "unknown"; unit?: string; label?: Record<string, UntrustedText> }>;   // label: a declared field taken as it is, its display name (03-data-model/11 "Output columns and their fields"); none for any other column
   /** One array per row, in the order of columns. The cells of integer, decimal and quantity columns are all decimal strings (consistent with §1; not written as JSON numbers even when the number is small), and the unit is in columns. The whole of rows is untrusted text. */
   rows: Array<Array<string | number | boolean | null>>;
   total?: number;                // given when it can be obtained cheaply
@@ -3162,7 +3162,7 @@ type ResolvedParam =
 type QueryOutcome =
   | {
       status: "ok";
-      columns: Array<{ name: string; type: FieldType | "unknown"; unit?: string }>;
+      columns: Array<{ name: string; type: FieldType | "unknown"; unit?: string; label?: Record<string, UntrustedText> }>;   // label as SqlResult.columns[].label
       rows: Array<Array<string | number | boolean | null>>;   // as SqlResult.rows; untrusted text
       truncated?: true;
       truncated_by?: "response_size";             // truncated because the whole response exceeds 4 MiB; absent when it exceeds max_rows (12-artifacts/03-evaluation §4)

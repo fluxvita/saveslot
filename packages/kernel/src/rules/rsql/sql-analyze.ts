@@ -17,6 +17,7 @@ import type {
   CompiledUnit,
   FieldId,
   FieldType,
+  Label,
   TableId,
 } from "@fluxvita/saveslot-contract-core";
 import {
@@ -121,6 +122,11 @@ export interface OutputColumn {
   readonly name: string;
   readonly type: FieldType | "unknown";
   readonly unit?: string;
+  /**
+   * The display name of the declared field the column is taken from as it is (11 «Output columns
+   * and their fields»; 07 «Display names»), when it has one.
+   */
+  readonly label?: Label;
 }
 
 export interface SqlAnalysis {
@@ -172,6 +178,12 @@ interface SrcCol {
   readonly anon?: boolean;
   /** A column merged by JOIN … USING: the two it merges. */
   readonly using?: { readonly l: SrcCol; readonly r: SrcCol; readonly join: JoinRef["type"] };
+  /**
+   * The display name of the declared field it is: a base or derived table's field's own, or, for
+   * an output column of a subquery or CTE that is such a field taken as it is under its own name,
+   * passed on (11 «Output columns and their fields»).
+   */
+  readonly label?: Label;
 }
 
 interface Source {
@@ -213,6 +225,8 @@ interface OutCol {
   readonly ty: Ty;
   /** No name of its own: see `SrcCol.anon`. */
   readonly anon?: boolean;
+  /** A declared field taken as it is: its display name (`OutputColumn.label`). */
+  readonly label?: Label;
 }
 
 interface CteInfo {
@@ -441,6 +455,9 @@ class SqlAnalyzer extends ExprTyper {
         field: f.id,
         derived,
       },
+      // A base or derived table's field's display name (07 «Display names»); a linked table's
+      // fields have none in this version, whatever its definition holds.
+      ...(table.kind !== "linked" && f.label !== undefined ? { label: f.label } : {}),
     }));
     const renamed = ref.columns;
     if (renamed !== undefined && renamed.length > cols.length) {
@@ -526,6 +543,12 @@ class SqlAnalyzer extends ExprTyper {
         resolved: { kind: "out", source: id, index },
         phys: printed[index] as string,
         ...(anon[index] ? { anon: true } : {}),
+        // Renamed by an alias list, it is the author's column: no display name (the same name
+        // written again is no rename).
+        ...(c.label !== undefined &&
+        (renamed?.[index] === undefined || fold(renamed[index] as string) === fold(c.name))
+          ? { label: c.label }
+          : {}),
       })),
       sys: new Map(),
       former: new Map(),
@@ -696,7 +719,7 @@ class SqlAnalyzer extends ExprTyper {
     outer: Scope | undefined,
   ): {
     query: Query;
-    cols: { name: string; ty: Ty; loc: number; anon?: boolean }[];
+    cols: { name: string; ty: Ty; loc: number; anon?: boolean; label?: Label }[];
     scope?: Scope;
   } {
     const saved = this.#scope;
@@ -758,6 +781,12 @@ class SqlAnalyzer extends ExprTyper {
       name: c.columns?.[i] ?? x.name,
       ty: x.ty,
       ...(x.anon === true && c.columns?.[i] === undefined ? { anon: true } : {}),
+      // Renamed by the CTE's column list: the author's own column, no display name (the same
+      // name written again is no rename).
+      ...(x.label !== undefined &&
+      (c.columns?.[i] === undefined || fold(c.columns[i] as string) === fold(x.name))
+        ? { label: x.label }
+        : {}),
     }));
     const info: CteInfo = {
       id,
@@ -785,7 +814,10 @@ class SqlAnalyzer extends ExprTyper {
     b: SelectBody,
     outer: Scope | undefined,
     q: Query,
-  ): { cols: { name: string; ty: Ty; loc: number; anon?: boolean }[]; scope: Scope } {
+  ): {
+    cols: { name: string; ty: Ty; loc: number; anon?: boolean; label?: Label }[];
+    scope: Scope;
+  } {
     const savedAgg = this.#inAgg;
     this.#inAgg = 0;
     const scope: Scope = {
@@ -814,17 +846,20 @@ class SqlAnalyzer extends ExprTyper {
     const items = b.targets.flatMap((t) => this.#expandStar(t, scope));
     const savedWin = this.#winOk;
     this.#winOk = true;
-    const cols: { name: string; ty: Ty; loc: number; anon?: boolean }[] = [];
+    const cols: { name: string; ty: Ty; loc: number; anon?: boolean; label?: Label }[] = [];
     const tys: Ty[] = [];
     for (const t of items) {
       const ty = this.ty(t.expr, true);
       tys.push(ty);
+      // `CURRENT_DATE` is named as PostgreSQL names it, not as what it is read as.
+      const name = t.name ?? this.spelled.get(t.expr) ?? outputName(t);
+      const label = this.#taken(t, name);
       cols.push({
-        // `CURRENT_DATE` is named as PostgreSQL names it, not as what it is read as.
-        name: t.name ?? this.spelled.get(t.expr) ?? outputName(t),
+        name,
         ty: outTy(ty),
         loc: t.loc,
         ...(this.#anon(t) ? { anon: true } : {}),
+        ...(label !== undefined ? { label } : {}),
       });
     }
     this.#winOk = false;
@@ -911,6 +946,29 @@ class SqlAnalyzer extends ExprTyper {
     }
     this.#inAgg = savedAgg;
     return { cols, scope };
+  }
+
+  /**
+   * The display name of an output column that is a declared field taken as it is (11 «Output
+   * columns and their fields»): a plain reference to a field of a base or derived table, or to a
+   * subquery's or CTE's column that is one, whose output name is the name written (ASCII case
+   * aside: an old name that still resolves counts), the field not renamed by an alias list. Not an
+   * expression, an aggregate, a column JOIN … USING merges, a system column, a linked table's field
+   * (none has one in this version).
+   */
+  #taken(t: Target, name: string): Label | undefined {
+    if (t.expr.k !== "col") return undefined;
+    const src = this.#direct.get(t.expr) ?? this.boundCol.get(t.expr);
+    if (src === undefined || src.using !== undefined) return undefined;
+    const written = t.expr.parts[t.expr.parts.length - 1];
+    if (written === undefined || fold(written) !== fold(name)) return undefined;
+    const c = src.col;
+    if (c.kind === "out") return src.label;
+    if (c.kind !== "field" && c.kind !== "dfield") return undefined;
+    // Renamed by a table alias's column list: the author's own name for it. (Written by an old
+    // name, it is still the field under its own name: the source column keeps the field's.)
+    if (fold(src.name) !== fold(c.field.name)) return undefined;
+    return src.label;
   }
 
   /**
@@ -1243,6 +1301,7 @@ class SqlAnalyzer extends ExprTyper {
             name: c.name,
             ty: c.ty,
             ...(c.anon === true ? { anon: true } : {}),
+            ...(c.label !== undefined ? { label: c.label } : {}),
           })),
           item.alias,
           item.columns,
@@ -1655,7 +1714,10 @@ class SqlAnalyzer extends ExprTyper {
   }
 
   /** The scope an outer query's correlated references reach: none for the statement itself. */
-  top(q: Query): { query: Query; cols: { name: string; ty: Ty; loc: number; anon?: boolean }[] } {
+  top(q: Query): {
+    query: Query;
+    cols: { name: string; ty: Ty; loc: number; anon?: boolean; label?: Label }[];
+  } {
     return this.query(q, undefined);
   }
 }
@@ -1859,7 +1921,10 @@ export function analyzeQuery(input: AnalyzeQueryInput): SqlAnalysis {
       orDate.has(n) && t.t === "timestamptz" ? { ...t, orDate: true as const } : t,
     ]),
   );
-  const columns = cols.map((c) => columnOf(c.name, c.ty, c.loc));
+  const columns = cols.map((c) => {
+    const col = columnOf(c.name, c.ty, c.loc);
+    return c.label !== undefined ? { ...col, label: { ...c.label } } : col;
+  });
   // What is executed is a tree of its own: no name in it is left for the database to resolve.
   const bound = bind(
     input.query,

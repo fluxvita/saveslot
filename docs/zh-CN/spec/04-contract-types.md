@@ -682,7 +682,7 @@ interface SqlParams extends CommonParams {
 
 interface SqlResult extends CommonResult {
   sv: Record<SlotName, Sv>;      // 查询涉及的每个 slot 各自的 schema 版本
-  columns: Array<{ name: string; type: FieldType | "unknown"; unit?: string }>;
+  columns: Array<{ name: string; type: FieldType | "unknown"; unit?: string; label?: Record<string, UntrustedText> }>;   // label：原样取出的已声明字段那一列，给它的展示名（03-data-model/11「输出列与它的字段」）；别的列没有
   /** 每行一个数组，顺序同 columns。integer、decimal、quantity 列的单元格都是十进制字符串（与 §1 一致，不因数值小而写成 JSON 数字），单位在 columns 里。整个 rows 是不可信文本。 */
   rows: Array<Array<string | number | boolean | null>>;
   total?: number;                // 能低成本得出时给
@@ -3163,7 +3163,7 @@ type ResolvedParam =
 type QueryOutcome =
   | {
       status: "ok";
-      columns: Array<{ name: string; type: FieldType | "unknown"; unit?: string }>;
+      columns: Array<{ name: string; type: FieldType | "unknown"; unit?: string; label?: Record<string, UntrustedText> }>;   // label 同 SqlResult.columns[].label
       rows: Array<Array<string | number | boolean | null>>;   // 同 SqlResult.rows，不可信文本
       truncated?: true;
       truncated_by?: "response_size";             // 截断因为整个响应超过 4 MiB；不给是超过 max_rows（12-artifacts/03-evaluation §4）

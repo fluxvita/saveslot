@@ -79,11 +79,23 @@ export interface EvaluationInput {
   readonly deferReads?: (entry: ReadEntry) => void;
 }
 
-const columnsOf = (r: SqlReadResult): ArtifactColumn[] =>
+/**
+ * The columns a block binds to, and a binding error names: names, types and units. A display name
+ * is not one of them (decision `display-labels` §5), so changing one changes no binding nor hash.
+ */
+export const boundColumns = (
+  columns: readonly (ArtifactColumn & { label?: unknown })[],
+): ArtifactColumn[] => columns.map(({ label: _l, ...c }) => c);
+
+/** The result's columns, with the display names of the fields taken as they are (`QueryOutcome`). */
+export const columnsOf = (
+  r: SqlReadResult,
+): Array<ArtifactColumn & { label?: Record<string, string> }> =>
   r.columns.map((c) => ({
     name: c.name,
     type: c.type as ArtifactColumn["type"],
     ...(c.unit !== undefined ? { unit: c.unit } : {}),
+    ...(c.label !== undefined ? { label: { ...c.label } } : {}),
   }));
 
 /** A query's own failure, or undefined for an error that is not one (rethrown). */
@@ -139,7 +151,8 @@ export async function evaluateQueries(o: EvaluationInput): Promise<Evaluated> {
       );
       const columns = columnsOf(r);
       const rows = r.rows.map((row) => [...row]);
-      results.set(name, { columns, rows });
+      // What a block binds to: names, types and units; a display name is not checked against.
+      results.set(name, { columns: boundColumns(columns), rows });
       queries[name] = {
         status: "ok",
         columns,

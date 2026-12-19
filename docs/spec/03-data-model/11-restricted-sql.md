@@ -231,6 +231,20 @@ FROM budgets FOR VALID_TIME AS OF saveslot_today() AS b
 
 Implicit conversions are bound by this table in the same way: for example comparing a `date` column with a `timestamptz` value implicitly converts the `date` to `timestamptz`, which is not accepted per the table above. In `sql`, a `zoned_datetime` column compared with a date constant is read as another form, not converted implicitly ("Time").
 
+### Output columns and their fields
+
+In `sql` (and the queries of an Artifact, which are evaluated as `sql`), the analysis binds each output column to where it comes from, and a column that is **a declared field taken as it is** carries that field's display name in the result's column definition (`label`, [`07-schema-evolution.md`](07-schema-evolution.md) "Display names"; contract-types `SqlResult.columns`, `QueryOutcome.columns`). The analysis gives it, not the caller: column definitions have only a name, a type and a unit, and matching a name against `catalog` cannot tell apart two columns of one name in a join, nor a renamed one.
+
+A column is a declared field taken as it is when:
+
+- it is a plain reference to a declared field of a base or derived table, and its output name is the identifier written (ASCII case aside). `AS` with the same name counts; `AS` with another name, an alias without `AS` (`SELECT amount total`), and a table alias's column list that renames it (`FROM t AS x(a, b)`) do not: the author gave the column a name of its own;
+- an old name that still resolves to the field counts, and gives that field's display name; written with `AS` the field's name now (`SELECT km_run AS distance`), it does not: the output name is not the name written, as with any `AS` that renames;
+- each column `*` expands to counts, except a column `JOIN … USING` merges (it stands for two fields);
+- a subquery's or a CTE's column that is one, passed out unchanged under its name, still counts; a column list on the subquery or CTE that renames it, or any expression on the way, does not;
+- a grouping column selected as it is (`category` in `SELECT category, sum(amount) … GROUP BY category`) counts.
+
+Not: expressions, aggregates, the columns of a set operation (`UNION`, `INTERSECT`, `EXCEPT`), system columns (a state table's `valid_from` and the like, row IDs), and a linked table's fields (they have no display name in this version). The display name given is the field's in the version of its slot this read uses; a query over several slots takes each from its own.
+
 ### The allowlist
 
 The tables below are the allowlist. In the setting column: S = `sql`, D = derivation rule, M = conversion expression.

@@ -9,9 +9,11 @@ import {
   createOpsContext,
   createTenant,
   KERNEL_TABLES,
+  loadRsql,
   readEvents,
   readTail,
   schemaDraft,
+  sql,
   write,
 } from "@fluxvita/saveslot-kernel";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -86,6 +88,7 @@ const withoutLabels = (d: Any): Any => {
 };
 
 beforeAll(async () => {
+  await loadRsql();
   s = await openReusable("saveslot-labels-");
 }, T);
 afterAll(async () => {
@@ -194,6 +197,52 @@ describe("display names, stored", () => {
         sv: 1,
         ops: [{ intent: "insert", table: "runs", set: { date: "2026-11-01", distance: "5.2" } }],
       });
+    },
+    T,
+  );
+
+  it(
+    "sql: a column that is a declared field taken as it is gives its display name; others none",
+    async () => {
+      await draft({ document: structuredClone(DOCUMENT) });
+      await write(s.store, ctx(), {
+        sv: 1,
+        ops: [{ intent: "insert", table: "runs", set: { date: "2026-11-01", distance: "5.2" } }],
+      });
+      const r = (await sql(s.store, ctx(), {
+        sql: "SELECT date, distance, distance AS km, distance * 2 AS twice FROM runs",
+      })) as Any;
+      expect(r.columns).toEqual([
+        { name: "date", type: "date" },
+        { name: "distance", type: "decimal", label: { "zh-CN": "距离" } },
+        { name: "km", type: "decimal" },
+        { name: "twice", type: "decimal" },
+      ]);
+      expect(r.rows).toHaveLength(1);
+    },
+    T,
+  );
+
+  it(
+    "sql: the display name of the version the read uses, the current one, a past `at` included",
+    async () => {
+      await draft({ document: structuredClone(DOCUMENT) });
+      await write(s.store, ctx(), {
+        sv: 1,
+        ops: [{ intent: "insert", table: "runs", set: { date: "2026-11-01", distance: "5.2" } }],
+      });
+      const doc = (await read({ level: "schema", slot: "fitness" })).document;
+      doc.tables[0].fields[1].label = { en: "Distance" };
+      await draft({ document: doc });
+      const statement = { sql: "SELECT distance FROM runs" };
+      const now = (await sql(s.store, ctx(), statement)) as Any;
+      expect(now.columns[0].label).toEqual({ en: "Distance" });
+      // Read as of before the change: the rows then, the definition the read uses now.
+      const past = (await sql(s.store, ctx(), {
+        ...statement,
+        at: "2026-11-05T03:01:30.000Z",
+      })) as Any;
+      expect(past.columns[0].label).toEqual({ en: "Distance" });
     },
     T,
   );

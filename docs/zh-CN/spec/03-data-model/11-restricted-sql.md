@@ -231,6 +231,20 @@ FROM budgets FOR VALID_TIME AS OF saveslot_today() AS b
 
 隐式转换同样受这张表约束：比如 `date` 列与 `timestamptz` 值比较，会隐式把 `date` 转成 `timestamptz`，按上表不收。`sql` 里 `zoned_datetime` 列与日期常量的比较是改读，不是隐式转换（「时间」）。
 
+### 输出列与它的字段
+
+`sql`（以及按 `sql` 求值的 Artifact 查询）的分析把每个输出列绑定到它的来源；**原样取出的已声明字段**那一列，在结果的列定义里带上那个字段的展示名（`label`，[`07-schema-evolution.md`](07-schema-evolution.md)「展示名」；契约类型 `SqlResult.columns`、`QueryOutcome.columns`）。由分析给出，不由调用方去对：列定义只有名字、类型与单位，按名字去 `catalog` 找，联表时同名的列分不开，改了名的列会对错。
+
+一列是原样取出的已声明字段，当且仅当：
+
+- 它是对某张基础表或派生表某个已声明字段的直接引用，且输出名与写下的标识符相同（不分 ASCII 大小写）。写了 `AS` 但名字没变的算；`AS` 改了名的、不写 `AS` 直接跟别名的（`SELECT amount total`）、表别名带列名列表改了名的（`FROM t AS x(a, b)`）不算：作者给了这一列自己的名字；
+- 写的是改名前仍可解析的旧名、解析到那个字段的，算，给那个字段的展示名；旧名再 `AS` 成现在的名字（`SELECT km_run AS distance`）不算：输出名不是写下的那个名字，与别的改名的 `AS` 一样；
+- `SELECT *` 展开出的每一列算，`JOIN … USING` 合并出的那一列除外（它对应两个字段）；
+- 子查询或 CTE 把这样的一列按原名原样传出的，仍算；子查询或 CTE 的列名列表改了它的名、或中间有任何表达式的，不算；
+- 分组的列原样选出（`SELECT category, sum(amount) … GROUP BY category` 里的 `category`）算。
+
+不算的：表达式、聚合、集合运算（`UNION`、`INTERSECT`、`EXCEPT`）的列、系统列（状态类表的 `valid_from` 等、行 ID）、外部只读表的字段（这一版没有展示名）。给的是这次读取所用的、那个字段所在 slot 的版本里它的展示名；多 slot 的查询各按各的 slot。
+
 ### 白名单
 
 下列各表就是白名单。场合一栏：S = `sql`，D = 派生规则，M = 转换表达式。

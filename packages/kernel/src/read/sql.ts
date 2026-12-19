@@ -194,6 +194,8 @@ export interface SqlColumn {
   readonly name: string;
   readonly type: OutputColumn["type"];
   readonly unit?: string;
+  /** A declared field taken as it is: its display name (`OutputColumn.label`). */
+  readonly label?: OutputColumn["label"];
 }
 
 /** §4.4 `SqlResult`, the part the kernel gives. */
