@@ -1034,6 +1034,8 @@ describe("what 05 §6 asks for", () => {
 
   it("a mark's fields and stretches, a flag's reason; rows left out for a deletion; the head a row has", () => {
     const span = { valid_from: "2026-11-01", valid_to: "2026-12-01" };
+    const dated = { ...span, valid_to_inclusive: "2026-11-30" };
+    const open = { valid_from: "2026-12-10", valid_to: null };
     const item = "pi_8VEZWJ3J7BMKMXTV";
     const row = { row: "r_4KWKRM296X61WJ89DY5XJNVA4P", ver: "v10.0", values: { note: "lunch" } };
     const q = (rows: unknown[], more: R = {}) =>
@@ -1048,13 +1050,16 @@ describe("what 05 §6 asks for", () => {
       {
         ...row,
         marks: {
-          disputed: [{ item, fields: ["amount"], spans: [span] }],
+          disputed: [{ item, fields: ["amount"], spans: [dated, open] }],
           awaiting: [{ item, fields: ["note"], spans: [span], proposed: { note: "dinner" } }],
           flagged: [{ item, reason: "duplicate_keys" }],
         },
       },
     ]);
-    expect(x).toContain(`⚠ disputed (${item}: amount, 2026-11-01 until 2026-12-01)`);
+    // Several stretches in order, comma-separated; a date table's inclusive end, an open one.
+    expect(x).toContain(
+      `⚠ disputed (${item}: amount, 2026-11-01 to 2026-11-30 (inclusive), from 2026-12-10)`,
+    );
     expect(x).toContain(
       `⚠ a change awaiting confirmation (${item}: note, 2026-11-01 until 2026-12-01): proposed: note`,
     );

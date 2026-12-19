@@ -300,7 +300,7 @@ const FLAGGED = textsBy<FlaggedReason>({
 /** The stretches of the row a mark covers (04-contract-types §3 `spans`): none when all of it. */
 const spansOf = (x: R): Part[] => {
   const spans = arr(x["spans"]);
-  return spans.length > 0 ? t`, ${join(spans.map(periodOf), t` and `)}` : [];
+  return spans.length > 0 ? t`, ${join(spans.map(periodOf), t`, `)}` : [];
 };
 
 /** A row's marks (05 §4.2), on its line; premises changed, each on a line of its own. */

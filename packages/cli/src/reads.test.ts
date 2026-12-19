@@ -98,15 +98,19 @@ describe("every mark of the contract has a text (05 §4.2)", () => {
 
   it("a mark's fields, its stretches and a flag's reason: said, as MCP says them", () => {
     const span = { valid_from: "2026-11-01", valid_to: "2026-12-01" };
+    const dated = { ...span, valid_to_inclusive: "2026-11-30" };
+    const open = { valid_from: "2026-12-10", valid_to: null };
     const out = text({
       ...ROW,
       marks: {
-        disputed: [{ item, fields: ["amount"], spans: [span] }],
+        disputed: [{ item, fields: ["amount"], spans: [dated, open] }],
         awaiting: [{ item, fields: ["note"], spans: [span], proposed: { note: "dinner" } }],
         flagged: [{ item, reason: "duplicate_keys" }],
       },
     });
-    expect(out).toContain(`! disputed (${item}: amount, 「2026-11-01」 until 「2026-12-01」;`);
+    expect(out).toContain(
+      `! disputed (${item}: amount, 「2026-11-01」 to 「2026-11-30」 (inclusive), from 「2026-12-10」;`,
+    );
     expect(out).toContain(
       `! a change awaiting confirmation (${item}: note, 「2026-11-01」 until 「2026-12-01」):`,
     );
