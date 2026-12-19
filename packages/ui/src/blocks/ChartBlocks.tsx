@@ -20,6 +20,7 @@ import {
   echarts,
   escapeRichText,
   highlightColor,
+  initChart,
   makeAreaGradient,
   otherColor,
   paletteColor,
@@ -114,7 +115,7 @@ function DonutBlockView({
     if (el === null) return;
     const themeName = `ss-editorial-${mode}`;
     echarts.registerTheme(themeName, buildEChartsTheme(mode));
-    const chart = echarts.init(el, themeName, { renderer: "canvas" });
+    const chart = initChart(el, themeName);
     chartRef.current = chart;
     const ro = new ResizeObserver(() => chart.resize());
     ro.observe(el);
@@ -247,7 +248,7 @@ function CartesianChartBox({
     if (el === null) return;
     const themeName = `ss-editorial-${mode}`;
     echarts.registerTheme(themeName, buildEChartsTheme(mode));
-    const chart = echarts.init(el, themeName, { renderer: "canvas" });
+    const chart = initChart(el, themeName);
     chartRef.current = chart;
     lastSizeRef.current = { w: Math.round(el.clientWidth), h: Math.round(el.clientHeight) };
     return () => {

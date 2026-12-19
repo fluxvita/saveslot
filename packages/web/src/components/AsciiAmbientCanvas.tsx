@@ -2,8 +2,8 @@
 // Delegates animation lifecycle to `mountAsciiAmbient` (`ascii-ambient-controller.ts`).
 // Strict CSP safe: bundled Canvas 2D only, zero external assets or inline styles.
 
+import type { ThemeMode } from "@fluxvita/saveslot-ui";
 import { useEffect, useRef } from "react";
-import type { ThemeMode } from "../blocks/chart-theme.ts";
 import {
   type AsciiAmbientController,
   type AsciiAmbientEnv,

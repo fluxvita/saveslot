@@ -34,6 +34,7 @@ Each version has a GitHub milestone. What is on it is what that version promises
 ## Running the tests
 
 - **A run's temporary directory.** Each run of the tests (`pnpm test`, `pnpm check`, `pnpm exec vitest run …`) makes a directory `/tmp/sst-XXXXXX` and points `TMPDIR` into it; the tests make their homes and stores there. When the run ends the directory is removed, whatever the tests left in it is listed, and a process a test left running is stopped and fails the run. What a killed run left is cleared by the next run. To look at what a failed test left, set `SAVESLOT_TEST_KEEP_TMP=1`: the directory is kept and its path printed (the processes are stopped all the same); remove it yourself afterwards.
+- **The tests in a browser.** `pnpm test:browser` renders the web components (`packages/ui`) in a real browser under a strict content security policy. Install the browser once with `pnpm --filter @fluxvita/saveslot-ui exec playwright install chromium`; without it the tests are skipped. Run it when a change touches `packages/ui`.
 - **The tests on PostgreSQL.** `pnpm check` runs the tests on PGlite. `pnpm test:postgres` runs the kernel's tests on a real store, and the PostgreSQL backend's own, on a PostgreSQL server; without one, the backend's own tests are skipped in `pnpm check`. Run it when a change touches the storage port, a backend, or SQL the kernel sends:
 
   ```sh

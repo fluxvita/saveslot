@@ -12,7 +12,9 @@
 #                      job that stands for both shards). Also changesets, not required yet: it
 #                      reads the description, and an edited description does not re-run it
 #                      (the jobs run on opened, synchronize and reopened), so it waits for that
-#                      to be settled before it is required.
+#                      to be settled before it is required. Also check-browser (packages/ui's
+#                      guarantees to a host page, in Chromium), not required yet: a maintainer
+#                      decides when to require it.
 #   push to a main line: forbidden-terms, secrets; `pnpm check` on the pinned Node and on Node 26
 #                      LTS; test-postgres (in two shards, see below), age-interop
 #   nightly, by hand:  the same as a push to a main line but forbidden-terms and secrets, with the
@@ -227,6 +229,30 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --silent ci:resources
       - run: pnpm test:unit --shard=${{ matrix.shard }}/2
+
+  # test:browser: what the Artifact components guarantee a host page, in Chromium under a strict
+  # content security policy with Trusted Types (packages/ui, decision record
+  # web-parts-for-host-consoles.md §9). Chromium only: Trusted Types is Chromium's; the same checks on
+  # Firefox and WebKit run in the soak (soak.yml: nightly on main, by hand before a release), not on
+  # each pull request.
+  check-browser:
+    name: check-browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.3"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @fluxvita/saveslot-ui exec playwright install --with-deps chromium
+      - run: pnpm test:browser
+        env:
+          SAVESLOT_TEST_BROWSER_REQUIRED: "1"
 
   # test:prop in two shards, as test:unit, for the same reason: on a slower runner the whole of it
   # came to its 25 minutes. Vitest's `--shard` splits the files by the hash of their path, so which

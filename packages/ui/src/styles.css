@@ -1,0 +1,4 @@
+/* The Artifact components' styles: the theme's custom properties, the blocks', then the controls'. */
+@import "./styles/tokens.css";
+@import "./styles/blocks.css";
+@import "./styles/controls.css";
