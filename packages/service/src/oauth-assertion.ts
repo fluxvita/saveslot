@@ -5,12 +5,14 @@
 //
 // Taken only when the identity provider takes assertions (`acceptAssertion`, the external login);
 // the provider verifies the assertion, and makes the user and its tenant when it first sees the
-// account, counted against the request's source. This file checks the form before the provider is
-// asked: each parameter at most once, one non-empty `assertion`, and a `client_id`, when given,
-// that is the console's. The session belongs to a grant of the client `saveslot-console` whose ID is
-// the provider's session ID, so that the console revokes it with that client ID (RFC 7009), and
-// voiding the grant ends the session. The grant is recorded first; a session the provider then
-// refuses to issue (the account disabled in between, the tenant not active) voids it.
+// account, counted against the browser's source the assertion carries (`source_address`, sent when
+// the platform's server exchanges it in the browser's place), else the request's source. This file
+// checks the form before the provider is asked: each parameter at most once, one non-empty
+// `assertion`, and a `client_id`, when given, that is the console's. The session belongs to a grant
+// of the client `saveslot-console` whose ID is the provider's session ID, so that the console
+// revokes it with that client ID (RFC 7009), and voiding the grant ends the session. The grant is
+// recorded first; a session the provider then refuses to issue (the account disabled in between,
+// the tenant not active) voids it.
 
 import { SCOPES } from "./auth.ts";
 import { type IdentityProvider, UserSessionError } from "./identity.ts";
@@ -38,7 +40,8 @@ export function takesAssertions(identity: Pick<IdentityProvider, "acceptAssertio
 
 /**
  * An identity assertion exchanged for a user session of `ASSERTION_SESSION_SECONDS`. `remote` is the
- * request's source, which a user first seen is counted against. Throws a `TokenError`.
+ * request's source: a user first seen is counted against the assertion's `source_address` when it
+ * has one, else against `remote`. Throws a `TokenError`.
  */
 export async function redeemAssertion(
   deps: OAuthDeps,

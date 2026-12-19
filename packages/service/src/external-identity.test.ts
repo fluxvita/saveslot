@@ -1,10 +1,12 @@
 // The external login on either backend (02-architecture §5, §12): its tables made once; a login
-// sent to the platform and back, its state this browser's (its cookie's secret) and used once; each way an assertion is
-// refused, through the return; a `jti` used once, a restart included; an account first seen made a
-// user with a tenant, two of its assertions at once included; new users counted per source; an
-// account disabled and enabled; a user session issued from a live login or an assertion just taken,
-// its locks taken in the order a disable keeps; the platform's server told which OAuth client
-// started a login. Fictional accounts; the platform's side signs with fixed test keys.
+// sent to the platform and back, its state this browser's (its cookie's secret) and used once; each
+// way an assertion is refused, through the return; a `jti` used once, a restart included; an
+// account first seen made a user with a tenant, two of its assertions at once included; new users
+// counted per source, or by the browser's source an assertion carries, which changes nothing but
+// the count; an account disabled and enabled; a user session issued from a live login or an
+// assertion just taken, its locks taken in the order a disable keeps; the platform's server told
+// which OAuth client started a login. Fictional accounts; the platform's side signs with fixed test
+// keys.
 
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -939,6 +941,143 @@ describe("new users counted per source", () => {
         expect(await p.acceptAssertion(sessionFor(account()), src)).toBeDefined();
       }
       expect(await p.acceptAssertion(sessionFor(account()), "2001:db8:e:ffff::1")).toBeUndefined();
+    },
+    T,
+  );
+});
+
+describe("new users counted by the browser's source an assertion carries", () => {
+  // The platform exchanges a session assertion on its server: every request comes from its one
+  // address, and the assertion names the browser's (02-architecture §12 «The identity assertion»).
+  const PLATFORM = "192.0.2.10";
+  const from = (source: string) => (c: Record<string, unknown>) => ({
+    ...c,
+    source_address: source,
+  });
+
+  it(
+    "count each browser's source, not the platform's address",
+    async () => {
+      const p = provider();
+      for (let i = 0; i < NEW_USERS_PER_SOURCE; i++) {
+        expect(
+          await p.acceptAssertion(sessionFor(account(), from("203.0.113.80")), PLATFORM),
+        ).toBeDefined();
+      }
+      const refused = account();
+      expect(
+        await p.acceptAssertion(sessionFor(refused, from("203.0.113.80")), PLATFORM),
+      ).toBeUndefined();
+      expect((await listExternalUsers(logins)).some((u) => u.subject === refused)).toBe(false);
+      // Another browser through the same platform is not held back.
+      expect(
+        await p.acceptAssertion(sessionFor(refused, from("203.0.113.81")), PLATFORM),
+      ).toBeDefined();
+      // Nor the platform's own address, counted for none of them.
+      for (let i = 0; i < NEW_USERS_PER_SOURCE; i++) {
+        expect(await p.acceptAssertion(sessionFor(account()), PLATFORM)).toBeDefined();
+      }
+      expect(await p.acceptAssertion(sessionFor(account()), PLATFORM)).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "count an IPv6 one by its /64 and its /48, an IPv4-mapped one as its IPv4 address",
+    async () => {
+      const p = provider();
+      for (let i = 1; i <= NEW_USERS_PER_SOURCE; i++) {
+        const src = from(`2001:db8:a:1::${i}`);
+        expect(await p.acceptAssertion(sessionFor(account(), src), PLATFORM)).toBeDefined();
+      }
+      expect(
+        await p.acceptAssertion(sessionFor(account(), from("2001:db8:a:1:ffff::1")), PLATFORM),
+      ).toBeUndefined();
+      for (let i = 2; i <= NEW_USERS_PER_WIDE_SOURCE - NEW_USERS_PER_SOURCE + 1; i++) {
+        const src = from(`2001:db8:a:${i.toString(16)}::1`);
+        expect(await p.acceptAssertion(sessionFor(account(), src), PLATFORM)).toBeDefined();
+      }
+      expect(
+        await p.acceptAssertion(sessionFor(account(), from("2001:db8:a:ffff::1")), PLATFORM),
+      ).toBeUndefined();
+
+      for (let i = 0; i < NEW_USERS_PER_SOURCE - 1; i++) {
+        const src = from("203.0.113.82");
+        expect(await p.acceptAssertion(sessionFor(account(), src), PLATFORM)).toBeDefined();
+      }
+      const mapped = from("::ffff:203.0.113.82");
+      expect(await p.acceptAssertion(sessionFor(account(), mapped), PLATFORM)).toBeDefined();
+      expect(await p.acceptAssertion(sessionFor(account(), mapped), PLATFORM)).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "count the login's return by it too",
+    async () => {
+      const p = provider();
+      for (let i = 0; i < NEW_USERS_PER_SOURCE; i++) {
+        expect(
+          await p.acceptAssertion(sessionFor(account(), from("203.0.113.83")), PLATFORM),
+        ).toBeDefined();
+      }
+      const state = await begin(p);
+      const late = authorizeFor(state, account(), from("203.0.113.83"));
+      expect(status(await callback(p, { state, assertion: late }, "198.51.100.84"))).toBe(429);
+    },
+    T,
+  );
+
+  it(
+    "give the same user, session and login with it as without it: it is only counted",
+    async () => {
+      const p = provider();
+      const sub = account();
+      const named = (c: Record<string, unknown>) => ({ ...c, name: "Ada L." });
+      const withIt = (c: Record<string, unknown>) => from("203.0.113.90")(named(c));
+      // A session from an assertion: the same answer but for its own new session ID.
+      const without = await p.acceptAssertion(sessionFor(sub, named), PLATFORM);
+      const carried = await p.acceptAssertion(sessionFor(sub, withIt), PLATFORM);
+      expect(without).toBeDefined();
+      expect(carried).toBeDefined();
+      const bare = (r: typeof without) => ({ ...r, session: typeof r?.session });
+      expect(bare(carried)).toEqual(bare(without));
+      expect(Object.keys(carried ?? {}).sort()).toEqual(Object.keys(without ?? {}).sort());
+
+      // A login from the return: the same row, and the same login read back, but for its own ID.
+      const loginOf = async (edit: (c: Record<string, unknown>) => Record<string, unknown>) => {
+        const state = await begin(p);
+        const r = await callback(p, { state, assertion: authorizeFor(state, sub, edit) });
+        const cookie = cookieOf(r, LOGIN) as string;
+        const row = await db.read((tx) =>
+          tx.query<Record<string, unknown>>(
+            "SELECT * FROM external_logins WHERE cookie_hash = $1",
+            [hash(cookie)],
+          ),
+        );
+        expect(row.rows).toHaveLength(1);
+        const { id: _id, cookie_hash: _cookie, ...stored } = row.rows[0] as Record<string, unknown>;
+        const read = await current(p, cookie);
+        return { stored, read: { ...read, session: typeof read?.session } };
+      };
+      const plain = await loginOf(named);
+      expect(plain.stored).toMatchObject({ user_id: without?.user, sid: "sess_1", name: "Ada L." });
+      expect(await loginOf(withIt)).toEqual(plain);
+    },
+    T,
+  );
+
+  it(
+    "refuse an assertion whose source is not an address, making no user and using no jti",
+    async () => {
+      const p = provider();
+      const sub = account();
+      const jti = `jti-bad-source-${sub}`;
+      const bad = sessionFor(sub, (c) => ({ ...c, jti, source_address: "203.0.113.84:443" }));
+      expect(await p.acceptAssertion(bad, PLATFORM)).toBeUndefined();
+      expect((await listExternalUsers(logins)).some((u) => u.subject === sub)).toBe(false);
+      const good = sessionFor(sub, (c) => ({ ...c, jti, source_address: "203.0.113.84" }));
+      expect(await p.acceptAssertion(good, PLATFORM)).toBeDefined();
     },
     T,
   );
