@@ -307,6 +307,13 @@ group("each tool's parameters are its operation's", () => {
     expect(to("history_as_of", { table: "t", row: r, as_of: "task:wk" })?.["as_of"]).toEqual({
       task: "wk",
     });
+    // Spaces around a point are not part of it, whichever kind it is.
+    expect(to("history_as_of", { table: "t", row: r, as_of: " read:rd_x " })?.["as_of"]).toEqual({
+      read: "rd_x",
+    });
+    expect(to("history_as_of", { table: "t", row: r, as_of: " task:wk" })?.["as_of"]).toEqual({
+      task: "wk",
+    });
     expect(
       to("history_as_of", { table: "t", row: r, as_of: "2026-11-03T21:05:00Z" })?.["as_of"],
     ).toBe("2026-11-03T21:05:00Z");
