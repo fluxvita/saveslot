@@ -712,12 +712,7 @@ export async function artifactHealth(c: ArtifactCall): Promise<unknown> {
 function paramsGiven(c: ArtifactCall, specText: string): unknown {
   const texts = c.queryParams;
   if (texts === undefined) return c.params["params"];
-  const first = Object.keys(texts)[0] ?? "";
-  if (c.params["evaluate"] !== true || c.params["params"] !== undefined)
-    throw new ContractError("invalid_argument", "parameters are given only with evaluate", {
-      reason: "malformed",
-      param: `p.${first}`,
-    });
+  if (c.params["params"] !== undefined) throw queryParamsRefused(texts);
   const r = paramsFromQuery(specOf(specText).spec, texts);
   if (!r.ok)
     // As a body's refusal is answered (`resolveParams`): `malformed`, the contract having no
@@ -727,6 +722,14 @@ function paramsGiven(c: ArtifactCall, specText: string): unknown {
       param: r.refusal.param,
     });
   return r.params;
+}
+
+/** The query string's parameters refused, given without `evaluate` or with `params` as well. */
+function queryParamsRefused(texts: Readonly<Record<string, string>>): ContractError {
+  return new ContractError("invalid_argument", "parameters are given only with evaluate", {
+    reason: "malformed",
+    param: `p.${Object.keys(texts)[0] ?? ""}`,
+  });
 }
 
 /** A refusal of a parameter given in a query string named as that names it (`p.<name>`). */
@@ -750,6 +753,25 @@ async function asQueryParams<T>(c: ArtifactCall, f: () => Promise<T>): Promise<T
 
 export async function artifactGet(c: ArtifactCall): Promise<unknown> {
   const s = settingOf(c.tenant);
+  for (const k of ["evaluate", "check"])
+    if (c.params[k] !== undefined && typeof c.params[k] !== "boolean") throw invalid(k);
+  // Parameters are an evaluation's: without `evaluate` they are refused, before anything is read
+  // (04-contract §18 «Parameters»), whichever surface gave them. An empty object gives none, so
+  // nothing would go unused: it is taken as no parameters.
+  if (c.params["evaluate"] !== true) {
+    const given = c.params["params"];
+    const none =
+      given !== null &&
+      typeof given === "object" &&
+      !Array.isArray(given) &&
+      Object.keys(given).length === 0;
+    if (given !== undefined && !none)
+      throw new ContractError("invalid_argument", "params are given only with evaluate", {
+        reason: "malformed",
+        param: "params",
+      });
+    if (c.queryParams !== undefined) throw queryParamsRefused(c.queryParams);
+  }
   const found = await seen(c, s, c.params["artifact"]);
   const restores = await restoresOf(c);
   const limit = limitOf(c.params["limit"], REVISIONS_DEFAULT, REVISIONS_MAX);
@@ -761,8 +783,6 @@ export async function artifactGet(c: ArtifactCall): Promise<unknown> {
     (typeof wanted !== "number" || !Number.isSafeInteger(wanted) || wanted < 1)
   )
     throw invalid("rev");
-  for (const k of ["evaluate", "check"])
-    if (c.params[k] !== undefined && typeof c.params[k] !== "boolean") throw invalid(k);
   const { revision, page, total, actors } = await c.tenant.store.read(async (tx) => {
     const got = await withAppStorage(tx, s.role, async (a) => ({
       revision:

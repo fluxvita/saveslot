@@ -3159,19 +3159,6 @@ describe("the Artifact results: what the tool review found (#1144)", () => {
     );
   });
 
-  it("parameters given without evaluate: said not to be applied (0.5.x takes them, 04-contract §18)", () => {
-    const { evaluation: _, ...unevaluated } = base;
-    const at = (args: R, r: R = unevaluated) =>
-      renderStrict("artifact_get", r, new Date(), { scoped: false, schema: false, args });
-    const said =
-      "The parameters given were not applied: they are used only with evaluate: true, which this call did not ask for.";
-    expect(at({ artifact: "a", params: '{"days": 7}' })).toContain(said);
-    expect(at({ artifact: "a", params: "{}" })).not.toContain(said);
-    expect(at({ artifact: "a" })).not.toContain(said);
-    // With an evaluation, they were used.
-    expect(at({ artifact: "a", params: '{"days": 7}', evaluate: true }, base)).not.toContain(said);
-  });
-
   it("an evaluation: the slot's schema version, and when each insight was written", () => {
     const t = renderStrict("artifact_get", {
       ...base,

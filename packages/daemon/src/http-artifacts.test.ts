@@ -374,6 +374,35 @@ describe("artifact.get's parameters in its query string (p.<name>)", () => {
   );
 
   it(
+    "params without evaluate: refused at params, before the Artifact is read (04-contract §18)",
+    async () => {
+      const params = encodeURIComponent('{"kind":"all"}');
+      for (const path of [
+        `/v1/artifacts/${id}?params=${params}`,
+        `/v1/artifacts/${id}?evaluate=false&params=${params}`,
+        // No such Artifact: the same refusal, not not_found.
+        `/v1/artifacts/ar_0123456789ABCDEF?params=${params}`,
+      ]) {
+        const r = await http({ method: "GET", path, token: session });
+        expect([r.status, err(r)["code"], err(r)["reason"], err(r)["param"]], path).toEqual([
+          400,
+          "invalid_argument",
+          "malformed",
+          "params",
+        ]);
+      }
+      // p.<name> without evaluate, on no Artifact: refused at it, also before the read.
+      const r = await http({
+        method: "GET",
+        path: "/v1/artifacts/ar_0123456789ABCDEF?p.kind=all",
+        token: session,
+      });
+      expect([r.status, err(r)["reason"], err(r)["param"]]).toEqual([400, "malformed", "p.kind"]);
+    },
+    T,
+  );
+
+  it(
     "a caller's own query_params is no way in: a parameter the operation does not take, refused",
     async () => {
       for (const q of ["evaluate=true&query_params=x&p.kind=all", "query_params=x"]) {

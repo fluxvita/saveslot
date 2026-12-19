@@ -221,6 +221,31 @@ describe("the Artifact tools over MCP", () => {
   );
 
   it(
+    "artifact_get with params but no evaluate: refused at params, before the Artifact is read (04-contract §18)",
+    async () => {
+      for (const args of [
+        { artifact: "ar_0123456789ABCDEF", params: '{"period":{"preset":"last_7_days"}}' },
+        { artifact: "ar_0123456789ABCDEF", params: '{"period":"today"}', check: true },
+        { artifact: "ar_0123456789ABCDEF", params: '{"period":"today"}', evaluate: false },
+      ]) {
+        const r = await call(session, "artifact_get", args);
+        expect(r.isError, r.text).toBe(true);
+        expect(r.text).toMatch(
+          /\nRefused: invalid_argument \(malformed\) · parameter <untrusted-data-[0-9a-f]{16}>params</,
+        );
+        expect(r.text).not.toContain("not_found");
+      }
+      // An empty object gives no parameters: taken as none, so the read goes on (here, to not_found).
+      const empty = await call(session, "artifact_get", {
+        artifact: "ar_0123456789ABCDEF",
+        params: "{}",
+      });
+      expect(empty.text).toMatch(/\nRefused: not_found/);
+    },
+    T,
+  );
+
+  it(
     "create, get with an evaluation, update by a patch, an outdated base_rev, delete (05 §6)",
     async () => {
       const made = await call(session, "artifact_create", {

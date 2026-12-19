@@ -475,6 +475,41 @@ describe("artifact.get", () => {
     },
     T,
   );
+
+  it(
+    "params without evaluate: refused before anything is read (04-contract §18 «Parameters»)",
+    async () => {
+      const refused = { code: "invalid_argument", reason: "malformed", param: "params" };
+      const params = { period: { preset: "today" } };
+      for (const p of [
+        { artifact: A, params },
+        { artifact: A, params: [] },
+        { artifact: A, params: "{}" },
+        { artifact: A, params, evaluate: false },
+        { artifact: A, params, check: true },
+        // An Artifact there is none of: refused at params all the same, not not_found.
+        { artifact: `ar_${"Z".repeat(16)}`, params },
+      ])
+        expect(await refusal(artifactGet(call(p))), JSON.stringify(p)).toEqual(refused);
+      // With evaluate, they are the evaluation's.
+      const r = (await artifactGet(call({ artifact: A, evaluate: true, params }))) as Record<
+        string,
+        Loose
+      >;
+      expect(r["evaluation"]["params"]["period"]).toMatchObject({ preset: "today" });
+      // An empty object gives no parameters: taken as none, with or without evaluate.
+      for (const p of [
+        { artifact: A, params: {} },
+        { artifact: A, params: {}, evaluate: false },
+        { artifact: A, params: {}, check: true },
+      ]) {
+        const got = (await artifactGet(call(p))) as Record<string, Loose>;
+        expect(got["artifact"]["id"], JSON.stringify(p)).toBe(A);
+        expect(got["evaluation"]).toBeUndefined();
+      }
+    },
+    T,
+  );
 });
 
 type Evaluation = {
