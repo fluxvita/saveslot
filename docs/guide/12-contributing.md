@@ -363,7 +363,7 @@ All the undecided matters are collected in [`../spec/08-open-questions.md`](../s
 | Group | Meaning | Examples |
 |---|---|---|
 | Must be decided before development | Those that will be written into log events and are hard to change once decided. This group should be emptied before kernel development starts | None at present: all are decided, and the event format is frozen as of 0.1.0 |
-| Decided before a given phase starts | States which phase | The thresholds and the various timeouts for admitting a write, the values of the two size lines (waiting for experiment results); the batch size and threshold of the switch, the details of the official schemas (before P4); the legal basis of deletion, deletion of a whole tenant (before P5) |
+| Decided before a given phase starts | States which phase | The thresholds and the various timeouts for admitting a write, the values of the two size lines (waiting for experiment results); the batch size and threshold of the switch, the details of the official schemas (before P4); the legal basis of deletion (before P5) |
 | Can be decided after development | Designs of later versions, or those that do not affect existing events | Table-level and field-level data permissions; when to implement the switch "accept only the user's own confirmation"; the details of automatic rulings by source level; the developer SDK; the safety of community schemas |
 
 To find an entry point for taking part in the discussion, you can start from the last two groups in this list.
