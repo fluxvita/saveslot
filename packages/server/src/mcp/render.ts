@@ -32,6 +32,7 @@ import {
   ITEM_CREATED_REASONS,
   ITEM_STATUSES,
   LOOKUP_GROUP_BY,
+  POLICY_SETTER_SHOWN,
   type PremiseReason,
   REF_TARGETS,
   ROUNDINGS,
@@ -1004,6 +1005,20 @@ const AUTO_APPLY: ReadonlySet<string> = new Set<string>(AUTO_APPLY_CLASSES);
  * of the CLI's `saveslot policy show`, the high-impact tables included, with the rule for values
  * in effect and the source ranks.
  */
+/**
+ * Who set a slot's policy, as `actorOf` writes them, the name shown to POLICY_SETTER_SHOWN
+ * characters and then `…`: what slot_definition's text takes for it does not depend on who set the
+ * policy nor what they are called (contract-core `schemaDocumentBytes`).
+ */
+function setterOf(x: unknown): Part[] {
+  const a = obj(x);
+  const name = str(a["name"]);
+  if (name === undefined) return actorOf(x);
+  const cs = Array.from(name);
+  if (cs.length <= POLICY_SETTER_SHOWN) return actorOf(x);
+  return actorOf({ ...a, name: `${cs.slice(0, POLICY_SETTER_SHOWN).join("")}…` });
+}
+
 function policyLines(x: unknown): Line[] {
   const p = obj(x);
   const auto = arr(p["auto_apply"]).map((c) => [codeIn(c, AUTO_APPLY)]);
@@ -1017,7 +1032,7 @@ function policyLines(x: unknown): Line[] {
     (e) => obj(e)["type"] === "schema_change" && obj(e)["decision"] === "confirm",
   );
   return [
-    t`The slot's policy (read-only): version ${count(p["policy_version"])}, set by ${actorOf(p["set_by"])} at ${timeOf(p["set_at"])} in ${op(p["seq"])}`,
+    t`The slot's policy (read-only): version ${count(p["policy_version"])}, set by ${setterOf(p["set_by"])} at ${timeOf(p["set_at"])} in ${op(p["seq"])}`,
     auto.length > 0
       ? t`  take effect without confirmation: ${join(auto, t`, `)}`
       : t`  every schema change awaits confirmation`,
@@ -5045,6 +5060,15 @@ function ownNext(error: R): Part[] | undefined {
   ) {
     const what = reason === "evidence_segment" ? t`one evidence segment` : t`a request's evidence`;
     return t`At most ${count(error["limit_bytes"])} bytes in ${what} (this has ${count(error["actual_bytes"])}): give a long text as a file_ref with the part that matters as its excerpt.`;
+  }
+  // 05 §7 too_large (schema_document): the document the draft would make would not fit slot_definition's
+  // result, and is larger than now: what it would measure, the most, and how to make it smaller.
+  if (
+    c === "too_large" &&
+    reason === "schema_document" &&
+    int(error["limit_bytes"]) !== undefined
+  ) {
+    return t`The schema document this draft would make measures ${count(error["actual_bytes"])} bytes; slot_definition gives at most ${count(error["limit_bytes"])}, whole: shorten descriptions, drop aliases or display names you do not need, or keep some tables in another slot, then submit again.`;
   }
   // 05 §7 too_large (linked): over a linked table's limits; read less of it by business time. A
   // derived table computed from one asks its provider for all of it in this version: the way out is
