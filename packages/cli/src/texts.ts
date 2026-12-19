@@ -408,6 +408,22 @@ export const TEXTS = {
   changeSubmitted: s("Submitted a change of slot"),
   changeAuto: s("takes effect without confirmation"),
   changeAwaits: s("awaits confirmation"),
+  /** Whether a change loses data and still takes writes in the earlier version (SchemaChange). */
+  changeLoses: s("loses data"),
+  changeLosesNothing: s("loses no data"),
+  changeOldTaken: s("writes in the earlier version still taken"),
+  changeOldRefused: s("writes in the earlier version refused"),
+  changeAsNeverWritten: s(
+    "taken as on a table never written to: a write to it before confirming outdates the draft",
+  ),
+  derivedChange: s("derived values change in"),
+  supersededDraft: s("superseded the unconfirmed draft"),
+  supersededDraftTail: s("; its item is closed"),
+  affectedBoards: s(
+    "the current revisions of these boards query what this change drops or renames; check each with saveslot artifact health and change it:",
+  ),
+  itemVersion: s("version"),
+  rowsWord: s("rows"),
   rowsAffected: s("rows affected:"),
   derived: s("derived, read-only"),
   /** A linked table: read from its provider, not written here (05 §6 `slot_list`). */

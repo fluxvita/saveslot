@@ -645,11 +645,15 @@ describe("slot definition and slot change (06 §4.3)", () => {
             change: "rename_field",
             target: { table: "ledger.expenses", field: "cost" },
             auto: false,
+            destructive: true,
+            as_never_written: true,
           },
         ],
-        impact: { rows_affected: 3, derived_changed: [] },
+        impact: { rows_affected: 3, derived_changed: [{ table: "ledger.monthly", rows: 4 }] },
         outcome: "pending",
-        item: { id: "pi_8VEZWJ3J7BMKMXTV", item_ver: "iv_1" },
+        item: { id: "pi_8VEZWJ3J7BMKMXTV", item_ver: "iv_4NQDMY7N9WMTHYFT.11.0" },
+        superseded_draft: "d_8VEZWJ3J7BMKMXTV",
+        affected_artifacts: [{ id: "ar_8VEZWJ3J7BMKMXTV", title: "Spending" }],
       });
     const file = join(root, "change.json");
     writeFileSync(file, JSON.stringify(DOC));
@@ -660,6 +664,17 @@ describe("slot definition and slot change (06 §4.3)", () => {
     expect(r.out).toContain(TEXTS.changeAuto);
     expect(r.out).toContain(TEXTS.changeAwaits);
     expect(r.out).toContain("pi_8VEZWJ3J7BMKMXTV");
+    // What MCP's receipt says, the command's too.
+    expect(r.out).toContain(`${TEXTS.changeLoses} · ${TEXTS.changeAsNeverWritten}`);
+    expect(r.out).toContain(TEXTS.changeLosesNothing);
+    expect(r.out).toContain(`${TEXTS.derivedChange} ledger.monthly 4 rows`);
+    expect(r.out).toContain(
+      "superseded the unconfirmed draft d_8VEZWJ3J7BMKMXTV; its item is closed",
+    );
+    expect(r.out).toContain("pi_8VEZWJ3J7BMKMXTV (version iv_4NQDMY7N9WMTHYFT.11.0)");
+    expect(r.out).toMatch(
+      /ar_8VEZWJ3J7BMKMXTV \(<untrusted-data-([0-9a-f]+)>Spending<\/untrusted-data-\1>\)/,
+    );
     expect((await cli(["slot", "change"])).code).toBe(2);
   });
 });
