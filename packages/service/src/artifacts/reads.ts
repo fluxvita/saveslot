@@ -726,9 +726,16 @@ export async function artifactGet(c: ArtifactCall): Promise<unknown> {
   for (const k of ["evaluate", "check"])
     if (c.params[k] !== undefined && typeof c.params[k] !== "boolean") throw invalid(k);
   // Parameters are an evaluation's: without `evaluate` they are refused, before anything is read
-  // (04-contract §18 «Parameters»), whichever surface gave them.
+  // (04-contract §18 «Parameters»), whichever surface gave them. An empty object gives none, so
+  // nothing would go unused: it is taken as no parameters.
   if (c.params["evaluate"] !== true) {
-    if (c.params["params"] !== undefined)
+    const given = c.params["params"];
+    const none =
+      given !== null &&
+      typeof given === "object" &&
+      !Array.isArray(given) &&
+      Object.keys(given).length === 0;
+    if (given !== undefined && !none)
       throw new ContractError("invalid_argument", "params are given only with evaluate", {
         reason: "malformed",
         param: "params",

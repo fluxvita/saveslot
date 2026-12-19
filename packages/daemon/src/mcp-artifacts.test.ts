@@ -225,8 +225,8 @@ describe("the Artifact tools over MCP", () => {
     async () => {
       for (const args of [
         { artifact: "ar_0123456789ABCDEF", params: '{"period":{"preset":"last_7_days"}}' },
-        { artifact: "ar_0123456789ABCDEF", params: "{}", check: true },
-        { artifact: "ar_0123456789ABCDEF", params: "{}", evaluate: false },
+        { artifact: "ar_0123456789ABCDEF", params: '{"period":"today"}', check: true },
+        { artifact: "ar_0123456789ABCDEF", params: '{"period":"today"}', evaluate: false },
       ]) {
         const r = await call(session, "artifact_get", args);
         expect(r.isError, r.text).toBe(true);
@@ -235,6 +235,12 @@ describe("the Artifact tools over MCP", () => {
         );
         expect(r.text).not.toContain("not_found");
       }
+      // An empty object gives no parameters: taken as none, so the read goes on (here, to not_found).
+      const empty = await call(session, "artifact_get", {
+        artifact: "ar_0123456789ABCDEF",
+        params: "{}",
+      });
+      expect(empty.text).toMatch(/\nRefused: not_found/);
     },
     T,
   );
