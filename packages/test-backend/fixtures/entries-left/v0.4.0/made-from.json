@@ -1,0 +1,7 @@
+{
+  "tag": "v0.4.0",
+  "tag_commit": "483604c54ca583759aea2abd1ae7bd43745a6c88",
+  "changed_since_tag": ["packages/store-pglite/src/entries-left-samples-make.test.ts"],
+  "uncommitted": false,
+  "mode": "export"
+}

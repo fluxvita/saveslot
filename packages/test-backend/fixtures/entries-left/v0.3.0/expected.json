@@ -1,0 +1,223 @@
+{
+  "summary": {
+    "histories": 49,
+    "judged": 31,
+    "owed": 1,
+    "inconsistent": 20,
+    "residues": 22,
+    "residues_owed": 1,
+    "residues_inconsistent": 20,
+    "counterexamples": 0
+  },
+  "histories": {
+    "carry cancel D1 pending": {
+      "skipped": "WriteError: the request is refused: not_in_this_version"
+    },
+    "carry cancel D1 cancelled": {
+      "skipped": "WriteError: the request is refused: not_in_this_version"
+    },
+    "carry cancel D1 executed": {
+      "skipped": "WriteError: the request is refused: not_in_this_version"
+    },
+    "carry nocancel D1 pending": {
+      "owed": [],
+      "inconsistent": ["84 proposed/0"],
+      "residues": ["84 proposed/0"]
+    },
+    "carry nocancel D1 cancelled": {
+      "skipped": "WriteError: the request is refused: not_in_this_version"
+    },
+    "carry nocancel D1 executed": {
+      "owed": ["126 proposed/0"],
+      "inconsistent": [],
+      "residues": ["126 proposed/0"]
+    },
+    "span redelete": {
+      "skipped": "WriteError: the request is refused: not_in_this_version"
+    },
+    "span pending-only": {
+      "owed": [],
+      "inconsistent": ["187 proposed/0"],
+      "residues": ["187 proposed/0"]
+    },
+    "span x": {
+      "skipped": "WriteError: the request is refused: not_in_this_version"
+    },
+    "span two-after": {
+      "skipped": "WriteError: the request is refused: not_in_this_version"
+    },
+    "span old-cancelled end": {
+      "skipped": "WriteError: the request is refused: not_in_this_version"
+    },
+    "span old-cancelled three": {
+      "skipped": "WriteError: the request is refused: not_in_this_version"
+    },
+    "carry old-cancelled": {
+      "skipped": "WriteError: the request is refused: not_in_this_version"
+    },
+    "H1 same value": {
+      "owed": [],
+      "inconsistent": ["352 proposed/0"],
+      "residues": ["352 proposed/0"]
+    },
+    "H6 end on another field": {
+      "owed": [],
+      "inconsistent": ["385 proposed/0"],
+      "residues": ["385 proposed/0"]
+    },
+    "H7 deleted start is today": {
+      "owed": [],
+      "inconsistent": ["416 proposed/0"],
+      "residues": ["416 proposed/0"]
+    },
+    "H8 confirmed old, executed new cancel": {
+      "skipped": "WriteError: the request is refused: not_in_this_version"
+    },
+    "H8 confirmed old, executed new nocancel": {
+      "owed": [],
+      "inconsistent": ["459 proposed/0"],
+      "residues": ["459 proposed/0"]
+    },
+    "H2 later write refreshes the item": {
+      "skipped": "WriteError: the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read"
+    },
+    "H3 value kept by a second source": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "H4 corroborated same-span": {
+      "owed": [],
+      "inconsistent": ["523 proposed/0"],
+      "residues": ["523 proposed/0"]
+    },
+    "H4 corroborated inside": {
+      "owed": [],
+      "inconsistent": ["546 proposed/0"],
+      "residues": ["546 proposed/0"]
+    },
+    "H5 next_change X=src-two": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "H5 next_change X=src-one": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "H5 next_change X=src-one-closed": {
+      "skipped": "WriteError: the target is affected by a deletion still in its grace period: decide after it runs, or cancel it first"
+    },
+    "H5 spans-two X=src-two": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "H5 spans-two X=src-one": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "H5 spans-two X=src-one-closed": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "H1 boolean": {
+      "skipped": "WriteError: not a write of this row"
+    },
+    "H1 enum": {
+      "owed": [],
+      "inconsistent": ["699 proposed/0"],
+      "residues": ["699 proposed/0"]
+    },
+    "H1 boolean2": {
+      "skipped": "WriteError: a deletion's replay of an awaiting undo no longer of high impact"
+    },
+    "H1 partial-cover": {
+      "owed": [],
+      "inconsistent": ["744 proposed/0"],
+      "residues": ["742 proposed/0", "744 proposed/0"]
+    },
+    "H1 same-field-end": {
+      "owed": [],
+      "inconsistent": ["768 proposed/0"],
+      "residues": ["768 proposed/0"]
+    },
+    "H1 other-row-same": {
+      "owed": [],
+      "inconsistent": ["792 proposed/0"],
+      "residues": ["792 proposed/0"]
+    },
+    "H1 pending-same Q old": {
+      "owed": [],
+      "inconsistent": ["815 proposed/0"],
+      "residues": ["815 proposed/0"]
+    },
+    "H1 pending-same Q old, Q2 old": {
+      "owed": [],
+      "inconsistent": ["839 proposed/0"],
+      "residues": ["839 proposed/0"]
+    },
+    "H1 pending-same Q new": {
+      "owed": [],
+      "inconsistent": ["863 proposed/0"],
+      "residues": ["863 proposed/0"]
+    },
+    "H1 pending-same Q new, Q2 new": {
+      "owed": [],
+      "inconsistent": ["887 proposed/0"],
+      "residues": ["887 proposed/0"]
+    },
+    "H1 undone-same": {
+      "skipped": "WriteError: a deletion's replay of an awaiting undo no longer of high impact"
+    },
+    "O-restated pending": {
+      "skipped": "WriteError: decodeRecords: the interval of fields/f1/0 (seq 929) is not readable: judging a row whose blocks a deletion lists or removed is not implemented"
+    },
+    "O-restated2 pending": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "O-restated executed-after": {
+      "skipped": "WriteError: decodeRecords: the interval of fields/f1/0 (seq 980) is not readable: judging a row whose blocks a deletion lists or removed is not implemented"
+    },
+    "O-restated2 executed-after": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "O-now": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "O-instant": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "PEND after Q old": {
+      "owed": [],
+      "inconsistent": ["1082 proposed/0"],
+      "residues": ["1082 proposed/0"]
+    },
+    "PEND after Q2 old": {
+      "owed": [],
+      "inconsistent": ["1106 proposed/0"],
+      "residues": ["1106 proposed/0"]
+    },
+    "PEND after Q new": {
+      "owed": [],
+      "inconsistent": ["1130 proposed/0"],
+      "residues": ["1130 proposed/0"]
+    },
+    "PEND after Q2 new": {
+      "owed": [],
+      "inconsistent": ["1154 proposed/0"],
+      "residues": ["1154 proposed/0"]
+    }
+  }
+}

@@ -1,0 +1,247 @@
+{
+  "summary": {
+    "histories": 49,
+    "judged": 43,
+    "owed": 1,
+    "inconsistent": 28,
+    "residues": 28,
+    "residues_owed": 1,
+    "residues_inconsistent": 25,
+    "counterexamples": 0
+  },
+  "histories": {
+    "carry cancel D1 pending": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "carry cancel D1 cancelled": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "carry cancel D1 executed": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "carry nocancel D1 pending": {
+      "owed": [],
+      "inconsistent": ["21 proposed/0"],
+      "residues": ["21 proposed/0"]
+    },
+    "carry nocancel D1 cancelled": {
+      "owed": [],
+      "inconsistent": ["21 proposed/0"],
+      "residues": ["21 proposed/0"]
+    },
+    "carry nocancel D1 executed": {
+      "owed": ["21 proposed/0"],
+      "inconsistent": [],
+      "residues": ["21 proposed/0"]
+    },
+    "span redelete": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "span pending-only": {
+      "owed": [],
+      "inconsistent": ["30 proposed/0"],
+      "residues": ["30 proposed/0"]
+    },
+    "span x": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "span two-after": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "span old-cancelled end": {
+      "owed": [],
+      "inconsistent": ["30 proposed/0"],
+      "residues": ["30 proposed/0"]
+    },
+    "span old-cancelled three": {
+      "owed": [],
+      "inconsistent": ["30 proposed/0", "30 proposed/1", "30 proposed/2", "32 proposed/2"],
+      "residues": ["30 proposed/0"]
+    },
+    "carry old-cancelled": {
+      "owed": [],
+      "inconsistent": ["21 proposed/0"],
+      "residues": ["21 proposed/0"]
+    },
+    "H1 same value": {
+      "owed": [],
+      "inconsistent": ["24 proposed/0"],
+      "residues": ["24 proposed/0"]
+    },
+    "H6 end on another field": {
+      "owed": [],
+      "inconsistent": ["33 proposed/0"],
+      "residues": ["33 proposed/0"]
+    },
+    "H7 deleted start is today": {
+      "owed": [],
+      "inconsistent": ["30 proposed/0"],
+      "residues": ["30 proposed/0"]
+    },
+    "H8 confirmed old, executed new cancel": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "H8 confirmed old, executed new nocancel": {
+      "owed": [],
+      "inconsistent": ["21 proposed/0"],
+      "residues": ["21 proposed/0"]
+    },
+    "H2 later write refreshes the item": {
+      "skipped": "WriteError: judging a row whose items a pending deletion restates is not implemented"
+    },
+    "H3 value kept by a second source": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "H4 corroborated same-span": {
+      "owed": [],
+      "inconsistent": ["23 proposed/0"],
+      "residues": ["23 proposed/0"]
+    },
+    "H4 corroborated inside": {
+      "owed": [],
+      "inconsistent": ["23 proposed/0"],
+      "residues": ["23 proposed/0"]
+    },
+    "H5 next_change X=src-two": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "H5 next_change X=src-one": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "H5 next_change X=src-one-closed": {
+      "skipped": "WriteError: the request is refused: invalid_argument"
+    },
+    "H5 spans-two X=src-two": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "H5 spans-two X=src-one": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "H5 spans-two X=src-one-closed": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "H1 boolean": {
+      "skipped": "WriteError: not a write of this row"
+    },
+    "H1 enum": {
+      "owed": [],
+      "inconsistent": ["24 proposed/0"],
+      "residues": ["24 proposed/0"]
+    },
+    "H1 boolean2": {
+      "skipped": "WriteError: a deletion putting members back into an item is not implemented"
+    },
+    "H1 partial-cover": {
+      "owed": [],
+      "inconsistent": ["24 proposed/0"],
+      "residues": ["22 proposed/0", "24 proposed/0"]
+    },
+    "H1 same-field-end": {
+      "owed": [],
+      "inconsistent": ["24 proposed/0"],
+      "residues": ["24 proposed/0"]
+    },
+    "H1 other-row-same": {
+      "owed": [],
+      "inconsistent": ["24 proposed/0"],
+      "residues": ["24 proposed/0"]
+    },
+    "H1 pending-same Q old": {
+      "owed": [],
+      "inconsistent": ["23 proposed/0"],
+      "residues": ["23 proposed/0"]
+    },
+    "H1 pending-same Q old, Q2 old": {
+      "owed": [],
+      "inconsistent": ["23 proposed/0"],
+      "residues": ["23 proposed/0"]
+    },
+    "H1 pending-same Q new": {
+      "owed": [],
+      "inconsistent": ["23 proposed/0"],
+      "residues": ["23 proposed/0"]
+    },
+    "H1 pending-same Q new, Q2 new": {
+      "owed": [],
+      "inconsistent": ["23 proposed/0"],
+      "residues": ["23 proposed/0"]
+    },
+    "H1 undone-same": {
+      "owed": [],
+      "inconsistent": ["29 proposed/0"],
+      "residues": ["27 proposed/0", "29 proposed/0"]
+    },
+    "O-restated pending": {
+      "skipped": "WriteError: judging a row whose items a pending deletion restates is not implemented"
+    },
+    "O-restated2 pending": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "O-restated executed-after": {
+      "skipped": "WriteError: judging a row whose items a pending deletion restates is not implemented"
+    },
+    "O-restated2 executed-after": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "O-now": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "O-instant": {
+      "owed": [],
+      "inconsistent": [],
+      "residues": []
+    },
+    "PEND after Q old": {
+      "owed": [],
+      "inconsistent": ["23 proposed/0"],
+      "residues": ["23 proposed/0"]
+    },
+    "PEND after Q2 old": {
+      "owed": [],
+      "inconsistent": ["23 proposed/0"],
+      "residues": ["23 proposed/0"]
+    },
+    "PEND after Q new": {
+      "owed": [],
+      "inconsistent": ["23 proposed/0"],
+      "residues": ["23 proposed/0"]
+    },
+    "PEND after Q2 new": {
+      "owed": [],
+      "inconsistent": ["23 proposed/0"],
+      "residues": ["23 proposed/0"]
+    }
+  }
+}

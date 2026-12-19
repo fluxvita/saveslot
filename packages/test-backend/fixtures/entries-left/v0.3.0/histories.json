@@ -1,0 +1,327 @@
+[
+  {
+    "name": "carry cancel D1 pending",
+    "slot": "h00",
+    "markers": ["qval"],
+    "error": "WriteError: the request is refused: not_in_this_version"
+  },
+  {
+    "name": "carry cancel D1 cancelled",
+    "slot": "h01",
+    "markers": ["qval"],
+    "error": "WriteError: the request is refused: not_in_this_version"
+  },
+  {
+    "name": "carry cancel D1 executed",
+    "slot": "h02",
+    "markers": ["qval"],
+    "error": "WriteError: the request is refused: not_in_this_version"
+  },
+  {
+    "name": "carry nocancel D1 pending",
+    "slot": "h03",
+    "seqs": [65, 85],
+    "markers": ["qval"],
+    "late": ["pi_1P7G3VWEZKVGP8ZC"]
+  },
+  {
+    "name": "carry nocancel D1 cancelled",
+    "slot": "h04",
+    "markers": ["qval"],
+    "error": "WriteError: the request is refused: not_in_this_version"
+  },
+  {
+    "name": "carry nocancel D1 executed",
+    "slot": "h05",
+    "seqs": [107, 127],
+    "markers": ["qval"],
+    "late": ["pi_FSWYD1FGS218KNJT", "pi_AW07DSQVC61RJ7AN"]
+  },
+  {
+    "name": "span redelete",
+    "slot": "h06",
+    "markers": ["\"four\"", "2026-11-15"],
+    "error": "WriteError: the request is refused: not_in_this_version"
+  },
+  {
+    "name": "span pending-only",
+    "slot": "h07",
+    "seqs": [159, 189],
+    "markers": ["\"four\"", "2026-11-15"],
+    "late": ["pi_CQS8XV1HM7GPYQTJ"]
+  },
+  {
+    "name": "span x",
+    "slot": "h08",
+    "markers": ["\"three\"", "2026-10-15"],
+    "error": "WriteError: the request is refused: not_in_this_version"
+  },
+  {
+    "name": "span two-after",
+    "slot": "h09",
+    "markers": ["\"two\"", "2026-11-01"],
+    "error": "WriteError: the request is refused: not_in_this_version"
+  },
+  {
+    "name": "span old-cancelled end",
+    "slot": "h10",
+    "markers": ["\"four\"", "2026-11-15"],
+    "error": "WriteError: the request is refused: not_in_this_version"
+  },
+  {
+    "name": "span old-cancelled three",
+    "slot": "h11",
+    "markers": ["\"eight\""],
+    "error": "WriteError: the request is refused: not_in_this_version"
+  },
+  {
+    "name": "carry old-cancelled",
+    "slot": "h12",
+    "markers": ["qval"],
+    "error": "WriteError: the request is refused: not_in_this_version"
+  },
+  {
+    "name": "H1 same value",
+    "slot": "h13",
+    "seqs": [330, 353],
+    "markers": ["\"same\""],
+    "late": ["pi_YK0DD2ZX1TGHR7KJ"]
+  },
+  {
+    "name": "H6 end on another field",
+    "slot": "h14",
+    "seqs": [354, 387],
+    "markers": ["\"four\"", "2026-11-15"],
+    "late": ["pi_JQ8ES958DFT1CT70"]
+  },
+  {
+    "name": "H7 deleted start is today",
+    "slot": "h15",
+    "seqs": [388, 418],
+    "markers": ["\"four\"", "2026-11-10"],
+    "late": ["pi_H2GEZXK6YABTHJQJ"]
+  },
+  {
+    "name": "H8 confirmed old, executed new cancel",
+    "slot": "h16",
+    "markers": ["qval"],
+    "error": "WriteError: the request is refused: not_in_this_version"
+  },
+  {
+    "name": "H8 confirmed old, executed new nocancel",
+    "slot": "h17",
+    "seqs": [440, 460],
+    "markers": ["qval"],
+    "late": ["pi_7A0HW2MSS33VREGD"]
+  },
+  {
+    "name": "H2 later write refreshes the item",
+    "slot": "h18",
+    "markers": ["qval"],
+    "error": "WriteError: the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read"
+  },
+  {
+    "name": "H3 value kept by a second source",
+    "slot": "h19",
+    "seqs": [481, 501],
+    "markers": ["pval"],
+    "late": ["pi_8BP6DD935VZRCVR3"]
+  },
+  {
+    "name": "H4 corroborated same-span",
+    "slot": "h20",
+    "seqs": [502, 524],
+    "markers": ["qval"],
+    "late": ["pi_H4DRHJDB865EMNBY"]
+  },
+  {
+    "name": "H4 corroborated inside",
+    "slot": "h21",
+    "seqs": [525, 547],
+    "markers": ["qval"],
+    "late": ["pi_RJGQHW78NQS2VQ80"]
+  },
+  {
+    "name": "H5 next_change X=src-two",
+    "slot": "h22",
+    "seqs": [548, 565],
+    "markers": ["2026-11-01", "\"two\""],
+    "late": ["pi_PGS8G49H1KYYBB4T"]
+  },
+  {
+    "name": "H5 next_change X=src-one",
+    "slot": "h23",
+    "seqs": [566, 583],
+    "markers": ["\"one\"", "2026-10-01"],
+    "late": ["pi_WSYAK5QW5TR83MQB"]
+  },
+  {
+    "name": "H5 next_change X=src-one-closed",
+    "slot": "h24",
+    "markers": ["\"one\"", "2026-10-01"],
+    "error": "WriteError: the target is affected by a deletion still in its grace period: decide after it runs, or cancel it first"
+  },
+  {
+    "name": "H5 spans-two X=src-two",
+    "slot": "h25",
+    "seqs": [601, 620],
+    "markers": ["2026-11-01", "\"two\""],
+    "late": ["pi_4PPWHBY4JTXZ307F"]
+  },
+  {
+    "name": "H5 spans-two X=src-one",
+    "slot": "h26",
+    "seqs": [621, 640],
+    "markers": ["\"one\"", "2026-10-01"],
+    "late": ["pi_D5VNEBJWD09YJ956"]
+  },
+  {
+    "name": "H5 spans-two X=src-one-closed",
+    "slot": "h27",
+    "seqs": [641, 660],
+    "markers": ["\"one\"", "2026-10-01"],
+    "late": ["pi_RB24NDE04PZMZFGQ"]
+  },
+  {
+    "name": "H1 boolean",
+    "slot": "h28",
+    "markers": ["true"],
+    "error": "WriteError: not a write of this row"
+  },
+  {
+    "name": "H1 enum",
+    "slot": "h29",
+    "seqs": [677, 700],
+    "markers": ["\"red\""],
+    "late": ["pi_WS8STFQS885BWVRT"]
+  },
+  {
+    "name": "H1 boolean2",
+    "slot": "h30",
+    "markers": ["true"],
+    "error": "WriteError: a deletion's replay of an awaiting undo no longer of high impact"
+  },
+  {
+    "name": "H1 partial-cover",
+    "slot": "h31",
+    "seqs": [722, 745],
+    "markers": ["\"same\""],
+    "late": ["pi_03RYDYWKR8F656XX"]
+  },
+  {
+    "name": "H1 same-field-end",
+    "slot": "h32",
+    "seqs": [746, 769],
+    "markers": ["\"same\""],
+    "late": ["pi_QGAEHZ99G1X8V1Y8"]
+  },
+  {
+    "name": "H1 other-row-same",
+    "slot": "h33",
+    "seqs": [770, 793],
+    "markers": ["\"same\""],
+    "late": ["pi_QZ0RE6CJNQP8WNB2"]
+  },
+  {
+    "name": "H1 pending-same Q old",
+    "slot": "h34",
+    "seqs": [794, 817],
+    "markers": ["\"same\""],
+    "late": ["pi_C66X19CKDMDV1B44"]
+  },
+  {
+    "name": "H1 pending-same Q old, Q2 old",
+    "slot": "h35",
+    "seqs": [818, 841],
+    "markers": ["\"same\""],
+    "late": ["pi_9NF0JHZXR2HKS6A8", "pi_VS1BJFR05EXBYPPE"]
+  },
+  {
+    "name": "H1 pending-same Q new",
+    "slot": "h36",
+    "seqs": [842, 865],
+    "markers": ["\"same\""],
+    "late": ["pi_71SJBZ4BJN8JNS1R"]
+  },
+  {
+    "name": "H1 pending-same Q new, Q2 new",
+    "slot": "h37",
+    "seqs": [866, 889],
+    "markers": ["\"same\""],
+    "late": ["pi_8KT4HJBPADZHB59J", "pi_TTQ8FJCSCRTF36RJ"]
+  },
+  {
+    "name": "H1 undone-same",
+    "slot": "h38",
+    "markers": ["\"same\""],
+    "error": "WriteError: a deletion's replay of an awaiting undo no longer of high impact"
+  },
+  {
+    "name": "O-restated pending",
+    "slot": "h39",
+    "markers": ["\"two\"", "2026-11-01"],
+    "error": "WriteError: decodeRecords: the interval of fields/f1/0 (seq 929) is not readable: judging a row whose blocks a deletion lists or removed is not implemented"
+  },
+  {
+    "name": "O-restated2 pending",
+    "slot": "h40",
+    "seqs": [937, 966],
+    "markers": ["\"three\"", "2026-10-28"],
+    "late": ["pi_AZKDBWHKRNV8HR71"]
+  },
+  {
+    "name": "O-restated executed-after",
+    "slot": "h41",
+    "markers": ["\"two\"", "2026-11-01", "pval", "2026-10-12"],
+    "error": "WriteError: decodeRecords: the interval of fields/f1/0 (seq 980) is not readable: judging a row whose blocks a deletion lists or removed is not implemented"
+  },
+  {
+    "name": "O-restated2 executed-after",
+    "slot": "h42",
+    "seqs": [988, 1017],
+    "markers": ["\"three\"", "2026-10-28", "pval", "2026-10-12"],
+    "late": ["pi_7SHCS6QE1XK99721", "pi_K4K9Z8NEDSNEFY87"]
+  },
+  {
+    "name": "O-now",
+    "slot": "h43",
+    "seqs": [1018, 1037],
+    "markers": ["\"one\"", "2026-10-01"],
+    "late": ["pi_3Q5QFVVZR5C7VBCF"]
+  },
+  {
+    "name": "O-instant",
+    "slot": "h44",
+    "seqs": [1038, 1060],
+    "markers": ["\"one\"", "2026-10-01T00"],
+    "late": ["pi_C7GYDJJ283PJ4323"]
+  },
+  {
+    "name": "PEND after Q old",
+    "slot": "h45",
+    "seqs": [1061, 1084],
+    "markers": ["\"same\""],
+    "late": ["pi_DN9NRZN673VYE4T5"]
+  },
+  {
+    "name": "PEND after Q2 old",
+    "slot": "h46",
+    "seqs": [1085, 1108],
+    "markers": ["\"same\""],
+    "late": ["pi_REJK6RNR3X3N6KSV", "pi_90PQ3F2J60XBGJSC"]
+  },
+  {
+    "name": "PEND after Q new",
+    "slot": "h47",
+    "seqs": [1109, 1132],
+    "markers": ["\"same\""],
+    "late": ["pi_DW0NGEJYVP9RRZSC"]
+  },
+  {
+    "name": "PEND after Q2 new",
+    "slot": "h48",
+    "seqs": [1133, 1156],
+    "markers": ["\"same\""],
+    "late": ["pi_VM4BQJWSXAWK3XB0", "pi_QH2N99A86W70CZFA"]
+  }
+]

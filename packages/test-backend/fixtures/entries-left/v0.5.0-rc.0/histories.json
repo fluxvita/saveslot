@@ -1,0 +1,290 @@
+[
+  {
+    "name": "carry cancel D1 pending",
+    "file": "carry-cancel-d1-pending.ndjson.gz",
+    "markers": ["qval"],
+    "late": []
+  },
+  {
+    "name": "carry cancel D1 cancelled",
+    "file": "carry-cancel-d1-cancelled.ndjson.gz",
+    "markers": ["qval"],
+    "late": []
+  },
+  {
+    "name": "carry cancel D1 executed",
+    "file": "carry-cancel-d1-executed.ndjson.gz",
+    "markers": ["qval"],
+    "late": []
+  },
+  {
+    "name": "carry nocancel D1 pending",
+    "file": "carry-nocancel-d1-pending.ndjson.gz",
+    "markers": ["qval"],
+    "late": []
+  },
+  {
+    "name": "carry nocancel D1 cancelled",
+    "file": "carry-nocancel-d1-cancelled.ndjson.gz",
+    "markers": ["qval"],
+    "late": []
+  },
+  {
+    "name": "carry nocancel D1 executed",
+    "file": "carry-nocancel-d1-executed.ndjson.gz",
+    "markers": ["qval"],
+    "late": []
+  },
+  {
+    "name": "span redelete",
+    "file": "span-redelete.ndjson.gz",
+    "markers": ["\"four\"", "2026-11-15"],
+    "late": []
+  },
+  {
+    "name": "span pending-only",
+    "file": "span-pending-only.ndjson.gz",
+    "markers": ["\"four\"", "2026-11-15"],
+    "late": []
+  },
+  {
+    "name": "span x",
+    "file": "span-x.ndjson.gz",
+    "markers": ["\"three\"", "2026-10-15"],
+    "late": []
+  },
+  {
+    "name": "span two-after",
+    "file": "span-two-after.ndjson.gz",
+    "markers": ["\"two\"", "2026-11-01"],
+    "late": []
+  },
+  {
+    "name": "span old-cancelled end",
+    "file": "span-old-cancelled-end.ndjson.gz",
+    "markers": ["\"four\"", "2026-11-15"],
+    "late": []
+  },
+  {
+    "name": "span old-cancelled three",
+    "file": "span-old-cancelled-three.ndjson.gz",
+    "markers": ["\"eight\""],
+    "late": []
+  },
+  {
+    "name": "carry old-cancelled",
+    "file": "carry-old-cancelled.ndjson.gz",
+    "markers": ["qval"],
+    "late": []
+  },
+  {
+    "name": "H1 same value",
+    "file": "h1-same-value.ndjson.gz",
+    "markers": ["\"same\""],
+    "late": []
+  },
+  {
+    "name": "H6 end on another field",
+    "file": "h6-end-on-another-field.ndjson.gz",
+    "markers": ["\"four\"", "2026-11-15"],
+    "late": []
+  },
+  {
+    "name": "H7 deleted start is today",
+    "file": "h7-deleted-start-is-today.ndjson.gz",
+    "markers": ["\"four\"", "2026-11-10"],
+    "late": []
+  },
+  {
+    "name": "H8 confirmed old, executed new cancel",
+    "file": "h8-confirmed-old-executed-new-cancel.ndjson.gz",
+    "markers": ["qval"],
+    "late": ["pi_VWM5FAX0EK38QQRR"]
+  },
+  {
+    "name": "H8 confirmed old, executed new nocancel",
+    "file": "h8-confirmed-old-executed-new-nocancel.ndjson.gz",
+    "markers": ["qval"],
+    "late": ["pi_BKPF15N8MCHCQANP"]
+  },
+  {
+    "name": "H2 later write refreshes the item",
+    "markers": ["qval"],
+    "error": "WriteError: a deletion on a row written or decided on after an earlier deletion is not implemented"
+  },
+  {
+    "name": "H3 value kept by a second source",
+    "file": "h3-value-kept-by-a-second-source.ndjson.gz",
+    "markers": ["pval"],
+    "late": []
+  },
+  {
+    "name": "H4 corroborated same-span",
+    "file": "h4-corroborated-same-span.ndjson.gz",
+    "markers": ["qval"],
+    "late": []
+  },
+  {
+    "name": "H4 corroborated inside",
+    "file": "h4-corroborated-inside.ndjson.gz",
+    "markers": ["qval"],
+    "late": []
+  },
+  {
+    "name": "H5 next_change X=src-two",
+    "file": "h5-next-change-x-src-two.ndjson.gz",
+    "markers": ["2026-11-01", "\"two\""],
+    "late": []
+  },
+  {
+    "name": "H5 next_change X=src-one",
+    "file": "h5-next-change-x-src-one.ndjson.gz",
+    "markers": ["\"one\"", "2026-10-01"],
+    "late": []
+  },
+  {
+    "name": "H5 next_change X=src-one-closed",
+    "markers": ["\"one\"", "2026-10-01"],
+    "error": "WriteError: the request is refused: invalid_argument"
+  },
+  {
+    "name": "H5 spans-two X=src-two",
+    "file": "h5-spans-two-x-src-two.ndjson.gz",
+    "markers": ["2026-11-01", "\"two\""],
+    "late": []
+  },
+  {
+    "name": "H5 spans-two X=src-one",
+    "file": "h5-spans-two-x-src-one.ndjson.gz",
+    "markers": ["\"one\"", "2026-10-01"],
+    "late": []
+  },
+  {
+    "name": "H5 spans-two X=src-one-closed",
+    "file": "h5-spans-two-x-src-one-closed.ndjson.gz",
+    "markers": ["\"one\"", "2026-10-01"],
+    "late": []
+  },
+  {
+    "name": "H1 boolean",
+    "markers": ["true"],
+    "error": "WriteError: not a write of this row"
+  },
+  {
+    "name": "H1 enum",
+    "file": "h1-enum.ndjson.gz",
+    "markers": ["\"red\""],
+    "late": []
+  },
+  {
+    "name": "H1 boolean2",
+    "markers": ["true"],
+    "error": "WriteError: a deletion putting members back into an item is not implemented"
+  },
+  {
+    "name": "H1 partial-cover",
+    "file": "h1-partial-cover.ndjson.gz",
+    "markers": ["\"same\""],
+    "late": []
+  },
+  {
+    "name": "H1 same-field-end",
+    "file": "h1-same-field-end.ndjson.gz",
+    "markers": ["\"same\""],
+    "late": []
+  },
+  {
+    "name": "H1 other-row-same",
+    "file": "h1-other-row-same.ndjson.gz",
+    "markers": ["\"same\""],
+    "late": []
+  },
+  {
+    "name": "H1 pending-same Q old",
+    "file": "h1-pending-same-q-old.ndjson.gz",
+    "markers": ["\"same\""],
+    "late": []
+  },
+  {
+    "name": "H1 pending-same Q old, Q2 old",
+    "file": "h1-pending-same-q-old-q2-old.ndjson.gz",
+    "markers": ["\"same\""],
+    "late": []
+  },
+  {
+    "name": "H1 pending-same Q new",
+    "file": "h1-pending-same-q-new.ndjson.gz",
+    "markers": ["\"same\""],
+    "late": ["pi_A2AM8T8F71JA3ZQT"]
+  },
+  {
+    "name": "H1 pending-same Q new, Q2 new",
+    "file": "h1-pending-same-q-new-q2-new.ndjson.gz",
+    "markers": ["\"same\""],
+    "late": ["pi_435ZNYMJ3DN7F46P", "pi_F60W7WZ2AGG8N5XX"]
+  },
+  {
+    "name": "H1 undone-same",
+    "file": "h1-undone-same.ndjson.gz",
+    "markers": ["\"same\""],
+    "late": []
+  },
+  {
+    "name": "O-restated pending",
+    "markers": ["\"two\"", "2026-11-01"],
+    "error": "WriteError: the target is affected by a deletion still in its grace period: decide after it runs, or cancel it first"
+  },
+  {
+    "name": "O-restated2 pending",
+    "file": "o-restated2-pending.ndjson.gz",
+    "markers": ["\"three\"", "2026-10-28"],
+    "late": []
+  },
+  {
+    "name": "O-restated executed-after",
+    "markers": ["\"two\"", "2026-11-01", "pval", "2026-10-12"],
+    "error": "WriteError: the target is affected by a deletion still in its grace period: decide after it runs, or cancel it first"
+  },
+  {
+    "name": "O-restated2 executed-after",
+    "file": "o-restated2-executed-after.ndjson.gz",
+    "markers": ["\"three\"", "2026-10-28", "pval", "2026-10-12"],
+    "late": []
+  },
+  {
+    "name": "O-now",
+    "file": "o-now.ndjson.gz",
+    "markers": ["\"one\"", "2026-10-01"],
+    "late": []
+  },
+  {
+    "name": "O-instant",
+    "file": "o-instant.ndjson.gz",
+    "markers": ["\"one\"", "2026-10-01T00"],
+    "late": []
+  },
+  {
+    "name": "PEND after Q old",
+    "file": "pend-after-q-old.ndjson.gz",
+    "markers": ["\"same\""],
+    "late": []
+  },
+  {
+    "name": "PEND after Q2 old",
+    "file": "pend-after-q2-old.ndjson.gz",
+    "markers": ["\"same\""],
+    "late": []
+  },
+  {
+    "name": "PEND after Q new",
+    "file": "pend-after-q-new.ndjson.gz",
+    "markers": ["\"same\""],
+    "late": ["pi_DZPCWJN0JMKWAY4M"]
+  },
+  {
+    "name": "PEND after Q2 new",
+    "file": "pend-after-q2-new.ndjson.gz",
+    "markers": ["\"same\""],
+    "late": ["pi_T7VKGHD0YE7BE6MF", "pi_0PMMMZWR15NBGK07"]
+  }
+]
