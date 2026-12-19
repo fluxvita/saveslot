@@ -216,6 +216,23 @@ describe("a paging position across a whole slot's deletion confirmed (04-contrac
   );
 
   it(
+    "a connection whose range is the other slot only, its read confined to no slot: its next page goes on",
+    async () => {
+      // Its range alone keeps the deletion from it: a sources list without a slot filter could
+      // cover any slot, but not one outside the caller's range (04-contract §15).
+      const ledger = await slotId("ledger");
+      const c = await issueConnection(s.store, ctx(), {
+        name: "desk",
+        slots: [ledger as never],
+        via: "token",
+      });
+      const as = () => ctx(c.id, { kind: "scoped", slots: [{ slot: ledger }] });
+      expect(await across((p) => sources(s.store, as(), p), { limit: 1 })).toBe("given");
+    },
+    T,
+  );
+
+  it(
     "a user listing sources with no slot filter: handle_expired (deletion_changed)",
     async () => {
       expect(await across((p) => sources(s.store, ctx(), p), { limit: 1 })).toEqual([
