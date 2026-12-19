@@ -137,6 +137,8 @@ const noticeSets: readonly (readonly R[] | undefined)[] = [
   }),
 ];
 
+const DRAFT = `d_${"Z".repeat(16)}`;
+
 const whos: readonly (RenderFor | undefined)[] = [
   undefined,
   { scoped: false, schema: false },
@@ -147,29 +149,49 @@ describe("a schema document's measure and its slot_definition text (04-contract 
   it("the measure is never less than the text, in every combination; the allowance is used to within 25%", () => {
     let most = 0;
     let shortest = Number.POSITIVE_INFINITY;
+    const render = (
+      document: R,
+      policy: R | undefined,
+      draft: string | undefined,
+      who: RenderFor | undefined,
+      notices: readonly R[] | undefined,
+    ): number => {
+      const result = {
+        level: "schema",
+        slot: SLOT,
+        sv: 999_999,
+        ...(draft !== undefined ? { draft } : {}),
+        document,
+        ...(policy !== undefined ? { policy } : {}),
+        ...(notices !== undefined ? { notices } : {}),
+      };
+      const text = bytes(renderStrict("slot_definition", result, NOW, who));
+      // The document's alone: whoever set the policy, whatever they are called.
+      const measure = schemaDocumentBytes(document);
+      expect(text).toBeLessThanOrEqual(measure);
+      most = Math.max(most, text - bytes(writeJson(document, { n: 0 })));
+      shortest = Math.min(shortest, measure - text);
+      return text;
+    };
+    // The notices are lines of their own after the policy's, whatever else the text holds: each
+    // set of them is rendered once with the rest at one combination, and the longest set is then
+    // rendered with every combination of the rest (as is none). A product of all of them would
+    // render each line of each the same, many times over.
+    const [setBy] = actors.slice(2) as [R];
+    const base = [documents[1] as R, policies(setBy).at(-1), DRAFT, whos[2]] as const;
+    let longest: readonly R[] | undefined;
+    let longestBytes = -1;
+    for (const notices of noticeSets) {
+      const n = render(...base, notices);
+      if (n > longestBytes) [longest, longestBytes] = [notices, n];
+    }
     for (const document of documents)
       for (const setBy of actors)
         for (const policy of policies(setBy))
-          for (const draft of [undefined, `d_${"Z".repeat(16)}`])
+          for (const draft of [undefined, DRAFT])
             for (const who of whos)
-              for (const notices of noticeSets) {
-                const result = {
-                  level: "schema",
-                  slot: SLOT,
-                  sv: 999_999,
-                  ...(draft !== undefined ? { draft } : {}),
-                  document,
-                  ...(policy !== undefined ? { policy } : {}),
-                  ...(notices !== undefined ? { notices } : {}),
-                };
-                const text = renderStrict("slot_definition", result, NOW, who);
-                // The document's alone: whoever set the policy, whatever they are called.
-                const measure = schemaDocumentBytes(document);
-                expect(bytes(text)).toBeLessThanOrEqual(measure);
-                const rest = bytes(text) - bytes(writeJson(document, { n: 0 }));
-                most = Math.max(most, rest);
-                shortest = Math.min(shortest, measure - bytes(text));
-              }
+              for (const notices of [undefined, longest])
+                render(document, policy, draft, who, notices);
     // What leads and follows takes most of the allowance in its longest combination: the
     // allowance is not far above what it covers.
     expect(most).toBeGreaterThan(SCHEMA_DOCUMENT_ALLOWANCE * 0.75);
