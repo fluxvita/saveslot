@@ -1686,6 +1686,69 @@ describe("a changes entry with an end a deletion removed (05 §6 `changes`)", ()
   });
 });
 
+describe("a stretch of record time an executed deletion erased (05 §6 `changes`)", () => {
+  const actor = { kind: "user", id: `u_${"2".repeat(26)}`, name: "me" };
+  const target = { table: "ledger.expenses", row: "r_4KWKRM296X61WJ89DY5XJNVA4P" };
+  const changes = (list: R[], more: R = {}): string =>
+    renderResult("history_show", {
+      mode: "changes",
+      target: { table: "ledger.expenses" },
+      timezone: "Asia/Shanghai",
+      since: 41,
+      until: 57,
+      total: list.length,
+      changes: list,
+      ...more,
+    } as R);
+  const entry = (seq: number, fields: R, intent = "update"): R => ({
+    seq,
+    recorded_at: "2026-11-10T06:00:00.000Z",
+    actor,
+    intent,
+    target,
+    partially_deleted: true,
+    fields,
+  });
+
+  it("writes its two ends as where the deleted records start and end, not as revoked or restored", () => {
+    const x = changes([
+      entry(57, { "*": { after: true }, amount: { after: "150" } }),
+      entry(44, { "*": { before: true } }),
+    ]);
+    expect(x).toContain("the records after this were deleted and cannot be read");
+    // The end entry: its other fields as any change marked partly deleted (05 §6 `changes`).
+    const end = x.split("\n").find((l) => l.startsWith("#57 "));
+    expect(end).toMatch(
+      /^#57 .* {2}the deleted stretch ends here; amount not shown → .*150.* · partly deleted: what is not shown came from content deleted since$/,
+    );
+    expect(x).not.toMatch(/\brevoked\b|\brestored\b/);
+  });
+
+  it("still writes a `*` with both sides as revoked or restored", () => {
+    const x = changes([
+      { ...entry(50, { "*": { before: false, after: true } }), partially_deleted: undefined },
+      { ...entry(45, { "*": { before: true, after: false } }), partially_deleted: undefined },
+    ]);
+    expect(x).toMatch(/#50 .*restored/);
+    expect(x).toMatch(/#45 .*revoked/);
+    expect(x).not.toContain("deleted");
+  });
+
+  it("says part of the range was deleted after the changes, and not 'No changes.' when none is listed", () => {
+    const line = "Part of this range was deleted; changes in it cannot be read.";
+    const none = changes([], { partially_deleted: true });
+    expect(none).toContain(line);
+    expect(none).not.toContain("No changes.");
+    const some = changes([entry(57, { "*": { after: true } })], { partially_deleted: true });
+    const lines = some.split("\n");
+    expect(lines.indexOf(line)).toBeGreaterThan(lines.findIndex((l) => l.startsWith("#57 ")));
+    // Without it, neither.
+    const plain = changes([]);
+    expect(plain).toContain("No changes.");
+    expect(plain).not.toContain(line);
+  });
+});
+
 describe("a timeline item a deletion removed (05 §6 `timeline`)", () => {
   it("is marked removed by a deletion, without its value", () => {
     const h = sample("history");
