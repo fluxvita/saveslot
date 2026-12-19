@@ -489,11 +489,16 @@ const same = (a: unknown, b: unknown) =>
   canonicalize((a ?? null) as JsonValue) === canonicalize((b ?? null) as JsonValue);
 const ivKey = (v: IntervalSet) => JSON.stringify(canonical(v).map((x) => [x.from, x.to]));
 
-/** A field's settled cells run together where the value and the giver stay the same. */
+/**
+ * A field's settled cells run together where the value and the giver stay the same. Not the cells
+ * where the entity has no value (`noValue`): those places are the existence gaps' to give, and no
+ * segment of a field is listed for them (09 §5.9), so a run stops at a gap's edge, even when the
+ * same item gives the field no value on both sides.
+ */
 function runs(cells: readonly Cell[], field: string) {
   const out: { valid: Interval; value: FieldValue; by: string | null }[] = [];
   const mine = cells
-    .filter((c) => c.field === field)
+    .filter((c) => c.field === field && c.noValue !== true)
     .sort((a, b) => String(a.valid?.from ?? "").localeCompare(String(b.valid?.from ?? "")));
   for (const c of mine) {
     const by = c.by === null ? null : key(c.by.event, c.by.target, c.by.k);
