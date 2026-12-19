@@ -117,6 +117,8 @@ export interface MockAnswer {
 const CSRF = "mock-csrf-token";
 const TOKEN = "mock-local-token";
 const EXPIRES = "2026-12-14T20:00:00.000Z";
+/** The service's version the mock gives: the components' minor version, so its editor edits. */
+export const MOCK_SERVICE_VERSION = "0.5.0";
 
 const session = (mode: MockScenario["mode"]): WebSession => ({
   user: { id: USER.id, name: USER.name },
@@ -124,6 +126,7 @@ const session = (mode: MockScenario["mode"]): WebSession => ({
   expires_at: EXPIRES,
   ...(mode === "server" ? { csrf: CSRF } : {}),
   features: [],
+  version: MOCK_SERVICE_VERSION,
 });
 
 const error = (status: number, code: string, more: Record<string, unknown> = {}): MockAnswer => {

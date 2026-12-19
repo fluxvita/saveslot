@@ -10,3 +10,4 @@ export { isParamDecl, KNOWN_SPEC_VERSION, specTooNew } from "./blocks/spec-guard
 export { getStrings, type UiStrings, type ViewerLocale } from "./i18n.ts";
 export { LayoutEditor, type LayoutUpdate } from "./layout-editor.tsx";
 export { currentParams, Freshness, ParamsBar, paramsDeclared, paramsShown } from "./params.tsx";
+export { editsAgainst, UI_VERSION } from "./version.ts";

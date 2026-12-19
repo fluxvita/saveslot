@@ -1100,6 +1100,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
               identity,
               csrf: cursors.derive(WEB_CSRF_PURPOSE),
               ...(config.web.helpUrl !== undefined ? { helpUrl: config.web.helpUrl } : {}),
+              version: o.version,
               ...(o.testing?.webOperations !== undefined
                 ? { operations: o.testing.webOperations }
                 : {}),

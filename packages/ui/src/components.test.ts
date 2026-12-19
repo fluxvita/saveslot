@@ -22,6 +22,7 @@ let ui: {
   Freshness: Component;
   ArtifactView: Component;
   LayoutEditor: Component;
+  UI_VERSION: string;
   paramsShown: (spec: Record<string, unknown>) => readonly (readonly [string, unknown])[];
   currentParams: (
     shown: readonly (readonly [string, unknown])[],
@@ -196,6 +197,7 @@ describe("what the components render from their data", () => {
     const html = render(ui.LayoutEditor, {
       spec: SPEC,
       baseRev: "rv_1",
+      serviceVersion: ui.UI_VERSION,
       locale: "en",
       saving: false,
       onSave: noop,
@@ -207,6 +209,7 @@ describe("what the components render from their data", () => {
     const refused = render(ui.LayoutEditor, {
       spec: SPEC,
       baseRev: "rv_1",
+      serviceVersion: ui.UI_VERSION,
       locale: "en",
       saving: false,
       error: "Someone changed it",
@@ -218,5 +221,35 @@ describe("what the components render from their data", () => {
     expect(refused).toContain("Someone changed it");
     expect(refused.match(/wv-btn wv-btn-sm/g)?.length).toBeGreaterThan(0);
     expect(refused).toContain('role="alert"');
+  });
+
+  it("the layout editor against a service of another minor version: read-only, every control disabled, and why", () => {
+    const props = {
+      spec: SPEC,
+      baseRev: "rv_1",
+      locale: "en",
+      saving: false,
+      onSave: noop,
+      onCancel: noop,
+      onReload: noop,
+    };
+    const editable = render(ui.LayoutEditor, { ...props, serviceVersion: ui.UI_VERSION });
+    expect(editable).not.toContain('role="status"');
+    const controls = (html: string) => html.match(/<(input|textarea|select|button)\b[^>]*>/g) ?? [];
+    // Editable: only the buttons that cannot act (first block up, last block down, save with
+    // nothing changed) are disabled.
+    expect(controls(editable).filter((c) => / disabled=""/.test(c))).toHaveLength(3);
+
+    const [major, minor] = (ui.UI_VERSION.split(".") as [string, string]).map(Number);
+    const other = `${major}.${(minor ?? 0) + 1}.0`;
+    const readOnly = render(ui.LayoutEditor, { ...props, serviceVersion: other });
+    expect(readOnly).toContain('role="status"');
+    expect(readOnly).toContain(`(${ui.UI_VERSION})`);
+    expect(readOnly).toContain(`(${other})`);
+    // Every field and the save are disabled; only cancel is left.
+    const enabled = controls(readOnly).filter((c) => !/ disabled=""/.test(c));
+    expect(enabled).toHaveLength(1);
+    expect(enabled[0]).toMatch(/^<button/);
+    expect(readOnly).not.toContain("No changes to save");
   });
 });

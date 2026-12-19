@@ -3,6 +3,7 @@
 // operations. The mock's fixtures are checked to be Specs the service would accept.
 
 import { validateSpec } from "@fluxvita/saveslot-artifact";
+import { editsAgainst } from "@fluxvita/saveslot-ui/version";
 import { describe, expect, it } from "vitest";
 import { codeIn } from "./boot.ts";
 import { WebClient, WebError } from "./client.ts";
@@ -10,6 +11,7 @@ import { ARTIFACTS } from "./mock/fixtures.ts";
 import {
   createMockStore,
   handleMock,
+  MOCK_SERVICE_VERSION,
   type MockRequest,
   type MockScenario,
   scenarioFrom,
@@ -54,7 +56,9 @@ describe("WebClient, local mode", () => {
     const m = mockFetch(scenarioFrom("local"));
     const c = new WebClient({ fetch: m.fetch });
     const s = await c.redeem("one-time");
-    expect(s).toMatchObject({ mode: "local", features: [] });
+    expect(s).toMatchObject({ mode: "local", features: [], version: MOCK_SERVICE_VERSION });
+    // The mock is a service the components edit against, so its layout editor is usable.
+    expect(editsAgainst(MOCK_SERVICE_VERSION)).toBe(true);
     expect(s).not.toHaveProperty("token");
     expect(c.session).toEqual(s);
     await c.listArtifacts();

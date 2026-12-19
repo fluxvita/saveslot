@@ -26,6 +26,10 @@
       "source": "./src/layout-patch.ts",
       "types": "./dist/types/layout-patch.d.ts"
     },
+    "./version": {
+      "source": "./src/version.ts",
+      "types": "./dist/types/version.d.ts"
+    },
     "./styles.css": "./src/styles.css"
   },
   "engines": {

@@ -359,6 +359,7 @@ describe("the one-time code and the short-lived token (03-local-access §2)", ()
       expect(got.session["mode"]).toBe("local");
       expect(got.session["csrf"]).toBeUndefined();
       expect(got.session["features"]).toEqual([]);
+      expect(got.session["version"]).toBe("t");
       expect(got.session.user.id).toMatch(/^u_/);
       expect(got.session.user.name).not.toBe("");
       const left = Date.parse(got.session["expires_at"] as string) - Date.now();

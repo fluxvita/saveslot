@@ -378,12 +378,6 @@ textarea {
   color: var(--ss-good);
 }
 
-.wv-banner-neutral {
-  background: var(--ss-row);
-  border: 1px solid var(--ss-line-2);
-  color: var(--ss-ink-2);
-}
-
 /* Artifact List Page */
 .wv-list-head {
   display: flex;

@@ -275,6 +275,7 @@ export function App({
             client={client}
             artifactId={route.id}
             sessionMode={state.session.mode}
+            serviceVersion={state.session.version}
             theme={theme}
             locale={locale}
             onTitleChange={setBreadcrumbTitle}

@@ -11,6 +11,7 @@ export function LayoutEditorDrawer({
   artifactId,
   baseRev,
   rawSpec,
+  serviceVersion,
   locale,
   onClose,
   onSaved,
@@ -21,6 +22,7 @@ export function LayoutEditorDrawer({
   readonly artifactId: string;
   readonly baseRev: string;
   readonly rawSpec: Record<string, unknown>;
+  readonly serviceVersion: string;
   readonly locale: ViewerLocale;
   readonly onClose: () => void;
   readonly onSaved: (rev: number) => void;
@@ -72,6 +74,7 @@ export function LayoutEditorDrawer({
         <LayoutEditor
           spec={rawSpec}
           baseRev={baseRev}
+          serviceVersion={serviceVersion}
           locale={locale}
           saving={saving}
           {...(error !== null ? { error } : {})}
