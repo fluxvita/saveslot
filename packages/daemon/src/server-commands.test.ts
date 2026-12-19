@@ -180,7 +180,7 @@ describe("saveslot server init", () => {
       );
       const r = await server(["init"], { env: env(keyFile), openControl: other.open });
       expect(r.code).toBe(5);
-      expect(r.err).toContain("a format this saveslot does not know");
+      expect(r.err).toContain("a format this SaveSlot does not know");
       const format = await other.store.read(
         async (tx) =>
           (await tx.query("SELECT value FROM control_meta WHERE key = 'format'")).rows[0]?.[
@@ -703,7 +703,7 @@ describe("saveslot server start: refused with the lock had only shared", () => {
       TEXTS.server.configNotRecorded,
       TEXTS.server.configDiffers([{ item: "allowed_origins" }]),
     ]) {
-      expect(text).toContain("another saveslot server runs on this control database");
+      expect(text).toContain("another SaveSlot server runs on this control database");
       expect(text).toContain("another saveslot server start was starting at the same moment");
       // A server still stopping holds the lock until it exits (#1039): said, with what to do.
       expect(text).toContain("one is still stopping");

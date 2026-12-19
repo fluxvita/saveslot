@@ -64,7 +64,7 @@ export interface ConfirmTexts {
 
 const EN: ConfirmTexts = {
   htmlLang: "en",
-  title: "Confirm in saveslot",
+  title: "Confirm in SaveSlot",
   signedInAs: (name) => `Signed in as ${name}.`,
   decline: "Decline",
   otherAccount: "This link belongs to another account.",
@@ -76,12 +76,12 @@ const EN: ConfirmTexts = {
   shownAgain: "The page was opened again elsewhere. Read it here, then choose.",
   form: "The answer could not be read. Nothing was done.",
   user: "This account is not active.",
-  tenant: "Your saveslot is not ready yet. Try again later.",
+  tenant: "Your SaveSlot is not ready yet. Try again later.",
   freshLogin:
     "This confirmation needs a new sign-in, which this version cannot check yet. Nothing was done.",
   declined: "Declined. Nothing was done.",
   failed: (code) => `It was not done (${code}). Nothing was changed.`,
-  internal: "Something went wrong inside saveslot. Whether it was done is not known.",
+  internal: "Something went wrong inside SaveSlot. Whether it was done is not known.",
   item: {
     lead: "An Agent asks you to decide on this item yourself: only you can.",
     askedBy: (c) => `Asked by the connection ${c}.`,
@@ -131,7 +131,7 @@ const EN: ConfirmTexts = {
 
 const ZH: ConfirmTexts = {
   htmlLang: "zh-CN",
-  title: "在 saveslot 里确认",
+  title: "在 SaveSlot 里确认",
   signedInAs: (name) => `已登录：${name}。`,
   decline: "不处理",
   otherAccount: "这个链接属于另一个账户。",
@@ -143,11 +143,11 @@ const ZH: ConfirmTexts = {
   shownAgain: "这个页面在别处又打开了一次。请在这里看清内容，再选择。",
   form: "读不懂这次提交。什么也没做。",
   user: "这个账户未启用。",
-  tenant: "你的 saveslot 还没准备好，请稍后再试。",
+  tenant: "你的 SaveSlot 还没准备好，请稍后再试。",
   freshLogin: "这项确认需要重新登录，这个版本还不能核对。什么也没做。",
   declined: "已选择不处理。什么也没做。",
   failed: (code) => `没有完成（${code}）。什么也没改。`,
-  internal: "saveslot 内部出错了，不知道是否已完成。",
+  internal: "SaveSlot 内部出错了，不知道是否已完成。",
   item: {
     lead: "有个 Agent 请你亲自处理这个事项：只有你能处理。",
     askedBy: (c) => `发起的连接：${c}。`,

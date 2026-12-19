@@ -1,7 +1,7 @@
 {
   "name": "@fluxvita/saveslot-contract",
   "version": "0.5.1",
-  "description": "The external operation contract of saveslot: operation definitions, surface-only fields and errors.",
+  "description": "The external operation contract of SaveSlot: operation definitions, surface-only fields and errors.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="468" viewBox="0 0 1120 468" role="img" aria-label="saveslot architecture overview: AI agents, connectors, and CLI connect to the deterministic saveslot kernel (write gatekeeper, append-only log, restricted SQL and derived engine), backed by PGlite or PostgreSQL, live Artifacts, and portable log export">
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="468" viewBox="0 0 1120 468" role="img" aria-label="SaveSlot architecture overview: AI agents, connectors, and CLI connect to the deterministic SaveSlot kernel (write gatekeeper, append-only log, restricted SQL and derived engine), backed by PGlite or PostgreSQL, live Artifacts, and portable log export">
   <defs>
     <radialGradient id="gp-en-light" cx="14%" cy="6%" r="58%">
       <stop offset="0%" stop-color="#fbdcc4" stop-opacity="0.52"/>

@@ -410,7 +410,7 @@ describe("resolve", () => {
       ok: false,
       code: "link_refused",
       reason:
-        "the quantity field steps of the table walks is in steps, which is not in saveslot's unit vocabulary",
+        "the quantity field steps of the table walks is in steps, which is not in SaveSlot's unit vocabulary",
     });
   });
 

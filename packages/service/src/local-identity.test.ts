@@ -201,7 +201,7 @@ describe("the local accounts' login", () => {
           ["cache-control", "no-store"],
         ]),
       );
-      expect(en?.kind === "page" && en.html).toContain("Sign in to saveslot");
+      expect(en?.kind === "page" && en.html).toContain("Sign in to SaveSlot");
       const zh = await p.handle(
         request({
           path: "/account/login",
@@ -209,7 +209,7 @@ describe("the local accounts' login", () => {
           headers: new Map([["accept-language", "zh-CN"]]),
         }),
       );
-      expect(zh?.kind === "page" && zh.html).toContain("登录 saveslot");
+      expect(zh?.kind === "page" && zh.html).toContain("登录 SaveSlot");
       expect(
         await p.handle(
           request({ path: "/account/login", query: new Map([["return_to", "//x/"]]) }),

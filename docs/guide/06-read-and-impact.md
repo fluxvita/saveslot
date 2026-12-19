@@ -2,7 +2,7 @@
 
 English · [简体中文](../zh-CN/guide/06-read-and-impact.md)
 
-The previous chapter was about writing. This chapter is about reading: how an agent finds out what data there is, how it queries, and what comes back with the result; how saveslot records "who read what", and finds the people affected when a value later changes; and finally a comparison with another kind of notice: a premise declared at write time has changed.
+The previous chapter was about writing. This chapter is about reading: how an agent finds out what data there is, how it queries, and what comes back with the result; how SaveSlot records "who read what", and finds the people affected when a value later changes; and finally a comparison with another kind of notice: a premise declared at write time has changed.
 
 The examples continue with the same ledger.
 
@@ -12,7 +12,7 @@ The examples continue with the same ledger.
 
 ## 1. What reading is for: supplying data
 
-On the read side, saveslot's role is **supplying data**: letting the agent see clearly what data there is, query out the result it wants, and fetch it cheaply. It does not guess the agent's intent, and it does not pick "the data relevant to the task" for the agent.
+On the read side, SaveSlot's role is **supplying data**: letting the agent see clearly what data there is, query out the result it wants, and fetch it cheaply. It does not guess the agent's intent, and it does not pick "the data relevant to the task" for the agent.
 
 There are six read operations:
 
@@ -40,7 +40,7 @@ Writing units and semantics in the catalog matters: that the unit of `amount` is
 The catalog also holds three things that save the agent detours:
 
 - **Aliases.** The author of a schema can write aliases for tables and fields: the user's phrasing, old names, colloquial names, for example the aliases "spendings" and "outlays" for `expenses`. They only help the agent match the user's words to names, and **they cannot replace the name**: writing an alias in a request or in SQL still reports "unknown table", and the similar names attached to the error give the correct name. Aliases, like descriptions, are text written by the schema author, and are treated as untrusted text.
-- **Size hint.** When the row count of a table exceeds the range that saveslot has measured to perform well, the profile in the "one table" layer carries a hint: above the comfort line it is "large" (`large`), above the largest measured size it is "beyond what was measured" (`beyond_tested`), and the values of the two lines are given. It only states a fact; it does not refuse writes and is not a data flag; the list layer does not carry it. What the two lines are and how they were measured: see [`../spec/02-architecture.md`](../spec/02-architecture.md) §8 "Capacity limits and measured values".
+- **Size hint.** When the row count of a table exceeds the range that SaveSlot has measured to perform well, the profile in the "one table" layer carries a hint: above the comfort line it is "large" (`large`), above the largest measured size it is "beyond what was measured" (`beyond_tested`), and the values of the two lines are given. It only states a fact; it does not refuse writes and is not a data flag; the list layer does not carry it. What the two lines are and how they were measured: see [`../spec/02-architecture.md`](../spec/02-architecture.md) §8 "Capacity limits and measured values".
 - **Only what is visible is listed.** When a credential is limited to certain slots (chapter 11), the catalog lists only those slots and the tables in them; a slot outside the range is, for that credential, the same as one that does not exist, and the similar names in an error are taken only from the names that are visible.
 
 What the agent sees for the list is a piece of text like this. In this version the agent receives English text (the Chinese edition writes it in Chinese):
@@ -79,9 +79,9 @@ From these lines you can see several things the next sections cover: the result 
 Complex joins, aggregations and time windows use SQL. It is restricted:
 
 - It must be a single `SELECT`.
-- saveslot uses PostgreSQL's own parser to parse the statement into a syntax tree, and checks it item by item against allowlists of statements, nodes and functions. Every write operation, every statement that changes session settings, and every function not on the allowlist is rejected.
-- Table names and field names are written as logical names, and saveslot rewrites them to the physical tables of the current version. Physical names are never exposed. One SQL statement can join tables in several visible slots: it is read-only, none of the rules that concern writes apply to it, and the result gives the schema version slot by slot.
-- Expressions that depend on the current time are not evaluated by the database: `NOW()` and `CURRENT_DATE` are read as `saveslot_now()` and `saveslot_today()`, which take the moment a parameter states explicitly ("as of which moment to compute"), or, when it is not given, the one saveslot takes once at the call entry; at which instant a date starts and ends is likewise worked out by saveslot in the slot's time zone. Each expression read in another form is named in the result's warnings.
+- SaveSlot uses PostgreSQL's own parser to parse the statement into a syntax tree, and checks it item by item against allowlists of statements, nodes and functions. Every write operation, every statement that changes session settings, and every function not on the allowlist is rejected.
+- Table names and field names are written as logical names, and SaveSlot rewrites them to the physical tables of the current version. Physical names are never exposed. One SQL statement can join tables in several visible slots: it is read-only, none of the rules that concern writes apply to it, and the result gives the schema version slot by slot.
+- Expressions that depend on the current time are not evaluated by the database: `NOW()` and `CURRENT_DATE` are read as `saveslot_now()` and `saveslot_today()`, which take the moment a parameter states explicitly ("as of which moment to compute"), or, when it is not given, the one SaveSlot takes once at the call entry; at which instant a date starts and ends is likewise worked out by SaveSlot in the slot's time zone. Each expression read in another form is named in the result's warnings.
 - There are upper limits on execution time and on the number of result rows.
 
 Derivation rules use the same restricted SQL engine, so the safety measures are implemented only once. Which statements, functions and operators can be used is governed by an allowlist that can be enumerated item by item; see [`../spec/03-data-model/11-restricted-sql.md`](../spec/03-data-model/11-restricted-sql.md) "Restricted SQL".
@@ -90,7 +90,7 @@ Derivation rules use the same restricted SQL engine, so the safety measures are 
 
 The fact first: **what you found by SQL cannot be used directly to change anything. To change a row, read it with `query` first.**
 
-The reason lies in what `ver` is: it is the mark of "which version this row currently is", every row carries it in a row-by-row read, and saveslot also records "this connection read this version of this row", so that when this row is changed later, even if the `ver` was forgotten, saveslot can fill it in with "the version you read last time" (chapter 5, section 3, called the **fallback**).
+The reason lies in what `ver` is: it is the mark of "which version this row currently is", every row carries it in a row-by-row read, and SaveSlot also records "this connection read this version of this row", so that when this row is changed later, even if the `ver` was forgotten, SaveSlot can fill it in with "the version you read last time" (chapter 5, section 3, called the **fallback**).
 
 A SQL result is not that kind of thing. A result row can be aggregated from many rows, or joined from two tables; it does not correspond to one row of data, and so there is no "version of this row" to give. So a SQL result carries no `ver`, and this read does not count as "having read that row"; the fallback does not recognize it.
 
@@ -104,14 +104,14 @@ query:  expenses, date = 2026-11-10, category = Dining
 write:  correct, row r_01JC…, ver v25.0, amount 58
 ```
 
-If the middle step is skipped, and a write is made directly from the SQL result without a `ver`, saveslot rejects it and prompts "read the row first". SQL can select the row ID (to know which row to read next), but an ID cannot replace `ver`.
+If the middle step is skipped, and a write is made directly from the SQL result without a `ver`, SaveSlot rejects it and prompts "read the row first". SQL can select the row ID (to know which row to read next), but an ID cannot replace `ver`.
 
 ### Why reads may use SQL and writes may not
 
 Three reasons:
 
 1. **What a write has to carry cannot be expressed in SQL.** Besides the values, a write has the intent, the original words as evidence, which field comes from which piece of evidence, and the version it read. `UPDATE expenses SET amount = 54` has no room for these.
-2. **saveslot has to know field by field what was changed.** A structured request states directly "which row, which fields, what values". If it accepted SQL, saveslot would have to parse an arbitrary `UPDATE … WHERE …` to know which rows and fields it affected, before it could do conflict judgement and provenance recording.
+2. **SaveSlot has to know field by field what was changed.** A structured request states directly "which row, which fields, what values". If it accepted SQL, SaveSlot would have to parse an arbitrary `UPDATE … WHERE …` to know which rows and fields it affected, before it could do conflict judgement and provenance recording.
 3. **A write is "proposing a change", not "changing the table directly".** It may take effect, may become a candidate, may go to awaiting confirmation. A table can be changed only by `apply`. The semantics of a SQL write is to change directly, the opposite of this model.
 
 Reads do not have these problems: a read does not change state, and only needs to be safe and deterministic.
@@ -120,7 +120,7 @@ Reads do not have these problems: a read does not change state, and only needs t
 
 `lookup` is not offered yet: it waits for a stronger matching of the user's words. Until then, read with the catalog, `query` and `sql`. What follows describes it as it is written.
 
-Most of the time an agent wants the answer to a question such as "how much did I spend on food this month" or "how have I been sleeping lately". Going through the catalog, a query and SQL takes several calls, and is easy to get wrong. `lookup` makes it one call: the agent puts a few of the user's words in `about` and the period in `period` (fixed forms such as `this month`, `last 14 days`, `2026-11`, read in the user's time zone), and saveslot finds one table and gives the count and the sum, average, minimum and maximum of its numeric fields, optionally grouped by day, week, month or year, with the latest few rows.
+Most of the time an agent wants the answer to a question such as "how much did I spend on food this month" or "how have I been sleeping lately". Going through the catalog, a query and SQL takes several calls, and is easy to get wrong. `lookup` makes it one call: the agent puts a few of the user's words in `about` and the period in `period` (fixed forms such as `this month`, `last 14 days`, `2026-11`, read in the user's time zone), and SaveSlot finds one table and gives the count and the sum, average, minimum and maximum of its numeric fields, optionally grouped by day, week, month or year, with the latest few rows.
 
 - **It does not guess**: it matches words only against table names, field names, aliases and option values; it reads no descriptions and runs no model, and the same data and parameters always give the same result. At least one word has to match a table name, a table alias or an option value; a field name alone does not count. It answers only when exactly one table matches best; when several tie, it lists them and asks the agent to call again with `slot.table`; when nothing matches, it lists the closest tables or the slots this user has.
 - **It says what it used**: the result says which table, which fields and which conditions it used, which two dates the period became, and the SQL it ran. To change one thing and ask again, hand that SQL to `sql`.
@@ -131,7 +131,7 @@ Most of the time an agent wants the answer to a question such as "how much did I
 | Mode | What it answers |
 |---|---|
 | `timeline` | Every version of this row: which operation, who, when, with what intent, which fields were changed, what the provenance is (value sources and operation sources listed separately), which premises were declared; and who read each version |
-| `as_of` | At a recorded moment (given as an operation number or a time), what saveslot considers this row to be |
+| `as_of` | At a recorded moment (given as an operation number or a time), what SaveSlot considers this row to be |
 | `changes` | What changed between two recorded moments. One can ask "since my last read" |
 | `composition` | Which base rows a derived value is made of |
 
@@ -153,7 +153,7 @@ It lists, searches and reads source data, answering "how did I put it last time"
 
 - **Every value carries a unit, and the result carries the schema version.** Not just a bare number. This way outdated assumptions in the agent's memory ("the distance is in kilometers") can be discovered.
 - **Flags come with the result.** Disputed, has a proposal not yet in effect, flagged, has been corrected, and so on. This is part of the correctness of the data. The flags for disputed and awaiting confirmation name the item and the field.
-- **A derived value brings out the flags on its inputs.** Flags are placed on base rows. When reading the monthly total, saveslot summarizes the flags of the base rows it used, and states "1 row among the inputs of this value is disputed". Otherwise an agent reading the summary number cannot see that one entry in it is in doubt.
+- **A derived value brings out the flags on its inputs.** Flags are placed on base rows. When reading the monthly total, SaveSlot summarizes the flags of the base rows it used, and states "1 row among the inputs of this value is disputed". Otherwise an agent reading the summary number cannot see that one entry in it is in doubt.
 - **A premise that has changed comes with the result.** When a premise used by the current value of a row (chapter 5, section 6) has later changed, the row carries "premise changed" (`premise_changed`), stating which premise, which fields, in which operation it changed, and why it changed (corrected, updated, revoked, deleted, and so on). It is the state of that row itself, visible to any reader; the value has not moved, and whether it still holds is for the reader to judge. When a derived value summarizes the flags on its inputs, base rows carrying this flag are counted too.
 - **A reference field brings out the state of its target.** When a field of a row points to a row of another table (for example an expense points to the budget item it belongs to), and that row is later revoked or privacy-deleted: the referencing side is not changed along with it and keeps the original ID, and on reading, the row carries a flag stating which field points to a record that is revoked or deleted. A cascading deletion would reach rows the user did not name, and setting to null would amount to changing a value for the user, so the choice is "keep it, mark it, let a person decide".
 - **Stored text is treated as untrusted data.** The user's own words and text fields may hide instructions. When returned through MCP, every field value that is a string (whether or not it looks like a date or an ID), units, descriptions, aliases and the names of writers are wrapped in a pair of tags with a random number (the examples above; the rules for the tags are in chapter 10).
@@ -161,7 +161,7 @@ It lists, searches and reads source data, answering "how did I put it last time"
 
 ## 8. Read records
 
-For each read, saveslot automatically records: which connection, when, which task (if self-reported), which version of which rows were read, and which valid time was asked about. The agent does not have to do anything.
+For each read, SaveSlot automatically records: which connection, when, which task (if self-reported), which version of which rows were read, and which valid time was asked about. The agent does not have to do anything.
 
 It records only version numbers, **not the values read, and not hashes computed from values**. Two reasons: the read record should not become a second copy of the data; and deleted content should not remain in it, nor should it be possible to compare against it with a guessed value.
 

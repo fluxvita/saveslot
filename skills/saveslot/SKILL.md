@@ -1,16 +1,16 @@
 ---
 name: saveslot
 description: >-
-  The user's saveslot: their long-term record of things that change over time (spending, workouts,
+  The user's SaveSlot: their long-term record of things that change over time (spending, workouts,
   body measurements, plans, projects and anything else they track), shared by all their agents. Use
   it when the user asks about their own records, numbers, progress or past, wants advice built on
   their own data, says something that bears on what they track, or wants to start tracking something.
 license: Apache-2.0
 ---
 
-# saveslot
+# SaveSlot
 
-saveslot is this user's long-term record, shared by all their agents: things that change over time,
+SaveSlot is this user's long-term record, shared by all their agents: things that change over time,
 each value with its sources and history. Answer questions about their records from what is recorded,
 not from memory.
 
@@ -45,7 +45,7 @@ not from memory.
 
 ## Terms, tools and rules
 
-These are the same as the saveslot server's instructions.
+These are the same as the SaveSlot server's instructions.
 
 <!-- generated from the rules' source in the contract package: do not edit by hand -->
 
@@ -53,7 +53,7 @@ Terms: slot, tables of one domain (`slot.table`); derived table, computed, read-
 
 Tools: which tables → slot_list, slot_describe; rows, or the row to change → record_read; joins, time windows → record_sql; how a value came, by whom → history_show; as recorded back then → history_as_of; changes over a period → history_changes; their words, files → source_find, source_get; what waits for the user → pending_list, pending_show.
 
-R1. Where others can read your replies (group chat, channel, meeting, shared document or screen), use saveslot only when the user asks there, and give only what they asked; do not look up their records for others, bring them up, or record what they mention in passing.
+R1. Where others can read your replies (group chat, channel, meeting, shared document or screen), use SaveSlot only when the user asks there, and give only what they asked; do not look up their records for others, bring them up, or record what they mention in passing.
 
 R2. Record unasked what the user says or does that bears on one of their slots (a fact, decision, progress, a recorded mistake): having the slot means they want it kept. Evidence: their own words; if they also ask something, record and answer. Not what they only ask or suppose; if no table fits, add one and record there. If what decides the record is missing or contradicts itself, ask first (differing from the record is no contradiction). A device's readings: one summary per activity or day. End the reply with what you recorded, so they can change or undo it. Where others can read, R1 applies; R3, R5, R8 still ask first.
 

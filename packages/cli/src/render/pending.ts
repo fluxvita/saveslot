@@ -74,7 +74,7 @@ export function deletionStateLine(st: unknown): Line {
   const due = x["due"] !== undefined ? t` · next state due ${time(String(x["due"]))}` : [];
   const overdue = x["overdue"] === true ? t` · overdue` : [];
   const deferred = x["deferred_to_next_start"] === true ? t` · at the next start` : [];
-  const managed = x["managed"] === false ? t` · not managed by saveslot` : [];
+  const managed = x["managed"] === false ? t` · not managed by SaveSlot` : [];
   const missing = arr(x["missing"]);
   const lacks =
     missing.length > 0
@@ -281,7 +281,7 @@ export function pendingDetail(r: PendingDetailResult, now: Date): Line[] {
     const seconds = obj(x["impact"])["estimated_seconds"];
     if (typeof seconds === "number")
       out.push(
-        t`  confirming pauses saveslot for about ${num(seconds)} s while the tables are rebuilt (estimated on the data when the draft was submitted)`,
+        t`  confirming pauses SaveSlot for about ${num(seconds)} s while the tables are rebuilt (estimated on the data when the draft was submitted)`,
       );
     // A failed build: the first value that does not convert, as of now (04-contract-types
     // `MigrationStatus`), never the value.

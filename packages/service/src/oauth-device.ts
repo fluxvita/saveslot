@@ -85,7 +85,7 @@ export async function startDeviceAuthorization(
   const resource = singleParam(form, "resource");
   if (clientId === undefined) throw new TokenError("invalid_request", "client_id is required");
   if (clientId !== CLI_CLIENT_ID) {
-    throw new TokenError("invalid_client", "only the saveslot CLI signs in with a device code");
+    throw new TokenError("invalid_client", "only the SaveSlot CLI signs in with a device code");
   }
   if (resource !== undefined && audienceOf(resource, deps.external) === undefined) {
     throw new TokenError("invalid_target", "the resource is not this server's");
@@ -171,7 +171,7 @@ export async function redeemDeviceCode(
     throw new TokenError("invalid_request", "device_code and client_id are required");
   }
   if (clientId !== CLI_CLIENT_ID) {
-    throw new TokenError("invalid_client", "only the saveslot CLI signs in with a device code");
+    throw new TokenError("invalid_client", "only the SaveSlot CLI signs in with a device code");
   }
   const hash = tokenHash(deviceCode);
   const poll = await deps.store.pollDeviceCode(hash, now, DEVICE_INTERVAL_SECONDS);

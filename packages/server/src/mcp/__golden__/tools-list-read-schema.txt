@@ -414,7 +414,7 @@
         },
         "from": {
           "type": "string",
-          "description": "Recorded from (included): when saveslot got it, not a date it mentions."
+          "description": "Recorded from (included): when SaveSlot got it, not a date it mentions."
         },
         "to": {
           "type": "string",
@@ -715,7 +715,7 @@
   {
     "name": "skill_read",
     "title": "See saveslot's guides to starting a new kind of record",
-    "description": "Lists saveslot's guides to keeping a kind of record, or reads one.\nUse for: the user wants to keep something no slot fits, before slot_create. Not for: their slots → slot_list.\nEffect: Read-only.\nReturns: each guide's id and when it fits; with id, the guide.",
+    "description": "Lists SaveSlot's guides to keeping a kind of record, or reads one.\nUse for: the user wants to keep something no slot fits, before slot_create. Not for: their slots → slot_list.\nEffect: Read-only.\nReturns: each guide's id and when it fits; with id, the guide.",
     "inputSchema": {
       "type": "object",
       "properties": {

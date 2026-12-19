@@ -1,4 +1,4 @@
-# saveslot · Data-layer mechanisms · 04 Writes and reads
+# SaveSlot · Data-layer mechanisms · 04 Writes and reads
 
 English · [简体中文](../../zh-CN/spec/03-data-model/04-write-and-read.md)
 
@@ -6,7 +6,7 @@ English · [简体中文](../../zh-CN/spec/03-data-model/04-write-and-read.md)
 
 ## Writes: division of labor and requests
 
-**The agent is responsible for "understanding"; saveslot is responsible for "gatekeeping".** The agent turns the user's words into a structured write request; saveslot does not understand semantics and only does deterministic checking, recording and execution.
+**The agent is responsible for "understanding"; SaveSlot is responsible for "gatekeeping".** The agent turns the user's words into a structured write request; SaveSlot does not understand semantics and only does deterministic checking, recording and execution.
 
 ### The write request
 
@@ -34,7 +34,7 @@ ops:                                 # one write may contain several ops, in the
 | Task identifier | Optionally passed by the caller |
 | slot | Derived from the table |
 
-- **Four intents**: insert / update / correct / revoke (revoke a row, keeping its history). **A correction must be marked explicitly**; on a state table, whether an update is "changing from now on" or a retroactive edit is decided automatically by saveslot from the valid-from point (see "Time · The effect of a change on earlier reads"). Privacy deletion is not a write intent; it is a separate operation (see "Deletion").
+- **Four intents**: insert / update / correct / revoke (revoke a row, keeping its history). **A correction must be marked explicitly**; on a state table, whether an update is "changing from now on" or a retroactive edit is decided automatically by SaveSlot from the valid-from point (see "Time · The effect of a change on earlier reads"). Privacy deletion is not a write intent; it is a separate operation (see "Deletion").
   An event table has no valid-from point: an "update" on it supplements or modifies information and does not trigger the query of affected reads; a value that was recorded wrong in the first place must use "correct".
 - **The version mark should be passed back** (update, correct, revoke). When it is not passed there is a fallback, and only if there is no fallback either is `read_first` reported:
   - Use the version of that row most recently **read row by row** by **this connection** in read_log (if a task identifier was passed, only the same task counts), and the receipt states that it was obtained by fallback; if it was never read, reject (`read_first`) with the hint "read the row first". The new version of MCP is a stateless protocol, so the fallback relies on the read record in the data, not on a protocol session.
@@ -106,7 +106,7 @@ In order of appending:
   | `candidate` | A conflict candidate | Not applied; used by `timeline`, items and deletion replay |
   | `awaiting` | High-impact, awaiting confirmation | Same as above |
 
-- **A no-op field is not a contribution** (the same value as the version seen, and no evidence pointed to): it is not in the base write event, **its value is left nowhere in the log**, and the logical write head lists only its field ID. Its result in the receipt is `noop`. The reason the value is not kept: this value was read back by the caller from saveslot and carried unchanged, and its source is an earlier contribution; keeping a copy would add one more place that cannot be erased when that contribution is privacy-deleted.
+- **A no-op field is not a contribution** (the same value as the version seen, and no evidence pointed to): it is not in the base write event, **its value is left nowhere in the log**, and the logical write head lists only its field ID. Its result in the receipt is `noop`. The reason the value is not kept: this value was read back by the caller from SaveSlot and carried unchanged, and its source is an earlier contribution; keeping a copy would add one more place that cannot be erased when that contribution is privacy-deleted.
 - **A write that has not taken effect is still recorded as a base write event.** The later adoption or confirmation is a new write triggered by `resolve` and belongs to that resolve operation (the head event is the resolve event, and the operation number is its `seq`); the value source is a reference to the original candidate / proposal contribution.
 - **The resolution result is the one most recently given**: the interval of a contribution and the first-creation mark of a write are mechanical judgements, and the replay of a privacy deletion may change them; the new result is recorded in that deletion event (see "Deletion · How the result lands in the log").
 - **A request whose fields are all no-ops**: the source data is stored as usual, and the logical write head is recorded (with the request key and the list of IDs of the no-op fields; a resend is replayed by idempotency); no base write event is recorded; `ver` is unchanged; the receipt is `saved`, with `noop` for each field. Evidence is an asset and is not dropped just because no value changed. It is different when `undo` is skipped entirely: the base write event is recorded as usual, containing only the revert record and no written-back item, and `ver` is unchanged (see "Reverting"). The restating and clearing of premises also have no base write; the event composition is the same, with the declarations added in the head event.
@@ -310,7 +310,7 @@ Case by case (for one field, 600 handed in at the last sync):
 |---|---|---|---|
 | 600 | 600 | No-op | The source did not change. The most common case, and it produces no base write event |
 | 600 | 650 | Takes effect | The source changed and nobody touched it locally |
-| 500 (the user changed it in saveslot) | 600 | No-op | The source did not change. **The user's change is not overwritten by every sync** |
+| 500 (the user changed it in SaveSlot) | 600 | No-op | The source did not change. **The user's change is not overwritten by every sync** |
 | 500 (the user changed it) | 600, with evidence pointed to by `evidence_by_field` | No-op | Same as above: it is the same as the baseline value, and pointing to evidence does not propose it again |
 | 600 | 600, with evidence pointed to | Corroboration | The source did not change and nothing changed locally: the evidence handed in this time is added as a provenance |
 | 500 (the user changed it) | 650 | Candidate | The source changed and it was also changed locally: not overwritten, recorded as a candidate, and a conflict item is generated |
@@ -367,7 +367,7 @@ The user says "this one is wrong, delete it", and the agent revokes the row; at 
 
 ### Division of labor
 
-| Step | Agent | saveslot |
+| Step | Agent | SaveSlot |
 |---|---|---|
 | Judging whether to write | ✓ Judges from the conversation and the SKILL | Cannot control it; can only guide through tool descriptions and hooks |
 | Finding the row to change | ✓ Queries first, then writes | Provides the query interface |
@@ -385,7 +385,7 @@ The user says "this one is wrong, delete it", and the agent revokes the row; at 
 
 - Evidence was passed: the evidence is stored as source data.
 - **No evidence was passed** (for example a script calling the API directly): the request itself is stored as source data (type "API call", **one for each op that left something in the events**, containing only that op, so that deletion by row can cut it apart by row; a restate or a clear of a premise leaves a declaration in the events and counts too), and the declared level is lowered automatically to "agent inferred".
-  Evidence is therefore "mandatory", but saveslot provides the fallback, so it never blocks the writer.
+  Evidence is therefore "mandatory", but SaveSlot provides the fallback, so it never blocks the writer.
 - **An op that did not enter the events stores nothing**: when an op by external key was unchanged or skipped, no source data is stored for it, because source data is the source of a contribution, and with no contribution there is nothing that needs it. A request in which all ops are of these two kinds produces no event and therefore no source data. Evidence the caller passed explicitly is not stored either, and the receipt states so as it is. It has no base write, and this invariant still holds. When the request did produce events, evidence the caller passed explicitly is stored as usual (evidence is an asset), and when no op that entered the events references it, the receipt gives `evidence_unreferenced` as usual.
 - **A write triggered by resolving an item** (revoking a flagged row, adopting a candidate, returning to before the conflict, supplying a value in a difference list) also needs source data: the evidence attached to `resolve` is used (for example the user's sentence "the later one is a duplicate");
   when none is attached, the resolve request itself (including `note`) is stored as "API call" source data. **When the resolve request carries a `note`, the request itself is stored as one "API call" source data, whether or not it triggers a write and whether or not it carries other evidence**, and the resolve event references it as its operation source: the `note` can therefore be cleared by an ordinary privacy deletion, and the `note` echoed in the item details is also taken from here. In most cases these are only the **operation source**: the value source of an adopted candidate is the source of the candidate's write; only for a value carried by `set` in a difference list is the evidence of this resolve the source (see "Deletion · Provenance").
@@ -401,7 +401,7 @@ Hence "every piece of base data can be traced to source data" is guaranteed by e
 | Field | Given by | Values |
 |---|---|---|
 | Declared level | The Agent at write time (per evidence segment) | User stated / agent inferred / external authority (not open in the first version) |
-| Literal match | Judged by saveslot at write time | For each evidence segment and one field: hit / miss / not applicable. The level of a field is computed from them (see below) |
+| Literal match | Judged by SaveSlot at write time | For each evidence segment and one field: hit / miss / not applicable. The level of a field is computed from them (see below) |
 
 **A literal match checks that "the value appears in the original text of the evidence", not that "the evidence asserts this value".** It is the only check path that does not use a model: otherwise, for a user who has not configured an API Key, the declared level would never have support and "user stated first" would never take effect. "The value is inconsistent with the evidence" can only be concluded by a model check and does not appear in the first version; a later background model check will produce a separate "check result" event and will not change the original event.
 
@@ -423,7 +423,7 @@ Hence "every piece of base data can be traced to source data" is guaranteed by e
 - **The level of a field is not stored, it is computed**: among the value sources the field still has, the highest declared level of the segments that hit is taken; if no segment hit, it is "miss". The results are recorded per segment so that they can still be recomputed after a deletion.
 - **It takes effect in one place only: conflict adjudication** ("Conflict handling · System ruling", later). The first version judges and records as usual but takes no part in any judgement, because this information cannot be filled in afterwards.
 - An evidence segment may carry an optional stated time `stated_at` (when the user said it; unknown if not given), stored with the evidence and deleted with the evidence, and likewise only recorded, not used.
-- This is to make the result of adjudication reviewable and replayable, not distrust of the Agent: saveslot trusts the Agent's input by default (the positioning document, "The data layer") and does not judge whether the content is true; what a literal match compares is also only the evidence text the Agent itself submitted.
+- This is to make the result of adjudication reviewable and replayable, not distrust of the Agent: SaveSlot trusts the Agent's input by default (the positioning document, "The data layer") and does not judge whether the content is true; what a literal match compares is also only the evidence text the Agent itself submitted.
 - A high-impact operation needs confirmation anyway, regardless of whether the level is accurate.
 - **"External authority" is granted by the credential, not self-reported by the writer.** Not open in the first version: declaring it always reports `not_in_this_version`. When it is opened later: whether a level can be declared is decided by the permission granted to the connection; the grant can only be made by a user session at issue time, the writer cannot self-report it, and another connection cannot transfer it; if it was not granted and the level was declared, the whole request is rejected and is not silently downgraded to "agent inferred" (a downgrade would let the writer believe its value carries the authority level); the grant is recorded in the principal registration event, in the same place as the scope and the slot range, and the level is still recorded per evidence segment in the source data, so "whether the level of this source data was declared by an entitled principal" can be checked from the log alone. The form of the grant, whether it can be granted per slot, and other details are decided together with the system ruling.
 
@@ -491,8 +491,8 @@ The caller gives only "undo write number n". The kernel takes that write's contr
 
 ## Reads: supplying data
 
-**The value of saveslot is fast, accurate data supply; understanding the user's intent and breaking the intent into queries is the Agent's job.** saveslot does not guess intent,
-and does not assume it is the center of the Agent: it is only one of the many MCP servers / plugins the Agent uses. On the read side saveslot does three things well:
+**The value of SaveSlot is fast, accurate data supply; understanding the user's intent and breaking the intent into queries is the Agent's job.** SaveSlot does not guess intent,
+and does not assume it is the center of the Agent: it is only one of the many MCP servers / plugins the Agent uses. On the read side SaveSlot does three things well:
 lets the Agent **see clearly** what data there is, **find** the result it wants, and **get it fast**.
 
 ### Visible: the catalog must be detailed enough
@@ -511,13 +511,13 @@ Beyond the tables, fields, types, descriptions and derivation rules the "Catalog
 - **Read-only restricted SQL**: complex joins, aggregation, time windows. **It shares the same restricted SQL engine with derivation rules**: a function allowlist (see "Restricted SQL", [`11-restricted-sql.md`](11-restricted-sql.md)),
   reading only that user's own data (row-level isolation), and limits on execution time and result row count. The safety measures are done once.
   One `sql` may reference tables of several slots in the visible range: it is read-only and involves no version ownership or atomicity, and the result gives the schema version per slot. Derivation rules and `ref` fields still do not cross slots.
-  - **The main line of defense is at the saveslot layer**: libpg_query (PostgreSQL's own parser) parses it into a syntax tree, and statements, nodes and functions are validated against allowlists,
+  - **The main line of defense is at the SaveSlot layer**: libpg_query (PostgreSQL's own parser) parses it into a syntax tree, and statements, nodes and functions are validated against allowlists,
     explicitly forbidding `SET` / `RESET` / `set_config()` / `COPY` / `DO` and all DDL / DML; table names are rewritten to point at the physical tables of that user at the current version; a single statement.
   - **The second line of defense** (native PostgreSQL): a read-only transaction, a `statement_timeout` per call, `search_path` fixed to contain only `pg_catalog`. There is no separate read-only role (architecture §7).
   - **On PGlite**: the role can be escaped with `SET ROLE` and `statement_timeout` does not take effect (measured), so it relies only on the syntax-tree allowlist;
     queries and writes are queued in that dedicated DB Worker, and a timeout can only terminate the whole Worker (the cost is in architecture §7), so the main line of defense is admission estimation beforehand and rejection at compile time.
   - The result is wrapped in an untrusted-data boundary, to guard against prompt injection.
-- Two things unique to saveslot:
+- Two things unique to SaveSlot:
   - **Reading as of an instant**: valid time (`valid_at` / `valid_during`) is available to all queries; recorded time (`as_of`) only in audit and restore interfaces (see "Time · Queries").
   - **History expanded on demand**: tracing back along the revision history to the original text of the source data (borrowing from chain recall), not expanded by default.
 
@@ -527,7 +527,7 @@ Beyond the tables, fields, types, descriptions and derivation rules the "Catalog
 - There is a limit on the count and paging is supported; when the result is large it returns "there is more" (borrowing from Super-agent's Inline & Spill: small results are given directly, large ones give a handle that can be expanded).
 - Conflict, awaiting confirmation and correction flags come out with the result: this is part of data correctness and belongs to the infrastructure.
 - **Dispute flags carry the item, the fields and the interval**: `disputed` states which item it is, which fields of the conflict unit are involved, and on a state table which interval (when the target is "existence" the fields are all of them); `awaiting` likewise carries fields and intervals. A row can have several items. The criterion: if the value read does not change with "which candidate is adopted", it should not be flagged; a reader that only reads `date` should not be asked to stop and ask the user because of a dispute on `distance`.
-- **Derived values also bring out the flags on their inputs**: the flags are put on base rows and derived rows have none of their own; when a derived value is read, saveslot aggregates the flags of the base rows by the partition read set of that derived row,
+- **Derived values also bring out the flags on their inputs**: the flags are put on base rows and derived rows have none of their own; when a derived value is read, SaveSlot aggregates the flags of the base rows by the partition read set of that derived row,
   and writes "1 row among the inputs of this value is flagged / disputed" (the same logic as the aggregate flag of `sql`), counting only disputes on the fields the rule depends on. Otherwise an Agent reading the weekly mileage could not see that one of the runs is a suspected duplicate.
 - **Logical table = the rows of the current version that are not revoked**: the same for simple queries, restricted SQL and derivation rules; to query revoked rows, ask explicitly (`include_revoked` of `query`, `history`).
 - **A changed premise is brought out**: when a premise used by the current value of a row has changed later, the row carries `premise_changed`, stating which premise, which field, in which operation it changed and why (computed at read time, see "The premises of a write"). It is a state of the row and any reader can see it; the value has not moved, and whether it still holds is for the reader to judge.
@@ -593,25 +593,25 @@ Each call carries a visible scope, given by the service layer according to the c
   - A request whose range was fixed at authentication and is being processed finishes with the old range, so after a range change the log may still hold events in which this connection wrote into a slot that was taken out; replay and verification do not check the writer against the range.
 
 - **A table a switch dropped is judged by its table ID, and the drop does not change who sees it**: a range at the slot level sees it with the slot; a range that lists tables sees it when it lists that ID. Table IDs are not reused once dropped (["Schema version evolution (part one)"](07-schema-evolution.md)), so after the drop the ID still names the same table; a range given after the drop cannot list it (the catalog no longer has it), so it does not see it. Reads that reach a dropped table, such as reading as of a moment or the details of a closed item (["Time"](05-time.md) "The return contract"), all follow this rule. `schema_change` items and drafts still follow the table above, by the slot's current tables.
-- **A derived table is visible if and only if all the tables and fields it depends on are visible.** saveslot has the complete derivation dependencies and can enforce this. Derivation rules do not cross slots, so at the slot level a derived table and its base tables go in and out together.
+- **A derived table is visible if and only if all the tables and fields it depends on are visible.** SaveSlot has the complete derivation dependencies and can enforce this. Derivation rules do not cross slots, so at the slot level a derived table and its base tables go in and out together.
 - **The scope does not change judgement**: conflict, same value, high-impact and suspected duplicate look only at the data in the same slot, and writers inside and outside the scope get the same judgement result.
 - **Hints are computed only by the visible scope**: among the various hints in receipts and read results, a slot outside the scope appears in none. The writers that appear in history (connection names) are shown as usual, and they do not belong to any slot.
 - The kernel of the first version implements the allowlist at two levels, slot and table; the service layer passes only down to the slot level according to the credential. Table-level, field-level and row-level data permissions are later.
 
 ### What it does not do
 
-- **saveslot does not pick "the data relevant to the task"**: intent analysis and query decomposition belong to the Agent.
+- **SaveSlot does not pick "the data relevant to the task"**: intent analysis and query decomposition belong to the Agent.
 - **There are no read rules in the schema**: a catalog that is detailed enough is sufficient, and what to read is decided by the Agent.
-- **No overview at the start of a session is assumed**: a host plugin may do it selectively, and the design of saveslot does not depend on it.
+- **No overview at the start of a session is assumed**: a host plugin may do it selectively, and the design of SaveSlot does not depend on it.
 
 ### Source data: listing and search
 
 - The first version provides listing source data by time, slot and type, and a simple full-text search (to satisfy "how did I say it last time"); vector retrieval comes later.
 - The full-text index is derived data: on deletion the corresponding entries are cleared at the same time (see the plaintext residue list in "Deletion").
 
-### Change notification: saveslot provides the capability, the product decides how to use it
+### Change notification: SaveSlot provides the capability, the product decides how to use it
 
-The read_log records "who read which version at what time", so saveslot can compute "what has changed since the last read" (for example "last time W45 was read it was 22,
+The read_log records "who read which version at what time", so SaveSlot can compute "what has changed since the last read" (for example "last time W45 was read it was 22,
 now it is 12, because the record of 11-03 was corrected to 5 km"), and provides it as an optional query item. When to notify, whom to notify and in what form
 are features of the product layer.
 

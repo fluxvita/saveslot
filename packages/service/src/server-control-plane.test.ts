@@ -755,7 +755,7 @@ describe("the anchor store's writes are the control database's own", () => {
       );
       expect(e).toMatchObject({ name: "AnchorStoreError", code: "too_new" });
       expect((e as Error).message).toBe(
-        `control anchor store: a tenant's anchor: deletions[0]: ${what}: written by a newer saveslot`,
+        `control anchor store: a tenant's anchor: deletions[0]: ${what}: written by a newer SaveSlot`,
       );
       await expect(cp.anchors.advanceHighWater(TENANT, 9)).rejects.toMatchObject({
         code: "too_new",

@@ -10,10 +10,10 @@ In the earlier chapters, which fields `expenses` has and how `monthly_total` is 
 
 **A schema is the data definition of a slot: which tables there are, the type and unit of each field, which fields are required, and by what rule each derived table is computed.** It is a JSON document.
 
-saveslot has no built-in domain. What bookkeeping, health or project tracking looks like is described by the schema. A schema has three sources:
+SaveSlot has no built-in domain. What bookkeeping, health or project tracking looks like is described by the schema. A schema has three sources:
 
 - **The user's own**: drafted by the user's agent. Each person can have their own data shapes.
-- **Official**: curated schemas published by saveslot, which are also a public convention: a dashboard that reads budgets or a tool that computes nutrition intake can recognize that "this slot conforms to it" and read the data by its definition (section 8).
+- **Official**: curated schemas published by SaveSlot, which are also a public convention: a dashboard that reads budgets or a tool that computes nutrition intake can recognize that "this slot conforms to it" and read the data by its definition (section 8).
 - **Community**: published together with usage instructions for agents (in the agent ecosystem such instructions are called a SKILL: a piece of text plus optional scripts, loaded by the agent's host). The schema defines what the data looks like; the usage instructions tell the agent when to write and how to use it.
 
 > The few templates bundled with the command-line tool (running, budget, daily spending) are **not official schemas**. They are ordinary user schemas: when a slot is created, one is copied over, and once the slot exists it has no relation to the template; upgrading the command-line tool and changing its templates does not affect slots already created. The first version only reserves a place for official schemas and does not implement them (section 8).
@@ -59,16 +59,16 @@ A few points to notice when reading this document:
 - **`time`** declares the table's time type (chapter 7).
 - **Every table and every field has a required description.** It is written for the agent: the agent relies on these descriptions to understand the data.
 - **`duplicate_keys`** is the criterion for a suspected duplicate: same day, same category, same amount. A hit only flags the row; it does not reject the write.
-- **A derived table has only a rule and a description for each field.** The type and unit of each field are inferred by saveslot from the rule.
+- **A derived table has only a rule and a description for each field.** The type and unit of each field are inferred by SaveSlot from the rule.
 - **`time_dependency`** states how the rule relates to time, which decides whether the result can be computed in advance and stored. It has three values: `none`, the result does not depend on time; `bucketed`, the result is bucketed by valid time (here by month), each bucket is computed and stored, and recomputed only when the base data changes; `now`, the result depends on "today" (for example "budget left this month") and changes as the day passes, so it is computed on every read (chapter 7, section 14).
-- **`days_recorded`, `first_date` and `last_date` are coverage columns.** Does "89 yuan spent in November" mean the whole month was recorded, or only three days? saveslot does not judge: which days "should" have records is domain knowledge. The coverage columns lay the facts out and let the reading side judge (section 7).
+- **`days_recorded`, `first_date` and `last_date` are coverage columns.** Does "89 yuan spent in November" mean the whole month was recorded, or only three days? SaveSlot does not judge: which days "should" have records is domain knowledge. The coverage columns lay the facts out and let the reading side judge (section 7).
 
 The slot itself can also carry one sentence of description, which this document does not write: add `"description": "Household spending and budgets; not investments"` next to `slot` and `timezone`. It is not required, but when the user has two slots that could both record spending (say `ledger` and `household`), an agent cannot tell from the names alone which one to write to; this sentence tells it what each slot records and what it does not. It appears after the slot's time zone in `slot_list`'s list; changing it, like changing a table's description, takes effect at once by default.
 
 Tables and fields can also carry two things not used in this document:
 
 - **`aliases`**: other names the user has for this table or field; see the "Aliases" subsection below.
-- **`external_key`**: used only on event tables and timeless tables. It declares which fields are the record's identifier in the source system (for example `["origin", "external_id"]`). A program that syncs data on a schedule from a wristband or a bookkeeping app (a connector) writes by it: if the record already exists, saveslot decides from the value handed over last time whether to update it; if not, it adds it, and repeated syncs create no duplicates (chapter 5, section 3, "Syncing by external key: writing without having read").
+- **`external_key`**: used only on event tables and timeless tables. It declares which fields are the record's identifier in the source system (for example `["origin", "external_id"]`). A program that syncs data on a schedule from a wristband or a bookkeeping app (a connector) writes by it: if the record already exists, SaveSlot decides from the value handed over last time whether to update it; if not, it adds it, and repeated syncs create no duplicates (chapter 5, section 3, "Syncing by external key: writing without having read").
 
 ### Field types, units and precision
 
@@ -77,7 +77,7 @@ The field types are: text, integer, decimal, boolean, enum, date, timestamp with
 **`quantity` is a number with a unit.** The written value carries its own unit, and units of the same kind are converted automatically to the unit the field declares. Units come from a **fixed vocabulary**: length, mass, duration, volume, energy and so on, each unit having a code (`km`, `kg`, `min`) and a conversion factor. `ug` (microgram) and `floz` (US fluid ounce), which records such as nutrition and medication need, are also in it.
 
 - **Units outside the vocabulary are not accepted.** If a draft uses one, compilation rejects it and offers candidates of the same kind. For a quantity that truly has no suitable unit, use a plain decimal field and state the unit in the description.
-- **Only units whose meaning is the same everywhere are accepted.** Every row of the vocabulary is a promise that "saveslot guarantees the conversion is correct". So cups and tablespoons are not accepted (a cup is anywhere from 200 to 250 milliliters depending on the place), imperial fluid ounces are not accepted (they differ from US ones by 4%), and the international unit IU is not accepted (the conversion differs for each substance). Such quantities are written as `mL` or as a plain decimal, and the user's own words ("two cups") stay in the evidence.
+- **Only units whose meaning is the same everywhere are accepted.** Every row of the vocabulary is a promise that "SaveSlot guarantees the conversion is correct". So cups and tablespoons are not accepted (a cup is anywhere from 200 to 250 milliliters depending on the place), imperial fluid ounces are not accepted (they differ from US ones by 4%), and the international unit IU is not accepted (the conversion differs for each substance). Such quantities are written as `mL` or as a plain decimal, and the user's own words ("two cups") stay in the evidence.
 - **Currency is a special case**: each currency is a kind of its own, and they are not converted into each other, because an exchange rate is not a fixed factor. Writing US dollars to a CNY field is rejected. To convert, write the exchange rate in as base data and compute with it in a derivation rule.
 - **Months and years are not units**: they are not of fixed length.
 
@@ -85,7 +85,7 @@ The field types are: text, integer, decimal, boolean, enum, date, timestamp with
 
 ### Naming rules
 
-Slot names, table names and field names use only letters, digits and underscores, start with a letter, and are at most 63 characters long. This way they can be written directly as identifiers in read-only SQL. Names are case-insensitive: a slot cannot have both `Runs` and `runs`, and SQL accepts either spelling. A few names are reserved by saveslot itself: they cannot start with an underscore; a field cannot be named `valid`, `valid_from` or `valid_to` (the parameter names that denote the valid interval in writes and queries), nor `row_id` or `entity_id` (the ID columns of rows and entities in SQL). Descriptions and aliases are not subject to this restriction and may be written in Chinese.
+Slot names, table names and field names use only letters, digits and underscores, start with a letter, and are at most 63 characters long. This way they can be written directly as identifiers in read-only SQL. Names are case-insensitive: a slot cannot have both `Runs` and `runs`, and SQL accepts either spelling. A few names are reserved by SaveSlot itself: they cannot start with an underscore; a field cannot be named `valid`, `valid_from` or `valid_to` (the parameter names that denote the valid interval in writes and queries), nor `row_id` or `entity_id` (the ID columns of rows and entities in SQL). Descriptions and aliases are not subject to this restriction and may be written in Chinese.
 
 ### Aliases
 
@@ -117,14 +117,14 @@ Specification: the value ranges of the types, the unit vocabulary and the defaul
 
 ## 2. Submitting a schema
 
-The agent calls `schema_draft` to submit the document. saveslot **compiles** it:
+The agent calls `schema_draft` to submit the document. SaveSlot **compiles** it:
 
 - parses the document and checks the types and constraints;
 - parses the SQL of the derivation rules and checks it against the allowlist (the specification, "Restricted SQL": which statements, functions and operators are accepted is listed in tables, and anything not in the tables is rejected), trial-runs it on the existing data, infers the columns and types of the derived table, and works out which tables and fields it depends on;
 - assigns IDs to tables, fields and rules and fills them back into the document;
 - compares with the current version, decides which kind each change belongs to, and gives an impact preview.
 
-If compilation fails it reports an error, points to the location, and produces no event. For example, a rule uses `NOW()`, or the rule above omits `::timestamp`: without it PostgreSQL picks the function that takes a time zone, and the result varies with the session time zone, so saveslot rejects it as a "function with an uncertain result" and gives the fix.
+If compilation fails it reports an error, points to the location, and produces no event. For example, a rule uses `NOW()`, or the rule above omits `::timestamp`: without it PostgreSQL picks the function that takes a time zone, and the result varies with the session time zone, so SaveSlot rejects it as a "function with an uncertain result" and gives the fix.
 
 When compilation passes there are two outcomes:
 
@@ -135,7 +135,7 @@ When compilation passes there are two outcomes:
 
 ### Which changes take effect automatically
 
-This is decided by the slot's policy. When a slot is created, saveslot writes a default policy, in which eight kinds of change take effect without confirmation:
+This is decided by the slot's policy. When a slot is created, SaveSlot writes a default policy, in which eight kinds of change take effect without confirmation:
 
 | Change that takes effect automatically | Why it is safe |
 |---|---|
@@ -148,7 +148,7 @@ This is decided by the slot's policy. When a slot is created, saveslot writes a 
 | Changing the criterion for suspected duplicates | Affects only rows added afterwards |
 | Changing the structure of a table that has never been written and that nobody else is using | There is no value to lose and no value to convert (section 4, "When the table has never been written") |
 
-What they have in common: they do not change existing values, do not make writes that carry an old version fail, and do not make existing reads see something different. **If even one item in a draft is not in this list, the whole draft goes to awaiting confirmation.** Besides, a change that rebuilds the physical table of a table that has been written to (adding or dropping a field, changing a unit or a precision, tightening a constraint) goes to awaiting confirmation whatever its kind: once it is confirmed, saveslot builds the new table and switches to it, the tenant's reads and writes wait meanwhile, and the preview gives the estimated time beforehand.
+What they have in common: they do not change existing values, do not make writes that carry an old version fail, and do not make existing reads see something different. **If even one item in a draft is not in this list, the whole draft goes to awaiting confirmation.** Besides, a change that rebuilds the physical table of a table that has been written to (adding or dropping a field, changing a unit or a precision, tightening a constraint) goes to awaiting confirmation whatever its kind: once it is confirmed, SaveSlot builds the new table and switches to it, the tenant's reads and writes wait meanwhile, and the preview gives the estimated time beforehand.
 
 > The user can change a slot's list: `saveslot policy set <slot> --deny add_optional_field` (takes a kind out), `--allow` (puts one in); it shows the change and asks first. Only the user can change it, not an agent: changing the list lets every later draft through at once. A change only affects drafts submitted after it; a draft already awaiting confirmation keeps waiting, and submitting it again judges it by the new list. The policy is written in the log and does not change with the kernel: if a later default policy adds kinds, it applies only to slots created afterwards.
 >
@@ -162,11 +162,11 @@ The draft carries `base_version`: the version it was drafted from. If it does no
 
 ### Names and IDs
 
-The agent writes with names; saveslot assigns IDs. **Fields are identified by ID, and the name is only a label.** An ID that has been deleted is not reused.
+The agent writes with names; SaveSlot assigns IDs. **Fields are identified by ID, and the name is only a label.** An ID that has been deleted is not reused.
 
-This raises a question: when a field is missing from the submitted document, was it renamed or deleted? saveslot does not guess; the rules are deterministic:
+This raises a question: when a field is missing from the submitted document, was it renamed or deleted? SaveSlot does not guess; the rules are deterministic:
 
-| Field in the submission | How saveslot handles it |
+| Field in the submission | How SaveSlot handles it |
 |---|---|
 | Carries an ID | Matched by ID. If the name differs, it is a rename |
 | No ID, and the name equals an existing field | The same field |
@@ -191,7 +191,7 @@ Two accompanying rules follow:
 
 **A read result explains itself.** Every value carries its unit, and the result carries the schema version. If an agent's memory still holds an old impression such as "the amount field is called `amount` and the note is free text", it can see from the result that this has changed.
 
-**A write with an old version number is rejected only when it writes to an incompatible field.** A write carries `sv`. If the fields it wants to write have changed incompatibly since that version (the type was changed, another kind of unit was substituted, or the field was deleted), it is rejected with a hint to read again. If the fields it wants to write have not changed, or have only been renamed, or other optional fields were added to the table, it is accepted as usual. Changing the unit within the same kind (kilometers to miles) is also not incompatible: the written value carries its own unit and saveslot converts it. Tightening a constraint does not count either: a write is always validated against the current definition, and a value that does not satisfy it gets a validation error. One exception is stricter: if a table that has never been written had its structure changed as a whole (section 4), any later request that writes this table with an old version number is rejected, with a hint to read again.
+**A write with an old version number is rejected only when it writes to an incompatible field.** A write carries `sv`. If the fields it wants to write have changed incompatibly since that version (the type was changed, another kind of unit was substituted, or the field was deleted), it is rejected with a hint to read again. If the fields it wants to write have not changed, or have only been renamed, or other optional fields were added to the table, it is accepted as usual. Changing the unit within the same kind (kilometers to miles) is also not incompatible: the written value carries its own unit and SaveSlot converts it. Tightening a constraint does not count either: a write is always validated against the current definition, and a value that does not satisfy it gets a validation error. One exception is stricter: if a table that has never been written had its structure changed as a whole (section 4), any later request that writes this table with an old version number is rejected, with a hint to read again.
 
 The reason for the second rule: versions are managed per slot. If versions were cut off by version number alone, changing any one table in the slot would make every agent's writes be rejected for a round. Judging by field affects only the writes that are really affected.
 
@@ -207,7 +207,7 @@ When a schema changes, the existing data has to follow. The cost has three tiers
 | Deterministic conversion | A deterministic function computes the new value from the old one | No | Yes |
 | Re-extraction | Go back to the original text of the source data and derive the new value again | Yes | No |
 
-Which kind applies is decided by saveslot and listed item by item in the compilation receipt. (Creating a new slot or adding a table has no "existing data", so it belongs to none of the three kinds and is listed separately in the receipt as "new".) When designing a schema, try to keep changes within the first two kinds. The specification has a complete table that lists, for every key of the schema document and every kind of change to it, which kind it belongs to, whether it takes effect automatically, whether a write with an old version is still accepted, and whether the first version supports it ([`../spec/03-data-model/07-schema-evolution.md`](../spec/03-data-model/07-schema-evolution.md), "Kinds of change and means of migration"). A few examples of each follow.
+Which kind applies is decided by SaveSlot and listed item by item in the compilation receipt. (Creating a new slot or adding a table has no "existing data", so it belongs to none of the three kinds and is listed separately in the receipt as "new".) When designing a schema, try to keep changes within the first two kinds. The specification has a complete table that lists, for every key of the schema document and every kind of change to it, which kind it belongs to, whether it takes effect automatically, whether a write with an old version is still accepted, and whether the first version supports it ([`../spec/03-data-model/07-schema-evolution.md`](../spec/03-data-model/07-schema-evolution.md), "Kinds of change and means of migration"). A few examples of each follow.
 
 > In this version some of this section cannot be used yet, and the draft reports `not_in_this_version`: changing the slot's time zone and changing an event table's time field are not provided yet on any table; changing a base table into a derived table works only on a table that has never been written; on a table a derivation rule reads, the time type, `entity_key` and `granularity` cannot be changed, and a field the rule reads cannot change its type, unit or precision; a new derived table cannot read a field that the same draft adds, or gives a new type, unit or precision, on a table that has been written: submit the draft adding the field first, then add the derived table.
 
@@ -233,19 +233,19 @@ Which kind applies is decided by saveslot and listed item by item in the compila
   "migrate": { "sql": "CASE category WHEN '餐饮' THEN 'food' WHEN '交通' THEN 'transport' ELSE 'other' END" } }
 ```
 
-The expression is restricted SQL with a deterministic result. saveslot compiles it, trial-runs it on the existing data, and puts the results and the failing samples into the preview.
+The expression is restricted SQL with a deterministic result. SaveSlot compiles it, trial-runs it on the existing data, and puts the results and the failing samples into the preview.
 
 > A migration expression can use only this field's own old value and constants; it cannot refer to other fields (the example above uses only `category`). It is evaluated only where there is a value: an optional field that was cleared, or never filled in, is still empty after the conversion and does not fall into the `ELSE` branch. The reason is in the next paragraph: a migration converts the old writes one by one, and a write remembers only the fields it changed. When the expression depends only on this field, each change an old write made to this field turns into exactly one change in the new version, and who wrote it, which sentence it came from and which period it covers are all carried over unchanged; depending on other fields cannot do this. To merge several fields into one new field, the first version uses a derived table, or has the agent read the values out and write them again.
 
-**The result of a conversion is not written into the log.** What the log records is the conversion rule itself (it is part of the compiled schema definition). When the log is replayed later, saveslot converts the old writes again by this rule. Because the rule is deterministic, the recomputed result is the same as before; to be able to notice "in case it is not", the event that switches to the new version records the row count and a checksum of each new table, and replay checks them. This is the same approach as for derived tables: what can be computed is not stored in the log, only a checksum for checking.
+**The result of a conversion is not written into the log.** What the log records is the conversion rule itself (it is part of the compiled schema definition). When the log is replayed later, SaveSlot converts the old writes again by this rule. Because the rule is deterministic, the recomputed result is the same as before; to be able to notice "in case it is not", the event that switches to the new version records the row count and a checksum of each new table, and replay checks them. This is the same approach as for derived tables: what can be computed is not stored in the log, only a checksum for checking.
 
-A change between units of the same kind (for example kilometers to miles) needs no expression; saveslot converts automatically. Changing the slot's time zone also belongs here: the dates themselves do not change, and what must be rebuilt are the derived tables that assign a timestamp to a day by time zone; it needs confirmation because the meaning of "today" and "which day" changes afterwards.
+A change between units of the same kind (for example kilometers to miles) needs no expression; SaveSlot converts automatically. Changing the slot's time zone also belongs here: the dates themselves do not change, and what must be rebuilt are the derived tables that assign a timestamp to a day by time zone; it needs confirmation because the meaning of "today" and "which day" changes afterwards.
 
 **Tightening a constraint** is also handled here: when an optional field becomes required, or a range is narrowed, some existing rows may not satisfy it. A field can be given a `backfill` stating how to fill those rows; if none is given and some rows do not satisfy the constraint, compilation fails and reports how many rows and what they look like. `backfill` can be an expression or a constant (the first version accepts only constants). An expression is computed only where a value already exists; places that had no value to begin with (when a required field is added, all old rows are like this; when an optional field becomes required, the rows never filled in are too) can only be filled with a constant, so both of these changes must always give a constant, even if the table has no row at all right now; a constant and an expression cannot both be given. A value filled in this way has its provenance recorded as "the backfill of schema version N": it is not anything anybody said, so it does not disappear when some sentence is deleted. And because it is not the user's content, privacy deletion does not count it when it judges "whether this row still exists": a row of which only the backfilled constant is left is still deleted as a whole row (chapter 8, section 4). Two more points: a backfill fills only rows that exist, and does not fill revoked rows or the blank left by a revocation (the "required" constraint governs rows that exist); the version produced by a backfill cannot be undone, and to change it you submit a new schema draft.
 
 ### Re-extraction
 
-**Example: split a field.** In `note` the user wrote "at the noodle place downstairs with Lao Wang", and now we want to split it into `payee` and `companions` (the people along). There is no deterministic function for this; the only way is to go back to the original words and understand them again. This is the only truly new migration method in saveslot, and also the most expensive one. Section 6 covers it separately.
+**Example: split a field.** In `note` the user wrote "at the noodle place downstairs with Lao Wang", and now we want to split it into `payee` and `companions` (the people along). There is no deterministic function for this; the only way is to go back to the original words and understand them again. This is the only truly new migration method in SaveSlot, and also the most expensive one. Section 6 covers it separately.
 
 > Re-extraction is not in the first version; it is the first increment after the first version, and the event format has left a place for it.
 >
@@ -269,7 +269,7 @@ The cost is that a table that has had a single piece of test data written can on
 
 ## 5. The migration process: a pause after the confirmation, an atomic switch
 
-After a change is confirmed, how does the data go from the old structure to the new? saveslot's way is: **build the new version and switch to it in one write transaction.** While that transaction runs, the tenant's writes queue until it ends, and reads of it in the same process queue behind it too (in local mode, every read); before the confirmation, the preview gives an estimate of how long the wait is. Later, when data grows too large to wait for, the build becomes a batched one in the background: it builds while catching up with new writes, switches at the end, and reads do not stop.
+After a change is confirmed, how does the data go from the old structure to the new? SaveSlot's way is: **build the new version and switch to it in one write transaction.** While that transaction runs, the tenant's writes queue until it ends, and reads of it in the same process queue behind it too (in local mode, every read); before the confirmation, the preview gives an estimate of how long the wait is. Later, when data grows too large to wait for, the build becomes a batched one in the background: it builds while catching up with new writes, switches at the end, and reads do not stop.
 
 ### The state machine
 
@@ -291,18 +291,18 @@ Every state change is a log event. The compiled definition is also recorded in t
 
 ### How it is done physically
 
-- **Every slot has a "current version pointer".** All reads and writes go through saveslot, which resolves the logical table name to the physical table the pointer points at.
+- **Every slot has a "current version pointer".** All reads and writes go through SaveSlot, which resolves the logical table name to the physical table the pointer points at.
 - **Whether a new table is needed depends on whether the physical shape changed.** A change that only renames or only changes descriptions leaves the table on disk looking the same, so no new table is built; only the catalog and the pointer change. Adding a field, deleting a field, or changing a type or unit changes the physical shape, so a new physical table carrying the new version number is built for that table. A table that has been built is never renamed; tables that did not change are reused across versions. Physical table names and column names are all IDs and are never exposed.
 - **The new version's tables are built by replaying the log into the new structure.** Each old write carries over only the fields it changed, and through the deterministic conversion becomes a new value. This incidentally verifies that "the log can rebuild the state". An individual's data volume is small, and taking this one path throughout is steadier than handling cases separately.
 - **The build and the switch are one write transaction**: create the new-version tables, replay the log, verify, change the pointer, and record a switch event. The whole transaction either commits or leaves nothing behind.
 
-What is used here is saveslot's own log, not a database's online schema-change tool. Those tools solve "both the old and the new version are writable at the same time" and "catching up with the database's log", and saveslot needs neither.
+What is used here is SaveSlot's own log, not a database's online schema-change tool. Those tools solve "both the old and the new version are writable at the same time" and "catching up with the database's log", and SaveSlot needs neither.
 
 ### Failure is safe
 
 Before the switch, the new version exists only inside the build's transaction. If it fails, the whole thing is thrown away, a failure event is recorded, and the old version is not affected at all; submit the draft again once the cause is fixed. On a passing error such as a lost connection or insufficient resources, the migration stays "migrating" and is tried again the next time the tenant is opened; after 3 times in all it is recorded as failed. After the switch, only forward migration is done, and there is no switching back.
 
-While waiting for confirmation and while migrating, the old version stays writable as usual, and a newly written value may make the conversion expression impossible to compute (for example, when converting text to a number, a "fifteen" written in words arrives). There is a handling for each of the two points: at confirmation, saveslot in the same transaction computes again over the new writes made since the trial run, and if any cannot be computed it rejects this confirmation, the item stays open, and you fix the expression and submit the draft again; while migrating, a write that carries an old version number is computed by the new version in its own transaction, and if it cannot be computed the write is rejected with a hint to read again by the new version and write again. A migration that has been confirmed should not be held up by a later write; a value that cannot fit in the new version anyway is better rejected on the spot than quietly dropped at the switch.
+While waiting for confirmation and while migrating, the old version stays writable as usual, and a newly written value may make the conversion expression impossible to compute (for example, when converting text to a number, a "fifteen" written in words arrives). There is a handling for each of the two points: at confirmation, SaveSlot in the same transaction computes again over the new writes made since the trial run, and if any cannot be computed it rejects this confirmation, the item stays open, and you fix the expression and submit the draft again; while migrating, a write that carries an old version number is computed by the new version in its own transaction, and if it cannot be computed the write is rejected with a hint to read again by the new version and write again. A migration that has been confirmed should not be held up by a later write; a value that cannot fit in the new version anyway is better rejected on the spot than quietly dropped at the switch.
 
 The new-version tables under construction are state of kind (c) described in chapter 3: they exist only inside the build's transaction, can be thrown away and rebuilt from the log. This is the one exception to "a table can be changed only by `apply`"; it formally becomes state computed from the log only at the switch event.
 
@@ -316,13 +316,13 @@ A deletion event counts only for the result in the current version. Deletions an
 
 > This whole section is not in the first version. Only the main points are given here; for details see the specification.
 
-**Why the caller's agent does it.** Re-extraction needs an understanding of language and so needs a model. saveslot's core path does not call a model; this is the principle of chapter 1. So saveslot makes this work a **job** and hands it to the caller to execute: the user's agent is already running a model and also has permission to read the data. saveslot sets the questions, checks the answers and records the results. The interface does not distinguish who executes; once the user authorizes calling a model in the future, a background executor that calls a model can plug into the same interface; like the user's agent it writes through the contract and is not inside the kernel.
+**Why the caller's agent does it.** Re-extraction needs an understanding of language and so needs a model. SaveSlot's core path does not call a model; this is the principle of chapter 1. So SaveSlot makes this work a **job** and hands it to the caller to execute: the user's agent is already running a model and also has permission to read the data. SaveSlot sets the questions, checks the answers and records the results. The interface does not distinguish who executes; once the user authorizes calling a model in the future, a background executor that calls a model can plug into the same interface; like the user's agent it writes through the contract and is not inside the kernel.
 
-**How it works.** The agent claims a batch of **work items**, gives a result for each and submits it; it is fine not to finish, because the old version stays readable and writable as usual, and any caller with permission can pick up afterwards. A work item is not "extract the source data again from the beginning" but **translating, one by one, the writes that touched the fields to be re-extracted into the shape of the new version**, after which saveslot replays them in the original order. This keeps the history as it was: a write that was a correction is still a correction after translation; row IDs do not change; the valid intervals of state tables do not change.
+**How it works.** The agent claims a batch of **work items**, gives a result for each and submits it; it is fine not to finish, because the old version stays readable and writable as usual, and any caller with permission can pick up afterwards. A work item is not "extract the source data again from the beginning" but **translating, one by one, the writes that touched the fields to be re-extracted into the shape of the new version**, after which SaveSlot replays them in the original order. This keeps the history as it was: a write that was a correction is still a correction after translation; row IDs do not change; the valid intervals of state tables do not change.
 
 **The translation results are recorded in the log.** This is the difference from a deterministic conversion: the output of a model is not deterministic, and replay cannot call the model again, so the result is recorded as a fact.
 
-**The result is a proposal, not a verdict.** When a new field is extracted from an old field, the "old value → new value" of every row goes into a difference list; when the same field is re-extracted, those that differ from the confirmed value go into the list. The list is handled by a person or an agent (accept all, accept or reject row by row, or give the value directly), so that an inferred value does not silently take the place of a value the user confirmed. If the new field was empty to begin with (a pure fill-in extraction), it does not go into the list and takes effect directly. If during the migration a write touches a field that is being re-extracted, saveslot appends work items automatically, and the difference already listed for that row is voided and listed again after the re-extraction.
+**The result is a proposal, not a verdict.** When a new field is extracted from an old field, the "old value → new value" of every row goes into a difference list; when the same field is re-extracted, those that differ from the confirmed value go into the list. The list is handled by a person or an agent (accept all, accept or reject row by row, or give the value directly), so that an inferred value does not silently take the place of a value the user confirmed. If the new field was empty to begin with (a pure fill-in extraction), it does not go into the list and takes effect directly. If during the migration a write touches a field that is being re-extracted, SaveSlot appends work items automatically, and the difference already listed for that row is voided and listed again after the re-extraction.
 
 **Not letting a migration stop halfway.** When there are many differences and the person handling them does not come for a long time, there are two exits: treat all unhandled differences as rejected and then switch; or abandon this migration and leave the old version as it is. A migration with no difference list (only deterministic conversions, or those plus pure fill-in extraction) does not wait for anyone: once the deterministic part is done it switches, and any fill-in extraction not yet complete continues after the switch.
 
@@ -330,9 +330,9 @@ A deletion event counts only for the result in the current version. Deletions an
 
 ### Derived tables are generated only by rules
 
-`monthly_total` is not written by an agent; saveslot computes it by the rule in the schema. An agent that writes to a derived table gets a clear error and is told which base table to write to.
+`monthly_total` is not written by an agent; SaveSlot computes it by the rule in the schema. An agent that writes to a derived table gets a clear error and is told which base table to write to.
 
-What this constraint buys: derived data can always be recomputed from the base data. So derived data never gets in the way of deletion, needs no history of its own, and has complete provenance, because the inputs are decided by saveslot itself.
+What this constraint buys: derived data can always be recomputed from the base data. So derived data never gets in the way of deletion, needs no history of its own, and has complete provenance, because the inputs are decided by SaveSlot itself.
 
 Rules come in three levels:
 
@@ -340,7 +340,7 @@ Rules come in three levels:
 |---|---|---|
 | Restricted SQL | The vast majority of aggregations, joins and time windows | Yes |
 | Pure functions in a sandbox | Deterministic algorithms that are too convoluted to write in SQL | No |
-| Model judgement (things like "too much training this week") | This is not a derivation rule: it is an ordinary write made by a saveslot background process, and is treated as "agent inference" | No |
+| Model judgement (things like "too much training this week") | This is not a derivation rule: it is an ordinary write made by a SaveSlot background process, and is treated as "agent inference" | No |
 
 The criterion for the levels is whether the result is deterministic: only a deterministic result can serve as a cache and be recomputed at any time; a non-deterministic one must be recorded as a write.
 
@@ -353,22 +353,22 @@ When the same log is replayed on the local embedded database and on PostgreSQL o
 - only functions with deterministic results on the allowlist are permitted;
 - the session time zone and the collation are fixed;
 - numbers use the exact decimal type throughout, not floating point;
-- functions such as `NOW()` are disabled; "today" is taken once by saveslot at the call entry (a read can also specify it with a parameter) and passed to the rule as an explicit parameter (chapter 7);
+- functions such as `NOW()` are disabled; "today" is taken once by SaveSlot at the call entry (a read can also specify it with a parameter) and passed to the rule as an explicit parameter (chapter 7);
 - only the tables of this slot are read. (A read-only query can join tables of several slots; a derivation rule and a reference field cannot.)
 
 Which statements, functions, operators and type conversions the allowlist accepts is listed item by item in the specification, "Restricted SQL". It is written as "anything not in the table is rejected", not as "a list of what is rejected". The allowlist has versions: each rule records the version it was compiled with, and replay computes by the recorded version; a kernel upgrade does not make a rule that was not changed use a different algorithm.
 
 A computation that needs external data, such as currency conversion, is not derivation. First write the exchange rate in as base data, then use it in the rule.
 
-**Counting by a reference field counts rows that point to a revoked record.** The tables a rule reads contain only rows that are not revoked, but if a row is not revoked while the row it references is revoked, it is still in the table, and the referenced value is still the original ID. For example, if you count "how many meals in a day" by the `meal` field of the detail rows, and a meal is revoked but its detail rows are not, that meal is still counted. To exclude it, the rule joins the target table and takes only rows that find a match: the revoked row is no longer in the target table. saveslot gives no separate warning for this.
+**Counting by a reference field counts rows that point to a revoked record.** The tables a rule reads contain only rows that are not revoked, but if a row is not revoked while the row it references is revoked, it is still in the table, and the referenced value is still the original ID. For example, if you count "how many meals in a day" by the `meal` field of the detail rows, and a meal is revoked but its detail rows are not, that meal is still counted. To exclude it, the rule joins the target table and takes only rows that find a match: the revoked row is no longer in the target table. SaveSlot gives no separate warning for this.
 
-The unit and precision of a derived field are inferred by saveslot from the rule: sum, maximum and minimum follow the input field's; when two fields with units are multiplied or divided and no unit in the vocabulary results, it reports an error and requires the result to be declared as a plain decimal with a description.
+The unit and precision of a derived field are inferred by SaveSlot from the rule: sum, maximum and minimum follow the input field's; when two fields with units are multiplied or divided and no unit in the vocabulary results, it reports an error and requires the result to be declared as a plain decimal with a description.
 
 ### Refreshed in the same transaction
 
 **The base write and the affected derived values are updated in the same transaction.** So a derived value that is read never lags behind the base data. The "derived write" events that follow the writes in chapter 2 are exactly this: one for each derived row whose result changed, none for a row whose result did not.
 
-The refresh is straightforward: **recompute the affected group.** When a rule is compiled, saveslot analyzes what it groups by. If the amount of one expense changes, only the month it is in is recomputed. If what changes is the date, moved from November to October, both months are recomputed.
+The refresh is straightforward: **recompute the affected group.** When a rule is compiled, SaveSlot analyzes what it groups by. If the amount of one expense changes, only the month it is in is recomputed. If what changes is the date, moved from November to October, both months are recomputed.
 
 No dedicated incremental-computation engine is used. Data is isolated per user and small. In early measurements, a whole-user recomputation of 1 million rows on the embedded database took about 290 milliseconds, and recomputing only the affected week took about 1.7 milliseconds, both small enough to fit in the same transaction. The threshold for write admission is set by an experiment (experiment 4 in chapter 12); how large a table can get while still being comfortable is measured by the capacity experiment (experiment 9).
 
@@ -376,13 +376,13 @@ No dedicated incremental-computation engine is used. Data is isolated per user a
 >
 > For a rule that reads the "current value" of a state table, or a rule that depends on "today", the result changes as time passes, so the first version always computes it at read time and does not cache it (chapter 7). Such a derived value has no stored version, so the read result does not carry `ver` and carries a "computed at read time" mark instead.
 
-**The identity of a derived row is opaque.** The group key "2026-11" is computed from the user's data, and when grouping by category the category name is text the user wrote. So saveslot assigns each group an opaque ID, and only that is used in event headers and read records; the group key value itself is a content block, and it is cleared when the rows it was computed from are deleted and the group has no rows, also when the group was already empty through revoking. After a group becomes empty (all its rows revoked, moved to another group, or deleted), if the same group key gets rows again it reuses the original ID, so the read records of those who read this group still connect.
+**The identity of a derived row is opaque.** The group key "2026-11" is computed from the user's data, and when grouping by category the category name is text the user wrote. So SaveSlot assigns each group an opaque ID, and only that is used in event headers and read records; the group key value itself is a content block, and it is cleared when the rows it was computed from are deleted and the group has no rows, also when the group was already empty through revoking. After a group becomes empty (all its rows revoked, moved to another group, or deleted), if the same group key gets rows again it reuses the original ID, so the read records of those who read this group still connect.
 
 ### Periods with no record, and periods only partly recorded
 
 A grouped aggregation produces no row for a group that has no input. So there is no October row in `monthly_total`, which means that not a single spending record exists for October, not that October's total is 0.
 
-Harder to tell is the partly recorded case: "89 yuan spent in November" might mean the whole month was recorded, or only three days. saveslot does not judge this for you; "which days should have records" is domain knowledge. The way is to include **coverage columns** in the rule and lay the facts out: the number of days with records (`count(DISTINCT date)`), and the dates of the earliest and the latest record (`min`, `max`). The reading side judges by the field descriptions: if the number of days equals the days the month should have, it is complete; if fewer, the first and last dates show whether the gap is at the start, at the end or in the middle; while the current month is not over yet, how far `last_date` is from today shows whether it is "not yet" or "not recorded". The rule for the coverage columns does not refer to "today"; otherwise this table would become computed at read time and could not be cached.
+Harder to tell is the partly recorded case: "89 yuan spent in November" might mean the whole month was recorded, or only three days. SaveSlot does not judge this for you; "which days should have records" is domain knowledge. The way is to include **coverage columns** in the rule and lay the facts out: the number of days with records (`count(DISTINCT date)`), and the dates of the earliest and the latest record (`min`, `max`). The reading side judges by the field descriptions: if the number of days equals the days the month should have, it is complete; if fewer, the first and last dates show whether the gap is at the start, at the end or in the middle; while the current month is not over yet, how far `last_date` is from today shows whether it is "not yet" or "not recorded". The rule for the coverage columns does not refer to "today"; otherwise this table would become computed at read time and could not be cached.
 
 In the templates bundled with the command-line tool, every derived table bucketed by time carries these three columns (the example in section 1 does).
 
@@ -390,7 +390,7 @@ In the templates bundled with the command-line tool, every derived table buckete
 
 Refreshing in the same transaction has a cost: when one write affects too wide a range, the refresh takes a long time and blocks the other writes of this tenant.
 
-So before a write is executed, saveslot first estimates how many rows it would affect. If it exceeds the threshold, the write is rejected, and the caller is told "about this many rows affected; split into batches of no more than this many rows".
+So before a write is executed, SaveSlot first estimates how many rows it would affect. If it exceeds the threshold, the write is rejected, and the caller is told "about this many rows affected; split into batches of no more than this many rows".
 
 Some writes cannot be split, such as importing a year of data at once. In the complete design this becomes a **large-write job**: the request is accepted, a job ID is returned, it is processed in the background, and it takes effect at once on completion. During the job, the affected derived values keep their old values and carry a "pending refresh" mark, which comes out with the read.
 
@@ -400,7 +400,7 @@ This is a relaxation of "derived values never lag", with a very narrow scope: on
 
 ### How a derived value comes about
 
-saveslot records which base tables each derived refresh read and which group was refreshed. That is enough to support two things:
+SaveSlot records which base tables each derived refresh read and which group was refreshed. That is enough to support two things:
 
 - **Deletion cascade.** When base data is deleted, the affected groups are recomputed. A derived value that came only from the deleted data disappears naturally, and one that has other sources naturally no longer depends on it.
 - **Impact of a correction.** From a corrected base version, find the derived values that used it.

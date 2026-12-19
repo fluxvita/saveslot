@@ -14,7 +14,7 @@ Write numbers follow chapter 2 (write #21 records the lunch, #25 corrects the lu
 
 When a user says "delete it", they may mean three different things:
 
-| Request | What the user wants | What saveslot does | First version |
+| Request | What the user wants | What SaveSlot does | First version |
 |---|---|---|---|
 | Revoke a row | This record should not exist ("that entry is a duplicate") | An ordinary write with intent `revoke`. The row is marked as revoked; the history and the original words are both kept | Yes |
 | Evidence deletion | The original words should not be kept, but the data derived from them may stay | Deletes only the original text; the values stay | No |
@@ -35,7 +35,7 @@ This is a definition, not a processing procedure. All the rules that follow are 
 
 ### Why define it through replay
 
-Intuitively, deletion is "find the values derived from this sentence and wipe them out". That does not work in saveslot, because values override one another in sequence:
+Intuitively, deletion is "find the values derived from this sentence and wipe them out". That does not work in SaveSlot, because values override one another in sequence:
 
 - **Delete the later write, and the earlier value has to come back.** Delete "no, it was 54", and the amount should go back to 45, not become empty.
 - **Delete the earlier write, and the later write may lose its footing.** Delete "lunch cost 45 today", and the remaining correction gives only the amount; this row has no date and no category, so it cannot stand.
@@ -47,7 +47,7 @@ Writing a separate rule for each case cannot be complete, and the rules would fi
 
 **A person's decision is carried out as recorded.** There is no way to know "what the user would have decided if that sentence had never been said". A revoke, revert, confirmation, rejection, or choice made while resolving a conflict, made by the user on the basis of what they saw at the time, can only be carried out as recorded.
 
-**A write that has already taken effect stays in effect.** After recomputing, a write that took effect long ago may "by the new state have become a conflict candidate". saveslot does not demote it. A write that has taken effect has been read by others and has been used as a basis by later writes; demoting it would let a deletion overturn an established fact unrelated to it, and would also create a pending item out of nothing. So recomputation changes the fate of a write in only one direction: a write that was not in effect may take effect, or turn into awaiting confirmation; one that is in effect is left alone.
+**A write that has already taken effect stays in effect.** After recomputing, a write that took effect long ago may "by the new state have become a conflict candidate". SaveSlot does not demote it. A write that has taken effect has been read by others and has been used as a basis by later writes; demoting it would let a deletion overturn an established fact unrelated to it, and would also create a pending item out of nothing. So recomputation changes the fate of a write in only one direction: a write that was not in effect may take effect, or turn into awaiting confirmation; one that is in effect is left alone.
 
 ### Another limit: only the current state
 
@@ -74,9 +74,9 @@ Example: the user says "revoke that lunch entry", and later asks to delete this 
 
 One thing needs to be told apart on state tables. "The budget for October 10 to 20 does not count" is a revoke with an interval, and that interval is content stated in the user's sentence, so the sentence is a value source of the interval: when it is deleted, this revoke disappears with it, and that period goes back to the value before the revoke. A revoke without an interval ("drop this budget altogether") has no content that came from the sentence; it is a pure decision, and it remains valid when the evidence is deleted.
 
-### Principle two: saveslot's own mechanical judgement is recomputed from the state after deletion
+### Principle two: SaveSlot's own mechanical judgement is recomputed from the state after deletion
 
-At write time saveslot made some judgements that involve no human judgement: whether this value is the same as the version that was read, whether this write conflicts with someone else's, whether it is high-impact, on which day "until the next change" actually falls, and whether this row exists.
+At write time SaveSlot made some judgements that involve no human judgement: whether this value is the same as the version that was read, whether this write conflicts with someone else's, whether it is high-impact, on which day "until the next change" actually falls, and whether this row exists.
 
 When the inputs to these judgements change, the conclusions change with them. After a deletion they have to be recomputed on the new state. **Apart from the human decisions mentioned above, every judgement is recomputed, with only three exceptions**:
 
@@ -84,7 +84,7 @@ When the inputs to these judgements change, the conclusions change with them. Af
 - **Literal match**: likewise checked only once at write time and kept as recorded.
 - **What left no value at write time stays unchanged**: a field that at write time had "an unchanged value and no evidence pointed at" (a no-op) still does not count as a change made by this write after the deletion (section 4 has an example). When a connector syncs by external key, records that were unchanged or skipped at the time never entered the log, so likewise they do not take effect after the fact because of a deletion.
 
-Put together: **human decisions stay, saveslot's judgements are recomputed, and values follow data dependencies.**
+Put together: **human decisions stay, SaveSlot's judgements are recomputed, and values follow data dependencies.**
 
 There is one more kind of relationship that deletion does not follow: the **premise** (chapter 5, section 6). If a row declared "I wrote this after seeing the value of that row", and the value of that row is changed by a deletion, this row itself is left alone and only gets a "premise changed" flag, leaving it to a person to judge whether it still holds. Its value comes from its own evidence, not from its premise.
 
@@ -198,7 +198,7 @@ The current state: 10-01 to 11-01 is 5000, 11-02 to 11-09 is 3000, from 11-10 it
 | `s_c` | Write #55 is removed | 10-01 to 11-09 is 5000, from 11-10 it is 4000. The period it had cut open goes back to its original value, leaving no gap |
 | `s_b` | Write #52 is removed. The end point of write #55 was originally "until the next change"; now the next change does not exist, so it is resolved again as continuing indefinitely | 10-01 to 11-01 is 5000, from 11-02 it is 3000 |
 
-The second row shows principle two: the day on which the end point of write #55 falls was saveslot's mechanical judgement at the time, not something the user said. After a deletion it has to be resolved again from its original wording. This is what chapter 7 meant when it said to "record the original wording and the resolved result separately".
+The second row shows principle two: the day on which the end point of write #55 falls was SaveSlot's mechanical judgement at the time, not something the user said. After a deletion it has to be resolved again from its original wording. This is what chapter 7 meant when it said to "record the original wording and the resolved result separately".
 
 The new interval resolved again (continuing indefinitely from 11-02) is recorded in the event of this deletion. From then on, what write #55 governs is this new interval: if someone later undoes write #55, what is reverted is the whole period from 11-02 on, not the 11-02 to 11-09 it had at first.
 
@@ -247,7 +247,7 @@ The guarantee that "wiping out a recorded change must be confirmed by a person" 
 
 The consequences of a privacy deletion are not obvious, so it may not be executed directly. First call `deletion_preview`, saying which sources are to be deleted.
 
-**A preview is a trial computation and deletes nothing.** saveslot computes the result by the definition and returns:
+**A preview is a trial computation and deletes nothing.** SaveSlot computes the result by the definition and returns:
 
 | Content | Description |
 |---|---|
@@ -257,8 +257,8 @@ The consequences of a privacy deletion are not obvious, so it may not be execute
 | Writes that will turn into awaiting confirmation | Same as above, listed separately |
 | Items that will be superseded | |
 | Rows that still point at a deleted row | Another row has a field that references a row that will be deleted entirely: those rows are not changed, and when read later that value is marked "target deleted" |
-| Rows whose premise is a value that will change | Another row declared a premise on a value that this deletion will change: those rows are not changed, and after the deletion they carry "premise changed". saveslot does not know whether they restate the deleted content, so it lists them and leaves the decision to a person |
-| Sources that no longer support any data after the deletion | Sources that remain after this deletion but go from "supporting some value" to "supporting nothing" (`orphaned_sources`); typically another piece of evidence in the same write, or a later correction of the same thing. saveslot does not delete them automatically; the caller decides whether to add them to the deletion |
+| Rows whose premise is a value that will change | Another row declared a premise on a value that this deletion will change: those rows are not changed, and after the deletion they carry "premise changed". SaveSlot does not know whether they restate the deleted content, so it lists them and leaves the decision to a person |
+| Sources that no longer support any data after the deletion | Sources that remain after this deletion but go from "supporting some value" to "supporting nothing" (`orphaned_sources`); typically another piece of evidence in the same write, or a later correction of the same thing. SaveSlot does not delete them automatically; the caller decides whether to add them to the deletion |
 | Rows from an external system | When an affected row carries an external key (synced in from another system by a connector), a reminder that after the deletion, if the connector syncs again, the same record will reappear (section 8) |
 | Things that will not be deleted | See section 8 |
 | Confirmation handle `dc_…` | Bound to this preview |
@@ -285,13 +285,13 @@ Through MCP, the preview is the `deletion_preview` tool.
 
 The agent tells the user the preview. Once the user agrees, the agent calls `delete`, whose only parameter is that handle.
 
-The handle ties "what was seen" to "what is executed". It binds the range of impact and the log position at the time of the preview, and is valid for 10 minutes. If new writes have landed in the range of impact since the preview, the handle no longer matches, and saveslot refuses and gives a new preview. It cannot happen that the user agrees to one result and a different one is deleted.
+The handle ties "what was seen" to "what is executed". It binds the range of impact and the log position at the time of the preview, and is valid for 10 minutes. If new writes have landed in the range of impact since the preview, the handle no longer matches, and SaveSlot refuses and gives a new preview. It cannot happen that the user agrees to one result and a different one is deleted.
 
-Whether the user really agreed is the caller agent's responsibility. What saveslot guarantees is that what was confirmed is what is executed, and it records who confirmed.
+Whether the user really agreed is the caller agent's responsibility. What SaveSlot guarantees is that what was confirmed is what is executed, and it records who confirmed.
 
 ### What happens at the moment of confirmation
 
-saveslot appends a "deletion confirmed" event, which is the head event of this operation. This event records **all the computed results**:
+SaveSlot appends a "deletion confirmed" event, which is the head event of this operation. This event records **all the computed results**:
 
 - what each affected row looks like after the deletion, with each field carrying its value source;
 - the new `ver` of those rows (it encodes the operation number of this deletion confirmation);
@@ -333,15 +333,15 @@ Cancelling is also computed by the definition: treat that deletion as if it had 
 
 ### At expiry: physical erasure
 
-After 24 hours, saveslot appends an "expiry physical erasure" event, also called the **tombstone**, and empties, one by one, the content blocks listed in the deletion event. The emptied positions keep a mark "removed by #n"; the mark contains no content and no value computed from content.
+After 24 hours, SaveSlot appends an "expiry physical erasure" event, also called the **tombstone**, and empties, one by one, the content blocks listed in the deletion event. The emptied positions keep a mark "removed by #n"; the mark contains no content and no value computed from content.
 
 The tombstone lists only the addresses of the deleted content blocks and the reason codes. It never expires: if the log is exported and replayed elsewhere later, this content does not come back either.
 
 Physical erasure does not change the current state; the current state was already fixed at confirmation. What it does is clean the content out of storage, in two steps: first, in one transaction, append the tombstone and empty the content blocks and the matching content in each table; after the commit, have the database clear the internal places that may still hold plaintext. Both steps can be redone.
 
-**Expiry must be executed on time.** In server mode, the scheduler executes it at the due time, without waiting for the user's next visit. In local mode, if saveslot is running it executes on time; if it is not running, it executes first at the next start, before serving. The deletion receipt says this plainly.
+**Expiry must be executed on time.** In server mode, the scheduler executes it at the due time, without waiting for the user's next visit. In local mode, if SaveSlot is running it executes on time; if it is not running, it executes first at the next start, before serving. The deletion receipt says this plainly.
 
-If the physical erasure at expiry fails (for example, the disk is full), saveslot keeps serving as usual and keeps retrying, and marks that deletion "overdue, not yet physically erased". This content has been unreadable since confirmation; what is delayed is only wiping it from the disk.
+If the physical erasure at expiry fails (for example, the disk is full), SaveSlot keeps serving as usual and keeps retrying, and marks that deletion "overdue, not yet physically erased". This content has been unreadable since confirmation; what is delayed is only wiping it from the disk.
 
 ## 7. More than that one sentence has to be cleared
 
@@ -389,9 +389,9 @@ What cannot be seen: any value, original words, time interval (including the val
 
 Event headers deliberately keep only a few general fields (chapter 3), precisely to leave room on this question: if a future requirement is that even "which row, what intent" may not remain, those metadata blocks can be cleared together when a row is deleted entirely, without changing the event header and without touching existing events. The itemized list and "what to do if retention is not allowed" are in section 9 of the event format specification. Whether this part is acceptable is pending confirmation by legal; it needs a conclusion before server mode goes live, and does not block local mode.
 
-**What saveslot does not keep.** External files: saveslot stores only references, and the user must delete the files themselves.
+**What SaveSlot does not keep.** External files: SaveSlot stores only references, and the user must delete the files themselves.
 
-**Records in external systems will sync in again.** Rows that a connector synced in from another system (a wristband, an expense app) carry an external key. After one is deleted, that record is still in the source system; the next time the connector syncs, it reappears as a new row. saveslot cannot stop this: after physical erasure it does not remember the deleted key, and does not even keep a hash of the key, which is the same cost as "no way to compare after deletion". So the preview, the receipt and the close of the grace period at expiry each remind once: to forget it completely, first delete it in the source system, or make the connector stop syncing it.
+**Records in external systems will sync in again.** Rows that a connector synced in from another system (a wristband, an expense app) carry an external key. After one is deleted, that record is still in the source system; the next time the connector syncs, it reappears as a new row. SaveSlot cannot stop this: after physical erasure it does not remember the deleted key, and does not even keep a hash of the key, which is the same cost as "no way to compare after deletion". So the preview, the receipt and the close of the grace period at expiry each remind once: to forget it completely, first delete it in the source system, or make the connector stop syncing it.
 
 **Content outside the range of deletion.**
 
@@ -401,13 +401,13 @@ Event headers deliberately keep only a few general fields (chapter 3), precisely
 
 The preview explains these one by one.
 
-**Backups.** saveslot does not encrypt content itself; deletion relies on physical erasure, not on destroying a key, and no encryption of storage would change this (chapter 10, section 5). Old data in backups can only disappear once the backup passes its retention period. The receipt gives the status and time of each: when the logical deletion happened, when the physical erasure happened, when the backup expires.
+**Backups.** SaveSlot does not encrypt content itself; deletion relies on physical erasure, not on destroying a key, and no encryption of storage would change this (chapter 10, section 5). Old data in backups can only disappear once the backup passes its retention period. The receipt gives the status and time of each: when the logical deletion happened, when the physical erasure happened, when the backup expires.
 
-**System-level backups on the local machine.** Old copies in backups such as Time Machine are not saveslot's business. Restoring from there amounts to going back to the data of that time.
+**System-level backups on the local machine.** Old copies in backups such as Time Machine are not SaveSlot's business. Restoring from there amounts to going back to the data of that time.
 
-**Tasks that read deleted data.** Not traced back, not notified. Their output has long left saveslot and cannot be recalled; and a deletion done for privacy should not generate new records that describe the deleted content. The read record holds only version numbers anyway, so after the deletion it naturally shows "read a deleted version".
+**Tasks that read deleted data.** Not traced back, not notified. Their output has long left SaveSlot and cannot be recalled; and a deletion done for privacy should not generate new records that describe the deleted content. The read record holds only version numbers anyway, so after the deletion it naturally shows "read a deleted version".
 
-**Writing the same content again.** saveslot cannot recognize it. The tombstone stores no value computed from content, so there is no way to compare by content. This is the cost of "no way to compare after deletion".
+**Writing the same content again.** SaveSlot cannot recognize it. The tombstone stores no value computed from content, so there is no way to compare by content. This is the cost of "no way to compare after deletion".
 
 **Deleting a whole account.** The first version has no such operation, and no deletion of a whole slot either. Per-source privacy deletion cannot do this: event headers and metadata blocks stay forever by design. In local mode, deleting the data directory and the configuration directory is all there is; before the cloud service goes live it must be defined clearly, and the questions to answer are listed under "Deleting a whole tenant" in [`../spec/08-open-questions.md`](../spec/08-open-questions.md).
 
@@ -415,7 +415,7 @@ The preview explains these one by one.
 
 The tombstone in the log guarantees that "export, then replay" does not bring data back to life. But there is one case the tombstone cannot handle: restoring a backup from **before the deletion**. The log of that backup does not contain this deletion at all.
 
-The solution is to keep, outside the log, a **deletion register**, placed in the registry storage described in chapter 4 (in server mode the control database; in local mode a file in the saveslot configuration directory). Each entry records only: which tenant, which deletion, the status, the expiry moment, and the addresses of the deleted content blocks. No content is stored. After restoring any backup, saveslot first re-applies deletions according to this register, and only then serves.
+The solution is to keep, outside the log, a **deletion register**, placed in the registry storage described in chapter 4 (in server mode the control database; in local mode a file in the SaveSlot configuration directory). Each entry records only: which tenant, which deletion, the status, the expiry moment, and the addresses of the deleted content blocks. No content is stored. After restoring any backup, SaveSlot first re-applies deletions according to this register, and only then serves.
 
 This section covers only how the register and the log stay consistent. How a restore is triggered, what to do if it crashes midway, and which cases cannot be handled belong to usage, in chapter 11, section 6.
 
@@ -437,13 +437,13 @@ The status "intent" means: the register has been written, but it is not yet know
 
 ### Reconciliation in two directions
 
-**In normal operation, the log decides, and the register is corrected.** Every time a tenant is opened, every time before the expiry tasks are scanned, and every time before a deletion-related operation, saveslot compares the two sides: if the register is behind, it catches up; if the register says "intent" and the log has no such deletion, the transaction did not commit at the time, and the entry is removed.
+**In normal operation, the log decides, and the register is corrected.** Every time a tenant is opened, every time before the expiry tasks are scanned, and every time before a deletion-related operation, SaveSlot compares the two sides: if the register is behind, it catches up; if the register says "intent" and the log has no such deletion, the transaction did not commit at the time, and the entry is removed.
 
 By the order above, the register can only be one step ahead of the log. If a combination that cannot occur in normal operation shows up (for example, the register says "pending execution" while the log has no such deletion at all), the tenant's data has been replaced with older data without going through the restore procedure. In that case local mode automatically enters the restore procedure, and server mode refuses to serve and tells operations to follow the restore procedure (chapter 11).
 
 **After a restore, the register decides, and the log is made up.** If the register says executed while the content is still in the log, the tombstone is added and the content cleared, with no grace period; if the register says pending execution and the log has none, this deletion is generated again, keeping the original expiry moment; if the register says cancelled while the log still has the deletion waiting to be executed, a cancel is appended.
 
-There is only one combination that saveslot cannot tell apart: the register says "intent" and the restored log has no such deletion. Either the transaction did not commit at the time, or it committed and was wiped out by the restore. saveslot treats it as the latter: it generates this deletion again and **gives a new 24-hour grace period**, stating the reason in a pending item. This may cause a deletion to appear for which the user got an error at the time, but it is visible and can be cancelled; handled the other way, a deletion for which the user already received a success receipt would quietly come back.
+There is only one combination that SaveSlot cannot tell apart: the register says "intent" and the restored log has no such deletion. Either the transaction did not commit at the time, or it committed and was wiped out by the restore. SaveSlot treats it as the latter: it generates this deletion again and **gives a new 24-hour grace period**, stating the reason in a pending item. This may cause a deletion to appear for which the user got an error at the time, but it is visible and can be cancelled; handled the other way, a deletion for which the user already received a success receipt would quietly come back.
 
 The two complete comparison tables (each status of the register meeting each status of the log) are in the specification.
 
@@ -453,11 +453,11 @@ Loading an export into an empty tenant (chapter 11, section 6) is another route 
 
 - **The register is rebuilt from the imported log.** The source's register does not travel with the export; after the import, deletions still pending in the log are registered again.
 - **Placeholders in the export get tombstones immediately.** By default an export replaces content pending deletion in the grace period with a placeholder, so the content never came along. On import, a tombstone is added at once for each such deletion, and these deletions cannot be cancelled at the target. This is the second way a tombstone is produced, besides physical erasure at expiry.
-- **Deletions made at the source after the export cannot be brought over by the import.** An export file is by nature a copy that saveslot cannot delete from; importing it turns it into live data again, so before the import the moment of the export is shown, with the hint "deletions made at the source after this export are not in it".
+- **Deletions made at the source after the export cannot be brought over by the import.** An export file is by nature a copy that SaveSlot cannot delete from; importing it turns it into live data again, so before the import the moment of the export is shown, with the hint "deletions made at the source after this export are not in it".
 
 ## 10. How we know deletion was computed correctly
 
-The computation of deletion is the most complex part of saveslot, and getting it wrong has serious consequences: a missed deletion is a privacy problem, and an excess deletion is data loss. So it has a dedicated method of verification.
+The computation of deletion is the most complex part of SaveSlot, and getting it wrong has serious consequences: a missed deletion is a privacy problem, and an excess deletion is data loss. So it has a dedicated method of verification.
 
 ### The reference evaluator
 
@@ -499,7 +499,7 @@ Neither of these is in the first version; here we only say what they are.
 
 **Evidence deletion.** It deletes only the original text and leaves the value. It has a threshold: if, after the deletion, some current field would have no source in which "the original text is still there", it is refused by default, and the fields concerned are listed. Because that would leave a value for which no original-text source can be found. (In the specification a source that can "block a deletion" is called a strong reference.) The caller can instead revoke, corroborate first and then delete, or use privacy deletion instead.
 
-**Per-row privacy deletion.** The rows are named directly, and saveslot finds all the sources of those rows and deletes them together. When a sentence also served other rows and cannot be separated, the preview lists the rows drawn in separately.
+**Per-row privacy deletion.** The rows are named directly, and SaveSlot finds all the sources of those rows and deletes them together. When a sentence also served other rows and cannot be separated, the preview lists the rows drawn in separately.
 
 > In the first version, to forget a row completely, list all the source data that the row involves as deletion targets. Deleting a whole slot is not in the first version either.
 

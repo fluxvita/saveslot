@@ -414,7 +414,7 @@
         },
         "from": {
           "type": "string",
-          "description": "Recorded from (included): when saveslot got it, not a date it mentions."
+          "description": "Recorded from (included): when SaveSlot got it, not a date it mentions."
         },
         "to": {
           "type": "string",
@@ -697,7 +697,7 @@
           "items": {
             "type": "object"
           },
-          "description": "Other records in saveslot it was decided from (not the op's own, not `evidence`): `op`, `table`, `row`/`entity`/`entity_key`, `fields`, `ver`; on state tables `valid_at` or `valid_from`/`valid_to`. Only those used; for an aggregate, its base record. Marked \"premise changed\" but still holds: `update` without `set`, new premises. `{op, clear: true}` clears. A held-back write declares only its own fields'."
+          "description": "Other records in SaveSlot it was decided from (not the op's own, not `evidence`): `op`, `table`, `row`/`entity`/`entity_key`, `fields`, `ver`; on state tables `valid_at` or `valid_from`/`valid_to`. Only those used; for an aggregate, its base record. Marked \"premise changed\" but still holds: `update` without `set`, new premises. `{op, clear: true}` clears. A held-back write declares only its own fields'."
         },
         "idempotency_key": {
           "type": "string",

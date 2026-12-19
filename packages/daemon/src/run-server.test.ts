@@ -6800,7 +6800,7 @@ describe("runServer: a linked table naming a provider the deployment does not co
         const text = result.content.map((x: { text: string }) => x.text).join("\n");
         expect(text).toContain("Refused: validation_failed");
         expect(text).toContain("tables/0/link/provider: link_provider_unknown");
-        expect(text).toContain("this saveslot's: channels.");
+        expect(text).toContain("this SaveSlot's: channels.");
         // The link with the name not configured is never sent to the provider.
         expect(asked.filter((x) => !x.endsWith("/capabilities"))).toEqual([]);
         expect((await send(s, { path: "/v1/slots", headers: auth })).body).not.toContain("nights");

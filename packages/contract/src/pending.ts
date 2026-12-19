@@ -313,7 +313,7 @@ export interface DeletionState {
   overdue?: true;
   /** Local mode: deferred to the next start. */
   deferred_to_next_start?: true;
-  /** backups: false = not managed by saveslot. */
+  /** backups: false = not managed by SaveSlot. */
   managed?: boolean;
   /**
    * residue: what the deployment lacks for the in-place clean-up; given, the residue stays (no due)

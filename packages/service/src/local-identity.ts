@@ -84,7 +84,7 @@ export const LOGIN_FORM_PURPOSE = "login-form";
 
 const TEXT = {
   en: {
-    title: "Sign in to saveslot",
+    title: "Sign in to SaveSlot",
     name: "Name",
     password: "Password",
     submit: "Sign in",
@@ -94,7 +94,7 @@ const TEXT = {
     expired: "The form expired. Please try again.",
   },
   zh: {
-    title: "登录 saveslot",
+    title: "登录 SaveSlot",
     name: "用户名",
     password: "口令",
     submit: "登录",

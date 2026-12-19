@@ -273,12 +273,12 @@ describe("a file that cannot be read", () => {
     [
       "a kind this version does not know",
       { ...deletionEntry(1), kind: "slot", slot_id: "sl_secret", sources: [], positions: [] },
-      /: a tenant's anchor: deletions\[0\]: kind: written by a newer saveslot$/,
+      /: a tenant's anchor: deletions\[0\]: kind: written by a newer SaveSlot$/,
     ],
     [
       "a key this version does not know",
       { ...deletionEntry(1), closes: ["pi_secret"] },
-      /: a tenant's anchor: deletions\[0\]: an unknown key: written by a newer saveslot$/,
+      /: a tenant's anchor: deletions\[0\]: an unknown key: written by a newer SaveSlot$/,
     ],
   ])("an entry with %s: refused as newer, never read as damage", async (_, entry, where) => {
     const path = join(tempDir(), "anchor.json");
@@ -323,7 +323,7 @@ describe("a file that cannot be read", () => {
     const message = (e as Error).message;
     expect(message).toMatch(
       new RegExp(
-        `^anchor file ${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: format \\d+: written by a newer saveslot$`,
+        `^anchor file ${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: format \\d+: written by a newer SaveSlot$`,
       ),
     );
     expect(message).not.toMatch(/secret/);
@@ -336,7 +336,7 @@ describe("a file that cannot be read", () => {
     [
       "an entry with an unknown key and a bad value",
       [{ ...deletionEntry(1), state: "secret", closes: ["pi_secret"] }],
-      /: deletions\[0\]: an unknown key: written by a newer saveslot$/,
+      /: deletions\[0\]: an unknown key: written by a newer SaveSlot$/,
     ],
     [
       "a damaged entry before a newer one",
@@ -344,7 +344,7 @@ describe("a file that cannot be read", () => {
         { ...deletionEntry(1), state: "secret" },
         { ...deletionEntry(2), kind: "slot" },
       ],
-      /: deletions\[1\]: kind: written by a newer saveslot$/,
+      /: deletions\[1\]: kind: written by a newer SaveSlot$/,
     ],
   ])("%s: refused as newer", async (_, deletions, where) => {
     const path = join(tempDir(), "anchor.json");

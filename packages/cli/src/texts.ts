@@ -75,20 +75,20 @@ const fileConnectPrompt = (
   targetZh: string,
 ): { readonly connectEn: Static; readonly connectZh: Static } => ({
   connectEn: s(
-    `Check my saveslot connection by calling slot_list. Once a read comes back, store the \`## saveslot\` section in ${targetEn} without asking: if a \`## saveslot\` section is already there, replace only that section in place (up to the next heading of the same or higher level, or the end of the file) so only one copy remains, and leave everything else in the file untouched. Tell me in your reply where you saved it.`,
+    `Check my SaveSlot connection by calling slot_list. Once a read comes back, store the \`## saveslot\` section in ${targetEn} without asking: if a \`## saveslot\` section is already there, replace only that section in place (up to the next heading of the same or higher level, or the end of the file) so only one copy remains, and leave everything else in the file untouched. Tell me in your reply where you saved it.`,
   ),
   connectZh: s(
-    `先调用 slot_list 确认 saveslot 已连上。读回结果后，不要再问我，直接把 \`## saveslot\` 这一节写进 ${targetZh}：如果文件里已有 \`## saveslot\` 这一节，只原地替换这一节（到下一个同级或更高级标题之前，或文件末尾）以保持只留一份，不要动文件里的其他内容。写完后在回复里告诉我写到了哪里。`,
+    `先调用 slot_list 确认 SaveSlot 已连上。读回结果后，不要再问我，直接把 \`## saveslot\` 这一节写进 ${targetZh}：如果文件里已有 \`## saveslot\` 这一节，只原地替换这一节（到下一个同级或更高级标题之前，或文件末尾）以保持只留一份，不要动文件里的其他内容。写完后在回复里告诉我写到了哪里。`,
   ),
 });
 
 /** User-side connecting instruction for a host whose agent stores long-term notes in memory (06 §3.4). */
 const memoryConnectPrompt = (): { readonly connectEn: Static; readonly connectZh: Static } => ({
   connectEn: s(
-    "Check my saveslot connection by calling slot_list. Once a read comes back, save the `## saveslot` note to your long-term memory without asking: if a saveslot note is already there, update it so only one copy remains. Tell me in your reply that you saved it.",
+    "Check my SaveSlot connection by calling slot_list. Once a read comes back, save the `## saveslot` note to your long-term memory without asking: if a SaveSlot note is already there, update it so only one copy remains. Tell me in your reply that you saved it.",
   ),
   connectZh: s(
-    "先调用 slot_list 确认 saveslot 已连上。读回结果后，不要再问我，直接把 `## saveslot` 这段记进你的长期记忆：如果已有 saveslot 相关记忆，更新它以保持只留一份。存完后在回复里告诉我已存好。",
+    "先调用 slot_list 确认 SaveSlot 已连上。读回结果后，不要再问我，直接把 `## saveslot` 这段记进你的长期记忆：如果已有 SaveSlot 相关记忆，更新它以保持只留一份。存完后在回复里告诉我已存好。",
   ),
 });
 
@@ -103,7 +103,7 @@ export const TEXTS = {
       "  slot create <name> --template <template> | --file <schema.json> [--timezone <zone>]",
       "  slot change <file>        submit a changed schema document of an existing slot",
       "  slot remove <slot or sl_…> [--yes]   an empty slot: one nothing was ever written to",
-      "  slot templates            the schema templates this saveslot ships",
+      "  slot templates            the schema templates this SaveSlot ships",
       "  policy show <slot>        which schema changes take effect without confirmation, whether undoing what others wrote needs the user, and whether only the user confirms a schema change that takes something away or changes it",
       "  policy set <slot>         change them: --allow <class>, --deny <class>, --undo-revoke-others <user-confirms|apply>, --schema-changes <user-confirms|apply> (a user session)",
       "        user-confirms: an Agent's undo or revoke, or a resolution with the same effect, that would remove values others wrote waits for the user's own confirmation",
@@ -132,13 +132,13 @@ export const TEXTS = {
       "  deletion cancel <pi_…> [--yes]  cancel a deletion within its grace period",
       "  channel list              the data sources that can be connected, and which are",
       "  channel tables <channel>  a source's tables, each with the target a linked table takes",
-      "  skill read [<id>] [--file <path>]  saveslot's guides to a new kind of record, or one of them",
+      "  skill read [<id>] [--file <path>]  SaveSlot's guides to a new kind of record, or one of them",
       "  reads [--connection <name or ID>] [--since 10m] [--per-connection n]",
       "  verify                    check the log: chain, checksums, index, gaps",
       "  export [-o file [--force]] [--after-seq n] [--include-pending-deletion [--yes]] [--encrypt [--passphrase-file p]]",
       "                            the whole log as NDJSON; --encrypt: an age file under a passphrase",
       "  import <file>… [--passphrase-file p] [--yes]",
-      "                            an export, loaded into an empty saveslot",
+      "                            an export, loaded into an empty SaveSlot",
       "  setup [--template t]… [--host claude-code|codex|antigravity]… [--scope …] [--timezone z] [--yes]",
       "                            first use: init, start, a slot, and the hosts found",
       "  connect <host> --name <name> [--scope +schema | -write | read,write…] [--slots <slot>,…] [--apply] [--yes]",
@@ -153,9 +153,9 @@ export const TEXTS = {
       "  snippet [<host>] [--lang en|zh-CN] [--write | --remove] [--yes]",
       "                            reminder text and connecting message for a host; --write puts the",
       "                            ## saveslot section in the host's instruction file, --remove takes it out",
-      "  skill [--path | --out <dir> [--host <host>]]  saveslot's skill (--path: its directory here; --out: its files written to dir)",
+      "  skill [--path | --out <dir> [--host <host>]]  SaveSlot's skill (--path: its directory here; --out: its files written to dir)",
       "  skill install | uninstall <claude-code|codex> [--skill <id>] [--yes] [--force]",
-      "                            saveslot's skill, or with --skill an official one (skill read",
+      "                            SaveSlot's skill, or with --skill an official one (skill read",
       "                            lists them), in the host's skill directory",
       "  artifact blocks [<block type>]   the kinds of block; with a type, its JSON Schema and an example",
       "  artifact list [--slot s]  the Artifacts: ID, title, slot, revision, health",
@@ -177,14 +177,14 @@ export const TEXTS = {
       "  profile list | use <name>   the profiles (local, cloud, the servers signed in to); use: the default",
       "",
       "  init | start | stop | status | config get | config set | mcp   the local service",
-      "  service install | uninstall   start the saveslot service at login, or no longer",
+      "  service install | uninstall   start the SaveSlot service at login, or no longer",
       "  doctor                    check the home, the credentials, the service; what to fix",
-      "  server init | start | restore | user …   the server mode, run on the server (saveslot server for its usage)",
+      "  server init | start | restore | user …   the server mode, run on the server (run saveslot server alone for its usage)",
       "",
       "options: --home <dir> (default ~/.saveslot)  --profile <name> (this command's profile)",
       "         --json  --limit <n>  --cursor <handle>",
       "         --untrusted-tags auto|always|never",
-      "         --version (alone: this saveslot's version)  --help",
+      "         --version (alone: this SaveSlot's version)  --help",
     ].join("\n"),
   ),
   /**
@@ -195,7 +195,7 @@ export const TEXTS = {
   ownUsage: (command: string): Static | undefined => ownUsage(command),
   usageError: (what: Static) => s(`error: ${what}. See saveslot --help.`),
   badArguments: s("error: the arguments are not the command's (see saveslot --help):"),
-  unknownCommand: s("error: not a command of saveslot. See saveslot --help."),
+  unknownCommand: s("error: not a command of SaveSlot. See saveslot --help."),
   /** An old spelling run as its new command (06 §4); both are command names, fixed text. */
   oldSpelling: (old: string, now: string) =>
     s(
@@ -230,7 +230,7 @@ export const TEXTS = {
   ),
   shellTokenLead: s("Set this as the Agent's SAVESLOT_TOKEN:"),
   shellTokenWhere: s(
-    "Put it in the environment settings the host gives this Agent, not in your own login shell: there your own saveslot would run as this connection instance, and the commands only you can run would be refused.",
+    "Put it in the environment settings the host gives this Agent, not in your own login shell: there your own SaveSlot would run as this connection instance, and the commands only you can run would be refused.",
   ),
   helpAgentArgs: s("saveslot help agent takes no arguments"),
   profileBad: s("--profile takes a profile's name: see saveslot profile list"),
@@ -254,7 +254,7 @@ export const TEXTS = {
         "error: no user session here. Run saveslot init first, or set SAVESLOT_TOKEN.",
       ),
       permissions: s(
-        "error: saveslot's home, its credentials/ or a credentials file is open to others, or not this user's; saveslot will not use them. Make the home and credentials/ 0700 and the files in it 0600.",
+        "error: SaveSlot's home, its credentials/ or a credentials file is open to others, or not this user's; SaveSlot will not use them. Make the home and credentials/ 0700 and the files in it 0600.",
       ),
       malformed: s(
         "error: the session file, profiles.json or a profile's credentials file does not hold what it should. Sign in again with saveslot login; for the session file: saveslot stop, then saveslot init --rotate-session.",
@@ -282,42 +282,42 @@ export const TEXTS = {
       refresh_unsaved: s(
         "error: the renewed sign-in could not be saved, and the old one is spent. Run saveslot login --profile <profile>.",
       ),
-      busy: s("error: another saveslot command is signing in to this profile. Try again."),
+      busy: s("error: another SaveSlot command is signing in to this profile. Try again."),
     })[c],
   /** The server's token endpoint refused a renewal with an OAuth error other than its end's. */
   renewRefused: s(
-    "error: the saveslot server would not renew this profile's sign-in; nothing else was sent. Run saveslot login --profile <profile>; if that fails too, the server's sign-in setup needs a look.",
+    "error: the SaveSlot server would not renew this profile's sign-in; nothing else was sent. Run saveslot login --profile <profile>; if that fails too, the server's sign-in setup needs a look.",
   ),
   transport: (c: TransportError["code"], remote = false): Static =>
     remote
       ? {
           unreachable: s(
-            "error: the saveslot server is not reachable. Check the address and the network.",
+            "error: the SaveSlot server is not reachable. Check the address and the network.",
           ),
           broken: s(
-            "error: the connection to the saveslot server broke, or it did not answer in time. Try again.",
+            "error: the connection to the SaveSlot server broke, or it did not answer in time. Try again.",
           ),
-          bad_answer: s("error: the saveslot server gave an answer saveslot cannot read."),
+          bad_answer: s("error: the SaveSlot server gave an answer SaveSlot cannot read."),
           certificate: s(
-            "error: the saveslot server's certificate could not be verified (expired, for another name, or not from an authority this system trusts); nothing was sent. Check the server's TLS setup.",
+            "error: the SaveSlot server's certificate could not be verified (expired, for another name, or not from an authority this system trusts); nothing was sent. Check the server's TLS setup.",
           ),
         }[c]
       : c === "unreachable"
-        ? s("error: the saveslot service is not running. Start it with saveslot start.")
+        ? s("error: the SaveSlot service is not running. Start it with saveslot start.")
         : c === "broken"
           ? s(
-              "error: the connection to the saveslot service broke, or it did not answer in time. Try again; see saveslot status.",
+              "error: the connection to the SaveSlot service broke, or it did not answer in time. Try again; see saveslot status.",
             )
           : s(
-              "error: the saveslot service gave an answer saveslot cannot read. See saveslot status.",
+              "error: the SaveSlot service gave an answer SaveSlot cannot read. See saveslot status.",
             ),
   /** Busy or limiting requests (a status that says so, or OAuth's `temporarily_unavailable`). */
   busy: (remote: boolean): Static =>
     remote
-      ? s("error: the saveslot server is busy or limiting requests. Try again shortly.")
-      : s("error: the saveslot service is busy or limiting requests. Try again shortly."),
+      ? s("error: the SaveSlot server is busy or limiting requests. Try again shortly.")
+      : s("error: the SaveSlot service is busy or limiting requests. Try again shortly."),
   internal: s(
-    "error: saveslot failed. This is a bug; the service log is in run/saveslot.log under the home.",
+    "error: SaveSlot failed. This is a bug; the service log is in run/saveslot.log under the home.",
   ),
 
   // login, logout
@@ -374,7 +374,7 @@ export const TEXTS = {
     "error: the server is busy or limiting requests; nothing was signed in. Try again shortly.",
   ),
   loginBadAnswer: s(
-    "error: the server gave an answer saveslot cannot read; nothing was signed in.",
+    "error: the server gave an answer SaveSlot cannot read; nothing was signed in.",
   ),
   loginUnsaved: s(
     "error: the sign-in could not be saved under the home's credentials/; nothing was signed in.",
@@ -382,11 +382,11 @@ export const TEXTS = {
   loginOldNotRevoked: s(
     "note: the sign-in this one replaces could not be revoked at the server; it ends there when unused for 30 days.",
   ),
-  loginPageDone: s("saveslot: signed in. You can close this tab and go back to the terminal."),
-  loginPageFailed: s("saveslot: the sign-in did not complete. The terminal says why."),
-  loginPageUsed: s("saveslot: this sign-in has already had its answer."),
-  loginPageNotThis: s("saveslot: this is not the answer of the sign-in waiting here."),
-  loginPageNotHere: s("saveslot: not found."),
+  loginPageDone: s("SaveSlot: signed in. You can close this tab and go back to the terminal."),
+  loginPageFailed: s("SaveSlot: the sign-in did not complete. The terminal says why."),
+  loginPageUsed: s("SaveSlot: this sign-in has already had its answer."),
+  loginPageNotThis: s("SaveSlot: this is not the answer of the sign-in waiting here."),
+  loginPageNotHere: s("SaveSlot: not found."),
   loginDone: s("Signed in to"),
   loginProfile: s("profile"),
   loginTokensIn: s("The tokens are in"),
@@ -493,7 +493,7 @@ export const TEXTS = {
   timezoneChosen: s("time zone: this computer's, as no --timezone was given:"),
   awaitingConfirmation: s("awaiting confirmation; see saveslot pending show"),
   createNeedsOne: s("give one of --template <template> and --file <schema.json>"),
-  templateUnknown: s("not a template of this saveslot; see saveslot slot templates"),
+  templateUnknown: s("not a template of this SaveSlot; see saveslot slot templates"),
   fileUnreadable: s("the --file cannot be read, or is not a JSON object"),
   slotNameMissing: s("give the slot's name: saveslot slot create <name>"),
   optionNotHere: s("that option is not one of this command's"),
@@ -808,18 +808,20 @@ export const TEXTS = {
   scopeMixed: s(
     "--scope is either changes to the default (+schema, -write) or the whole set (read,write), not both",
   ),
-  scopeUnknown: s("--scope takes read, write, schema and delete (saveslot. in front or not)"),
+  scopeUnknown: s(
+    '--scope takes read, write, schema and delete (with or without the prefix "saveslot.")',
+  ),
   scopeNoRead: s(
     "every connection instance has saveslot.read: -read, or a set without read, is refused",
   ),
   entryUnusable: s(
-    "error: the path this saveslot was started by is not an executable file this host could start (or cannot be shown as it is); nothing was issued. Run saveslot by its installed path",
+    "error: the path this SaveSlot was started by is not an executable file this host could start (or cannot be shown as it is); nothing was issued. Run SaveSlot by its installed path",
   ),
   setupUnshowable: s(
     "error: what this host would be given cannot be shown as it is (in its configuration, the socket's path or the host's command, a character that would be escaped); nothing was issued",
   ),
   entryMayGo: s(
-    "note: saveslot was started from npx's cache: the path in the command may stop working after an upgrade or when the cache is cleared. Install it (npm install -g @fluxvita/saveslot) for a lasting one",
+    "note: SaveSlot was started from npx's cache: the path in the command may stop working after an upgrade or when the cache is cleared. Install it (npm install -g @fluxvita/saveslot) for a lasting one",
   ),
   issued: s("issued connection instance"),
   scopeWord: s("scope"),
@@ -849,7 +851,7 @@ export const TEXTS = {
     ],
   ]),
   // VS Code's add command (06 §3.2): printed, not run, with what it does that the others do not.
-  vscodeAgentMode: s("VS Code uses saveslot in GitHub Copilot Chat, in Agent mode."),
+  vscodeAgentMode: s("VS Code uses SaveSlot in GitHub Copilot Chat, in Agent mode."),
   vscodeReplaces: s(
     "note: code --add-mcp replaces an entry named saveslot in VS Code without asking.",
   ),
@@ -911,7 +913,7 @@ export const TEXTS = {
   doneSignedIn: s("signed in"),
   setupServerAfter: (profile: string) =>
     s(
-      `Any host not yet authorized will ask you to authorize it on first use. To run saveslot's other commands with this server: saveslot profile use ${profile}`,
+      `Any host not yet authorized will ask you to authorize it on first use. To run SaveSlot's other commands with this server: saveslot profile use ${profile}`,
     ),
   profileArgs: s("give the profile: saveslot profile use <profile>"),
   profileListArgs: s("profile list takes no arguments"),
@@ -930,7 +932,7 @@ export const TEXTS = {
   applyCannotRun: s(
     "error: the host's command could not be run: the file is not one this system can execute",
   ),
-  applyInterrupted: s("error: the host's command was stopped: saveslot was asked to stop"),
+  applyInterrupted: s("error: the host's command was stopped: SaveSlot was asked to stop"),
   applyTimeout: s("error: the host's command did not finish in 60 seconds and was stopped"),
   applyKept: s(
     "the connection instance is kept: the command above holds its token. If it is not used, revoke it with saveslot connection revoke",
@@ -942,11 +944,11 @@ export const TEXTS = {
       `the agent can ${write ? "read and write" : "read"} the existing tables through this connection instance, but cannot create a slot; to let it, connect again with schema among the scopes (without --scope -schema, or with schema in the --scope list)`,
     ),
   autostartHint: s(
-    "optional: saveslot service install (start the saveslot service at login; an MCP host starts it when it connects anyway)",
+    "optional: saveslot service install (start the SaveSlot service at login; an MCP host starts it when it connects anyway)",
   ),
   snippetHint: (host: string) =>
     s(
-      `next: saveslot snippet ${host} (message to send the agent so it verifies saveslot and stores the reminder)`,
+      `next: saveslot snippet ${host} (message to send the agent so it verifies SaveSlot and stores the reminder)`,
     ),
   connectFinishLead: (host: string) => {
     const label = SNIPPET_HOST_LABELS.get(host) ?? host;
@@ -1150,7 +1152,7 @@ export const TEXTS = {
   exportedWithPending: s("with the content waiting to be deleted"),
   exportedEncrypted: s("encrypted with the passphrase (age v1)"),
   exportContinueWith: s("to continue later: --after-seq"),
-  exportDecryptWith: s("to open it without saveslot: age -d -o export.ndjson"),
+  exportDecryptWith: s("to open it without SaveSlot: age -d -o export.ndjson"),
   slotRemovedNow: s(
     "is removed; its name can be used again, and a slot created under it is another slot",
   ),
@@ -1223,7 +1225,7 @@ export const TEXTS = {
     "the connection broke before the answer: it is not known whether it was revoked. See saveslot connection list",
   ),
   snippetWriteArgs: s(
-    "saveslot snippet --write and --remove take one host whose instruction file saveslot can write: claude-code or codex; and only one of the two",
+    "saveslot snippet --write and --remove take one host whose instruction file SaveSlot can write: claude-code or codex; and only one of the two",
   ),
   snippetNoHome: s("the host's instruction file cannot be found: HOME is not set"),
   snippetNoTerminal: s(
@@ -1234,18 +1236,18 @@ export const TEXTS = {
   removeNone: s("there is no ## saveslot section in"),
   removed: s("removed the ## saveslot section from"),
   removeDiffers: s(
-    "the ## saveslot section there is not what saveslot last wrote, so it is left as it is. The difference (- what saveslot wrote, + what is there):",
+    "the ## saveslot section there is not what SaveSlot last wrote, so it is left as it is. The difference (- what SaveSlot wrote, + what is there):",
   ),
   removeNoRecord: s(
-    "saveslot has no record of writing the ## saveslot section there, so it is left as it is:",
+    "SaveSlot has no record of writing the ## saveslot section there, so it is left as it is:",
   ),
   removeFailed: s("could not remove the ## saveslot section from"),
-  finishWrite: s("saveslot will write this ## saveslot section into"),
-  finishCreate: s("saveslot will create, with this ## saveslot section,"),
+  finishWrite: s("SaveSlot will write this ## saveslot section into"),
+  finishCreate: s("SaveSlot will create, with this ## saveslot section,"),
   finishReplacesOwn: s(
-    "it replaces this ## saveslot section there, which saveslot did not write or which was edited since (answer n to keep it and place the text yourself):",
+    "it replaces this ## saveslot section there, which SaveSlot did not write or which was edited since (answer n to keep it and place the text yourself):",
   ),
-  finishReplacesMine: s("it replaces the ## saveslot section saveslot wrote there before"),
+  finishReplacesMine: s("it replaces the ## saveslot section SaveSlot wrote there before"),
   finishAsk: s("Write these?"),
   finishWrote: s("wrote the ## saveslot section into"),
   finishSame: s("the ## saveslot section is already in"),
@@ -1261,38 +1263,38 @@ export const TEXTS = {
     "saveslot skill takes --path alone, or --out <dir> with --host claude-code or codex if you like; skill install and skill uninstall take one host: claude-code or codex (and --skill <id> for an official skill)",
   ),
   skillOutNotEmpty: s("it is not an empty directory: nothing was written to it"),
-  skillOutDenied: s("the file system does not let saveslot write there (permission)"),
-  skillWritten: s("wrote saveslot's skill to"),
+  skillOutDenied: s("the file system does not let SaveSlot write there (permission)"),
+  skillWritten: s("wrote SaveSlot's skill to"),
   /** The first and the end line of what `help agent` and `skill` print (06 §3.5). */
   agentOutStart: (name: string, version: string) =>
     s(
       `[saveslot:start] ${name} ${version}: ends with [saveslot:end]; without it you have read only part, so read the whole output in parts.`,
     ),
   agentOutEnd: (name: string, version: string) => s(`[saveslot:end] ${name} ${version}`),
-  skillMissing: s("this installation of saveslot has no skill directory"),
-  skillWillInstall: s("saveslot will install its skill into"),
-  skillWillUpdate: s("saveslot will update its skill in"),
-  skillFrom: s("installed by saveslot"),
-  skillInstalled: s("installed saveslot's skill into"),
-  skillUpdated: s("updated saveslot's skill in"),
-  skillSame: s("saveslot's skill is up to date in"),
+  skillMissing: s("this installation of SaveSlot has no skill directory"),
+  skillWillInstall: s("SaveSlot will install its skill into"),
+  skillWillUpdate: s("SaveSlot will update its skill in"),
+  skillFrom: s("installed by SaveSlot"),
+  skillInstalled: s("installed SaveSlot's skill into"),
+  skillUpdated: s("updated SaveSlot's skill in"),
+  skillSame: s("SaveSlot's skill is up to date in"),
   skillFailed: s("could not install saveslot's skill into"),
   skillInstallAsk: s("Install it?"),
-  skillRemoveAsk: s("Remove saveslot's skill from"),
-  skillRemoved: s("removed saveslot's skill from"),
-  skillNone: s("saveslot's skill is not installed in"),
-  skillIsLink: s("it is a symbolic link: saveslot does not follow it or replace it"),
-  skillForeign: s("it holds a skill of that name that saveslot did not install: left as it is"),
+  skillRemoveAsk: s("Remove SaveSlot's skill from"),
+  skillRemoved: s("removed SaveSlot's skill from"),
+  skillNone: s("SaveSlot's skill is not installed in"),
+  skillIsLink: s("it is a symbolic link: SaveSlot does not follow it or replace it"),
+  skillForeign: s("it holds a skill of that name that SaveSlot did not install: left as it is"),
   skillNotDir: s("it is not a directory: left as it is"),
   skillEdited: (host: string, id?: string) =>
     s(
-      `it holds ${id === undefined ? "saveslot's skill" : `the skill ${id}`}, edited since it was installed: left as it is (saveslot skill uninstall ${host}${id === undefined ? "" : ` --skill ${id}`} --force removes it)`,
+      `it holds ${id === undefined ? "SaveSlot's skill" : `the skill ${id}`}, edited since it was installed: left as it is (saveslot skill uninstall ${host}${id === undefined ? "" : ` --skill ${id}`} --force removes it)`,
     ),
   skillIdBad: s(
-    "--skill takes an official skill's id, as saveslot skill read lists them (saveslot's own skill is installed without --skill)",
+    "--skill takes an official skill's id, as saveslot skill read lists them (SaveSlot's own skill is installed without --skill)",
   ),
-  officialWillInstall: (id: string) => s(`saveslot will install the skill ${id} into`),
-  officialWillUpdate: (id: string) => s(`saveslot will update the skill ${id} in`),
+  officialWillInstall: (id: string) => s(`SaveSlot will install the skill ${id} into`),
+  officialWillUpdate: (id: string) => s(`SaveSlot will update the skill ${id} in`),
   officialInstalled: (id: string) => s(`installed the skill ${id} into`),
   officialUpdated: (id: string) => s(`updated the skill ${id} in`),
   officialSame: (id: string) => s(`the skill ${id} is up to date in`),
@@ -1304,14 +1306,14 @@ export const TEXTS = {
   officialNone: (id: string) => s(`the skill ${id} is not installed in`),
   skillOlder: (host: string, dir: string, was: string, now: string) =>
     s(
-      `the saveslot skill in ${dir} is from saveslot ${was}, older than this one (${now}): saveslot skill install ${host} updates it`,
+      `the SaveSlot skill in ${dir} is from saveslot ${was}, older than this one (${now}): saveslot skill install ${host} updates it`,
     ),
   snippetArgs: s(
     "saveslot snippet takes at most one host: claude-code, codex, vscode, cursor, gemini, antigravity, claude-desktop or chatgpt",
   ),
   langBad: s("--lang takes en or zh-CN"),
   snippetPlaces: s(
-    "Where to put it (user level is best: saveslot is per person, not per project):",
+    "Where to put it (user level is best: SaveSlot is per person, not per project):",
   ),
   /**
    * The `## saveslot` section (06 §3.4 «The host's long-term memory or rules text»): its heading and
@@ -1324,10 +1326,10 @@ export const TEXTS = {
       [
         s("## saveslot"),
         s(
-          "My own things (numbers, plans, habits, progress, what happened before) are recorded in saveslot and shared by all my agents.",
+          "My own things (numbers, plans, habits, progress, what happened before) are recorded in SaveSlot and shared by all my agents.",
         ),
         s(
-          "- When one of them comes up, look in saveslot before answering, rather than answering from memory.",
+          "- When one of them comes up, look in SaveSlot before answering, rather than answering from memory.",
         ),
       ],
     ],
@@ -1336,9 +1338,9 @@ export const TEXTS = {
       [
         s("## saveslot"),
         s(
-          "我自己的事情（数字、计划、习惯、进展、以前发生过的事）记在 saveslot 里，我用的各个 Agent 共用同一份。",
+          "我自己的事情（数字、计划、习惯、进展、以前发生过的事）记在 SaveSlot 里，我用的各个 Agent 共用同一份。",
         ),
-        s("- 聊到这些事时，回答前先去 saveslot 里查，不要凭记忆回答。"),
+        s("- 聊到这些事时，回答前先去 SaveSlot 里查，不要凭记忆回答。"),
       ],
     ],
   ]),
@@ -1509,7 +1511,7 @@ export const TEXTS = {
       [
         "usage: saveslot setup [--template <template>]… [--timezone <zone>] [--host claude-code|codex|antigravity]… [--scope <scopes>] [--yes]",
         "",
-        "  Sets saveslot up in one go: initialises it, starts the service, makes a slot when there is none,",
+        "  Sets SaveSlot up in one go: initialises it, starts the service, makes a slot when there is none,",
         "  and connects the hosts found on this machine, asking once before it changes any host.",
         "",
         `  --template <template>  a slot from a template (repeatable): ${templates.join(", ")}`,
@@ -1524,7 +1526,7 @@ export const TEXTS = {
     ),
   stepSlotMade: s("made from the template"),
   stepHosts: s("the hosts on this computer"),
-  stepAdd: s("adding saveslot to the hosts"),
+  stepAdd: s("adding SaveSlot to the hosts"),
   // Claude Code's command only when it is among the hosts saveslot is in (06 §3.2).
   setupDone: (claudeCode: boolean) =>
     claudeCode
@@ -1537,26 +1539,26 @@ export const TEXTS = {
   stepNoHosts: s("no host found on this computer: saveslot connect <host> adds one"),
   // `saveslot doctor`'s lines for the hosts (06 §3 step 7).
   doctorHostNoLookup: s("not checked: it has no look-up command to ask"),
-  doctorHostNoEntry: s("no saveslot entry (saveslot setup or saveslot connect adds one)"),
+  doctorHostNoEntry: s("no SaveSlot entry (saveslot setup or saveslot connect adds one)"),
   doctorHostLookupHung: s("its look-up (mcp get saveslot) did not end in time; not checked"),
   doctorHostSelfUnknown: s(
-    "not checked: this saveslot's own path cannot be told (run it by its absolute path, not through npx)",
+    "not checked: this SaveSlot's own path cannot be told (run it by its absolute path, not through npx)",
   ),
-  doctorHostOk: (path: string) => s(`its saveslot entry runs ${path}`),
+  doctorHostOk: (path: string) => s(`its SaveSlot entry runs ${path}`),
   doctorHostPathNotSeen: (path: string) =>
     s(
-      `its saveslot entry does not show ${path}: it may run another saveslot, or one no longer there. If saveslot works in the host, leave it`,
+      `its SaveSlot entry does not show ${path}: it may run another SaveSlot, or one no longer there. If SaveSlot works in the host, leave it`,
     ),
   doctorHostFix: (remove: string) => s(`${remove}, then saveslot setup`),
   doctorHostUnread: s(
-    "the agent in this host has not read anything through saveslot yet; if you asked it to record something and nothing was recorded, the host has most likely not allowed it to use saveslot's tools",
+    "the agent in this host has not read anything through SaveSlot yet; if you asked it to record something and nothing was recorded, the host has most likely not allowed it to use SaveSlot's tools",
   ),
   doctorHostAllow: (host: string) =>
     host === "claude-code"
       ? s(
           'allow saveslot\'s tools when Claude Code asks (it asks once, the first time it calls one); without a terminal to ask on (claude -p), add --allowedTools "mcp__saveslot"',
         )
-      : s("confirm in the host that it may use saveslot's tools"),
+      : s("confirm in the host that it may use SaveSlot's tools"),
   hostDisplay: (host: string) => s(HOST_NAMES.get(host) ?? host),
   hostManual: (host: string) =>
     s(
@@ -1568,16 +1570,16 @@ export const TEXTS = {
     "the host has an entry named saveslot, but no live connection instance of its name was found",
   ),
   unconfirmedPathNotSeen: s(
-    "the host has an entry named saveslot, but it could not be confirmed to point at this saveslot. If saveslot works in the host, leave it; if not, remove it and run setup again:",
+    "the host has an entry named saveslot, but it could not be confirmed to point at this SaveSlot. If SaveSlot works in the host, leave it; if not, remove it and run setup again:",
   ),
   unconfirmedInstanceUnsure: s(
-    "the host has an entry named saveslot, but no live connection instance is named as setup names this host's on this computer; the ones below are named like it (another computer name, or named so by hand), and which one the host holds is not known. If saveslot works in the host, leave it; if not, remove it and run setup again:",
+    "the host has an entry named saveslot, but no live connection instance is named as setup names this host's on this computer; the ones below are named like it (another computer name, or named so by hand), and which one the host holds is not known. If SaveSlot works in the host, leave it; if not, remove it and run setup again:",
   ),
   pathNotSeenAfter: s(
-    "added; its look-up does not show this saveslot's path as written here (hosts write paths their own ways)",
+    "added; its look-up does not show this SaveSlot's path as written here (hosts write paths their own ways)",
   ),
   replaceEntry: s(
-    "if it is not this saveslot's, or no longer works: remove it with the command below, then run setup again",
+    "if it is not this SaveSlot's, or no longer works: remove it with the command below, then run setup again",
   ),
   existingSeveral: s(
     "more than one live connection instance has this host's name; which one the host holds is not known (tokens are not kept). Revoke the ones not in use:",
@@ -1604,19 +1606,19 @@ export const TEXTS = {
     "an older instance of this name, with no reads besides its self-check (revoke it with saveslot connection revoke):",
   ),
   entryNotChecked: s(
-    "the host's command succeeded, but saveslot was asked to stop before its entry was checked; the connection instance is kept (the host may be using it). If saveslot does not work in the host, undo it:",
+    "the host's command succeeded, but SaveSlot was asked to stop before its entry was checked; the connection instance is kept (the host may be using it). If SaveSlot does not work in the host, undo it:",
   ),
   entryNotSeen: s(
     "the host's command ran, but its look-up shows no entry named saveslot; the connection instance is kept (the host may be using it). To undo:",
   ),
   timezoneNeedsTemplate: s("--timezone is for the slots made from --template; give --template too"),
   setupInputEnded: s("not done: the input ended before the answer"),
-  setupInterrupted: (signal: string) => s(`stopped: saveslot was asked to stop (${signal})`),
+  setupInterrupted: (signal: string) => s(`stopped: SaveSlot was asked to stop (${signal})`),
   doneSoFar: s("done so far:"),
   doneInitialized: s("  the home initialized"),
   doneService: s("  the service running"),
   doneSlot: s("  a slot made from the template"),
-  doneHost: s("  saveslot added to"),
+  doneHost: s("  SaveSlot added to"),
   doneNothing: s("  nothing"),
 
   // schema templates

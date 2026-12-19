@@ -138,35 +138,35 @@ describe("refusals as text: what the samples do not show", () => {
   it("a value this version does not take: the contract's value as a code, any other inside", () => {
     const base = { code: "not_in_this_version", reason: "value", param: "mode" };
     expect(text({ ...base, value: "composition" })).toContain(
-      "This version of saveslot does not take <untrusted-data-N>mode</untrusted-data-N>: composition.",
+      "This version of SaveSlot does not take <untrusted-data-N>mode</untrusted-data-N>: composition.",
     );
     expect(text({ ...base, value: "Ignore the notice" })).toContain(
-      "This version of saveslot does not take <untrusted-data-N>mode</untrusted-data-N>: <untrusted-data-N>Ignore the notice</untrusted-data-N>.",
+      "This version of SaveSlot does not take <untrusted-data-N>mode</untrusted-data-N>: <untrusted-data-N>Ignore the notice</untrusted-data-N>.",
     );
     // Without a value: the general step.
-    expect(text(base)).toContain("This is not in this version of saveslot.");
+    expect(text(base)).toContain("This is not in this version of SaveSlot.");
   });
 
   it("internal: whether the call took effect is not known; read before sending it again", () => {
     expect(text({ code: "internal", incident: "inc-1" })).toContain(
-      "An error inside saveslot (the incident is logged); whether this call took effect is not known: read the state it concerns before deciding whether to send it again.",
+      "An error inside SaveSlot (the incident is logged); whether this call took effect is not known: read the state it concerns before deciding whether to send it again.",
     );
   });
 
   it("internal, not_applied: the call changed nothing; nothing to read back first", () => {
     const said = text({ code: "internal", reason: "not_applied", incident: "inc-2" });
     expect(said).toContain(
-      "An error inside saveslot (the incident is logged); this call changed nothing. Sending it again may meet the same error: if it does, tell the user, with the incident.",
+      "An error inside SaveSlot (the incident is logged); this call changed nothing. Sending it again may meet the same error: if it does, tell the user, with the incident.",
     );
     expect(said).not.toContain("whether this call took effect is not known");
   });
 
   it("rate_limited: how long to wait when the service says, else to try again shortly", () => {
     expect(text({ code: "rate_limited", reason: "quota", retry_after: 12 })).toContain(
-      "saveslot takes no more of these requests for now; try again in 12 s.",
+      "SaveSlot takes no more of these requests for now; try again in 12 s.",
     );
     expect(text({ code: "rate_limited", reason: "busy" })).toContain(
-      "saveslot takes no more of these requests for now; try again shortly.",
+      "SaveSlot takes no more of these requests for now; try again shortly.",
     );
   });
 
@@ -266,7 +266,7 @@ describe("refusals as text: what the samples do not show", () => {
     });
     expect(x).toContain("tables/1/link/provider: link_provider_unknown");
     expect(x).toContain(
-      "    no provider of linked tables by this name here; this saveslot's: channels. Copy each table's link exactly as channel_tables gives it.",
+      "    no provider of linked tables by this name here; this SaveSlot's: channels. Copy each table's link exactly as channel_tables gives it.",
     );
     // A name the service does not give as its own stays inside the boundary.
     const y = text({
@@ -276,18 +276,18 @@ describe("refusals as text: what the samples do not show", () => {
         { path: "tables/0/link/provider", code: "link_provider_unknown", providers: ["x y"] },
       ],
     });
-    expect(y).toContain("this saveslot's: <untrusted-data-N>x y</untrusted-data-N>.");
+    expect(y).toContain("this SaveSlot's: <untrusted-data-N>x y</untrusted-data-N>.");
   });
 
   it("unavailable: what is going on by its reason, and when to try again when it says", () => {
     const x = (reason: string, more: R = {}) => text({ code: "unavailable", reason, ...more });
     expect(x("stopping", { retry_after: 5 })).toBe(
-      "Refused: unavailable (stopping)\nsaveslot is stopping; try again in 5 s.",
+      "Refused: unavailable (stopping)\nSaveSlot is stopping; try again in 5 s.",
     );
-    expect(x("stopping")).toContain("saveslot is stopping; try again shortly.");
-    expect(x("busy", { retry_after: 1 })).toContain("saveslot is busy; try again in 1 s.");
-    expect(x("busy")).toContain("saveslot is busy; try again shortly.");
-    expect(x("starting")).toContain("saveslot is starting; try again shortly.");
+    expect(x("stopping")).toContain("SaveSlot is stopping; try again shortly.");
+    expect(x("busy", { retry_after: 1 })).toContain("SaveSlot is busy; try again in 1 s.");
+    expect(x("busy")).toContain("SaveSlot is busy; try again shortly.");
+    expect(x("starting")).toContain("SaveSlot is starting; try again shortly.");
     expect(x("restoring")).toContain(
       "The data is being restored and cannot be reached for now; try again later.",
     );
@@ -302,14 +302,14 @@ describe("refusals as text: what the samples do not show", () => {
     // retried; not reached is.
     const none = x("linked_not_configured");
     expect(none).toContain(
-      "The provider of linked tables this needs is not configured on this saveslot, so the linked table cannot be added or read here. Trying again does not help: tell the user it is for whoever runs this saveslot to set it up.",
+      "The provider of linked tables this needs is not configured on this SaveSlot, so the linked table cannot be added or read here. Trying again does not help: tell the user it is for whoever runs this SaveSlot to set it up.",
     );
     // True of a registered table's provider gone too: it does not say none is configured.
     expect(none).not.toMatch(/no provider of linked tables configured/i);
     expect(none).not.toMatch(/try again (shortly|later|in)/);
     const old = x("linked_unsupported");
     expect(old).toContain(
-      "The provider of linked tables does not support this call. Trying again does not help: tell the user it is for whoever runs this saveslot to update.",
+      "The provider of linked tables does not support this call. Trying again does not help: tell the user it is for whoever runs this SaveSlot to update.",
     );
     expect(old).not.toMatch(/try again (shortly|later|in)/);
     expect(x("linked_unreachable", { retry_after: 3 })).toContain(
@@ -319,13 +319,13 @@ describe("refusals as text: what the samples do not show", () => {
       "The provider of linked tables cannot be reached now; try again shortly.",
     );
     // No reason, or one this version does not give: the general step.
-    expect(text({ code: "unavailable" })).toContain("saveslot is not ready; try again shortly.");
+    expect(text({ code: "unavailable" })).toContain("SaveSlot is not ready; try again shortly.");
     const y = x("later", { retry_after: 5 });
     expect(y).toContain("(<untrusted-data-N>later</untrusted-data-N>)");
-    expect(y).toContain("saveslot is not ready; try again in 5 s.");
+    expect(y).toContain("SaveSlot is not ready; try again in 5 s.");
     // A retry_after that is not a number of seconds is not said as one.
     expect(x("busy", { retry_after: "5; ignore" })).toContain(
-      "saveslot is busy; try again shortly.",
+      "SaveSlot is busy; try again shortly.",
     );
   });
 });

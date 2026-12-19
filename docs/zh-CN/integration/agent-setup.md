@@ -1,8 +1,8 @@
-# 让 Coding Agent 帮你配置 saveslot
+# 让 Coding Agent 帮你配置 SaveSlot
 
 [English](../../integration/agent-setup.md) · 简体中文
 
-本手册面向被用户要求协助安装或接入 saveslot 的 Coding Agent，覆盖 **SaveSlot Cloud**（云端托管服务器模式）与 **本机模式**（本机嵌入式 PGlite）。
+本手册面向被用户要求协助安装或接入 SaveSlot 的 Coding Agent，覆盖 **SaveSlot Cloud**（云端托管服务器模式）与 **本机模式**（本机嵌入式 PGlite）。
 
 规格：[`../spec/06-cli.md`](../spec/06-cli.md) §2（「不做什么」）、§3（「上手流程」）、§4（「命令清单」）与 §8（「安全」）；部署概览见 [`../guide/11-deployment.md`](../guide/11-deployment.md)。
 

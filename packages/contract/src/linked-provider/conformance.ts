@@ -271,7 +271,7 @@ export async function checkLinkedProvider(o: ConformanceOptions): Promise<Confor
   });
 
   let resolution: R | undefined;
-  await run("resolve: the target, to a resolution saveslot can compile", async (p) => {
+  await run("resolve: the target, to a resolution SaveSlot can compile", async (p) => {
     const a = await call(
       "resolve",
       { tenant: s.tenant, target: s.target, caller: s.caller, slot: slotOf(s) },
@@ -431,7 +431,7 @@ export async function checkLinkedProvider(o: ConformanceOptions): Promise<Confor
         p.push(`/channels/${i}: not connected, and no connect_at`);
   });
 
-  await run("channel_tables: the channel's tables, each one saveslot can compile", async (p) => {
+  await run("channel_tables: the channel's tables, each one SaveSlot can compile", async (p) => {
     const a = await call(
       "channel_tables",
       { tenant: s.tenant, channel: s.channel, caller: s.caller },

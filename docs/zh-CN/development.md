@@ -2,7 +2,7 @@
 
 [English](../development.md) · 简体中文
 
-这一页带你从一份新克隆的仓库走到一个验证过的改动：搭环境、跑检查、找到改动该落在哪、演练一次小修复、调试一次失败。它写给要改这个仓库的人。只想让 Agent 用上 saveslot 的，从 README 的[上手](../readme/README.zh-CN.md#上手)开始。
+这一页带你从一份新克隆的仓库走到一个验证过的改动：搭环境、跑检查、找到改动该落在哪、演练一次小修复、调试一次失败。它写给要改这个仓库的人。只想让 Agent 用上 SaveSlot 的，从 README 的[上手](../readme/README.zh-CN.md#上手)开始。
 
 提交改动的规矩（分支、拉取请求、签名、借助 AI 完成的改动）在 [`CONTRIBUTING.zh-CN.md`](../../CONTRIBUTING.zh-CN.md)，这里不重复。
 

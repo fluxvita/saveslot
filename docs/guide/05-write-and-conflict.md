@@ -12,7 +12,7 @@ The first four sections are the main line, and reading them is enough to underst
 >
 > Through MCP this version does not take `source_ref` evidence segments, which are available over HTTP and the CLI; an op's own evidence segments go in `op_evidence` at the top of the request, each with the index of its op.
 
-## 1. One write: what the agent fills in, what saveslot adds
+## 1. One write: what the agent fills in, what SaveSlot adds
 
 A `write` request has two layers: the request itself, and one or more **operations** (ops) inside it. All the ops in one request belong to the same slot and are committed together in one transaction.
 
@@ -29,7 +29,7 @@ A `write` request has two layers: the request itself, and one or more **operatio
 
 These are the parameters used most often. The others appear later where they are discussed: which field comes from which piece of evidence (`evidence_by_field`, `evidence_refs`, the op's own evidence segment) and the stated time on an evidence segment are in section 5; the premises of a write, `premises`, are in section 6; `idempotency_key` for resending and the task identifier `task` are in section 8; `revert` for undoing a write is in section 9; `external_key` for syncing by external key is in section 3; `entity_key`, `valid_from` and `valid_to` of state tables, and `acknowledge` for confirming an overwrite, are in chapter 7. The full definition of each parameter is in section 5.1 of [`../spec/04-contract-types.md`](../spec/04-contract-types.md).
 
-**What saveslot adds**: the agent cannot fill these in and does not need to:
+**What SaveSlot adds**: the agent cannot fill these in and does not need to:
 
 | What | Where it comes from |
 |---|---|
@@ -40,9 +40,9 @@ These are the parameters used most often. The others appear later where they are
 | Source data | Each evidence segment is stored as one source; if no evidence came with the write, the request itself is stored as the source data |
 | Unit conversion and rounding | Units of the same kind are converted to the unit the field declares, then rounded to the field's precision; the receipt says so |
 
-Behind this division of work is the principle from chapter 1: what needs understanding belongs to the agent, what is deterministic belongs to saveslot.
+Behind this division of work is the principle from chapter 1: what needs understanding belongs to the agent, what is deterministic belongs to SaveSlot.
 
-**How far unit conversion goes.** It is not saveslot "understanding" units; it looks them up in a table defined in advance. saveslot ships a fixed unit vocabulary in ten dimensions (length, mass, duration, volume, energy, frequency, speed, dimensionless, temperature, currency), and each unit has a conversion factor. Conversion works only when three conditions hold:
+**How far unit conversion goes.** It is not SaveSlot "understanding" units; it looks them up in a table defined in advance. SaveSlot ships a fixed unit vocabulary in ten dimensions (length, mass, duration, volume, energy, frequency, speed, dimensionless, temperature, currency), and each unit has a conversion factor. Conversion works only when three conditions hold:
 
 - **The unit is in the vocabulary.** A unit outside the vocabulary is not recognized: if a schema uses it, the schema is rejected at compile time; if a write uses it, the write is rejected.
 - **Within one dimension.** If the field declares kilometers and the write gives miles, the value is converted by the factor; if the write gives kilograms, the dimension differs and the write is rejected.
@@ -80,9 +80,9 @@ This difference decides one thing: **whether tasks that read the old value befor
 
 So on an event table like `expenses`, only a correction or a revoke triggers an **impact query**: it looks in the read record for who read the wrong value and tells them (chapter 6). Without the distinction, either every change to a value raises a reminder, with so much noise that nobody looks at it, or none does, and wrong results flow out with nobody knowing.
 
-"Was it recorded wrongly, or did the situation change" can only be judged by the agent from the conversation. saveslot cannot see it, so it requires the agent to mark `correct` explicitly.
+"Was it recorded wrongly, or did the situation change" can only be judged by the agent from the conversation. SaveSlot cannot see it, so it requires the agent to mark `correct` explicitly.
 
-State tables (budgets, goals, anything that is "a value over a period of time") have more cases: saveslot itself can tell over which period the value changed and whether anyone read that period. See chapter 7.
+State tables (budgets, goals, anything that is "a value over a period of time") have more cases: SaveSlot itself can tell over which period the value changed and whether anyone read that period. See chapter 7.
 
 ### Revoked rows
 
@@ -92,7 +92,7 @@ On a table like `expenses`, a row cannot be changed once it is revoked: an updat
 
 ### The problem it solves
 
-Two agents both read the same row and each makes a change based on what it read. If saveslot accepted everything, the later write would quietly overwrite the earlier one, and the later writer would never know that someone had changed the row in between.
+Two agents both read the same row and each makes a change based on what it read. If SaveSlot accepted everything, the later write would quietly overwrite the earlier one, and the later writer would never know that someone had changed the row in between.
 
 `ver` guards against exactly this: **a later change must not overwrite an earlier one without knowing about it.**
 
@@ -100,13 +100,13 @@ Two agents both read the same row and each makes a change based on what it read.
 
 1. **Get it when reading.** Every row has a token for its current version, written like `v25.0`. It encodes two numbers: the operation number (25) of the operation that last changed this row, and how many times this tenant has restored a backup (0 if never; importing data into a new tenant also counts as one; this number makes sure a token obtained before a restore or import is not taken for the current version, and you do not normally need to care about it; chapter 11 covers it).
 2. **Pass it back unchanged when changing.** Updates, corrections and revokes should all carry it; if it is forgotten there is a fallback (below). It means "I made this change looking at the row as it was after write #25". The version that the passed-back `ver` points to is called the **version seen** of this write.
-3. **saveslot compares.**
+3. **SaveSlot compares.**
 
 `ver` changes only when the value in effect of the row changes: a write that takes effect, a write triggered by resolving an item, and a deletion confirmation or a cancelled deletion that changes the row. A write that becomes a candidate or goes to awaiting confirmation, a corroboration that only appends a provenance (section 5), a derived refresh, and a schema migration do not change it.
 
 ### When what comes back is not the current version
 
-This means that someone has changed the row since you read it. saveslot neither rejects the write outright nor overwrites. It understands your write as **"relative to the version seen, what I want to change"**:
+This means that someone has changed the row since you read it. SaveSlot neither rejects the write outright nor overwrites. It understands your write as **"relative to the version seen, what I want to change"**:
 
 1. First remove the fields that did not change. A field whose value is the same as on the version seen is not a change of yours in this write (section 5 explains how such fields are handled).
 2. For each remaining field, look at whether another change that took effect has touched it since the version seen. Writes and writes triggered by resolving an item count; changes caused by a deletion confirmation or a cancelled deletion count too.
@@ -125,11 +125,11 @@ Walk through the taxi row. A and B both read `v29.0` (amount 30). B corrects the
 
 In step 3 of chapter 2, A sent `{amount: 32}`: 32 differs from the 30 it read, so it is A's change, and the amount was changed by write #33, so it becomes a candidate.
 
-This is what databases usually call optimistic concurrency control: no locks, and the check happens at write time. saveslot differs from the usual approach in two ways. First, when the versions do not match it judges field by field instead of rejecting the whole row: A changes the note, B changes the amount, the two are unrelated, and there is no reason to make one of them fail and retry. Second, even in a real conflict the later value is not thrown away but kept as a candidate for someone to decide.
+This is what databases usually call optimistic concurrency control: no locks, and the check happens at write time. SaveSlot differs from the usual approach in two ways. First, when the versions do not match it judges field by field instead of rejecting the whole row: A changes the note, B changes the amount, the two are unrelated, and there is no reason to make one of them fail and retry. Second, even in a real conflict the later value is not thrown away but kept as a candidate for someone to decide.
 
 ### What if there is no `ver`
 
-The agent may forget to pass it. saveslot substitutes **the version of that row that this connection last read row by row**, and the receipt says it was obtained as a fallback. If the call carried a task identifier `task`, only reads in the same task count.
+The agent may forget to pass it. SaveSlot substitutes **the version of that row that this connection last read row by row**, and the receipt says it was obtained as a fallback. If the call carried a task identifier `task`, only reads in the same task count.
 
 This fallback relies on the read record (chapter 6), not on a protocol-level session.
 
@@ -149,7 +149,7 @@ What does not count:
 
 ### Syncing by external key: writing without having read
 
-The conclusion first: a program that syncs data from an external system on a schedule writes by **external key** and carries no `ver`. If the record exists it is updated, if not it is inserted; saveslot uses "the value delivered at the last sync" to tell whether the source changed. So a value the user changed in saveslot is not overwritten at every sync, and a source value the user rejected does not take effect directly at the next sync.
+The conclusion first: a program that syncs data from an external system on a schedule writes by **external key** and carries no `ver`. If the record exists it is updated, if not it is inserted; SaveSlot uses "the value delivered at the last sync" to tell whether the source changed. So a value the user changed in SaveSlot is not overwritten at every sync, and a source value the user rejected does not take effect directly at the next sync.
 
 The scheme above assumes that the writer has read the row it wants to change. A connector (chapter 1) is not like that: every hour it delivers a whole batch of records from the external system, has read none of the rows, and holds only each record's identifier in the source system.
 
@@ -161,9 +161,9 @@ The scheme above assumes that the writer has read the row it wants to change. A 
   "set": { "eaten_at": "2026-11-10T12:30:00+08:00", "energy": { "value": "650", "unit": "kcal" } } }
 ```
 
-saveslot looks up the row by the key: if none is found it inserts a row, and if one is found it updates it by the three-way comparison below. In the receipt, each such op has one outcome: inserted (`created`), updated (`updated`), unchanged (`unchanged`), pending (`pending`, some field became a candidate), skipped (`skipped`).
+SaveSlot looks up the row by the key: if none is found it inserts a row, and if one is found it updates it by the three-way comparison below. In the receipt, each such op has one outcome: inserted (`created`), updated (`updated`), unchanged (`unchanged`), pending (`pending`, some field became a candidate), skipped (`skipped`).
 
-**Three-way comparison.** With no `ver`, saveslot compares three things: the value delivered last time by external key (called the **baseline**), the current value in effect, and the value delivered this time. Suppose that at the last sync a field was delivered as 600:
+**Three-way comparison.** With no `ver`, SaveSlot compares three things: the value delivered last time by external key (called the **baseline**), the current value in effect, and the value delivered this time. Suppose that at the last sync a field was delivered as 600:
 
 | Current value in effect | Delivered this time | Result | Why |
 |---|---|---|---|
@@ -188,7 +188,7 @@ The full rules (which types of field a key may use, adding and transferring keys
 
 `sv` is used the same way: obtained when reading or looking up the catalog, passed back when writing; when it is missing, the version of that slot that this connection last read is used as the fallback, and if it was never read, `read_first` is reported.
 
-It guards against a different kind of problem: an agent that understands the data according to an old table structure. But saveslot does not reject everything merely because the version is old; it rejects only a request that writes to a field that "has had an incompatible change since that version". If the fields written to have not changed, or were only renamed, the request is accepted as usual. See chapter 9 for details.
+It guards against a different kind of problem: an agent that understands the data according to an old table structure. But SaveSlot does not reject everything merely because the version is old; it rejects only a request that writes to a field that "has had an incompatible change since that version". If the fields written to have not changed, or were only renamed, the request is accepted as usual. See chapter 9 for details.
 
 ## 4. Conflicts
 
@@ -202,11 +202,11 @@ The **conflict unit** is the smallest unit of this judgement: a field, or a fiel
 
 ### The value during a conflict
 
-**During a conflict there must be a definite value in effect.** saveslot cannot assume there is a way to notify the user, and cannot assume the user will respond promptly, so it cannot let the data stay in an "undecided" state.
+**During a conflict there must be a definite value in effect.** SaveSlot cannot assume there is a way to notify the user, and cannot assume the user will respond promptly, so it cannot let the data stay in an "undecided" state.
 
 The rules are:
 
-- Full design: precedence by source level, "user stated" before "agent inferred", counting only the level of a literal match (section 5); if the levels are equal, the current value is kept, that is, the one committed first. When the value in effect decided by level differs from the current value, saveslot records it as a new version, with the intent recorded as "system ruling".
+- Full design: precedence by source level, "user stated" before "agent inferred", counting only the level of a literal match (section 5); if the levels are equal, the current value is kept, that is, the one committed first. When the value in effect decided by level differs from the current value, SaveSlot records it as a new version, with the intent recorded as "system ruling".
 - **The first version has only the last rule: always keep the current value.** Automatic ruling by level (system ruling) is not in the first version.
 
 The value that arrives later is recorded as a **candidate**: it is recorded in full, with its own source data and provenance, but it does not take effect.
@@ -225,7 +225,7 @@ This design answers three real situations:
 | Situation | What it relies on |
 |---|---|
 | The user cannot be notified | The receipt goes back to the writing agent, which is talking with the user right now; any agent that later reads this row sees the mark |
-| The user does not handle it for a long time | There is a definite value in effect, and neither reads nor writes are blocked; items do not expire, and saveslot does not rule in place of a person |
+| The user does not handle it for a long time | There is a definite value in effect, and neither reads nor writes are blocked; items do not expire, and SaveSlot does not rule in place of a person |
 | It is handled too late, and the old value has already been used | The read record can tell which tasks used a value that was later overturned |
 
 When a reader sees a value with the "disputed" mark, the reader decides for itself: if the impact is large, stop and ask the user; if small, continue with the mark. The mark is set per field, so a reader that only reads the date is not disturbed by a dispute over the amount.
@@ -278,7 +278,7 @@ Taking a candidate and taking the previous value both trigger a new write, with 
 
 `resolve` can carry a piece of evidence or a note (how the user put it). They are always stored as source data and are the operation source of this resolution, and like other source data they can be privacy-deleted later.
 
-`item_ver` guarantees that "what is confirmed is what is executed": if the content of the item changed after you read it (for example, one more candidate), the version no longer matches, and saveslot rejects the call and returns the current content.
+`item_ver` guarantees that "what is confirmed is what is executed": if the content of the item changed after you read it (for example, one more candidate), the version no longer matches, and SaveSlot rejects the call and returns the current content.
 
 ### A revoke meets a concurrent change
 
@@ -333,10 +333,10 @@ Evidence is a set of **segments**, and each segment has a kind:
 A few notes:
 
 - **Whole conversations are not accepted.** Only the fragments related to this write are. A single segment and a single request each have a size limit; for large text, hand over only a file reference plus an excerpt.
-- **The first version stores only references to files, not the files themselves.** A `file_ref` records the file name, type, size, content hash and an optional text excerpt; the file itself stays with the user or the agent. So when a `file_ref` is deleted, saveslot deletes the reference and tells the caller plainly that the file itself is not its responsibility. Keeping files is a direction for later, and the structure already leaves room for it: the reference records the content hash, so the file can be uploaded later by hash without changing the shape of the reference. The questions to settle then (the upload interface, how images and audio or video are extracted, whether files go into export and sync, and the scope of deletion and backup) are listed in [`../spec/01-positioning.md`](../spec/01-positioning.md), "Later plans (not in the first version)".
-- **A write can be made without evidence.** For example, when a script calls the interface directly. saveslot stores the request itself as a source (one for every op that left something in the events) and records the source level as "Agent inferred". So "every write has a source" always holds, but a write is never blocked because of it. Be clear about the cost: for an agent that never brings evidence, the provenance of every value it writes is only "its own request"; you can find out who wrote it, but not on what grounds.
+- **The first version stores only references to files, not the files themselves.** A `file_ref` records the file name, type, size, content hash and an optional text excerpt; the file itself stays with the user or the agent. So when a `file_ref` is deleted, SaveSlot deletes the reference and tells the caller plainly that the file itself is not its responsibility. Keeping files is a direction for later, and the structure already leaves room for it: the reference records the content hash, so the file can be uploaded later by hash without changing the shape of the reference. The questions to settle then (the upload interface, how images and audio or video are extracted, whether files go into export and sync, and the scope of deletion and backup) are listed in [`../spec/01-positioning.md`](../spec/01-positioning.md), "Later plans (not in the first version)".
+- **A write can be made without evidence.** For example, when a script calls the interface directly. SaveSlot stores the request itself as a source (one for every op that left something in the events) and records the source level as "Agent inferred". So "every write has a source" always holds, but a write is never blocked because of it. Be clear about the cost: for an agent that never brings evidence, the provenance of every value it writes is only "its own request"; you can find out who wrote it, but not on what grounds.
 - **`source_ref` is for corroboration.** To give an existing value one more source, reference the original source directly instead of copying the original text again. Otherwise, when the user later deletes their original words, the copy remains. (In this version `source_ref` is taken over HTTP and the CLI, not over MCP.)
-- **A "correction" is not a kind of evidence.** Whether a passage is a correction depends on the intent of the write that references it. When a source is read, saveslot attaches a "correction" label to it accordingly.
+- **A "correction" is not a kind of evidence.** Whether a passage is a correction depends on the intent of the write that references it. When a source is read, SaveSlot attaches a "correction" label to it accordingly.
 - A segment of evidence can carry an optional stated time (when the user said this sentence). It is stored with the evidence and deleted with the evidence. The first version only records it and does not use it.
 
 ### How segments map to fields
@@ -364,7 +364,7 @@ When a distinction is needed, use `evidence_by_field` to point per field (the co
 }
 ```
 
-There is a rule here that matters for later deletion: **when one field in one write references several evidence segments, those segments are "needed together".** saveslot cannot tell which segment the value actually came from, so if any one of them is later deleted by privacy deletion, the contribution of this write to that field is removed. When the mapping is unknown, this is the only approach that never misses a deletion. When several evidence segments are given without a field mapping, the structured result of the receipt carries a warning.
+There is a rule here that matters for later deletion: **when one field in one write references several evidence segments, those segments are "needed together".** SaveSlot cannot tell which segment the value actually came from, so if any one of them is later deleted by privacy deletion, the contribution of this write to that field is removed. When the mapping is unknown, this is the only approach that never misses a deletion. When several evidence segments are given without a field mapping, the structured result of the receipt carries a warning.
 
 ### A field whose value did not change: no-op or corroboration
 
@@ -404,7 +404,7 @@ What happens when `s_1` is deleted afterwards? Put the three ways of writing sid
 
 The third is the "kept" row in the table in chapter 8, section 4. Two conditions are both necessary: the new sentence really does mention the field; and the agent explicitly pointed the field to it. If the sentence mentions only the date and not the category (for example "lunch on November 10 was actually 54 yuan"), the agent should corroborate only the date. The category still has only one source, `s_1`, and the row will still be deleted as a whole. To keep the record in that case, the only way is to first ask the user to state the category again, and then corroborate. Corroborating by referencing `s_1` with `source_ref` is useless: it is still the same source, and when it is deleted the corroboration goes with it.
 
-**Why a field with no evidence pointed to does not count.** saveslot does not understand semantics, and cannot tell which of "That dining expense on November 10 was actually 54 yuan" and "no, lunch was 54 yuan" mentions the date and the category. A value that has not changed in the agent's hands has often just been read back from saveslot, and its source is still the earlier sentence. If passing it back unchanged counted as a contribution, the information in the deleted sentence would survive by riding on another sentence. So a no-op field leaves no value anywhere: the log does not record its value, and when privacy deletion recomputes later it is still a no-op. "Which fields this sentence proves" must be declared explicitly by the agent.
+**Why a field with no evidence pointed to does not count.** SaveSlot does not understand semantics, and cannot tell which of "That dining expense on November 10 was actually 54 yuan" and "no, lunch was 54 yuan" mentions the date and the category. A value that has not changed in the agent's hands has often just been read back from SaveSlot, and its source is still the earlier sentence. If passing it back unchanged counted as a contribution, the information in the deleted sentence would survive by riding on another sentence. So a no-op field leaves no value anywhere: the log does not record its value, and when privacy deletion recomputes later it is still a no-op. "Which fields this sentence proves" must be declared explicitly by the agent.
 
 ### Source level and literal match
 
@@ -414,7 +414,7 @@ Each segment of evidence has a **source level**: user stated (`user_stated`) or 
 
 There is also a third level, "external authority" (`external_authority`), which the first version does not open; declaring it reports `not_in_this_version`. When it is opened in the future, it cannot be self-reported by the writer: whether it can be declared is granted by the user when issuing the credential, and the grant is recorded in the registration event of that connection; declaring it without having been granted gets the whole request rejected, and it is not quietly downgraded to "Agent inferred". Otherwise any connector could attach the highest level to its own values and override the user's own words.
 
-The level an agent declares cannot be taken at face value, or any write could call itself "user stated". So saveslot does a mechanical check at write time, called **literal match**: if the value written appears literally in the original text of the evidence, it is recorded as "hit", otherwise "miss".
+The level an agent declares cannot be taken at face value, or any write could call itself "user stated". So SaveSlot does a mechanical check at write time, called **literal match**: if the value written appears literally in the original text of the evidence, it is recorded as "hit", otherwise "miss".
 
 | Field type | What counts as a hit |
 |---|---|
@@ -439,9 +439,9 @@ The accepted spellings of units are a fixed table, in [`../spec/03-data-model/10
 
 The conclusion first: when writing, an agent can declare that "this row was written after looking at certain values of another row". This is called a **premise**. After those values change, this row carries a "premise changed" flag (`premise_changed`) for anyone who reads it. The value itself is not touched, and whether it still holds is for the agent to judge. A write that declares no premise works as before.
 
-**Why it exists.** An agent reads "release date December 1" and writes three tasks accordingly. Later the user changes the release date to November 20. The values of the three tasks have not changed, but they stand on a value that has changed. saveslot does not know that the tasks were scheduled from the release date: at most, the read record can tell the agent that once read the release date "the value you read has changed" (chapter 6), while another agent reading the task list sees only three normal tasks. A premise records this relationship in the log and points it out on the task rows.
+**Why it exists.** An agent reads "release date December 1" and writes three tasks accordingly. Later the user changes the release date to November 20. The values of the three tasks have not changed, but they stand on a value that has changed. SaveSlot does not know that the tasks were scheduled from the release date: at most, the read record can tell the agent that once read the release date "the value you read has changed" (chapter 6), while another agent reading the task list sees only three normal tasks. A premise records this relationship in the log and points it out on the task rows.
 
-**It is not the same thing as evidence.** Evidence says which sentence a value came from (section 5); a premise says which values in saveslot a value was decided from. One write can have both: the evidence of the three tasks is the user's sentence "arrange the tasks by the release date", and the premise is the release date row. Privacy deletion follows only evidence: delete that sentence, and the tasks are affected; if the release date changes, the tasks are only flagged.
+**It is not the same thing as evidence.** Evidence says which sentence a value came from (section 5); a premise says which values in SaveSlot a value was decided from. One write can have both: the evidence of the three tasks is the user's sentence "arrange the tasks by the release date", and the premise is the release date row. Privacy deletion follows only evidence: delete that sentence, and the tasks are affected; if the release date changes, the tasks are only flagged.
 
 **How to declare one.** Carry `premises` on the op. Each entry points to a row (an entity, on a state table) with the `ver` obtained when it was read, and may list only the fields that were used:
 
@@ -472,14 +472,14 @@ Restating and clearing change neither the value nor the `ver` of the row, so the
 **A few boundaries.**
 
 - **Not transitive.** When the release date changes, the tasks carry the flag; another row that takes one of those tasks as its premise does not, unless the value of that task is really changed.
-- **How complete the declaration is depends on the agent.** saveslot does not infer from the read record what was used; what it guarantees is that when a declared premise changes, it is always pointed out.
+- **How complete the declaration is depends on the agent.** SaveSlot does not infer from the read record what was used; what it guarantees is that when a declared premise changes, it is always pointed out.
 - **The ripple can be seen in the receipt.** Which rows had their premises changed by a write is listed in the receipt (`premise_affected`).
 
 The full rules are in [`../spec/03-data-model/02-integrity-and-records.md`](../spec/03-data-model/02-integrity-and-records.md), "The premises of a write".
 
 ## 7. The order of judgement and the receipt
 
-The rules of the previous sections run in a fixed order within one write. For each op, saveslot does the following:
+The rules of the previous sections run in a fixed order within one write. For each op, SaveSlot does the following:
 
 | Step | What is judged | Result |
 |---|---|---|
@@ -536,7 +536,7 @@ A **suspected duplicate** is a special case: a schema can declare `duplicate_key
 
 ## 8. Resending does not write twice: idempotency
 
-When the network drops and the agent does not receive the receipt, it resends. saveslot guarantees that the same request is recorded only once.
+When the network drops and the agent does not receive the receipt, it resends. SaveSlot guarantees that the same request is recorded only once.
 
 - **The request key.** The server computes a key from "connection + task identifier + the normalized request content". The agent can also pass an idempotency key `idempotency_key` explicitly.
 - **The duplicate check and the recording happen in the same transaction.** The write taking effect and the request key being recorded are atomic, so a resend after a process crash does not write twice either.
@@ -572,7 +572,7 @@ The most common form is undoing one write:
 }
 ```
 
-It means "undo write #25 on this row". saveslot takes from the events of that write which fields it changed, and writes those fields back to the values they had before it. The agent does not need to look for "which version was before".
+It means "undo write #25 on this row". SaveSlot takes from the events of that write which fields it changed, and writes those fields back to the values they had before it. The agent does not need to look for "which version was before".
 
 A few rules:
 
@@ -581,7 +581,7 @@ A few rules:
 - **An undo without `include_later` also goes to awaiting confirmation in two cases.** One: what the undo writes back is a revoke (for example, undoing an "undo of a revoke"), so the row is revoked again and hides the writes made to it after the write being undone. Two: the write-back leaves some stretch of a state table without a value, while a write made after the write being undone gave a value in that stretch. Both make values written later invisible, so, as with `include_later`, a person is asked first.
 - **`undo` does not need to carry `ver` and does no conflict judgement.** The agent has already named which write to undo, and by default only the part of it that is still in effect is undone, so values written later are not overwritten; the two cases that would hide them, given in the previous rule, go to awaiting confirmation first.
 - **What can be undone**: a change, a revoke (the row exists again), a revert (undoing an "undo of a revoke" is revoking again), a write triggered by resolving an item. **What cannot be undone**: an insert (use revoke instead); a candidate or awaiting-confirmation write that never took effect (use `resolve`); a deletion confirmation (cancel the deletion).
-- **What saveslot records is "which changes were reverted", not "which value was written back".** A reverted change no longer takes effect from then on, and this record is authoritative. The value returned to and the time range reverted are results computed from the state at the time; if privacy deletion happens later, these two are recomputed from the state after the deletion (chapter 8).
+- **What SaveSlot records is "which changes were reverted", not "which value was written back".** A reverted change no longer takes effect from then on, and this record is authoritative. The value returned to and the time range reverted are results computed from the state at the time; if privacy deletion happens later, these two are recomputed from the state after the deletion (chapter 8).
 - **The source of a reverted value is its original source.** The value source is recorded as "a reference to those original contributions", and the revert request is only the operation source. So when the original sentence is deleted later, the value reverted to is also within the scope of the deletion.
 
 > The form that specifies the target version and fields explicitly (`revert: {to, fields}`) is advanced usage and is not in the first version.
@@ -598,7 +598,7 @@ saveslot policy set ledger --undo-revoke-others user-confirms
 
 Once it is on (the policy key `undo_revoke_others` is `user_confirms`; the default is `apply`, which behaves as above), a connection's undo or revoke that would remove a value another principal wrote and that is still in effect goes to awaiting confirmation (cause `other_writer`), and **only the user in person can confirm it**: locally by running the command the agent hands them, in server mode by opening the confirmation page whose address the agent hands them. An agent that calls confirm itself is refused (`insufficient_scope`), and the item detail's `user_session_only` lists `confirm`. The four resolutions with the same effect (taking a revoke candidate, taking a modification candidate that brings a row back into existence past someone else's revoke, going back to the merge base, revoking on a flagged item) likewise accept only a user session. Anyone may reject or keep the value in effect: rejecting means not undoing, and the other's values stay. The item's impact lists the values the confirmation would remove and the principals who wrote them.
 
-There is no "confirmation required, but anyone may confirm": saveslot cannot tell whether a confirmation came from a person or from an agent, and an item anyone may confirm can be confirmed by the very agent that raised it, in its next step.
+There is no "confirmation required, but anyone may confirm": SaveSlot cannot tell whether a confirmation came from a person or from an agent, and an item anyone may confirm can be confirmed by the very agent that raised it, in its next step.
 
 What is judged is "which values in effect now would be gone after it runs, and who wrote them", not who created the row. A few points that can be surprising:
 

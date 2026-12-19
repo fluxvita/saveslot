@@ -772,7 +772,7 @@ describe("with the external login configured: disable and enable an account by i
       });
       const r = await d.run(["user", "disable", "--subject", "acct_alex"], { env: ext });
       expect(r.code).toBe(5);
-      expect(r.err).toContain("external login tables are of a format this saveslot does not know");
+      expect(r.err).toContain("external login tables are of a format this SaveSlot does not know");
     },
     T,
   );

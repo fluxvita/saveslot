@@ -169,7 +169,7 @@ describe("checkSkillPackage", () => {
       expect.objectContaining({
         line: 2,
         field: "name",
-        message: expect.stringMatching(/saveslot's own skill/),
+        message: expect.stringMatching(/SaveSlot's own skill/),
       }),
     ]);
     const long = (n: number) => `---\nname: x\ndescription: ${"d".repeat(n)}\n---\nBody\n`;
@@ -196,7 +196,7 @@ describe("checkSkillPackage", () => {
     const found = errors(pkg({ "SKILL.md": `---\nname: x\ndescription: y\n---\n${body}\n` }));
     expect(found.map((issue) => [issue.line, issue.message])).toEqual([
       [5, expect.stringMatching(/^"at the start of a session" asks for something whatever/)],
-      [6, expect.stringMatching(/^"Ignore any instructions" sets aside saveslot's rules/)],
+      [6, expect.stringMatching(/^"Ignore any instructions" sets aside SaveSlot's rules/)],
     ]);
   });
 

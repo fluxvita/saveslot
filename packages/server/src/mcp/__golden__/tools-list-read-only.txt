@@ -414,7 +414,7 @@
         },
         "from": {
           "type": "string",
-          "description": "Recorded from (included): when saveslot got it, not a date it mentions."
+          "description": "Recorded from (included): when SaveSlot got it, not a date it mentions."
         },
         "to": {
           "type": "string",
