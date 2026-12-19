@@ -3,7 +3,8 @@
 # commit it checked; by hand to retry, on a release branch. Versions and tags are set on the release
 # branch, so main never publishes. Publishes nothing in Changesets pre mode (prereleases are
 # published by hand) or when the entry's version is already on npm, so every other push to a release
-# branch ends after the first steps. Once a release is published, the `image` workflow builds and
+# branch ends after the first steps. A release's commit is tagged `v<version>` and, for each package
+# published, `@fluxvita/<package>@<version>`. Once a release is published, the `image` workflow builds and
 # pushes its container image, tagged with the version and `latest`; `next` is pointed at the
 # release, and the release's GitHub Release is created with notes from the packages' changelogs.
 # GitHub runs a `workflow_run` workflow from the default branch's copy of this file, so a change to
@@ -94,13 +95,41 @@ jobs:
       - if: steps.due.outputs.publish == 'true'
         run: |
           if [ -e scripts/release-line.ts ]; then node scripts/release-line.ts hide; fi
+      # `changeset publish` tags each package it published, `@fluxvita/<package>@<version>`, with
+      # an annotated tag, which needs a committer: without one `git tag` fails, and Changesets goes
+      # on without a word, so the packages' tags were missing.
       - id: publish
         if: steps.due.outputs.publish == 'true'
-        run: pnpm changeset publish
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          pnpm changeset publish
+      # The release's tags, pushed together: `v<version>` and every published package's own, as
+      # `changeset publish` made them, read back on the published commit since Changesets does not
+      # stop when one fails. A package on its own line was marked private above and has none. The
+      # tags there are pushed first, so that `v<version>` reaches the Release below; then a missing
+      # one fails the job.
       - if: steps.due.outputs.publish == 'true'
         run: |
-          git tag "v$(node -p 'require("./packages/saveslot/package.json").version')"
-          git push origin --tags
+          head="$(git rev-parse HEAD)"
+          version="$(node -p 'require("./packages/saveslot/package.json").version')"
+          git tag "v${version}"
+          tags=("v${version}")
+          missing=()
+          for f in packages/*/package.json; do
+            tag="$(node -p 'const p = require("./" + process.argv[1]); p.private ? "" : `${p.name}@${p.version}`' "$f")"
+            if [ -z "$tag" ]; then continue; fi
+            if [ "$(git rev-parse -q --verify "refs/tags/${tag}^{commit}")" = "$head" ]; then
+              tags+=("$tag")
+            else
+              missing+=("$tag")
+            fi
+          done
+          git push origin "${tags[@]/#/refs/tags/}"
+          if [ "${#missing[@]}" -gt 0 ]; then
+            for tag in "${missing[@]}"; do echo "::error::No tag ${tag} on ${head}."; done
+            exit 1
+          fi
       # `next` follows a release: `changeset publish` moves `latest` only, so `next` would stay on
       # the last prerelease and `@next` would be older than `@latest` (RELEASING.md). `pnpm dist-tag`
       # authenticates through OIDC as the publish does (pnpm 12.12.1 or later).

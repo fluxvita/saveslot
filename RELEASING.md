@@ -119,9 +119,11 @@ build copies the viewer's files into `daemon`.
    manifest, without which every file would be served `no-cache`), and publishes the
    versions that are not on npm yet with `changeset publish`, as `latest`, with provenance, through
    npm trusted publishing (see "Credentials"). The packages on their own line are left out: the
-   workflow marks them private in its working tree first (`pnpm release:line hide`). Then it
-   tags the commit `v<version>` and pushes the tags, and has the container image of that commit
-   built and pushed as `<version>` and `latest` (see "Container image").
+   workflow marks them private in its working tree first (`pnpm release:line hide`), so they get
+   no tag either. Then it tags the commit `v<version>` and pushes it with the packages' tags that
+   `changeset publish` made, one for each package it published, and fails if one of them is not on
+   that commit; and it has the container image of that commit built and pushed as `<version>` and
+   `latest` (see "Container image").
 5. Only a commit whose `ci` passed on the release branch is released: the release workflow runs after
    `ci` on the same push and stops if it failed. The property soak is not part of `ci`: it is a
    search, run nightly on `main` and by hand (`.github/workflows/soak.yml`), and what it finds is
@@ -138,8 +140,9 @@ build copies the viewer's files into `daemon`.
    only `latest`, so `next` would stay on the last prerelease and `@next` would be older than
    `@latest`), and creates the GitHub Release for `v<version>`, its notes gathered from the
    version's section of the packages' changelogs.
-8. The maintainer checks both: `npm dist-tag ls @fluxvita/saveslot` shows `next` and `latest` on
-   the version, and the Release is there. What the workflow did not do, the maintainer does by hand:
+8. The maintainer checks them: `npm dist-tag ls @fluxvita/saveslot` shows `next` and `latest` on
+   the version, the Release is there, and `git ls-remote --tags origin "v<version>" "*@<version>"`
+   lists `v<version>` and one tag for each published package. What the workflow did not do, the maintainer does by hand:
 
    ```sh
    v=<version>
@@ -148,6 +151,8 @@ build copies the viewer's files into `daemon`.
             saveslot-store-pglite saveslot-store-postgres; do
      npm dist-tag add "@fluxvita/$p@$v" next
    done
+   git tag -a "@fluxvita/<package>@$v" -m "@fluxvita/<package>@$v" <commit>   # each tag it reported missing
+   git push origin "refs/tags/@fluxvita/<package>@$v"
    gh release create "v$v" --verify-tag --title "v$v" --notes-file <notes> --latest
    ```
 
