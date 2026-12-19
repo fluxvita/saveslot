@@ -689,7 +689,7 @@
       "properties": {
         "document": {
           "type": "object",
-          "description": "slot_definition's whole document, changed, IDs and `base_version` kept: renames are known by ID. A field left out is no deletion (`field_unmatched`): list it in the table's `drop_fields`, a table in `drop_tables`. Otherwise as skill_read `id: \"slot-document\"` gives it."
+          "description": "slot_definition's whole document, changed, IDs, `base_version` and `label`s kept: renames are known by ID. A field left out is no deletion (`field_unmatched`): list it in the table's `drop_fields`, a table in `drop_tables`. Otherwise as skill_read `id: \"slot-document\"` gives it."
         },
         "idempotency_key": {
           "type": "string",

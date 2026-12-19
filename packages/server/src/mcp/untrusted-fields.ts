@@ -31,11 +31,8 @@ export const UNTRUSTED_FIELDS = {
   },
   "CatalogTables.description": { tool: "slot_describe" },
   "CatalogTables.aliases": { tool: "slot_describe" },
-  // A table's and its fields' display names (07 «Display names»): slot_describe draws them in the
-  // surfaces' change of #980; until then they are in no MCP text.
-  "CatalogTables.label": {
-    not: "slot_describe does not draw display names yet: the surfaces' change of #980 does",
-  },
+  // A table's and its fields' display names (07 «Display names»).
+  "CatalogTables.label": { tool: "slot_describe" },
   // A field's examples are not given in this version (04-contract-types §0.2); a derived table's
   // rule is shown by its ID, version and depends_on, not its SQL.
   "CatalogTables.examples": {

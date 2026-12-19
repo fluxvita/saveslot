@@ -172,6 +172,31 @@ describe("an error's text (06 §6.3)", () => {
     },
   );
 
+  it.each([
+    ["count", "4"],
+    ["tag"],
+    ["tag_repeat"],
+    ["length", "40"],
+    ["empty"],
+    ["control"],
+    ["surrounding_space"],
+    ["repeat"],
+  ] as [string, string?][])(
+    "a display name that breaks its rule %s: the rule, in the CLI's words, under the detail",
+    (reason, max) => {
+      const path = "tables/0/label/zh-CN";
+      const e = new ContractCallError(422, {
+        code: "validation_failed",
+        reason: "schema",
+        message: "the document does not compile",
+        details: [{ path, code: "label_invalid", reason, ...(max !== undefined ? { max } : {}) }],
+      });
+      const lines = text(e).split("\n");
+      const head = `  label_invalid${max !== undefined ? ` (${TEXTS.detailMax} ${max})` : ""}${TEXTS.detail} path 「${path}」`;
+      expect(lines[lines.indexOf(head) + 1]).toBe(`    ${TEXTS.labelRule[reason]}`);
+    },
+  );
+
   it("an alias's reason the CLI has no words for: nothing more than the detail", () => {
     for (const reason of ["toString", "not_required", "later"]) {
       const e = new ContractCallError(422, {

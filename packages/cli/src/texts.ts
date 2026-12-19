@@ -467,6 +467,7 @@ export const TEXTS = {
   decimals: s(" decimal places"),
   required: s("required"),
   aliases: s("aliases:"),
+  label: s("label:"),
   rule: s("rule"),
   rows: s("rows:"),
   // The scale hint of a table (05 §3 `slot_describe`): the lines are the result's, no separators.
@@ -570,6 +571,21 @@ export const TEXTS = {
     repeat: s("the alias repeats one before it on the same table or field"),
     name: s(
       "the alias is a name that still resolves in its scope: a table of this slot or a field of its table, by its current name or an old one of the last 10 versions",
+    ),
+  } as Readonly<Record<string, Static>>,
+  /** The rule a display name breaks (`label_invalid`'s `reason`), as the MCP surface words it. */
+  labelRule: {
+    count: s("too many languages in one label (at most 4)"),
+    tag: s(
+      "the language tag is not of the form language, script, region (as zh, zh-CN, zh-Hant-TW, es-419)",
+    ),
+    tag_repeat: s("the language tag repeats one before it in the same label, its case aside"),
+    length: s("the display name is too long (at most 40 characters, counted after NFC)"),
+    empty: s("the label, or its display name, is empty"),
+    control: s("the display name holds a line break or a control character"),
+    surrounding_space: s("the display name starts or ends with white space"),
+    repeat: s(
+      "the display name is another's of the same scope (the tables of a slot, the fields of a table) for a reader of that language",
     ),
   } as Readonly<Record<string, Static>>,
   /** A fix the service worked out (ValidationDetail `suggestion`). */
