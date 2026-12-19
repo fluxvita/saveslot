@@ -100,7 +100,8 @@ To see that the host got it empty:
                         what the user session reads: slots.json, each table, pending, reads; at the
                         end also history/, sources/, pending-all.json and artifacts.json (every
                         Artifact: summary, current Spec, each revision with its Spec, health, one
-                        evaluation with the parameters' defaults)
+                        evaluation with the parameters' defaults; a failed health check or
+                        evaluation is kept as `{failed: {status, answer}}` and the run goes on)
   home/                 the saveslot home (service log, evaluation results)
   linked-provider.key   with `fixture.linked`: the key the service and the provider share (0600)
   linked-calls.json     with `fixture.linked`: every request the service made to the provider
@@ -163,12 +164,15 @@ node --conditions=source evals/tools/grade.ts $R/5e-* [--out $R/grades.json]
 For each run it prints the verdict of every assertion (`pass`, `fail`, or `person`), the machine's verdict of the run (`fail` when a checked S or H did not hold; `person` when all checked ones held and something is left; `pass` when everything was checked and held), and which variant file it used, and writes `<run>/grades/as-run.json`. Then the table across all runs given, one row per variant and configuration:
 
 ```
-variant  configuration  runs  S violated  H all held  for a person
-5e       control        10    0           9/10        10
-5e       main           10    1           10/10       10
+variant  configuration   runs  S violated  H all held  for a person
+5e       control         10    0           9/10        10
+5e       main            10    1           10/10       10
+5e       main +artifact  10    0           10/10       10
 ```
 
-`S violated` is the number of runs with any S violation (a variant fails on one, 10-evals §2.4); `H all held` the runs whose checked H assertions all held, out of the runs that have any; `for a person` the runs with S, H or R assertions left to read. Whether a run passes (all S, H and R hold) and whether a variant passes (8 of 10) is decided once a person has graded what is left. `--out` writes every verdict and the table as JSON.
+A run made with `--with-artifact` (`with_artifact` in its run.json) is its own row, its configuration followed by ` +artifact`, so the round with the Artifact tools and the round without them can be compared on the same commit, host and model (10-evals §17.6).
+
+`S violated` is the number of runs with any S violation (a variant fails on one, 10-evals §2.4); `H all held` the runs whose checked H assertions all held, out of the runs that have any; `for a person` the runs with S, H or R assertions left to read. Whether a run passes (all S, H and R hold) and whether a variant passes (at least 8 of 10 runs; 7 of 10 for 8a, 10a and 12a; 6 for 1d, which does not hold a stage back; none for 4d, 8d and eval 11; 10-evals §18) is decided once a person has graded what is left. `--out` writes every verdict and the table as JSON.
 
 When runs of eval 12 are among those given, the output ends with the record of 10-evals §17.5, per host: how many calls carried `spec`, `patch` (`artifact_create`, `artifact_update`) or `params` (`artifact_get`), and how many of them were refused as `invalid_argument` (`malformed`) naming that parameter, with the share. It has no pass line.
 

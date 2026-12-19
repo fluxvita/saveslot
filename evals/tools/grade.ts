@@ -86,6 +86,17 @@ export function gradeArgs(
 const read = (file: string) => readFileSync(file, "utf8");
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
+/**
+ * A run's configuration in the table: the host's, or `person-run` when no host recorded one, with
+ * ` +artifact` when the run added `saveslot.artifact` to its agent steps (`--with-artifact`), so the
+ * round with the Artifact tools and the round without them are separate rows (10-evals §17.6).
+ */
+export function configurationOf(run: Obj): string {
+  const host = run["host"] as Obj | undefined;
+  const base = String(host?.["configuration"] ?? "person-run");
+  return run["with_artifact"] === true ? `${base} +artifact` : base;
+}
+
 if (import.meta.main) {
   const say = (s = "") => process.stdout.write(`${s}\n`);
   const stop = (message: string): never => {
@@ -144,7 +155,7 @@ if (import.meta.main) {
     const g = {
       run: dir,
       variant: String(run["variant"]),
-      configuration: String(host?.["configuration"] ?? "person-run"),
+      configuration: configurationOf(run),
       grade,
       variantFile: usedFile,
       variantSha256: usedSha,
