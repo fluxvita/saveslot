@@ -59,6 +59,9 @@ const TEST_DEPS = {
   // The skills' tests compile every table they define with the kernel, derived tables too, and
   // hold the tools a skill names to the server's MCP tool list.
   skills: ["kernel", "server"],
+  // The command line's tests render MCP's result samples with both renderers and hold them to
+  // the same facts (06-cli §1–2).
+  cli: ["server"],
 };
 
 /** Test-only packages: any test file may import them, no other file may. */
