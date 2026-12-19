@@ -5113,14 +5113,14 @@ function readFirstNext(error: R, takes: Takes): Part[] {
     if (target === "table") {
       return t`It was read under ${taskOf(error["read_task"])}; this call has ${taskOf(error["task"])}. A "my_last_read" counts only a read under the same task: use the same task, or give since an operation number or a moment.`;
     }
-    const param = target === "slot" ? "sv" : target === "item" ? "item_ver" : "ver";
     const was = t`It was read under ${taskOf(error["read_task"])}; this call has ${taskOf(error["task"])}.`;
     // A tool that does not take it is not asked to pass it (05 §7: record_undo takes no sv).
-    if (!takes(param)) return t`${was} ${readAgain(target)}, or use the same task.`;
+    if (!takesNamed(error, target, takes))
+      return t`${was} ${readAgain(target)}, or use the same task.`;
     const pass = target === "slot" ? t`sv` : target === "item" ? t`item_ver` : t`ver`;
     return t`${was} A left-out ${pass} is taken only from a read under the same task: pass ${pass}, or use the same task.`;
   }
-  if (target === "slot" && !takes("sv")) {
+  if (target === "slot" && !takesNamed(error, target, takes)) {
     return t`Read the slot once first with slot_describe or record_read.`;
   }
   if (target === "slot") {
@@ -5135,6 +5135,23 @@ function readFirstNext(error: R, takes: Takes): Part[] {
 
 /** Whether the tool called takes a parameter: every one, when the tool is not known. */
 export type Takes = (param: string) => boolean;
+
+/**
+ * Whether the tool takes the parameter a `read_first` names: by its first segment, the tool's own
+ * parameter (`ops/0/ver` is `record_write`'s `ops`); by the target when the error names none.
+ */
+const takesNamed = (error: R, target: unknown, takes: Takes): boolean => {
+  const param = str(error["param"]);
+  const own =
+    param !== undefined && param !== ""
+      ? (param.split("/")[0] as string)
+      : target === "slot"
+        ? "sv"
+        : target === "item"
+          ? "item_ver"
+          : "ver";
+  return takes(own);
+};
 
 /** Reading the target again under this call's task, for a tool that takes no `ver` or `sv`. */
 const readAgain = (target: unknown): Part[] =>

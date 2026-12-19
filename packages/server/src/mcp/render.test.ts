@@ -24,6 +24,7 @@ import { renderError, renderResult, renderStrict } from "./render.ts";
 import { BUDGET } from "./result-budget.ts";
 import { ERRORS, SAMPLES } from "./samples.fixture.ts";
 import { UNTRUSTED_NOTICE } from "./texts.ts";
+import { TOOLS } from "./tools.ts";
 import { UNTRUSTED_FIELDS } from "./untrusted-fields.ts";
 
 type J = unknown;
@@ -1393,6 +1394,41 @@ describe("what 05 §6 asks for", () => {
       () => true,
     );
     expect(takes).toContain("pass sv, or use the same task.");
+  });
+
+  it("read_first: what the tool takes is its own parameters, the first segment of param (05 §7)", () => {
+    const of = (name: string) => {
+      const tool = TOOLS.find((x) => x.name === name);
+      if (tool === undefined) throw new Error(name);
+      return (p: string) => Object.hasOwn(tool.params, p);
+    };
+    // record_write's ver is in ops: it is still told to pass ver.
+    const row = renderError(
+      {
+        code: "read_first",
+        reason: "task_mismatch",
+        target: "row",
+        param: "ops/0/ver",
+        read_task: "t-1",
+        task: "t-2",
+      },
+      undefined,
+      of("record_write"),
+    );
+    expect(row).toContain(
+      "A left-out ver is taken only from a read under the same task: pass ver, or use the same task.",
+    );
+    const slot = { code: "read_first", target: "slot", ref: "ledger", param: "sv" };
+    const mismatch = { ...slot, reason: "task_mismatch", read_task: "t-1", task: "t-2" };
+    expect(renderError(mismatch, undefined, of("record_write"))).toContain(
+      "pass sv, or use the same task.",
+    );
+    expect(renderError(mismatch, undefined, of("record_undo"))).toContain(
+      "Read the slot once under this task with slot_describe or record_read, or use the same task.",
+    );
+    expect(renderError({ ...slot, reason: "no_read" }, undefined, of("record_undo"))).toContain(
+      "Read the slot once first with slot_describe or record_read.",
+    );
   });
 
   it("a task_mismatch on a table names the way out of a my_last_read, not a ver (05 §7)", () => {
