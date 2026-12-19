@@ -2,6 +2,8 @@
 // (`ApplyOptions.fresh`). Not exported from the package: only the write pipeline makes one
 // (../write/derive-step.ts), and a caller outside the kernel cannot pass it.
 
+import type { CompiledSchema } from "@fluxvita/saveslot-contract-core";
+
 /**
  * The rows and entities a write allocated new IDs for. No row has had such an ID, so no item, cell,
  * business row, origin, deletion record or tombstone is under it: the row's first event in the
@@ -12,16 +14,27 @@
  * deletion carried out removed has no origin left, so its ID is not caught this way (nor was it by
  * the replacing insert); IDs are 130 random bits (../ops/write.ts), and none is met again.
  */
+/** A slot's versions in effect (current and retired) and the current one's definition. */
+export interface SlotVersions {
+  /** The current version. */
+  readonly sv: number;
+  /** Every version in effect so far: the current one and those retired. */
+  readonly known: ReadonlySet<number>;
+  /** The current version's definition; undefined when the slot has none. */
+  readonly compiled: CompiledSchema | undefined;
+}
+
 export class FreshRows {
   readonly #pending: Set<string>;
   readonly #taken = new Set<string>();
-  /** The slot's versions in effect, read once a write: a write's events change no schema. */
-  readonly versions = new Map<
-    string,
-    readonly { sv: unknown; state: string; body: string | null }[]
-  >();
-  constructor(ids: Iterable<string>) {
+  /**
+   * Each slot's versions in effect, read once a write, or given by the pipeline as it read them
+   * in the same transaction: a write's events change no schema.
+   */
+  readonly versions: Map<string, SlotVersions>;
+  constructor(ids: Iterable<string>, versions?: ReadonlyMap<string, SlotVersions>) {
     this.#pending = new Set(ids);
+    this.versions = new Map(versions);
   }
   /** Whether `row` is marked and has had no event yet. */
   pending(row: string): boolean {

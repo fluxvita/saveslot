@@ -155,7 +155,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
         readExecution: 2,
         readSlotTombstone: 1,
         lastGiven: 1,
-        readRow: 1,
+        versionsInEffect: 1,
       },
     },
     "upgrade/log-tables.ts": {

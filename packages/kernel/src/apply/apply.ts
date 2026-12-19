@@ -84,7 +84,7 @@ import {
   setEntityLastVer,
 } from "./entity-keys.ts";
 import { eraseStretchIn } from "./erase.ts";
-import type { FreshRows } from "./fresh-rows.ts";
+import type { FreshRows, SlotVersions } from "./fresh-rows.ts";
 import { flagOf, type ItemInput, planItem } from "./items.ts";
 import {
   ApplyError,
@@ -1569,6 +1569,24 @@ async function cellsOf(
   return { openCells, count: Number(counted.rows[0]?.n ?? 0) };
 }
 
+/** The slot's versions in effect (current and retired), with the current one's definition. */
+async function versionsInEffect(tx: ReadTx, slotId: string): Promise<SlotVersions> {
+  const r = await tx.query<{ sv: unknown; state: string; body: string | null }>(
+    `SELECT s.sv, s.state, c.body FROM schema_versions s
+     LEFT JOIN log_content c ON s.state = 'current' AND c.seq = s.compiled_seq AND c.path = 'compiled'
+     WHERE s.slot_id = $1 AND s.state IN ('current', 'retired')`,
+    [slotId],
+  );
+  const current = r.rows.find((x) => x.state === "current");
+  const body = current?.body;
+  return {
+    sv: Number(current?.sv),
+    known: new Set(r.rows.map((x) => Number(x.sv))),
+    compiled:
+      body === undefined || body === null ? undefined : (JSON.parse(body) as CompiledSchema),
+  };
+}
+
 /** What a `write.base` settles: its table, the row's items, open cells and row count. */
 async function readRow(
   tx: ReadTx,
@@ -1581,30 +1599,14 @@ async function readRow(
   const tableId = target["table"] as string;
   const rowId = (target["row"] ?? target["entity"]) as string;
   // The slot's versions in effect so far, the current one with its definition: one statement,
-  // once a write when the pipeline marks its fresh rows.
+  // once a write when the pipeline marks its fresh rows, none when it gives what it read.
   const slotId = ev.header["slot"] as string;
-  const versions =
-    marks?.versions.get(slotId) ??
-    (
-      await tx.query<{ sv: unknown; state: string; body: string | null }>(
-        `SELECT s.sv, s.state, c.body FROM schema_versions s
-         LEFT JOIN log_content c ON s.state = 'current' AND c.seq = s.compiled_seq AND c.path = 'compiled'
-         WHERE s.slot_id = $1 AND s.state IN ('current', 'retired')`,
-        [slotId],
-      )
-    ).rows;
+  const versions = marks?.versions.get(slotId) ?? (await versionsInEffect(tx, slotId));
   marks?.versions.set(slotId, versions);
-  const v = { rows: versions };
-  const current = v.rows.find((x) => x.state === "current");
-  const knownSv = new Set(v.rows.map((x) => Number(x.sv)));
-  const body = current?.body;
-  const sv = Number(current?.sv);
-  const table =
-    body === undefined || body === null
-      ? undefined
-      : ((JSON.parse(body) as CompiledSchema).tables.find(
-          (t) => t.id === tableId && t.kind === "base",
-        ) as CompiledBaseTable | undefined);
+  const { sv, known: knownSv } = versions;
+  const table = versions.compiled?.tables.find((t) => t.id === tableId && t.kind === "base") as
+    | CompiledBaseTable
+    | undefined;
   if (table === undefined) {
     throw new ApplyError(
       "inconsistent",
