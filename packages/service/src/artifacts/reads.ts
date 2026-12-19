@@ -538,7 +538,34 @@ async function followsTheLog(c: ArtifactCall, found: Seen, spec: ArtifactSpec): 
 const logEndOf = (c: ArtifactCall): Promise<number> =>
   c.tenant.store.read(async (tx) => (await readTail(tx))?.seq ?? 0);
 
-/** The owner's etag from the write position: revision, parameters, log end, restores, the day. */
+/**
+ * What the owner's etag from the write position covers (12-artifacts/03-evaluation §7): the
+ * revision, the parameters, the log's end, the restores, the day, and the referenced slot's
+ * schema version. A change of schema alone (a display name, say) changes a query's column
+ * definitions and not its rows: the version keeps "not modified" from being answered then, the
+ * log's end aside.
+ */
+export function positionEtagValue(
+  found: Seen,
+  rev: number,
+  params: Record<string, ResolvedParam>,
+  restores: number,
+  end: number,
+  now: string,
+): unknown[] {
+  return [
+    "position",
+    found.artifact.id,
+    rev,
+    canonical(params),
+    end,
+    restores,
+    localDay(now, found.slot?.timezone ?? "UTC"),
+    found.slot?.sv ?? null,
+  ];
+}
+
+/** The owner's etag from the write position: keyed over `positionEtagValue`. */
 function positionEtag(
   c: ArtifactCall,
   found: Seen,
@@ -547,15 +574,10 @@ function positionEtag(
   restores: number,
   end: number,
 ): string {
-  return keyedHash(c.cursors.derive(ETAG_PURPOSE), [
-    "position",
-    found.artifact.id,
-    rev,
-    canonical(params),
-    end,
-    restores,
-    localDay(c.ctx.now, found.slot?.timezone ?? "UTC"),
-  ]);
+  return keyedHash(
+    c.cursors.derive(ETAG_PURPOSE),
+    positionEtagValue(found, rev, params, restores, end, c.ctx.now),
+  );
 }
 
 /** Parameters with their names in order: the same values give the same key. */
