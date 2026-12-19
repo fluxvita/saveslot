@@ -822,3 +822,90 @@ describe("a refusal within the budget, as the text sent (05 §3 «Result budget�
     expect(lines.at(-1)).toBe("Use slot_list to see the tables.");
   });
 });
+
+describe("the channels of linked tables over the budget: shortened, never refused (05 §3)", () => {
+  const sample = SAMPLES["channels_tables"]?.result as R;
+  const { registered: _, ...one } = (sample["tables"] as R[])[0] as R;
+  /** A channel of `n` tables of `fields` fields each, every field with a long description. */
+  const many = (n: number, fields: number): R => ({
+    ...sample,
+    tables: Array.from({ length: n }, (_, i) => ({
+      ...one,
+      table: `table_${i}`,
+      target: `watch/table_${i}`,
+      link: { provider: "channels", target: `watch/table_${i}` },
+      fields: Array.from({ length: fields }, (_, k) => ({
+        name: `field_${k}`,
+        type: "text",
+        description: "d".repeat(200),
+        aliases: ["a".repeat(40)],
+      })),
+    })),
+  });
+  const shorten = (r: R) => {
+    // The service takes no `fit` for channels: the result is measured once it is given.
+    const out = budgetFor("channel_tables", BUDGET).finish(r);
+    const text = renderResult("channel_tables", out);
+    expect(sizeOfText(text)).toBeLessThanOrEqual(BUDGET);
+    return { out, text };
+  };
+
+  it("one that fits is left as it is", () => {
+    expect(budgetFor("channel_tables", BUDGET).finish(sample)).toBe(sample);
+  });
+
+  it("a little over: the fields' details go, every table and field name kept", () => {
+    const { out, text } = shorten(many(12, 15));
+    expect(out["omitted"]).toEqual(["field_details"]);
+    expect(text).toContain("the fields' descriptions, aliases and values are left out");
+    expect(text).toContain("table_11");
+    expect(text).toContain("field_14");
+    expect(text).not.toContain("d".repeat(200));
+  });
+
+  it("further over: the fields go; each table's link stays", () => {
+    const { out, text } = shorten(many(60, 100));
+    expect(out["omitted"]).toEqual(["field_details", "fields"]);
+    expect(out["truncated"]).toBeUndefined();
+    expect(text).toContain("the tables' fields are left out");
+    expect(text).toContain("watch/table_59");
+  });
+
+  it("further over: a table already linked still says so, its fields gone", () => {
+    const wide = many(60, 100);
+    const tables = wide["tables"] as R[];
+    tables[0] = { ...tables[0], registered: [{ slot: "health", table: "sleep" }] };
+    const { out, text } = shorten(wide);
+    expect(out["omitted"]).toEqual(["field_details", "fields"]);
+    expect(text).toMatch(/already linked as .*health.*sleep/);
+  });
+
+  it("more tables than fit even so: the first that fit, counted, and where all of them are", () => {
+    const { out, text } = shorten(many(2_000, 1));
+    const cut = out["truncated"] as { shown: number; total: number };
+    expect(cut.total).toBe(2_000);
+    expect(cut.shown).toBeGreaterThan(0);
+    expect(cut.shown).toBeLessThan(2_000);
+    expect(text).toContain(`Showing ${cut.shown} of 2000 tables`);
+    expect(text).toContain("GET /v1/channels/{channel}/tables");
+  });
+
+  it("the list of channels: their tables go first, then the channels past those that fit", () => {
+    const list = SAMPLES["channels_list"]?.result as R;
+    const c = (list["channels"] as R[])[0] as R;
+    const wide = {
+      channels: Array.from({ length: 100 }, (_, i) => ({
+        ...c,
+        channel: `ch_${i}`,
+        tables: Array.from({ length: 30 }, (_, k) => `table_${"t".repeat(20)}_${k}`),
+      })),
+    };
+    const b = budgetFor("channel_list", BUDGET);
+    const out = b.finish(wide);
+    const text = renderResult("channel_list", out);
+    expect(sizeOfText(text)).toBeLessThanOrEqual(BUDGET);
+    expect(out["omitted"]).toEqual(["tables"]);
+    expect(text).toContain("each channel's tables are left out; channel_tables gives a channel's");
+    expect(text).toContain("ch_99");
+  });
+});
