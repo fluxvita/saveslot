@@ -579,8 +579,10 @@ export async function activityInTx(
     if (typeof v !== "string" || v === "") throw invalid("malformed", "slot");
     // A string of the shape of a slot ID is one, never a name (04-contract «slot»).
     const asId = isId("slot", v);
+    // A frozen slot by its ID only: by its name it is as a slot that does not exist (03-deletion
+    // «During the grace period»).
     for (const [id, l] of c.live)
-      if ((asId ? id === v : fold(l.name) === fold(v)) && c.covers(id))
+      if ((asId ? id === v : !l.frozen && fold(l.name) === fold(v)) && c.covers(id))
         return { id, frozen: l.frozen };
     throw new ReadError("not_found", "no such slot", { reason: "slot", param: "slot" });
   };

@@ -368,10 +368,15 @@ describe("activity: a connection's range change and a whole slot's deletion", ()
         code: "not_found",
         reason: "slot",
       });
-      // Only the frozen slot: its deletion's entries.
-      expect((await feed({ slot: "beta" })).entries.map((e: Any) => e.event_type)).toEqual([
+      // Only the frozen slot, by its ID: its deletion's entries. By its name it does not exist
+      // (04-contract section 10 `activity`).
+      expect((await feed({ slot: slotB })).entries.map((e: Any) => e.event_type)).toEqual([
         "deletion.confirmed",
       ]);
+      expect(await refusal(feed({ slot: "beta" }))).toMatchObject({
+        code: "not_found",
+        reason: "slot",
+      });
 
       // Cancelled: its tables are every table of the slot, it is their latest operation, and the
       // slot's entries are back.
