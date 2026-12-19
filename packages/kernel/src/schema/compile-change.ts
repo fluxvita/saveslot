@@ -2261,6 +2261,17 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
         });
       // Its own rule changed with its display names (07 «Display names»): those are listed too, so
       // that one left out of the draft, and so removed, shows in the changes as anywhere else.
+      // A base table made derived (never written): its display name follows the draft, and a
+      // change of it is listed as anywhere else; its fields are new ones (`change_table_kind`).
+      if (
+        was !== undefined &&
+        madeDerived.has(id) &&
+        labelKey(compiledTable.label) !== labelKey(was.label)
+      )
+        record({ table: id }, "change_labels", "metadata", {
+          compatible: true,
+          autoClass: "description",
+        });
       if (kept !== undefined && reruled.has(id)) {
         if (labelKey(compiledTable.label) !== labelKey(kept.label))
           record({ table: id }, "change_labels", "metadata", {

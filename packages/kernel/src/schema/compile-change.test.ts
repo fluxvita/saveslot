@@ -2755,6 +2755,39 @@ describe("derived tables on a slot with data (06-derived «How they are filled a
     ).toBe("applied");
   });
 
+  it("made derived from a base table with a display name: left out, it is removed and listed", () => {
+    const v2 = ok(run(listing(["rooms"], (d) => (d.tables[0].label = { en: "Rooms" })))).compiled;
+    const onV2 = (f: (d: Doc) => void) =>
+      listing([], (d) => {
+        d.base_version = 2;
+        f(d);
+      });
+    const r = ok(
+      run(onV2(madeDerived), {
+        current: v2,
+        targetVersion: 3,
+        nextRuleNumber: 3,
+        neverWritten: () => true,
+      }),
+    );
+    expect(r.changes.map((c) => [c.target, c.change])).toEqual([
+      [{ table: "t3" }, "change_table_kind"],
+      [{ table: "t3" }, "change_labels"],
+    ]);
+    expect(r.compiled.tables.find((x) => x.id === "t3")).not.toHaveProperty("label");
+    // Written in the draft: kept, and not listed.
+    const kept = ok(
+      run(
+        onV2((d) => {
+          madeDerived(d);
+          d.tables[d.tables.length - 1].label = { en: "Rooms" };
+        }),
+        { current: v2, targetVersion: 3, nextRuleNumber: 3, neverWritten: () => true },
+      ),
+    );
+    expect(kept.changes.map((c) => c.change)).toEqual(["change_table_kind"]);
+  });
+
   it("a base table written made derived: not_in_this_version, table_written", () => {
     expect(err(run(listing([], madeDerived), { nextRuleNumber: 3 }))).toEqual({
       code: "not_in_this_version",
