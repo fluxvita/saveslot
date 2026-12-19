@@ -10,6 +10,7 @@ import type {
   BizPoint,
   CompiledBaseField,
   CompiledBaseTable,
+  CompiledLinkedTable,
   Instant,
 } from "@fluxvita/saveslot-contract-core";
 import {
@@ -192,6 +193,24 @@ function intervalOnly(
   if (kind !== "state") throw invalid("not_state_table", key);
   if (time.kind !== "during") throw invalid("malformed", key);
   return bool(params, key, dflt);
+}
+
+/**
+ * `valid_at` on an event table, base or linked: it has no interval in effect (04-contract
+ * «Time parameters»). The example rewrites it as that day's `valid_during`, or a `where` on the
+ * occurrence time field when the value is not a date.
+ */
+export function eventTableValidAt(
+  t: CompiledBaseTable | CompiledLinkedTable,
+  v: unknown,
+): ReadError {
+  const field = t.fields.find((f) => t.time.type === "event" && f.id === t.time.field);
+  return invalid("event_table_valid_at", "valid_at", {
+    example:
+      typeof v === "string" && validDate(v)
+        ? { valid_during: [v, nextDay(v)] }
+        : { where: [{ field: field?.name, op: "=", value: v }] },
+  });
 }
 
 /**
@@ -442,15 +461,7 @@ export function queryPlan(
   let time: BusinessTime;
   if (hasAt) {
     const v = get(params, "valid_at");
-    if (kind === "event") {
-      const field = t.fields.find((f) => t.time.type === "event" && f.id === t.time.field);
-      throw invalid("event_table_valid_at", "valid_at", {
-        example:
-          typeof v === "string" && validDate(v)
-            ? { valid_during: [v, nextDay(v)] }
-            : { where: [{ field: field?.name, op: "=", value: v }] },
-      });
-    }
+    if (kind === "event") throw eventTableValidAt(t, v);
     time = { kind: "at", point: bizPoint(v, "valid_at", g as "date", zone, warnings) };
   } else if (hasDuring) {
     const v = get(params, "valid_during");
