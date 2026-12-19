@@ -2,326 +2,2260 @@
   {
     "name": "carry cancel D1 pending",
     "slot": "h00",
-    "markers": ["qval"],
     "error": "WriteError: the request is refused: not_in_this_version"
   },
   {
     "name": "carry cancel D1 cancelled",
     "slot": "h01",
-    "markers": ["qval"],
     "error": "WriteError: the request is refused: not_in_this_version"
   },
   {
     "name": "carry cancel D1 executed",
     "slot": "h02",
-    "markers": ["qval"],
     "error": "WriteError: the request is refused: not_in_this_version"
   },
   {
     "name": "carry nocancel D1 pending",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q from october",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [70, 72]
+      },
+      {
+        "w": "P from the tenth",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [73, 75]
+      },
+      {
+        "w": "Y for five days",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [76, 78]
+      },
+      {
+        "undo": "Y for five days",
+        "text": "not Y after all",
+        "seqs": [79, 82]
+      },
+      {
+        "del": ["P from the tenth"],
+        "seqs": [83, 84]
+      },
+      {
+        "del": ["Q from october"],
+        "seqs": [85, 85]
+      },
+      {
+        "exec": 1,
+        "seqs": [86, 85]
+      }
+    ],
+    "clear": [],
     "slot": "h03",
-    "seqs": [65, 85],
-    "markers": ["qval"],
-    "late": ["pi_1P7G3VWEZKVGP8ZC"]
+    "late": ["pi_QVG89V1E1DF3VJ1C"]
   },
   {
     "name": "carry nocancel D1 cancelled",
     "slot": "h04",
-    "markers": ["qval"],
     "error": "WriteError: the request is refused: not_in_this_version"
   },
   {
     "name": "carry nocancel D1 executed",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q from october",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [112, 114]
+      },
+      {
+        "w": "P from the tenth",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [115, 117]
+      },
+      {
+        "w": "Y for five days",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [118, 120]
+      },
+      {
+        "undo": "Y for five days",
+        "text": "not Y after all",
+        "seqs": [121, 124]
+      },
+      {
+        "del": ["P from the tenth"],
+        "seqs": [125, 126]
+      },
+      {
+        "del": ["Q from october"],
+        "seqs": [127, 127]
+      },
+      {
+        "exec": 1,
+        "seqs": [128, 127]
+      },
+      {
+        "exec": 0,
+        "seqs": [128, 127]
+      }
+    ],
+    "clear": [
+      {
+        "step": 4,
+        "path": "proposed/0"
+      }
+    ],
     "slot": "h05",
-    "seqs": [107, 127],
-    "markers": ["qval"],
-    "late": ["pi_FSWYD1FGS218KNJT", "pi_AW07DSQVC61RJ7AN"]
+    "late": ["pi_2RW06XS0R4GXBGN4", "pi_27PKQGST5JJ35CP5"]
+  },
+  {
+    "name": "carry D1 alone executed old",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q from october",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [133, 135]
+      },
+      {
+        "w": "P from the tenth",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [136, 138]
+      },
+      {
+        "w": "Y for five days",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [139, 141]
+      },
+      {
+        "undo": "Y for five days",
+        "text": "not Y after all",
+        "seqs": [142, 145]
+      },
+      {
+        "del": ["P from the tenth"],
+        "seqs": [146, 147]
+      },
+      {
+        "exec": 0,
+        "seqs": [148, 147]
+      }
+    ],
+    "clear": [],
+    "slot": "h06",
+    "late": ["pi_V2BZ5KZ5EMWFB6FX"]
+  },
+  {
+    "name": "carry D1 alone executed new",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q from october",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [153, 155]
+      },
+      {
+        "w": "P from the tenth",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [156, 158]
+      },
+      {
+        "w": "Y for five days",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [159, 161]
+      },
+      {
+        "undo": "Y for five days",
+        "text": "not Y after all",
+        "seqs": [162, 165]
+      },
+      {
+        "del": ["P from the tenth"],
+        "seqs": [166, 167]
+      },
+      {
+        "exec": 0,
+        "late": true,
+        "seqs": [168, 167]
+      }
+    ],
+    "clear": [],
+    "slot": "h07",
+    "late": ["pi_T00CBFMCV087E3R4"]
   },
   {
     "name": "span redelete",
-    "slot": "h06",
-    "markers": ["\"four\"", "2026-11-15"],
+    "slot": "h08",
     "error": "WriteError: the request is refused: not_in_this_version"
   },
   {
     "name": "span pending-only",
-    "slot": "h07",
-    "seqs": [159, 189],
-    "markers": ["\"four\"", "2026-11-15"],
-    "late": ["pi_CQS8XV1HM7GPYQTJ"]
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "src-one",
+        "set": {
+          "f2": "one"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [204, 206]
+      },
+      {
+        "w": "src-two",
+        "set": {
+          "f2": "two"
+        },
+        "from": "2026-11-01",
+        "to": "open",
+        "seqs": [207, 209]
+      },
+      {
+        "w": "src-four",
+        "set": {
+          "f2": "four"
+        },
+        "from": "2026-11-15",
+        "to": "open",
+        "seqs": [210, 212]
+      },
+      {
+        "w": "src-three",
+        "set": {
+          "f2": "three"
+        },
+        "from": "2026-10-15",
+        "to": "next",
+        "seqs": [213, 215]
+      },
+      {
+        "w": "src-eight",
+        "set": {
+          "f2": "eight"
+        },
+        "from": "2026-10-05",
+        "to": "next",
+        "seqs": [216, 218]
+      },
+      {
+        "w": "src-y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-11-20",
+        "ack": true,
+        "seqs": [219, 221]
+      },
+      {
+        "undo": "src-y",
+        "text": "src-u",
+        "seqs": [222, 225]
+      },
+      {
+        "del": ["src-two"],
+        "seqs": [226, 227]
+      },
+      {
+        "del": ["src-four"],
+        "seqs": [228, 229]
+      },
+      {
+        "exec": 1,
+        "seqs": [230, 229]
+      }
+    ],
+    "clear": [],
+    "slot": "h09",
+    "late": ["pi_A562X1FJZGQCHND3"]
   },
   {
     "name": "span x",
-    "slot": "h08",
-    "markers": ["\"three\"", "2026-10-15"],
+    "slot": "h10",
     "error": "WriteError: the request is refused: not_in_this_version"
   },
   {
     "name": "span two-after",
-    "slot": "h09",
-    "markers": ["\"two\"", "2026-11-01"],
+    "slot": "h11",
     "error": "WriteError: the request is refused: not_in_this_version"
   },
   {
     "name": "span old-cancelled end",
-    "slot": "h10",
-    "markers": ["\"four\"", "2026-11-15"],
+    "slot": "h12",
     "error": "WriteError: the request is refused: not_in_this_version"
   },
   {
     "name": "span old-cancelled three",
-    "slot": "h11",
-    "markers": ["\"eight\""],
+    "slot": "h13",
     "error": "WriteError: the request is refused: not_in_this_version"
   },
   {
     "name": "carry old-cancelled",
-    "slot": "h12",
-    "markers": ["qval"],
+    "slot": "h14",
     "error": "WriteError: the request is refused: not_in_this_version"
   },
   {
     "name": "H1 same value",
-    "slot": "h13",
-    "seqs": [330, 353],
-    "markers": ["\"same\""],
-    "late": ["pi_YK0DD2ZX1TGHR7KJ"]
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [375, 377]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [378, 380]
+      },
+      {
+        "w": "L",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-12-01",
+        "to": "open",
+        "ack": true,
+        "seqs": [381, 383]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [384, 386]
+      },
+      {
+        "undo": "Y",
+        "text": "the undo",
+        "seqs": [387, 390]
+      },
+      {
+        "del": ["P"],
+        "seqs": [391, 392]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [393, 393]
+      },
+      {
+        "exec": 1,
+        "seqs": [394, 393]
+      }
+    ],
+    "clear": [],
+    "slot": "h15",
+    "late": ["pi_WBV3PNEMCX2HJNF1"]
   },
   {
     "name": "H6 end on another field",
-    "slot": "h14",
-    "seqs": [354, 387],
-    "markers": ["\"four\"", "2026-11-15"],
-    "late": ["pi_JQ8ES958DFT1CT70"]
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      },
+      {
+        "name": "f3",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "src-one",
+        "set": {
+          "f2": "one"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [399, 401]
+      },
+      {
+        "w": "src-two",
+        "set": {
+          "f2": "two"
+        },
+        "from": "2026-11-01",
+        "to": "open",
+        "seqs": [402, 404]
+      },
+      {
+        "w": "src-four",
+        "set": {
+          "f2": "four"
+        },
+        "from": "2026-11-15",
+        "to": "open",
+        "seqs": [405, 407]
+      },
+      {
+        "w": "src-three",
+        "set": {
+          "f2": "three"
+        },
+        "from": "2026-10-15",
+        "to": "next",
+        "seqs": [408, 410]
+      },
+      {
+        "w": "src-eight",
+        "set": {
+          "f2": "eight"
+        },
+        "from": "2026-10-05",
+        "to": "next",
+        "seqs": [411, 413]
+      },
+      {
+        "w": "src-y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-11-20",
+        "ack": true,
+        "seqs": [414, 416]
+      },
+      {
+        "w": "src-kk",
+        "set": {
+          "f3": "kk"
+        },
+        "from": "2026-11-15",
+        "to": "open",
+        "seqs": [417, 419]
+      },
+      {
+        "undo": "src-y",
+        "text": "the undo",
+        "seqs": [420, 423]
+      },
+      {
+        "del": ["src-two"],
+        "seqs": [424, 425]
+      },
+      {
+        "del": ["src-four"],
+        "seqs": [426, 427]
+      },
+      {
+        "exec": 1,
+        "seqs": [428, 427]
+      }
+    ],
+    "clear": [],
+    "slot": "h16",
+    "late": ["pi_9QVMQRJ8FEE2086Y"]
   },
   {
     "name": "H7 deleted start is today",
-    "slot": "h15",
-    "seqs": [388, 418],
-    "markers": ["\"four\"", "2026-11-10"],
-    "late": ["pi_H2GEZXK6YABTHJQJ"]
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "src-one",
+        "set": {
+          "f2": "one"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [433, 435]
+      },
+      {
+        "w": "src-two",
+        "set": {
+          "f2": "two"
+        },
+        "from": "2026-11-01",
+        "to": "open",
+        "seqs": [436, 438]
+      },
+      {
+        "w": "src-four",
+        "set": {
+          "f2": "four"
+        },
+        "from": "2026-11-10",
+        "to": "open",
+        "seqs": [439, 441]
+      },
+      {
+        "w": "src-three",
+        "set": {
+          "f2": "three"
+        },
+        "from": "2026-10-15",
+        "to": "next",
+        "seqs": [442, 444]
+      },
+      {
+        "w": "src-eight",
+        "set": {
+          "f2": "eight"
+        },
+        "from": "2026-10-05",
+        "to": "next",
+        "seqs": [445, 447]
+      },
+      {
+        "w": "src-y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-11-20",
+        "ack": true,
+        "seqs": [448, 450]
+      },
+      {
+        "undo": "src-y",
+        "text": "the undo",
+        "seqs": [451, 454]
+      },
+      {
+        "del": ["src-two"],
+        "seqs": [455, 456]
+      },
+      {
+        "del": ["src-four"],
+        "seqs": [457, 458]
+      },
+      {
+        "exec": 1,
+        "seqs": [459, 458]
+      }
+    ],
+    "clear": [],
+    "slot": "h17",
+    "late": ["pi_JFNAECXWYAQYA75F"]
   },
   {
     "name": "H8 confirmed old, executed new cancel",
-    "slot": "h16",
-    "markers": ["qval"],
+    "slot": "h18",
     "error": "WriteError: the request is refused: not_in_this_version"
   },
   {
     "name": "H8 confirmed old, executed new nocancel",
-    "slot": "h17",
-    "seqs": [440, 460],
-    "markers": ["qval"],
-    "late": ["pi_7A0HW2MSS33VREGD"]
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q from october",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [485, 487]
+      },
+      {
+        "w": "P from the tenth",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [488, 490]
+      },
+      {
+        "w": "Y for five days",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [491, 493]
+      },
+      {
+        "undo": "Y for five days",
+        "text": "not Y after all",
+        "seqs": [494, 497]
+      },
+      {
+        "del": ["P from the tenth"],
+        "seqs": [498, 499]
+      },
+      {
+        "del": ["Q from october"],
+        "seqs": [500, 500]
+      },
+      {
+        "exec": 1,
+        "late": true,
+        "seqs": [501, 500]
+      }
+    ],
+    "clear": [],
+    "slot": "h19",
+    "late": ["pi_N2634K9FW4CSJ96W"]
   },
   {
     "name": "H2 later write refreshes the item",
-    "slot": "h18",
-    "markers": ["qval"],
-    "error": "WriteError: the row or entity was changed by a deletion after the version this write saw: read it again and write with the ver read"
+    "slot": "h20",
+    "error": "WriteError: a deletion on a row written or decided on after an earlier deletion is not implemented"
   },
   {
     "name": "H3 value kept by a second source",
-    "slot": "h19",
-    "seqs": [481, 501],
-    "markers": ["pval"],
-    "late": ["pi_8BP6DD935VZRCVR3"]
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [530, 532]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "texts": ["P", "P again"],
+        "seqs": [533, 536]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [537, 539]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [540, 543]
+      },
+      {
+        "del": ["P"],
+        "seqs": [544, 545]
+      },
+      {
+        "exec": 0,
+        "seqs": [546, 545]
+      }
+    ],
+    "clear": [],
+    "slot": "h21",
+    "late": ["pi_JQSF091E1RVC4JXG"]
   },
   {
     "name": "H4 corroborated same-span",
-    "slot": "h20",
-    "seqs": [502, 524],
-    "markers": ["qval"],
-    "late": ["pi_H4DRHJDB865EMNBY"]
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [551, 553]
+      },
+      {
+        "w": "C",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [554, 555]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [556, 558]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [559, 561]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [562, 565]
+      },
+      {
+        "del": ["P"],
+        "seqs": [566, 567]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [568, 568]
+      },
+      {
+        "exec": 1,
+        "seqs": [569, 568]
+      }
+    ],
+    "clear": [],
+    "slot": "h22",
+    "late": ["pi_TS7RF1CEBH0MD4AH"]
   },
   {
     "name": "H4 corroborated inside",
-    "slot": "h21",
-    "seqs": [525, 547],
-    "markers": ["qval"],
-    "late": ["pi_RJGQHW78NQS2VQ80"]
-  },
-  {
-    "name": "H5 next_change X=src-two",
-    "slot": "h22",
-    "seqs": [548, 565],
-    "markers": ["2026-11-01", "\"two\""],
-    "late": ["pi_PGS8G49H1KYYBB4T"]
-  },
-  {
-    "name": "H5 next_change X=src-one",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [574, 576]
+      },
+      {
+        "w": "C",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-05",
+        "to": "2026-10-30",
+        "seqs": [577, 578]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [579, 581]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [582, 584]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [585, 588]
+      },
+      {
+        "del": ["P"],
+        "seqs": [589, 590]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [591, 591]
+      },
+      {
+        "exec": 1,
+        "seqs": [592, 591]
+      }
+    ],
+    "clear": [],
     "slot": "h23",
-    "seqs": [566, 583],
-    "markers": ["\"one\"", "2026-10-01"],
-    "late": ["pi_WSYAK5QW5TR83MQB"]
+    "late": ["pi_CKXTQ5ZGC6ZBKHT5"]
   },
   {
-    "name": "H5 next_change X=src-one-closed",
+    "name": "H5 X=src-two",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "src-one",
+        "set": {
+          "f2": "one"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [597, 599]
+      },
+      {
+        "w": "src-two",
+        "set": {
+          "f2": "two"
+        },
+        "from": "2026-11-01",
+        "to": "open",
+        "seqs": [600, 602]
+      },
+      {
+        "w": "src-four",
+        "set": {
+          "f2": "four"
+        },
+        "from": "2026-11-15",
+        "to": "open",
+        "seqs": [603, 605]
+      },
+      {
+        "w": "src-w",
+        "set": {
+          "f2": "wv"
+        },
+        "from": "2026-10-15",
+        "to": "2026-11-20",
+        "seqs": [606, 609]
+      },
+      {
+        "del": ["src-two"],
+        "seqs": [610, 611]
+      },
+      {
+        "exec": 0,
+        "seqs": [612, 611]
+      }
+    ],
+    "clear": [],
     "slot": "h24",
-    "markers": ["\"one\"", "2026-10-01"],
-    "error": "WriteError: the target is affected by a deletion still in its grace period: decide after it runs, or cancel it first"
+    "late": ["pi_1XSYWFYT5A70VKZY"]
   },
   {
-    "name": "H5 spans-two X=src-two",
+    "name": "H5 X=src-one",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "src-one",
+        "set": {
+          "f2": "one"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [617, 619]
+      },
+      {
+        "w": "src-two",
+        "set": {
+          "f2": "two"
+        },
+        "from": "2026-11-01",
+        "to": "open",
+        "seqs": [620, 622]
+      },
+      {
+        "w": "src-four",
+        "set": {
+          "f2": "four"
+        },
+        "from": "2026-11-15",
+        "to": "open",
+        "seqs": [623, 625]
+      },
+      {
+        "w": "src-w",
+        "set": {
+          "f2": "wv"
+        },
+        "from": "2026-10-15",
+        "to": "2026-11-20",
+        "seqs": [626, 629]
+      },
+      {
+        "del": ["src-one"],
+        "seqs": [630, 631]
+      },
+      {
+        "exec": 0,
+        "seqs": [632, 631]
+      }
+    ],
+    "clear": [],
     "slot": "h25",
-    "seqs": [601, 620],
-    "markers": ["2026-11-01", "\"two\""],
-    "late": ["pi_4PPWHBY4JTXZ307F"]
+    "late": ["pi_DNF2KN9RZX2RF7S7"]
   },
   {
-    "name": "H5 spans-two X=src-one",
+    "name": "H5 X=src-one-closed",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "src-one",
+        "set": {
+          "f2": "one"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [637, 639]
+      },
+      {
+        "w": "src-two",
+        "set": {
+          "f2": "two"
+        },
+        "from": "2026-11-01",
+        "to": "open",
+        "seqs": [640, 642]
+      },
+      {
+        "w": "src-four",
+        "set": {
+          "f2": "four"
+        },
+        "from": "2026-11-15",
+        "to": "open",
+        "seqs": [643, 645]
+      },
+      {
+        "w": "src-w",
+        "set": {
+          "f2": "wv"
+        },
+        "from": "2026-10-15",
+        "to": "2026-11-20",
+        "seqs": [646, 649]
+      },
+      {
+        "reject": true,
+        "seqs": [650, 650]
+      },
+      {
+        "del": ["src-one"],
+        "seqs": [651, 651]
+      },
+      {
+        "exec": 0,
+        "seqs": [652, 651]
+      }
+    ],
+    "clear": [],
     "slot": "h26",
-    "seqs": [621, 640],
-    "markers": ["\"one\"", "2026-10-01"],
-    "late": ["pi_D5VNEBJWD09YJ956"]
-  },
-  {
-    "name": "H5 spans-two X=src-one-closed",
-    "slot": "h27",
-    "seqs": [641, 660],
-    "markers": ["\"one\"", "2026-10-01"],
-    "late": ["pi_RB24NDE04PZMZFGQ"]
-  },
-  {
-    "name": "H1 boolean",
-    "slot": "h28",
-    "markers": ["true"],
-    "error": "WriteError: not a write of this row"
+    "late": ["pi_A3C52E19346HA363"]
   },
   {
     "name": "H1 enum",
-    "slot": "h29",
-    "seqs": [677, 700],
-    "markers": ["\"red\""],
-    "late": ["pi_WS8STFQS885BWVRT"]
+    "fields": [
+      {
+        "name": "f2",
+        "type": "enum",
+        "values": ["red", "blue", "green"]
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "red"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [657, 659]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "blue"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [660, 662]
+      },
+      {
+        "w": "L",
+        "set": {
+          "f2": "red"
+        },
+        "from": "2026-12-01",
+        "to": "open",
+        "ack": true,
+        "seqs": [663, 665]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "green"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [666, 668]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [669, 672]
+      },
+      {
+        "del": ["P"],
+        "seqs": [673, 674]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [675, 675]
+      },
+      {
+        "exec": 1,
+        "seqs": [676, 675]
+      }
+    ],
+    "clear": [],
+    "slot": "h27",
+    "late": ["pi_58GC59YXBNC3VW4Z"]
   },
   {
     "name": "H1 boolean2",
-    "slot": "h30",
-    "markers": ["true"],
+    "slot": "h28",
     "error": "WriteError: a deletion's replay of an awaiting undo no longer of high impact"
   },
   {
     "name": "H1 partial-cover",
-    "slot": "h31",
-    "seqs": [722, 745],
-    "markers": ["\"same\""],
-    "late": ["pi_03RYDYWKR8F656XX"]
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [702, 704]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [705, 707]
+      },
+      {
+        "w": "L",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-18",
+        "to": "2026-10-22",
+        "ack": true,
+        "seqs": [708, 710]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "ack": true,
+        "seqs": [711, 713]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [714, 717]
+      },
+      {
+        "del": ["P"],
+        "seqs": [718, 719]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [720, 720]
+      },
+      {
+        "exec": 1,
+        "seqs": [721, 720]
+      }
+    ],
+    "clear": [],
+    "slot": "h29",
+    "late": ["pi_KPVV7VXF7EBRVYD7"]
   },
   {
     "name": "H1 same-field-end",
-    "slot": "h32",
-    "seqs": [746, 769],
-    "markers": ["\"same\""],
-    "late": ["pi_QGAEHZ99G1X8V1Y8"]
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [726, 728]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [729, 731]
+      },
+      {
+        "w": "K",
+        "set": {
+          "f2": "kk"
+        },
+        "from": "2026-12-10",
+        "to": "2026-12-20",
+        "seqs": [732, 734]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-12-10",
+        "ack": true,
+        "seqs": [735, 737]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [738, 741]
+      },
+      {
+        "del": ["P"],
+        "seqs": [742, 743]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [744, 744]
+      },
+      {
+        "exec": 1,
+        "seqs": [745, 744]
+      }
+    ],
+    "clear": [],
+    "slot": "h30",
+    "late": ["pi_HH9H2KRCAWY6B0FA"]
   },
   {
     "name": "H1 other-row-same",
-    "slot": "h33",
-    "seqs": [770, 793],
-    "markers": ["\"same\""],
-    "late": ["pi_QZ0RE6CJNQP8WNB2"]
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "R2row",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-09-01",
+        "to": "open",
+        "row": "r2",
+        "seqs": [750, 752]
+      },
+      {
+        "w": "Q",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [753, 755]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [756, 758]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "ack": true,
+        "seqs": [759, 761]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [762, 765]
+      },
+      {
+        "del": ["P"],
+        "seqs": [766, 767]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [768, 768]
+      },
+      {
+        "exec": 1,
+        "seqs": [769, 768]
+      }
+    ],
+    "clear": [],
+    "slot": "h31",
+    "late": ["pi_TFX8DW6119KQWRGM"]
   },
   {
     "name": "H1 pending-same Q old",
-    "slot": "h34",
-    "seqs": [794, 817],
-    "markers": ["\"same\""],
-    "late": ["pi_C66X19CKDMDV1B44"]
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [774, 776]
+      },
+      {
+        "w": "Q2",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [777, 778]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [779, 781]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "ack": true,
+        "seqs": [782, 784]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [785, 788]
+      },
+      {
+        "del": ["P"],
+        "seqs": [789, 790]
+      },
+      {
+        "del": ["Q2"],
+        "seqs": [791, 791]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [792, 792]
+      },
+      {
+        "exec": 2,
+        "seqs": [793, 792]
+      }
+    ],
+    "clear": [],
+    "slot": "h32",
+    "late": ["pi_TQHM39WWRWVHPQTK"]
   },
   {
     "name": "H1 pending-same Q old, Q2 old",
-    "slot": "h35",
-    "seqs": [818, 841],
-    "markers": ["\"same\""],
-    "late": ["pi_9NF0JHZXR2HKS6A8", "pi_VS1BJFR05EXBYPPE"]
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [798, 800]
+      },
+      {
+        "w": "Q2",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [801, 802]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [803, 805]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "ack": true,
+        "seqs": [806, 808]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [809, 812]
+      },
+      {
+        "del": ["P"],
+        "seqs": [813, 814]
+      },
+      {
+        "del": ["Q2"],
+        "seqs": [815, 815]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [816, 816]
+      },
+      {
+        "exec": 2,
+        "seqs": [817, 816]
+      },
+      {
+        "exec": 1,
+        "seqs": [817, 816]
+      }
+    ],
+    "clear": [],
+    "slot": "h33",
+    "late": ["pi_5GFDX1FBMFZ01HEK", "pi_TTTHWTQBR762H2NN"]
   },
   {
     "name": "H1 pending-same Q new",
-    "slot": "h36",
-    "seqs": [842, 865],
-    "markers": ["\"same\""],
-    "late": ["pi_71SJBZ4BJN8JNS1R"]
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [822, 824]
+      },
+      {
+        "w": "Q2",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [825, 826]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [827, 829]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "ack": true,
+        "seqs": [830, 832]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [833, 836]
+      },
+      {
+        "del": ["P"],
+        "seqs": [837, 838]
+      },
+      {
+        "del": ["Q2"],
+        "seqs": [839, 839]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [840, 840]
+      },
+      {
+        "exec": 2,
+        "late": true,
+        "seqs": [841, 840]
+      }
+    ],
+    "clear": [],
+    "slot": "h34",
+    "late": ["pi_FK0127BSXEQYGY2J"]
   },
   {
     "name": "H1 pending-same Q new, Q2 new",
-    "slot": "h37",
-    "seqs": [866, 889],
-    "markers": ["\"same\""],
-    "late": ["pi_8KT4HJBPADZHB59J", "pi_TTQ8FJCSCRTF36RJ"]
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [846, 848]
+      },
+      {
+        "w": "Q2",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [849, 850]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [851, 853]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "ack": true,
+        "seqs": [854, 856]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [857, 860]
+      },
+      {
+        "del": ["P"],
+        "seqs": [861, 862]
+      },
+      {
+        "del": ["Q2"],
+        "seqs": [863, 863]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [864, 864]
+      },
+      {
+        "exec": 2,
+        "late": true,
+        "seqs": [865, 864]
+      },
+      {
+        "exec": 1,
+        "late": true,
+        "seqs": [865, 864]
+      }
+    ],
+    "clear": [],
+    "slot": "h35",
+    "late": ["pi_KBWDY3QFSF81XE28", "pi_6VF91GJ3DYM6YX8E"]
   },
   {
     "name": "H1 undone-same",
-    "slot": "h38",
-    "markers": ["\"same\""],
+    "slot": "h36",
     "error": "WriteError: a deletion's replay of an awaiting undo no longer of high impact"
   },
   {
     "name": "O-restated pending",
-    "slot": "h39",
-    "markers": ["\"two\"", "2026-11-01"],
-    "error": "WriteError: decodeRecords: the interval of fields/f1/0 (seq 929) is not readable: judging a row whose blocks a deletion lists or removed is not implemented"
+    "slot": "h37",
+    "error": "WriteError: decodeRecords: the interval of fields/f1/0 (seq 904) is not readable: judging a row whose blocks a deletion lists or removed is not implemented"
   },
   {
     "name": "O-restated2 pending",
-    "slot": "h40",
-    "seqs": [937, 966],
-    "markers": ["\"three\"", "2026-10-28"],
-    "late": ["pi_AZKDBWHKRNV8HR71"]
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "src-z",
+        "set": {
+          "f2": "z"
+        },
+        "from": "2026-09-01",
+        "to": "2026-09-10",
+        "seqs": [917, 919]
+      },
+      {
+        "w": "src-p",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-12",
+        "to": "open",
+        "seqs": [920, 922]
+      },
+      {
+        "w": "src-one",
+        "set": {
+          "f2": "one"
+        },
+        "from": "2026-10-01",
+        "to": "next",
+        "seqs": [923, 925]
+      },
+      {
+        "w": "src-three",
+        "set": {
+          "f2": "three"
+        },
+        "from": "2026-10-28",
+        "to": "2026-11-01",
+        "ack": true,
+        "seqs": [926, 928]
+      },
+      {
+        "w": "src-two",
+        "set": {
+          "f2": "two"
+        },
+        "from": "2026-11-01",
+        "to": "open",
+        "ack": true,
+        "seqs": [929, 931]
+      },
+      {
+        "w": "src-y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-27",
+        "ack": true,
+        "seqs": [932, 934]
+      },
+      {
+        "undo": "src-y",
+        "text": "src-u",
+        "seqs": [935, 938]
+      },
+      {
+        "del": ["src-p"],
+        "seqs": [939, 940]
+      },
+      {
+        "del": ["src-three"],
+        "seqs": [941, 941]
+      },
+      {
+        "exec": 1,
+        "seqs": [942, 941]
+      }
+    ],
+    "clear": [],
+    "slot": "h38",
+    "late": ["pi_2HJCBX4QEC9XV247"]
   },
   {
     "name": "O-restated executed-after",
-    "slot": "h41",
-    "markers": ["\"two\"", "2026-11-01", "pval", "2026-10-12"],
-    "error": "WriteError: decodeRecords: the interval of fields/f1/0 (seq 980) is not readable: judging a row whose blocks a deletion lists or removed is not implemented"
+    "slot": "h39",
+    "error": "WriteError: decodeRecords: the interval of fields/f1/0 (seq 955) is not readable: judging a row whose blocks a deletion lists or removed is not implemented"
   },
   {
     "name": "O-restated2 executed-after",
-    "slot": "h42",
-    "seqs": [988, 1017],
-    "markers": ["\"three\"", "2026-10-28", "pval", "2026-10-12"],
-    "late": ["pi_7SHCS6QE1XK99721", "pi_K4K9Z8NEDSNEFY87"]
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "src-z",
+        "set": {
+          "f2": "z"
+        },
+        "from": "2026-09-01",
+        "to": "2026-09-10",
+        "seqs": [968, 970]
+      },
+      {
+        "w": "src-p",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-12",
+        "to": "open",
+        "seqs": [971, 973]
+      },
+      {
+        "w": "src-one",
+        "set": {
+          "f2": "one"
+        },
+        "from": "2026-10-01",
+        "to": "next",
+        "seqs": [974, 976]
+      },
+      {
+        "w": "src-three",
+        "set": {
+          "f2": "three"
+        },
+        "from": "2026-10-28",
+        "to": "2026-11-01",
+        "ack": true,
+        "seqs": [977, 979]
+      },
+      {
+        "w": "src-two",
+        "set": {
+          "f2": "two"
+        },
+        "from": "2026-11-01",
+        "to": "open",
+        "ack": true,
+        "seqs": [980, 982]
+      },
+      {
+        "w": "src-y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-27",
+        "ack": true,
+        "seqs": [983, 985]
+      },
+      {
+        "undo": "src-y",
+        "text": "src-u",
+        "seqs": [986, 989]
+      },
+      {
+        "del": ["src-p"],
+        "seqs": [990, 991]
+      },
+      {
+        "del": ["src-three"],
+        "seqs": [992, 992]
+      },
+      {
+        "exec": 1,
+        "seqs": [993, 992]
+      },
+      {
+        "exec": 0,
+        "seqs": [993, 992]
+      }
+    ],
+    "clear": [],
+    "slot": "h40",
+    "late": ["pi_J74KQY3BFVV6VPEA", "pi_ZQJ37HXGKWS81GJY"]
   },
   {
     "name": "O-now",
-    "slot": "h43",
-    "seqs": [1018, 1037],
-    "markers": ["\"one\"", "2026-10-01"],
-    "late": ["pi_3Q5QFVVZR5C7VBCF"]
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "src-one",
+        "set": {
+          "f2": "one"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [998, 1000]
+      },
+      {
+        "w": "src-two-now",
+        "set": {
+          "f2": "two"
+        },
+        "to": "open",
+        "seqs": [1001, 1003]
+      },
+      {
+        "w": "src-y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-11-20",
+        "ack": true,
+        "seqs": [1004, 1006]
+      },
+      {
+        "undo": "src-y",
+        "text": "src-u",
+        "seqs": [1007, 1010]
+      },
+      {
+        "del": ["src-one"],
+        "seqs": [1011, 1012]
+      },
+      {
+        "exec": 0,
+        "seqs": [1013, 1012]
+      }
+    ],
+    "clear": [],
+    "slot": "h41",
+    "late": ["pi_A3P2M5TSWHG7H5W2"]
   },
   {
     "name": "O-instant",
-    "slot": "h44",
-    "seqs": [1038, 1060],
-    "markers": ["\"one\"", "2026-10-01T00"],
-    "late": ["pi_C7GYDJJ283PJ4323"]
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "granularity": "instant",
+    "steps": [
+      {
+        "w": "src-one",
+        "set": {
+          "f2": "one"
+        },
+        "from": "2026-10-01T00:00:00Z",
+        "to": "open",
+        "seqs": [1018, 1020]
+      },
+      {
+        "w": "src-two",
+        "set": {
+          "f2": "two"
+        },
+        "from": "2026-11-01T10:00:00+08:00",
+        "to": "open",
+        "seqs": [1021, 1023]
+      },
+      {
+        "w": "src-four",
+        "set": {
+          "f2": "four"
+        },
+        "from": "2026-11-15T00:00:00.000+00:00",
+        "to": "open",
+        "seqs": [1024, 1026]
+      },
+      {
+        "w": "src-y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20T00:00:00Z",
+        "to": "2026-11-20T00:00:00Z",
+        "ack": true,
+        "seqs": [1027, 1029]
+      },
+      {
+        "undo": "src-y",
+        "text": "src-u",
+        "seqs": [1030, 1033]
+      },
+      {
+        "del": ["src-one"],
+        "seqs": [1034, 1035]
+      },
+      {
+        "exec": 0,
+        "seqs": [1036, 1035]
+      }
+    ],
+    "clear": [],
+    "slot": "h42",
+    "late": ["pi_KPF68ZJ0SRWCCMMV"]
   },
   {
     "name": "PEND after Q old",
-    "slot": "h45",
-    "seqs": [1061, 1084],
-    "markers": ["\"same\""],
-    "late": ["pi_DN9NRZN673VYE4T5"]
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [1041, 1043]
+      },
+      {
+        "w": "Q2",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-05",
+        "to": "2026-11-30",
+        "ack": true,
+        "seqs": [1044, 1045]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "ack": true,
+        "seqs": [1046, 1048]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "ack": true,
+        "seqs": [1049, 1051]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [1052, 1055]
+      },
+      {
+        "del": ["P"],
+        "seqs": [1056, 1057]
+      },
+      {
+        "del": ["Q2"],
+        "seqs": [1058, 1058]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [1059, 1059]
+      },
+      {
+        "exec": 2,
+        "seqs": [1060, 1059]
+      }
+    ],
+    "clear": [],
+    "slot": "h43",
+    "late": ["pi_YAE02F3YDWD73YYG"]
   },
   {
     "name": "PEND after Q2 old",
-    "slot": "h46",
-    "seqs": [1085, 1108],
-    "markers": ["\"same\""],
-    "late": ["pi_REJK6RNR3X3N6KSV", "pi_90PQ3F2J60XBGJSC"]
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [1065, 1067]
+      },
+      {
+        "w": "Q2",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-05",
+        "to": "2026-11-30",
+        "ack": true,
+        "seqs": [1068, 1069]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "ack": true,
+        "seqs": [1070, 1072]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "ack": true,
+        "seqs": [1073, 1075]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [1076, 1079]
+      },
+      {
+        "del": ["P"],
+        "seqs": [1080, 1081]
+      },
+      {
+        "del": ["Q2"],
+        "seqs": [1082, 1082]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [1083, 1083]
+      },
+      {
+        "exec": 2,
+        "seqs": [1084, 1083]
+      },
+      {
+        "exec": 1,
+        "seqs": [1084, 1083]
+      }
+    ],
+    "clear": [],
+    "slot": "h44",
+    "late": ["pi_29CSPVB0E912WP1Y", "pi_7N5TZ2PGY4M94BTW"]
   },
   {
     "name": "PEND after Q new",
-    "slot": "h47",
-    "seqs": [1109, 1132],
-    "markers": ["\"same\""],
-    "late": ["pi_DW0NGEJYVP9RRZSC"]
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [1089, 1091]
+      },
+      {
+        "w": "Q2",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-05",
+        "to": "2026-11-30",
+        "ack": true,
+        "seqs": [1092, 1093]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "ack": true,
+        "seqs": [1094, 1096]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "ack": true,
+        "seqs": [1097, 1099]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [1100, 1103]
+      },
+      {
+        "del": ["P"],
+        "seqs": [1104, 1105]
+      },
+      {
+        "del": ["Q2"],
+        "seqs": [1106, 1106]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [1107, 1107]
+      },
+      {
+        "exec": 2,
+        "late": true,
+        "seqs": [1108, 1107]
+      }
+    ],
+    "clear": [],
+    "slot": "h45",
+    "late": ["pi_2WNQM85SKC2FBXD4"]
   },
   {
     "name": "PEND after Q2 new",
-    "slot": "h48",
-    "seqs": [1133, 1156],
-    "markers": ["\"same\""],
-    "late": ["pi_VM4BQJWSXAWK3XB0", "pi_QH2N99A86W70CZFA"]
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [1113, 1115]
+      },
+      {
+        "w": "Q2",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-05",
+        "to": "2026-11-30",
+        "ack": true,
+        "seqs": [1116, 1117]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "ack": true,
+        "seqs": [1118, 1120]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "ack": true,
+        "seqs": [1121, 1123]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [1124, 1127]
+      },
+      {
+        "del": ["P"],
+        "seqs": [1128, 1129]
+      },
+      {
+        "del": ["Q2"],
+        "seqs": [1130, 1130]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [1131, 1131]
+      },
+      {
+        "exec": 2,
+        "late": true,
+        "seqs": [1132, 1131]
+      },
+      {
+        "exec": 1,
+        "late": true,
+        "seqs": [1132, 1131]
+      }
+    ],
+    "clear": [],
+    "slot": "h46",
+    "late": ["pi_TCSC9MHZKY7S5KYA", "pi_RNAGAC61GTAVRGKT"]
   }
 ]

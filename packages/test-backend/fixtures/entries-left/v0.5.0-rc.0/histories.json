@@ -1,290 +1,3130 @@
 [
   {
     "name": "carry cancel D1 pending",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q from october",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "P from the tenth",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "Y for five days",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [13, 15]
+      },
+      {
+        "undo": "Y for five days",
+        "text": "not Y after all",
+        "seqs": [16, 19]
+      },
+      {
+        "del": ["P from the tenth"],
+        "seqs": [20, 21]
+      },
+      {
+        "del": ["Q from october"],
+        "seqs": [22, 22]
+      },
+      {
+        "cancel": 1,
+        "seqs": [23, 23]
+      },
+      {
+        "del": ["Q from october"],
+        "seqs": [24, 25]
+      },
+      {
+        "exec": 2,
+        "seqs": [26, 26]
+      }
+    ],
+    "clear": [],
     "file": "carry-cancel-d1-pending.ndjson.gz",
-    "markers": ["qval"],
     "late": []
   },
   {
     "name": "carry cancel D1 cancelled",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q from october",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "P from the tenth",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "Y for five days",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [13, 15]
+      },
+      {
+        "undo": "Y for five days",
+        "text": "not Y after all",
+        "seqs": [16, 19]
+      },
+      {
+        "del": ["P from the tenth"],
+        "seqs": [20, 21]
+      },
+      {
+        "del": ["Q from october"],
+        "seqs": [22, 22]
+      },
+      {
+        "cancel": 1,
+        "seqs": [23, 23]
+      },
+      {
+        "del": ["Q from october"],
+        "seqs": [24, 25]
+      },
+      {
+        "cancel": 0,
+        "seqs": [26, 27]
+      },
+      {
+        "exec": 2,
+        "seqs": [28, 28]
+      }
+    ],
+    "clear": [],
     "file": "carry-cancel-d1-cancelled.ndjson.gz",
-    "markers": ["qval"],
     "late": []
   },
   {
     "name": "carry cancel D1 executed",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q from october",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "P from the tenth",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "Y for five days",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [13, 15]
+      },
+      {
+        "undo": "Y for five days",
+        "text": "not Y after all",
+        "seqs": [16, 19]
+      },
+      {
+        "del": ["P from the tenth"],
+        "seqs": [20, 21]
+      },
+      {
+        "del": ["Q from october"],
+        "seqs": [22, 22]
+      },
+      {
+        "cancel": 1,
+        "seqs": [23, 23]
+      },
+      {
+        "del": ["Q from october"],
+        "seqs": [24, 25]
+      },
+      {
+        "exec": 2,
+        "seqs": [26, 26]
+      },
+      {
+        "exec": 0,
+        "seqs": [27, 27]
+      }
+    ],
+    "clear": [],
     "file": "carry-cancel-d1-executed.ndjson.gz",
-    "markers": ["qval"],
     "late": []
   },
   {
     "name": "carry nocancel D1 pending",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q from october",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "P from the tenth",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "Y for five days",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [13, 15]
+      },
+      {
+        "undo": "Y for five days",
+        "text": "not Y after all",
+        "seqs": [16, 19]
+      },
+      {
+        "del": ["P from the tenth"],
+        "seqs": [20, 21]
+      },
+      {
+        "del": ["Q from october"],
+        "seqs": [22, 22]
+      },
+      {
+        "exec": 1,
+        "seqs": [23, 23]
+      }
+    ],
+    "clear": [],
     "file": "carry-nocancel-d1-pending.ndjson.gz",
-    "markers": ["qval"],
     "late": []
   },
   {
     "name": "carry nocancel D1 cancelled",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q from october",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "P from the tenth",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "Y for five days",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [13, 15]
+      },
+      {
+        "undo": "Y for five days",
+        "text": "not Y after all",
+        "seqs": [16, 19]
+      },
+      {
+        "del": ["P from the tenth"],
+        "seqs": [20, 21]
+      },
+      {
+        "del": ["Q from october"],
+        "seqs": [22, 22]
+      },
+      {
+        "cancel": 0,
+        "seqs": [23, 24]
+      },
+      {
+        "exec": 1,
+        "seqs": [25, 25]
+      }
+    ],
+    "clear": [],
     "file": "carry-nocancel-d1-cancelled.ndjson.gz",
-    "markers": ["qval"],
     "late": []
   },
   {
     "name": "carry nocancel D1 executed",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q from october",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "P from the tenth",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "Y for five days",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [13, 15]
+      },
+      {
+        "undo": "Y for five days",
+        "text": "not Y after all",
+        "seqs": [16, 19]
+      },
+      {
+        "del": ["P from the tenth"],
+        "seqs": [20, 21]
+      },
+      {
+        "del": ["Q from october"],
+        "seqs": [22, 22]
+      },
+      {
+        "exec": 1,
+        "seqs": [23, 23]
+      },
+      {
+        "exec": 0,
+        "seqs": [24, 24]
+      }
+    ],
+    "clear": [
+      {
+        "step": 4,
+        "path": "proposed/0"
+      }
+    ],
     "file": "carry-nocancel-d1-executed.ndjson.gz",
-    "markers": ["qval"],
     "late": []
   },
   {
+    "name": "carry D1 alone executed old",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q from october",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "P from the tenth",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "Y for five days",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [13, 15]
+      },
+      {
+        "undo": "Y for five days",
+        "text": "not Y after all",
+        "seqs": [16, 19]
+      },
+      {
+        "del": ["P from the tenth"],
+        "seqs": [20, 21]
+      },
+      {
+        "exec": 0,
+        "seqs": [22, 22]
+      }
+    ],
+    "clear": [],
+    "file": "carry-d1-alone-executed-old.ndjson.gz",
+    "late": []
+  },
+  {
+    "name": "carry D1 alone executed new",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q from october",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "P from the tenth",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "Y for five days",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [13, 15]
+      },
+      {
+        "undo": "Y for five days",
+        "text": "not Y after all",
+        "seqs": [16, 19]
+      },
+      {
+        "del": ["P from the tenth"],
+        "seqs": [20, 21]
+      },
+      {
+        "exec": 0,
+        "late": true,
+        "seqs": [22, 21]
+      }
+    ],
+    "clear": [],
+    "file": "carry-d1-alone-executed-new.ndjson.gz",
+    "late": ["pi_0HCJK1CNRRSFN07B"]
+  },
+  {
     "name": "span redelete",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "src-one",
+        "set": {
+          "f2": "one"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "src-two",
+        "set": {
+          "f2": "two"
+        },
+        "from": "2026-11-01",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "src-four",
+        "set": {
+          "f2": "four"
+        },
+        "from": "2026-11-15",
+        "to": "open",
+        "seqs": [13, 15]
+      },
+      {
+        "w": "src-three",
+        "set": {
+          "f2": "three"
+        },
+        "from": "2026-10-15",
+        "to": "next",
+        "seqs": [16, 18]
+      },
+      {
+        "w": "src-eight",
+        "set": {
+          "f2": "eight"
+        },
+        "from": "2026-10-05",
+        "to": "next",
+        "seqs": [19, 21]
+      },
+      {
+        "w": "src-y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-11-20",
+        "ack": true,
+        "seqs": [22, 24]
+      },
+      {
+        "undo": "src-y",
+        "text": "src-u",
+        "seqs": [25, 28]
+      },
+      {
+        "del": ["src-two"],
+        "seqs": [29, 30]
+      },
+      {
+        "del": ["src-four"],
+        "seqs": [31, 32]
+      },
+      {
+        "cancel": 1,
+        "seqs": [33, 34]
+      },
+      {
+        "del": ["src-four"],
+        "seqs": [35, 36]
+      },
+      {
+        "exec": 2,
+        "seqs": [37, 37]
+      }
+    ],
+    "clear": [],
     "file": "span-redelete.ndjson.gz",
-    "markers": ["\"four\"", "2026-11-15"],
     "late": []
   },
   {
     "name": "span pending-only",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "src-one",
+        "set": {
+          "f2": "one"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "src-two",
+        "set": {
+          "f2": "two"
+        },
+        "from": "2026-11-01",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "src-four",
+        "set": {
+          "f2": "four"
+        },
+        "from": "2026-11-15",
+        "to": "open",
+        "seqs": [13, 15]
+      },
+      {
+        "w": "src-three",
+        "set": {
+          "f2": "three"
+        },
+        "from": "2026-10-15",
+        "to": "next",
+        "seqs": [16, 18]
+      },
+      {
+        "w": "src-eight",
+        "set": {
+          "f2": "eight"
+        },
+        "from": "2026-10-05",
+        "to": "next",
+        "seqs": [19, 21]
+      },
+      {
+        "w": "src-y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-11-20",
+        "ack": true,
+        "seqs": [22, 24]
+      },
+      {
+        "undo": "src-y",
+        "text": "src-u",
+        "seqs": [25, 28]
+      },
+      {
+        "del": ["src-two"],
+        "seqs": [29, 30]
+      },
+      {
+        "del": ["src-four"],
+        "seqs": [31, 32]
+      },
+      {
+        "exec": 1,
+        "seqs": [33, 33]
+      }
+    ],
+    "clear": [],
     "file": "span-pending-only.ndjson.gz",
-    "markers": ["\"four\"", "2026-11-15"],
     "late": []
   },
   {
     "name": "span x",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "src-one",
+        "set": {
+          "f2": "one"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "src-two",
+        "set": {
+          "f2": "two"
+        },
+        "from": "2026-11-01",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "src-four",
+        "set": {
+          "f2": "four"
+        },
+        "from": "2026-11-15",
+        "to": "open",
+        "seqs": [13, 15]
+      },
+      {
+        "w": "src-three",
+        "set": {
+          "f2": "three"
+        },
+        "from": "2026-10-15",
+        "to": "next",
+        "seqs": [16, 18]
+      },
+      {
+        "w": "src-eight",
+        "set": {
+          "f2": "eight"
+        },
+        "from": "2026-10-05",
+        "to": "next",
+        "seqs": [19, 21]
+      },
+      {
+        "w": "src-y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-11-20",
+        "ack": true,
+        "seqs": [22, 24]
+      },
+      {
+        "undo": "src-y",
+        "text": "src-u",
+        "seqs": [25, 28]
+      },
+      {
+        "del": ["src-two"],
+        "seqs": [29, 30]
+      },
+      {
+        "del": ["src-four"],
+        "seqs": [31, 32]
+      },
+      {
+        "cancel": 1,
+        "seqs": [33, 34]
+      },
+      {
+        "del": ["src-three"],
+        "seqs": [35, 36]
+      },
+      {
+        "exec": 2,
+        "seqs": [37, 37]
+      }
+    ],
+    "clear": [],
     "file": "span-x.ndjson.gz",
-    "markers": ["\"three\"", "2026-10-15"],
     "late": []
   },
   {
     "name": "span two-after",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "src-one",
+        "set": {
+          "f2": "one"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "src-two",
+        "set": {
+          "f2": "two"
+        },
+        "from": "2026-11-01",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "src-four",
+        "set": {
+          "f2": "four"
+        },
+        "from": "2026-11-15",
+        "to": "open",
+        "seqs": [13, 15]
+      },
+      {
+        "w": "src-three",
+        "set": {
+          "f2": "three"
+        },
+        "from": "2026-10-15",
+        "to": "next",
+        "seqs": [16, 18]
+      },
+      {
+        "w": "src-eight",
+        "set": {
+          "f2": "eight"
+        },
+        "from": "2026-10-05",
+        "to": "next",
+        "seqs": [19, 21]
+      },
+      {
+        "w": "src-y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-11-20",
+        "ack": true,
+        "seqs": [22, 24]
+      },
+      {
+        "undo": "src-y",
+        "text": "src-u",
+        "seqs": [25, 28]
+      },
+      {
+        "del": ["src-four"],
+        "seqs": [29, 30]
+      },
+      {
+        "del": ["src-two"],
+        "seqs": [31, 32]
+      },
+      {
+        "cancel": 1,
+        "seqs": [33, 34]
+      },
+      {
+        "del": ["src-two"],
+        "seqs": [35, 36]
+      },
+      {
+        "exec": 2,
+        "seqs": [37, 37]
+      }
+    ],
+    "clear": [],
     "file": "span-two-after.ndjson.gz",
-    "markers": ["\"two\"", "2026-11-01"],
     "late": []
   },
   {
     "name": "span old-cancelled end",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "src-one",
+        "set": {
+          "f2": "one"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "src-two",
+        "set": {
+          "f2": "two"
+        },
+        "from": "2026-11-01",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "src-four",
+        "set": {
+          "f2": "four"
+        },
+        "from": "2026-11-15",
+        "to": "open",
+        "seqs": [13, 15]
+      },
+      {
+        "w": "src-three",
+        "set": {
+          "f2": "three"
+        },
+        "from": "2026-10-15",
+        "to": "next",
+        "seqs": [16, 18]
+      },
+      {
+        "w": "src-eight",
+        "set": {
+          "f2": "eight"
+        },
+        "from": "2026-10-05",
+        "to": "next",
+        "seqs": [19, 21]
+      },
+      {
+        "w": "src-y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-11-20",
+        "ack": true,
+        "seqs": [22, 24]
+      },
+      {
+        "undo": "src-y",
+        "text": "src-u",
+        "seqs": [25, 28]
+      },
+      {
+        "del": ["src-two"],
+        "seqs": [29, 30]
+      },
+      {
+        "cancel": 0,
+        "seqs": [31, 32]
+      },
+      {
+        "del": ["src-four"],
+        "seqs": [33, 34]
+      },
+      {
+        "exec": 1,
+        "seqs": [35, 35]
+      }
+    ],
+    "clear": [],
     "file": "span-old-cancelled-end.ndjson.gz",
-    "markers": ["\"four\"", "2026-11-15"],
     "late": []
   },
   {
     "name": "span old-cancelled three",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "src-one",
+        "set": {
+          "f2": "one"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "src-two",
+        "set": {
+          "f2": "two"
+        },
+        "from": "2026-11-01",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "src-four",
+        "set": {
+          "f2": "four"
+        },
+        "from": "2026-11-15",
+        "to": "open",
+        "seqs": [13, 15]
+      },
+      {
+        "w": "src-three",
+        "set": {
+          "f2": "three"
+        },
+        "from": "2026-10-15",
+        "to": "next",
+        "seqs": [16, 18]
+      },
+      {
+        "w": "src-eight",
+        "set": {
+          "f2": "eight"
+        },
+        "from": "2026-10-05",
+        "to": "next",
+        "seqs": [19, 21]
+      },
+      {
+        "w": "src-y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-11-20",
+        "ack": true,
+        "seqs": [22, 24]
+      },
+      {
+        "undo": "src-y",
+        "text": "src-u",
+        "seqs": [25, 28]
+      },
+      {
+        "del": ["src-three"],
+        "seqs": [29, 30]
+      },
+      {
+        "cancel": 0,
+        "seqs": [31, 32]
+      },
+      {
+        "del": ["src-eight"],
+        "seqs": [33, 33]
+      },
+      {
+        "exec": 1,
+        "seqs": [34, 34]
+      }
+    ],
+    "clear": [],
     "file": "span-old-cancelled-three.ndjson.gz",
-    "markers": ["\"eight\""],
     "late": []
   },
   {
     "name": "carry old-cancelled",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q from october",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "P from the tenth",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "Y for five days",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [13, 15]
+      },
+      {
+        "undo": "Y for five days",
+        "text": "not Y after all",
+        "seqs": [16, 19]
+      },
+      {
+        "del": ["P from the tenth"],
+        "seqs": [20, 21]
+      },
+      {
+        "cancel": 0,
+        "seqs": [22, 23]
+      },
+      {
+        "del": ["Q from october"],
+        "seqs": [24, 24]
+      },
+      {
+        "exec": 1,
+        "seqs": [25, 25]
+      }
+    ],
+    "clear": [],
     "file": "carry-old-cancelled.ndjson.gz",
-    "markers": ["qval"],
     "late": []
   },
   {
     "name": "H1 same value",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "L",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-12-01",
+        "to": "open",
+        "ack": true,
+        "seqs": [13, 15]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [16, 18]
+      },
+      {
+        "undo": "Y",
+        "text": "the undo",
+        "seqs": [19, 22]
+      },
+      {
+        "del": ["P"],
+        "seqs": [23, 24]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [25, 25]
+      },
+      {
+        "exec": 1,
+        "seqs": [26, 26]
+      }
+    ],
+    "clear": [],
     "file": "h1-same-value.ndjson.gz",
-    "markers": ["\"same\""],
     "late": []
   },
   {
     "name": "H6 end on another field",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      },
+      {
+        "name": "f3",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "src-one",
+        "set": {
+          "f2": "one"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "src-two",
+        "set": {
+          "f2": "two"
+        },
+        "from": "2026-11-01",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "src-four",
+        "set": {
+          "f2": "four"
+        },
+        "from": "2026-11-15",
+        "to": "open",
+        "seqs": [13, 15]
+      },
+      {
+        "w": "src-three",
+        "set": {
+          "f2": "three"
+        },
+        "from": "2026-10-15",
+        "to": "next",
+        "seqs": [16, 18]
+      },
+      {
+        "w": "src-eight",
+        "set": {
+          "f2": "eight"
+        },
+        "from": "2026-10-05",
+        "to": "next",
+        "seqs": [19, 21]
+      },
+      {
+        "w": "src-y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-11-20",
+        "ack": true,
+        "seqs": [22, 24]
+      },
+      {
+        "w": "src-kk",
+        "set": {
+          "f3": "kk"
+        },
+        "from": "2026-11-15",
+        "to": "open",
+        "seqs": [25, 27]
+      },
+      {
+        "undo": "src-y",
+        "text": "the undo",
+        "seqs": [28, 31]
+      },
+      {
+        "del": ["src-two"],
+        "seqs": [32, 33]
+      },
+      {
+        "del": ["src-four"],
+        "seqs": [34, 35]
+      },
+      {
+        "exec": 1,
+        "seqs": [36, 36]
+      }
+    ],
+    "clear": [],
     "file": "h6-end-on-another-field.ndjson.gz",
-    "markers": ["\"four\"", "2026-11-15"],
     "late": []
   },
   {
     "name": "H7 deleted start is today",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "src-one",
+        "set": {
+          "f2": "one"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "src-two",
+        "set": {
+          "f2": "two"
+        },
+        "from": "2026-11-01",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "src-four",
+        "set": {
+          "f2": "four"
+        },
+        "from": "2026-11-10",
+        "to": "open",
+        "seqs": [13, 15]
+      },
+      {
+        "w": "src-three",
+        "set": {
+          "f2": "three"
+        },
+        "from": "2026-10-15",
+        "to": "next",
+        "seqs": [16, 18]
+      },
+      {
+        "w": "src-eight",
+        "set": {
+          "f2": "eight"
+        },
+        "from": "2026-10-05",
+        "to": "next",
+        "seqs": [19, 21]
+      },
+      {
+        "w": "src-y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-11-20",
+        "ack": true,
+        "seqs": [22, 24]
+      },
+      {
+        "undo": "src-y",
+        "text": "the undo",
+        "seqs": [25, 28]
+      },
+      {
+        "del": ["src-two"],
+        "seqs": [29, 30]
+      },
+      {
+        "del": ["src-four"],
+        "seqs": [31, 32]
+      },
+      {
+        "exec": 1,
+        "seqs": [33, 33]
+      }
+    ],
+    "clear": [],
     "file": "h7-deleted-start-is-today.ndjson.gz",
-    "markers": ["\"four\"", "2026-11-10"],
     "late": []
   },
   {
     "name": "H8 confirmed old, executed new cancel",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q from october",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "P from the tenth",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "Y for five days",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [13, 15]
+      },
+      {
+        "undo": "Y for five days",
+        "text": "not Y after all",
+        "seqs": [16, 19]
+      },
+      {
+        "del": ["P from the tenth"],
+        "seqs": [20, 21]
+      },
+      {
+        "del": ["Q from october"],
+        "seqs": [22, 22]
+      },
+      {
+        "cancel": 1,
+        "seqs": [23, 23]
+      },
+      {
+        "del": ["Q from october"],
+        "seqs": [24, 25]
+      },
+      {
+        "exec": 2,
+        "late": true,
+        "seqs": [26, 25]
+      }
+    ],
+    "clear": [],
     "file": "h8-confirmed-old-executed-new-cancel.ndjson.gz",
-    "markers": ["qval"],
-    "late": ["pi_VWM5FAX0EK38QQRR"]
+    "late": ["pi_9710BK9B2CAZS95V"]
   },
   {
     "name": "H8 confirmed old, executed new nocancel",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q from october",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "P from the tenth",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "Y for five days",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [13, 15]
+      },
+      {
+        "undo": "Y for five days",
+        "text": "not Y after all",
+        "seqs": [16, 19]
+      },
+      {
+        "del": ["P from the tenth"],
+        "seqs": [20, 21]
+      },
+      {
+        "del": ["Q from october"],
+        "seqs": [22, 22]
+      },
+      {
+        "exec": 1,
+        "late": true,
+        "seqs": [23, 22]
+      }
+    ],
+    "clear": [],
     "file": "h8-confirmed-old-executed-new-nocancel.ndjson.gz",
-    "markers": ["qval"],
-    "late": ["pi_BKPF15N8MCHCQANP"]
+    "late": ["pi_K10C29CNN1597M1F"]
   },
   {
     "name": "H2 later write refreshes the item",
-    "markers": ["qval"],
     "error": "WriteError: a deletion on a row written or decided on after an earlier deletion is not implemented"
   },
   {
     "name": "H3 value kept by a second source",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "texts": ["P", "P again"],
+        "seqs": [10, 13]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [14, 16]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [17, 20]
+      },
+      {
+        "del": ["P"],
+        "seqs": [21, 22]
+      },
+      {
+        "exec": 0,
+        "seqs": [23, 23]
+      }
+    ],
+    "clear": [],
     "file": "h3-value-kept-by-a-second-source.ndjson.gz",
-    "markers": ["pval"],
     "late": []
   },
   {
     "name": "H4 corroborated same-span",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "C",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [10, 11]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [12, 14]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [15, 17]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [18, 21]
+      },
+      {
+        "del": ["P"],
+        "seqs": [22, 23]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [24, 24]
+      },
+      {
+        "exec": 1,
+        "seqs": [25, 25]
+      }
+    ],
+    "clear": [],
     "file": "h4-corroborated-same-span.ndjson.gz",
-    "markers": ["qval"],
     "late": []
   },
   {
     "name": "H4 corroborated inside",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "C",
+        "set": {
+          "f2": "qval"
+        },
+        "from": "2026-10-05",
+        "to": "2026-10-30",
+        "seqs": [10, 11]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [12, 14]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [15, 17]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [18, 21]
+      },
+      {
+        "del": ["P"],
+        "seqs": [22, 23]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [24, 24]
+      },
+      {
+        "exec": 1,
+        "seqs": [25, 25]
+      }
+    ],
+    "clear": [],
     "file": "h4-corroborated-inside.ndjson.gz",
-    "markers": ["qval"],
     "late": []
   },
   {
-    "name": "H5 next_change X=src-two",
-    "file": "h5-next-change-x-src-two.ndjson.gz",
-    "markers": ["2026-11-01", "\"two\""],
+    "name": "H5 X=src-two",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "src-one",
+        "set": {
+          "f2": "one"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "src-two",
+        "set": {
+          "f2": "two"
+        },
+        "from": "2026-11-01",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "src-four",
+        "set": {
+          "f2": "four"
+        },
+        "from": "2026-11-15",
+        "to": "open",
+        "seqs": [13, 15]
+      },
+      {
+        "w": "src-w",
+        "set": {
+          "f2": "wv"
+        },
+        "from": "2026-10-15",
+        "to": "2026-11-20",
+        "seqs": [16, 19]
+      },
+      {
+        "del": ["src-two"],
+        "seqs": [20, 21]
+      },
+      {
+        "exec": 0,
+        "seqs": [22, 22]
+      }
+    ],
+    "clear": [],
+    "file": "h5-x-src-two.ndjson.gz",
     "late": []
   },
   {
-    "name": "H5 next_change X=src-one",
-    "file": "h5-next-change-x-src-one.ndjson.gz",
-    "markers": ["\"one\"", "2026-10-01"],
+    "name": "H5 X=src-one",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "src-one",
+        "set": {
+          "f2": "one"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "src-two",
+        "set": {
+          "f2": "two"
+        },
+        "from": "2026-11-01",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "src-four",
+        "set": {
+          "f2": "four"
+        },
+        "from": "2026-11-15",
+        "to": "open",
+        "seqs": [13, 15]
+      },
+      {
+        "w": "src-w",
+        "set": {
+          "f2": "wv"
+        },
+        "from": "2026-10-15",
+        "to": "2026-11-20",
+        "seqs": [16, 19]
+      },
+      {
+        "del": ["src-one"],
+        "seqs": [20, 21]
+      },
+      {
+        "exec": 0,
+        "seqs": [22, 22]
+      }
+    ],
+    "clear": [],
+    "file": "h5-x-src-one.ndjson.gz",
     "late": []
   },
   {
-    "name": "H5 next_change X=src-one-closed",
-    "markers": ["\"one\"", "2026-10-01"],
-    "error": "WriteError: the request is refused: invalid_argument"
-  },
-  {
-    "name": "H5 spans-two X=src-two",
-    "file": "h5-spans-two-x-src-two.ndjson.gz",
-    "markers": ["2026-11-01", "\"two\""],
+    "name": "H5 X=src-one-closed",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "src-one",
+        "set": {
+          "f2": "one"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "src-two",
+        "set": {
+          "f2": "two"
+        },
+        "from": "2026-11-01",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "src-four",
+        "set": {
+          "f2": "four"
+        },
+        "from": "2026-11-15",
+        "to": "open",
+        "seqs": [13, 15]
+      },
+      {
+        "w": "src-w",
+        "set": {
+          "f2": "wv"
+        },
+        "from": "2026-10-15",
+        "to": "2026-11-20",
+        "seqs": [16, 19]
+      },
+      {
+        "reject": true,
+        "seqs": [20, 20]
+      },
+      {
+        "del": ["src-one"],
+        "seqs": [21, 21]
+      },
+      {
+        "exec": 0,
+        "seqs": [22, 22]
+      }
+    ],
+    "clear": [],
+    "file": "h5-x-src-one-closed.ndjson.gz",
     "late": []
-  },
-  {
-    "name": "H5 spans-two X=src-one",
-    "file": "h5-spans-two-x-src-one.ndjson.gz",
-    "markers": ["\"one\"", "2026-10-01"],
-    "late": []
-  },
-  {
-    "name": "H5 spans-two X=src-one-closed",
-    "file": "h5-spans-two-x-src-one-closed.ndjson.gz",
-    "markers": ["\"one\"", "2026-10-01"],
-    "late": []
-  },
-  {
-    "name": "H1 boolean",
-    "markers": ["true"],
-    "error": "WriteError: not a write of this row"
   },
   {
     "name": "H1 enum",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "enum",
+        "values": ["red", "blue", "green"]
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "red"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "blue"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "L",
+        "set": {
+          "f2": "red"
+        },
+        "from": "2026-12-01",
+        "to": "open",
+        "ack": true,
+        "seqs": [13, 15]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "green"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "seqs": [16, 18]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [19, 22]
+      },
+      {
+        "del": ["P"],
+        "seqs": [23, 24]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [25, 25]
+      },
+      {
+        "exec": 1,
+        "seqs": [26, 26]
+      }
+    ],
+    "clear": [],
     "file": "h1-enum.ndjson.gz",
-    "markers": ["\"red\""],
     "late": []
   },
   {
     "name": "H1 boolean2",
-    "markers": ["true"],
     "error": "WriteError: a deletion putting members back into an item is not implemented"
   },
   {
     "name": "H1 partial-cover",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "L",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-18",
+        "to": "2026-10-22",
+        "ack": true,
+        "seqs": [13, 15]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "ack": true,
+        "seqs": [16, 18]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [19, 22]
+      },
+      {
+        "del": ["P"],
+        "seqs": [23, 24]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [25, 25]
+      },
+      {
+        "exec": 1,
+        "seqs": [26, 26]
+      }
+    ],
+    "clear": [],
     "file": "h1-partial-cover.ndjson.gz",
-    "markers": ["\"same\""],
     "late": []
   },
   {
     "name": "H1 same-field-end",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "K",
+        "set": {
+          "f2": "kk"
+        },
+        "from": "2026-12-10",
+        "to": "2026-12-20",
+        "seqs": [13, 15]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-12-10",
+        "ack": true,
+        "seqs": [16, 18]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [19, 22]
+      },
+      {
+        "del": ["P"],
+        "seqs": [23, 24]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [25, 25]
+      },
+      {
+        "exec": 1,
+        "seqs": [26, 26]
+      }
+    ],
+    "clear": [],
     "file": "h1-same-field-end.ndjson.gz",
-    "markers": ["\"same\""],
     "late": []
   },
   {
     "name": "H1 other-row-same",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "R2row",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-09-01",
+        "to": "open",
+        "row": "r2",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "Q",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [13, 15]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "ack": true,
+        "seqs": [16, 18]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [19, 22]
+      },
+      {
+        "del": ["P"],
+        "seqs": [23, 24]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [25, 25]
+      },
+      {
+        "exec": 1,
+        "seqs": [26, 26]
+      }
+    ],
+    "clear": [],
     "file": "h1-other-row-same.ndjson.gz",
-    "markers": ["\"same\""],
     "late": []
   },
   {
     "name": "H1 pending-same Q old",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "Q2",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [10, 11]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [12, 14]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "ack": true,
+        "seqs": [15, 17]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [18, 21]
+      },
+      {
+        "del": ["P"],
+        "seqs": [22, 23]
+      },
+      {
+        "del": ["Q2"],
+        "seqs": [24, 24]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [25, 25]
+      },
+      {
+        "exec": 2,
+        "seqs": [26, 26]
+      }
+    ],
+    "clear": [],
     "file": "h1-pending-same-q-old.ndjson.gz",
-    "markers": ["\"same\""],
     "late": []
   },
   {
     "name": "H1 pending-same Q old, Q2 old",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "Q2",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [10, 11]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [12, 14]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "ack": true,
+        "seqs": [15, 17]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [18, 21]
+      },
+      {
+        "del": ["P"],
+        "seqs": [22, 23]
+      },
+      {
+        "del": ["Q2"],
+        "seqs": [24, 24]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [25, 25]
+      },
+      {
+        "exec": 2,
+        "seqs": [26, 26]
+      },
+      {
+        "exec": 1,
+        "seqs": [27, 27]
+      }
+    ],
+    "clear": [],
     "file": "h1-pending-same-q-old-q2-old.ndjson.gz",
-    "markers": ["\"same\""],
     "late": []
   },
   {
     "name": "H1 pending-same Q new",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "Q2",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [10, 11]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [12, 14]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "ack": true,
+        "seqs": [15, 17]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [18, 21]
+      },
+      {
+        "del": ["P"],
+        "seqs": [22, 23]
+      },
+      {
+        "del": ["Q2"],
+        "seqs": [24, 24]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [25, 25]
+      },
+      {
+        "exec": 2,
+        "late": true,
+        "seqs": [26, 25]
+      }
+    ],
+    "clear": [],
     "file": "h1-pending-same-q-new.ndjson.gz",
-    "markers": ["\"same\""],
-    "late": ["pi_A2AM8T8F71JA3ZQT"]
+    "late": ["pi_ZFG3QRBTGCD3M09C"]
   },
   {
     "name": "H1 pending-same Q new, Q2 new",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "Q2",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [10, 11]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [12, 14]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "ack": true,
+        "seqs": [15, 17]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [18, 21]
+      },
+      {
+        "del": ["P"],
+        "seqs": [22, 23]
+      },
+      {
+        "del": ["Q2"],
+        "seqs": [24, 24]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [25, 25]
+      },
+      {
+        "exec": 2,
+        "late": true,
+        "seqs": [26, 25]
+      },
+      {
+        "exec": 1,
+        "late": true,
+        "seqs": [26, 25]
+      }
+    ],
+    "clear": [],
     "file": "h1-pending-same-q-new-q2-new.ndjson.gz",
-    "markers": ["\"same\""],
-    "late": ["pi_435ZNYMJ3DN7F46P", "pi_F60W7WZ2AGG8N5XX"]
+    "late": ["pi_2GD3253Y9ASJEYXM", "pi_PNBVT13P1WZPCYVZ"]
   },
   {
     "name": "H1 undone-same",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "L",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-15",
+        "to": "2026-10-30",
+        "ack": true,
+        "seqs": [13, 15]
+      },
+      {
+        "undo": "L",
+        "text": "UL",
+        "seqs": [16, 19]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "ack": true,
+        "seqs": [20, 23]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [24, 27]
+      },
+      {
+        "del": ["P"],
+        "seqs": [28, 29]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [30, 30]
+      },
+      {
+        "exec": 1,
+        "seqs": [31, 31]
+      }
+    ],
+    "clear": [],
     "file": "h1-undone-same.ndjson.gz",
-    "markers": ["\"same\""],
     "late": []
   },
   {
     "name": "O-restated pending",
-    "markers": ["\"two\"", "2026-11-01"],
     "error": "WriteError: the target is affected by a deletion still in its grace period: decide after it runs, or cancel it first"
   },
   {
     "name": "O-restated2 pending",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "src-z",
+        "set": {
+          "f2": "z"
+        },
+        "from": "2026-09-01",
+        "to": "2026-09-10",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "src-p",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-12",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "src-one",
+        "set": {
+          "f2": "one"
+        },
+        "from": "2026-10-01",
+        "to": "next",
+        "seqs": [13, 15]
+      },
+      {
+        "w": "src-three",
+        "set": {
+          "f2": "three"
+        },
+        "from": "2026-10-28",
+        "to": "2026-11-01",
+        "ack": true,
+        "seqs": [16, 18]
+      },
+      {
+        "w": "src-two",
+        "set": {
+          "f2": "two"
+        },
+        "from": "2026-11-01",
+        "to": "open",
+        "ack": true,
+        "seqs": [19, 21]
+      },
+      {
+        "w": "src-y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-27",
+        "ack": true,
+        "seqs": [22, 24]
+      },
+      {
+        "undo": "src-y",
+        "text": "src-u",
+        "seqs": [25, 28]
+      },
+      {
+        "del": ["src-p"],
+        "seqs": [29, 30]
+      },
+      {
+        "del": ["src-three"],
+        "seqs": [31, 31]
+      },
+      {
+        "exec": 1,
+        "seqs": [32, 32]
+      }
+    ],
+    "clear": [],
     "file": "o-restated2-pending.ndjson.gz",
-    "markers": ["\"three\"", "2026-10-28"],
     "late": []
   },
   {
     "name": "O-restated executed-after",
-    "markers": ["\"two\"", "2026-11-01", "pval", "2026-10-12"],
     "error": "WriteError: the target is affected by a deletion still in its grace period: decide after it runs, or cancel it first"
   },
   {
     "name": "O-restated2 executed-after",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "src-z",
+        "set": {
+          "f2": "z"
+        },
+        "from": "2026-09-01",
+        "to": "2026-09-10",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "src-p",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-12",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "src-one",
+        "set": {
+          "f2": "one"
+        },
+        "from": "2026-10-01",
+        "to": "next",
+        "seqs": [13, 15]
+      },
+      {
+        "w": "src-three",
+        "set": {
+          "f2": "three"
+        },
+        "from": "2026-10-28",
+        "to": "2026-11-01",
+        "ack": true,
+        "seqs": [16, 18]
+      },
+      {
+        "w": "src-two",
+        "set": {
+          "f2": "two"
+        },
+        "from": "2026-11-01",
+        "to": "open",
+        "ack": true,
+        "seqs": [19, 21]
+      },
+      {
+        "w": "src-y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-27",
+        "ack": true,
+        "seqs": [22, 24]
+      },
+      {
+        "undo": "src-y",
+        "text": "src-u",
+        "seqs": [25, 28]
+      },
+      {
+        "del": ["src-p"],
+        "seqs": [29, 30]
+      },
+      {
+        "del": ["src-three"],
+        "seqs": [31, 31]
+      },
+      {
+        "exec": 1,
+        "seqs": [32, 32]
+      },
+      {
+        "exec": 0,
+        "seqs": [33, 33]
+      }
+    ],
+    "clear": [],
     "file": "o-restated2-executed-after.ndjson.gz",
-    "markers": ["\"three\"", "2026-10-28", "pval", "2026-10-12"],
     "late": []
   },
   {
     "name": "O-now",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "src-one",
+        "set": {
+          "f2": "one"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "src-two-now",
+        "set": {
+          "f2": "two"
+        },
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "src-y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-11-20",
+        "ack": true,
+        "seqs": [13, 15]
+      },
+      {
+        "undo": "src-y",
+        "text": "src-u",
+        "seqs": [16, 19]
+      },
+      {
+        "del": ["src-one"],
+        "seqs": [20, 21]
+      },
+      {
+        "exec": 0,
+        "seqs": [22, 22]
+      }
+    ],
+    "clear": [],
     "file": "o-now.ndjson.gz",
-    "markers": ["\"one\"", "2026-10-01"],
     "late": []
   },
   {
     "name": "O-instant",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "granularity": "instant",
+    "steps": [
+      {
+        "w": "src-one",
+        "set": {
+          "f2": "one"
+        },
+        "from": "2026-10-01T00:00:00Z",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "src-two",
+        "set": {
+          "f2": "two"
+        },
+        "from": "2026-11-01T10:00:00+08:00",
+        "to": "open",
+        "seqs": [10, 12]
+      },
+      {
+        "w": "src-four",
+        "set": {
+          "f2": "four"
+        },
+        "from": "2026-11-15T00:00:00.000+00:00",
+        "to": "open",
+        "seqs": [13, 15]
+      },
+      {
+        "w": "src-y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20T00:00:00Z",
+        "to": "2026-11-20T00:00:00Z",
+        "ack": true,
+        "seqs": [16, 18]
+      },
+      {
+        "undo": "src-y",
+        "text": "src-u",
+        "seqs": [19, 22]
+      },
+      {
+        "del": ["src-one"],
+        "seqs": [23, 24]
+      },
+      {
+        "exec": 0,
+        "seqs": [25, 25]
+      }
+    ],
+    "clear": [],
     "file": "o-instant.ndjson.gz",
-    "markers": ["\"one\"", "2026-10-01T00"],
     "late": []
   },
   {
     "name": "PEND after Q old",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "Q2",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-05",
+        "to": "2026-11-30",
+        "ack": true,
+        "seqs": [10, 11]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "ack": true,
+        "seqs": [12, 14]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "ack": true,
+        "seqs": [15, 17]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [18, 21]
+      },
+      {
+        "del": ["P"],
+        "seqs": [22, 23]
+      },
+      {
+        "del": ["Q2"],
+        "seqs": [24, 24]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [25, 25]
+      },
+      {
+        "exec": 2,
+        "seqs": [26, 26]
+      }
+    ],
+    "clear": [],
     "file": "pend-after-q-old.ndjson.gz",
-    "markers": ["\"same\""],
     "late": []
   },
   {
     "name": "PEND after Q2 old",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "Q2",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-05",
+        "to": "2026-11-30",
+        "ack": true,
+        "seqs": [10, 11]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "ack": true,
+        "seqs": [12, 14]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "ack": true,
+        "seqs": [15, 17]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [18, 21]
+      },
+      {
+        "del": ["P"],
+        "seqs": [22, 23]
+      },
+      {
+        "del": ["Q2"],
+        "seqs": [24, 24]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [25, 25]
+      },
+      {
+        "exec": 2,
+        "seqs": [26, 26]
+      },
+      {
+        "exec": 1,
+        "seqs": [27, 27]
+      }
+    ],
+    "clear": [],
     "file": "pend-after-q2-old.ndjson.gz",
-    "markers": ["\"same\""],
     "late": []
   },
   {
     "name": "PEND after Q new",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "Q2",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-05",
+        "to": "2026-11-30",
+        "ack": true,
+        "seqs": [10, 11]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "ack": true,
+        "seqs": [12, 14]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "ack": true,
+        "seqs": [15, 17]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [18, 21]
+      },
+      {
+        "del": ["P"],
+        "seqs": [22, 23]
+      },
+      {
+        "del": ["Q2"],
+        "seqs": [24, 24]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [25, 25]
+      },
+      {
+        "exec": 2,
+        "late": true,
+        "seqs": [26, 25]
+      }
+    ],
+    "clear": [],
     "file": "pend-after-q-new.ndjson.gz",
-    "markers": ["\"same\""],
-    "late": ["pi_DZPCWJN0JMKWAY4M"]
+    "late": ["pi_KYNCY7APYHAA8XGX"]
   },
   {
     "name": "PEND after Q2 new",
+    "fields": [
+      {
+        "name": "f2",
+        "type": "text"
+      }
+    ],
+    "steps": [
+      {
+        "w": "Q",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-01",
+        "to": "open",
+        "seqs": [7, 9]
+      },
+      {
+        "w": "Q2",
+        "set": {
+          "f2": "same"
+        },
+        "from": "2026-10-05",
+        "to": "2026-11-30",
+        "ack": true,
+        "seqs": [10, 11]
+      },
+      {
+        "w": "P",
+        "set": {
+          "f2": "pval"
+        },
+        "from": "2026-10-10",
+        "to": "open",
+        "ack": true,
+        "seqs": [12, 14]
+      },
+      {
+        "w": "Y",
+        "set": {
+          "f2": "yval"
+        },
+        "from": "2026-10-20",
+        "to": "2026-10-25",
+        "ack": true,
+        "seqs": [15, 17]
+      },
+      {
+        "undo": "Y",
+        "text": "U",
+        "seqs": [18, 21]
+      },
+      {
+        "del": ["P"],
+        "seqs": [22, 23]
+      },
+      {
+        "del": ["Q2"],
+        "seqs": [24, 24]
+      },
+      {
+        "del": ["Q"],
+        "seqs": [25, 25]
+      },
+      {
+        "exec": 2,
+        "late": true,
+        "seqs": [26, 25]
+      },
+      {
+        "exec": 1,
+        "late": true,
+        "seqs": [26, 25]
+      }
+    ],
+    "clear": [],
     "file": "pend-after-q2-new.ndjson.gz",
-    "markers": ["\"same\""],
-    "late": ["pi_T7VKGHD0YE7BE6MF", "pi_0PMMMZWR15NBGK07"]
+    "late": ["pi_T8C9E3VSRXKKZQZJ", "pi_E7TA1DJKJRPSYW9J"]
   }
 ]

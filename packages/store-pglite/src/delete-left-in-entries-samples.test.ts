@@ -6,17 +6,33 @@
 //
 // - An export file (a release that carries deletions out): imported into an empty tenant through
 //   the import's steps (`importIntoStaging`, the import's event, `runImport`); the deletions the
-//   history leaves to this version, confirmed by the release and pending in the file, are then
-//   carried out here.
+//   history's `exec` steps leave to this version (`late`), confirmed by the release and pending in
+//   the file, are then carried out here, in step order. A deletion no `exec` step names stays
+//   pending.
 // - A store (`store.tar.gz`, a release that cannot carry deletions out): its directory opened by
-//   this version, which upgrades it in place, and every deletion the histories confirmed carried
-//   out here, in the order confirmed; each history's entries are those given in its events.
+//   this version, which upgrades it in place; then, history by history, the deletions its `exec`
+//   steps name are carried out here, in step order (the release carried out none). A deletion no
+//   `exec` step names stays pending. Each history's entries are those given in its events.
 //
-// The gate (the record's §5): every entry judged owed holds one of its history's markers, a string of
-// the content a carried-out deletion took away; one that holds none is a counterexample. No release
-// clears these entries yet; the gate is what a release that clears them would first have to pass,
-// and it pins what this release reports (`log.verify`'s `left_in_entries`). Each sample's owed and inconsistent entries, and its
-// real residues (entries of one dep holding a marker), are pinned in `expected.json` beside it;
+// What an entry holds is worked out from the history's own steps, not from the rule: its value is
+// traced to the writes of the history on the entry's row and field that stated that value over a
+// stretch meeting the entry's interval, each end of its interval to the writes that stated that
+// date as a start or an end. A write the release appended no value block for (the value the row
+// already had) states nothing in the log and is not counted. Where both deleted and present writes
+// stated the value, the `sources` of the statement the entry copies decide, as the release recorded
+// them: the latest present restatement of its item before it, else the item's own blocks, only
+// where that statement gives the entry's value and interval as they are and no cleared restatement
+// follows it. An entry holding something only deleted writes stated is expected-to-clear; one
+// holding only what present writes stated is clean; any other is unknown, and must not be owed. A
+// write is deleted when the deletions its history's `exec` steps carry out take every text it was
+// given with.
+//
+// The gate (the record's §5), each part a list of counterexamples that must be empty: every entry
+// judged owed is expected-to-clear; every expected-to-clear entry is judged owed or inconsistent
+// (reported, not silently kept); every entry the history names in `clear` (one the rule can tell is
+// owed) is judged owed. No release clears these entries yet; the gate is what a release that
+// clears them would first have to pass, and it pins what this release reports (`log.verify`'s
+// `left_in_entries`). Each sample's judgments are also pinned in `expected.json` beside it;
 // SAVESLOT_ENTRIES_LEFT_EXPECTED=1 writes it anew instead of comparing.
 
 import { spawnSync } from "node:child_process";
@@ -42,6 +58,8 @@ import { PgliteBackend } from "./backend.ts";
 import { bodyOf } from "./testing/export-file.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
+// biome-ignore lint/suspicious/noExplicitAny: blocks read as JSON
+type Any = any;
 const T = 600_000;
 const SAMPLES = join(import.meta.dirname, "../../test-backend/fixtures/entries-left");
 const WRITE = process.env["SAVESLOT_ENTRIES_LEFT_EXPECTED"] === "1";
@@ -51,23 +69,44 @@ const TARGET = `tn_${"3".repeat(26)}`;
 const USER = `u_${"7".repeat(26)}`;
 const NOW = "2026-12-10T09:00:00.000Z";
 
+/** A step of a history (entries-left-samples-make.test.ts `Step`), with its operation's `seq`s. */
+interface Step {
+  readonly w?: string;
+  readonly set?: Record<string, unknown>;
+  readonly from?: string;
+  readonly to?: string;
+  readonly row?: string;
+  readonly texts?: readonly string[];
+  readonly undo?: string;
+  readonly del?: readonly string[];
+  readonly exec?: number;
+  readonly seqs: readonly [number, number];
+}
 interface Sample {
   readonly name: string;
-  readonly markers: readonly string[];
+  readonly fields?: readonly { name: string }[];
+  readonly granularity?: string;
+  readonly steps?: readonly Step[];
+  readonly clear?: readonly { step: number; path: string; n?: number }[];
   /** The deletions the history leaves to this version, in the order to carry them out. */
   readonly late?: readonly string[];
   readonly file?: string;
   readonly slot?: string;
-  readonly seqs?: readonly [number, number];
   /** The release could not run the history. */
   readonly error?: string;
 }
 interface Judged {
   owed: string[];
   inconsistent: string[];
-  /** Present entries of one dep holding a marker: what a clearing should take away. */
-  residues: string[];
-  /** Owed entries holding no marker: the gate's counterexamples. */
+  /** Entries holding something only deleted writes stated. */
+  expected_to_clear: string[];
+  /** Entries whose content could not be traced to one side. */
+  unknown: string[];
+  /** Entries of one dep the rule neither owes nor reports. */
+  kept: string[];
+  /** The history's `clear`, placed. */
+  clear: string[];
+  /** The gate's counterexamples. */
   counterexamples: string[];
 }
 
@@ -75,53 +114,249 @@ const tags = existsSync(SAMPLES)
   ? readdirSync(SAMPLES).filter((d) => existsSync(join(SAMPLES, d, "histories.json")))
   : [];
 
-/** The entries of `range` (by their event's `seq`; all when undefined) as the rule judges them. */
-async function judge(
-  store: TenantStore,
-  markers: readonly string[],
-  range?: readonly [number, number],
-): Promise<Judged> {
-  const inRange = (key: string) => {
-    const seq = Number(key.split(" ")[0]);
-    return range === undefined || (seq >= range[0] && seq <= range[1]);
+const n = (x: unknown) => Number(x);
+/** JSON with object keys sorted: equal values give equal text (the values here are text, booleans
+ * and objects of text). */
+const canon = (v: unknown): string =>
+  v !== null && typeof v === "object" && !Array.isArray(v)
+    ? `{${Object.keys(v)
+        .sort()
+        .map((k) => `${JSON.stringify(k)}:${canon((v as Record<string, unknown>)[k])}`)
+        .join(",")}}`
+    : Array.isArray(v)
+      ? `[${v.map(canon).join(",")}]`
+      : JSON.stringify(v ?? null);
+const parse = (b: string | null) => (b === null ? undefined : (JSON.parse(b) as Any));
+const intervals = (v: unknown): Any[] =>
+  v === undefined || v === null ? [] : Array.isArray(v) ? v : [v];
+
+/** What the entries of `h` hold, traced to its writes, and how the rule judges them. */
+async function judge(store: TenantStore, h: Sample): Promise<Judged> {
+  const steps = h.steps ?? [];
+  const range: [number, number] = [
+    steps[0]?.seqs[0] ?? 0,
+    steps.at(-1)?.seqs[1] ?? Number.MAX_SAFE_INTEGER,
+  ];
+  const inRange = (seq: number) => seq >= range[0] && seq <= range[1];
+  const stepOf = (seq: number) => steps.findIndex((s) => seq >= s.seqs[0] && seq <= s.seqs[1]);
+  const q = (sql: string, p: unknown[] = []) =>
+    store.read(async (tx) => (await tx.query(sql, p as never)).rows as Any[]);
+  const block = async (seq: number, path: string) =>
+    (
+      await q("SELECT body, removed_by FROM log_content WHERE seq = $1 AND path = $2", [seq, path])
+    )[0];
+
+  // The writes, the deleted ones, and each write's field ID (the path of its blocks).
+  const dels = steps.filter((s) => s.del !== undefined);
+  const deletedTexts = new Set(
+    steps.flatMap((s) => (s.exec === undefined ? [] : (dels[s.exec]?.del ?? []))),
+  );
+  const writes = await Promise.all(
+    steps.flatMap((s, i) =>
+      s.w === undefined
+        ? []
+        : [
+            (async () => {
+              const [key, value] = Object.entries(s.set ?? {})[0] as [string, unknown];
+              const ids = await q(
+                `SELECT DISTINCT split_part(c.path, '/', 2) AS id FROM log_content c
+                 JOIN log_events e ON e.seq = c.seq
+                 WHERE e.type = 'write.base' AND e.seq BETWEEN $1 AND $2 AND c.path LIKE 'fields/%'`,
+                [s.seqs[0], s.seqs[1]],
+              );
+              // A write the release appended no value block for (the value it already had, over
+              // a stretch that had it) states nothing in the log: no entry can hold it.
+              if (ids.length === 0) return undefined;
+              if (ids.length !== 1) throw new Error(`${h.name}: the field of ${s.w} (${key})`);
+              return {
+                step: i,
+                field: ids[0].id as string,
+                row: s.row ?? "r",
+                value: canon(value),
+                ends: [s.from, s.to].filter(
+                  (x): x is string => x !== undefined && x !== "open" && x !== "next",
+                ),
+                // The stretch the write stated, open where it is (to its next change, at most).
+                lo: s.from ?? null,
+                hi: s.to === undefined || s.to === "open" || s.to === "next" ? null : s.to,
+                deleted: (s.texts ?? [s.w as string]).every((t) => deletedTexts.has(t)),
+              };
+            })(),
+          ],
+    ),
+  );
+  const stated = writes.filter((w) => w !== undefined);
+  const date = (x: string) => (h.granularity === "instant" ? new Date(x).toISOString() : x);
+  const rowOfStep = (i: number) => {
+    const s = steps[i];
+    return s === undefined
+      ? undefined
+      : s.w !== undefined
+        ? (s.row ?? "r")
+        : s.undo !== undefined
+          ? "r"
+          : undefined;
   };
+  /** The write a statement's `sources` name, following carried values through reverts. */
+  const sourceWrite = async (
+    sources: Any,
+    at: number,
+    field: string,
+    depth = 0,
+  ): Promise<number | undefined> => {
+    if (!Array.isArray(sources) || sources.length !== 1 || depth > 8) return undefined;
+    const x = sources[0];
+    const event = x.carried !== undefined ? n(x.carried.event) : at;
+    const i = stepOf(event);
+    const s = steps[i];
+    if (s?.w !== undefined) return i;
+    if (s?.undo !== undefined && x.carried !== undefined) {
+      const own = await block(event, `sources/${x.carried.field}/${x.carried.k}`);
+      return sourceWrite(parse(own?.body ?? null), event, field, depth + 1);
+    }
+    return undefined;
+  };
+
   const r = await store.read((tx) => entriesLeftBehind(tx));
-  const props = await store.read(
-    async (tx) =>
-      (
-        await tx.query<{ seq: unknown; path: string; body: string }>(
-          `SELECT c.seq, c.path, c.body FROM log_content c
-           WHERE c.removed_by IS NULL AND c.body IS NOT NULL AND c.path ~ '^proposed/[0-9]+$'
-             AND (SELECT count(*) FROM block_deps d WHERE d.seq = c.seq AND d.path = c.path) = 1`,
-        )
-      ).rows,
+  const cands = await q(
+    `SELECT c.seq, c.path, c.body, d.dep_event, d.dep_field, d.dep_k FROM log_content c
+     JOIN block_deps d ON d.seq = c.seq AND d.path = c.path
+     WHERE c.removed_by IS NULL AND c.body IS NOT NULL AND c.path ~ '^proposed/[0-9]+$'
+       AND (SELECT count(*) FROM block_deps x WHERE x.seq = c.seq AND x.path = c.path) = 1
+     ORDER BY c.seq, c.path`,
   );
-  const holds = new Map(
-    props.map((p) => [`${Number(p.seq)} ${p.path}`, markers.some((m) => p.body.includes(m))]),
-  );
+  const truth = new Map<string, "clear" | "clean" | "unknown">();
+  for (const c of cands) {
+    const G = n(c.seq);
+    if (!inRange(G)) continue;
+    const E = n(c.dep_event);
+    const f = c.dep_field as string;
+    const k = n(c.dep_k);
+    const b = JSON.parse(c.body);
+    const row = rowOfStep(stepOf(E));
+    const ivs = intervals(b.valid ?? b.seen_valid);
+    // A write can be where the value comes from only if what it stated meets the entry's interval.
+    const meets = (w: (typeof stated)[number]) =>
+      ivs.length === 0 ||
+      ivs.some(
+        (iv) =>
+          (w.lo === null || typeof iv.to !== "string" || date(w.lo) < date(iv.to)) &&
+          (w.hi === null || typeof iv.from !== "string" || date(iv.from) < date(w.hi)),
+      );
+    const same = stated.filter((w) => w.row === row && w.field === f);
+    const side = (ws: typeof same) =>
+      ws.length === 0 || ws.every((w) => !w.deleted)
+        ? "present"
+        : ws.every((w) => w.deleted)
+          ? "deleted"
+          : "both";
+    const items: string[] = [];
+    if ("value" in b) {
+      let v = side(same.filter((w) => w.value === canon(b.value) && meets(w)));
+      if (v === "both") {
+        // The statement the entry copies, where the log shows it: the latest present restatement
+        // of I before G, else I's own blocks, stating the entry's value and interval as they are,
+        // with no cleared restatement after it (which may have been a later one); its `sources`
+        // name the write.
+        const rest = await q(
+          `SELECT c.seq, c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
+           WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled') AND c.path ~ '^restated/[0-9]+$'
+             AND c.seq > $1 AND c.seq < $2 ORDER BY c.seq DESC`,
+          [E, G],
+        );
+        const named = rest.find((x) => {
+          const o = parse(x.body);
+          return o !== undefined && n(o.event) === E && o.field === f && n(o.k) === k;
+        });
+        const at = named === undefined ? E : n(named.seq);
+        const statement =
+          named !== undefined
+            ? JSON.parse(named.body)
+            : {
+                ...parse((await block(E, `fields/${f}/${k}`))?.body ?? null),
+                ...(parse((await block(E, `span/${f}/${k}`))?.body ?? null) ?? {}),
+                sources: parse((await block(E, `sources/${f}/${k}`))?.body ?? null),
+              };
+        const copied =
+          "value" in statement &&
+          canon(statement.value) === canon(b.value) &&
+          canon(statement.valid ?? null) === canon(b.valid ?? b.seen_valid ?? null) &&
+          !rest.some((x) => x.body === null && n(x.seq) > at);
+        const w = copied ? await sourceWrite(statement.sources, E, f) : undefined;
+        const found = stated.find((x) => x.step === w);
+        v = found === undefined ? "unknown" : found.deleted ? "deleted" : "present";
+      }
+      items.push(v);
+    }
+    for (const iv of intervals(b.valid ?? b.seen_valid))
+      for (const d of [iv.from, iv.to])
+        if (typeof d === "string") {
+          const s = side(same.filter((w) => w.ends.some((e) => date(e) === date(d))));
+          items.push(s === "both" ? "unknown" : s);
+        }
+    truth.set(
+      `${G} ${c.path}`,
+      items.includes("deleted")
+        ? "clear"
+        : items.every((x) => x === "present")
+          ? "clean"
+          : "unknown",
+    );
+  }
   const keys = (xs: readonly { seq: unknown; path: string }[]) =>
     xs
-      .map((x) => `${Number(x.seq)} ${x.path}`)
-      .filter(inRange)
+      .map((x) => `${n(x.seq)} ${x.path}`)
+      .filter((x) => truth.has(x))
       .sort();
   const owed = keys(r.owed);
+  const inconsistent = keys(r.inconsistent);
+  const of = (t: string) =>
+    [...truth]
+      .filter(([, v]) => v === t)
+      .map(([x]) => x)
+      .sort();
+  // The history's `clear`, placed: path `path` of the n-th item event of step `step`'s operation.
+  const clear: string[] = [];
+  for (const c of h.clear ?? []) {
+    const s = steps[c.step];
+    const evs =
+      s === undefined
+        ? []
+        : await q(
+            "SELECT seq FROM log_events WHERE type LIKE 'item.%' AND seq BETWEEN $1 AND $2 ORDER BY seq",
+            [s.seqs[0], s.seqs[1]],
+          );
+    const e = evs[c.n ?? 0];
+    if (e === undefined) throw new Error(`${h.name}: no item event ${c.n ?? 0} in step ${c.step}`);
+    clear.push(`${n(e.seq)} ${c.path}`);
+  }
+  const expected = of("clear");
   return {
     owed,
-    inconsistent: keys(r.inconsistent),
-    residues: [...holds]
-      .filter(([k, m]) => m && inRange(k))
-      .map(([k]) => k)
-      .sort(),
-    counterexamples: owed.filter((k) => holds.get(k) !== true),
+    inconsistent,
+    expected_to_clear: expected,
+    unknown: of("unknown"),
+    kept: [...truth.keys()].filter((x) => !owed.includes(x) && !inconsistent.includes(x)).sort(),
+    clear: clear.sort(),
+    counterexamples: [
+      ...owed
+        .filter((x) => truth.get(x) !== "clear")
+        .map((x) => `owed, not expected-to-clear: ${x}`),
+      ...expected
+        .filter((x) => !owed.includes(x) && !inconsistent.includes(x))
+        .map((x) => `expected-to-clear, kept: ${x}`),
+      ...clear.filter((x) => !owed.includes(x)).map((x) => `named in clear, not owed: ${x}`),
+    ],
   };
 }
 
 const counts = (j: Judged) => ({
+  expected_to_clear: j.expected_to_clear.length,
   owed: j.owed.length,
   inconsistent: j.inconsistent.length,
-  residues: j.residues.length,
-  residues_owed: j.residues.filter((k) => j.owed.includes(k)).length,
-  residues_inconsistent: j.residues.filter((k) => j.inconsistent.includes(k)).length,
+  kept: j.kept.length,
+  unknown: j.unknown.length,
+  clear: j.clear.length,
   counterexamples: j.counterexamples.length,
 });
 
@@ -201,7 +436,7 @@ for (const tag of tags) {
   const expectedFile = join(dir, "expected.json");
   describe(`samples of ${tag}`, () => {
     it(
-      "every owed entry holds deleted content; the judgments are those pinned",
+      "every owed entry is expected-to-clear, every expected-to-clear one reported; the judgments are those pinned",
       async () => {
         const got: Record<string, Judged | { skipped: string }> = {};
         if (existsSync(join(dir, "store.tar.gz"))) {
@@ -218,7 +453,7 @@ for (const tag of tags) {
               got[h.name] =
                 h.error !== undefined
                   ? { skipped: h.error.split("\n")[0] as string }
-                  : await judge(store, h.markers, h.seqs);
+                  : await judge(store, h);
           } finally {
             await store.close();
           }
@@ -230,7 +465,7 @@ for (const tag of tags) {
             }
             const { store, anchor } = await imported(join(dir, h.file));
             await carryOut(store, anchor, TARGET, h.late ?? []);
-            got[h.name] = await judge(store, h.markers);
+            got[h.name] = await judge(store, h);
           }
         const judged = Object.values(got).filter((j): j is Judged => "owed" in j);
         const total = judged.reduce(
@@ -246,13 +481,19 @@ for (const tag of tags) {
             Object.entries(got).map(([name, j]) => [
               name,
               "owed" in j
-                ? { owed: j.owed, inconsistent: j.inconsistent, residues: j.residues }
+                ? {
+                    owed: j.owed,
+                    inconsistent: j.inconsistent,
+                    expected_to_clear: j.expected_to_clear,
+                    unknown: j.unknown,
+                    kept: j.kept,
+                  }
                 : j,
             ]),
           ),
         };
         console.log(`${tag}: ${JSON.stringify(out.summary)}`);
-        // The gate.
+        // The gate, then the pin.
         expect(
           Object.entries(got).flatMap(([name, j]) =>
             "owed" in j ? j.counterexamples.map((k) => `${name}: ${k}`) : [],
@@ -269,8 +510,9 @@ for (const tag of tags) {
 /**
  * What a sample file says beyond its content, as problems: a gzip header with a name, a time or an
  * operating system; in a tar archive, a resource-fork entry (`._*`), an owner other than root, or
- * an extended header (pax, GNU long names), where an archiver writes extended attributes. A sample
- * is committed to a public repository: it must not carry the machine or the account it was made on.
+ * an extended header (pax, GNU long names), where an archiver writes extended attributes; a store's
+ * owner file (the time it was opened, a token) or its lock. A sample is committed to a public
+ * repository: it must not carry the machine or the account it was made on.
  */
 export function packagingProblems(name: string, file: Buffer): string[] {
   const out: string[] = [];
@@ -291,6 +533,8 @@ export function packagingProblems(name: string, file: Buffer): string[] {
     const path = `${field(h, 345, 155)}${field(h, 345, 155) === "" ? "" : "/"}${field(h, 0, 100)}`;
     const type = field(h, 156, 1);
     if (!["0", "5", ""].includes(type)) out.push(`${name}: ${path}: entry type ${type}`);
+    if (/(^|\/)saveslot\.(owner|lock)$/.test(path))
+      out.push(`${name}: ${path}: a store's own file`);
     if (path.split("/").some((p) => p.startsWith("._")))
       out.push(`${name}: ${path}: a resource-fork entry`);
     const owner = `${Number.parseInt(field(h, 108, 8) || "0", 8)}:${Number.parseInt(field(h, 116, 8) || "0", 8)} ${field(h, 265, 32)}:${field(h, 297, 32)}`;

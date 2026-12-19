@@ -17,12 +17,13 @@
 //   of its own, every carrying out left to this version; the store's directory and its anchor file
 //   packed as `store.tar.gz`. The samples' test opens it, which upgrades it in place.
 //
-// Beside them: `histories.json` (each history's name, file or slot, markers, the deletions left to
-// this version, or the error the release gave) and `made-from.json`. A marker is a string of the
-// content a carried-out deletion took away (a deleted value, a deleted date): a proposal entry still
-// holding one is a real residue. Fictional names and values.
+// Beside them: `histories.json` (each history's name, file or slot, schema, steps with the `seq`s
+// of the events each step's operation appended, the entries the rule must find owed, the deletions
+// left to this version, or the error the release gave) and `made-from.json` (the tag, the files
+// changed since it, and this file's sha256). Fictional names and values.
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   mkdirSync,
   mkdtempSync,
@@ -42,6 +43,7 @@ import {
   createTenant,
   executeDeletion,
   previewDeletion,
+  query,
   resolve,
   schemaDraft,
   type TenantStore,
@@ -90,7 +92,19 @@ export interface History {
   readonly fields: readonly Field[];
   readonly granularity?: string;
   readonly steps: readonly Step[];
-  readonly markers: readonly string[];
+  /** Entries the rule must find owed, as `Clear` places them (it may find others owed only if
+   * the samples' test finds them holding deleted content). */
+  readonly clear?: readonly Clear[];
+}
+/**
+ * An entry by where it is in the history, the same on every release: path `path` of the `n`-th
+ * item event (0 by default) the operation of step `step` appended. The samples' test checks these
+ * against what the history's own steps say was deleted.
+ */
+export interface Clear {
+  readonly step: number;
+  readonly path: string;
+  readonly n?: number;
 }
 
 const TXT: Field[] = [{ name: "f2", type: "text" }];
@@ -130,8 +144,12 @@ const SPAN = (fourFrom = "2026-11-15"): Step[] => [
 const SPAN_UNDO: Step[] = [...SPAN(), { undo: "src-y", text: "src-u" }];
 
 const H: History[] = [];
-const add = (name: string, steps: Step[], markers: string[], fields = TXT, granularity?: string) =>
-  H.push({ name, fields, steps, markers, ...(granularity ? { granularity } : {}) });
+/** `clear`: the entries the rule must find owed, by where they are in the history (see `Clear`). */
+const add = (
+  name: string,
+  steps: Step[],
+  o: { fields?: Field[]; granularity?: string; clear?: Clear[] } = {},
+) => H.push({ name, fields: o.fields ?? TXT, steps, ...o });
 
 // The #1112 histories: the carry, D1 pending, cancelled or carried out, with or without a cancelled D0.
 for (const cancelled of [true, false])
@@ -143,57 +161,73 @@ for (const cancelled of [true, false])
     if (then === "cancelled") s.push(cancel(0));
     s.push(exec(d2));
     if (then === "executed") s.push(exec(0));
-    add(`carry ${cancelled ? "cancel" : "nocancel"} D1 ${then}`, s, ["qval"]);
+    // Without the cancellation, the entry D1's refresh gave (step 4) copies the undo's own
+    // statement of Q's value; once both are carried out, that statement is cleared.
+    add(
+      `carry ${cancelled ? "cancel" : "nocancel"} D1 ${then}`,
+      s,
+      !cancelled && then === "executed" ? { clear: [{ step: 4, path: "proposed/0" }] } : {},
+    );
   }
-add(
-  "span redelete",
-  [...SPAN_UNDO, del("src-two"), del("src-four"), cancel(1), del("src-four"), exec(2)],
-  ['"four"', "2026-11-15"],
-);
-add(
-  "span pending-only",
-  [...SPAN_UNDO, del("src-two"), del("src-four"), exec(1)],
-  ['"four"', "2026-11-15"],
-);
-add(
-  "span x",
-  [...SPAN_UNDO, del("src-two"), del("src-four"), cancel(1), del("src-three"), exec(2)],
-  ['"three"', "2026-10-15"],
-);
-add(
-  "span two-after",
-  [...SPAN_UNDO, del("src-four"), del("src-two"), cancel(1), del("src-two"), exec(2)],
-  ['"two"', "2026-11-01"],
-);
-add(
-  "span old-cancelled end",
-  [...SPAN_UNDO, del("src-two"), cancel(0), del("src-four"), exec(1)],
-  ['"four"', "2026-11-15"],
-);
-add(
-  "span old-cancelled three",
-  [...SPAN_UNDO, del("src-three"), cancel(0), del("src-eight"), exec(1)],
-  ['"eight"'],
-);
-add(
-  "carry old-cancelled",
-  [...CARRY, del("P from the tenth"), cancel(0), del("Q from october"), exec(1)],
-  ["qval"],
-);
-add(
-  "H1 same value",
-  [
-    w("Q", "same", "2026-10-01", "open"),
-    w("P", "pval", "2026-10-10", "open"),
-    w("L", "same", "2026-12-01", "open", { ack: true }),
-    w("Y", "yval", "2026-10-20", "2026-10-25"),
-    { undo: "Y", text: "the undo" },
-    del("P"),
-    del("Q"),
-    exec(1),
-  ],
-  ['"same"'],
-);
+// Controls: only D1 (P's source) carried out, by the release or by this version. The entry D1's
+// refresh gave holds Q's value, which is still present; what the undo's own statement held (P's
+// value) is cleared.
+for (const late of [false, true])
+  add(`carry D1 alone executed ${late ? "new" : "old"}`, [
+    ...CARRY,
+    del("P from the tenth"),
+    exec(0, late),
+  ]);
+add("span redelete", [
+  ...SPAN_UNDO,
+  del("src-two"),
+  del("src-four"),
+  cancel(1),
+  del("src-four"),
+  exec(2),
+]);
+add("span pending-only", [...SPAN_UNDO, del("src-two"), del("src-four"), exec(1)]);
+add("span x", [
+  ...SPAN_UNDO,
+  del("src-two"),
+  del("src-four"),
+  cancel(1),
+  del("src-three"),
+  exec(2),
+]);
+add("span two-after", [
+  ...SPAN_UNDO,
+  del("src-four"),
+  del("src-two"),
+  cancel(1),
+  del("src-two"),
+  exec(2),
+]);
+add("span old-cancelled end", [...SPAN_UNDO, del("src-two"), cancel(0), del("src-four"), exec(1)]);
+add("span old-cancelled three", [
+  ...SPAN_UNDO,
+  del("src-three"),
+  cancel(0),
+  del("src-eight"),
+  exec(1),
+]);
+add("carry old-cancelled", [
+  ...CARRY,
+  del("P from the tenth"),
+  cancel(0),
+  del("Q from october"),
+  exec(1),
+]);
+add("H1 same value", [
+  w("Q", "same", "2026-10-01", "open"),
+  w("P", "pval", "2026-10-10", "open"),
+  w("L", "same", "2026-12-01", "open", { ack: true }),
+  w("Y", "yval", "2026-10-20", "2026-10-25"),
+  { undo: "Y", text: "the undo" },
+  del("P"),
+  del("Q"),
+  exec(1),
+]);
 add(
   "H6 end on another field",
   [
@@ -204,37 +238,29 @@ add(
     del("src-four"),
     exec(1),
   ],
-  ['"four"', "2026-11-15"],
-  [...TXT, { name: "f3", type: "text" }],
+  { fields: [...TXT, { name: "f3", type: "text" }] },
 );
-add(
-  "H7 deleted start is today",
-  [
-    ...SPAN("2026-11-10"),
-    { undo: "src-y", text: "the undo" },
-    del("src-two"),
-    del("src-four"),
-    exec(1),
-  ],
-  ['"four"', "2026-11-10"],
-);
+add("H7 deleted start is today", [
+  ...SPAN("2026-11-10"),
+  { undo: "src-y", text: "the undo" },
+  del("src-two"),
+  del("src-four"),
+  exec(1),
+]);
 // Confirmed by the release, carried out by this version.
 for (const cancelled of [true, false]) {
   const s: Step[] = [...CARRY, del("P from the tenth")];
   if (cancelled) s.push(del("Q from october"), cancel(1));
   s.push(del("Q from october"), exec(cancelled ? 2 : 1, true));
-  add(`H8 confirmed old, executed new ${cancelled ? "cancel" : "nocancel"}`, s, ["qval"]);
+  add(`H8 confirmed old, executed new ${cancelled ? "cancel" : "nocancel"}`, s);
 }
 
 // Review round 2.
-const QPY = (q: unknown, p: unknown): Step[] => [
-  w("Q", q, "2026-10-01", "open"),
-  w("P", p, "2026-10-10", "open"),
-];
 add(
   "H2 later write refreshes the item",
   [
-    ...QPY("qval", "pval"),
+    w("Q", "qval", "2026-10-01", "open"),
+    w("P", "pval", "2026-10-10", "open"),
     w("Y", "yval", "2026-10-20", "2026-10-25"),
     { undo: "Y", text: "U" },
     del("P"),
@@ -242,75 +268,54 @@ add(
     del("Q"),
     exec(1),
   ],
-  ["qval"],
-  [...TXT, { name: "f3", type: "text" }],
+  { fields: [...TXT, { name: "f3", type: "text" }] },
 );
-add(
-  "H3 value kept by a second source",
-  [
+add("H3 value kept by a second source", [
+  w("Q", "qval", "2026-10-01", "open"),
+  w("P", "pval", "2026-10-10", "open", { texts: ["P", "P again"] }),
+  w("Y", "yval", "2026-10-20", "2026-10-25"),
+  { undo: "Y", text: "U" },
+  del("P"),
+  exec(0),
+]);
+for (const cform of ["same-span", "inside"] as const)
+  add(`H4 corroborated ${cform}`, [
     w("Q", "qval", "2026-10-01", "open"),
-    w("P", "pval", "2026-10-10", "open", { texts: ["P", "P again"] }),
+    cform === "same-span"
+      ? w("C", "qval", "2026-10-01", "open")
+      : w("C", "qval", "2026-10-05", "2026-10-30"),
+    w("P", "pval", "2026-10-10", "open"),
     w("Y", "yval", "2026-10-20", "2026-10-25"),
     { undo: "Y", text: "U" },
     del("P"),
+    del("Q"),
+    exec(1),
+  ]);
+// A write (not a revert) left awaiting: it spans the change at 11-01, so it opens an item.
+for (const x of ["src-two", "src-one", "src-one-closed"] as const)
+  add(`H5 X=${x}`, [
+    w("src-one", "one", "2026-10-01", "open"),
+    w("src-two", "two", "2026-11-01", "open"),
+    w("src-four", "four", "2026-11-15", "open"),
+    w("src-w", "wv", "2026-10-15", "2026-11-20"),
+    ...(x === "src-one-closed" ? [{ reject: true } as Step] : []),
+    del(x === "src-two" ? "src-two" : "src-one"),
     exec(0),
+  ]);
+add(
+  "H1 enum",
+  [
+    w("Q", "red", "2026-10-01", "open"),
+    w("P", "blue", "2026-10-10", "open"),
+    w("L", "red", "2026-12-01", "open", { ack: true }),
+    w("Y", "green", "2026-10-20", "2026-10-25"),
+    { undo: "Y", text: "U" },
+    del("P"),
+    del("Q"),
+    exec(1),
   ],
-  ["pval"],
+  { fields: [{ name: "f2", type: "enum", values: ["red", "blue", "green"] }] },
 );
-for (const cform of ["same-span", "inside"] as const)
-  add(
-    `H4 corroborated ${cform}`,
-    [
-      w("Q", "qval", "2026-10-01", "open"),
-      cform === "same-span"
-        ? w("C", "qval", "2026-10-01", "open")
-        : w("C", "qval", "2026-10-05", "2026-10-30"),
-      w("P", "pval", "2026-10-10", "open"),
-      w("Y", "yval", "2026-10-20", "2026-10-25"),
-      { undo: "Y", text: "U" },
-      del("P"),
-      del("Q"),
-      exec(1),
-    ],
-    ["qval"],
-  );
-for (const shape of ["next_change", "spans-two"] as const)
-  for (const x of ["src-two", "src-one", "src-one-closed"] as const)
-    add(
-      `H5 ${shape} X=${x}`,
-      [
-        w("src-one", "one", "2026-10-01", "open"),
-        w("src-two", "two", "2026-11-01", "open"),
-        w("src-four", "four", "2026-11-15", "open"),
-        w("src-w", "wv", "2026-10-15", shape === "next_change" ? "next" : "2026-11-20"),
-        ...(x === "src-one-closed" ? [{ reject: true } as Step] : []),
-        del(x === "src-two" ? "src-two" : "src-one"),
-        exec(0),
-      ],
-      x === "src-two" ? ["2026-11-01", '"two"'] : ['"one"', "2026-10-01"],
-    );
-for (const kind of ["boolean", "enum"] as const) {
-  const [A, B, C] = kind === "boolean" ? [true, false, true] : ["red", "blue", "green"];
-  add(
-    `H1 ${kind}`,
-    [
-      w("Q", A, "2026-10-01", "open"),
-      w("P", B, "2026-10-10", "open"),
-      w("L", A, "2026-12-01", "open", { ack: true }),
-      w("Y", C === A ? B : C, "2026-10-20", "2026-10-25"),
-      { undo: "Y", text: "U" },
-      del("P"),
-      del("Q"),
-      exec(1),
-    ],
-    [JSON.stringify(A)],
-    [
-      kind === "boolean"
-        ? { name: "f2", type: "boolean" }
-        : { name: "f2", type: "enum", values: ["red", "blue", "green"] },
-    ],
-  );
-}
 add(
   "H1 boolean2",
   [
@@ -323,8 +328,7 @@ add(
     del("Q"),
     exec(1),
   ],
-  ["true"],
-  [{ name: "f2", type: "boolean" }],
+  { fields: [{ name: "f2", type: "boolean" }] },
 );
 for (const v of [
   "partial-cover",
@@ -350,72 +354,58 @@ for (const v of [
     { undo: "Y", text: "U" },
     del("P"),
   ];
-  if (!pend) add(`H1 ${v}`, [...base, del("Q"), exec(1)], ['"same"']);
+  if (!pend) add(`H1 ${v}`, [...base, del("Q"), exec(1)]);
   else {
     // Q2 confirmed and left pending; Q carried out by the release or by this version; then Q2.
     for (const late of [false, true]) {
       const by = late ? "new" : "old";
-      add(`H1 pending-same Q ${by}`, [...base, del("Q2"), del("Q"), exec(2, late)], ['"same"']);
-      add(
-        `H1 pending-same Q ${by}, Q2 ${by}`,
-        [...base, del("Q2"), del("Q"), exec(2, late), exec(1, late)],
-        ['"same"'],
-      );
+      add(`H1 pending-same Q ${by}`, [...base, del("Q2"), del("Q"), exec(2, late)]);
+      add(`H1 pending-same Q ${by}, Q2 ${by}`, [
+        ...base,
+        del("Q2"),
+        del("Q"),
+        exec(2, late),
+        exec(1, late),
+      ]);
     }
   }
 }
 for (const dp of ["pending", "executed-after"] as const) {
-  add(
-    `O-restated ${dp}`,
-    [
-      w("src-z", "z", "2026-09-01", "2026-09-10"),
-      w("src-p", "pval", "2026-10-12", "open"),
-      w("src-one", "one", "2026-10-01", "next"),
-      w("src-three", "three", "2026-10-28", "2026-11-01", { ack: true }),
-      w("src-two", "two", "2026-11-01", "open", { ack: true }),
-      del("src-p"),
-      w("src-y", "yval", "2026-10-20", "2026-11-10", { ack: true }),
-      { undo: "src-y", text: "src-u" },
-      del("src-two"),
-      exec(1),
-      ...(dp === "executed-after" ? [exec(0)] : []),
-    ],
-    dp === "executed-after"
-      ? ['"two"', "2026-11-01", "pval", "2026-10-12"]
-      : ['"two"', "2026-11-01"],
-  );
-  add(
-    `O-restated2 ${dp}`,
-    [
-      w("src-z", "z", "2026-09-01", "2026-09-10"),
-      w("src-p", "pval", "2026-10-12", "open"),
-      w("src-one", "one", "2026-10-01", "next"),
-      w("src-three", "three", "2026-10-28", "2026-11-01", { ack: true }),
-      w("src-two", "two", "2026-11-01", "open", { ack: true }),
-      w("src-y", "yval", "2026-10-20", "2026-10-27", { ack: true }),
-      { undo: "src-y", text: "src-u" },
-      del("src-p"),
-      del("src-three"),
-      exec(1),
-      ...(dp === "executed-after" ? [exec(0)] : []),
-    ],
-    dp === "executed-after"
-      ? ['"three"', "2026-10-28", "pval", "2026-10-12"]
-      : ['"three"', "2026-10-28"],
-  );
-}
-add(
-  "O-now",
-  [
-    w("src-one", "one", "2026-10-01", "open"),
-    w("src-two-now", "two", undefined, "open"),
-    w("src-y", "yval", "2026-10-20", "2026-11-20", { ack: true }),
+  add(`O-restated ${dp}`, [
+    w("src-z", "z", "2026-09-01", "2026-09-10"),
+    w("src-p", "pval", "2026-10-12", "open"),
+    w("src-one", "one", "2026-10-01", "next"),
+    w("src-three", "three", "2026-10-28", "2026-11-01", { ack: true }),
+    w("src-two", "two", "2026-11-01", "open", { ack: true }),
+    del("src-p"),
+    w("src-y", "yval", "2026-10-20", "2026-11-10", { ack: true }),
     { undo: "src-y", text: "src-u" },
-    del("src-one"),
-    exec(0),
-  ],
-  ['"one"', "2026-10-01"],
-);
+    del("src-two"),
+    exec(1),
+    ...(dp === "executed-after" ? [exec(0)] : []),
+  ]);
+  add(`O-restated2 ${dp}`, [
+    w("src-z", "z", "2026-09-01", "2026-09-10"),
+    w("src-p", "pval", "2026-10-12", "open"),
+    w("src-one", "one", "2026-10-01", "next"),
+    w("src-three", "three", "2026-10-28", "2026-11-01", { ack: true }),
+    w("src-two", "two", "2026-11-01", "open", { ack: true }),
+    w("src-y", "yval", "2026-10-20", "2026-10-27", { ack: true }),
+    { undo: "src-y", text: "src-u" },
+    del("src-p"),
+    del("src-three"),
+    exec(1),
+    ...(dp === "executed-after" ? [exec(0)] : []),
+  ]);
+}
+add("O-now", [
+  w("src-one", "one", "2026-10-01", "open"),
+  w("src-two-now", "two", undefined, "open"),
+  w("src-y", "yval", "2026-10-20", "2026-11-20", { ack: true }),
+  { undo: "src-y", text: "src-u" },
+  del("src-one"),
+  exec(0),
+]);
 add(
   "O-instant",
   [
@@ -427,9 +417,7 @@ add(
     del("src-one"),
     exec(0),
   ],
-  ['"one"', "2026-10-01T00"],
-  TXT,
-  "instant",
+  { granularity: "instant" },
 );
 // Q2 confirmed while P's deletion is pending; Q carried out, then Q2, by the release or by this version.
 for (const late of [false, true]) {
@@ -445,8 +433,8 @@ for (const late of [false, true]) {
     del("Q"),
     exec(2, late),
   ];
-  add(`PEND after Q ${by}`, base, ['"same"']);
-  add(`PEND after Q2 ${by}`, [...base, exec(1, late)], ['"same"']);
+  add(`PEND after Q ${by}`, base);
+  add(`PEND after Q2 ${by}`, [...base, exec(1, late)]);
 }
 
 const RUN = ONLY === undefined ? H : H.filter((h) => h.name.includes(ONLY));
@@ -479,7 +467,14 @@ const qq = async (store: TenantStore, sql: string, p: unknown[] = []) =>
     return (await tx.query(named, p as never)).rows as Any[];
   });
 
-/** Runs `h` in `slot`; its evidence texts prefixed with `prefix`. Returns the deletions left late. */
+/** The log's last `seq`. */
+const logEnd = async (store: TenantStore) =>
+  Number((await qq(store, "SELECT max(seq) AS m FROM {events}"))[0].m);
+
+/**
+ * Runs `h` in `slot`; its evidence texts prefixed with `prefix`. Returns the deletions left late
+ * and, for each step, the `seq`s of the events its operation appended (`[first, last]`).
+ */
 async function run(
   store: TenantStore,
   anchor: AnchorStore,
@@ -487,7 +482,7 @@ async function run(
   slot: string,
   prefix: string,
   allLate: boolean,
-): Promise<string[]> {
+): Promise<{ late: string[]; seqs: [number, number][] }> {
   const sd: Any = await schemaDraft(store, ctx(), {
     document: {
       slot,
@@ -526,16 +521,33 @@ async function run(
         [`${prefix}${text}`],
       )
     )[0]?.source_id as string | undefined;
+  // The row's `ver` as it is now: a confirmation of a deletion may have changed it (0.3.0 does).
+  const current = async (e: { entity: string; ver: string }) => {
+    const r: Any = await query(store, ctx(), { table: `${slot}.budget` } as never).catch(
+      () => undefined,
+    );
+    const row = (r?.rows ?? []).find((x: Any) => (x.row ?? x.entity) === e.entity);
+    if (typeof row?.ver === "string") e.ver = row.ver;
+  };
   const ds: Any[] = [];
   const late: string[] = [];
+  const seqs: [number, number][] = [];
   let h2 = 0;
   for (const s of h.steps) {
+    const first = (await logEnd(store)) + 1;
+    await step(s);
+    seqs.push([first, await logEnd(store)]);
+  }
+  return { late, seqs };
+
+  async function step(s: Step) {
     if ("w" in s) {
       const row = s.row ?? "r";
       const iv: Any = {};
       if (s.from !== undefined) iv.valid_from = s.from;
       if (s.to !== undefined) iv.valid_to = s.to === "next" ? "next_change" : s.to;
       const e = ents[row];
+      if (e !== undefined) await current(e);
       const r =
         e === undefined
           ? await say({ intent: "insert", table: "budget", ...iv, set: s.set }, s.texts ?? [s.w])
@@ -557,6 +569,7 @@ async function run(
       seqOf.set(s.w, r.seq);
     } else if ("undo" in s) {
       const e = ents["r"] as { entity: string; ver: string };
+      await current(e);
       const r = await say(
         {
           intent: "update",
@@ -598,20 +611,35 @@ async function run(
           now: EXECUTED_AT as never,
         });
     } else {
+      // The latest item opened on this history's row (its entity is in this slot only).
+      const entity = (ents["r"] as { entity: string }).entity;
       const item = (
         await qq(
           store,
-          "SELECT c.body::jsonb ->> 'item' AS item FROM {content} c JOIN {events} e ON e.seq = c.seq WHERE e.type = 'item.created' AND c.path = 'target' ORDER BY e.seq DESC LIMIT 1",
+          "SELECT c.body::jsonb ->> 'item' AS item FROM {content} c JOIN {events} e ON e.seq = c.seq WHERE e.type = 'item.created' AND c.path = 'target' AND (c.body::jsonb ->> 'entity') = $1 ORDER BY e.seq DESC LIMIT 1",
+          [entity],
         )
-      )[0]?.item;
+      )[0]?.item as string | undefined;
+      if (item === undefined) throw new Error("reject: no item opened on the row");
       const r: Any = await resolve(store, ctx(), { id: item, decision: "reject" } as never);
       if (r?.error !== undefined) throw new Error(`reject ${JSON.stringify(r)}`);
     }
   }
-  return late;
 }
 
 // ---- The samples ----
+
+/**
+ * A history as `histories.json` gives it: its name, schema and steps, each step with the `seq`s of
+ * the events its operation appended, and the entries the rule must find owed.
+ */
+const described = (h: History, seqs: readonly [number, number][]) => ({
+  name: h.name,
+  fields: h.fields,
+  ...(h.granularity === undefined ? {} : { granularity: h.granularity }),
+  steps: h.steps.map((s, i) => ({ ...s, seqs: seqs[i] })),
+  clear: h.clear ?? [],
+});
 
 const slug = (name: string) =>
   name
@@ -631,9 +659,10 @@ function gzip(data: Buffer): Buffer {
  * resource-fork entries (a system `tar` on macOS adds both, with the account's name), and a gzip
  * header without a name or time. Self-contained: this file runs in the release's own worktree.
  */
-function packTarGz(dir: string, names: readonly string[]): Buffer {
+function packTarGz(dir: string, names: readonly string[], left: readonly string[] = []): Buffer {
   const files: { name: string; full: string; isDir: boolean }[] = [];
   const walk = (rel: string) => {
+    if (left.includes(rel)) return;
     const full = join(dir, rel);
     const st = statSync(full);
     if (st.isDirectory()) {
@@ -710,7 +739,7 @@ it.skipIf(OUT === undefined)(
         clock = 0;
         try {
           await createTenant(store, ctx());
-          const late = await run(store, anchor, h, "home", "", false);
+          const { late, seqs } = await run(store, anchor, h, "home", "", false);
           const pending = await qq(store, "SELECT id FROM deletions WHERE state = 'pending'");
           const lines: string[] = [];
           await store.read((tx) =>
@@ -727,9 +756,9 @@ it.skipIf(OUT === undefined)(
           );
           const file = `${slug(h.name)}.ndjson.gz`;
           writeFileSync(join(out, file), gzip(Buffer.from(lines.join(""))));
-          index.push({ name: h.name, file, markers: h.markers, late });
+          index.push({ ...described(h, seqs), file, late });
         } catch (e) {
-          index.push({ name: h.name, markers: h.markers, error: String(e).slice(0, 2000) });
+          index.push({ name: h.name, error: String(e).slice(0, 2000) });
         } finally {
           await store.close();
           rmSync(dir, { recursive: true, force: true });
@@ -745,27 +774,25 @@ it.skipIf(OUT === undefined)(
         await createTenant(store, ctx());
         for (const [i, h] of RUN.entries()) {
           const slot = `h${String(i).padStart(2, "0")}`;
-          const end = async () =>
-            Number((await qq(store, "SELECT max(seq) AS m FROM {events}"))[0].m);
-          const first = (await end()) + 1;
           try {
-            const late = await run(store, anchor, h, slot, `${slot} `, true);
-            // The history's events: the samples' test judges the entries given in them.
-            index.push({
-              name: h.name,
-              slot,
-              seqs: [first, await end()],
-              markers: h.markers,
-              late,
-            });
+            const { late, seqs } = await run(store, anchor, h, slot, `${slot} `, true);
+            index.push({ ...described(h, seqs), slot, late });
           } catch (e) {
-            index.push({ name: h.name, slot, markers: h.markers, error: String(e).slice(0, 2000) });
+            index.push({ name: h.name, slot, error: String(e).slice(0, 2000) });
           }
         }
       } finally {
         await store.close();
       }
-      writeFileSync(join(out, "store.tar.gz"), packTarGz(dir, ["tenant", "anchor.json"]));
+      // Not the directory's owner file (it holds the time it was opened and a token) or its lock.
+      writeFileSync(
+        join(out, "store.tar.gz"),
+        packTarGz(
+          dir,
+          ["tenant", "anchor.json"],
+          ["tenant/saveslot.owner", "tenant/saveslot.lock"],
+        ),
+      );
     }
     writeFileSync(join(out, "histories.json"), `${JSON.stringify(index, null, 2)}\n`);
     const tag = git("describe", "--tags", "--abbrev=0", "--match", "v*");
@@ -781,6 +808,9 @@ it.skipIf(OUT === undefined)(
           tag_commit: git("rev-list", "-n", "1", tag),
           changed_since_tag: changed,
           uncommitted: git("status", "--porcelain", "--untracked-files=no") !== "",
+          generator_sha256: createHash("sha256")
+            .update(readFileSync(import.meta.filename))
+            .digest("hex"),
           mode: MODE,
         },
         null,
