@@ -65,6 +65,13 @@ export interface ItemsGiven {
    * it after a deletion.
    */
   readonly of: ReadonlyMap<string, string>;
+  /**
+   * By `contributionKey`: the latest awaiting item a deletion opened for the (event, target), its
+   * original item a conflict item (09-event-format §5.8 `item.created`, `conflict_cleared_by_deletion`),
+   * as the log has it whatever the write's status in a state; one a cancellation superseded
+   * (`deletion_cancelled`) not counted. Where it goes when awaiting again (`destination`).
+   */
+  readonly successor?: ReadonlyMap<string, string>;
   readonly items: ReadonlyMap<
     string,
     { readonly kind: PendingKind; readonly unit: Unit; readonly standing: ItemStanding }
@@ -209,7 +216,9 @@ const revertedWhole = (s: RowState, x: RowState["items"][number]) =>
  * (03-deletion «Writes that took effect only because of an earlier deletion and will return to pending this time»: «种类与原事项相同的给出它回到的原事项
  * …；种类不同的…已有的同种类接替事项，或新开的»; kinds compared with the original item's): its
  * original item when of that kind; else the item it is in now when of that kind (a successor);
- * else none (a new item succeeds the original).
+ * else the awaiting item an earlier deletion opened for it (`ItemsGiven.successor`), when it is
+ * awaiting, whatever it is in now (in effect or deleted with a later deletion, which superseded
+ * that item); else none (a new item succeeds the original).
  */
 function destination(
   kind: PendingKind,
@@ -217,8 +226,15 @@ function destination(
   cur: { readonly kind: PendingKind },
   origId: string,
   orig: { readonly kind: PendingKind },
+  successor: string | undefined,
 ): string | undefined {
-  return kind === orig.kind ? origId : kind === cur.kind ? id : undefined;
+  return kind === orig.kind
+    ? origId
+    : kind === cur.kind
+      ? id
+      : kind === "awaiting"
+        ? successor
+        : undefined;
 }
 
 /**
@@ -288,7 +304,10 @@ export function itemsResult(
     // compared with the original item's): `destination`. A part going back with no item of its
     // kind (a candidate whose conflict a deletion cleared, still of high impact: awaiting) is
     // succeeded below, as any pending of another kind.
-    const to = a === undefined ? id : destination(a, id, cur, origId, orig);
+    const to =
+      a === undefined ? id : destination(a, id, cur, origId, orig, given.successor?.get(key));
+    // The item `to` names, as the log has it.
+    const itemTo = (t: string) => (t === origId ? orig : t === id ? cur : itemOf(t, key));
     if (partBack) {
       // The item it is in closed: it closes with it, as the other branch below.
       const closedHere = closedBy(cur);
@@ -301,7 +320,7 @@ export function itemsResult(
     if (partBack && to !== undefined) {
       // Back where it goes: merged into it when open (restored when a deletion superseded it),
       // closed with it when a decision or another supersession closed it (no new item).
-      const into = to === origId ? orig : cur;
+      const into = itemTo(to);
       const how = closedBy(into) ?? "merged";
       fates.set(key, { kind: "returned", item: id, into: how, ...(to !== id ? { to } : {}) });
       placed.set(key, to);
@@ -357,7 +376,7 @@ export function itemsResult(
     }
     // In the same open item before and after: nothing changes.
     if (to === id && member) continue;
-    const into = to === origId ? orig : cur;
+    const into = itemTo(to);
     if (byDeletion(into)) fates.set(key, { kind: "restored", item: id, restores: to });
     else if (isOpen(into)) fates.set(key, { kind: "rejoined", item: id, into: to });
     else {

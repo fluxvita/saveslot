@@ -128,6 +128,8 @@ export function itemsFromLog(
     versionOp: number;
   };
   const items = new Map<string, Mutable>();
+  /** Awaiting items a deletion opened where a conflict was cleared (09 §5.8 `item.created`). */
+  const clearedConflict = new Set<string>();
   const cancellations = deletionEvents.filter((e) => e.header.type === "deletion.cancelled");
   for (const e of [...events, ...cancellations].sort((a, b) => a.header.seq - b.header.seq)) {
     if (e.header.type === "deletion.cancelled") {
@@ -159,6 +161,8 @@ export function itemsFromLog(
         standing: { kind: "open" },
         versionOp: op,
       });
+      if (t.type === "awaiting_confirmation" && t.reason === "conflict_cleared_by_deletion")
+        clearedConflict.add(t.item);
     }
     const x = items.get(t.item);
     if (x === undefined) continue;
@@ -203,11 +207,31 @@ export function itemsFromLog(
       }
     }
   }
+  // The awaiting item a deletion opened for a write's candidates (`clearedConflict`), by the
+  // (event, target)s of its write in its unit whose original item is a conflict item: by the log's
+  // item events, not by a state (where a later deletion may have put the write in effect or deleted
+  // it, superseding that item). The latest one; one a cancellation superseded is not counted (the
+  // write went back to its conflict item then).
+  const successor = new Map<string, string>();
+  for (const x of items.values()) {
+    if (!clearedConflict.has(x.id)) continue;
+    if (x.standing.kind === "superseded" && x.standing.reason === "deletion_cancelled") continue;
+    for (const [key, id] of original) {
+      if (items.get(id)?.type !== "conflict") continue;
+      const at = key.indexOf("/");
+      if (Number(key.slice(0, at)) !== x.origin) continue;
+      const target = key.slice(at + 1);
+      if (x.unit !== "existence" && !(x.unit.fields as readonly string[]).includes(target))
+        continue;
+      successor.set(key, x.id);
+    }
+  }
   const kindOf = (t: LogItem["type"]): PendingKind => (t === "conflict" ? "conflict" : "awaiting");
   return {
     given: {
       original,
       of,
+      successor,
       items: new Map(
         [...items.values()].map((x) => [
           x.id,
@@ -561,9 +585,18 @@ export function cancellationItemEventsOf(input: {
   readonly removes?: ReadonlySet<number>;
   /** The blocks the other pending deletions list, by `"<seq> <path>"`. */
   readonly listed?: ReadonlySet<string>;
+  /**
+   * The deletion cancelled is the last of the pending deletions that touched the row: the state
+   * after is the one it was confirmed on (no operation on the row after it, `rowInputs`).
+   */
+  readonly lastOnRow?: boolean;
 }): CancellationItemsOut {
   const { layer, after, self } = input;
-  if (layer.opened.length > 0) {
+  // The last deletion on the row cancelled: each write pending after was pending so before it, in
+  // the item it goes back to (`destination`), or in none where the log has it so (a deletion that
+  // turned the candidates of one conflict item awaiting opened an item for the earliest write
+  // only). Such a write stays pending in no item, as before the deletion: nothing is opened.
+  if (layer.opened.length > 0 && input.lastOnRow !== true) {
     throw notCancelled("opening an item", {
       kind: "cancellation_opens_item",
       // Each original item once, though it has one successor for each of its writes.

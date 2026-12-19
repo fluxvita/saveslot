@@ -352,6 +352,13 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
       },
       removes: replayOthers.confirms,
       listed: without.cancelling.listed,
+      lastOnRow: !prior.deletions.some(
+        (x) =>
+          x.id !== d.id &&
+          x.state === "pending" &&
+          x.seq > d.confirmed &&
+          withIt.touchedBy.includes(x.seq),
+      ),
     });
     rows.push({ table: { id: table.id, name: table.name }, id, isState, result, items });
   }
