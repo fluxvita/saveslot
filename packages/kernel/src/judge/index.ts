@@ -1,3 +1,4 @@
+export { endSources, proposalEndSources } from "./ends.ts";
 export * from "./errors.ts";
 export {
   awaitingImpact,
@@ -5,7 +6,6 @@ export {
   conflictImpact,
   cutters,
   type ImpactEntry,
-  proposalEndSources,
   proposalImpact,
   reaches,
   revertScope,
@@ -25,7 +25,6 @@ export {
 export type * from "./model.ts";
 export { seenOf } from "./model.ts";
 export {
-  endSources,
   opsOf,
   removalOwnDepsOnlyNow,
   removedBy,
