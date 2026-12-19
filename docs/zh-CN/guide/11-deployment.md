@@ -111,7 +111,7 @@ Agent 调用工具后收到的是一段文本。它长什么样，前面有三�
 | 宿主 | 存在哪（用户级；项目级） | Agent 能否自己写 | 宿主自带、无法去掉的确认 |
 |---|---|---|---|
 | Claude Code | `~/.claude/CLAUDE.md`；项目的 `./CLAUDE.md` 或 `./.claude/CLAUDE.md` | 能 | 首次调用 MCP 工具会询问是否允许（2.1.323 / 2.1.327 实测）；写工作区外的 `~/.claude/CLAUDE.md` 会触发文件编辑确认（未实测） |
-| Codex | `~/.codex/AGENTS.md`（设了 `CODEX_HOME` 时在其下）；项目根往下各层的 `AGENTS.md` | 能 | 默认沙箱与审批策略下，写工作区外的 `~/.codex/AGENTS.md` 会触发宿主审批确认（未实测） |
+| Codex | `~/.codex/AGENTS.md`（`CODEX_HOME` 设为绝对路径时在其下）；项目根往下各层的 `AGENTS.md` | 能 | 默认沙箱与审批策略下，写工作区外的 `~/.codex/AGENTS.md` 会触发宿主审批确认（未实测） |
 | VS Code（Copilot） | `~/.copilot/copilot-instructions.md`；项目的 `.github/copilot-instructions.md` 或 `AGENTS.md` | 能 | Agent 模式下调用 MCP 工具与写工作区外文件会弹出宿主确认（未实测） |
 | Cursor | 界面里的 User Rules；项目的 `AGENTS.md` 或 `.cursor/rules/*.mdc` | 用户级不能（仅界面）；项目级能 | User Rules 只能在设置界面手动粘贴；调用 MCP 工具的宿主确认（未实测） |
 | Gemini CLI | `~/.gemini/GEMINI.md`；工作区及上层的 `GEMINI.md` | 能 | 默认审批模式下，调用 MCP 工具与写工作区外文件会触发宿主确认（未实测） |

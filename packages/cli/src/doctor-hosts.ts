@@ -22,6 +22,7 @@ import {
   SETUP_HOSTS,
   type SetupHost,
 } from "./connect.ts";
+import { codexHomeIgnored } from "./host-file.ts";
 import { hostInstances, lastRead } from "./host-instances.ts";
 import { allConnections } from "./pages.ts";
 import { olderSkills } from "./skill.ts";
@@ -126,6 +127,14 @@ export async function doctorHosts(o: {
       });
     }
   }
+  const ignored = codexHomeIgnored(o.env);
+  if (ignored !== undefined)
+    out.push({
+      verdict: "remind",
+      item: `host ${TEXTS.hostDisplay("codex")}`,
+      says: TEXTS.codexHomeIgnored(ignored),
+      fix: TEXTS.codexHomeFix,
+    });
   return out;
 }
 
