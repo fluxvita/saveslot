@@ -19,7 +19,7 @@ import {
   type Position,
   readPosition,
 } from "./rows.ts";
-import { deletionChangedAt } from "./select.ts";
+import { type DeletionReach, deletionChangedAt } from "./select.ts";
 import { invalid } from "./types.ts";
 
 export const DEFAULT_LIMIT = 20;
@@ -61,6 +61,11 @@ export async function positionOf(
     readonly opOf?: (seq: number) => Promise<number | undefined>;
     /** The position format the read uses (`encodePosition`); 1 when not given. */
     readonly version?: number;
+    /**
+     * Which whole-slot deletions expire the position (`reachOf` in ./select.ts): not given, every
+     * deletion does.
+     */
+    readonly reach?: DeletionReach;
   },
 ): Promise<Position | undefined> {
   if (!has(params, "position")) return undefined;
@@ -69,11 +74,15 @@ export async function positionOf(
   if (check.opOf === undefined)
     return decodePosition(v, "position", {
       ...check,
-      deletionChangedAt: await deletionChangedAt(tx),
+      deletionChangedAt: await deletionChangedAt(tx, check.reach),
     });
   // The point read off the position as it is checked, then the operation it stands for.
   const p = readPosition(v, "position", check);
-  expireIfDeletionChanged(await check.opOf(p.seq), await deletionChangedAt(tx), "position");
+  expireIfDeletionChanged(
+    await check.opOf(p.seq),
+    await deletionChangedAt(tx, check.reach),
+    "position",
+  );
   return p;
 }
 

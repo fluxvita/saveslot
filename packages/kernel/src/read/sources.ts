@@ -55,7 +55,7 @@ import { taskOf } from "./history.ts";
 import { digest, limitOf, positionOf } from "./page.ts";
 import { recordMoment } from "./params.ts";
 import { encodePosition, type KeySpec, rangeOf } from "./rows.ts";
-import { logPosition, restoreCount } from "./select.ts";
+import { logPosition, reachOf, restoreCount } from "./select.ts";
 import { type Visibility, type VisibleSlot, visibleSlots } from "./slots.ts";
 import { type Actor, invalid, ReadError, type ReadWarning } from "./types.ts";
 
@@ -426,6 +426,8 @@ export async function sourcesInTx(
     restoreCount: restore,
     range: rangeOf(input.visibility),
     latest,
+    // Without a slot filter it could cover any slot of the range (04-contract §15).
+    reach: reachOf(input.visibility, slot === undefined ? undefined : [slot.slot]),
   });
   const upTo = position?.seq ?? latest;
   const at = position?.at ?? input.now;

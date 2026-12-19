@@ -14,7 +14,7 @@ import type {
 } from "@fluxvita/saveslot-contract-core";
 import { anyPremise, type PremisesOn, premisesOn } from "../delta/index.ts";
 import { actorsNow } from "../pending/index.ts";
-import { decodeColumns as decode } from "../request/index.ts";
+import { decodeColumns as decode, type Visibility } from "../request/index.ts";
 import { column, INSTANT_TEXT, physical, selectOf } from "../store/layout.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { eachRowsCells, rowVer } from "../store/version-ops.ts";
@@ -540,12 +540,58 @@ export async function readFlagsOf(
 export { restoreCount } from "../store/restore-point.ts";
 
 /**
- * The latest operation that confirmed or cancelled a deletion, in any slot (0 when none has): a
- * paging position from before it is expired (04-contract §15).
+ * Which whole-slot deletions a paging position can see change (04-contract §15): the slots the
+ * caller's range covers (`all`, or the slot IDs of a scoped range: the range now, which is the
+ * position's own once it is checked), and the slots the read is confined to when its conditions
+ * say so (a table, a slot filter, the tables a restricted SQL query names). Undefined `confinedTo`:
+ * the read could cover any slot of the range.
  */
-export async function deletionChangedAt(tx: ReadTx): Promise<number> {
+export interface DeletionReach {
+  readonly range: "all" | readonly string[];
+  readonly confinedTo?: readonly string[];
+}
+
+/** The reach of a read by the caller's range and, when its conditions say so, its slots. */
+export function reachOf(visibility: Visibility, confinedTo?: readonly string[]): DeletionReach {
+  return {
+    range: visibility.kind === "all" ? "all" : visibility.slots.map((s) => s.slot),
+    ...(confinedTo !== undefined ? { confinedTo } : {}),
+  };
+}
+
+/**
+ * The latest operation that confirmed or cancelled a deletion a paging position from before it is
+ * expired by (0 when none has; 04-contract §15): every privacy deletion, in any slot; a whole
+ * slot's deletion only when `reach` covers that slot (its range includes it and the read is not
+ * confined to other slots). Without `reach`, every deletion counts. A whole slot's deletion is
+ * told by the deletion register: its confirmation is the `confirmed_seq` of a `slot` deletion, its
+ * cancellation names that deletion in its `target` (09 §5.9 `deletion.cancelled`).
+ */
+export async function deletionChangedAt(tx: ReadTx, reach?: DeletionReach): Promise<number> {
+  if (reach === undefined) {
+    const r = await tx.query<{ op: unknown }>(
+      `SELECT max(op) AS op FROM log_events WHERE type IN ('deletion.confirmed', 'deletion.cancelled')`,
+    );
+    return Number(r.rows[0]?.op ?? 0);
+  }
+  const p: unknown[] = [];
+  const covered: string[] = [];
+  if (reach.range !== "all") {
+    p.push([...reach.range]);
+    covered.push(`d.slot_id = ANY($${p.length}::text[])`);
+  }
+  if (reach.confinedTo !== undefined) {
+    p.push([...reach.confinedTo]);
+    covered.push(`d.slot_id = ANY($${p.length}::text[])`);
+  }
   const r = await tx.query<{ op: unknown }>(
-    `SELECT max(op) AS op FROM log_events WHERE type IN ('deletion.confirmed', 'deletion.cancelled')`,
+    `SELECT max(e.op) AS op FROM log_events e
+     LEFT JOIN deletions d ON d.kind = 'slot' AND (d.confirmed_seq = e.seq
+       OR (e.type = 'deletion.cancelled' AND d.id = (SELECT c.body::jsonb ->> 'deletion'
+         FROM log_content c WHERE c.seq = e.seq AND c.path = 'target' AND c.body IS NOT NULL)))
+     WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled')
+       AND (d.id IS NULL${covered.length > 0 ? ` OR (${covered.join(" AND ")})` : " OR TRUE"})`,
+    p as never,
   );
   return Number(r.rows[0]?.op ?? 0);
 }
