@@ -119,6 +119,7 @@ export const DOMAIN_ERROR_REASONS = {
     "premise_fan_in",
     "import_line",
     "linked",
+    "schema_document",
   ],
   sql_rejected: SQL_REASONS,
   sql_timeout: [],

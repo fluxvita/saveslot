@@ -66,6 +66,7 @@ import {
   tablesToBuild,
   writtenTables,
 } from "./schema-common.ts";
+import { refuseTooLargeDocument } from "./schema-document-budget.ts";
 
 /** The receipt of a draft changing a slot, left pending (04-contract-types §5.3 `SchemaDraftResult`). */
 export interface SchemaChangeReceipt {
@@ -389,6 +390,19 @@ export async function draftChangeInTx(
   }
   // A draft that changes nothing: no version for it (04-contract «schema_draft»).
   if (result.changes.length === 0) throw invalid("no_change", "document");
+  // The document this makes fits slot_definition's result, or is no larger than now (04-contract
+  // `schema_draft` «too_large»); the policy is unchanged, so its setter is shown with it as now.
+  const setter = await tx.query<{ actor: string }>(
+    "SELECT e.actor FROM slots s JOIN log_events e ON e.seq = s.policy_seq WHERE s.id = $1",
+    [slot.slot],
+  );
+  await refuseTooLargeDocument(tx, {
+    compiled: result.compiled,
+    sv: targetVersion,
+    draft: document as JsonValue,
+    current: { compiled: current, sv: current.sv },
+    policySetBy: setter.rows[0]?.actor ?? ctx.actor,
+  });
   // Constraints tightened without a `backfill`: no position in effect may break them (07 «Tightening a constraint»).
   const broken = await brokenBy(tx, current, slot.name, result.checks);
   if (broken.length > 0)
