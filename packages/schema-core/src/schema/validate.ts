@@ -3,6 +3,7 @@
 // order. Rules and their places in the spec:
 //
 // - aliases: 07-schema-evolution.md «Schema document format · Aliases» (alias_invalid, untrusted_marker)
+// - display names: 07-schema-evolution.md «Display names» (label_invalid, untrusted_marker)
 // - names: 03-data-model/10-types-and-units.md «Field types and value ranges» («Names»,
 //   «Names are unique regardless of ASCII case»)
 // - descriptions: 04-contract «schema_draft» (description_missing), 10 «Field types and value ranges» (500 code
@@ -16,12 +17,20 @@
 // - derived tables: 07 «Document structure · Derived table» row (rule, field declarations); keys only base tables or
 //   base fields take: 04-contract «schema_draft» (key_not_applicable, external_key_table_kind)
 
-import { FIELD_TYPES, hasSlotIdShape } from "@fluxvita/saveslot-contract-core";
+import {
+  FIELD_TYPES,
+  hasSlotIdShape,
+  LABEL_LANGUAGES_MAX,
+  LABEL_LENGTH_MAX,
+  labelTag,
+} from "@fluxvita/saveslot-contract-core";
 import { fold } from "../fold.ts";
+import { pointer } from "./document.ts";
 import type {
   DocAnyTable,
   DocDerivedTable,
   DocField,
+  DocLabel,
   DocLinkedTable,
   DocSlot,
   DocTable,
@@ -130,6 +139,99 @@ function description(d: string | undefined, at: string, out: Findings): void {
 }
 
 /**
+ * The `label` of a table or a field (07 «Display names»), its values already in NFC. One finding per
+ * entry at its position (`…/label/<tag>`), the first rule it breaks in this order: more languages
+ * than allowed (`count`), a tag not of the form (`tag`), a tag the same as an earlier one once its
+ * case is booked (`tag_repeat`); then its value: a boundary marker (`untrusted_marker`), too long
+ * (`length`), empty, a control character or a line or paragraph separator, surrounding white space.
+ * An empty `label` is `empty` at the `label` itself. Gives the entries that break none, by their
+ * booked tag, for the check across the scope (`labelScope`), with the tag as written.
+ */
+function label(
+  list: DocLabel | undefined,
+  at: string,
+  out: Findings,
+): Map<string, { readonly value: string; readonly written: string }> {
+  const ok = new Map<string, { value: string; written: string }>();
+  if (list === undefined) return ok;
+  if (list.length === 0) out.add(`${at}/label`, "label_invalid", { reason: "empty" });
+  const tags = new Set<string>();
+  list.forEach(([tag, v], i) => {
+    const p = `${at}/label/${pointer(tag)}`;
+    const booked = labelTag(tag);
+    const broken: Pick<SchemaDetail, "reason" | "max"> | undefined =
+      i >= LABEL_LANGUAGES_MAX
+        ? { reason: "count", max: String(LABEL_LANGUAGES_MAX) }
+        : booked === undefined
+          ? { reason: "tag" }
+          : tags.has(booked)
+            ? { reason: "tag_repeat" }
+            : undefined;
+    if (booked !== undefined) tags.add(booked);
+    if (broken !== undefined) {
+      out.add(p, "label_invalid", broken);
+      return;
+    }
+    if (MARKERS.some((m) => v.includes(m))) {
+      out.add(p, "untrusted_marker");
+      return;
+    }
+    const content: Pick<SchemaDetail, "reason" | "max"> | undefined =
+      codePoints(v) > LABEL_LENGTH_MAX
+        ? { reason: "length", max: String(LABEL_LENGTH_MAX) }
+        : v === ""
+          ? { reason: "empty" }
+          : /[\p{Cc}\p{Zl}\p{Zp}]/u.test(v)
+            ? { reason: "control" }
+            : /^\s|\s$/u.test(v)
+              ? { reason: "surrounding_space" }
+              : undefined;
+    if (content !== undefined) out.add(p, "label_invalid", content);
+    else ok.set(booked as string, { value: v, written: tag });
+  });
+  return ok;
+}
+
+/**
+ * Display names unique in a scope (07 «Display names»): the tables of a slot, or the fields of a
+ * table. For each tag any object of the scope has, each object's display name for a reader of that
+ * language, picked as a reader picks it without falling back to the name (the tag itself, then with
+ * its last subtag dropped, again and again), differs from every other's: compared per code point
+ * after NFC, ASCII letters without case. A repeat is reported once per object, at the entry picked.
+ */
+function labelScope(objects: readonly Labelled[], out: Findings, unlisted: Unlisted): void {
+  const tags = new Set(objects.flatMap((o) => [...o.label.keys()]));
+  /** The objects reported on: once each. */
+  const reported = new Set<string>();
+  const report = (o: Labelled, written: string) => {
+    if (reported.has(o.path)) return;
+    reported.add(o.path);
+    out.add(`${o.path}/label/${pointer(written)}`, "label_invalid", { reason: "repeat" });
+  };
+  for (const tag of tags) {
+    const seen = new Map<string, { object: Labelled; written: string }>();
+    for (const o of objects) {
+      const parts = tag.split("-");
+      let picked: { value: string; written: string } | undefined;
+      for (let n = parts.length; n > 0 && picked === undefined; n--)
+        picked = o.label.get(parts.slice(0, n).join("-"));
+      if (picked === undefined) continue;
+      const key = fold(picked.value);
+      const first = seen.get(key);
+      if (first === undefined) seen.set(key, { object: o, written: picked.written });
+      // On the later of the two; on the earlier when only it is in the draft, so that a draft
+      // listing one of them is not let through by the order of the tables.
+      else if (unlisted(o.path) && !unlisted(first.object.path))
+        report(first.object, first.written);
+      else report(o, picked.written);
+    }
+  }
+}
+
+/** Whether an object is one a draft does not list (a change compiles them with it): none by default. */
+export type Unlisted = (path: string) => boolean;
+
+/**
  * At most this many aliases of one table or field, each at most this many code points (07 «Aliases»).
  */
 const ALIASES_MAX = 8;
@@ -216,12 +318,19 @@ export function refTable(doc: DocSlot, name: string): AnyTable | "cross_slot" | 
   return tablesByName(doc).get(fold(table));
 }
 
+/** An object of a scope with the display names it gives (`labelScope`). */
+type Labelled = {
+  readonly path: string;
+  readonly label: ReadonlyMap<string, { readonly value: string; readonly written: string }>;
+};
+
 function field(
   f: DocField,
   doc: DocSlot,
   seen: Set<string>,
   fieldNames: ReadonlySet<string>,
   out: Findings,
+  labels: Labelled[],
 ): void {
   const at = f.path;
   if (!NAME.test(f.name) || RESERVED_FIELDS.has(fold(f.name)))
@@ -230,6 +339,7 @@ function field(
   seen.add(fold(f.name));
   description(f.description, at, out);
   aliases(f.aliases, at, fieldNames, out);
+  labels.push({ path: at, label: label(f.label, at, out) });
   if (!FIELD_TYPE_SET.has(f.type)) {
     out.add(`${at}/type`, "unknown_type", { allowed_values: [...FIELD_TYPES] });
     return;
@@ -318,7 +428,9 @@ function table(t: DocTable, doc: DocSlot, out: Findings): void {
   if (t.fields.length === 0) out.add(`${at}/fields`, "out_of_bounds", { min: "1" });
   const seen = new Set<string>();
   const fieldNames = new Set(t.fields.map((f) => fold(f.name)));
-  for (const f of t.fields) field(f, doc, seen, fieldNames, out);
+  const labels: Labelled[] = [];
+  for (const f of t.fields) field(f, doc, seen, fieldNames, out, labels);
+  labelScope(labels, out, () => false);
 
   if (t.time.type === "event") {
     // The event time is a date or a zoned date-time, and every row has one.
@@ -412,6 +524,7 @@ function derivedTable(t: DocDerivedTable, out: Findings): void {
   if (t.fields.length === 0) out.add(`${at}/fields`, "out_of_bounds", { min: "1" });
   const seen = new Set<string>();
   const fieldNames = new Set(t.fields.map((f) => fold(f.name)));
+  const labels: Labelled[] = [];
   for (const f of t.fields) {
     const p = f.path;
     if (!NAME.test(f.name) || RESERVED_FIELDS.has(fold(f.name)))
@@ -420,6 +533,7 @@ function derivedTable(t: DocDerivedTable, out: Findings): void {
     seen.add(fold(f.name));
     description(f.description, p, out);
     aliases(f.aliases, p, fieldNames, out);
+    labels.push({ path: p, label: label(f.label, p, out) });
     for (const k of BASE_FIELD_KEYS) if (f.keys.has(k)) out.add(`${p}/${k}`, "key_not_applicable");
     if (f.type !== undefined) {
       if (!FIELD_TYPE_SET.has(f.type))
@@ -436,6 +550,7 @@ function derivedTable(t: DocDerivedTable, out: Findings): void {
     if (f.scale !== undefined && (f.scale < 0 || f.scale > 12))
       out.add(`${p}/scale`, "out_of_bounds", SCALE_BOUNDS);
   }
+  labelScope(labels, out, () => false);
 }
 
 /**
@@ -449,7 +564,11 @@ export const TABLES_MAX = 100;
 export const FIELDS_MAX = 200;
 
 /** Every finding of the document, in document order. Empty when it compiles. */
-export function validate(doc: DocSlot, existingSlotNames: readonly string[]): SchemaDetail[] {
+export function validate(
+  doc: DocSlot,
+  existingSlotNames: readonly string[],
+  unlisted: Unlisted = () => false,
+): SchemaDetail[] {
   const out = new Findings();
   if (!NAME.test(doc.slot) || hasSlotIdShape(doc.slot)) out.add("slot", "reserved_name");
   if (existingSlotNames.some((n) => fold(n) === fold(doc.slot))) out.add("slot", "duplicate_name");
@@ -471,6 +590,7 @@ export function validate(doc: DocSlot, existingSlotNames: readonly string[]): Sc
   }
   const seen = new Set<string>();
   const tableNames = new Set(doc.tables.map((t) => fold(t.name)));
+  const labels: Labelled[] = [];
   for (const t of doc.tables) {
     if (t.kind !== "linked" && t.fields.length > FIELDS_MAX) {
       out.add(`${t.path}/fields`, "out_of_bounds", { max: String(FIELDS_MAX) });
@@ -481,9 +601,11 @@ export function validate(doc: DocSlot, existingSlotNames: readonly string[]): Sc
     seen.add(fold(t.name));
     description(t.description, t.path, out);
     aliases(t.aliases, t.path, tableNames, out);
+    labels.push({ path: t.path, label: label(t.label, t.path, out) });
     if (t.kind === "derived") derivedTable(t, out);
     else if (t.kind === "linked") linkedTable(t, out);
     else table(t, doc, out);
   }
+  labelScope(labels, out, unlisted);
   return out.list;
 }

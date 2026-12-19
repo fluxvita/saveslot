@@ -6,7 +6,7 @@ import type {
   SlotId,
   TenantId,
 } from "@fluxvita/saveslot-contract-core";
-import { canonicalize, compiledEventVersion } from "@fluxvita/saveslot-contract-core";
+import { canonicalize } from "@fluxvita/saveslot-contract-core";
 import { ApplyError, applyEvents, eventsOf, fold, internalDetailOf } from "../apply/index.ts";
 import { type LinkedProviders, NO_LINKED_PROVIDERS } from "../linked/index.ts";
 import {
@@ -28,6 +28,7 @@ import {
 } from "../schema/index.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { todayIn } from "../write/index.ts";
+import { compiledEventV } from "./compiled-version.ts";
 import type { OpsContext, Visibility } from "./context.ts";
 import { draftChangeInTx, replayChange, type SchemaChangeReceipt } from "./schema-change.ts";
 import {
@@ -319,9 +320,9 @@ export async function schemaDraft(
       },
       {
         type: "schema.compiled",
-        // 3 when the definition has a linked table or the change re-points one, else 2 when it uses
-        // the slot's description (09 §5.5), else 1 with the bytes it always had.
-        v: compiledEventVersion(compiled, result.changes),
+        // The largest of what the event uses (09 §5.5), 1 with the bytes it always had; 5 (a
+        // display name) only at storage format 8 or later.
+        v: compiledEventV(compiled, result.changes),
         slot: slotId,
         blocks: {
           target: { draft_id: draft, target_version: 1, outcome: "applied" },

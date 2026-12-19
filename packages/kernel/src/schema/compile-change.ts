@@ -71,9 +71,10 @@ import type {
   TableId,
 } from "@fluxvita/saveslot-contract-core";
 import {
+  compilerVersion,
   hasPhysicalTable,
-  isLinked,
-  linkedAliases,
+  type Label,
+  labelTag,
   SCHEMA_CHANGE_CODES,
 } from "@fluxvita/saveslot-contract-core";
 import {
@@ -83,12 +84,14 @@ import {
   type CompileError,
   type CompileWarning,
   compareDecimal,
+  compiledLabel,
   compileField,
   compileLinkedTable,
   compileTable,
   type DocAnyTable,
   type DocDerivedTable,
   type DocField,
+  type DocLabel,
   type DocLinkedTable,
   type DocSlot,
   type DocTable,
@@ -103,6 +106,7 @@ import {
   unitOf,
   unsupportedKey,
   validate,
+  withLabel,
 } from "@fluxvita/saveslot-schema-core/schema";
 import type { DerivedRuleResult } from "../rules/index.ts";
 import { convertValue, type NumberShape } from "../values/index.ts";
@@ -252,7 +256,7 @@ function sameRuleOutputs(a: CompiledDerivedTable, b: CompiledDerivedTable): bool
   // Compared as JSON values, the keys in any order: a rule's table as stored and as compiled again
   // need not list its fields' keys in the same order.
   const shape = (t: CompiledDerivedTable) => ({
-    fields: t.fields.map(({ description: _d, aliases: _a, ...rest }) => rest),
+    fields: t.fields.map(({ description: _d, aliases: _a, label: _l, ...rest }) => rest),
     time_dependency: t.rule.time_dependency,
     scope: t.rule.scope,
   });
@@ -284,12 +288,22 @@ function sameDerived(
     Array.isArray(o["aliases"])
       ? o["aliases"].map((a) => (typeof a === "string" ? a.normalize("NFC") : a))
       : [];
+  /** A `label` as written, its tags booked and its values in NFC; none as no entries. */
+  const label = (o: Obj) => {
+    const l = o["label"];
+    if (!isObject(l)) return labelKey(undefined);
+    const booked: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(l))
+      booked[labelTag(k) ?? k] = typeof v === "string" ? v.normalize("NFC") : v;
+    return labelKey(booked as Label);
+  };
   for (const k of Object.keys(t))
-    if (!["id", "name", "kind", "description", "aliases", "rule", "fields"].includes(k))
+    if (!["id", "name", "kind", "description", "aliases", "label", "rule", "fields"].includes(k))
       return false;
   if ("id" in t && t["id"] !== want["id"]) return false;
   if (t["name"] !== want["name"] || t["description"] !== want["description"]) return false;
   if (!eq(aliases(t), aliases(want))) return false;
+  if (label(t) !== label(want)) return false;
   const r = t["rule"];
   const wr = want["rule"] as Obj;
   if (!isObject(r) || r["sql"] !== wr["sql"] || r["time_dependency"] !== wr["time_dependency"])
@@ -303,7 +317,10 @@ function sameDerived(
     if (!isObject(f) || f["name"] !== w["name"] || f["description"] !== w["description"])
       return false;
     if (!eq(aliases(f), aliases(w))) return false;
-    return Object.entries(f).every(([k, v]) => k === "aliases" || (k in w && eq(v, w[k])));
+    if (label(f) !== label(w)) return false;
+    return Object.entries(f).every(
+      ([k, v]) => k === "aliases" || k === "label" || (k in w && eq(v, w[k])),
+    );
   });
 }
 
@@ -390,6 +407,17 @@ function extract(
       // cached and computed at read time swapped included), `change_rule`: compiled again, its
       // version one more, filled by the switch.
       if (t["kind"] === "derived") {
+        // A display name not of the document's form: as on any table, before it is compared (a
+        // derived table compared with the catalog's would read it as none, and remove it).
+        const badLabel = [t, ...(Array.isArray(t["fields"]) ? t["fields"] : [])].findIndex(
+          (o) =>
+            isObject(o) &&
+            "label" in o &&
+            (!isObject(o["label"]) ||
+              Object.values(o["label"] as Obj).some((v) => typeof v !== "string")),
+        );
+        if (badLabel === 0) return malformed(`${at}/label`);
+        if (badLabel > 0) return malformed(`${at}/fields/${badLabel - 1}/label`);
         // By ID, else by name among the tables no ID of the draft claims (as base tables match).
         const claimed = new Set(
           // From the document as given: the IDs are taken out of the copy as it is read.
@@ -432,6 +460,7 @@ function extract(
           ...(Array.isArray(from["aliases"]) && from["aliases"].length > 0
             ? { aliases: from["aliases"] }
             : {}),
+          ...(isObject(from["label"]) ? { label: from["label"] } : {}),
           rule: { sql: text, time_dependency: was.rule.time_dependency },
           fields: was.fields.map((f, j) => {
             const g = (Array.isArray(from["fields"]) ? from["fields"][j] : undefined) as
@@ -443,6 +472,7 @@ function extract(
               ...(Array.isArray(g?.["aliases"]) && (g["aliases"] as unknown[]).length > 0
                 ? { aliases: g["aliases"] }
                 : {}),
+              ...(isObject(g?.["label"]) ? { label: g["label"] } : {}),
             };
           }),
         });
@@ -451,12 +481,18 @@ function extract(
           tables.push({ id: was.id, dropFields: [], fieldIds: [], backfills: [] });
           continue;
         }
-        // Other descriptions or aliases only: the same table once they are the catalog's.
+        // Other descriptions, aliases or display names only: the same table once they are the
+        // catalog's.
         const asCatalog = structuredClone(t);
-        const said = (o: Obj, w: { description: string; aliases?: readonly string[] }) => {
+        const said = (
+          o: Obj,
+          w: { description: string; aliases?: readonly string[]; label?: Label },
+        ) => {
           o["description"] = w.description;
           if (w.aliases !== undefined && w.aliases.length > 0) o["aliases"] = [...w.aliases];
           else delete o["aliases"];
+          if (w.label !== undefined) o["label"] = { ...w.label };
+          else delete o["label"];
         };
         said(asCatalog, was);
         if (Array.isArray(asCatalog["fields"]))
@@ -569,6 +605,7 @@ function docTableOf(
     name: c.name,
     description: c.description,
     ...(c.aliases !== undefined ? { aliases: c.aliases } : {}),
+    ...(c.label !== undefined ? { label: docLabel(c.label) } : {}),
     time:
       c.time.type === "event"
         ? { type: "event", field: fieldNameOf(c, c.time.field) }
@@ -597,6 +634,7 @@ function docTableOf(
         type: f.type,
         description: f.description,
         ...(f.aliases !== undefined ? { aliases: f.aliases } : {}),
+        ...(f.label !== undefined ? { label: docLabel(f.label) } : {}),
         required: f.required === true,
         keys,
         ...(g.min !== undefined ? { min: g.min } : {}),
@@ -630,12 +668,14 @@ function docDerivedOf(
     name: c.name,
     description: c.description,
     ...(c.aliases !== undefined ? { aliases: c.aliases } : {}),
+    ...(c.label !== undefined ? { label: docLabel(c.label) } : {}),
     rule: { sql: c.rule.sql, time_dependency: c.rule.time_dependency },
     fields: c.fields.map((f, i) => ({
       path: `${path}/fields/${i}`,
       name: f.name,
       description: f.description,
       ...(f.aliases !== undefined ? { aliases: f.aliases } : {}),
+      ...(f.label !== undefined ? { label: docLabel(f.label) } : {}),
       keys: new Set<string>(),
     })),
   };
@@ -650,6 +690,7 @@ function docLinkedOf(c: CompiledLinkedTable, path: string): DocLinkedTable {
     name: c.name,
     description: c.description,
     ...(c.aliases !== undefined ? { aliases: c.aliases } : {}),
+    ...(c.label !== undefined ? { label: docLabel(c.label) } : {}),
     link: { provider: c.link.provider, target: c.link.target },
   };
 }
@@ -687,6 +728,11 @@ const groupsKey = (g: readonly (readonly string[])[] | undefined): string =>
   JSON.stringify((g ?? []).map((x) => [...x].sort()).sort());
 
 const aliasesOf = (a: readonly string[] | undefined): readonly string[] => a ?? [];
+/** A compiled `label` as a document writes it: its entries in order. */
+const docLabel = (l: Label): DocLabel => Object.entries(l);
+/** A `label` to compare by: its entries by tag, none as no entries (07 «Display names»). */
+const labelKey = (l: Label | undefined): string =>
+  JSON.stringify(Object.entries(l ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 
 const same = <T>(a: readonly T[], b: readonly T[]): boolean =>
   a.length === b.length && a.every((x, i) => x === b[i]);
@@ -935,7 +981,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
     ),
   );
   findings.push(
-    ...validate(merged, others).filter(
+    ...validate(merged, others, (p) => p === UNLISTED || p.startsWith(`${UNLISTED}/`)).filter(
       (d) => d.path !== UNLISTED && !d.path.startsWith(`${UNLISTED}/`) && !refToDropped.has(d.path),
     ),
   );
@@ -1305,6 +1351,10 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
       set["aliases"] = aliasesOf(s.aliases).length > 0 ? [...aliasesOf(s.aliases)] : undefined;
       record(tid, "change_aliases", "metadata", { compatible: true, autoClass: "description" });
     }
+    if (labelKey(compiledLabel(s.label)) !== labelKey(c.label)) {
+      set["label"] = compiledLabel(s.label);
+      record(tid, "change_labels", "metadata", { compatible: true, autoClass: "description" });
+    }
     const dup = (s.duplicate_keys ?? []).map((g) => ids(g));
     if (
       dup.some((g) => g.includes(undefined)) ||
@@ -1494,6 +1544,12 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
           string,
           unknown
         >;
+        // Its display name as written, changed or left out: listed as anywhere else (07 «Display names»).
+        if (labelKey(next["label"] as Label | undefined) !== labelKey(cf.label))
+          record(target, "change_labels", "metadata", {
+            compatible: true,
+            autoClass: "description",
+          });
         if (f.name !== cf.name)
           record(target, "rename_field", "metadata", {
             compatible: true,
@@ -1559,6 +1615,15 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
         if (aliasesOf(f.aliases).length > 0) next["aliases"] = [...aliasesOf(f.aliases)];
         else delete next["aliases"];
         record(target, "change_aliases", "metadata", {
+          compatible: true,
+          autoClass: "description",
+        });
+      }
+      if (labelKey(compiledLabel(f.label)) !== labelKey(cf.label)) {
+        const l = compiledLabel(f.label);
+        if (l !== undefined) next["label"] = l;
+        else delete next["label"];
+        record(target, "change_labels", "metadata", {
           compatible: true,
           autoClass: "description",
         });
@@ -1656,6 +1721,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
     }
     const next: Record<string, unknown> = { ...c, ...set, fields: out };
     if (next["aliases"] === undefined) delete next["aliases"];
+    if (next["label"] === undefined) delete next["label"];
     if (
       "duplicate_keys" in set &&
       (set["duplicate_keys"] as unknown[]).length === 0 &&
@@ -1719,6 +1785,12 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
         else delete next["aliases"];
         record(tid, "change_aliases", "metadata", { compatible: true, autoClass: "description" });
       }
+      if (labelKey(compiledLabel(t.label)) !== labelKey(c.label)) {
+        const l = compiledLabel(t.label);
+        if (l !== undefined) next["label"] = l;
+        else delete next["label"];
+        record(tid, "change_labels", "metadata", { compatible: true, autoClass: "description" });
+      }
       next["fields"] = c.fields.map((cf, j) => {
         const f = t.fields[j];
         if (f === undefined) return cf;
@@ -1735,6 +1807,15 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
           if (aliasesOf(f.aliases).length > 0) nf["aliases"] = [...aliasesOf(f.aliases)];
           else delete nf["aliases"];
           record(target, "change_aliases", "metadata", {
+            compatible: true,
+            autoClass: "description",
+          });
+        }
+        if (labelKey(compiledLabel(f.label)) !== labelKey(cf.label)) {
+          const l = compiledLabel(f.label);
+          if (l !== undefined) nf["label"] = l;
+          else delete nf["label"];
+          record(target, "change_labels", "metadata", {
             compatible: true,
             autoClass: "description",
           });
@@ -1762,21 +1843,24 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
       record(tid, "change_description", "metadata", { compatible: true, autoClass: "description" });
     if (!same(aliasesOf(t.aliases), aliasesOf(c.aliases)))
       record(tid, "change_aliases", "metadata", { compatible: true, autoClass: "description" });
+    if (labelKey(compiledLabel(t.label)) !== labelKey(c.label))
+      record(tid, "change_labels", "metadata", { compatible: true, autoClass: "description" });
     const moved = t.link.provider !== c.link.provider || t.link.target !== c.link.target;
     /** What the provider decides of it: all but its description and aliases. */
     const shape = (x: CompiledLinkedTable) => {
-      const { description: _d, aliases: _a, ...rest } = x;
+      const { description: _d, aliases: _a, label: _l, ...rest } = x;
       return rest;
     };
     /** A field's ID by name as the table has it; a field it does not have gets none of its. */
     const idHad = (name: string): FieldId =>
       c.fields.find((f) => fold(f.name) === fold(name))?.id ?? ("f0" as FieldId);
     const asIs = () => {
-      const { aliases: _a, ...rest } = c;
+      const { aliases: _a, label: _l, ...rest } = c;
       relinked.set(id, {
         ...rest,
         description: t.description as string,
         ...(aliasesOf(t.aliases).length > 0 ? { aliases: [...aliasesOf(t.aliases)] } : {}),
+        ...withLabel(t.label),
       });
     };
     if (!moved && t.link.refresh !== true) {
@@ -1837,11 +1921,12 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
               autoClass: "description",
             });
         }
-        const { aliases: _a, ...rest } = textOnly;
+        const { aliases: _a, label: _l, ...rest } = textOnly;
         relinked.set(id, {
           ...rest,
           description: t.description as string,
           ...(aliasesOf(t.aliases).length > 0 ? { aliases: [...aliasesOf(t.aliases)] } : {}),
+          ...withLabel(t.label),
         });
         continue;
       }
@@ -2150,6 +2235,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
         kind: "derived",
         description: t.description as string,
         ...(t.aliases !== undefined && t.aliases.length > 0 ? { aliases: [...t.aliases] } : {}),
+        ...withLabel(t.label),
         physical: { table: `d_${id}_v${sv}` },
         rule: { ...rule, ...r.rule },
         fields: r.fields.map((f, i) => ({
@@ -2157,6 +2243,7 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
           id: `f${i + 1}`,
           description: t.fields[i]?.description as string,
           ...(t.fields[i]?.aliases?.length ? { aliases: [...(t.fields[i]?.aliases ?? [])] } : {}),
+          ...withLabel(t.fields[i]?.label),
         })) as unknown as CompiledDerivedTable["fields"],
       } as CompiledDerivedTable;
       compiledDerived.set(id, compiledTable);
@@ -2172,6 +2259,34 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
           compatible: true,
           auto: false,
         });
+      // Its own rule changed with its display names (07 «Display names»): those are listed too, so
+      // that one left out of the draft, and so removed, shows in the changes as anywhere else.
+      // A base table made derived (never written): its display name follows the draft, and a
+      // change of it is listed as anywhere else; its fields are new ones (`change_table_kind`).
+      if (
+        was !== undefined &&
+        madeDerived.has(id) &&
+        labelKey(compiledTable.label) !== labelKey(was.label)
+      )
+        record({ table: id }, "change_labels", "metadata", {
+          compatible: true,
+          autoClass: "description",
+        });
+      if (kept !== undefined && reruled.has(id)) {
+        if (labelKey(compiledTable.label) !== labelKey(kept.label))
+          record({ table: id }, "change_labels", "metadata", {
+            compatible: true,
+            autoClass: "description",
+          });
+        for (const nf of compiledTable.fields) {
+          const was = kept.fields.find((x) => x.id === nf.id);
+          if (was !== undefined && labelKey(nf.label) !== labelKey(was.label))
+            record({ table: id, field: nf.id }, "change_labels", "metadata", {
+              compatible: true,
+              autoClass: "description",
+            });
+        }
+      }
     }
   }
 
@@ -2210,15 +2325,11 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
   ];
   const compiled: CompiledSchema = {
     ...currentRest,
-    // 3 for a definition with a linked table, else 2 for one with the slot's description (09 §7),
-    // else 1: removing either goes back.
-    compiler: linkedAliases(tablesAfter as never)
-      ? 4
-      : tablesAfter.some(isLinked)
-        ? 3
-        : doc.description !== undefined
-          ? 2
-          : 1,
+    // The largest of what the definition uses (09 §7): removing one goes back.
+    compiler: compilerVersion({
+      ...(doc.description !== undefined ? { description: doc.description } : {}),
+      tables: tablesAfter as never,
+    }),
     ...(doc.description !== undefined ? { description: doc.description } : {}),
     name: extras.renameTo ?? current.name,
     sv,

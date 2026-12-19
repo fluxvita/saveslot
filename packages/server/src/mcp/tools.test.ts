@@ -1190,7 +1190,8 @@ group("UntrustedText (04-contract-types §1.4)", () => {
           out.add(current);
           continue;
         }
-        for (const m of code.matchAll(/(\w+)\??:\s*UntrustedText\b/g))
+        // A field of UntrustedText, or a map of them by key (a display name by language tag).
+        for (const m of code.matchAll(/(\w+)\??:\s*(?:Record<\s*\w+\s*,\s*)?UntrustedText\b/g))
           out.add(`${current}.${m[1]}`);
       }
     }
@@ -1203,6 +1204,8 @@ group("UntrustedText (04-contract-types §1.4)", () => {
     expect(spec.has("CatalogList.description")).toBe(true);
     expect(spec.has("SourcesGetResult.origin")).toBe(true);
     expect(spec.has("EntityKeyText")).toBe(true);
+    // A map of untrusted text by key: a display name by language tag.
+    expect(spec.has("CatalogTables.label")).toBe(true);
     // Field values: by the comment on Value, not a field of their own.
     expect(SPEC).toMatch(/text → string（返回时是 UntrustedText）/);
     const table = new Set(Object.keys(UNTRUSTED_FIELDS).filter((k) => k !== "Value.text"));

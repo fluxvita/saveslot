@@ -8,13 +8,14 @@
 // (`time` on a derived table, `rule` on a base table, `required` on a derived field) is read as
 // present, not by its value: ./validate.ts reports it.
 
-import type { TimeDependency } from "@fluxvita/saveslot-contract-core";
+import { type Label, labelTag, type TimeDependency } from "@fluxvita/saveslot-contract-core";
 import type {
   CompileError,
   DocAnyTable,
   DocDerivedField,
   DocDerivedTable,
   DocField,
+  DocLabel,
   DocLinkedTable,
   DocSlot,
   DocTable,
@@ -38,6 +39,7 @@ const TABLE_KEYS = [
   "kind",
   "description",
   "aliases",
+  "label",
   "fields",
   "rule",
   "link",
@@ -52,6 +54,7 @@ const FIELD_KEYS = [
   "type",
   "description",
   "aliases",
+  "label",
   "required",
   "min",
   "max",
@@ -151,6 +154,44 @@ function aliases(v: unknown, at: string): string[] {
   return strings(v, at).map((a) => a.normalize("NFC"));
 }
 
+/**
+ * `label`: an object of strings by language tag, each value in NFC (07 «Display names»: booked
+ * after NFC). The tags as written, in order: their form, case and repeats, and the values, are
+ * ./validate.ts's rules.
+ */
+function label(v: unknown, at: string): DocLabel {
+  if (!isObject(v)) throw malformed(at);
+  return Object.entries(v).map(([tag, x]) => {
+    if (typeof x !== "string") throw malformed(`${at}/${pointer(tag)}`);
+    return [tag, x.normalize("NFC")] as const;
+  });
+}
+
+/**
+ * A `label` as compiled (09 §7): its tags in their booked case; undefined when none was written.
+ * Only for a `label` validation found no fault in (./validate.ts): a tag not of the form is a
+ * mistake of the caller's, thrown.
+ */
+export function compiledLabel(l: DocLabel | undefined): Label | undefined {
+  if (l === undefined) return undefined;
+  return Object.fromEntries(
+    l.map(([tag, v]) => {
+      const booked = labelTag(tag);
+      if (booked === undefined) throw new Error(`a label tag not of the form: ${tag}`);
+      return [booked, v];
+    }),
+  );
+}
+
+/** `{ label }` when there is one: spread into a compiled table or field. */
+export const withLabel = (l: DocLabel | undefined): { label?: Label } => {
+  const c = compiledLabel(l);
+  return c !== undefined ? { label: c } : {};
+};
+
+/** A key as a JSON pointer token (RFC 6901): `~` as `~0`, `/` as `~1`. */
+export const pointer = (k: string): string => k.replace(/~/g, "~0").replace(/\//g, "~1");
+
 const DECIMAL_TEXT = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/;
 
 /** Canonical text of a decimal written without an exponent (09 §1.2): no trailing zeros, no `-0`. */
@@ -209,6 +250,7 @@ function field(v: unknown, at: string): DocField {
   };
   if ("description" in f) out.description = string(f["description"], `${at}/description`);
   if ("aliases" in f) out.aliases = aliases(f["aliases"], `${at}/aliases`);
+  if ("label" in f) out.label = label(f["label"], `${at}/label`);
   if ("required" in f) {
     if (typeof f["required"] !== "boolean") throw malformed(`${at}/required`);
     out.required = f["required"];
@@ -264,6 +306,7 @@ function derivedField(v: unknown, at: string): DocDerivedField {
   };
   if ("description" in f) out.description = string(f["description"], `${at}/description`);
   if ("aliases" in f) out.aliases = aliases(f["aliases"], `${at}/aliases`);
+  if ("label" in f) out.label = label(f["label"], `${at}/label`);
   if ("type" in f) out.type = string(f["type"], `${at}/type`);
   if ("unit" in f) out.unit = string(f["unit"], `${at}/unit`);
   precision(f, at, out);
@@ -287,6 +330,7 @@ function derivedTable(t: Record<string, unknown>, at: string): DocDerivedTable {
   };
   if ("description" in t) out.description = string(t["description"], `${at}/description`);
   if ("aliases" in t) out.aliases = aliases(t["aliases"], `${at}/aliases`);
+  if ("label" in t) out.label = label(t["label"], `${at}/label`);
   return out;
 }
 
@@ -310,6 +354,7 @@ function linkedTable(t: Record<string, unknown>, at: string): DocLinkedTable {
   };
   if ("description" in t) out.description = string(t["description"], `${at}/description`);
   if ("aliases" in t) out.aliases = aliases(t["aliases"], `${at}/aliases`);
+  if ("label" in t) out.label = label(t["label"], `${at}/label`);
   return out;
 }
 
@@ -334,6 +379,7 @@ function table(v: unknown, at: string): DocAnyTable {
   };
   if ("description" in t) out.description = string(t["description"], `${at}/description`);
   if ("aliases" in t) out.aliases = aliases(t["aliases"], `${at}/aliases`);
+  if ("label" in t) out.label = label(t["label"], `${at}/label`);
   if ("entity_key" in t) out.entity_key = strings(t["entity_key"], `${at}/entity_key`);
   if ("external_key" in t) out.external_key = strings(t["external_key"], `${at}/external_key`);
   if ("together" in t) out.together = groups(t["together"], `${at}/together`);

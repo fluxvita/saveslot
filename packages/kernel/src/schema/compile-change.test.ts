@@ -2423,6 +2423,174 @@ describe("findings between two tables, and what a drop list names", () => {
       expect(physicalOf(t)).toEqual({ table: physicalOf(was)?.table, since: 1 });
     });
 
+    /** Version 1 of withTotals with display names on totals and its field `k`. */
+    const withTotalsLabelled = () => {
+      const v1 = withTotals();
+      const doc = documentOf(v1, 1, (id) => texts.get(id));
+      const totals = (doc["tables"] as Doc[]).find((t) => t.name === "totals");
+      totals.label = { "zh-CN": "合计" };
+      totals.fields[0].label = { en: "Key" };
+      return ok(run(doc, { current: v1, ruleTexts: texts })).compiled;
+    };
+
+    it("display names only: change_labels, automatic, not change_rule; its rule and table kept (07 «Display names»)", () => {
+      const v1 = withTotals();
+      const doc = documentOf(v1, 1, (id) => texts.get(id));
+      const totals = (doc["tables"] as Doc[]).find((t) => t.name === "totals");
+      totals.label = { "zh-CN": "合计" };
+      totals.fields[0].label = { en: "Key" };
+      const r = ok(run(doc, { current: v1, ruleTexts: texts }));
+      expect(r.changes.map((c) => [c.target, c.change, c.class, c.auto])).toEqual([
+        [{ table: "t5" }, "change_labels", "metadata", true],
+        [{ table: "t5", field: "f1" }, "change_labels", "metadata", true],
+      ]);
+      expect(r.outcome).toBe("applied");
+      expect(r.compiled.compiler).toBe(5);
+      const t = r.compiled.tables.find((x) => x.id === "t5");
+      expect(t).toMatchObject({ label: { "zh-CN": "合计" } });
+      expect(t?.fields[0]).toMatchObject({ label: { en: "Key" } });
+      const was = v1.tables.find((x) => x.id === "t5");
+      expect(t?.kind === "derived" && was?.kind === "derived" && t.rule).toEqual(
+        was?.kind === "derived" && was.rule,
+      );
+      // The catalog's document now carries them: submitted as it is, nothing changes.
+      const again = documentOf(r.compiled, 2, (id) => texts.get(id));
+      expect(
+        ok(run(again, { current: r.compiled, ruleTexts: texts, targetVersion: 3 })).changes,
+      ).toEqual([]);
+    });
+
+    it("a label not of the form on it or a field: malformed, as on a base table, not taken as removed", () => {
+      const v1 = withTotalsLabelled();
+      for (const [bad, at] of [
+        [(t: Doc) => (t.label = "Totals"), "label"],
+        [(t: Doc) => (t.label = ["Totals"]), "label"],
+        [(t: Doc) => (t.fields[0].label = { en: 3 }), "fields/0/label"],
+      ] as const) {
+        const doc = documentOf(v1, 2, (id) => texts.get(id));
+        const i = (doc["tables"] as Doc[]).findIndex((t) => t.name === "totals");
+        bad((doc["tables"] as Doc[])[i]);
+        expect(
+          err(run(doc, { current: v1, ruleTexts: texts, targetVersion: 3 })),
+          at,
+        ).toMatchObject({
+          code: "invalid_argument",
+          reason: "malformed",
+          param: `tables/${i}/${at}`,
+        });
+      }
+    });
+
+    it("its rule and its display names changed together: change_rule, and change_labels for what was left out", () => {
+      const v1 = withTotalsLabelled();
+      const doc = documentOf(v1, 2, (id) => texts.get(id));
+      const totals = (doc["tables"] as Doc[]).find((t) => t.name === "totals");
+      totals.rule.sql = `${SQL} `;
+      // Left out of the draft: removed, and listed.
+      delete totals.label;
+      totals.fields[0].label = { en: "Setting" };
+      const r = ok(run(doc, { current: v1, ruleTexts: texts, targetVersion: 3 }));
+      expect(r.changes.map((c) => [c.target, c.change])).toEqual([
+        [{ table: "t5", rule: true }, "change_rule"],
+        [{ table: "t5" }, "change_labels"],
+        [{ table: "t5", field: "f1" }, "change_labels"],
+      ]);
+      const t = r.compiled.tables.find((x) => x.id === "t5");
+      expect(t).not.toHaveProperty("label");
+      expect(t?.fields[0]).toMatchObject({ label: { en: "Setting" } });
+    });
+
+    it("compiled again with the same outputs while its display name changes: change_labels only, not change_rule", () => {
+      // rates reads expenses.rate only to filter: a rounding on a table never written compiles it
+      // again with the same outputs (no change_rule), and the same draft gives rates a display name.
+      const RATES = "SELECT date AS d, count(*) AS n FROM expenses WHERE rate > 0 GROUP BY date";
+      const d = ledger();
+      d.tables.push({
+        name: "rates",
+        kind: "derived",
+        description: "rates by day",
+        rule: { sql: RATES, time_dependency: "bucketed" },
+        fields: [
+          { name: "d", description: "the day" },
+          { name: "n", description: "how many" },
+        ],
+      });
+      const c = compile(d);
+      if (!c.ok) throw new Error(JSON.stringify(c.error));
+      const id = c.compiled.tables.find((t) => t.name === "rates")?.id as string;
+      const rateTexts = new Map([[id, RATES]]);
+      const x = documentOf(c.compiled, 1, (t) => rateTexts.get(t));
+      x["tables"] = (x["tables"] as Doc[]).filter(
+        (t) => t.name === "expenses" || t.name === "rates",
+      );
+      const tables = x["tables"] as Doc[];
+      const expenses = tables.find((t) => t.name === "expenses");
+      expenses.fields.find((f: Doc) => f.name === "rate").rounding = "half_up";
+      const rates = tables.find((t) => t.name === "rates");
+      rates.label = { en: "Rates" };
+      // On a field too: the rule's outputs are compared without it.
+      rates.fields[1].label = { en: "Count" };
+      const r = ok(run(x, { current: c.compiled, ruleTexts: rateTexts, neverWritten: () => true }));
+      const codes = r.changes.map((ch) => ch.change);
+      expect(codes).toContain("change_labels");
+      expect(codes).not.toContain("change_rule");
+      expect(r.compiled.tables.find((t) => t.id === id)).toMatchObject({
+        label: { en: "Rates" },
+        rule: { version: 2 },
+      });
+    });
+
+    it("the table's display name alone: change_labels on the table, not taken as unchanged", () => {
+      const v1 = withTotals();
+      const doc = documentOf(v1, 1, (id) => texts.get(id));
+      (doc["tables"] as Doc[]).find((t) => t.name === "totals").label = { en: "Totals" };
+      const r = ok(run(doc, { current: v1, ruleTexts: texts }));
+      expect(r.changes.map((c) => [c.target, c.change])).toEqual([
+        [{ table: "t5" }, "change_labels"],
+      ]);
+      expect(r.compiled.tables.find((t) => t.id === "t5")).toMatchObject({
+        label: { en: "Totals" },
+      });
+    });
+
+    it("compiled again for a field it reads: its display names kept from the current definition", () => {
+      const withRule = withTotalsLabelled();
+      const doc = documentOf(withRule, 2, (id) => texts.get(id));
+      doc["tables"] = (doc["tables"] as Doc[]).filter((t) => t.name === "settings");
+      (doc["tables"] as Doc[])[0].fields[0].type = "integer";
+      const r = ok(
+        run(doc, {
+          current: withRule,
+          ruleTexts: texts,
+          neverWritten: () => true,
+          targetVersion: 3,
+        }),
+      );
+      expect(r.changes.map((c) => c.change)).toEqual(["change_type", "change_rule"]);
+      const totals = r.compiled.tables.find((t) => t.id === "t5");
+      expect(totals).toMatchObject({ label: { "zh-CN": "合计" }, rule: { version: 2 } });
+      expect(totals?.fields[0]).toMatchObject({ label: { en: "Key" } });
+    });
+
+    it("a display name on a table or field its rule reads: change_labels only, the rule not compiled again", () => {
+      const v1 = withTotals();
+      const doc = documentOf(v1, 1, (id) => texts.get(id));
+      doc["tables"] = (doc["tables"] as Doc[]).filter((t) => t.name === "settings");
+      (doc["tables"] as Doc[])[0].label = { en: "Settings" };
+      (doc["tables"] as Doc[])[0].fields[0].label = { en: "Key" };
+      const r = ok(run(doc, { current: v1, ruleTexts: texts }));
+      expect(r.changes.map((c) => [c.target, c.change])).toEqual([
+        [{ table: "t4" }, "change_labels"],
+        [{ table: "t4", field: "f1" }, "change_labels"],
+      ]);
+      const totals = r.compiled.tables.find((t) => t.id === "t5");
+      const was = v1.tables.find((t) => t.id === "t5");
+      expect(totals?.kind === "derived" && totals.rule).toEqual(
+        was?.kind === "derived" && was.rule,
+      );
+      expect(physicalOf(totals)).toEqual({ table: physicalOf(was)?.table, since: 1 });
+    });
+
     it("the catalog's document of any table, submitted as it is, changes nothing", () => {
       const v1 = withTotals();
       const doc = documentOf(v1, 1, (id) => texts.get(id));
@@ -2587,6 +2755,39 @@ describe("derived tables on a slot with data (06-derived «How they are filled a
     ).toBe("applied");
   });
 
+  it("made derived from a base table with a display name: left out, it is removed and listed", () => {
+    const v2 = ok(run(listing(["rooms"], (d) => (d.tables[0].label = { en: "Rooms" })))).compiled;
+    const onV2 = (f: (d: Doc) => void) =>
+      listing([], (d) => {
+        d.base_version = 2;
+        f(d);
+      });
+    const r = ok(
+      run(onV2(madeDerived), {
+        current: v2,
+        targetVersion: 3,
+        nextRuleNumber: 3,
+        neverWritten: () => true,
+      }),
+    );
+    expect(r.changes.map((c) => [c.target, c.change])).toEqual([
+      [{ table: "t3" }, "change_table_kind"],
+      [{ table: "t3" }, "change_labels"],
+    ]);
+    expect(r.compiled.tables.find((x) => x.id === "t3")).not.toHaveProperty("label");
+    // Written in the draft: kept, and not listed.
+    const kept = ok(
+      run(
+        onV2((d) => {
+          madeDerived(d);
+          d.tables[d.tables.length - 1].label = { en: "Rooms" };
+        }),
+        { current: v2, targetVersion: 3, nextRuleNumber: 3, neverWritten: () => true },
+      ),
+    );
+    expect(kept.changes.map((c) => c.change)).toEqual(["change_table_kind"]);
+  });
+
   it("a base table written made derived: not_in_this_version, table_written", () => {
     expect(err(run(listing([], madeDerived), { nextRuleNumber: 3 }))).toEqual({
       code: "not_in_this_version",
@@ -2594,5 +2795,103 @@ describe("derived tables on a slot with data (06-derived «How they are filled a
       what: "change_table_kind",
       param: "tables/0/kind",
     });
+  });
+});
+
+describe("display names on a base table (07 «Display names»)", () => {
+  it("added, changed or removed: change_labels after change_aliases, metadata, automatic by the description class", () => {
+    const added = ok(
+      run(
+        listing(["expenses"], (d) => {
+          d.tables[0].aliases = ["spending"];
+          d.tables[0].label = { "zh-CN": "支出", en: "Expenses" };
+          d.tables[0].fields[3].label = { en: "Note" };
+        }),
+      ),
+    );
+    expect(
+      added.changes.map((c) => [c.target, c.change, c.class, c.compatible_with_old_writes, c.auto]),
+    ).toEqual([
+      [{ table: "t1" }, "change_aliases", "metadata", true, true],
+      [{ table: "t1" }, "change_labels", "metadata", true, true],
+      [{ table: "t1", field: "f4" }, "change_labels", "metadata", true, true],
+    ]);
+    expect(added.compiled.compiler).toBe(5);
+    const t1 = added.compiled.tables.find((t) => t.id === "t1");
+    expect(t1).toMatchObject({ label: { "zh-CN": "支出", en: "Expenses" } });
+    // Its physical table kept: nothing to build.
+    expect(physicalOf(t1)).toEqual({ table: "t_t1_v1", since: 1 });
+
+    // Left out of the next draft: removed, and the definition goes back to the compiler it had.
+    const next = filled(base(), added.compiled);
+    next.tables = next.tables.filter((t: Doc) => t.name === "expenses");
+    next.tables[0].aliases = ["spending"];
+    delete next.tables[0].label;
+    delete next.tables[0].fields[3].label;
+    const removed = ok(run(next, { current: added.compiled, targetVersion: 3 }));
+    expect(removed.changes.map((c) => [c.target, c.change])).toEqual([
+      [{ table: "t1" }, "change_labels"],
+      [{ table: "t1", field: "f4" }, "change_labels"],
+    ]);
+    expect(removed.compiled.tables.find((t) => t.id === "t1")).not.toHaveProperty("label");
+    expect(removed.compiled.compiler).toBe(v1().compiler);
+  });
+
+  it("a policy whose auto_apply leaves out description: change_labels waits to be confirmed", () => {
+    const r = ok(
+      run(
+        listing(["expenses"], (d) => (d.tables[0].label = { en: "Expenses" })),
+        { autoApply: [] },
+      ),
+    );
+    expect(r.changes.map((c) => [c.change, c.auto])).toEqual([["change_labels", false]]);
+    expect(r.outcome).toBe("pending");
+  });
+
+  it("the same display name written in another case of its tag: no change", () => {
+    const one = ok(run(listing(["expenses"], (d) => (d.tables[0].label = { "zh-CN": "支出" }))));
+    const next = filled(base(), one.compiled);
+    next.tables = next.tables.filter((t: Doc) => t.name === "expenses");
+    next.tables[0].label = { "ZH-cn": "支出" };
+    expect(ok(run(next, { current: one.compiled, targetVersion: 3 })).changes).toEqual([]);
+  });
+});
+
+describe("display names across a draft and the tables it does not list (07 «Display names»)", () => {
+  /** Version 2: `settings` (the last table) with a display name. */
+  const withSettings = () =>
+    ok(run(listing(["settings"], (d) => (d.tables[0].label = { en: "Same" })))).compiled;
+  /** Version 2: `expenses` (the first table) with a display name. */
+  const withExpenses = () =>
+    ok(run(listing(["expenses"], (d) => (d.tables[0].label = { en: "Same" })))).compiled;
+  const draftOn = (current: CompiledSchema, name: string) => {
+    const x = filled(base(), current);
+    x.tables = x.tables.filter((t: Doc) => t.name === name);
+    x.tables[0].label = { en: "same" };
+    return run(x, { current, targetVersion: 3 });
+  };
+
+  it("the same as a table's the draft does not list: refused on the listed one, whichever comes first", () => {
+    expect(err(draftOn(withSettings(), "expenses"))).toMatchObject({
+      code: "validation_failed",
+      details: [{ path: "tables/0/label/en", code: "label_invalid", reason: "repeat" }],
+    });
+    expect(err(draftOn(withExpenses(), "settings"))).toMatchObject({
+      code: "validation_failed",
+      details: [{ path: "tables/0/label/en", code: "label_invalid", reason: "repeat" }],
+    });
+  });
+
+  it("a field restructured on a table never written: a display name changed with it is listed", () => {
+    const r = ok(
+      run(
+        listing(["settings"], (d) => {
+          d.tables[0].fields[0].type = "integer";
+          d.tables[0].fields[0].label = { en: "Key" };
+        }),
+        { neverWritten: () => true },
+      ),
+    );
+    expect(r.changes.map((c) => c.change)).toContain("change_labels");
   });
 });

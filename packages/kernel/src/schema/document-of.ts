@@ -17,12 +17,20 @@ import type {
   CompiledLinkedTable,
   CompiledSchema,
   CompiledTable,
+  Label,
 } from "@fluxvita/saveslot-contract-core";
 
 type Obj = Record<string, unknown>;
 
-const withAliases = (o: Obj, a: readonly string[] | undefined): Obj =>
-  a !== undefined && a.length > 0 ? { ...o, aliases: [...a] } : o;
+/** The texts for people a table or a field carries: its aliases and its display name, when given. */
+const withAliases = (
+  o: Obj,
+  x: { readonly aliases?: readonly string[]; readonly label?: Label },
+): Obj => ({
+  ...o,
+  ...(x.aliases !== undefined && x.aliases.length > 0 ? { aliases: [...x.aliases] } : {}),
+  ...(x.label !== undefined ? { label: { ...x.label } } : {}),
+});
 
 function baseField(f: CompiledBaseField, tableName: (id: string) => string): Obj {
   const g = f as CompiledBaseField & {
@@ -35,7 +43,7 @@ function baseField(f: CompiledBaseField, tableName: (id: string) => string): Obj
   };
   const out: Obj = withAliases(
     { id: f.id, name: f.name, type: f.type, description: f.description },
-    f.aliases,
+    f,
   );
   if (f.required === true) out["required"] = true;
   if (g.min !== undefined) out["min"] = g.min;
@@ -59,7 +67,7 @@ export function linkedTableDocument(t: CompiledLinkedTable): Obj {
   const field = (id: string) => t.fields.find((f) => f.id === id)?.name ?? id;
   const out: Obj = withAliases(
     { id: t.id, name: t.name, kind: "linked", description: t.description },
-    t.aliases,
+    t,
   );
   out["link"] = { provider: t.link.provider, target: t.link.target };
   out["time"] =
@@ -73,7 +81,7 @@ function baseTable(t: CompiledBaseTable, tableName: (id: string) => string): Obj
   const names = (ids: readonly string[]) => ids.map(field);
   const out: Obj = withAliases(
     { id: t.id, name: t.name, kind: "base", description: t.description },
-    t.aliases,
+    t,
   );
   out["time"] =
     t.time.type === "event"
@@ -101,7 +109,7 @@ export function derivedTableDocument(
   const r = t.rule;
   const out: Obj = withAliases(
     { id: t.id, name: t.name, kind: "derived", description: t.description },
-    t.aliases,
+    t,
   );
   out["rule"] = {
     sql,
@@ -131,7 +139,7 @@ export function derivedTableDocument(
           ? { scale: g.precision.scale, rounding: g.precision.rounding }
           : {}),
       },
-      f.aliases,
+      f,
     );
   });
   return out;

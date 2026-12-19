@@ -44,6 +44,7 @@ export const VALIDATION_DETAIL_CODES = [
   "external_key_in_together",
   "rule_eval_failed",
   "alias_invalid",
+  "label_invalid",
   "unknown_reference",
   "key_not_applicable",
   "out_of_bounds",
@@ -109,7 +110,11 @@ export interface ValidationDetail {
   /**
    * `key_not_applicable` on an event table's `time/field`: the field is not required. `alias_invalid`:
    * the rule the alias breaks, the first in this order: `count`, `length` (both with `max`),
-   * `empty`, `control`, `surrounding_space`, `repeat`, `name`. Only there.
+   * `empty`, `control`, `surrounding_space`, `repeat`, `name`. `label_invalid` (07 «Display
+   * names»): the rule the entry breaks, the first in this order: `count` (with `max`), `tag`,
+   * `tag_repeat`, then of its value `length` (with `max`), `empty`, `control`,
+   * `surrounding_space`; `empty` too for a `label` with no entry; `repeat` for a display name the
+   * same as another's of its scope for a reader's language. Only there.
    */
   reason?:
     | "not_required"
@@ -119,7 +124,9 @@ export interface ValidationDetail {
     | "control"
     | "surrounding_space"
     | "repeat"
-    | "name";
+    | "name"
+    | "tag"
+    | "tag_repeat";
   /** `backfill_required`: number of violating rows. */
   rows?: number;
   /** `backfill_required`: sample rows. */

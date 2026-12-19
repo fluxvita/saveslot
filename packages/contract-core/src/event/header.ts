@@ -353,7 +353,7 @@ export const HEADER_RULES = {
  * than read it as another version. Every type is at 1 but `principal.scope_changed`, which starts
  * at 2 (a type added after 0.3.x starts at its event format version, EVENT_FORMAT_VERSIONS);
  * `slot.policy_set`, `schema.compiled` and
- * `principal.revoked` also at 2, `schema.compiled` at 3 and 4 too; `slot.policy_set` at 3
+ * `principal.revoked` also at 2, `schema.compiled` at 3, 4 and 5 too; `slot.policy_set` at 3
  * (`undo_revoke_others`) and 4 (`user_session_only`); `item.created` and `item.refreshed` at 2 (the shapes of `other_writer`).
  */
 export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly number[] } = {
@@ -367,7 +367,7 @@ export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly num
   "slot.policy_set": [1, 2, 3, 4],
   "slot.removed": [1],
   "schema.draft_submitted": [1],
-  "schema.compiled": [1, 2, 3, 4],
+  "schema.compiled": [1, 2, 3, 4, 5],
   "schema.confirmed": [1],
   "schema.rejected": [1],
   "schema.superseded": [1],
@@ -451,6 +451,10 @@ export const EVENT_FORMAT_VERSIONS: readonly Readonly<
     "principal.scope_changed": [3],
     "slot.policy_set": [4],
     "schema.compiled": [4],
+  },
+  // 4: what 0.6.0 adds: a table's or a field's display name, `label` (§5.5, §7).
+  {
+    "schema.compiled": [5],
   },
 ];
 

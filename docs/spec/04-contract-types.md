@@ -459,7 +459,7 @@ interface CatalogList extends CommonResult, PageResult {
     };
     /** aliases: aliases of the table, not given when there are none. Aliases take no part in name resolution (04-contract.md section 10, catalog). */
     /** profile: only with include_profiles, as CatalogTables' profile; never for a linked table or a derived table computed when read. */
-    tables: Array<{ table: TableName; kind: "base" | "derived" | "linked"; description: UntrustedText; aliases?: UntrustedText[]; profile?: CatalogTables["tables"][number]["profile"] }>;
+    tables: Array<{ table: TableName; kind: "base" | "derived" | "linked"; description: UntrustedText; aliases?: UntrustedText[]; label?: Record<string, UntrustedText>; profile?: CatalogTables["tables"][number]["profile"] }>;
   }>;
   /** How many slots on this page were given no hints: the hints' total length reached the limit, or the slot has tables left for a later call to work out; not given when all were given. */
   hints_omitted?: number;
@@ -480,6 +480,7 @@ interface CatalogTables extends CommonResult {
     kind: "base" | "derived" | "linked";
     description: UntrustedText;
     aliases?: UntrustedText[];                   // aliases of the table, at most 8; they take no part in name resolution
+    label?: Record<string, UntrustedText>;       // display name by language tag (07 "Display names"), not given when there is none; for people only: no name resolution, no matching of words
     link?: { provider: string; facts?: { rows?: number; earliest?: Instant; latest?: Instant } | { unavailable: true } };   // a linked table: its provider (not the target), and the provider's facts, asked once for this catalog (hints; unavailable when it cannot tell them now)                 // a linked table: the provider its rows come from (not the target)
     /** Not given for derived tables: none of the three values applies to a derived table. */
     time?: { type: "none" } | { type: "event"; field: FieldName } | { type: "state"; granularity: "date" | "instant" };
@@ -490,6 +491,7 @@ interface CatalogTables extends CommonResult {
     fields: Array<{
       name: FieldName; type: FieldType; description: UntrustedText;
       aliases?: UntrustedText[];                 // aliases of the field, at most 8; they take no part in name resolution
+      label?: Record<string, UntrustedText>;     // display name of the field, as the table's; never on a linked table's field
       required?: true; unit?: string; min?: string; max?: string; values?: string[];
       ref?: { table: TableName; target: "row" | "entity" };
       /** decimal and quantity fields: the number of decimal places and the rounding mode (when the schema does not declare them, the defaults filled in by the compiler). On write, digits beyond it are rounded by it (warning rounded). */
@@ -2042,8 +2044,8 @@ type SchemaChangeCode =
   | "declare_extends"               // declares conformance to an official schema (class metadata)  @later
   // derived table
   | "change_rule"
-  // descriptions (of the slot, tables, fields and derived fields) and aliases (of tables, fields and derived fields)
-  | "change_description" | "change_aliases"
+  // descriptions (of the slot, tables, fields and derived fields), aliases and display names (of tables, fields and derived fields)
+  | "change_description" | "change_aliases" | "change_labels"
   // @later: when it appears in a draft, the whole draft reports not_in_this_version; it does not appear in results of the first version
   | "reextract";
 
@@ -2075,7 +2077,7 @@ The correspondence between change codes, classes and the automatic-effect catego
 | `add_derived_table` | `create` | `add_derived_table` |
 | `drop_table` | `metadata` | — |
 | `rename_table`, `rename_field` | `metadata` | `rename_unused` (when no connection other than the submitter has used it in the last 30 days) |
-| `change_description` (descriptions of the slot, a table, a field), `change_aliases` | `metadata` | `description` |
+| `change_description` (descriptions of the slot, a table, a field), `change_aliases`, `change_labels` | `metadata` | `description` |
 | `change_duplicate_keys` | `metadata` | `duplicate_keys` |
 | `change_together` | `metadata` | — |
 | `change_time_field` | `metadata` | On a table never written: `restructure_unused`; otherwise — |
@@ -2638,7 +2640,8 @@ interface ValidationDetail {
   referenced_by?: string[];      // still_referenced: the dependents. When the draft lists it, its position in the document (written like path); when it does not, the name (table.field, the table name for a derived table)
   reason?: "not_required"        // used only for key_not_applicable on the time.field of an event table: the field it points to is not required
     | "count" | "length" | "empty" | "control"
-    | "surrounding_space" | "repeat" | "name";   // used only for alias_invalid: which rule is violated. count: more than 8; length: more than 64 characters (both carry max); empty: empty after normalization; control: contains a line break (including U+2028, U+2029) or a control character; surrounding_space: starts or ends with whitespace; repeat: duplicates an earlier alias of the same object; name: equals a name that is still resolvable in the same scope; when one item violates several, the first in this order is taken
+    | "surrounding_space" | "repeat" | "name"    // alias_invalid: which rule is violated. count: more than 8; length: more than 64 characters (both carry max); empty: empty after normalization; control: contains a line break (including U+2028, U+2029) or a control character; surrounding_space: starts or ends with whitespace; repeat: duplicates an earlier alias of the same object; name: equals a name that is still resolvable in the same scope; when one item violates several, the first in this order is taken
+    | "tag" | "tag_repeat";        // for label_invalid as well (07 "Display names"), the first in this order: count (more than 4 languages, with max), tag (not of the form), tag_repeat (the same tag once its case is booked), then of the value length (more than 40 code points, with max), empty (also an object with no entry), control, surrounding_space; repeat: the same as another's in the scope for a reader's language
   /** rule_sql_rejected, nondeterministic_function, unit_inference_failed, migrate_failed, rule_eval_failed: the finer cause, with the same set of values as the reason of sql_rejected. */
   sql_reason?: "syntax" | "not_select" | "function" | "node" | "system_time" | "unknown_name" | "type" | "limit" | "runtime"
     | "timeout";                   // only for an Artifact's query_failed: this query timed out in the trial run
@@ -2684,6 +2687,7 @@ type ValidationDetailCode =
   | "external_key_existing_field"   // an external key is added on a table that has been written, and the key field is not a field added by the same draft
   | "external_key_in_together"      // an external key field appears in together
   | "rule_eval_failed"              // the derived refresh triggered by a write failed to evaluate (such as 64-bit integer overflow): the whole write is rejected and produces no event
+  | "label_invalid"                 // a display name that breaks the rules of 07 "Display names"; reason says which
   | "alias_invalid"                 // more than 8 aliases or more than 64 characters, empty after normalization, contains a line break or a control character, starts or ends with whitespace, duplicated within the same object, or equal to a name still resolvable in the same scope; reason says which
   | "unknown_reference"             // a field or table pointed to by name in the document does not exist (time.field, entity_key, external_key, together, duplicate_keys, ref.table)
   | "key_not_applicable"            // a key or its value is used on an inapplicable type or table (such as min on a text field, entity_key on a table that is not a state table, a ref.target that does not match the time type of the target table)

@@ -328,3 +328,43 @@ describe("a linked table's field aliases", () => {
     T,
   );
 });
+
+describe("a linked table's display name (07 «Display names»)", () => {
+  it(
+    "on the table, by the draft: compiler 5, v = 5, an export at event format 4, replayed and imported as live",
+    async () => {
+      const labelled = doc("sleep") as Any;
+      labelled.tables[0].label = { "zh-CN": "睡眠", en: "Sleep" };
+      await draft(labelled);
+      const def = await lastCompiled();
+      expect(def.compiler).toBe(5);
+      expect(def.tables[0].label).toEqual({ "zh-CN": "睡眠", en: "Sleep" });
+      // Its fields' are the provider's, and this version has none.
+      for (const f of def.tables[0].fields) expect(f).not.toHaveProperty("label");
+      expect(await lastCompiledV()).toBe(5);
+      expect(await exportedFormat()).toBe(4);
+      await replaysAsLive(s.store, scratch, spare, { exportedAt: NOW() });
+    },
+    T,
+  );
+
+  it(
+    "changed on the table: change_labels, automatic, no re-point; written on a field: linked_structure",
+    async () => {
+      await draft(doc("sleep"));
+      const now = ((await catalog(s.store, ctx(), { level: "schema", slot: "health" })) as Any)
+        .document;
+      now.tables[0].label = { en: "Sleep" };
+      const r = await draft(now);
+      expect(r.changes.map((c: Any) => [c.change, c.auto])).toEqual([["change_labels", true]]);
+      const next = ((await catalog(s.store, ctx(), { level: "schema", slot: "health" })) as Any)
+        .document;
+      next.tables[0].fields[0].label = { en: "Bedtime" };
+      await expect(draft(next)).rejects.toMatchObject({
+        code: "validation_failed",
+        detail: { details: [{ path: "tables/0/fields", code: "linked_structure" }] },
+      });
+    },
+    T,
+  );
+});

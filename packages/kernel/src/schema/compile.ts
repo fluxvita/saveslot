@@ -30,7 +30,7 @@ import type {
   RuleId,
   TableId,
 } from "@fluxvita/saveslot-contract-core";
-import { isId, linkedAliases } from "@fluxvita/saveslot-contract-core";
+import { compilerVersion, isId } from "@fluxvita/saveslot-contract-core";
 import {
   type CompileError,
   type CompileNewSlotInput,
@@ -48,6 +48,7 @@ import {
   type Ids,
   type SchemaDetail,
   unitOf,
+  withLabel,
 } from "@fluxvita/saveslot-schema-core/schema";
 import {
   CURRENT_RSQL_VERSION,
@@ -189,6 +190,7 @@ export function compileNewSlot(input: CompileNewSlotInput): CompileResult {
           kind: "derived",
           description: t.description as string,
           ...(t.aliases !== undefined && t.aliases.length > 0 ? { aliases: [...t.aliases] } : {}),
+          ...withLabel(t.label),
           // A new physical table: `since` is this version and left out (09 §7 physical).
           physical: { table: `d_${id}_v1` },
           rule: { id: ruleId, version: 1, ...r.rule },
@@ -197,6 +199,7 @@ export function compileNewSlot(input: CompileNewSlotInput): CompileResult {
             id: `f${i + 1}`,
             description: t.fields[i]?.description as string,
             ...(t.fields[i]?.aliases?.length ? { aliases: [...(t.fields[i]?.aliases ?? [])] } : {}),
+            ...withLabel(t.fields[i]?.label),
           })) as unknown as CompiledDerivedTable["fields"],
         },
       ];
@@ -211,15 +214,11 @@ export function compileNewSlot(input: CompileNewSlotInput): CompileResult {
         : compiledDerived.get(t),
   );
   const compiled = {
-    // 4 for a definition where a linked table's field has aliases, else 3 for one with a linked
-    // table, else 2 for one with the slot's description (09 §7), so one with none keeps its bytes.
-    compiler: linkedAliases(tablesOut as never)
-      ? 4
-      : linked.length > 0
-        ? 3
-        : doc.description !== undefined
-          ? 2
-          : 1,
+    // The largest of what the definition uses (09 §7), so one with none keeps its bytes.
+    compiler: compilerVersion({
+      ...(doc.description !== undefined ? { description: doc.description } : {}),
+      tables: tablesOut as never,
+    }),
     rsql: CURRENT_RSQL_VERSION,
     slot: slotId,
     name: doc.slot,

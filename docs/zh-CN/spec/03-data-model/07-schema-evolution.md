@@ -43,6 +43,7 @@
 | | 改名 | `rename_table` | 只改元数据 | 没人在用时自动（`rename_unused`），否则要确认 | 收 | 做 |
 | | 改说明 | `change_description` | 只改元数据 | 自动（`description`） | 收 | 做 |
 | | 改别名（`aliases`） | `change_aliases` | 只改元数据 | 自动（`description`） | 收 | 做 |
+| | 改展示名（`label`） | `change_labels` | 只改元数据 | 自动（`description`） | 收 | 做 |
 | | 改 `duplicate_keys` | `change_duplicate_keys` | 只改元数据 | 自动（`duplicate_keys`）；只影响之后的新增 | 收 | 做 |
 | | 改 `together` | `change_together` | 只改元数据 | 要确认；只影响之后的冲突判定 | 收 | 做 |
 | | 改事件类表的 `time.field`（换成另一个已有的日期或时刻字段） | `change_time_field` | 只改元数据 | 从未被写入、没人在用的表上自动（`restructure_unused`）；否则要确认 | 收 | 做 |
@@ -62,6 +63,7 @@
 | | 改名 | `rename_field` | 只改元数据 | 没人在用时自动（`rename_unused`），否则要确认 | 收 | 做 |
 | | 改说明 | `change_description` | 只改元数据 | 自动（`description`） | 收 | 做 |
 | | 改别名（`aliases`） | `change_aliases` | 只改元数据 | 自动（`description`） | 收 | 做 |
+| | 改展示名（`label`） | `change_labels` | 只改元数据 | 自动（`description`） | 收 | 做 |
 | | 放宽约束：必填改可选、放宽 `min` / `max`、枚举加值、枚举取值只调换顺序（不改变任何取值的含义）、加大 `scale` | `loosen_constraint` | 只改元数据 | 自动（`loosen_constraint`） | 收 | 做 |
 | | 收紧约束：可选改必填、收紧 `min` / `max`、删枚举值 | `tighten_constraint` | 确定性转换：可选改必填必须给常量形式的 `backfill`（不看有没有行）；其余有行违反时须给 `backfill` | 从未被写入、没人在用的表上自动（`restructure_unused`）；否则要确认 | 收（按当前定义校验） | 做 |
 | | 减小 `scale`、改 `rounding` | `change_precision` | 确定性转换（重新舍入） | 从未被写入、没人在用的表上自动（`restructure_unused`）；否则要确认 | 收 | 做 |
@@ -75,6 +77,7 @@
 | 派生表 | 改规则或 `time_dependency` | `change_rule` | 确定性转换（规则版本加 1；新版派生表在切换的事务里按新规则填，只装当前值，见「派生」的「schema 切换时怎么填」） | 要确认 | — | 做 |
 | | 改字段说明 | `change_description` | 只改元数据 | 自动（`description`） | — | 做 |
 | | 改表或字段的别名 | `change_aliases` | 只改元数据 | 自动（`description`） | — | 做 |
+| | 改表或字段的展示名 | `change_labels` | 只改元数据（不重编规则） | 自动（`description`） | — | 做 |
 | | 删表 | `drop_table` | 只改元数据 | 要确认 | — | 做 |
 
 - **一份草稿自动生效，当且仅当它的每一项改动都在"自动"之列**；否则整份草稿进待确认。**同一个改动码是否自动，可以依它所在的表而定**：上表"自动"一栏写着 `restructure_unused` 的各行，在从未被写入、没人在用的表上自动，在别的表上照那一栏的后半句。同一份草稿里另有须确认的改动（例如同时改了另一张写入过的表）时，整份进待确认。
@@ -121,7 +124,7 @@
 
 ### 外部只读表的改动
 
-外部只读表（data-model「对象」）的定义只能整张加、整张删、改指向，另可改表的说明与别名。**字段归提供方**：字段的名字、类型、单位、说明与表的时间类型都由提供方给出，草稿里不能改；提供方改了，改指向重新解析时跟上。外部只读表字段的别名也由提供方给，规则同字段的别名（上面「别名」），草稿里不能设也不能改；表自己的别名由写草稿的一方加。按名字对上字段时不分 ASCII 大小写：提供方只改了一个字段名的大小写，它保留原来的字段 ID，名字跟着改。
+外部只读表（data-model「对象」）的定义只能整张加、整张删、改指向，另可改表的说明、别名与展示名。**字段归提供方**：字段的名字、类型、单位、说明与表的时间类型都由提供方给出，草稿里不能改；提供方改了，改指向重新解析时跟上。外部只读表字段的别名也由提供方给，规则同字段的别名（上面「别名」），草稿里不能设也不能改；表自己的别名与展示名由写草稿的一方加，它的字段这一版没有展示名。按名字对上字段时不分 ASCII 大小写：提供方只改了一个字段名的大小写，它保留原来的字段 ID，名字跟着改。
 
 - **加**：草稿写 `name`、`kind: "linked"`、`description`、`aliases`（可选）与 `link`，不写 `time`、`fields`（写了报 `validation_failed`，明细码 `linked_structure`，`path` 指到那个键）。提交时在写事务之外向提供方解析 `link.target` 一次（[`02-architecture.md`](../02-architecture.md)「外部只读表的提供方」），按解析结果编译：字段 ID 照常由 saveslot 分配，时间类型只能是事件类或无时间类。改动码 `add_table`，归 `auto_apply` 类别 `add_table`。
 - **删**：照删表（`drop_tables`，改动码 `drop_table`）：不属于任何 `auto_apply` 类别，谁提交都进待确认，用户会话也一样。外部只读表没有行，删了不丢数据。
@@ -130,9 +133,9 @@
   - 依赖方照「依赖方」：派生规则读到的字段没了，编译报 `still_referenced`；类型或单位变了，依赖的规则在同一份草稿里重新编译；
   - 原有字段全都还在、类型和单位都没变，表的时间类型与时间字段也没变时，这一项归 `add_table` 类别；去掉或改了任何一个字段，或时间类型、时间字段变了（它改变每次读这张表怎样取时间范围），没有类别，要确认，不看策略。
 - **重新解析**（指向不变，改动码同样是 `change_link_target`）：源头的结构变了，表还指着同一个 `target` 时，在草稿里这张表的 `link` 写 `"refresh": true`，同一个 `target` 也会再问提供方一次，结果照「改指向」对字段（按名字保留字段 ID、全都还在且类型单位没变时自动，否则要确认）；提供方给回的与现在的定义完全一样时没有改动（`no_change`）。只在一些字段的别名或说明上不同（结构版本随之不同）时，每个这样的字段各记一条 `change_aliases` 或 `change_description`，类别 `description`，与别的一样；这张表不算改指向，读它的规则不重编：读取不依赖这两样。`aliases: []` 与不带视为相同。不写 `refresh` 时，`catalog` 给出的文档原样再交仍是 `no_change`、不问提供方：Agent 常把文档原样交回，不能每次都去问提供方。写了 `refresh` 而部署没配置提供方，或这张表的提供方不再配置，照常报 `unavailable`（`linked_not_configured`）。`refresh` 只在这一份草稿里起作用，不进编译结果，`catalog` 也不给出它。
-- **改表的说明、别名**：照别的表（`change_description`、`change_aliases`，类别 `description`，自动生效）：它们是写草稿的一方加的元数据，不碰提供方，改了也不放宽任何访问。
+- **改表的说明、别名、展示名**：照别的表（`change_description`、`change_aliases`、`change_labels`，类别 `description`，自动生效）：它们是写草稿的一方加的元数据，不碰提供方，改了也不放宽任何访问。
 - **改名、改种类这一版没有**：按 `id` 给外部只读表改名，把别的表改成外部只读表或反过来，报 `not_in_this_version`，`param` 指到 `name` 或 `kind`；要换名字就删了重加。
-- **别的改动整份拒绝**：改它的 `time`、`fields`（含字段的说明与别名），或给它写 `external_key`、`entity_key`、`duplicate_keys`、`together`、`ref`，报 `validation_failed`，明细码 `linked_structure`，`path` 指到那个键。`catalog` 给出的完整文档原样再提交，外部只读表上照抄的 `time`、`fields` 不算改动（`no_change`）；照抄时字段的说明或别名与 `catalog` 给出的不一样，同样报 `linked_structure`。别的表的 `ref` 字段不能指向它（`key_not_applicable`，`path` 指到 `ref/table`，与指向派生表相同）：它的行没有稳定的身份。
+- **别的改动整份拒绝**：改它的 `time`、`fields`（含字段的说明与别名，以及给字段写展示名），或给它写 `external_key`、`entity_key`、`duplicate_keys`、`together`、`ref`，报 `validation_failed`，明细码 `linked_structure`，`path` 指到那个键。`catalog` 给出的完整文档原样再提交，外部只读表上照抄的 `time`、`fields` 不算改动（`no_change`）；照抄时字段的说明或别名与 `catalog` 给出的不一样，同样报 `linked_structure`。别的表的 `ref` 字段不能指向它（`key_not_applicable`，`path` 指到 `ref/table`，与指向派生表相同）：它的行没有稳定的身份。
 - **谁能加、删、改指向**：
 
   | 改动 | 用户会话 | Slot 范围是「全部」的连接 | Slot 范围受限的连接 |
@@ -140,7 +143,7 @@
   | 加 | 能 | 能（需 `saveslot.schema`） | 不能 |
   | 删 | 能提交，待确认 | 能提交，待确认 | 能提交，待确认（在它能访问的 slot 里） |
   | 改指向 | 能 | 能（需 `saveslot.schema`） | 不能 |
-  | 改表的说明、别名 | 能 | 能（需 `saveslot.schema`） | 能（需 `saveslot.schema`，在它能访问的 slot 里） |
+  | 改表的说明、别名、展示名 | 能 | 能（需 `saveslot.schema`） | 能（需 `saveslot.schema`，在它能访问的 slot 里） |
 
   受限的连接不能加、不能改指向：外部只读表登记在它能访问的 slot 里，它就读得到通道的数据，等于放宽了它自己的范围。报 `insufficient_scope`，`required_scope: "all_slots"`；没有 `saveslot.schema` 的先报缺它（与范围受限的凭证新建 slot 同一个先例）。范围在编译之前查，每份草稿都一样：受限的连接交来加或改指向外部只读表的草稿，先报 `insufficient_scope`，即使这份草稿另有 `not_in_this_version`、`draft_outdated` 或形式上的错误。范围按提交那一刻判断，之后连接的范围被收窄，它加过的外部只读表不受影响。受限的连接能读它能访问的 slot 里已有的外部只读表，也能提交删除：删除只会收窄访问。
 
@@ -200,12 +203,12 @@
 | 层级 | 键 | 谁写 | 说明 |
 |---|---|---|---|
 | slot | `slot`、`base_version`、`timezone`、`description`（可选）、`rename_to`（可选） | Agent | `description` 是这个 slot 记什么、必要时写它不记什么，可以不写，不写就是没有；写了就不能为空（空串、全是空白报 `description_missing`），其余规则与表的说明相同；新建 slot 时写的说明随 `create_slot` 一起，不单列一项改动；草稿是全文，之前有说明、这一份没写，就是去掉说明。`timezone` 决定 `date` 的自然日语义，是一个 IANA 时区名：`UTC`，或"区域/地点"的写法（至少一个 `/`，如 `Asia/Shanghai`、`Etc/GMT+8`）；别名也可以用，照原样记；偏移量（`+08:00`）与没有 `/` 的短名（`CST`）不收；`timezone` 可以不写，不写就是时区未知，报 `timezone_unknown`（04-contract），调用方可以补上它知道的时区再交；`tables` 可以为空：slot 可以先不建表、之后再加，有派生表时要有基础表给它读；`rename_to` 给 slot 改名 |
-| 表 | `name`、`id`、`kind`（`base` / `derived` / `linked`）、`description`（必填）、`aliases`（可选）、`time` | Agent，`id` 由 saveslot 回填 | `time.type`：`none` / `event` / `state`；`aliases` 见下方「别名」 |
+| 表 | `name`、`id`、`kind`（`base` / `derived` / `linked`）、`description`（必填）、`aliases`（可选）、`label`（可选）、`time` | Agent，`id` 由 saveslot 回填 | `time.type`：`none` / `event` / `state`；`aliases` 见下方「别名」，`label` 见「展示名」 |
 | 事件类表 | `time: {type: "event", field: "<字段>"}` | Agent | 指定发生时间字段（`date` 或 `zoned_datetime`），这个字段须必填：每一行都有发生时间 |
 | 状态类表 | `time: {type: "state", granularity: "date" \| "instant"}`、`entity_key`（可选，字段名数组，如 `["category"]`） | Agent | 生效区间由 saveslot 管理，不作为字段出现；`entity_key` 是可选的自然键，列出的字段须必填；键字段不随业务时间变化，键唯一是全时间唯一（见「时间 · 按 `entity_key` 写入」） |
 | 来源键 | 表上的 `external_key`（可选，字段名数组，1–4 个字段，如 `["origin", "external_id"]`） | Agent | 记录在来源系统里的标识，按它写入时有则更新、无则新增（见「按来源键写入」）。只能用在事件类表与无时间表上（否则 `validation_failed`，`external_key_table_kind`）；键字段的类型只能是 `text`、`enum`、`integer`（否则 `external_key_field_type`：别的类型同值要经换算、舍入或时区，不适合当标识）；键字段可选可必填，可选时表里可以有没有来源键的行；唯一范围是表，比较按同值判据。只声明了一个键字段时编译回执给提醒 `single_field_external_key`（多个来源系统写这张表时 ID 可能相撞，键里宜带一个区分来源的字段） |
 | 字段组 | 表上的 `together`（可选，字段名数组的数组，如 `[["start", "end"]]`） | Agent | 同组字段是一个冲突单元（见下方「字段组」）；不能含来源键的键字段 |
-| 字段 | `name`、`id`、`type`、`description`（必填）、`aliases`（可选）、`required`、`min` / `max`、`values`（枚举）、`unit`、`scale` / `rounding`（`quantity`、`decimal` 的精度，可选）、`ref: {table, target: "row" \| "entity"}` | Agent，`id` 由 saveslot 回填 | 类型的取值范围、单位词表、精度的默认值见「字段类型、同值与单位」 |
+| 字段 | `name`、`id`、`type`、`description`（必填）、`aliases`（可选）、`label`（可选；外部只读表的字段没有）、`required`、`min` / `max`、`values`（枚举）、`unit`、`scale` / `rounding`（`quantity`、`decimal` 的精度，可选）、`ref: {table, target: "row" \| "entity"}` | Agent，`id` 由 saveslot 回填 | 类型的取值范围、单位词表、精度的默认值见「字段类型、同值与单位」 |
 | 疑似重复 | `duplicate_keys`（字段名数组的数组，每组是一套判据） | Agent | 只能用在事件类表与无时间表上。软判据：命中生成待处理事项，不拒绝写入（见「写入请求 · 疑似重复」）；首版不做硬唯一约束 |
 | 外部只读表 | `link: {provider, target, refresh?}`（`refresh` 见「外部只读表的改动 · 重新解析」）；`time` 与 `fields` 不写 | Agent 写 `link`；`time` 与 `fields` 由 saveslot 按提供方的解析回填 | `provider` 是部署配置的提供方名字，`target` 对内核不透明（取自通道管理的 `channels.tables`）；字段、类型、单位、精度与时间类型（只能是事件类或无时间类）由提供方给出，见「外部只读表的改动」 |
 | 派生表 | `rule.sql`、`rule.time_dependency`（`none` / `bucketed` / `now`）；每个字段一句 `description`，可选 `type`（只收 `decimal`）、`unit`、`scale` / `rounding` | Agent | SQL 用名字写，saveslot 存为按 ID 绑定的形式（改名不坏规则）；字段类型、单位、精度、依赖、重算范围由 saveslot 推断回填；派生字段的类型是 `text`、`enum`、`ref`、`integer`、`decimal`、`quantity`、`boolean`、`date` 之一，不能是 `zoned_datetime`（聚合出的时刻没有时区部分，取日用 `saveslot_date`）。规则的输出列按名字（不分 ASCII 大小写）一一对到派生字段，表达式须写 `AS <字段名>`。字段上写的 `type` / `unit` / `scale` / `rounding` 只在推不出时补上；推得出时写了就须与推断一致：与推断的单位矛盾（含把带单位的结果写成 `decimal`）报 `unit_inference_failed`，其余报 `rule_sql_rejected` |
@@ -214,13 +217,25 @@
 
 - **类型（首版）**：`text`、`integer`、`decimal`、`boolean`、`enum`、`date`、`zoned_datetime`（时刻 + IANA 时区，"哪一天"可复算）、
   `quantity`（数值 + 单位，存为声明单位下的十进制数）、`ref`（指向同一 slot 的一张表，可以是它自己所在的表；第一版不跨 slot）。各类型的取值范围见「字段类型、同值与单位」。
-- **名字**：slot 名、表名、字段名只用字母、数字与下划线，字母开头，至多 63 个字符；不得以 `_` 开头，字段名不得是 `valid`、`valid_from`、`valid_to`、`row_id`、`entity_id`，slot 名不得是 `slot_id` 的形状（不分 ASCII 大小写；新建与改名都按这条判）。违反时编译报 `validation_failed`（`reserved_name`）。各自作用域内不分 ASCII 大小写唯一（`duplicate_name`）。说明文字与别名不受这个限制。
+- **名字**：slot 名、表名、字段名只用字母、数字与下划线，字母开头，至多 63 个字符；不得以 `_` 开头，字段名不得是 `valid`、`valid_from`、`valid_to`、`row_id`、`entity_id`，slot 名不得是 `slot_id` 的形状（不分 ASCII 大小写；新建与改名都按这条判）。违反时编译报 `validation_failed`（`reserved_name`）。各自作用域内不分 ASCII 大小写唯一（`duplicate_name`）。说明文字、别名与展示名不受这个限制。
 - **别名**（`aliases`，表与字段上可选，基础表、派生表、外部只读表、基础字段、派生字段、外部只读表的字段都可以带；外部只读表字段的别名由提供方给，见下）：用户与 Agent 对这张表、这个字段的其他叫法（口语叫法、旧称、另一种语言的叫法），帮读目录的 Agent 把用户的说法对到名字上。不设 slot 级的别名。
   - 上限：每个对象至多 8 个，每个至多 64 个字符（见「字段类型、同值与单位」）。
   - 内容（编译时检查，结果确定）：落账前做 NFC 规范化；规范化后不得为空，不得含换行（含行分隔符 U+2028、段分隔符 U+2029）与控制字符，首尾不得是空白；同一对象的别名之间不得重复；**不得等于同一作用域里任何仍可解析的名字**——表的别名不得等于本 slot 任一张表的当前名字或仍可按旧名解析的表名（最近 10 个 schema 版本内），字段的别名对照本表各字段（含它自己）的当前名字与仍可解析的旧名。本次草稿要删掉的表名与字段名在这一份草稿里仍算占用：删与起别名分两份草稿做，免得同一份里一个名字换了所指。比较按 NFC 之后逐码点进行，只有 ASCII 字母不分大小写（名字本身不分 ASCII 大小写唯一，SQL 里也不分大小写解析）。否则 Agent 照别名写了那个词，请求按旧名解析到另一张表或另一个字段上，与别名的提示相反。别的对象的别名与它相同是允许的：用户的说法本来就可能有歧义，由说明去区分。违反任一条报 `validation_failed`（`alias_invalid`），`path` 指到那一项，`reason` 指出是哪一条（04-contract-types 第 9 节）。
   - **按不可信文本处理**，规则与说明相同：契约里是不可信文本，渲染进不可信边界；出现边界标记时报 `validation_failed`（`untrusted_marker`）；不出现在工具描述、参数说明与服务器的 `instructions` 里。别名是 schema 作者写的文字，与名称、说明一样不在隐私删除的级联范围内，不要把用户的隐私原话写成别名。
   - **不参与名字解析**：请求里的表名、字段名，受限 SQL 里的标识符，都只认名字（含改名后仍可解析的旧名），写别名的请求照旧报 `unknown_table` / `unknown_field`。名字是标识符、在作用域内唯一，别名是自由文字、允许重复；别名若可解析，改一个别名就可能让同一个请求落到另一个字段上，"只改说明"一类就不再能自动生效。报错时用它来提示：`nearest` 里，别名与请求里那个名字按「相近的键」的折叠 N 相同的对象，其**名字**排在最前；只在本次调用可见的范围内找，返回的是名字，不是别名文字。
   - 改别名的改动码是 `change_aliases`，归入自动生效类别 `description`（见「改动分类与迁移手段」）：只改目录，不建新物理表。
+- **展示名**（`label`，表与字段上可选：基础表、派生表、外部只读表，基础字段、派生字段；外部只读表的字段这一版没有，显示名字）：给人看的表名或字段名，每种语言至多一个，如 `{"zh-CN": "跑步记录", "en": "Runs"}`。网页查看器、Artifact、`slot_describe` 与 CLI 的说明显示它；读的一方找不到时显示 `name`。不设 slot 级的展示名。
+  - **不是名字，也不是别名**：请求里的表名与字段名、受限 SQL 的标识符都只认名字，写展示名的请求照旧报 `unknown_table` / `unknown_field`。它也不参与对词：`lookup`、`catalog` 的提示、`nearest` 都不读它。别名是帮 Agent 找对象的一组说法，允许重复、允许含糊；展示名是挑定的一个。它若参与对词，改一个展示名就会改变对词的结果，「只改展示」就不再是只改展示。用户照着界面上的展示名说话时，要写 schema 的一方把同一个词也放进 `aliases` 才对得上。
+  - **形状**：一个对象，键是语言标签，值是展示名；没有就不写这个键，空对象 `{}` 不合法。标签只收 BCP 47（RFC 5646）里「语言、可选的文字、可选的地区」这一段形式，只查形式，不对照子标签注册表（注册表随版本变，同一个标签今天收、明天拒，编译结果就不确定了）：语言 2–3 个 ASCII 字母，文字 4 个字母，地区 2 个字母或 3 个数字，用 `-` 连接（`zh`、`zh-CN`、`zh-Hant-TW`、`es-419`）；不收变体、扩展（`-u-…`）与私用（`-x-…`）子标签，也不收别的形式。不分大小写，落账前只规范大小写（语言小写、文字首字母大写、地区大写），不做别的规范化；规范之后同一对象里不得有两个相同的标签。每个对象至多 4 种语言。
+  - **值的内容**（编译时检查）：落账前做 NFC 规范化；规范化后不为空，至多 40 个码点，不含换行（含 U+2028、U+2029）与控制字符，首尾不是空白。
+  - **同一作用域里不重复**：同一 slot 的表之间、同一张表的字段之间，对作用域里出现过的每个语言标签 T，按下面的挑法（不退回 `name`）给每个对象挑出 T 下的展示名，挑得出的两两不同（NFC 之后逐码点比，ASCII 字母不分大小写）。按挑法判而不按键判，是为了挡住两个字段上的 `{"zh": "距离"}` 与 `{"zh-CN": "距离"}`：键不同，界面语言为 `zh-CN` 时却显示两个一样的。只按这一版编译后的定义判：同一份草稿删了用某个展示名的表、又加一张用同一个展示名的表，不拒。不承诺列头一定能分开（没有展示名的对象显示 `name`，可能与另一个对象的展示名相同），只保证展示名本身不同。展示名可以等于名字或别名：它不解析。
+  - 违反任何一条报 `validation_failed`（`label_invalid`），`path` 指到那一项（`tables/0/label/zh-CN`，标签按写下的原样，作 JSON pointer 的一段；空对象指到 `label` 本身），`reason` 是按这个次序第一条违反的（04-contract-types 第 9 节）：`count`（带 `max`）、`tag`、`tag_repeat`，再看值的 `length`（带 `max`）、`empty`、`control`、`surrounding_space`；空对象是 `empty`；作用域里重复是 `repeat`，在与前面某个重复的对象上各报一次，指到挑出来的那一项；草稿只列出两者中靠前的那个时报在它上面，免得拒不拒随表的先后而变。值不是字符串、`label` 不是对象，是文档形式的问题（`invalid_argument`，`malformed`）。
+  - **读的一方怎么挑**（所有读的一方相同）：给定界面语言 L，先照上面规范大小写（L 可以带那段形式以外的子标签，第 2 步逐个去掉时就去掉了）：(1) 与 L 完全相同的标签；(2) 没有就从 L 的右边逐个去掉子标签再找（RFC 4647 的 lookup：`zh-Hant-TW` → `zh-Hant` → `zh`）；(3) 都没有就用 `name`。不跨到别的语言：界面是 `en` 而只有 `zh-CN`，显示 `name`。
+  - **按不可信文本处理**，规则同说明与别名：契约里是不可信文本，渲染进不可信边界；出现边界标记报 `untrusted_marker`；不在隐私删除的级联范围内，不要把用户的隐私原话写成展示名。
+  - **谁写**：写草稿的一方，在基础表、派生表与它们的字段上，以及外部只读表本身（「外部只读表的改动」）。新建表或字段时一起写，算在 `add_table` 等改动里，不另列改动。草稿是它列出的每张表的全文：漏写展示名就是去掉它。
+  - 改动码 `change_labels`（加、改、去掉都用它；整个对象换掉，不按语言局部改），与 `change_description`、`change_aliases` 同归自动生效类别 `description`：只改目录，不建物理表，旧写入照收。slot 策略的 `auto_apply` 列了 `description` 的自动生效，没列的要确认。同一目标上排在 `change_aliases` 之后。
+  - **派生表**：只改派生表或派生字段的展示名是 `change_labels`，不是 `change_rule`，不重编规则，规则版本不变。同一份草稿既改规则又改展示名时，`change_rule` 与 `change_labels` 都列出，漏写而去掉的展示名照样在改动里看得到；从未写入的基础表改成派生表（`change_table_kind`）时，表本身的展示名同样列出。派生字段的 ID 按规则输出列的先后给，草稿对调两个输出列、展示名跟着列走时，两个字段都会列出 `change_labels`。派生表因为它读的东西变了而重新编译时，展示名从当前定义继承；规则输出的比较不看它；对规则读的表或字段做 `change_labels`，不算它依赖的定义变了。
+  - 没有展示名的表与字段显示 `name`；不从别名或说明生成。
 - **单位取自固定的单位词表**（见「字段类型、同值与单位 · 单位词表」）：同量纲的单位自动换算；词表外的单位编译时拒绝。
 - **货币也用 `quantity`，但每种货币自成一个量纲、互不换算**（汇率不是固定系数）：写入单位与字段声明的货币不同报 `validation_failed`。
   要换算就把汇率作为基础数据接入、在派生规则里算（见「派生规则」）。
@@ -235,7 +250,7 @@
   - `min` / `max` 按字段的单位与精度解释。同一份草稿换了单位或精度时，新旧约束按新的单位与精度比较：旧界先换算到新单位、按新精度与舍入方式舍入，再与新界比；所以 `5 m` 改成 `5 km` 对 `min` 是收紧，`10 kg` 改成 `10000 g` 对 `max` 不算改动。
   - 现有的值违不违反，也按换算之后判：同一份草稿既换单位或精度、又收紧约束时，旧值先按新单位换算、按新精度与舍入方式舍入，再与新约束比；违反的位置由 `backfill` 补。
 - **改 slot 时区**改变所有 `date` 的自然日语义，归为确定性转换，须确认；具体重建什么见「改动分类」。
-- 目录里取回的完整文档（`catalog` 的完整 schema 一档）已填好 `base_version`（= 当前版本），改完可直接提交；**原样交回是 `no_change`**。它由当前版本的编译后定义生成，不是历次草稿的原文（改已有 slot 的草稿只列它改的表）：边界写成十进制字符串，`quantity` / `decimal` 的精度连同默认值一并写出，slot 有说明时连同说明一起写出，原样交回不会把它去掉。编译后的定义里没有、只能取原文的只有派生规则的文本（编译后的定义按 ID 绑定它）：取最近一份写到这张派生表的草稿里的原文；之后它引用的表或字段改名，文本不改写，仍是旧名字，规则照样按 ID 求值。改已有 slot 时，草稿里列出的派生表若与这份文档给出的一致——规则文本逐字节相同，名字、说明、别名、各字段的名字与说明、规则与字段上回填的键都相同——视为没有列出，不按名字重新解析规则；有一处不同就是改派生表：只改说明与别名的是 `change_description` / `change_aliases`，其余是 `change_rule`，按写下的规则重新编译，规则与字段上回填的键与这份文档相同的按没写处理、由新规则重新推断，不同的照常校验。
+- 目录里取回的完整文档（`catalog` 的完整 schema 一档）已填好 `base_version`（= 当前版本），改完可直接提交；**原样交回是 `no_change`**。它由当前版本的编译后定义生成，不是历次草稿的原文（改已有 slot 的草稿只列它改的表）：边界写成十进制字符串，`quantity` / `decimal` 的精度连同默认值一并写出，slot 有说明时连同说明一起写出，原样交回不会把它去掉。编译后的定义里没有、只能取原文的只有派生规则的文本（编译后的定义按 ID 绑定它）：取最近一份写到这张派生表的草稿里的原文；之后它引用的表或字段改名，文本不改写，仍是旧名字，规则照样按 ID 求值。改已有 slot 时，草稿里列出的派生表若与这份文档给出的一致——规则文本逐字节相同，名字、说明、别名、展示名、各字段的名字、说明与展示名、规则与字段上回填的键都相同——视为没有列出，不按名字重新解析规则；有一处不同就是改派生表：只改说明、别名与展示名的是 `change_description` / `change_aliases` / `change_labels`，其余是 `change_rule`，按写下的规则重新编译，规则与字段上回填的键与这份文档相同的按没写处理、由新规则重新推断，不同的照常校验。
 - **旧名字还认多久**：
   - 写入按请求的 `sv`（显式带的，或按 04-contract §2 兜底取到的）解析名字再映射到字段 ID，任何版本的名字都认——改名后带旧版名字的写入照常接受。那一版还没有的表（之后才新增的）在那一版里没有这个名字：带旧 `sv` 写它报 `unknown_table`，与名字不存在相同。`sv` 是按 slot 的：不带 slot 前缀的表名，在一个 slot 里按现版本的名字有、在另一个 slot 里按请求的 `sv` 那一版的名字有，报 `ambiguous_table`，两边都列为候选。回执与报错里的表名、字段名按请求的 `sv` 那一版给，与回执的 `sv` 一致；回执里的值照写入那一刻生效的版本给（落账的样子：`quantity` 自带单位，小数自带位数），换算与舍入由首次回执的 `unit_converted`、`rounded` 写明，重放也一样（依据见 [`../../process/decisions/reads-across-a-schema-switch.md`](../../process/decisions/reads-across-a-schema-switch.md)「修订」）。
   - 不带 `sv` 的读取：一个名字若是某个字段在**最近 10 个 schema 版本**内用过的旧名、且当前在可见范围内没有别的表或字段叫这个名字，就按旧名解析，并在回执里提示新名。当前名优先。

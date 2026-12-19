@@ -31,7 +31,6 @@ import type {
   SchemaChangeRecord,
   SlotId,
 } from "@fluxvita/saveslot-contract-core";
-import { compiledEventVersion } from "@fluxvita/saveslot-contract-core";
 import { ApplyError, applyEvents, eventsOf, fold, internalDetailOf } from "../apply/index.ts";
 import { filledBySwitch } from "../derive/index.ts";
 import { appendOperation, type EffectSlot, type NewEvent, readTail } from "../log/index.ts";
@@ -51,6 +50,7 @@ import {
 import type { ReadTx, TenantStore } from "../store/ports.ts";
 import { normalizeValue, todayIn } from "../write/index.ts";
 import { readSlots, schemaItemRemoves } from "../write/reads.ts";
+import { compiledEventV } from "./compiled-version.ts";
 import type { OpsContext } from "./context.ts";
 import { randomCrockford } from "./ids.ts";
 import { tightenViolations } from "./schema-checks.ts";
@@ -522,9 +522,9 @@ export async function draftChangeInTx(
   }
   events.push({
     type: "schema.compiled",
-    // 3 when the definition has a linked table or the change re-points one, else 2 when it uses
-    // the slot's description (09 §5.5), else 1 with the bytes it always had.
-    v: compiledEventVersion(result.compiled, decided.changes),
+    // The largest of what the event uses (09 §5.5), 1 with the bytes it always had; 5 (a display
+    // name) only at storage format 8 or later.
+    v: compiledEventV(result.compiled, decided.changes),
     slot: slot.slot,
     blocks: {
       target: {

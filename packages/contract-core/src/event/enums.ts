@@ -381,6 +381,7 @@ export const SCHEMA_CHANGE_CODES = [
   "change_rule",
   "change_description",
   "change_aliases",
+  "change_labels",
 ] as const;
 export type SchemaChangeCode = (typeof SCHEMA_CHANGE_CODES)[number];
 

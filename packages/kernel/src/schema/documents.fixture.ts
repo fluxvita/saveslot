@@ -2,7 +2,7 @@
 // field type and every time type, mirroring apply's hand-written version 1 (../apply/slot.fixture.ts)
 // without its aliases. Fictional names.
 
-import { parseEvent } from "@fluxvita/saveslot-contract-core";
+import { compiledEventVersion, parseEvent } from "@fluxvita/saveslot-contract-core";
 import type { CompileNewSlotInput, CompileResult } from "@fluxvita/saveslot-schema-core/schema";
 import { compileNewSlot } from "./compile.ts";
 
@@ -112,7 +112,8 @@ export function eventIssues(r: CompileResult): readonly string[] {
   if (!r.ok) return [`not compiled: ${JSON.stringify(r.error)}`];
   const header = {
     type: "schema.compiled",
-    v: 1,
+    // As the kernel writes it (ops/schema.ts): the version of what the event uses.
+    v: compiledEventVersion(r.compiled, r.changes),
     seq: 3,
     op: 2,
     at: "2026-11-10T03:00:00.000Z",

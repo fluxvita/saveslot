@@ -415,7 +415,8 @@ export function parseEvent(
       issues,
     );
   }
-  // §5.5: a `schema.compiled` is at v = 3 exactly when it uses a linked table (in its definition,
+  // §5.5: a `schema.compiled` is at v = 5 exactly when it uses a `label` (in its definition, or a
+  // `change_labels`), else at v = 4 exactly when a linked table's field has aliases, else at v = 3 exactly when it uses a linked table (in its definition,
   // or a `change_link_target`), else at v = 2 exactly when it uses the slot's description (in its
   // definition or as a slot-level `change_description`; compiledEventVersion); at v = 1 the keys
   // are those they always were, so an event at a version other than the one it uses is not
@@ -430,21 +431,33 @@ export function parseEvent(
           ...(typeof c["description"] === "string" ? { description: c["description"] } : {}),
           tables: (Array.isArray(c["tables"]) ? c["tables"] : []).map((t) => ({
             kind: isObject(t) && typeof t["kind"] === "string" ? t["kind"] : "",
+            ...(isObject(t) && isObject(t["label"]) ? { label: t["label"] } : {}),
             fields: (isObject(t) && Array.isArray(t["fields"]) ? t["fields"] : []).map((f) => ({
               aliases: isObject(f) && Array.isArray(f["aliases"]) ? f["aliases"] : [],
+              ...(isObject(f) && isObject(f["label"]) ? { label: f["label"] } : {}),
             })),
           })),
         },
         ch as unknown as readonly { target: object; change: string }[],
       );
-      if (v === 4) {
-        check(uses === 4, "header.v", "4 without a linked table's field aliases", issues);
+      const labelled = "a label or a change_labels only at v = 5";
+      if (v === 5) {
+        // A `change_labels` removing the last label leaves a definition of compiler 4 or less (§5.5).
+        check(uses === 5, "header.v", "5 without a label or a change_labels", issues);
+      } else if (v === 4) {
+        check(uses !== 5, "header.v", labelled, issues);
+        if (uses !== 5)
+          check(uses === 4, "header.v", "4 without a linked table's field aliases", issues);
         check(c["compiler"] === 4, "header.v", "4 with a definition not of compiler 4", issues);
       } else if (v === 3) {
         check(
           uses === 3,
           "header.v",
-          uses === 4 ? "a linked table's field aliases only at v = 4" : "3 without a linked table",
+          uses === 5
+            ? labelled
+            : uses === 4
+              ? "a linked table's field aliases only at v = 4"
+              : "3 without a linked table",
           issues,
         );
         // A re-pointing goes with a definition that has a linked table: v = 3 is compiler 3 (§5.5).
@@ -453,22 +466,26 @@ export function parseEvent(
         check(
           uses === 2,
           "header.v",
-          uses === 4
-            ? "a linked table's field aliases only at v = 4"
-            : uses === 3
-              ? "a linked table only at v = 3"
-              : "2 without the slot's description",
+          uses === 5
+            ? labelled
+            : uses === 4
+              ? "a linked table's field aliases only at v = 4"
+              : uses === 3
+                ? "a linked table only at v = 3"
+                : "2 without the slot's description",
           issues,
         );
       else
         check(
           uses === 1,
           "header.v",
-          uses === 4
-            ? "a linked table's field aliases only at v = 4"
-            : uses === 3
-              ? "a linked table only at v = 3"
-              : "the slot's description only at v = 2",
+          uses === 5
+            ? labelled
+            : uses === 4
+              ? "a linked table's field aliases only at v = 4"
+              : uses === 3
+                ? "a linked table only at v = 3"
+                : "the slot's description only at v = 2",
           issues,
         );
     }

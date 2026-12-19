@@ -460,7 +460,7 @@ interface CatalogList extends CommonResult, PageResult {
     };
     /** aliases：表的别名，没有时不给。别名不参与名字解析（04-contract 第 10 节 catalog）。 */
     /** profile：只在 include_profiles 时给，与 CatalogTables 的 profile 相同；外部只读表、读时计算的派生表没有。 */
-    tables: Array<{ table: TableName; kind: "base" | "derived" | "linked"; description: UntrustedText; aliases?: UntrustedText[]; profile?: CatalogTables["tables"][number]["profile"] }>;
+    tables: Array<{ table: TableName; kind: "base" | "derived" | "linked"; description: UntrustedText; aliases?: UntrustedText[]; label?: Record<string, UntrustedText>; profile?: CatalogTables["tables"][number]["profile"] }>;
   }>;
   /** 本页有几个 slot 没给 hints：提示的总长到了上限，或它还有表留给之后的调用去算；都给了时不给。 */
   hints_omitted?: number;
@@ -481,6 +481,7 @@ interface CatalogTables extends CommonResult {
     kind: "base" | "derived" | "linked";
     description: UntrustedText;
     aliases?: UntrustedText[];                   // 表的别名，至多 8 个；不参与名字解析
+    label?: Record<string, UntrustedText>;       // 按语言标签给的展示名（07「展示名」），没有时不给；只给人看：不参与名字解析与对词
     link?: { provider: string; facts?: { rows?: number; earliest?: Instant; latest?: Instant } | { unavailable: true } };   // 外部只读表：它的行由哪个提供方给（不给 target），以及提供方说的概况：这次 catalog 批量问一次（提示，不是数据；现在给不了时 unavailable）
     /** 派生表不给：三种取值都不适用于派生表。 */
     time?: { type: "none" } | { type: "event"; field: FieldName } | { type: "state"; granularity: "date" | "instant" };
@@ -491,6 +492,7 @@ interface CatalogTables extends CommonResult {
     fields: Array<{
       name: FieldName; type: FieldType; description: UntrustedText;
       aliases?: UntrustedText[];                 // 字段的别名，至多 8 个；不参与名字解析
+      label?: Record<string, UntrustedText>;     // 字段的展示名，同表的；外部只读表的字段没有
       required?: true; unit?: string; min?: string; max?: string; values?: string[];
       ref?: { table: TableName; target: "row" | "entity" };
       /** decimal、quantity 字段：小数位数与舍入方式（schema 没声明时是编译器回填的默认值）。写入时超出的位数按它舍入（提醒 rounded）。 */
@@ -2045,8 +2047,8 @@ type SchemaChangeCode =
   | "declare_extends"               // 声明符合某份官方 schema（类别 metadata）  @later
   // 派生表
   | "change_rule"
-  // 说明（slot、表、字段、派生字段）与别名（表、字段、派生字段）
-  | "change_description" | "change_aliases"
+  // 说明（slot、表、字段、派生字段），别名与展示名（表、字段、派生字段）
+  | "change_description" | "change_aliases" | "change_labels"
   // @later：草稿里出现时整份报 not_in_this_version，不会出现在第一版的结果里
   | "reextract";
 
@@ -2078,7 +2080,7 @@ interface SchemaImpact {
 | `add_derived_table` | `create` | `add_derived_table` |
 | `drop_table` | `metadata` | — |
 | `rename_table`、`rename_field` | `metadata` | `rename_unused`（最近 30 天没有提交者以外的连接实例用过它时） |
-| `change_description`（slot、表、字段的说明）、`change_aliases` | `metadata` | `description` |
+| `change_description`（slot、表、字段的说明）、`change_aliases`、`change_labels` | `metadata` | `description` |
 | `change_duplicate_keys` | `metadata` | `duplicate_keys` |
 | `change_together` | `metadata` | — |
 | `change_time_field` | `metadata` | 从未被写入的表上：`restructure_unused`；否则 — |
@@ -2639,7 +2641,8 @@ interface ValidationDetail {
   referenced_by?: string[];      // still_referenced：依赖方。草稿里列出了它时是它在文档里的位置（同 path 的写法）；没列出时是名字（表.字段，派生表给表名）
   reason?: "not_required"        // 只用于 key_not_applicable 落在事件类表的 time.field 上：它指的字段不是必填
     | "count" | "length" | "empty" | "control"
-    | "surrounding_space" | "repeat" | "name";   // 只用于 alias_invalid：违反的是哪一条。count 超过 8 个、length 超过 64 个字符（两者都带 max）、empty 规范化后为空、control 含换行（含 U+2028、U+2029）或控制字符、surrounding_space 首尾是空白、repeat 与同一对象里排在前面的别名重复、name 与同一作用域里仍可解析的名字相同；一项同时违反几条时按这个顺序取第一条
+    | "surrounding_space" | "repeat" | "name"    // alias_invalid：违反的是哪一条。count 超过 8 个、length 超过 64 个字符（两者都带 max）、empty 规范化后为空、control 含换行（含 U+2028、U+2029）或控制字符、surrounding_space 首尾是空白、repeat 与同一对象里排在前面的别名重复、name 与同一作用域里仍可解析的名字相同；一项同时违反几条时按这个顺序取第一条
+    | "tag" | "tag_repeat";        // 也用于 label_invalid（07「展示名」），按这个顺序取第一条：count 超过 4 种语言（带 max）、tag 不合形式、tag_repeat 规范大小写后标签重复，再看值的 length 超过 40 个码点（带 max）、empty（也指没有一项的空对象）、control、surrounding_space；repeat：在作用域里按读者语言挑出来与另一个相同
   /** rule_sql_rejected、nondeterministic_function、unit_inference_failed、migrate_failed、rule_eval_failed：细分原因，与 sql_rejected 的 reason 同一套取值。 */
   sql_reason?: "syntax" | "not_select" | "function" | "node" | "system_time" | "unknown_name" | "type" | "limit" | "runtime"
     | "timeout";                   // 只用于 Artifact 的 query_failed：试跑时这条查询超时
@@ -2685,6 +2688,7 @@ type ValidationDetailCode =
   | "external_key_existing_field"   // 写入过的表上加来源键，键字段不是同一份草稿新增的字段
   | "external_key_in_together"      // 来源键字段出现在 together 里
   | "rule_eval_failed"              // 写入触发的派生刷新求值出错（如 64 位整数溢出）：整个写入被拒，不产生事件
+  | "label_invalid"                 // 展示名不合 07「展示名」的规则；reason 指出是哪一条
   | "alias_invalid"                 // 别名超过 8 个或 64 个字符、规范化后为空、含换行或控制字符、首尾是空白、同一对象内重复、与同一作用域里仍可解析的名字相同；reason 指出是哪一条
   | "unknown_reference"             // 文档里按名字指向的字段或表不存在（time.field、entity_key、external_key、together、duplicate_keys、ref.table）
   | "key_not_applicable"            // 键或它的取值用在不适用的类型或表上（如 min 写在 text 字段上、entity_key 写在非状态类表上、ref.target 与目标表的时间类型不符）

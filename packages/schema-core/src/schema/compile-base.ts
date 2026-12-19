@@ -18,7 +18,7 @@ import type {
   FieldId,
   TableId,
 } from "@fluxvita/saveslot-contract-core";
-import { isObject, notYet, readDocument, unsupportedKey } from "./document.ts";
+import { isObject, notYet, readDocument, unsupportedKey, withLabel } from "./document.ts";
 import type {
   CompileError,
   DocAnyTable,
@@ -68,6 +68,7 @@ export function compileField(f: DocField, id: string, doc: DocSlot, ids: Ids): C
     description: f.description,
   };
   if (f.aliases !== undefined && f.aliases.length > 0) out["aliases"] = [...f.aliases];
+  Object.assign(out, withLabel(f.label));
   // `required` is present only when true (09 §7).
   if (f.required) out["required"] = true;
   if (f.min !== undefined) out["min"] = f.min;
@@ -102,6 +103,7 @@ export function compileTable(t: DocTable, doc: DocSlot, ids: Ids, sv = 1): Compi
     kind: "base",
     description: t.description,
     ...(t.aliases !== undefined && t.aliases.length > 0 ? { aliases: [...t.aliases] } : {}),
+    ...withLabel(t.label),
     time: t.time.type === "event" ? { type: "event", field: ref(t.time.field) } : t.time,
     // A new physical table: `since` is this version and left out (09 §7 physical).
     physical: { table: `t_${id}_v${sv}` },
@@ -162,6 +164,7 @@ export function compileLinkedTable(
     kind: "linked",
     description: t.description as string,
     ...(t.aliases !== undefined && t.aliases.length > 0 ? { aliases: [...t.aliases] } : {}),
+    ...withLabel(t.label),
     link: {
       provider: t.link.provider,
       target: t.link.target,

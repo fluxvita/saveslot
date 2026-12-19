@@ -206,6 +206,8 @@ export interface CatalogList extends CommonResult, PageResult {
       kind: TableKind;
       description: UntrustedText;
       aliases?: UntrustedText[];
+      /** Its display name by language, when it has one (07 «Display names»); for people only. */
+      label?: Record<string, UntrustedText>;
       /** With `include_profiles`: as `CatalogTable.profile`, and absent where that is. */
       profile?: CatalogTable["profile"];
     }>;
@@ -229,6 +231,11 @@ export interface CatalogField {
   description: UntrustedText;
   /** At most 8; not used for name resolution. */
   aliases?: UntrustedText[];
+  /**
+   * Its display name by language, when it has one (07 «Display names»): for people only, not used
+   * for name resolution nor for matching words.
+   */
+  label?: Record<string, UntrustedText>;
   required?: true;
   unit?: string;
   min?: string;
@@ -254,6 +261,11 @@ export interface CatalogTable {
   description: UntrustedText;
   /** At most 8; not used for name resolution. */
   aliases?: UntrustedText[];
+  /**
+   * Its display name by language, when it has one (07 «Display names»): for people only, not used
+   * for name resolution nor for matching words.
+   */
+  label?: Record<string, UntrustedText>;
   /**
    * A linked table: the provider its rows are read from (not its target), and what the provider
    * tells of its rows: hints asked once for this catalog, the earliest and latest business time as
