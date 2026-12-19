@@ -631,7 +631,9 @@ describe("slot definition and slot change (06 §4.3)", () => {
     expect(r.out).toContain(`${TEXTS.changeLoses} · ${TEXTS.changeAsNeverWritten}`);
     expect(r.out).toContain(TEXTS.changeLosesNothing);
     expect(r.out).toContain(`${TEXTS.derivedChange} ledger.monthly 4 rows`);
-    expect(r.out).toContain(`${TEXTS.supersededDraft} d_8VEZWJ3J7BMKMXTV`);
+    expect(r.out).toContain(
+      "superseded the unconfirmed draft d_8VEZWJ3J7BMKMXTV; its item is closed",
+    );
     expect(r.out).toContain("pi_8VEZWJ3J7BMKMXTV (version iv_4NQDMY7N9WMTHYFT.11.0)");
     expect(r.out).toMatch(
       /ar_8VEZWJ3J7BMKMXTV \(<untrusted-data-([0-9a-f]+)>Spending<\/untrusted-data-\1>\)/,
