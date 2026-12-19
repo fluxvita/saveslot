@@ -44,9 +44,11 @@ const NOT_CHECKED = [
 ];
 
 /**
- * Lines still writing the name in lowercase, per file: debt that may only go down. The Chinese
- * edition of the specification is changed by its editors in a pull request of its own; lower or
- * remove an entry when it is done. `skill_read`'s title (the MCP texts and the English
+ * Lines still writing the name in lowercase, per file: debt that may only go down. A file with
+ * more such lines than its count fails; one with fewer is reported, not failed, so that pull
+ * requests changing these files do not all have to edit this list, and the counts are lowered in
+ * a change of their own. The Chinese edition of the specification is changed by its editors in a
+ * pull request of its own; lower or remove an entry when it is done. `skill_read`'s title (the MCP texts and the English
  * specification) follows the English column of that edition's tool table, which a test compares
  * it with: it changes with it.
  */
@@ -295,9 +297,14 @@ export function lowercaseLines(text: string, kind: Kind, file = "x.ts"): number[
 export interface Result {
   /** "path:line" of each line that fails. */
   hits: string[];
-  /** Files whose debt went down: their entry in product-name-debt.json is to be lowered. */
+  /** Files whose debt went down: their entry in product-name-debt.json can be lowered (not a failure). */
   paidDown: string[];
   files: number;
+}
+
+/** The exit code of the check: it fails only on lines over a file's count, never on a count left higher. */
+export function exitCode(result: Pick<Result, "hits">): 0 | 1 {
+  return result.hits.length > 0 ? 1 : 0;
 }
 
 /** The check over the tracked files of the repository at `root`. */
@@ -329,12 +336,12 @@ export function checkProductName(
 if (import.meta.main) {
   const { hits, paidDown, files } = checkProductName(process.cwd());
   for (const h of hits) console.error(`${h}: the product's name in lowercase`);
-  for (const p of paidDown) console.error(`scripts/product-name-debt.json: lower ${p}`);
+  for (const p of paidDown) console.log(`scripts/product-name-debt.json can be lowered: ${p}`);
   if (hits.length > 0) {
     console.error(
       `\n${hits.length} line(s) write the product's name in lowercase where people read it. Write SaveSlot there; keep saveslot only for what is typed (the command, a package, a path, an identifier), and put a command in a code span in Markdown. See CONTRIBUTING.md, "Writing the product's name".`,
     );
   }
-  if (hits.length > 0 || paidDown.length > 0) process.exit(1);
+  if (exitCode({ hits }) !== 0) process.exit(1);
   console.log(`Product name OK: ${files} files write SaveSlot where people read it.`);
 }

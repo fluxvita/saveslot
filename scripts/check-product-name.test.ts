@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   checkProductName,
+  DEBT,
+  exitCode,
   kindOf,
   lowercaseLines,
   productNameOffsets,
@@ -129,8 +131,17 @@ describe("product name", () => {
     expect(kindOf("packages/cli/CHANGELOG.md")).toBeUndefined();
   });
 
-  it("passes on the repository; its debt neither grows nor is left higher than it is", () => {
+  it("passes on the repository: no file has more lowercase lines than its count", () => {
     const root = join(import.meta.dirname, "..");
-    expect(checkProductName(root)).toMatchObject({ hits: [], paidDown: [] });
+    expect(checkProductName(root).hits).toEqual([]);
+  });
+
+  it("reports a count left higher than a file's lines without failing", () => {
+    const root = join(import.meta.dirname, "..");
+    const result = checkProductName(root, { ...DEBT, "README.md": 3 });
+    expect(result.hits).toEqual([]);
+    expect(result.paidDown).toContain("README.md: 3 → 0");
+    expect(exitCode(result)).toBe(0);
+    expect(exitCode({ hits: ["README.md:1"] })).toBe(1);
   });
 });
