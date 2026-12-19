@@ -604,6 +604,33 @@ describe("slot definition and slot change (06 §4.3)", () => {
     expect(again.err).toBe(`${TEXTS.usageError(TEXTS.outputExists)}\n`);
   });
 
+  it("slot definition: its notices on stderr, the document alone on stdout; with -o, after the file's line", async () => {
+    answer = (_, res) =>
+      json(res, 200, {
+        level: "schema",
+        slot: "ledger",
+        sv: 1,
+        document: DOC,
+        policy: {},
+        notices: [
+          {
+            code: "pending_items",
+            slot: "ledger",
+            count: 2,
+            oldest_opened_at: "2026-12-01T09:00:00Z",
+          },
+        ],
+      });
+    const r = await cli(["slot", "definition", "ledger"]);
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out.replace(/<\/?untrusted-data-[0-9a-f]+>/g, ""))).toEqual(DOC);
+    expect(r.err).toContain("saveslot pending list --slot");
+    const file = join(root, "ledger-notices.json");
+    const w = await cli(["slot", "definition", "ledger", "-o", file]);
+    expect(w.out).toContain("saveslot pending list --slot");
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(DOC);
+  });
+
   it("slot change <file>: the document submitted as it is; each change and whether it waits", async () => {
     answer = (_, res) =>
       json(res, 200, {
