@@ -76,6 +76,7 @@ import {
   time,
   untrusted,
 } from "./text.ts";
+import { WITHHELD_WHY } from "./tools.ts";
 
 type R = Readonly<Record<string, unknown>>;
 
@@ -4562,6 +4563,15 @@ function errorLines(error: R, now: Date): Line[] {
     t`Refused: ${codeIn(c, CODES)}${error["reason"] !== undefined ? t` (${codeIn(error["reason"], REASONS)})` : []}${error["param"] !== undefined ? t` · parameter ${untrusted(String(error["param"]))}` : []}`,
   ];
   if (error["message"] !== undefined) lines.push(t`Message: ${stored(String(error["message"]))}`);
+  // Why the tool does not take the parameter (05 §2): the tool's own words, as it says them.
+  const withheld = str(error["withheld"]);
+  if (withheld !== undefined) {
+    lines.push(
+      WITHHELD_WHY.has(withheld)
+        ? t`Not taken here: ${ownWords(withheld, WITHHELD_WHY)}.`
+        : t`Not taken here: ${stored(withheld)}`,
+    );
+  }
   // A refused key of an evidence segment (05 §7): the keys that kind takes here, or the form of a
   // stated_at, from the tools' own list (not from the error).
   const kind = str(error["segment_kind"]);
