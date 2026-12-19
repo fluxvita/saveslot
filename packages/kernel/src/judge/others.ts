@@ -12,15 +12,9 @@
 //
 // A schema switch's constant (`schemaConst`) is no principal's contribution: never listed (§2.1).
 
-import type { FieldId, OpNumber } from "@fluxvita/saveslot-contract-core";
-import {
-  bounds,
-  canonical,
-  type Interval,
-  type IntervalSet,
-  WHOLE,
-  within,
-} from "../time/index.ts";
+import type { OpNumber } from "@fluxvita/saveslot-contract-core";
+import { type IntervalSet, WHOLE } from "../time/index.ts";
+import { endSources } from "./ends.ts";
 import { awaitingImpact, type ImpactEntry, uniq } from "./items.ts";
 import type { ItemRef, JudgeInput, Judgement, OpRecord } from "./model.ts";
 import { effective, type Item, type Limit, type RowState, refKey, refOf } from "./state.ts";
@@ -36,80 +30,6 @@ export function removalOwnDepsOnlyForTests(on: boolean): void {
 }
 /** Whether entries are written as releases before 0.5.1 wrote them (tests only). */
 export const removalOwnDepsOnlyNow = (): boolean => removalOwnDepsOnly;
-
-/**
- * Where the ends of a removal entry's stretch come from (09 §5.8), the same rule on the write side
- * and in a deletion's compatibility with earlier logs (§3.5). At each end that is not open: the
- * item giving the stretch just inside, where the point is an end of its own interval; then, by
- * what lies on the piece just beyond (`outer`), the first that holds: outside `range` (edge: the
- * range's items with the point as an end); no item of the writer's operation covers it (the
- * writer's own end: nothing more); still the same gap an earlier release wrote piece by piece (a
- * piece boundary: every item seen with the point as an end); otherwise the writer's item goes on
- * underneath and is hidden there (cut: the items applied after the writer's operation, on the
- * entry's field or on existence, with the point as an end). Never by `givers`: another field's
- * item or an earlier one says nothing about where this field's stretch ends.
- */
-export function endSources(
-  state: RowState,
-  at: Limit,
-  e: {
-    readonly field: FieldId;
-    readonly valid: Interval;
-    readonly op: OpNumber;
-    readonly gap: boolean;
-  },
-  /** The range the entry is taken away within and its items (a revoke's); null: none (an undo). */
-  range: { readonly area: IntervalSet; readonly items: readonly ItemRef[] } | null,
-): ItemRef[] {
-  const out: ItemRef[] = [];
-  const seen = state.items.filter((x) => state.sees(x, at));
-  const base = seen.filter(
-    (x) =>
-      x.op === e.op &&
-      x.status === "applied" &&
-      (e.gap ? x.content.kind === "revoke" : x.target === e.field),
-  );
-  const rk = range === null ? null : new Set(range.items.map(refKey));
-  const edge = rk === null ? [] : state.items.filter((x) => rk.has(refKey(refOf(x))));
-  const area = range === null ? [] : canonical(range.area);
-  for (const side of ["from", "to"] as const) {
-    const p = e.valid[side];
-    if (p === null) continue;
-    const segs = state.pieces([[{ from: p, to: null }]]);
-    const i = segs.findIndex((s) => s.from === p);
-    const outer = side === "from" ? segs[i - 1] : segs[i];
-    const inner = side === "from" ? segs[i] : segs[i - 1];
-    if (outer === undefined || inner === undefined) continue;
-    // The item giving the stretch just inside the end, where the end is its own.
-    const inside = state.fieldState(e.field, inner, at);
-    if (inside.kind !== "none" && inside.by.op === e.op && bounds(inside.by.valid, p))
-      out.push(refOf(inside.by));
-    if (rk !== null && !within(outer, area)) {
-      out.push(...edge.filter((x) => bounds(x.valid, p)).map(refOf));
-      continue;
-    }
-    if (!base.some((x) => within(outer, x.valid))) continue;
-    if (e.gap) {
-      const s = state.fieldState(e.field, outer, at);
-      if (s.kind === "hole" && s.by.op === e.op) {
-        out.push(...seen.filter((x) => bounds(x.valid, p)).map(refOf));
-        continue;
-      }
-    }
-    out.push(
-      ...seen
-        .filter(
-          (x) =>
-            x.status === "applied" &&
-            x.op > e.op &&
-            (x.target === e.field || x.target === "existence") &&
-            bounds(x.valid, p),
-        )
-        .map(refOf),
-    );
-  }
-  return out;
-}
 
 function withEnds(
   state: RowState,
