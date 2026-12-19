@@ -471,15 +471,22 @@ async function imported(file: string): Promise<{ store: TenantStore; anchor: Anc
     manifest: s.manifest,
     now: NOW as never,
   });
+  const importId = newImportId();
   await runImport({
     target: target.store,
     anchor,
     tenant: TARGET as never,
-    importId: newImportId(),
+    importId,
     staging: staging.store,
     importSeq: ev.seq as never,
     importedUpto: ev.importedUpto as never,
-    swap: async () => staging.store,
+    // The staging storage takes the target's place. A host then discards the storage it replaced,
+    // sealed for the import where the storage seals (PostgreSQL); this test empties and reuses
+    // it for the next sample, so its seal is lifted here, as discarding it would.
+    swap: async () => {
+      await target.store.unseal?.(importId);
+      return staging.store;
+    },
   });
   return { store: staging.store, anchor };
 }
