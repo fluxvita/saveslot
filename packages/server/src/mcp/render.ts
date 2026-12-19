@@ -23,6 +23,7 @@ import {
   GRANULARITIES as CONTRACT_GRANULARITIES,
   ITEM_TYPES as CONTRACT_ITEM_TYPES,
   SCOPES as CONTRACT_SCOPES,
+  commonValuesText,
   DELETION_ORIGINS,
   ERROR_REASONS,
   type ErrorCode,
@@ -1130,15 +1131,15 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | JsonResult {
 const ROWS_ABOUT: ReadonlySet<string> = new Set(["<10", "10+", "100+", "1k+", "10k+", "100k+"]);
 
 /**
- * A slot's hints on a line of their own (05 §6 `slot_list`): `common: …` (the values joined, the
- * whole string inside the boundary), `latest: <date>`, `about 1k+ rows`; the ones there are none of
+ * A slot's hints on a line of their own (05 §6 `slot_list`): `common: …` (the values joined, one
+ * holding a comma or a quote quoted, the whole string inside the boundary), `latest: <date>`, `about 1k+ rows`; the ones there are none of
  * left out. Empty when the slot has no hints.
  */
 function hintsOf(x: unknown): Part[] {
   if (!isObj(x)) return [];
   const parts: Part[][] = [];
   const common = arr(x["common"]).map((v) => String(v));
-  if (common.length > 0) parts.push(t`common: ${untrusted(common.join(", "))}`);
+  if (common.length > 0) parts.push(t`common: ${untrusted(commonValuesText(common))}`);
   if (typeof x["latest"] === "string") parts.push(t`latest: ${time(x["latest"])}`);
   if (typeof x["rows_about"] === "string")
     parts.push(t`about ${ownWords(x["rows_about"], ROWS_ABOUT)} rows`);
