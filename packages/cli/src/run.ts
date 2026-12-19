@@ -16,6 +16,8 @@ import { homedir, hostname, constants as osConstants } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
+  type ActivityFeedResult,
+  type ActivityPosition,
   ALL_TOOLS,
   type ArtifactPatchOp,
   type ArtifactSpec,
@@ -87,6 +89,7 @@ import {
 } from "./finish.ts";
 import { applyRemove, hostFilePath, isWritableHost, lineDiff, planRemove } from "./host-file.ts";
 import { isOfficialId, officialSkillFiles, SkillAnswerBad } from "./official-skill.ts";
+import { activityLine, activityList, activityTables, positionWord } from "./render/activity.ts";
 import { logVerified, readsList, verifyFound } from "./render/admin.ts";
 import { channelsText } from "./render/channels.ts";
 import {
@@ -173,6 +176,11 @@ const OWN_OPTIONS = {
   "evidence-json": { type: "string" },
   yes: { type: "boolean" },
   slot: { type: "string" },
+  after: { type: "string" },
+  before: { type: "string" },
+  follow: { type: "boolean" },
+  "exclude-self": { type: "boolean" },
+  "include-principals": { type: "boolean" },
   kind: { type: "string" },
   from: { type: "string" },
   to: { type: "string" },
@@ -375,6 +383,102 @@ interface Command {
   /** A line to add to an error this command knows the cause of, from its own options. */
   readonly hint?: (e: ContractCallError, o: Options) => Static | undefined;
 }
+/** A position as the options take it (06 §4.7): `<seq>:<restore_count>`, or for `--after` `end`. */
+function positionArg(v: string, end: boolean): ActivityPosition | "end" {
+  if (end && v === "end") return v;
+  const m = /^(0|[1-9][0-9]{0,15}):(0|[1-9][0-9]{0,8})$/.exec(v);
+  if (m === null || !Number.isSafeInteger(Number(m[1])))
+    throw new UsageError(TEXTS.activityPosition);
+  return { seq: Number(m[1]) as never, restore_count: Number(m[2]) };
+}
+
+/** How long `--follow` asks each long poll to wait (06 §4.7). */
+const FOLLOW_WAIT_MS = 25_000;
+
+/**
+ * `saveslot activity list` (06 §4.7): a page of the feed; with `--follow`, reading on forward with
+ * long polls, a line per entry as it comes (with `--json` one NDJSON line, with its position), until
+ * stopped. A position a restore or an import invalidated ends it, with exit code 3 and both restore
+ * counts on stderr; an error that can be retried is waited out and read on from the same position.
+ */
+async function activityListCommand(
+  o: Options,
+  client: () => Promise<Client>,
+  io: CliIO,
+  env: Env,
+): Promise<Output> {
+  if (o.args.length > 0) throw new UsageError(TEXTS.activityListArgs);
+  const orders = ownList(o, "order");
+  if (orders.length > 1 || (orders[0] !== undefined && orders[0] !== "asc" && orders[0] !== "desc"))
+    throw new UsageError(TEXTS.activityOrder);
+  const order = orders[0] as "asc" | "desc" | undefined;
+  const after = ownString(o, "after");
+  const before = ownString(o, "before");
+  const slot = ownString(o, "slot");
+  const follow = ownFlag(o, "follow");
+  if (follow && (before !== undefined || order === "desc"))
+    throw new UsageError(TEXTS.activityFollowBefore);
+  const base = {
+    ...(slot !== undefined ? { slot } : {}),
+    ...(ownFlag(o, "exclude-self") ? { exclude_actor: "self" as const } : {}),
+    ...(ownFlag(o, "include-principals") ? { include_principals: true } : {}),
+    ...(o.limit !== undefined ? { limit: o.limit } : {}),
+  };
+  const c = await client();
+  if (!follow) {
+    const r = await c.activity({
+      ...base,
+      ...(order !== undefined ? { order } : {}),
+      ...(after !== undefined ? { after: positionArg(after, true) } : {}),
+      ...(before !== undefined ? { before: positionArg(before, false) as ActivityPosition } : {}),
+    });
+    // The feed reads forward by default (04-contract-types `ActivityFeedParams.order`).
+    return { json: r, lines: activityList(r, order ?? "asc") };
+  }
+  // Forward from the position given, or from the end: what comes from now on.
+  let position: ActivityPosition | "end" = after !== undefined ? positionArg(after, true) : "end";
+  const say = (line: string) => io.out(`${line}\n`);
+  const boundary = boundaryFor(io.stdoutIsTTY, o.tags, env);
+  for (;;) {
+    let r: ActivityFeedResult;
+    try {
+      r = await c.activity({ ...base, order: "asc", after: position, wait_ms: FOLLOW_WAIT_MS });
+    } catch (e) {
+      if (!(e instanceof ContractCallError)) throw e;
+      const current = e.body["current"] as { seq?: unknown; restore_count?: unknown } | undefined;
+      if (e.code === "handle_expired" && e.body["reason"] === "restored" && position !== "end") {
+        const now = Number(current?.restore_count);
+        const at = positionWord({ seq: Number(current?.seq ?? 0) as never, restore_count: now });
+        io.err(`${TEXTS.activityRestored(position.restore_count, now, at)}\n`);
+        return { json: undefined, lines: [], raw: true, exit: 3 };
+      }
+      const retry =
+        (e.code === "unavailable" && e.retryAfterMs !== undefined) ||
+        (e.code === "rate_limited" &&
+          (e.body["reason"] === "busy" || e.body["reason"] === "quota"));
+      if (!retry) throw e;
+      await new Promise((done) => setTimeout(done, e.retryAfterMs ?? 1_000));
+      continue;
+    }
+    for (const entry of r.entries) {
+      const at = { seq: entry.seq, restore_count: r.restore_count };
+      await say(
+        o.json ? jsonText({ ...entry, position: at }) : render([activityLine(entry)], boundary),
+      );
+    }
+    const moved =
+      position === "end" ||
+      r.next_position.seq !== position.seq ||
+      r.next_position.restore_count !== position.restore_count;
+    // A page that moved the position on without an entry (an operation this credential does not
+    // see, or the first page from the end): its position alone, so a script that stores the last
+    // one reads on from there.
+    if (o.json && r.entries.length === 0 && moved)
+      await say(jsonText({ position: r.next_position }));
+    position = r.next_position;
+  }
+}
+
 const command = (
   options: readonly string[],
   run: Command["run"],
@@ -2639,6 +2743,26 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
     }),
   ],
   [
+    "activity list",
+    command(
+      ["slot", "after", "before", "order", "exclude-self", "include-principals", "follow"],
+      activityListCommand,
+    ),
+  ],
+  [
+    "activity tables",
+    command(["after"], async (o, client) => {
+      const [slot, ...extra] = o.args;
+      if (slot === undefined || extra.length > 0) throw new UsageError(TEXTS.activityTablesArgs);
+      const after = ownString(o, "after");
+      const r = await (await client()).activityTables({
+        slot,
+        ...(after !== undefined ? { after: positionArg(after, false) as ActivityPosition } : {}),
+      });
+      return { json: r, lines: activityTables(r) };
+    }),
+  ],
+  [
     "connection list",
     userOnly(
       command([], async (o, client) => {
@@ -3157,6 +3281,9 @@ export const NO_TOOL: ReadonlySet<string> = new Set([
   "slot templates",
   "deletion cancel",
   "deletion status",
+  // Its MCP tool comes later (06 §4).
+  "activity list",
+  "activity tables",
   "snippet",
   "skill",
   "skill install",

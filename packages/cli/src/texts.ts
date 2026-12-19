@@ -119,6 +119,9 @@ export const TEXTS = {
       "  history show <table> <row or entity> | --key field=value … [--sources]",
       "  history as-of <table> [<row or entity> | --key field=value …] <#seq, moment, read:rd_… or task:…> [--valid-at t]",
       "  history changes <table> [<row or entity> | --key field=value …] --since <#seq, moment or my_last_read> [--until <#seq or moment>]",
+      "  activity list [--slot s] [--after <seq>:<rc>|end] [--before <seq>:<rc>] [--order asc|desc] [--exclude-self] [--include-principals] [--follow]",
+      "        the operations after a position: who, when, which tables; --follow reads on as they come",
+      "  activity tables <slot> [--after <seq>:<rc>]   which of a slot's tables changed after a position",
       "  source find [<words>] [--slot s] [--kind k] [--from t] [--to t]",
       "  source get <s_…>",
       "  pending [list] [--slot s] [--type t] [--status open|resolved|superseded|all]",
@@ -746,6 +749,28 @@ export const TEXTS = {
   keyBad: s("--key takes field=value"),
   asOfBoth: s("give one of --as-of and --as-of-read"),
   asOfOnly: s("--valid-at and --detail are for --as-of / --as-of-read"),
+  activityListArgs: s(
+    "saveslot activity list takes no positional argument: --slot <name> narrows it to a slot",
+  ),
+  activityTablesArgs: s("give the slot: saveslot activity tables <slot> [--after <seq>:<rc>]"),
+  activityPosition: s(
+    "a position is <seq>:<restore count>, such as 120:0 (--after also takes end): the position a previous answer ends with",
+  ),
+  activityOrder: s("--order takes asc or desc"),
+  activityFollowBefore: s("--follow reads on forward: it takes no --before and no --order desc"),
+  activityRestored: (from: number, to: number, at: string): Static =>
+    s(
+      `the position is of restore count ${from}, and the data is now at restore count ${to} (restored or imported): rebuild what you keep with saveslot activity tables, then read on with --after ${at}`,
+    ),
+  activityNoSlot: s("(no slot)"),
+  activityNoTables: s("(no table)"),
+  activityItems: s("items"),
+  activityNone: s("nothing after this position"),
+  activityReadOn: s("read on with"),
+  activityMore: s("more: read on from that position"),
+  activityNoChange: s("no table changed after this position"),
+  activityEndSeen: s("end seen:"),
+  lastActivity: s("last activity"),
   changesArgs: s(
     "give the table, and if wanted a row (r_…) or an entity (e_…), or a state table's --key field=value instead: saveslot history changes <table> --since <point>",
   ),

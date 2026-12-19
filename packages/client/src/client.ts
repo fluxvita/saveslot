@@ -28,6 +28,11 @@
 
 import type { IncomingMessage } from "node:http";
 import type {
+  ActivityFeedParams,
+  ActivityFeedResult,
+  ActivityPosition,
+  ActivityTablesParams,
+  ActivityTablesResult,
   ArtifactCatalogParams,
   ArtifactCatalogResult,
   ArtifactCreateParams,
@@ -233,6 +238,10 @@ function query(p: Obj): Query {
   return q;
 }
 
+/** An `activity` position as the query string has it: `<seq>:<restore_count>`, or `end`. */
+const positionText = (p: ActivityPosition | "end"): string =>
+  p === "end" ? p : `${p.seq}:${p.restore_count}`;
+
 /** A slot-qualified table name `slot.table` split, or undefined for a bare name. */
 function qualified(name: string): { slot: string; table: string } | undefined {
   const i = name.indexOf(".");
@@ -317,6 +326,16 @@ export interface Client {
   readsList(p?: ReadsListParams): Promise<ReadsListResult>;
   logVerify(): Promise<LogVerifyResult>;
   logEnd(): Promise<LogEndResult>;
+  /**
+   * `activity` (`feed`): the operations after a position, newest first or in order (05-surfaces
+   * §14 `GET /v1/activity`); with `wait_ms`, a long poll.
+   */
+  activity(p?: Omit<ActivityFeedParams, "mode">): Promise<ActivityFeedResult>;
+  /**
+   * `activity` (`tables`): which of a slot's tables changed after a position (05-surfaces §14
+   * `GET /v1/slots/{slot}/activity/tables`).
+   */
+  activityTables(p: Omit<ActivityTablesParams, "mode">): Promise<ActivityTablesResult>;
   /**
    * `export` (04-contract §17): the manifest, and the whole NDJSON (manifest line first) as a
    * stream, checked as it is read: the lines are the manifest's count and the last event is its
@@ -624,6 +643,20 @@ export function createClient(o: ClientOptions): Client {
     readsList: async (p = {}) => get("/v1/reads", p) as Promise<ReadsListResult>,
     logVerify: async () => get("/v1/log/verify") as Promise<LogVerifyResult>,
     logEnd: async () => get("/v1/log/end") as Promise<LogEndResult>,
+    // A position goes in the query string as `<seq>:<restore_count>` (05-surfaces §14).
+    activity: async (p = {}) => {
+      const { after, before, ...rest } = p;
+      return get("/v1/activity", {
+        ...rest,
+        ...(after !== undefined ? { after: positionText(after) } : {}),
+        ...(before !== undefined ? { before: positionText(before) } : {}),
+      }) as Promise<ActivityFeedResult>;
+    },
+    activityTables: async ({ slot, after, ...rest }) =>
+      get(`/v1/slots/${seg(slot)}/activity/tables`, {
+        ...rest,
+        ...(after !== undefined ? { after: positionText(after) } : {}),
+      }) as Promise<ActivityTablesResult>,
     export: async (p = {}) => {
       const { rest, task } = split(p);
       return exportStream(
