@@ -14,10 +14,12 @@ import {
   createOpsContext,
   createTenant,
   executeDeletion,
+  pending,
   policySet,
   previewDeletion,
   type ReadTx,
   reconcileLog,
+  resolve,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
@@ -616,7 +618,7 @@ for (const remover of ["revoke", "undo"] as const)
  * write-backs (`a2val`) are split around C's stretch, and the item's entries are B's [10-01, 10-15)
  * and [10-20, ∞): their inner ends are C's, not the undo's range.
  */
-async function underUndone(old: boolean, twice = false) {
+async function underUndone(old: boolean, twice = false): Promise<string> {
   const a = await w(
     A,
     [{ intent: "insert", table: "plans", valid_from: "2026-09-01", set: { title: "aval" } }],
@@ -684,10 +686,69 @@ async function underUndone(old: boolean, twice = false) {
   try {
     const u = await w(A, [{ ...on, ver: c2.ops[0].ver, revert: { undo: b.seq } }], "A undoes B");
     expect(u.pending?.[0]?.id).toBeDefined();
+    return u.pending[0].id as string;
   } finally {
     removalOwnDepsOnlyForTests(false);
   }
 }
+
+// Known behaviour (09 §3.5 rule 1, "whatever the restatement gives"; #1172): deleting the
+// value-only write under the undone one restates the undo's write-backs (they now give `aval`)
+// without moving the stretch its scope states, yet the scope names those write-backs and is
+// listed. On a closed undo it is cleared for good: the item's detail loses its scope, a loss of
+// that one piece of information, not of privacy. Pinned so that a change of it is a decision.
+it(
+  "known: a closed undo whose write-backs a deletion restates loses its scope, though the stretch would not change",
+  async () => {
+    const id = await underUndone(false);
+    const ctxUser = ctx(USER);
+    const det: Any = await pending(s.store, ctxUser, { id } as never);
+    await resolve(
+      s.store,
+      ctxUser,
+      { id, decision: "reject", item_ver: det.item_ver } as never,
+      { anchor } as never,
+    );
+    const scope = await scopes();
+    expect(scope.length).toBeGreaterThan(0);
+    const d = await deleteAndListed("A again from the twentieth");
+    expect(scope.filter((p) => d.positions.includes(p))).toEqual(scope);
+    await execute(d.id);
+    expect(await scopes()).toEqual([]);
+  },
+  T,
+);
+it(
+  "known, the same history left open: the scope the refresh gives again states the same stretch",
+  async () => {
+    await underUndone(false);
+    // The latest scope given after `after` (a seq).
+    const spans = (after: number) =>
+      s.store.read(async (tx) =>
+        (
+          await tx.query(
+            "SELECT body FROM log_content WHERE seq > $1 AND body IS NOT NULL AND path = 'scope_valid' ORDER BY seq DESC LIMIT 1",
+            [after],
+          )
+        ).rows.map((x: Any) => JSON.parse(x.body).spans),
+      );
+    const before = await spans(0);
+    expect(before.length).toBe(1);
+    await deleteAndListed("A again from the twentieth");
+    const confirmed = await s.store.read(async (tx) =>
+      Number(
+        (
+          await tx.query<{ seq: unknown }>(
+            "SELECT max(seq) AS seq FROM log_events WHERE type = 'deletion.confirmed'",
+          )
+        ).rows[0]?.seq,
+      ),
+    );
+    // The refresh after the deletion gives the scope again, with the same stretch.
+    expect(await spans(confirmed)).toEqual(before);
+  },
+  T,
+);
 
 for (const old of [false, true]) {
   it(
