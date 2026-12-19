@@ -86,6 +86,19 @@ async function largest(as: string): Promise<number> {
   throw new Error("no slot fits");
 }
 
+/** The largest number of tables a new slot named `slot` may have, made by `as`. */
+async function largestOnce(as: string, slot: string): Promise<number> {
+  for (let n = 40; n > 0; n--) {
+    try {
+      await schemaDraft(s.store, ctx(as), { document: { ...doc(n), slot } });
+      return n;
+    } catch (e) {
+      expect(e).toMatchObject({ code: "too_large" });
+    }
+  }
+  throw new Error("no slot fits");
+}
+
 describe("a schema document over slot_definition's result (too_large, schema_document)", () => {
   it(
     "a new slot past it is refused, the largest that fits is taken; a change past it is refused",
@@ -109,7 +122,7 @@ describe("a schema document over slot_definition's result (too_large, schema_doc
   );
 
   it(
-    "a slot already past it can be trimmed; a draft that grows it is refused",
+    "who set the slot's policy, and what they are called, takes nothing of its room",
     async () => {
       const c = await issueConnection(s.store, ctx(), {
         name: "short",
@@ -117,30 +130,15 @@ describe("a schema document over slot_definition's result (too_large, schema_doc
         scopes: ["saveslot.read", "saveslot.write", "saveslot.schema"],
       } as never);
       const n = await largest(c.id);
-      // The policy's setter renamed, long: the slot's document is now past the budget by the
-      // measure, though nothing of it changed.
+      // The same number of tables fits whoever made the slot: the measure is the document's.
+      expect(n).toBe(await largestOnce(USER, "big2"));
+      // The policy's setter renamed, long: a change of the same size is still taken.
       await renameConnection(s.store, ctx(), { id: c.id as never, name: "n".repeat(1_000) });
       const d = ((await catalog(s.store, ctx(), { level: "schema", slot: "big" })) as Any).document;
-      // Past it now: a short alias more is refused.
-      const longer = structuredClone(d);
-      longer.tables[0].aliases = ["x"];
-      await expect(schemaDraft(s.store, ctx(), { document: longer })).rejects.toMatchObject({
-        code: "too_large",
-        detail: { reason: "schema_document" },
-      });
-      // Trimmed: one table dropped, smaller than now, taken though still past the budget.
-      const trimmed = { ...d, tables: d.tables.slice(1), drop_tables: [d.tables[0].name] };
-      const r = (await schemaDraft(s.store, ctx(), { document: trimmed })) as Any;
-      expect(r.changes.map((x: Any) => x.change)).toEqual(["drop_table"]);
-      // Grown: refused.
-      const now = ((await catalog(s.store, ctx(), { level: "schema", slot: "big" })) as Any)
-        .document;
-      const before = await tail();
-      await expect(
-        schemaDraft(s.store, ctx(), { document: { ...now, tables: [...now.tables, table(99)] } }),
-      ).rejects.toMatchObject({ code: "too_large", detail: { reason: "schema_document" } });
-      expect(await tail()).toBe(before);
-      expect(n).toBeGreaterThan(10);
+      const same = structuredClone(d);
+      same.tables[0].description = `${same.tables[0].description.slice(0, -1)}x`;
+      const r = (await schemaDraft(s.store, ctx(), { document: same })) as Any;
+      expect(r.changes.map((x: Any) => x.change)).toEqual(["change_description"]);
     },
     T,
   );

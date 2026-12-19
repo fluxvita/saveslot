@@ -303,7 +303,6 @@ export async function schemaDraft(
       compiled,
       sv: 1,
       draft: document as JsonValue,
-      policySetBy: ctx.actor,
     });
 
     const draft = newDraftId();

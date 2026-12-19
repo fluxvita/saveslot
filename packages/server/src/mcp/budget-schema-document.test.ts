@@ -52,6 +52,13 @@ const actors: readonly R[] = [
   { kind: "system" },
   { kind: "user", id: `u_${"1".repeat(26)}`, name: "me" },
   { kind: "connection", id: `ci_${"2".repeat(26)}`, name: LONG_NAME, state: "revoked" },
+  // Every character escaped at its longest (\u{10FFFF}), past what the policy line shows.
+  {
+    kind: "connection",
+    id: `ci_${"4".repeat(26)}`,
+    name: "\u{10FFFF}".repeat(100),
+    state: "disabled",
+  },
   { kind: "connection", id: `ci_${"3".repeat(26)}` },
 ];
 
@@ -156,13 +163,10 @@ describe("a schema document's measure and its slot_definition text (04-contract 
                   ...(notices !== undefined ? { notices } : {}),
                 };
                 const text = renderStrict("slot_definition", result, NOW, who);
-                const name = policy !== undefined ? String(setBy["name"] ?? setBy["id"] ?? "") : "";
-                const measure = schemaDocumentBytes(document, name === "" ? [] : [name]);
+                // The document's alone: whoever set the policy, whatever they are called.
+                const measure = schemaDocumentBytes(document);
                 expect(bytes(text)).toBeLessThanOrEqual(measure);
-                const rest =
-                  bytes(text) -
-                  bytes(writeJson(document, { n: 0 })) -
-                  (measure - SCHEMA_DOCUMENT_ALLOWANCE - bytes(writeJson(document, { n: 0 })));
+                const rest = bytes(text) - bytes(writeJson(document, { n: 0 }));
                 most = Math.max(most, rest);
                 shortest = Math.min(shortest, measure - bytes(text));
               }

@@ -4,9 +4,11 @@
 
 export {
   cpOf,
+  documentTooLarge,
   escapes,
   inEscapedSet,
   lessThanEscaped,
+  POLICY_SETTER_SHOWN,
   SCHEMA_DOCUMENT_ALLOWANCE,
   SHOWN_CHARS,
   schemaDocumentBytes,

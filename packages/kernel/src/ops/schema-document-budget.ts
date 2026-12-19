@@ -6,20 +6,28 @@
 
 import {
   type CompiledSchema,
+  documentTooLarge,
   type JsonValue,
   RESULT_BUDGET,
   schemaDocumentBytes,
 } from "@fluxvita/saveslot-contract-core";
 import { ruleTexts, ruleTextsOf } from "../read/documents.ts";
-import { actors } from "../read/timeline.ts";
 import { documentOf } from "../schema/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { SchemaDraftError } from "./schema-common.ts";
 
-/** The name `slot_definition` shows for who set the slot's policy: its name, else its ID. */
-async function nameOf(tx: ReadTx, principal: string): Promise<string> {
-  const a = (await actors(tx, [principal])).get(principal) as { name?: string } | undefined;
-  return a?.name ?? principal;
+/**
+ * The document `slot_definition` gives once the draft is in: its rule texts the draft's own, else
+ * those in effect; its `base_version` the larger of the versions it may hold (the slot's now while
+ * the draft waits, its own once it took effect): the longer number, so the measure is not the less.
+ */
+export function documentAfter(
+  compiled: CompiledSchema,
+  sv: number,
+  currentSv: number | undefined,
+  texts: (id: string) => string | undefined,
+): Record<string, unknown> {
+  return documentOf(compiled, Math.max(currentSv ?? 0, sv), texts);
 }
 
 /**
@@ -35,29 +43,30 @@ export async function refuseTooLargeDocument(
     readonly draft: JsonValue;
     /** The slot's current definition and version; none when the draft creates the slot. */
     readonly current?: { readonly compiled: CompiledSchema; readonly sv: number };
-    /** Who set the slot's policy (the creator, for a slot the draft creates). */
-    readonly policySetBy: string;
   },
 ): Promise<void> {
-  const names = [await nameOf(tx, o.policySetBy)];
   const inEffect = o.current !== undefined ? await ruleTextsOf(tx, o.compiled.slot) : new Map();
   const own = ruleTexts(o.draft, o.compiled);
-  // Its `base_version` the larger of the versions it may give (the slot's now while the draft
-  // waits, its own once it took effect): the longer number, so the measure is not the less.
-  const after = documentOf(
+  const after = documentAfter(
     o.compiled,
-    Math.max(o.current?.sv ?? 0, o.sv),
+    o.sv,
+    o.current?.sv,
     (id) => own.get(id) ?? inEffect.get(id),
   );
-  const actual = schemaDocumentBytes(after, names);
+  const actual = schemaDocumentBytes(after);
   if (actual <= RESULT_BUDGET) return;
-  if (o.current !== undefined) {
-    const before = documentOf(o.current.compiled, o.current.sv, (id) => inEffect.get(id));
-    if (actual <= schemaDocumentBytes(before, names)) return;
-  }
+  const before =
+    o.current !== undefined
+      ? schemaDocumentBytes(documentOf(o.current.compiled, o.current.sv, (id) => inEffect.get(id)))
+      : undefined;
+  if (!documentTooLarge(actual, before)) return;
   throw new SchemaDraftError(
     "too_large",
     "the schema document would not fit slot_definition's result",
-    { reason: "schema_document", limit_bytes: RESULT_BUDGET, actual_bytes: actual } as never,
+    {
+      reason: "schema_document",
+      limit_bytes: RESULT_BUDGET,
+      actual_bytes: actual,
+    },
   );
 }
