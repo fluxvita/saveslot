@@ -4,14 +4,14 @@
 // - Verifies `> 50` operations cleanly fall back to a display-only whole Spec leaving `queries` and `params` untouched.
 
 import { applyPatch, type Block, PATCH_MAX, validateSpec } from "@fluxvita/saveslot-artifact";
-import { describe, expect, it } from "vitest";
 import {
   buildDisplayPatch,
   buildLayoutUpdate,
   draftFromSpec,
   extractEditableSpec,
   LAYOUT_PATCH_MAX,
-} from "./layout-patch.ts";
+} from "@fluxvita/saveslot-ui/layout-patch";
+import { describe, expect, it } from "vitest";
 import { ARTIFACTS } from "./mock/fixtures.ts";
 
 describe("buildDisplayPatch & buildLayoutUpdate", () => {
