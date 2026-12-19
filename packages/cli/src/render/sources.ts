@@ -10,6 +10,7 @@ import {
   type SourcesGetResult,
   type SourcesListResult,
 } from "@fluxvita/saveslot-client";
+import { warningsAndNotices } from "./results.ts";
 import { code, handle, join, type Line, name, num, t, time, untrusted } from "./text.ts";
 import { actorOf, arr, idOf, isObj, obj, op, type R, str, targetOf } from "./values.ts";
 
@@ -45,7 +46,8 @@ export function sourcesList(r: SourcesListResult): Line[] {
   }
   // The handle of the next page, as every other list command gives it: without it the text cannot be paged.
   if (next !== undefined) out.push(t`next page: the same command with --cursor ${handle(next)}`);
-  return out;
+  // How `--from` and `--to` were read (a moment without an offset: in the slot's time zone).
+  return [...out, ...warningsAndNotices(r)];
 }
 
 /** `saveslot source get`: one source, its text or file, and what it produced. */

@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { bizPoint, taskOf } from "./params.ts";
+import { bizPoint, recordMoment, taskOf } from "./params.ts";
 import type { ReadWarning } from "./types.ts";
 
 describe("bizPoint: a local time its zone skips or reads twice (04-contract-types §1.3)", () => {
@@ -91,5 +91,62 @@ describe("taskOf: one rule for a read's task", () => {
       .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && f !== "params.ts")
       .filter((f) => /get\(params, "task"\)/.test(readFileSync(new URL(f, dir), "utf8")));
     expect(own, "check a read's task with taskOf (read/params.ts)").toEqual([]);
+  });
+});
+
+describe("recordMoment: a moment of record time without an offset, in the slot's time zone", () => {
+  const read = (v: unknown, zone = "Asia/Shanghai") => {
+    const warnings: ReadWarning[] = [];
+    const ms = recordMoment(v, "as_of", zone, warnings);
+    return { at: new Date(ms).toISOString(), warnings };
+  };
+
+  it("read in the zone and said; with an offset or Z, as written and not said", () => {
+    expect(read("2026-11-03T21:05:00")).toEqual({
+      at: "2026-11-03T13:05:00.000Z",
+      warnings: [
+        {
+          code: "timezone_assumed",
+          param: "as_of",
+          timezone: "Asia/Shanghai",
+          to: "2026-11-03T13:05:00.000Z",
+        },
+      ],
+    });
+    expect(read("2026-11-03T21:05:00+08:00")).toEqual({
+      at: "2026-11-03T13:05:00.000Z",
+      warnings: [],
+    });
+    expect(read("2026-11-03T13:05:00Z").warnings).toEqual([]);
+  });
+
+  it("a local time the zone skips or reads twice: said as writes say it", () => {
+    expect(read("2026-03-29T02:30:00", "Europe/Paris")).toEqual({
+      at: "2026-03-29T01:30:00.000Z",
+      warnings: [
+        {
+          code: "timezone_assumed",
+          param: "as_of",
+          timezone: "Europe/Paris",
+          to: "2026-03-29T01:30:00.000Z",
+        },
+        {
+          code: "local_time_shifted",
+          param: "as_of",
+          from: "2026-03-29T02:30:00",
+          to: "2026-03-29T01:30:00.000Z",
+        },
+      ],
+    });
+    expect(read("2026-10-25T02:30:00", "Europe/Paris").warnings.map((w) => w.code)).toEqual([
+      "timezone_assumed",
+      "local_time_ambiguous",
+    ]);
+  });
+
+  it("a date alone, a zone in brackets or not a string: malformed", () => {
+    for (const v of ["2026-11-03", "2026-11-03T21:05:00[Asia/Shanghai]", 41, "soon"]) {
+      expect(() => read(v)).toThrow(expect.objectContaining({ code: "invalid_argument" }));
+    }
   });
 });

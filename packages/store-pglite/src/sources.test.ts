@@ -203,6 +203,62 @@ describe("the slot parameter", () => {
     },
     T,
   );
+
+  it(
+    "from and to without an offset are read in the slot's time zone, and said; with no slot, refused",
+    async () => {
+      // Recorded at 03:0n UTC, 11:0n in Asia/Shanghai.
+      await said("noodles, 18", [
+        { intent: "insert", table: "ledger.lunch", set: { note: "noodles", amount: 18 } },
+      ]);
+      const r = (await list({
+        slot: "ledger",
+        from: "2026-11-05T11:00:00",
+        to: "2026-11-05T12:00:00",
+      })) as Listed & { warnings?: unknown };
+      expect(r.sources).toHaveLength(1);
+      expect(r.warnings).toEqual([
+        {
+          code: "timezone_assumed",
+          param: "from",
+          timezone: "Asia/Shanghai",
+          to: "2026-11-05T03:00:00.000Z",
+        },
+        {
+          code: "timezone_assumed",
+          param: "to",
+          timezone: "Asia/Shanghai",
+          to: "2026-11-05T04:00:00.000Z",
+        },
+      ]);
+      // Said on the first page only, as `changes` says it: a later page reads the same window.
+      await said("rice, 20", [
+        { intent: "insert", table: "ledger.lunch", set: { note: "rice", amount: 20 } },
+      ]);
+      const window = { slot: "ledger", from: "2026-11-05T11:00:00", to: "2026-11-05T12:00:00" };
+      const page1 = (await list({ ...window, limit: 1 })) as Listed & { warnings?: unknown };
+      expect(page1.warnings).toHaveLength(2);
+      expect(page1.next_position).toBeDefined();
+      const page2 = (await list({ ...window, limit: 1, position: page1.next_position })) as Listed;
+      expect(page2.sources).toHaveLength(1);
+      expect(page2).not.toHaveProperty("warnings");
+      // Read as UTC it would be 11:00 to 12:00 UTC: nothing; in the slot's zone it is not.
+      const before = (await list({ slot: "ledger", to: "2026-11-05T11:00:00" })) as Listed;
+      expect(before.sources).toEqual([]);
+      // With an offset: as written, nothing said.
+      expect(
+        (await list({ slot: "ledger", from: "2026-11-05T03:00:00Z" })) as Listed & {
+          warnings?: unknown;
+        },
+      ).not.toHaveProperty("warnings");
+      expect(await refusal(() => list({ from: "2026-11-05T11:00:00" }))).toMatchObject({
+        code: "invalid_argument",
+        reason: "malformed",
+        param: "from",
+      });
+    },
+    T,
+  );
 });
 
 describe("a correction's sources", () => {

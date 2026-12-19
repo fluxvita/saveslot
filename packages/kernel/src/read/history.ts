@@ -41,7 +41,6 @@ import {
   keysOf,
   normalizeValue,
   type Obj,
-  parseDateTime,
 } from "../request/index.ts";
 import { computedAtRead } from "../rules/index.ts";
 import { erasedStretches, inErasedStretch } from "../store/erased.ts";
@@ -54,7 +53,7 @@ import { danglingOf, erasedTargets, revokedTargets } from "./dangling.ts";
 import { rowDetails } from "./detail.ts";
 import { type CellEnds, stretchEnds } from "./ends.ts";
 import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
-import { bizPoint, kindOf, type TableKind, taskOf } from "./params.ts";
+import { bizPoint, kindOf, recordMoment, type TableKind, taskOf } from "./params.ts";
 
 export { taskOf };
 
@@ -395,11 +394,17 @@ export async function readsOfTarget(
 
 // --- as_of --------------------------------------------------------------------------------------
 
-/** The record point (04-contract §4 `as_of`): the latest operation numbered up to it. */
+/**
+ * The record point (04-contract §4 `as_of`): the latest operation numbered up to it. A moment
+ * without an offset is read in `zone`, the slot's, and said in `warnings` (./params.ts
+ * `recordMoment`).
+ */
 export async function recordPoint(
   tx: ReadTx,
   v: unknown,
   param: string,
+  zone: string,
+  warnings: ReadWarning[],
   /** The least operation number taken: 1, or 0 where "from the start" is a point (`changes`). */
   least = 1,
 ): Promise<{ seq: number; at: string }> {
@@ -420,11 +425,10 @@ export async function recordPoint(
     );
     op = Number(r.rows[0]?.op ?? 0);
   } else {
-    const p = parseDateTime(v as string, "UTC", false);
-    if (!p.ok || p.assumed) throw invalid("malformed", param);
+    const ms = recordMoment(v, param, zone, warnings);
     const r = await tx.query<{ op: unknown }>(
       "SELECT max(op) AS op FROM log_events WHERE seq = op AND at <= $1",
-      [instantText(p.epochMs)],
+      [instantText(ms)],
     );
     op = Number(r.rows[0]?.op ?? 0);
   }
@@ -699,7 +703,7 @@ export async function asOfInTx(
         condition = { during: [d[0], typeof d[1] === "string" ? d[1] : null] };
     }
   } else {
-    const r = await recordPoint(tx, asOf, "as_of");
+    const r = await recordPoint(tx, asOf, "as_of", target.named.slot.timezone, warnings);
     point = { seq: r.seq, at: r.at === "" ? undefined : r.at };
   }
   let valid: JsonValue | undefined =

@@ -207,7 +207,15 @@ export type FallbackOrigin =
 export type Warning =
   | { code: "unit_converted"; op: number; field: FieldName; from: Quantity; to: Quantity }
   | { code: "rounded"; op: number; field: FieldName; from: string; to: string; scale: number }
-  | { code: "timezone_assumed"; op?: number; field?: FieldName; param?: string; timezone: string }
+  /** `to`: the instant taken, for a moment of record time (04-contract §4); a write reads its value back. */
+  | {
+      code: "timezone_assumed";
+      op?: number;
+      field?: FieldName;
+      param?: string;
+      timezone: string;
+      to?: Instant;
+    }
   | { code: "time_truncated"; op?: number; param: string; from: Instant; to: DateStr }
   /**
    * A local time without an offset that the zone's clock skips (`local_time_shifted`: taken later
