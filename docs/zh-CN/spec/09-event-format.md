@@ -694,7 +694,7 @@
 - `compiled.tables` 里表或字段上的 `label`（§7）；
 - `changes` 里的 `change_labels`。
 
-定义里有任何一个 `label` 时 `compiler` 为 5，不论别的几样。去掉最后一个 `label` 的那一版有 `change_labels` 而没有 `label`：事件是 `v` = 5，`compiler` 照定义的其余部分为 4 或更低，与去掉 slot 说明的那一版是 `v` = 2、`compiler` 1 相同。`v` ≤ 4 的事件里带 `label` 或 `change_labels`，`compiler` ≤ 4 的定义里带 `label`，都不合法。两样都没有的定义与事件字节不变。只认得 `schema.compiled` 到 `v` = 4 的 `apply` 遇到 `v` = 5，按更新的版本停下（§1.6）；导入含它的导出，在清单这一步报 `newer_version`（`event_format` 为 4，§1.7）。`schema.draft_submitted` 不升 `v`：重放只用 `compiled`。`label` 只供读取，不参与任何判定，也不参与重放的计算；它随表的定义进 `catalog.structure`。
+定义里有任何一个 `label` 时 `compiler` 为 5，不论别的几样。去掉最后一个 `label` 的那一版有 `change_labels` 而没有 `label`：事件是 `v` = 5，`compiler` 照定义的其余部分为 4 或更低，与去掉 slot 说明的那一版是 `v` = 2、`compiler` 1 相同。`v` ≤ 4 的事件里带 `label` 或 `change_labels`，`compiler` ≤ 4 的定义里带 `label`，都不合法。两样都没有的定义与事件字节不变。只认得 `schema.compiled` 到 `v` = 4 的 `apply` 遇到 `v` = 5，按更新的版本停下（§1.6）；导入含它的导出，在清单这一步报 `newer_version`（`event_format` 为 4，§1.7）。`schema.draft_submitted` 不升 `v`：重放只用 `compiled`。`label` 只供读取，不参与任何判定，也不参与重放的计算；它随表的定义进 `catalog.structure`。这些事件只写在存储格式至少为 8 的租户上（[`02-architecture.md`](02-architecture.md) §8）：写它的内核已把租户升到 8，上一个版本打开这样的租户时被拒，滚动更新期间读不到它们。
 
 **一般规则**：`schema.compiled` 的 `v` 与它定义的 `compiler`，各取这条事件所用各样对应值中的最大值；上面几段说「是 `v` = n」都按这个意思，用到几样的事件取其中最大的。
 
