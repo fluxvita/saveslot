@@ -42,9 +42,11 @@ export async function refuseTooLargeDocument(
   const names = [await nameOf(tx, o.policySetBy)];
   const inEffect = o.current !== undefined ? await ruleTextsOf(tx, o.compiled.slot) : new Map();
   const own = ruleTexts(o.draft, o.compiled);
+  // Its `base_version` the larger of the versions it may give (the slot's now while the draft
+  // waits, its own once it took effect): the longer number, so the measure is not the less.
   const after = documentOf(
     o.compiled,
-    o.current?.sv ?? o.sv,
+    Math.max(o.current?.sv ?? 0, o.sv),
     (id) => own.get(id) ?? inEffect.get(id),
   );
   const actual = schemaDocumentBytes(after, names);

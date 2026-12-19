@@ -14,11 +14,13 @@ export const RESULT_BUDGET = 36_000;
 /**
  * What `slot_definition`'s text has besides the document and the names below, at most, in bytes:
  * the notice on stored data, the line naming the slot, its version and a draft, the note on
- * dropping a table, the note on strings shown in part, the boundary's two tags, and the slot
- * policy's lines with their numbers and moment. server/src/mcp/budget-schema-document.test.ts
+ * dropping a table, the note on strings shown in part, the boundary's two tags, the slot
+ * policy's lines with their numbers and moment, and the notices a read of the slot may carry (at
+ * most three: an overdue deletion, the schema updated, a migration's progress, its pending items,
+ * each of its longest). server/src/mcp/budget-schema-document.test.ts
  * renders every combination of them and holds each to this.
  */
-export const SCHEMA_DOCUMENT_ALLOWANCE = 1_600;
+export const SCHEMA_DOCUMENT_ALLOWANCE = 4_400;
 
 /**
  * At most this many bytes per code point of a name the text shows as untrusted text: an escape

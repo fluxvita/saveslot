@@ -86,6 +86,50 @@ const policies = (setBy: R): readonly (R | undefined)[] => [
   ),
 ];
 
+/** A name of the longest a `changed` entry has: `table.field`, each at most 63. */
+const CHANGED = `${"t".repeat(63)}.${"f".repeat(63)}`;
+const ITEM = `pi_${"Z".repeat(26)}`;
+/**
+ * The notices a schema read may carry (kernel read/notices.ts): about its one slot, at most three
+ * (MAX_NOTICES); `schema_updated`, `migration_progress` and `pending_items` once each for a slot,
+ * `deletion_overdue` once for each deletion overdue. Each of its longest.
+ */
+const NOTICE = {
+  schema_updated: {
+    code: "schema_updated",
+    slot: SLOT,
+    from: 999_998,
+    to: 999_999,
+    changed: Array.from({ length: 200 }, () => CHANGED),
+  },
+  migration_progress: {
+    code: "migration_progress",
+    slot: SLOT,
+    target_sv: 999_999,
+    done: 999_999_999,
+    total: 999_999_999,
+    item: ITEM,
+  },
+  pending_items: {
+    code: "pending_items",
+    slot: SLOT,
+    count: 999_999,
+    oldest_opened_at: "2026-12-19T11:59:59.999Z",
+  },
+  deletion_overdue: { code: "deletion_overdue", slot: SLOT, item: ITEM },
+} as const;
+const ONCE = ["schema_updated", "migration_progress", "pending_items"] as const;
+/** Every set of at most three: some of the once-a-slot kinds, the rest overdue deletions. */
+const noticeSets: readonly (readonly R[] | undefined)[] = [
+  undefined,
+  ...[0, 1, 2, 3, 4, 5, 6, 7].flatMap((mask) => {
+    const once = ONCE.filter((_, b) => (mask >> b) & 1).map((k) => NOTICE[k] as R);
+    return [0, 1, 2, 3]
+      .filter((k) => once.length + k <= 3 && once.length + k > 0)
+      .map((k) => [...once, ...Array.from({ length: k }, () => NOTICE.deletion_overdue as R)]);
+  }),
+];
+
 const whos: readonly (RenderFor | undefined)[] = [
   undefined,
   { scoped: false, schema: false },
@@ -100,26 +144,28 @@ describe("a schema document's measure and its slot_definition text (04-contract 
       for (const setBy of actors)
         for (const policy of policies(setBy))
           for (const draft of [undefined, `d_${"Z".repeat(16)}`])
-            for (const who of whos) {
-              const result = {
-                level: "schema",
-                slot: SLOT,
-                sv: 999_999,
-                ...(draft !== undefined ? { draft } : {}),
-                document,
-                ...(policy !== undefined ? { policy } : {}),
-              };
-              const text = renderStrict("slot_definition", result, NOW, who);
-              const name = policy !== undefined ? String(setBy["name"] ?? setBy["id"] ?? "") : "";
-              const measure = schemaDocumentBytes(document, name === "" ? [] : [name]);
-              expect(bytes(text)).toBeLessThanOrEqual(measure);
-              const rest =
-                bytes(text) -
-                bytes(writeJson(document, { n: 0 })) -
-                (measure - SCHEMA_DOCUMENT_ALLOWANCE - bytes(writeJson(document, { n: 0 })));
-              most = Math.max(most, rest);
-              shortest = Math.min(shortest, measure - bytes(text));
-            }
+            for (const who of whos)
+              for (const notices of noticeSets) {
+                const result = {
+                  level: "schema",
+                  slot: SLOT,
+                  sv: 999_999,
+                  ...(draft !== undefined ? { draft } : {}),
+                  document,
+                  ...(policy !== undefined ? { policy } : {}),
+                  ...(notices !== undefined ? { notices } : {}),
+                };
+                const text = renderStrict("slot_definition", result, NOW, who);
+                const name = policy !== undefined ? String(setBy["name"] ?? setBy["id"] ?? "") : "";
+                const measure = schemaDocumentBytes(document, name === "" ? [] : [name]);
+                expect(bytes(text)).toBeLessThanOrEqual(measure);
+                const rest =
+                  bytes(text) -
+                  bytes(writeJson(document, { n: 0 })) -
+                  (measure - SCHEMA_DOCUMENT_ALLOWANCE - bytes(writeJson(document, { n: 0 })));
+                most = Math.max(most, rest);
+                shortest = Math.min(shortest, measure - bytes(text));
+              }
     // What leads and follows takes most of the allowance in its longest combination: the
     // allowance is not far above what it covers.
     expect(most).toBeGreaterThan(SCHEMA_DOCUMENT_ALLOWANCE * 0.75);
