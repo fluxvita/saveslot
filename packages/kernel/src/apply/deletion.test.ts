@@ -779,7 +779,14 @@ describe("the plan of a deletion.confirmed", () => {
         { id: "f3", name: "note", type: "text", description: "a note" },
       ],
     } as const;
-    const valued = (seq: number, f: string, value: string, source: number, from: string) => ({
+    const valued = (
+      seq: number,
+      f: string,
+      value: string,
+      source: number,
+      from: string,
+      to?: string,
+    ) => ({
       seq,
       op: seq - 1,
       blocks: {
@@ -793,7 +800,7 @@ describe("the plan of a deletion.confirmed", () => {
         },
         [`fields/${f}/0`]: { status: "applied", value },
         [`sources/${f}/0`]: [{ kind: "value", source }],
-        [`span/${f}/0`]: { valid: { from: d(from) } },
+        [`span/${f}/0`]: { valid: { from: d(from), ...(to !== undefined ? { to: d(to) } : {}) } },
       } as Record<string, JsonValue>,
     });
     const undo = {
@@ -918,6 +925,25 @@ describe("the plan of a deletion.confirmed", () => {
       );
     });
 
+    it("the same, the empty stretch written as carried from the no-value item, not with no source: inconsistent", () => {
+      // 09 §5.9: an empty stretch a no-value item gives is `sources: []`; carried from it would read
+      // as an explicit clearing that item made.
+      stops(
+        () =>
+          planDeletionConfirmed(
+            SELF,
+            confirmed({
+              "results/0/fields/f3/0": noteStretch("10-20", [
+                { kind: "value", carried: NOTE } as JsonValue,
+              ]),
+            }),
+            { rows: [confirmedRow] },
+          ),
+        "inconsistent",
+        /f3 on .*not what the row settles to/,
+      );
+    });
+
     it("the same, the empty stretch naming a giver that is not the row's: inconsistent", () => {
       const wrong = [{ kind: "value", carried: { event: 14, field: "f3", k: 0 } }];
       stops(
@@ -986,6 +1012,134 @@ describe("the plan of a deletion.confirmed", () => {
         "inconsistent",
         /f3 on .*not what the row settles to/,
       );
+    });
+
+    /** Note empty by #20's no-value item, no source, on `[from, to)`. */
+    const emptyNote = (from: string, to?: string) => ({
+      value: null,
+      sources: [],
+      valid: { from: d(from), ...(to !== undefined ? { to: d(to) } : {}) },
+      deps: [NOTE],
+    });
+
+    describe("the gap on the right: the no-value item running from the segment on into the gap after it", () => {
+      // Title `bval` on [10-01, 10-20) only (#16). Before: the entity has a value on [10-01, ∞)
+      // (title, then B's note). The deletion of B's note (source 21) restates #20 onto [10-01, ∞):
+      // the entity keeps [10-01, 10-20), its note empty by #20, and has no value from 10-20 on,
+      // where #20's cell is `noValue`.
+      const rightRow: DeletionRow = {
+        ...confirmedRow,
+        events: [
+          valued(13, "f3", "anote", 11, "10-01"),
+          valued(14, "f3", "xnote", 21, "10-15"),
+          valued(16, "f2", "bval", 15, "10-01", "10-20"),
+          undo,
+        ],
+        stored: new Map([
+          ["13/f3/0", stored("10-01")],
+          ["14/f3/0", stored("10-15")],
+          ["16/f2/0", stored("10-01", "10-20")],
+          ["20/f3/0", stored("10-01", "10-15")],
+        ]),
+        openCells: [
+          at("f3", "10-01", "10-15", { event: 20, target: "f3" }),
+          at("f3", "10-15", null, { event: 14, target: "f3" }),
+          at("f2", "10-01", "10-20", { event: 16, target: "f2" }),
+          at("f2", "10-20", null, null),
+        ],
+        count: 3,
+      };
+      const rightConfirmed = (over: Record<string, JsonValue> = {}) =>
+        confirmed({
+          "results/0/fields/f3/0": emptyNote("10-01", "10-20"),
+          "results/0/existence": { gaps: [{ to: d("10-01") }, { from: d("10-20") }], deps: [] },
+          ...over,
+        });
+
+      it("a deletion.confirmed: the note's stretch listed up to the segment's end, the gap's start, applies", () => {
+        const cs = planDeletionConfirmed(SELF, rightConfirmed(), { rows: [rightRow] });
+        expect(cs[1]).toMatchObject({
+          kind: "rows_replace",
+          rows: [[ENTITY, d("10-01"), d("10-20"), "bval", null]],
+        });
+      });
+
+      it("the same, the stretch listed up to the no-value item's end, into the gap: inconsistent", () => {
+        stops(
+          () =>
+            planDeletionConfirmed(
+              SELF,
+              rightConfirmed({ "results/0/fields/f3/0": emptyNote("10-01") }),
+              { rows: [rightRow] },
+            ),
+          "inconsistent",
+          /f3 on .*not what the row settles to/,
+        );
+      });
+    });
+
+    describe("the same no-value item on both sides of a gap: a segment, a gap, a segment", () => {
+      // Title `bval` on [10-01, 10-10) (#16) and `cval` from 10-20 (#17). Before: the entity has a
+      // value on [10-01, 10-10) and from 10-15 (B's note), none on [10-10, 10-15), where #20's
+      // cell is `noValue`. The deletion of B's note restates #20 onto [10-01, ∞): two segments,
+      // [10-01, 10-10) and [10-20, ∞), each with its note empty by #20, and the gap between them.
+      const bothRow: DeletionRow = {
+        ...confirmedRow,
+        events: [
+          valued(13, "f3", "anote", 11, "10-01"),
+          valued(14, "f3", "xnote", 21, "10-15"),
+          valued(16, "f2", "bval", 15, "10-01", "10-10"),
+          valued(17, "f2", "cval", 16, "10-20"),
+          undo,
+        ],
+        stored: new Map([
+          ["13/f3/0", stored("10-01")],
+          ["14/f3/0", stored("10-15")],
+          ["16/f2/0", stored("10-01", "10-10")],
+          ["17/f2/0", stored("10-20")],
+          ["20/f3/0", stored("10-01", "10-15")],
+        ]),
+        openCells: [
+          at("f3", "10-01", "10-10", { event: 20, target: "f3" }),
+          at("f3", "10-10", "10-15", { event: 20, target: "f3" }, true),
+          at("f3", "10-15", null, { event: 14, target: "f3" }),
+          at("f2", "10-01", "10-10", { event: 16, target: "f2" }),
+          at("f2", "10-15", "10-20", null),
+          at("f2", "10-20", null, { event: 17, target: "f2" }),
+        ],
+        count: 3,
+      };
+      const bothConfirmed = (over: Record<string, JsonValue> = {}) =>
+        confirmed({
+          "results/0/fields/f3/0": emptyNote("10-01", "10-10"),
+          "results/0/fields/f3/1": emptyNote("10-20"),
+          "results/0/existence": {
+            gaps: [{ to: d("10-01") }, { from: d("10-10"), to: d("10-20") }],
+            deps: [],
+          },
+          ...over,
+        });
+
+      it("a deletion.confirmed: one note stretch per segment, the gap between them not listed, applies", () => {
+        const cs = planDeletionConfirmed(SELF, bothConfirmed(), { rows: [bothRow] });
+        expect(cs[1]).toMatchObject({
+          kind: "rows_replace",
+          rows: [
+            [ENTITY, d("10-01"), d("10-10"), "bval", null],
+            [ENTITY, d("10-20"), null, "cval", null],
+          ],
+        });
+      });
+
+      it("the same, one note stretch listed across the gap: inconsistent", () => {
+        const across = { ...bothConfirmed({ "results/0/fields/f3/0": emptyNote("10-01") }) };
+        delete across["results/0/fields/f3/1"];
+        stops(
+          () => planDeletionConfirmed(SELF, across, { rows: [bothRow] }),
+          "inconsistent",
+          /f3 on .*not what the row settles to/,
+        );
+      });
     });
   });
 });

@@ -765,13 +765,20 @@ function planRows(
       continue;
     }
     changes.push(...settledChanges);
-    // Held to the result: each stretch listed, the gaps, whether it exists.
+    // Held to the result: each stretch listed, the gaps, whether it exists. An empty stretch a
+    // no-value item gives is written with no source (09 §5.9: `value: null`, `sources: []`), never
+    // as carried from that item, which would read as an explicit clearing it made.
+    const noValueGivers = new Set(
+      items.filter((x) => x.content.kind === "no_value").map((x) => key(x.event, x.target, x.k)),
+    );
     for (const s of result.stretches) {
       const found = runs(settled.cells, s.field).find(
         (x) =>
           ivKey([x.valid]) === ivKey(s.valid) &&
           same(x.value, s.value) &&
-          (s.carried === undefined ? s.value === null : x.by === s.carried),
+          (s.carried === undefined
+            ? s.value === null
+            : x.by === s.carried && !noValueGivers.has(x.by)),
       );
       if (found === undefined)
         throw inconsistent(
