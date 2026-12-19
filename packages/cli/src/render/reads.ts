@@ -8,6 +8,7 @@ import {
   type AsOfResult,
   type ChangesResult,
   type FieldResultCode,
+  type FlaggedReason,
   type LookupResult,
   type PremiseReason,
   type QueryResult,
@@ -80,6 +81,17 @@ const said = (m: ReadonlyMap<string, () => Part[]>, x: unknown): Part[] | undefi
 const textsBy = <K extends string>(o: Record<K, () => Part[]>): ReadonlyMap<string, () => Part[]> =>
   new Map(Object.entries(o) as [string, () => Part[]][]);
 
+/** Why a row is flagged (04-contract-types §3 `FlaggedReason`), as MCP says it. */
+const FLAGGED = textsBy<FlaggedReason>({
+  duplicate_keys: () => t`the same duplicate keys as another record`,
+});
+
+/** The stretches of the row a mark covers (04-contract-types §3 `spans`): none when all of it. */
+const spansOf = (x: R): Part[] => {
+  const spans = arr(x["spans"]);
+  return spans.length > 0 ? t`, ${join(spans.map(periodOf), t`, `)}` : [];
+};
+
 const AFFECTED = textsBy<AffectedReason>({
   correct: () => t`! a value read was corrected since`,
   revoke: () => t`! a record in a value read was revoked since`,
@@ -106,7 +118,7 @@ function marksOf(m: unknown): { inline: Part[][]; below: Line[] } {
   for (const d of arr(k["disputed"])) {
     const x = obj(d);
     inline.push(
-      t`! disputed (${idOf(x["item"])}: ${join(arr(x["fields"]).map(fieldOf), t`, `)}; saveslot pending show ${idOf(x["item"])})`,
+      t`! disputed (${idOf(x["item"])}: ${join(arr(x["fields"]).map(fieldOf), t`, `)}${spansOf(x)}; saveslot pending show ${idOf(x["item"])})`,
     );
   }
   for (const a of arr(k["awaiting"])) {
@@ -117,12 +129,20 @@ function marksOf(m: unknown): { inline: Part[][]; below: Line[] } {
         : isObj(x["proposed_revert"])
           ? t`proposed: undo ${op(x["proposed_revert"]["undo"])}`
           : t`proposed: ${namedValues(x["proposed"])}`;
-    inline.push(t`! a change awaiting confirmation (${idOf(x["item"])}): ${what}`);
+    // Which fields, and over which stretches, as MCP says them.
+    const fields = arr(x["fields"]);
+    const of =
+      fields.length > 0 ? t`: ${join(fields.map(fieldOf), t`, `)}${spansOf(x)}` : spansOf(x);
+    inline.push(t`! a change awaiting confirmation (${idOf(x["item"])}${of}): ${what}`);
   }
   for (const f of arr(k["flagged"])) {
     const x = obj(f);
     const related = isObj(x["related"]) ? t`: may duplicate ${targetOf(x["related"])}` : [];
-    inline.push(t`! flagged (${idOf(x["item"])})${related}`);
+    const why =
+      x["reason"] !== undefined
+        ? t`: ${said(FLAGGED, x["reason"]) ?? [untrusted(String(x["reason"]))]}`
+        : [];
+    inline.push(t`! flagged (${idOf(x["item"])}${why})${related}`);
   }
   if (k["corrected"] === true) inline.push(t`corrected`);
   if (isObj(k["revoked"])) inline.push(t`revoked (${op(k["revoked"]["seq"])})`);
@@ -283,8 +303,15 @@ function columnsOf(rows: readonly unknown[]): Line[] {
   if (Object.hasOwn(first, "entity") && !Object.hasOwn(first, "key")) names.push(t`period`);
   for (const f of Object.keys(obj(first["values"]))) names.push(fieldOf(f));
   return names.length > 0
-    ? [taggedOnly(t`columns after the row's ID and ver: ${join(names, t` | `)}`)]
+    ? [taggedOnly(t`columns after ${headOf(first)}: ${join(names, t` | `)}`)]
     : [];
+}
+
+/** What a row's line starts with, as its rows give it: a derived or linked row has no ver. */
+function headOf(row: R): Part[] {
+  if (row["key"] !== undefined) return t`the row's group key`;
+  if (row["ver"] !== undefined) return t`the row's ID and ver`;
+  return t`the row's ID`;
 }
 
 /** The rows of a read: an entity's segments together, its ID and ver on the first only. */
@@ -319,6 +346,10 @@ export function queryResult(r: QueryResult): Line[] {
     t`${tableOf(r.table)} · ${name(r.slot)} schema v${count(r.sv)} · ${num(rows.length)} rows`,
     ...columnsOf(rows),
     ...rowsOf(rows),
+    // Rows in a stretch an executed deletion erased are not listed, as MCP says.
+    ...(r.partially_deleted === true
+      ? [t`rows that lie at this moment in a stretch a deletion erased are left out`]
+      : []),
     ...pageOf(r as unknown as R, rows.length, () => t`rows`),
     ...warningsAndNotices(r),
   ];

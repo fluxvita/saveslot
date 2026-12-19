@@ -1032,11 +1032,56 @@ describe("what 05 §6 asks for", () => {
     );
   });
 
+  it("a mark's fields and stretches, a flag's reason; rows left out for a deletion; the head a row has", () => {
+    const span = { valid_from: "2026-11-01", valid_to: "2026-12-01" };
+    const dated = { ...span, valid_to_inclusive: "2026-11-30" };
+    const open = { valid_from: "2026-12-10", valid_to: null };
+    const item = "pi_8VEZWJ3J7BMKMXTV";
+    const row = { row: "r_4KWKRM296X61WJ89DY5XJNVA4P", ver: "v10.0", values: { note: "lunch" } };
+    const q = (rows: unknown[], more: R = {}) =>
+      renderStrict("record_read", {
+        table: "ledger.expenses",
+        slot: "ledger",
+        sv: 1,
+        rows,
+        ...more,
+      });
+    const x = q([
+      {
+        ...row,
+        marks: {
+          disputed: [{ item, fields: ["amount"], spans: [dated, open] }],
+          awaiting: [{ item, fields: ["note"], spans: [span], proposed: { note: "dinner" } }],
+          flagged: [{ item, reason: "duplicate_keys" }],
+        },
+      },
+    ]);
+    // Several stretches in order, comma-separated; a date table's inclusive end, an open one.
+    expect(x).toContain(
+      `⚠ disputed (${item}: amount, 2026-11-01 to 2026-11-30 (inclusive), from 2026-12-10)`,
+    );
+    expect(x).toContain(
+      `⚠ a change awaiting confirmation (${item}: note, 2026-11-01 until 2026-12-01): proposed: note`,
+    );
+    expect(x).toContain(`⚠ flagged (${item}: the same duplicate keys as another record)`);
+    expect(q([row], { partially_deleted: true })).toContain(
+      "\nRows that lie at this moment in a stretch a deletion erased are left out.",
+    );
+    // A derived row has its group key, a linked row no ver.
+    expect(q([row])).toContain("\nColumns after the row's ID and ver: note\n");
+    expect(q([{ key: { category: "food" }, values: { total: "3" } }])).toContain(
+      "\nColumns after the row's group key: total\n",
+    );
+    expect(
+      q([{ row: "r_4KWKRM296X61WJ89DY5XJNVA4P", values: { steps: 9 }, marks: { linked: true } }]),
+    ).toContain("\nColumns after the row's ID: steps\n");
+  });
+
   it("a row's marks (05 §4.2), its changed premise on a line of its own", () => {
     const x = text("query_marked");
     for (const s of [
-      "⚠ a change awaiting confirmation (pi_8VEZWJ3J7BMKMXTV): proposed: note",
-      "⚠ flagged (pi_8VEZWJ3J7BMKMXTV): may duplicate ledger.expenses r_4KWKRM296X61WJ89DY5XJNVA4P",
+      "⚠ a change awaiting confirmation (pi_8VEZWJ3J7BMKMXTV: note): proposed: note",
+      "⚠ flagged (pi_8VEZWJ3J7BMKMXTV: the same duplicate keys as another record): may duplicate ledger.expenses r_4KWKRM296X61WJ89DY5XJNVA4P",
       "⚠ a value you read was corrected since",
       "⚠ note points to a record that was deleted",
       "⚠ among its inputs: 2 flagged, 1 disputed",

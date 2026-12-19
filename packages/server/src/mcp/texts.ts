@@ -176,7 +176,7 @@ export const TOOL_TEXTS = {
     params: {
       table: [...TABLE, "One table", { text: "(joins: record_sql)", needs: "record_sql" }, "."],
       where: [
-        'All must hold: `{field, op, value}`, `op` always given: = != < <= > >= in contains is_null; a unit as `{value, unit}`; "or" by `in`',
+        'All must hold: `{field, op, value}`, `op` always given: = != < <= > >= in contains is_null (value true: empty, false: not); a unit as `{value, unit}`; "or" by `in`',
         { text: "or record_sql", needs: "record_sql" },
         ".",
       ],

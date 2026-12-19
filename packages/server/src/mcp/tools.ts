@@ -470,7 +470,8 @@ export const TOOLS: readonly Tool[] = [
       table: { schema: str, text: p("record_read", "table"), required: true },
       where: { schema: objects, text: p("record_read", "where") },
       order: { schema: objects, text: p("record_read", "order") },
-      fields: { schema: names, text: p("record_read", "fields") },
+      // An empty list is refused (`malformed`): the schema says so before the call.
+      fields: { schema: { ...names, minItems: 1 }, text: p("record_read", "fields") },
       valid_at: { schema: str, text: p("record_read", "valid_at") },
       valid_from: { schema: str, text: p("record_read", "valid_from") },
       valid_to: { schema: str, text: p("record_read", "valid_to") },
