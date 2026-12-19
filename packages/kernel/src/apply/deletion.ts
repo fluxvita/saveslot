@@ -489,11 +489,16 @@ const same = (a: unknown, b: unknown) =>
   canonicalize((a ?? null) as JsonValue) === canonicalize((b ?? null) as JsonValue);
 const ivKey = (v: IntervalSet) => JSON.stringify(canonical(v).map((x) => [x.from, x.to]));
 
-/** A field's settled cells run together where the value and the giver stay the same. */
+/**
+ * A field's settled cells run together where the value and the giver stay the same. Not the cells
+ * where the entity has no value (`noValue`): those places are the existence gaps' to give, and no
+ * segment of a field is listed for them (09 §5.9), so a run stops at a gap's edge, even when the
+ * same item gives the field no value on both sides.
+ */
 function runs(cells: readonly Cell[], field: string) {
   const out: { valid: Interval; value: FieldValue; by: string | null }[] = [];
   const mine = cells
-    .filter((c) => c.field === field)
+    .filter((c) => c.field === field && c.noValue !== true)
     .sort((a, b) => String(a.valid?.from ?? "").localeCompare(String(b.valid?.from ?? "")));
   for (const c of mine) {
     const by = c.by === null ? null : key(c.by.event, c.by.target, c.by.k);
@@ -760,13 +765,20 @@ function planRows(
       continue;
     }
     changes.push(...settledChanges);
-    // Held to the result: each stretch listed, the gaps, whether it exists.
+    // Held to the result: each stretch listed, the gaps, whether it exists. An empty stretch a
+    // no-value item gives is written with no source (09 §5.9: `value: null`, `sources: []`), never
+    // as carried from that item, which would read as an explicit clearing it made.
+    const noValueGivers = new Set(
+      items.filter((x) => x.content.kind === "no_value").map((x) => key(x.event, x.target, x.k)),
+    );
     for (const s of result.stretches) {
       const found = runs(settled.cells, s.field).find(
         (x) =>
           ivKey([x.valid]) === ivKey(s.valid) &&
           same(x.value, s.value) &&
-          (s.carried === undefined ? s.value === null : x.by === s.carried),
+          (s.carried === undefined
+            ? s.value === null
+            : x.by === s.carried && !noValueGivers.has(x.by)),
       );
       if (found === undefined)
         throw inconsistent(
