@@ -4,8 +4,9 @@
 // `readEvents` uses too). This scans the kernel's non-test source for SQL reading the
 // `log_content` table itself (format 5's `content` is read by the step to format 6 alone), and
 // holds each file to the allow-list below: a file that must see pending blocks
-// (apply, the delete module, integrity checks, the export with its placeholders), or one that
-// reads only metadata blocks, which no deletion lists. Counted, so a new direct read in a listed
+// (apply, the delete module, integrity checks, the export with its placeholders), one that
+// reads only metadata blocks, which no deletion lists, or one that reads a slot's schema text
+// (`draft`, `compiled`) only for a slot it knows is not frozen (SCHEMA_TEXT). Counted, so a new direct read in a listed
 // file is not let in with the others. The deletion's external entry is opened only while this
 // holds.
 
@@ -53,6 +54,15 @@ function byList(sql: string): boolean {
 }
 
 const META = "metadata blocks only, which no deletion lists";
+
+/**
+ * A slot's schema text: the `draft` and `compiled` blocks (data, 09 §5.5), which a whole-slot
+ * deletion lists from its confirmation on, and the slot frozen (`slots.frozen_by`) the while. Read
+ * directly only for a slot found by visibleSlots or readSlots (which leave a frozen slot out), or
+ * otherwise known not to be frozen; each entry says where that holds.
+ */
+const SCHEMA_TEXT =
+  "schema text of a slot (draft, compiled): read only after visibleSlots/readSlots, or for a slot known not frozen";
 
 /**
  * The calls passing `includePendingDeletionBlocks: true` (write/reads.ts `rowEvents`), by package
@@ -283,8 +293,9 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       why: "reconcile against a log file or backup: checksums",
       readers: { batchOf: 1 },
     },
-    // Metadata blocks only (target, compiled, changes, draft, policy, ctx, task, principal, name,
-    // user, tenant, op_sources, positions, a write head's request, revert): no deletion lists them.
+    // Metadata blocks only (target, changes, policy, ctx, task, principal, name, user, tenant,
+    // op_sources, positions, a write head's request, revert): no deletion lists them. A slot's
+    // `draft` and `compiled` are not: their readers are under SCHEMA_TEXT below.
     "log/actors.ts": { why: META, readers: { actorsAsOf: 1 } },
     "ops/connection-state.ts": { why: META, readers: { changedConnections: 1 } },
     "ops/import-event.ts": {
@@ -299,42 +310,22 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "ops/deletion-states.ts": { why: META, readers: { tombstoneOf: 1 } },
     // A tombstone's `positions` block: where the blocks it cleared were, not what they held.
     "ops/purge-residue.ts": { why: META, readers: { planOf: 1 } },
-    "ops/schema-change.ts": {
-      why: META,
-      readers: { compiledOf: 1, receiptOf: 1, draftChangeInTx: 2 },
-    },
-    "ops/schema-common.ts": { why: META, readers: { numbering: 1 } },
     // A draft's `target` and its compile result's `changes`: IDs and change codes.
     "ops/draft-name-changes.ts": { why: META, readers: { draftNameChanges: 1 } },
     "ops/migration-build.ts": {
       why: META,
       readers: { standing: 1, migrationOfItem: 1 },
     },
-    "schema/migration-failure.ts": { why: META, readers: { versionOf: 2 } },
-    "ops/schema-resolve.ts": {
-      why: META,
-      readers: { draftOf: 5, readSchemaResolution: 3, itemsSuperseded: 1 },
-    },
-    "ops/schema.ts": { why: META, readers: { replay: 1, schemaDraft: 1 } },
     "ops/slots.ts": { why: META, readers: { assertEmpty: 1, removed: 1 } },
     "pending/closing.ts": { why: META, readers: { closingOf: 2, noteOf: 2 } },
     "pending/detail.ts": { why: META, readers: { itemEntries: 1 } },
     "pending/index.ts": { why: META, readers: { writerHadRead: 1 } },
     "read/catalog.ts": { why: META, readers: { policyOf: 1 } },
-    "read/documents.ts": { why: META, readers: { ruleTextsOf: 2, draftDocument: 3 } },
-    "read/former.ts": { why: META, readers: { formerVersions: 1, switchedVersionAt: 2 } },
-    "read/history.ts": { why: META, readers: { shownAs: 1 } },
-    "read/notices.ts": { why: META, readers: { changedBetween: 2 } },
     // A deletion item's confirmation `target` and `results/<k>/target` (its sources and rows, by
     // ID), and the `target` of what closed it (which deletion, the tombstone's reason): metadata.
     "read/deletion-item.ts": { why: META, readers: { deletionItemOf: 2 } },
-    "read/pending.ts": {
-      why: META,
-      readers: { ITEMS: 1, resolvedOps: 1, awaitingOf: 2, schemaChangeOf: 3 },
-    },
     "read/premise-entries.ts": { why: META, readers: { declaringOps: 1 } },
-    "read/select.ts": { why: META, readers: { correctSpansOf: 1 } },
-    "read/slots.ts": { why: META, readers: { visibleSlots: 1 } },
+    "read/select.ts": { why: META, readers: { correctSpansOf: 1, deletionChangedAt: 1 } },
     "read/sources.ts": {
       why: "metadata blocks only, which no deletion lists; and a removed source's tombstone (removals): which tombstone cleared a block of it (removed_by, an address, never a body) and that tombstone's `target` (its reason), metadata",
       readers: { corrections: 1, removals: 2 },
@@ -343,7 +334,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "schema/changed-since.ts": { why: META, readers: { switchedVersions: 1 } },
     "write/detect-premises.ts": { why: META, readers: { scopeOf: 1 } },
     "write/pipeline.ts": {
-      why: `${META}; and a carried-out deletion's restatements of a row's items (existsWithoutPending): their identity and status (never a value), which a pending deletion may list and which decide whether the write is refused; and the candidate indices an item's events gave (nextCandidates): the addresses of their \`candidates/<k>\` blocks only, never a body, those a deletion lists or cleared included, since a removed candidate keeps its index`,
+      why: `${META}; and ${SCHEMA_TEXT} (definitionsAt: the earlier versions of slots visibleSlots gave); and a carried-out deletion's restatements of a row's items (existsWithoutPending): their identity and status (never a value), which a pending deletion may list and which decide whether the write is refused; and the candidate indices an item's events gave (nextCandidates): the addresses of their \`candidates/<k>\` blocks only, never a body, those a deletion lists or cleared included, since a removed candidate keeps its index`,
       readers: {
         definitionsAt: 1,
         replayBeforeResolving: 1,
@@ -354,7 +345,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "write/premise-affected.ts": { why: META, readers: { inForceAt: 3 } },
     "write/premises.ts": { why: META, readers: { reasonOf: 1 } },
     "write/reads.ts": {
-      why: `${META}; and eventsAt's read when a deletion's or a cancellation's replay asks for pending blocks (includePendingDeletionBlocks, its callers listed below); deletionChanges: deletion events' \`results/*/target\` and \`target\`, metadata, as they are in a frozen slot`,
+      why: `${META}; and ${SCHEMA_TEXT} (readSlots: its own \`frozen_by IS NULL\`); and eventsAt's read when a deletion's or a cancellation's replay asks for pending blocks (includePendingDeletionBlocks, its callers listed below); deletionChanges: deletion events' \`results/*/target\` and \`target\`, metadata, as they are in a frozen slot`,
       readers: { readSlots: 1, eventsAt: 1, rowEvents: 1, svFromWrite: 1, deletionChanges: 2 },
     },
     "write/deletion-external.ts": {
@@ -365,6 +356,51 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "write/resolve.ts": {
       why: META,
       readers: { liveIndices: 3, itemEvent: 1, itemVerFromOwn: 1, readResolution: 1 },
+    },
+    // A slot's schema text (SCHEMA_TEXT), with metadata beside it; where the slot is known not frozen.
+    "ops/schema.ts": {
+      why: `${SCHEMA_TEXT}: replay, only once opSlotFrozen found the hit draft's slot not frozen (a frozen one is not replayed, 04-contract §14); schemaDraft: its hit's \`target\`, metadata`,
+      readers: { replay: 1, schemaDraft: 1 },
+    },
+    "ops/schema-change.ts": {
+      why: `${SCHEMA_TEXT}: receiptOf and compiledOf, for a draft just written on a slot visibleSlots gave or replayed once ops/schema.ts opSlotFrozen found its slot not frozen; draftChangeInTx: the slot's \`policy\` and drafts' \`target\`, metadata`,
+      readers: { compiledOf: 1, receiptOf: 1, draftChangeInTx: 2 },
+    },
+    "ops/schema-common.ts": {
+      why: "schema text of a slot (compiled) of every slot, frozen ones included on purpose (numbering): the names in use and the next free table, rule and field numbers, which a frozen slot still holds; only names and IDs leave it, never a document",
+      readers: { numbering: 1 },
+    },
+    "schema/migration-failure.ts": {
+      why: `${SCHEMA_TEXT}: versionOf, for a migration's slot: a migration in progress refuses a whole slot's confirmation and a frozen slot takes no draft, so migration-build's build never meets a frozen one; migrationFailure is reached from read/pending.ts schemaChangeOf, past placeOf`,
+      readers: { versionOf: 2 },
+    },
+    "ops/schema-resolve.ts": {
+      why: `${SCHEMA_TEXT}: draftOf and readSchemaResolution, after placeOf found the item's slot among visibleSlots (resolveSchemaChangeInTx); itemsSuperseded, on a slot being switched (resolveSchemaChangeInTx, or migration-build, which a frozen slot never runs)`,
+      readers: { draftOf: 5, readSchemaResolution: 3, itemsSuperseded: 1 },
+    },
+    "read/documents.ts": {
+      why: `${SCHEMA_TEXT}: ruleTextsOf and draftDocument, for a slot its callers took from visibleSlots`,
+      readers: { ruleTextsOf: 2, draftDocument: 3 },
+    },
+    "read/former.ts": {
+      why: `${SCHEMA_TEXT}: formerVersions for slots its callers took from visibleSlots; switchedVersionAt for the slot read/sql.ts found among visibleSlots`,
+      readers: { formerVersions: 1, switchedVersionAt: 2 },
+    },
+    "read/history.ts": {
+      why: `${SCHEMA_TEXT}: shownAs, for the slot of a table resolved among visibleSlots`,
+      readers: { shownAs: 1 },
+    },
+    "read/notices.ts": {
+      why: `${SCHEMA_TEXT}: changedBetween, for a slot of visibleSlots`,
+      readers: { changedBetween: 2 },
+    },
+    "read/pending.ts": {
+      why: `${SCHEMA_TEXT}: schemaChangeOf, for an item placeOf found among visibleSlots; the rest (ITEMS, resolvedOps, awaitingOf): metadata`,
+      readers: { ITEMS: 1, resolvedOps: 1, awaitingOf: 2, schemaChangeOf: 3 },
+    },
+    "read/slots.ts": {
+      why: `${SCHEMA_TEXT}: visibleSlots itself, its own \`frozen_by IS NULL\``,
+      readers: { visibleSlots: 1 },
     },
   };
 
@@ -395,8 +431,8 @@ describe("the kernel reads the log's content through the one definition that hid
           `New direct read of \`log_content\` in ${file}, in ${reader} ` +
             `(${rs.length} there, ${allowed} allowed):\n${where}\n` +
             `Read it through READABLE_CONTENT (store/readable-content.ts) or readEvents, which ` +
-            `hide a block a pending deletion lists. Only if it must see such a block, or reads ` +
-            `metadata blocks only, add it to ALLOWED in content-readers.test.ts with the reason.`,
+            `hide a block a pending deletion lists. Only if it must see such a block, reads ` +
+            `metadata blocks only, or reads a slot's schema text for a slot known not frozen, add it to ALLOWED in content-readers.test.ts with the reason.`,
         );
       }
     }
