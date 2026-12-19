@@ -79,11 +79,15 @@ export interface EvaluationInput {
   readonly deferReads?: (entry: ReadEntry) => void;
 }
 
-const columnsOf = (r: SqlReadResult): ArtifactColumn[] =>
+/** The result's columns, with the display names of the fields taken as they are (`QueryOutcome`). */
+export const columnsOf = (
+  r: SqlReadResult,
+): Array<ArtifactColumn & { label?: Record<string, string> }> =>
   r.columns.map((c) => ({
     name: c.name,
     type: c.type as ArtifactColumn["type"],
     ...(c.unit !== undefined ? { unit: c.unit } : {}),
+    ...(c.label !== undefined ? { label: { ...c.label } } : {}),
   }));
 
 /** A query's own failure, or undefined for an error that is not one (rethrown). */
@@ -139,7 +143,8 @@ export async function evaluateQueries(o: EvaluationInput): Promise<Evaluated> {
       );
       const columns = columnsOf(r);
       const rows = r.rows.map((row) => [...row]);
-      results.set(name, { columns, rows });
+      // What a block binds to: names, types and units; a display name is not checked against.
+      results.set(name, { columns: columns.map(({ label: _l, ...c }) => c), rows });
       queries[name] = {
         status: "ok",
         columns,

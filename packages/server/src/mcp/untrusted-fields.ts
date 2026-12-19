@@ -42,6 +42,9 @@ export const UNTRUSTED_FIELDS = {
     not: "a field's examples are not given in this version (04-contract-types §0.2)",
   },
   "CatalogTables.sql": { not: "slot_describe shows a derived table's rule by its ID, not its SQL" },
+  // A column's display name (03-data-model/11 «Output columns and their fields»): for people, so
+  // record_sql's text, which an Agent reads and writes the next query from, leaves it out.
+  "SqlResult.label": { not: "record_sql does not show display names: they are for people" },
   "SourceRef.text": { tool: "history_show" },
   "SourcesListResult.excerpt": { tool: "source_find" },
   "SourcesListResult.name": { tool: "source_find" },

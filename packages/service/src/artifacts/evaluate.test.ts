@@ -3,7 +3,7 @@
 
 import type { QueryOutcome } from "@fluxvita/saveslot-contract";
 import { describe, expect, it } from "vitest";
-import { cutToSize } from "./evaluate.ts";
+import { columnsOf, cutToSize } from "./evaluate.ts";
 import { CheckIntervals } from "./interval.ts";
 import { readsOnlyTheLog } from "./reads.ts";
 
@@ -88,5 +88,20 @@ describe("readsOnlyTheLog", () => {
     ["rules depending on each other, over nothing else", ["t7"], true],
   ])("%s", (_n, read, ok) => {
     expect(readsOnlyTheLog(tables, read)).toBe(ok);
+  });
+});
+
+describe("columnsOf (12-artifacts/03-evaluation, QueryOutcome.columns)", () => {
+  it("gives a field's display name where the read gives one, and nothing where it does not", () => {
+    const r = {
+      columns: [
+        { name: "distance", type: "decimal", label: { en: "Distance" } },
+        { name: "km", type: "quantity", unit: "km" },
+      ],
+    } as unknown as Parameters<typeof columnsOf>[0];
+    expect(columnsOf(r)).toEqual([
+      { name: "distance", type: "decimal", label: { en: "Distance" } },
+      { name: "km", type: "quantity", unit: "km" },
+    ]);
   });
 });

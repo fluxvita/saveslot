@@ -265,7 +265,8 @@ export type ResolvedParam =
 export type QueryOutcome =
   | {
       status: "ok";
-      columns: ArtifactColumn[];
+      /** `label` as `SqlResult.columns[].label`; a binding error's `columns` has none. */
+      columns: Array<ArtifactColumn & { label?: Record<string, string> }>;
       rows: Array<Array<string | number | boolean | null>>;
       truncated?: true;
       truncated_by?: "response_size";

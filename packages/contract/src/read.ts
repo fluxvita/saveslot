@@ -418,7 +418,16 @@ export interface SqlParams extends CommonParams {
 export interface SqlResult extends CommonResult {
   /** The schema version of each slot the query reads. */
   sv: Record<SlotName, Sv>;
-  columns: Array<{ name: string; type: FieldType | "unknown"; unit?: string }>;
+  /**
+   * `label`: a column that is a declared field taken as it is (11 «Output columns and their
+   * fields»), that field's display name by language, when it has one; for people only.
+   */
+  columns: Array<{
+    name: string;
+    type: FieldType | "unknown";
+    unit?: string;
+    label?: Record<string, UntrustedText>;
+  }>;
   /** One array per row, in the order of `columns`; numbers of every kind as decimal text. Untrusted. */
   rows: Array<Array<string | number | boolean | null>>;
   /** When it can be had cheaply. */

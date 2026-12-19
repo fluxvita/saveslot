@@ -9,9 +9,11 @@ import {
   createOpsContext,
   createTenant,
   KERNEL_TABLES,
+  loadRsql,
   readEvents,
   readTail,
   schemaDraft,
+  sql,
   write,
 } from "@fluxvita/saveslot-kernel";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -86,6 +88,7 @@ const withoutLabels = (d: Any): Any => {
 };
 
 beforeAll(async () => {
+  await loadRsql();
   s = await openReusable("saveslot-labels-");
 }, T);
 afterAll(async () => {
@@ -194,6 +197,28 @@ describe("display names, stored", () => {
         sv: 1,
         ops: [{ intent: "insert", table: "runs", set: { date: "2026-11-01", distance: "5.2" } }],
       });
+    },
+    T,
+  );
+
+  it(
+    "sql: a column that is a declared field taken as it is gives its display name; others none",
+    async () => {
+      await draft({ document: structuredClone(DOCUMENT) });
+      await write(s.store, ctx(), {
+        sv: 1,
+        ops: [{ intent: "insert", table: "runs", set: { date: "2026-11-01", distance: "5.2" } }],
+      });
+      const r = (await sql(s.store, ctx(), {
+        sql: "SELECT date, distance, distance AS km, distance * 2 AS twice FROM runs",
+      })) as Any;
+      expect(r.columns).toEqual([
+        { name: "date", type: "date" },
+        { name: "distance", type: "decimal", label: { "zh-CN": "距离" } },
+        { name: "km", type: "decimal" },
+        { name: "twice", type: "decimal" },
+      ]);
+      expect(r.rows).toHaveLength(1);
     },
     T,
   );
