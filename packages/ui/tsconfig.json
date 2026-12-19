@@ -13,7 +13,7 @@
     "emitDeclarationOnly": true,
     "rootDir": "src",
     "outDir": "dist/types",
-    "tsBuildInfoFile": "dist/types/.tsbuildinfo"
+    "tsBuildInfoFile": "dist/.tsbuildinfo"
   },
   "include": ["src"],
   "exclude": ["src/**/*.test.ts", "src/**/*.fixture.ts"],
