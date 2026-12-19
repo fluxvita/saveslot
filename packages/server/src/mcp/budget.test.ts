@@ -349,6 +349,40 @@ describe("a receipt shortened says what it left out, and nothing it did not see"
     expect(sizeOfText(renderResult("pending_resolve", out))).toBeLessThanOrEqual(budget);
   });
 
+  // A deletion's cancel brings back every row it removed: over the budget, its lists are cut and
+  // it says so, not left whole (#1142).
+  it("a cancellation's receipt: its lists cut, the largest first, and it says so", async () => {
+    const row = (i: number) => ({
+      target: { table: "lunches", row: `r_${String(i).padStart(26, "0")}` },
+      ver: `v${i}.0`,
+    });
+    const r = {
+      id: `pi_${"K".repeat(16)}`,
+      type: "deletion",
+      decision: "cancel",
+      item_ver: `iv_${"K".repeat(16)}.43.0`,
+      status: "resolved",
+      cancelled: {
+        rows: Array.from({ length: 2000 }, (_, i) => row(i)),
+        reverted: [],
+        restored: [`pi_${"B".repeat(16)}`],
+        kept_superseded: [],
+        kept_effective: [],
+        rejudged: [],
+        derived: [],
+      },
+    };
+    const budget = 6_000;
+    expect(sizeOfText(renderResult("pending_resolve", r))).toBeGreaterThan(budget);
+    const out = await fit("pending_resolve", r, budget, async () => ({}));
+    const text = renderResult("pending_resolve", out);
+    expect(sizeOfText(text)).toBeLessThanOrEqual(budget);
+    expect((out["cancelled"] as R)["rows"]).toHaveLength(3);
+    expect((out["cancelled"] as R)["restored"]).toEqual(r.cancelled.restored);
+    expect(out["omitted"]).toEqual(["lists"]);
+    expect(text).toContain("The receipt was shortened to fit; the cancellation took effect.");
+  });
+
   // Thousands of items rendered: real work, which on a busy machine has outrun the default limit.
   it("however large, the text fits: 4000 ops; 3000 items and 3000 warnings", {
     timeout: 30_000,

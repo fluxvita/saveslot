@@ -2118,6 +2118,13 @@ function choicesOf(r: R): Line[] {
   return [...choices, ...inPersonLines(r)];
 }
 
+/**
+ * An item's type as its decision tells it, when the item could not be looked up (04-contract §6:
+ * kind × decision): `confirm` / `reject` are taken by two types, which keep the same way out.
+ */
+const typeByDecision = (decision: unknown): string | undefined =>
+  [...DECISIONS_BY_TYPE].find(([, ds]) => ds.includes(String(decision)))?.[0];
+
 /** What this connection can still do on an item only the user may confirm: what removes nothing. */
 function stillYours(item: unknown, type: unknown): Part[] {
   if (type === "conflict")
@@ -2147,13 +2154,17 @@ const whyInPerson = (type: unknown): Part[] =>
 function inPersonNext(x: R): Part[] {
   const item = x["item"];
   const decision = codeIn(x["decision"], DECISIONS);
+  // What it can still do by its type, looked up; else as the decision tells it, not taken for one
+  // that rejects. Why only the user may: by the type looked up only, no reason guessed.
+  const type = x["type"] ?? typeByDecision(x["decision"]);
+  const candidate = x["candidate"] !== undefined ? t` --candidate ${count(x["candidate"])}` : [];
   const way =
     typeof x["confirm_url"] === "string"
       ? t`hand them this address to do it in their browser, signed in as themselves (valid 10 minutes, once): ${confirmUrl(x["confirm_url"])}`
       : x["local"] === true
-        ? t`hand them the command: saveslot pending resolve ${idOf(item)} ${decision}`
+        ? t`hand them the command: saveslot pending resolve ${idOf(item)} ${decision}${candidate}`
         : t`hand them its confirmation page's address, which pending_show ${idOf(item)} gives`;
-  return t`Only the user in person can take ${decision} on ${idOf(item)}: ${whyInPerson(x["type"])}. Tell them, and ${way}. Do not send it again, nor do it with their user session. This connection can still ${stillYours(item, x["type"])}.`;
+  return t`Only the user in person can take ${decision} on ${idOf(item)}: ${whyInPerson(x["type"])}. Tell them, and ${way}. Do not send it again, nor do it with their user session. This connection can still ${stillYours(item, type)}.`;
 }
 
 /**
@@ -2866,7 +2877,9 @@ function receiptTail(r: R, now: Date): Line[] {
 function shortened(r: R): Line[] {
   const omitted = arr(r["omitted"]);
   if (!omitted.includes("field_results") && !omitted.includes("lists")) return [];
-  if (r["replayed"] === true) {
+  // A decision's write gives no status of its own (04-contract-types `ResolveResult.write`): not
+  // said to have taken effect, nor not to.
+  if (r["replayed"] === true || r["status"] === undefined) {
     return [t`The receipt was shortened to fit. history_changes shows all of it.`];
   }
   return r["status"] === "pending"
@@ -2971,8 +2984,16 @@ function resolve(r: R, now: Date): Line[] {
     r["replayed"] === true
       ? [t`This item was already resolved this way; nothing new was changed.`]
       : [];
+  // The write the decision triggered: its operation and schema version first (05 §6).
+  const w = obj(r["write"]);
   const receipt = isObj(r["write"])
-    ? [...receiptOps(r["write"]), ...receiptTail(r["write"], now)]
+    ? [
+        ...(w["seq"] !== undefined
+          ? [t`Wrote ${op(w["seq"])} · ${slotOf(w)}schema v${count(w["sv"])}`]
+          : []),
+        ...receiptOps(w),
+        ...receiptTail(w, now),
+      ]
     : [];
   // take_previous: the writes it took back or hid, as the item's details listed them.
   const reverted = arr(r["reverted_by_previous"]);
@@ -3054,12 +3075,15 @@ function cancelledLines(r: R): Line[] {
       t`${op(k["seq"])} ${targetOf(k["target"])} stays in effect: ${op(k["by"])} was written on it within the grace period`,
     );
   }
-  out.push(...derivedLines(c));
+  // The rows resting on what the cancellation changed (04-contract-types `cancelled.premise_affected`).
+  out.push(...derivedLines(c), ...premiseAffectedLines(c));
   const omitted = arr(r["omitted"]);
   if (r["replayed"] === true && omitted.length > 0) {
     out.push(
       t`A repeated receipt is rebuilt from the log and does not give the writes pending again or the derived values it changed.`,
     );
+  } else if (omitted.includes("lists")) {
+    out.push(t`The receipt was shortened to fit; the cancellation took effect.`);
   }
   return out;
 }
