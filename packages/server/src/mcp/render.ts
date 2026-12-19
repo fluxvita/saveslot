@@ -70,7 +70,6 @@ import {
   render,
   renderJson,
   renderTable,
-  SHOWN_CHARS,
   t,
   tableBlock,
   time,
@@ -198,12 +197,9 @@ function fieldValue(v: unknown): Part[] {
   if (v === null || v === undefined) return t`—`;
   if (typeof v === "boolean") return [code(String(v), BOOLEANS)];
   if (typeof v === "number") return [as(String(v), num)];
-  if (typeof v === "string") {
-    // Shown in part past the text's limit: fields can leave the column out (05 §3).
-    return Array.from(v).length > SHOWN_CHARS
-      ? t`${untrusted(v)} (fields can leave this column out)`
-      : [untrusted(v)];
-  }
+  // Shown in part past the text's limit, the text saying so (text.ts); none of these values is a
+  // column `fields` can leave out: a read's columns are cells (valuesOf).
+  if (typeof v === "string") return [untrusted(v)];
   if (isObj(v) && Object.hasOwn(v, "value") && Object.hasOwn(v, "unit")) {
     const value = v["value"];
     return t`${typeof value === "string" ? as(value, num) : fieldValue(value)} ${untrusted(String(v["unit"]))}`;
@@ -217,9 +213,9 @@ const BOOLEANS: ReadonlySet<string> = new Set(["true", "false"]);
  * A read row's values, in their order (05-surfaces «Per-row boundary»): one boundary for the
  * row, each value written as JSON; none for a row with no values.
  */
-const valuesOf = (values: unknown): Part[] => {
+const valuesOf = (values: unknown, leavable: boolean): Part[] => {
   const entries = Object.entries(obj(values));
-  return entries.length > 0 ? [cells(entries)] : [];
+  return entries.length > 0 ? [cells(entries, { leavable })] : [];
 };
 
 /** Values with their fields: `field value, field value`. */
@@ -388,7 +384,7 @@ function inputMarksOf(x: unknown): Part[] {
  * period, outside; its values in the row's boundary; saveslot's flags after it, an untrusted
  * fragment in one (a proposed value, the name of who changed it last) in a boundary of its own.
  */
-function rowLine(row: R, historical = false, first = true): Line[] {
+function rowLine(row: R, historical: boolean, first: boolean): Line[] {
   const m = marksOf(row["marks"]);
   const head: Part[] = [];
   const ref = row["row"] ?? row["entity"] ?? undefined;
@@ -403,7 +399,8 @@ function rowLine(row: R, historical = false, first = true): Line[] {
   const cells: Part[][] = [];
   // A state row has a stretch, even with an end left out.
   if (Object.hasOwn(row, "entity") && !Object.hasOwn(row, "key")) cells.push(rowPeriodOf(row));
-  const values = valuesOf(row["values"]);
+  // A value cut short: `fields` can leave its column out on record_read, not on history_as_of.
+  const values = valuesOf(row["values"], !historical);
   if (values.length > 0) cells.push(values);
   // Someone else changed it last: the name, inside the untrusted boundary as every writer's is.
   const by =
