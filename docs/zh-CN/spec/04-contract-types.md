@@ -2792,6 +2792,7 @@ type ArtifactId = string;              // "ar_" + 16 个字符，租户内唯一
 interface ArtifactSummary {
   id: ArtifactId;
   slot: SlotId;                        // 引用的 slot；创建后不能改
+  slot_name?: SlotName;                // 引用的 slot 在读取时的名字，由服务读取时填上，不存储；slot 已被移除时不给（这个名字可能已经属于别的 slot），这样的 Artifact 只有用户会话看得到
   title: UntrustedText;
   rev: number;                         // 当前修订号，从 1 起；用于显示
   rev_token: string;                   // 当前修订的标记，"<rev>.<恢复次数>"（如 "3.0"）；修改时作 base_rev 带回（12-artifacts/04-lifecycle §1）
