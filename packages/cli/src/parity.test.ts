@@ -121,22 +121,23 @@ function gapsOf(mcp: string, cli: string): string[] {
 }
 
 /**
- * What one side says and the other does not today, by sample: to be closed, never added to.
- * 06-cli §5 has the command line's write receipt say what MCP's does; the rest are a fact one
- * renderer was given and the other was not.
+ * What one side says and the other does not today, by sample, with the issue whose fix closes it:
+ * to be closed, never added to. 06-cli §5 has the command line's write receipt say what MCP's
+ * does; the rest are a fact one renderer was given and the other was not.
  */
 const GAPS: Readonly<Record<string, readonly string[]>> = {
-  // The command line points a disputed mark to its item; MCP's mark names the item only.
+  // The command line points a disputed mark to its item; MCP's mark names the item only (#1137).
   query: ["cli only: next pending_show"],
   // The command line leaves out the stretch a linked table was fetched for (the last 14 days when
-  // no time condition is given) and the stretch the provider did not show.
+  // no time condition is given) and the stretch the provider did not show (#1137).
   query_linked: ["mcp only: count 14 day"],
-  // The command line counts the ops and says how to take a write back; MCP's receipt does neither.
+  // The command line counts the ops and says how to take a write back; MCP's receipt does neither
+  // (#1138).
   write_insert: ["cli only: count 1 op", "cli only: next record_undo"],
   write_state: ["cli only: count 1 op", "cli only: next record_undo", "mcp only: state new entity"],
   // The command line leaves out what the value was at the version given and what it is now (and
   // who set it, when), the item's version, and that the value did not take effect; it points to
-  // `pending show` where MCP points to `pending_resolve`.
+  // `pending show` where MCP points to `pending_resolve` (#1138).
   write_conflict: [
     "cli only: count 1 op",
     "cli only: next pending_show",
@@ -148,9 +149,9 @@ const GAPS: Readonly<Record<string, readonly string[]>> = {
     "mcp only: state in effect",
     "mcp only: state not in effect",
   ],
-  // The command line leaves out the kind of item resolved.
+  // The command line leaves out the kind of item resolved (#1142).
   resolve: ["mcp only: state conflict"],
-  // The command line's refusals leave out the next step that MCP's name.
+  // The command line's refusals leave out the next step that MCP's name (#1145).
   "error error_link_refused": ["mcp only: next skill_read"],
   "error error_schema_bounds": ["mcp only: next skill_read"],
   "error error_unknown_field": ["mcp only: next slot_describe"],
