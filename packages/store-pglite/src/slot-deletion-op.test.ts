@@ -989,7 +989,7 @@ describe("the restore flow and a whole slot's entry (until it makes such a delet
   it(
     "an entry the restored log has no step of is not marked: the restore stops before changing anything",
     async () => {
-      for (const registry of ["pending", "intent"] as const) {
+      for (const registry of ["pending", "intent", "executed"] as const) {
         expect(restoreStep(registry, "none", "none", true)).toEqual({
           kind: "not_implemented",
           what: "confirm",
@@ -1020,6 +1020,27 @@ describe("the restore flow and a whole slot's entry (until it makes such a delet
           step: { kind: "not_implemented", what: "confirm" },
         },
       ]);
+      // The register says executed; the restored log predates the slot, then holds it and its data.
+      await anchor.putDeletion(TENANT as never, { ...entry, state: "executed" });
+      const executed = [
+        {
+          deletion: entry.deletion,
+          registry: "executed",
+          log: "none",
+          step: { kind: "not_implemented", what: "confirm" },
+        },
+      ];
+      expect(await restoreRowsOf(s.store, anchor, TENANT as never)).toEqual(executed);
+      await schemaDraft(s.store, ctx(), {
+        document: { slot: "diary", base_version: null, timezone: "UTC", tables: [NOTES, MOODS] },
+      });
+      await note("rain");
+      await anchor.putDeletion(TENANT as never, {
+        ...entry,
+        state: "executed",
+        slotId: await slotId("diary"),
+      });
+      expect(await restoreRowsOf(s.store, anchor, TENANT as never)).toEqual(executed);
     },
     T,
   );

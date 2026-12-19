@@ -100,8 +100,12 @@ export function restoreStep(
         return wholeSlot ? { kind: "not_implemented", what: "tombstone" } : { kind: "tombstone" };
       }
       if (log === "none") {
+        // A whole slot's entry lists no sources, so "none of them in the log" says nothing of the
+        // slot: its confirmation and tombstone are made up from the register, never marked
+        // executed without them (03-deletion «The restored log has no such slot at all»).
+        if (wholeSlot) return { kind: "not_implemented", what: "confirm" };
         if (sources === "none") return { kind: "mark", state: "executed" };
-        return wholeSlot ? { kind: "not_implemented", what: "erase" } : { kind: "erase" };
+        return { kind: "erase" };
       }
       // Withdrawn in the log, executed in the registry: a tombstone follows only a pending entry.
       return { kind: "impossible" };
