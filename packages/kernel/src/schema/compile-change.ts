@@ -2259,6 +2259,23 @@ export function compileChange(input: CompileChangeInput): CompileChangeResult {
           compatible: true,
           auto: false,
         });
+      // Its own rule changed with its display names (07 «Display names»): those are listed too, so
+      // that one left out of the draft, and so removed, shows in the changes as anywhere else.
+      if (kept !== undefined && reruled.has(id)) {
+        if (labelKey(compiledTable.label) !== labelKey(kept.label))
+          record({ table: id }, "change_labels", "metadata", {
+            compatible: true,
+            autoClass: "description",
+          });
+        for (const nf of compiledTable.fields) {
+          const was = kept.fields.find((x) => x.id === nf.id);
+          if (was !== undefined && labelKey(nf.label) !== labelKey(was.label))
+            record({ table: id, field: nf.id }, "change_labels", "metadata", {
+              compatible: true,
+              autoClass: "description",
+            });
+        }
+      }
     }
   }
 

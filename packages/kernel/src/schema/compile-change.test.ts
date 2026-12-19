@@ -2481,6 +2481,65 @@ describe("findings between two tables, and what a drop list names", () => {
       }
     });
 
+    it("its rule and its display names changed together: change_rule, and change_labels for what was left out", () => {
+      const v1 = withTotalsLabelled();
+      const doc = documentOf(v1, 2, (id) => texts.get(id));
+      const totals = (doc["tables"] as Doc[]).find((t) => t.name === "totals");
+      totals.rule.sql = `${SQL} `;
+      // Left out of the draft: removed, and listed.
+      delete totals.label;
+      totals.fields[0].label = { en: "Setting" };
+      const r = ok(run(doc, { current: v1, ruleTexts: texts, targetVersion: 3 }));
+      expect(r.changes.map((c) => [c.target, c.change])).toEqual([
+        [{ table: "t5", rule: true }, "change_rule"],
+        [{ table: "t5" }, "change_labels"],
+        [{ table: "t5", field: "f1" }, "change_labels"],
+      ]);
+      const t = r.compiled.tables.find((x) => x.id === "t5");
+      expect(t).not.toHaveProperty("label");
+      expect(t?.fields[0]).toMatchObject({ label: { en: "Setting" } });
+    });
+
+    it("compiled again with the same outputs while its display name changes: change_labels only, not change_rule", () => {
+      // rates reads expenses.rate only to filter: a rounding on a table never written compiles it
+      // again with the same outputs (no change_rule), and the same draft gives rates a display name.
+      const RATES = "SELECT date AS d, count(*) AS n FROM expenses WHERE rate > 0 GROUP BY date";
+      const d = ledger();
+      d.tables.push({
+        name: "rates",
+        kind: "derived",
+        description: "rates by day",
+        rule: { sql: RATES, time_dependency: "bucketed" },
+        fields: [
+          { name: "d", description: "the day" },
+          { name: "n", description: "how many" },
+        ],
+      });
+      const c = compile(d);
+      if (!c.ok) throw new Error(JSON.stringify(c.error));
+      const id = c.compiled.tables.find((t) => t.name === "rates")?.id as string;
+      const rateTexts = new Map([[id, RATES]]);
+      const x = documentOf(c.compiled, 1, (t) => rateTexts.get(t));
+      x["tables"] = (x["tables"] as Doc[]).filter(
+        (t) => t.name === "expenses" || t.name === "rates",
+      );
+      const tables = x["tables"] as Doc[];
+      const expenses = tables.find((t) => t.name === "expenses");
+      expenses.fields.find((f: Doc) => f.name === "rate").rounding = "half_up";
+      const rates = tables.find((t) => t.name === "rates");
+      rates.label = { en: "Rates" };
+      // On a field too: the rule's outputs are compared without it.
+      rates.fields[1].label = { en: "Count" };
+      const r = ok(run(x, { current: c.compiled, ruleTexts: rateTexts, neverWritten: () => true }));
+      const codes = r.changes.map((ch) => ch.change);
+      expect(codes).toContain("change_labels");
+      expect(codes).not.toContain("change_rule");
+      expect(r.compiled.tables.find((t) => t.id === id)).toMatchObject({
+        label: { en: "Rates" },
+        rule: { version: 2 },
+      });
+    });
+
     it("the table's display name alone: change_labels on the table, not taken as unchanged", () => {
       const v1 = withTotals();
       const doc = documentOf(v1, 1, (id) => texts.get(id));

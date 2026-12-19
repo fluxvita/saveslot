@@ -20,6 +20,9 @@ export const UNTRUSTED_FIELDS = {
   "Value.text": { tool: "record_read" },
   "CatalogList.description": { tool: "slot_list" },
   "CatalogList.aliases": { tool: "slot_list" },
+  // A display name is for people (07 «Display names»): slot_list, the Agent's list to pick a slot
+  // from, leaves it out.
+  "CatalogList.label": { not: "slot_list does not show display names: they are for people" },
   // A slot's hints at the list level: values taken from its rows (04-contract §10 `catalog`).
   "CatalogList.common": { tool: "slot_list" },
   // Who the caller is (04-contract §10 `catalog`): a connection's name. slot_list does not show it.
@@ -28,6 +31,11 @@ export const UNTRUSTED_FIELDS = {
   },
   "CatalogTables.description": { tool: "slot_describe" },
   "CatalogTables.aliases": { tool: "slot_describe" },
+  // A table's and its fields' display names (07 «Display names»): slot_describe draws them in the
+  // surfaces' change of #980; until then they are in no MCP text.
+  "CatalogTables.label": {
+    not: "slot_describe does not draw display names yet: the surfaces' change of #980 does",
+  },
   // A field's examples are not given in this version (04-contract-types §0.2); a derived table's
   // rule is shown by its ID, version and depends_on, not its SQL.
   "CatalogTables.examples": {
