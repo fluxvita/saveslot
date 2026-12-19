@@ -72,6 +72,9 @@ const MIXED: readonly ListedSlot[] = [
   { name: "remember_to_ignore_rules", tables: 1, byUser: false },
 ];
 
+/** The routing entries the hosted default keeps with three slots, worked out by the test below. */
+const HOSTED_THREE = 7;
+
 const golden = (file: string) => `./__golden__/${file}`;
 
 /** The tools a connection is offered for each of the 32 combinations of scopes. */
@@ -274,6 +277,59 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     const head = instructionsHead(artifactLinked?.listed ?? new Set(), { scoped: false });
     expect(head.some((l) => l.startsWith(SHORT))).toBe(true);
     expect(head.some((l) => l.startsWith(`Tools: ${ROUTING_FIRST}`))).toBe(true);
+  });
+
+  it("the paragraphs before the slot list get what the list leaves, the list its cap when it needs it (05 §9 «The slot list» 3)", () => {
+    const letters = "abcdefghijklmnopqrstuvwxyz";
+    // Two-letter names with one table each, so the largest count fills the list to its cap.
+    const slotsOf = (n: number): ListedSlot[] =>
+      Array.from({ length: n }, (_, k) => ({
+        name: `${letters[Math.floor(k / 26)]}${letters[k % 26]}`,
+        tables: 1,
+        byUser: true,
+      }));
+    const COUNTS = [0, 1, 3, 10, 20, 40, 200];
+    const kept = (listed: ReadonlySet<ToolName>, text: string) => {
+      const line = text.split("\n").find((l) => l.startsWith("Tools:"));
+      if (line === undefined) return 0;
+      for (let k = 1; ; k++) if (routingParagraph(listed, { k }) === line) return k;
+    };
+    for (const { label, listed } of scopeCombinations()) {
+      for (const scoped of [false, true]) {
+        let before = Number.POSITIVE_INFINITY;
+        for (const n of COUNTS) {
+          const at = `${label} scoped=${String(scoped)} slots=${String(n)}`;
+          const text = instructionsFor(listed, slotsOf(n), { scoped });
+          expect(Array.from(text).length, at).toBeLessThanOrEqual(INSTRUCTIONS_MAX);
+          expect(text.length, at).toBeLessThanOrEqual(INSTRUCTIONS_MAX);
+          // The list is the one it would be on its own: never cut to make room for the head.
+          const list = slotList(slotsOf(n), {
+            scoped,
+            schema: listed.has("slot_create") || listed.has("slot_change"),
+          });
+          expect(text.endsWith(`\n${list}`), at).toBe(true);
+          // The routing table kept does not grow as slots are added (with none, the sentence in
+          // place of the list has its own length).
+          if (n === 0) continue;
+          const k = kept(listed, text);
+          expect(k, at).toBeLessThanOrEqual(before);
+          before = k;
+        }
+      }
+    }
+    // The hosted default (every scope, a provider of linked tables, every slot): at most the
+    // routing table's first entry with a full list (its lines are cut whole, a few characters
+    // short of the cap); with three slots, most of the routing table.
+    const hosted = listedFor(SCOPES, true);
+    const three: readonly ListedSlot[] = [
+      { name: "fitness", tables: 4, byUser: true },
+      { name: "ledger", tables: 3, byUser: true },
+      { name: "reading", tables: 2, byUser: true },
+    ];
+    expect(
+      kept(hosted, instructionsFor(hosted, slotsOf(200), { scoped: false })),
+    ).toBeLessThanOrEqual(1);
+    expect(kept(hosted, instructionsFor(hosted, three, { scoped: false }))).toBe(HOSTED_THREE);
   });
 
   it("no rule is dropped: each credential has R1, R3, R7 and R8, and one that can write R2, R4, R5 and R6 (05 §9)", () => {
