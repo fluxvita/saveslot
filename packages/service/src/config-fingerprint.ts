@@ -20,6 +20,7 @@ export const FINGERPRINT_ITEMS = [
   "allowed_origins",
   "identity",
   "handle_keys",
+  "deletion_grace",
   "cell",
   "app_role",
   "web",
@@ -48,6 +49,8 @@ export interface FingerprintInput {
   };
   /** The handle key file's key IDs (never the keys). */
   readonly handleKeyIds: readonly string[];
+  /** `SAVESLOT_TENANT_DELETION_GRACE`, in seconds. */
+  readonly deletionGraceS: number;
   readonly cell: CellIdentity;
   /** `SAVESLOT_APP_ROLE` (02-architecture §8 «Application-layer storage»). */
   readonly appRole: string;
@@ -85,7 +88,8 @@ export function fingerprintOf(c: FingerprintInput): ConfigFingerprint {
           : ["external", c.identity.issuer, c.identity.loginUrl, set(c.identity.kids)],
       ),
       handle_keys: sha256(set(c.handleKeyIds)),
-      cell: `${c.cell.by}:${sha256(c.cell.value)}`,
+      deletion_grace: sha256(c.deletionGraceS),
+      cell: cellItem(c.cell),
       app_role: sha256(c.appRole),
       web: sha256(c.webOrigin === undefined ? "off" : ["on", c.webOrigin]),
       api_aliases: sha256(set(c.apiAliases ?? [])),
@@ -93,6 +97,22 @@ export function fingerprintOf(c: FingerprintInput): ConfigFingerprint {
       web_help_url: sha256(c.webHelpUrl ?? null),
     },
   };
+}
+
+/** The cell's item: how it was told apart, and the hash of what told it apart. */
+export const cellItem = (c: CellIdentity): string => `${c.by}:${sha256(c.value)}`;
+
+/**
+ * The cell's item of the deployment's recorded fingerprint; undefined when none is recorded or it
+ * is not of its form. A whole tenant's deletion takes a database refused as not existing for not
+ * there only on the server this names (02-architecture §9 «Deleting a whole tenant (server mode)»).
+ */
+export async function recordedCellItem(db: ControlDb): Promise<string | undefined> {
+  const r = await db.read((tx) =>
+    tx.query<{ value: string }>("SELECT value FROM control_meta WHERE key = $1", [KEY]),
+  );
+  const text = r.rows[0]?.value;
+  return text === undefined ? undefined : parseFingerprint(text)?.items.cell;
 }
 
 const ITEM = /^[0-9a-f]{64}$/;

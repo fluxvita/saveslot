@@ -191,6 +191,7 @@ function serverFixture(shape: Shape) {
       // No check again: a waiting activity is woken by this process's commits alone, which its
       // test then holds to.
       activityWaits: { perConnection: 2, perUser: 4, max: 8, recheckMs: 0 },
+      deletionGraceSeconds: 604800,
       ...(shape.rateLimit !== undefined ? { rateLimit: shape.rateLimit } : {}),
       ...(shape.tenantRequestsMax !== undefined
         ? { tenantRequestsMax: shape.tenantRequestsMax }

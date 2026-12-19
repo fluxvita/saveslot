@@ -15,7 +15,13 @@
 import { type AuthFailure, type Principal, principalFromRow, principalRow } from "./auth.ts";
 import { type CallerSource, connectionSource, SESSION_SOURCE } from "./caller-source.ts";
 import { LostConnectionOf, lostConnectionOf } from "./contract-error.ts";
-import type { ControlPlane, CredentialEntry, TenantEntry, TenantId } from "./control-plane.ts";
+import {
+  type ControlPlane,
+  type CredentialEntry,
+  isFrozen,
+  type TenantEntry,
+  type TenantId,
+} from "./control-plane.ts";
 import type { IdentityProvider } from "./identity.ts";
 import { isInstant } from "./server-control-plane.ts";
 import type { TenantPool } from "./tenant-pool.ts";
@@ -103,6 +109,9 @@ async function callerOf(
   entry: Pick<CredentialEntry, "tenant" | "principal" | "kind">,
 ): Promise<Caller | AuthFailure> {
   const tenant = await o.control.tenant(entry.tenant);
+  // Frozen by a whole tenant's deletion: refused as a disabled account, nothing revoked
+  // (02-architecture §9 «Deleting a whole tenant (server mode)»); a deletion waiting to be confirmed does not.
+  if (isFrozen(tenant)) return { code: "unauthenticated", reason: "account_disabled" };
   const state = tenant === undefined ? "unknown" : await o.identity.userState(tenant.owner);
   if (state === "disabled") return { code: "unauthenticated", reason: "account_disabled" };
   if (state !== "active") return { code: "unauthenticated", reason: "invalid" };
