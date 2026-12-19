@@ -24,6 +24,7 @@ import type {
 } from "@fluxvita/saveslot-contract-core";
 import { canonicalize, type JcsValue } from "@fluxvita/saveslot-contract-core";
 import type { ReadTx, Tx } from "../store/ports.ts";
+import { storeIdentity } from "./store-identity.ts";
 
 /** A read's ID (01-objects «How identifiers are written»): `rd_` and 16 Crockford Base32 characters. */
 export type ReadId = `rd_${string}`;
@@ -195,10 +196,12 @@ const buffers = new WeakMap<object, ReadBuffer>();
 
 /** The read buffer of an open store (one per store object, for as long as it lives). */
 export function readBufferOf(store: object): ReadBuffer {
-  let b = buffers.get(store);
+  // Kept by the store's own identity: the same buffer through a proxy as without (./store-identity.ts).
+  const at = storeIdentity(store);
+  let b = buffers.get(at);
   if (b === undefined) {
     b = new ReadBuffer();
-    buffers.set(store, b);
+    buffers.set(at, b);
   }
   return b;
 }

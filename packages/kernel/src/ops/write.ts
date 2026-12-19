@@ -8,8 +8,7 @@ import { readBufferOf } from "../audit/index.ts";
 import { noteEffect, restoresAt, restoresOf } from "../log/index.ts";
 import type { TenantStore } from "../store/ports.ts";
 import { type WriteReceipt, writeInTx } from "../write/index.ts";
-import { createOpsContext, type OpsContext } from "./context.ts";
-import { flushReads } from "./flush-reads.ts";
+import type { OpsContext } from "./context.ts";
 import { randomCrockford } from "./ids.ts";
 
 const PREFIX = { row: "r_", entity: "e_", source: "s_", item: "pi_", partition: "p_" } as const;
@@ -21,9 +20,9 @@ export async function write(
   ctx: OpsContext,
   params: unknown,
 ): Promise<WriteReceipt> {
-  // The reads so far are written first, in a transaction of their own: they stay written even if
-  // this write is refused and rolled back (02-architecture §7 «Durability of read_log»).
-  await flushReads(store, createOpsContext({ ...ctx, actor: "system", trigger: "flushReads" }));
+  // The reads so far are written first by the store's write, in a transaction of their own: they
+  // stay written even if this write is refused and rolled back (02-architecture §7 «Durability of
+  // read_log», ./flush-reads.ts `writeBufferedReads`).
   return store.write(async (tx) => {
     const r = await writeInTx(tx, {
       actor: ctx.actor,

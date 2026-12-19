@@ -8,6 +8,7 @@
 // flushed (../ops/flush-reads.ts).
 
 import type { TenantStore, Tx } from "../store/ports.ts";
+import { storeIdentity } from "./store-identity.ts";
 
 /** How long a principal's moment is not written again in one process, in server mode. */
 export const SEEN_INTERVAL_MS = 60_000;
@@ -16,10 +17,12 @@ const pending = new WeakMap<object, Map<string, string>>();
 const written = new WeakMap<object, Map<string, number>>();
 
 const mapOf = <V>(m: WeakMap<object, Map<string, V>>, store: object): Map<string, V> => {
-  let x = m.get(store);
+  // Kept by the store's own identity, as its read buffer is (./store-identity.ts).
+  const at = storeIdentity(store);
+  let x = m.get(at);
   if (x === undefined) {
     x = new Map();
-    m.set(store, x);
+    m.set(at, x);
   }
   return x;
 };
@@ -61,14 +64,14 @@ export async function noteActivitySeen(
 }
 
 /** How many moments `store` keeps, not written yet (local mode). */
-export const seenPending = (store: object): number => pending.get(store)?.size ?? 0;
+export const seenPending = (store: object): number => pending.get(storeIdentity(store))?.size ?? 0;
 
 /**
  * Writes the moments `store` keeps in `tx`, the flush's transaction; gives a way to put them back
  * should that transaction not commit.
  */
 export async function flushSeen(tx: Pick<Tx, "query">, store: object): Promise<() => void> {
-  const m = pending.get(store);
+  const m = pending.get(storeIdentity(store));
   if (m === undefined || m.size === 0) return () => {};
   const taken = [...m];
   m.clear();
