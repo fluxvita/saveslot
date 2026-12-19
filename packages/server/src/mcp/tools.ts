@@ -20,7 +20,6 @@ import {
   refuseLevel,
   SOURCE_KINDS,
   ToolArgumentError,
-  under,
   WRITE_TOOL_CONTRACT,
   WRITE_TOOL_REFUSE,
   type WriteToolName,
@@ -291,7 +290,9 @@ function historyOf(mode: "timeline" | "as_of" | "changes") {
         ...(since !== undefined ? { since: recordPoint(since, false) } : {}),
         ...(until !== undefined ? { until: recordPoint(until, false) } : {}),
       },
-      paramOf: (q) => under(q, "as_of/", "as_of") ?? q,
+      // A point read from its string (`read:rd_…`, `task:…`) is an object to the operation: what
+      // it names inside one is the tool's as_of, the string as given.
+      paramOf: (q) => (q === "as_of" || q.startsWith("as_of/") ? "as_of" : q),
     };
   };
 }
