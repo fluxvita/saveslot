@@ -12,8 +12,9 @@
 // The submitted draft is the schema document verbatim: here only an object. Its rules are the
 // compiler's (03-data-model/07-schema-evolution.md).
 
+import { LABEL_LANGUAGES_MAX, labelTag } from "../label.ts";
 import { check, type Issues, isObject, type Json, keys, type ShapeChecker, str } from "./check.ts";
-import { linkedAliases } from "./compiled.ts";
+import { compilerVersion } from "./compiled.ts";
 import {
   AUTO_APPLY_CLASSES,
   CHANGE_CLASSES,
@@ -48,6 +49,24 @@ const decimal = (v: Json) => str(v) && isCanonicalDecimal(v);
 const RSQL = /^rsql@[1-9][0-9]*$/;
 
 /** A list of unique values, each checked by `each`. */
+
+/**
+ * A `label` (§7, 07 «Display names»): 1 to LABEL_LANGUAGES_MAX tags, each in its booked case, each
+ * value a text; its length and content are the compiler's rules.
+ */
+function label(v: Json | undefined, at: string, issues: Issues): void {
+  if (!isObject(v)) {
+    issues.push(`${at}: object`);
+    return;
+  }
+  const tags = Object.keys(v);
+  check(tags.length >= 1 && tags.length <= LABEL_LANGUAGES_MAX, at, "languages", issues);
+  for (const tag of tags) {
+    check(labelTag(tag) === tag, at, "tag", issues);
+    check(text(v[tag]), at, "value", issues);
+  }
+}
+
 function unique(v: Json, at: string, issues: Issues, each: (x: Json) => boolean, what: string) {
   if (!Array.isArray(v)) {
     issues.push(`${at}: not an array`);
@@ -111,12 +130,18 @@ function field(
       ? t.base.filter((k) => !NOT_LINKED.includes(k))
       : t.derived;
   const needs = kind !== "derived" || type === "decimal" || type === "quantity" ? t.needs : [];
-  const optional = [...extra.filter((k) => !needs.includes(k)), "aliases"];
+  // A linked table's field has no label in this version (07 «Display names»).
+  const optional = [
+    ...extra.filter((k) => !needs.includes(k)),
+    "aliases",
+    ...(kind === "linked" ? [] : ["label"]),
+  ];
   if (!keys(v, at, ["id", "name", "type", "description", ...needs], optional, issues)) return;
   check(id("field", v["id"]), at, "id", issues);
   check(text(v["name"]), at, "name", issues);
   check(text(v["description"]), at, "description", issues);
   if ("aliases" in v) strings(v["aliases"], `${at}.aliases`, issues);
+  if ("label" in v) label(v["label"], `${at}.label`, issues);
   if ("required" in v) check(v["required"] === true, at, "required only as true", issues);
   for (const k of ["min", "max"]) if (k in v) check(decimal(v[k]), at, k, issues);
   if ("values" in v) {
@@ -207,13 +232,14 @@ function table(
   const base = kind === "base";
   const req = ["id", "name", "kind", "description", "physical", "fields", base ? "time" : "rule"];
   const opt = base
-    ? ["aliases", "entity_key", "together", "duplicate_keys", "external_key"]
-    : ["aliases"];
+    ? ["aliases", "label", "entity_key", "together", "duplicate_keys", "external_key"]
+    : ["aliases", "label"];
   if (!keys(v, at, req, opt, issues)) return;
   check(id("table", v["id"]), at, "id", issues);
   check(text(v["name"]), at, "name", issues);
   check(text(v["description"]), at, "description", issues);
   if ("aliases" in v) strings(v["aliases"], `${at}.aliases`, issues);
+  if ("label" in v) label(v["label"], `${at}.label`, issues);
 
   const ph = v["physical"];
   if (keys(ph, `${at}.physical`, ["table"], ["since"], issues)) {
@@ -375,7 +401,7 @@ function linkedTable(
       v,
       at,
       ["id", "name", "kind", "description", "link", "time", "fields"],
-      ["aliases"],
+      ["aliases", "label"],
       issues,
     )
   )
@@ -384,6 +410,7 @@ function linkedTable(
   check(text(v["name"]), at, "name", issues);
   check(text(v["description"]), at, "description", issues);
   if ("aliases" in v) strings(v["aliases"], `${at}.aliases`, issues);
+  if ("label" in v) label(v["label"], `${at}.label`, issues);
   const l = v["link"];
   const lat = `${at}.link`;
   if (keys(l, lat, ["provider", "target", "structure_version"], ["default_window_hours"], issues)) {
@@ -485,21 +512,23 @@ function linkedTable(
 const compiled: ShapeChecker = (v, at, issues) => {
   const req = ["compiler", "rsql", "slot", "name", "sv", "timezone", "tables"];
   if (!keys(v, at, req, ["description"], issues)) return;
-  // §7: compiler 4 exactly when a linked table's field has aliases, else 3 exactly when the
-  // definition has a linked table, else 2 exactly when it has the slot's description; whether the
-  // event may carry any of them is its version's (parse.ts, schema.compiled at v = 2, 3 and 4).
+  // §7: the compiler version is the largest of what the definition uses (compilerVersion): 5 with
+  // a label, 4 with a linked table's field aliases, 3 with a linked table, 2 with the slot's
+  // description; whether the event may carry any of them is its version's (parse.ts, v = 2 to 5).
   const described = "description" in v;
   const defined = Array.isArray(v["tables"]) ? v["tables"].filter(isObject) : [];
-  const linked = defined.some((t) => t["kind"] === "linked");
-  const aliased = linkedAliases(
-    defined.map((t) => ({
+  const uses = compilerVersion({
+    ...(described ? { description: "" } : {}),
+    tables: defined.map((t) => ({
       kind: typeof t["kind"] === "string" ? t["kind"] : "",
+      ...(isObject(t["label"]) ? { label: t["label"] } : {}),
       fields: (Array.isArray(t["fields"]) ? t["fields"] : []).map((f) => ({
         aliases: isObject(f) && Array.isArray(f["aliases"]) ? f["aliases"] : [],
+        ...(isObject(f) && isObject(f["label"]) ? { label: f["label"] } : {}),
       })),
     })),
-  );
-  check(v["compiler"] === (aliased ? 4 : linked ? 3 : described ? 2 : 1), at, "compiler", issues);
+  });
+  check(v["compiler"] === uses, at, "compiler", issues);
   // A text, as a table's description is; its length and content are the compiler's rules.
   if (described) check(text(v["description"]), at, "description", issues);
   check(str(v["rsql"]) && RSQL.test(v["rsql"]), at, "rsql", issues);

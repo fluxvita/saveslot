@@ -4,6 +4,7 @@
 // `reextract` declarations are not part of the v1 compilation result (§7, §10) and are not
 // admitted. Multi-field `migrate` / `backfill` and the unit `offset` key are later additions (§10).
 
+import type { Label } from "../label.ts";
 import type { FieldType, Granularity, RefTarget, Rounding, TimeDependency } from "./enums.ts";
 import type {
   DecimalString,
@@ -47,6 +48,8 @@ interface FieldBase<T extends FieldType> {
   readonly type: T;
   readonly description: string;
   readonly aliases?: readonly string[];
+  /** For people only (§7, 07 «Display names»): absent when not given, never empty. */
+  readonly label?: Label;
 }
 
 /** Keys only base table fields have. */
@@ -114,6 +117,8 @@ interface TableBase {
   /** Required on every table (§7). */
   readonly description: string;
   readonly aliases?: readonly string[];
+  /** For people only (§7, 07 «Display names»): absent when not given, never empty. */
+  readonly label?: Label;
   readonly physical: CompiledPhysical;
 }
 
@@ -244,10 +249,11 @@ export const isLinked = (t: CompiledTable): t is CompiledLinkedTable => t.kind =
 /** The whole compiled definition of one schema version: every table, not only the changed ones. */
 export interface CompiledSchema {
   /**
-   * Compiler output format version: 3 for a definition with a linked table, else 2 for one with the
-   * slot's `description`, else 1; unknown values stop `apply` (§1.6, §7).
+   * Compiler output format version (§7): 5 for a definition with a `label`, else 4 for one with a
+   * linked table's field aliases, else 3 for one with a linked table, else 2 for one with the slot's
+   * `description`, else 1; unknown values stop `apply` (§1.6).
    */
-  readonly compiler: 1 | 2 | 3 | 4;
+  readonly compiler: 1 | 2 | 3 | 4 | 5;
   /** Restricted SQL whitelist version (e.g. `rsql@1`); unknown versions stop `apply`. */
   readonly rsql: string;
   readonly slot: SlotId;
@@ -274,8 +280,38 @@ export function linkedAliases(
   );
 }
 
+/** Whether a table or a field of the definition has a `label` (§7): what `compiler` 5 is for. */
+export function hasLabels(
+  tables: readonly {
+    readonly label?: object;
+    readonly fields?: readonly { readonly label?: object }[];
+  }[],
+): boolean {
+  return tables.some(
+    (t) => t.label !== undefined || (t.fields ?? []).some((f) => f.label !== undefined),
+  );
+}
+
 /**
- * The format version of a `schema.compiled` event (§1.6, §5.5): 4 when a linked table's field in its
+ * The compiler output format version of a definition (§7): the largest of what it uses.
+ */
+export function compilerVersion(compiled: {
+  readonly description?: string;
+  readonly tables: readonly {
+    readonly kind: string;
+    readonly label?: object;
+    readonly fields?: readonly { readonly aliases?: readonly unknown[]; readonly label?: object }[];
+  }[];
+}): 1 | 2 | 3 | 4 | 5 {
+  if (hasLabels(compiled.tables)) return 5;
+  if (linkedAliases(compiled.tables)) return 4;
+  if (compiled.tables.some((t) => t.kind === "linked")) return 3;
+  return compiled.description !== undefined ? 2 : 1;
+}
+
+/**
+ * The format version of a `schema.compiled` event (§1.6, §5.5): 5 when its definition has a
+ * `label` or its changes have a `change_labels`; else 4 when a linked table's field in its
  * definition has aliases; else 3 when its definition has a linked
  * table or its changes re-point one (`change_link_target`); else 2 when its definition has the
  * slot's `description` or its changes have a slot-level `change_description`; else 1, so that an
@@ -286,11 +322,17 @@ export function compiledEventVersion(
     readonly description?: string;
     readonly tables?: readonly {
       readonly kind: string;
-      readonly fields?: readonly { readonly aliases?: readonly unknown[] }[];
+      readonly label?: object;
+      readonly fields?: readonly {
+        readonly aliases?: readonly unknown[];
+        readonly label?: object;
+      }[];
     }[];
   },
   changes: readonly { readonly target: object; readonly change: string }[],
-): 1 | 2 | 3 | 4 {
+): 1 | 2 | 3 | 4 | 5 {
+  if (hasLabels(compiled.tables ?? []) || changes.some((c) => c.change === "change_labels"))
+    return 5;
   if (linkedAliases(compiled.tables ?? [])) return 4;
   const linked =
     (compiled.tables ?? []).some((t) => t.kind === "linked") ||

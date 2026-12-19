@@ -13,6 +13,7 @@ export { deletionEventVersion, wholeSlotTarget } from "./event/shapes-deletion.t
 export * from "./event/values.ts";
 export * from "./event/vocabulary.ts";
 export * from "./jcs.ts";
+export * from "./label.ts";
 export * from "./shared/units-currency.ts";
 export * from "./tasks.ts";
 export * from "./units/units.ts";

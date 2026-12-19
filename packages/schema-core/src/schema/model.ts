@@ -29,6 +29,7 @@ export type SchemaDetailCode =
   | "cross_slot_ref"
   | "untrusted_marker"
   | "alias_invalid"
+  | "label_invalid"
   | "unit_unknown"
   | "external_key_table_kind"
   | "external_key_field_type"
@@ -62,6 +63,22 @@ export type SchemaDetailCode =
  * The rules of an alias (07 «Schema document format · Aliases»), in the order a finding takes the first
  * broken.
  */
+/**
+ * Which rule of a `label` is broken (`label_invalid`, 07 «Display names»): a tag not of the form,
+ * two tags the same once their case is booked, more languages than allowed (with `max`), an empty
+ * `label` or value, a value too long (with `max`), a control character, surrounding white space,
+ * or a value the same as another's of the same scope for a reader's language.
+ */
+export type LabelRule =
+  | "tag"
+  | "tag_repeat"
+  | "count"
+  | "empty"
+  | "length"
+  | "control"
+  | "surrounding_space"
+  | "repeat";
+
 export type AliasRule =
   | "count"
   | "length"
@@ -89,7 +106,7 @@ export interface SchemaDetail {
    * `key_not_applicable` on an event table's `time/field`: the field is not required. `alias_invalid`:
    * the rule the alias breaks, the first in this order (`count` and `length` with `max`).
    */
-  readonly reason?: AliasRule | "not_required";
+  readonly reason?: AliasRule | LabelRule | "not_required";
   /** A rule's details: the line in its SQL, the reason, a fix when one can be given. */
   readonly line?: number;
   readonly sql_reason?: SqlReason;
@@ -281,6 +298,9 @@ export interface TightenedCheck {
 
 // --- the document, after its form is checked ---------------------------------------------------
 
+/** A `label` as written (07 «Display names»): its tags as written, in order, each value in NFC. */
+export type DocLabel = readonly (readonly [tag: string, value: string])[];
+
 /** A field as written; `min` / `max` are canonical decimal text. */
 export interface DocField {
   readonly path: string;
@@ -289,6 +309,8 @@ export interface DocField {
   readonly description?: string;
   /** NFC-normalized, in the order written; not checked yet (./validate.ts). */
   readonly aliases?: readonly string[];
+  /** As written, NFC values; not checked yet (./validate.ts). */
+  readonly label?: DocLabel;
   readonly required: boolean;
   /** Keys present, for the per-type rules. */
   readonly keys: ReadonlySet<string>;
@@ -314,6 +336,8 @@ export interface DocTable {
   readonly name: string;
   readonly description?: string;
   readonly aliases?: readonly string[];
+  /** As written, NFC values; not checked yet (./validate.ts). */
+  readonly label?: DocLabel;
   readonly time: DocTime;
   readonly fields: readonly DocField[];
   readonly entity_key?: readonly string[];
@@ -328,6 +352,8 @@ export interface DocDerivedField {
   readonly name: string;
   readonly description?: string;
   readonly aliases?: readonly string[];
+  /** As written, NFC values; not checked yet (./validate.ts). */
+  readonly label?: DocLabel;
   /** Keys present: keys only base fields take are reported, not read. */
   readonly keys: ReadonlySet<string>;
   readonly type?: string;
@@ -342,6 +368,8 @@ export interface DocDerivedTable {
   readonly name: string;
   readonly description?: string;
   readonly aliases?: readonly string[];
+  /** As written, NFC values; not checked yet (./validate.ts). */
+  readonly label?: DocLabel;
   /** Keys present: keys only base tables take are reported, not read. */
   readonly keys: ReadonlySet<string>;
   readonly rule: { readonly sql: string; readonly time_dependency: TimeDependency };
@@ -359,6 +387,8 @@ export interface DocLinkedTable {
   readonly name: string;
   readonly description?: string;
   readonly aliases?: readonly string[];
+  /** As written, NFC values; not checked yet (./validate.ts). */
+  readonly label?: DocLabel;
   readonly keys: ReadonlySet<string>;
   /** `refresh`: resolve the same target again (07 «Changes to linked tables · Resolving again»); this draft only. */
   readonly link: { readonly provider: string; readonly target: string; readonly refresh?: boolean };

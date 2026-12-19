@@ -1289,10 +1289,90 @@ describe("parseEvent: the slot's description, schema.compiled at v = 2 (§5.5, �
     }
   });
 
-  it("v = 5: unknown_version", () => {
+  it("v = 6: unknown_version", () => {
     expect(
-      parse({ ...withDescription, header: { ...withDescription.header, v: 5 } }),
+      parse({ ...withDescription, header: { ...withDescription.header, v: 6 } }),
     ).toMatchObject({ ok: false, kind: "unknown_version" });
+  });
+
+  // A display name (§5.5 «v = 5», §7): compiler 5 and v = 5 when the definition has a `label`, or
+  // v = 5 when the changes have a `change_labels` (the last one removed: compiler as before); below
+  // v = 5 neither is taken.
+  const [expenses, ...others] = COMPILED.tables as Record<string, unknown>[];
+  const expenseFields = (expenses as { fields: Record<string, unknown>[] }).fields;
+  const labelled = (table: unknown, field?: unknown) => ({
+    ...COMPILED,
+    compiler: 5,
+    tables: [
+      {
+        ...expenses,
+        ...(table !== undefined ? { label: table } : {}),
+        fields: [
+          { ...expenseFields[0], ...(field !== undefined ? { label: field } : {}) },
+          ...expenseFields.slice(1),
+        ],
+      },
+      ...others,
+    ],
+  });
+  const CHANGE_LABELS = {
+    target: { table: "t1" },
+    change: "change_labels",
+    class: "metadata",
+    compatible_with_old_writes: true,
+    destructive: false,
+    auto: true,
+  };
+
+  it("v = 5: a label on a table or a field (compiler 5); a change_labels removing the last one", () => {
+    const both = labelled({ "zh-CN": "支出", en: "Expenses" }, { "zh-Hant-TW": "日期" });
+    expect(parse(at(5, both, CHANGES))).toEqual({ ok: true, type: "schema.compiled" });
+    expect(parse(applied(at(5, labelled(undefined, { es: "Fecha" }), [CHANGE_LABELS])))).toEqual({
+      ok: true,
+      type: "schema.compiled",
+    });
+    // The last label removed: v = 5 for the change, compiler 1 for the definition.
+    expect(parse(applied(at(5, COMPILED, [CHANGE_LABELS])))).toEqual({
+      ok: true,
+      type: "schema.compiled",
+    });
+  });
+
+  it("a label or a change_labels below v = 5 refused; v = 5 without either refused; compiler 5 only", () => {
+    const one = labelled({ en: "Expenses" });
+    for (const v of [1, 2, 3, 4]) {
+      expect(issues(parse(at(v, one, CHANGES))), String(v)).toContain(
+        "header.v: a label or a change_labels only at v = 5",
+      );
+      expect(issues(parse(at(v, COMPILED, [CHANGE_LABELS]))), String(v)).toContain(
+        "header.v: a label or a change_labels only at v = 5",
+      );
+    }
+    expect(issues(parse(at(5, COMPILED, CHANGES)))).toContain(
+      "header.v: 5 without a label or a change_labels",
+    );
+    expect(issues(parse(at(5, { ...one, compiler: 4 }, CHANGES)))).toContain("compiled: compiler");
+    expect(issues(parse(at(5, { ...COMPILED, compiler: 5 }, [CHANGE_LABELS])))).toContain(
+      "compiled: compiler",
+    );
+  });
+
+  it("a label's shape: 1 to 4 tags in their booked case, each a non-empty string", () => {
+    for (const bad of [
+      {},
+      { en: "a", fr: "b", de: "c", es: "d", it: "e" },
+      { "zh-cn": "支出" },
+      { "en-US-x-a": "Expenses" },
+      { en: "" },
+      { en: 3 },
+      ["Expenses"],
+      "Expenses",
+    ]) {
+      expect(parse(at(5, labelled(bad), CHANGES)), JSON.stringify(bad)).toMatchObject({
+        ok: false,
+        kind: "invalid",
+      });
+    }
   });
 
   // A linked table (§5.5 «v = 3», §7): the definition with one is compiler 3 and its event v = 3,
@@ -1407,6 +1487,24 @@ describe("parseEvent: the slot's description, schema.compiled at v = 2 (§5.5, �
         kind: "invalid",
       });
     }
+  });
+
+  it("a label on a linked table itself at v = 5 (compiler 5); on a linked table's field refused", () => {
+    const onTable = {
+      ...linked,
+      compiler: 5,
+      tables: [...COMPILED.tables, { ...SLEEP, label: { en: "Sleep" } }],
+    };
+    expect(parse(at(5, onTable, CHANGES))).toEqual({ ok: true, type: "schema.compiled" });
+    const onField = {
+      ...linked,
+      compiler: 5,
+      tables: [
+        ...COMPILED.tables,
+        { ...SLEEP, fields: [{ ...SLEEP.fields[0], label: { en: "Bedtime" } }, SLEEP.fields[1]] },
+      ],
+    };
+    expect(parse(at(5, onField, CHANGES))).toMatchObject({ ok: false, kind: "invalid" });
   });
 
   it("a linked field's aliases: [] refused at every v: none is no key, which 0.4 refuses at v = 3", () => {

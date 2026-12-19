@@ -24,6 +24,7 @@ import type {
   DraftId,
   FieldType,
   Instant,
+  Label,
   PolicyBlock,
   PrincipalId,
   RefTarget,
@@ -221,6 +222,10 @@ const hasAliases = (x: {
   readonly aliases?: readonly string[];
 }): x is { readonly aliases: readonly string[] } => x.aliases !== undefined && x.aliases.length > 0;
 
+/** `{ label }`, a copy, when the table or field has a display name (07 «Display names»). */
+const withLabel = (x: { readonly label?: Label }): { label?: Label } =>
+  x.label !== undefined ? { label: { ...x.label } } : {};
+
 /** A table's definition, names for IDs (04-contract-types §4.2 `CatalogTables`). */
 function tableOf(slot: VisibleSlot, t: CompiledTable, sql: string | undefined): CatalogTable {
   const all = slot.compiled.tables;
@@ -239,6 +244,7 @@ function tableOf(slot: VisibleSlot, t: CompiledTable, sql: string | undefined): 
       type: f.type,
       description: f.description,
       ...(hasAliases(f) ? { aliases: [...f.aliases] } : {}),
+      ...withLabel(f),
       ...(b.required === true ? { required: true } : {}),
       ...("unit" in f ? { unit: f.unit.code } : {}),
       ...(b.min !== undefined ? { min: b.min } : {}),
@@ -265,6 +271,7 @@ function tableOf(slot: VisibleSlot, t: CompiledTable, sql: string | undefined): 
     kind: t.kind,
     description: t.description,
     ...(hasAliases(t) ? { aliases: [...t.aliases] } : {}),
+    ...withLabel(t),
     fields: t.fields.map(field),
   };
   if (t.kind === "derived") {
@@ -499,6 +506,7 @@ export async function catalogInTx(
               kind: t.kind,
               description: t.description,
               ...(hasAliases(t) ? { aliases: [...t.aliases] } : {}),
+              ...withLabel(t),
               ...(profile !== undefined ? { profile } : {}),
             };
           }),

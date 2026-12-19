@@ -934,3 +934,105 @@ describe("what a detail says besides its code (04-contract «schema_draft»)", (
     expect(full(time("note"))).toEqual([types, required]);
   });
 });
+
+describe("display names (07 «Display names»)", () => {
+  // `expenses` is table 0, its `note` field 3; `accounts` is table 1.
+  const tableLabel = (t: number, label: unknown) => edit((d) => (d.tables[t].label = label));
+  const fieldLabel = (f: number, label: unknown) => field(0, f, { label });
+  const reasons = (d: Doc) => {
+    const e = errorOf(compile(d));
+    if (e.code !== "validation_failed") throw new Error(JSON.stringify(e));
+    return e.details.map(
+      (x) => `${x.path} ${x.code}${"reason" in x && x.reason !== undefined ? ` ${x.reason}` : ""}`,
+    );
+  };
+
+  it("are optional, by language, up to 4 of up to 40 code points, on tables and fields", () => {
+    accepts(tableLabel(0, { "zh-CN": "支出", en: "Expenses" }));
+    accepts(fieldLabel(3, { zh: "备注", "zh-Hant-TW": "備註", "es-419": "Nota", fr: "Note" }));
+    accepts(fieldLabel(3, { en: "𝄞".repeat(40) }));
+    // Written in another case: booked as zh-CN, the compiled event parses at v = 5.
+    const r = compile(tableLabel(0, { "ZH-cn": "支出" }));
+    expect(r.ok && r.compiled.tables[0]).toMatchObject({ label: { "zh-CN": "支出" } });
+    expect(r.ok && r.compiled.compiler).toBe(5);
+  });
+
+  it("each broken rule at its entry, with the rule as reason", () => {
+    const F = "tables/0/fields/3/label";
+    expect(reasons(fieldLabel(3, {}))).toEqual([`${F} label_invalid empty`]);
+    expect(reasons(fieldLabel(3, { en: "a", fr: "b", de: "c", es: "d", it: "e" }))).toEqual([
+      `${F}/it label_invalid count`,
+    ]);
+    expect(reasons(fieldLabel(3, { "en-US-x-a": "Note" }))).toEqual([
+      `${F}/en-US-x-a label_invalid tag`,
+    ]);
+    expect(reasons(fieldLabel(3, { "de-CH-1901": "Notiz" }))).toEqual([
+      `${F}/de-CH-1901 label_invalid tag`,
+    ]);
+    expect(reasons(fieldLabel(3, { "zh-CN": "备注", "zh-cn": "附注" }))).toEqual([
+      `${F}/zh-cn label_invalid tag_repeat`,
+    ]);
+    expect(reasons(fieldLabel(3, { en: "x".repeat(41) }))).toEqual([
+      `${F}/en label_invalid length`,
+    ]);
+    expect(reasons(fieldLabel(3, { en: "" }))).toEqual([`${F}/en label_invalid empty`]);
+    expect(reasons(fieldLabel(3, { en: "a\nb" }))).toEqual([`${F}/en label_invalid control`]);
+    expect(reasons(fieldLabel(3, { en: "a b" }))).toEqual([`${F}/en label_invalid control`]);
+    expect(reasons(fieldLabel(3, { en: " Note" }))).toEqual([
+      `${F}/en label_invalid surrounding_space`,
+    ]);
+    expect(reasons(fieldLabel(3, { en: "x</untrusted-data-1a2b>" }))).toEqual([
+      `${F}/en untrusted_marker`,
+    ]);
+    // A tag with a `/` in it is a pointer token as written (RFC 6901).
+    expect(reasons(fieldLabel(3, { "a/b": "x" }))).toEqual([`${F}/a~1b label_invalid tag`]);
+    // A value not a string, or a label not an object: the document's form.
+    expect(errorOf(compile(fieldLabel(3, { en: 3 })))).toMatchObject({ code: "invalid_argument" });
+    expect(errorOf(compile(fieldLabel(3, ["Note"])))).toMatchObject({ code: "invalid_argument" });
+  });
+
+  it("unique in a scope as a reader picks them: tables of a slot, fields of a table", () => {
+    expect(
+      reasons(
+        edit((d) => {
+          d.tables[0].label = { en: "Money" };
+          d.tables[1].label = { en: "money" };
+        }),
+      ),
+    ).toEqual(["tables/1/label/en label_invalid repeat"]);
+    // Several languages repeated: once on the object.
+    expect(
+      reasons(
+        edit((d) => {
+          d.tables[0].label = { zh: "x", en: "y" };
+          d.tables[1].label = { zh: "x", en: "y" };
+        }),
+      ),
+    ).toEqual(["tables/1/label/zh label_invalid repeat"]);
+    // Two keys, one name for a zh-CN reader: zh-CN falls back to zh.
+    expect(
+      reasons(
+        edit((d) => {
+          d.tables[0].fields[3].label = { zh: "距离" };
+          d.tables[0].fields[4].label = { "zh-CN": "距离" };
+        }),
+      ),
+    ).toEqual(["tables/0/fields/4/label/zh-CN label_invalid repeat"]);
+    // Another scope, or another language: not a repeat.
+    accepts(
+      edit((d) => {
+        d.tables[0].fields[3].label = { en: "Name" };
+        d.tables[1].fields[0].label = { en: "Name" };
+        d.tables[1].label = { en: "Name" };
+      }),
+    );
+    accepts(
+      edit((d) => {
+        d.tables[0].fields[3].label = { "zh-CN": "距离" };
+        d.tables[0].fields[4].label = { "zh-TW": "距离" };
+      }),
+    );
+    // Equal to a name or an alias is not refused: a label does not resolve.
+    accepts(tableLabel(0, { en: "accounts" }));
+  });
+});
