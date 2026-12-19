@@ -49,6 +49,7 @@ export {
 export * from "./retry.ts";
 export * from "./schema.ts";
 export { callerOf } from "./schema-linked.ts";
+export * from "./slot-deletion.ts";
 export * from "./slots.ts";
 export * from "./tenant.ts";
 export * from "./write.ts";

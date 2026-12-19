@@ -21,6 +21,7 @@ English · [简体中文](../../zh-CN/spec/12-artifacts/04-lifecycle.md)
 |---|---|
 | `artifact.delete` | The Artifact and all its revisions are deleted; its idempotency records stay until their window ends, so a retry is not done again; slot data is not touched; recorded in the Artifact deletion register (below), so restoring a backup does not bring it back |
 | The referenced slot is removed | **Kept**, with the health state `source_removed` (§3) |
+| The referenced slot is deleted whole ([`../03-data-model/03-deletion.md`](../03-data-model/03-deletion.md) "Deleting a whole slot") | **Kept**; the Spec is not in the cascade. Once the deletion is confirmed (in the grace period and after execution), answered as for a removed slot, as in §3: every caller gets the same answers in the grace period as after execution, so nothing on the Artifact side shows that the deletion can still be cancelled. A deletion cancelled in the grace period changes nothing in the Artifact; after the cancellation the next evaluation or health check is as usual, and until then the health state stored is still the latest conclusion ([`../04-contract.md`](../04-contract.md) §18 `ArtifactSummary.health`) |
 | The tenant is deleted | Deleted with the tenant database |
 | Tenant restored from a backup | Application-layer storage is restored with the tenant database to how it was at the backup, and the restore flow then deletes once more, by the Artifact deletion register, the Artifacts deleted after the backup (below). So what comes back is only the Artifacts not deleted since the backup, at their revisions at the backup; the restore's output lists only them ([`../02-architecture.md`](../02-architecture.md) §8) |
 | Privacy deletion | Not touched; the content of the Spec is not in the cascade, and old revisions keep the original text (§4) |
@@ -64,6 +65,8 @@ When the transaction of ③ rolls back, the entry is removed first and then the 
 - When the control database (in local mode `control/`) is restored together with the tenant database, the register goes back to that time too, and it can neither re-delete nor notice; this is the same boundary as the deletion register states.
 
 ## 3. The referenced slot is removed
+
+When the referenced slot is deleted whole, this section applies alike once the deletion is confirmed (in the grace period and after execution; the table in §2).
 
 - The Artifact is not deleted with it. Its health state becomes `source_removed`; when a user session evaluates it, every query is marked `source_removed`, and blocks show "The data source has been deleted" ([`03-evaluation.md`](03-evaluation.md) §2). The owner can delete it; to have it reference another slot instead, the owner exports the Spec with the CLI as the user session (`saveslot artifact get --json`) and hands it to an Agent to create a new one. A connection cannot see it in any operation (`artifact.list` does not list it, the others report `not_found`), whatever its slot range, and cannot get this Spec through it ([`../04-contract.md`](../04-contract.md) §18 "Visibility").
 - The receipt of removing a slot (`slots.remove`, `affected_artifacts`) and the CLI's confirmation screen list the Artifacts that reference it.

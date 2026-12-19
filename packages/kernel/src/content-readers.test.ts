@@ -268,7 +268,7 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { priorDeletions: 1, compiledVersions: 1 },
     },
     "ops/deletion-registry.ts": {
-      why: "a registry entry made from the log for a deletion the registry lacks: its own deletion.confirmed's target (its sources) and positions, metadata no deletion removes, read as stored",
+      why: "a registry entry made from the log for a deletion the registry lacks: its own deletion.confirmed's target (its sources), positions and, for a whole slot's, its list of the slot's other deletions, metadata no deletion removes, read as stored",
       readers: { entryFromLog: 1 },
     },
     "ops/restore-deletions.ts": {

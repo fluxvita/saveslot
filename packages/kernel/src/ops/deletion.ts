@@ -962,6 +962,11 @@ export async function confirmDeletion(
     readonly idempotencyKey?: string;
     /** Local mode (`local_deferred`, `deferred_to_next_start`). */
     readonly local?: boolean;
+    /**
+     * `immediate` sent with this handle: a whole slot's deletion's only, refused with a privacy
+     * one's (04-contract-types §5.4 `DeleteParams`), once the caller is known to see its slot.
+     */
+    readonly immediate?: boolean;
   },
 ): Promise<DeletionReceipt> {
   const statesInput = {
@@ -997,6 +1002,12 @@ export async function confirmDeletion(
       };
     }> => {
       seenOrNotGiven(ctx.visibility, input.binding);
+      if (input.immediate === true) {
+        throw new WriteError("invalid_argument", "immediate is for a whole slot's deletion", {
+          reason: "malformed",
+          param: "immediate",
+        });
+      }
       // An explicit idempotency key used for another request is refused. A hit of this request is
       // this handle's confirmation, answered by its deletion ID below as any resend is.
       await findRequest(tx, key, ctx.now, {

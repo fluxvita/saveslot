@@ -19,9 +19,10 @@
 // - Where the registry is one step behind, the log is the truth, as when a tenant opens.
 // - Then every position of an `executed` entry is checked to hold no content.
 //
-// Not done here yet: carrying out a whole slot's deletion (its tombstone has another form); a
-// registry holding such an `executed` entry the restored log has not executed is refused before the
-// flow changes anything (`deletion_backfill_not_implemented`, `restoreRowsOf`). A `pending` deletion whose due time has passed is left pending here, for the run of due
+// Not done here yet: making up a whole slot's deletion in the log (its events have another form);
+// a registry holding such an entry the restored log lacks a step of (its confirmation, its
+// cancellation or its tombstone) is refused before the flow changes anything
+// (`deletion_backfill_not_implemented`, `restoreRowsOf`). A `pending` deletion whose due time has passed is left pending here, for the run of due
 // deletions to carry out.
 //
 // Re-entry: the flow runs again under the "restore in progress" marker. Each step is found done
@@ -33,6 +34,7 @@
 import type { Instant, Seq } from "@fluxvita/saveslot-contract-core";
 import { loadRsql } from "../rules/index.ts";
 import type { AnchorStore, DeletionEntry, DeletionId, TenantId } from "../store/anchor.ts";
+import { slotDeletionEntriesAccepted } from "../store/anchor-slot-entries.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { WriteError } from "../write/errors.ts";
@@ -67,8 +69,14 @@ export type RestoreStep =
   | { readonly kind: "tombstone" }
   /** The confirmation is worked out again (`restored_executed`) and its tombstone appended. */
   | { readonly kind: "erase" }
-  /** A whole slot's deletion to carry out again: the restore does not make these yet. */
-  | { readonly kind: "not_implemented"; readonly what: "tombstone" | "erase" }
+  /**
+   * A whole slot's deletion to make up in the log again (its confirmation, cancellation, tombstone,
+   * or both of the last): the restore does not make these yet.
+   */
+  | {
+      readonly kind: "not_implemented";
+      readonly what: "tombstone" | "erase" | "confirm" | "cancel" | "add";
+    }
   /** A combination no timeline leaves: the flow stops, the tenant does not serve. */
   | { readonly kind: "impossible" };
 
@@ -86,21 +94,32 @@ export function restoreStep(
 ): RestoreStep {
   switch (registry) {
     case "absent":
-      return log === "none" ? { kind: "none" } : { kind: "add", state: log };
+      if (log === "none") return { kind: "none" };
+      // A whole slot's deletion only the log has, while the anchor stores refuse its entry (the
+      // caller's `wholeSlot`): refused before anything changes, not once the entry is written.
+      return wholeSlot ? { kind: "not_implemented", what: "add" } : { kind: "add", state: log };
     case "executed":
       if (log === "executed") return { kind: "none" };
       if (log === "pending") {
         return wholeSlot ? { kind: "not_implemented", what: "tombstone" } : { kind: "tombstone" };
       }
       if (log === "none") {
+        // A whole slot's entry lists no sources, so "none of them in the log" says nothing of the
+        // slot: its confirmation and tombstone are made up from the register, never marked
+        // executed without them (03-deletion «The restored log has no such slot at all»).
+        if (wholeSlot) return { kind: "not_implemented", what: "confirm" };
         if (sources === "none") return { kind: "mark", state: "executed" };
-        return wholeSlot ? { kind: "not_implemented", what: "erase" } : { kind: "erase" };
+        return { kind: "erase" };
       }
       // Withdrawn in the log, executed in the registry: a tombstone follows only a pending entry.
       return { kind: "impossible" };
     case "pending":
       if (log === "pending") return { kind: "none" };
       if (log === "none") {
+        // A whole slot's entry lists no sources: "none of them in the log" says nothing of the
+        // slot, which is made up from the register (03-deletion «An entry for a whole-slot
+        // deletion»), not marked executed.
+        if (wholeSlot) return { kind: "not_implemented", what: "confirm" };
         return sources === "none"
           ? { kind: "mark", state: "executed" }
           : { kind: "confirm", origin: "restored_pending" };
@@ -108,13 +127,16 @@ export function restoreStep(
       return { kind: "set_state", to: log };
     case "intent":
       if (log === "none") {
+        if (wholeSlot) return { kind: "not_implemented", what: "confirm" };
         return sources === "none"
           ? { kind: "mark", state: "executed" }
           : { kind: "confirm", origin: "restored_unconfirmed" };
       }
       return { kind: "set_state", to: log };
     case "cancelled":
-      if (log === "pending") return { kind: "cancel" };
+      // A whole slot's cancellation is not the privacy deletion's (it restates nothing).
+      if (log === "pending")
+        return wholeSlot ? { kind: "not_implemented", what: "cancel" } : { kind: "cancel" };
       if (log === "cancelled") return { kind: "none" };
       if (log === "none") return { kind: "mark", state: "cancelled" };
       // A tombstone follows only a pending entry.
@@ -180,7 +202,14 @@ export async function restoreRowsOf(
         deletion: id as DeletionId,
         registry: "absent",
         log: state,
-        step: restoreStep("absent", state, "none"),
+        // Its entry cannot be added while the anchor stores refuse a whole slot's entries
+        // (../store/anchor-slot-entries.ts), as the import refuses it (./import-event.ts).
+        step: restoreStep(
+          "absent",
+          state,
+          "none",
+          slotWide.has(id) && !slotDeletionEntriesAccepted(),
+        ),
       });
     }
     return rows;
@@ -201,7 +230,7 @@ export class RestoreDeletionsError extends Error {
       code === "registry_log_impossible"
         ? "the deletion registry and the restored log have a combination no timeline leaves"
         : code === "deletion_backfill_not_implemented"
-          ? "the deletion registry has executed deletions of a whole slot the restored log has not executed; carrying them out again is not implemented yet"
+          ? "the deletion registry has deletions of a whole slot the restored log lacks a step of; making them up in the log is not implemented yet"
           : "an executed deletion's content is still in the log after the restore",
     );
     this.code = code;

@@ -60,6 +60,8 @@ export const DOMAIN_ERROR_REASONS = {
     "empty_slots",
     "connection_inactive",
     "slot_not_empty",
+    // `delete` of a whole slot with a migration in progress in it (04-contract «delete»).
+    "migration_in_progress",
     "duplicate_name",
     "tenant_not_empty",
     "insert_with_external_key",

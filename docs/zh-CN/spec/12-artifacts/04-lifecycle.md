@@ -21,6 +21,7 @@
 |---|---|
 | `artifact.delete` | 删除 Artifact 与它的全部修订；它的幂等记录保留到窗口结束，重试不会再做一次；不动 slot 数据；记进 Artifact 删除登记（下面），恢复备份不让它回来 |
 | 引用的 slot 被移除 | **保留**，健康状态为 `source_removed`（§3） |
+| 引用的 slot 被整个删除（[`../03-data-model/03-deletion.md`](../03-data-model/03-deletion.md)「整个 slot 的删除」） | **保留**；Spec 不在级联里。确认之后（宽限期内与执行后）照 slot 已被移除答，同 §3：每个调用方拿到的应答宽限期内与执行后相同，不从 Artifact 这一侧带出这项删除还能撤回。宽限期内撤回的删除不改 Artifact；撤回之后下一次求值或健康检查照常，在那之前存着的健康状态仍是最近一次结论（[`../04-contract.md`](../04-contract.md) §18 `ArtifactSummary.health`） |
 | 租户删除 | 随租户库删除 |
 | 租户从备份恢复 | 应用层存储随租户库还原到备份时的样子，恢复流程再按 Artifact 删除登记把备份之后删掉的 Artifact 删一次（下面）。所以回来的只是备份之后没删过的 Artifact，回到备份时的修订；恢复的输出只列出它们（[`../02-architecture.md`](../02-architecture.md) §8） |
 | 隐私删除 | 不动；Spec 正文不在级联范围内，旧修订保留原文（§4） |
@@ -64,6 +65,8 @@
 - 控制面库（本机模式是 `control/`）与租户库被一起恢复时，登记也回到当时，补不了也发现不了；这与删除登记写明的边界相同。
 
 ## 3. 引用的 slot 被移除
+
+引用的 slot 被整个删除的，确认之后（宽限期内与执行后）同样照这一节（§2 的表）。
 
 - Artifact 不随之删除。健康状态变为 `source_removed`；用户会话求值时每条查询标 `source_removed`，区块显示「数据来源已删除」（[`03-evaluation.md`](03-evaluation.md) §2）。所有者可以删除它；要改为引用别的 slot，所有者用 CLI 以用户会话导出 Spec（`saveslot artifact get --json`），交给 Agent 新建一个。连接实例在每个操作里都看不到它（`artifact.list` 不列，其余报 `not_found`），不论它的 slot 范围，经它取不到这份 Spec（[`../04-contract.md`](../04-contract.md) §18「可见性」）。
 - 移除 slot（`slots.remove`）的回执（`affected_artifacts`）与 CLI 的确认屏列出引用了它的 Artifact。

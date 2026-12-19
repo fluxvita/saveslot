@@ -11,6 +11,7 @@ import {
   changeConnectionSlots,
   committedNothing,
   confirmDeletion,
+  confirmSlotDeletion,
   createOpsContext,
   type DeletionBinding,
   type DeletionPreview,
@@ -20,6 +21,7 @@ import {
   type Fit,
   history,
   inCommitCount,
+  isSlotBinding,
   listConnections,
   logEnd,
   logVerify,
@@ -35,12 +37,16 @@ import {
   policyGet,
   policySet,
   previewDeletion,
+  previewSlotDeletion,
   query,
   readsList,
   removeSlot,
   renameConnection,
   repreviewDeletion,
+  repreviewSlotDeletion,
   resolve,
+  type SlotDeletionBinding,
+  type SlotDeletionPreview,
   schemaDraft,
   schemaUpdatedNotices,
   sources,
@@ -53,6 +59,7 @@ import {
 import {
   deletionArtifacts,
   draftAffectedArtifacts,
+  slotDeletedArtifacts,
   slotRemovedArtifacts,
 } from "./artifacts/affected.ts";
 import {
@@ -556,11 +563,17 @@ async function deletionPreview(
     readonly tenant: ServedTenant;
     readonly cursors: CursorKeys;
     readonly warn: (event: string, fields: Readonly<Record<string, string>>) => void;
+    readonly call: KernelCall;
+    readonly wholeSlotDeletion?: true;
   },
   ctx: OpsContext,
   params: Obj,
 ): Promise<unknown> {
   const store = o.tenant.store;
+  // A whole slot's deletion is not in this version (07-scope-v1 §7), checked before the rest of
+  // the request: by `kind`, or by a handle of one.
+  if (params["kind"] === "slot" && o.wholeSlotDeletion !== true) throw wholeSlotNotYet();
+  if (params["kind"] === "slot") return slotDeletionPreview(o, ctx, params);
   // With the Artifacts that reference the deletion's slot (12-artifacts/04-lifecycle §4).
   const shown = async (
     p: DeletionPreview,
@@ -593,6 +606,24 @@ async function deletionPreview(
   if (params["confirm"] !== undefined) {
     keysOnly(params, ["confirm", "task"]);
     const v = o.cursors.verifyConfirm(params["confirm"], o.tenant.tenant, ctx.now);
+    if (isSlotBinding(v.binding)) {
+      if (o.wholeSlotDeletion !== true) throw wholeSlotNotYet();
+      needsDeleteScope(o.call);
+      const again = await outdatedSigned(o, ctx, "deletion_preview", () =>
+        repreviewSlotDeletion(store, ctx, {
+          binding: v.binding as unknown as SlotDeletionBinding,
+          ...(v.expired ? { expired: true } : {}),
+          ...(o.tenant.local === true ? { local: true } : {}),
+        }),
+      );
+      return slotPreviewShown(
+        o,
+        again.preview,
+        v.binding as unknown as SlotDeletionBinding,
+        params["confirm"] as string,
+        v.expiresAt,
+      );
+    }
     const again = await outdatedSigned(o, ctx, "deletion_preview", () =>
       repreviewDeletion(store, {
         binding: v.binding as unknown as DeletionBinding,
@@ -636,6 +667,87 @@ async function deletionPreview(
     ctx.now,
   );
   return shown(out.preview, out.binding, signed.handle, signed.expiresAt);
+}
+
+/** A whole slot's deletion, refused as not in this version (07-scope-v1 §7). */
+const wholeSlotNotYet = () =>
+  new ContractError("not_in_this_version", "deleting a whole slot is not in this version", {
+    reason: "value",
+    param: "kind",
+    value: "slot",
+  });
+
+/** A whole slot's preview, with its handle and the Artifacts that read the slot. */
+async function slotPreviewShown(
+  o: {
+    readonly tenant: ServedTenant;
+    readonly warn: (event: string, fields: Readonly<Record<string, string>>) => void;
+  },
+  p: SlotDeletionPreview,
+  binding: SlotDeletionBinding,
+  handle: string,
+  expiresAt: string,
+) {
+  const affected = await deletionArtifacts(o.tenant, binding.slot, "deletion_preview", o.warn);
+  const { local_deferred, ...rest } = p;
+  return {
+    confirm: handle,
+    confirm_expires_at: expiresAt,
+    ...rest,
+    ...(affected.length > 0 ? { affected_artifacts: affected } : {}),
+    ...(local_deferred === true ? { local_deferred } : {}),
+  };
+}
+
+/**
+ * A whole slot's preview, by its `slot_id` or again by its handle, needs `saveslot.delete`
+ * (04-contract «Callers: credentials and scope»); a handle alone does not stand for the scope.
+ */
+function needsDeleteScope(call: KernelCall): void {
+  if (!call.scopes.includes("saveslot.delete")) {
+    throw new ContractError("insufficient_scope", "deleting a slot needs saveslot.delete", {
+      required_scope: "saveslot.delete",
+    });
+  }
+}
+
+/**
+ * `deletion_preview` of a whole slot (04-contract «deletion_preview»): by its `slot_id`, never by
+ * name; with `saveslot.delete`, as a user session has it. The kernel judges the slot and its range.
+ */
+async function slotDeletionPreview(
+  o: {
+    readonly tenant: ServedTenant;
+    readonly cursors: CursorKeys;
+    readonly warn: (event: string, fields: Readonly<Record<string, string>>) => void;
+    readonly call: KernelCall;
+  },
+  ctx: OpsContext,
+  params: Obj,
+): Promise<unknown> {
+  label(params, "task");
+  // A name, as `slot`, is told to be resolved to its ID first, as a `slot_id` that is no ID is.
+  if (params["slot"] !== undefined) {
+    throw new ContractError(
+      "invalid_argument",
+      "a whole slot is deleted by its ID (sl_…), not by its name: resolve the name to its slot_id first, as a name can be reused",
+      { reason: "malformed", param: "slot_id" },
+    );
+  }
+  keysOnly(params, ["kind", "slot_id", "task"]);
+  needsDeleteScope(o.call);
+  const out = await previewSlotDeletion(
+    o.tenant.store,
+    ctx,
+    { slot_id: params["slot_id"] },
+    o.tenant.local === true ? { local: true } : {},
+  );
+  const signed = o.cursors.signConfirm(
+    out.binding as unknown as Record<string, unknown>,
+    o.tenant.tenant,
+    ctx.now,
+  );
+  return slotPreviewShown(o, out.preview, out.binding, signed.handle, signed.expiresAt);
 }
 
 /**
@@ -749,6 +861,12 @@ export type RunOperation = {
    * recorded as read (its version would answer a later `item_ver` fallback).
    */
   readonly onlyType?: string;
+  /**
+   * A whole slot's deletion (`deletion_preview` with `kind: "slot"`, `delete` with its handle or
+   * with `immediate`) is not in this version (07-scope-v1 §7): answered `not_in_this_version` unless
+   * this is set. No surface sets it yet.
+   */
+  readonly wholeSlotDeletion?: true;
 };
 
 /**
@@ -949,13 +1067,62 @@ async function operate(o: RunOperation): Promise<unknown> {
         case "deletion_preview":
           return await deletionPreview(o, ctx, params);
         case "delete": {
-          keysOnly(params, ["confirm", "task", "idempotency_key"]);
+          // A whole slot's deletion is not in this version (07-scope-v1 §7): `immediate` is its
+          // alone.
+          if (params["immediate"] !== undefined && o.wholeSlotDeletion !== true) {
+            throw new ContractError(
+              "not_in_this_version",
+              "deleting a whole slot immediately is not in this version",
+              { reason: "parameter", param: "immediate" },
+            );
+          }
+          keysOnly(params, ["confirm", "task", "idempotency_key", "immediate"]);
           // The task goes into the deletion's context: recorded on its event, and part of the
           // request key (04-contract «Idempotency»).
           const task = label(params, "task");
           const idempotencyKey = label(params, "idempotency_key");
+          const immediate = params["immediate"];
+          if (immediate !== undefined && immediate !== true) {
+            throw new ContractError("invalid_argument", "immediate: true, or not given", {
+              reason: "malformed",
+              param: "immediate",
+            });
+          }
           const v = o.cursors.verifyConfirm(params["confirm"], o.tenant.tenant, ctx.now);
           const withTask = task !== undefined ? { ...ctx, task } : ctx;
+          if (isSlotBinding(v.binding)) {
+            if (o.wholeSlotDeletion !== true) throw wholeSlotNotYet();
+            const slotBinding = v.binding as unknown as SlotDeletionBinding;
+            const receipt = noted(
+              await outdatedSigned(o, withTask, "delete", () =>
+                confirmSlotDeletion(store, o.tenant.anchor, withTask, {
+                  binding: slotBinding,
+                  handle: params["confirm"] as string,
+                  ...(v.expired ? { expired: true } : {}),
+                  ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+                  ...(immediate === true ? { immediate: true } : {}),
+                  ...(o.tenant.local === true ? { local: true } : {}),
+                }),
+              ),
+            );
+            // Read again at the confirmation; their health is `source_removed` once it is
+            // confirmed (12-artifacts/04-lifecycle §2, §3), marked by the confirmation itself only.
+            // One sent again does not list them: the log does not record them, and the replayed
+            // receipt lists them in `omitted` (04-contract §14 «What a replay returns»).
+            const affected =
+              effectOf(receipt)?.effect === "appended"
+                ? await slotDeletedArtifacts(o.tenant, slotBinding.slot, o.warn)
+                : [];
+            const { local_deferred, states, retained_metadata, replayed, ...rest } = receipt;
+            return {
+              ...rest,
+              ...(affected.length > 0 ? { affected_artifacts: affected } : {}),
+              ...(local_deferred === true ? { local_deferred } : {}),
+              states,
+              retained_metadata,
+              ...(replayed === true ? { replayed } : {}),
+            };
+          }
           const binding = v.binding as unknown as DeletionBinding;
           const receipt = noted(
             await outdatedSigned(o, withTask, "delete", () =>
@@ -964,6 +1131,8 @@ async function operate(o: RunOperation): Promise<unknown> {
                 handle: params["confirm"] as string,
                 ...(v.expired ? { expired: true } : {}),
                 ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+                // A whole slot's deletion's only: refused by the kernel with this handle.
+                ...(immediate === true ? { immediate: true } : {}),
                 ...(o.tenant.local === true ? { local: true } : {}),
               }),
             ),

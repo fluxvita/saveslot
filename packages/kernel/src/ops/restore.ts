@@ -18,8 +18,8 @@
 // marker: any step done is found done (step 2 by the marker's restore ID in a `tenant.restored`
 // header, steps 3 and 4 by comparing again and finding nothing to append) and not done again.
 //
-// The restore does not yet carry a whole slot's deletion out again (an `executed` entry of one the
-// restored log has not executed). A registry holding one, or a combination no timeline leaves, is
+// The restore does not yet make a whole slot's deletion up in the log (an entry of one whose
+// confirmation, cancellation or tombstone the restored log lacks). A registry holding one, or a combination no timeline leaves, is
 // refused before anything is changed (`deletion_backfill_not_implemented`,
 // `registry_log_impossible`), never restored over: a restore that skipped it would let a deleted
 // thing come back.
@@ -49,8 +49,8 @@ import {
 
 export type RestoreErrorCode =
   /**
-   * The registry has an `executed` entry of a whole slot's deletion the restored log has not
-   * executed: carrying it out again is not provided yet.
+   * The registry has an entry of a whole slot's deletion whose confirmation, cancellation or
+   * tombstone the restored log lacks: making it up in the log is not provided yet.
    */
   | "deletion_backfill_not_implemented"
   /**
@@ -196,7 +196,7 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
   if (stop("not_implemented").length > 0) {
     throw new RestoreError(
       "deletion_backfill_not_implemented",
-      "the deletion registry has executed deletions of a whole slot the restored log has not executed; carrying them out again is not implemented yet",
+      "the deletion registry has deletions of a whole slot the restored log lacks a step of; making them up in the log is not implemented yet",
       stop("not_implemented"),
     );
   }

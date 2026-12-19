@@ -19,6 +19,7 @@ import type {
   TableName,
   TargetRef,
 } from "./common.ts";
+import type { DeletionPreviewResult, SlotDeletionPreviewResult } from "./deletion.ts";
 import type { ItemBase, ItemDetail, ItemResolution } from "./pending.ts";
 import type { MigrationStatus } from "./schema.ts";
 import type { ValidationDetail } from "./validation.ts";
@@ -188,8 +189,8 @@ export interface ErrorDetails {
   expires_at?: Instant;
 
   // preview_outdated
-  /** The new `deletion_preview` result (with a new `dc_`); not typed by this package yet. */
-  preview?: Record<string, unknown>;
+  /** The new `deletion_preview` result, of the kind the handle's preview was (with a new `dc_`). */
+  preview?: DeletionPreviewResult | SlotDeletionPreviewResult;
 
   // partially_shown (04-contract «Replacing a text value the caller was shown only in part»), with
   // `target`

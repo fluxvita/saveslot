@@ -33,7 +33,7 @@ import { restorePoint } from "../store/restore-point.ts";
 import { entryFromLog, loggedDeletions } from "./deletion-registry.ts";
 import { OpsError } from "./errors.ts";
 import { ImportLineTooLarge } from "./import.ts";
-import { ImportEventError } from "./import-event.ts";
+import { ImportEventError, ImportNotInThisVersion } from "./import-event.ts";
 
 /**
  * Another import holds the tenant (the anchor's marker is set): `unavailable` (`importing`), as
@@ -283,6 +283,7 @@ export type ImportContractError =
     }
   | { readonly code: "too_large"; readonly reason: "import_line"; readonly limit_bytes: number }
   | { readonly code: "unavailable"; readonly reason: "importing" }
+  | { readonly code: "not_in_this_version"; readonly reason: "not_implemented"; readonly seq: Seq }
   | { readonly code: "internal" };
 
 /**
@@ -308,6 +309,8 @@ export function importContractError(e: unknown): ImportContractError | undefined
   }
   if (e instanceof ImportInProgress) return { code: "unavailable", reason: "importing" };
   if (e instanceof ImportEventError) return { code: "import_rejected", reason: "incomplete" };
+  if (e instanceof ImportNotInThisVersion)
+    return { code: "not_in_this_version", reason: "not_implemented", seq: e.seq };
   return undefined;
 }
 
@@ -319,5 +322,6 @@ export function importContractError(e: unknown): ImportContractError | undefined
  */
 export function importContractMessage(e: unknown): string {
   if (e instanceof ImportRejected && e.kind === "pending_deletion_placeholder") return e.message;
+  if (e instanceof ImportNotInThisVersion) return e.message;
   return "the import was refused";
 }

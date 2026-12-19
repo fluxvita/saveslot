@@ -17,19 +17,25 @@ import {
   createTenant,
   eventsOf,
   executeDeletion,
+  ImportNotInThisVersion,
   ImportRejected,
+  importContractError,
   importIntoStaging,
   type NewEvent,
+  newImportId,
   query,
   readTail,
+  reconcileDeletionRegistry,
   reconcileLog,
   runDueDeletions,
+  runImport,
   schemaDraft,
   verifyLog,
   write,
   writeExport,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { confirmDeletion } from "./testing/deletion.fixture.ts";
 import { bodyOf, replicated } from "./testing/export-file.fixture.ts";
@@ -256,14 +262,18 @@ describe("an export after a whole slot's tombstone", () => {
         chain: { intact: true },
         checksum_mismatch: [],
       });
-      // The import's event follows; the imported log replays from empty to the same state.
-      await appendImportEvent(staging.store, {
-        user: USER as never,
-        tenant: `tn_${"9".repeat(26)}` as never,
-        manifest: staged.manifest,
-        placeholders: staged.placeholders,
-        now: now() as never,
-      });
+      // The import's event follows (with a whole slot's entry accepted, as from the release that
+      // opens its deletion; refused before, below); the imported log replays from empty to the same
+      // state.
+      await accepting(true, () =>
+        appendImportEvent(staging.store, {
+          user: USER as never,
+          tenant: `tn_${"9".repeat(26)}` as never,
+          manifest: staged.manifest,
+          placeholders: staged.placeholders,
+          now: now() as never,
+        }),
+      );
       const spend = await query(staging.store, ctx(), { table: "ledger.spend" });
       expect(spend.rows.map((r: Any) => r.values.what).sort()).toEqual(["coffee", "tea"]);
       expect(
@@ -565,6 +575,180 @@ describe("found in the author's review", () => {
       const third = await exported({ after: manifest(second).upto });
       await staging.reset();
       await importsAsTheSource([...first, ...second, ...third]);
+    },
+    T,
+  );
+});
+
+const TARGET = `tn_${"9".repeat(26)}`;
+/** With a whole slot's registry entry accepted or not (tests only; not in this version). */
+const accepting = async <R>(on: boolean, f: () => Promise<R>): Promise<R> => {
+  const was = slotDeletionEntriesForTests(on);
+  try {
+    return await f();
+  } finally {
+    slotDeletionEntriesForTests(was);
+  }
+};
+
+/** The import's target: a tenant holding its genesis alone. */
+const emptyTarget = async () => {
+  await createTenant(
+    scratch.store,
+    createOpsContext({
+      tenant: TARGET,
+      actor: USER,
+      trigger: null,
+      task: null,
+      visibility: { kind: "all" } as never,
+      idempotency_window: 600_000,
+      idempotency_key_window: 86_400_000,
+      now: now(),
+      confirmation: null,
+    }),
+  );
+  return scratch.store;
+};
+
+describe("an import holding a whole slot's deletion, into an empty tenant", () => {
+  it.each([false, true])(
+    "pending, its content included (entries accepted: %s): refused at the import's event, not_in_this_version, nothing appended",
+    async (on) => {
+      const c = await confirmDiary();
+      const staged = await imported(await exported({ included: true }));
+      const end = async () => (await staging.store.read((tx) => readTail(tx)))?.seq;
+      const before = await end();
+      const e = await accepting(on, () =>
+        appendImportEvent(staging.store, {
+          user: USER as never,
+          tenant: TARGET as never,
+          manifest: staged.manifest,
+          placeholders: staged.placeholders,
+          now: now() as never,
+        }).catch((x: unknown) => x),
+      );
+      expect(e).toBeInstanceOf(ImportNotInThisVersion);
+      expect(importContractError(e)).toEqual({
+        code: "not_in_this_version",
+        reason: "not_implemented",
+        seq: c,
+      });
+      expect(await end()).toBe(before);
+    },
+    T,
+  );
+
+  it(
+    "executed, a whole slot's entry not accepted (this version): refused at the import's event, not_in_this_version; the tenant left empty and openable",
+    async () => {
+      const diary = await diaryId();
+      const c = await confirmDiary();
+      await executeDiary(diary, c);
+      const staged = await imported(await exported());
+      const end = async () => (await staging.store.read((tx) => readTail(tx)))?.seq;
+      const before = await end();
+      const e = await accepting(false, () =>
+        appendImportEvent(staging.store, {
+          user: USER as never,
+          tenant: TARGET as never,
+          manifest: staged.manifest,
+          placeholders: staged.placeholders,
+          now: now() as never,
+        }).catch((x: unknown) => x),
+      );
+      expect(e).toBeInstanceOf(ImportNotInThisVersion);
+      expect(importContractError(e)).toEqual({
+        code: "not_in_this_version",
+        reason: "not_implemented",
+        seq: c,
+      });
+      expect(await end()).toBe(before);
+      // The target was never touched: its genesis alone, its anchor empty, it opens.
+      const target = await emptyTarget();
+      const dir = mkdtempSync(join(tmpdir(), "saveslot-slot-deletion-import-anchor-"));
+      try {
+        const anchor = openFileAnchorStore(join(dir, "anchor.json"));
+        expect((await target.read((tx) => readTail(tx)))?.seq).toBe(1);
+        expect(
+          await reconcileDeletionRegistry({ store: target, anchor, tenant: TARGET as never }),
+        ).toEqual({
+          kind: "agrees",
+          corrected: [],
+          connections: [],
+        });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    T,
+  );
+
+  it(
+    "executed, a whole slot's entry accepted (as from the release that opens it): imported; the next opening adds its entry from the log, executed, with its slot and list",
+    async () => {
+      const diary = await diaryId();
+      const c = await confirmDiary();
+      await executeDiary(diary, c);
+      const staged = await imported(await exported());
+      const target = await emptyTarget();
+      const dir = mkdtempSync(join(tmpdir(), "saveslot-slot-deletion-import-anchor-"));
+      try {
+        const anchor = openFileAnchorStore(join(dir, "anchor.json"));
+        await accepting(true, async () => {
+          const ev = await appendImportEvent(staging.store, {
+            user: USER as never,
+            tenant: TARGET as never,
+            manifest: staged.manifest,
+            placeholders: staged.placeholders,
+            now: now() as never,
+          });
+          const r = await runImport({
+            target,
+            anchor,
+            tenant: TARGET as never,
+            importId: newImportId(),
+            staging: staging.store,
+            importSeq: ev.seq,
+            importedUpto: ev.importedUpto,
+            swap: async () => staging.store,
+          });
+          expect(r).toMatchObject({ finished: true });
+          // No pending deletion: step ⑥ writes no entry.
+          expect((await anchor.read(TARGET as never)).deletions).toEqual([]);
+          expect(
+            await reconcileDeletionRegistry({
+              store: staging.store,
+              anchor,
+              tenant: TARGET as never,
+            }),
+          ).toMatchObject({
+            kind: "agrees",
+            corrected: [{ deletion: DEL, step: { kind: "add", state: "executed" } }],
+          });
+          expect((await anchor.read(TARGET as never)).deletions).toEqual([
+            {
+              deletion: DEL,
+              kind: "slot",
+              state: "executed",
+              dueAt: DUE,
+              confirmedSeq: c,
+              sources: [],
+              positions: [],
+              slotId: diary,
+              deletions: [],
+            },
+          ]);
+          expect(
+            await reconcileDeletionRegistry({
+              store: staging.store,
+              anchor,
+              tenant: TARGET as never,
+            }),
+          ).toEqual({ kind: "agrees", corrected: [], connections: [] });
+        });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     },
     T,
   );

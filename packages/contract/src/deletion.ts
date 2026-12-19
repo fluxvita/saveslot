@@ -1,12 +1,14 @@
 // Privacy deletion (docs/zh-CN/spec/04-contract-types.md §4.7 `deletion_preview`, §5.4 `delete`):
 // the preview of deleting some source data with the handle that confirms it, and the receipt of
 // the confirmation. The fields this version does not give yet (07-scope-v1 §7: `dangling_refs`,
-// `orphaned_sources`) are optional here.
+// `orphaned_sources`) are optional here. A whole slot's deletion (`kind: "slot"`, 03-deletion
+// «Deleting a whole slot») has a preview and a receipt of its own shape.
 
 import type {
   Actor,
   CommonParams,
   CommonResult,
+  ConnectionId,
   DeleteConfirm,
   FieldName,
   Instant,
@@ -16,6 +18,7 @@ import type {
   PageParams,
   PageResult,
   Seq,
+  SlotId,
   SlotName,
   SourceId,
   Sv,
@@ -37,9 +40,13 @@ import type {
 } from "./pending.ts";
 import type { DerivedChange, PremiseAffected } from "./write.ts";
 
-/** 04-contract-types §4.7 `DeletionPreviewParams`: by source data, or again by a `dc_` handle. */
+/**
+ * 04-contract-types §4.7 `DeletionPreviewParams`: by source data, a whole slot by its `slot_id`
+ * (never by name), or again by a `dc_` handle.
+ */
 export type DeletionPreviewParams =
   | (CommonParams & PageParams & { kind: "privacy"; sources: SourceId[] })
+  | (CommonParams & { kind: "slot"; slot_id: SlotId })
   | (CommonParams & PageParams & { confirm: DeleteConfirm });
 
 /** 04-contract-types §4.7 `DeletionRowResult.result`. */
@@ -156,9 +163,44 @@ export interface DeletionPreviewResult extends CommonResult, PageResult {
   affected_artifacts?: Array<{ id: string; title: UntrustedText }>;
 }
 
+/** 04-contract-types §4.7 `SlotDeletionPreviewResult.not_deleted[].kind`. */
+export const SLOT_NOT_DELETED_KINDS = [
+  "external_file",
+  "retained_metadata",
+  "connection_names",
+] as const;
+
+/** 04-contract-types §4.7 `SlotDeletionPreviewResult`: the preview of deleting a whole slot. */
+export interface SlotDeletionPreviewResult extends CommonResult {
+  confirm: DeleteConfirm;
+  confirm_expires_at: Instant;
+  kind: "slot";
+  slot: { slot_id: SlotId; name: SlotName; sv: Sv };
+  totals: { tables: number; rows: number; sources: number };
+  /** The open items closed at confirmation (reason `deleted`). At most 50, with the total. */
+  items_closed: Array<{ item: ItemId; type: ItemType }>;
+  items_closed_total: number;
+  /** The privacy deletions in the slot not yet carried out: each still carried out at its expiry. */
+  pending_deletions: Array<{ deletion: ItemId; expires_at: Instant }>;
+  /** Connection instances limited to this slot only: listed for a user session only. */
+  scoped_connections?: Array<{ id: ConnectionId; name: string }>;
+  scoped_connections_total: number;
+  /** As `DeletionPreviewResult.affected_artifacts`; their health is `source_removed` once confirmed. */
+  affected_artifacts?: Array<{ id: string; title: UntrustedText }>;
+  /** When the grace period (7 days) would end if confirmed now. */
+  grace_until: Instant;
+  not_deleted: Array<{ kind: (typeof SLOT_NOT_DELETED_KINDS)[number] }>;
+  local_deferred?: true;
+}
+
 /** 04-contract-types §5.4 `DeleteParams`. */
 export interface DeleteParams extends WriteCommonParams {
   confirm: DeleteConfirm;
+  /**
+   * Only with a `dc_` of a whole slot's deletion: no grace period. With one of a privacy deletion:
+   * `invalid_argument` (`param: "immediate"`).
+   */
+  immediate?: true;
 }
 
 /** 04-contract-types §5.4 `DeleteResult.retained_metadata`. */
@@ -205,4 +247,40 @@ export interface DeleteResult extends CommonResult {
   retained_metadata: Array<(typeof RETAINED_METADATA)[number]>;
   replayed?: true;
   omitted?: Array<"rows" | "derived" | "derived_values" | "lists" | "premise_affected">;
+}
+
+/** 04-contract-types §5.4 `SlotDeleteResult`: the receipt of a whole slot's deletion. */
+export interface SlotDeleteResult extends CommonResult {
+  /** Not the ID of any item; no `cancel_with` with `immediate`. */
+  deletion: {
+    id: ItemId;
+    expires_at: Instant;
+    cancel_with?: { op: "slots.cancel_deletion"; deletion: ItemId };
+  };
+  seq: Seq;
+  kind: "slot";
+  /** `name` is not given once the slot has been carried out (cleared with it). */
+  slot: { slot_id: SlotId; name?: SlotName };
+  /** Only with `immediate`. */
+  execution?: "executed" | "deferred";
+  /** Not in a replayed receipt (`omitted`), as `pending_deletions`, `scoped_connections*` and `not_deleted`. */
+  totals?: SlotDeletionPreviewResult["totals"];
+  items_closed: SlotDeletionPreviewResult["items_closed"];
+  items_closed_total: number;
+  pending_deletions?: SlotDeletionPreviewResult["pending_deletions"];
+  scoped_connections?: SlotDeletionPreviewResult["scoped_connections"];
+  scoped_connections_total?: number;
+  affected_artifacts?: SlotDeletionPreviewResult["affected_artifacts"];
+  not_deleted?: SlotDeletionPreviewResult["not_deleted"];
+  local_deferred?: true;
+  states: DeletionState[];
+  retained_metadata: Array<(typeof RETAINED_METADATA)[number]>;
+  replayed?: true;
+  /**
+   * A replayed receipt's only (04-contract §14 «What a replay returns»): the parts worked out on
+   * the state at the confirmation, which the log does not record.
+   */
+  omitted?: Array<
+    "totals" | "pending_deletions" | "scoped_connections" | "affected_artifacts" | "not_deleted"
+  >;
 }
