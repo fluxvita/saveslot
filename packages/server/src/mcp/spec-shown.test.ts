@@ -110,6 +110,14 @@ describe("the base read for the check (handler's cutBack)", () => {
     expect(await cutBack({ ...params, spec: undefined }, read)).toBeUndefined();
     expect(await cutBack({ ...params, base_rev: "2" }, read)).toBeUndefined();
     expect(await cutBack({ ...params, base_rev: 2 }, read)).toBeUndefined();
+    // A revision past the safe integers is never read (as another, rounded `rev`).
+    const reads: number[] = [];
+    const counted = async (rev: number) => (reads.push(rev), read());
+    expect(
+      await cutBack({ ...params, base_rev: "99999999999999999999.0" }, counted),
+    ).toBeUndefined();
+    expect(await cutBack({ ...params, base_rev: "9007199254740992.0" }, counted)).toBeUndefined();
+    expect(reads).toEqual([]);
     // Another restore count, or an older revision: artifact_outdated is the update's.
     expect(
       await cutBack(params, async () => ({ spec: base, artifact: { rev_token: "2.1" } })),

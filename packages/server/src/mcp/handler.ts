@@ -451,6 +451,10 @@ export async function cutBack(
   const base_rev = params["base_rev"];
   const m = typeof base_rev === "string" ? /^([1-9][0-9]*)\.[0-9]+$/.exec(base_rev) : null;
   if (m === null) return undefined;
+  // A revision past the safe integers is no revision there is: never read as another `rev`, the
+  // update's own answer (`artifact_outdated`).
+  const rev = Number(m[1]);
+  if (!Number.isSafeInteger(rev)) return undefined;
   const hasPatch = params["patch"] !== undefined;
   const hasSpec = params["spec"] !== undefined;
   if (hasPatch === hasSpec) return undefined;
@@ -462,7 +466,7 @@ export async function cutBack(
   if (change === undefined) return undefined;
   let base: unknown;
   try {
-    const read = await get(Number(m[1]));
+    const read = await get(rev);
     // Not the current revision's token: the update refuses it as outdated, before any Spec.
     const current = read["artifact"];
     if (
