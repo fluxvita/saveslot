@@ -148,9 +148,9 @@ describe("a cancellation puts back what the deletion took (no write in the grace
     const r = inTurn(log, ["S25f2"]);
     expect(r.delA.items.opened.map((x) => [x.succeeds, x.kind])).toEqual([["31:f2", "awaiting"]]);
     expect(Object.fromEntries(r.cancel.items.fates)).toEqual({
-      "31/f2": { kind: "restored", item: "31:f2>awaiting", restores: "31:f2" },
+      "31/f2": { kind: "restored", item: "31:f2>awaiting>31", restores: "31:f2" },
     });
-    expect(r.cancel.items.superseded).toEqual(["31:f2>awaiting"]);
+    expect(r.cancel.items.superseded).toEqual(["31:f2>awaiting>31"]);
     expect(r.cancel.items.restored).toEqual(["31:f2"]);
     expect(openItems(r.end, r.cancel.replay.state)).toEqual(
       openItems(r.g0, new RowState(r.table, r.records)),
@@ -637,7 +637,7 @@ describe("a part going back pending as its original item's kind goes back to its
     const kept = steps.map((x) => x.op);
     const ga = deletedContributions(kept, new Set(["S1"]), true);
     const gab = deletedContributions(kept, new Set(["S1", "S5"]), true);
-    expect(r.g3.of.get("61/f2")).toBe("61:existence>awaiting");
+    expect(r.g3.of.get("61/f2")).toBe("61:existence>awaiting>61");
     const again = deletionResult(
       r.table,
       r.records,
@@ -649,7 +649,7 @@ describe("a part going back pending as its original item's kind goes back to its
     );
     expect(again.items.fates.get("61/f2")).toMatchObject({ kind: "returned", into: "merged" });
     expect(again.items.fates.get("61/f2")).not.toHaveProperty("to");
-    expect(again.items.restored).toEqual(["61:existence>awaiting"]);
+    expect(again.items.restored).toEqual(["61:existence>awaiting>61"]);
     expect(openItems(advance(r.g3, again.items), again.replay.state)).toEqual([
       "61:existence awaiting: 61/f2",
     ]);
@@ -658,7 +658,7 @@ describe("a part going back pending as its original item's kind goes back to its
     const r = run(["S1"], ["S5"]);
     expect(r.g0.items.get("61:existence")?.kind).toBe("conflict");
     // After both deletions, #61 awaiting in the item succeeding 61:existence.
-    expect(r.g2.of.get("61/f2")).toBe("61:existence>awaiting");
+    expect(r.g2.of.get("61/f2")).toBe("61:existence>awaiting>61");
     expect(r.cA.items.restored).toEqual(["61:existence"]);
     expect(r.cA.items.fates.get("61/f2")).toMatchObject({ kind: "returned", to: "61:existence" });
     expect(openItems(r.end, r.cA.replay.state)).toEqual(openItems(r.g0, r.cA.replay.state));
@@ -698,7 +698,7 @@ describe("a part going back whose item is closed, or that is a member of a succe
       const byCB = new Set(
         r.cB.replay.restated.map((x) => `${x.item.event}/${x.item.target}/${x.item.k}`),
       );
-      const g = withStanding(r.g3, "61:existence>awaiting", { kind: "superseded", reason });
+      const g = withStanding(r.g3, "61:existence>awaiting>61", { kind: "superseded", reason });
       const cA = cancellationResult(
         table,
         records,
@@ -717,7 +717,7 @@ describe("a part going back whose item is closed, or that is a member of a succe
       );
       expect(cA.items.fates.get("61/f2")).toEqual({
         kind: "returned",
-        item: "61:existence>awaiting",
+        item: "61:existence>awaiting>61",
         into: "closed_with_supersession",
       });
       expect(cA.items.restored).toEqual([]);
@@ -732,12 +732,12 @@ describe("a part going back whose item is closed, or that is a member of a succe
     const g0 = itemsByRecords(new RowState(table, records));
     const items = new Map(g0.items);
     items.set("61:existence", { kind: "conflict", unit: "existence", standing: original });
-    items.set("61:existence>awaiting", {
+    items.set("61:existence>awaiting>61", {
       kind: "awaiting",
       unit: "existence",
       standing: { kind: "open" },
     });
-    return { original: g0.original, of: new Map([["61/f2", "61:existence>awaiting"]]), items };
+    return { original: g0.original, of: new Map([["61/f2", "61:existence>awaiting>61"]]), items };
   };
   const deleteS5 = (g: ItemsGiven) =>
     deletionResult(
@@ -758,12 +758,12 @@ describe("a part going back whose item is closed, or that is a member of a succe
     ]);
     expect(r.items.fates.get("61/f2")).toEqual({
       kind: "returned",
-      item: "61:existence>awaiting",
+      item: "61:existence>awaiting>61",
       into: "merged",
       to: "61:existence",
     });
     expect(r.items.restored).toEqual(["61:existence"]);
-    expect(r.items.superseded).toEqual(["61:existence>awaiting"]);
+    expect(r.items.superseded).toEqual(["61:existence>awaiting>61"]);
     expect(openItems(advance(g, r.items), r.replay.state)).toEqual([
       "61:existence conflict: 61/f2",
     ]);
@@ -774,12 +774,12 @@ describe("a part going back whose item is closed, or that is a member of a succe
     const r = deleteS5(g);
     expect(r.items.fates.get("61/f2")).toEqual({
       kind: "returned",
-      item: "61:existence>awaiting",
+      item: "61:existence>awaiting>61",
       into: "closed_by_decision",
       to: "61:existence",
     });
     expect(r.items.restored).toEqual([]);
-    expect(r.items.superseded).toEqual(["61:existence>awaiting"]);
+    expect(r.items.superseded).toEqual(["61:existence>awaiting>61"]);
   });
 });
 
@@ -809,7 +809,7 @@ describe("a candidate the deletion turned awaiting, a write in the grace period:
     ]);
     expect(r.delA.items.opened).toMatchObject([{ succeeds: "31:f2", kind: "awaiting" }]);
     expect(r.cancel.keptEffective).toEqual([]);
-    expect(r.cancel.items.superseded).toEqual(["31:f2>awaiting"]);
+    expect(r.cancel.items.superseded).toEqual(["31:f2>awaiting>31"]);
     expect(r.cancel.items.restored).toEqual(["31:f2"]);
     const ref = evaluateLog(STATE, [
       ...r.kept.slice(0, 4),

@@ -358,7 +358,14 @@ export function itemEventsOf(input: {
         kind: "succeeded_as_conflict",
       });
     }
-    const origin = Math.min(...o.members.map((k) => Number(k.split("/")[0]))) as Seq;
+    // Its write: an awaiting item is opened for each write turning awaiting (../judge/fates.ts).
+    const writes = new Set(o.members.map((k) => Number(k.split("/")[0])));
+    if (writes.size !== 1) {
+      throw new WriteError("internal", "an awaiting item opened for more than one write", {
+        reason: "inconsistent",
+      });
+    }
+    const origin = [...writes][0] as Seq;
     // The awaiting item's impact is made from the state after (overwritten segments, filled
     // gaps); a revert's proposal also takes back later writes (`impact.reverted`) and a revoke's
     // has referrers (high impact ②), neither of which this works out: refused.
@@ -559,7 +566,8 @@ export function cancellationItemEventsOf(input: {
   if (layer.opened.length > 0) {
     throw notCancelled("opening an item", {
       kind: "cancellation_opens_item",
-      items: layer.opened.map((o) => o.succeeds),
+      // Each original item once, though it has one successor for each of its writes.
+      items: [...new Set(layer.opened.map((o) => o.succeeds))],
     });
   }
   // A member back into an item restored, or into an open one, that does not come back whole as its

@@ -155,7 +155,10 @@ export interface ItemsResult {
     readonly left: readonly string[];
     readonly back: readonly string[];
   }[];
-  /** One item for each original item succeeded, by the item succeeded. */
+  /**
+   * The new items, by the item each succeeds: one for each original item succeeded, and of an
+   * awaiting kind, one for each of its writes.
+   */
   readonly opened: readonly OpenedItem[];
   /**
    * (event, target)s pending after (a candidate or an awaiting write) whose item, as this layer
@@ -367,8 +370,10 @@ export function itemsResult(
 
   // Items: an open one every pending member of which leaves, with none coming in, is superseded;
   // some leaving or coming in, refreshed: the item stays pending (03-deletion «Corollaries»: a candidate
-  // taking effect while others of its item stay pending). A new item succeeds each original item
-  // one to one.
+  // taking effect while others of its item stay pending). New items succeed an original item: of
+  // the writes of one original item turning awaiting, each gets an item of its own (01-objects
+  // «Targets and merging»: no merging), each succeeding that item. A write in two original items
+  // is not brought into one item here.
   const superseded: string[] = [];
   const refreshed: {
     item: string;
@@ -395,13 +400,18 @@ export function itemsResult(
       refreshed.push({ item: id, cause, left, back });
     }
   }
-  const bySucceeded = new Map<string, string[]>();
+  // By the original item, its kind, and for an awaiting item the write (its fields are one item).
+  const bySucceeded = new Map<string, { id: string; keys: string[] }>();
   for (const [k, f] of fates) {
-    if (f.kind === "succeeded")
-      bySucceeded.set(f.succeeds, [...(bySucceeded.get(f.succeeds) ?? []), k]);
+    if (f.kind !== "succeeded") continue;
+    const group =
+      f.as === "awaiting" ? `${f.succeeds} ${f.as} ${splitKey(k)[0]}` : `${f.succeeds} ${f.as}`;
+    const g = bySucceeded.get(group) ?? { id: f.succeeds, keys: [] };
+    g.keys.push(k);
+    bySucceeded.set(group, g);
   }
   const opened: OpenedItem[] = [];
-  for (const [id, keys] of bySucceeded) {
+  for (const { id, keys } of bySucceeded.values()) {
     const next = keys.sort();
     const as = (fates.get(next[0] as string) as { as: PendingKind }).as;
     const targets = next.map((k) => splitKey(k)[1]);
@@ -440,7 +450,15 @@ export function itemsResult(
     superseded: superseded.sort(),
     restored: [...restored].sort(),
     refreshed,
-    opened: opened.sort((x, y) => (x.succeeds < y.succeeds ? -1 : 1)),
+    // By the original item, then by the first member (its write): one order, however the fates
+    // came.
+    opened: opened.sort((x, y) =>
+      x.succeeds !== y.succeeds
+        ? x.succeeds < y.succeeds
+          ? -1
+          : 1
+        : firstEvent(x) - firstEvent(y),
+    ),
     unheld,
   };
 }
@@ -495,6 +513,9 @@ function goneBack(before: RowState, after: RowState, event: number, target: Targ
 }
 
 const existenceUnit = (given: ItemsGiven, id: string) => given.items.get(id)?.unit === "existence";
+
+/** An opened item's first member's event. */
+const firstEvent = (o: OpenedItem): number => Math.min(...o.members.map((k) => splitKey(k)[0]));
 
 const splitKey = (key: string): [number, Target] => {
   const at = key.indexOf("/");

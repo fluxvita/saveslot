@@ -25,7 +25,8 @@ export function advance(g: ItemsGiven, r: ItemsResult): ItemsGiven {
     if (f.kind === "returned" && f.to !== undefined) of.set(k, f.to);
   }
   for (const o of r.opened) {
-    const id = `${o.succeeds}>${o.kind}`;
+    // One awaiting item a write (./fates.ts): its first member's event tells them apart.
+    const id = `${o.succeeds}>${o.kind}>${Math.min(...o.members.map((k) => Number(k.split("/")[0])))}`;
     items.set(id, { kind: o.kind, unit: o.unit, standing: { kind: "open" } });
     for (const k of o.members) of.set(k, id);
   }
