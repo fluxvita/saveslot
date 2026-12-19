@@ -3,71 +3,36 @@
 // - Custom-styled parameter controls + subtle freshness indicator with one-click Refresh
 // - Full Spec block rendering via ArtifactBlocks (supports Editorial and Copilot visual systems)
 
-import type { ParamDecl } from "@fluxvita/saveslot-artifact";
 import type {
   ArtifactEvaluation,
   ArtifactGetResult,
   ArtifactHealth,
-  DateRangePreset,
-  DateStr,
   ParamValue,
 } from "@fluxvita/saveslot-contract";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArtifactBlocks } from "../blocks/ArtifactBlocks.tsx";
-import type { ThemeMode } from "../blocks/chart-theme.ts";
-import { isParamDecl } from "../blocks/spec-guards.ts";
-import { type WebClient, WebError } from "../client.ts";
 import {
-  formatInstantShort,
-  formatTimeOnly,
-  formatValue,
-  getStrings,
-  PRESET_LABELS,
-  type ViewerLocale,
-} from "../i18n.ts";
+  ArtifactBlocks,
+  Freshness,
+  ParamsBar,
+  paramsDeclared,
+  type ThemeMode,
+} from "@fluxvita/saveslot-ui";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type WebClient, WebError } from "../client.ts";
+import { getStrings, type ViewerLocale } from "../i18n.ts";
 import { DeleteConfirmModal } from "./DeleteConfirmModal.tsx";
 import { HealthDrawer } from "./HealthDrawer.tsx";
 import {
   ActivityIcon,
-  CalendarIcon,
   ChevronDownIcon,
   HistoryIcon,
   LayoutIcon,
   MoreIcon,
-  RefreshIcon,
   TrashIcon,
 } from "./Icons.tsx";
 import { LayoutEditorDrawer } from "./LayoutEditorDrawer.tsx";
 import { RevisionsDrawer } from "./RevisionsDrawer.tsx";
 
 type DrawerKind = "none" | "layout" | "revisions" | "health" | "delete";
-
-interface CustomDraft {
-  readonly from: string;
-  readonly to: string;
-  readonly error?: string;
-}
-
-function parseParamsDecl(rawSpec: Record<string, unknown>): Record<string, ParamDecl> {
-  const raw = rawSpec["params"];
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
-  const out: Record<string, ParamDecl> = {};
-  for (const [key, val] of Object.entries(raw)) {
-    if (isParamDecl(val)) out[key] = val;
-  }
-  return out;
-}
-
-function isDateStr(v: string): v is DateStr {
-  return /^\d{4}-\d{2}-\d{2}$/.test(v);
-}
-
-function dayDiffInclusive(from: string, to: string): number {
-  const a = new Date(`${from}T00:00:00Z`).getTime();
-  const b = new Date(`${to}T00:00:00Z`).getTime();
-  if (!Number.isFinite(a) || !Number.isFinite(b)) return Number.NaN;
-  return Math.round((b - a) / 86_400_000) + 1;
-}
 
 function healthLabel(health: ArtifactHealth, locale: ViewerLocale): string {
   const s = getStrings(locale);
@@ -141,7 +106,6 @@ export function ArtifactDetailPage({
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
 }) {
   const s = getStrings(locale);
-  const presetLabels = PRESET_LABELS[locale];
 
   const [data, setData] = useState<ArtifactGetResult | null>(null);
   const [evaluation, setEvaluation] = useState<ArtifactEvaluation | null>(null);
@@ -156,7 +120,8 @@ export function ArtifactDetailPage({
   const [activeParams, setActiveParams] = useState<Record<string, ParamValue> | undefined>(
     undefined,
   );
-  const [customOpen, setCustomOpen] = useState<Record<string, CustomDraft>>({});
+  // Bumped to drop the custom date ranges being typed in the parameter bar.
+  const [paramsEpoch, setParamsEpoch] = useState(0);
   const [drawer, setDrawer] = useState<DrawerKind>("none");
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -204,7 +169,7 @@ export function ArtifactDetailPage({
           if (!("not_modified" in ev)) setEvaluation(ev);
         } else {
           setActiveParams(undefined);
-          setCustomOpen({});
+          setParamsEpoch((n) => n + 1);
           if (res.evaluation !== undefined) {
             setEvaluation(res.evaluation);
           } else {
@@ -234,7 +199,7 @@ export function ArtifactDetailPage({
 
   useEffect(() => {
     setActiveParams(undefined);
-    setCustomOpen({});
+    setParamsEpoch((n) => n + 1);
     setDrawer("none");
     setMenuOpen(false);
     setToast(null);
@@ -319,36 +284,9 @@ export function ArtifactDetailPage({
     return () => window.clearInterval(id);
   }, [refreshSeconds, data, drawer, evaluateNow]);
 
-  const paramsDecl = useMemo(() => (data !== null ? parseParamsDecl(data.spec) : {}), [data]);
-  const paramEntries = useMemo(() => Object.entries(paramsDecl).slice(0, 3), [paramsDecl]);
+  const hasParams = useMemo(() => data !== null && paramsDeclared(data.spec).length > 0, [data]);
 
-  const currentParamMap = useMemo((): Record<string, ParamValue> => {
-    const map: Record<string, ParamValue> = {};
-    for (const [key, decl] of paramEntries) {
-      const explicit = activeParams?.[key];
-      if (explicit !== undefined) {
-        map[key] = explicit;
-        continue;
-      }
-      const resolved = evaluation?.params[key];
-      if (decl.kind === "date_range") {
-        if (resolved?.kind === "date_range") {
-          map[key] =
-            resolved.preset !== undefined
-              ? { preset: resolved.preset }
-              : { from: resolved.from, to: resolved.to };
-        } else {
-          map[key] = { preset: decl.default };
-        }
-      } else {
-        map[key] = resolved?.kind === "choice" ? resolved.value : decl.default;
-      }
-    }
-    return map;
-  }, [paramEntries, activeParams, evaluation]);
-
-  const handleParamUpdate = (key: string, value: ParamValue) => {
-    const next: Record<string, ParamValue> = { ...currentParamMap, [key]: value };
+  const handleParamsChange = (next: Record<string, ParamValue>) => {
     nextAllowedCheckAtRef.current = 0;
     setActiveParams(next);
     void evaluateNow(next, false);
@@ -414,7 +352,6 @@ export function ArtifactDetailPage({
 
   const displayTitle = specTitle ?? data.artifact.title;
   const specDesc = typeof data.spec["description"] === "string" ? data.spec["description"] : "";
-  const hasParams = paramEntries.length > 0;
 
   const openDrawer = (kind: DrawerKind) => {
     setMenuOpen(false);
@@ -422,31 +359,13 @@ export function ArtifactDetailPage({
   };
 
   const freshnessControls = (
-    <div className="wv-freshness-row">
-      <span className="wv-freshness-meta num">
-        {wasUnchanged && lastCheckedAt !== null ? (
-          <span className="wv-uptodate-pill">
-            <span className="ss-lamp ok" />
-            <span>
-              {s.unchangedBadge} · {formatTimeOnly(lastCheckedAt, locale)}
-            </span>
-          </span>
-        ) : evaluation !== null ? (
-          <span>{s.dataAsOf(formatInstantShort(evaluation.at, locale))}</span>
-        ) : null}
-      </span>
-
-      <button
-        type="button"
-        className="wv-icon-btn"
-        aria-label={s.refreshNow}
-        title={s.refreshNow}
-        disabled={refreshing}
-        onClick={() => void evaluateNow(undefined, true)}
-      >
-        <RefreshIcon className={refreshing ? "wv-spin" : undefined} />
-      </button>
-    </div>
+    <Freshness
+      evaluation={evaluation}
+      {...(wasUnchanged && lastCheckedAt !== null ? { unchangedAt: lastCheckedAt } : {})}
+      refreshing={refreshing}
+      locale={locale}
+      onRefresh={() => void evaluateNow(undefined, true)}
+    />
   );
 
   return (
@@ -576,177 +495,14 @@ export function ArtifactDetailPage({
 
       {hasParams && (
         <div className="wv-controls-strip">
-          <section className="wv-params-row" aria-label={s.paramsAria}>
-            {paramEntries.map(([key, decl]) => {
-              const val = currentParamMap[key];
-              const resolved = evaluation?.params[key];
-
-              if (decl.kind === "date_range") {
-                const offeredPresets: DateRangePreset[] = [decl.default];
-                for (const p of decl.presets ?? []) {
-                  if (!offeredPresets.includes(p)) offeredPresets.push(p);
-                }
-                const isCustomSelected =
-                  customOpen[key] !== undefined ||
-                  (typeof val === "object" && val !== null && "from" in val);
-                const selectValue = isCustomSelected
-                  ? "__custom__"
-                  : typeof val === "object" && val !== null && "preset" in val
-                    ? val.preset
-                    : decl.default;
-                const draftCustom = customOpen[key];
-
-                return (
-                  <div key={key} className="wv-param-chip">
-                    <CalendarIcon className="wv-param-icon" />
-                    <label htmlFor={`wv-p-${key}`} className="wv-param-lbl">
-                      {decl.label}
-                    </label>
-                    <div className="wv-select-wrap">
-                      <select
-                        id={`wv-p-${key}`}
-                        className="wv-param-select"
-                        value={selectValue}
-                        onChange={(e) => {
-                          const chosen = e.target.value;
-                          if (chosen === "__custom__") {
-                            const initFrom =
-                              resolved?.kind === "date_range"
-                                ? resolved.from
-                                : new Date().toISOString().slice(0, 10);
-                            const initTo =
-                              resolved?.kind === "date_range"
-                                ? resolved.to
-                                : new Date().toISOString().slice(0, 10);
-                            setCustomOpen((prev) => ({
-                              ...prev,
-                              [key]: { from: initFrom, to: initTo },
-                            }));
-                            return;
-                          }
-                          setCustomOpen((prev) => {
-                            const copy = { ...prev };
-                            delete copy[key];
-                            return copy;
-                          });
-                          const matched = offeredPresets.find((p) => p === chosen);
-                          if (matched !== undefined) {
-                            handleParamUpdate(key, { preset: matched });
-                          }
-                        }}
-                      >
-                        {offeredPresets.map((p) => (
-                          <option key={p} value={p}>
-                            {presetLabels[p]}
-                          </option>
-                        ))}
-                        {decl.custom === true && (
-                          <option value="__custom__">{s.customRange}</option>
-                        )}
-                      </select>
-                      <ChevronDownIcon className="wv-select-chevron" />
-                    </div>
-
-                    {draftCustom !== undefined ? (
-                      <span className="wv-custom-range">
-                        <input
-                          type="date"
-                          className="wv-date-input"
-                          value={draftCustom.from}
-                          onChange={(e) =>
-                            setCustomOpen((prev) => ({
-                              ...prev,
-                              [key]: { from: e.target.value, to: draftCustom.to },
-                            }))
-                          }
-                        />
-                        <span>—</span>
-                        <input
-                          type="date"
-                          className="wv-date-input"
-                          value={draftCustom.to}
-                          onChange={(e) =>
-                            setCustomOpen((prev) => ({
-                              ...prev,
-                              [key]: { from: draftCustom.from, to: e.target.value },
-                            }))
-                          }
-                        />
-                        <button
-                          type="button"
-                          className="wv-btn wv-btn-sm wv-btn-primary"
-                          onClick={() => {
-                            const fromStr = draftCustom.from;
-                            const toStr = draftCustom.to;
-                            const days = dayDiffInclusive(fromStr, toStr);
-                            if (
-                              !isDateStr(fromStr) ||
-                              !isDateStr(toStr) ||
-                              !Number.isFinite(days) ||
-                              days < 1
-                            ) {
-                              setCustomOpen((prev) => ({
-                                ...prev,
-                                [key]: { ...draftCustom, error: s.rangeInvalidOrder },
-                              }));
-                              return;
-                            }
-                            const maxDays = decl.max_days;
-                            if (maxDays !== undefined && days > maxDays) {
-                              setCustomOpen((prev) => ({
-                                ...prev,
-                                [key]: { ...draftCustom, error: s.rangeTooLong(maxDays) },
-                              }));
-                              return;
-                            }
-                            setCustomOpen((prev) => ({
-                              ...prev,
-                              [key]: { from: fromStr, to: toStr },
-                            }));
-                            handleParamUpdate(key, { from: fromStr, to: toStr });
-                          }}
-                        >
-                          {s.applyRange}
-                        </button>
-                        {draftCustom.error !== undefined && (
-                          <span className="td-bad">{draftCustom.error}</span>
-                        )}
-                      </span>
-                    ) : resolved?.kind === "date_range" ? (
-                      <span className="wv-param-dates num">
-                        {formatValue(resolved.from, { name: "from", type: "date" }, { locale })} –{" "}
-                        {formatValue(resolved.to, { name: "to", type: "date" }, { locale })}
-                      </span>
-                    ) : null}
-                  </div>
-                );
-              }
-
-              const choiceVal = typeof val === "string" ? val : decl.default;
-              return (
-                <div key={key} className="wv-param-chip">
-                  <label htmlFor={`wv-p-${key}`} className="wv-param-lbl">
-                    {decl.label}
-                  </label>
-                  <div className="wv-select-wrap">
-                    <select
-                      id={`wv-p-${key}`}
-                      className="wv-param-select"
-                      value={choiceVal}
-                      onChange={(e) => handleParamUpdate(key, e.target.value)}
-                    >
-                      {decl.options.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDownIcon className="wv-select-chevron" />
-                  </div>
-                </div>
-              );
-            })}
-          </section>
+          <ParamsBar
+            key={paramsEpoch}
+            spec={data.spec}
+            evaluation={evaluation}
+            {...(activeParams !== undefined ? { chosen: activeParams } : {})}
+            locale={locale}
+            onChange={handleParamsChange}
+          />
 
           {freshnessControls}
         </div>
@@ -767,6 +523,7 @@ export function ArtifactDetailPage({
           evaluation={evaluation}
           mode={theme}
           locale={locale}
+          specVersion={data.spec["spec_version"]}
         />
       ) : (
         <div className="ss-empty-compact">{s.loading}</div>

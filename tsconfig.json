@@ -9,6 +9,7 @@
     { "path": "packages/store-postgres" },
     { "path": "packages/contract" },
     { "path": "packages/artifact" },
+    { "path": "packages/ui" },
     { "path": "packages/web" },
     { "path": "packages/service" },
     { "path": "packages/server" },

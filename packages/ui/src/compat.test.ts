@@ -1,0 +1,190 @@
+// What the components show when they meet something a newer version saved or returned
+// (12-artifacts/01-spec-format §7; 13-web-viewer/04-host-components §6): a newer spec_version draws
+// nothing but "Update required"; a known block with an enumeration value it does not know, where
+// that value decides its drawing, shows "Update required", and elsewhere the value is read as not
+// written; a kind of parameter it does not know is shown by its label, with no control and no
+// value; a query state or a cell encoding it does not know shows "This value needs an update to
+// be shown". The rest renders as usual. Loaded through Vite, as components.test.ts.
+
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { ArtifactSpec, CalloutBlock, ChartBlock } from "@fluxvita/saveslot-artifact";
+import type { ArtifactEvaluation } from "@fluxvita/saveslot-contract";
+import { type ComponentType, createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createServer, type ViteDevServer } from "vite";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { DRAWING_ENUMS, KNOWN_SPEC_VERSION } from "./blocks/spec-guards.ts";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+// biome-ignore lint/suspicious/noExplicitAny: the components' props, as each case gives them
+type Component = ComponentType<any>;
+let server: ViteDevServer;
+let ui: {
+  ArtifactView: Component;
+  ParamsBar: Component;
+  paramsShown: (spec: Record<string, unknown>) => readonly (readonly [string, unknown])[];
+  currentParams: (
+    shown: readonly (readonly [string, unknown])[],
+    chosen: undefined,
+    evaluation: ArtifactEvaluation | null,
+  ) => Record<string, unknown>;
+};
+
+beforeAll(async () => {
+  server = await createServer({
+    root: ROOT,
+    configFile: false,
+    logLevel: "silent",
+    server: { middlewareMode: true, hmr: false },
+    appType: "custom",
+    resolve: { conditions: ["source"] },
+    ssr: { resolve: { conditions: ["source"], externalConditions: ["source"] } },
+  });
+  ui = (await server.ssrLoadModule("/src/index.ts")) as typeof ui;
+}, 30_000);
+afterAll(async () => {
+  await server?.close();
+});
+
+const EVALUATION = {
+  artifact: "ar_0000000000000001",
+  rev: 1,
+  at: "2026-12-18T06:00:00Z",
+  params: {},
+  sv: 1,
+  etag: '"1"',
+  queries: {
+    daily: {
+      status: "ok",
+      columns: [
+        { name: "day", type: "date" },
+        { name: "total", type: "decimal" },
+        { name: "what", type: "text" },
+      ],
+      rows: [
+        ["2026-12-10", "10", "tea"],
+        ["2026-12-11", "20", { encoded: "as a newer version does" }],
+      ],
+    },
+    newer: { status: "pending_review" },
+  },
+} as unknown as ArtifactEvaluation;
+
+const spec = (o: Record<string, unknown>) => ({
+  spec_version: 1,
+  title: "Spending",
+  queries: { daily: { sql: "SELECT 1" }, newer: { sql: "SELECT 1" } },
+  blocks: [],
+  ...o,
+});
+const view = (s: Record<string, unknown>) =>
+  renderToStaticMarkup(
+    createElement(ui.ArtifactView, {
+      spec: s,
+      evaluation: EVALUATION,
+      locale: "en",
+      theme: "light",
+      onParamsChange: () => {},
+      onRefresh: () => {},
+    }),
+  );
+const table = { id: "list", type: "table", query: "daily", columns: [{ column: "what" }] };
+
+describe("what the components do not know", () => {
+  it("a newer spec_version: only Update required, no block and no parameter drawn", () => {
+    const html = view(
+      spec({
+        spec_version: KNOWN_SPEC_VERSION + 1,
+        params: {
+          who: {
+            kind: "choice",
+            label: "Who",
+            default: "a",
+            options: [{ value: "a", label: "A" }],
+          },
+        },
+        blocks: [table],
+      }),
+    );
+    expect(html).toContain("Update required");
+    expect(html).not.toContain("ss-bento");
+    expect(html).not.toContain("<select");
+    expect(view(spec({ blocks: [table] }))).toContain("ss-bento");
+  });
+
+  it("a block type it does not know is named; an enumeration deciding a known block's drawing shows Update required; the rest renders", () => {
+    const html = view(
+      spec({
+        blocks: [
+          { id: "a", type: "radar_map", title: "Map" },
+          {
+            id: "b",
+            type: "chart",
+            query: "daily",
+            kind: "radar",
+            x: "day",
+            y: ["total"],
+            title: "Radar",
+          },
+          { id: "c", type: "callout", tone: "danger", body: "Careful" },
+          table,
+        ],
+      }),
+    );
+    expect(html).toContain("Update required (unknown block: radar_map)");
+    expect(html.match(/>Update required</g)).toHaveLength(2);
+    expect(html).toContain("Radar");
+    expect(html).not.toContain("Careful");
+    expect(html).toContain("tea");
+  });
+
+  it("an enumeration that does not decide the drawing is read as not written: an unknown width is full", () => {
+    const html = view(spec({ blocks: [{ ...table, width: "quarter" }] }));
+    expect(html).toContain("c-12");
+    expect(html).toContain("tea");
+  });
+
+  it("a kind of parameter it does not know: its label, no control, and no value emitted", () => {
+    const s = spec({
+      params: {
+        when: { kind: "date_time_range", label: "When exactly" },
+        who: { kind: "choice", label: "Who", default: "a", options: [{ value: "a", label: "A" }] },
+      },
+    });
+    const bar = renderToStaticMarkup(
+      createElement(ui.ParamsBar, {
+        spec: s,
+        evaluation: EVALUATION,
+        locale: "en",
+        onChange: () => {},
+      }),
+    );
+    expect(bar).toContain("When exactly");
+    expect(bar.match(/<select/g)).toHaveLength(1);
+    expect(Object.keys(ui.currentParams(ui.paramsShown(s), undefined, EVALUATION))).toEqual([
+      "who",
+    ]);
+  });
+
+  it("a query state, or a cell encoding, it does not know: This value needs an update to be shown", () => {
+    const newer = view(spec({ blocks: [{ ...table, id: "n", query: "newer" }] }));
+    expect(newer).toContain("This value needs an update to be shown");
+    const cell = view(spec({ blocks: [table] }));
+    expect(cell).toContain("tea");
+    expect(cell).toContain("This value needs an update to be shown");
+    expect(cell).not.toContain("as a newer version does");
+  });
+});
+
+describe("what the components know, against the Spec's schema", () => {
+  it("the spec_version, and the values of the enumerations that decide a block's drawing", () => {
+    expect(ArtifactSpec.shape.spec_version.value).toBe(KNOWN_SPEC_VERSION);
+    expect([...(DRAWING_ENUMS["chart"]?.["kind"] ?? [])].sort()).toEqual(
+      [...ChartBlock.shape.kind.options].sort(),
+    );
+    expect([...(DRAWING_ENUMS["callout"]?.["tone"] ?? [])].sort()).toEqual(
+      [...CalloutBlock.shape.tone.options].sort(),
+    );
+  });
+});

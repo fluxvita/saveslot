@@ -1,0 +1,80 @@
+// An Artifact as a host shows it: the parameter bar with the data's time and its refresh, then the
+// blocks (12-artifacts). It takes the Spec and an evaluation the host fetched with its own
+// credentials, and emits the parameters chosen and a refresh; it fetches nothing.
+
+import type { ArtifactEvaluation, ParamValue } from "@fluxvita/saveslot-contract";
+import { useMemo } from "react";
+import { ArtifactBlocks } from "./blocks/ArtifactBlocks.tsx";
+import type { ThemeMode } from "./blocks/chart-theme.ts";
+import { getStrings, normalizeLocale, type ViewerLocale } from "./i18n.ts";
+import { Freshness, ParamsBar, paramsDeclared } from "./params.tsx";
+
+export function ArtifactView({
+  spec,
+  evaluation,
+  chosen,
+  unchangedAt,
+  refreshing = false,
+  locale: given,
+  theme,
+  onParamsChange,
+  onRefresh,
+}: {
+  /** The Spec as the Artifact holds it. */
+  readonly spec: Record<string, unknown>;
+  /** The evaluation to show; `null` while the first one is being fetched. */
+  readonly evaluation: ArtifactEvaluation | null;
+  /** The parameter values chosen so far. */
+  readonly chosen?: Readonly<Record<string, ParamValue>>;
+  /** When a refresh last found the data unchanged. */
+  readonly unchangedAt?: Date;
+  readonly refreshing?: boolean;
+  readonly locale: ViewerLocale;
+  readonly theme: ThemeMode;
+  readonly onParamsChange: (params: Record<string, ParamValue>) => void;
+  readonly onRefresh: () => void;
+}) {
+  // A locale the components do not have (a host's mistake) is English.
+  const locale = normalizeLocale(given);
+  const s = getStrings(locale);
+  const hasParams = useMemo(() => paramsDeclared(spec).length > 0, [spec]);
+  const blocks = Array.isArray(spec["blocks"]) ? spec["blocks"] : [];
+  const freshness = (
+    <Freshness
+      evaluation={evaluation}
+      {...(unchangedAt !== undefined ? { unchangedAt } : {})}
+      refreshing={refreshing}
+      locale={locale}
+      onRefresh={onRefresh}
+    />
+  );
+  return (
+    <div className="ss-artifact-view">
+      {hasParams ? (
+        <div className="wv-controls-strip">
+          <ParamsBar
+            spec={spec}
+            evaluation={evaluation}
+            {...(chosen !== undefined ? { chosen } : {})}
+            locale={locale}
+            onChange={onParamsChange}
+          />
+          {freshness}
+        </div>
+      ) : (
+        freshness
+      )}
+      {evaluation !== null ? (
+        <ArtifactBlocks
+          rawBlocks={blocks}
+          evaluation={evaluation}
+          mode={theme}
+          locale={locale}
+          specVersion={spec["spec_version"]}
+        />
+      ) : (
+        <div className="ss-empty-compact">{s.loading}</div>
+      )}
+    </div>
+  );
+}

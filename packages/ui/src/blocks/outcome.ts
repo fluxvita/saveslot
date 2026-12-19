@@ -7,7 +7,8 @@ export type CellValue = string | number | boolean | null;
 export type QueryRow = Record<string, CellValue>;
 
 export interface ParsedOutcome {
-  readonly status: QueryOutcome["status"] | "missing";
+  /** `unknown`: a state a newer version returns (12-artifacts/01-spec-format §7). */
+  readonly status: QueryOutcome["status"] | "missing" | "unknown";
   readonly columns: readonly ArtifactColumn[];
   readonly colMap: ReadonlyMap<string, ArtifactColumn>;
   readonly rows: readonly QueryRow[];
@@ -31,10 +32,34 @@ export function rowKey(row: QueryRow): string {
   return k;
 }
 
-export function outcomeToObjects(outcome: QueryOutcome | undefined): ParsedOutcome {
+/** The states of a query's outcome these components know. */
+const KNOWN_STATUSES: ReadonlySet<string> = new Set(["ok", "failed", "skipped", "source_removed"]);
+
+/**
+ * A query's outcome as rows of objects. A state these components do not know is `unknown`; a cell
+ * whose encoding they do not know (not a string, number, boolean or null) becomes `unknownCell`,
+ * the localized "This value needs an update to be shown", so it shows as that text
+ * (12-artifacts/01-spec-format §7).
+ */
+export function outcomeToObjects(
+  outcome: QueryOutcome | undefined,
+  unknownCell = "",
+): ParsedOutcome {
   if (outcome === undefined) {
     return {
       status: "missing",
+      columns: [],
+      colMap: new Map(),
+      rows: [],
+      truncated: false,
+      truncatedBy: undefined,
+      marks: undefined,
+      error: undefined,
+    };
+  }
+  if (!KNOWN_STATUSES.has(outcome.status as string)) {
+    return {
+      status: "unknown",
       columns: [],
       colMap: new Map(),
       rows: [],
@@ -62,7 +87,8 @@ export function outcomeToObjects(outcome: QueryOutcome | undefined): ParsedOutco
     for (let i = 0; i < outcome.columns.length; i++) {
       const col = outcome.columns[i];
       if (col !== undefined) {
-        obj[col.name] = arr[i] ?? null;
+        const cell = arr[i] ?? null;
+        obj[col.name] = typeof cell === "object" && cell !== null ? unknownCell : cell;
       }
     }
     rowKeySeq += 1;
@@ -242,7 +268,10 @@ export function interpolateText(
       const qName = inner.slice(0, dot);
       const colName = inner.slice(dot + 1);
       if (/^[a-z][a-z0-9_]{0,31}$/.test(qName) && colName !== "" && colName.trim() === colName) {
-        const res = outcomeToObjects(evaluation.queries[qName]);
+        const res = outcomeToObjects(
+          evaluation.queries[qName],
+          getStrings(locale).valueNeedsUpdate,
+        );
         if (res.status === "ok") {
           const row0 = res.rows[0];
           if (res.rows.length === 1 && row0 !== undefined) {
