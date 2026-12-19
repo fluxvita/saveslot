@@ -23,7 +23,15 @@
 // holding one is a real residue. Fictional names and values.
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -610,6 +618,66 @@ const slug = (name: string) =>
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
+/** Gzip with no name, time 0 and the operating system "unknown" (255), so the bytes do not say where. */
+function gzip(data: Buffer): Buffer {
+  const z = gzipSync(data, { level: 9 });
+  z[9] = 255;
+  return z;
+}
+
+/**
+ * A plain ustar archive of `names` under `dir`, gzipped, the same bytes on any machine: entries in
+ * name order, owned by root (0:0), mode 0644 or 0755, mtime 0, no extended attributes or
+ * resource-fork entries (a system `tar` on macOS adds both, with the account's name), and a gzip
+ * header without a name or time. Self-contained: this file runs in the release's own worktree.
+ */
+function packTarGz(dir: string, names: readonly string[]): Buffer {
+  const files: { name: string; full: string; isDir: boolean }[] = [];
+  const walk = (rel: string) => {
+    const full = join(dir, rel);
+    const st = statSync(full);
+    if (st.isDirectory()) {
+      files.push({ name: `${rel}/`, full, isDir: true });
+      for (const c of readdirSync(full).sort()) walk(`${rel}/${c}`);
+    } else files.push({ name: rel, full, isDir: false });
+  };
+  for (const n of [...names].sort()) walk(n);
+  const blocks: Buffer[] = [];
+  const octal = (n: number, width: number) => `${n.toString(8).padStart(width - 1, "0")}\0`;
+  for (const f of files) {
+    const body = f.isDir ? Buffer.alloc(0) : readFileSync(f.full);
+    const h = Buffer.alloc(512);
+    let name = f.name;
+    let prefix = "";
+    if (Buffer.byteLength(name) > 100) {
+      const cut = name.lastIndexOf("/", name.length - 2 > 155 ? 155 : name.length - 2);
+      prefix = name.slice(0, cut);
+      name = name.slice(cut + 1);
+      if (Buffer.byteLength(name) > 100 || Buffer.byteLength(prefix) > 155)
+        throw new Error(`a path too long for ustar: ${f.name}`);
+    }
+    h.write(name, 0, "utf8");
+    h.write(octal(f.isDir ? 0o755 : 0o644, 8), 100, "ascii");
+    h.write(octal(0, 8), 108, "ascii");
+    h.write(octal(0, 8), 116, "ascii");
+    h.write(octal(body.length, 12), 124, "ascii");
+    h.write(octal(0, 12), 136, "ascii");
+    h.write("        ", 148, "ascii");
+    h.write(f.isDir ? "5" : "0", 156, "ascii");
+    h.write("ustar\0", 257, "ascii");
+    h.write("00", 263, "ascii");
+    h.write("root", 265, "ascii");
+    h.write("root", 297, "ascii");
+    h.write(prefix, 345, "utf8");
+    let sum = 0;
+    for (const b of h) sum += b;
+    h.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, "ascii");
+    blocks.push(h, body, Buffer.alloc((512 - (body.length % 512)) % 512));
+  }
+  blocks.push(Buffer.alloc(1024));
+  return gzip(Buffer.concat(blocks));
+}
+
 const git = (...args: string[]) => {
   const r = spawnSync("git", args, { cwd: REPO, encoding: "utf8" });
   if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
@@ -658,7 +726,7 @@ it.skipIf(OUT === undefined)(
             ),
           );
           const file = `${slug(h.name)}.ndjson.gz`;
-          writeFileSync(join(out, file), gzipSync(lines.join(""), { level: 9 }));
+          writeFileSync(join(out, file), gzip(Buffer.from(lines.join(""))));
           index.push({ name: h.name, file, markers: h.markers, late });
         } catch (e) {
           index.push({ name: h.name, markers: h.markers, error: String(e).slice(0, 2000) });
@@ -697,10 +765,7 @@ it.skipIf(OUT === undefined)(
       } finally {
         await store.close();
       }
-      const r = spawnSync("tar", ["-czf", join(out, "store.tar.gz"), "tenant", "anchor.json"], {
-        cwd: dir,
-      });
-      if (r.status !== 0) throw new Error(`tar: ${r.stderr}`);
+      writeFileSync(join(out, "store.tar.gz"), packTarGz(dir, ["tenant", "anchor.json"]));
     }
     writeFileSync(join(out, "histories.json"), `${JSON.stringify(index, null, 2)}\n`);
     const tag = git("describe", "--tags", "--abbrev=0", "--match", "v*");

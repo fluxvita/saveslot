@@ -265,3 +265,46 @@ for (const tag of tags) {
     );
   });
 }
+
+/**
+ * What a sample file says beyond its content, as problems: a gzip header with a name, a time or an
+ * operating system; in a tar archive, a resource-fork entry (`._*`), an owner other than root, or
+ * an extended header (pax, GNU long names), where an archiver writes extended attributes. A sample
+ * is committed to a public repository: it must not carry the machine or the account it was made on.
+ */
+export function packagingProblems(name: string, file: Buffer): string[] {
+  const out: string[] = [];
+  if (file[3] !== 0) out.push(`${name}: gzip header flags ${file[3]}`);
+  if (file.readUInt32LE(4) !== 0) out.push(`${name}: gzip header time`);
+  if (file[9] !== 255) out.push(`${name}: gzip header operating system ${file[9]}`);
+  if (!name.endsWith(".tar.gz")) return out;
+  const tar = gunzipSync(file);
+  const field = (h: Buffer, at: number, len: number) =>
+    h
+      .subarray(at, at + len)
+      .toString("utf8")
+      .replace(/\0.*$/s, "")
+      .trim();
+  for (let at = 0; at + 512 <= tar.length; ) {
+    const h = tar.subarray(at, at + 512);
+    if (h.every((b) => b === 0)) break;
+    const path = `${field(h, 345, 155)}${field(h, 345, 155) === "" ? "" : "/"}${field(h, 0, 100)}`;
+    const type = field(h, 156, 1);
+    if (!["0", "5", ""].includes(type)) out.push(`${name}: ${path}: entry type ${type}`);
+    if (path.split("/").some((p) => p.startsWith("._")))
+      out.push(`${name}: ${path}: a resource-fork entry`);
+    const owner = `${Number.parseInt(field(h, 108, 8) || "0", 8)}:${Number.parseInt(field(h, 116, 8) || "0", 8)} ${field(h, 265, 32)}:${field(h, 297, 32)}`;
+    if (owner !== "0:0 root:root") out.push(`${name}: ${path}: owner ${owner}`);
+    const size = Number.parseInt(field(h, 124, 12) || "0", 8);
+    at += 512 + Math.ceil(size / 512) * 512;
+  }
+  return out;
+}
+
+it("the sample files carry nothing of the machine or the account they were made on", () => {
+  const problems: string[] = [];
+  for (const tag of readdirSync(SAMPLES))
+    for (const f of readdirSync(join(SAMPLES, tag)).filter((x) => x.endsWith(".gz")))
+      problems.push(...packagingProblems(`${tag}/${f}`, readFileSync(join(SAMPLES, tag, f))));
+  expect(problems).toEqual([]);
+});
