@@ -31,7 +31,7 @@ import { inlineProblems } from "../packages/web/src/csp.ts";
 
 export const ENTRY = "@fluxvita/saveslot";
 export const VERDACCIO = "verdaccio@7.1.2";
-export const INTERNAL_NOTE = "**Internal package of saveslot.**";
+export const INTERNAL_NOTE = "**Internal package of SaveSlot.**";
 /** Where every published package says its source, home page and issues are. */
 export const REPOSITORY = "git+https://github.com/fluxvita/saveslot.git";
 export const HOMEPAGE = "https://github.com/fluxvita/saveslot#readme";
