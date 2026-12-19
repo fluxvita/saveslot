@@ -9,6 +9,7 @@
 import { readFileSync } from "node:fs";
 import {
   LINKED_TOOLS,
+  NOT_IN_THIS_VERSION,
   TOOL_SCOPES,
   toolsOfScopes,
   WRITE_TOOL_PARAMS,
@@ -1207,6 +1208,24 @@ group("UntrustedText (04-contract-types §1.4)", () => {
     const table = new Set(Object.keys(UNTRUSTED_FIELDS).filter((k) => k !== "Value.text"));
     expect({ missing: [...spec].filter((k) => !table.has(k)) }).toEqual({ missing: [] });
     expect({ extra: [...table].filter((k) => !spec.has(k)) }).toEqual({ extra: [] });
+  });
+
+  it("each field's tool is one this version offers, and gives the result the field is in", () => {
+    const offered = new Set<string>(
+      TOOLS.filter((t) => !NOT_IN_THIS_VERSION.has(t.name)).map((t) => t.name),
+    );
+    const wrong = Object.entries(UNTRUSTED_FIELDS).flatMap(([k, v]) =>
+      "tool" in v && !offered.has(v.tool) ? [`${k}: ${v.tool}`] : [],
+    );
+    expect(wrong).toEqual([]);
+    // The result each list or get tool gives: its fields on that tool, not on its pair's.
+    const on = (k: string) => (UNTRUSTED_FIELDS as Record<string, { tool?: string }>)[k]?.tool;
+    expect(on("CatalogList.description")).toBe("slot_list");
+    expect(on("CatalogTables.description")).toBe("slot_describe");
+    expect(on("SourcesListResult.excerpt")).toBe("source_find");
+    expect(on("SourcesGetResult.text")).toBe("source_get");
+    expect(on("ChannelsListResult.name")).toBe("channel_list");
+    expect(on("ChannelsTablesResult.description")).toBe("channel_tables");
   });
 });
 
