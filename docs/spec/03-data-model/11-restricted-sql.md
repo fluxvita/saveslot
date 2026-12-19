@@ -238,7 +238,7 @@ In `sql` (and the queries of an Artifact, which are evaluated as `sql`), the ana
 A column is a declared field taken as it is when:
 
 - it is a plain reference to a declared field of a base or derived table, and its output name is the identifier written (ASCII case aside). `AS` with the same name counts; `AS` with another name, an alias without `AS` (`SELECT amount total`), and a table alias's column list that renames it (`FROM t AS x(a, b)`) do not: the author gave the column a name of its own;
-- an old name that still resolves to the field counts, and gives that field's display name;
+- an old name that still resolves to the field counts, and gives that field's display name; written with `AS` the field's name now (`SELECT km_run AS distance`), it does not: the output name is not the name written, as with any `AS` that renames;
 - each column `*` expands to counts, except a column `JOIN … USING` merges (it stands for two fields);
 - a subquery's or a CTE's column that is one, passed out unchanged under its name, still counts; a column list on the subquery or CTE that renames it, or any expression on the way, does not;
 - a grouping column selected as it is (`category` in `SELECT category, sum(amount) … GROUP BY category`) counts.

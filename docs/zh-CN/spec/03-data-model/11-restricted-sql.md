@@ -238,7 +238,7 @@ FROM budgets FOR VALID_TIME AS OF saveslot_today() AS b
 一列是原样取出的已声明字段，当且仅当：
 
 - 它是对某张基础表或派生表某个已声明字段的直接引用，且输出名与写下的标识符相同（不分 ASCII 大小写）。写了 `AS` 但名字没变的算；`AS` 改了名的、不写 `AS` 直接跟别名的（`SELECT amount total`）、表别名带列名列表改了名的（`FROM t AS x(a, b)`）不算：作者给了这一列自己的名字；
-- 写的是改名前仍可解析的旧名、解析到那个字段的，算，给那个字段的展示名；
+- 写的是改名前仍可解析的旧名、解析到那个字段的，算，给那个字段的展示名；旧名再 `AS` 成现在的名字（`SELECT km_run AS distance`）不算：输出名不是写下的那个名字，与别的改名的 `AS` 一样；
 - `SELECT *` 展开出的每一列算，`JOIN … USING` 合并出的那一列除外（它对应两个字段）；
 - 子查询或 CTE 把这样的一列按原名原样传出的，仍算；子查询或 CTE 的列名列表改了它的名、或中间有任何表达式的，不算；
 - 分组的列原样选出（`SELECT category, sum(amount) … GROUP BY category` 里的 `category`）算。
