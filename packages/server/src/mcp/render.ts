@@ -4669,7 +4669,9 @@ function errorLines(error: R, now: Date): Line[] {
   if (error["code"] === "item_closed") lines.push(...closedLines(error));
   // A complete correct example the service gives (04-contract-types §9): it may hold the
   // caller's names, so inside the boundary.
+  let example: number | undefined;
   if (isObj(error["example"])) {
+    example = lines.length;
     lines.push(t`Example: ${stored(JSON.stringify(error["example"]))}`);
   }
   // The values a parameter of a few takes in this version (04-contract-types §9).
@@ -4823,8 +4825,33 @@ function errorLines(error: R, now: Date): Line[] {
       next !== undefined ? 1 : 0,
       t`What the deletion would do has changed since the preview, and the new preview is too large to show here (its totals are above): tell the user the range changed, and preview fewer sources at a time with deletion_preview.`,
     );
+    return lines;
   }
-  return lines;
+  return withinBudget(lines, next !== undefined, example);
+}
+
+/**
+ * A refusal within the result budget (05 §3 «Result budget»), as the text sent: over it, the
+ * example the service gave is left out first; then the lines after the first are kept while they
+ * fit, a line saying the rest is left out, and the next step last.
+ */
+function withinBudget(lines: Line[], next: boolean, example: number | undefined): Line[] {
+  const fits = (ls: readonly Line[]) => UTF8.encode(render(ls)).length <= BUDGET;
+  if (fits(lines)) return lines;
+  const out = example !== undefined ? lines.filter((_, i) => i !== example) : lines;
+  if (fits(out)) return out;
+  const tail = next ? out.slice(-1) : [];
+  const body = next ? out.slice(0, -1) : out;
+  const rest = t`The rest of this refusal is too large to show here.`;
+  // The most lines that fit, the first always kept: by halves, each try rendered whole.
+  let lo = 1;
+  let hi = body.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (fits([...body.slice(0, mid), rest, ...tail])) lo = mid;
+    else hi = mid - 1;
+  }
+  return [...body.slice(0, lo), rest, ...tail];
 }
 
 /**
