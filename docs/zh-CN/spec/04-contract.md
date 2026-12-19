@@ -413,9 +413,9 @@
 
 **来自用户内容或调用方撰写、可能含指令的文本，在契约里标为类型 `UntrustedText`**（OpenAPI / JSON Schema 上加 `x-untrusted: true`）。字段值保持原样，不带任何标签；不可信边界由外化面的渲染器统一加（MCP 见 surfaces「不可信边界」），渲染器测试检查这些字段都被包住（architecture §6、§11）。
 
-属于 `UntrustedText` 的：`text` 类型的值与取值示例；源数据原文、`file_ref` 的摘录、文件名与来源位置；`sql` 的整个 `rows`；待处理事项里的当前值 / 提议值 / 候选值与 `note`；`existing_keys` 与 `similar_keys` 里的键；报错里回显的用户输入；schema 里由调用方撰写的说明、别名（`aliases`）与规则原文（附写入者与版本）；抽取工作项的 `instructions` 与写入原文。
+属于 `UntrustedText` 的：`text` 类型的值与取值示例；源数据原文、`file_ref` 的摘录、文件名与来源位置；`sql` 的整个 `rows`；待处理事项里的当前值 / 提议值 / 候选值与 `note`；`existing_keys` 与 `similar_keys` 里的键；报错里回显的用户输入；schema 里由调用方撰写的说明、别名（`aliases`）、展示名（`label`）与规则原文（附写入者与版本）；抽取工作项的 `instructions` 与写入原文。
 
-**入口一侧**：`schema_draft` 收到的文档里，说明或别名含有外化面的边界标记（形如 `<untrusted-data-`、`</untrusted-data-`）时报 `validation_failed`（`untrusted_marker`）——那是调用方把读到的标签原样带了回来。其余写入不做这项检查：源数据原样存。
+**入口一侧**：`schema_draft` 收到的文档里，说明、别名或展示名含有外化面的边界标记（形如 `<untrusted-data-`、`</untrusted-data-`）时报 `validation_failed`（`untrusted_marker`）——那是调用方把读到的标签原样带了回来。其余写入不做这项检查：源数据原样存。
 
 ## 9. 内核补全的字段
 
@@ -443,6 +443,7 @@
 - **调用方是谁**：`list` 档带 `caller`：主体 ID、种类（用户会话或连接实例）、连接实例的名字（不可信文本）、scope、可见的 slot 范围（全部，或范围里现存且未冻结的 slot 的 ID 列表）。连接实例只持有令牌，写第一笔之前无从知道自己的主体 ID；拿到它就能传给 `activity` 的 `exclude_actor`。MCP 的 `slot_list` 不显示它。
 - 只列可见范围内的 slot 与表；概况、取值示例、`list` 档的提示、关系只涉及可见的表。`slot` 参数指向不存在或不可见的 slot，报 `not_found`（`slot`）。
 - **别名**：表与字段可带 `aliases`（schema 作者写的用户说法、旧称、口语叫法）。`list` 档带表的别名，`table` 档带表与每个字段的别名，`schema` 档是文档原样。别名是不可信文本（第 8 节），**不参与名字解析**：请求与受限 SQL 里只认名字，写了别名的请求照旧报 `unknown_table` / `unknown_field`；报错的 `nearest` 怎样借别名给出对的名字，见第 11 节。改别名的改动码是 `change_aliases`，归入自动生效类别 `description`。
+- **展示名**：表与字段可带 `label`，按语言给、给人看的名字（[`03-data-model/07-schema-evolution.md`](03-data-model/07-schema-evolution.md)「展示名」）。`list` 档带表的展示名，`table` 档带表与每个字段的展示名，都是整个对象、有才给；`schema` 档是文档原样。展示名是不可信文本（第 8 节），**不参与名字解析，也不参与对词**：请求与受限 SQL 只认名字，`lookup`、提示与 `nearest` 都不读它。改它的改动码是 `change_labels`，归入类别 `description`。
 - **slot 的说明**：slot 可带一句说明（schema 文档 slot 一级的 `description`，可选），写这个 slot 记什么、不记什么，让调用方在几个都能记同一类事的 slot 之间分得清。`list` 档每个 slot 带它，没有说明时不给这个键；`schema` 档在文档里带着它；`table` 档不带（它讲一张表）。它是不可信文本（第 8 节）。加、改、去掉它是 slot 一级的 `change_description`，与表的说明同归自动生效类别 `description`；新建 slot 时写的说明随 `create_slot` 生效，不单列一项。
 - `table` 档的表定义带 `external_key`（声明了来源键时：键字段的名字）。
 - `schema` 档返回的文档 ID 与 `base_version` 已填好，可以直接改了交给 `schema_draft`；原样交回是 `no_change`。文档由当前版本的编译后定义生成，派生规则的文本是提交时的原文（见 data-model「schema 文档格式」）。带 `draft`（草稿 ID）时返回切换到那份草稿之后整个 slot 的文档：由草稿编译后的定义生成，生成法同上（草稿列出的派生表取草稿里的规则文本，没列出的取当前生效的），不论草稿处于什么状态；`sv` 是这份草稿编译成的版本。文档的 `base_version` 是它成立的那个版本，交回时照常按它判断过时：
@@ -749,6 +750,7 @@
 - 来源键的编译明细码：声明在状态类表或派生表上（`external_key_table_kind`）；键字段的类型不是 `text`、`enum`、`integer`（`external_key_field_type`）；写入过的表上把已有字段声明为键（`external_key_existing_field`）；键字段出现在 `together` 里（`external_key_in_together`）。只声明了一个键字段时，`warnings` 给 `single_field_external_key`：多个来源系统写这张表时 ID 可能相撞。
 - 派生表规则的分组键来自自由文本字段（`text`，不含 `enum`）时，`warnings` 给 `group_key_free_text`：分组键是用户原文，删除时随分组一起清除（data-model「派生行身份」）。
 - 别名不合规则（超过 8 个、超过 64 个字符、规范化后为空、含换行或控制字符、首尾是空白、同一对象内重复、与同一作用域里仍可解析的名字相同）：`validation_failed`，明细码 `alias_invalid`，`path` 指到那一项，`reason` 指出违反的是哪一条（`count`、`length`、`empty`、`control`、`surrounding_space`、`repeat`、`name`，一项同时违反几条时按这个顺序取第一条；`count` 与 `length` 带 `max`）。
+- 展示名不合 07「展示名」的规则（标签不合形式或规范大小写后重复、超过 4 种语言、空对象或空值、值超过 40 个码点、含换行或控制字符、首尾是空白、在作用域里按读者语言挑出来与另一个相同）：`validation_failed`，明细码 `label_invalid`，`path` 指到那一项，`reason` 指出是哪一条（`count`、`tag`、`tag_repeat`、`length`、`empty`、`control`、`surrounding_space`、`repeat`，按这个顺序取第一条；`count` 与 `length` 带 `max`）；值里有边界标记报 `untrusted_marker`。
 
 ### `delete`
 

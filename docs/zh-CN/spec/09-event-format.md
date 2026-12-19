@@ -104,6 +104,7 @@
 | 1 | 截至 0.3.x 的全部类型与 `v`：§6.1 里除 `principal.scope_changed` 之外的各类型 `v` = 1，另加 `slot.policy_set` 的 `v` = 2 |
 | 2 | 版本 1，加上 0.4.0 新增的：`principal.scope_changed` 的 `v` = 2，`principal.revoked` 的 `v` = 2，`slot.policy_set` 的 `v` = 3，`schema.compiled` 的 `v` = 2 与 3，`item.created` 的 `v` = 2，`item.refreshed` 的 `v` = 2，`deletion.confirmed` 的 `v` = 2，`deletion.executed` 的 `v` = 2 |
 | 3 | 版本 2，加上 0.5.0 带来的：`principal.registered` 的 `v` = 2 与 `principal.scope_changed` 的 `v` = 3，`scopes` 含 `saveslot.artifact` 时写（§5.3）；`schema.compiled` 的 `v` = 4，外部只读表的字段带 `aliases` 时写（§5.5）；`slot.policy_set` 的 `v` = 4，策略的 `user_session_only` 不为空时写（§5.4） |
+| 4 | 版本 3，加上 0.6.0 带来的：`schema.compiled` 的 `v` = 5，表或字段带展示名 `label`、或 `changes` 里有 `change_labels` 时写（§5.5） |
 
 - **一种形状归第一个读懂它的发布版**：新的事件类型或已有类型的新 `v`，归第一个能重放它的发布版的事件格式版本。一个发布版开始读懂新形状，事件格式版本就加一，哪怕它自己还不写：随滚动更新发布的版本先读、下一个版本才写（[`02-architecture.md`](02-architecture.md) §8「每个版本的升级方式」），读懂它的那个版本要能导入后一个版本写的、含这种形状的文件。同一个发布版里的几处新增共用一个版本；只修缺陷的发布版（`release/0.<minor>` 上的 0.x.y）不加形状，也不加版本。
 - **只增不改**：一个版本随引入它的发布版定下，之后不再改，与各类型的 `v` 一样。版本 2 随 0.4.0 定下。版本 3 随加入 Artifact 的那一版定下，那之前落进来的新形状都归它。
@@ -612,7 +613,7 @@
 | `policy_version` | 这个 slot 的策略版本：初始为 1，每条 `v` ≥ 2 的 `slot.policy_set` 加 1 |
 | `effective_value_rule` | 冲突期间的生效值规则。第一版只有 `keep_current` |
 | `rank` | 来源级别的秩表：字面命中时取声明级别的秩，未命中取 `miss`。第一版只记不用 |
-| `auto_apply` | 哪些类别的 schema 改动可以不经确认自动生效。取值：`add_table`、`add_derived_table`、`add_optional_field`、`description`、`rename_unused`、`loosen_constraint`、`duplicate_keys`、`restructure_unused`（各自的含义见 [`03-data-model/07-schema-evolution.md`](03-data-model/07-schema-evolution.md)「改动分类与迁移手段」的表；改别名 `change_aliases` 归入 `description`，从未被写入、没人在用的表上的结构改动，以及这类表上原本要确认的字段改动（含新增必填字段、改时间字段），归入 `restructure_unused`）。建 slot 时的默认策略八个全开，如上例。取值写在建 slot 时的这条事件里，之后可由 `policy.set` 改（`v` ≥ 2 的这条事件）：日志里 `auto_apply` 不含 `restructure_unused` 的 slot 不享有这一类，直到改策略把它加进来。按 §5.4 上面列出的次序写，同一个集合总是同一份字节 |
+| `auto_apply` | 哪些类别的 schema 改动可以不经确认自动生效。取值：`add_table`、`add_derived_table`、`add_optional_field`、`description`、`rename_unused`、`loosen_constraint`、`duplicate_keys`、`restructure_unused`（各自的含义见 [`03-data-model/07-schema-evolution.md`](03-data-model/07-schema-evolution.md)「改动分类与迁移手段」的表；改别名 `change_aliases`、改展示名 `change_labels` 归入 `description`，从未被写入、没人在用的表上的结构改动，以及这类表上原本要确认的字段改动（含新增必填字段、改时间字段），归入 `restructure_unused`）。建 slot 时的默认策略八个全开，如上例。取值写在建 slot 时的这条事件里，之后可由 `policy.set` 改（`v` ≥ 2 的这条事件）：日志里 `auto_apply` 不含 `restructure_unused` 的 slot 不享有这一类，直到改策略把它加进来。按 §5.4 上面列出的次序写，同一个集合总是同一份字节 |
 | `high_impact` | 策略额外指定为高影响的表或字段：`[{"table": <表 ID>, "fields": [<字段 ID>]}]`。第一版恒为空；**非空是保留的形状，不属于 `v` = 1 到 4**，启用时照下面 `undo_revoke_others`、`user_session_only` 的办法另取更高的 `v` |
 | `user_session_only` | 只接受用户会话确认的处理方式：`[{"type": <事项类型>, "decision": <处理方式>}]`。为空，或者**只在 `v` = 4、且在那里不为空**，恰好是 `[{"type": "schema_change", "decision": "confirm"}]`：这个 slot 里拿掉或改掉东西的结构改动只由用户会话确认（契约第 6 节）；别的条目不合法。`v` ≤ 3 时为空，所以不设它的策略字节不变。它与 `undo_revoke_others` 无关：那个键要用户会话放行的确认与处理，由判定推出（[`03-data-model/01-objects.md`](03-data-model/01-objects.md)「待处理事项：统一对象」），不写进这里 |
 | `undo_revoke_others` | 连接实例的撤回、撤销，以及解决事项时效果相同的四种处理，会去掉别的主体写下、此刻仍然生效的值时，要不要用户会话放行。取值只有 `user_confirms`，**在 `v` = 3 出现、且必须出现，在 `v` = 4 可以出现**；`v` ≤ 2 的事件必须不带它。缺这个键就是 `apply`（与不设这个键时的行为相同），这是固定的含义，不随内核里的缺省变。所以一份策略只有一种字节：改回 `apply` 时照旧写 `v` = 2、不带这个键。判定与它管什么、不管什么见契约 §5.3 与决定记录 [`undo-of-another-writer-by-policy.md`](../process/decisions/undo-of-another-writer-by-policy.md) |
@@ -688,6 +689,15 @@
 
 **`v` = 4：外部只读表的字段别名。** 定义里有外部只读表、它的某个字段带 `aliases`（§7）的，这条事件是 `v` = 4，定义的 `compiler` 为 4；它也可以同时有 `v` = 2 与 3 的各样。外部只读表的字段都不带别名的定义，照旧是 `compiler` 3 或更低，所在事件照旧是 `v` = 3 或更低，字节不变。`v` = 3 及以下的事件里，外部只读表的字段带 `aliases` 不合法。只认得 `schema.compiled` 到 `v` = 3 的 `apply` 遇到 `v` = 4，按更新的版本停下（§1.6）；导入含它的导出，在清单这一步报 `newer_version`（`event_format` 为 3，§1.7）。
 
+**`v` = 5：展示名。** 用到下面任何一样的事件是 `v` = 5（也可以同时有 `v` = 2、3、4 的各样）：
+
+- `compiled.tables` 里表或字段上的 `label`（§7）；
+- `changes` 里的 `change_labels`。
+
+定义里有任何一个 `label` 时 `compiler` 为 5，不论别的几样。去掉最后一个 `label` 的那一版有 `change_labels` 而没有 `label`：事件是 `v` = 5，`compiler` 照定义的其余部分为 4 或更低，与去掉 slot 说明的那一版是 `v` = 2、`compiler` 1 相同。`v` ≤ 4 的事件里带 `label` 或 `change_labels`，`compiler` ≤ 4 的定义里带 `label`，都不合法。两样都没有的定义与事件字节不变。只认得 `schema.compiled` 到 `v` = 4 的 `apply` 遇到 `v` = 5，按更新的版本停下（§1.6）；导入含它的导出，在清单这一步报 `newer_version`（`event_format` 为 4，§1.7）。`schema.draft_submitted` 不升 `v`：重放只用 `compiled`。`label` 只供读取，不参与任何判定，也不参与重放的计算；它随表的定义进 `catalog.structure`。
+
+**一般规则**：`schema.compiled` 的 `v` 与它定义的 `compiler`，各取这条事件所用各样对应值中的最大值；上面几段说「是 `v` = n」都按这个意思，用到几样的事件取其中最大的。
+
 `changes` 是一个数组，每项的键与契约的 `SchemaChange`（[`04-contract-types.md`](04-contract-types.md) 5.3）逐个相同，只有一处不同：`target` 里的表、字段写 ID 不写名字（名字是用户写的文字，不进元数据块）。
 
 ```json
@@ -706,7 +716,7 @@
 | 键 | 含义 |
 |---|---|
 | `target` | 改的是什么，四种写法：slot 级 `{"slot": true}`（`create_slot`、`rename_slot`、`change_timezone`；`v` = 2 起还有 `change_description`）；表级 `{"table": <表 ID>}`；字段级 `{"table": <表 ID>, "field": <字段 ID>}`；派生规则 `{"table": <表 ID>, "rule": true}` |
-| `change` | 改动码，取值见 [`03-data-model/07-schema-evolution.md`](03-data-model/07-schema-evolution.md)「改动分类与迁移手段」的表（含改别名 `change_aliases`、来源键的 `add_external_key` / `drop_external_key` / `change_external_key`，以及只在从未被写入的表上允许的 `change_time_type`、`change_entity_key`、`change_granularity`、`change_table_kind`、`change_ref`） |
+| `change` | 改动码，取值见 [`03-data-model/07-schema-evolution.md`](03-data-model/07-schema-evolution.md)「改动分类与迁移手段」的表（含改别名 `change_aliases`、改展示名 `change_labels`（只出现在 `v` = 5）、来源键的 `add_external_key` / `drop_external_key` / `change_external_key`，以及只在从未被写入的表上允许的 `change_time_type`、`change_entity_key`、`change_granularity`、`change_table_kind`、`change_ref`） |
 | `class` | 类别：`create`（新建 slot、新增表）/ `metadata` / `deterministic`。保留值：`reextract`。凡经 `restructure_unused` 生效的改动（从未被写入、没人在用的表上的改动，含表一级的结构改动与字段一级的 `drop_field`、`change_type`、`add_required_field`、`change_time_field` 等），一律记 `metadata`：这张表没有已有的值，也没有转换，`migrate` 不必给。`class` 记的是这次切换实际做了什么，不是改动码的固有属性。确认时这张表已被写入的，整份草稿不能确认（§4.5） |
 | `compatible_with_old_writes`、`destructive`、`auto` | 编译时的判定结果，照记。`target.outcome` 由各项的 `auto` 得出（全部为真才是 `applied`）；重放读记下的值，不按当时的策略重算 |
 | `as_never_written` | 可选，只能是 `true`、只配 `class: metadata`、目标只能是表或字段：这一项按"从未被写入"编译（[`03-data-model/07`](03-data-model/07-schema-evolution.md)「从未被写入的表上改结构」），只在这张表一直没被写入时成立。确认时的重新判断（§4.5：这张表已被写入则整份不能确认，`table_written`）与切换之后带旧 `sv` 的整表拒绝只看这个键，不从 `class` 与改动码推（只改目录的改动同样记 `metadata`）。新增的可选键，兼容旧事件 |
@@ -1945,13 +1955,14 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 
 | 位置 | 键 | 含义 |
 |---|---|---|
-| 顶层 | `compiler` | 编译器输出格式的版本。定义的结构有不兼容变化时加 1；`apply` 遇到不认识的值停止。分工：事件的 `v` 管 `schema.compiled` 这条事件有哪些块、块里有哪些键；`compiler` 管 `compiled` 块内部这份定义的结构与编译规则（同一份草稿编译出什么）。给定义新增键（如字段的 `offset`、多字段的 `migrate`）时两者都加一。取值：1；带 slot 的 `description` 的定义为 2，不带的照旧为 1；有外部只读表的定义为 3，不论带不带 `description`；外部只读表的字段带 `aliases` 的定义为 4（§5.5） |
+| 顶层 | `compiler` | 编译器输出格式的版本。定义的结构有不兼容变化时加 1；`apply` 遇到不认识的值停止。分工：事件的 `v` 管 `schema.compiled` 这条事件有哪些块、块里有哪些键；`compiler` 管 `compiled` 块内部这份定义的结构与编译规则（同一份草稿编译出什么）。给定义新增键（如字段的 `offset`、多字段的 `migrate`）时两者都加一。取值：1；带 slot 的 `description` 的定义为 2，不带的照旧为 1；有外部只读表的定义为 3，不论带不带 `description`；外部只读表的字段带 `aliases` 的定义为 4；任何表或字段带 `label` 的定义为 5（§5.5）。取定义所用各样中的最大值：外部只读表字段的 `aliases` 只出现在 `compiler` 至少为 4 的定义里 |
 | | `rsql` | 编译这一版时用的受限 SQL 白名单版本（如 `rsql@1`，[`03-data-model/11-restricted-sql.md`](03-data-model/11-restricted-sql.md)「白名单的版本与变更」）。这一版的 `migrate` / `backfill` 表达式按它求值，重放也按它。派生规则各自另记（`rule.rsql`）。内核保留旧版本的行为；白名单改变了已有项的行为就出新版本。内核不认识的版本：`apply` 停止（§1.6） |
 | | `slot`、`name`、`sv`、`timezone` | slot ID、名称、这一版的版本号、时区 |
 | | `description` | slot 的说明，可缺：schema 文档里没写就不出现（不写空串）。带它的定义 `compiler` 为 2，所在的 `schema.compiled` 为 `v` = 2（§5.5）。只供读取，不参与判定与重放的计算 |
 | | `tables` | **这一版里全部的表**（不只是改动的），每张给完整定义。重放时只凭这一块就能解释这一版的全部写入 |
 | 表 | `id`、`name`、`kind`、`description` | 都必有。`kind`：`base` / `derived` / `linked`。`description` 在表、基础表字段、派生字段上都必有（schema 文档里说明是必填的，编译时缺了就不通过） |
 | | `aliases` | 别名：字符串数组，可缺。给 Agent 看的说法，不参与名字解析。基础表、派生表都可以有 |
+| | `label` | 展示名：1 到 4 个语言标签（大小写已规范）各对应一个非空字符串的对象（规则见 [`03-data-model/07-schema-evolution.md`](03-data-model/07-schema-evolution.md)「展示名」）；可缺，不写 `{}`。只给人看：不参与名字解析、对词与任何判定。基础表、派生表、外部只读表都可以有；带它的定义 `compiler` 为 5（§5.5） |
 | | `time` | `{"type": "none"}` / `{"type": "event", "field": <字段 ID>}` / `{"type": "state", "granularity": "date" \| "instant"}`。事件类表的 `field` 是本表一个必填的 `date` 或 `zoned_datetime` 字段 |
 | | `entity_key` | 状态类表的自然键：字段 ID 数组，可缺；给出时非空，各键字段都必填 |
 | | `together` | 字段组：字段 ID 数组的数组。同组字段是一个冲突单元，所以一个字段至多在一个组里，每组至少两个字段 |
@@ -1960,6 +1971,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | | `physical` | 基础表与派生表必有，外部只读表没有（它没有物理表）。`{"table": <物理表名>, "since": <整数>}`。`since` 是这张物理表最初建于哪个版本；与本版 `sv` 相同时可省，表示本版新建（新增的表、重建的表、从未被写入而改了结构的表） |
 | 基础表的字段 | `id`、`name`、`type`、`description`、`required` | 前四个必有；`required` 只在为 `true` 时出现，缺省即可选 |
 | | `aliases` | 别名，同表的 `aliases` |
+| | `label` | 展示名，同表的 `label` |
 | | `min`、`max` | 十进制字符串 |
 | | `values` | `enum` 的取值 |
 | | `unit` | `quantity`：`{"code": <单位代码>, "dimension": <量纲标识>, "to_base": <十进制字符串>}`。`to_base` 是换算到该量纲基准单位的系数；货币与温度没有（每种货币、每种温度单位自成量纲，不换算）。代码、量纲与系数取自单位词表 `units@1`（[`03-data-model/10-types-and-units.md`](03-data-model/10-types-and-units.md)） |
@@ -1979,8 +1991,9 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | | `rule.scope` | 重算范围：`{"kind": "group", "key": [<派生字段 ID>], "key_from_free_text": <布尔>}` 或 `{"kind": "tenant"}`。`group` 时 `key_from_free_text` 必有，表示分组键来自自由文本字段 |
 | 派生表的字段 | `type`、`unit`、`precision` | 由编译器推断回填 |
 | | `aliases` | 别名，同表的 `aliases` |
+| | `label` | 展示名，同表的 `label` |
 
-- 名称、说明（含 slot 的说明）、别名、枚举值是 schema 作者写的文字，可能含用户原话；它们不在隐私删除的级联范围内。
+- 名称、说明（含 slot 的说明）、别名、展示名、枚举值是 schema 作者写的文字，可能含用户原话；它们不在隐私删除的级联范围内。
 - 重新抽取（`reextract`）的声明不进第一版的编译结果，留位见 §10。
 
 ---
@@ -2098,7 +2111,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | 内容 | 在哪 | 为什么不清除 | 怎么去掉 |
 |---|---|---|---|
 | 连接实例的名称 | `principal.registered` / `principal.renamed` 的 `name` | 用户起的名字，不是由源数据得出的 | 给连接实例改名只追加新名字；清除旧名字要新增一种删除，第一版没有 |
-| schema 草稿与编译结果里的文字（表名、字段名、说明（含 slot 的说明）、别名、枚举值、`migrate` 与 `backfill` 里的常量） | `schema.draft_submitted`、`schema.compiled` 的块（§5.5、§7） | schema 作者写的文字，不记来源；外部只读表的 `link.target`（可能带用户选的筛选值）与提供方给的字段名、说明也在这些块里，同样不清除。其中 `backfill` 的常量经切换补进业务表与版本表之后同样不清除，之后引用它的写回项与删除结果里也照抄这个值 | 同上；第一版只能不在 schema 里写用户原话 |
+| schema 草稿与编译结果里的文字（表名、字段名、说明（含 slot 的说明）、别名、展示名、枚举值、`migrate` 与 `backfill` 里的常量） | `schema.draft_submitted`、`schema.compiled` 的块（§5.5、§7） | schema 作者写的文字，不记来源；外部只读表的 `link.target`（可能带用户选的筛选值）与提供方给的字段名、说明也在这些块里，同样不清除。其中 `backfill` 的常量经切换补进业务表与版本表之后同样不清除，之后引用它的写回项与删除结果里也照抄这个值 | 同上；第一版只能不在 schema 里写用户原话 |
 | 没有任何源数据的操作自报的任务标识、请求键、显式幂等键与指纹 | `deletion.confirmed`、`deletion.cancelled`、`schema.draft_submitted`、既没带证据、也没带 `note`、又不触发写入的 `item.resolved` 的 `task`、`request_key`、`idempotency`（§5.1） | 这些操作没有证据，三个块没有来源可沿着删 | 任务标识不要包含用户内容（工具描述里写明）；请求键过了幂等窗口后可以由一次新增的清理动作清空，第一版不做 |
 | 别的请求的请求键与幂等键指纹 | 见 §9.5 | 它们只随自己那次请求的证据删除 | 见 §9.5 |
 | 另一句话里重复的内容 | 别的 `source.recorded` 的 `text` 等 | 用户在另一句话里说了同样的内容，那是另一条源数据，不在这次删除的范围内 | 把那条源数据也列为删除目标 |
