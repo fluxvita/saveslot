@@ -10,12 +10,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type AnchorStore,
+  cancelDeletion,
   catalog,
   confirmDeletion,
   confirmSlotDeletion,
   createOpsContext,
   createTenant,
   type DeletionEntry,
+  executeDeletion,
   issueConnection,
   pending as pendingItems,
   previewDeletion,
@@ -25,11 +27,15 @@ import {
   reconcileDeletionRegistry,
   reconcileLog,
   repreviewSlotDeletion,
+  restoreRowsOf,
+  restoreStep,
+  revokeConnection,
   type SlotDeletionBinding,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -83,11 +89,16 @@ const ctx = (o: { actor?: string; visibility?: Any } = {}) =>
     confirmation: null,
   });
 
+// A whole slot's registry entry is accepted by the anchor stores in tests only (not in this
+// version, ../../kernel/src/store/anchor-slot-entries.ts); a case below checks it off.
+let accepting = false;
 beforeAll(async () => {
+  accepting = slotDeletionEntriesForTests(true);
   s = await openReusable("saveslot-slot-deletion-op-");
   scratch = await openReusable("saveslot-slot-deletion-op-scratch-");
 }, T);
 afterAll(async () => {
+  slotDeletionEntriesForTests(accepting);
   await s?.close();
   await scratch?.close();
 }, T);
@@ -783,6 +794,232 @@ describe("the register, a crash between it and the tenant's transaction", () => 
       expect(
         (await anchor.read(TENANT as never)).deletions.find((e) => e.deletion === r.deletion.id),
       ).toEqual({ ...pendingEntry, deletions: [{ deletion: earlier, kind: "privacy" }] });
+    },
+    T,
+  );
+});
+
+describe("the replay of a confirmed handle (04-contract «delete», kind slot)", () => {
+  it(
+    "is the user's only: any other caller, in range, is answered as for a handle never given; so is the handle given again",
+    async () => {
+      const diary = await slotId("diary");
+      await note("rain");
+      const agent = await connection([diary]);
+      const { binding } = await preview(diary);
+      const first = await confirm(binding);
+      const notGiven = { code: "invalid_argument", reason: "malformed", param: "confirm" };
+      expect(await thrown(() => confirm(binding, { c: agent }))).toEqual(notGiven);
+      expect(await thrown(() => repreviewSlotDeletion(s.store, agent, { binding }))).toEqual(
+        notGiven,
+      );
+      expect((await confirm(binding)).deletion.id).toBe(first.deletion.id);
+    },
+    T,
+  );
+
+  it(
+    "comes before the handle's expiry, and after the range: a confirmed handle out of the caller's range is not replayed",
+    async () => {
+      const diary = await slotId("diary");
+      const ledger = await slotId("ledger");
+      await note("rain");
+      const { binding } = await preview(diary);
+      const first = await confirm(binding);
+      const expired = await confirmSlotDeletion(s.store, anchor, ctx(), {
+        binding,
+        handle: "dc_whole",
+        expired: true,
+      });
+      expect(expired).toMatchObject({ replayed: true, deletion: first.deletion, seq: first.seq });
+      // The user with a range of the ledger only (as a narrowed session would be).
+      const narrowed = ctx({ visibility: { kind: "scoped", slots: [{ slot: ledger }] } });
+      expect(await thrown(() => confirm(binding, { c: narrowed }))).toEqual({
+        code: "invalid_argument",
+        reason: "malformed",
+        param: "confirm",
+      });
+    },
+    T,
+  );
+});
+
+describe("what the preview counts and lists", () => {
+  it(
+    "the deletions list holds executed, cancelled and pending privacy deletions; totals leave out removed sources",
+    async () => {
+      const diary = await slotId("diary");
+      await note("walk", "a walk to the hill");
+      await note("swim", "a swim at noon");
+      await note("run", "a run at dawn");
+      const executed = await privacy("a walk to the hill");
+      await executeDeletion(s.store, anchor, {
+        tenant: TENANT as never,
+        id: executed,
+        now: ctx().now,
+      });
+      const cancelled = await privacy("a swim at noon");
+      await cancelDeletion(s.store, anchor, ctx(), {
+        id: cancelled,
+        request: { content: `cancel ${cancelled}` },
+      });
+      const pending = await privacy("a run at dawn");
+      const { preview: p, binding } = await preview(diary);
+      // The walk's source is removed; the swim's is back; the run's is held until carried out.
+      expect(p.totals).toEqual({ tables: 2, rows: 1, sources: 2 });
+      expect(p.pending_deletions.map((d) => d.deletion)).toEqual([pending]);
+      const r = await confirm(binding);
+      const list = [
+        { deletion: executed, kind: "privacy" },
+        { deletion: cancelled, kind: "privacy" },
+        { deletion: pending, kind: "privacy" },
+      ];
+      const d = await rows<{ body: string }>(
+        "SELECT body FROM log_content WHERE seq = $1 AND path = 'deletions'",
+        [r.seq],
+      );
+      expect(JSON.parse(d[0]?.body as string)).toEqual(list);
+      expect(
+        (await anchor.read(TENANT as never)).deletions.find((e) => e.deletion === r.deletion.id)
+          ?.deletions,
+      ).toEqual(list);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "a revoked connection limited to the slot is not listed",
+    async () => {
+      const diary = await slotId("diary");
+      const kept = await connection([diary]);
+      const gone = await connection([diary]);
+      await revokeConnection(s.store, anchor, ctx(), { id: gone.actor as never });
+      const { preview: p } = await preview(diary);
+      expect(p.scoped_connections).toEqual([{ id: kept.actor, name: expect.any(String) }]);
+      expect(p.scoped_connections_total).toBe(1);
+    },
+    T,
+  );
+
+  it(
+    "max_ids counts a draft awaiting confirmation that took a higher table ID",
+    async () => {
+      const diary = await slotId("diary");
+      const doc = ((await catalog(s.store, ctx(), { level: "schema", slot: "diary" })) as Any)
+        .document;
+      // Dropping moods waits for the user; the new table takes t4 (ledger's spend is t3).
+      const d = (await schemaDraft(s.store, ctx(), {
+        document: {
+          ...doc,
+          tables: [
+            ...doc.tables.filter((t: Any) => t.name !== "moods"),
+            { ...MOODS, name: "sleep" },
+          ],
+          drop_tables: ["moods"],
+        },
+      })) as Any;
+      expect(d.outcome).toBe("pending");
+      const r = await confirm((await preview(diary)).binding);
+      const ids = await rows<{ body: string }>(
+        "SELECT body FROM log_content WHERE seq = $1 AND path = 'max_ids'",
+        [r.seq],
+      );
+      expect(JSON.parse(ids[0]?.body as string)).toEqual({ table: "t4", rule: null });
+    },
+    T,
+  );
+
+  it(
+    "items_closed: the first 50, with the total; the event closes them all",
+    async () => {
+      const diary = await slotId("diary");
+      // 51 pairs of the same note: one flagged item each.
+      await write(s.store, ctx(), {
+        sv: 1,
+        ops: Array.from({ length: 51 }, (_, i) => [`n${i}`, `n${i}`])
+          .flat()
+          .map((what) => ({ intent: "insert", table: "diary.notes", set: { what } })),
+      });
+      const open = await openItems(diary);
+      expect(open).toHaveLength(51);
+      const { preview: p, binding } = await preview(diary);
+      expect(p.items_closed).toEqual(open.slice(0, 50));
+      expect(p.items_closed_total).toBe(51);
+      const r = await confirm(binding);
+      expect(r.items_closed).toEqual(open.slice(0, 50));
+      expect(r.items_closed_total).toBe(51);
+      const sup = await rows<{ body: string }>(
+        "SELECT body FROM log_content WHERE seq = $1 AND path = 'superseded_items'",
+        [r.seq],
+      );
+      expect(JSON.parse(sup[0]?.body as string)).toEqual(open.map((x) => x.item));
+      expect(await openItems(diary)).toEqual([]);
+    },
+    T,
+  );
+});
+
+describe("a whole slot's registry entry, not accepted in this version", () => {
+  it(
+    "the confirmation is refused by the register, nothing appended, the slot not frozen",
+    async () => {
+      const diary = await slotId("diary");
+      await note("rain");
+      const { binding } = await preview(diary);
+      const at = await tail();
+      const was = slotDeletionEntriesForTests(false);
+      try {
+        const e = await confirm(binding).catch((x: unknown) => x);
+        expect(e).toMatchObject({ name: "AnchorStoreError", code: "invalid_entry" });
+      } finally {
+        slotDeletionEntriesForTests(was);
+      }
+      expect(await tail()).toBe(at);
+      expect(await rows("SELECT frozen_by FROM slots WHERE id = $1", [diary])).toEqual([
+        { frozen_by: null },
+      ]);
+      expect((await anchor.read(TENANT as never)).deletions).toEqual([]);
+    },
+    T,
+  );
+});
+
+describe("the restore flow and a whole slot's entry (until it makes such a deletion up in the log)", () => {
+  it(
+    "an entry the restored log has no step of is not marked: the restore stops before changing anything",
+    async () => {
+      for (const registry of ["pending", "intent"] as const) {
+        expect(restoreStep(registry, "none", "none", true)).toEqual({
+          kind: "not_implemented",
+          what: "confirm",
+        });
+        expect(restoreStep(registry, "none", "none", false)).toEqual({
+          kind: "mark",
+          state: "executed",
+        });
+      }
+      expect(restoreStep("cancelled", "pending", "none", true)).toEqual({
+        kind: "not_implemented",
+        what: "cancel",
+      });
+      // A backup from before the deletion, as the restore finds it: the entry, no such deletion.
+      const diary = await slotId("diary");
+      await note("rain");
+      const { binding } = await preview(diary);
+      await confirm(binding);
+      const entry = (await anchor.read(TENANT as never)).deletions[0] as DeletionEntry;
+      await s.reset();
+      minute = 0;
+      await createTenant(s.store, ctx());
+      expect(await restoreRowsOf(s.store, anchor, TENANT as never)).toEqual([
+        {
+          deletion: entry.deletion,
+          registry: "pending",
+          log: "none",
+          step: { kind: "not_implemented", what: "confirm" },
+        },
+      ]);
     },
     T,
   );

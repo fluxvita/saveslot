@@ -10,7 +10,7 @@
 // and the slot's last event, so that any new event in the slot outdates it (03-deletion «When the
 // preview goes stale»), and the restore count. The confirmation checks, in this order: the caller
 // sees the bound slot whole (else the answer for a handle never given); a handle confirmed already
-// is replayed; expired or restored since is `handle_expired`; the slot's last event or what the
+// is replayed to the user, and answered as never given to any other caller; expired or restored since is `handle_expired`; the slot's last event or what the
 // preview states changed is `preview_outdated`, with the preview now and its binding; then only a
 // user session confirms (`insufficient_scope`, `user_session`); `immediate` is not in this version
 // (its due execution, which follows the confirmation at once, is not here yet); a migration in
@@ -389,14 +389,13 @@ export async function previewSlotDeletion(
   );
 }
 
+/** The answer for a handle the service never gave (./deletion.ts `seenOrNotGiven`), byte for byte. */
+const notGiven = () =>
+  new WriteError("invalid_argument", CONFIRM_NOT_GIVEN, { reason: "malformed", param: "confirm" });
+
 /** A handle whose slot the caller does not see whole: as one the service never gave. */
 function seenOrNotGiven(visibility: Visibility, binding: SlotDeletionBinding): void {
-  if (!seesWhole(visibility, binding.slot)) {
-    throw new WriteError("invalid_argument", CONFIRM_NOT_GIVEN, {
-      reason: "malformed",
-      param: "confirm",
-    });
-  }
+  if (!seesWhole(visibility, binding.slot)) throw notGiven();
 }
 
 /** The deletion confirmed with this ID, if any: its confirmation and expiry. */
@@ -481,6 +480,10 @@ export async function repreviewSlotDeletion(
   return store.read(async (tx) => {
     seenOrNotGiven(ctx.visibility, input.binding);
     if ((await confirmedAs(tx, input.binding.deletion)) !== undefined) {
+      // From the confirmation on the slot is no slot to any caller: only the user, who can see
+      // this deletion, is told it was confirmed, with its ID; any other caller as for a handle never
+      // given, as on `delete`.
+      if (!(await isUser(tx, ctx.actor))) throw notGiven();
       throw new WriteError("handle_expired", "this deletion was confirmed already", {
         reason: "executed",
         deletion: input.binding.deletion,
@@ -596,6 +599,10 @@ export async function confirmSlotDeletion(
       // the slot is now (frozen, nothing in it changes but its privacy deletions carried out).
       const was = await confirmedAs(tx, b.deletion);
       if (was !== undefined) {
+        // The receipt again for the user only: to any other caller the slot is no slot from the
+        // confirmation on, and the handle is answered as one never given (no receipt, deletion ID,
+        // slot name or totals).
+        if (!(await isUser(tx, ctx.actor))) throw notGiven();
         return {
           receipt: await replayedReceipt(tx, b, was, look, statesInput),
           effect: { effect: "replayed", seq: was.seq, restores: rc },
@@ -711,7 +718,15 @@ async function replayedReceipt(
     [ids] as never,
   );
   const typeOf = new Map(types.rows.map((x) => [x.id, x.type]));
-  const items = ids.map((item) => ({ item, type: typeOf.get(item) ?? "conflict" }));
+  const items = ids.map((item) => {
+    const type = typeOf.get(item);
+    // Every item it closed has its row while the slot is there (the tombstone takes them with it).
+    if (type === undefined)
+      throw new WriteError("internal", "an item the deletion closed is not there", {
+        reason: "inconsistent",
+      });
+    return { item, type };
+  });
   const states = await deletionStatesOf(tx, statesInput);
   const s = await slotNow(tx, b.slot);
   if (s === undefined) {

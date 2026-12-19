@@ -3,8 +3,9 @@
 // with a factory for the implementation under test. The file implementation runs it here; the
 // control plane implementation of the service is meant to run it too.
 
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AnchorStore, AnchorStoreErrorCode, DeletionEntry, PrincipalEntry } from "./anchor.ts";
+import { slotDeletionEntriesAccepted, slotDeletionEntriesForTests } from "./anchor-slot-entries.ts";
 
 export interface AnchorStoreSubject {
   /** A store with nothing in it. */
@@ -183,20 +184,95 @@ export function anchorStoreConformance(
         expect(first).not.toHaveProperty("confirmedAtRestore");
       });
 
-      it("keeps a whole slot's entry, its slot and its list in their order, across a reopen", async () => {
-        const subject = await make();
-        let { store } = subject;
-        const entry = slotDeletionEntry(1, { state: "intent" });
-        await store.putDeletion(TENANT, entry);
-        await store.putDeletion(TENANT, slotDeletionEntry(2, { deletions: [] }));
-        const both = [entry, slotDeletionEntry(2, { deletions: [] })];
-        expect((await store.read(TENANT)).deletions).toEqual(both);
-        if (subject.reopen !== undefined) {
-          store = await subject.reopen();
-          expect((await store.read(TENANT)).deletions).toEqual(both);
-        }
-        await store.putDeletion(TENANT, { ...entry, state: "pending" });
-        expect((await store.read(TENANT)).deletions[0]).toEqual({ ...entry, state: "pending" });
+      describe("a whole slot's entry (03-deletion «An entry for a whole-slot deletion»)", () => {
+        it("is refused as this release's readers and writers refuse it, while not accepted", async () => {
+          const { store } = await make();
+          expect(slotDeletionEntriesAccepted()).toBe(false);
+          await refuses(store.putDeletion(TENANT, slotDeletionEntry(1)), "invalid_entry");
+          // Nor does a privacy deletion's entry carry its keys.
+          await refuses(
+            store.putDeletion(TENANT, { ...deletionEntry(1), deletions: [] }),
+            "invalid_entry",
+          );
+          expect((await store.read(TENANT)).deletions).toEqual([]);
+        });
+
+        describe("accepted (tests only)", () => {
+          let was = false;
+          beforeEach(() => {
+            was = slotDeletionEntriesForTests(true);
+          });
+          afterEach(() => {
+            slotDeletionEntriesForTests(was);
+          });
+
+          it("keeps a whole slot's entry, its slot and its list in their order, across a reopen", async () => {
+            const subject = await make();
+            let { store } = subject;
+            const entry = slotDeletionEntry(1, { state: "intent" });
+            await store.putDeletion(TENANT, entry);
+            await store.putDeletion(TENANT, slotDeletionEntry(2, { deletions: [] }));
+            const both = [entry, slotDeletionEntry(2, { deletions: [] })];
+            expect((await store.read(TENANT)).deletions).toEqual(both);
+            if (subject.reopen !== undefined) {
+              store = await subject.reopen();
+              expect((await store.read(TENANT)).deletions).toEqual(both);
+            }
+            await store.putDeletion(TENANT, { ...entry, state: "pending" });
+            expect((await store.read(TENANT)).deletions[0]).toEqual({ ...entry, state: "pending" });
+          });
+
+          it.each<[string, Record<string, unknown>]>([
+            ["no slot", { slotId: undefined }],
+            ["no list", { deletions: undefined }],
+            ["an empty slot ID", { slotId: "" }],
+            ["a slot ID not of a slot", { slotId: "diary" }],
+            [
+              "a listed deletion ID not of an item",
+              { deletions: [{ deletion: "d2", kind: "privacy" }] },
+            ],
+            ["sources", { sources: [11] }],
+            ["positions", { positions: [{ seq: 21, path: "text" }] }],
+            ["a list that is not one", { deletions: `pi_${"2".repeat(16)}` }],
+            [
+              "a listed deletion of an unknown kind",
+              { deletions: [{ deletion: `pi_${"2".repeat(16)}`, kind: "x" }] },
+            ],
+            [
+              "a listed deletion with an extra key",
+              {
+                deletions: [
+                  { deletion: `pi_${"2".repeat(16)}`, kind: "privacy", state: "pending" },
+                ],
+              },
+            ],
+            [
+              "a deletion listed twice",
+              {
+                deletions: [
+                  { deletion: `pi_${"2".repeat(16)}`, kind: "privacy" },
+                  { deletion: `pi_${"2".repeat(16)}`, kind: "privacy" },
+                ],
+              },
+            ],
+            [
+              "its own deletion listed",
+              { deletions: [{ deletion: deletionEntry(1).deletion, kind: "slot" }] },
+            ],
+          ])("refuses a whole slot's entry with %s and stores nothing", async (_, patch) => {
+            const { store } = await make();
+            const bad = Object.fromEntries(
+              Object.entries({ ...slotDeletionEntry(1), ...patch }).filter(
+                ([, v]) => v !== undefined,
+              ),
+            );
+            await refuses(
+              store.putDeletion(TENANT, bad as unknown as DeletionEntry),
+              "invalid_entry",
+            );
+            expect((await store.read(TENANT)).deletions).toEqual([]);
+          });
+        });
       });
 
       it("removes an entry, and does nothing for an ID not there", async () => {
@@ -234,40 +310,6 @@ export function anchorStoreConformance(
             ? { ...deletionEntry(1), note: "x" }
             : { ...deletionEntry(1), ...patch };
         await refuses(store.putDeletion(TENANT, bad as DeletionEntry), "invalid_entry");
-        expect((await store.read(TENANT)).deletions).toEqual([]);
-      });
-
-      it.each<[string, Record<string, unknown>]>([
-        ["no slot", { slotId: undefined }],
-        ["no list", { deletions: undefined }],
-        ["an empty slot ID", { slotId: "" }],
-        ["sources", { sources: [11] }],
-        ["positions", { positions: [{ seq: 21, path: "text" }] }],
-        ["a list that is not one", { deletions: "pi_1" }],
-        ["a listed deletion of an unknown kind", { deletions: [{ deletion: "pi_2", kind: "x" }] }],
-        [
-          "a listed deletion with an extra key",
-          { deletions: [{ deletion: "pi_2", kind: "privacy", state: "pending" }] },
-        ],
-        [
-          "a deletion listed twice",
-          {
-            deletions: [
-              { deletion: "pi_2", kind: "privacy" },
-              { deletion: "pi_2", kind: "privacy" },
-            ],
-          },
-        ],
-        [
-          "its own deletion listed",
-          { deletions: [{ deletion: deletionEntry(1).deletion, kind: "slot" }] },
-        ],
-      ])("refuses a whole slot's entry with %s and stores nothing", async (_, patch) => {
-        const { store } = await make();
-        const bad = Object.fromEntries(
-          Object.entries({ ...slotDeletionEntry(1), ...patch }).filter(([, v]) => v !== undefined),
-        );
-        await refuses(store.putDeletion(TENANT, bad as unknown as DeletionEntry), "invalid_entry");
         expect((await store.read(TENANT)).deletions).toEqual([]);
       });
 

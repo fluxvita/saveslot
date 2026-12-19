@@ -19,9 +19,10 @@
 // - Where the registry is one step behind, the log is the truth, as when a tenant opens.
 // - Then every position of an `executed` entry is checked to hold no content.
 //
-// Not done here yet: carrying out a whole slot's deletion (its tombstone has another form); a
-// registry holding such an `executed` entry the restored log has not executed is refused before the
-// flow changes anything (`deletion_backfill_not_implemented`, `restoreRowsOf`). A `pending` deletion whose due time has passed is left pending here, for the run of due
+// Not done here yet: making up a whole slot's deletion in the log (its events have another form);
+// a registry holding such an entry the restored log lacks a step of (its confirmation, its
+// cancellation or its tombstone) is refused before the flow changes anything
+// (`deletion_backfill_not_implemented`, `restoreRowsOf`). A `pending` deletion whose due time has passed is left pending here, for the run of due
 // deletions to carry out.
 //
 // Re-entry: the flow runs again under the "restore in progress" marker. Each step is found done
@@ -67,8 +68,14 @@ export type RestoreStep =
   | { readonly kind: "tombstone" }
   /** The confirmation is worked out again (`restored_executed`) and its tombstone appended. */
   | { readonly kind: "erase" }
-  /** A whole slot's deletion to carry out again: the restore does not make these yet. */
-  | { readonly kind: "not_implemented"; readonly what: "tombstone" | "erase" }
+  /**
+   * A whole slot's deletion to make up in the log again (its confirmation, cancellation, tombstone,
+   * or both of the last): the restore does not make these yet.
+   */
+  | {
+      readonly kind: "not_implemented";
+      readonly what: "tombstone" | "erase" | "confirm" | "cancel";
+    }
   /** A combination no timeline leaves: the flow stops, the tenant does not serve. */
   | { readonly kind: "impossible" };
 
@@ -101,6 +108,10 @@ export function restoreStep(
     case "pending":
       if (log === "pending") return { kind: "none" };
       if (log === "none") {
+        // A whole slot's entry lists no sources: "none of them in the log" says nothing of the
+        // slot, which is made up from the register (03-deletion «An entry for a whole-slot
+        // deletion»), not marked executed.
+        if (wholeSlot) return { kind: "not_implemented", what: "confirm" };
         return sources === "none"
           ? { kind: "mark", state: "executed" }
           : { kind: "confirm", origin: "restored_pending" };
@@ -108,13 +119,16 @@ export function restoreStep(
       return { kind: "set_state", to: log };
     case "intent":
       if (log === "none") {
+        if (wholeSlot) return { kind: "not_implemented", what: "confirm" };
         return sources === "none"
           ? { kind: "mark", state: "executed" }
           : { kind: "confirm", origin: "restored_unconfirmed" };
       }
       return { kind: "set_state", to: log };
     case "cancelled":
-      if (log === "pending") return { kind: "cancel" };
+      // A whole slot's cancellation is not the privacy deletion's (it restates nothing).
+      if (log === "pending")
+        return wholeSlot ? { kind: "not_implemented", what: "cancel" } : { kind: "cancel" };
       if (log === "cancelled") return { kind: "none" };
       if (log === "none") return { kind: "mark", state: "cancelled" };
       // A tombstone follows only a pending entry.
@@ -201,7 +215,7 @@ export class RestoreDeletionsError extends Error {
       code === "registry_log_impossible"
         ? "the deletion registry and the restored log have a combination no timeline leaves"
         : code === "deletion_backfill_not_implemented"
-          ? "the deletion registry has executed deletions of a whole slot the restored log has not executed; carrying them out again is not implemented yet"
+          ? "the deletion registry has deletions of a whole slot the restored log lacks a step of; making them up in the log is not implemented yet"
           : "an executed deletion's content is still in the log after the restore",
     );
     this.code = code;

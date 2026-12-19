@@ -2,6 +2,7 @@
 // 03-data-model/03-deletion.md «deletion register»), shared by implementations: what a write may store and
 // what a stored anchor must look like. Messages name the position, never the value.
 
+import { isId } from "@fluxvita/saveslot-contract-core";
 import {
   type Anchor,
   type BlockPosition,
@@ -11,6 +12,7 @@ import {
   PRINCIPAL_STATES,
   type PrincipalEntry,
 } from "./anchor.ts";
+import { slotDeletionEntriesAccepted } from "./anchor-slot-entries.ts";
 
 type Obj = Record<string, unknown>;
 
@@ -54,7 +56,18 @@ function positionProblem(v: unknown): string | undefined {
 }
 
 const ENTRY_KEYS = ["deletion", "kind", "state", "dueAt", "confirmedSeq", "sources", "positions"];
-const ENTRY_OPTIONAL_KEYS = ["absentAtRestore", "confirmedAtRestore", "slotId", "deletions"];
+const ENTRY_OPTIONAL_KEYS = ["absentAtRestore", "confirmedAtRestore"];
+/** A whole slot's entry's own keys, known only while its entries are accepted. */
+const SLOT_ENTRY_KEYS = ["slotId", "deletions"];
+
+/** The kinds known now: a whole slot's only while its entries are accepted. */
+const knownKinds = (): readonly unknown[] =>
+  slotDeletionEntriesAccepted() ? [...DELETION_KINDS, "slot"] : DELETION_KINDS;
+/** The optional keys known now. */
+const optionalKeys = (): readonly string[] =>
+  slotDeletionEntriesAccepted()
+    ? [...ENTRY_OPTIONAL_KEYS, ...SLOT_ENTRY_KEYS]
+    : ENTRY_OPTIONAL_KEYS;
 
 /**
  * In a stored anchor, the first deletion entry a newer release wrote, as `[<i>]: <what>`: a kind
@@ -66,10 +79,10 @@ export function newerEntry(v: unknown): string | undefined {
   if (!isObject(v) || !Array.isArray(v["deletions"])) return undefined;
   for (const [i, e] of v["deletions"].entries()) {
     if (!isObject(e)) continue;
-    if (isName(e["kind"]) && !(DELETION_KINDS as readonly unknown[]).includes(e["kind"])) {
+    if (isName(e["kind"]) && !knownKinds().includes(e["kind"])) {
       return `[${i}]: kind`;
     }
-    if (Object.keys(e).some((k) => !ENTRY_KEYS.includes(k) && !ENTRY_OPTIONAL_KEYS.includes(k))) {
+    if (Object.keys(e).some((k) => !ENTRY_KEYS.includes(k) && !optionalKeys().includes(k))) {
       return `[${i}]: an unknown key`;
     }
   }
@@ -79,10 +92,10 @@ export function newerEntry(v: unknown): string | undefined {
 /** The first problem of a deletion entry, as `<key>: <what>`; undefined when it is of the port's shape. */
 export function entryProblem(v: unknown): string | undefined {
   if (!isObject(v)) return "not an object";
-  const k = keysProblem(v, ENTRY_KEYS, ENTRY_OPTIONAL_KEYS);
+  const k = keysProblem(v, ENTRY_KEYS, optionalKeys());
   if (k !== undefined) return k;
   if (!isName(v["deletion"])) return "deletion";
-  if (!(DELETION_KINDS as readonly unknown[]).includes(v["kind"])) return "kind";
+  if (!knownKinds().includes(v["kind"])) return "kind";
   if (!(DELETION_ENTRY_STATES as readonly unknown[]).includes(v["state"])) return "state";
   if (typeof v["dueAt"] !== "string" || !INSTANT.test(v["dueAt"])) return "dueAt";
   if (!isSeq(v["confirmedSeq"])) return "confirmedSeq";
@@ -118,7 +131,7 @@ function wholeSlotProblem(v: Obj): string | undefined {
   }
   if (!Object.hasOwn(v, "slotId")) return "missing key slotId";
   if (!Object.hasOwn(v, "deletions")) return "missing key deletions";
-  if (!isName(v["slotId"])) return "slotId";
+  if (typeof v["slotId"] !== "string" || !isId("slot", v["slotId"])) return "slotId";
   if ((v["sources"] as unknown[]).length > 0) return "sources: not empty on a whole slot's entry";
   if ((v["positions"] as unknown[]).length > 0)
     return "positions: not empty on a whole slot's entry";
@@ -129,8 +142,9 @@ function wholeSlotProblem(v: Obj): string | undefined {
     if (!isObject(x)) return `deletions[${i}]: not an object`;
     const k = keysProblem(x, ["deletion", "kind"]);
     if (k !== undefined) return `deletions[${i}]: ${k}`;
-    if (!isName(x["deletion"])) return `deletions[${i}]: deletion`;
-    if (!(DELETION_KINDS as readonly unknown[]).includes(x["kind"])) return `deletions[${i}]: kind`;
+    if (typeof x["deletion"] !== "string" || !isId("item", x["deletion"]))
+      return `deletions[${i}]: deletion`;
+    if (!knownKinds().includes(x["kind"])) return `deletions[${i}]: kind`;
     if (x["deletion"] === v["deletion"]) return `deletions[${i}]: the entry's own deletion`;
     if (ids.has(x["deletion"])) return `deletions[${i}]: listed twice`;
     ids.add(x["deletion"]);

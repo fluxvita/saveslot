@@ -33,6 +33,7 @@ import {
 import { recordTestRead } from "@fluxvita/saveslot-service/testing";
 import { osFileLock } from "@fluxvita/saveslot-store-pglite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { slotDeletionEntriesForTests } from "../../store-pglite/src/testing/slot-deletion-entries.fixture.ts";
 import { testBackend } from "../../store-pglite/src/testing/test-backend.fixture.ts";
 import { SAMPLE_SLOT } from "./format-sample.fixture.ts";
 
@@ -964,6 +965,15 @@ describe("a deletion preview reaching a derived table, by a connection that may 
 // version (07-scope-v1 §7): every surface is answered `not_in_this_version`. The service's path for
 // it, run as the step that opens it will, behind `wholeSlotDeletion`.
 describe("a whole slot's deletion through the service", () => {
+  // Its registry entry is accepted by the anchor stores in tests only (not in this version).
+  let was = false;
+  beforeAll(() => {
+    was = slotDeletionEntriesForTests(true);
+  });
+  afterAll(() => {
+    slotDeletionEntriesForTests(was);
+  });
+
   it("is not in this version: by kind, by immediate, and by a handle of one", async () => {
     const document = {
       slot: "Attic",
@@ -1115,5 +1125,11 @@ describe("a whole slot's deletion through the service", () => {
     expect(
       await call(user, "delete", { confirm: outdated["confirm"], immediate: false }, open),
     ).toMatchObject({ refused: "invalid_argument", param: "immediate" });
+    // Sent again by another caller than the user, the confirmed handle is one never given.
+    expect(await call(agent, "delete", { confirm: outdated["confirm"] }, open)).toEqual({
+      refused: "invalid_argument",
+      reason: "malformed",
+      param: "confirm",
+    });
   });
 });

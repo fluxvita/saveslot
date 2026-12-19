@@ -19,7 +19,10 @@
 // `pending_deletions`: segments may differ (§8), and the manifest is under no checksum. A file that
 // includes the pending content imports, its deletions still pending. A whole slot's deletion held as
 // placeholders is refused here (`replay_failed`, `kind` `pending_deletion_placeholder`, saying what
-// to do instead), before ④, the tenant left empty: its tombstone is not in this version.
+// to do instead), before ④, the tenant left empty: its tombstone is not in this version. One held
+// with its content, pending in the imported log, is refused here too (`ImportNotInThisVersion`): this
+// version can neither cancel nor carry it out; so is any whole slot's deletion while the anchor
+// stores refuse its entry, which the next opening would have to add.
 
 import type {
   ExportManifest,
@@ -31,6 +34,7 @@ import type {
 } from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf } from "../apply/index.ts";
 import { appendOperation, forgetRestores, ImportRejected, readTail } from "../log/index.ts";
+import { slotDeletionEntriesAccepted } from "../store/anchor-slot-entries.ts";
 import { STORAGE_FORMAT_VERSION } from "../store/format-v1.ts";
 import type { TenantStore } from "../store/ports.ts";
 import { restorePoint } from "../store/restore-point.ts";
@@ -78,6 +82,26 @@ export class ImportEventError extends Error {
     super(message);
     this.name = "ImportEventError";
     this.code = code;
+  }
+}
+
+/**
+ * A whole slot's deletion this version cannot take in an import, refused at step ③, before ④, the
+ * tenant left empty (`not_in_this_version`, `not_implemented`): one the imported log has pending (its
+ * pending content included in the file), which this version can neither cancel nor carry out; and,
+ * while the anchor stores refuse a whole slot's entry, any one at all, whose entry the next opening
+ * could not add. `seq`: its confirmation.
+ */
+export class ImportNotInThisVersion extends Error {
+  readonly seq: Seq;
+  constructor(seq: Seq, pending: boolean) {
+    super(
+      pending
+        ? "the export holds a whole slot's deletion in its grace period, which this version can neither cancel nor carry out: export again once the deletion has been carried out or cancelled"
+        : "the export holds a whole slot's deletion, which this version cannot import",
+    );
+    this.name = "ImportNotInThisVersion";
+    this.seq = seq;
   }
 }
 
@@ -162,6 +186,26 @@ export async function appendImportEvent(
         );
       }
       held.push({ seq: placeholder, id: d.id });
+    }
+    // A whole slot's deletion pending in the imported log, its content included: refused, as its
+    // placeholders are above (whatever the anchor stores accept of its entry).
+    const slotPending = await tx.query<{ confirmed_seq: unknown }>(
+      "SELECT confirmed_seq FROM deletions WHERE kind = 'slot' AND state = 'pending' ORDER BY confirmed_seq LIMIT 1",
+    );
+    const first = slotPending.rows[0];
+    if (first !== undefined)
+      throw new ImportNotInThisVersion(Number(first.confirmed_seq) as Seq, true);
+    // Any whole slot's deletion at all (executed or cancelled too) while the anchor stores refuse
+    // its entry (../store/anchor-slot-entries.ts): the opening after the import would have to add
+    // that entry from the log (03-deletion «The deletion register», "No register entry" rows), and
+    // could not. Refused while nothing is committed; lifted with the entries' acceptance.
+    if (!slotDeletionEntriesAccepted()) {
+      const any = await tx.query<{ confirmed_seq: unknown }>(
+        "SELECT confirmed_seq FROM deletions WHERE kind = 'slot' ORDER BY confirmed_seq LIMIT 1",
+      );
+      const row = any.rows[0];
+      if (row !== undefined)
+        throw new ImportNotInThisVersion(Number(row.confirmed_seq) as Seq, false);
     }
     const op = await appendOperation(tx, {
       actor: o.user,

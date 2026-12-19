@@ -31,11 +31,13 @@ export const DELETION_ENTRY_STATES = ["intent", "pending", "cancelled", "execute
 export type DeletionEntryState = (typeof DELETION_ENTRY_STATES)[number];
 
 /**
- * Deletion kinds: privacy deletion by source data, and a whole slot's deletion (03-deletion «An entry
- * for a whole-slot deletion»); evidence deletion comes later.
+ * The deletion kinds this release reads and writes: privacy deletion by source data. A whole slot's
+ * deletion (`slot`, 03-deletion «An entry for a whole-slot deletion») has its entry's shape here, but
+ * its entries are refused as a newer release's until that deletion is open (./anchor-slot-entries.ts);
+ * evidence deletion comes later.
  */
-export const DELETION_KINDS = ["privacy", "slot"] as const;
-export type DeletionKind = (typeof DELETION_KINDS)[number];
+export const DELETION_KINDS = ["privacy"] as const;
+export type DeletionKind = (typeof DELETION_KINDS)[number] | "slot";
 
 /** Opaque address of a content block: `(seq, path)`. Paths never contain user content. */
 export interface BlockPosition {
