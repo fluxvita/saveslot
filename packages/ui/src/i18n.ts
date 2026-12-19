@@ -142,6 +142,10 @@ export interface UiStrings {
   changeNotePlaceholder: string;
   noLayoutChanges: string;
   reloadLatest: string;
+  /** Too many changes for one save (more than 50 patch operations): save some, then the rest. */
+  tooManyLayoutChanges: string;
+  /** The editor is read-only: the components and the service are not the same minor version. */
+  layoutReadOnly: (uiVersion: string, serviceVersion: string) => string;
 }
 
 const STRINGS: Record<ViewerLocale, UiStrings> = {
@@ -236,6 +240,9 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     changeNotePlaceholder: "例如：调整指标卡片顺序",
     noLayoutChanges: "当前没有改动",
     reloadLatest: "加载最新版",
+    tooManyLayoutChanges: "改动太多，一次保存不下。请撤回一部分改动，先保存其余的，再接着改。",
+    layoutReadOnly: (ui, service) =>
+      `这个页面（${ui}）与服务（${service}）的版本不同，版式只能查看、不能编辑。升级到同一版本后再编辑。`,
   },
   en: {
     loading: "Loading…",
@@ -328,6 +335,10 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     changeNotePlaceholder: "e.g. Reordered KPI cards",
     noLayoutChanges: "No changes to save",
     reloadLatest: "Reload latest",
+    tooManyLayoutChanges:
+      "Too many changes to save at once. Undo some of them, save the rest, then make the others.",
+    layoutReadOnly: (ui, service) =>
+      `This page (${ui}) and the service (${service}) are different versions, so the layout can be viewed but not edited. Upgrade them to the same version to edit it.`,
   },
 };
 

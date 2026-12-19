@@ -1,17 +1,23 @@
-// Pure display-only RFC 6902 JSON Patch (and whole-Spec fallback) builder for Artifact layout adjustments.
+// Pure display-only RFC 6902 JSON Patch builder for Artifact layout adjustments.
 // Per docs/spec/04-contract.md §18 & 13-web-viewer:
 // - A web session may only change the display part (title, description, blocks' order, width, title, note, hidden);
 //   it MUST NEVER emit patch operations targeting `/queries` or `/params`.
 // - Every indexed block change is preceded by a `test` op verifying `/blocks/<idx>/id`.
-// - A patch has at most 50 operations (`PATCH_MAX`); when a larger layout edit would exceed 50 ops,
-//   `buildLayoutUpdate` falls back to sending the whole Spec with only the display part changed and
-//   `queries` / `params` preserved untouched.
+// - A patch has at most 50 operations (`PATCH_MAX`). The editor never writes the whole Spec back:
+//   an edit that would need more is not sent, and the person saves it in parts.
+// - It writes only the members it knows (`/title`, `/description`, `/blocks/<n>/<key>`) and moves
+//   blocks with `move`: it never writes out an object it read, so members a newer version saved
+//   are kept. A member whose value it cannot read (an object where it knows a string, a width it
+//   does not know) is left as it is: its control is disabled and no operation touches it.
 
 import type { ArtifactPatchOp, ArtifactSpec } from "@fluxvita/saveslot-contract";
 
 export const LAYOUT_PATCH_MAX = 50;
 
 export type BlockWidth = "full" | "two_thirds" | "half" | "third";
+
+/** A block's display members the editor edits. */
+export type BlockDisplayKey = "width" | "title" | "note" | "hidden";
 
 export interface EditableBlockSummary {
   readonly id: string;
@@ -20,11 +26,15 @@ export interface EditableBlockSummary {
   readonly title?: string | undefined;
   readonly note?: string | undefined;
   readonly hidden?: boolean | undefined;
+  /** Members written with a value the editor cannot read: left untouched, their controls disabled. */
+  readonly unreadable: readonly BlockDisplayKey[];
 }
 
 export interface EditableSpecSummary {
   readonly title: string;
   readonly description?: string | undefined;
+  /** The Spec's `title` or `description`, written with a value the editor cannot read. */
+  readonly unreadable: readonly ("title" | "description")[];
   readonly blocks: readonly EditableBlockSummary[];
 }
 
@@ -46,13 +56,28 @@ export interface SpecLayoutDraft {
 export type LayoutUpdatePayload =
   | { readonly kind: "none" }
   | { readonly kind: "patch"; readonly patch: ArtifactPatchOp[] }
-  | { readonly kind: "spec"; readonly spec: ArtifactSpec; readonly patchCount: number };
+  | { readonly kind: "too_many"; readonly patchCount: number };
 
 function isWidth(v: unknown): v is BlockWidth {
   return v === "full" || v === "two_thirds" || v === "half" || v === "third";
 }
 
-/** Extracts display-editable metadata from all blocks in a raw Spec, preserving indices even for unknown block types. */
+/** The keys of `obj` written with a value `readable` rejects; a key not written is readable. */
+function unreadableOf<K extends string>(
+  obj: Record<string, unknown>,
+  checks: Record<K, (v: unknown) => boolean>,
+): K[] {
+  return (Object.keys(checks) as K[]).filter((k) => obj[k] !== undefined && !checks[k](obj[k]));
+}
+
+const isString = (v: unknown) => typeof v === "string";
+
+/**
+ * Extracts display-editable metadata from the blocks of a raw Spec, unknown block types included.
+ * A block that is not an object with a string `id` and `type` (which a stored Spec does not have)
+ * is left out, and the indices after it no longer match: each operation's `test` on the block's
+ * `id` then refuses the patch, so nothing is written to the wrong block.
+ */
 export function extractEditableSpec(rawSpec: ArtifactSpec): EditableSpecSummary {
   const title = typeof rawSpec["title"] === "string" ? rawSpec["title"] : "";
   const description =
@@ -70,9 +95,19 @@ export function extractEditableSpec(rawSpec: ArtifactSpec): EditableSpecSummary 
       title: typeof obj["title"] === "string" ? obj["title"] : undefined,
       note: typeof obj["note"] === "string" ? obj["note"] : undefined,
       hidden: typeof obj["hidden"] === "boolean" ? obj["hidden"] : undefined,
+      unreadable: unreadableOf<BlockDisplayKey>(obj, {
+        width: isWidth,
+        title: isString,
+        note: isString,
+        hidden: (v) => typeof v === "boolean",
+      }),
     });
   }
-  return { title, description, blocks };
+  const unreadable = unreadableOf(rawSpec as Record<string, unknown>, {
+    title: isString,
+    description: isString,
+  });
+  return { title, description, unreadable, blocks };
 }
 
 export function draftFromSpec(spec: EditableSpecSummary): SpecLayoutDraft {
@@ -103,13 +138,13 @@ export function buildDisplayPatch(
   const ops: ArtifactPatchOp[] = [];
 
   const nextTitle = draft.title.trim();
-  if (nextTitle !== "" && nextTitle !== original.title) {
+  if (!original.unreadable.includes("title") && nextTitle !== "" && nextTitle !== original.title) {
     ops.push({ op: "replace", path: "/title", value: nextTitle });
   }
 
   const origDesc = original.description ?? "";
   const nextDesc = draft.description;
-  if (nextDesc !== origDesc) {
+  if (!original.unreadable.includes("description") && nextDesc !== origDesc) {
     if (nextDesc === "") {
       if (original.description !== undefined) {
         ops.push({ op: "remove", path: "/description" });
@@ -146,8 +181,9 @@ export function buildDisplayPatch(
 
     const blockOps: ArtifactPatchOp[] = [];
 
+    const readable = (k: BlockDisplayKey) => !orig.unreadable.includes(k);
     const origWidth: BlockWidth = orig.width ?? "full";
-    if (item.width !== origWidth) {
+    if (readable("width") && item.width !== origWidth) {
       if (orig.width === undefined) {
         blockOps.push({ op: "add", path: `/blocks/${idx}/width`, value: item.width });
       } else {
@@ -156,7 +192,7 @@ export function buildDisplayPatch(
     }
 
     const origTitle = orig.title ?? "";
-    if (item.title !== origTitle) {
+    if (readable("title") && item.title !== origTitle) {
       if (item.title === "") {
         if (orig.title !== undefined) {
           blockOps.push({ op: "remove", path: `/blocks/${idx}/title` });
@@ -169,7 +205,7 @@ export function buildDisplayPatch(
     }
 
     const origNote = orig.note ?? "";
-    if (item.note !== origNote) {
+    if (readable("note") && item.note !== origNote) {
       if (item.note === "") {
         if (orig.note !== undefined) {
           blockOps.push({ op: "remove", path: `/blocks/${idx}/note` });
@@ -182,7 +218,7 @@ export function buildDisplayPatch(
     }
 
     const origHidden = orig.hidden === true;
-    if (item.hidden !== origHidden) {
+    if (readable("hidden") && item.hidden !== origHidden) {
       if (!item.hidden) {
         if (orig.hidden !== undefined) {
           blockOps.push({ op: "remove", path: `/blocks/${idx}/hidden` });
@@ -204,81 +240,35 @@ export function buildDisplayPatch(
 }
 
 /**
- * Builds a complete Spec copy with only the display fields updated from `draft`,
- * keeping `queries`, `params`, and every non-display block field completely untouched.
- */
-export function buildDisplaySpec(rawSpec: ArtifactSpec, draft: SpecLayoutDraft): ArtifactSpec {
-  const next = structuredClone(rawSpec);
-  const nextTitle = draft.title.trim();
-  if (nextTitle !== "") {
-    next["title"] = nextTitle;
-  }
-  if (draft.description === "") {
-    delete next["description"];
-  } else {
-    next["description"] = draft.description;
-  }
-
-  const rawBlocks = Array.isArray(next["blocks"]) ? next["blocks"] : [];
-  const rawById = new Map<string, Record<string, unknown>>();
-  for (const b of rawBlocks) {
-    if (typeof b === "object" && b !== null && !Array.isArray(b)) {
-      const obj = b as Record<string, unknown>;
-      if (typeof obj["id"] === "string") rawById.set(obj["id"], obj);
-    }
-  }
-
-  const nextBlocks: Record<string, unknown>[] = [];
-  for (const item of draft.blocks) {
-    const orig = rawById.get(item.id);
-    if (orig === undefined) continue;
-    const copy = structuredClone(orig);
-
-    if (item.width !== (isWidth(orig["width"]) ? orig["width"] : "full")) {
-      copy["width"] = item.width;
-    }
-
-    if (item.title === "") {
-      delete copy["title"];
-    } else if (item.title !== (typeof orig["title"] === "string" ? orig["title"] : "")) {
-      copy["title"] = item.title;
-    }
-
-    if (item.note === "") {
-      delete copy["note"];
-    } else if (item.note !== (typeof orig["note"] === "string" ? orig["note"] : "")) {
-      copy["note"] = item.note;
-    }
-
-    if (item.hidden) {
-      copy["hidden"] = true;
-    } else {
-      delete copy["hidden"];
-    }
-
-    nextBlocks.push(copy);
-  }
-  next["blocks"] = nextBlocks;
-  return next;
-}
-
-/**
- * Picks the wire payload for `PATCH /web/artifacts/{id}`:
+ * Picks what `artifact.update` is sent:
  * - `"none"` when nothing changed;
  * - `"patch"` when the RFC 6902 patch fits within `LAYOUT_PATCH_MAX` (50 ops);
- * - `"spec"` (whole Spec with only display fields changed) when the patch would exceed 50 ops.
+ * - `"too_many"` when it would not: nothing is sent, and the person saves the edit in parts.
  */
 export function buildLayoutUpdate(
-  rawSpec: ArtifactSpec,
   original: EditableSpecSummary,
   draft: SpecLayoutDraft,
 ): LayoutUpdatePayload {
   const patch = buildDisplayPatch(original, draft);
   if (patch.length === 0) return { kind: "none" };
   if (patch.length <= LAYOUT_PATCH_MAX) return { kind: "patch", patch };
-  return {
-    kind: "spec",
-    spec: buildDisplaySpec(rawSpec, draft),
-    patchCount: patch.length,
-  };
+  return { kind: "too_many", patchCount: patch.length };
+}
+
+/** Why the editor's save is disabled, the first that holds; undefined when it can save. */
+export type SaveBlocked = "read_only" | "saving" | "no_changes" | "too_many" | "no_title";
+
+export function saveBlockedBy(
+  original: EditableSpecSummary,
+  draft: SpecLayoutDraft,
+  update: LayoutUpdatePayload,
+  o: { readonly readOnly: boolean; readonly saving: boolean },
+): SaveBlocked | undefined {
+  if (o.readOnly) return "read_only";
+  if (o.saving) return "saving";
+  if (update.kind === "none") return "no_changes";
+  if (update.kind === "too_many") return "too_many";
+  // A title the editor cannot read is left as it is, not a missing one.
+  if (!original.unreadable.includes("title") && draft.title.trim() === "") return "no_title";
+  return undefined;
 }

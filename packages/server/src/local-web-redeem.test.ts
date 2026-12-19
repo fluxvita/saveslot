@@ -23,6 +23,7 @@ async function redeemWith(o: { importing: boolean; userThrows: boolean }) {
       origins: [ORIGIN],
       sessions,
       redeemed: (r: string) => redeemed.push(r),
+      version: "0.0.0-test",
       importing: () => o.importing,
       user: () => {
         if (o.userThrows) {

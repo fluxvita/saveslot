@@ -133,6 +133,12 @@
   color: var(--ss-bad);
 }
 
+.wv-banner-neutral {
+  background: var(--ss-row);
+  border: 1px solid var(--ss-line-2);
+  color: var(--ss-ink-2);
+}
+
 .wv-input,
 .wv-select,
 .wv-textarea {

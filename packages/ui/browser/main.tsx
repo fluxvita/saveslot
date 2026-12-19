@@ -4,7 +4,7 @@
 
 import { createRoot } from "react-dom/client";
 import { echarts } from "../src/blocks/echarts-setup.ts";
-import { ArtifactView, LayoutEditor } from "../src/index.ts";
+import { ArtifactView, LayoutEditor, UI_VERSION } from "../src/index.ts";
 import "../src/styles.css";
 
 // Made in Node by the test (./cases.ts), so the page bundles nothing but the components; with the
@@ -48,6 +48,7 @@ function Page() {
       <LayoutEditor
         spec={spec}
         baseRev="rv_1"
+        serviceVersion={UI_VERSION}
         locale="en"
         saving={false}
         error={String(spec["title"])}

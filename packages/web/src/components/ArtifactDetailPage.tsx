@@ -88,6 +88,7 @@ export function ArtifactDetailPage({
   client,
   artifactId,
   sessionMode,
+  serviceVersion,
   theme,
   locale,
   onTitleChange,
@@ -98,6 +99,8 @@ export function ArtifactDetailPage({
   readonly client: WebClient;
   readonly artifactId: string;
   readonly sessionMode: "local" | "server";
+  /** The service's version, from the session: the layout editor edits only at its minor version. */
+  readonly serviceVersion: string;
   readonly theme: ThemeMode;
   readonly locale: ViewerLocale;
   readonly onTitleChange: (title: string | undefined) => void;
@@ -535,6 +538,7 @@ export function ArtifactDetailPage({
           artifactId={artifactId}
           baseRev={data.artifact.rev_token}
           rawSpec={data.spec}
+          serviceVersion={serviceVersion}
           locale={locale}
           onClose={() => setDrawer("none")}
           onSaved={() => {
