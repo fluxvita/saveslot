@@ -78,11 +78,11 @@ const VISITS = {
 // Format 8 adds one statement per table a write touches: its row of `table_activity`, written
 // once per table for the whole write (02-architecture §8; apply/table-activity.ts).
 const RECORDED = {
-  "insert one event row": 29,
-  "insert one state entity": 30,
-  "update one state entity": 63,
-  "insert one event row, with a derived table": 48,
-  "insert one event row, with a premise": 40,
+  "insert one event row": 24,
+  "insert one state entity": 25,
+  "update one state entity": 58,
+  "insert one event row, with a derived table": 43,
+  "insert one event row, with a premise": 36,
 };
 
 let s: ReusableStore;

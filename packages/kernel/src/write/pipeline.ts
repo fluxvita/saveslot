@@ -123,7 +123,7 @@ import { changedSinceOf, switchedVersions } from "../schema/index.ts";
 import { executedTouching } from "../store/erased.ts";
 import type { ReadTx, Tx } from "../store/ports.ts";
 import { READABLE_CONTENT, rawContentOf, readableContentOf } from "../store/readable-content.ts";
-import { restoreAt, restoreHistory, restorePoint, seenOfVer } from "../store/restore-point.ts";
+import { restoreAt, restoreHistory, seenOfVer } from "../store/restore-point.ts";
 import type { ValueOut } from "../time/index.ts";
 import { canonical, type IntervalSet, meet, unionOf, WHOLE } from "../time/index.ts";
 import { deletionExternalChanges, rejudgedOnRow } from "./deletion-external.ts";
@@ -1936,8 +1936,13 @@ async function writeIn(
   // A request sent again: its first receipt, before the request is resolved against the current
   // definition (04-write-and-read «What is returned on a resend»), so that a request whose fields a schema switch
   // dropped since still gets it.
+  // The request key that lookup found no operation for: looked up again after normalizing only
+  // when normalizing gives another key, as nothing in between records one.
+  let missedKey: string | undefined;
   if (nothing === undefined) {
-    const replay = await replayBeforeResolving(tx, input, visible);
+    const replay = await replayBeforeResolving(tx, input, visible, (key) => {
+      missedKey = key;
+    });
     if (replay !== undefined) return replay;
   }
   // The request's version on each slot: its `sv` as given, else the caller's by fallback on that
@@ -2060,9 +2065,9 @@ async function writeIn(
     receiptNames.tables.find((t) => t.id === id && t.kind === "base") as CompiledBaseTable;
   // The restore count and point now, and the log's restores: a ver given under an earlier count
   // reads at the point (04-contract §15, `seenOfVer`).
-  const current = await restorePoint(tx);
-  const restore = current.restoreCount;
   const restores = await restoreHistory(tx);
+  const current = restoreAt(restores, Number.POSITIVE_INFINITY);
+  const restore = current.restoreCount;
   const warnings: ReceiptWarning[] = [...req.warnings];
   // Corroborations a value in effect covered (judge's `warnings`), turned into
   // `overwrote_corroborated` once the operation is in the log: the corroboration may be this
@@ -2108,7 +2113,8 @@ async function writeIn(
   // idempotency key is used as ever.
   const byKeyOnly = req.ops.every((o) => o.target.kind === "external_key");
   const keyed = !byKeyOnly || req.requestKey.idempotencyKey !== undefined;
-  const found = keyed ? await findWriteRequest(tx, rk, now, input.windows) : undefined;
+  const found =
+    keyed && rk.key !== missedKey ? await findWriteRequest(tx, rk, now, input.windows) : undefined;
   if (found !== undefined) await inRangeOrRefused(tx, found.op, input.params, visible);
   // The original write a pending deletion lists: not written again, nothing of it given back
   // (03-deletion «Resending during the grace period»).
@@ -2179,7 +2185,8 @@ async function writeIn(
     if (incompatible !== undefined) throw requestFailure(incompatible);
   }
 
-  const op = (((await readTail(tx))?.seq ?? 0) + 1) as OpNumber;
+  const tail = await readTail(tx);
+  const op = ((tail?.seq ?? 0) + 1) as OpNumber;
   const evidenceSeqs = evidence.seqsFrom(op + 1);
   // Then an `api_call` for each op with no evidence at all (none of its own, none in the request).
   const requestSeqs = evidenceSeqs.slice(0, req.evidence.length);
@@ -3766,6 +3773,12 @@ async function writeIn(
       schema: slot.compiled,
       newPartitionId: () => input.newId("partition") as PartitionId,
       fresh,
+      // Read above, in this transaction; nothing since appended to the log or changed the slot.
+      known: {
+        tail,
+        restores,
+        versions: new Map([[slot.slot, { sv: slot.sv, known: knownSv, compiled: slot.compiled }]]),
+      },
     });
   } catch (e) {
     // The events do not fit the state they are applied to: an internal error, without their content.
@@ -3994,7 +4007,8 @@ async function inRangeOrRefused(
  * caller can see (04-contract «Names are resolved only within the visible range»): a caller that cannot see them gets no
  * receipt of theirs, and goes on to be refused as before. Not for a request with premises and no
  * explicit key: its key takes the versions its premises rest on (04-contract §14 «Exception one»), which
- * need its tables resolved; such a request is looked up after normalizing, as before.
+ * need its tables resolved; such a request is looked up after normalizing, as before. A key looked
+ * up and found for no operation is given to `missed`.
  */
 /**
  * Whether the caller's range covers table `table` of slot `slot` by its ID (04-write-and-read
@@ -4011,6 +4025,7 @@ async function replayBeforeResolving(
   tx: Tx,
   input: WriteInput,
   visible: readonly SeenSlot[],
+  missed: (key: string) => void,
 ): Promise<WriteReceipt | undefined> {
   if (!isObj(input.params)) return undefined;
   const raw = input.params;
@@ -4061,7 +4076,10 @@ async function replayBeforeResolving(
     if (e instanceof WriteError && e.detail.reason === "idempotency_key_reuse") return undefined;
     throw e;
   }
-  if (found === undefined) return undefined;
+  if (found === undefined) {
+    missed(rk.key);
+    return undefined;
+  }
   await inRangeOrRefused(tx, found.op, raw, visible);
   if (found.deletion !== undefined && explicit !== undefined) return undefined;
   // The original write: its slot, the version it was sent at, the tables it wrote.

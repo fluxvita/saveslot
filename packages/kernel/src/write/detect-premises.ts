@@ -26,7 +26,7 @@ import type { NewEvent } from "../log/index.ts";
 import { decodeColumns } from "../request/index.ts";
 import { inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { restoreAt, restoreHistory, seenOfVer } from "../store/restore-point.ts";
+import { type RestorePoint, restoreAt, restoreHistory, seenOfVer } from "../store/restore-point.ts";
 import { stretchesOf } from "./erased-versions.ts";
 import { reasonOf } from "./premises.ts";
 
@@ -116,12 +116,14 @@ export function failPremiseDetectionForTests(on: boolean): void {
 
 /**
  * The `premise.changed` of operation `op`, its base and item events applied; none when no
- * declaration changes state. `tableOf` gives the slot's base tables.
+ * declaration changes state. `tableOf` gives the slot's base tables; `restoresRead`, the log's
+ * restores and imports when the caller read them in this transaction (`restoreHistory`).
  */
 export async function detectPremises(
   tx: ReadTx,
   op: OpNumber,
   tableOf: (id: TableId) => CompiledBaseTable | undefined,
+  restoresRead?: readonly RestorePoint[],
 ): Promise<NewEvent | undefined> {
   // The targets the operation changed, with the first base event changing each (09 §5.10
   // `by_event`): one with an item that took effect; one whose items all became candidates or wait
@@ -140,7 +142,7 @@ export async function detectPremises(
   const blocks: Record<string, unknown>[] = [];
   let slot: string | undefined;
   // Where a declaration's seen version reads, as of its declaration (04-contract §15).
-  const restores = await restoreHistory(tx);
+  const restores = restoresRead ?? (await restoreHistory(tx));
   const seenAt = (d: StoredDecl) =>
     seenOfVer({ op: d.seen_op, restoreCount: d.seen_restore_count }, restoreAt(restores, d.op))
       ?.seen ?? d.seen_op;

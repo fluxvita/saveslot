@@ -55,10 +55,15 @@ export async function readTail(tx: ReadTx): Promise<LogTail | undefined> {
 
 /**
  * Appends one operation: builds its events on the current tail (LogAppendError on a defect) and
- * inserts the events and their content blocks. Returns what was appended, for `apply`.
+ * inserts the events and their content blocks. Returns what was appended, for `apply`. `known.tail`
+ * is the tail as the caller read it in this transaction, nothing appended since: not read again.
  */
-export async function appendOperation(tx: Tx, input: NewOperation): Promise<PreparedOperation> {
-  const prepared = buildOperation(await readTail(tx), input);
+export async function appendOperation(
+  tx: Tx,
+  input: NewOperation,
+  known?: { readonly tail: LogTail | undefined },
+): Promise<PreparedOperation> {
+  const prepared = buildOperation(known === undefined ? await readTail(tx) : known.tail, input);
   await insertEvents(tx, prepared);
   return prepared;
 }
