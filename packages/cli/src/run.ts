@@ -2841,20 +2841,35 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
         if (o.args.length > 0) throw new UsageError(TEXTS.readsArgs);
         const connection = ownString(o, "connection");
         const since = ownString(o, "since");
-        // Each connection's latest n, in one call, not paged (04-contract `reads.list`): the
-        // contract checks n's range; here, only that it is a whole number.
+        // Each connection's latest n, in one call, not paged (04-contract `reads.list`): n from 1
+        // to 50, checked here at both ends, before any call.
         const each = ownString(o, "per-connection");
-        if (each !== undefined && !/^[1-9][0-9]{0,8}$/.test(each))
+        if (each !== undefined && !(/^[1-9][0-9]?$/.test(each) && Number(each) <= 50))
           throw new UsageError(TEXTS.perConnectionInvalid);
         if (each !== undefined && (o.limit !== undefined || o.cursor !== undefined))
           throw new UsageError(TEXTS.perConnectionNotPaged);
-        const r = await (await client()).readsList({
-          ...(connection !== undefined ? { connection } : {}),
-          ...(since !== undefined ? { since: sinceOf(since, new Date()) } : {}),
-          ...(each !== undefined ? { per_connection: Number(each) } : {}),
-          ...(o.limit !== undefined ? { limit: o.limit } : {}),
-          ...(o.cursor !== undefined ? { cursor: o.cursor } : {}),
-        });
+        const c = await client();
+        const r = await c
+          .readsList({
+            ...(connection !== undefined ? { connection } : {}),
+            ...(since !== undefined ? { since: sinceOf(since, new Date()) } : {}),
+            ...(each !== undefined ? { per_connection: Number(each) } : {}),
+            ...(o.limit !== undefined ? { limit: o.limit } : {}),
+            ...(o.cursor !== undefined ? { cursor: o.cursor } : {}),
+          })
+          .catch((e: unknown) => {
+            // n is in range, checked above: a service that has per_connection never refuses it as
+            // malformed, so this one predates it (04-contract `reads.list`). No fallback.
+            if (
+              each !== undefined &&
+              e instanceof ContractCallError &&
+              e.code === "invalid_argument" &&
+              e.body["reason"] === "malformed" &&
+              e.body["param"] === "per_connection"
+            )
+              throw new UsageError(TEXTS.perConnectionOlderService);
+            throw e;
+          });
         return { json: r, lines: readsList(r) };
       }),
     ),

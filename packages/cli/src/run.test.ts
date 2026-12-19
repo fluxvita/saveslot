@@ -1055,6 +1055,33 @@ describe("pending, reads, verify", () => {
     expect(u.searchParams.has("cursor")).toBe(false);
   });
 
+  it("reads --per-connection against a service that predates it: says so, a usage error (2)", async () => {
+    // An older service refuses a parameter it does not know as malformed, naming it.
+    answer = (_req, res) =>
+      json(res, 400, {
+        error: {
+          code: "invalid_argument",
+          message: "per_connection: malformed",
+          reason: "malformed",
+          param: "per_connection",
+        },
+      });
+    const r = await cli(["reads", "--per-connection", "20"], { env: {} });
+    expect(r.code).toBe(2);
+    expect(r.err).toBe(`${TEXTS.usageError(TEXTS.perConnectionOlderService)}\n`);
+    // Another refusal is the service's own, as before.
+    answer = (_req, res) =>
+      json(res, 400, {
+        error: {
+          code: "invalid_argument",
+          message: "since: malformed",
+          reason: "malformed",
+          param: "since",
+        },
+      });
+    expect((await cli(["reads", "--per-connection", "20"], { env: {} })).code).not.toBe(2);
+  });
+
   it("verify: 0 when all is well, 9 when it finds a problem (the result written all the same)", async () => {
     answering();
     expect((await cli(["verify"], { env: {} })).code).toBe(0);
@@ -1073,6 +1100,8 @@ describe("pending, reads, verify", () => {
     [["reads", "--since", "yesterday"], TEXTS.sinceBad],
     [["reads", "x"], TEXTS.readsArgs],
     [["reads", "--per-connection", "0"], TEXTS.perConnectionInvalid],
+    [["reads", "--per-connection", "51"], TEXTS.perConnectionInvalid],
+    [["reads", "--per-connection", "050"], TEXTS.perConnectionInvalid],
     [["reads", "--per-connection", "many"], TEXTS.perConnectionInvalid],
     [["reads", "--per-connection", "5", "--limit", "5"], TEXTS.perConnectionNotPaged],
     [["reads", "--per-connection", "5", "--cursor", "cur_x"], TEXTS.perConnectionNotPaged],

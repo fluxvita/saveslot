@@ -363,8 +363,12 @@ export function contractError(
   }
   if (isKernelError(e)) {
     const detail: Record<string, unknown> = { ...(e.detail ?? {}) };
-    // The kernel's page position is the caller's `cursor`.
-    if (detail["param"] === "position") detail["param"] = "cursor";
+    // The kernel's page position is the caller's `cursor`, in the message as in `param`.
+    let message = e.message;
+    if (detail["param"] === "position") {
+      detail["param"] = "cursor";
+      if (message.startsWith("position:")) message = `cursor:${message.slice("position:".length)}`;
+    }
     if (e.code === "internal" && detail["reason"] === "not_implemented") {
       // Which stop, by structure only: the error's kind and the parameter path it names, with
       // every segment that is not an index or one of the contract's parameter names starred
@@ -373,9 +377,9 @@ export function contractError(
         error: loggedName(e),
         ...(typeof detail["param"] === "string" ? { param: structuralPath(detail["param"]) } : {}),
       });
-      return new ContractError("not_in_this_version", e.message, detail);
+      return new ContractError("not_in_this_version", message, detail);
     }
-    if (e.code !== "internal") return new ContractError(e.code as ErrorCode, e.message, detail);
+    if (e.code !== "internal") return new ContractError(e.code as ErrorCode, message, detail);
   }
   // Another table not there is a defect (a name wrong in our own SQL, a table a migration did not
   // make): internal, the relation named (an internal table's name, no caller's content).
