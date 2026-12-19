@@ -701,6 +701,70 @@ describe("a successor of the same kind superseded by a deletion, pending again o
   });
 });
 
+describe("the awaiting successor an earlier deletion opened, read from the log: where a write awaiting again goes", () => {
+  // As "two deletions in turn": #30 a candidate in 31:f2 when written; a first deletion (S25)
+  // turned it awaiting in a successor S1 (`conflict_cleared_by_deletion`), and a later one put it in
+  // effect or deleted it, superseding S1. The log has #30 in 31:f2 only (the item it is in now is
+  // no awaiting one: the write is not awaiting in the state), S1 as its successor
+  // (`ItemsGiven.successor`). The later deletion cancelled, #30 is awaiting again: back in S1,
+  // restored (03-deletion «Corollaries»).
+  const log = [
+    w(10, 0, { f2: "5000" }),
+    w(15, 10, { f2: "4500" }, { from: "11-01", to: "11-05" }),
+    w(20, 15, { f2: "4000" }, { from: "11-10" }),
+    w(25, 20, { f2: "6000" }, { from: "11-06", to: "11-10" }),
+    w(27, 10, { f2: "6600" }, { from: "11-01", to: "11-05" }),
+    w(30, 20, { f2: "7000" }, { from: "11-02" }),
+  ];
+  const { table, steps } = judged(STATE, log, []);
+  const records = steps.map((x) => x.judgement.record);
+  const kept = steps.map((x) => x.op);
+  const gone = (s: string[]) => deletedContributions(kept, new Set(s), true);
+  const g = itemsByRecords(new RowState(table, records));
+  const dead = { kind: "superseded", reason: "deleted" } as const;
+  const given = (successor: boolean): ItemsGiven => ({
+    original: g.of,
+    of: g.of,
+    ...(successor ? { successor: new Map([["31/f2", "S1"]]) } : {}),
+    items: new Map([
+      ...[...g.items].map(
+        ([id, x]) => [id, id === "31:f2" ? { ...x, standing: dead } : x] as const,
+      ),
+      ["S1", { kind: "awaiting", unit: { fields: ["f2" as never] }, standing: dead }],
+    ]),
+  });
+  const after = replayDeletion(table, records, gone(["S25f2"])).state;
+
+  it("in effect under the later deletion: back in the successor, restored, nothing opened", () => {
+    // S25, S20, S15 and S27 deleted: #30 erases no change point and meets no change: in effect.
+    const before = replayDeletion(table, records, gone(["S25f2", "S20f2", "S15f2", "S27f2"])).state;
+    expect(pendingIn(before, 31, "f2" as never)).toBeUndefined();
+    expect(pendingIn(after, 31, "f2" as never)).toBe("awaiting");
+    const r = itemsResult(before, after, records, given(true));
+    expect(r.fates.get("31/f2")).toEqual({ kind: "restored", item: "31:f2", restores: "S1" });
+    expect(r.restored).toContain("S1");
+    expect(r.restored).not.toContain("31:f2");
+    expect(r.opened).toEqual([]);
+  });
+
+  it("deleted under the later deletion (its own source): back in the successor, restored, nothing opened", () => {
+    const before = replayDeletion(table, records, gone(["S25f2", "S30f2"])).state;
+    expect(pendingIn(before, 31, "f2" as never)).toBeUndefined();
+    const r = itemsResult(before, after, records, given(true));
+    expect(r.fates.get("31/f2")).toEqual({ kind: "restored", item: "31:f2", restores: "S1" });
+    expect(r.restored).toContain("S1");
+    expect(r.opened).toEqual([]);
+  });
+
+  it("no successor in the log: a new awaiting item succeeds the original, as before", () => {
+    const before = replayDeletion(table, records, gone(["S25f2", "S30f2"])).state;
+    const r = itemsResult(before, after, records, given(false));
+    expect(r.fates.get("31/f2")).toMatchObject({ kind: "succeeded", as: "awaiting" });
+    expect(r.restored).toEqual([]);
+    expect(r.opened.map((o) => o.members)).toEqual([["31/f2"]]);
+  });
+});
+
 describe("a write in effect in part when written, its part in effect going back: returned", () => {
   // #10 f2=1; #20 (seen #10) f2=2 on [11-01, 11-03); #30 (seen #20) f2=2 on [11-07, 11-09); #40,
   // having seen #10, points at evidence for f2=1 on [11-01, 11-09): the same as now on [11-03,

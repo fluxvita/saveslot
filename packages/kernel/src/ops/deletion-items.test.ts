@@ -3,7 +3,11 @@
 // version»: `items_restored`). Hand-written item events; fictional IDs.
 
 import type { Seq } from "@fluxvita/saveslot-contract-core";
+import { STATE } from "@fluxvita/saveslot-reference/testing";
 import { describe, expect, it } from "vitest";
+import type { ItemsResult } from "../judge/fates.ts";
+import { emptyState } from "../judge/judge.ts";
+import { shape } from "../judge/scenarios.fixture.ts";
 import type { StoredEvent } from "../write/record.ts";
 import { cancellationItemEventsOf, entryBlocksInUse } from "./deletion-items.ts";
 
@@ -82,5 +86,63 @@ describe("a cancellation that would open an item: refused, each original item na
       kind: "cancellation_opens_item",
       items: ["pi_aaaaaaaaaaaaaaaa"],
     });
+  });
+});
+
+// A cancellation whose item layer would open an item (a write awaiting after it, with no item of
+// that kind to go back to). Refused, unless the deletion cancelled is the last pending one on the
+// row (`lastOnRow`): the state after is then the one it was confirmed on, where the write was
+// awaiting in no item already (a deletion that turned the candidates of one conflict item awaiting
+// opened an item for one write only). Nothing is opened then (03-deletion «Cancelling a deletion and the grace period»).
+describe("a cancellation whose item layer opens an item", () => {
+  const layer: ItemsResult = {
+    fates: new Map([
+      ["41/f2", { kind: "succeeded", item: ITEM, succeeds: ITEM, as: "awaiting" }],
+    ]) as never,
+    superseded: [],
+    restored: [],
+    refreshed: [],
+    opened: [
+      {
+        succeeds: ITEM,
+        kind: "awaiting",
+        unit: { fields: ["f2" as never] },
+        reason: "conflict_cleared_by_deletion",
+        members: ["41/f2"],
+      },
+    ],
+    unheld: [],
+  };
+  const input = (lastOnRow: boolean) => ({
+    slot: "sl_home",
+    events: [],
+    items: new Map(),
+    layer,
+    after: emptyState(shape(STATE)),
+    self: 30 as Seq,
+    cancelled: 28,
+    opOf: (seq: Seq) => seq as number,
+    lastOnRow,
+  });
+
+  it("the last pending deletion on the row: not refused, nothing opened, no item event", () => {
+    expect(cancellationItemEventsOf(input(true))).toEqual({
+      events: [],
+      superseded: [],
+      restored: [],
+    });
+  });
+
+  it("another pending deletion after it on the row: refused, cancellation_opens_item", () => {
+    expect(() => cancellationItemEventsOf(input(false))).toThrow(
+      expect.objectContaining({
+        code: "internal",
+        detail: expect.objectContaining({
+          reason: "not_implemented",
+          kind: "cancellation_opens_item",
+          items: [ITEM],
+        }),
+      }),
+    );
   });
 });
