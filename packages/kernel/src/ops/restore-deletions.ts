@@ -34,6 +34,7 @@
 import type { Instant, Seq } from "@fluxvita/saveslot-contract-core";
 import { loadRsql } from "../rules/index.ts";
 import type { AnchorStore, DeletionEntry, DeletionId, TenantId } from "../store/anchor.ts";
+import { slotDeletionEntriesAccepted } from "../store/anchor-slot-entries.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { WriteError } from "../write/errors.ts";
@@ -74,7 +75,7 @@ export type RestoreStep =
    */
   | {
       readonly kind: "not_implemented";
-      readonly what: "tombstone" | "erase" | "confirm" | "cancel";
+      readonly what: "tombstone" | "erase" | "confirm" | "cancel" | "add";
     }
   /** A combination no timeline leaves: the flow stops, the tenant does not serve. */
   | { readonly kind: "impossible" };
@@ -93,7 +94,10 @@ export function restoreStep(
 ): RestoreStep {
   switch (registry) {
     case "absent":
-      return log === "none" ? { kind: "none" } : { kind: "add", state: log };
+      if (log === "none") return { kind: "none" };
+      // A whole slot's deletion only the log has, while the anchor stores refuse its entry (the
+      // caller's `wholeSlot`): refused before anything changes, not once the entry is written.
+      return wholeSlot ? { kind: "not_implemented", what: "add" } : { kind: "add", state: log };
     case "executed":
       if (log === "executed") return { kind: "none" };
       if (log === "pending") {
@@ -198,7 +202,14 @@ export async function restoreRowsOf(
         deletion: id as DeletionId,
         registry: "absent",
         log: state,
-        step: restoreStep("absent", state, "none"),
+        // Its entry cannot be added while the anchor stores refuse a whole slot's entries
+        // (../store/anchor-slot-entries.ts), as the import refuses it (./import-event.ts).
+        step: restoreStep(
+          "absent",
+          state,
+          "none",
+          slotWide.has(id) && !slotDeletionEntriesAccepted(),
+        ),
       });
     }
     return rows;

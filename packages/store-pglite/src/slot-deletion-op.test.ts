@@ -992,7 +992,7 @@ describe("what the preview counts and lists", () => {
 
 describe("a whole slot's registry entry, not accepted in this version", () => {
   it(
-    "the confirmation is refused by the register, nothing appended, the slot not frozen",
+    "the confirmation is refused before anything, as the import is: nothing appended, the slot not frozen, no entry",
     async () => {
       const diary = await slotId("diary");
       await note("rain");
@@ -1000,8 +1000,14 @@ describe("a whole slot's registry entry, not accepted in this version", () => {
       const at = await tail();
       const was = slotDeletionEntriesForTests(false);
       try {
-        const e = await confirm(binding).catch((x: unknown) => x);
-        expect(e).toMatchObject({ name: "AnchorStoreError", code: "invalid_entry" });
+        // Checked at the confirmation's start, whatever anchor store the host gives (the shipped
+        // ones refuse such an entry too: anchor-conformance.fixture.ts).
+        expect(await thrown(() => confirm(binding))).toEqual({
+          code: "not_in_this_version",
+          reason: "value",
+          param: "kind",
+          value: "slot",
+        });
       } finally {
         slotDeletionEntriesForTests(was);
       }
@@ -1071,6 +1077,35 @@ describe("the restore flow and a whole slot's entry (until it makes such a delet
         slotId: await slotId("diary"),
       });
       expect(await restoreRowsOf(s.store, anchor, TENANT as never)).toEqual(executed);
+    },
+    T,
+  );
+});
+
+describe("while the anchor stores refuse a whole slot's entries (this release, outside tests)", () => {
+  it(
+    "the restore refuses up front a whole slot's deletion only the log has, as the import does",
+    async () => {
+      const diary = await slotId("diary");
+      await note("rain");
+      const { binding } = await preview(diary);
+      const r = await confirm(binding);
+      // The register lost it: the log has the deletion, the register does not.
+      await anchor.removeDeletion(TENANT as never, r.deletion.id as never);
+      const row = async () =>
+        (await restoreRowsOf(s.store, anchor, TENANT as never)).find(
+          (x) => x.deletion === r.deletion.id,
+        );
+      expect(await row()).toMatchObject({ registry: "absent", step: { kind: "add" } });
+      const was = slotDeletionEntriesForTests(false);
+      try {
+        expect(await row()).toMatchObject({
+          registry: "absent",
+          step: { kind: "not_implemented", what: "add" },
+        });
+      } finally {
+        slotDeletionEntriesForTests(was);
+      }
     },
     T,
   );

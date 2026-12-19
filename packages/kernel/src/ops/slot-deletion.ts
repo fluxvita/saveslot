@@ -51,6 +51,7 @@ import { profileOf } from "../read/profile.ts";
 import type { Visibility } from "../read/slots.ts";
 import { seesWhole } from "../read/sources.ts";
 import type { AnchorStore, DeletionEntry, ListedDeletionRef } from "../store/anchor.ts";
+import { slotDeletionEntriesAccepted } from "../store/anchor-slot-entries.ts";
 import { META_KEYS, STORAGE_FORMAT_VERSION } from "../store/format-v1.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { restoreCount } from "../store/restore-point.ts";
@@ -589,6 +590,16 @@ export async function confirmSlotDeletion(
     readonly local?: boolean;
   },
 ): Promise<SlotDeletionReceipt> {
+  // While the anchor stores refuse a whole slot's entries (../store/anchor-slot-entries.ts), no
+  // slot is frozen: this release could neither cancel nor carry out its deletion. Checked before
+  // anything, as the import checks it, whatever anchor store the host gives.
+  if (!slotDeletionEntriesAccepted()) {
+    throw new WriteError("not_in_this_version", "deleting a whole slot is not in this version", {
+      reason: "value",
+      param: "kind",
+      value: "slot",
+    });
+  }
   const b = input.binding;
   const statesInput = {
     id: b.deletion,
