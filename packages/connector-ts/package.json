@@ -1,7 +1,7 @@
 {
   "name": "@fluxvita/saveslot-connector-ts",
   "version": "0.2.1",
-  "description": "TypeScript SDK for writing saveslot connectors (the TypeScript side; other platforms have their own SDKs).",
+  "description": "TypeScript SDK for writing SaveSlot connectors (the TypeScript side; other platforms have their own SDKs).",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

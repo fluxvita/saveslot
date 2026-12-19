@@ -1,4 +1,4 @@
-# saveslot · Artifacts · 01 The Spec format
+# SaveSlot · Artifacts · 01 The Spec format
 
 English · [简体中文](../../zh-CN/spec/12-artifacts/01-spec-format.md)
 

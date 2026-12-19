@@ -183,7 +183,7 @@ function rowLines(row: R, detailsOmitted = false): Line[] {
 
 /** What is not deleted (04-contract-types `not_deleted`), in one line. */
 const NOT_DELETED_WORDS: ReadonlyMap<string, Part[]> = new Map([
-  ["external_file", t`the files themselves, kept outside saveslot`],
+  ["external_file", t`the files themselves, kept outside SaveSlot`],
   ["schema_text", t`the enum values and descriptions in the schema`],
   [
     "retained_metadata",
@@ -337,7 +337,7 @@ function sections(r: R, receipt: boolean): Line[] {
   if (notDeleted.length > 0) out.push(t`Will not be deleted: ${join(notDeleted, t`; `)}`);
   if (r["local_deferred"] === true) {
     out.push(
-      t`Local service: if saveslot is not running when the time comes, the physical erasure is carried out at the next start; old copies in system-level backups such as Time Machine are not managed by saveslot`,
+      t`Local service: if SaveSlot is not running when the time comes, the physical erasure is carried out at the next start; old copies in system-level backups such as Time Machine are not managed by SaveSlot`,
     );
   }
   return out;

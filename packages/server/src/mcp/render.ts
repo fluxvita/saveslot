@@ -3110,7 +3110,7 @@ function schemaImpactLine(x: unknown, pad: "" | "  "): Line {
   // A migration's pause (08 «Building and switching (one write transaction)»): reads and writes of the tenant wait for it.
   const pause =
     typeof impact["estimated_seconds"] === "number"
-      ? t`; confirming pauses saveslot for about ${count(impact["estimated_seconds"])} s while the tables are rebuilt (estimated on the data as of the draft)`
+      ? t`; confirming pauses SaveSlot for about ${count(impact["estimated_seconds"])} s while the tables are rebuilt (estimated on the data as of the draft)`
       : [];
   return t`${pad === "" ? [] : t`  `}Impact: ${count(impact["rows_affected"])} rows to change${derived.length > 0 ? t`; derived values change in ${join(derived, t`, `)}` : []}${pause}`;
 }
@@ -3580,7 +3580,7 @@ const ROW_RESULTS = textsBy({
 
 /** What no deletion removes (04-contract-types `not_deleted`). */
 const NOT_DELETED = textsBy({
-  external_file: () => t`the files themselves, outside saveslot`,
+  external_file: () => t`the files themselves, outside SaveSlot`,
   schema_text: () => t`the names and descriptions in schemas`,
   retained_metadata: () =>
     t`the metadata a deletion keeps (the operations' headers, which rows existed, who did what)`,
@@ -3752,7 +3752,7 @@ const GRANTS: ReadonlySet<string> = new Set([
 /**
  * Each place's state of a deletion (05 §6 `deletion_apply`; 04-contract-types `DeletionState`):
  * the place, its state and since when, and as present when the next state is due, that it is
- * overdue, deferred to the next start, not managed by saveslot, and the grants the deployment
+ * overdue, deferred to the next start, not managed by SaveSlot, and the grants the deployment
  * lacks to clean up in place. One function for an item's detail and a receipt (#1136 D1). Never
  * says that every backup was erased.
  */
@@ -3764,7 +3764,7 @@ function deletionStates(x: unknown, nested: boolean): Line[] {
     const due = st["due"] !== undefined ? t` · next state due ${timeOf(st["due"])}` : [];
     const overdue = st["overdue"] === true ? t` · overdue` : [];
     const deferred = st["deferred_to_next_start"] === true ? t` · at the next start` : [];
-    const managed = st["managed"] === false ? t` · not managed by saveslot` : [];
+    const managed = st["managed"] === false ? t` · not managed by SaveSlot` : [];
     const missing = arr(st["missing"]);
     const lacks =
       missing.length > 0
@@ -3872,7 +3872,7 @@ function deleteReceipt(r: R, now: Date): Line[] {
   }
   if (r["local_deferred"] === true) {
     out.push(
-      t`When the saveslot service is not running at the end of the grace period, the erasure is carried out at its next start.`,
+      t`When the SaveSlot service is not running at the end of the grace period, the erasure is carried out at its next start.`,
     );
   }
   out.push(...remindersOf(r, now));
@@ -4308,7 +4308,7 @@ const NEXT: ReadonlyMap<string, () => Part[]> = new Map(
     validation_failed: () => t`Correct the values named, and send the request again.`,
     insufficient_scope: () =>
       t`This connection may not do this; the user can use a connection that may.`,
-    not_in_this_version: () => t`This is not in this version of saveslot.`,
+    not_in_this_version: () => t`This is not in this version of SaveSlot.`,
     too_large: () => t`Ask for less.`,
     artifact_outdated: () =>
       t`It changed after you read it: read it again with artifact_get, and make the change on its current revision.`,
@@ -4316,10 +4316,10 @@ const NEXT: ReadonlyMap<string, () => Part[]> = new Map(
       t`Rewrite the statement where it says (slot_list and slot_describe have the tables and fields), and send it again.`,
     sql_timeout: () =>
       t`The statement took too long: add conditions, a shorter date range, or aggregate, and send it again.`,
-    unavailable: () => t`saveslot is not ready; try again shortly.`,
-    rate_limited: () => t`saveslot takes no more of these requests for now; try again shortly.`,
+    unavailable: () => t`SaveSlot is not ready; try again shortly.`,
+    rate_limited: () => t`SaveSlot takes no more of these requests for now; try again shortly.`,
     internal: () =>
-      t`An error inside saveslot (the incident is logged); whether this call took effect is not known: read the state it concerns before deciding whether to send it again.`,
+      t`An error inside SaveSlot (the incident is logged); whether this call took effect is not known: read the state it concerns before deciding whether to send it again.`,
     read_first: () => t`Read the row first (record_read), then write with the ver you read.`,
     schema_incompatible: () =>
       t`The slot's schema changed since the version this request was written for: read it again with slot_describe, and write with the sv it gives.`,
@@ -4483,7 +4483,7 @@ function detailGuide(x: R): Line[] {
   if (x["code"] === "link_provider_unknown") {
     const names = arr(x["providers"]);
     lines.push(
-      t`    no provider of linked tables by this name here; this saveslot's: ${join(
+      t`    no provider of linked tables by this name here; this SaveSlot's: ${join(
         names.map((n) => [codeIn(n, PROVIDERS)]),
         t`, `,
       )}. Copy each table's link exactly as channel_tables gives it.`,
@@ -4894,7 +4894,7 @@ function ownNext(error: R): Part[] | undefined {
   // An internal error of a call that certainly changed nothing (05 §7, `internal`): nothing to read
   // back; whether sending it again helps depends on what went wrong, which the incident logs.
   if (c === "internal" && reason === "not_applied") {
-    return t`An error inside saveslot (the incident is logged); this call changed nothing. Sending it again may meet the same error: if it does, tell the user, with the incident.`;
+    return t`An error inside SaveSlot (the incident is logged); this call changed nothing. Sending it again may meet the same error: if it does, tell the user, with the incident.`;
   }
   // A write whose version seen is before deletions that changed its row (04-contract-types
   // `not_in_this_version` `deletions`): which, as HTTP names them, and how to go on.
@@ -4933,7 +4933,7 @@ function ownNext(error: R): Part[] | undefined {
       : t`${tableOf(error["table"])} is a derived table, read-only: write to its base tables instead.`;
   }
   if (c === "rate_limited" && int(error["retry_after"]) !== undefined) {
-    return t`saveslot takes no more of these requests for now; try again in ${count(error["retry_after"])} s.`;
+    return t`SaveSlot takes no more of these requests for now; try again in ${count(error["retry_after"])} s.`;
   }
   // unavailable: what is going on by its reason, with the wait when it gives one (05 §7).
   if (c === "unavailable") {
@@ -4943,13 +4943,13 @@ function ownNext(error: R): Part[] | undefined {
         : t`try again shortly`;
     switch (reason) {
       case "busy":
-        return t`saveslot is busy; ${when}.`;
+        return t`SaveSlot is busy; ${when}.`;
       case "stopping":
-        return t`saveslot is stopping; ${when}.`;
+        return t`SaveSlot is stopping; ${when}.`;
       case "outdated":
-        return t`This saveslot server is older than the data's storage format and is being replaced; ${when}.`;
+        return t`This SaveSlot server is older than the data's storage format and is being replaced; ${when}.`;
       case "starting":
-        return t`saveslot is starting; ${when}.`;
+        return t`SaveSlot is starting; ${when}.`;
       case "reconciling":
         return t`A consistency check is running and writes wait for it; ${when}.`;
       case "restoring":
@@ -4961,13 +4961,13 @@ function ownNext(error: R): Part[] | undefined {
       // fix, not retried; not reached may be. A draft naming a provider by a wrong name is
       // link_provider_unknown, a detail of validation_failed.
       case "linked_not_configured":
-        return t`The provider of linked tables this needs is not configured on this saveslot, so the linked table cannot be added or read here. Trying again does not help: tell the user it is for whoever runs this saveslot to set it up.`;
+        return t`The provider of linked tables this needs is not configured on this SaveSlot, so the linked table cannot be added or read here. Trying again does not help: tell the user it is for whoever runs this SaveSlot to set it up.`;
       case "linked_unsupported":
-        return t`The provider of linked tables does not support this call. Trying again does not help: tell the user it is for whoever runs this saveslot to update.`;
+        return t`The provider of linked tables does not support this call. Trying again does not help: tell the user it is for whoever runs this SaveSlot to update.`;
       case "linked_unreachable":
         return t`The provider of linked tables cannot be reached now; ${when}.`;
       default:
-        return t`saveslot is not ready; ${when}.`;
+        return t`SaveSlot is not ready; ${when}.`;
     }
   }
   if (c === "too_large" && reason === "ops" && int(error["limit"]) !== undefined) {
@@ -5058,7 +5058,7 @@ function ownNext(error: R): Part[] | undefined {
     const value =
       known !== undefined ? codeIn(error["value"], known) : untrusted(String(error["value"]));
     // The parameter as the header gives it: inside the boundary.
-    return t`This version of saveslot does not take ${untrusted(String(error["param"] ?? ""))}: ${value}.`;
+    return t`This version of SaveSlot does not take ${untrusted(String(error["param"] ?? ""))}: ${value}.`;
   }
   if (c === "not_found" && reason === "slot") {
     return t`No slot of that name in this connection's range; slot_list lists the slots.`;
@@ -5067,7 +5067,7 @@ function ownNext(error: R): Part[] | undefined {
     return t`A deletion was confirmed or cancelled since the first page: read again from the first page, without cursor.`;
   }
   if (c === "handle_expired" && reason === "format_changed") {
-    return t`The cursor is of an older format than this version of saveslot reads: read again from the first page, without cursor.`;
+    return t`The cursor is of an older format than this version of SaveSlot reads: read again from the first page, without cursor.`;
   }
   if (c === "handle_expired" && reason === "scope_changed") {
     return t`This connection's slot range changed since the first page: read again from the first page, without cursor.`;

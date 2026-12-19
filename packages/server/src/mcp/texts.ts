@@ -266,7 +266,7 @@ export const TOOL_TEXTS = {
       ],
       slot: ["Only this slot."],
       kind: ["Only this kind."],
-      from: ["Recorded from (included): when saveslot got it, not a date it mentions."],
+      from: ["Recorded from (included): when SaveSlot got it, not a date it mentions."],
       to: ["Recorded before."],
       limit: LIMIT,
       cursor: CURSOR,
@@ -323,7 +323,7 @@ export const TOOL_TEXTS = {
       ],
       ops: ["In order, on one slot."],
       premises: [
-        "Other records in saveslot it was decided from (not the op's own, not `evidence`): `op`, `table`, `row`/`entity`/`entity_key`, `fields`, `ver`; on state tables `valid_at` or `valid_from`/`valid_to`. Only those used; for an aggregate, its base record. Marked \"premise changed\" but still holds: `update` without `set`, new premises. `{op, clear: true}` clears. A held-back write declares only its own fields'.",
+        "Other records in SaveSlot it was decided from (not the op's own, not `evidence`): `op`, `table`, `row`/`entity`/`entity_key`, `fields`, `ver`; on state tables `valid_at` or `valid_from`/`valid_to`. Only those used; for an aggregate, its base record. Marked \"premise changed\" but still holds: `update` without `set`, new premises. `{op, clear: true}` clears. A held-back write declares only its own fields'.",
       ],
       idempotency_key: [...IDEMPOTENCY_KEY, "`replayed: true`: a repeat, nothing written."],
       task: TASK,
@@ -543,7 +543,7 @@ export const WRITE_OP_FIELDS = {
 export const INSTRUCTIONS = {
   /** The opening: the position and when to read, which stands on its own within 512 characters. */
   opening: [
-    "saveslot is this user's long-term record, shared by all their agents: things that change over time, each value with its sources and history. When the user asks about their own records, numbers, progress or past and the answer may be in a slot listed below, check saveslot first and answer from what you find, not from the conversation.",
+    "SaveSlot is this user's long-term record, shared by all their agents: things that change over time, each value with its sources and history. When the user asks about their own records, numbers, progress or past and the answer may be in a slot listed below, check SaveSlot first and answer from what you find, not from the conversation.",
   ],
   /**
    * The glossary, the routing table and R1–R8: the contract package's, one source for all. The
@@ -623,8 +623,8 @@ export const INSTRUCTIONS = {
  */
 export const PROMPTS = {
   overview: {
-    description: "See what is in my saveslot.",
-    text: "Look at my saveslot: list its slots and tables with slot_list, take each table's row count and time span from slot_describe, and tell me in one sentence for each table what it records, how many records it holds and when the latest one is from; if there are pending items, tell me how many. Do not change anything.",
+    description: "See what is in my SaveSlot.",
+    text: "Look at my SaveSlot: list its slots and tables with slot_list, take each table's row count and time span from slot_describe, and tell me in one sentence for each table what it records, how many records it holds and when the latest one is from; if there are pending items, tell me how many. Do not change anything.",
   },
   pending: {
     description: "Go through the pending items one at a time; I decide what happens to each.",

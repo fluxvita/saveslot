@@ -1,4 +1,4 @@
-# saveslot · Data-layer mechanisms · 02 Integrity and records
+# SaveSlot · Data-layer mechanisms · 02 Integrity and records
 
 English · [简体中文](../../zh-CN/spec/03-data-model/02-integrity-and-records.md)
 
@@ -15,7 +15,7 @@ For a party that can write to the storage (the operator included), tamper-proof 
 | Chain | **Links event headers only**: `prev_hash` = the SHA-256 (lowercase hexadecimal) of the encoded bytes of the previous event header; the `prev_hash` of the genesis event is 64 `0` characters |
 | Content | Stored separately from the event header. The content of an event is a set of **content blocks**; each block is addressed by (event `seq`, `path`) and has its own checksum (SHA-256, computed over the bytes of the block content). The checksum is used only to detect storage damage, is deleted together with the content, and is **not a commitment to the content**: content blocks get no salt, key or on-chain commitment |
 | Deletion | **Physically erases content blocks** directly. A block is the smallest unit of deletion and is deleted as a whole; there is no partial deletion inside a block; the three granularities (field, entry, whole item) are met by cutting blocks fine enough. An erased block keeps its position, has its content and checksum cleared, and records the `seq` of the tombstone ("removed by #n"; the marker holds no content and no value computed from content). The event header stays |
-| Protection against mistakes | Only the kernel can write (K3; at the database layer only saveslot's service account has write permission); the log is append-only; reconciliation (replaying the log = the live state; in the first version a full replay comparison triggered manually by a user session); the event header chain check; the content checksums |
+| Protection against mistakes | Only the kernel can write (K3; at the database layer only SaveSlot's service account has write permission); the log is append-only; reconciliation (replaying the log = the live state; in the first version a full replay comparison triggered manually by a user session); the event header chain check; the content checksums |
 
 **Where a content block lives.** `path` is an ASCII string of segments joined by `/`; a segment can be only one of three things: a fixed word of that event type (such as `fields`, `sources`, `target`, `request_key`, `text`, `candidates`), an opaque ID (a field ID, a table ID), or a decimal index. Examples: `fields/f3/0` (the 0th contribution of this write to field 3), `sources/f3/0` (the source of that item), `candidates/1` (the 1st candidate of an item), `text` (the original text of a piece of evidence).
 **No user content and no value computed from user content appears in `path`** (fields use IDs, not names), so a position can be written into the references in metadata blocks, the position list of a tombstone, and the deletion register. The `path` vocabulary of each event type is part of the event format and only grows, never changes, with the event format version.
@@ -154,7 +154,7 @@ correction source R ──change_sources──> correction write (e.g. C5)
   | The part of the changed interval that is earlier than "now" | `retroactive` | "The value at the valid time you read has since been changed retroactively" |
   | The part of the changed interval that is not earlier than "now" | `plan_changed` | "A future plan you read has changed" |
 
-  A retroactive change may be "it changed long ago but was learned late", or "decided today, effective backwards"; saveslot cannot tell which, so the wording stays neutral: only when the agent explicitly marks `correct` is "has been corrected" said.
+  A retroactive change may be "it changed long ago but was learned late", or "decided today, effective backwards"; SaveSlot cannot tell which, so the wording stays neutral: only when the agent explicitly marks `correct` is "has been corrected" said.
   A read that passes no time is recorded as the entry instant (as that day for day granularity), so "read today's value earlier today, and today's value is changed afterwards" is hit naturally by the same criterion.
 - **The scope is the part where the value actually changed**: on a state table only the valid-time intervals where the value really changed count, and the parts covered by the same value do not (see "Time · Three kinds of table").
 - **The correcting party's own locating read is excluded**: the read used before the correction to find this row does not count as affected, because it was read in order to make the correction. `ver` corresponds to a version, not to a particular read, so precisely:
@@ -168,7 +168,7 @@ correction source R ──change_sources──> correction write (e.g. C5)
 
 ### The premises of a write
 
-**A write can declare which values already read it takes as its premise; if a premise later changes, the rows that depend on it carry `premise_changed` (premise changed), visible to any reader.** The value does not move: whether the row still holds is for the agent to judge, and saveslot only points out that the premise changed. A write that declares no premises behaves exactly as if this mechanism did not exist.
+**A write can declare which values already read it takes as its premise; if a premise later changes, the rows that depend on it carry `premise_changed` (premise changed), visible to any reader.** The value does not move: whether the row still holds is for the agent to judge, and SaveSlot only points out that the premise changed. A write that declares no premises behaves exactly as if this mechanism did not exist.
 
 Example: an agent reads the row "release date December 1", writes three tasks on that basis; the user then changes the release date to November 20. The values of the three tasks have not changed, but they stand on a value that has changed. The read record can only tell the connection that read the release date "the value you read has changed"; another agent reading the task list sees three normal tasks. A premise puts this relationship into the log and points it out on the task rows.
 
@@ -178,7 +178,7 @@ Example: an agent reads the row "release date December 1", writes three tasks on
 | `ref` field | The ID of another row, which is the **value** of this row | The referring side does not move; when the target is revoked or deleted it carries `dangling_ref`; a change in the target's field values is not flagged |
 | Derivation dependency | The tables and columns a rule refers to | Recomputed in the same transaction, the value follows automatically |
 | Read record | The version a read read | Only reminds the connection that read it (`possibly_affected`); not in the log, has a retention period |
-| **Premise** | The values of some fields of another row in saveslot at some version: the value of this row was written after looking at them | This row carries `premise_changed` for any reader; the value does not move, and waits for the agent to handle it |
+| **Premise** | The values of some fields of another row in SaveSlot at some version: the value of this row was written after looking at them | This row carries `premise_changed` for any reader; the value does not move, and waits for the agent to handle it |
 
 Deletion propagates only along evidence, **not along premises** (see "Deletion · Two principles").
 
@@ -305,7 +305,7 @@ Only declarations that are still effective for some origin item are processed, i
 **Where it is recorded**:
 
 - The **declaration** is the original argument of the caller and is recorded in the logical write head; it has only identifiers, field IDs and versions, and is a metadata block; an explicitly given valid time and a valid time taken from the dependent row are data blocks (see above).
-- The **change of a flag** is a judgement result of saveslot, recorded in `premise.changed`, produced by the write and deletion pipelines in the transaction that produces the change; `apply` does as told and does not compare values itself: removing a flag requires the value at the version seen, which is a historical version, and after physical erasure of content it cannot be compared during replay; writing it into the event means the comparison is made only online, once, at that time.
+- The **change of a flag** is a judgement result of SaveSlot, recorded in `premise.changed`, produced by the write and deletion pipelines in the transaction that produces the change; `apply` does as told and does not compare values itself: removing a flag requires the value at the version seen, which is a historical version, and after physical erasure of content it cannot be compared during replay; writing it into the event means the comparison is made only online, once, at that time.
 - `apply` maintains two (b)-class tables: `premise_decls` (each declaration with its state, reason and `since`) and `premise_edges` (for each origin item and each premise target, the currently effective declaration, plus clear entries). All the inputs are in the log, so after an export or a restore the flags are still there; they are not put in local running state.
 - **Premises take no part in any value judgement**: same value, conflict, high impact, the existence of a row, revert, and deletion replay do not read them. The pseudocode of revert does not need to know they exist.
 - For the shape of the events see `write.head` and `premise.changed` in [`../09-event-format.md`](../09-event-format.md).
@@ -335,12 +335,12 @@ Reasons: the provenance record ("which agent and which client this write came fr
 
 | Record | Can completeness be guaranteed | How it is guaranteed |
 |---|---|---|
-| change_log: every write is recorded | Yes | The only write entrance (the API); at the database layer only saveslot's service account has write permission, and raw SQL is not opened; in the same transaction as the business write; the event header chain; reconciliation of log replay against the business tables (see "Integrity and provenance": protection against mistakes, not against a party that can write to the storage) |
-| change_sources: the sources of derived writes | Yes | Rules are executed by saveslot, and the inputs are decided by saveslot |
+| change_log: every write is recorded | Yes | The only write entrance (the API); at the database layer only SaveSlot's service account has write permission, and raw SQL is not opened; in the same transaction as the business write; the event header chain; reconciliation of log replay against the business tables (see "Integrity and provenance": protection against mistakes, not against a party that can write to the storage) |
+| change_sources: the sources of derived writes | Yes | Rules are executed by SaveSlot, and the inputs are decided by SaveSlot |
 | change_sources: the sources of base writes | Partly | It can guarantee that "the evidence the writer handed in" is recorded; it cannot guarantee that no other information was used |
 
-The third row is the essential boundary: once information has been read by an agent, it may appear in anything the agent writes afterwards, and saveslot cannot see the agent's context.
-**saveslot guarantees the completeness of the provenance chain inside saveslot; for the stretch that passes through the agent it can only check and validate:**
+The third row is the essential boundary: once information has been read by an agent, it may appear in anything the agent writes afterwards, and SaveSlot cannot see the agent's context.
+**SaveSlot guarantees the completeness of the provenance chain inside SaveSlot; for the stretch that passes through the agent it can only check and validate:**
 
 | Layer | What is checked | Example | Uses a model? |
 |---|---|---|---|

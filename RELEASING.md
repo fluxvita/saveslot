@@ -1,14 +1,14 @@
 # Releasing
 
-How saveslot is versioned and published (docs/zh-CN/spec/02-architecture.md §11 «发布»). Rules only; the
+How SaveSlot is versioned and published (docs/zh-CN/spec/02-architecture.md §11 «发布»). Rules only; the
 commands are the release workflow (`.github/workflows/release.yml`) and the scripts it calls.
 
 ## What is published
 
-`npm install -g @fluxvita/saveslot` installs saveslot. That package and every package it needs at run
+`npm install -g @fluxvita/saveslot` installs SaveSlot. That package and every package it needs at run
 time are published to npm under the `@fluxvita` scope: 12 packages, one [Changesets](https://github.com/changesets/changesets)
 fixed group (`.changeset/config.json`), always at the same version. Besides them, a package that is
-used apart from saveslot is released on a version line of its own (see "Packages on their own
+used apart from SaveSlot is released on a version line of its own (see "Packages on their own
 version line").
 
 | Package | Published | Why |
@@ -162,18 +162,18 @@ repository and a GitHub-hosted runner, so it starts with the first release from 
 
 ## Packages on their own version line
 
-A package that people use apart from saveslot, and that depends on none of the workspace's
+A package that people use apart from SaveSlot, and that depends on none of the workspace's
 packages, can be released on a version line of its own: `connector-core`, `connector-ts` and
 `skills`, each from 0.1.0. Such a package is listed in `OWN_LINES` (`scripts/smoke-install.ts`),
 is not in the fixed group, ships the root's `LICENSE` and `NOTICE`, and its README does not call it
 internal; `pnpm check` checks this (`releaseProblems`). Besides its build it ships only the folders
 of data it reads at run time that `OWN_LINE_DATA` names (the `skills/` of `skills`). Its versions
-follow its own changes, not saveslot's: before 1.0 a minor version may change its interface, a patch
+follow its own changes, not SaveSlot's: before 1.0 a minor version may change its interface, a patch
 version does not.
 
 The fixed group depends on no such package, but for one edge, listed in `OWN_LINE_DEPENDENCIES`:
 `service` depends on `skills`, which it reads at run time to give agents the official skills
-(02-architecture §11). Each line of `skills` names the tools of one saveslot (0.1.x those of 0.4,
+(02-architecture §11). Each line of `skills` names the tools of one SaveSlot (0.1.x those of 0.4,
 0.2.x those of 0.5), and `service` depends on its line by `workspace:^`, published as `^<the
 version of skills in the repository>`. So installing or upgrading saveslot takes the latest skills
 of that line, and a release of the line reaches users then, and a hosted service when it is
@@ -183,14 +183,14 @@ the repository's `skills` is a release of the line, at or above its first (not a
 takes no `0.2.0-rc.x`). The smoke publishes that `skills` to its registry before the group and
 checks that the installed service reads the skills.
 
-When saveslot renames its tools, `skills` starts a new line, and the order is:
+When SaveSlot renames its tools, `skills` starts a new line, and the order is:
 
 1. Release the first version of the new line (`0.2.0`) as a release, not a prerelease, but under the
    dist-tag `next`: run the `release-line` workflow with `next` ticked. `latest` stays on the old
-   line, so whoever installs `skills` alone for the saveslot already out still gets its tools.
+   line, so whoever installs `skills` alone for the SaveSlot already out still gets its tools.
 2. Move `OWN_LINE_DEPENDENCIES` to the new line's first version in the same pull request that moves
-   saveslot's tools, then release saveslot's rc versions: they depend on the new line.
-3. Once saveslot's release is out, point `latest` at the line: `npm dist-tag add
+   SaveSlot's tools, then release SaveSlot's rc versions: they depend on the new line.
+3. Once SaveSlot's release is out, point `latest` at the line: `npm dist-tag add
    @fluxvita/saveslot-skills@<version> latest`, and read it back with `npm dist-tag ls`.
 
 Later releases of the line go out as usual, as `latest`. A fix to the old line is released from a
@@ -230,7 +230,7 @@ package. A change is made in `shared/contract-values/` and copied with the scrip
      version, and the other packages' versions unchanged.
 - **A fix to an older minor** (`0.1.x` once `main` has moved the line to `0.2`) is released from a
   release branch of the line, `release/<line>-<x.y>` (`release/skills-0.1`), cut from the minor's
-  last tag (`skills-v0.1.2`) when it is first needed. It takes changes as saveslot's release
+  last tag (`skills-v0.1.2`) when it is first needed. It takes changes as SaveSlot's release
   branches do ("Branches"): the fix is merged into `main` first, with a changeset naming only the
   line's package, and a maintainer cherry-picks that squash commit onto the branch
   (`git cherry-pick -x`) and pushes it; no pull request targets the branch. The version commit
@@ -242,7 +242,7 @@ package. A change is made in `shared/contract-values/` and copied with the scrip
   first gets that change cherry-picked onto it, and a later fix to the workflow on `main` applies
   to the branch once it is cherry-picked there too. If npm's
   `latest` of the package is newer, the release goes out as `latest-<x.y>` (`latest-0.1`) and
-  `latest` stays where it is; otherwise as `latest`. The release workflow of saveslot
+  `latest` stays where it is; otherwise as `latest`. The release workflow of SaveSlot
   (`release.yml`) publishes nothing from such a branch: it publishes from `release/<major>.<minor>`
   only. The maintainer then reads `npm dist-tag ls @fluxvita/saveslot-<line>` back.
 - **Before a release**, the smoke runs locally the same way: `pnpm build && pnpm release:line smoke

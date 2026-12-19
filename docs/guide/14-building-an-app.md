@@ -1,8 +1,8 @@
-# 14 · Building an app on saveslot
+# 14 · Building an app on SaveSlot
 
 English · [简体中文](../zh-CN/guide/14-building-an-app.md)
 
-This chapter is for developers of an app that reads a person's saveslot and shows it to them: a dashboard, a console, a companion app on their phone. Such an app is a program that calls HTTP (chapter 11, section 2, "Programs without an agent: HTTP"), and it runs again and again while the person looks at it, so how it asks matters more than for a script that runs once. It gives five rules that keep an app cheap for the service, and a tool that counts an app's requests before it ships.
+This chapter is for developers of an app that reads a person's SaveSlot and shows it to them: a dashboard, a console, a companion app on their phone. Such an app is a program that calls HTTP (chapter 11, section 2, "Programs without an agent: HTTP"), and it runs again and again while the person looks at it, so how it asks matters more than for a script that runs once. It gives five rules that keep an app cheap for the service, and a tool that counts an app's requests before it ships.
 
 Why it matters: the requests of one account share one budget. In server mode the deployer can limit each account's requests per minute (chapter 13, section 2), and a tenant's requests in flight are bounded too; past either, a request is refused with `rate_limited`, and nothing of it is done. An app that pages through a raw table every few seconds spends that budget for every agent of the same person, and its own answers get slower as well.
 
@@ -12,7 +12,7 @@ Specification: [`../spec/04-contract.md`](../spec/04-contract.md) (the operation
 
 A view that shows a total, a count or an average per day, week or category should read the summary, not read every row and add it up in the app.
 
-- **A derived table** (chapter 9): its rule, a grouped aggregate in restricted SQL, is part of the slot's schema, and saveslot keeps it current as writes come in. One `query` of the derived table gives one row per group, however many rows the base table has. A summary the app shows every time it opens belongs here.
+- **A derived table** (chapter 9): its rule, a grouped aggregate in restricted SQL, is part of the slot's schema, and SaveSlot keeps it current as writes come in. One `query` of the derived table gives one row per group, however many rows the base table has. A summary the app shows every time it opens belongs here.
 - **One `sql` query** (chapter 6): a single `SELECT` with `GROUP BY` that the service computes, for a summary that is not worth a derived table. It returns at most `max_rows` rows a page (default 100, at most 1,000).
 
 The catalog describes the schema, which changes only when the schema does. Read it when the app starts, and again when a result's `sv` (the schema version) is not the one the app has, or after a refusal for an unknown name (section 4); not on every refresh. Ask for the tables' profiles (`include_profiles: true`, row counts and time ranges) only once at start or when the person opens a view that shows them: each profile is computed over the whole table on every call, so asking for it on every refresh is the load this chapter is about.
@@ -43,7 +43,7 @@ A request naming a table or a field the slot does not have is refused with `unkn
 - or correct the name, with `nearest` as a hint;
 - or stop asking for it: the person may not track that table, and the view shows nothing there.
 
-saveslot's own HTTP client (`packages/client`) does this by itself: it remembers such a refusal and does not send the same request again for a minute, or until it changes a schema itself, whichever comes first; a name made known another way (a draft confirmed elsewhere, a table created through another client) is seen within that minute.
+SaveSlot's own HTTP client (`packages/client`) does this by itself: it remembers such a refusal and does not send the same request again for a minute, or until it changes a schema itself, whichever comes first; a name made known another way (a draft confirmed elsewhere, a table created through another client) is seen within that minute.
 
 ## 5. Respect `Retry-After`
 
@@ -55,11 +55,11 @@ saveslot's own HTTP client (`packages/client`) does this by itself: it remembers
 
 Give up after a few tries, and give up at once when `Retry-After` is long: when to try again is then for the person to decide. A connection that broke before an answer is another case: the request may have been done. Send a write with an `Idempotency-Key`: a write already done, sent again with the same key, returns its first receipt instead of being written again (chapter 5).
 
-saveslot's own HTTP client does this by itself: it waits out a `Retry-After` of up to 30 seconds and sends the same request again, three times at most by default; a 429 without `Retry-After` it sends again after a short backoff (0.5, 1 and 2 seconds).
+SaveSlot's own HTTP client does this by itself: it waits out a `Retry-After` of up to 30 seconds and sends the same request again, three times at most by default; a 429 without `Retry-After` it sends again after a short backoff (0.5, 1 and 2 seconds).
 
 ## 6. Count an app's requests before shipping it
 
-[`scripts/count-requests.ts`](../../scripts/count-requests.ts) runs an app's flows against a local saveslot service and says, for each flow, how many requests it sent. It needs no package of the repository: copy it, or run it from a clone.
+[`scripts/count-requests.ts`](../../scripts/count-requests.ts) runs an app's flows against a local SaveSlot service and says, for each flow, how many requests it sent. It needs no package of the repository: copy it, or run it from a clone.
 
 It stands between the app and the service: it listens on a loopback port, passes each request on to the service as it is (the app's token included, written nowhere), and counts. Each flow is a command it runs with `SAVESLOT_COUNT_URL` set to its address; the app sends its requests there instead of to the service.
 

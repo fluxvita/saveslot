@@ -2,7 +2,7 @@
 
 [English](../../guide/13-self-hosting.md) · 简体中文
 
-这一章给要在自己的服务器上跑 saveslot 服务器模式的人：要准备什么、怎么起来、怎么建账户、Agent 怎么连、备份恢复要注意什么。自部署和我们的云服务是同一套代码、同一组配置项，差别见第 11 章第 1 节。
+这一章给要在自己的服务器上跑 SaveSlot 服务器模式的人：要准备什么、怎么起来、怎么建账户、Agent 怎么连、备份恢复要注意什么。自部署和我们的云服务是同一套代码、同一组配置项，差别见第 11 章第 1 节。
 
 规格：[`../spec/02-architecture.md`](../spec/02-architecture.md) §9「租户与托管」（含「自部署的前提」）；命令与配置在 [`../spec/06-cli.md`](../spec/06-cli.md) §4.1「服务器自部署的运维命令」「服务器模式的配置」。
 
@@ -10,20 +10,20 @@
 
 | 要什么 | 说明 |
 |---|---|
-| saveslot | `npm install -g @fluxvita/saveslot`，或直接拉容器镜像 `ghcr.io/fluxvita/saveslot:<版本>`（linux/amd64 与 linux/arm64，每个版本随 npm 包一起发）。镜像启动即 `saveslot server start`，监听容器里的 `0.0.0.0:8080`，不带任何密钥与口令；[`deploy/compose.yaml`](../../../deploy/compose.yaml) 是它连同 PostgreSQL 跑在一台主机上的例子（默认用最新的发布版本，要用别的版本就设 `SAVESLOT_VERSION`）。要自己构建镜像，用 [`deploy/build-image.sh`](../../../deploy/build-image.sh) |
+| SaveSlot | `npm install -g @fluxvita/saveslot`，或直接拉容器镜像 `ghcr.io/fluxvita/saveslot:<版本>`（linux/amd64 与 linux/arm64，每个版本随 npm 包一起发）。镜像启动即 `saveslot server start`，监听容器里的 `0.0.0.0:8080`，不带任何密钥与口令；[`deploy/compose.yaml`](../../../deploy/compose.yaml) 是它连同 PostgreSQL 跑在一台主机上的例子（默认用最新的发布版本，要用别的版本就设 `SAVESLOT_VERSION`）。要自己构建镜像，用 [`deploy/build-image.sh`](../../../deploy/build-image.sh) |
 | PostgreSQL 18 | 每个用户一个 database，另有一个控制面库（存账户、凭证、租户目录与删除登记）。两者可以在同一个实例上 |
 | 一个数据库角色 | 见下 |
-| 对外地址 | Agent 和命令行连进来的 HTTPS 地址，例如 `https://saveslot.example.com`。TLS 由你前面的反向代理负责，saveslot 进程本身监听明文 HTTP |
-| 能直连公网的出站连接 | 远程授权要从客户端自己的域名取回它的客户端文档（例如 ChatGPT 的），saveslot 只连公网地址。出站不能经过把域名解析成 `198.18.x.x` 这类保留地址的代理（fake-IP 模式），否则一律被拒 |
-| 一处存密钥的地方 | 句柄签名密钥是一个文件，由你保管；放在只有运行 saveslot 的用户能读的位置，或用容器的 secret 挂进去 |
+| 对外地址 | Agent 和命令行连进来的 HTTPS 地址，例如 `https://saveslot.example.com`。TLS 由你前面的反向代理负责，SaveSlot 进程本身监听明文 HTTP |
+| 能直连公网的出站连接 | 远程授权要从客户端自己的域名取回它的客户端文档（例如 ChatGPT 的），SaveSlot 只连公网地址。出站不能经过把域名解析成 `198.18.x.x` 这类保留地址的代理（fake-IP 模式），否则一律被拒 |
+| 一处存密钥的地方 | 句柄签名密钥是一个文件，由你保管；放在只有运行 SaveSlot 的用户能读的位置，或用容器的 secret 挂进去 |
 | 备份 | 控制面库与全部租户库要一起备份（第 5 节） |
 
 ### 数据库角色要哪些权限
 
-saveslot 不需要超级用户。它用的角色要：
+SaveSlot 不需要超级用户。它用的角色要：
 
 - 是控制面库的属主：`saveslot server init` 在里面建表。
-- 有 `CREATEDB`，并能连上维护库（默认是 `postgres`）：每建一个用户，saveslot 就在实例上建一个 database，这个 database 归它所有。
+- 有 `CREATEDB`，并能连上维护库（默认是 `postgres`）：每建一个用户，SaveSlot 就在实例上建一个 database，这个 database 归它所有。
 
 ```sql
 CREATE ROLE saveslot LOGIN CREATEDB PASSWORD '…';
@@ -32,18 +32,18 @@ CREATE DATABASE saveslot_control OWNER saveslot;
 
 所以有的托管 PostgreSQL（云厂商的数据库服务）用不了：只给一个库、不给 `CREATEDB` 的，第一版不支持。
 
-**Artifact 由一个专用角色隔开，前提是有这个角色。** 每个用户的 database 里还有一个存应用层数据的 schema，`saveslot_app`，Artifact 存在这里。受限 SQL 无论如何都引用不到它，这是第一道。第二道是一个专用角色：schema 归它所有，saveslot 的角色是它的成员但不继承它的权限，只在用到这些数据的事务里才取得这些权限。要有第二道，要么给 saveslot 的角色 `CREATEROLE`，让它自己建；要么事先由有权限的角色建好（PostgreSQL 16 起，要对新角色有 `ADMIN` 选项，比如建它的那个角色）：
+**Artifact 由一个专用角色隔开，前提是有这个角色。** 每个用户的 database 里还有一个存应用层数据的 schema，`saveslot_app`，Artifact 存在这里。受限 SQL 无论如何都引用不到它，这是第一道。第二道是一个专用角色：schema 归它所有，SaveSlot 的角色是它的成员但不继承它的权限，只在用到这些数据的事务里才取得这些权限。要有第二道，要么给 SaveSlot 的角色 `CREATEROLE`，让它自己建；要么事先由有权限的角色建好（PostgreSQL 16 起，要对新角色有 `ADMIN` 选项，比如建它的那个角色）：
 
 ```sql
 CREATE ROLE saveslot_app NOLOGIN;
 GRANT saveslot_app TO saveslot WITH INHERIT FALSE, SET TRUE;
 ```
 
-角色名是 `SAVESLOT_APP_ROLE`，默认 `saveslot_app`。角色属于整个服务器，所以同一服务器上的两个部署各取一个名字。两样都没有时，saveslot 只靠第一道运行。每个用户的 database 用哪一种，在建它的 schema 时决定、每次打开时再判一次，服务日志会记下（`app_storage_layer`）：只有第一道的 database，在有了这个角色之后的一次打开时挪到第二道，日志会记下；那一次挪不成（别的进程的读持着某张表超过两秒），下一次打开再试，在此之前照常以第一道工作。
+角色名是 `SAVESLOT_APP_ROLE`，默认 `saveslot_app`。角色属于整个服务器，所以同一服务器上的两个部署各取一个名字。两样都没有时，SaveSlot 只靠第一道运行。每个用户的 database 用哪一种，在建它的 schema 时决定、每次打开时再判一次，服务日志会记下（`app_storage_layer`）：只有第一道的 database，在有了这个角色之后的一次打开时挪到第二道，日志会记下；那一次挪不成（别的进程的读持着某张表超过两秒），下一次打开再试，在此之前照常以第一道工作。
 
-第二道只在 saveslot 的角色自己碰不到这个 schema 时才成立。属于 `pg_read_all_data` 或 `pg_write_all_data` 的角色、超级用户、经会继承的授权成为这个角色成员的角色，都只有第一道，日志会说明原因。用这个角色建过或挪过 database 之后，请保留角色和授权：删了角色、撤了授权或改了 `SAVESLOT_APP_ROLE`，这些 database 的其他功能照常，但其中的 Artifact 会答 `unavailable`，直到角色恢复，日志会记下（`app_storage_unavailable`）。这样的 database 的备份要用能读这个 schema 的角色（第 5 节）。
+第二道只在 SaveSlot 的角色自己碰不到这个 schema 时才成立。属于 `pg_read_all_data` 或 `pg_write_all_data` 的角色、超级用户、经会继承的授权成为这个角色成员的角色，都只有第一道，日志会说明原因。用这个角色建过或挪过 database 之后，请保留角色和授权：删了角色、撤了授权或改了 `SAVESLOT_APP_ROLE`，这些 database 的其他功能照常，但其中的 Artifact 会答 `unavailable`，直到角色恢复，日志会记下（`app_storage_unavailable`）。这样的 database 的备份要用能读这个 schema 的角色（第 5 节）。
 
-**删除之后的明文残留，还要四项授权。** 隐私删除到期后，saveslot 要让数据库的文件里（包括预写日志）也搜不到被删的明文。最快的做法是原地清理，它要这个角色多几项授权，实例还要关掉预写日志段的复用：
+**删除之后的明文残留，还要四项授权。** 隐私删除到期后，SaveSlot 要让数据库的文件里（包括预写日志）也搜不到被删的明文。最快的做法是原地清理，它要这个角色多几项授权，实例还要关掉预写日志段的复用：
 
 ```sql
 GRANT pg_maintain TO saveslot;
@@ -56,7 +56,7 @@ ALTER SYSTEM SET wal_recycle = off;
 SELECT pg_reload_conf();
 ```
 
-缺任何一项，saveslot 就不做原地清理：被删的原文会留在库的文件和实例的预写日志里，直到你补齐授权之后的下一次清理。服务日志会记一条 `residue_cleanup_not_done`，写明缺的是哪一项，不会报成清理成功。每一项对用户的库所在的实例给一次即可。`saveslot server start` 在维护库上把它们核一次，缺了就记一条 `residue_cleanup_unavailable`，写明缺哪几项，照常启动。托管的 PostgreSQL（云厂商的数据库服务）多半给不了这些授权，那就清不了残留；在同一个实例里重建这个用户的库（[决定稿](../process/decisions/residue-cleanup-managed-postgres.md)）是另一种做法，saveslot 尚未提供。这几步作用于整个实例：切换日志段、检查点会影响同一实例上的别的数据库。
+缺任何一项，SaveSlot 就不做原地清理：被删的原文会留在库的文件和实例的预写日志里，直到你补齐授权之后的下一次清理。服务日志会记一条 `residue_cleanup_not_done`，写明缺的是哪一项，不会报成清理成功。每一项对用户的库所在的实例给一次即可。`saveslot server start` 在维护库上把它们核一次，缺了就记一条 `residue_cleanup_unavailable`，写明缺哪几项，照常启动。托管的 PostgreSQL（云厂商的数据库服务）多半给不了这些授权，那就清不了残留；在同一个实例里重建这个用户的库（[决定稿](../process/decisions/residue-cleanup-managed-postgres.md)）是另一种做法，SaveSlot 尚未提供。这几步作用于整个实例：切换日志段、检查点会影响同一实例上的别的数据库。
 
 **原地清理要等还看得到被删行的都放手。** 每次重写之前，它要等到还看得到被删行的东西都不在了：别的会话的快照或事务、两阶段事务、复制槽。它读 `pg_stat_activity`、`pg_prepared_xacts`、`pg_replication_slots` 三个系统视图，它们默认对所有角色开放，不用另外授权（不需要 `pg_read_all_stats`）；不要收回它们的 `SELECT`，否则清理一直做不完。每次最多等一分钟，等不到就算这次没成、稍后再试，`saveslot doctor` 与 `saveslot status` 有一行提醒。下面几种情况会让它一直等不到：
 
@@ -75,7 +75,7 @@ SELECT pg_reload_conf();
 | `SAVESLOT_CONTROL_DATABASE_URL` | 控制面库 | `postgres://saveslot@db:5432/saveslot_control` |
 | `SAVESLOT_CELL_DATABASE_URL` | 租户库所在的实例；库名写维护库 | `postgres://saveslot@db:5432/postgres` |
 | `SAVESLOT_PUBLIC_URL` | 对外地址：`https://`，不带路径、不带末尾的 `/`（只在本机试跑、主机是回环地址时可以写 `http://`） | `https://saveslot.example.com` |
-| `SAVESLOT_HANDLE_KEY_FILE` | 句柄签名密钥的文件：`server init` 生成它，之后 saveslot 只读不写 | `/run/secrets/saveslot-handle-key` |
+| `SAVESLOT_HANDLE_KEY_FILE` | 句柄签名密钥的文件：`server init` 生成它，之后 SaveSlot 只读不写 | `/run/secrets/saveslot-handle-key` |
 | `SAVESLOT_LISTEN` | 监听地址，缺省 `127.0.0.1:8080` | `0.0.0.0:8080`（容器里） |
 | `SAVESLOT_TRUSTED_PROXIES` | 你的反向代理的地址或网段，逗号分隔 | `127.0.0.1`；`10.0.8.0/24` |
 | `SAVESLOT_ALLOWED_ORIGINS` | 可以在浏览器里直接调用 HTTP 接口的网页来源，逗号分隔；缺省为空，不允许任何网页跨源调用（`/mcp` 始终不允许） | `https://console.example.com` |
@@ -87,54 +87,54 @@ SELECT pg_reload_conf();
 | `SAVESLOT_HSTS` | 可选：让浏览器之后只用 https 访问你的域名。写 `max-age=<秒>`，要的话加 `includeSubDomains`。设了以后每个应答都带 `Strict-Transport-Security`，没设就不发；只在整个域名都走 https 时才设（规格 06 §4.1） | `max-age=31536000; includeSubDomains` |
 | `SAVESLOT_KNOWN_APPS` | 可选：一个 JSON 文件，按名称、图标和主机列出应用。请求来自名单上某个应用的主机时，授权页显示名单上的名称和图标，不用应用自报的名称；每项还可以写运营这个应用的公司全称和按语言写的告知（拿到哪些数据、做什么用、怎么撤回，可带一个 `https` 隐私政策链接），一并显示在授权页上（格式见规格 06 §4.1） | `/etc/saveslot/known-apps.json` |
 
-**saveslot 缺省只听本机的回环地址。** 它只说明文 HTTP：要是缺省就听全部网卡，照着文档起一个没加防火墙的实例，网络上的人就能在明文里截到令牌。反向代理和 saveslot 在同一台机器上时，回环地址正好够用。在容器里跑时，反向代理在容器外面，要把 `SAVESLOT_LISTEN` 显式写成 `0.0.0.0:8080`，再只把这个端口交给反向代理（例如只映射到宿主机的 `127.0.0.1`）。
+**SaveSlot 缺省只听本机的回环地址。** 它只说明文 HTTP：要是缺省就听全部网卡，照着文档起一个没加防火墙的实例，网络上的人就能在明文里截到令牌。反向代理和 SaveSlot 在同一台机器上时，回环地址正好够用。在容器里跑时，反向代理在容器外面，要把 `SAVESLOT_LISTEN` 显式写成 `0.0.0.0:8080`，再只把这个端口交给反向代理（例如只映射到宿主机的 `127.0.0.1`）。
 
 **生产部署不要在 `SAVESLOT_ALLOWED_ORIGINS` 里写 `http://localhost` 这类来源。** 写了，本机上任何一个开发中的网页都能跨源调用接口（虽然仍要令牌）。
 
-**打开网页查看界面。** 这需要带着查看界面文件的 saveslot 版本；不带的版本在 `SAVESLOT_WEB=on` 时拒绝启动（退出码 5，并说明原因）。网页查看界面由同一组进程提供，但在单独的主机名上：`SAVESLOT_WEB=on` 时，按请求里写的 `Host` 区分，`SAVESLOT_PUBLIC_URL` 的主机名是服务，`SAVESLOT_WEB_ORIGIN` 的主机名是查看界面，两个都不是的请求答 421（`/health` 与 `/ready` 不看主机名）。打开它要做这几件事：
+**打开网页查看界面。** 这需要带着查看界面文件的 SaveSlot 版本；不带的版本在 `SAVESLOT_WEB=on` 时拒绝启动（退出码 5，并说明原因）。网页查看界面由同一组进程提供，但在单独的主机名上：`SAVESLOT_WEB=on` 时，按请求里写的 `Host` 区分，`SAVESLOT_PUBLIC_URL` 的主机名是服务，`SAVESLOT_WEB_ORIGIN` 的主机名是查看界面，两个都不是的请求答 421（`/health` 与 `/ready` 不看主机名）。打开它要做这几件事：
 
 - 给查看界面一个单独的主机名，比如 `saveslot.example.com` 旁边的 `view.saveslot.example.com`，DNS 记录指向与服务相同的负载均衡或反向代理。
 - 证书覆盖这个主机名：单独一张，或者名字里包含它的那张。
-- 两个主机名都转到同一组 saveslot 进程，并把浏览器发来的 `Host` 原样转过去。saveslot 只读 `Host` 头，不读 `X-Forwarded-Host`，所以把 `Host` 改写成内部名字的代理，会让每个请求都落到 421。
+- 两个主机名都转到同一组 SaveSlot 进程，并把浏览器发来的 `Host` 原样转过去。SaveSlot 只读 `Host` 头，不读 `X-Forwarded-Host`，所以把 `Host` 改写成内部名字的代理，会让每个请求都落到 421。
 - 每个进程都设 `SAVESLOT_WEB=on` 与 `SAVESLOT_WEB_ORIGIN`，带着它们跑一次 `server init`（建查看界面的表），再重启所有进程：这两项都是各进程必须相同的设置。
 
 关着时以上都不适用：不看 `Host`，也没有 `/web/…`。
 
-**反向代理要配上 `SAVESLOT_TRUSTED_PROXIES`。** saveslot 只看得到反向代理连过来，请求真正从哪来，要靠代理写进 `X-Forwarded-For` 的地址；只有连接来自这里列出的代理时，saveslot 才信这个头。不配的话，所有人的请求在 saveslot 看来都来自代理这一个地址：一个人输错几次口令，按来源计数的登录失败限制就会挡住所有人。
+**反向代理要配上 `SAVESLOT_TRUSTED_PROXIES`。** SaveSlot 只看得到反向代理连过来，请求真正从哪来，要靠代理写进 `X-Forwarded-For` 的地址；只有连接来自这里列出的代理时，SaveSlot 才信这个头。不配的话，所有人的请求在 SaveSlot 看来都来自代理这一个地址：一个人输错几次口令，按来源计数的登录失败限制就会挡住所有人。
 
-代理的地址会在一个子网里变，或者前面还有一层 CDN 时，名单里写网段：负载均衡器所在的子网，加上 CDN 公布的出口网段。**名单里只能是你自己的代理。** 落在名单里的任何地址都能直接连到 saveslot、自己写 `X-Forwarded-For`，冒充任何来源；所以这些子网里不能有别的能连到 saveslot 的东西。`0.0.0.0/0` 这类盖住全部地址的写法 saveslot 不收。
+代理的地址会在一个子网里变，或者前面还有一层 CDN 时，名单里写网段：负载均衡器所在的子网，加上 CDN 公布的出口网段。**名单里只能是你自己的代理。** 落在名单里的任何地址都能直接连到 SaveSlot、自己写 `X-Forwarded-For`，冒充任何来源；所以这些子网里不能有别的能连到 SaveSlot 的东西。`0.0.0.0/0` 这类盖住全部地址的写法 SaveSlot 不收。
 
-**要按请求 ID 对日志，就让代理改写 `X-Request-Id`。** 连接来自名单里的代理、请求带着合规的 `X-Request-Id` 时，saveslot 就用它作这次请求的 ID，写进日志、带回应答；它分不出这个值是代理写的还是客户端写的。CDN 和反向代理常会把客户端带来的 `X-Request-Id` 原样转发，这时 saveslot 收下的、写进日志的，就是客户端填的值。所以要拿它对日志，就在代理链上加一层覆盖或去掉它：例如用 CDN 的请求头改写规则，把它设成 CDN 自己的请求编号；或者在你自己的反向代理上给每个请求写一个新的，或去掉它、由 saveslot 生成（[规格 02 §9「服务日志」](../spec/02-architecture.md)）。
+**要按请求 ID 对日志，就让代理改写 `X-Request-Id`。** 连接来自名单里的代理、请求带着合规的 `X-Request-Id` 时，SaveSlot 就用它作这次请求的 ID，写进日志、带回应答；它分不出这个值是代理写的还是客户端写的。CDN 和反向代理常会把客户端带来的 `X-Request-Id` 原样转发，这时 SaveSlot 收下的、写进日志的，就是客户端填的值。所以要拿它对日志，就在代理链上加一层覆盖或去掉它：例如用 CDN 的请求头改写规则，把它设成 CDN 自己的请求编号；或者在你自己的反向代理上给每个请求写一个新的，或去掉它、由 SaveSlot 生成（[规格 02 §9「服务日志」](../spec/02-architecture.md)）。
 
 **名单要随 CDN 公布的出口网段更新。** CDN 的出口网段会变；名单没跟上时，从新出口来的请求不再被跳过，来源会算成那个出口的地址。这是往安全的方向错（来源不会因此被伪造），但同一个出口后面的用户会共用一份按来源计的额度：登录失败的次数、设备码页的尝试次数都算在一起。
 
-**动态客户端注册默认开。** 只在自己域名下放不了说明的宿主（Cursor 这类）靠它接入：宿主先调 `/oauth/register` 自动登记，再走授权。登记不写数据库，按来源限流；授权页把"授权后回到哪里"当作身份，权限默认勾上应用请求的那些。只在自己团队里用、宿主都支持客户端 ID 元数据文档的，可以设 `SAVESLOT_OAUTH_DCR=off` 关掉；关掉后已经授权的连接照常可用。登记出的客户端 ID 由句柄签名密钥派生的密钥签名，不按时间过期：签它的那把密钥还在文件里就一直认。有的宿主（例如 ChatGPT）每个连接只登记一次、之后一直用这个客户端 ID，不会自己重新登记。**从文件里去掉一把旧密钥是唯一让客户端 ID 失效的动作**：它签出的客户端 ID，没授权过或授权都已结束（被吊销、刷新令牌过期）的从此不认，这些宿主要在应用里删掉 saveslot 再加一次；授权还在用的不受影响。
+**动态客户端注册默认开。** 只在自己域名下放不了说明的宿主（Cursor 这类）靠它接入：宿主先调 `/oauth/register` 自动登记，再走授权。登记不写数据库，按来源限流；授权页把"授权后回到哪里"当作身份，权限默认勾上应用请求的那些。只在自己团队里用、宿主都支持客户端 ID 元数据文档的，可以设 `SAVESLOT_OAUTH_DCR=off` 关掉；关掉后已经授权的连接照常可用。登记出的客户端 ID 由句柄签名密钥派生的密钥签名，不按时间过期：签它的那把密钥还在文件里就一直认。有的宿主（例如 ChatGPT）每个连接只登记一次、之后一直用这个客户端 ID，不会自己重新登记。**从文件里去掉一把旧密钥是唯一让客户端 ID 失效的动作**：它签出的客户端 ID，没授权过或授权都已结束（被吊销、刷新令牌过期）的从此不认，这些宿主要在应用里删掉 SaveSlot 再加一次；授权还在用的不受影响。
 
 限流在自部署上默认关。要按用户限流，设 `SAVESLOT_RATE_LIMIT`（每个用户每分钟的请求数），可另设 `SAVESLOT_RATE_BURST`（一次最多连着发多少个请求，缺省等于前者）。
 
 **对外开放时，在反向代理上给 `/oauth/` 下的端点和登录页加按来源的限流。** `SAVESLOT_RATE_LIMIT` 按租户计，只管得到带令牌的请求；这些地址不用令牌就能访问，它管不到。
 
-自部署用内置的本地账户登录，`SAVESLOT_IDENTITY_ISSUER`、`SAVESLOT_IDENTITY_LOGIN_URL`、`SAVESLOT_IDENTITY_KEYS_FILE` 这三个变量不用设：它们是我们的云服务接自己的账户系统用的（外部登录）。三个要么全设、要么全不设；只设了一部分，saveslot 拒绝启动，不会悄悄回到本地账户。
+自部署用内置的本地账户登录，`SAVESLOT_IDENTITY_ISSUER`、`SAVESLOT_IDENTITY_LOGIN_URL`、`SAVESLOT_IDENTITY_KEYS_FILE` 这三个变量不用设：它们是我们的云服务接自己的账户系统用的（外部登录）。三个要么全设、要么全不设；只设了一部分，SaveSlot 拒绝启动，不会悄悄回到本地账户。
 
 连接串里的口令最好经 PostgreSQL 的口令文件（`.pgpass`）或容器的 secret 提供，不写进变量本身。
 
-**句柄签名密钥**由 `server init` 写到 `SAVESLOT_HANDLE_KEY_FILE` 指的位置（那个目录要已经存在），之后 saveslot 只读它，所以可以按只读挂载。本地账户登录页上的表单也用它派生出的密钥签名，所以一个进程发出的登录表单交给另一个进程也收得下。saveslot 不会自己轮换它。最简单的换法是一次换掉整个文件再重启，代价是换之前发出去的翻页句柄、删除确认、还没提交的登录表单都失效，调用方重新取一次即可。
+**句柄签名密钥**由 `server init` 写到 `SAVESLOT_HANDLE_KEY_FILE` 指的位置（那个目录要已经存在），之后 SaveSlot 只读它，所以可以按只读挂载。本地账户登录页上的表单也用它派生出的密钥签名，所以一个进程发出的登录表单交给另一个进程也收得下。SaveSlot 不会自己轮换它。最简单的换法是一次换掉整个文件再重启，代价是换之前发出去的翻页句柄、删除确认、还没提交的登录表单都失效，调用方重新取一次即可。
 
 不想让已经发出去的东西失效，就分两步换。文件里有哪几把密钥，是各进程必须一致的设置之一（见下面「各进程必须一致的设置」），所以每一步都要停下所有进程再启动：
 1. 往文件里加一把新密钥，把 `current` 指向它，旧的留着。之后签发用新的，第一步之前签发的照样验得过。
 2. 等一小时（翻页句柄的有效期，登录表单只有 30 分钟），去掉旧的。去掉之前想一下动态注册的宿主：旧密钥签出、授权已经结束的客户端 ID 会随之失效（见上面「动态客户端注册默认开」一段），不急着去掉就一直留着，留着不影响新签发。
 
-**各进程必须一致的设置。** 这几项各进程必须相同：`SAVESLOT_TRUSTED_PROXIES`、`SAVESLOT_PUBLIC_URL`、`SAVESLOT_ALLOWED_ORIGINS`、`SAVESLOT_WEB` 与 `SAVESLOT_WEB_ORIGIN`、`SAVESLOT_ARTIFACT_URL`、`SAVESLOT_WEB_HELP_URL`、登录方式（外部登录的签发方、登录地址与公钥）、句柄签名密钥文件里有哪几把密钥、租户库在哪台 PostgreSQL 上。saveslot 把它们的哈希记在控制面库里，启动时比对。租户库的那台服务器按它的系统标识认；从生产集群克隆出来的集群（物理备库、`pg_basebackup` 的副本）标识与生产的相同，所以指纹分不出一个指向克隆的进程和指向生产的进程，测试环境别用生产的克隆接生产的控制面库。改了其中一项，要停下所有进程，再起：第一个起来的进程独占着「服务器在运行」的锁，会记下新的，并在服务日志里写一条 `config_fingerprint_changed`，只带改了的项名；之后起来的进程与它比对。还有别的进程在跑时，带着不同设置启动的进程会拒绝启动（退出码 5），报错写明哪几项不同。
+**各进程必须一致的设置。** 这几项各进程必须相同：`SAVESLOT_TRUSTED_PROXIES`、`SAVESLOT_PUBLIC_URL`、`SAVESLOT_ALLOWED_ORIGINS`、`SAVESLOT_WEB` 与 `SAVESLOT_WEB_ORIGIN`、`SAVESLOT_ARTIFACT_URL`、`SAVESLOT_WEB_HELP_URL`、登录方式（外部登录的签发方、登录地址与公钥）、句柄签名密钥文件里有哪几把密钥、租户库在哪台 PostgreSQL 上。SaveSlot 把它们的哈希记在控制面库里，启动时比对。租户库的那台服务器按它的系统标识认；从生产集群克隆出来的集群（物理备库、`pg_basebackup` 的副本）标识与生产的相同，所以指纹分不出一个指向克隆的进程和指向生产的进程，测试环境别用生产的克隆接生产的控制面库。改了其中一项，要停下所有进程，再起：第一个起来的进程独占着「服务器在运行」的锁，会记下新的，并在服务日志里写一条 `config_fingerprint_changed`，只带改了的项名；之后起来的进程与它比对。还有别的进程在跑时，带着不同设置启动的进程会拒绝启动（退出码 5），报错写明哪几项不同。
 
 **升级到改了控制面库格式的版本时，要停下所有进程。** 控制面库的格式不随滚动更新改：先停服务、给控制面库做一份快照，再用新版本 `server start`（或 `server init`），它会先把控制面库升上来：`server start` 的服务日志里逐步记 `control_upgrading`、`control_upgrade_step`、`control_upgraded`，每条带 `tables`，说明升的是哪一组表（控制面、远程授权、本地账户、外部登录各有自己的格式）；`server init` 在终端每组报一行升到了哪个格式，下面每一步一行，带着这一步计下的数。一组升到一半失败（日志里有 `control_upgrade_failed`）时，新版本下次启动会接着升；旧版本见到已经升过的那组会拒绝启动，所以要么修好原因再启动新版本，要么恢复那份快照。库大时升级要一段时间：升级期间 `/ready` 一直回 503，启动探针、存活探针的时限要盖住升级时间，不然正在升级的进程会被杀掉、这一步整步回滚，重启后又从头做；也可以先用 `server init` 把库升完，再起服务。别的进程等锁 30 秒就退出、由进程管理器再拉起，安排停机时留够时间。
 
-挂载时注意权限：saveslot 拒绝对"其他人"开放的密钥文件。Kubernetes 的 secret 卷默认是 0644，会被拒绝，要把 `defaultMode` 设成 0440（容器里的用户读不到时再配 `fsGroup`）；Docker 的 secret 照宿主机上那个文件的权限，在宿主机上把它设成 0600 或 0640。
+挂载时注意权限：SaveSlot 拒绝对"其他人"开放的密钥文件。Kubernetes 的 secret 卷默认是 0644，会被拒绝，要把 `defaultMode` 设成 0440（容器里的用户读不到时再配 `fsGroup`）；Docker 的 secret 照宿主机上那个文件的权限，在宿主机上把它设成 0600 或 0640。
 
 **健康检查指向 `/ready`。** 负载均衡器的健康检查、容器的就绪探针都问 `GET /ready`（不需要令牌）：进程就绪时回 200，启动中、停止中、失败时回 503。镜像自带的健康检查已经指向它。`/health` 在任何状态下都回 200，只在响应体里报状态，不适合给负载均衡器用。
 
-**停止要给够时间。** saveslot 收到终止信号之后先照常服务 `SAVESLOT_SHUTDOWN_DRAIN` 秒（缺省 10），让负载均衡器把它摘掉；再等进行中的请求做完，至多 `SAVESLOT_SHUTDOWN_TIMEOUT` 秒（缺省 30）；最后至多 10 秒关掉租户、放锁。容器的终止宽限期不要短于这三段之和：Kubernetes 默认的 `terminationGracePeriodSeconds` 是 30 秒，按缺省值要设到 50 秒以上；`docker stop` 默认只等 10 秒，用 compose 的 `stop_grace_period` 加长（[`deploy/compose.yaml`](../../../deploy/compose.yaml) 里已写）。宽限期一到，进程被强行结束，还没落盘的读取记录随之丢失。
+**停止要给够时间。** SaveSlot 收到终止信号之后先照常服务 `SAVESLOT_SHUTDOWN_DRAIN` 秒（缺省 10），让负载均衡器把它摘掉；再等进行中的请求做完，至多 `SAVESLOT_SHUTDOWN_TIMEOUT` 秒（缺省 30）；最后至多 10 秒关掉租户、放锁。容器的终止宽限期不要短于这三段之和：Kubernetes 默认的 `terminationGracePeriodSeconds` 是 30 秒，按缺省值要设到 50 秒以上；`docker stop` 默认只等 10 秒，用 compose 的 `stop_grace_period` 加长（[`deploy/compose.yaml`](../../../deploy/compose.yaml) 里已写）。宽限期一到，进程被强行结束，还没落盘的读取记录随之丢失。
 
-**控制面库短暂断开时，服务器自己接回去。** 托管 PostgreSQL 做主备切换或重启时，控制面库的连接会断几秒。saveslot 这时不退出：先切断自己打开着的租户连接、停止接新请求（`/ready` 回 503，`/health` 报 `starting`、原因 `control_database_lost`，请求回可重试的 503），正在写的请求回可重试的错误，客户端重试即可；同时重连，至多 30 秒。连上并确认这期间没有别的会话独占过控制面库（例如有人跑了 `server restore`），就接着服务，日志里有一条 `control_database_reconnected`。30 秒内没接回去，或这期间有人独占过，它照旧以退出码 7 退出（日志 `control_database_given_up` 带着原因），这时进程管理器要立即把它拉起来。
+**控制面库短暂断开时，服务器自己接回去。** 托管 PostgreSQL 做主备切换或重启时，控制面库的连接会断几秒。SaveSlot 这时不退出：先切断自己打开着的租户连接、停止接新请求（`/ready` 回 503，`/health` 报 `starting`、原因 `control_database_lost`，请求回可重试的 503），正在写的请求回可重试的错误，客户端重试即可；同时重连，至多 30 秒。连上并确认这期间没有别的会话独占过控制面库（例如有人跑了 `server restore`），就接着服务，日志里有一条 `control_database_reconnected`。30 秒内没接回去，或这期间有人独占过，它照旧以退出码 7 退出（日志 `control_database_given_up` 带着原因），这时进程管理器要立即把它拉起来。
 
 **可以跑多个进程，滚动更新。** 一个控制面库上可以同时跑多个服务进程，前面放一个负载均衡器，任何进程都能处理任何用户的请求。更新时可以滚动：起一个新版本的进程，等它 `/ready` 回 200，再停一个旧的（停机的三步让负载均衡器先把它摘掉），一个一个换。新进程起来时，如果有别的进程正在独占「服务器在运行」的锁（`server restore`、控制面库的升级，或另一个正在启动的进程），它至多等 30 秒，等不到以退出码 7 退出、由进程管理器再拉起。
 
@@ -159,7 +159,7 @@ $ saveslot server init --user alice
 
 建控制面库的表、生成句柄签名密钥、建第一个账户和它的数据。口令从终端读（不回显，输两遍）；没有终端时用 `--password-file <路径>`，取文件的第一行，文件要是普通文件、其他人没有任何权限（例如 `chmod 600`）。命令行参数里不接受口令：参数会进 shell 历史与进程列表。重复执行是安全的：已经做过的步骤不再做。
 
-账户由你用命令管理，saveslot 不开放注册：
+账户由你用命令管理，SaveSlot 不开放注册：
 
 | 做什么 | 命令 |
 |---|---|
@@ -176,13 +176,13 @@ $ saveslot server init --user alice
 ## 5. 备份与恢复
 
 - **要一起备份的**：控制面库，以及全部租户库。控制面库里有删除登记、连接状态与高水位：恢复一份旧的租户库时，恢复流程要按它们把备份之后的吊销与范围变化补回来、把备份之后删掉的内容再删一遍（第 11 章第 6 节「恢复之后为什么要走恢复流程」）。这一版还有一种做不到：在恢复出的库上补确认、补撤回或补执行一项删除，落在这一版会拒绝的情形里（例如备份之后处理掉的一项事项在备份里还开着，删除会碰到它）。这时 `server restore` 拒绝恢复这个租户，什么都不改（退出码 5），可以换一份更新的备份。其余情形照登记补确认删除（和任何已确认的删除一样，读不到了）、补撤回，或把登记里已经执行、恢复出的库里还没执行的删除当场执行掉（备份早于到期执行时）；`server restore` 的输出列出这次补了哪些删除。
-- **恢复一个租户**：先停服务器；只把这个租户的库从备份放回，**控制面库不放回**。这个库要有 saveslot 建库时的编码与 locale（UTF8，builtin 的 `C.UTF-8`，排序与字符类别都是 `C`）：用 `pg_restore --create` 照备份里的样子建它，或先建好再恢复进去，用 `CREATE DATABASE "<库名>" TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8' LOCALE 'C' OWNER saveslot;` 或 `createdb -T template0 -E UTF8 --locale-provider=builtin --builtin-locale=C.UTF-8 --lc-collate=C --lc-ctype=C -O saveslot <库名>`；否则下一条命令会拒绝并说明原因。然后运行 `saveslot server restore --tenant <租户>`（用本地账户的，也可以写 `--user <账户名>`，不用先查租户 ID）；再启动服务器。服务器在运行时这条命令什么都不做。没走这条命令就换了库的，按设计 saveslot 打开它时会发现，拒绝对外服务并提示运行这条命令。这一版能发现的是日志末尾低于高水位，以及删除登记里有日志不可能到达的删除；高水位在关闭租户时推进，吊销连接或改连接的范围一提交也随即推进；发现时对这个租户的请求答 `internal`，回复里不提这条命令。
-- **转储与恢复第二道的租户库**：它的 `saveslot_app` schema 归应用层角色，saveslot 自己的角色读不了。用 saveslot 的角色做转储会在这里失败（`permission denied for schema saveslot_app`）；含有它的转储用 saveslot 的角色恢复，会在这个 schema 的第一张表失败，而 `pg_restore` 默认继续往下做，恢复出的库就没有 Artifact 的表。请用既能读写 saveslot 的表、也能读写这个 schema 的角色转储与恢复：服务器的超级用户，或同时是 saveslot 的角色与应用层角色的成员、并继承它们权限的角色。恢复到的服务器上先建好应用层角色、给 saveslot 的角色授予它的成员关系（第 1 节），用 `pg_restore --exit-on-error` 恢复，恢复后核对 `saveslot_app` 里有它的表。**给租户还是第一道的部署加上这个角色之前，先照这样改好备份**：已有的租户会在下一次打开时挪到第二道，原来用 saveslot 的角色做的备份从那时起对它就不再能用。
+- **恢复一个租户**：先停服务器；只把这个租户的库从备份放回，**控制面库不放回**。这个库要有 SaveSlot 建库时的编码与 locale（UTF8，builtin 的 `C.UTF-8`，排序与字符类别都是 `C`）：用 `pg_restore --create` 照备份里的样子建它，或先建好再恢复进去，用 `CREATE DATABASE "<库名>" TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8' LOCALE 'C' OWNER saveslot;` 或 `createdb -T template0 -E UTF8 --locale-provider=builtin --builtin-locale=C.UTF-8 --lc-collate=C --lc-ctype=C -O saveslot <库名>`；否则下一条命令会拒绝并说明原因。然后运行 `saveslot server restore --tenant <租户>`（用本地账户的，也可以写 `--user <账户名>`，不用先查租户 ID）；再启动服务器。服务器在运行时这条命令什么都不做。没走这条命令就换了库的，按设计 SaveSlot 打开它时会发现，拒绝对外服务并提示运行这条命令。这一版能发现的是日志末尾低于高水位，以及删除登记里有日志不可能到达的删除；高水位在关闭租户时推进，吊销连接或改连接的范围一提交也随即推进；发现时对这个租户的请求答 `internal`，回复里不提这条命令。
+- **转储与恢复第二道的租户库**：它的 `saveslot_app` schema 归应用层角色，SaveSlot 自己的角色读不了。用 SaveSlot 的角色做转储会在这里失败（`permission denied for schema saveslot_app`）；含有它的转储用 SaveSlot 的角色恢复，会在这个 schema 的第一张表失败，而 `pg_restore` 默认继续往下做，恢复出的库就没有 Artifact 的表。请用既能读写 SaveSlot 的表、也能读写这个 schema 的角色转储与恢复：服务器的超级用户，或同时是 SaveSlot 的角色与应用层角色的成员、并继承它们权限的角色。恢复到的服务器上先建好应用层角色、给 SaveSlot 的角色授予它的成员关系（第 1 节），用 `pg_restore --exit-on-error` 恢复，恢复后核对 `saveslot_app` 里有它的表。**给租户还是第一道的部署加上这个角色之前，先照这样改好备份**：已有的租户会在下一次打开时挪到第二道，原来用 SaveSlot 的角色做的备份从那时起对它就不再能用。
 - **控制面库也丢了**：只能连它一起从备份放回，这是灾难恢复：备份之后的删除登记、连接状态（吊销与范围变化）、账户与凭证的变化都随之丢失，恢复流程补不回来。所以控制面库要比租户库备份得更勤、存得更稳。
 
 ## 6. 看用量：调用记录
 
-想知道哪个租户今天用了多少次、是哪个客户端、写入有多少真的生效，打开调用记录：配置里加 `SAVESLOT_CALL_RECORDS=on`（默认关）。之后每次调用结束，服务器在标准输出上多写一行 JSON，带 `"record": "call"`；原来按请求的那一行照旧，没有这个字段，两种行靠它分开。saveslot 不把它发到任何地方，用你已有的日志收集（systemd 的日志、容器的日志驱动）取走就行。字段见 [规格 02 §9「调用记录」](../spec/02-architecture.md)。
+想知道哪个租户今天用了多少次、是哪个客户端、写入有多少真的生效，打开调用记录：配置里加 `SAVESLOT_CALL_RECORDS=on`（默认关）。之后每次调用结束，服务器在标准输出上多写一行 JSON，带 `"record": "call"`；原来按请求的那一行照旧，没有这个字段，两种行靠它分开。SaveSlot 不把它发到任何地方，用你已有的日志收集（systemd 的日志、容器的日志驱动）取走就行。字段见 [规格 02 §9「调用记录」](../spec/02-architecture.md)。
 
 - **一次调用一条**：`/v1` 上一个请求一条，`/mcp` 上一次工具调用一条。没通过认证的请求不出。`/v1` 上通过了认证、路径是一条已有路由的应答都带 `Saveslot-Call` 头（没通过认证的 401、服务还没就绪时的 503、不存在的路径不带），值就是那条记录的 `call`：用户报问题时让他给这个值，就能找到对应的那一条。
 - **去重**：同一条被收了两次，`call` 一样。同一次写入重发了几次，就有几条：一条 `effect: "appended"`，其余 `replayed`，它们的 `tenant`、`restores`、`seq` 相同。
@@ -221,7 +221,7 @@ $ saveslot server init --user alice
 - **每个租户第一次被打开时升级。** 新版本第一次用到一个租户时，在这个租户的锁下把它的库升到格式 6，服务日志逐步记 `upgrading`、`upgrade_step`、`upgraded`，带租户的 database 名。这一步要把租户的日志读两遍、写一遍：日志的表换了写法（校验和存成字节），并逐事件核对日志说了什么没有变。大的租户要几分钟，这期间这个租户的请求等着；客户端的请求超时要盖住这段时间，或者超时之后重试。
 - **0.4.0 要全部停下再升，所以升完不占两份空间。** 旧的日志表在同一步里删掉，升级之后每个租户库里只有新写法的一份。升级期间要有余地：按规格 02 §8「空间」的比例给每个租户库留出空间（大约再加三份库的大小），新表写完、提交之前旧表还在。
 - **一个租户升级失败时**：服务日志记 `upgrade_failed`，带失败的那一步；核对没过时还带哪一类不符与那个 `seq`。这个租户停在格式 5，数据不受影响，对它的请求回内部错误。服务在退避期内不再对这个租户跑这一步（先等 1 分钟，接着失败就加倍，至多 1 小时）；这期间对它的请求得到同样的错误，日志每个退避期只记一条 `upgrade_failed`，带 `backoff: true` 和下次再试的时刻 `next_at`。重启服务会马上再试一次，把这个租户重建或导入到新库也一样。有几个服务进程时，各自退避：别的进程在这期间已经把租户升级好，这个进程仍对它的请求回错误，直到自己的退避期过去，至多 1 小时，所以在负载均衡后面，对这个租户的请求会时而失败、时而成功；重启那个进程就好。删旧表时等表锁至多 5 秒，等不到（比如有别的会话正开着旧表）也按失败处理，带 SQLSTATE `55P03`，退避期过后再做。是新版本的缺陷就等修复的版本，是磁盘不够就扩容，之后它自己做完。
-- **写 WAL 时磁盘满**：PostgreSQL 整个实例会重启，正在升级的租户可能在服务器的数据目录里留下新表的数据文件，saveslot 认不出也删不了。回收要你来做：按日志把这个租户重建进一个新库，或用数据库自己的导出与导入。所以升级之前先把空间留够。
+- **写 WAL 时磁盘满**：PostgreSQL 整个实例会重启，正在升级的租户可能在服务器的数据目录里留下新表的数据文件，SaveSlot 认不出也删不了。回收要你来做：按日志把这个租户重建进一个新库，或用数据库自己的导出与导入。所以升级之前先把空间留够。
 - **升级之后马上恢复一个租户**：连接状态要等新版本第一次打开一个租户时才从它的日志记下，服务器只在租户有请求进来时打开它。升级之后、一个租户被打开之前就恢复它，升级之前的吊销与范围变化补不回来：在把备份放回之前先让它被打开一次（打开的是仍在原处的那个库；打开放回来的副本，记下的是备份那一刻的状态），再恢复，或者恢复之后用 `saveslot connection list` 核对，该吊销的再吊销、该收窄的再收窄。
 - **隐私删除会真的执行。** 确认的删除到期物理删除，并原地清理残留；在 PostgreSQL 上清理要第 1 节「数据库角色要哪些权限」里的授权。没有这些授权，残留留在库的文件里，服务日志会写明。
 
@@ -231,11 +231,11 @@ $ saveslot server init --user alice
 
 0.5.0 改控制面库的格式，照第 2 节「升级到改了控制面库格式的版本时，要停下所有进程」做。它同时把租户库的存储格式从 6 升到 7，部署方要知道的：
 
-- **升级之前给控制面库和每个租户库各做一份快照**（或用数据库自己的导出）；服务器模式下 saveslot 自己不做备份。升级之后 0.4 两样都打不开，要退回 0.4，只能放回这些快照，升级之后写下的一切随之丢掉。
+- **升级之前给控制面库和每个租户库各做一份快照**（或用数据库自己的导出）；服务器模式下 SaveSlot 自己不做备份。升级之后 0.4 两样都打不开，要退回 0.4，只能放回这些快照，升级之后写下的一切随之丢掉。
 - **先停下所有进程。** 0.4 的进程还在跑时启动 0.5.0 的进程，它拒绝启动（退出码 5），不改任何东西。
 - **控制面库升级一次。** 控制面的格式从 4 升到 5（Artifact 的删除登记），远程授权的从 4 升到 5（只能由用户本人确认的事项的确认页）；`server start`（或 `server init`）在对外服务之前升级，照第 2 节做。这两步都只加表：不删任何一行，命令行的登录与已签发的连接照常可用。之后 0.4 在这个控制面库上拒绝启动（退出码 5），不改任何东西。
 - **每个租户第一次被打开时升级**，在这个租户的锁下升到格式 7，服务日志照第 9 节逐步记下。这一步只给读取记录加一列（Artifact 的读取从哪里来），不重写任何表，所以不论租户多大都只要几毫秒，也不用另留空间。
-- **在 0.5.0 第一次打开租户之前建好 `saveslot_app` 角色，或者给 saveslot 的角色 `CREATEROLE`，让它自己建。** 一个租户的 Artifact 是否由这个角色隔开，在建它的 `saveslot_app` schema 时决定，也就是 0.5.0 第一次打开这个租户时（第 1 节「Artifact 由一个专用角色隔开，前提是有这个角色。」）。没有这个角色时第一次打开的租户，在有这个角色之前只有第一道隔离；有了之后的一次打开会把它挪到第二道，服务日志（`app_storage_layer`）会写明。
+- **在 0.5.0 第一次打开租户之前建好 `saveslot_app` 角色，或者给 SaveSlot 的角色 `CREATEROLE`，让它自己建。** 一个租户的 Artifact 是否由这个角色隔开，在建它的 `saveslot_app` schema 时决定，也就是 0.5.0 第一次打开这个租户时（第 1 节「Artifact 由一个专用角色隔开，前提是有这个角色。」）。没有这个角色时第一次打开的租户，在有这个角色之前只有第一道隔离；有了之后的一次打开会把它挪到第二道，服务日志（`app_storage_layer`）会写明。
 - **导出只对三样都没有过的租户才是退回 0.4 的路：从没签发过带 `saveslot.artifact` 的连接，没有提供方给字段起了别名的外部只读表，从没设过 slot 的 `user_session_only`。** 有过其中任何一样，这个租户的导出写的就是事件格式 3，0.4 导入时拒绝（`unsupported_format`）：签发的连接本身、那张外部只读表的定义（`schema.compiled`，`v` = 4）、那条 slot 策略（`slot.policy_set`，`v` = 4）。之后把 `user_session_only` 清空也改不回来，已经写下的事件留在日志里。有删除还在宽限期内时，导出加 `--include-pending-deletion`，0.4 才能导入这个文件。
 
 规格：[`../spec/02-architecture.md`](../spec/02-architecture.md) §8「格式版本、导出、导入与恢复」的「升级机制」。

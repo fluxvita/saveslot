@@ -461,7 +461,7 @@ describe("contractError", () => {
     const e = contractError(
       new AnchorStoreError(
         "too_new",
-        "control anchor store: a tenant's anchor: deletions[0]: kind: written by a newer saveslot",
+        "control anchor store: a tenant's anchor: deletions[0]: kind: written by a newer SaveSlot",
       ),
       warn,
       { tenant: "tn_x" },

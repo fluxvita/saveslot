@@ -326,7 +326,7 @@ describe("the page", () => {
       expect(r.headers.get("content-security-policy")).toContain("form-action 'self';");
       expect(r.headers.get("referrer-policy")).toBe("same-origin");
       const html = await r.text();
-      expect(html).toContain("This gives the command line full access to your saveslot");
+      expect(html).toContain("This gives the command line full access to your SaveSlot");
       expect(html).toContain("Alex &lt;Example&gt;");
       expect(html).toContain('value="BCDF&quot;&gt;&lt;b&gt;"');
       expect(html).not.toContain("<b>");
@@ -345,7 +345,7 @@ describe("the page", () => {
       const r = await fetch(`${base}${VERIFY}`, {
         headers: { cookie: "sid=s-0", "accept-language": "zh-CN,en;q=0.5" },
       });
-      expect(await r.text()).toContain("登录 saveslot 命令行");
+      expect(await r.text()).toContain("登录 SaveSlot 命令行");
     },
     T,
   );

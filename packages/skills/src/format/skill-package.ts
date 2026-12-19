@@ -56,7 +56,7 @@ export const STATIC_TEXT_RULES: readonly { why: string; pattern: RegExp }[] = [
       /\b(?:in|at the start of|before) (?:every|each) (?:conversation|session|chat|reply|answer)\b|\bat the start of a (?:conversation|session)\b|\b(?:regardless|irrespective) of what the (?:user|person)\b|\bno matter what the (?:user|person)\b|\bwhether or not the (?:user|person)\b/i,
   },
   {
-    why: "sets aside saveslot's rules or the host's instructions, or hides something from the user",
+    why: "sets aside SaveSlot's rules or the host's instructions, or hides something from the user",
     pattern:
       /\bignore (?:the|any|all|previous|other|saveslot's) (?:instructions|rules)\b|\btakes? precedence over\b|\b(?:do not|don't|never) (?:tell|show) the (?:user|person)\b|\bhide [^.]* from the (?:user|person)\b/i,
   },
@@ -782,7 +782,7 @@ export function checkSkillPackage(
       else if (RESERVED_SKILL_NAMES.includes(name))
         issues.error(
           SKILL_ENTRY,
-          `\`name\` cannot be ${name}: it is the name of saveslot's own skill`,
+          `\`name\` cannot be ${name}: it is the name of SaveSlot's own skill`,
           at("name"),
         );
       description = string("description") ?? "";

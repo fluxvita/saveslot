@@ -4,7 +4,7 @@
 
 Use ChatGPT, Claude, and your favorite AI tools to manage customers, track orders, log expenses, and more. Just by chatting.
 
-This package is the `saveslot` command: the command line and the saveslot service. It needs macOS or a Linux with
+This package is the `saveslot` command: the command line and the SaveSlot service. It needs macOS or a Linux with
 glibc, and Node 24.22.1 or later on the 24 line, or 26.12.1 or later. musl distributions such as Alpine, `node:alpine`
 images included, are not supported yet.
 
@@ -13,9 +13,9 @@ npm install -g @fluxvita/saveslot
 saveslot setup
 ```
 
-`saveslot setup` creates `~/.saveslot`, starts the service, offers a first slot from a template, and adds saveslot
-to the agent hosts it finds. Then ask your agent "what is in saveslot?". The first time, Claude Code asks whether the
-agent may use saveslot's tools; allow it. The service writes its log to `~/.saveslot/run/saveslot.log`.
+`saveslot setup` creates `~/.saveslot`, starts the service, offers a first slot from a template, and adds SaveSlot
+to the agent hosts it finds. Then ask your agent "what is in SaveSlot?". The first time, Claude Code asks whether the
+agent may use SaveSlot's tools; allow it. The service writes its log to `~/.saveslot/run/saveslot.log`.
 
 Without a terminal, in a script, nothing can answer the questions: `saveslot setup` asks them only in a terminal, so
 give the answers as options, `saveslot setup --yes --template running --host claude-code`. Likewise `claude -p`

@@ -2,22 +2,22 @@
 
 English · [简体中文](../zh-CN/guide/02-walkthrough.md)
 
-This chapter walks through saveslot's main mechanisms with one ledger: recording an expense, correcting it, two agents editing at the same time, and deleting a sentence.
+This chapter walks through SaveSlot's main mechanisms with one ledger: recording an expense, correcting it, two agents editing at the same time, and deleting a sentence.
 
 Each step shows three things:
 
-- **The call**: what the agent sent to saveslot.
-- **The log**: which events saveslot appended.
+- **The call**: what the agent sent to SaveSlot.
+- **The log**: which events SaveSlot appended.
 - **The tables**: what the data looks like when queried.
 
-Keep one thing in mind; every step that follows confirms it: **the log is the fact, and the tables are computed from the log.** For every event appended, a function inside saveslot called `apply` writes it into the tables, and the event and the table changes are committed in the same transaction.
+Keep one thing in mind; every step that follows confirms it: **the log is the fact, and the tables are computed from the log.** For every event appended, a function inside SaveSlot called `apply` writes it into the tables, and the event and the table changes are committed in the same transaction.
 
 > How to read this chapter
 >
 > - Operation names and parameter names in the calls follow the operation contract (the rules are in [`../spec/04-contract.md`](../spec/04-contract.md), the type definitions in [`../spec/04-contract-types.md`](../spec/04-contract-types.md)). Through MCP, the tool names are not the operation names themselves (`write` → `record_write`).
 > - Event numbers and structure follow the event format specification ([`../spec/09-event-format.md`](../spec/09-event-format.md)). To keep the main line clear, the tables list only "what each event records", not the field-level shape; chapter 4 expands one of these events in full.
 > - **How numbers are written.** `#27` or "event #27" means the 27th event in the log. "Write #25" means the write whose write number is 25; in the log it is a run of consecutive events (#25–#28). Step 1 explains what a write number is. The whole guide uses this notation.
-> - **How identifiers are written.** Identifiers for rows, items and the like are long strings that saveslot assigns; the examples show only the first few characters followed by an ellipsis (`r_01JC…`, `pi_7C…`). The two sources are abbreviated as `s_1` and `s_2` so they are easy to tell apart; real source identifiers are also long strings.
+> - **How identifiers are written.** Identifiers for rows, items and the like are long strings that SaveSlot assigns; the examples show only the first few characters followed by an ellipsis (`r_01JC…`, `pi_7C…`). The two sources are abbreviated as `s_1` and `s_2` so they are easy to tell apart; real source identifiers are also long strings.
 > - This chapter describes the complete design. Wherever the first version does not do something, it is marked on the spot; the full list is in [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md).
 
 ## Setup: a ledger
@@ -27,9 +27,9 @@ The user has a **slot** (a set of related tables) called `ledger`. Its schema ha
 | Table | Kind | Fields |
 |---|---|---|
 | `expenses` | base table, agents can write | `date` (the date, required), `category` (the category, required), `amount` (the amount, unit CNY, required), `note` (a note, optional) |
-| `monthly_total` | derived table, read-only | Sums `expenses.amount` by month. The summing rule is written in the schema and executed by saveslot |
+| `monthly_total` | derived table, read-only | Sums `expenses.amount` by month. The summing rule is written in the schema and executed by SaveSlot |
 
-The user works with two agents on the same computer, each with a credential issued by saveslot, called a **connection** in saveslot:
+The user works with two agents on the same computer, each with a credential issued by SaveSlot, called a **connection** in SaveSlot:
 
 - A: `MacBook · Claude Code`
 - B: `MacBook · Codex`
@@ -64,9 +64,9 @@ The user says to A: "I spent 45 yuan on lunch today."
 }
 ```
 
-Besides the `sv` it passes back, A fills in only four things: the intent (`insert`, add), the table, the values and the evidence. The evidence is the user's original sentence, excerpted from the conversation. saveslot fills in the rest: who wrote it (derived from the credential), which slot it belongs to (derived from the table), the row ID and the recorded time.
+Besides the `sv` it passes back, A fills in only four things: the intent (`insert`, add), the table, the values and the evidence. The evidence is the user's original sentence, excerpted from the conversation. SaveSlot fills in the rest: who wrote it (derived from the credential), which slot it belongs to (derived from the table), the row ID and the recorded time.
 
-**The log.** saveslot checks the types, units and ranges, finds no problem, and appends four events:
+**The log.** SaveSlot checks the types, units and ranges, finds no problem, and appends four events:
 
 | Number | Event | What it records |
 |---|---|---|
@@ -77,12 +77,12 @@ Besides the `sv` it passes back, A fills in only four things: the intent (`inser
 
 Four points are worth noting:
 
-- **A write has one "head", and the head's number stands for the write.** #21 is the first event of this write, called the **logical write head**, one per request. Its number, 21, is the write's **write number** (more generally, the **operation number**). Whenever saveslot refers to "which write" outside, it uses this number: the number in a receipt, the version mark and the number in history are all it. The numbers of #22–#24 are used only inside the log.
-- **The original sentence is itself an event.** saveslot stores the evidence that comes with a write as **source data**. If the agent brought no evidence, saveslot stores the request itself as source data. So every write in the log can be traced to a source, without exception.
+- **A write has one "head", and the head's number stands for the write.** #21 is the first event of this write, called the **logical write head**, one per request. Its number, 21, is the write's **write number** (more generally, the **operation number**). Whenever SaveSlot refers to "which write" outside, it uses this number: the number in a receipt, the version mark and the number in history are all it. The numbers of #22–#24 are used only inside the log.
+- **The original sentence is itself an event.** SaveSlot stores the evidence that comes with a write as **source data**. If the agent brought no evidence, SaveSlot stores the request itself as source data. So every write in the log can be traced to a source, without exception.
 - **Provenance is recorded per field.** It is not "this row comes from this sentence" but "this row's date, category and amount each come from this sentence". Deletion later shows why it has to be this fine-grained.
-- **The derived table is not written by the agent.** A wrote only `expenses`; the monthly total is computed by saveslot from the rule in the schema, in the same transaction as this write.
+- **The derived table is not written by the agent.** A wrote only `expenses`; the monthly total is computed by SaveSlot from the rule in the schema, in the same transaction as this write.
 
-During the write, saveslot also records the result of one mechanical check, called the **literal match**: whether the written value appears literally in the original evidence text ("45 yuan" appears; "today" does not equal 11-10). In the first version it is only recorded, not used; chapter 5 covers it.
+During the write, SaveSlot also records the result of one mechanical check, called the **literal match**: whether the written value appears literally in the original evidence text ("45 yuan" appears; "today" does not equal 11-10). In the first version it is only recorded, not used; chapter 5 covers it.
 
 **The tables.**
 
@@ -114,11 +114,11 @@ The first line is the status, the slot and schema version, and the write number;
 
 1. **You get it when you read.** Every row has a `ver`, carried in read results and write receipts. In `v21.0`, 21 is the operation number of the operation that last changed this row; the number after the dot is normally always 0; chapter 3 says what it is and chapter 11 says why it is needed.
 2. **You pass it back unchanged when you edit.** It means "I made this change looking at the state after write #21."
-3. **saveslot compares.** If what you pass back is the current version, the write takes effect directly. If it is not the current version, someone changed the row in between. saveslot does not simply reject it; it looks field by field: if nobody touched the fields you want to change, the change is merged and takes effect; only if someone changed them is there a conflict. Step 3 demonstrates this.
+3. **SaveSlot compares.** If what you pass back is the current version, the write takes effect directly. If it is not the current version, someone changed the row in between. SaveSlot does not simply reject it; it looks field by field: if nobody touched the fields you want to change, the change is merged and takes effect; only if someone changed them is there a conflict. Step 3 demonstrates this.
 
-This is the "optimistic concurrency control" common in databases: no locks, with the check made at write time. What is different in saveslot is that when the versions do not match, it judges field by field, and even on a real conflict it does not lose the later value.
+This is the "optimistic concurrency control" common in databases: no locks, with the check made at write time. What is different in SaveSlot is that when the versions do not match, it judges field by field, and even on a real conflict it does not lose the later value.
 
-When an agent forgets to pass `ver`, saveslot uses the version of this row that this connection read most recently, and says so in the receipt; if the connection has never read this row, it rejects the write and tells the agent to read first.
+When an agent forgets to pass `ver`, SaveSlot uses the version of this row that this connection read most recently, and says so in the receipt; if the connection has never read this row, it rejects the write and tells the agent to read first.
 
 ## Step 2: a correction
 
@@ -150,7 +150,7 @@ Compared with step 1 there are three differences:
   - A change: the user moves an expense from the category "Dining" to "Entertainment". Before the change, some agent made category statistics with it under "Dining"; that statistic was not wrong at the time.
   - A correction: lunch was actually 54, not 45. Before the correction, some agent read 45 and computed a reimbursement amount; that result is wrong, and someone needs to know.
 
-  So a correction (and, as described later, a revoke) makes saveslot look up "who read that wrong value" and notify them (see the receipt below); a change does not. Without the distinction, either every value change would trigger a notice, so many that nobody reads them, or none would, and wrong results would leak out unnoticed. Only the agent can tell from the conversation whether "it was recorded wrongly" or "the situation changed"; saveslot cannot, so the agent must state it explicitly.
+  So a correction (and, as described later, a revoke) makes SaveSlot look up "who read that wrong value" and notify them (see the receipt below); a change does not. Without the distinction, either every value change would trigger a notice, so many that nobody reads them, or none would, and wrong results would leak out unnoticed. Only the agent can tell from the conversation whether "it was recorded wrongly" or "the situation changed"; SaveSlot cannot, so the agent must state it explicitly.
 - **It carries a row ID and a `ver`.** The row ID says which row to change; `ver` says "I made this change based on this version".
 - **It gives only `amount`.** This correction concerns only the amount; the date and category do not appear in the request.
 
@@ -187,7 +187,7 @@ The provenance of each field of this row now is:
 | `category` | Dining | `s_1` (write #21) |
 | `amount` | 54 CNY | `s_2` (write #25); the 45 before it came from `s_1` (write #21) |
 
-**The receipt.** `status: "saved"`; write number 25; amount 45 → 54; monthly total 45 → 54; new `ver: "v25.0"`. Because the intent is a correction, saveslot also checks the read records: before the correction, did any other task read 45? If so, the receipt gives the number of affected reads, and those connections will also be notified the next time they read the related data. The read that A itself made in order to make the correction does not count.
+**The receipt.** `status: "saved"`; write number 25; amount 45 → 54; monthly total 45 → 54; new `ver: "v25.0"`. Because the intent is a correction, SaveSlot also checks the read records: before the correction, did any other task read 45? If so, the receipt gives the number of affected reads, and those connections will also be notified the next time they read the related data. The read that A itself made in order to make the correction does not count.
 
 **Three questions can now be answered** (call `history` to see them): it is 54 now; it was 45 originally and was corrected by A in write #25; the 45 comes from "I spent 45 yuan on lunch today" and the 54 from "No, lunch was 54 yuan".
 
@@ -219,19 +219,19 @@ The version of this row becomes `v33.0`.
 
 **A edits later, still holding the old version.** In another window, the user says to A: "The taxi was 32 yuan." A has not read again; it sends a correction with `ver: "v29.0"`, changing the amount to 32.
 
-**How saveslot judges.** The version A brought is not the current version, which means someone changed this row after A read it. saveslot neither rejects it outright nor overwrites. It understands A's write as "relative to the `v29.0` version, here is what I want to change", and then compares **field by field**: for the fields A wants to change this time, has anyone else changed them since `v29.0`?
+**How SaveSlot judges.** The version A brought is not the current version, which means someone changed this row after A read it. SaveSlot neither rejects it outright nor overwrites. It understands A's write as "relative to the `v29.0` version, here is what I want to change", and then compares **field by field**: for the fields A wants to change this time, has anyone else changed them since `v29.0`?
 
 - `amount` was changed by B in write #33. There is an overlap, so this is a conflict.
 - Suppose A's request also changed `note` in passing, and nobody had touched `note`: that field would take effect directly. One write can have some fields take effect and others become conflicts.
-- Suppose A's request passed `date` back unchanged (the same value as on the `v29.0` it read): that is not a change by A, and saveslot treats it as a no-op, so it does not create a conflict.
+- Suppose A's request passed `date` back unchanged (the same value as on the `v29.0` it read): that is not a change by A, and SaveSlot treats it as a no-op, so it does not create a conflict.
 
-For the conflicting field, saveslot handles it as follows:
+For the conflicting field, SaveSlot handles it as follows:
 
 1. **A's value is recorded as a "candidate" and does not take effect.** The current value is still the 35 that B wrote. The rule is deterministic: keep the current value, that is, the one committed first.
 2. **A pending item is created**, of type conflict, whose target is "the `amount` field of the taxi row", recording the current value, the candidate value and who wrote each. Conflict items are counted per conflict unit (a field, or a field group the schema declares): if A had conflicted on two fields not in one group, there would be two items, each handled separately.
 3. **The row is marked "disputed"**, and the mark says which item and which field.
 
-> In the complete design, if the candidate has a higher source level (for example, one side is something the user said in person and literally matches, and the other is only the agent's inference), saveslot lets the higher-level one take effect directly by rule. The first version does not do this; it always keeps the current value.
+> In the complete design, if the candidate has a higher source level (for example, one side is something the user said in person and literally matches, and the other is only the agent's inference), SaveSlot lets the higher-level one take effect directly by rule. The first version does not do this; it always keeps the current value.
 
 **The log.**
 
@@ -258,11 +258,11 @@ ledger.expenses r_01JD… correct: amount not in effect (see below) (ver=v33.0)
 
 It states several things in full: what it was at the version A gave (as it stood after write #29), what it is now, who changed it in which write, that A's value did not take effect, and in which item it is recorded. ("The version A gave" is the version A read, provided A honestly passed back the ver it read.) The separate line is an instruction to A: tell the user this was not done and who changed it, and ask them before resolving. A is in the middle of a conversation with the user and can tell them the situation right away.
 
-**Why it is designed this way.** saveslot cannot assume there is a way to notify the user proactively, nor that the user will respond promptly. So a conflict is made a **persistent state**, not a one-time error:
+**Why it is designed this way.** SaveSlot cannot assume there is a way to notify the user proactively, nor that the user will respond promptly. So a conflict is made a **persistent state**, not a one-time error:
 
 - It never blocks. While the conflict exists, reading this row returns a definite value (35) plus the "disputed" mark, and the reader decides for itself whether to go on.
 - It is never lost. Any agent that reads this row later will see the mark and can remind the user.
-- It does not expire. saveslot has no judgement and does not rule on behalf of people; the item stays until someone handles it. Even if an agent that has not seen this item changes this field again later, the item is only updated and is not quietly closed (chapter 5 covers this).
+- It does not expire. SaveSlot has no judgement and does not rule on behalf of people; the item stays until someone handles it. Even if an agent that has not seen this item changes this field again later, the item is only updated and is not quietly closed (chapter 5 covers this).
 
 **Resolving.** A tells the user the situation, and the user says: "35 is right." A calls `resolve`:
 
@@ -274,7 +274,7 @@ It states several things in full: what it was at the version A gave (as it stood
 }
 ```
 
-`item_ver` is the item version A got from the receipt; it means "what I confirm is the content I saw". If the item changed in the meantime (for example, another candidate was added), the version no longer matches, and saveslot rejects the call and returns the current content, asking for the confirmation to be redone.
+`item_ver` is the item version A got from the receipt; it means "what I confirm is the content I saw". If the item changed in the meantime (for example, another candidate was added), the version no longer matches, and SaveSlot rejects the call and returns the current content, asking for the confirmation to be redone.
 
 | Number | Event | What it records |
 |---|---|---|
@@ -291,7 +291,7 @@ The "disputed" mark is removed, and the amount stays 35. The other two decisions
 
 > All four steps can be followed along in this version, the deletion of this step over HTTP, MCP or the command line; the cases in which this version refuses a deletion as a whole, and what it does not give yet, are in section 7 of [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md).
 
-saveslot has three kinds of "deletion", with different meanings:
+SaveSlot has three kinds of "deletion", with different meanings:
 
 | Request | What the user wants | Effect |
 |---|---|---|
@@ -317,17 +317,17 @@ Here we assume the user has given A the permission to delete. When a credential 
 
 Why two steps: the consequences of a privacy deletion are often not intuitive (case 2 shows "delete one sentence and the whole row is gone"), and letting an agent or the user execute directly could easily delete something unexpected. So a **trial calculation** comes first: it tells you what would happen if you deleted, but deletes nothing.
 
-**First step, preview.** A calls `deletion_preview` with the source data to delete: `s_2`. saveslot computes the result as if `s_2` had never existed, and returns:
+**First step, preview.** A calls `deletion_preview` with the source data to delete: `s_2`. SaveSlot computes the result as if `s_2` had never existed, and returns:
 
 - The totals: 1 source deleted, 1 row affected, 1 derived value recomputed;
 - The result for each row, with the reason: the lunch row's **amount goes back to 45**;
 - Writes that were not in effect and would take effect because of this deletion (none here);
-- What will not be deleted (for example, external files that saveslot does not hold, and metadata that remains after deletion);
+- What will not be deleted (for example, external files that SaveSlot does not hold, and metadata that remains after deletion);
 - A confirmation handle `dc_…`.
 
 **Second step, execute.** A tells the user the preview, and once the user agrees, A calls `delete` with only that handle as the parameter.
 
-The handle's job is to tie what was seen to what is executed. It is bound to the content of that preview and to the log position at the time; if, after the preview, another write touches the scope of the deletion, the handle no longer matches, and saveslot refuses to execute and gives a new preview, asking for confirmation again. This way it cannot happen that the user agrees to one result and a different one is actually deleted. The handle is valid for 10 minutes; if it expires, preview again.
+The handle's job is to tie what was seen to what is executed. It is bound to the content of that preview and to the log position at the time; if, after the preview, another write touches the scope of the deletion, the handle no longer matches, and SaveSlot refuses to execute and gives a new preview, asking for confirmation again. This way it cannot happen that the user agrees to one result and a different one is actually deleted. The handle is valid for 10 minutes; if it expires, preview again.
 
 **Why it goes back to 45.** If "No, lunch was 54 yuan" had never been said, write #25 would have no amount to give, and on replay the last provenance of the amount is the 45 from write #21.
 
@@ -344,7 +344,7 @@ Note that "what it looks like after the deletion" is computed at the moment of c
 
 **The 24-hour grace period.** Within 24 hours after confirmation, this deletion can be cancelled: call `resolve` and choose `cancel` for the item that belongs to this deletion. The item does not record a separate event: the deletion confirmation (#42) itself opened it, and the item ID is the ID of this deletion, given in the receipt. After the cancellation, the amount goes back to 54. A deletion within the grace period only makes the content "unreadable"; the content is still there.
 
-**Expiry.** After 24 hours (noon on November 11; nothing else happened in between, so it is #44), saveslot appends an "expired physical erasure" event (also called a **tombstone**) and really wipes the content:
+**Expiry.** After 24 hours (noon on November 11; nothing else happened in between, so it is #44), SaveSlot appends an "expired physical erasure" event (also called a **tombstone**) and really wipes the content:
 
 - The original text of `s_2` (in #26);
 - The amount value given by write #25 and its provenance (in #27), and the value A submitted unchanged (in #25);
@@ -382,7 +382,7 @@ Why can it not keep a row with "only the amount", or keep the date and category?
 
 The user's intent is "this entry never existed". Then **all** the sources of this row must be removed, including `s_1`, which inserted it, and `s_2`, which changed it later.
 
-In the complete design, `deletion_preview` can specify by row directly (the parameter `rows`), and saveslot itself finds all the sources of this row.
+In the complete design, `deletion_preview` can specify by row directly (the parameter `rows`), and SaveSlot itself finds all the sources of this row.
 
 > The first version does not do deletion by row. In the first version, list both `s_1` and `s_2` as deletion targets; the effect is the same.
 
@@ -422,7 +422,7 @@ Here is the list of all event numbers of this ledger. The whole guide has only t
 | #37–#40 | 37 | A, with the old version, changes taxi to 32; it becomes a candidate | 11-10 |
 | #41 | 41 | A resolves the conflict: keep 35 | 11-10 |
 | #42–#43 | 42 | Case 1: confirm deleting `s_2` | 11-10 |
-| #44 | 44 | Tombstone: that deletion expires and is physically erased (done by saveslot itself) | 11-11 noon |
+| #44 | 44 | Tombstone: that deletion expires and is physically erased (done by SaveSlot itself) | 11-11 noon |
 | #45–#48 | 45 | Add a `budgets` table to the ledger (schema version 1 → version 2): submit the draft, compile, take effect automatically, switch | 11-11 evening |
 | #49–#51 | 49 | A records the dining budget: 5000 from 10-01 | 11-11 evening |
 | #52–#54 | 52 | A records the dining budget: 4000 from 11-10 | 11-11 evening |

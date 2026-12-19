@@ -1,5 +1,5 @@
 // HTTP to the local saveslot service over its unix socket, or to a saveslot server at its external
-// address (docs/zh-CN/spec/06-cli.md §2 «How the CLI connects to saveslot», «The user session credential»; 05-surfaces.md
+// address (docs/zh-CN/spec/06-cli.md §2 «How the CLI connects to SaveSlot», «The user session credential»; 05-surfaces.md
 // §13–§15). One request, one JSON answer:
 // - 2xx: the operation's result;
 // - a contract error body `{"error": {"code", "message", ...}}`: thrown as a ContractCallError;
@@ -368,26 +368,26 @@ const late = (server: URL | undefined) =>
     "broken",
     server === undefined
       ? "the service did not answer in time"
-      : "the saveslot server did not answer in time",
+      : "the SaveSlot server did not answer in time",
   );
 
 /** The request failed before an answer: nobody to ask, or the connection failed. */
 function failed(server: URL | undefined, e: NodeJS.ErrnoException): TransportError {
   if (server === undefined) {
     return e.code !== undefined && UNREACHABLE.has(e.code)
-      ? new TransportError("unreachable", "the saveslot service is not running or not reachable")
-      : new TransportError("broken", "the connection to the saveslot service failed");
+      ? new TransportError("unreachable", "the SaveSlot service is not running or not reachable")
+      : new TransportError("broken", "the connection to the SaveSlot service failed");
   }
   if (e.code !== undefined && CERTIFICATE.has(e.code)) {
     // Said in our words only: the peer's own text is not repeated.
     return new TransportError(
       "certificate",
-      "the saveslot server's certificate could not be verified (expired, for another name, or not from a trusted authority); nothing was sent",
+      "the SaveSlot server's certificate could not be verified (expired, for another name, or not from a trusted authority); nothing was sent",
     );
   }
   return e.code !== undefined && UNREACHABLE_SERVER.has(e.code)
-    ? new TransportError("unreachable", "the saveslot server is not reachable")
-    : new TransportError("broken", "the connection to the saveslot server failed");
+    ? new TransportError("unreachable", "the SaveSlot server is not reachable")
+    : new TransportError("broken", "the connection to the SaveSlot server failed");
 }
 
 /**

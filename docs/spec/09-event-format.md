@@ -1,8 +1,8 @@
-# saveslot · Event format v1
+# SaveSlot · Event format v1
 
 English · [简体中文](../zh-CN/spec/09-event-format.md)
 
-> The field-level definition of every kind of event in the log. The implementation of `log` and `apply` follows this document; it is also the format description of an exported file: without any saveslot code, this document alone should be enough to read an exported log.
+> The field-level definition of every kind of event in the log. The implementation of `log` and `apply` follows this document; it is also the format description of an exported file: without any SaveSlot code, this document alone should be enough to read an exported log.
 > The rules themselves (when each kind of event is produced, how judgement is done) are in [`03-data-model/`](03-data-model/README.md); the layering and the invariants are in [`02-architecture.md`](02-architecture.md). This document only defines "what an event writes, and how".
 > **Freeze rule**: this document has been frozen since the first public release, and from then on it only grows, never changes (§1.6). Logs produced during development before the freeze are not promised to be compatible ([`07-scope-v1.md`](07-scope-v1.md), "The freeze point of the event format"). Undecided items that appear after that are registered in [`08-open-questions.md`](08-open-questions.md).
 
@@ -27,7 +27,7 @@ A tenant has one append-only log. Each entry in the log is an **event**, which c
 | Event header, content blocks | JSON, serialized to UTF-8 bytes per **RFC 8785 (JCS)**. The JCS bytes are the authoritative form; the index columns split out in storage are only indexes, and `verify` checks that they agree with the authoritative form |
 | Omitted fields | Not encoded. An optional field that has no value does not appear in the object, and `null` is not written. Adding an optional field therefore does not change the bytes of old events |
 | Integers | `seq`, indexes, version numbers and counts use JSON numbers, with values from 0 to 2^53 − 1 |
-| Decimal numbers | **Always written as strings** (`"45"`, `"5.5"`), never as JSON numbers. Amounts, quantities, `decimal` fields, `min` / `max` are all so. A value that saveslot computes or converts uses the **canonical form** `-?(0\|[1-9][0-9]*)(\.[0-9]*[1-9])?`: no exponent and no plus sign, no leading zero in the integer part, no trailing zero in the fractional part, zero written as `"0"` (there is no `-0`), and written in this shape after rounding by `scale`. Two numbers with the same value therefore have only one byte form. Raw values handed in by the caller are not normalized (§1.3) |
+| Decimal numbers | **Always written as strings** (`"45"`, `"5.5"`), never as JSON numbers. Amounts, quantities, `decimal` fields, `min` / `max` are all so. A value that SaveSlot computes or converts uses the **canonical form** `-?(0\|[1-9][0-9]*)(\.[0-9]*[1-9])?`: no exponent and no plus sign, no leading zero in the integer part, no trailing zero in the fractional part, zero written as `"0"` (there is no `-0`), and written in this shape after rounding by `scale`. Two numbers with the same value therefore have only one byte form. Raw values handed in by the caller are not normalized (§1.3) |
 | Times | String, UTC, fixed millisecond precision: `2026-11-10T04:41:07.123Z` |
 | Dates | String `YYYY-MM-DD` |
 | Valid intervals | Object `{"from": <point>, "to": <point>}`, closed on the left and open on the right; an omitted end is open: omitted `to` means it continues indefinitely, omitted `from` means the start is open, and `{}` with both ends omitted is the whole of time. An open start and the whole of time appear only on "existence" (the resolved interval of a contribution, §5.7 `span/existence/…`, and the entries of an item that concern "existence", §5.8 `current/<k>` and so on, such as the write-back entry that reverts a whole-entity revocation, or when a write-back over the whole of time is cut apart by other entries) and in the first segment of `scope_valid` (only the first segment may omit `from`; the whole of time is written as `[{}]`). Field intervals and intervals given by the caller always have `from`. The form of a point follows the granularity of the table: `date` granularity uses a date, `instant` granularity uses a time |
@@ -55,7 +55,7 @@ A "raw value" is a value handed in by the caller without conversion; it has the 
 
 ### 1.4 Identifiers
 
-Every identifier in an event is an opaque string, allocated by saveslot, and contains no readable name.
+Every identifier in an event is an opaque string, allocated by SaveSlot, and contains no readable name.
 
 | Identifier | Shape | Notes |
 |---|---|---|
@@ -155,7 +155,7 @@ The event header of the first version **has no** `event_id`. The convention:
 
 Whether a value can be put in an event header is decided in the following order, and if any one is not satisfied it can only go in a content block:
 
-1. It is one of: an opaque identifier allocated by saveslot, a fixed enum, a sequence number, a version number, or a recorded time.
+1. It is one of: an opaque identifier allocated by SaveSlot, a fixed enum, a sequence number, a version number, or a recorded time.
 2. If all user input of this tenant (original words, field values, names, identifiers the caller reports about itself, times the caller gives) is replaced with something else, it does not change.
 3. It is not the hash, checksum, length or count of any content.
 
@@ -539,7 +539,7 @@ All four are head events and carry the `ctx` of §5.1 (there is no slot, so it h
 
 **Versions**: `saveslot.artifact` is an enumeration value added after 0.4 (§1.6). A `principal.registered` whose `scopes` contains it is written with `v` = 2, one that does not with `v` = 1 as before; a `principal.scope_changed` whose `scopes` contains it is written with `v` = 3, one that does not with `v` = 2 as before (it records the `scopes` in full as before). The shape of the block does not change, and the earlier `v`s can be read as before. Both new `v`s belong to event format version 3 (§1.7). A kernel that does not know them stops on them as §1.6 says, reporting "version not known", rather than taking the event as invalid because it does not know this scope.
 
-`slots` is this connection's **slot range**: an array of slot IDs, in ascending ID order, without duplicates, not empty. **Omitted = all**, including slots created later (an omitted field is not encoded; a registration event with no range limit has no such key). The same `scopes` apply to every slot in the range. It holds only opaque IDs allocated by saveslot and is placed in the metadata block together with `scopes`; principal events are tenant-level events, the event header has no `slot`, and the range does not go into the event header either. `scopes` cannot be changed after issuance; the range can be changed afterwards by `principal.scope_changed`. The service layer builds the visible range of the call context from the range recorded in `principals`; the control database does not keep a separate copy.
+`slots` is this connection's **slot range**: an array of slot IDs, in ascending ID order, without duplicates, not empty. **Omitted = all**, including slots created later (an omitted field is not encoded; a registration event with no range limit has no such key). The same `scopes` apply to every slot in the range. It holds only opaque IDs allocated by SaveSlot and is placed in the metadata block together with `scopes`; principal events are tenant-level events, the event header has no `slot`, and the range does not go into the event header either. `scopes` cannot be changed after issuance; the range can be changed afterwards by `principal.scope_changed`. The service layer builds the visible range of the call context from the range recorded in `principals`; the control database does not keep a separate copy.
 
 #### `principal.renamed`
 
@@ -839,7 +839,7 @@ One for each `write` request that produced events, as the head event (a request 
 | Key | Meaning |
 |---|---|
 | `table` | Table ID |
-| `row` / `entity` | The target row or entity. When adding, the ID that saveslot has just allocated; when located by external key, the row ID that was located or newly allocated |
+| `row` / `entity` | The target row or entity. When adding, the ID that SaveSlot has just allocated; when located by external key, the row ID that was located or newly allocated |
 | `by_entity_key` | `true` means the caller located it by `entity_key` |
 | `by_external_key` | `true` means the caller located it by external key (`external_key`). The result of locating is `row`; `apply` applies it as it is, and deletion replay does not locate again |
 | `key_from` | When a key is supplied to a row that has no external key and this key is transferred from a row that has been revoked: the row ID of that row. That row no longer holds this key from then on |
@@ -2163,7 +2163,7 @@ The first version produces none of the following. For each item, what is added w
 | Scope changes | The `scopes` of `principal.scope_changed` may start to differ from the current ones, and the `v` of this type goes up by one (to 4; the shape of the block does not change); `v` = 2 and `v` = 3 change only the slot range, and stop when `scopes` differs from the current ones (§5.3) |
 | The external authority level (`external_authority`) | An optional key is added to the `principal` block of `principal.registered`, recording whether this connection has been granted the right to declare this level (granting can only be done by a user session at issuance); the reserved value `external_authority` of `target.level` of source data is enabled |
 | Premises on derived rows | An optional key `partition` is added to the target of `ops/<i>/premises/<j>`; `premise.changed` is triggered by derived writes |
-| The official schema (`extends` / `compatibility`) | An optional top-level key `extends` is added to `compiled`: `{"id", "version", "hash"}` (records only the identifier, the version and the content hash of the official definition; the full text of the definition is already in `tables`); an optional key `official` is added to tables and fields: `{"id"}` (a stable handle given by the official schema; field IDs are still assigned by saveslot); no key is reserved for `compatibility` for now, and it is added together with the upgrade process; the change code `declare_extends` is added (class `metadata`). `v` and `compiler` of a `schema.compiled` that uses these keys are increased by one. A draft that contains `extends` / `compatibility` is rejected as a whole with `not_in_this_version` until they are implemented |
+| The official schema (`extends` / `compatibility`) | An optional top-level key `extends` is added to `compiled`: `{"id", "version", "hash"}` (records only the identifier, the version and the content hash of the official definition; the full text of the definition is already in `tables`); an optional key `official` is added to tables and fields: `{"id"}` (a stable handle given by the official schema; field IDs are still assigned by SaveSlot); no key is reserved for `compatibility` for now, and it is added together with the upgrade process; the change code `declare_extends` is added (class `metadata`). `v` and `compiler` of a `schema.compiled` that uses these keys are increased by one. A draft that contains `extends` / `compatibility` is rejected as a whole with `not_in_this_version` until they are implemented |
 | `elicitation` confirmation | The reserved value `elicitation` of `via` of `item.resolved` is enabled; `v` of an `item.resolved` that uses it is increased by one |
 | Encryption | Each content block in storage has a nullable key identifier; changing the checksum to be computed over the ciphertext is a change of the storage format, not a change of the event format |
 | Signed checkpoints, hash trees | New event types that periodically commit to a range of event headers; old events are not appended to |

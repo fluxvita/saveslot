@@ -52,7 +52,7 @@ const TABLES = {
 } as const;
 
 const NOT_ALONE =
-  "another saveslot server runs on this control database, one is still stopping (it lets go of the server lock only once it has exited, after SAVESLOT_SHUTDOWN_DRAIN and its closing: wait for it to exit, then start), or another saveslot server start was starting at the same moment.";
+  "another SaveSlot server runs on this control database, one is still stopping (it lets go of the server lock only once it has exited, after SAVESLOT_SHUTDOWN_DRAIN and its closing: wait for it to exit, then start), or another saveslot server start was starting at the same moment.";
 
 /**
  * The residue clean-up not done, in one line (`saveslot status`, `saveslot doctor`): from which
@@ -93,7 +93,7 @@ export const TEXTS = {
     [
       `Created ${home} (0700)`,
       "  data/          your records (the database files)",
-      "  control/       saveslot's own keys and records of connection instances",
+      "  control/       SaveSlot's own keys and records of connection instances",
       "  credentials/   the user session token (0600)",
       "  run/           the service's runtime (0700): saveslot.lock, saveslot.pid, saveslot.sock, saveslot.log",
     ].join("\n"),
@@ -105,84 +105,84 @@ export const TEXTS = {
   dataDirNotEmpty: (path: string) =>
     `error: the data directory ${path} is not empty; nothing was changed. saveslot init makes a new home only, with a new, empty data directory. If it is another home's data directory, keep using that home (saveslot --home <that home> …). To bring that data into a new home: saveslot --home <that home> export -o <file>; init the new home with an empty data directory; then saveslot --home <new home> import <file>.`,
   serviceRunningForInit:
-    "error: the saveslot service is running on this home; nothing was changed. Stop it first: saveslot stop",
+    "error: the SaveSlot service is running on this home; nothing was changed. Stop it first: saveslot stop",
   notInitialized: (home: string) => `error: ${home} is not initialized. Run: saveslot init`,
   initHomeMode: (path: string, mode: string, entries: number | undefined) =>
-    `error: ${path} cannot be saveslot's home as it is: its mode is ${mode}, and saveslot's home must be 0700 (only you can read it). ${
+    `error: ${path} cannot be SaveSlot's home as it is: its mode is ${mode}, and SaveSlot's home must be 0700 (only you can read it). ${
       entries === 0
-        ? `It is empty: chmod 700 ${path}, or remove it and let saveslot make it.`
+        ? `It is empty: chmod 700 ${path}, or remove it and let SaveSlot make it.`
         : entries === undefined
-          ? `chmod 700 ${path} if it is meant to be saveslot's home.`
-          : `It already holds ${entries} ${entries === 1 ? "entry" : "entries"}: if it is meant to be saveslot's home, chmod 700 ${path}; if not, give another path with --home.`
+          ? `chmod 700 ${path} if it is meant to be SaveSlot's home.`
+          : `It already holds ${entries} ${entries === 1 ? "entry" : "entries"}: if it is meant to be SaveSlot's home, chmod 700 ${path}; if not, give another path with --home.`
     } Then run the command again.`,
   initLink: (path: string) =>
-    `error: ${path} is a symbolic link; saveslot's home is a directory of its own. Give the directory it points to with --home, or put a directory in the link's place, then run the command again.`,
+    `error: ${path} is a symbolic link; SaveSlot's home is a directory of its own. Give the directory it points to with --home, or put a directory in the link's place, then run the command again.`,
   initParent: (path: string, above: string) =>
     `error: ${path} cannot be made: ${above} is not a directory this user can write. Make ${path} yourself (mode 0700), or give another path with --home, then run the command again.`,
   initAboveLink: (path: string, above: string, why: string) =>
     `error: ${path} cannot be made: ${above} is a symbolic link that ${why}. Point it at a directory or remove it, or give another path with --home, then run the command again.`,
   initOtherUser: (path: string) =>
-    `error: ${path} belongs to another user; saveslot's home is yours alone. Give another path with --home, then run the command again.`,
+    `error: ${path} belongs to another user; SaveSlot's home is yours alone. Give another path with --home, then run the command again.`,
   initMode: (path: string, why: string) =>
-    `error: ${path} cannot be used as it is: ${why}. saveslot makes its directories 0700 and its files 0600, all its own: put it right (chmod), then run the command again.`,
+    `error: ${path} cannot be used as it is: ${why}. SaveSlot makes its directories 0700 and its files 0600, all its own: put it right (chmod), then run the command again.`,
   initInTheWay: (path: string, code: string) =>
-    `error: ${path} is in the way (${code}): saveslot makes a directory there. Move it away, then run the command again.`,
+    `error: ${path} is in the way (${code}): SaveSlot makes a directory there. Move it away, then run the command again.`,
   initSubLink: (path: string) =>
-    `error: ${path} is a symbolic link; saveslot keeps a directory of its own there. Put a directory in the link's place (or remove the link), then run the command again.`,
+    `error: ${path} is a symbolic link; SaveSlot keeps a directory of its own there. Put a directory in the link's place (or remove the link), then run the command again.`,
   initSubMode: (path: string, mode: string) =>
-    `error: ${path} has mode ${mode}; saveslot keeps it 0700 (only you can read it): chmod 700 ${path}, then run the command again.`,
+    `error: ${path} has mode ${mode}; SaveSlot keeps it 0700 (only you can read it): chmod 700 ${path}, then run the command again.`,
   started: (pid: number, socket: string) =>
-    `The saveslot service started in the background · pid ${pid} · listening on ${socket}`,
-  alreadyRunning: (pid: number) => `The saveslot service is running already · pid ${pid}`,
+    `The SaveSlot service started in the background · pid ${pid} · listening on ${socket}`,
+  alreadyRunning: (pid: number) => `The SaveSlot service is running already · pid ${pid}`,
   versionMismatch: (running: string, mine: string) =>
-    `error: the running saveslot service is version ${running}, this saveslot is ${mine}. Run saveslot stop, then start again.`,
+    `error: the running SaveSlot service is version ${running}, this SaveSlot is ${mine}. Run saveslot stop, then start again.`,
   startFailed: (reason: string) =>
-    `error: the saveslot service did not start (${reason}). The service log is in run/saveslot.log under the home.`,
+    `error: the SaveSlot service did not start (${reason}). The service log is in run/saveslot.log under the home.`,
   /** A data directory put elsewhere is not the user's alone (06 §3, §8.1). */
   startDataDirOpen:
-    "error: the saveslot service did not start (data_dir_permissions): the data directory set with --data-dir is open to others, not yours, or a link. Make it a directory of yours with mode 0700 (chmod 700 on it; its path is data_dir in control/tenant.json under the home), then start again.",
+    "error: the SaveSlot service did not start (data_dir_permissions): the data directory set with --data-dir is open to others, not yours, or a link. Make it a directory of yours with mode 0700 (chmod 700 on it; its path is data_dir in control/tenant.json under the home), then start again.",
   /** The store is of another storage format (02-architecture §8 «Format versions, export, import and restore»): what to do. */
   startFormatTooOld:
-    "error: the saveslot service did not start (format_too_old): the store was made by a development version of saveslot, in a storage format this one does not open and does not migrate. Initialize a new home with this version.",
+    "error: the SaveSlot service did not start (format_too_old): the store was made by a development version of SaveSlot, in a storage format this one does not open and does not migrate. Initialize a new home with this version.",
   startFormatTooNew:
-    "error: the saveslot service did not start (format_too_new): the store was made by a newer saveslot. Upgrade saveslot to open it.",
+    "error: the SaveSlot service did not start (format_too_new): the store was made by a newer SaveSlot. Upgrade SaveSlot to open it.",
   /**
    * The anchor file a newer release wrote (02-architecture §8): of a newer format, or with a
    * deletion register entry this version does not know; nothing changed.
    */
   startAnchorTooNew:
-    "error: the saveslot service did not start (anchor_too_new): the anchor file (control/anchor.json) was written by a newer saveslot. Upgrade saveslot to open it; do not repair or delete the file.",
+    "error: the SaveSlot service did not start (anchor_too_new): the anchor file (control/anchor.json) was written by a newer SaveSlot. Upgrade SaveSlot to open it; do not repair or delete the file.",
   /** The store's format upgraded at the start (02-architecture §8): each step, as it begins. */
   startUpgrading: (from: number, to: number, step: string | undefined) =>
     `Upgrading the store from storage format ${from} to ${to}${step !== undefined ? ` (step ${step})` : ""}; waiting for it to finish, however long it takes.`,
   /** The upgrade goes on without the backup before it (02-architecture §8): said once. */
   upgradeBackupSkipped:
-    "warning: the store is upgraded without a backup (upgrade.backup = false, or --no-upgrade-backup). Once upgraded, older versions of saveslot cannot open it, and there is no copy to go back to.",
+    "warning: the store is upgraded without a backup (upgrade.backup = false, or --no-upgrade-backup). Once upgraded, older versions of SaveSlot cannot open it, and there is no copy to go back to.",
   /** The backup before an upgrade not made, or one in place of other data (02-architecture §8). */
   startUpgradeBackupFailed:
-    "error: the saveslot service did not start (upgrade_failed): the backup before upgrading the store's storage format was not made, and nothing was upgraded. The service log (run/saveslot.log under the home) says why: backup=no_space (free disk space; with stray_files= in the log, files a crash or a full disk left in the data directory hold part of it: saveslot doctor says how to reclaim them), backup=copy_failed (the copy failed; the log's code= is the error, e.g. EACCES: a directory next to the home that is not writable, ENOSPC: the disk is full), backup=link (a symbolic link inside the data directory or control/: put the file or directory itself back in its place, or skip the backup), or backup=backup_differs (a backup is already next to the home, <home>.format-<n>-backup, of other data than the store now: move it away, or go back to it first). Then start again. To upgrade without a backup, start with --no-upgrade-backup.",
+    "error: the SaveSlot service did not start (upgrade_failed): the backup before upgrading the store's storage format was not made, and nothing was upgraded. The service log (run/saveslot.log under the home) says why: backup=no_space (free disk space; with stray_files= in the log, files a crash or a full disk left in the data directory hold part of it: saveslot doctor says how to reclaim them), backup=copy_failed (the copy failed; the log's code= is the error, e.g. EACCES: a directory next to the home that is not writable, ENOSPC: the disk is full), backup=link (a symbolic link inside the data directory or control/: put the file or directory itself back in its place, or skip the backup), or backup=backup_differs (a backup is already next to the home, <home>.format-<n>-backup, of other data than the store now: move it away, or go back to it first). Then start again. To upgrade without a backup, start with --no-upgrade-backup.",
   /** An upgrade that failed (02-architecture §8): what is left, and what to do. */
   startUpgradeFailed: (step: string | undefined) =>
-    `error: the saveslot service did not start (upgrade_failed): upgrading the store's storage format failed${step !== undefined ? ` at step ${step}` : ""}. That step was undone; the steps before it stay done. The service log (run/saveslot.log under the home) gives the database's error code when the database refused the step (53100: the disk is full): deal with that (free disk space), then start again, and the upgrade goes on from that step. With no error code there, the step failed in saveslot itself: this version cannot upgrade the store; report it, and keep using the version that wrote the store, or go back to the backup made before the upgrade.`,
+    `error: the SaveSlot service did not start (upgrade_failed): upgrading the store's storage format failed${step !== undefined ? ` at step ${step}` : ""}. That step was undone; the steps before it stay done. The service log (run/saveslot.log under the home) gives the database's error code when the database refused the step (53100: the disk is full): deal with that (free disk space), then start again, and the upgrade goes on from that step. With no error code there, the step failed in SaveSlot itself: this version cannot upgrade the store; report it, and keep using the version that wrote the store, or go back to the backup made before the upgrade.`,
   /** `why` names the platform and what is needed (the store's message). */
   platformUnsupported: (why: string) => `error: ${why}.`,
   startHomeUnusable: (code: string) =>
-    `error: the saveslot service was not started: the home cannot be used (${code}). Check that it is a directory you can read and write, with run/ a directory in it.`,
+    `error: the SaveSlot service was not started: the home cannot be used (${code}). Check that it is a directory you can read and write, with run/ a directory in it.`,
   startTimedOut: (pid: number) =>
-    `error: the saveslot service did not become ready in time; its process ${pid} is still running (it may be recovering). Check later with saveslot status; the service log is in run/saveslot.log under the home.`,
-  notRunning: "The saveslot service is not running.",
-  stopped: (pid: number) => `The saveslot service stopped (pid ${pid}).`,
+    `error: the SaveSlot service did not become ready in time; its process ${pid} is still running (it may be recovering). Check later with saveslot status; the service log is in run/saveslot.log under the home.`,
+  notRunning: "The SaveSlot service is not running.",
+  stopped: (pid: number) => `The SaveSlot service stopped (pid ${pid}).`,
   stopHint:
     "An MCP host that connects again starts it again; to stop it for good, set mcp.autostart = false or remove saveslot from the host.",
   stopUnverified:
     "error: the home's lock is held but the service does not answer on its socket (starting, or stuck); no signal was sent. Try again shortly.",
   stopPidMismatch:
     "error: the pid file does not name the process that answers on the socket; no signal was sent.",
-  stopTimedOut: (pid: number) => `error: the saveslot service (pid ${pid}) did not stop in time.`,
+  stopTimedOut: (pid: number) => `error: the SaveSlot service (pid ${pid}) did not stop in time.`,
   startedAgain:
-    "A saveslot service holds the home again: one was started meanwhile (an MCP host connecting starts it). See saveslot status.",
-  statusNotAnswering: "saveslot service: not answering (starting, or stuck)",
-  statusNotRunning: "saveslot service: not running",
+    "A SaveSlot service holds the home again: one was started meanwhile (an MCP host connecting starts it). See saveslot status.",
+  statusNotAnswering: "SaveSlot service: not answering (starting, or stuck)",
+  statusNotRunning: "SaveSlot service: not running",
   statusLastFailure: (reason: string, at: string, step?: string) =>
     `  the last start failed: ${reason}${step !== undefined ? ` at step ${step} of the storage format upgrade` : ""} at ${at}. The service log is in run/saveslot.log under the home.`,
   status: (s: {
@@ -215,7 +215,7 @@ export const TEXTS = {
       ...(s.evalClock !== undefined
         ? [`eval clock: ${s.evalClock} (not the system clock: an evaluation run)`]
         : []),
-      `saveslot service: ${s.state}${s.reason !== undefined ? ` (${s.reason})` : ""}`,
+      `SaveSlot service: ${s.state}${s.reason !== undefined ? ` (${s.reason})` : ""}`,
       ...(s.upgrade !== undefined
         ? [
             `  upgrade   storage format ${s.upgrade.from} to ${s.upgrade.to}${
@@ -225,7 +225,7 @@ export const TEXTS = {
             }`,
           ]
         : []),
-      `  version   ${s.version} (this saveslot: ${s.mine})`,
+      `  version   ${s.version} (this SaveSlot: ${s.mine})`,
       `  pid       ${s.pid}, since ${s.since}`,
       ...(s.lock ? [`  lock      the home's single-writer lock, held by pid ${s.pid}`] : []),
       ...(s.lowMemory !== undefined
@@ -249,18 +249,18 @@ export const TEXTS = {
   usage: (message: string) => `error: ${message}`,
   /** `--help` of each service command (06 §4.1, §4.2): what it does and its options. */
   commandHelp: {
-    init: "usage: saveslot init [--data-dir <dir>] [--rotate-session]\n  create the saveslot home (the service's files and the user session); --rotate-session issues a new session token",
+    init: "usage: saveslot init [--data-dir <dir>] [--rotate-session]\n  create the SaveSlot home (the service's files and the user session); --rotate-session issues a new session token",
     start:
-      "usage: saveslot start [--foreground] [--no-upgrade-backup]\n  start the local saveslot service in the background (--foreground: in this terminal; --no-upgrade-backup: upgrade the store's storage format, when it needs it, without backing it up first)",
-    stop: "usage: saveslot stop\n  stop the local saveslot service; an MCP host that connects again starts it again",
+      "usage: saveslot start [--foreground] [--no-upgrade-backup]\n  start the local SaveSlot service in the background (--foreground: in this terminal; --no-upgrade-backup: upgrade the store's storage format, when it needs it, without backing it up first)",
+    stop: "usage: saveslot stop\n  stop the local SaveSlot service; an MCP host that connects again starts it again",
     status:
-      "usage: saveslot status\n  whether the local saveslot service runs, its version, home, socket and open pending items",
+      "usage: saveslot status\n  whether the local SaveSlot service runs, its version, home, socket and open pending items",
     config: `usage: saveslot config get [<key>] | config set <key> <value>\n  every setting in effect and where it comes from; set one of ${SETTABLE_KEYS}`,
     mcp: "usage: saveslot mcp [--record <dir>]\n  the stdio bridge an MCP host runs; needs SAVESLOT_TOKEN (a token from saveslot connect)",
     doctor:
       "usage: saveslot doctor\n  check the home, its credentials and run directory, the data directory, the service, its version and lock, the start at login; remind of the clock and of large tables",
     service:
-      "usage: saveslot service install | uninstall\n  start the saveslot service at login (macOS: a launchd agent; Linux: a systemd user service), or no longer",
+      "usage: saveslot service install | uninstall\n  start the SaveSlot service at login (macOS: a launchd agent; Linux: a systemd user service), or no longer",
   },
 
   // `saveslot doctor` (06 §3 step 7, §4.1): a line a check, a fix under each failure.
@@ -277,27 +277,27 @@ export const TEXTS = {
     `chmod 700 ${home}/credentials and chmod 600 ${home}/credentials/session; if the session file is gone: saveslot stop, then saveslot init --rotate-session`,
   doctorRunOk: "run/ 0700: the socket and the lock are this user's only",
   doctorNodeOld: (node: string, floor: string) =>
-    `Node ${node} is below what saveslot needs (${floor}): JSON.parse there can misread an escaped object key`,
-  doctorNodeFix: (floor: string) => `install Node ${floor}, then run saveslot from it`,
+    `Node ${node} is below what SaveSlot needs (${floor}): JSON.parse there can misread an escaped object key`,
+  doctorNodeFix: (floor: string) => `install Node ${floor}, then run SaveSlot from it`,
   doctorNoTenantDirectory: "the home's tenant directory (control/tenant.json) cannot be read",
   doctorDataMissing: (dir: string) => `${dir}, the data directory the home records, is not there`,
   doctorDataMissingFix:
-    "put the data directory back where the home records it (saveslot never makes a new one in its place)",
+    "put the data directory back where the home records it (SaveSlot never makes a new one in its place)",
   doctorSynced: (dir: string) =>
     `${dir} looks like a folder a sync service (iCloud Drive, Dropbox and the like) keeps; a database there can be damaged by the sync`,
   doctorSyncedFix:
-    "keep saveslot's data out of synced folders: a new home with saveslot init --data-dir elsewhere",
-  doctorNotRunning: "the saveslot service is not running",
+    "keep SaveSlot's data out of synced folders: a new home with saveslot init --data-dir elsewhere",
+  doctorNotRunning: "the SaveSlot service is not running",
   doctorNotRunningNewer: (reason: string) =>
-    `the saveslot service is not running: its last start failed (${reason}), as a newer saveslot wrote this home`,
-  doctorReady: (pid: number) => `the saveslot service is ready (pid ${pid})`,
+    `the SaveSlot service is not running: its last start failed (${reason}), as a newer SaveSlot wrote this home`,
+  doctorReady: (pid: number) => `the SaveSlot service is ready (pid ${pid})`,
   doctorNotReady: (state: string, reason: string | undefined) =>
-    `the saveslot service is ${state}${reason !== undefined ? ` (${reason})` : ""}`,
+    `the SaveSlot service is ${state}${reason !== undefined ? ` (${reason})` : ""}`,
   doctorNotReadyFix: "see saveslot status and the service log, run/saveslot.log under the home",
   doctorNewerFix:
-    "a newer saveslot wrote this home: upgrade saveslot to open it. Do not repair or delete control/anchor.json: it remembers deletions, and without it deleted content could come back",
+    "a newer SaveSlot wrote this home: upgrade SaveSlot to open it. Do not repair or delete control/anchor.json: it remembers deletions, and without it deleted content could come back",
   doctorVersion: (running: string, mine: string) =>
-    `the saveslot service running is version ${running}; this saveslot is ${mine}`,
+    `the SaveSlot service running is version ${running}; this SaveSlot is ${mine}`,
   doctorVersionFix: "saveslot stop, then saveslot start",
   doctorLockOk: (pid: number) =>
     `the home's single-writer lock is held by the service (pid ${pid})`,
@@ -305,14 +305,14 @@ export const TEXTS = {
     `the service (pid ${pid}) does not hold the home's single-writer lock as its pid file says (${file ?? "no pid file"})`,
   doctorLockFix: "saveslot stop, then saveslot start",
   doctorJobGone: (file: string, gone: readonly string[]) =>
-    `${file} runs ${gone.join(" and ")}, which ${gone.length === 1 ? "is" : "are"} not there (a Node or saveslot moved or removed)`,
+    `${file} runs ${gone.join(" and ")}, which ${gone.length === 1 ? "is" : "are"} not there (a Node or SaveSlot moved or removed)`,
   doctorJobNodeOld: (file: string, node: string, version: string, floor: string) =>
-    `${file} runs ${node}, which is Node ${version}: below what saveslot needs (${floor})`,
+    `${file} runs ${node}, which is Node ${version}: below what SaveSlot needs (${floor})`,
   doctorJobNodeFix: (floor: string) =>
     `install Node ${floor}, then run saveslot service install with it to write the job anew`,
   doctorNoJob:
     "not installed (saveslot service install); an MCP host starts the service when it connects",
-  doctorNeedsService: "not checked: the saveslot service is not ready",
+  doctorNeedsService: "not checked: the SaveSlot service is not ready",
   doctorClockOk: "not behind the log's end",
   doctorClockBehind: (minutes: number) =>
     `this computer's clock is ${minutes} minutes behind the log's end; new events are recorded at the log's end until it catches up. Check the system clock`,
@@ -336,30 +336,30 @@ export const TEXTS = {
     "not checked: no record yet of the files in the data directory (written each time the service opens the storage)",
   doctorStrayNone: (at: string) => `no file in the data directory outside the database (${at})`,
   doctorStray: (count: number, bytes: number, at: string) =>
-    `${count} ${count === 1 ? "file" : "files"} in the data directory belong${count === 1 ? "s" : ""} to nothing in the database, ${(bytes / 1024 / 1024).toFixed(1)} MiB (${at}); a crash or a full disk during an upgrade, a table rebuild or a clean-up left them, and saveslot never deletes them itself`,
+    `${count} ${count === 1 ? "file" : "files"} in the data directory belong${count === 1 ? "s" : ""} to nothing in the database, ${(bytes / 1024 / 1024).toFixed(1)} MiB (${at}); a crash or a full disk during an upgrade, a table rebuild or a clean-up left them, and SaveSlot never deletes them itself`,
   doctorStrayFixBackup: (backup: string) =>
     `the backup made before the upgrade, ${backup}, still matches this storage and holds fewer of these files: stop the service, put its data/ and control/ back in the home (data/ where the home records the data directory), and start again to upgrade once more`,
   doctorStrayFixExport:
-    "putting the backup back is not advised (it would lose what was written since, it holds these files too, or there is none): export with a saveslot version that opens this storage (saveslot export > file), make a new home with this version (saveslot init --home <new>), and import into it (saveslot import file)",
+    "putting the backup back is not advised (it would lose what was written since, it holds these files too, or there is none): export with a SaveSlot version that opens this storage (saveslot export > file), make a new home with this version (saveslot init --home <new>), and import into it (saveslot import file)",
   doctorSlotNamesOk: "no slot name has the shape of a slot ID",
   doctorArtifactRegisterBad: (
     file: string,
     reason: "register_corrupt" | "register_too_new" | "register_unreadable",
   ) =>
     reason === "register_too_new"
-      ? `${file} is of a format newer than this saveslot knows: the service does not open the data`
+      ? `${file} is of a format newer than this SaveSlot knows: the service does not open the data`
       : reason === "register_unreadable"
         ? `${file} cannot be opened as a file (a directory there, or no permission): the service does not open the data`
         : `${file} is not of its form: the service does not open the data`,
   doctorArtifactRegisterFix:
-    "upgrade saveslot if a newer one wrote it; otherwise put back the control directory from the backup taken with the data. Do not delete the file: it remembers deleted Artifacts, and without it a restore would bring them back",
+    "upgrade SaveSlot if a newer one wrote it; otherwise put back the control directory from the backup taken with the data. Do not delete the file: it remembers deleted Artifacts, and without it a restore would bring them back",
   doctorAppLayersLocal:
     "the first layer of isolation (local mode): restricted SQL reaches only the kernel's tables",
   doctorSlotNameLikeId: (name: string, id: string) =>
     `the slot ${name} (${id}) has a name of the shape of a slot ID: where a name or an ID is taken, that name is read as an ID`,
   doctorSlotNameLikeIdFix: "rename the slot: submit a schema draft with rename_to",
   doctorScale: (table: string, rows: number, level: string) =>
-    `${table}: ${rows} rows, ${level === "beyond_tested" ? "beyond the largest size tested" : "over the comfortable line"}; saveslot is built for records at a person's pace: keep summaries, and the raw series where it comes from`,
+    `${table}: ${rows} rows, ${level === "beyond_tested" ? "beyond the largest size tested" : "over the comfortable line"}; SaveSlot is built for records at a person's pace: keep summaries, and the raw series where it comes from`,
   // `saveslot server …` (06 §4.1 «Operations commands for self-hosted servers», «Server mode configuration»). A text names a
   // variable, never its value: a connection URL may hold a password.
   server: {
@@ -437,12 +437,12 @@ export const TEXTS = {
     startRefused: (set: keyof typeof TABLES, reason: "not_initialized" | "format") =>
       `error: the control database's ${TABLES[set]} tables ${
         reason === "format"
-          ? "are of a format this saveslot does not know; nothing was changed"
+          ? "are of a format this SaveSlot does not know; nothing was changed"
           : "are not there; run saveslot server init first"
       }`,
     listening: (host: string, port: number) =>
-      `The saveslot server listens on ${host.includes(":") ? `[${host}]` : host}:${port}`,
-    stoppedCleanly: "The saveslot server has stopped",
+      `The SaveSlot server listens on ${host.includes(":") ? `[${host}]` : host}:${port}`,
+    stoppedCleanly: "The SaveSlot server has stopped",
     identityRefused: (what: string) => `error: the external login's settings: ${what}`,
     knownAppsRefused: (what: string) => `error: SAVESLOT_KNOWN_APPS: ${what}`,
     linkedKeyRefused: (what: string) => `error: SAVESLOT_LINKED_PROVIDER_KEY_FILE: ${what}`,
@@ -521,15 +521,15 @@ export const TEXTS = {
     restoringAccount: (name: string, tenant: string) =>
       `The account ${JSON.stringify(name)}'s tenant is ${tenant}`,
     restoreServerRunning:
-      "error: a saveslot server is running on this control database; stop it first, then run saveslot server restore again. Nothing was done",
+      "error: a SaveSlot server is running on this control database; stop it first, then run saveslot server restore again. Nothing was done",
     restoreControlNotReady:
-      "error: the control database has no tables of this saveslot, or tables of a format it does not know; nothing was done",
+      "error: the control database has no tables of this SaveSlot, or tables of a format it does not know; nothing was done",
     /** SAVESLOT_WEB=on, and this build carries no viewer (13-web-viewer/01-origins §2). */
     webFilesMissing: (dir: string) =>
-      `error: SAVESLOT_WEB is on, but the web viewer's files are not in ${dir}: this build of saveslot does not carry the viewer. Turn SAVESLOT_WEB off, or use a release that carries it. Nothing was changed`,
+      `error: SAVESLOT_WEB is on, but the web viewer's files are not in ${dir}: this build of SaveSlot does not carry the viewer. Turn SAVESLOT_WEB off, or use a release that carries it. Nothing was changed`,
     /** A group of the control database's tables this saveslot does not know (02-architecture §8). */
     unknownTableGroup: (group: string, since: string | undefined) =>
-      `error: the control database has the ${JSON.stringify(group)} tables, which this saveslot does not know: a later saveslot made them${since !== undefined ? ` (saveslot ${since} or later)` : ""}. Run that version or a later one on this database. Nothing was changed`,
+      `error: the control database has the ${JSON.stringify(group)} tables, which this SaveSlot does not know: a later SaveSlot made them${since !== undefined ? ` (saveslot ${since} or later)` : ""}. Run that version or a later one on this database. Nothing was changed`,
     controlTablesOld: (tables: keyof typeof TABLES) =>
       `error: the control database's ${TABLES[tables]} tables are of an older format: run saveslot server start or saveslot server init first, with no other server running, which upgrade them. Nothing was done`,
     /** A tenant's creation that waited past its turn (02-architecture §7 «Connection»). */
@@ -537,7 +537,7 @@ export const TEXTS = {
       "error: another tenant was being created by this process, and this one waited too long for its turn. Nothing more was done; run the command again in a moment: it finishes what was begun.",
     /** A tenant's storage format upgrade failed (02-architecture §8): never the database's message. */
     upgradeFailed: (step: string | undefined, sqlState: string | undefined) =>
-      `error: upgrading a tenant's storage format failed${step !== undefined ? ` at step ${step}` : ""}${sqlState !== undefined ? ` (SQLSTATE ${sqlState})` : ""}, and the command stopped there. That step was undone; the steps before it stay done. The database's own message is not shown, since it may quote what the store holds; its SQLSTATE says what went wrong (53100: the disk is full). Deal with that, then run the command again: the upgrade goes on from that step. Without a SQLSTATE, the step failed in saveslot itself: this version cannot upgrade the store; report it.`,
+      `error: upgrading a tenant's storage format failed${step !== undefined ? ` at step ${step}` : ""}${sqlState !== undefined ? ` (SQLSTATE ${sqlState})` : ""}, and the command stopped there. That step was undone; the steps before it stay done. The database's own message is not shown, since it may quote what the store holds; its SQLSTATE says what went wrong (53100: the disk is full). Deal with that, then run the command again: the upgrade goes on from that step. Without a SQLSTATE, the step failed in SaveSlot itself: this version cannot upgrade the store; report it.`,
     restoreTenantRefused: (
       code: "unknown_tenant" | "tenant_not_active" | "database_locale",
       database?: string,
@@ -547,7 +547,7 @@ export const TEXTS = {
         ? "error: the tenant directory has no such tenant; nothing was done"
         : code === "tenant_not_active"
           ? "error: the tenant's creation has not finished: there is nothing to restore; nothing was done"
-          : `error: the tenant's database ${database ?? ""} is not UTF8 with the builtin locale ${BUILTIN_LOCALE}, which saveslot makes a tenant's database with; nothing was done. Drop it, make it again as saveslot does and put the backup back into it: CREATE DATABASE "${database ?? "<database>"}" TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE '${BUILTIN_LOCALE}' LOCALE 'C' OWNER "${owner ?? "<role>"}"; or let pg_restore --create make it as the backup has it. Then run this command again`,
+          : `error: the tenant's database ${database ?? ""} is not UTF8 with the builtin locale ${BUILTIN_LOCALE}, which SaveSlot makes a tenant's database with; nothing was done. Drop it, make it again as SaveSlot does and put the backup back into it: CREATE DATABASE "${database ?? "<database>"}" TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE '${BUILTIN_LOCALE}' LOCALE 'C' OWNER "${owner ?? "<role>"}"; or let pg_restore --create make it as the backup has it. Then run this command again`,
     restoreFlowRefused: (
       code: RestoreErrorCode,
       deletions: readonly string[],
@@ -555,8 +555,8 @@ export const TEXTS = {
       beforeWriting: boolean,
     ) =>
       ({
-        deletion_again_not_implemented: `error: deleting again, withdrawing again, or carrying out again what the deletion registry has for ${deletions.join(", ")} is a case this saveslot cannot carry out on the restored database yet (${kind ?? "not implemented"}). Nothing was done. Put back a newer backup of this tenant and run this command again, or put back the database it had before the restore`,
-        deletion_backfill_not_implemented: `error: the deletion registry has deletions of a whole slot this tenant had already carried out that the restored database has not: ${deletions.join(", ")}. This saveslot cannot yet carry those out again; nothing was done`,
+        deletion_again_not_implemented: `error: deleting again, withdrawing again, or carrying out again what the deletion registry has for ${deletions.join(", ")} is a case this SaveSlot cannot carry out on the restored database yet (${kind ?? "not implemented"}). Nothing was done. Put back a newer backup of this tenant and run this command again, or put back the database it had before the restore`,
+        deletion_backfill_not_implemented: `error: the deletion registry has deletions of a whole slot this tenant had already carried out that the restored database has not: ${deletions.join(", ")}. This SaveSlot cannot yet carry those out again; nothing was done`,
         registry_log_impossible: `error: the deletion registry and the restored database disagree on these deletions in a way normal running cannot leave: ${deletions.join(", ")}. ${beforeWriting ? "Nothing was changed" : "The restore stopped there"} and the tenant does not serve; report it`,
         positions_not_cleared: `error: content of these deletions, which the deletion registry has as carried out, is in the restored database: ${deletions.join(", ")}. ${beforeWriting ? "Nothing was changed" : "The restore did not go on"} and the tenant does not serve; report it`,
         import_in_progress:
@@ -662,18 +662,18 @@ export const TEXTS = {
   // `saveslot service install` / `uninstall` (06 §3 step 3, §4.1).
   autostartUsage: "saveslot service install | uninstall",
   autostartPlatform:
-    "error: the local saveslot service runs on macOS and Linux only; there is nothing to install here.",
+    "error: the local SaveSlot service runs on macOS and Linux only; there is nothing to install here.",
   autostartInstalled: (file: string, kind: "launchd" | "systemd") =>
     [
       `Installed ${file} (${kind === "launchd" ? "a launchd agent" : "a systemd user service"} of this user).`,
-      "The saveslot service now starts at login, and again if it fails while running; it was started now unless one runs already.",
+      "The SaveSlot service now starts at login, and again if it fails while running; it was started now unless one runs already.",
       "To remove it: saveslot service uninstall",
     ].join("\n"),
   autostartNotInstalled: (file: string) =>
-    `Nothing to remove: ${file} is not there; the saveslot service is not started at login.`,
+    `Nothing to remove: ${file} is not there; the SaveSlot service is not started at login.`,
   autostartRemoved: (file: string) =>
     [
-      `Removed ${file}. The saveslot service no longer starts at login; the one it had started was stopped.`,
+      `Removed ${file}. The SaveSlot service no longer starts at login; the one it had started was stopped.`,
       "An MCP host that connects starts it again (mcp.autostart); saveslot start starts it by hand.",
     ].join("\n"),
   autostartFailed: (command: string, code: number | undefined) =>
@@ -690,7 +690,7 @@ export const TEXTS = {
           ? `  the file is not valid TOML (line ${p.line})`
           : "  the file is not valid TOML";
       case "unknown_key":
-        return `  ${p.key}: not a key saveslot knows`;
+        return `  ${p.key}: not a key SaveSlot knows`;
       case "unsupported_key":
         return `  ${p.key}: not supported in this version; remove it to use the default`;
       case "not_integer":
@@ -710,12 +710,12 @@ export const TEXTS = {
     `  ${key}: not supported in this version, so it cannot be set; the keys config set takes: ${SETTABLE_KEYS}`,
   configSet: (key: string, value: string) => `${key} = ${value}  (written to config.toml)`,
   configCommentsDropped:
-    "The comments config.toml had are not kept: saveslot writes the file anew.",
+    "The comments config.toml had are not kept: SaveSlot writes the file anew.",
   configTakesEffectBridge:
     "It takes effect the next time an MCP host runs saveslot mcp; the service need not restart.",
   configTakesEffectRestart:
-    "The saveslot service running reads it when it starts: saveslot stop, then saveslot start.",
-  configTakesEffectStart: "The saveslot service reads it when it starts.",
+    "The SaveSlot service running reads it when it starts: saveslot stop, then saveslot start.",
+  configTakesEffectStart: "The SaveSlot service reads it when it starts.",
   doctorMemory: (low: boolean) =>
     low
       ? "low (service.low_memory on: V8's baseline compiler only)"
@@ -728,7 +728,7 @@ export const TEXTS = {
   doctorJobMemoryFix: "Run saveslot service install again to write the job anew.",
   configTakesEffectAutostart:
     "If the service starts at login (saveslot service install), run saveslot service install again for it to apply there.",
-  configUnknownKey: (key: string) => `error: ${key} is not a key saveslot knows`,
+  configUnknownKey: (key: string) => `error: ${key} is not a key SaveSlot knows`,
 
   // `saveslot mcp`: stderr gets event names and reason codes only; the error texts go to the host
   // in JSON-RPC errors. None holds a token, a path, or anything of a request or an answer.
@@ -740,28 +740,28 @@ export const TEXTS = {
     "saveslot mcp: malformed_token: SAVESLOT_TOKEN is not of a connection instance token's form (slt_ and 43 characters). Issue one with saveslot connect.",
   mcpEvent: (event: string) => `saveslot mcp: ${event}`,
   mcpVersionMismatch:
-    "saveslot mcp: version_mismatch: the running saveslot service is another version; restart it (saveslot stop, then saveslot start).",
+    "saveslot mcp: version_mismatch: the running SaveSlot service is another version; restart it (saveslot stop, then saveslot start).",
   /** The call did not reach the service: nothing of it was written. */
   mcpNotDelivered: (autostart: boolean) =>
-    `The saveslot service is not running; this call did not reach it, and nothing was written. ${
+    `The SaveSlot service is not running; this call did not reach it, and nothing was written. ${
       autostart
         ? "Start it with saveslot start; the host starts it again when it reconnects."
         : "Start it with saveslot start (automatic start is off: mcp.autostart = false)."
     }`,
   /** The connection was cut after the call was sent: whether it took effect is not known. */
-  mcpOutcomeUnknown: `The connection to the saveslot service was lost after the call was sent: ${UNKNOWN_OUTCOME} Check saveslot status if this repeats.`,
+  mcpOutcomeUnknown: `The connection to the SaveSlot service was lost after the call was sent: ${UNKNOWN_OUTCOME} Check saveslot status if this repeats.`,
   mcpUnavailable:
-    "The saveslot service is not available right now (starting or stopping). Try again shortly.",
+    "The SaveSlot service is not available right now (starting or stopping). Try again shortly.",
   /** Upgrading the store's format at its start (02-architecture §8): no timeout, a wait. */
   mcpUpgrading: (step: string | undefined) =>
-    `The saveslot service is not available right now: it is upgrading its storage format${step !== undefined ? ` (step ${step})` : ""}, which can take minutes on a large store. Try again later; saveslot status shows how far it is.`,
+    `The SaveSlot service is not available right now: it is upgrading its storage format${step !== undefined ? ` (step ${step})` : ""}, which can take minutes on a large store. Try again later; saveslot status shows how far it is.`,
   mcpServiceFailed:
-    "The saveslot service failed to start. See saveslot status; the service log is in run/saveslot.log under the home.",
-  mcpTimedOut: `The saveslot service did not answer in time: ${UNKNOWN_OUTCOME}`,
+    "The SaveSlot service failed to start. See saveslot status; the service log is in run/saveslot.log under the home.",
+  mcpTimedOut: `The SaveSlot service did not answer in time: ${UNKNOWN_OUTCOME}`,
   mcpInternal: "saveslot mcp could not pass on the service's answer.",
   mcpRefused: (code: "unauthenticated" | "insufficient_scope") =>
     code === "unauthenticated"
-      ? "unauthenticated: the token is not valid (revoked, or not this saveslot's). Issue a new one with saveslot connect and update the host."
+      ? "unauthenticated: the token is not valid (revoked, or not this SaveSlot's). Issue a new one with saveslot connect and update the host."
       : "insufficient_scope: this connection instance has no scope for that. Issue one with the scope needed with saveslot connect.",
   mcpParseError: "Parse error: the line is not JSON.",
   mcpInvalidRequest: "Invalid Request: a line is a JSON-RPC object or a batch.",

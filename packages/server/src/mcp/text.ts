@@ -583,8 +583,8 @@ function blockText(b: Block | undefined): Read {
   const note =
     n > 0
       ? n === 1
-        ? ` [1 string shows its first ${SHOWN_CHARS} characters only; this version reads no more of it over MCP: the whole value is read through the saveslot CLI or HTTP]`
-        : ` [${n} strings show their first ${SHOWN_CHARS} characters only; this version reads no more of them over MCP: the whole values are read through the saveslot CLI or HTTP]`
+        ? ` [1 string shows its first ${SHOWN_CHARS} characters only; this version reads no more of it over MCP: the whole value is read through the SaveSlot CLI or HTTP]`
+        : ` [${n} strings show their first ${SHOWN_CHARS} characters only; this version reads no more of them over MCP: the whole values are read through the SaveSlot CLI or HTTP]`
       : "";
   return { kind: "block", text, note };
 }
@@ -631,8 +631,8 @@ function cellsText(of: readonly Cell[], leavable: boolean): Read {
 /** The line before the cells that show their first part only: how many, said as one or many. */
 const stringsBelow = (n: number): string =>
   n === 1
-    ? `1 string below shows its first ${SHOWN_CHARS} characters only; this version reads no more of it over MCP: the whole value is read through the saveslot CLI or HTTP.`
-    : `${n} strings below show their first ${SHOWN_CHARS} characters only; this version reads no more of them over MCP: the whole values are read through the saveslot CLI or HTTP.`;
+    ? `1 string below shows its first ${SHOWN_CHARS} characters only; this version reads no more of it over MCP: the whole value is read through the SaveSlot CLI or HTTP.`
+    : `${n} strings below show their first ${SHOWN_CHARS} characters only; this version reads no more of them over MCP: the whole values are read through the SaveSlot CLI or HTTP.`;
 
 /**
  * The note after a row whose cell `field` shows its first part only: the column, and how long;
@@ -641,10 +641,10 @@ const stringsBelow = (n: number): string =>
 function cellNote(field: string, v: unknown, n: number, leavable: boolean): string {
   const how =
     typeof v === "string"
-      ? `the first ${SHOWN_CHARS} of ${Array.from(v).length} characters; this version reads no more of it over MCP: the whole value is read through the saveslot CLI or HTTP`
+      ? `the first ${SHOWN_CHARS} of ${Array.from(v).length} characters; this version reads no more of it over MCP: the whole value is read through the SaveSlot CLI or HTTP`
       : n === 1
-        ? `1 string shows its first ${SHOWN_CHARS} characters only; this version reads no more of it over MCP: the whole value is read through the saveslot CLI or HTTP`
-        : `${n} strings show their first ${SHOWN_CHARS} characters only; this version reads no more of them over MCP: the whole values are read through the saveslot CLI or HTTP`;
+        ? `1 string shows its first ${SHOWN_CHARS} characters only; this version reads no more of it over MCP: the whole value is read through the SaveSlot CLI or HTTP`
+        : `${n} strings show their first ${SHOWN_CHARS} characters only; this version reads no more of them over MCP: the whole values are read through the SaveSlot CLI or HTTP`;
   return ` [${field}: ${how}]${leavable ? " (fields can leave this column out)" : ""}`;
 }
 
@@ -697,7 +697,7 @@ function shown(s: string): { text: string; of?: number } {
 
 /** The note after a part shown in part: the service's words, and one number. */
 const partNote = (of: number) =>
-  ` [the first ${SHOWN_CHARS} of ${of} characters; this version reads no more of it over MCP: the whole value is read through the saveslot CLI or HTTP]`;
+  ` [the first ${SHOWN_CHARS} of ${of} characters; this version reads no more of it over MCP: the whole value is read through the SaveSlot CLI or HTTP]`;
 
 /**
  * The text of a result: its lines, the untrusted parts inside a boundary whose number occurs in

@@ -9,4 +9,4 @@
 - **A conduct issue**: [opensource@saveslot.ai](mailto:opensource@saveslot.ai) ([Code of Conduct](CODE_OF_CONDUCT.md)).
 
 The maintainers read Discussions and issues on working days and aim to answer a new one within a week.
-saveslot is before 1.0 and comes with no support agreement.
+SaveSlot is before 1.0 and comes with no support agreement.

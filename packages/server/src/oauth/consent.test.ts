@@ -263,7 +263,7 @@ describe("signed out", () => {
 describe("fetching the client document bounded: its own page, not the client's error", () => {
   it.each<[string, Partial<ClientFetchBounds>, number, string]>([
     ["past the source's fetches", { perSource: 0 }, 429, "Too many requests"],
-    ["fetches under way at their bound", { concurrent: 0 }, 503, "saveslot is busy"],
+    ["fetches under way at their bound", { concurrent: 0 }, 503, "SaveSlot is busy"],
   ])(
     "%s: %i",
     async (_, b, status, text) => {
@@ -365,7 +365,7 @@ describe("signed in", () => {
       );
       const { html, name } = await shown(await get(query(), "s-user"));
       expect(html).toContain(
-        `<p class="sub app"><img src="${icon}" alt="" width="32" height="32"><span><strong>Listed Client</strong> wants access to your saveslot.</span></p>`,
+        `<p class="sub app"><img src="${icon}" alt="" width="32" height="32"><span><strong>Listed Client</strong> wants access to your SaveSlot.</span></p>`,
       );
       expect(html).not.toContain("Example &lt;Agent&gt;");
       expect(entities(name as string)).toMatch(/^Listed Client( \d+)?$/);
@@ -389,14 +389,14 @@ describe("signed in", () => {
       known = parseKnownApps(JSON.stringify([{ ...entry, hosts: ["client.example"] }]));
       const en = (await shown(await get(query(), "s-user", "en"))).html;
       expect(en).toContain(
-        "<span><strong>Listed Client</strong>, run by <strong>Example &lt;Data&gt; Ltd.</strong>, wants access to your saveslot.</span>",
+        "<span><strong>Listed Client</strong>, run by <strong>Example &lt;Data&gt; Ltd.</strong>, wants access to your SaveSlot.</span>",
       );
       expect(en).toContain(
         '<p class="note notice">Reads your records &lt;b&gt;to answer&lt;/b&gt;; withdraw under Connections. See <a href="https://client.example/privacy?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">https://client.example/privacy?a=1&amp;b=2</a>.</p>',
       );
       const zh = (await shown(await get(query(), "s-user", "zh-CN"))).html;
       expect(zh).toContain(
-        "<span><strong>Example &lt;Data&gt; Ltd.</strong>运营的 <strong>Listed Client</strong> 请求访问你的 saveslot。</span>",
+        "<span><strong>Example &lt;Data&gt; Ltd.</strong>运营的 <strong>Listed Client</strong> 请求访问你的 SaveSlot。</span>",
       );
       expect(zh).toContain(
         '<p class="note notice">读取你的记录用于回答；在“连接”里撤回。详见 <a href="https://client.example/privacy" target="_blank" rel="noopener noreferrer">https://client.example/privacy</a>。</p>',

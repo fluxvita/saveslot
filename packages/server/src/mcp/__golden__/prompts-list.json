@@ -3,7 +3,7 @@
     "prompts": [
       {
         "name": "overview",
-        "description": "See what is in my saveslot.",
+        "description": "See what is in my SaveSlot.",
         "arguments": []
       },
       {
@@ -34,7 +34,7 @@
     "prompts": [
       {
         "name": "overview",
-        "description": "See what is in my saveslot.",
+        "description": "See what is in my SaveSlot.",
         "arguments": []
       },
       {
@@ -54,7 +54,7 @@
     "prompts": [
       {
         "name": "overview",
-        "description": "See what is in my saveslot.",
+        "description": "See what is in my SaveSlot.",
         "arguments": []
       },
       {

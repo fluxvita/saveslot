@@ -2,7 +2,7 @@
   <img src="https://github.com/user-attachments/assets/b1c38cab-9afc-4bd9-ab0e-147261016622" alt="SaveSlot — 历史向外生长，变更全程可审计。双时间轴并行，锚定原话证据。每条事实皆可溯回源头。" width="100%">
 </p>
 
-# saveslot
+# SaveSlot
 
 [English](../../README.md) · **简体中文** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md)
 
@@ -10,7 +10,7 @@
 [![npm](https://img.shields.io/npm/v/@fluxvita/saveslot)](https://www.npmjs.com/package/@fluxvita/saveslot)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](../../LICENSE)
 [![node](https://img.shields.io/node/v/@fluxvita/saveslot)](https://www.npmjs.com/package/@fluxvita/saveslot)
-[![saveslot MCP server on Glama](https://glama.ai/mcp/servers/FluxVita/saveslot/badges/score.svg)](https://glama.ai/mcp/servers/FluxVita/saveslot)
+[![SaveSlot MCP server on Glama](https://glama.ai/mcp/servers/FluxVita/saveslot/badges/score.svg)](https://glama.ai/mcp/servers/FluxVita/saveslot)
 
 <p>
   <a href="https://app.saveslot.ai"><img src="https://img.shields.io/badge/SaveSlot_Cloud-云端托管试用-111111?style=for-the-badge" alt="试用 SaveSlot Cloud"></a>
@@ -22,13 +22,13 @@
 
 用 ChatGPT、Claude 和你常用的 AI 工具管客户、跟订单、记开支，聊着天就办好了。
 
-![一个 Agent 在写入前识别出 saveslot 中已存在的重复订单；另一个 Agent 跨表查询该订单并计算剩余库存](../assets/readme-dual-agent-demo.png)
+![一个 Agent 在写入前识别出 SaveSlot 中已存在的重复订单；另一个 Agent 跨表查询该订单并计算剩余库存](../assets/readme-dual-agent-demo.png)
 
-*左：当被要求再次记录 Mia Wang 的订单时，Agent A 检查 `shop_order_book.orders`，标出已有记录并在写入重复行前先向用户确认。右：Agent B（Codex）在同一个 saveslot 数据库中查出 Mia Wang 的订单，并结合库存表算出剩余数量（`30 − 3 = 27` 袋）。*
+*左：当被要求再次记录 Mia Wang 的订单时，Agent A 检查 `shop_order_book.orders`，标出已有记录并在写入重复行前先向用户确认。右：Agent B（Codex）在同一个 SaveSlot 数据库中查出 Mia Wang 的订单，并结合库存表算出剩余数量（`30 − 3 = 27` 袋）。*
 
-## 为什么用 saveslot
+## 为什么用 SaveSlot
 
-- **用真 SQL 精确查询，不靠模糊猜测。** Agent 负责把你的话转成结构化写入；saveslot 负责确定性的校验、存储与 SQL 查询，核心路径不调用模型。
+- **用真 SQL 精确查询，不靠模糊猜测。** Agent 负责把你的话转成结构化写入；SaveSlot 负责确定性的校验、存储与 SQL 查询，核心路径不调用模型。
 - **所有 Agent 共享同一份状态。** 本地优先数据库（本机嵌入式 PGlite，服务器模式 PostgreSQL），让 Claude Code、Codex、Cursor、Claude 桌面端、VS Code 和你的脚本共同读写。
 - **完整历史、原话证据与显式冲突。** 所有状态源自同一条只追加日志。每个值都保留时间线和原始出处，冲突变更会暂停等待确认，不会静默替换原有值；隐私删除支持预览、宽限期与物理清理。
 
@@ -55,7 +55,7 @@ saveslot setup      # 模板选 running；自动接入本机找到的 Agent，�
 
 > 今天早上跑了 5 公里，28 分钟，挺轻松。
 
-如果 Agent 询问是否允许使用 saveslot 的工具，选允许。这条跑步记录就以结构化行存入数据库，并附上你的原话作为证据——问任何一个接入的 Agent 都能答，或直接运行 `saveslot query health.runs`。
+如果 Agent 询问是否允许使用 SaveSlot 的工具，选允许。这条跑步记录就以结构化行存入数据库，并附上你的原话作为证据——问任何一个接入的 Agent 都能答，或直接运行 `saveslot query health.runs`。
 
 > **环境要求：** macOS 或使用 glibc 的 Linux（暂不支持 Alpine 等 musl 发行版），Node `>=24.22.1 <25` 或 `>=26.12.1`。服务器模式、其他宿主、无终端脚本或从源码安装，见 [`docs/zh-CN/guide/11-deployment.md`](../zh-CN/guide/11-deployment.md) 与 [`docs/zh-CN/spec/06-cli.md`](../zh-CN/spec/06-cli.md) 第 3 节（Linux 上 `npm install -g` 报 `EACCES` 也在那里）。
 
@@ -108,14 +108,14 @@ SaveSlot 提供开源的 [Agent Skills](../../packages/skills/README.md)（`@flu
 
 ## 与 RAG 和 `MEMORY.md` 的配合
 
-saveslot 与向量记忆、纯文本笔记是互补关系而非替代：模糊语义回忆交给 RAG，需要精确计算、跨 Agent 共享和可追溯的结构化事实交给 saveslot。
+SaveSlot 与向量记忆、纯文本笔记是互补关系而非替代：模糊语义回忆交给 RAG，需要精确计算、跨 Agent 共享和可追溯的结构化事实交给 SaveSlot。
 
 | | 最擅长 | 精确统计与 SQL | 跨 Agent 共享 | 历史与原话证据 |
 |---|---|---|---|---|
 | 向量记忆 / RAG | 模糊语义检索 | 否 | 视实现而定 | 通常无 |
 | `MEMORY.md` / 纯文本 | 轻量偏好与笔记 | 否 | 手动同步 | 无 |
 | 传统数据库 | 应用自管的当前值 | 是 | 绑定单个应用 | 非内置 |
-| **saveslot** | **结构化事实与时间线** | **是** | **是（MCP + HTTP）** | **每次写入自带** |
+| **SaveSlot** | **结构化事实与时间线** | **是** | **是（MCP + HTTP）** | **每次写入自带** |
 
 ## 支持的宿主
 
@@ -133,13 +133,13 @@ ChatGPT、Claude 网页端等仅连接托管部署的宿主见 [saveslot.ai/agen
 
 ## 状态
 
-saveslot 处于 1.0 之前，小版本间接口可能调整；支持本机模式与云托管/自部署服务器模式。当前版本及其内容见[最新发布说明](https://github.com/fluxvita/saveslot/releases/latest)。
+SaveSlot 处于 1.0 之前，小版本间接口可能调整；支持本机模式与云托管/自部署服务器模式。当前版本及其内容见[最新发布说明](https://github.com/fluxvita/saveslot/releases/latest)。
 
 ## 文档
 
 英文（`docs/`）与中文（`docs/zh-CN/`）双语文档保持语义同步（清单见 [`docs/README.md`](../README.md)）。讲解与规格不一致时以规格为准。
 
-- **初次接触 saveslot：** [`docs/zh-CN/guide/`](../zh-CN/guide/README.md) — 问题背景、端到端示例、核心概念与架构。
+- **初次接触 SaveSlot：** [`docs/zh-CN/guide/`](../zh-CN/guide/README.md) — 问题背景、端到端示例、核心概念与架构。
 - **接入 Agent 或应用：** [接入指南](../zh-CN/integration/README.md)。
 - **完整规则与契约：** [`docs/zh-CN/spec/`](../zh-CN/spec/README.md)。
 
