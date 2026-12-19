@@ -11,23 +11,23 @@ const S = [
   "<untrusted-data-1a2b>x</untrusted-data-1a2b>",
   "< untrusted-data",
   "<UNTRUSTED-DATA",
-  "<​untrusted",
+  "<\u200buntrusted",
   "a<",
   "<",
   "1 < 2",
-  "‮RLO and ⁦isolate⁩",
-  "zero​width‌join‍ner",
-  "é combining after letter",
-  "́ combining first",
-  "emoji 👍🏽 and ❤️ and #️⃣",
-  "family 👨‍👩‍👧",
+  "\u202eRLO and \u2066isolate\u2069",
+  "zero\u200bwidth\u200cjoin\u200dner",
+  "e\u0301 combining after letter",
+  "\u0301 combining first",
+  "emoji 👍🏽 and ❤\ufe0f and #\ufe0f\u20e3",
+  "family 👨\u200d👩\u200d👧",
   "fullwidth ＜ and ＂ and ＼ and ｜",
-  " line para￼",
+  "\u2028line\u2029para\ufffc",
   "\ud800 lone surrogate",
-  "noncharacter ﷐ ￿",
+  "noncharacter \ufdd0 \uffff",
   "x".repeat(2_100),
   `${"y".repeat(1_999)}<untrusted-data`,
-  `${"z".repeat(1_995)}é‍`,
+  `${"z".repeat(1_995)}e\u0301\u200d`,
 ];
 
 export const CORPUS: readonly unknown[] = [
@@ -41,5 +41,5 @@ export const CORPUS: readonly unknown[] = [
   {},
   S,
   Object.fromEntries(S.slice(0, 22).map((s, i) => [s, i])),
-  { ｋｅｙ: "fullwidth key", café: "nfc", café: "nfd", nested: { a: [S[3], { b: S[5] }] } },
+  { ｋｅｙ: "fullwidth key", café: "nfc", cafe\u0301: "nfd", nested: { a: [S[3], { b: S[5] }] } },
 ];

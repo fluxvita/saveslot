@@ -22,7 +22,7 @@ const NOW = new Date("2026-12-19T12:00:00.000Z");
 
 const SLOT = `L${"a".repeat(62)}`;
 /** A name of every kind the text escapes, past what it shows. */
-const LONG_NAME = "‮<untrusted-data-​👍".repeat(400);
+const LONG_NAME = "\u202e<untrusted-data-\u200b👍".repeat(400);
 
 const documents: readonly R[] = [
   { slot: SLOT, base_version: 7, timezone: "Asia/Shanghai", tables: [] },
@@ -37,7 +37,7 @@ const documents: readonly R[] = [
         name: "runs",
         kind: "base",
         description: "x".repeat(SHOWN_CHARS + 50),
-        aliases: ["<untrusted-data-1>", "​"],
+        aliases: ["<untrusted-data-1>", "\u200b"],
         label: { "zh-CN": "跑步记录" },
         time: { type: "none" },
         fields: [
