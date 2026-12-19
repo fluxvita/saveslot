@@ -1058,3 +1058,48 @@ describe("in effect in part when written, its part going back, pending after of 
     ]);
   });
 });
+
+describe("two writes of one original item both turned awaiting (01-objects «Targets and merging»: no merging)", () => {
+  // #10 3 on [11-05, 11-11); #20 5 on [11-05, 11-09); #30 9 on [11-03, 11-05); #40 and #50, having
+  // seen #10 only, 9 on [11-01, 11-07) and on [11-05, 11-07): candidates of one conflict item.
+  // Deleting #20's source leaves both of high impact: each turns awaiting in an item of its own.
+  it("an item each, each holding its own write only, both succeeding the conflict item", () => {
+    const r = run(
+      [
+        w(10, 0, { f2: "3" }, { from: "11-05", to: "11-11" }),
+        w(20, 10, { f2: "5" }, { from: "11-05", to: "11-09" }),
+        w(30, 20, { f2: "9" }, { from: "11-03", to: "11-05" }),
+        w(40, 10, { f2: "9" }, { from: "11-01", to: "11-07" }),
+        w(50, 10, { f2: "9" }, { from: "11-05", to: "11-07" }),
+      ],
+      ["S20f2"],
+      {
+        // One conflict item holding both candidates, as the write path merges them.
+        items: (st: RowState): ItemsGiven => {
+          const g = itemsByRecords(st);
+          return {
+            original: new Map([...g.of].map(([k]) => [k, "pi_c"])),
+            of: new Map([...g.of].map(([k]) => [k, "pi_c"])),
+            items: new Map([
+              [
+                "pi_c",
+                { kind: "conflict", unit: { fields: ["f2" as never] }, standing: { kind: "open" } },
+              ],
+            ]),
+          };
+        },
+      },
+    );
+    const f = fates(r);
+    expect([f["41/f2"]?.kind, f["51/f2"]?.kind]).toEqual(["succeeded", "succeeded"]);
+    const original = "pi_c";
+    expect((f["41/f2"] as { succeeds: string }).succeeds).toBe(original);
+    expect((f["51/f2"] as { succeeds: string }).succeeds).toBe(original);
+    expect(
+      r.items.opened.map((o) => ({ succeeds: o.succeeds, kind: o.kind, members: o.members })),
+    ).toEqual([
+      { succeeds: original, kind: "awaiting", members: ["41/f2"] },
+      { succeeds: original, kind: "awaiting", members: ["51/f2"] },
+    ]);
+  });
+});

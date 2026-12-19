@@ -5,7 +5,7 @@
 import type { Seq } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";
 import type { StoredEvent } from "../write/record.ts";
-import { entryBlocksInUse } from "./deletion-items.ts";
+import { cancellationItemEventsOf, entryBlocksInUse } from "./deletion-items.ts";
 
 const ITEM = `pi_${"1".repeat(16)}`;
 const OTHER = `pi_${"2".repeat(16)}`;
@@ -59,5 +59,28 @@ describe("the entry blocks an item uses now", () => {
     const all = entryBlocksInUse(ITEM, events, new Set());
     expect(all.some((b) => b.startsWith("17 "))).toBe(false);
     expect(all.some((b) => b.endsWith("scope_valid"))).toBe(false);
+  });
+});
+
+describe("a cancellation that would open an item: refused, each original item named once", () => {
+  it("two successors of one original item, one for each write: the original item listed once", () => {
+    const opened = [10, 20].map((event) => ({
+      succeeds: "pi_aaaaaaaaaaaaaaaa",
+      kind: "awaiting",
+      unit: { fields: ["f2"] },
+      reason: "conflict_cleared_by_deletion",
+      members: [`${event}/f2`],
+    }));
+    let thrown: unknown;
+    try {
+      cancellationItemEventsOf({ layer: { opened } } as never);
+    } catch (e) {
+      thrown = e;
+    }
+    expect((thrown as { detail?: Record<string, unknown> }).detail).toMatchObject({
+      reason: "not_implemented",
+      kind: "cancellation_opens_item",
+      items: ["pi_aaaaaaaaaaaaaaaa"],
+    });
   });
 });

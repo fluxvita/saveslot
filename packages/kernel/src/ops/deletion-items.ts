@@ -566,7 +566,8 @@ export function cancellationItemEventsOf(input: {
   if (layer.opened.length > 0) {
     throw notCancelled("opening an item", {
       kind: "cancellation_opens_item",
-      items: layer.opened.map((o) => o.succeeds),
+      // Each original item once, though it has one successor for each of its writes.
+      items: [...new Set(layer.opened.map((o) => o.succeeds))],
     });
   }
   // A member back into an item restored, or into an open one, that does not come back whole as its
