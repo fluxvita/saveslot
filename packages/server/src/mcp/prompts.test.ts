@@ -7,6 +7,7 @@ import {
   AGENT_RULES,
   NOT_IN_THIS_VERSION,
   renderAgentRules,
+  routingParagraph,
   wordsText,
 } from "@fluxvita/saveslot-contract";
 import type { ListedSlot, Scope } from "@fluxvita/saveslot-service";
@@ -227,47 +228,52 @@ describe("instructions: the text of each kind of credential (golden)", () => {
     expect(head.find((l) => l.startsWith("Tools:"))).toContain("source_find, source_get");
   });
 
-  it("Live boards with the Artifact tools, left out only when with no routing table it would not fit (05 §9)", () => {
+  it("Live boards in its short line before any routing entry is cut, left out only after them all (05 §9)", () => {
     const BOARDS = "A board that updates with the data:";
-    const dropped: string[] = [];
-    const short: string[] = [];
+    const SHORT = "Boards: artifact_blocks → artifact_create.";
+    const shortened: string[] = [];
     for (const { label, listed } of scopeCombinations()) {
       for (const scoped of [false, true]) {
         const head = instructionsHead(listed, { scoped });
-        const has = head.some((l) => l.startsWith(BOARDS));
         const at = `${label} scoped=${String(scoped)}`;
+        const has = head.some((l) => l.startsWith(BOARDS));
+        const short = head.some((l) => l.startsWith(SHORT));
+        const routing = head.find((l) => l.startsWith("Tools:"));
+        const whole = routingParagraph(listed);
         if (!listed.has("artifact_create")) {
-          expect(has, at).toBe(false);
+          expect(has || short, at).toBe(false);
           continue;
         }
-        if (has) continue;
-        dropped.push(at);
-        // In its short line where that fits (05 §9).
-        if (head.some((l) => l.startsWith("Boards: artifact_blocks → artifact_create.")))
-          short.push(at);
-        // Only after the whole routing table is gone, and only because it would not fit.
-        expect(
-          head.some((l) => l.startsWith("Tools:")),
-          at,
-        ).toBe(false);
-        const whole = compose(INSTRUCTIONS.boards, listed, { range: scoped ? "scoped" : "all" });
-        const withBoards = Array.from([...head, whole].join("\n")).length + 1;
-        expect(withBoards, at).toBeGreaterThan(INSTRUCTIONS_MAX - SLOT_LIST_MAX);
+        if (has) {
+          // The paragraph whole only with the routing table whole.
+          expect(routing, at).toBe(whole);
+          continue;
+        }
+        shortened.push(at);
+        // Shortened only because the whole would not fit.
+        const withAll = instructionsHead(listed, { scoped, listAtLeast: 0 });
+        expect(Array.from(withAll.join("\n")).length + 1, at).toBeGreaterThan(
+          INSTRUCTIONS_MAX - SLOT_LIST_MAX,
+        );
+        // Left out only once no routing entry is left.
+        if (!short) expect(routing, at).toBeUndefined();
         expect(Array.from(instructionsFor(listed, [], { scoped })).length, at).toBeLessThanOrEqual(
           INSTRUCTIONS_MAX,
         );
       }
     }
-    // Every scope with a provider of linked tables, the OAuth default of a hosted service: the one
-    // text where it goes; every other one with the Artifact tools has it.
-    expect(dropped).toContain(
+    // The hosted default (every scope, a provider of linked tables, every slot) has the short line.
+    expect(shortened).toContain(
       "saveslot.read+saveslot.write+saveslot.schema+saveslot.delete+saveslot.artifact (linked) scoped=false",
     );
-    for (const d of dropped) expect(d).toMatch(/saveslot\.delete\+saveslot\.artifact \(linked\)/);
-    // The hosted default (every scope, a provider of linked tables, every slot) keeps the short line.
-    expect(short).toContain(
-      "saveslot.read+saveslot.write+saveslot.schema+saveslot.delete+saveslot.artifact (linked) scoped=false",
+    // Read, write, schema and the Artifact tools with a provider of linked tables: before, the
+    // paragraph whole and no routing entry; now the short line and the routing table's first ones.
+    const artifactLinked = scopeCombinations().find(
+      (c) => c.label === "saveslot.read+saveslot.write+saveslot.schema+saveslot.artifact (linked)",
     );
+    const head = instructionsHead(artifactLinked?.listed ?? new Set(), { scoped: false });
+    expect(head.some((l) => l.startsWith(SHORT))).toBe(true);
+    expect(head.some((l) => l.startsWith(`Tools: ${ROUTING_FIRST}`))).toBe(true);
   });
 
   it("no rule is dropped: each credential has R1, R3, R7 and R8, and one that can write R2, R4, R5 and R6 (05 §9)", () => {
