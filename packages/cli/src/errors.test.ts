@@ -107,6 +107,14 @@ describe("an error's text (06 §6.3)", () => {
       allowed_values: ["calm", "keep"],
     });
     expect(text(values).split("\n")).toContain("  it takes: 「calm」 / keep");
+    // The kinds of block are saveslot's own codes (05 §6 `artifact_blocks`), as MCP writes them.
+    const blocks = new ContractCallError(400, {
+      code: "invalid_argument",
+      reason: "unknown_block_type",
+      param: "block_type",
+      allowed_values: ["stats", "chart", "table"],
+    });
+    expect(text(blocks).split("\n")).toContain("  it takes: stats / chart / table");
   });
 
   it("an unknown name that is an alias: the word the caller wrote stays inside, no alias text beside it", () => {

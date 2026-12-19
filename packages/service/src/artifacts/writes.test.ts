@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type StorageBackend, schemaDraft, write } from "@fluxvita/saveslot-kernel";
+import { canonicalize, type StorageBackend, schemaDraft, write } from "@fluxvita/saveslot-kernel";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../../test-backend/src/index.fixture.ts";
 import { APP_SCHEMA, DEFAULT_APP_ROLE, withAppStorage } from "../app-storage.ts";
@@ -386,7 +386,8 @@ describe("artifact.update and restore", () => {
       ).toEqual({ code: "artifact_outdated", current_rev: 2, current_rev_token: "2.0" });
       expect(await refusal(artifactUpdate(call({ artifact: id, base_rev: "2.0" })))).toMatchObject({
         code: "invalid_argument",
-        reason: "mutually_exclusive",
+        reason: "missing",
+        param: "spec",
       });
     },
     T,
@@ -1105,6 +1106,158 @@ describe("idempotency: the two windows, the key kept as its hash", () => {
       // The expired record gave way to the new one under the same key (one per caller and key).
       expect(await count("artifact_requests", "request_key = $1", [hashed])).toBe(1);
       expect(await count("artifact_requests", "request_key LIKE $1", [`%${key}%`])).toBe(0);
+    },
+    T,
+  );
+});
+
+describe("the parameters, checked as every operation checks them", () => {
+  it(
+    "a parameter the write requires and does not have: missing; one of the wrong form: malformed",
+    async () => {
+      const { id, token } = await created();
+      const at = async (p: Promise<unknown>) => {
+        const r = (await refusal(p)) as { reason?: unknown; param?: unknown } | undefined;
+        return r === undefined ? undefined : `${r.reason} ${r.param}`;
+      };
+      expect(await at(artifactCreate(call({ spec: SPEND })))).toBe("missing slot");
+      expect(await at(artifactCreate(call({ slot: "", spec: SPEND })))).toBe("malformed slot");
+      expect(await at(artifactCreate(call({ slot: 7, spec: SPEND })))).toBe("malformed slot");
+      expect(await at(artifactCreate(call({ slot: "money" })))).toBe("missing spec");
+      expect(await at(artifactUpdate(call({ base_rev: token, spec: SPEND })))).toBe(
+        "missing artifact",
+      );
+      expect(await at(artifactUpdate(call({ artifact: 7, base_rev: token, spec: SPEND })))).toBe(
+        "malformed artifact",
+      );
+      expect(await at(artifactUpdate(call({ artifact: id, spec: SPEND })))).toBe(
+        "missing base_rev",
+      );
+      expect(
+        await at(artifactUpdate(call({ artifact: id, base_rev: token, spec: SPEND, patch: [] }))),
+      ).toBe("mutually_exclusive patch");
+      expect(await at(artifactRestore(call({ artifact: id, base_rev: token })))).toBe(
+        "missing to_rev",
+      );
+      expect(await at(artifactDelete(call({ artifact: id })))).toBe("missing base_rev");
+      expect(await at(artifactDelete(call({ base_rev: token })))).toBe("missing artifact");
+      // A string that is no Artifact's ID names none: not_found, as one that does not exist.
+      expect(
+        await refusal(artifactDelete(call({ artifact: "ar_nothing", base_rev: token }))),
+      ).toMatchObject({ code: "not_found", reason: "artifact" });
+    },
+    T,
+  );
+
+  it(
+    "the slot by its name without ASCII case, as every operation takes it",
+    async () => {
+      const r = (await artifactCreate(call({ slot: "MONEY", spec: SPEND }))) as Loose;
+      expect(r.artifact.slot).toBe(money);
+    },
+    T,
+  );
+
+  it(
+    "an idempotency key as the kernel takes it: up to 256 code points, no control characters, well-formed",
+    async () => {
+      const p = { slot: "money", spec: SPEND };
+      const long = "鍵".repeat(256);
+      const first = (await artifactCreate(call({ ...p, idempotency_key: long }))) as Loose;
+      expect(first.rev).toBe(1);
+      for (const key of ["", "鍵".repeat(257), "a\u0007b", "a\ud800b", 7])
+        expect(await refusal(artifactCreate(call({ ...p, idempotency_key: key })))).toMatchObject({
+          code: "invalid_argument",
+          reason: "malformed",
+          param: "idempotency_key",
+        });
+    },
+    T,
+  );
+
+  it(
+    "the same request with its members in another order is the same request (JCS)",
+    async () => {
+      const { id, token } = await created();
+      const op = { op: "replace", path: "/title", value: "Ordered" };
+      const reordered = { value: "Ordered", path: "/title", op: "replace" };
+      const first = (await artifactUpdate(
+        call({ artifact: id, base_rev: token, patch: [op], idempotency_key: "k-jcs" }),
+      )) as Loose;
+      const again = (await artifactUpdate(
+        call({ artifact: id, base_rev: token, patch: [reordered], idempotency_key: "k-jcs" }),
+      )) as Loose;
+      expect(first.replayed).toBeUndefined();
+      expect(again).toMatchObject({ replayed: true, rev: first.rev });
+      // A value JCS cannot take is the parameter's that holds it.
+      expect(
+        await refusal(
+          artifactUpdate(
+            call({
+              artifact: id,
+              base_rev: first.artifact.rev_token,
+              patch: [{ ...op, value: "a\ud800" }],
+            }),
+          ),
+        ),
+      ).toMatchObject({ code: "invalid_argument", reason: "malformed", param: "patch" });
+    },
+    T,
+  );
+
+  it(
+    "a request recorded before the upgrade (key and hash over JSON.stringify) replays within its window",
+    async () => {
+      const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
+      const spec = { ...SPEND, title: "Recorded before" };
+      // The content as the request records it; JSON.stringify keeps this order, JCS sorts it.
+      const content = { op: "create", slot: "money", spec: JSON.stringify(spec), note: null };
+      const before = sha(JSON.stringify(content));
+      expect(before).not.toBe(sha(canonicalize(content)));
+      /** The record of `key` rewritten as the release before recorded it. */
+      const recordedBefore = async (key: string, as: { key: string; hash: string }) => {
+        expect(await count("artifact_requests", "request_key = $1", [key])).toBe(1);
+        await t.store.write((tx) =>
+          withAppStorage(tx, DEFAULT_APP_ROLE, (a) =>
+            a.query(
+              `UPDATE ${S}.artifact_requests SET request_key = $2, request_hash = $3 WHERE request_key = $1`,
+              [key, as.key, as.hash],
+            ),
+          ),
+        );
+        expect(
+          await count("artifact_requests", "request_key = $1 AND request_hash = $2", [
+            as.key,
+            as.hash,
+          ]),
+        ).toBe(1);
+      };
+
+      // A given key: the same key, the hash of before.
+      const given = { slot: "money", spec, idempotency_key: "k-before" };
+      const first = (await artifactCreate(call(given))) as Loose;
+      const k = `k:${sha("k-before")}`;
+      await recordedBefore(k, { key: k, hash: before });
+      expect(await artifactCreate(call(given))).toMatchObject({
+        replayed: true,
+        artifact: { id: first.artifact.id },
+      });
+      // Another request under that key is still another request.
+      expect(
+        await refusal(artifactCreate(call({ ...given, spec: { ...spec, title: "Other" } }))),
+      ).toMatchObject({ code: "invalid_argument", reason: "idempotency_key_reuse" });
+
+      // No key: the request key of before, over the task and the content, is found too.
+      const task = "task-before";
+      const keyless = { slot: "money", spec };
+      const second = (await artifactCreate(call(keyless, { task }))) as Loose;
+      const now = `r:${sha(canonicalize([task, canonicalize(content)]))}`;
+      const was = { key: `r:${sha(JSON.stringify([task, content]))}`, hash: before };
+      await recordedBefore(now, was);
+      expect(await artifactCreate(call(keyless, { task }))).toMatchObject({
+        replayed: true,
+        artifact: { id: second.artifact.id },
+      });
     },
     T,
   );
