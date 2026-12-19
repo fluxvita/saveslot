@@ -848,7 +848,10 @@ describe("a deletion previewed and confirmed", () => {
       });
       expect(preview.rows.map((r) => [r.result, r.after])).toEqual([
         // 5000 cut by the 4000 and whole again: re-segmented, one stretch from October.
-        ["resegmented", { spans: [{ from: "2026-10-01", values: { amount: "5000" } }] }],
+        [
+          "resegmented",
+          { spans: [{ valid_from: "2026-10-01", valid_to: null, values: { amount: "5000" } }] },
+        ],
       ]);
       const receipt = await confirm(binding);
       const read = await query(s.store, ctx(), { table: "budget" });
