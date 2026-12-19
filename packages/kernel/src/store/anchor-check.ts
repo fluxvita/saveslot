@@ -54,7 +54,7 @@ function positionProblem(v: unknown): string | undefined {
 }
 
 const ENTRY_KEYS = ["deletion", "kind", "state", "dueAt", "confirmedSeq", "sources", "positions"];
-const ENTRY_OPTIONAL_KEYS = ["absentAtRestore", "confirmedAtRestore"];
+const ENTRY_OPTIONAL_KEYS = ["absentAtRestore", "confirmedAtRestore", "slotId", "deletions"];
 
 /**
  * In a stored anchor, the first deletion entry a newer release wrote, as `[<i>]: <what>`: a kind
@@ -101,6 +101,39 @@ export function entryProblem(v: unknown): string | undefined {
   }
   if (Object.hasOwn(v, "absentAtRestore") && !isSeq(v["absentAtRestore"])) {
     return "absentAtRestore";
+  }
+  return wholeSlotProblem(v);
+}
+
+/**
+ * A whole slot's entry: its slot and its list, no sources or positions (03-deletion «An entry for a
+ * whole-slot deletion»); any other entry has neither key.
+ */
+function wholeSlotProblem(v: Obj): string | undefined {
+  if (v["kind"] !== "slot") {
+    for (const k of ["slotId", "deletions"]) {
+      if (Object.hasOwn(v, k)) return `${k}: only on a whole slot's entry`;
+    }
+    return undefined;
+  }
+  if (!Object.hasOwn(v, "slotId")) return "missing key slotId";
+  if (!Object.hasOwn(v, "deletions")) return "missing key deletions";
+  if (!isName(v["slotId"])) return "slotId";
+  if ((v["sources"] as unknown[]).length > 0) return "sources: not empty on a whole slot's entry";
+  if ((v["positions"] as unknown[]).length > 0)
+    return "positions: not empty on a whole slot's entry";
+  const list = v["deletions"];
+  if (!Array.isArray(list)) return "deletions";
+  const ids = new Set<unknown>();
+  for (const [i, x] of list.entries()) {
+    if (!isObject(x)) return `deletions[${i}]: not an object`;
+    const k = keysProblem(x, ["deletion", "kind"]);
+    if (k !== undefined) return `deletions[${i}]: ${k}`;
+    if (!isName(x["deletion"])) return `deletions[${i}]: deletion`;
+    if (!(DELETION_KINDS as readonly unknown[]).includes(x["kind"])) return `deletions[${i}]: kind`;
+    if (x["deletion"] === v["deletion"]) return `deletions[${i}]: the entry's own deletion`;
+    if (ids.has(x["deletion"])) return `deletions[${i}]: listed twice`;
+    ids.add(x["deletion"]);
   }
   return undefined;
 }
@@ -189,6 +222,10 @@ export function copyEntry(e: DeletionEntry): DeletionEntry {
     positions: e.positions.map((p): BlockPosition => ({ seq: p.seq, path: p.path })),
     ...(e.absentAtRestore !== undefined ? { absentAtRestore: e.absentAtRestore } : {}),
     ...(e.confirmedAtRestore !== undefined ? { confirmedAtRestore: e.confirmedAtRestore } : {}),
+    ...(e.slotId !== undefined ? { slotId: e.slotId } : {}),
+    ...(e.deletions !== undefined
+      ? { deletions: e.deletions.map((x) => ({ deletion: x.deletion, kind: x.kind })) }
+      : {}),
   };
 }
 

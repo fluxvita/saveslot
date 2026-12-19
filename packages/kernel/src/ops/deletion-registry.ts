@@ -96,7 +96,9 @@ async function restoreCountsInLog(tx: ReadTx): Promise<Set<number>> {
 /**
  * A registry entry made from the log, for a deletion the registry lacks (here, and at an import's
  * step ⑥): its sources and positions from its `deletion.confirmed` event (09 §5.9 `target`,
- * `positions`: metadata, never removed).
+ * `positions`: metadata, never removed). A whole slot's entry takes its slot from the event's
+ * header and its list from the event's `deletions`, copied, not worked out again (03-deletion
+ * «Where the list comes from»).
  */
 export async function entryFromLog(
   tx: ReadTx,
@@ -104,7 +106,7 @@ export async function entryFromLog(
   state: DeletionEntry["state"],
 ): Promise<DeletionEntry> {
   const r = await tx.query<{ path: string; body: string | null }>(
-    `SELECT path, body FROM ${rawContentOf("$1")} c WHERE path IN ('target', 'positions')`,
+    `SELECT path, body FROM ${rawContentOf("$1")} c WHERE path IN ('target', 'positions', 'deletions')`,
     [[d.confirmedSeq]] as never,
   );
   const block = (p: string) => {
@@ -113,7 +115,7 @@ export async function entryFromLog(
   };
   const target = block("target") as { sources?: Seq[] } | undefined;
   const positions = (block("positions") ?? []) as { seq: Seq; path: string }[];
-  return {
+  const entry: DeletionEntry = {
     deletion: d.id as DeletionId,
     kind: d.kind as DeletionEntry["kind"],
     state,
@@ -121,6 +123,20 @@ export async function entryFromLog(
     confirmedSeq: d.confirmedSeq,
     sources: [...(target?.sources ?? [])],
     positions: positions.map((p) => ({ seq: p.seq, path: p.path })),
+  };
+  if (d.kind !== "slot") return entry;
+  const slot = await tx.query<{ slot: string | null }>(
+    "SELECT slot FROM log_events WHERE seq = $1",
+    [d.confirmedSeq],
+  );
+  const list = (block("deletions") ?? []) as { deletion: string; kind: string }[];
+  return {
+    ...entry,
+    slotId: slot.rows[0]?.slot as string,
+    deletions: list.map((x) => ({
+      deletion: x.deletion as DeletionId,
+      kind: x.kind as DeletionEntry["kind"],
+    })),
   };
 }
 

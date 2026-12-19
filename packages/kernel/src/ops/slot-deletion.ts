@@ -1,0 +1,810 @@
+// A whole slot's deletion, previewed and confirmed: the kernel's part of `deletion_preview` and
+// `delete` with `kind: "slot"` (docs/spec/04-contract.md «deletion_preview», «delete»;
+// 04-contract-types §4.7 `SlotDeletionPreviewResult`, §5.4 `SlotDeleteResult`; 03-data-model/
+// 03-deletion.md «Deleting a whole slot», «The deletion register: restoring a backup does not bring
+// deletions back»; 09-event-format «Deleting a whole slot»).
+//
+// The preview is by `slot_id` and needs the slot seen whole; one that is not there, not seen
+// whole, or frozen by another whole slot's deletion is `not_found` (`slot`). It binds, for the
+// service to sign as `dc_…`: the deletion's ID, allocated now, the slot, the hash of what it states
+// and the slot's last event, so that any new event in the slot outdates it (03-deletion «When the
+// preview goes stale»), and the restore count. The confirmation checks, in this order: the caller
+// sees the bound slot whole (else the answer for a handle never given); a handle confirmed already
+// is replayed; expired or restored since is `handle_expired`; the slot's last event or what the
+// preview states changed is `preview_outdated`, with the preview now and its binding; then only a
+// user session confirms (`insufficient_scope`, `user_session`); `immediate` is not in this version
+// (its due execution, which follows the confirmation at once, is not here yet); a migration in
+// progress in the slot refuses it (`migration_in_progress`).
+//
+// Then, under the tenant's serial write lock: the registry entry as `intent`, of kind `slot` with
+// its slot and the list of the slot's other deletions (03-deletion «An entry for a whole-slot
+// deletion»), before the tenant's transaction commits (the register is written first, the table of
+// actions there); `deletion.confirmed` at v = 2 with `target.kind` `slot`, `upto` and the list, and
+// one `item.superseded` (`deleted`) for each open item of the slot, appended and applied: the slot is
+// frozen. After the commit the entry becomes `pending`; a failure there, or a transaction rolled
+// back after the `intent`, is left to normal opening's reconciliation, as for a privacy deletion
+// (./deletion.ts).
+//
+// Its events and its registry entry are written for a tenant whose storage is at format 8 only
+// (02-architecture «Whole-slot deletion and the storage format»): this release opens no store at
+// another format, and the confirmation checks it again inside its transaction.
+//
+// Not reachable from any surface in this version (07-scope-v1 §7): the service answers
+// `not_in_this_version` for `kind: "slot"` and `immediate`.
+
+import { createHash } from "node:crypto";
+import {
+  type CompiledTable,
+  canonicalize,
+  deletionEventVersion,
+  isId,
+  type JsonValue,
+  type Seq,
+  type SlotId,
+  type TenantId,
+} from "@fluxvita/saveslot-contract-core";
+import { applyEvents, eventsOf } from "../apply/index.ts";
+import type { NewEvent } from "../log/build.ts";
+import { type CallEffect, noteEffect } from "../log/effect.ts";
+import { appendOperation, readMetaBlocks, readTail } from "../log/log.ts";
+import { profileOf } from "../read/profile.ts";
+import type { Visibility } from "../read/slots.ts";
+import { seesWhole } from "../read/sources.ts";
+import type { AnchorStore, DeletionEntry, ListedDeletionRef } from "../store/anchor.ts";
+import { META_KEYS, STORAGE_FORMAT_VERSION } from "../store/format-v1.ts";
+import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
+import { restoreCount } from "../store/restore-point.ts";
+import { compiledVersions } from "../write/deletion-row.ts";
+import { WriteError } from "../write/errors.ts";
+import { findRequest, type RequestKey, requestKeyOf } from "../write/request-key.ts";
+import type { OpsContext } from "./context.ts";
+import { CONFIRM_NOT_GIVEN } from "./deletion.ts";
+import { deletionStatesOf, type PlaceState } from "./deletion-states.ts";
+import { randomCrockford } from "./ids.ts";
+import { residueStatus } from "./purge-residue.ts";
+
+/** The grace period of a whole slot's deletion (03-deletion «Deleting a whole slot»: 7 days). */
+export const SLOT_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The longest `items_closed` (04-contract-types §4.7: at most 50, with the total). */
+const LIST_LIMIT = 50;
+
+/** What a whole slot's deletion keeps (04-contract-types §5.4 `retained_metadata`). */
+const RETAINED_METADATA = ["event_headers", "row_existence", "actors_and_intents"] as const;
+
+/** What a whole slot's confirmation handle binds (04-contract §15), besides the tenant. */
+export interface SlotDeletionBinding {
+  /** The deletion's ID, allocated at the preview: a confirmed handle is known by it. */
+  readonly deletion: string;
+  readonly kind: "slot";
+  readonly slot: string;
+  /** The hash of what the preview states (`SlotPreviewSummary`), its event's `summary`. */
+  readonly hash: string;
+  /** The slot's last event when previewed: a later one outdates the handle. */
+  readonly seq: Seq;
+  readonly restoreCount: number;
+}
+
+/** Whether a handle's binding is a whole slot's (the service's dispatch on `delete`). */
+export const isSlotBinding = (b: Readonly<Record<string, unknown>>): boolean =>
+  b["kind"] === "slot";
+
+/** 04-contract-types §4.7 `SlotDeletionPreviewResult`, but the handle, which the service signs. */
+export interface SlotDeletionPreview {
+  readonly kind: "slot";
+  readonly slot: { readonly slot_id: string; readonly name: string; readonly sv: number };
+  readonly totals: { readonly tables: number; readonly rows: number; readonly sources: number };
+  readonly items_closed: readonly { readonly item: string; readonly type: string }[];
+  readonly items_closed_total: number;
+  readonly pending_deletions: readonly { readonly deletion: string; readonly expires_at: string }[];
+  /** A user session's only: other principals' IDs and names are not a connection's to see. */
+  readonly scoped_connections?: readonly { readonly id: string; readonly name: string }[];
+  readonly scoped_connections_total: number;
+  readonly grace_until: string;
+  readonly not_deleted: readonly {
+    readonly kind: "external_file" | "retained_metadata" | "connection_names";
+  }[];
+  readonly local_deferred?: true;
+}
+
+export interface SlotPreviewOutcome {
+  readonly preview: SlotDeletionPreview;
+  readonly binding: SlotDeletionBinding;
+}
+
+/** 04-contract-types §5.4 `SlotDeleteResult`, but the Artifacts, which the service lists. */
+export interface SlotDeletionReceipt
+  extends Omit<SlotDeletionPreview, "kind" | "slot" | "grace_until"> {
+  readonly deletion: {
+    readonly id: string;
+    readonly expires_at: string;
+    readonly cancel_with?: { readonly op: "slots.cancel_deletion"; readonly deletion: string };
+  };
+  readonly seq: Seq;
+  readonly kind: "slot";
+  readonly slot: { readonly slot_id: string; readonly name?: string };
+  readonly states: readonly PlaceState[];
+  readonly retained_metadata: typeof RETAINED_METADATA;
+  readonly replayed?: true;
+}
+
+/** The slot as a whole slot's deletion reads it: frozen or not, with its current definition. */
+interface SlotNow {
+  readonly slot: string;
+  readonly name: string;
+  readonly sv: number;
+  readonly policyVersion: number;
+  readonly frozen: boolean;
+  readonly tables: readonly CompiledTable[];
+}
+
+/**
+ * The slot `slot` with its current definition, read as stored (../write/deletion-row.ts
+ * `compiledVersions`: also while the slot is frozen, for a replayed receipt; its tables are counted,
+ * never given); undefined when it has no row (removed, never there) or no current version.
+ */
+async function slotNow(tx: ReadTx, slot: string): Promise<SlotNow | undefined> {
+  const r = await tx.query<{
+    name: string;
+    current_sv: unknown;
+    policy_version: unknown;
+    frozen_by: string | null;
+  }>(
+    "SELECT name, current_sv, policy_version, frozen_by FROM slots WHERE id = $1 AND current_sv IS NOT NULL",
+    [slot],
+  );
+  const row = r.rows[0];
+  if (row === undefined) return undefined;
+  const sv = Number(row.current_sv);
+  const compiled = (await compiledVersions(tx, slot)).find((c) => c.sv === sv);
+  if (compiled === undefined) return undefined;
+  return {
+    slot,
+    name: row.name,
+    sv,
+    policyVersion: Number(row.policy_version ?? 1),
+    frozen: row.frozen_by !== null,
+    tables: compiled.tables,
+  };
+}
+
+/** The slot's last event: any later one outdates a preview of its deletion. */
+async function lastEventOf(tx: ReadTx, slot: string): Promise<Seq> {
+  const r = await tx.query<{ m: unknown }>("SELECT max(seq) AS m FROM log_events WHERE slot = $1", [
+    slot,
+  ]);
+  return Number(r.rows[0]?.m ?? 0) as Seq;
+}
+
+/** Whether `actor` is the tenant's user (a user session), not a connection instance. */
+async function isUser(tx: ReadTx, actor: string): Promise<boolean> {
+  const r = await tx.query<{ kind: string }>("SELECT kind FROM principals WHERE id = $1", [actor]);
+  return r.rows[0]?.kind === "user";
+}
+
+/** The open items of the slot, by ID: all closed at the confirmation. */
+async function openItemsOf(tx: ReadTx, slot: string): Promise<{ item: string; type: string }[]> {
+  // A privacy deletion's `deletion` item is not one of these: it is derived from the deletions
+  // table, and stays open (03-deletion «Deleting a whole slot», "What is going on in the slot").
+  const r = await tx.query<{ id: string; type: string }>(
+    `SELECT id, type FROM pending_items
+     WHERE slot_id = $1 AND state = 'open' AND type <> 'deletion' ORDER BY id`,
+    [slot],
+  );
+  return r.rows.map((x) => ({ item: x.id, type: x.type }));
+}
+
+/** Every deletion confirmed in the slot, both kinds, by its confirmation: state and expiry. */
+async function deletionsOf(
+  tx: ReadTx,
+  slot: string,
+): Promise<{ id: string; kind: string; state: string; dueAt: string }[]> {
+  const r = await tx.query<{ id: string; kind: string; state: string; due_at: string }>(
+    `SELECT d.id, d.kind, d.state, d.due_at FROM deletions d
+     JOIN log_events e ON e.seq = d.confirmed_seq
+     WHERE e.slot = $1 ORDER BY d.confirmed_seq, d.id`,
+    [slot],
+  );
+  return r.rows.map((x) => ({ id: x.id, kind: x.kind, state: x.state, dueAt: x.due_at }));
+}
+
+/**
+ * The connection instances whose range holds this slot only of the slots there now (its slots
+ * removed or frozen since left out), not revoked: they can do nothing once it is deleted.
+ */
+async function scopedConnectionsOf(
+  tx: ReadTx,
+  slot: string,
+): Promise<{ id: string; name: string }[]> {
+  const live = new Set(
+    (
+      await tx.query<{ id: string }>("SELECT id FROM slots WHERE frozen_by IS NULL OR id = $1", [
+        slot,
+      ])
+    ).rows.map((x) => x.id),
+  );
+  const r = await tx.query<{ id: string; name: string | null; slots: string }>(
+    `SELECT id, name, slots FROM principals
+     WHERE kind = 'connection' AND state <> 'revoked' AND slots IS NOT NULL ORDER BY id`,
+  );
+  return r.rows.flatMap((x) => {
+    const range = (JSON.parse(x.slots) as string[]).filter((s) => live.has(s));
+    return range.length === 1 && range[0] === slot ? [{ id: x.id, name: x.name ?? "" }] : [];
+  });
+}
+
+/**
+ * The highest table and rule IDs any version of the slot holds, given-up ones included (09 §5.9
+ * `max_ids`, §1.4), by their numeric part; `null` for none.
+ */
+async function maxIdsOf(
+  tx: ReadTx,
+  slot: string,
+): Promise<{ table: string | null; rule: string | null }> {
+  let table = 0;
+  let rule = 0;
+  for (const c of await compiledVersions(tx, slot)) {
+    for (const t of c.tables) {
+      table = Math.max(table, Number(t.id.slice(1)));
+      if (t.kind === "derived") rule = Math.max(rule, Number(t.rule.id.slice(1)));
+    }
+  }
+  return { table: table > 0 ? `t${table}` : null, rule: rule > 0 ? `r${rule}` : null };
+}
+
+/** What the preview states of the slot, its `deletion_preview` result but the handle. */
+async function previewIn(
+  tx: ReadTx,
+  s: SlotNow,
+  o: { readonly now: string; readonly user: boolean; readonly local?: boolean },
+): Promise<{ preview: SlotDeletionPreview; items: { item: string; type: string }[] }> {
+  // The rows: the live rows of its base tables, as `catalog`'s profile counts them.
+  let rows = 0;
+  for (const t of s.tables) {
+    if (t.kind !== "base") continue;
+    rows += (await profileOf(tx, t))?.rows ?? 0;
+  }
+  const sources = await tx.query<{ n: unknown; files: unknown }>(
+    `SELECT count(*) AS n, count(*) FILTER (WHERE kind = 'file_ref') AS files FROM sources
+     WHERE slot_id = $1 AND deletion_state <> 'removed'`,
+    [s.slot],
+  );
+  const items = await openItemsOf(tx, s.slot);
+  const pending = (await deletionsOf(tx, s.slot)).filter(
+    (d) => d.kind === "privacy" && d.state === "pending",
+  );
+  const connections = await scopedConnectionsOf(tx, s.slot);
+  const files = Number(sources.rows[0]?.files ?? 0);
+  return {
+    preview: {
+      kind: "slot",
+      slot: { slot_id: s.slot, name: s.name, sv: s.sv },
+      totals: { tables: s.tables.length, rows, sources: Number(sources.rows[0]?.n ?? 0) },
+      items_closed: items.slice(0, LIST_LIMIT),
+      items_closed_total: items.length,
+      pending_deletions: pending.map((d) => ({ deletion: d.id, expires_at: d.dueAt })),
+      ...(o.user ? { scoped_connections: connections } : {}),
+      scoped_connections_total: connections.length,
+      grace_until: new Date(Date.parse(o.now) + SLOT_GRACE_MS).toISOString(),
+      not_deleted: [
+        ...(files > 0 ? [{ kind: "external_file" as const }] : []),
+        { kind: "retained_metadata" as const },
+        { kind: "connection_names" as const },
+      ],
+      ...(o.local === true ? { local_deferred: true as const } : {}),
+    },
+    items,
+  };
+}
+
+/**
+ * The hash of what the preview states of the slot itself: what only an event in the slot changes
+ * (not the instants, nor the connections, whose changes are no event of the slot).
+ */
+function summaryHash(slot: string, last: Seq, p: SlotDeletionPreview, items: readonly unknown[]) {
+  const summary = {
+    slot,
+    last,
+    name: p.slot.name,
+    sv: p.slot.sv,
+    totals: p.totals,
+    items,
+    pending: p.pending_deletions,
+  };
+  return createHash("sha256")
+    .update(canonicalize(summary as unknown as JsonValue), "utf8")
+    .digest("hex");
+}
+
+const notFound = () => new WriteError("not_found", "no such slot", { reason: "slot" });
+
+/**
+ * The preview and its binding on the state now, or `not_found` (`slot`): not there, frozen, or not
+ * seen whole by the caller (a range of some of its tables only).
+ */
+async function outcomeIn(
+  tx: ReadTx,
+  slot: string,
+  o: {
+    readonly now: string;
+    readonly actor: string;
+    readonly visibility: Visibility;
+    readonly local?: boolean;
+    readonly deletion?: string;
+  },
+): Promise<SlotPreviewOutcome> {
+  if (!seesWhole(o.visibility, slot)) throw notFound();
+  const s = await slotNow(tx, slot);
+  if (s === undefined || s.frozen) throw notFound();
+  const { preview, items } = await previewIn(tx, s, {
+    now: o.now,
+    user: await isUser(tx, o.actor),
+    ...(o.local !== undefined ? { local: o.local } : {}),
+  });
+  const last = await lastEventOf(tx, slot);
+  return {
+    preview,
+    binding: {
+      deletion: o.deletion ?? `pi_${randomCrockford(16)}`,
+      kind: "slot",
+      slot,
+      hash: summaryHash(slot, last, preview, items),
+      seq: last,
+      restoreCount: await restoreCount(tx),
+    },
+  };
+}
+
+/** `slot_id` of a whole slot's preview: an ID only, never a name (names can be reused). */
+function slotIdOf(v: unknown): string {
+  if (v === undefined)
+    throw new WriteError("invalid_argument", "slot_id is required", {
+      reason: "missing",
+      param: "slot_id",
+    });
+  if (typeof v !== "string" || !isId("slot", v))
+    throw new WriteError(
+      "invalid_argument",
+      "a whole slot is deleted by its ID (sl_…), not by its name: resolve the name to its slot_id first, as a name can be reused",
+      { reason: "malformed", param: "slot_id" },
+    );
+  return v;
+}
+
+/** Previews deleting the whole slot `params.slot_id` (04-contract «deletion_preview»). */
+export async function previewSlotDeletion(
+  store: TenantStore,
+  ctx: OpsContext,
+  params: { readonly slot_id: unknown },
+  o: { readonly local?: boolean } = {},
+): Promise<SlotPreviewOutcome> {
+  const slot = slotIdOf(params.slot_id);
+  return store.read((tx) =>
+    outcomeIn(tx, slot, {
+      now: ctx.now,
+      actor: ctx.actor,
+      visibility: ctx.visibility,
+      ...(o.local !== undefined ? { local: o.local } : {}),
+    }),
+  );
+}
+
+/** A handle whose slot the caller does not see whole: as one the service never gave. */
+function seenOrNotGiven(visibility: Visibility, binding: SlotDeletionBinding): void {
+  if (!seesWhole(visibility, binding.slot)) {
+    throw new WriteError("invalid_argument", CONFIRM_NOT_GIVEN, {
+      reason: "malformed",
+      param: "confirm",
+    });
+  }
+}
+
+/** The deletion confirmed with this ID, if any: its confirmation and expiry. */
+async function confirmedAs(
+  tx: ReadTx,
+  id: string,
+): Promise<{ seq: Seq; dueAt: string; state: string } | undefined> {
+  const r = await tx.query<{ confirmed_seq: unknown; due_at: string; state: string }>(
+    "SELECT confirmed_seq, due_at, state FROM deletions WHERE id = $1",
+    [id],
+  );
+  const x = r.rows[0];
+  return x === undefined
+    ? undefined
+    : { seq: Number(x.confirmed_seq) as Seq, dueAt: x.due_at, state: x.state };
+}
+
+/**
+ * The handle's checks before the state is worked out again, in the contract's order, after the
+ * range's: `handle_expired` for an expired one, or one of another restore count.
+ */
+function expiredOrRestored(binding: SlotDeletionBinding, expired: boolean, rc: number): void {
+  if (expired) {
+    throw new WriteError("handle_expired", "the confirmation has expired; preview again", {
+      reason: "expired",
+    });
+  }
+  if (binding.restoreCount !== rc) {
+    throw new WriteError("handle_expired", "the tenant was restored since the preview", {
+      reason: "restored",
+    });
+  }
+}
+
+/**
+ * The preview on the state now, under the handle's deletion ID; `preview_outdated` when the slot
+ * had an event since the preview (with the preview now and its binding), or is gone (frozen by
+ * another deletion, removed, out of range: with the refusal).
+ */
+async function sameAsPreviewed(
+  tx: ReadTx,
+  binding: SlotDeletionBinding,
+  o: {
+    readonly now: string;
+    readonly actor: string;
+    readonly visibility: Visibility;
+    readonly local?: boolean;
+  },
+): Promise<SlotPreviewOutcome> {
+  let now: SlotPreviewOutcome;
+  try {
+    now = await outcomeIn(tx, binding.slot, { ...o, deletion: binding.deletion });
+  } catch (e) {
+    if (!(e instanceof WriteError)) throw e;
+    throw new WriteError("preview_outdated", "what the preview lists has changed", {
+      preview_refused: { code: e.code, ...(e.detail as Record<string, unknown>) },
+    } as never);
+  }
+  if (now.binding.seq !== binding.seq || now.binding.hash !== binding.hash) {
+    const fresh = { ...now.binding, deletion: `pi_${randomCrockford(16)}` };
+    throw new WriteError("preview_outdated", "what the preview lists has changed", {
+      preview: now.preview as unknown as JsonValue,
+      binding: fresh as unknown as JsonValue,
+    } as never);
+  }
+  return now;
+}
+
+/**
+ * A whole slot's preview given again by its handle (04-contract «deletion_preview», `{confirm}`):
+ * the same preview and binding, or why not, in the contract's order.
+ */
+export async function repreviewSlotDeletion(
+  store: TenantStore,
+  ctx: OpsContext,
+  input: {
+    readonly binding: SlotDeletionBinding;
+    readonly expired?: boolean;
+    readonly local?: boolean;
+  },
+): Promise<SlotPreviewOutcome> {
+  return store.read(async (tx) => {
+    seenOrNotGiven(ctx.visibility, input.binding);
+    if ((await confirmedAs(tx, input.binding.deletion)) !== undefined) {
+      throw new WriteError("handle_expired", "this deletion was confirmed already", {
+        reason: "executed",
+        deletion: input.binding.deletion,
+      });
+    }
+    expiredOrRestored(input.binding, input.expired === true, await restoreCount(tx));
+    const now = await sameAsPreviewed(tx, input.binding, {
+      now: ctx.now,
+      actor: ctx.actor,
+      visibility: ctx.visibility,
+      ...(input.local !== undefined ? { local: input.local } : {}),
+    });
+    return { preview: now.preview, binding: input.binding };
+  });
+}
+
+/** The tenant's storage format, as its `meta` has it. */
+async function storageFormat(tx: ReadTx): Promise<number> {
+  const r = await tx.query<{ value: string }>("SELECT value FROM meta WHERE key = $1", [
+    META_KEYS.storageFormat,
+  ]);
+  return Number(r.rows[0]?.value);
+}
+
+/** The deletion's receipt, from what the preview states now. */
+function receiptOf(
+  preview: SlotDeletionPreview,
+  d: {
+    readonly id: string;
+    readonly seq: Seq;
+    readonly dueAt: string;
+    readonly items: readonly { item: string; type: string }[];
+  },
+  states: readonly PlaceState[],
+  replayed: boolean,
+): SlotDeletionReceipt {
+  const { kind: _kind, slot, grace_until: _grace, items_closed: _i, ...rest } = preview;
+  return {
+    deletion: {
+      id: d.id,
+      expires_at: d.dueAt,
+      cancel_with: { op: "slots.cancel_deletion", deletion: d.id },
+    },
+    seq: d.seq,
+    kind: "slot",
+    slot: { slot_id: slot.slot_id, name: slot.name },
+    ...rest,
+    items_closed: d.items.slice(0, LIST_LIMIT),
+    items_closed_total: d.items.length,
+    states,
+    retained_metadata: RETAINED_METADATA,
+    ...(replayed ? { replayed: true as const } : {}),
+  };
+}
+
+/**
+ * Confirms the whole slot's deletion a verified handle binds (04-contract «delete»). `handle`: the
+ * handle as the caller sent it, the request's content for its request key (09 §5.1).
+ */
+export async function confirmSlotDeletion(
+  store: TenantStore,
+  anchor: AnchorStore,
+  ctx: OpsContext,
+  input: {
+    readonly binding: SlotDeletionBinding;
+    readonly handle: string;
+    readonly expired?: boolean;
+    readonly idempotencyKey?: string;
+    /** No grace period: not in this version (module comment). */
+    readonly immediate?: boolean;
+    readonly local?: boolean;
+  },
+): Promise<SlotDeletionReceipt> {
+  const b = input.binding;
+  const statesInput = {
+    id: b.deletion,
+    now: ctx.now,
+    ...(input.local !== undefined ? { local: input.local } : {}),
+    ...(store.residueMode !== undefined ? { residueMode: store.residueMode } : {}),
+    notDone: residueStatus(store),
+  };
+  const content = JSON.stringify({ confirm: input.handle });
+  const key: RequestKey = requestKeyOf(ctx.actor, ctx.task, {
+    content,
+    ...(input.idempotencyKey !== undefined
+      ? {
+          idempotencyKey: input.idempotencyKey,
+          fingerprint: createHash("sha256").update(content, "utf8").digest("hex"),
+        }
+      : {}),
+  });
+  const look = {
+    now: ctx.now,
+    actor: ctx.actor,
+    visibility: ctx.visibility,
+    ...(input.local !== undefined ? { local: input.local } : {}),
+  };
+  const { receipt, registered, effect } = await store.write(
+    async (
+      tx,
+    ): Promise<{
+      receipt: SlotDeletionReceipt;
+      effect: CallEffect;
+      registered?: DeletionEntry;
+    }> => {
+      seenOrNotGiven(ctx.visibility, b);
+      await findRequest(tx, key, ctx.now, {
+        requestKey: ctx.idempotency_window,
+        idempotencyKey: ctx.idempotency_key_window,
+      });
+      const rc = await restoreCount(tx);
+      // 1. Confirmed already: its receipt again, the items it closed from its event, the rest as
+      // the slot is now (frozen, nothing in it changes but its privacy deletions carried out).
+      const was = await confirmedAs(tx, b.deletion);
+      if (was !== undefined) {
+        return {
+          receipt: await replayedReceipt(tx, b, was, look, statesInput),
+          effect: { effect: "replayed", seq: was.seq, restores: rc },
+        };
+      }
+      // 2. Expired, or restored since the preview; 3. the slot changed since the preview.
+      expiredOrRestored(b, input.expired === true, rc);
+      const now = await sameAsPreviewed(tx, b, look);
+      // A user session only, judged after the handle's checks (04-contract «delete»).
+      if (!(await isUser(tx, ctx.actor))) {
+        throw new WriteError(
+          "insufficient_scope",
+          "only the user confirms deleting a whole slot, in a user session",
+          { required_scope: "user_session" },
+        );
+      }
+      if (input.immediate === true) {
+        throw new WriteError(
+          "not_in_this_version",
+          "deleting a whole slot immediately is not in this version",
+          { reason: "parameter", param: "immediate" },
+        );
+      }
+      const migrating = await tx.query(
+        "SELECT 1 FROM migrations WHERE slot_id = $1 AND state NOT IN ('switched', 'failed')",
+        [b.slot],
+      );
+      if (migrating.rows.length > 0) {
+        throw new WriteError(
+          "invalid_argument",
+          "a migration is in progress in the slot: confirm again once it finishes or fails",
+          { reason: "migration_in_progress" },
+        );
+      }
+      const format = await storageFormat(tx);
+      if (format !== STORAGE_FORMAT_VERSION || format < 8) {
+        throw new WriteError("internal", "a whole slot's deletion needs storage format 8", {
+          reason: "inconsistent",
+        });
+      }
+      const slot = (await slotNow(tx, b.slot)) as SlotNow;
+      const items = await openItemsOf(tx, b.slot);
+      const list: ListedDeletionRef[] = (await deletionsOf(tx, b.slot)).map((d) => ({
+        deletion: d.id,
+        kind: d.kind as ListedDeletionRef["kind"],
+      }));
+      const dueAt = new Date(Date.parse(ctx.now) + SLOT_GRACE_MS).toISOString();
+      const self = (((await readTail(tx))?.seq ?? 0) + 1) as Seq;
+      const entry: DeletionEntry = {
+        deletion: b.deletion,
+        kind: "slot",
+        state: "intent",
+        dueAt,
+        confirmedSeq: self,
+        sources: [],
+        positions: [],
+        slotId: b.slot,
+        deletions: list,
+      };
+      // The registry entry first (the register's table of actions), with the seq the event will get:
+      // under this lock it is the tail's next.
+      await anchor.putDeletion(ctx.tenant as TenantId, entry);
+      const seq = await appendSlotDeletion(tx, {
+        id: b.deletion,
+        slot: b.slot,
+        self,
+        dueAt,
+        hash: b.hash,
+        policyVersion: slot.policyVersion,
+        items: items.map((x) => x.item),
+        list,
+        maxIds: await maxIdsOf(tx, b.slot),
+        actor: ctx.actor,
+        now: ctx.now,
+        head: { ...key.block, ...(ctx.task !== null ? { task: ctx.task } : {}) },
+      });
+      return {
+        receipt: receiptOf(
+          now.preview,
+          { id: b.deletion, seq, dueAt, items },
+          await deletionStatesOf(tx, statesInput),
+          false,
+        ),
+        registered: entry,
+        effect: { effect: "appended", seq, restores: rc },
+      };
+    },
+  );
+  if (registered !== undefined) {
+    // Committed: the registry entry is pending. A failure here is left to reconciliation (intent
+    // with the log pending).
+    try {
+      await anchor.putDeletion(ctx.tenant as TenantId, { ...registered, state: "pending" });
+    } catch {
+      // Normal opening's reconciliation moves intent to pending.
+    }
+  }
+  return noteEffect(receipt, effect);
+}
+
+/** A confirmed handle's receipt again (04-contract «delete», `replayed: true`). */
+async function replayedReceipt(
+  tx: ReadTx,
+  b: SlotDeletionBinding,
+  was: { readonly seq: Seq; readonly dueAt: string },
+  look: { readonly now: string; readonly actor: string; readonly local?: boolean },
+  statesInput: Parameters<typeof deletionStatesOf>[1],
+): Promise<SlotDeletionReceipt> {
+  const head = (await readMetaBlocks(tx, [was.seq])).get(was.seq);
+  const ids = (head?.get("superseded_items") ?? []) as string[];
+  const types = await tx.query<{ id: string; type: string }>(
+    "SELECT id, type FROM pending_items WHERE id = ANY($1)",
+    [ids] as never,
+  );
+  const typeOf = new Map(types.rows.map((x) => [x.id, x.type]));
+  const items = ids.map((item) => ({ item, type: typeOf.get(item) ?? "conflict" }));
+  const states = await deletionStatesOf(tx, statesInput);
+  const s = await slotNow(tx, b.slot);
+  if (s === undefined) {
+    // Carried out: the slot's name is cleared with it, and nothing of it is left to count. Not
+    // reached in this version, which carries out no whole slot's deletion.
+    throw new WriteError("not_in_this_version", "a carried out whole slot's receipt again", {
+      reason: "not_implemented",
+    });
+  }
+  const { preview } = await previewIn(tx, s, {
+    now: look.now,
+    user: await isUser(tx, look.actor),
+    ...(look.local !== undefined ? { local: look.local } : {}),
+  });
+  return receiptOf(
+    preview,
+    { id: b.deletion, seq: was.seq, dueAt: was.dueAt, items },
+    states,
+    true,
+  );
+}
+
+/**
+ * Appends a whole slot's `deletion.confirmed` (v = 2) and one `item.superseded` (`deleted`) for each
+ * item it closes, and applies them (09 §4.4 «Deleting a whole slot», §5.9): its `seq`. The caller
+ * holds the write lock and has worked out `self`, the tail's next: the position goes up to the
+ * operation's last event, `upto`, which covers its own request key, task and summary.
+ */
+async function appendSlotDeletion(
+  tx: Tx,
+  d: {
+    readonly id: string;
+    readonly slot: string;
+    readonly self: Seq;
+    readonly dueAt: string;
+    readonly hash: string;
+    readonly policyVersion: number;
+    readonly items: readonly string[];
+    readonly list: readonly ListedDeletionRef[];
+    readonly maxIds: { readonly table: string | null; readonly rule: string | null };
+    readonly actor: OpsContext["actor"];
+    readonly now: OpsContext["now"];
+    readonly head: Readonly<Record<string, JsonValue>>;
+  },
+): Promise<Seq> {
+  const upto = d.self + d.items.length;
+  const target = {
+    deletion: d.id,
+    kind: "slot",
+    due_at: d.dueAt,
+    sources: [],
+    origin: "request",
+    upto,
+  };
+  const op = await appendOperation(tx, {
+    actor: d.actor,
+    now: d.now,
+    events: [
+      {
+        type: "deletion.confirmed",
+        v: deletionEventVersion("deletion.confirmed", target),
+        slot: d.slot as SlotId,
+        blocks: {
+          ctx: {
+            now: d.now,
+            today: d.now.slice(0, 10),
+            ruleset_version: 1,
+            policy_version: d.policyVersion,
+          },
+          ...d.head,
+          target,
+          positions: [],
+          summary: { hash: d.hash },
+          ...(d.items.length > 0 ? { superseded_items: [...d.items] } : {}),
+          max_ids: { ...d.maxIds },
+          deletions: d.list.map((x) => ({ deletion: x.deletion, kind: x.kind })),
+        },
+      } as NewEvent,
+      ...d.items.map(
+        (item): NewEvent => ({
+          type: "item.superseded",
+          slot: d.slot as SlotId,
+          blocks: { target: { item, reason: "deleted", by_event: d.self } },
+        }),
+      ),
+    ],
+  });
+  const seq = op.events[0]?.seq as Seq;
+  if (seq !== d.self || op.events.at(-1)?.seq !== upto) {
+    throw new WriteError("internal", "the deletion event did not get the seq worked out for it", {
+      reason: "inconsistent",
+    });
+  }
+  await applyEvents(tx, eventsOf(op));
+  return seq;
+}

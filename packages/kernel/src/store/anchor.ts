@@ -30,8 +30,11 @@ export type Instant = string;
 export const DELETION_ENTRY_STATES = ["intent", "pending", "cancelled", "executed"] as const;
 export type DeletionEntryState = (typeof DELETION_ENTRY_STATES)[number];
 
-/** Deletion kinds. v1 has privacy deletion by source data only; evidence deletion comes later. */
-export const DELETION_KINDS = ["privacy"] as const;
+/**
+ * Deletion kinds: privacy deletion by source data, and a whole slot's deletion (03-deletion «An entry
+ * for a whole-slot deletion»); evidence deletion comes later.
+ */
+export const DELETION_KINDS = ["privacy", "slot"] as const;
 export type DeletionKind = (typeof DELETION_KINDS)[number];
 
 /** Opaque address of a content block: `(seq, path)`. Paths never contain user content. */
@@ -40,9 +43,18 @@ export interface BlockPosition {
   readonly path: string;
 }
 
+/** One other deletion of a slot, as a whole slot's entry lists it: its ID and kind. */
+export interface ListedDeletionRef {
+  readonly deletion: DeletionId;
+  readonly kind: DeletionKind;
+}
+
 /**
  * One deletion in the registry. Stores no content: only IDs, kind, state, due time, the seq of
  * the confirmation event, and the opaque positions of the deleted sources and content blocks.
+ * A whole slot's entry (`kind: "slot"`) has no sources or positions (both empty), and has its
+ * `slotId` and `deletions` (03-deletion «An entry for a whole-slot deletion»); no other entry has
+ * either.
  */
 export interface DeletionEntry {
   readonly deletion: DeletionId;
@@ -75,6 +87,15 @@ export interface DeletionEntry {
    * once the entry is `pending`.
    */
   readonly confirmedAtRestore?: number;
+  /** A whole slot's entry only: the slot (`sl_…`). */
+  readonly slotId?: string;
+  /**
+   * A whole slot's entry only: every other deletion of the slot at its confirmation, of both kinds,
+   * cancelled ones included, as the confirmation event's `deletions` lists them (09 §5.9): taken
+   * from the log wherever the entry is built from it, never worked out again. No `upto`: the
+   * tombstone's position is taken from the confirmation event alone.
+   */
+  readonly deletions?: readonly ListedDeletionRef[];
 }
 
 /** A connection instance's state, as `principals` has it. */

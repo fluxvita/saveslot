@@ -101,6 +101,21 @@ export function slotRemovedArtifacts(
   );
 }
 
+/**
+ * The Artifacts that reference the slot `slot` a whole slot's deletion confirmed, their health
+ * made `source_removed`: answered as for a removed slot from the confirmation on (04-lifecycle §2,
+ * §3). Run after the confirmation commits; a cancellation later leaves the health stored as it is.
+ */
+export function slotDeletedArtifacts(
+  t: ServedTenant,
+  slot: string,
+  warn: Warn,
+): Promise<readonly AffectedArtifact[]> {
+  return listed(t, "delete", warn, (s) =>
+    t.store.write((tx) => withAppStorage(tx, s.role, (a) => markSourceRemoved(a, slot))),
+  );
+}
+
 /** The changes of a schema draft that can break a query written by name (04-lifecycle §5). */
 const NAME_CHANGES = new Set([
   "drop_table",

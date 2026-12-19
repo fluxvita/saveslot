@@ -57,7 +57,7 @@ async function call(
   who: Principal,
   operation: Operation,
   body: unknown,
-  o: { now?: string; task?: string; server?: boolean } = {},
+  o: { now?: string; task?: string; server?: boolean; wholeSlot?: boolean } = {},
 ): Promise<Record<string, unknown>> {
   try {
     const c = kernelCall({
@@ -78,6 +78,7 @@ async function call(
       operation,
       call: c,
       warn: (e) => warnings.push(e),
+      ...(o.wholeSlot === true ? { wholeSlotDeletion: true as const } : {}),
     })) as Record<string, unknown>;
   } catch (e) {
     if (e instanceof ContractError) return { refused: e.code, ...e.detail };
@@ -956,5 +957,163 @@ describe("a deletion preview reaching a derived table, by a connection that may 
     expect(await call(reader, "delete", { confirm: preview["confirm"] as string })).toMatchObject({
       refused: "insufficient_scope",
     });
+  });
+});
+
+// A whole slot's deletion (04-contract «deletion_preview», «delete», kind slot) is not in this
+// version (07-scope-v1 §7): every surface is answered `not_in_this_version`. The service's path for
+// it, run as the step that opens it will, behind `wholeSlotDeletion`.
+describe("a whole slot's deletion through the service", () => {
+  it("is not in this version: by kind, by immediate, and by a handle of one", async () => {
+    const document = {
+      slot: "Attic",
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "boxes",
+          kind: "base",
+          description: "one row per box",
+          time: { type: "none" },
+          fields: [{ name: "label", type: "text", required: true, description: "its label" }],
+        },
+      ],
+    };
+    expect(await call(user, "schema_draft", { document })).not.toHaveProperty("refused");
+    const attic = (await call(user, "catalog", {}))["slots"] as {
+      slot: string;
+      slot_id?: string;
+    }[];
+    expect(attic.map((x) => x.slot)).toContain("Attic");
+    const id = await t.store.read(
+      async (tx) =>
+        (await tx.query<{ id: string }>("SELECT id FROM slots WHERE name = 'Attic'")).rows[0]
+          ?.id as string,
+    );
+    expect(await call(user, "deletion_preview", { kind: "slot", slot_id: id })).toEqual({
+      refused: "not_in_this_version",
+      reason: "value",
+      param: "kind",
+      value: "slot",
+    });
+    expect(await call(user, "delete", { confirm: "dc_x", immediate: true })).toEqual({
+      refused: "not_in_this_version",
+      reason: "parameter",
+      param: "immediate",
+    });
+    const opened = await call(
+      user,
+      "deletion_preview",
+      { kind: "slot", slot_id: id },
+      { wholeSlot: true },
+    );
+    for (const op of ["deletion_preview", "delete"] as const) {
+      expect(await call(user, op, { confirm: opened["confirm"] })).toMatchObject({
+        refused: "not_in_this_version",
+        param: "kind",
+      });
+    }
+  });
+
+  it("opened: previewed by slot_id with saveslot.delete, confirmed by the user only, outdated by an event in the slot", async () => {
+    const document = {
+      slot: "Shed",
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "tools",
+          kind: "base",
+          description: "one row per tool",
+          time: { type: "none" },
+          fields: [{ name: "name", type: "text", required: true, description: "what it is" }],
+        },
+      ],
+    };
+    const open = { wholeSlot: true };
+    expect(await call(user, "schema_draft", { document })).not.toHaveProperty("refused");
+    const id = await t.store.read(
+      async (tx) =>
+        (await tx.query<{ id: string }>("SELECT id FROM slots WHERE name = 'Shed'")).rows[0]
+          ?.id as string,
+    );
+    const add = (name: string) =>
+      call(user, "write", {
+        sv: 1,
+        ops: [{ intent: "insert", table: "Shed.tools", set: { name } }],
+      });
+    expect(await add("rake")).not.toHaveProperty("refused");
+    // By name: told to resolve it to its ID first.
+    for (const body of [
+      { kind: "slot", slot: "Shed" },
+      { kind: "slot", slot_id: "Shed" },
+    ]) {
+      expect(await call(user, "deletion_preview", body, open)).toMatchObject({
+        refused: "invalid_argument",
+        reason: "malformed",
+        param: "slot_id",
+      });
+    }
+    const reader = await principal(
+      (await call(user, "connections.issue", { name: "shed reader", scopes: ["saveslot.read"] }))[
+        "token"
+      ] as string,
+    );
+    expect(await call(reader, "deletion_preview", { kind: "slot", slot_id: id }, open)).toEqual({
+      refused: "insufficient_scope",
+      required_scope: "saveslot.delete",
+    });
+    const agent = await principal(
+      (
+        await call(user, "connections.issue", {
+          name: "shed agent",
+          scopes: ["saveslot.read", "saveslot.delete"],
+        })
+      )["token"] as string,
+    );
+    const theirs = await call(agent, "deletion_preview", { kind: "slot", slot_id: id }, open);
+    expect(theirs).toMatchObject({
+      kind: "slot",
+      slot: { slot_id: id, name: "Shed", sv: 1 },
+      totals: { tables: 1, rows: 1, sources: 1 },
+      scoped_connections_total: 0,
+      local_deferred: true,
+    });
+    expect(theirs).not.toHaveProperty("scoped_connections");
+    expect(theirs["confirm"]).toMatch(/^dc_/);
+    expect(await call(agent, "delete", { confirm: theirs["confirm"] }, open)).toEqual({
+      refused: "insufficient_scope",
+      required_scope: "user_session",
+    });
+    const mine = await call(user, "deletion_preview", { kind: "slot", slot_id: id }, open);
+    expect(mine["scoped_connections"]).toEqual([]);
+    expect(await add("hoe")).not.toHaveProperty("refused");
+    const outdated = await call(user, "delete", { confirm: mine["confirm"] }, open);
+    expect(outdated).toMatchObject({
+      refused: "preview_outdated",
+      preview: { kind: "slot", totals: { tables: 1, rows: 2, sources: 2 } },
+    });
+    expect(outdated["confirm"]).toMatch(/^dc_/);
+    expect(outdated["confirm"]).not.toBe(mine["confirm"]);
+    expect(outdated).not.toHaveProperty("binding");
+    const receipt = await call(user, "delete", { confirm: outdated["confirm"] }, open);
+    expect(receipt).toMatchObject({
+      kind: "slot",
+      slot: { slot_id: id, name: "Shed" },
+      deletion: { cancel_with: { op: "slots.cancel_deletion" } },
+      local_deferred: true,
+    });
+    expect(await call(user, "delete", { confirm: outdated["confirm"] }, open)).toMatchObject({
+      replayed: true,
+      seq: receipt["seq"],
+    });
+    expect(await call(user, "deletion_preview", { kind: "slot", slot_id: id }, open)).toEqual({
+      refused: "not_found",
+      reason: "slot",
+    });
+    // `immediate` is the whole slot's only, and not in this version even then.
+    expect(
+      await call(user, "delete", { confirm: outdated["confirm"], immediate: false }, open),
+    ).toMatchObject({ refused: "invalid_argument", param: "immediate" });
   });
 });
