@@ -2239,7 +2239,8 @@ type FallbackOrigin = { read: ReadId; from_write?: never } | { from_write: Seq; 
 type Warning =
   | { code: "unit_converted"; op: number; field: FieldName; from: Quantity; to: Quantity }
   | { code: "rounded"; op: number; field: FieldName; from: string; to: string; scale: number }          // 小数位数超过字段的 scale，已按 rounding 舍入
-  | { code: "timezone_assumed"; op?: number; field?: FieldName; param?: string; timezone: string }   // 时刻没带时区，按 slot 时区
+  | { code: "timezone_assumed"; op?: number; field?: FieldName; param?: string; timezone: string; to?: Instant }   // 时刻没带时区，按 slot 时区；
+                                                                                                     // 记录时间上的时刻（history、sources）给出取用的时刻 to，写入的值从回执读回
   | { code: "time_truncated"; op?: number; param: string; from: Instant; to: DateStr }               // 按日的表收到时刻，取了所在日
   | { code: "local_time_shifted" | "local_time_ambiguous"; op?: number; field?: FieldName; param?: string; from: string; to: string }   // 不带偏移的本地时刻被时钟跳过（取晚一个跳过长度的）或出现两次（取较早的）；
                                                                                                      // from 为调用方写的原文，to 为取到的值：字段值按读出时的写法，时间点为时刻，按日的表为日期

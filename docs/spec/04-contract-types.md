@@ -2236,7 +2236,8 @@ type FallbackOrigin = { read: ReadId; from_write?: never } | { from_write: Seq; 
 type Warning =
   | { code: "unit_converted"; op: number; field: FieldName; from: Quantity; to: Quantity }
   | { code: "rounded"; op: number; field: FieldName; from: string; to: string; scale: number }          // more decimal places than the field's scale; rounded according to rounding
-  | { code: "timezone_assumed"; op?: number; field?: FieldName; param?: string; timezone: string }   // the instant carried no time zone; the slot's time zone was used
+  | { code: "timezone_assumed"; op?: number; field?: FieldName; param?: string; timezone: string; to?: Instant }   // the instant carried no time zone; the slot's time zone was used;
+                                                                                                     // a moment of record time (history, sources) gives the instant taken as to; a written value is read back from the receipt
   | { code: "time_truncated"; op?: number; param: string; from: Instant; to: DateStr }               // a table with day granularity received an instant; the day it falls on was taken
   | { code: "local_time_shifted" | "local_time_ambiguous"; op?: number; field?: FieldName; param?: string; from: string; to: string }   // a local time without an offset that the clock skips (taken later by the gap) or shows twice (the earlier taken);
                                                                                                      // from is the text as the caller wrote it, to the value taken: a field's value as it reads back, a time point's instant, or its day on a table with day granularity
