@@ -385,7 +385,9 @@ function shortenDelete(r: R, budget: number): R {
 
 /**
  * A schema draft's receipt shortened (05 §3): its changes go first, then the document with its IDs
- * filled in; the slot, its version and the draft stay. Its text within `budget`.
+ * filled in; the slot, its version, the version it was written on and the draft stay, and so do
+ * the boards it affects, the derived tables that change and its warnings (05 §3 names only the
+ * changes and the document). Its text within `budget` where those two are enough.
  */
 function shortenDraft(r: R, budget: number): R {
   const ok = (x: R) => fits("slot_create", x, budget);
@@ -394,8 +396,10 @@ function shortenDraft(r: R, budget: number): R {
   let out: R = { ...r, changes: [] };
   omitted.add("changes");
   if (ok(done(out))) return done(out);
-  const { document: _, ...rest } = out;
-  out = rest;
+  // The version it was written on stays for the receipt's head (render.ts `schemaChange`).
+  const { document: doc, ...rest } = out;
+  const base = (doc as R | undefined)?.["base_version"];
+  out = base !== undefined ? { ...rest, base_version: base } : rest;
   omitted.add("document");
   return done(out);
 }

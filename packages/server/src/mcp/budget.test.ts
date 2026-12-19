@@ -539,6 +539,32 @@ describe("a schema draft's receipt over the budget (05 §3)", () => {
     expect(budgetFor("slot_create", 100_000).finish(created)).toBe(created);
   });
 
+  it("a change with long lists: only its changes and document go (05 §3); the version it was written on stays", () => {
+    const pending = (
+      JSON.parse(
+        readFileSync(new URL("./schema-drafts.samples.json", import.meta.url), "utf8"),
+      ) as Record<string, { result: R }>
+    )["schema-draft-change-pending"]?.result as R;
+    const r: R = {
+      ...pending,
+      affected_artifacts: Array.from({ length: 400 }, (_, i) => ({
+        id: `ar_${String(i).padStart(16, "0")}`,
+        title: "t".repeat(60),
+      })),
+      impact: {
+        ...(pending["impact"] as R),
+        derived_changed: Array.from({ length: 400 }, (_, i) => ({ table: `d.t_${i}`, rows: 3 })),
+      },
+    };
+    const out = budgetFor("slot_change", 200).finish(r);
+    expect(out["omitted"]).toEqual(["changes", "document"]);
+    expect(out["affected_artifacts"]).toEqual(r["affected_artifacts"]);
+    expect((out["impact"] as R)["derived_changed"]).toEqual((r["impact"] as R)["derived_changed"]);
+    // The document left out: the head still says the version it was written on.
+    const base = (pending["document"] as R)["base_version"];
+    expect(renderResult("slot_change", out)).toContain(`schema v${base} → v`);
+  });
+
   it("a waiting change whose changes were left out is never confirmed as one that loses no data", () => {
     // A drop of a table with records among many changes: shortened, the changes go, and with them
     // what said one loses data. The receipt then asks as for one that does (05 §4.3, R3).
