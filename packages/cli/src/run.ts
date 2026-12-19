@@ -386,7 +386,8 @@ interface Command {
 function positionArg(v: string, end: boolean): ActivityPosition | "end" {
   if (end && v === "end") return v;
   const m = /^(0|[1-9][0-9]{0,15}):(0|[1-9][0-9]{0,8})$/.exec(v);
-  if (m === null) throw new UsageError(TEXTS.activityPosition);
+  if (m === null || !Number.isSafeInteger(Number(m[1])))
+    throw new UsageError(TEXTS.activityPosition);
   return { seq: Number(m[1]) as never, restore_count: Number(m[2]) };
 }
 
@@ -430,7 +431,8 @@ async function activityListCommand(
       ...(after !== undefined ? { after: positionArg(after, true) } : {}),
       ...(before !== undefined ? { before: positionArg(before, false) as ActivityPosition } : {}),
     });
-    return { json: r, lines: activityList(r) };
+    // The feed reads forward by default (04-contract-types `ActivityFeedParams.order`).
+    return { json: r, lines: activityList(r, order ?? "asc") };
   }
   // Forward from the position given, or from the end: what comes from now on.
   let position: ActivityPosition | "end" = after !== undefined ? positionArg(after, true) : "end";
@@ -468,8 +470,9 @@ async function activityListCommand(
       r.next_position.seq !== position.seq ||
       r.next_position.restore_count !== position.restore_count;
     // A page that moved the position on without an entry (an operation this credential does not
-    // see): its position alone, so a script that stores the last one reads on from there.
-    if (o.json && r.entries.length === 0 && moved && position !== "end")
+    // see, or the first page from the end): its position alone, so a script that stores the last
+    // one reads on from there.
+    if (o.json && r.entries.length === 0 && moved)
       await say(jsonText({ position: r.next_position }));
     position = r.next_position;
   }

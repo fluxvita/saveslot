@@ -127,6 +127,14 @@ describe("activity list", () => {
     expect(lines.at(-1)).toBe("read on with --after 15:0");
   });
 
+  it("reading back (--order desc): where to read on from is --before, as next_position is passed then", async () => {
+    answers = [json(200, page([entry(15), entry(13)], 13))];
+    const r = await cli(["activity", "list", "--order", "desc", "--before", "16:0"]);
+    expect(r.code).toBe(0);
+    expect(query(urls[0] as string)).toEqual({ order: "desc", before: "16:0" });
+    expect(r.out.trimEnd().split("\n").at(-1)).toBe("read on with --before 13:0");
+  });
+
   it("--json: the contract's result", async () => {
     const p = page([entry(13)], 13);
     answers = [json(200, p)];
@@ -137,6 +145,8 @@ describe("activity list", () => {
   it("a position not of its form, or an order not asc or desc: a usage error, nothing sent", async () => {
     for (const argv of [
       ["activity", "list", "--after", "12"],
+      // Beyond what a number holds exactly.
+      ["activity", "list", "--after", "9007199254740993:0"],
       ["activity", "list", "--before", "end"],
       ["activity", "list", "--order", "up"],
       ["activity", "list", "--follow", "--before", "3:0"],
@@ -286,4 +296,27 @@ describe("connection list", () => {
     expect(lines[1]).toContain("last activity 2026-12-18T09:30:00.000Z");
     expect(lines[2]).not.toContain("last activity");
   });
+});
+
+it("--follow --json from the end: the first page's position, though it has no entry", async () => {
+  answers = [
+    json(200, page([], 40)),
+    json(410, {
+      error: {
+        code: "handle_expired",
+        reason: "restored",
+        message: "restored",
+        current: { seq: 40, restore_count: 1 },
+      },
+    }),
+  ];
+  const r = await cli(["activity", "list", "--follow", "--json"]);
+  expect(r.code).toBe(3);
+  expect(query(urls[0] as string)["after"]).toBe("end");
+  expect(
+    r.out
+      .trimEnd()
+      .split("\n")
+      .map((l) => JSON.parse(l)),
+  ).toEqual([{ position: { seq: 40, restore_count: 0 } }]);
 });

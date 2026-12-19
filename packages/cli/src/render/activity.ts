@@ -42,11 +42,18 @@ export function activityLine(e: ActivityEntry): Line {
   return t`${op(e.seq)} ${time(e.at)}  ${slot}  ${actorOf(e.actor)}  ${code(e.kind, KINDS)}  ${tables}${items}`;
 }
 
-/** `activity list`: the entries, then the position to read on from. */
-export function activityList(r: ActivityFeedResult): Line[] {
+/**
+ * `activity list`: the entries, then the position to read on from: as `--after` reading forward,
+ * as `--before` reading back (`order: desc`, 04-contract §10 `activity`).
+ */
+export function activityList(r: ActivityFeedResult, order: "asc" | "desc" = "asc"): Line[] {
   const out: Line[] = r.entries.map(activityLine);
   if (r.entries.length === 0) out.push([words(TEXTS.activityNone)]);
-  out.push(t`${words(TEXTS.activityReadOn)} --after ${positionOf(r.next_position)}`);
+  out.push(
+    order === "desc"
+      ? t`${words(TEXTS.activityReadOn)} --before ${positionOf(r.next_position)}`
+      : t`${words(TEXTS.activityReadOn)} --after ${positionOf(r.next_position)}`,
+  );
   if (r.has_more) out.push([words(TEXTS.activityMore)]);
   return out;
 }
