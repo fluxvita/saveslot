@@ -248,6 +248,15 @@ export const TEXTS = {
   slotNameTaken: s(
     "A slot of that name is there already: pick another name, or add the tables to that slot with saveslot slot change (its document: saveslot slot definition).",
   ),
+  /**
+   * Something `not_found` by its reason, as MCP points to it (05 §7): a slot (the slot list), an
+   * official skill (the list of skills) or a file of one (the guide names its files).
+   */
+  notFoundSlot: s(
+    "No slot of that name in this connection's range; saveslot slot list lists the slots.",
+  ),
+  notFoundSkill: s("See the skills there are with saveslot skill read, without an id."),
+  notFoundSkillFile: s("The guide names its files; saveslot skill read with its id gives them."),
   /** The next step after a contract error, by code (06 §6.3); none for the codes not listed. */
   nextStep: new Map<ErrorCode, Static>([
     ["unauthenticated", s("Check SAVESLOT_TOKEN, or unset it to run as the user session.")],

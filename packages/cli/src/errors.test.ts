@@ -156,6 +156,17 @@ describe("an error's text (06 §6.3)", () => {
     expect(write).not.toContain("slot-document");
   });
 
+  it("something not found: a slot, the slot list; a skill, the skills; a skill's file, its guide", () => {
+    const notFound = (reason: string) =>
+      text(new ContractCallError(404, { code: "not_found", reason, message: "not there" }));
+    expect(notFound("slot").split("\n").at(-1)).toBe(`  ${TEXTS.notFoundSlot}`);
+    expect(notFound("slot")).toContain("saveslot slot list");
+    expect(notFound("skill").split("\n").at(-1)).toBe(`  ${TEXTS.notFoundSkill}`);
+    expect(notFound("skill_file").split("\n").at(-1)).toBe(`  ${TEXTS.notFoundSkillFile}`);
+    // Another reason (a row, say) has no general next step.
+    expect(notFound("row").split("\n")).toHaveLength(1);
+  });
+
   it("a bound passed is said; as many slots as the tenant may have, with no way yet to make room", () => {
     const e = new ContractCallError(400, {
       code: "validation_failed",

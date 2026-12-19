@@ -94,6 +94,9 @@ const ALLOWED_CODES: ReadonlySet<string> = new Set<string>([
 const BUSY: ErrorReason<"rate_limited"> = "busy";
 const CANDIDATE_REQUIRED: ErrorReason<"invalid_argument"> = "candidate_required";
 const SCHEMA: ErrorReason<"validation_failed"> = "schema";
+const SLOT: ErrorReason<"not_found"> = "slot";
+const SKILL: ErrorReason<"not_found"> = "skill";
+const SKILL_FILE: ErrorReason<"not_found"> = "skill_file";
 
 /** The exit code of a contract error: §6.2; `rate_limited` with reason `busy` is 7. */
 export function exitOf(errorCode: string, reason: unknown): number {
@@ -330,8 +333,16 @@ export function describeError(
   return { lines: [[words(TEXTS.internal)]], exit: 1 };
 }
 
-/** The next step of a contract error (06 §6.3): by its code, a schema document's by what it says. */
+/**
+ * The next step of a contract error (06 §6.3): by its code; a schema document's by what it says,
+ * and something not found by its reason.
+ */
 function nextStepOf(e: ContractCallError, reason: unknown) {
+  if (e.code === "not_found") {
+    if (reason === SLOT) return TEXTS.notFoundSlot;
+    if (reason === SKILL) return TEXTS.notFoundSkill;
+    if (reason === SKILL_FILE) return TEXTS.notFoundSkillFile;
+  }
   if (e.code === "validation_failed" && reason === SCHEMA) {
     const details = Object.hasOwn(e.body, "details") ? e.body["details"] : undefined;
     const taken =

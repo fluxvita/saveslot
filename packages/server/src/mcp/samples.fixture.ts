@@ -874,6 +874,24 @@ export const ERRORS: Readonly<Record<string, Record<string, unknown>>> = {
     ],
     message: "the document does not compile",
   },
+  error_slot_not_found: {
+    code: "not_found",
+    reason: "slot",
+    param: "slot",
+    message: "no slot of that name",
+  },
+  error_skill_not_found: {
+    code: "not_found",
+    reason: "skill",
+    param: "id",
+    message: "no skill of that id",
+  },
+  error_skill_file_not_found: {
+    code: "not_found",
+    reason: "skill_file",
+    param: "file",
+    message: "no file of that path in the skill",
+  },
   error_value_not_taken: {
     code: "not_in_this_version",
     reason: "value",
