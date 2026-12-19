@@ -426,7 +426,9 @@ async function call(
       content: [
         {
           type: "text",
-          text: renderError({ ...outcome.error, ...inPerson }, new Date(ctx.now())),
+          text: renderError({ ...outcome.error, ...inPerson }, new Date(ctx.now()), (p) =>
+            Object.hasOwn(tool.params, p),
+          ),
         },
       ],
     };

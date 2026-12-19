@@ -2933,14 +2933,18 @@ function slotOf(r: R): Part[] {
   return slot !== undefined ? t`${as(slot, name)} ` : [];
 }
 
-function write(r: R, now: Date): Line[] {
+function write(r: R, now: Date, _who?: RenderFor, tool?: ToolName): Line[] {
   need(Array.isArray(r["ops"]) && STATUSES.has(String(r["status"])));
   const status = statusOf(r);
   const seq = r["seq"] !== undefined ? t` · ${op(r["seq"])}` : t` · nothing recorded`;
   const out: Line[] = [];
   if (r["replayed"] === true) {
+    // An undo is not a new record: the same undo a second time changes the row, so doing it again
+    // takes a new key (05 §6 «Replay»; why record_undo keeps idempotency_key).
     out.push(
-      t`This is the receipt of an earlier identical request; nothing new was recorded. If this really is a new record, submit it again with an idempotency_key.`,
+      tool === "record_undo"
+        ? t`This is the receipt of an earlier identical request; nothing new was recorded. If you really mean to undo it once more (say, the undo was itself undone), submit it again with a new idempotency_key.`
+        : t`This is the receipt of an earlier identical request; nothing new was recorded. If this really is a new record, submit it again with an idempotency_key.`,
     );
   }
   if (isObj(r["original_deleted"])) {
@@ -4233,7 +4237,7 @@ interface Table {
   readonly rows: readonly (readonly unknown[])[];
   readonly tail: Line[];
 }
-type Renderer = (r: R, now: Date, who?: RenderFor) => Line[] | JsonResult | Table;
+type Renderer = (r: R, now: Date, who?: RenderFor, tool?: ToolName) => Line[] | JsonResult | Table;
 /** The renderers, by the kind of result: tools that share an operation share its renderer. */
 const RENDER: ReadonlyMap<ResultKind, Renderer> = new Map<ResultKind, Renderer>([
   ["catalog", catalog],
@@ -4274,7 +4278,7 @@ export function renderStrict(
 ): string {
   const f = RENDER.get(RESULT_KIND[tool]);
   if (f === undefined) throw new Error("no renderer");
-  const out = f(result, now, who);
+  const out = f(result, now, who, tool);
   if (Array.isArray(out)) return render(out);
   if ("table" in out) return renderTable(out.lead, out.header, out.rows, out.tail);
   return renderJson(out.lead, out.body ?? result, undefined, out.tail);
@@ -4572,7 +4576,7 @@ const REASON_NEXT: ReadonlyMap<string, () => Part[]> = new Map([
   ],
 ]);
 
-function errorLines(error: R, now: Date): Line[] {
+function errorLines(error: R, now: Date, takes: Takes): Line[] {
   const c = error["code"];
   // preview_outdated's new preview, where it stands in the lines, to fall back to its totals when
   // the whole refusal is over the budget (05 §3 «Result budget»).
@@ -4831,7 +4835,7 @@ function errorLines(error: R, now: Date): Line[] {
   lines.push(...paramGuide(error));
   const why = c === "invalid_argument" ? said(REASON_NEXT, error["reason"]) : undefined;
   if (why !== undefined) lines.push(why);
-  const next = c === "read_first" ? readFirstNext(error) : (ownNext(error) ?? said(NEXT, c));
+  const next = c === "read_first" ? readFirstNext(error, takes) : (ownNext(error) ?? said(NEXT, c));
   if (next !== undefined) lines.push(next);
   // The refusal is measured as the text sent, the new preview in it included (05 §3 «Result budget»):
   // over the budget, as a preview over it is refused, the new preview's totals only, and no
@@ -5104,7 +5108,7 @@ function ownNext(error: R): Part[] | undefined {
  * The next step of a `read_first` (05 §7): by what is to be read and why the fallback found
  * nothing. A task name is the caller's own text: inside the boundary.
  */
-function readFirstNext(error: R): Part[] {
+function readFirstNext(error: R, takes: Takes): Part[] {
   const target = error["target"];
   if (error["reason"] === "task_mismatch") {
     const taskOf = (x: unknown): Part[] =>
@@ -5112,8 +5116,15 @@ function readFirstNext(error: R): Part[] {
     if (target === "table") {
       return t`It was read under ${taskOf(error["read_task"])}; this call has ${taskOf(error["task"])}. A "my_last_read" counts only a read under the same task: use the same task, or give since an operation number or a moment.`;
     }
+    const was = t`It was read under ${taskOf(error["read_task"])}; this call has ${taskOf(error["task"])}.`;
+    // A tool that does not take it is not asked to pass it (05 §7: record_undo takes no sv).
+    if (!takesNamed(error, target, takes))
+      return t`${was} ${readAgain(target)}, or use the same task.`;
     const pass = target === "slot" ? t`sv` : target === "item" ? t`item_ver` : t`ver`;
-    return t`It was read under ${taskOf(error["read_task"])}; this call has ${taskOf(error["task"])}. A left-out ${pass} is taken only from a read under the same task: pass ${pass}, or use the same task.`;
+    return t`${was} A left-out ${pass} is taken only from a read under the same task: pass ${pass}, or use the same task.`;
+  }
+  if (target === "slot" && !takesNamed(error, target, takes)) {
+    return t`Read the slot once first with slot_describe or record_read.`;
   }
   if (target === "slot") {
     return t`Pass sv (the slot's schema version, from slot_describe), or read the slot once with slot_describe or record_read.`;
@@ -5125,10 +5136,38 @@ function readFirstNext(error: R): Part[] {
   return t`Read the row first (record_read), then write with the ver you read.`;
 }
 
+/** Whether the tool called takes a parameter: every one, when the tool is not known. */
+export type Takes = (param: string) => boolean;
+
+/**
+ * Whether the tool takes the parameter a `read_first` names: by its first segment, the tool's own
+ * parameter (`ops/0/ver` is `record_write`'s `ops`); by the target when the error names none.
+ */
+const takesNamed = (error: R, target: unknown, takes: Takes): boolean => {
+  const param = str(error["param"]);
+  const own =
+    param !== undefined && param !== ""
+      ? (param.split("/")[0] as string)
+      : target === "slot"
+        ? "sv"
+        : target === "item"
+          ? "item_ver"
+          : "ver";
+  return takes(own);
+};
+
+/** Reading the target again under this call's task, for a tool that takes no `ver` or `sv`. */
+const readAgain = (target: unknown): Part[] =>
+  target === "slot"
+    ? t`Read the slot once under this task with slot_describe or record_read`
+    : target === "item"
+      ? t`Look at the item under this task with pending_show`
+      : t`Read the row under this task with record_read`;
+
 /** A contract error as text (05 §7): what was refused, and the next step; never no text. */
-export function renderError(error: R, now: Date = new Date()): string {
+export function renderError(error: R, now: Date = new Date(), takes: Takes = () => true): string {
   try {
-    return render(errorLines(error, now));
+    return render(errorLines(error, now, takes));
   } catch {
     return renderJson([], asPlain({ error }, { error: { code: "internal" } }));
   }

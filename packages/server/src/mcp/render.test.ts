@@ -24,6 +24,7 @@ import { renderError, renderResult, renderStrict } from "./render.ts";
 import { BUDGET } from "./result-budget.ts";
 import { ERRORS, SAMPLES } from "./samples.fixture.ts";
 import { UNTRUSTED_NOTICE } from "./texts.ts";
+import { TOOLS } from "./tools.ts";
 
 type J = unknown;
 type R = Record<string, unknown>;
@@ -1366,6 +1367,66 @@ describe("what 05 §6 asks for", () => {
     expect(other).toMatch(new RegExp(`It was read under task ${B}t-1`));
     expect(other).toContain(
       "this call has no task. A left-out sv is taken only from a read under the same task: pass sv, or use the same task.",
+    );
+  });
+
+  it("read_first: a tool that takes no sv is not asked to pass it (05 §7, record_undo)", () => {
+    const noSv = (p: string) => p !== "sv";
+    const slot = { code: "read_first", target: "slot", ref: "ledger", param: "sv" };
+    const mismatch = renderError(
+      { ...slot, reason: "task_mismatch", read_task: "t-1", task: "t-2" },
+      undefined,
+      noSv,
+    );
+    expect(mismatch).toMatch(new RegExp(`It was read under task ${B}t-1`));
+    expect(mismatch).toContain(
+      "Read the slot once under this task with slot_describe or record_read, or use the same task.",
+    );
+    expect(mismatch).not.toMatch(/pass sv|left-out sv/);
+    const none = renderError({ ...slot, reason: "no_read" }, undefined, noSv);
+    expect(none).toContain("Read the slot once first with slot_describe or record_read.");
+    expect(none).not.toContain("Pass sv");
+    // A tool that takes it is still told to pass it.
+    const takes = renderError(
+      { ...slot, reason: "task_mismatch", read_task: "t-1", task: "t-2" },
+      undefined,
+      () => true,
+    );
+    expect(takes).toContain("pass sv, or use the same task.");
+  });
+
+  it("read_first: what the tool takes is its own parameters, the first segment of param (05 §7)", () => {
+    const of = (name: string) => {
+      const tool = TOOLS.find((x) => x.name === name);
+      if (tool === undefined) throw new Error(name);
+      return (p: string) => Object.hasOwn(tool.params, p);
+    };
+    // record_write's ver is in ops: it is still told to pass ver.
+    const row = renderError(
+      {
+        code: "read_first",
+        reason: "task_mismatch",
+        target: "row",
+        param: "ops/0/ver",
+        read_task: "t-1",
+        task: "t-2",
+      },
+      undefined,
+      of("record_write"),
+    );
+    expect(row).toContain(
+      "A left-out ver is taken only from a read under the same task: pass ver, or use the same task.",
+    );
+    const slot = { code: "read_first", target: "slot", ref: "ledger", param: "sv" };
+    const mismatch = { ...slot, reason: "task_mismatch", read_task: "t-1", task: "t-2" };
+    expect(renderError(mismatch, undefined, of("record_write"))).toContain(
+      "pass sv, or use the same task.",
+    );
+    expect(renderError(mismatch, undefined, of("record_undo"))).toContain(
+      "Read the slot once under this task with slot_describe or record_read, or use the same task.",
+    );
+    expect(renderError({ ...slot, reason: "no_read" }, undefined, of("record_undo"))).toContain(
+      "Read the slot once first with slot_describe or record_read.",
     );
   });
 

@@ -868,6 +868,23 @@ describe("a request sent again over MCP: its receipt says nothing new was record
       const undidAgain = await sent("record_undo", undo);
       expect(isReplay(undidAgain.first)).toBe(true);
       expect(undidAgain.result).toMatchObject({ replayed: true, seq: undid.result.seq });
+      // Not a new record: undoing it once more takes a new key (05 §6 «Replay»).
+      expect(undidAgain.first).toContain("undo it once more");
+      expect(undidAgain.first).not.toContain("new record");
+      expect(again.first).toContain("If this really is a new record");
+      // Under another task the slot was never read: record_undo takes no sv, so it is not asked
+      // for one (05 §7 `read_first`).
+      const other = await c.callTool({
+        name: "record_undo",
+        arguments: { ...undo, task: "another", idempotency_key: "undo-2" },
+      });
+      const refused = (other.content as { text: string }[])[0]?.text ?? "";
+      expect(other.isError, refused).toBe(true);
+      expect(refused).toContain("Refused: read_first");
+      expect(refused).toContain(
+        "Read the slot once under this task with slot_describe or record_read",
+      );
+      expect(refused).not.toMatch(/pass sv|Pass sv/);
 
       // Ops by source key compute no request key (04-contract «Idempotency»): the same record
       // sent again is unchanged, not a replay, and records no operation.
