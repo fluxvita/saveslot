@@ -399,6 +399,51 @@ describe("as_of", () => {
     expect(r["as_of"]).toEqual({ seq: ops["update"], recorded_at: "2026-11-05T03:02:00.000Z" });
     expect(r["sv"]).toBe(1);
     expect(r["timezone"]).toBe("Asia/Shanghai");
+    expect(r).not.toHaveProperty("warnings");
+  });
+
+  it("reads a moment without an offset in the slot's time zone, and says so", async () => {
+    // 11:02:30 in Asia/Shanghai is 03:02:30 UTC: the same point as above.
+    const r = await h({ table: "spend", row, mode: "as_of", as_of: "2026-11-05T11:02:30" });
+    expect(r["as_of"]).toEqual({ seq: ops["update"], recorded_at: "2026-11-05T03:02:00.000Z" });
+    expect(r["warnings"]).toEqual([
+      {
+        code: "timezone_assumed",
+        param: "as_of",
+        timezone: "Asia/Shanghai",
+        to: "2026-11-05T03:02:30.000Z",
+      },
+    ]);
+    // The same in `changes`: `since` and `until` alike.
+    const c = await h({
+      table: "spend",
+      row,
+      mode: "changes",
+      since: "2026-01-01T00:00:00",
+      until: "2026-11-05T11:02:30",
+    });
+    expect(c["until"]).toBe(ops["update"]);
+    expect(c["warnings"]).toEqual([
+      {
+        code: "timezone_assumed",
+        param: "since",
+        timezone: "Asia/Shanghai",
+        to: "2025-12-31T16:00:00.000Z",
+      },
+      {
+        code: "timezone_assumed",
+        param: "until",
+        timezone: "Asia/Shanghai",
+        to: "2026-11-05T03:02:30.000Z",
+      },
+    ]);
+    // A date alone is not a moment.
+    await expect(
+      h({ table: "spend", row, mode: "as_of", as_of: "2026-11-05" }),
+    ).rejects.toMatchObject({
+      code: "invalid_argument",
+      detail: { reason: "malformed", param: "as_of" },
+    });
   });
 
   it("gives a state entity's segments then, at a point if asked", async () => {

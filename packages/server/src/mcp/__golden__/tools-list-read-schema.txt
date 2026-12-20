@@ -299,7 +299,7 @@
         },
         "as_of": {
           "type": "string",
-          "description": "Record time: `#41`, a moment, `read:rd_…` (what that read saw) or `task:<label>`; not a business date."
+          "description": "Record time: `#41`, a moment (no offset: the slot's zone, warned), `read:rd_…` (what that read saw) or `task:<label>`; not a business date."
         },
         "valid_at": {
           "type": "string",
@@ -355,11 +355,11 @@
         },
         "since": {
           "type": "string",
-          "description": "Start, excluded: `#41`, a moment, or `my_last_read` (your last read under this `task`: of the whole table, paged to its end; of a row, that row's too; none: `read_first`)."
+          "description": "Start, excluded: `#41`, a moment (no offset: the slot's zone, warned), or `my_last_read` (your last read under this `task`: of the whole table, paged to its end; of a row, that row's too; none: `read_first`)."
         },
         "until": {
           "type": "string",
-          "description": "End, included: `#n` or a moment; default the latest."
+          "description": "End, included: `#n` or a moment, as `since`; default the latest."
         },
         "limit": {
           "type": "integer",
@@ -415,11 +415,11 @@
         },
         "from": {
           "type": "string",
-          "description": "Recorded from (included): when saveslot got it, not a date it mentions."
+          "description": "Recorded from (included): when saveslot got it, not a date it mentions. No offset: `slot`'s zone, warned; refused without `slot`."
         },
         "to": {
           "type": "string",
-          "description": "Recorded before."
+          "description": "Recorded before; as `from`."
         },
         "limit": {
           "type": "integer",

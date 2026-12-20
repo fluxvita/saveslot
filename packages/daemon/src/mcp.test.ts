@@ -369,6 +369,22 @@ describe("MCP's own", () => {
     await c.close();
   });
 
+  it("source_find: a moment without an offset and no slot is refused with a form that has one (05 §6)", async () => {
+    const c = await mcpClient(s.home, s.session, "legacy");
+    for (const param of ["from", "to"]) {
+      const res = await c.callTool({
+        name: "source_find",
+        arguments: { [param]: "2026-11-03T21:05:00" },
+      });
+      expect(res.isError).toBe(true);
+      const text = textOnly(res);
+      expect(text).toContain("invalid_argument");
+      expect(text).toContain('"from":"2026-11-03T00:00:00+08:00"');
+      expect(s.obs.last()).toMatchObject({ error: { code: "invalid_argument", param } });
+    }
+    await c.close();
+  });
+
   it("every read tool that lists `task` takes it: its examples with a task are not refused (#378)", async () => {
     // Reads only: a write's example taken here would be taken again by the case below.
     const c = await mcpClient(s.home, s.session, "legacy");

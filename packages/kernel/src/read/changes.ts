@@ -64,6 +64,7 @@ import {
   type Interval,
   invalid,
   ReadError,
+  type ReadWarning,
 } from "./types.ts";
 import { type RowCell, readableCell } from "./versions.ts";
 
@@ -289,7 +290,10 @@ export async function changesInTx(
     since: true,
   });
 
-  // The window, fixed on the first page and carried on.
+  // The window, fixed on the first page and carried on; a moment without an offset is read in the
+  // slot's time zone, said on the first page.
+  const zone = target.named.slot.timezone;
+  const warnings: ReadWarning[] = [];
   let since: number;
   let until: number;
   if (position !== undefined) {
@@ -310,9 +314,12 @@ export async function changesInTx(
       const pos = found.pos;
       since = pos;
     } else {
-      since = (await recordPoint(tx, sinceGiven, "since", 0)).seq;
+      since = (await recordPoint(tx, sinceGiven, "since", zone, warnings, 0)).seq;
     }
-    until = untilGiven === undefined ? latest : (await recordPoint(tx, untilGiven, "until", 0)).seq;
+    until =
+      untilGiven === undefined
+        ? latest
+        : (await recordPoint(tx, untilGiven, "until", zone, warnings, 0)).seq;
   }
 
   const { versions } = physical(t);
@@ -744,6 +751,7 @@ export async function changesInTx(
     ...((await erasedMeets(tx, t.id, target.id, since, until))
       ? { partially_deleted: true as const }
       : {}),
+    ...(warnings.length > 0 ? { warnings: warnings as never } : {}),
   };
   // What was read is what was given back: the position moves to `until` only when the call has
   // given the whole window, a first page that holds it, or the last page of it (04-contract §10). A

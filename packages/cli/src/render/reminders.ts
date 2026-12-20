@@ -83,7 +83,7 @@ const WARNINGS = {
         : w["param"] !== undefined
           ? t`${untrusted(String(w["param"]))}: `
           : [];
-    return t`${opPrefix(w)}${where}a moment without a time zone was taken in ${untrusted(String(w["timezone"] ?? ""))}`;
+    return t`${opPrefix(w)}${where}a moment without a time zone was taken in ${untrusted(String(w["timezone"] ?? ""))}${w["to"] !== undefined ? t`: ${untrusted(String(w["to"]))}` : []}`;
   },
   time_truncated: (w) =>
     t`${opPrefix(w)}${untrusted(String(w["param"] ?? ""))}: the table records by day; ${time(String(w["from"] ?? ""))} was taken as ${untrusted(String(w["to"] ?? ""))}`,

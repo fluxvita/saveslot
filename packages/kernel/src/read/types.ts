@@ -244,7 +244,13 @@ export type ReadWarning =
       readonly from: string;
       readonly to: DateStr;
     }
-  | { readonly code: "timezone_assumed"; readonly param: string; readonly timezone: string }
+  /** `to`: the instant taken, for a moment of record time (./params.ts `recordMoment`). */
+  | {
+      readonly code: "timezone_assumed";
+      readonly param: string;
+      readonly timezone: string;
+      readonly to?: string;
+    }
   /** A local time the zone's clock skips or reads twice (04-contract-types §7). */
   | {
       readonly code: "local_time_shifted" | "local_time_ambiguous";
