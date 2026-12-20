@@ -31,6 +31,7 @@ import {
   continueOperation,
   type LogTail,
   type NewEvent,
+  type PreparedEvent,
   type PreparedOperation,
 } from "../log/index.ts";
 import { type RecomputedPartition, RuleEvaluationError } from "../rules/index.ts";
@@ -87,6 +88,12 @@ export interface DeriveStepOutput {
   readonly prepared: PreparedOperation;
   /** The derived writes appended after them, in order; none when nothing changed. */
   readonly derived: readonly DerivedWrite[];
+  /**
+   * Every event this step appended to the operation, in order: its first events, then a
+   * `premise.changed` and the `write.derived` events, if any. The operation's whole log as the
+   * transaction leaves it, so that its first receipt need not read it back.
+   */
+  readonly events: readonly PreparedEvent[];
 }
 
 /**
@@ -146,11 +153,13 @@ export async function appendWithDerived(tx: Tx, input: DeriveStepInput): Promise
     known?.restores,
   );
   let lastOf = prepared;
+  const events: PreparedEvent[] = [...prepared.events];
   if (premises !== undefined) {
     lastOf = await continueOperation(tx, prepared, [premises]);
+    events.push(...lastOf.events);
     await applyEvents(tx, eventsOf(lastOf));
   }
-  if (changes.length === 0) return { prepared, derived: [] };
+  if (changes.length === 0) return { prepared, derived: [], events };
   const last = lastOf.events.at(-1)?.seq as Seq;
   const recomputed = new Map<PartitionId, RecomputedPartition>();
   const derived = await asWriteError(() =>
@@ -164,7 +173,7 @@ export async function appendWithDerived(tx: Tx, input: DeriveStepInput): Promise
       recomputed,
     }),
   );
-  if (derived.length === 0) return { prepared, derived };
+  if (derived.length === 0) return { prepared, derived, events };
   const more = await continueOperation(
     tx,
     lastOf,
@@ -180,6 +189,7 @@ export async function appendWithDerived(tx: Tx, input: DeriveStepInput): Promise
       }),
     ),
   );
+  events.push(...more.events);
   await applyEvents(tx, eventsOf(more), { recomputed });
-  return { prepared, derived };
+  return { prepared, derived, events };
 }
