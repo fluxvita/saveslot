@@ -152,7 +152,8 @@ async function resolveDeletion(
 ): Promise<ResolveReceipt> {
   // Not visible: not_found before anything else (04-contract `resolve` step 1), so that what the
   // request carries tells nothing of a deletion the caller does not see.
-  // A whole slot's deletion is not seen either (`privacyDeletionSeen`).
+  // A whole slot's deletion, or one in a slot frozen or deleted whole, is not seen either
+  // (`privacyDeletionSeen`).
   const seen = await store.read((tx) => privacyDeletionSeen(tx, ctx.visibility, req.id));
   if (!seen) throw new WriteError("not_found", "no such item", { reason: "item", param: "id" });
   if (req.decision !== "cancel") {

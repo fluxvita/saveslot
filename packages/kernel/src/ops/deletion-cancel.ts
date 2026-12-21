@@ -13,8 +13,9 @@
 // and after get a derived write each (03-deletion «Cancelling a deletion is symmetric with confirming it»).
 //
 // The order (04-contract `resolve`): a deletion not there, or in a slot the caller does not see
-// whole, is `not_found`; cancelled already: the receipt again, `replayed: true`, rebuilt from the
-// event; past its due time (or executed): `item_closed` (`expired`). `item_ver` is not checked.
+// whole or that a whole slot's deletion froze or deleted, is `not_found`; cancelled already: the
+// receipt again, `replayed: true`, rebuilt from the event; past its due time (or executed):
+// `item_closed` (`expired`). `item_ver` is not checked.
 //
 // Then under the tenant's serial write lock, in one write transaction: the event, its item events
 // and derived writes, applied. After the commit the registry entry becomes `cancelled`; a failure
@@ -142,9 +143,11 @@ export async function deletionRow(tx: ReadTx, id: string): Promise<DeletionRow |
 
 /**
  * Whether a caller with `visibility` sees privacy deletion `id` (04-contract `resolve` step 1): a
- * privacy deletion, in a slot the caller sees whole. A whole slot's deletion is no item
- * (03-deletion «Deleting a whole slot»: cancelled through `slots.cancel_deletion`, not through
- * `resolve`): answered as an ID no deletion has.
+ * privacy deletion, in a slot the caller sees whole that is there and not frozen. A whole slot's
+ * deletion is no item (03-deletion «Deleting a whole slot»: cancelled through
+ * `slots.cancel_deletion`, not through `resolve`); in a slot a whole slot's deletion froze, nothing
+ * exists for any caller in the grace period, its privacy deletions included, as in a slot deleted
+ * whole: either is answered as an ID no deletion has.
  */
 export async function privacyDeletionSeen(
   tx: ReadTx,
@@ -153,6 +156,7 @@ export async function privacyDeletionSeen(
 ): Promise<boolean> {
   const r = await tx.query<{ slot: string }>(
     `SELECT e.slot FROM deletions d JOIN log_events e ON e.seq = d.confirmed_seq
+     JOIN slots s ON s.id = e.slot AND s.frozen_by IS NULL
      WHERE d.id = $1 AND d.kind = 'privacy'`,
     [id],
   );
@@ -700,7 +704,7 @@ export async function cancelDeletion(
     ): Promise<{ receipt: CancelReceipt; effect: CallEffect; cancelled?: DeletionRow }> => {
       const d = await deletionRow(tx, input.id);
       // 1. Not there, or in a slot the caller does not see whole (a deletion is the slot's), or a
-      // whole slot's (`privacyDeletionSeen`).
+      // whole slot's, or in a slot frozen or deleted whole (`privacyDeletionSeen`).
       if (d === undefined || !(await privacyDeletionSeen(tx, ctx.visibility, d.id)))
         throw notFound();
       await findRequest(tx, key, ctx.now, {

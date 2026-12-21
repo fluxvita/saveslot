@@ -5,7 +5,7 @@
 // opens again the items the confirmation closed, commits before the register entry becomes
 // `cancelled`, and answers in the contract's order; a cancellation sent again gets its first result,
 // whatever came after. The status and the list in every state, paged. `resolve` takes no whole
-// slot's deletion. No operation carries out a whole slot's
+// slot's deletion, nor a privacy deletion in a frozen slot. No operation carries out a whole slot's
 // deletion yet: its tombstone is appended by hand, from its confirmation. Fictional names.
 
 import { mkdtempSync, rmSync } from "node:fs";
@@ -15,6 +15,7 @@ import {
   type AnchorStore,
   appendOperation,
   applyEvents,
+  cancelDeletion,
   cancelSlotDeletion,
   catalog,
   confirmDeletion,
@@ -644,6 +645,39 @@ describe("slots.cancel_deletion", () => {
         { state: "pending", kind: "privacy" },
       ]);
       await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "privacy deletions in the slot while it is frozen: not found by resolve or by the kernel's cancellation, as an ID no deletion has; found again once the slot's deletion is cancelled",
+    async () => {
+      const diary = await slotId("diary");
+      await note("walk", "a long walk");
+      const p = await privacy("a long walk");
+      const d = await confirmWhole("diary");
+      const notFound = { code: "not_found", reason: "item", param: "id" };
+      const viaResolve = () =>
+        resolve(s.store, ctx(), { id: p, decision: "cancel" } as never, { anchor });
+      const at = await tail();
+      expect(await thrown(viaResolve)).toEqual(notFound);
+      expect(
+        await thrown(() =>
+          cancelDeletion(s.store, anchor, ctx(), {
+            id: p,
+            request: { content: JSON.stringify({ id: p }) },
+          }),
+        ),
+      ).toEqual(notFound);
+      expect(await tail()).toBe(at);
+      expect(await rows("SELECT state FROM deletions WHERE id = $1", [p])).toEqual([
+        { state: "pending" },
+      ]);
+      await cancel(d.id);
+      expect(await viaResolve()).toMatchObject({ id: p, decision: "cancel", status: "resolved" });
+      expect(await rows("SELECT frozen_by FROM slots WHERE id = $1", [diary])).toEqual([
+        { frozen_by: null },
+      ]);
     },
     T,
   );
