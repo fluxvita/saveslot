@@ -1,0 +1,759 @@
+// An Artifact whose slot is frozen by a whole slot's deletion, or removed, while a call is under way
+// (12-artifacts/04-lifecycle §2, §3; 04-contract §18 «Health check», «Visibility»):
+// - a health check that read the slot live, then ran its queries on a slot gone, stores
+//   `source_removed`, as the freezing or removal wrote, not `broken`;
+// - a connection sending again a request it made before the slot went is answered `not_found`
+//   (`artifact`), as every read of it is, not given the Artifact back.
+// The freezing or removal is done between the call's reads, through the service as the user calls
+// it. Fictional data.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  createOpsContext,
+  issueConnection,
+  type StorageBackend,
+  schemaDraft,
+  write,
+} from "@fluxvita/saveslot-kernel";
+import { slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { testBackend } from "../../../test-backend/src/index.fixture.ts";
+import { APP_SCHEMA, DEFAULT_APP_ROLE, withAppStorage } from "../app-storage.ts";
+import { artifactRegisterFile, FileArtifactRegister } from "../artifact-register-file.ts";
+import type { ServedTenant } from "../callers.ts";
+import { ContractError } from "../contract-error.ts";
+import { CursorKeys } from "../cursor.ts";
+import { controlDir } from "../local-control-plane.ts";
+import { type HomeLock, initLocalHome } from "../local-init.ts";
+import {
+  closeLocalTenant,
+  type LocalTenant,
+  localUserContext,
+  openLocalTenant,
+} from "../local-tenant.ts";
+import { runOperation } from "../operations.ts";
+import { CheckIntervals } from "./interval.ts";
+import { type ArtifactCall, artifactEvaluate, artifactGet, artifactHealth } from "./reads.ts";
+import { artifactCreate, artifactDelete, artifactRestore, artifactUpdate } from "./writes.ts";
+
+/** A result read loosely, as a caller of the contract does. */
+type Loose = ReturnType<typeof JSON.parse>;
+
+const T = 120_000;
+const NOW = "2026-12-14T09:00:00.000Z";
+const root = mkdtempSync(join(tmpdir(), "saveslot-artifact-frozen-races-"));
+const backend: StorageBackend = testBackend();
+const noLock: HomeLock = { acquire: async () => ({ release: async () => {} }) };
+
+let t: LocalTenant;
+let keys: CursorKeys;
+let register: FileArtifactRegister;
+let laptop: `ci_${string}`;
+let was = false;
+
+const served = (store = t.store): ServedTenant => ({
+  tenant: t.tenant,
+  store,
+  anchor: t.anchor,
+  connections: {} as never,
+  artifacts: { mode: "local", role: DEFAULT_APP_ROLE, intervals: new CheckIntervals(), register },
+});
+
+let tasks = 0;
+/** A call as the user session, or as `laptop` (every slot), with a task of its own or `task`. */
+const call = (
+  params: Record<string, unknown>,
+  o: {
+    as?: "user" | "connection";
+    task?: string;
+    store?: LocalTenant["store"];
+    /** A connection's range: every slot unless given. */
+    slots?: string[];
+  } = {},
+): ArtifactCall => {
+  const task = o.task ?? `task-${++tasks}`;
+  return {
+    tenant: served(o.store),
+    ctx:
+      o.as === "connection"
+        ? createOpsContext({
+            tenant: t.tenant,
+            actor: laptop,
+            trigger: null,
+            task,
+            visibility:
+              o.slots === undefined
+                ? { kind: "all" }
+                : { kind: "scoped", slots: o.slots.map((slot) => ({ slot })) },
+            idempotency_window: 600_000,
+            idempotency_key_window: 86_400_000,
+            now: NOW,
+            confirmation: null,
+          } as never)
+        : { ...localUserContext(t, { now: NOW }), task },
+    principal: o.as ?? "user",
+    cursors: keys,
+    params,
+  };
+};
+
+/** An operation as the user session calls it, a whole slot's deletion let through. */
+const op = (operation: string, params: Record<string, unknown>): Promise<Loose> =>
+  runOperation({
+    tenant: served(),
+    cursors: keys,
+    operation: operation as never,
+    call: {
+      ctx: { ...localUserContext(t, { now: NOW }), task: `task-${++tasks}` },
+      params,
+      scopes: ["saveslot.delete"],
+    },
+    warn: () => {},
+    wholeSlotDeletion: true,
+  });
+
+/** How a slot goes: its whole deletion confirmed (frozen), or removed (an empty slot only). */
+const GOES = {
+  frozen: async (slot: string) => {
+    const preview = await op("deletion_preview", { kind: "slot", slot_id: slot });
+    await op("delete", { confirm: preview.confirm });
+  },
+  removed: async (slot: string) => {
+    await op("slots.remove", { slot_id: slot });
+  },
+} as const;
+
+/** A slot of one table, with one row or none; its ID. */
+async function slotWith(name: string, rows: number): Promise<string> {
+  const ctx = () => localUserContext(t, { now: NOW });
+  const made = (await schemaDraft(t.store, ctx(), {
+    document: {
+      slot: name,
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "spend",
+          kind: "base",
+          description: "one row per purchase",
+          time: { type: "none" },
+          fields: [
+            { name: "item", type: "text", required: true, description: "what" },
+            { name: "amount", type: "decimal", scale: 2, description: "how much" },
+          ],
+        },
+      ],
+    },
+  } as never)) as unknown as { slot_id: string };
+  for (let i = 0; i < rows; i++) {
+    await write(t.store, ctx(), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: "groceries" }],
+      ops: [
+        { table: `${name}.spend`, intent: "insert", set: { item: "groceries", amount: "40.00" } },
+      ],
+    } as never);
+  }
+  return made.slot_id;
+}
+
+/** A Spec over `spend` of slot `name`. */
+const spend = (name: string) => ({
+  slot: name,
+  spec: {
+    spec_version: 1,
+    title: `Spending in ${name}`,
+    queries: { total: { sql: "SELECT count(*) AS n FROM spend" } },
+    blocks: [
+      { id: "kpis", type: "stats", query: "total", items: [{ label: "Rows", column: "n" }] },
+    ],
+  },
+});
+
+/** The health stored for `id`, as application-layer storage holds it. */
+const storedHealth = (id: string) =>
+  t.store.read((tx) =>
+    withAppStorage(tx, DEFAULT_APP_ROLE, async (a) => {
+      const r = await a.query<{ health: string }>(
+        `SELECT health FROM ${APP_SCHEMA}.artifacts WHERE id = $1`,
+        [id],
+      );
+      return r.rows[0]?.health;
+    }),
+  );
+
+/** The store, with `then` run before its read number `at`, once: between a call's reads. */
+function between(at: number, then: () => Promise<void>): LocalTenant["store"] {
+  let n = 0;
+  return new Proxy(t.store, {
+    get(target, prop) {
+      const v = Reflect.get(target, prop, target);
+      if (prop === "read")
+        return async (f: never) => {
+          if (++n === at) await then();
+          return (v as (f: never) => unknown).call(target, f);
+        };
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
+}
+
+/** The store, with `then` run before its first write, once: after a save's trial run, before it is saved. */
+function beforeWrite(then: () => Promise<void>): LocalTenant["store"] {
+  let done = false;
+  return new Proxy(t.store, {
+    get(target, prop) {
+      const v = Reflect.get(target, prop, target);
+      if (prop === "write")
+        return async (f: never) => {
+          if (!done) {
+            done = true;
+            await then();
+          }
+          return (v as (f: never) => unknown).call(target, f);
+        };
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
+}
+
+/** The Artifacts and revisions stored, by ID: what a refused save must leave as it was. */
+const stored = () =>
+  t.store.read((tx) =>
+    withAppStorage(tx, DEFAULT_APP_ROLE, async (a) => {
+      const r = await a.query<{ id: string; rev: number }>(
+        `SELECT artifact_id AS id, rev FROM ${APP_SCHEMA}.artifact_revisions ORDER BY artifact_id, rev`,
+      );
+      return r.rows.map((x) => `${x.id}@${x.rev}`);
+    }),
+  );
+
+const refusal = async (p: Promise<unknown>) => {
+  try {
+    await p;
+  } catch (e) {
+    if (e instanceof ContractError) return { code: e.code, ...e.detail };
+    throw e;
+  }
+  return undefined;
+};
+
+beforeAll(async () => {
+  was = slotDeletionEntriesForTests(true);
+  const home = join(root, "home");
+  await initLocalHome({ home, backend, lock: noLock, now: NOW });
+  const r = await openLocalTenant({ home, backend, now: () => NOW });
+  if (!r.ok) throw new Error(r.failure);
+  t = r.tenant;
+  keys = await CursorKeys.open(home, NOW);
+  register = new FileArtifactRegister(artifactRegisterFile(controlDir(home)));
+  laptop = (
+    await issueConnection(t.store, localUserContext(t, { now: NOW }), {
+      name: "laptop",
+      via: "token",
+    })
+  ).id;
+}, T);
+
+afterAll(async () => {
+  slotDeletionEntriesForTests(was);
+  await closeLocalTenant(t).catch(() => {});
+  rmSync(root, { recursive: true, force: true });
+}, T);
+
+describe("a health check across its slot going (04-lifecycle §2, §3)", () => {
+  // A deletion freezes a slot with data; removal takes an empty one.
+  for (const [how, rows] of [
+    ["frozen", 1],
+    ["removed", 0],
+  ] as const) {
+    it(
+      `${how} between its reads: source_removed stored, not broken`,
+      async () => {
+        const name = `health_${how}`;
+        const slot = await slotWith(name, rows);
+        const made = (await artifactCreate(call(spend(name)))) as Loose;
+        const id = made.artifact.id as string;
+        expect(await storedHealth(id)).toBe("ok");
+        // Its first read sees the slot live (`seen`); the slot goes before the next, its queries.
+        const answered = (await artifactHealth(
+          call({ artifact: id }, { store: between(2, () => GOES[how](slot)) }),
+        )) as Loose;
+        // Answered by what the transaction that wrote the health found, as a call a moment later
+        // would be: the slot gone; what queries on a slot gone concluded is neither stored nor said.
+        expect(answered).toEqual({ health: "source_removed" });
+        expect(await storedHealth(id)).toBe("source_removed");
+      },
+      T,
+    );
+  }
+});
+
+describe("a connection's request sent again once its slot is gone (04-contract §18 «Visibility»)", () => {
+  for (const [how, rows] of [
+    ["frozen", 1],
+    ["removed", 0],
+  ] as const) {
+    it(
+      `${how}: not_found (artifact), the Artifact not handed back; before, replayed`,
+      async () => {
+        const name = `replay_${how}`;
+        const slot = await slotWith(name, rows);
+        const request = { ...spend(name), idempotency_key: `make-${how}` };
+        const made = (await artifactCreate(call(request, { as: "connection" }))) as Loose;
+        expect(made.replayed).toBeUndefined();
+        // Sent again while the slot is there: the first receipt.
+        expect(await artifactCreate(call(request, { as: "connection" }))).toMatchObject({
+          replayed: true,
+          artifact: { id: made.artifact.id },
+        });
+        await GOES[how](slot);
+        const again = await refusal(artifactCreate(call(request, { as: "connection" })));
+        // The very refusal a read of it gets.
+        const read = await refusal(
+          artifactGet(call({ artifact: made.artifact.id }, { as: "connection" })),
+        );
+        expect(read).toMatchObject({ code: "not_found", reason: "artifact" });
+        expect(again).toEqual(read);
+        expect(JSON.stringify(again)).not.toContain(made.artifact.id);
+      },
+      T,
+    );
+  }
+});
+
+describe("the same request sent again, by others or on a slot still there", () => {
+  it(
+    "the user session: replayed, its slot frozen or not (the user sees it always)",
+    async () => {
+      const name = "replay_user";
+      const slot = await slotWith(name, 1);
+      const request = { ...spend(name), idempotency_key: "make-user" };
+      const made = (await artifactCreate(call(request))) as Loose;
+      await GOES.frozen(slot);
+      expect(await artifactCreate(call(request))).toMatchObject({
+        replayed: true,
+        artifact: { id: made.artifact.id },
+      });
+    },
+    T,
+  );
+
+  it(
+    "a connection whose range no longer holds the slot, still there: not_found (artifact), as its reads",
+    async () => {
+      const name = "replay_range";
+      const slot = await slotWith(name, 1);
+      const request = { ...spend(name), idempotency_key: "make-range" };
+      const made = (await artifactCreate(call(request, { as: "connection" }))) as Loose;
+      const narrow = { as: "connection" as const, slots: [`sl_${"0".repeat(16)}`] };
+      const again = await refusal(artifactCreate(call(request, narrow)));
+      const read = await refusal(artifactGet(call({ artifact: made.artifact.id }, narrow)));
+      expect(read).toMatchObject({ code: "not_found", reason: "artifact" });
+      expect(again).toEqual(read);
+      expect(slot).toMatch(/^sl_/);
+    },
+    T,
+  );
+});
+
+describe("a save across its slot going: nothing saved (04-lifecycle §2, §3)", () => {
+  for (const [how, rows] of [
+    ["frozen", 1],
+    ["removed", 0],
+  ] as const) {
+    it(
+      `${how} between a create's trial run and its save: not_found (slot), no Artifact and no revision added`,
+      async () => {
+        const name = `save_${how}`;
+        const slot = await slotWith(name, rows);
+        const made = (await artifactCreate(call(spend(name)))) as Loose;
+        const before = await stored();
+        // Create: its trial run reads the slot live; the slot goes before the save's transaction.
+        const created = await refusal(
+          artifactCreate(
+            call(
+              { ...spend(name), spec: { ...spend(name).spec, title: "Another" } },
+              { store: beforeWrite(() => GOES[how](slot)) },
+            ),
+          ),
+        );
+        expect(created).toMatchObject({ code: "not_found", reason: "slot" });
+        expect(await stored()).toEqual(before);
+        expect(await storedHealth(made.artifact.id)).toBe("source_removed");
+      },
+      T,
+    );
+
+    it(
+      `${how} between an update's trial run and its save: not_found (artifact), no revision added`,
+      async () => {
+        const name = `update_${how}`;
+        const slot = await slotWith(name, rows);
+        const made = (await artifactCreate(call(spend(name)))) as Loose;
+        const before = await stored();
+        const updated = await refusal(
+          artifactUpdate(
+            call(
+              {
+                artifact: made.artifact.id,
+                base_rev: made.artifact.rev_token,
+                spec: { ...spend(name).spec, title: "Renamed" },
+              },
+              { store: beforeWrite(() => GOES[how](slot)) },
+            ),
+          ),
+        );
+        expect(updated).toMatchObject({ code: "not_found", reason: "artifact" });
+        expect(await stored()).toEqual(before);
+      },
+      T,
+    );
+  }
+});
+
+describe("where the health's slot check is made: in the transaction that writes it", () => {
+  for (const [how, rows] of [
+    ["frozen", 1],
+    ["removed", 0],
+  ] as const) {
+    it(
+      `${how} just before the health is written, its queries run on a live slot: source_removed stored and answered`,
+      async () => {
+        const name = `health_late_${how}`;
+        const slot = await slotWith(name, rows);
+        const made = (await artifactCreate(call(spend(name)))) as Loose;
+        // The queries ran while the slot was there (ok); it goes as the health is about to be
+        // written: only a check inside that transaction sees it.
+        const answered = (await artifactHealth(
+          call({ artifact: made.artifact.id }, { store: beforeWrite(() => GOES[how](slot)) }),
+        )) as Loose;
+        expect(answered).toEqual({ health: "source_removed" });
+        expect(await storedHealth(made.artifact.id)).toBe("source_removed");
+      },
+      T,
+    );
+  }
+
+  it(
+    "a connection's health check across the freezing: not_found (artifact), as a read a moment later",
+    async () => {
+      const name = "health_connection";
+      const slot = await slotWith(name, 1);
+      const made = (await artifactCreate(call(spend(name), { as: "connection" }))) as Loose;
+      const answered = await refusal(
+        artifactHealth(
+          call(
+            { artifact: made.artifact.id },
+            { as: "connection", store: between(2, () => GOES.frozen(slot)) },
+          ),
+        ),
+      );
+      const read = await refusal(
+        artifactGet(call({ artifact: made.artifact.id }, { as: "connection" })),
+      );
+      expect(answered).toEqual(read);
+      expect(await storedHealth(made.artifact.id)).toBe("source_removed");
+    },
+    T,
+  );
+});
+
+describe("a restore across its slot going: nothing saved", () => {
+  it(
+    "frozen between a restore's trial run and its save: not_found (artifact), no revision added",
+    async () => {
+      const name = "restore_frozen";
+      const slot = await slotWith(name, 1);
+      const made = (await artifactCreate(call(spend(name)))) as Loose;
+      const second = (await artifactUpdate(
+        call({
+          artifact: made.artifact.id,
+          base_rev: made.artifact.rev_token,
+          spec: { ...spend(name).spec, title: "Second" },
+        }),
+      )) as Loose;
+      const before = await stored();
+      const restored = await refusal(
+        artifactRestore(
+          call(
+            { artifact: made.artifact.id, base_rev: second.artifact.rev_token, to_rev: 1 },
+            { store: beforeWrite(() => GOES.frozen(slot)) },
+          ),
+        ),
+      );
+      expect(restored).toMatchObject({ code: "not_found", reason: "artifact" });
+      expect(await stored()).toEqual(before);
+    },
+    T,
+  );
+});
+
+describe("a connection's update, restore and delete sent again once the slot is frozen", () => {
+  it(
+    "each: not_found (artifact), the refusal a read gets; replayed before",
+    async () => {
+      const name = "replay_each";
+      const slot = await slotWith(name, 1);
+      const as = { as: "connection" as const };
+      const made = (await artifactCreate(call(spend(name), as))) as Loose;
+      const update = {
+        artifact: made.artifact.id,
+        base_rev: made.artifact.rev_token,
+        spec: { ...spend(name).spec, title: "Second" },
+        idempotency_key: "update-each",
+      };
+      const updated = (await artifactUpdate(call(update, as))) as Loose;
+      const restore = {
+        artifact: made.artifact.id,
+        base_rev: updated.artifact.rev_token,
+        to_rev: 1,
+        idempotency_key: "restore-each",
+      };
+      const restored = (await artifactRestore(call(restore, as))) as Loose;
+      // Another Artifact on the slot, deleted by the connection.
+      const other = (await artifactCreate(
+        call({ ...spend(name), spec: { ...spend(name).spec, title: "Other" } }, as),
+      )) as Loose;
+      const del = {
+        artifact: other.artifact.id,
+        base_rev: other.artifact.rev_token,
+        idempotency_key: "delete-each",
+      };
+      await artifactDelete(call(del, as));
+      for (const [f, p] of [
+        [artifactUpdate, update],
+        [artifactRestore, restore],
+      ] as const)
+        expect(await f(call(p, as))).toMatchObject({ replayed: true });
+      await GOES.frozen(slot);
+      const read = await refusal(artifactGet(call({ artifact: made.artifact.id }, as)));
+      expect(read).toMatchObject({ code: "not_found", reason: "artifact" });
+      expect(await refusal(artifactUpdate(call(update, as)))).toEqual(read);
+      expect(await refusal(artifactRestore(call(restore, as)))).toEqual(read);
+      // A deleted Artifact's replay gives its ref (04-contract §18), the slot gone or not.
+      expect(await artifactDelete(call(del, as))).toMatchObject({
+        artifact: { id: other.artifact.id },
+        replayed: true,
+      });
+      expect(restored.rev).toBe(3);
+    },
+    T,
+  );
+});
+
+describe("a request sent twice at once, its slot frozen between them: one answer (04-contract §14)", () => {
+  for (const as of ["user", "connection"] as const) {
+    it(
+      `${as}: the later one answers as the request sent again does`,
+      async () => {
+        const name = `twice_${as}`;
+        const slot = await slotWith(name, 1);
+        const request = { ...spend(name), idempotency_key: `twice-${as}` };
+        let first: Loose;
+        // The later call has looked for its key and found none; before it saves, the earlier one
+        // completes and the slot is frozen.
+        const later = await refusal(
+          artifactCreate(
+            call(request, {
+              as,
+              store: beforeWrite(async () => {
+                first = await artifactCreate(call(request, { as }));
+                await GOES.frozen(slot);
+              }),
+            }),
+          ),
+        ).catch((e: unknown) => e);
+        const again = await refusal(artifactCreate(call(request, { as })));
+        if (as === "user") {
+          // Replayed, as the request sent again is.
+          expect(later).toBeUndefined();
+          expect(again).toBeUndefined();
+          expect((first as Loose).artifact.id).toMatch(/^ar_/);
+        } else {
+          expect(again).toMatchObject({ code: "not_found", reason: "artifact" });
+          expect(later).toEqual(again);
+        }
+      },
+      T,
+    );
+  }
+});
+
+describe("a delete across its slot going", () => {
+  it(
+    "a connection's: not_found (artifact), the Artifact kept; the user session's: deleted",
+    async () => {
+      const name = "delete_frozen";
+      const slot = await slotWith(name, 1);
+      const mine = (await artifactCreate(call(spend(name), { as: "connection" }))) as Loose;
+      const theirs = (await artifactCreate(
+        call({ ...spend(name), spec: { ...spend(name).spec, title: "User's" } }),
+      )) as Loose;
+      const before = await stored();
+      const refused = await refusal(
+        artifactDelete(
+          call(
+            { artifact: mine.artifact.id, base_rev: mine.artifact.rev_token },
+            { as: "connection", store: beforeWrite(() => GOES.frozen(slot)) },
+          ),
+        ),
+      );
+      expect(refused).toMatchObject({ code: "not_found", reason: "artifact" });
+      expect(await stored()).toEqual(before);
+      // The user session deletes an Artifact of a frozen slot all the same.
+      expect(
+        await artifactDelete(
+          call({ artifact: theirs.artifact.id, base_rev: theirs.artifact.rev_token }),
+        ),
+      ).toMatchObject({ artifact: { id: theirs.artifact.id } });
+    },
+    T,
+  );
+});
+
+describe("an update, a restore or a delete sent twice at once, its slot frozen between them: one answer", () => {
+  /**
+   * `send` twice with one key: the later call has looked for its key and found none; before it
+   * saves, the earlier one completes and the slot is frozen. The later call's answer, and a resend's.
+   */
+  async function twice(
+    as: "user" | "connection",
+    slot: string,
+    send: (o: { as: "user" | "connection"; store?: LocalTenant["store"] }) => Promise<unknown>,
+  ) {
+    const later = await refusal(
+      send({
+        as,
+        store: beforeWrite(async () => {
+          await send({ as });
+          await GOES.frozen(slot);
+        }),
+      }),
+    );
+    const again = await refusal(send({ as }));
+    return { later, again };
+  }
+
+  /** A slot and an Artifact on it with two revisions, made by `as`. */
+  async function setUp(name: string, as: "user" | "connection") {
+    const slot = await slotWith(name, 1);
+    const made = (await artifactCreate(call(spend(name), { as }))) as Loose;
+    const second = (await artifactUpdate(
+      call(
+        {
+          artifact: made.artifact.id,
+          base_rev: made.artifact.rev_token,
+          spec: { ...spend(name).spec, title: "Second" },
+        },
+        { as },
+      ),
+    )) as Loose;
+    return { slot, id: made.artifact.id as string, token: second.artifact.rev_token as string };
+  }
+
+  for (const as of ["user", "connection"] as const) {
+    it(
+      `an update, ${as}: the later one answers as the request sent again does`,
+      async () => {
+        const a = await setUp(`twice_update_${as}`, as);
+        const p = {
+          artifact: a.id,
+          base_rev: a.token,
+          spec: { ...spend(`twice_update_${as}`).spec, title: "Third" },
+          idempotency_key: `twice-update-${as}`,
+        };
+        const { later, again } = await twice(as, a.slot, (o) => artifactUpdate(call(p, o)));
+        if (as === "user") {
+          expect([later, again]).toEqual([undefined, undefined]);
+        } else {
+          expect(again).toMatchObject({ code: "not_found", reason: "artifact" });
+          expect(later).toEqual(again);
+        }
+      },
+      T,
+    );
+
+    it(
+      `a restore, ${as}: the later one answers as the request sent again does`,
+      async () => {
+        const a = await setUp(`twice_restore_${as}`, as);
+        const p = {
+          artifact: a.id,
+          base_rev: a.token,
+          to_rev: 1,
+          idempotency_key: `twice-restore-${as}`,
+        };
+        const { later, again } = await twice(as, a.slot, (o) => artifactRestore(call(p, o)));
+        if (as === "user") {
+          expect([later, again]).toEqual([undefined, undefined]);
+        } else {
+          expect(again).toMatchObject({ code: "not_found", reason: "artifact" });
+          expect(later).toEqual(again);
+        }
+      },
+      T,
+    );
+  }
+
+  it(
+    "a connection's delete: the later one answers as the request sent again does (the deleted Artifact's ref)",
+    async () => {
+      const a = await setUp("twice_delete", "connection");
+      const p = { artifact: a.id, base_rev: a.token, idempotency_key: "twice-delete" };
+      let answers: unknown[] = [];
+      const { later, again } = await twice("connection", a.slot, async (o) => {
+        const r = await artifactDelete(call(p, o));
+        answers = [...answers, r];
+        return r;
+      });
+      expect([later, again]).toEqual([undefined, undefined]);
+      // The earlier one deleted it; the later one and the resend are its replay, alike.
+      expect(answers).toHaveLength(3);
+      expect(answers[1]).toEqual(answers[2]);
+      expect(answers[1]).toMatchObject({ artifact: { id: a.id }, replayed: true });
+    },
+    T,
+  );
+});
+
+describe("an evaluation across the slot going: answered by the check made where its health is written", () => {
+  // The queries run on a live slot; the slot goes just before the health is written. The call's
+  // own answer is that check's: each query's source gone to the user session, the read's refusal
+  // to a connection.
+  const ENTRY = {
+    "artifact.evaluate": (p: Record<string, unknown>, o: Parameters<typeof call>[1]) =>
+      artifactEvaluate(call(p, o)),
+    "artifact.get with evaluate": (p: Record<string, unknown>, o: Parameters<typeof call>[1]) =>
+      artifactGet(call({ ...p, evaluate: true }, o)),
+  } as const;
+  for (const [entry, run] of Object.entries(ENTRY))
+    for (const as of ["user", "connection"] as const) {
+      it(
+        `${entry}, ${as}`,
+        async () => {
+          const name = `eval_${entry.length}_${as}`;
+          const slot = await slotWith(name, 1);
+          const made = (await artifactCreate(call(spend(name), { as }))) as Loose;
+          const id = made.artifact.id as string;
+          const o = { as, store: beforeWrite(() => GOES.frozen(slot)) };
+          if (as === "user") {
+            const r = (await run({ artifact: id }, o)) as Loose;
+            const evaluation = entry === "artifact.evaluate" ? r : r.evaluation;
+            expect(Object.values(evaluation.queries).map((q) => (q as Loose).status)).toEqual([
+              "source_removed",
+            ]);
+          } else {
+            const refused = await refusal(run({ artifact: id }, o));
+            const read = await refusal(artifactGet(call({ artifact: id }, { as })));
+            expect(read).toMatchObject({ code: "not_found", reason: "artifact" });
+            expect(refused).toEqual(read);
+          }
+          expect(await storedHealth(id)).toBe("source_removed");
+        },
+        T,
+      );
+    }
+});

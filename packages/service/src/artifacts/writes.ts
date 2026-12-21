@@ -50,7 +50,9 @@ import {
 } from "./hashes.ts";
 import {
   type ArtifactCall,
+  callerSees,
   invalid,
+  liveSlot,
   missing,
   narrowed,
   notFound,
@@ -254,12 +256,27 @@ async function onceKeyed<T>(once: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * Whether request key `k` is recorded, read in the saving transaction `tx`: checked before anything
+ * else there, so that a request sent twice at once gets one answer, the first one's (04-contract
+ * §14), whatever happened to the slot meanwhile.
+ */
+const keyRecorded = (
+  tx: Parameters<typeof liveSlot>[0] & AppTx,
+  s: ArtifactSetting,
+  c: ArtifactCall,
+  k: RequestKey,
+) => withAppStorage(tx, s.role, async (a) => (await recordOf(a, c.ctx, k)) !== undefined);
+
 /** A replayed write's receipt, rebuilt from the current state (04-contract-types §10.3). */
 async function replayed(c: ArtifactCall, s: ArtifactSetting, r: Recorded): Promise<unknown> {
   const restores = await restoresOf(c);
   const now = await c.tenant.store.read((tx) =>
     withAppStorage(tx, s.role, (a) => readArtifact(a, r.artifact)),
   );
+  // As any read of it: an Artifact a connection no longer sees (its slot frozen or removed since,
+  // or out of its range) is not found, not handed back by the request sent again.
+  if (now !== undefined && !(await callerSees(c, now.slot))) throw notFound("artifact");
   const ref = { id: r.artifact, rev: r.rev, rev_token: r.revToken };
   if (r.revisionsDeleted !== null)
     return { artifact: ref, revisions: r.revisionsDeleted, replayed: true };
@@ -488,10 +505,12 @@ export async function artifactCreate(c: ArtifactCall, x: WriteExtras = {}): Prom
     const restores = await restoresOf(c);
     const t = await trial(c, s, { artifact: id, rev: 1, slot, spec });
     try {
-      await c.tenant.store.write((tx) =>
-        withAppStorage(tx, s.role, async (a) => {
-          if ((await recordOf(a, c.ctx, k)) !== undefined)
-            throw new KeyTaken("the request key is recorded");
+      await c.tenant.store.write(async (tx) => {
+        if (await keyRecorded(tx, s, c, k)) throw new KeyTaken("the request key is recorded");
+        // The slot again, in the transaction that saves: frozen or removed since the trial run, it
+        // is not there, and nothing is saved on it (04-lifecycle §2, §3).
+        if ((await liveSlot(tx, slot.slot)) === undefined) throw notFound("slot");
+        return withAppStorage(tx, s.role, async (a) => {
           const n = Number(
             (await a.query<{ n: string }>(`SELECT count(*) AS n FROM ${S}.artifacts`)).rows[0]?.n ??
               0,
@@ -523,8 +542,8 @@ export async function artifactCreate(c: ArtifactCall, x: WriteExtras = {}): Prom
             ],
           );
           await record(a, c.ctx, k, { artifact: id, rev: 1, revToken: revToken(1, restores) });
-        }),
-      );
+        });
+      });
     } catch (e) {
       await t.keep(0);
       throw e;
@@ -561,10 +580,12 @@ async function revise(
   const rev = found.artifact.rev + 1;
   const t = await trial(c, s, { artifact: found.artifact.id, rev, slot: found.slot, spec });
   try {
-    await c.tenant.store.write((tx) =>
-      withAppStorage(tx, s.role, async (a) => {
-        if ((await recordOf(a, c.ctx, k)) !== undefined)
-          throw new KeyTaken("the request key is recorded");
+    await c.tenant.store.write(async (tx) => {
+      if (await keyRecorded(tx, s, c, k)) throw new KeyTaken("the request key is recorded");
+      // The slot again, in the transaction that saves: frozen or removed since the trial run, the
+      // Artifact is not there to change, and no revision is added (04-lifecycle §2, §3).
+      if ((await liveSlot(tx, found.artifact.slot)) === undefined) throw notFound("artifact");
+      return withAppStorage(tx, s.role, async (a) => {
         const locked = await a.query<{ rev: number | string }>(
           `SELECT rev FROM ${S}.artifacts WHERE id = $1 FOR UPDATE`,
           [found.artifact.id],
@@ -602,8 +623,8 @@ async function revise(
           rev,
           revToken: revToken(rev, restores),
         });
-      }),
-    );
+      });
+    });
   } catch (e) {
     await t.keep(0);
     throw e;
@@ -785,10 +806,14 @@ export async function artifactDelete(c: ArtifactCall): Promise<unknown> {
     let intent = false;
     let revisions = 0;
     try {
-      revisions = await c.tenant.store.write((tx) =>
-        withAppStorage(tx, s.role, async (a) => {
-          if ((await recordOf(a, c.ctx, k)) !== undefined)
-            throw new KeyTaken("the request key is recorded");
+      revisions = await c.tenant.store.write(async (tx) => {
+        if (await keyRecorded(tx, s, c, k)) throw new KeyTaken("the request key is recorded");
+        // A connection: its slot again, in the transaction that deletes; frozen or removed since it
+        // was read, the Artifact is one the connection no longer sees (04-contract §18
+        // «Visibility»). The user session may delete it all the same.
+        if (c.principal === "connection" && (await liveSlot(tx, found.artifact.slot)) === undefined)
+          throw notFound("artifact");
+        return withAppStorage(tx, s.role, async (a) => {
           // ① The row's lock, base_rev checked under it.
           const locked = await a.query<{ rev: number | string }>(
             `SELECT rev FROM ${S}.artifacts WHERE id = $1 FOR UPDATE`,
@@ -823,8 +848,8 @@ export async function artifactDelete(c: ArtifactCall): Promise<unknown> {
             revisionsDeleted: n,
           });
           return n;
-        }),
-      );
+        });
+      });
     } catch (e) {
       // Rolled back: the intent this attempt wrote taken back first (only while it is still this
       // one), then the error. A commit whose outcome is not known (its COMMIT sent, no answer)
