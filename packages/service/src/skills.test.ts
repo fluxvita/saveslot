@@ -171,6 +171,7 @@ describe("every key the built-in guide names compiles (05 §9.1)", () => {
         kind: "base",
         description: "Meals eaten",
         aliases: ["food log"],
+        label: { "zh-CN": "跑步记录", en: "Runs" },
         time: { type: "event", field: "date" },
         external_key: ["origin", "external_id"],
         duplicate_keys: [["date", "food"]],
@@ -274,11 +275,19 @@ describe("every key the built-in guide names compiles (05 §9.1)", () => {
   };
 
   /** Every key and every string value in the document. */
+  /** The words of the document's keys and string values, split as the guide's code spans are. */
+  const WORD = /[A-Za-z_][A-Za-z0-9_]*/g;
   function words(x: unknown, out = new Set<string>()): Set<string> {
-    if (typeof x === "string") out.add(x);
+    const add = (s: string) => {
+      for (const w of s.match(WORD) ?? []) out.add(w);
+    };
+    if (typeof x === "string") add(x);
     else if (Array.isArray(x)) for (const v of x) words(v, out);
     else if (typeof x === "object" && x !== null)
-      for (const [k, v] of Object.entries(x)) words(v, out.add(k));
+      for (const [k, v] of Object.entries(x)) {
+        add(k);
+        words(v, out);
+      }
     return out;
   }
 
@@ -312,7 +321,7 @@ describe("every key the built-in guide names compiles (05 §9.1)", () => {
     // parameter the document above is passed in.
     for (const word of ["null", "true", "_", "AS", "document"]) known.add(word);
     const spans = [...SLOT_DOCUMENT_GUIDE.matchAll(/`([^`]+)`/g)].map((m) => m[1] as string);
-    const named = new Set(spans.flatMap((x) => x.match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? []));
+    const named = new Set(spans.flatMap((x) => x.match(WORD) ?? []));
     expect([...named].filter((w) => !known.has(w))).toEqual([]);
     for (const key of ["external_key", "granularity", "instant", "min", "max", "scale"])
       expect(named, key).toContain(key);
