@@ -108,7 +108,12 @@ describe.skipIf(TEST_BACKEND === "postgres")(
           return r;
         };
         try {
-          await expect(op("write", page("first"))).rejects.toMatchObject({ code: "internal" });
+          // The write's own transaction never opened: certainly not applied, the reads' flush not
+          // counted against it (the stores mark that failure, `markReadsNotWritten`).
+          await expect(op("write", page("first"))).rejects.toMatchObject({
+            code: "internal",
+            detail: { reason: "not_applied" },
+          });
         } finally {
           store._call = original;
         }

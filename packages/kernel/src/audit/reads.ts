@@ -23,7 +23,7 @@ import type {
   TableId,
 } from "@fluxvita/saveslot-contract-core";
 import { canonicalize, type JcsValue } from "@fluxvita/saveslot-contract-core";
-import type { ReadTx, Tx } from "../store/ports.ts";
+import { type ReadTx, sqlStateOf, type Tx } from "../store/ports.ts";
 import { storeIdentity } from "./store-identity.ts";
 
 /** A read's ID (01-objects «How identifiers are written»): `rd_` and 16 Crockford Base32 characters. */
@@ -141,12 +141,36 @@ export interface LastReadQuery {
   readonly target: string;
 }
 
+/**
+ * The most reads a buffer keeps unwritten. Writes flush it first, so it fills only while its flush
+ * keeps failing for a cause outside the records (a sealed or unreachable store, which refuses those
+ * writes too): past this, the oldest are dropped, so that memory stays bounded (02-architecture §7
+ * «Durability of read_log»: reads not yet written are lost with the process too).
+ */
+export const READ_BUFFER_MAX = 10_000;
+
 /** Reads recorded and not yet written, in the order recorded. */
 export class ReadBuffer {
   #entries: ReadEntry[] = [];
+  #dropped = 0;
 
   record(entry: ReadEntry): void {
     this.#entries.push(entry);
+    this.#bound();
+  }
+
+  /** Past `READ_BUFFER_MAX`, the oldest dropped; logged by count, once a thousand. */
+  #bound(): void {
+    const over = this.#entries.length - READ_BUFFER_MAX;
+    if (over <= 0) return;
+    this.#entries.splice(0, over);
+    const before = this.#dropped;
+    this.#dropped += over;
+    if (Math.floor(before / 1000) !== Math.floor(this.#dropped / 1000) || before === 0) {
+      console.error(
+        `reads: the read buffer is full (${READ_BUFFER_MAX}); ${this.#dropped} oldest read(s) dropped unwritten`,
+      );
+    }
   }
 
   get size(): number {
@@ -163,6 +187,7 @@ export class ReadBuffer {
   /** Puts back reads whose writing failed, before those recorded since. */
   restore(taken: readonly ReadEntry[]): void {
     this.#entries = [...taken, ...this.#entries];
+    this.#bound();
   }
 
   /** The latest buffered read of the target, if any. */
@@ -314,13 +339,27 @@ export async function writeReads(tx: Tx, entries: readonly ReadEntry[]): Promise
 export async function flushBuffer(tx: Tx, buffer: ReadBuffer): Promise<ReadEntry[]> {
   const taken = buffer.take();
   try {
-    const written = await writtenReads(tx, taken);
-    await writeReads(tx, written.size === 0 ? taken : taken.filter((e) => !written.has(e.read)));
+    await writeKeptReads(tx, taken);
   } catch (e) {
     buffer.restore(taken);
     throw e;
   }
   return taken;
+}
+
+/**
+ * A refusal caused by the record itself: a data exception (SQLSTATE class 22, such as a character
+ * the database cannot store) or an integrity violation (class 23). Retried, it would fail forever.
+ */
+export const refusedForTheRecord = (e: unknown): boolean => {
+  const s = sqlStateOf(e);
+  return s !== undefined && (s.startsWith("22") || s.startsWith("23"));
+};
+
+/** Writes `entries` in `tx`, but those `read_log` already has (`flushBuffer`, one at a time). */
+export async function writeKeptReads(tx: Tx, entries: readonly ReadEntry[]): Promise<void> {
+  const written = await writtenReads(tx, entries);
+  await writeReads(tx, written.size === 0 ? entries : entries.filter((e) => !written.has(e.read)));
 }
 
 /**

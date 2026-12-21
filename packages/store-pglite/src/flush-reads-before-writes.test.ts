@@ -18,6 +18,7 @@ import {
   policySet,
   previewDeletion,
   query,
+  READ_BUFFER_MAX,
   type ReadTx,
   readBufferOf,
   readTail,
@@ -29,7 +30,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
@@ -328,4 +329,98 @@ describe("one buffer for the store, through a proxy or not", () => {
     },
     T,
   );
+});
+
+describe("a kept read the database refuses for itself: dropped, not held against the writes after it", () => {
+  /** A read kept, and one the database can never store (its operation outside read_log's CHECK). */
+  const keepOneGoodOneBad = async () => {
+    await query(s.store, ctx(), { table: "diary.notes" });
+    const [good] = readBufferOf(s.store).entries();
+    const bad = { ...good, read: `rd_${"Z".repeat(16)}`, operation: "not_an_operation" };
+    readBufferOf(s.store).record(bad as never);
+    return { good: good?.read as string, bad: bad.read };
+  };
+  const stored = async (id: string) =>
+    Number(
+      (
+        await s.store.read((tx: ReadTx) =>
+          tx.query<{ n: string }>("SELECT count(*) AS n FROM read_log WHERE read_id = $1", [id]),
+        )
+      ).rows[0]?.n,
+    );
+
+  it(
+    "revoking a connection and carrying out a deletion go through; the good read written, the bad one dropped and logged",
+    async () => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const c = (await issueConnection(s.store, ctx(), {
+          name: "helper",
+          scopes: ["saveslot.read"],
+          slots: [await slotId("diary")],
+          via: "token",
+        } as never)) as Any;
+        const first = await keepOneGoodOneBad();
+        await revokeConnection(s.store, anchor, ctx(), { id: c.id });
+        expect(readBufferOf(s.store).size).toBe(0);
+        expect([await stored(first.good), await stored(first.bad)]).toEqual([1, 0]);
+        expect(logged.mock.calls.map((x) => String(x[0])).join("\n")).toContain(first.bad);
+        // A deletion confirmed, then carried out with another bad read kept.
+        const p = await previewDeletion(s.store, { sources: [await sourceId("rain")] });
+        const d = (await confirmDeletion(s.store, anchor, ctx(), {
+          binding: p.binding,
+          handle: "dc_rain",
+        })) as Any;
+        const second = await keepOneGoodOneBad();
+        await executeDeletion(s.store, anchor, {
+          tenant: TENANT as never,
+          id: d.deletion.id,
+          now: "2026-11-20T00:00:00.000Z",
+        } as never);
+        expect(readBufferOf(s.store).size).toBe(0);
+        expect([await stored(second.good), await stored(second.bad)]).toEqual([1, 0]);
+      } finally {
+        logged.mockRestore();
+      }
+    },
+    T,
+  );
+
+  it(
+    "the scheduler's flush the same, in one write transaction: the reads written counted",
+    async () => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const kept = await keepOneGoodOneBad();
+        const out = await flushReads(
+          s.store,
+          createOpsContext({ ...ctx(), actor: "system", trigger: "flushReads" }),
+        );
+        // The good read written; the bad one dropped, not counted.
+        expect(out).toEqual({ flushed: 1 });
+        expect([await stored(kept.good), await stored(kept.bad)]).toEqual([1, 0]);
+      } finally {
+        logged.mockRestore();
+      }
+    },
+    T,
+  );
+});
+
+describe("the read buffer is bounded", () => {
+  it("past its bound the oldest reads are dropped, and logged", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await query(s.store, ctx(), { table: "diary.notes" });
+      const [one] = readBufferOf(s.store).take();
+      const buffer = readBufferOf({});
+      for (let i = 0; i < READ_BUFFER_MAX + 5; i++)
+        buffer.record({ ...one, read: `rd_${String(i).padStart(16, "0")}` } as never);
+      expect(buffer.size).toBe(READ_BUFFER_MAX);
+      expect(buffer.entries()[0]?.read).toBe(`rd_${String(5).padStart(16, "0")}`);
+      expect(logged).toHaveBeenCalled();
+    } finally {
+      logged.mockRestore();
+    }
+  });
 });

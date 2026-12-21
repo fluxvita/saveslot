@@ -10,11 +10,13 @@ import {
   flushSeen,
   type ReadEntry,
   readBufferOf,
+  refusedForTheRecord,
   seenPending,
+  writeKeptReads,
   writeReads,
 } from "../audit/index.ts";
 import { uncounted } from "../store/commit-count.ts";
-import type { TenantStore, Tx } from "../store/ports.ts";
+import { sqlStateOf, type TenantStore, type Tx } from "../store/ports.ts";
 import type { OpsContext } from "./context.ts";
 import { OpsError } from "./errors.ts";
 
@@ -51,26 +53,82 @@ export async function writeBufferedReads(
   } catch (e) {
     if (taken.length > 0) buffer.restore(taken as never);
     putBack();
-    throw e;
+    if (!refusedForTheRecord(e)) throw e;
+    // Refused for a record in it: each apart, so that one the database can never store is dropped
+    // rather than held against every write after it (each write flushes first).
+    return writeEachApart(store, buffer, write);
   }
   return taken.length;
 }
 
 /**
- * Writes the buffered reads of `store` (the scheduler's flush, and before the storage is closed).
- * Through the store's write, which writes them first; nothing to write: no transaction is opened.
+ * Writes the kept reads one transaction each; drops, and logs by its ID, each the database refuses
+ * for itself (`refusedForTheRecord`). Any other failure puts back those not yet written and goes
+ * up. The reads written.
+ */
+async function writeEachApart(
+  store: object,
+  buffer: ReturnType<typeof readBufferOf>,
+  write: (fn: (tx: Tx) => Promise<void>) => Promise<void>,
+): Promise<number> {
+  const entries = buffer.take();
+  let written = 0;
+  for (const [i, entry] of entries.entries()) {
+    try {
+      await write((tx) => writeKeptReads(tx, [entry]));
+      written += 1;
+    } catch (e) {
+      if (!refusedForTheRecord(e)) {
+        buffer.restore(entries.slice(i));
+        throw e;
+      }
+      // The read's ID and the SQLSTATE only: no value the record holds.
+      console.error(
+        `reads: a kept read the database refuses was dropped: ${entry.read as string} (SQLSTATE ${sqlStateOf(e) ?? "?"})`,
+      );
+    }
+  }
+  if (seenPending(store) > 0) {
+    let putBack = () => {};
+    try {
+      await write(async (tx) => {
+        putBack = await flushSeen(tx, store);
+      });
+    } catch (e) {
+      putBack();
+      throw e;
+    }
+  }
+  return written;
+}
+
+/** Marks a write transaction that is itself the writing of the kept reads (`isReadsFlush`). */
+const READS_FLUSH = new WeakSet<object>();
+
+/**
+ * Whether `fn`, given to a store's `write`, is the writing of its kept reads: the store then does
+ * not write them first in a transaction of their own, as `fn` does.
+ */
+export const isReadsFlush = (fn: object): boolean => READS_FLUSH.has(fn);
+
+/**
+ * Writes the buffered reads of `store` (the scheduler's flush, and before the storage is closed),
+ * in one write transaction: the store's write, told it is the flush (`isReadsFlush`), does not
+ * write them first apart. Nothing to write: no transaction is opened. The reads written.
  */
 export async function flushReads(store: TenantStore, ctx: OpsContext): Promise<FlushReadsResult> {
   if (ctx.trigger !== "flushReads" && ctx.trigger !== "closeTenant") {
     throw new OpsError("internal", "flushReads runs as the flushReads or closeTenant task");
   }
-  const kept = readBufferOf(store).size;
-  if (kept === 0 && seenPending(store) === 0) return { flushed: 0 };
   // Not counted against the call it is made in: a read's record changes nothing the caller asked
-  // to change (04-contract «Outer errors», `not_applied`). The store's write takes the buffer
-  // first; this transaction then finds it empty but for reads kept meanwhile, written with it.
-  const more = await uncounted(() => writeBufferedReads(store, (fn) => store.write(fn)));
-  return { flushed: kept + more };
+  // to change (04-contract «Outer errors», `not_applied`).
+  const flushed = await uncounted(() =>
+    writeBufferedReads(store, (fn) => {
+      READS_FLUSH.add(fn);
+      return store.write(fn);
+    }),
+  );
+  return { flushed };
 }
 
 /**

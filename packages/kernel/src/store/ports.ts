@@ -181,7 +181,15 @@ export interface TenantStore {
   listen?(fn: AppendListener): () => void;
   /**
    * Serial write transaction. At its start PGlite checks the ownership epoch; PostgreSQL takes the
-   * tenant's lock and checks the storage format and the seal (02-architecture §7).
+   * tenant's lock and checks the storage format and the seal (02-architecture §7). Before it, in
+   * the same turn of the store's queue, the store writes the reads it keeps in a transaction of
+   * their own (the kernel's `writeBufferedReads`; not when `fn` is that writing itself,
+   * `isReadsFlush`).
+   *
+   * The kernel keeps a store's reads by the store's own identity (`STORE_IDENTITY`, the kernel's
+   * `storeIdentity`). A wrapper given to the kernel in a store's place must be a Proxy of it, which
+   * reads the identity through, or must carry the store's `STORE_IDENTITY`: otherwise the reads
+   * kept through the wrapper are not the ones the store's write writes first.
    */
   write<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
   /**

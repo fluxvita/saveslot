@@ -21,6 +21,7 @@ import {
   countedCommit,
   formatV1Ddl,
   hashText,
+  isReadsFlush,
   META_KEYS,
   markCommitInDoubt,
   markReadsNotWritten,
@@ -591,9 +592,11 @@ export class PgliteTenantStore implements TenantStore {
     return countedCommit(
       this.#enqueue(async () => {
         // Failing there, the transaction asked for is not opened: certainly not committed.
-        await writeBufferedReads(this, (f) => this.#transaction("write", f)).catch((e) => {
-          throw markReadsNotWritten(e);
-        });
+        // Not when this transaction is that writing itself (the kernel's `flushReads`).
+        if (!isReadsFlush(fn))
+          await writeBufferedReads(this, (f) => this.#transaction("write", f)).catch((e) => {
+            throw markReadsNotWritten(e);
+          });
         return this.#transaction("write", fn);
       }),
     );
