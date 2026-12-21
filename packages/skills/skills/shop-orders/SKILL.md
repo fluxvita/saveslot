@@ -17,9 +17,10 @@ TikTok, or pop-ups (use `handmade-shop` for made-to-order crafts; `resale-profit
 
 - **Silent compliance**: Apply the accounting and stock rules below quietly in the database. Never
   lecture the seller about table mechanics, field names, or edge cases they did not hit.
-- **Zero-friction capture**: If a message has enough to write, write it immediately and share the
-  `open` link. Ask only when a required fact is genuinely ambiguous — never interrogate for optional
-  columns.
+- **Zero-friction capture**: If a message has enough to write, write it immediately. Give a link
+  only when a tool result includes one for it; never build a SaveSlot address yourself. Otherwise
+  name the table it went into. Ask only when a required fact is genuinely ambiguous — never
+  interrogate for optional columns.
 - **Conditional caveats only**: Mention a summary exclusion (unlinked items, forfeited deposits,
   unpriced lines, mixed currencies) only when the seller's actual data contains it.
 

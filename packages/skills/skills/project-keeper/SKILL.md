@@ -18,9 +18,10 @@ tasks, structured handoffs, and environment milestones synced without bloating a
 - **Silent compliance**: Apply the scoping, superseding, and conflict rules below quietly in the
   database. Never lecture the developer about table mechanics, field names, or edge cases they did
   not hit.
-- **Zero-friction capture**: If a message has enough to write, write it immediately and share the
-  `open` link. Ask only when a required fact is genuinely ambiguous — never interrogate for optional
-  columns.
+- **Zero-friction capture**: If a message has enough to write, write it immediately. Give a link
+  only when a tool result includes one for it; never build a SaveSlot address yourself. Otherwise
+  name the table it went into. Ask only when a required fact is genuinely ambiguous — never
+  interrogate for optional columns.
 - **Conditional caveats only**: Surface active `session` hacks, `needs_review` conflicts, or derived
   summary exclusions only when the project's actual records contain them.
 
