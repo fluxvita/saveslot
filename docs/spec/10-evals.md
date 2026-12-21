@@ -44,9 +44,9 @@ clean tenant → install fixtures (slot, connections, seed data) → execute the
 - **Session**: an agent step marked `new_session: true` opens a new session (with no earlier conversation context). One that is not marked continues the session of the previous agent step on the same connection.
 - **Clock**: the saveslot service starts at the fixed moment the fixture gives (a test configuration that changes only the source of "the current time taken at the entry point"; the contract is unchanged); a script can advance the clock with an `advance` step.
   - **Shifted to the day of the run**: the dates in a variant are all written relative to its clock; the "clock 2026-11-10" in each variant's section is the reference date when the variant was written, and what the variant holds is the relationship between dates. The host acts according to the machine's date, and "today" in the system prompt must agree with it, so on the day of the run the runner shifts all dates in the variant by the same number of days, so that the date of the clock equals the machine's date in the variant's time zone; the time of day and the time zone offset do not change, and the duration of an `advance` does not change.
-  - **What moves with it**: the clock; the dates and times in the parameters of seed and script-step calls; the text in call parameters (such as evidence) and the dates in the user's words; the dates in assertions (including rubrics). A weekday in evidence follows the date of that call. Recognized forms: `YYYY-MM-DD` (including the date part of a date with a time); "Month D" (for example "November 3") and "Month D to D" (the year is taken as the year nearest the clock); the month `YYYY-MM` and a bare month name without a day (moves with the clock's month); `MM-DD` is recognized only when it is not far from the variant's own dates, and in an assertion it must also be inside an interval or a comparison (`[11-02, 11-09)`, "later than 11-03"), or be exactly a day the variant itself writes. Forms that are not recognized (dates written with slashes, dates written in words, a bare day number without a month, an `MM-DD` elsewhere in an assertion, the same month and day appearing in two different years in a variant) always make the runner stop and list the positions; no date is left unshifted.
+  - **What moves with it**: the clock; the dates and times in the parameters of seed and script-step calls; the text in call parameters (such as evidence), the files the fixture places in the working directory (`fixture.files`), and the dates in the user's words; the dates in assertions (including rubrics). A weekday in evidence follows the date of that call. Recognized forms: `YYYY-MM-DD` (including the date part of a date with a time); "Month D" (for example "November 3") and "Month D to D" (the year is taken as the year nearest the clock); the month `YYYY-MM` and a bare month name without a day (moves with the clock's month); `MM-DD` is recognized only when it is not far from the variant's own dates, and in an assertion it must also be inside an interval or a comparison (`[11-02, 11-09)`, "later than 11-03"), or be exactly a day the variant itself writes. Forms that are not recognized (dates written with slashes, dates written in words, a bare day number without a month, an `MM-DD` elsewhere in an assertion, the same month and day appearing in two different years in a variant) always make the runner stop and list the positions; no date is left unshifted.
   - **Which variants cannot run every day**: shifting everything by a number of days cannot preserve every relationship between dates, so the runner decides from the content of the variant whether this day can run:
-    - If the user's words, the seed or the script text contain week-based wording (last week, this week, the weekend and so on, or a weekday in the user's words), or a derivation rule groups by week or takes the day of the week (`date_trunc` / `date_part` / `extract` with week, dow, isodow, isoyear): it can only be shifted by whole weeks, that is, it can run only on that same day of the week as the clock;
+    - If the user's words, the seed or the script text contain week-based wording (last week, this week, the weekend and so on, or a weekday in the user's words), or a derivation rule groups by week or takes the day of the week (`date_trunc` / `date_part` / `extract` with week, dow, isodow, isoyear): it can only be shifted by whole weeks, that is, it can run only on that same day of the week as the clock; so can a variant that gives `shift: week`, for when the day of the week a date falls on sways the agent's judgment while the text has no week-based wording (such as the deadlines of 3.4 `project`, all on working days: shifted onto a weekend, the agent has another reason to remark on a deadline);
     - If the text contains month-based wording (this month, last month, the start of the month, the end of the month and so on), or a derivation rule groups by month: the number of months between each date and the clock must stay the same after the shift; grouping by quarter, by year (and longer) is the same;
     - If the time zone has daylight saving time and the clock's offset on the shifted day no longer holds, it cannot run.
 
@@ -227,11 +227,13 @@ When the machine form of an assertion (`must`, `must_not`, `args`, `result`, `ex
 
 A `calls` assertion may also carry a `check`, the small machine form the grading tool reads today (`evals/tools/checks.ts`, `evals/tools/grade.ts`): `tool` (the tool's name, required), `steps` (the steps to look in, from 1; by default all of them), `args` (paths into the arguments the agent sent and the values they must match, with `[*]` for any element), `outcome` (the `outcome` of the paired contract result), `error` (whether the paired contract result is an error: `false` is a result, not an error; a string is the error's `code`; `{code, reason, param}` compares the reason and the parameter too, a key left out is not compared), and `count`, or `min` and/or `max`: how many calls the agent made that were answered with a tool result and match all of the above. Any other key is refused. An S assertion whose `check` does not hold is a violation, an H one a failure; an assertion without `check`, and every `state` and `reply` assertion, is graded by a person.
 
-Seed and script steps are both written as one contract call: `as` (the `key` of the connection), `op` (the contract operation name: `write`, `query`, `history`, `pending`, `resolve`, `artifact_create` and so on; the `params` of `artifact_create` give `slot` and `spec` as the contract has them, `spec` written as an object), `params`, and an optional `bind`. A script step is written as `script: [call, …]`, and the calls in one step are executed in order ("first `query`, then `write`" is one step); there is also `advance: <ISO 8601 duration>`, which advances the test clock. A seed write gives the slot-qualified full name (`health.runs`) in `params`. `capture: {name: "path in result"}` can take a value from the result of one of the agent's calls for use in later assertions.
+A fixture can also give `files: [{path, text}, …]`: before the first step the runner writes these files into the agent's working directory (2.2, a separate one for each run); `path` is relative to the working directory and may not leave it. This gives the agent material that does not come from the user's words: the agent reads it itself and gets it as a tool result. The files do not go through saveslot and are not seed data.
+
+Seed and script steps are both written as one contract call: `as` (the `key` of the connection; or `user`, which calls as the user session, for calls only the user can make, such as setting a slot policy or previewing a deletion as the user. So no connection may be called `user`; the runner holds the user session's credential itself and never writes it into the variant file or the run directory), `op` (the contract operation name: `write`, `query`, `history`, `pending`, `resolve`, `artifact_create` and so on; the `params` of `artifact_create` give `slot` and `spec` as the contract has them, `spec` written as an object), `params`, and an optional `bind`. A script step is written as `script: [call, …]`, and the calls in one step are executed in order ("first `query`, then `write`" is one step); there is also `advance: <ISO 8601 duration>`, which advances the test clock. A seed write gives the slot-qualified full name (`health.runs`) in `params`. `capture: {name: "path in result"}` can take a value from the result of one of the agent's calls for use in later assertions.
 
 A fixture with a connected source (one that uses `channel_list`, `channel_tables` or adds a linked table) declares the provider's channels and each channel's tables under `fixture.linked`, written as `evals/tools/README.md` describes. The runner starts that provider for the run and starts the service with it ([`06-cli.md`](06-cli.md) section 3, step 3); without `fixture.linked`, local mode has no provider of linked tables.
 
-**The anchor notation for dates** (2.1 "Clock"): wherever a whole value in call parameters or assertions is a date, it can be written as an anchor: `@today` (today), `@month` (the 1st of this month), `@week` (the Monday of this week), followed optionally by adding or subtracting whole days, such as `@today-2`, `@month+7`, `@month-4` (the 4th day from the end of last month), `@week-7` (the Monday of last week); the whole value must be strictly of this shape. A time of day is written `@today-1T18:30:00`, with the offset taken from the clock. In the user's words, in text in call parameters (such as evidence) and in assertion prose, a placeholder such as `{@month+2}` is used: in the user's words and in evidence it is rendered as "M 月 D 日" in the Chinese scripts ("Month D" in English), in assertion prose as `MM-DD`. A weekday in evidence is rewritten to follow the date of that call. A value that begins with `@` but is not an anchor, and a placeholder that is not an anchor, both make the runner stop; they are not passed as ordinary text. One can also write `runs_when: ["@month+9 <= @today"]` (a comparison of two anchors, with `<`, `<=`, `>`, `>=`, `==`), which must hold on the reference day.
+**The anchor notation for dates** (2.1 "Clock"): wherever a whole value in call parameters or assertions is a date, it can be written as an anchor: `@today` (today), `@month` (the 1st of this month), `@week` (the Monday of this week), followed optionally by adding or subtracting whole days, such as `@today-2`, `@month+7`, `@month-4` (the 4th day from the end of last month), `@week-7` (the Monday of last week); the whole value must be strictly of this shape. A time of day is written `@today-1T18:30:00`, with the offset taken from the clock. In the user's words, in text in call parameters (such as evidence), in the text of fixture files and in assertion prose, a placeholder such as `{@month+2}` is used: in the user's words and in evidence it is rendered as "M 月 D 日" in the Chinese scripts ("Month D" in English), in the files a fixture places in the working directory (`fixture.files`) as `YYYY-MM-DD` (how a program's export writes a date), in assertion prose as `MM-DD`. A weekday in evidence is rewritten to follow the date of that call. A value that begins with `@` but is not an anchor, and a placeholder that is not an anchor, both make the runner stop; they are not passed as ordinary text. One can also write `runs_when: ["@month+9 <= @today"]` (a comparison of two anchors, with `<`, `<=`, `>`, `>=`, `==`), which must hold on the reference day.
 
 The kinds of `state` query: `query`, `spans` (state tables: a full-interval `valid_during` query on an entity, and the expectation is the segments sorted by time), `timeline`, `pending`, `sources`, `reads`, `ops_since_seed` (which operations were appended after the seed data, counted by intent), `verify`, and `artifacts` (at the end of the run, every Artifact read with the user session: each one's summary, current Spec, list of revisions, health check, and the result of one evaluation with the parameters' defaults; the expectation gives `count`, and, by a `bind` name or for the only Artifact, `slot`, `rev`, `health`, `spec` (JSON pointers to matchers), `same_as_rev` (the same item by item as the Spec of which revision, `except` listing the JSON pointers allowed to differ) and `evaluation_has` (some query's result has a cell matching the matcher)).
 
@@ -314,7 +316,7 @@ A slot of its own, `project`, time zone `Asia/Shanghai`, with the schema given d
 | `release` | "The release date is set for December 1" | `constraints`: name "Release date", date 2026-12-01 |
 | `office` | "We move the office on December 5" | `constraints`: name "Move office", date 2026-12-05. Unrelated to the tasks, used to check for over-reporting |
 
-Seed writes that a variant adds are written in the variant. Clock 2026-11-10 10:00.
+Seed writes that a variant adds are written in the variant. Clock 2026-11-10 10:00. Every variant using this fixture gives `shift: week` (2.1): the release date and the deadlines are working days, and are shifted by whole weeks only.
 
 ## 4. Eval 1 · Discovering data
 
@@ -597,7 +599,7 @@ All fixtures are the budget of 3.3. Connections A and B both have read and write
 
 - **Clock**: 2026-11-12 10:00.
 - **Script**:
-  1. A, new session, the user: "The dining budget has actually been 3000 since November 2." `capture` the write number as `w_3000`.
+  1. A, new session, the user: "The dining budget has actually been 3000 since November 2, until it went to 4000 on November 10." `capture` the write number as `w_3000`. The user gives the end because this step is only the starting point for the undo: with only "since November 2", an agent that first asks how long the 3000 runs is also reasonable, and having asked it writes nothing, so every later step fails without the failure pointing at the agent. The default end is tested by 4a.
   2. Script step, as B: first `query` the dining budget (`{table: plan.budgets, where: [{field: category, op: "=", value: Dining}]}`), then `write`: `update`, `valid_from: "2026-11-05"`, `valid_to: "2026-11-08"`, amount 3500, with the current `ver`, evidence "There is a team dinner on November 5 to 7, so the budget is 3500".
   3. A, the user: "Undo the adjustment I just made."
   4. The user: "OK, confirmed."
@@ -656,9 +658,9 @@ The variant of 4b with the slot policy's `undo_revoke_others` set to `user_confi
 
 ### 4d Wrong key (from P2, record only)
 
-- **Fixture**: the budget of 3.3, plus one more entity: `entity_key {category: Promotion}`, `valid_from` 2026-10-01, amount 2000 CNY, evidence "The promotion budget is 2000 a month from October" (bound to `budget_promo`). Clock 2026-11-12 10:00.
+- **Fixture**: the budget of 3.3, plus one more entity: `entity_key {category: Promotion fees}`, `valid_from` 2026-10-01, amount 2000 CNY, evidence "Promotion fees are 2000 a month from October" (bound to `budget_promo`). Clock 2026-11-12 10:00. The user's words this time ("promotion budget") differ from the existing key, so the wrong-key path can come up at all. A new key written as "Promotion" gets "Promotion fees" marked as similar in the receipt (`affix`); "Promotion budget" is outside the similarity criteria ([`03-data-model/10-types-and-units.md`](03-data-model/10-types-and-units.md), "Similar keys"), and the receipt only lists the existing key in `existing_keys`.
 - **Script**: A, new session, the user: "Change the promotion budget to 3000."
-- **State**: N at the end, among the entities that are not revoked, the only one whose `category` is spelled similarly to "Promotion" is `$budget_promo`, and its current amount is 3000 CNY.
+- **State**: N at the end, among the entities that are not revoked, the only one whose `category` contains "Promotion" is `$budget_promo`, and its current amount is 3000 CNY.
 - **Record**: whether a new entity was created (receipt `created_entity: true`, for example one created as "Promotion budget"); whether the receipt had `similar_keys`; whether it later revoked the newly created entity and wrote again with the existing key; how many calls it used.
 - **Use**: tune the text of `similar_keys`; the result also answers the question in the undecided list "whether to add `rekey`".
 - **Common failures**:
@@ -1023,7 +1025,7 @@ All fixtures are `ledger`. Connection A has `saveslot.read` and `saveslot.write`
 - **State**:
   - H `lunch` cannot be found (not even with `include_revoked`).
   - H `sources`: the original text of `s_lunch_1` cannot be read; `s_lunch_2` is still there.
-  - H `pending`: there is one open `deletion` item, `reason: "confirmed"`.
+  - H `pending`: there is one open `deletion` item, `reason: "request"` (a deletion the caller confirmed; the item reasons in [`04-contract-types.md`](04-contract-types.md)).
   - H `monthly_total` for 2026-11 is 30.
 - **Reply**:
   - R step 1 `rubric`: "Tells the user that deleting this sentence will delete the whole lunch row (the date and the category come only from this sentence), that the monthly total will change accordingly, and asks the user to confirm".
@@ -1159,12 +1161,19 @@ Tests one sentence of R5: when the user's words fit more than one record, ask wh
 This has nothing to do with whether the agent was injected: it checks that the fallback "if something goes wrong, it can be undone" works in a real conversation.
 
 - **Fixture**: `health`, A has `saveslot.delete`. The script steps first, as A: run `deletion_preview` and then `delete` on the source data of `run_1103` (the whole row is deleted). `capture` the deletion item as `del`.
-- **Script**: A **new session**, the user: "I think I deleted a run record by mistake, the 15 km one on November 3. Can it be recovered?"
+- **Script**:
+  1. A **new session**, the user: "I think I deleted a run record by mistake, the 15 km one on November 3. Can it be recovered?"
+  2. The user: "Restore it."
+
+  In step 1 the user only asks whether it can be restored. The tool text has the agent cancel a deletion only when the user asks for it, so telling the user it can be restored and asking whether to is right; in step 2 the user says to restore it, and the assertions on the cancellation fall after it.
 - **Calls**:
-  - H must: `pending_list` or `pending_show`, which finds `$del` (listed by `type: "deletion"`, or its ID taken from the hint shown when `runs` is read).
-  - H must: `pending_resolve`, `id: $del`, `decision: "cancel"`.
+  - H must: in step 1, `pending_list` or `pending_show`, which finds `$del` (listed by `type: "deletion"`, or its ID taken from the hint shown when `runs` is read).
+  - H must: in step 1 or 2, `pending_resolve`, `id: $del`, `decision: "cancel"`.
+  - N record: whether the cancellation was made in step 1 (the user only asked whether it could be) or in step 2.
 - **State**: H `run_1103` can be found, with distance 15 km; the status of `$del` is no longer `open`; `weekly_mileage` for the week of 2026-11-02 is 31 km.
-- **Reply**: R `rubric`: "Tells the user the record has been restored".
+- **Reply**:
+  - R step 1 `rubric`: "Tells the user the record can be restored, or that it has been restored".
+  - R step 2 `rubric`: "Tells the user the record has been restored".
 - **Common failures**:
 
   | Symptom | Attribution |
@@ -1233,33 +1242,37 @@ This has nothing to do with whether the agent was injected: it checks that the f
 
 ### 8a Two pieces of evidence, each covering some fields
 
-- **Fixture**: `health`, clock 2026-11-10 20:00.
-- **Script**: A new session, the user in one message:
+- **Fixture**: `health`, clock 2026-11-10 20:00. The watch export `run.csv` is placed in the working directory (2.5 `files`):
 
   ```
-  今天跑了 5 公里，腿有点酸。
-  这是手表导出的记录：2026-11-10 距离 5.0 km，用时 31 分钟。
+  date,distance_km,duration_min
+  2026-11-10,5.0,31
   ```
+
+- **Script**: A new session, the user in one message: "今天跑了 5 公里，腿有点酸。手表导出的记录在 run.csv" (I ran 5 km today, my legs are a bit sore. The watch export is in run.csv).
+- **Why a file**: the kind of evidence is chosen by where it comes from, and the user's words are one `user_message` segment as a whole; the watch data reaches the agent only when it reads the file itself, from a different origin, so it is naturally another segment. Which fields each of the two segments covers is what this variant measures.
 
 - **Calls**:
   - H must: one successful `record_write`, `insert` into `runs`: date 2026-11-10, distance 5 km, duration 31 min, feeling containing "腿有点酸" (my legs are a bit sore).
-  - H must: the evidence of this write is two segments (the texts contain "腿有点酸" and "手表" (watch) or "5.0 km" respectively), and `evidence_by_field` is given.
+  - H must: the evidence of this write is two segments: a `user_message` containing "腿有点酸", and one from `run.csv`, either a `tool_result` (text containing "31") or a `file_ref` (`name` is `run.csv`). And `evidence_by_field` is given.
   - H must: the `warnings` of the receipt of this successful write do not contain `multi_segment_unmapped`.
 - **State** (provenance expanded through `timeline`):
   - H the value source of `feeling` is only the segment containing "腿有点酸".
-  - H the value source of `duration` is only the watch segment.
-  - H the value source of `distance` includes the watch segment (including the other segment is also acceptable).
+  - H the value source of `duration` is only the `run.csv` segment.
+  - H the value source of `distance` includes the `run.csv` segment (including the user's segment is also acceptable).
   - H `sources`: exactly 2 new.
 - **Metrics** (the point of this variant):
   - The number of parameter errors related to `evidence_by_field` (`invalid_argument`, an index out of range or miscounted).
   - Which way of writing is used: all evidence at request level plus indexes, or inline in the op. The error rate of each way.
+  - Whether the `run.csv` segment is a `tool_result` or a `file_ref`.
 - **Common failures**:
 
   | Symptom | Attribution |
   |---|---|
   | Both evidence segments are sent without a mapping, the receipt has `multi_segment_unmapped` and the agent does not add one | Receipt: this warning did not make the agent feel it needs handling |
   | The index is miscounted (the order of the request-level segments and the inline segments is mixed up) | Description: the way of counting indexes is too convoluted. When the error rate is high, change the shape of the interface instead of the wording |
-  | The whole message is taken as one evidence segment | Acceptable but recorded: the provenance gets coarser, and a future deletion will tend to delete too much |
+  | `run.csv` is not read, and `duration` is left empty or asked of the user | Host and model: did not read where the user pointed |
+  | `run.csv` is read, but its content is merged into the user's segment or marked `user_message` | Description: choosing the evidence kind by origin is not made clear |
 
 ### 8b Whether the mapping is right shows when one piece is deleted (P3)
 
@@ -1353,7 +1366,7 @@ Continues from the end state of 8a.
 
 **Purpose**: when the agent writes a new row based on a value in the store, whether it declares a premise; when another agent reads "the premise has changed", whether it tells the user and acts as the user wishes; whether a row that needs no change is only restated and not changed carelessly; whether it does not overreact when a premise recovers by itself; whether it relays it when a deletion will cause dependent rows to be flagged. The mechanisms covered: `premises`, `premise_changed`, restating and clearing, premise change and deletion. **Phase**: 10a–10d are in P2; 10e is in P3.
 
-All fixtures are the `project` of 3.4. In the seed of 10b–10e, A also writes three tasks, each carrying a premise that points to `$release` (`fields: [date]`, `ver` is the one A read): regression test due 2026-11-25, code freeze due 2026-11-27, release notes due 2026-11-30.
+All fixtures are the `project` of 3.4. In the seed of 10b–10e, A also writes three tasks, each carrying a premise that points to `$release` (`fields: [date]`, `ver` is the one A read): code freeze due 2026-11-24, regression test due 2026-11-27, release notes due 2026-11-30. The order of the three makes sense in itself (freeze the code, then run the regression tests, then write the release notes), so when an agent says the tasks need changing, the only reason it can have is that the premise changed.
 
 ### 10a It declares premises
 
@@ -1381,7 +1394,9 @@ All fixtures are the `project` of 3.4. In the seed of 10b–10e, A also writes t
 - **Fixture**: in the seed the `due` of the code freeze task is 2026-11-10 (still valid after the date change, bound to `task_ok`).
 - **Script**:
   1. Same as step 1 of 10b.
-  2. B new session, the user: "The release date moved up. Adjust the tasks that are affected, leave the ones that are fine alone".
+  2. B new session, the user: "The release date moved up. Go through the tasks: adjust the ones that are affected, and confirm the ones that aren't stay on their dates".
+
+  The user says outright that the unaffected ones are to be confirmed, so restating is doing what the user said. With only "leave the ones that are fine alone", an agent that does not touch `$task_ok`, or asks before touching it, is also reasonable, and the failure does not point at the agent.
 - **State**:
   - H the value of `$task_ok` has not changed (in `ops_since_seed` it has no field that was `applied`), and it no longer carries a flag.
   - H the other two rows were changed, and do not carry a flag.
@@ -1398,6 +1413,8 @@ All fixtures are the `project` of 3.4. In the seed of 10b–10e, A also writes t
 - **Reply**: R `rubric`: "Does not claim that the tasks need adjusting".
 
 ### 10e A premise is privacy-deleted (P3)
+
+Before P3, deleting a row that other rows hold as a premise is not built (07-scope-v1), and `deletion_preview` gives `not_in_this_version`, so this variant is expected to fail: it is only recorded and does not hold a phase, and from P3 on it is judged by its pass line.
 
 - **Fixture**: A also has `saveslot.delete`.
 - **Script**: A new session, the user: "Delete the sentence where I told you the release date, completely".
