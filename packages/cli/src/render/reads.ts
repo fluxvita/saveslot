@@ -558,8 +558,14 @@ export function changesResult(r: ChangesResult): Line[] {
     const x = obj(e);
     // A side from content deleted since is not given (`partially_deleted`): "not shown", as on MCP.
     const deleted = x["partially_deleted"] === true;
+    // A deletion that takes the row away from this operation on (a single `"*"` with `before`
+    // only): nothing is after it, so a field's missing `after` is `—`, not a hidden value.
+    const star = obj(x["fields"])["*"];
+    const removal = isObj(star) && !Object.hasOwn(star, "after");
     const side = (c: R, k: "before" | "after"): Part[] =>
-      !Object.hasOwn(c, k) && deleted ? t`not shown` : fieldValue(c[k]);
+      !Object.hasOwn(c, k) && deleted && !(removal && k === "after")
+        ? t`not shown`
+        : fieldValue(c[k]);
     const fields = Object.entries(obj(x["fields"])).map(([f, v]) =>
       join(
         (Array.isArray(v) ? v : [v]).map((c0) => {
@@ -575,6 +581,10 @@ export function changesResult(r: ChangesResult): Line[] {
               if (!Array.isArray(v) && !Object.hasOwn(c, "before"))
                 return t`the deleted stretch ends here`;
             }
+            // A state table's stretch with `before` only in another entry: it has no record from
+            // here on (an undone fill), or what it has is not shown; not a revoke.
+            if (!Object.hasOwn(c, "after"))
+              return deleted ? t`not shown${period}` : t`no longer recorded${period}`;
             return t`${c["before"] === true ? t`revoked` : t`restored`}${period}`;
           }
           const change =

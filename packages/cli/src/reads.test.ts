@@ -592,9 +592,7 @@ describe("history changes (06 §4.7)", () => {
       },
       { seq: 10, intent: "insert", partially_deleted: true, fields: { amount: {} } },
     ]);
-    expect(lines[1]).toContain(
-      `${row}  ${REMOVED}; amount not shown -> not shown · partly deleted`,
-    );
+    expect(lines[1]).toContain(`${row}  ${REMOVED}; amount not shown -> — · partly deleted`);
     expect(lines[2]).toContain(`${row}  amount not shown · partly deleted`);
     expect(lines.join("\n")).not.toMatch(/\brevoked\b|\brestored\b/);
   });
@@ -619,6 +617,29 @@ describe("history changes (06 §4.7)", () => {
       },
     ]);
     expect(lines[1]).toContain(`${REMOVED} (「2026-11-12」 until 「2026-11-14」)`);
+  });
+
+  it("a state table's one-sided stretch in another entry: no longer recorded, or not shown; never revoked", () => {
+    const entity = { table: "plan.budgets", entity: "e_RA2ZPB5ZXRW16YEFMN2EEQAZ81" };
+    const valid = day("2026-11-12", "2026-11-14");
+    const lines = lunches([
+      { seq: 15, intent: "undo", target: entity, fields: { "*": [{ before: true, valid }] } },
+      {
+        seq: 14,
+        intent: "update",
+        partially_deleted: true,
+        target: entity,
+        fields: { "*": [{ before: true, valid }] },
+      },
+      { seq: 13, intent: "undo", target: entity, fields: { "*": [{ after: true, valid }] } },
+      { seq: 12, intent: "deletion", target: entity, fields: { "*": [{ after: true, valid }] } },
+    ]);
+    expect(lines[1]).toContain("no longer recorded (「2026-11-12」 until 「2026-11-14」)");
+    expect(lines[2]).toContain("not shown (「2026-11-12」 until 「2026-11-14」)");
+    // A stretch with `after` only on a state table is not the end of an erased stretch.
+    expect(lines[3]).toContain("restored (「2026-11-12」 until 「2026-11-14」)");
+    expect(lines[4]).toContain("restored (「2026-11-12」 until 「2026-11-14」)");
+    expect(lines.join("\n")).not.toMatch(/\brevoked\b|removed by|deleted stretch ends/);
   });
 
   it("an end of a stretch a deletion removed: (deleted), not open", () => {
