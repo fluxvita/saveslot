@@ -427,7 +427,7 @@ export const TOOL_DESCRIPTIONS = {
     ],
     facts: [
       [
-        "Needs a connection over all slots. Describe the slot in one sentence (what it records and not): other agents pick where to write by it; a slot takes no aliases (tables and fields do). Units are unit-vocabulary codes (km, min, CNY); per minute (heart rate) is `/min`.",
+        "Needs a connection over all slots. Describe the slot in one sentence (what it records and not): other agents pick where to write by it; a slot takes no aliases (tables and fields do, one list for every language: `[\"runs\", \"跑步\"]`). Units are unit-vocabulary codes (km, min, CNY); per minute (heart rate) is `/min`.",
       ],
     ],
   },
@@ -440,7 +440,7 @@ export const TOOL_DESCRIPTIONS = {
       "the user asked for it or to record what fits no table",
       // A draft that only adds linked tables holds no data and loses none if dropped (05 §4.3
       // «Exception»): submitted, then told.
-      { text: ", or it only adds linked tables (then tell them)", needs: "channel_tables" },
+      { text: ", or it only adds linked tables (just tell them after)", needs: "channel_tables" },
       "; your own or dropping a table with records (ask once; that covers its item): once they agree.",
     ],
     // Whether each change is in effect or waits is the Effect line's "the receipt says which".
@@ -497,9 +497,9 @@ export const TOOL_DESCRIPTIONS = {
       [
         {
           text: [
-            "Each has its `link` ready: one ",
+            "Each has its `link` ready: link only the tables the goal needs (more when asked) in one ",
             ref("slot_change"),
-            " with an entry a table adds a whole source.",
+            " without asking; tell the user after.",
           ],
           needs: "slot_change",
         },

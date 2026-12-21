@@ -4782,6 +4782,13 @@ function paramGuide(error: R): Line[] {
       t`A derived table's rule takes only sql and time_dependency; the rows it groups by and the range it covers are in the SQL.`,
     ];
   }
+  // Aliases not a list of strings (07 «Schema document format · Aliases»): the shape, and the rules
+  // on its values, which alias_invalid names one by one once the shape is right.
+  if (/^tables\/[0-9]+\/(?:fields\/[0-9]+\/)?aliases(?:\/[0-9]+)?$/.test(param)) {
+    return [
+      t`aliases is one list of strings for every language, as ["runs", "跑步"]: at most 8, each one line of at most 64 characters, none a name of its slot's tables or its table's fields.`,
+    ];
+  }
   return [];
 }
 

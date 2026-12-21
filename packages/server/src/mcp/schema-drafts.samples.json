@@ -494,6 +494,14 @@
       "message": "tables/1/rule: malformed"
     }
   },
+  "schema-draft-aliases-not-a-list": {
+    "error": {
+      "reason": "malformed",
+      "param": "tables/0/fields/1/aliases",
+      "code": "invalid_argument",
+      "message": "tables/0/fields/1/aliases: malformed"
+    }
+  },
   "schema-draft-no-time-dependency": {
     "error": {
       "example": {
