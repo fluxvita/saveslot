@@ -184,8 +184,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { storedKeys: 1 },
     },
     "apply/row-items.ts": {
-      why: "apply: a row's items in effect and the content that gives them, as settling them must see it (moved from readRow); a version's compiled definition (metadata)",
-      readers: { rowItems: 2, constsOf: 1 },
+      why: "apply: a row's items in effect and the content that gives them, as settling them must see it (moved from readRow); each existence item's latest restatement, whether it is a restore or a revoke now, as apply/deletion.ts reads it (lastExistenceRestated); a version's compiled definition (metadata)",
+      readers: { rowItems: 2, lastExistenceRestated: 1, constsOf: 1 },
     },
     "upgrade/format-8-activity.ts": {
       why: "the step to format 8: each connection's latest range change (`principal`, metadata)",

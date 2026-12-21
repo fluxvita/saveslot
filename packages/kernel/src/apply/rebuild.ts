@@ -270,7 +270,7 @@ export async function planRebuildRow(
   const items: SettleItem[] = [];
   // An item of a field dropped on the way is kept as it is: it still decides whether the row
   // exists (a switch does not recompute existence, 09 §5.5; `settleRowChanges` takes it as gone).
-  const stored = (await rowItems(tx, to.id, rowId, spec.constOf)).filter(
+  const stored = (await rowItems(tx, to.id, rowId, spec.constOf, spec.switchSeq)).filter(
     // The switch's own constants come from its event below.
     (x) => x.event !== spec.switchSeq,
   );
@@ -328,7 +328,6 @@ export async function planRebuildRow(
           c.field === cell.field &&
           sameSrc(c.src, cell.by) &&
           c.no_value === (cell.noValue === true) &&
-          c.revoked === (cell.revoked === true) &&
           sameSet(
             meet(
               cellSet(cell.valid?.from ?? null, cell.valid?.to ?? null),
