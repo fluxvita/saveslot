@@ -6,7 +6,8 @@
 // - The range asked of the provider (`linkedRange`): an event table's `valid_during`, else the
 //   default window: the last 30 days up to the context's "now", or the provider's shorter default
 //   read window. A timeless table is read with no range. `valid_at` is refused as on a base event
-//   table (`event_table_valid_at`): an event has no interval in effect.
+//   table (`event_table_valid_at`): an event has no interval in effect. A moment's example is the
+//   day holding it, as `valid_during`, never a `where` alone, which would read the default window.
 // - Rows carry `marks.linked` and no `ver`; no paging (no `next_position`); `total` counts every
 //   row that meets the conditions. `detail: "detailed"` is not in this version.
 // - A row the provider gave that does not fit the compiled types is the provider's defect: thrown
@@ -193,7 +194,7 @@ export function linkedRange(params: Obj, named: NamedTable, now: Instant): Linke
     if (during || at) throw invalid("no_time_table", at ? "valid_at" : "valid_during");
     return {};
   }
-  if (at) throw eventTableValidAt(t, get(params, "valid_at"));
+  if (at) throw eventTableValidAt(t, get(params, "valid_at"), zone);
   if (during) {
     const v = get(params, "valid_during");
     if (!Array.isArray(v) || v.length !== 2) throw invalid("malformed", "valid_during");

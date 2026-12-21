@@ -487,16 +487,27 @@ describe("query of a linked table", () => {
           example: { valid_during: ["2026-12-05", "2026-12-06"] },
         },
       });
-      // Not a date: the example is a condition on the occurrence time field.
+      // A moment: the example is the day holding it in the slot's zone, as valid_during. A where
+      // alone would read only the default window, so a moment outside it would find nothing.
       expect(
         await refused(read({ table: "steps", valid_at: "2026-12-05T08:00:00+08:00" })),
       ).toMatchObject({
         code: "invalid_argument",
         detail: {
           reason: "event_table_valid_at",
-          example: { where: [{ field: "day", op: "=", value: "2026-12-05T08:00:00+08:00" }] },
+          example: { valid_during: ["2026-12-05", "2026-12-06"] },
         },
       });
+      for (const [valid_at, day, next] of [
+        // Outside the default window, months before now.
+        ["2026-06-05T23:00:00+08:00[Asia/Shanghai]", "2026-06-05", "2026-06-06"],
+        // Another offset: the day is the slot's (Asia/Shanghai), not the moment's own.
+        ["2026-12-05T23:30:00-05:00", "2026-12-06", "2026-12-07"],
+      ]) {
+        const e = (await refused(read({ table: "sleep", valid_at }))) as Any;
+        expect(e.detail.reason).toBe("event_table_valid_at");
+        expect(e.detail.example).toEqual({ valid_during: [day, next] });
+      }
       // Not a calendar date: no longer rolled over into the next month, refused all the same.
       expect(await refused(read({ table: "steps", valid_at: "2026-02-31" }))).toMatchObject({
         code: "invalid_argument",
