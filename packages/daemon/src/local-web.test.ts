@@ -476,13 +476,89 @@ describe("the one-time code and the short-lived token (03-local-access §2)", ()
     expect(body(r)).toMatchObject({ mode: "feed", restore_count: 0 });
   });
 
+  it(
+    "browsing on the short-lived token leaves no read record; my_last_read answers read_first though the user session read the table (02-sessions §1)",
+    async () => {
+      const { port, code } = await open();
+      const token = body(await redeem(port, code))["token"] as string;
+      secrets.push(token);
+      const v1 = (method: string, path: string, b?: unknown) =>
+        http({
+          method,
+          path,
+          token: session,
+          ...(b !== undefined ? { body: JSON.stringify(b) } : {}),
+        });
+      const web = (method: string, path: string, b?: unknown) =>
+        loop(port, {
+          method,
+          path,
+          headers: {
+            "x-web-session": token,
+            ...(method === "GET" ? {} : { origin: `http://127.0.0.1:${port}` }),
+          },
+          ...(b !== undefined ? { body: JSON.stringify(b) } : {}),
+        });
+      // The reads the user principal has recorded: the read audit writes the buffered ones first.
+      const recorded = async () => {
+        const r = await v1("GET", "/v1/reads?limit=200");
+        expect(r.status).toBe(200);
+        return (body(r)["reads"] as unknown[]).length;
+      };
+      const drafted = await v1("POST", "/v1/drafts", {
+        document: {
+          slot: "pantry",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            {
+              name: "jars",
+              kind: "base",
+              description: "one row per jar",
+              time: { type: "none" },
+              fields: [{ name: "label", type: "text", description: "its label" }],
+            },
+          ],
+        },
+      });
+      expect(drafted.status).toBe(200);
+      const wrote = await v1("POST", "/v1/writes", {
+        sv: 1,
+        ops: [{ intent: "insert", table: "pantry.jars", set: { label: "plum" } }],
+      });
+      expect(wrote.status).toBe(200);
+      const row = (body(wrote)["ops"] as { target: { row: string } }[])[0]?.target.row;
+      const before = await recorded();
+      for (const [method, path, b] of [
+        ["GET", "/web/slots"],
+        ["GET", "/web/slots/pantry/tables/jars"],
+        ["POST", "/web/query", { table: "pantry.jars" }],
+        ["POST", "/web/history", { table: "pantry.jars", row }],
+        ["GET", "/web/sources"],
+        ["GET", "/web/pending"],
+      ] as [string, string, unknown?][]) {
+        const r = await web(method, path, b);
+        expect([path, r.status]).toEqual([path, 200]);
+      }
+      expect(await recorded()).toBe(before);
+      // The user session's read of the table: recorded.
+      expect((await v1("POST", "/v1/query", { table: "pantry.jars" })).status).toBe(200);
+      expect(await recorded()).toBe(before + 1);
+      const changes = { table: "pantry.jars", mode: "changes", since: "my_last_read" };
+      expect((await v1("POST", "/v1/history", changes)).status).toBe(200);
+      const r = await web("POST", "/web/history", changes);
+      expect([r.status, err(r)["code"], err(r)["reason"]]).toEqual([409, "read_first", "no_read"]);
+    },
+    T,
+  );
+
   it("an operation outside the viewer's set: insufficient_scope", async () => {
     const { port, code } = await open();
     const token = body(await redeem(port, code))["token"] as string;
     secrets.push(token);
     const r = await loop(port, {
       method: "GET",
-      path: "/web/slots",
+      path: "/web/log/end",
       headers: { "x-web-session": token },
     });
     expect([r.status, err(r)["code"]]).toEqual([403, "insufficient_scope"]);

@@ -353,15 +353,12 @@ async function trial(
 ): Promise<Trial> {
   const reads: ReadEntry[] = [];
   // Never changes the operation's answer: a failure is logged, the rest kept all the same.
+  // The web viewer's session leaves no read record: its context says so (`reads_unrecorded`), and
+  // `keepRead` keeps none of its reads (13-web-viewer/02-sessions §1).
   const keep = async (rev: number) => {
-    // The web viewer's session leaves no read record (13-web-viewer/02-sessions §1).
-    if (c.web === true) {
-      reads.length = 0;
-      return;
-    }
     for (const e of reads.splice(0))
       try {
-        await keepRead(c.tenant.store, {
+        await keepRead(c.tenant.store, c.ctx, {
           ...e,
           ...(e.origin !== undefined ? { origin: { ...e.origin, rev } } : {}),
         } as ReadEntry);

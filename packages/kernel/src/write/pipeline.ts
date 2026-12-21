@@ -238,6 +238,13 @@ export interface WriteInput {
    * `shown_chars`); absent: values are shown whole, and nothing is refused for it.
    */
   readonly shownChars?: number;
+  /**
+   * The caller's reads are not recorded (the context's `reads_unrecorded`): a version it leaves
+   * out (`ver`, `sv`, `item_ver`) has no read to fall back on, nor its own receipt, and answers
+   * `read_first` (`no_read`), whatever the same principal read elsewhere (13-web-viewer/02-sessions
+   * §1).
+   */
+  readonly readsUnrecorded?: true;
 }
 
 export const RULESET = 1;
@@ -262,6 +269,8 @@ async function fallback(
   | { readonly reason: "no_read" }
   | { readonly reason: "task_mismatch"; readonly readTask: string | null }
 > {
+  // Nothing looked up for a caller whose reads are not recorded (WriteInput `readsUnrecorded`).
+  if (input.readsUnrecorded === true) return { reason: "no_read" };
   const read = await lastRead(tx, input.reads, { actor: input.actor, task, ...q });
   const own = await fromWrite();
   // The caller wrote the row in one of its erased stretches, later than what it read and than its
@@ -601,11 +610,18 @@ export function trackedItems(
  */
 export async function hadRead(
   tx: Tx,
-  input: { readonly actor: PrincipalId; readonly reads: ReadBuffer },
+  input: {
+    readonly actor: PrincipalId;
+    readonly reads: ReadBuffer;
+    readonly readsUnrecorded?: true;
+  },
   task: string | null,
   t: TrackedItem,
   restore: number,
 ): Promise<boolean> {
+  // A writer whose reads are not recorded read nothing (WriteInput `readsUnrecorded`): the other
+  // item is refreshed and stays open, never superseded (`writer_had_read` false).
+  if (input.readsUnrecorded === true) return false;
   if (
     await writerHadRead(tx, { id: t.item, type: t.type, versionOp: t.versionOp }, input.actor, task)
   ) {
@@ -1761,7 +1777,11 @@ export async function settleItems(
   o: {
     readonly op: OpNumber;
     readonly slot: NonNullable<NewEvent["slot"]>;
-    readonly writer: { readonly actor: PrincipalId; readonly reads: ReadBuffer };
+    readonly writer: {
+      readonly actor: PrincipalId;
+      readonly reads: ReadBuffer;
+      readonly readsUnrecorded?: true;
+    };
     readonly task: string | null;
     readonly restore: number;
     readonly events: NewEvent[];

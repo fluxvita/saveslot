@@ -543,6 +543,20 @@ describe("MCP's own", () => {
     );
     expect(mine).toHaveLength(1);
     expect(mine[0]?.rows_total ?? mine[0]?.rows?.length).toBe(p1.rows.length);
+    // Nothing an MCP call carries leaves its read unrecorded (only the web viewer's session's
+    // reads are not recorded, 13-web-viewer/02-sessions §1): refused for the argument, or recorded.
+    const sneaky = await c.callTool({
+      name: "record_read",
+      arguments: { table: "ledger.expenses", limit: 1, reads_unrecorded: true },
+    });
+    const queries = async () =>
+      (
+        (await http(s.session, "reads.list", { limit: 200 })) as {
+          result: { reads: { actor: { id: string }; operation: string }[] };
+        }
+      ).result.reads.filter((r) => r.actor.id === issued.result.id && r.operation === "query")
+        .length;
+    expect(await queries()).toBe(sneaky.isError === true ? 1 : 2);
     // A write with no ver falls back on what this connection read: a row shown, yes; one not
     // shown, no.
     const shown = p1.rows[0]?.row;

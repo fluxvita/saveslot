@@ -14,6 +14,9 @@ export function schemaUpdatedNotices(
   caller: NoticeCaller,
   refs: NoticeRefs,
 ): Promise<SchemaUpdatedNotice[]> {
+  // Never read, as a slot the caller never read gets none: no last read and no own write looked up
+  // for a caller whose reads are not recorded (13-web-viewer/02-sessions §1).
+  if (caller.readsUnrecorded === true) return Promise.resolve([]);
   const read = lastReadSv(store, caller);
   return schemaUpdatedNoticesWith(
     store,

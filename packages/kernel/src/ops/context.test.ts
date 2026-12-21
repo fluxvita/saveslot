@@ -53,6 +53,7 @@ describe("createOpsContext", () => {
     ["every field set", full],
     ["an internal operation", internal],
     ["a user session", { ...base, actor: USER }],
+    ["a web session's reads unrecorded", { ...base, actor: USER, reads_unrecorded: true }],
   ])("accepts %s as is", (_, input) => {
     expect(createOpsContext(input)).toEqual(input);
   });
@@ -107,6 +108,16 @@ describe("createOpsContext", () => {
       "trigger only with actor system",
     ],
     ["a numeric task", { ...base, task: 3 }, "task is not a string or null"],
+    [
+      "reads_unrecorded false",
+      { ...base, reads_unrecorded: false },
+      "reads_unrecorded is not true",
+    ],
+    [
+      "reads_unrecorded as text",
+      { ...base, reads_unrecorded: "true" },
+      "reads_unrecorded is not true",
+    ],
     [
       "a negative window",
       { ...base, idempotency_window: -1 },
@@ -167,6 +178,7 @@ describe("serialization", () => {
     ["minimal", base],
     ["full", full],
     ["internal", internal],
+    ["unrecorded", { ...base, actor: USER, reads_unrecorded: true }],
   ])("round-trips a %s context", (_, input) => {
     const ctx: OpsContext = createOpsContext(input);
     const text = serializeOpsContext(ctx);

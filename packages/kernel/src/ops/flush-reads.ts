@@ -216,10 +216,17 @@ export class ReadNotRecorded extends Error {
  * Records a read that succeeded, before it is given to its caller. A store with `recordReads`
  * writes it now, in a transaction of its own; one without keeps it in its read buffer, written
  * later (02-architecture §7 «Durability of read_log»), or at once when that brings the buffer to
- * its bound (`flushAtBound`).
+ * its bound (`flushAtBound`). A caller whose reads are not in the read record
+ * (`ctx.reads_unrecorded`, the web viewer's session: 13-web-viewer/02-sessions §1) has nothing
+ * written, buffered or put in `last_read`. Every read of the kernel is recorded through here
+ * (read-record.test.ts holds it), so that this one check covers them all.
  */
-export async function keepRead(store: TenantStore, entry: ReadEntry): Promise<void> {
-  await keepReads(store, [entry]);
+export async function keepRead(
+  store: TenantStore,
+  ctx: Pick<OpsContext, "reads_unrecorded">,
+  entry: ReadEntry,
+): Promise<void> {
+  await keepReads(store, ctx, [entry]);
 }
 
 /**
@@ -227,9 +234,15 @@ export async function keepRead(store: TenantStore, entry: ReadEntry): Promise<vo
  * store with `recordReads` writes them in one transaction, so a failure keeps none of them. One
  * without keeps them in its buffer; reaching its bound, the call waits for the buffer's flush
  * (`flushAtBound`), whose failure it does not take up. Called after the read's own transaction,
- * never inside a turn of the store's queue: the flush takes one.
+ * never inside a turn of the store's queue: the flush takes one. None for a caller whose reads are
+ * not recorded (`keepRead`).
  */
-export async function keepReads(store: TenantStore, entries: readonly ReadEntry[]): Promise<void> {
+export async function keepReads(
+  store: TenantStore,
+  ctx: Pick<OpsContext, "reads_unrecorded">,
+  entries: readonly ReadEntry[],
+): Promise<void> {
+  if (ctx.reads_unrecorded === true) return;
   if (entries.length === 0) return;
   if (store.recordReads === undefined) {
     const buffer = readBufferOf(store);

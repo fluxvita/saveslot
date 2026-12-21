@@ -24,6 +24,7 @@ import {
   localServedTenant,
   type Operation,
   openLocalTenant,
+  outsideWebSet,
   type Principal,
   READ_ONLY_OPERATIONS,
   RetryOnLostConnection,
@@ -58,7 +59,17 @@ async function call(
   who: Principal,
   operation: Operation,
   body: unknown,
-  o: { now?: string; task?: string; server?: boolean; wholeSlot?: boolean } = {},
+  o: {
+    now?: string;
+    task?: string;
+    server?: boolean;
+    wholeSlot?: boolean;
+    /** As `/web` runs it: the web viewer's session. */
+    web?: boolean;
+    idempotencyKey?: string;
+    /** The refusal whole: its code, message and detail. */
+    whole?: boolean;
+  } = {},
 ): Promise<Record<string, unknown>> {
   try {
     const c = kernelCall({
@@ -67,6 +78,7 @@ async function call(
       operation,
       body,
       ...(o.task !== undefined ? { task: o.task } : {}),
+      ...(o.idempotencyKey !== undefined ? { idempotencyKey: o.idempotencyKey } : {}),
       now: o.now ?? NOW,
       windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
       cursors,
@@ -80,8 +92,11 @@ async function call(
       call: c,
       warn: (e) => warnings.push(e),
       ...(o.wholeSlot === true ? { wholeSlotDeletion: true as const } : {}),
+      ...(o.web === true ? { web: true as const } : {}),
     })) as Record<string, unknown>;
   } catch (e) {
+    if (e instanceof ContractError && o.whole === true)
+      return { refused: { code: e.code, message: e.message, detail: e.detail } };
     if (e instanceof ContractError) return { refused: e.code, ...e.detail };
     throw e;
   }
@@ -1156,3 +1171,159 @@ describe("a whole slot's deletion through the service", () => {
     });
   });
 });
+
+// A whole slot's deletion is refused to the web viewer's session as an operation outside its set
+// (13-web-viewer/02-sessions §3): by `kind`, by `immediate`, by a handle of one, before anything
+// else of the request and before the idempotency record is looked up, so that the user session's
+// confirmation under the same key is never replayed to it. Run with the path opened
+// (`wholeSlotDeletion`), so that the refusal is the web session's, not this version's.
+describe("a whole slot's deletion, by the web viewer's session", () => {
+  let was = false;
+  beforeAll(() => {
+    was = slotDeletionEntriesForTests(true);
+  });
+  afterAll(() => {
+    slotDeletionEntriesForTests(was);
+  });
+
+  it("is refused as an operation outside the set, the answer whole, a user session's key not replayed", async () => {
+    // The spec's answer (02-sessions §3): insufficient_scope, required_scope user_session.
+    expect(outsideWebSetWhole()).toEqual({
+      code: "insufficient_scope",
+      message: "a web session may not call this operation",
+      detail: { required_scope: "user_session" },
+    });
+    const outside = { refused: { ...outsideWebSetWhole() } };
+    const document = {
+      slot: "Loft",
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "crates",
+          kind: "base",
+          description: "one row per crate",
+          time: { type: "none" },
+          fields: [{ name: "label", type: "text", required: true, description: "its label" }],
+        },
+      ],
+    };
+    expect(await call(user, "schema_draft", { document })).not.toHaveProperty("refused");
+    const id = await t.store.read(
+      async (tx) =>
+        (await tx.query<{ id: string }>("SELECT id FROM slots WHERE name = 'Loft'")).rows[0]
+          ?.id as string,
+    );
+    const web = { web: true, whole: true };
+    for (const wholeSlot of [false, true]) {
+      expect(
+        await call(user, "deletion_preview", { kind: "slot", slot_id: id }, { ...web, wholeSlot }),
+      ).toEqual(outside);
+      expect(
+        await call(user, "delete", { confirm: "dc_x", immediate: true }, { ...web, wholeSlot }),
+      ).toEqual(outside);
+    }
+    const open = { wholeSlot: true };
+    const opened = await call(user, "deletion_preview", { kind: "slot", slot_id: id }, open);
+    expect(opened["confirm"]).toMatch(/^dc_/);
+    const handle = opened["confirm"] as string;
+    expect(await call(user, "deletion_preview", { confirm: handle }, { ...web, ...open })).toEqual(
+      outside,
+    );
+    for (const body of [{ confirm: handle }, { confirm: handle, immediate: true }])
+      expect(await call(user, "delete", body, { ...web, ...open })).toEqual(outside);
+    // The user session confirms it under a key; sent again, replayed to it.
+    const key = "loft-delete-1";
+    const receipt = await call(
+      user,
+      "delete",
+      { confirm: handle },
+      { ...open, idempotencyKey: key },
+    );
+    expect(receipt).toMatchObject({ kind: "slot", slot: { slot_id: id } });
+    expect(
+      await call(user, "delete", { confirm: handle }, { ...open, idempotencyKey: key }),
+    ).toMatchObject({ replayed: true, seq: receipt["seq"] });
+    // The web session, the same principal, the same request and key: refused, not replayed.
+    expect(
+      await call(user, "delete", { confirm: handle }, { ...web, ...open, idempotencyKey: key }),
+    ).toEqual(outside);
+  });
+
+  it("a privacy deletion's preview is the web session's: answered", async () => {
+    const r = await call(user, "deletion_preview", { kind: "privacy", sources: [] }, { web: true });
+    expect(r).not.toEqual(expect.objectContaining({ refused: "insufficient_scope" }));
+  });
+});
+
+// Nothing falls back on a read for the web viewer's session (13-web-viewer/02-sessions §1): the
+// user session's reads, under the same principal and task, are not its own.
+describe("the web viewer's session falls back on no read", () => {
+  it("a write without ver: as never read, though the user session read it; a read point named is answered as on /v1", async () => {
+    const document = {
+      slot: "Porch",
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "chairs",
+          kind: "base",
+          description: "one row per chair",
+          time: { type: "none" },
+          fields: [{ name: "color", type: "text", description: "its color" }],
+        },
+      ],
+    };
+    expect(await call(user, "schema_draft", { document })).not.toHaveProperty("refused");
+    const inserted = await call(user, "write", {
+      sv: 1,
+      ops: [{ intent: "insert", table: "Porch.chairs", set: { color: "red" } }],
+    });
+    const row = (inserted["ops"] as { target: { row: string } }[])[0]?.target.row as string;
+    const task = "porch-review";
+    expect(await call(user, "query", { table: "Porch.chairs" }, { task })).not.toHaveProperty(
+      "refused",
+    );
+    // The web session's write without ver (were write in its set): read_first, no_read.
+    const update = {
+      sv: 1,
+      ops: [{ intent: "update", table: "Porch.chairs", row, set: { color: "blue" } }],
+    };
+    expect(await call(user, "write", update, { task, web: true })).toMatchObject({
+      refused: "read_first",
+      reason: "no_read",
+    });
+    // Under another task: the user session is told of its read under the first (task_mismatch);
+    // the web session is not looked up for one, no_read.
+    expect(await call(user, "write", update, { task: "elsewhere" })).toMatchObject({
+      refused: "read_first",
+      reason: "task_mismatch",
+    });
+    expect(await call(user, "write", update, { task: "elsewhere", web: true })).toEqual({
+      refused: "read_first",
+      reason: "no_read",
+      target: "row",
+      ref: expect.anything(),
+      param: expect.any(String),
+    });
+    // A read point the request names reads the read record on purpose, as on /v1: as_of by task,
+    // and by the read's ID, answered for the web session as for the user session.
+    const asOf = { table: "Porch.chairs", row, mode: "as_of", as_of: { task } };
+    const mine = await call(user, "history", asOf, { task });
+    expect(mine).not.toHaveProperty("refused");
+    expect(await call(user, "history", asOf, { task, web: true })).toEqual(mine);
+    const listed = (await call(user, "reads.list", { limit: 1 }, { web: true }))["reads"] as {
+      read: string;
+    }[];
+    const byRead = { table: "Porch.chairs", row, mode: "as_of", as_of: { read: listed[0]?.read } };
+    expect(await call(user, "history", byRead, { web: true })).not.toHaveProperty("refused");
+    // The user session's own write falls back on its read.
+    expect(await call(user, "write", update, { task })).not.toHaveProperty("refused");
+  });
+});
+
+/** What an operation outside the web session's set is answered (service `outsideWebSet`), whole. */
+function outsideWebSetWhole() {
+  const e = outsideWebSet();
+  return { code: e.code, message: e.message, detail: e.detail };
+}

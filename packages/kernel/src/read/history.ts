@@ -94,6 +94,14 @@ export interface HistoryInput {
   readonly read: ReadId;
   /** The store's buffered reads: `{read}` and `{task}` find reads not yet written. */
   readonly reads: ReadBuffer;
+  /**
+   * The caller's reads are not recorded (the context's `reads_unrecorded`): its past reads are not
+   * taken as seen, whatever the same principal read elsewhere (13-web-viewer/02-sessions §1), so
+   * `since: "my_last_read"` answers `read_first` (`no_read`). A read point the request names
+   * (`as_of: {read}`, `as_of: {task}`) and the readers a timeline lists read the read record on
+   * purpose, and are answered as for any caller.
+   */
+  readonly readsUnrecorded?: true;
 }
 
 const COMMON = ["table", "row", "entity", "entity_key", "mode", "limit", "position", "task"];

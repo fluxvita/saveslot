@@ -55,9 +55,20 @@ export interface ConfirmationSubject {
   readonly kind: ConfirmationKind;
   readonly object: string;
   readonly version: string;
-  /** The principal that was shown it (a connection instance, or a user session's user). */
+  /**
+   * Who was shown it: a connection instance, a user session's user, or the web viewer
+   * (`WEB_ISSUER`).
+   */
   readonly issuer: string;
 }
+
+/**
+ * The issuer a confirmation shown to the web viewer's session records: the viewer, with no
+ * connection, one issuer for all of the user's web sessions, so that reading the details again
+ * gives the same address back (13-web-viewer/02-sessions §3); the page says it was issued from the
+ * viewer. Not of a principal ID's form, so never taken for one.
+ */
+export const WEB_ISSUER = "web";
 
 export class Confirmations {
   readonly #store: OAuthStore;

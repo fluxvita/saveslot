@@ -13,7 +13,7 @@
 // - It does not need a fresh login: an Agent starts it over MCP, and the user submits it with its
 //   content in front of them.
 
-import { ContractError, escapeHtml } from "@fluxvita/saveslot-service";
+import { ContractError, escapeHtml, WEB_ISSUER } from "@fluxvita/saveslot-service";
 import type {
   ConfirmationKindHandler,
   KindCall,
@@ -265,16 +265,24 @@ async function show(c: KindCall): Promise<KindView> {
     throw e;
   }
   const parts: string[] = [`<p>${escapeHtml(t.item.lead)}</p>`];
-  // Who asked, and who wrote the write in it: both named when they differ.
-  const issuer = c.entry.issuer.startsWith("u_")
-    ? c.user.name
-    : ((await c.nameOf(c.entry.issuer)) ?? c.entry.issuer);
+  // Who asked, and who wrote the write in it: both named when they differ. Issued to the web
+  // viewer, the page says so (13-web-viewer/02-sessions §3).
   const writers = writersOf(d);
-  const same = writers.length > 0 && writers.every((w) => actorId(w) === c.entry.issuer);
+  const writtenBy = escapeHtml(t.item.writtenBy([...new Set(writers.map(actorName))].join(", ")));
+  const fromViewer = c.entry.issuer === WEB_ISSUER;
+  const issuer = fromViewer
+    ? ""
+    : c.entry.issuer.startsWith("u_")
+      ? c.user.name
+      : ((await c.nameOf(c.entry.issuer)) ?? c.entry.issuer);
+  const same =
+    !fromViewer && writers.length > 0 && writers.every((w) => actorId(w) === c.entry.issuer);
   parts.push(
-    same
-      ? `<p>${escapeHtml(t.item.askedAndWrittenBy(issuer))}</p>`
-      : `<p>${escapeHtml(t.item.askedBy(issuer))} ${escapeHtml(t.item.writtenBy([...new Set(writers.map(actorName))].join(", ")))}</p>`,
+    fromViewer
+      ? `<p>${escapeHtml(t.item.fromViewer)} ${writtenBy}</p>`
+      : same
+        ? `<p>${escapeHtml(t.item.askedAndWrittenBy(issuer))}</p>`
+        : `<p>${escapeHtml(t.item.askedBy(issuer))} ${writtenBy}</p>`,
     `<p>${escapeHtml(t.item.what(str(d["type"]), str(d["reason"])))}</p>`,
     `<p>${escapeHtml(t.item.slot(str(d["slot"])))}</p>`,
   );

@@ -29,6 +29,8 @@ export interface ConfirmTexts {
     readonly lead: string;
     readonly askedBy: (connection: string) => string;
     readonly askedAndWrittenBy: (connection: string) => string;
+    /** Issued to the web viewer, not a connection (13-web-viewer/02-sessions §3). */
+    readonly fromViewer: string;
     readonly writtenBy: (writer: string) => string;
     readonly agentText: (who: string) => string;
     readonly what: (type: string, reason: string) => string;
@@ -86,6 +88,7 @@ const EN: ConfirmTexts = {
     lead: "An Agent asks you to decide on this item yourself: only you can.",
     askedBy: (c) => `Asked by the connection ${c}.`,
     askedAndWrittenBy: (c) => `Asked by the connection ${c}, which also made the write in it.`,
+    fromViewer: "Opened from the web viewer.",
     writtenBy: (w) => `The write in this item was made by ${w}.`,
     agentText: (who) => `Written by ${who}:`,
     what: (type, reason) => `Item type: ${type} (${reason})`,
@@ -152,6 +155,7 @@ const ZH: ConfirmTexts = {
     lead: "有个 Agent 请你亲自处理这个事项：只有你能处理。",
     askedBy: (c) => `发起的连接：${c}。`,
     askedAndWrittenBy: (c) => `发起的连接：${c}，事项里的写入也是它做的。`,
+    fromViewer: "从网页查看界面打开。",
     writtenBy: (w) => `事项里的写入是 ${w} 做的。`,
     agentText: (who) => `由 ${who} 写入：`,
     what: (type, reason) => `事项类型：${type}（${reason}）`,

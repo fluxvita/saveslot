@@ -529,10 +529,11 @@ describe("artifact.update and restore", () => {
 
 // A web session's writes keep to the display part (04-contract §18; 13-web-viewer/02-sessions §3).
 describe("a web session's update and restore", () => {
-  const asWeb = (params: Record<string, unknown>, task?: string): ArtifactCall => ({
-    ...call(params, task !== undefined ? { task } : {}),
-    web: true,
-  });
+  // As runOperation gives it the web viewer's session: its reads unrecorded.
+  const asWeb = (params: Record<string, unknown>, task?: string): ArtifactCall => {
+    const c = call(params, task !== undefined ? { task } : {});
+    return { ...c, ctx: { ...c.ctx, reads_unrecorded: true }, web: true };
+  };
   const changedQuery = {
     ...SPEND,
     queries: { ...SPEND.queries, total: { sql: "SELECT max(amount) AS total FROM spend" } },
