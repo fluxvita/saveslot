@@ -1,35 +1,47 @@
-// A whole slot's deletion carried out, the kernel's interface (03-data-model/03-deletion.md «Deleting
-// a whole slot», "Due execution", "Immediately"): `executeSlotDeletion`, not built yet, answers
-// `not_in_this_version` naming `expireDeletions`; `overdueDeletions`, the read behind the overdue
-// line of `saveslot status` and `saveslot doctor`, gives the pending deletions past their due time,
-// of both kinds, and none cancelled or carried out. The whole slot's events are appended by hand,
-// as in ./slot-deletion-apply.test.ts: no operation writes its tombstone yet. Fictional names.
+// A whole slot's deletion carried out (03-data-model/03-deletion.md «Deleting a whole slot», "Due
+// execution", "What is deleted, what is kept", "Immediately"; 02-architecture «Physical erasure on
+// time»; 09-event-format «Deleting a whole slot»), on logs the operations make: the due-time scan
+// carrying it out (`runDueDeletions` → `executeSlotDeletion`), its tombstone and what it leaves,
+// the privacy deletions of the slot carried out with it, the register, the drop that does not get
+// its lock in time (rolled back, deferred, tried again at the next run), the confirmation with
+// `immediate` and its replay, the residue clean-up's tables; and `overdueDeletions`, the read
+// behind the overdue line of `saveslot status` and `saveslot doctor`. Fictional names.
 
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
-  appendOperation,
-  applyEvents,
+  type AnchorStore,
+  cancelDeletion,
   confirmDeletion,
+  confirmSlotDeletion,
   createOpsContext,
   createTenant,
-  eventsOf,
   executeSlotDeletion,
-  type NewEvent,
   overdueDeletions,
+  planOf,
   previewDeletion,
+  previewSlotDeletion,
+  RESIDUE_PURGED_KERNEL_TABLES,
+  readEvents,
+  reconcileLog,
+  runDueDeletions,
+  type SlotDeletionBinding,
   schemaDraft,
+  type TenantStore,
   write,
 } from "@fluxvita/saveslot-kernel";
-import { scratchAnchorStore } from "@fluxvita/saveslot-kernel/testing";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
 const TENANT = `tn_${"6".repeat(26)}`;
 const USER = `u_${"3".repeat(26)}`;
-const DEL = `pi_${"C".repeat(16)}`;
-const DUE = "2026-11-12T03:00:00.000Z";
-const BEFORE = "2026-11-12T02:59:59.999Z";
-const AFTER = "2026-11-20T00:00:00.000Z";
+const DAY = 24 * 60 * 60 * 1000;
+// biome-ignore lint/suspicious/noExplicitAny: receipts read as JSON
+type Any = any;
 
 const NOTES = {
   name: "notes",
@@ -38,137 +50,701 @@ const NOTES = {
   time: { type: "none" },
   fields: [{ name: "what", type: "text", required: true, description: "what it was" }],
 };
+const MOODS = {
+  name: "moods",
+  kind: "base",
+  description: "one row per mood",
+  time: { type: "none" },
+  fields: [{ name: "how", type: "text", required: true, description: "how it felt" }],
+};
+const SPEND = {
+  name: "spend",
+  kind: "base",
+  description: "one row per purchase",
+  time: { type: "none" },
+  fields: [{ name: "amount", type: "text", required: true, description: "what it cost" }],
+};
 
 let s: ReusableStore;
+let scratch: ReusableStore;
+let dir: string;
+let anchor: AnchorStore;
 let minute = 0;
-const now = () => `2026-11-05T03:${String(++minute % 60).padStart(2, "0")}:00.000Z`;
+const now = () => `2026-12-01T09:${String(++minute % 60).padStart(2, "0")}:00.000Z`;
 const ctx = () =>
   createOpsContext({
     tenant: TENANT,
     actor: USER,
     trigger: null,
-    task: null,
+    task: "tidy",
     visibility: { kind: "all" },
     idempotency_window: 600_000,
     idempotency_key_window: 86_400_000,
     now: now(),
     confirmation: null,
   });
+const at = (iso: string, ms: number) => new Date(Date.parse(iso) + ms).toISOString();
 
+// A whole slot's register entry is accepted by the anchor stores in tests only
+// (../../kernel/src/store/anchor-slot-entries.ts).
+let accepting = false;
 beforeAll(async () => {
+  accepting = slotDeletionEntriesForTests(true);
   s = await openReusable("saveslot-slot-deletion-execute-");
+  scratch = await openReusable("saveslot-slot-deletion-execute-scratch-");
 }, T);
 afterAll(async () => {
+  slotDeletionEntriesForTests(accepting);
   await s?.close();
+  await scratch?.close();
 }, T);
 beforeEach(async () => {
   await s.reset();
   minute = 0;
+  dir = mkdtempSync(join(tmpdir(), "saveslot-slot-deletion-execute-anchor-"));
+  anchor = openFileAnchorStore(join(dir, "anchor.json"));
   await createTenant(s.store, ctx());
-  for (const slot of ["diary", "ledger"]) {
+  for (const [slot, tables] of [
+    ["diary", [NOTES, MOODS]],
+    ["ledger", [SPEND]],
+  ] as const) {
     await schemaDraft(s.store, ctx(), {
-      document: { slot, base_version: null, timezone: "UTC", tables: [NOTES] },
+      document: { slot, base_version: null, timezone: "UTC", tables },
     });
   }
 }, T);
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
 
 const rows = <R>(sql: string, params: unknown[] = []) =>
   s.store.read(async (tx) => (await tx.query<R>(sql, params as never)).rows);
 const slotId = async (name: string) =>
   (await rows<{ id: string }>("SELECT id FROM slots WHERE name = $1", [name]))[0]?.id as string;
+const tablesOf = async (slot: string) =>
+  (
+    await rows<{ table_id: string }>(
+      "SELECT DISTINCT table_id FROM catalog WHERE slot_id = $1 ORDER BY table_id",
+      [slot],
+    )
+  ).map((x) => x.table_id);
+const physicalOf = async (tables: readonly string[]) =>
+  (
+    await rows<{ name: string }>(
+      "SELECT tablename AS name FROM pg_tables WHERE tablename LIKE ANY($1) ORDER BY tablename",
+      [tables.flatMap((t) => [`t\\_${t}\\_v%`, `d\\_${t}\\_v%`])],
+    )
+  ).map((x) => x.name);
 const lastSeq = async () =>
   Number((await rows<{ seq: unknown }>("SELECT max(seq) AS seq FROM log_events"))[0]?.seq);
-const overdueAt = (at: string) => s.store.read((tx) => overdueDeletions(tx, at));
-
-/** Appends one operation and applies it, as an operation would. */
-const appendApply = (actor: string, events: NewEvent[]) =>
-  s.store.write(async (tx) => {
-    const op = await appendOperation(tx, { actor: actor as never, now: now() as never, events });
-    await applyEvents(tx, eventsOf(op));
-    return op;
+const stateOf = async (id: string) =>
+  (await rows<{ state: string }>("SELECT state FROM deletions WHERE id = $1", [id]))[0]?.state;
+const registered = async (id: string) =>
+  (await anchor.read(TENANT as never)).deletions.find((e) => e.deletion === id)?.state;
+const note = (what: string, said: string): Promise<Any> =>
+  write(s.store, ctx(), {
+    sv: 1,
+    evidence: [{ kind: "user_message", text: said }],
+    ops: [{ intent: "insert", table: "diary.notes", set: { what } }],
   });
-const ctxBlock = () => {
-  const t = now();
-  return { now: t, today: t.slice(0, 10), ruleset_version: 1, policy_version: 1 };
+const spend = (amount: string): Promise<Any> =>
+  write(s.store, ctx(), {
+    sv: 1,
+    ops: [{ intent: "insert", table: "ledger.spend", set: { amount } }],
+  });
+const sourceId = async (text: string) =>
+  (
+    await rows<{ source_id: string }>(
+      `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
+       WHERE c.path = 'text' AND c.body LIKE $1`,
+      [`%${text}%`],
+    )
+  )[0]?.source_id as string;
+/** A privacy deletion of the source said as `text`, confirmed: its receipt. */
+const privacy = async (text: string): Promise<Any> => {
+  const { binding } = await previewDeletion(s.store, { sources: [await sourceId(text)] });
+  return confirmDeletion(s.store, anchor, ctx(), { binding, handle: `dc_${text}` });
+};
+const preview = async (slot: string) => previewSlotDeletion(s.store, ctx(), { slot_id: slot });
+const confirm = (
+  binding: SlotDeletionBinding,
+  o: {
+    immediate?: boolean;
+    store?: TenantStore;
+    onDeferred?: (why: string, error?: unknown) => void;
+  } = {},
+) =>
+  confirmSlotDeletion(o.store ?? s.store, anchor, ctx(), {
+    binding,
+    handle: "dc_whole",
+    ...(o.immediate !== undefined ? { immediate: o.immediate } : {}),
+    ...(o.onDeferred !== undefined ? { onDeferred: o.onDeferred } : {}),
+  });
+/** Previews and confirms the whole slot's deletion: its receipt. */
+const deleteWhole = async (slot: string, o: Parameters<typeof confirm>[1] = {}) =>
+  confirm((await preview(slot)).binding, o);
+const run = (when: string, store: TenantStore = s.store) =>
+  runDueDeletions(store, anchor, { tenant: TENANT as never, now: when });
+const replaysTheSame = async () => {
+  await scratch.reset();
+  expect((await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches).toEqual([]);
 };
 
-/** A whole slot's confirmation (09-event-format «Deleting a whole slot»), due at `DUE`. */
-const confirmSlot = async (slot: string) => {
-  const upto = (await lastSeq()) + 1;
-  await appendApply(USER, [
-    {
-      type: "deletion.confirmed",
-      v: 2,
-      slot: slot as never,
-      blocks: {
-        ctx: ctxBlock(),
-        target: { deletion: DEL, kind: "slot", due_at: DUE, sources: [], origin: "request", upto },
-        positions: [],
-        max_ids: { table: "t1", rule: null },
-        deletions: [],
-      },
+/**
+ * The store with another process holding a read on the slot's tables past the drop's wait: its
+ * write transactions' bounded statements (`Tx.execBounded`) fail as PostgreSQL's would, with
+ * SQLSTATE 55P03, the transaction left to roll back. `held` false lets them run. Counts the store's
+ * write transactions and records each bound handed over.
+ */
+const holding = () => {
+  const o = { held: true, writes: 0, bounds: [] as number[] };
+  const store = new Proxy(s.store, {
+    get(target, k) {
+      if (k === "write") {
+        return <R>(fn: (tx: never) => Promise<R>) => {
+          o.writes++;
+          return target.write((tx) =>
+            fn(
+              new Proxy(tx, {
+                get(t, m) {
+                  if (m === "execBounded")
+                    return async (statements: readonly string[], ms: number) => {
+                      o.bounds.push(ms);
+                      if (o.held)
+                        throw Object.assign(new Error("canceling statement due to lock timeout"), {
+                          sqlState: "55P03",
+                        });
+                      for (const sql of statements) await t.exec(sql);
+                    };
+                  const v = Reflect.get(t, m);
+                  return typeof v === "function" ? v.bind(t) : v;
+                },
+              }) as never,
+            ),
+          );
+        };
+      }
+      const v = Reflect.get(target, k);
+      return typeof v === "function" ? v.bind(target) : v;
     },
-  ]);
-  return upto;
+  }) as TenantStore;
+  return { store, o };
 };
-const cancelSlot = (slot: string) =>
-  appendApply(USER, [
-    {
-      type: "deletion.cancelled",
-      slot: slot as never,
-      blocks: { ctx: ctxBlock(), target: { deletion: DEL, origin: "request" } },
-    },
-  ]);
-const tombstone = (slot: string, confirmed: number) =>
-  s.store.write(async (tx) => {
-    const op = await appendOperation(tx, {
-      actor: "system" as never,
-      now: now() as never,
-      events: [
-        {
-          type: "deletion.executed",
-          v: 2,
-          slot: slot as never,
-          trigger: "deletion_expiry",
-          blocks: {
-            target: { deletion: DEL, reason: "expiry", upto: confirmed },
-            positions: [],
-            confirmed: { seq: confirmed, due_at: DUE },
-            max_ids: { table: "t1", rule: null },
-          },
-        },
-      ],
-    });
-    await applyEvents(tx, eventsOf(op));
-  });
 
-describe("executeSlotDeletion, not built yet", () => {
+/** The tombstone at `seq`: its header and its blocks. */
+const eventAt = async (seq: number) => {
+  const [ev] = await s.store.read((tx) => readEvents(tx, seq as never, seq as never));
+  if (ev === undefined) throw new Error(`no event ${seq}`);
+  return {
+    header: ev.header as Any,
+    blocks: Object.fromEntries(
+      [...ev.blocks].map(([path, b]) => [path, b.state === "present" ? b.value : b.state]),
+    ) as Any,
+  };
+};
+
+describe('due execution (03-deletion «Deleting a whole slot», "Due execution")', () => {
   it(
-    "answers not_in_this_version, naming expireDeletions, and changes nothing",
+    "not before its due time; at it, its tombstone: the slot, its tables and every row of it gone, its blocks cleared, the four tenant-level things left",
     async () => {
       const diary = await slotId("diary");
-      await confirmSlot(diary);
-      const before = await lastSeq();
-      let error: { code?: string; detail?: unknown } | undefined;
-      try {
-        await executeSlotDeletion(s.store, scratchAnchorStore(), {
-          tenant: TENANT as never,
-          id: DEL,
-          now: AFTER,
-          ifDueBy: AFTER,
-        });
-      } catch (e) {
-        error = e as typeof error;
-      }
-      expect({ code: error?.code, ...(error?.detail as object) }).toEqual({
-        code: "not_in_this_version",
-        reason: "operation",
-        operation: "expireDeletions",
+      const ledger = await slotId("ledger");
+      await note("rain", "it rained all day");
+      await spend("12");
+      const tables = await tablesOf(diary);
+      expect(tables).toHaveLength(2);
+      expect(await physicalOf(tables)).not.toEqual([]);
+      const r = await deleteWhole(diary);
+      const due = r.deletion.expires_at;
+      const upto = await lastSeq();
+      expect(await run(at(due, -1))).toEqual({ executed: [], failed: [] });
+      expect(await stateOf(r.deletion.id)).toBe("pending");
+
+      const done = await run(due);
+      const tomb = await lastSeq();
+      expect(done).toEqual({ executed: [{ id: r.deletion.id, seq: tomb }], failed: [] });
+      const ev = await eventAt(tomb);
+      expect({
+        type: ev.header.type,
+        v: ev.header.v,
+        actor: ev.header.actor,
+        trigger: ev.header.trigger,
+        slot: ev.header.slot,
+        at: ev.header.at,
+      }).toEqual({
+        type: "deletion.executed",
+        v: 2,
+        actor: "system",
+        trigger: "deletion_expiry",
+        slot: diary,
+        at: due,
       });
-      expect(await lastSeq()).toBe(before);
-      expect(await rows("SELECT state FROM deletions WHERE id = $1", [DEL])).toEqual([
-        { state: "pending" },
+      expect(ev.blocks).toEqual({
+        target: { deletion: r.deletion.id, reason: "expiry", upto },
+        positions: [],
+        confirmed: { seq: r.seq, due_at: due },
+        max_ids: { table: tables.at(-1), rule: null },
+      });
+      // Its tables dropped, everything of it out of the materialized state.
+      expect(await physicalOf(tables)).toEqual([]);
+      expect(await rows("SELECT 1 FROM slots WHERE id = $1", [diary])).toEqual([]);
+      for (const t of ["schema_versions", "catalog", "sources", "pending_items"])
+        expect(await rows(`SELECT 1 FROM ${t} WHERE slot_id = $1`, [diary])).toEqual([]);
+      for (const t of ["counts", "row_origins", "table_activity"])
+        expect(await rows(`SELECT 1 FROM ${t} WHERE table_id = ANY($1)`, [tables])).toEqual([]);
+      // Every data block of the slot up to `upto` cleared by it; its metadata kept.
+      const held = await rows<{ n: unknown }>(
+        `SELECT count(*) AS n FROM log_content c JOIN log_events e ON e.seq = c.seq
+         WHERE e.slot = $1 AND e.seq <= $2 AND c.body IS NOT NULL AND c.path IN ('text', 'compiled')`,
+        [diary, upto],
+      );
+      expect(Number(held[0]?.n)).toBe(0);
+      // The four: its row executed, the slot ID used, the numbering floor.
+      expect(
+        await rows("SELECT kind, state, due_at, slot_id, closed_by FROM deletions WHERE id = $1", [
+          r.deletion.id,
+        ]),
+      ).toEqual([
+        { kind: "slot", state: "executed", due_at: due, slot_id: diary, closed_by: null },
       ]);
+      expect(await rows("SELECT slot_id, max_table, max_rule FROM deleted_slot_ids")).toEqual([
+        { slot_id: diary, max_table: tables.at(-1), max_rule: null },
+      ]);
+      expect(await registered(r.deletion.id)).toBe("executed");
+      // The other slot as it was; a new slot of the name numbered above the slot's tables.
+      expect(await slotId("ledger")).toBe(ledger);
+      await schemaDraft(s.store, ctx(), {
+        document: { slot: "diary", base_version: null, timezone: "UTC", tables: [NOTES] },
+      });
+      const again = await slotId("diary");
+      expect(again).not.toBe(diary);
+      const [next] = await tablesOf(again);
+      expect(Number(next?.slice(1))).toBeGreaterThan(Number(tables.at(-1)?.slice(1)));
+      await replaysTheSame();
+      // Nothing left to carry out.
+      expect(await run(at(due, DAY))).toEqual({ executed: [], failed: [] });
+    },
+    T,
+  );
+
+  it(
+    "a privacy deletion of the slot still pending is carried out with it: listed executed, no tombstone of its own, executed in the table and the register; a cancelled one listed cancelled",
+    async () => {
+      const diary = await slotId("diary");
+      await note("rain", "it rained all day");
+      await note("sun", "the sun came out");
+      const p = await privacy("it rained all day");
+      const q = await privacy("the sun came out");
+      await cancelDeletion(s.store, anchor, ctx(), {
+        id: q.deletion.id,
+        request: { content: `cancel ${q.deletion.id}` },
+      });
+      expect(await stateOf(q.deletion.id)).toBe("cancelled");
+      const r = await deleteWhole(diary);
+      // Carried out before the privacy deletion's own due time comes round: called with the
+      // whole slot's due time only, as the scan does for it.
+      const due = r.deletion.expires_at;
+      expect(Date.parse(p.deletion.expires_at)).toBeLessThan(Date.parse(due));
+      const done = await executeSlotDeletion(s.store, anchor, {
+        tenant: TENANT as never,
+        id: r.deletion.id,
+        now: due,
+        ifDueBy: due,
+      });
+      const tomb = await lastSeq();
+      expect(done).toEqual({ execution: "executed", seq: tomb, alsoExecuted: [p.deletion.id] });
+      const ev = await eventAt(tomb);
+      expect(ev.blocks["deletions/0"]).toEqual({
+        deletion: p.deletion.id,
+        kind: "privacy",
+        seq: p.seq,
+        due_at: p.deletion.expires_at,
+        state: "executed",
+      });
+      expect(ev.blocks["deletions/1"]).toEqual({
+        deletion: q.deletion.id,
+        kind: "privacy",
+        seq: q.seq,
+        due_at: q.deletion.expires_at,
+        state: "cancelled",
+      });
+      expect(
+        await rows<{ n: unknown }>(
+          "SELECT count(*)::int AS n FROM log_events WHERE type = 'deletion.executed'",
+        ),
+      ).toEqual([{ n: 1 }]);
+      expect(
+        await rows("SELECT id, state, closed_by FROM deletions WHERE kind = 'privacy' ORDER BY id"),
+      ).toEqual(
+        [
+          { id: p.deletion.id, state: "executed", closed_by: r.deletion.id },
+          { id: q.deletion.id, state: "cancelled", closed_by: r.deletion.id },
+        ].sort((a, b) => (a.id < b.id ? -1 : 1)),
+      );
+      expect(await registered(r.deletion.id)).toBe("executed");
+      expect(await registered(p.deletion.id)).toBe("executed");
+      // The scan later finds nothing of either due.
+      expect(await run(at(due, DAY))).toEqual({ executed: [], failed: [] });
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "the read records: a read of the slot only goes; a read of both slots keeps its other slot's part",
+    async () => {
+      const diary = await slotId("diary");
+      const ledger = await slotId("ledger");
+      const sRow = (await note("rain", "it rained")).ops[0].target.row as string;
+      const kRow = (await spend("12")).ops[0].target.row as string;
+      const [mine] = await tablesOf(diary);
+      const [theirs] = await tablesOf(ledger);
+      // As reads would leave them (../../kernel/src/audit/reads.ts).
+      await s.store.write(async (tx) => {
+        const read = (id: string, slot: string | null, table: string | null, op: string) =>
+          tx.query(
+            `INSERT INTO read_log (read_id, actor, at, pos, operation, slot_id, table_id)
+             VALUES ($1, $2, '2026-12-01T09:00:00.000Z', 1, $5, $3, $4)`,
+            [id, USER, slot, table, op],
+          );
+        const row = (id: string, k: number, table: string, target: string) =>
+          tx.query(
+            "INSERT INTO read_log_rows (read_id, k, table_id, target, ver_op) VALUES ($1, $2, $3, $4, 1)",
+            [id, k, table, target],
+          );
+        await read("rd_a", diary, mine as string, "query");
+        await row("rd_a", 0, mine as string, sRow);
+        await read("rd_b", null, null, "sql");
+        await row("rd_b", 0, mine as string, sRow);
+        await row("rd_b", 1, theirs as string, kRow);
+      });
+      const r = await deleteWhole(diary);
+      await run(r.deletion.expires_at);
+      expect(await rows("SELECT read_id FROM read_log ORDER BY read_id")).toEqual([
+        { read_id: "rd_b" },
+      ]);
+      expect(await rows("SELECT read_id, table_id, target FROM read_log_rows")).toEqual([
+        { read_id: "rd_b", table_id: theirs, target: kRow },
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "a registry entry pending and due that the log has pending too is carried out, the registry not reconciled",
+    async () => {
+      const diary = await slotId("diary");
+      const r = await deleteWhole(diary);
+      // One write transaction: the tombstone's (a reconciliation would be another).
+      const { store, o } = holding();
+      o.held = false;
+      expect(await run(r.deletion.expires_at, store)).toEqual({
+        executed: [{ id: r.deletion.id, seq: await lastSeq() }],
+        failed: [],
+      });
+      expect(o.writes).toBe(1);
+      expect(o.bounds).toEqual([5_000]);
+    },
+    T,
+  );
+});
+
+describe("the drop not getting its lock (02-architecture «Dropping a table waits a bounded time»)", () => {
+  it(
+    "rolled back with nothing changed, deferred (drop_waited), overdue; the next run, the lock let go, carries it out",
+    async () => {
+      const diary = await slotId("diary");
+      await note("rain", "it rained all day");
+      const tables = await tablesOf(diary);
+      const r = await deleteWhole(diary);
+      const due = r.deletion.expires_at;
+      const before = await lastSeq();
+      const { store, o } = holding();
+      expect(await run(due, store)).toEqual({
+        executed: [],
+        failed: [{ id: r.deletion.id, reason: "drop_waited" }],
+      });
+      // The tombstone's transaction rolled back whole: the log, the slot, its tables, the register.
+      expect(o.bounds).toEqual([5_000]);
+      expect(o.writes).toBe(1);
+      expect(await lastSeq()).toBe(before);
+      expect(await stateOf(r.deletion.id)).toBe("pending");
+      expect(await rows("SELECT frozen_by FROM slots WHERE id = $1", [diary])).toEqual([
+        { frozen_by: r.deletion.id },
+      ]);
+      expect(await physicalOf(tables)).not.toEqual([]);
+      expect(await rows("SELECT 1 FROM deleted_slot_ids")).toEqual([]);
+      expect(await registered(r.deletion.id)).toBe("pending");
+      const later = at(due, 60_000);
+      expect(await s.store.read((tx) => overdueDeletions(tx, later))).toEqual([
+        { id: r.deletion.id, kind: "slot", slotId: diary, dueAt: due },
+      ]);
+      // A minute later, the lock let go.
+      o.held = false;
+      expect((await run(later, store)).executed.map((x) => x.id)).toEqual([r.deletion.id]);
+      expect(await physicalOf(tables)).toEqual([]);
+      expect(await registered(r.deletion.id)).toBe("executed");
+      expect(await s.store.read((tx) => overdueDeletions(tx, later))).toEqual([]);
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
+describe('immediately (03-deletion «Deleting a whole slot», "Immediately")', () => {
+  it(
+    "due at the instant of confirmation and carried out at once: execution executed, no name, no cancel_with, the states after it",
+    async () => {
+      const diary = await slotId("diary");
+      await note("rain", "it rained all day");
+      const tables = await tablesOf(diary);
+      const r = (await deleteWhole(diary, { immediate: true })) as Any;
+      const confirmedAt = (await eventAt(r.seq)).header.at;
+      expect(r.execution).toBe("executed");
+      expect(r.slot).toEqual({ slot_id: diary });
+      expect(r.deletion).toEqual({ id: r.deletion.id, expires_at: confirmedAt });
+      expect(Object.keys(r).slice(0, 5)).toEqual(["deletion", "seq", "kind", "slot", "execution"]);
+      expect(await stateOf(r.deletion.id)).toBe("executed");
+      expect(await registered(r.deletion.id)).toBe("executed");
+      expect(await physicalOf(tables)).toEqual([]);
+      const tomb = await lastSeq();
+      expect((await eventAt(tomb)).blocks.confirmed).toEqual({ seq: r.seq, due_at: confirmedAt });
+      // The states read after the tombstone: physically erased.
+      expect(r.states.find((x: Any) => x.place === "store")?.state).toBe("physically_deleted");
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "deferred when the drop does not get its lock: the confirmation stands, execution deferred, the name given, no cancel_with, told to onDeferred; the next run carries it out",
+    async () => {
+      const diary = await slotId("diary");
+      await note("rain", "it rained all day");
+      const { store } = holding();
+      const told: unknown[] = [];
+      const r = (await deleteWhole(diary, {
+        immediate: true,
+        store,
+        onDeferred: (why, error) => told.push([why, error]),
+      })) as Any;
+      expect(r.execution).toBe("deferred");
+      expect(r.slot).toEqual({ slot_id: diary, name: "diary" });
+      expect(r.deletion.cancel_with).toBeUndefined();
+      expect(told).toEqual([["drop_waited", undefined]]);
+      expect(await stateOf(r.deletion.id)).toBe("pending");
+      expect(await registered(r.deletion.id)).toBe("pending");
+      // Overdue from its confirmation; the scan carries it out.
+      expect(
+        (await s.store.read((tx) => overdueDeletions(tx, r.deletion.expires_at))).map((x) => x.id),
+      ).toEqual([r.deletion.id]);
+      expect((await run(at(r.deletion.expires_at, 60_000))).executed.map((x) => x.id)).toEqual([
+        r.deletion.id,
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "a privacy deletion of the slot pending is carried out with it",
+    async () => {
+      const diary = await slotId("diary");
+      await note("rain", "it rained all day");
+      const p = await privacy("it rained all day");
+      const r = (await deleteWhole(diary, { immediate: true })) as Any;
+      expect(r.execution).toBe("executed");
+      expect(await stateOf(p.deletion.id)).toBe("executed");
+      expect(await registered(p.deletion.id)).toBe("executed");
+    },
+    T,
+  );
+
+  it(
+    "the schema_draft that created the slot, sent again within its window, creates a new slot of the name",
+    async () => {
+      const draft = {
+        document: { slot: "garden", base_version: null, timezone: "UTC", tables: [NOTES] },
+      };
+      const c = ctx();
+      const first = (await schemaDraft(s.store, c, draft)) as Any;
+      const garden = await slotId("garden");
+      // The same request again, before the deletion: its first receipt.
+      expect(((await schemaDraft(s.store, c, draft)) as Any).slot_id).toBe(first.slot_id);
+      await deleteWhole(garden, { immediate: true });
+      const again = (await schemaDraft(s.store, c, draft)) as Any;
+      const now = await slotId("garden");
+      expect(now).toBeDefined();
+      expect(now).not.toBe(garden);
+      expect(again.replayed).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "its replay with the same dc_ after the execution: the same deletion, execution executed now, no name; a deferred one's replay deferred, with the name, until it is carried out",
+    async () => {
+      const diary = await slotId("diary");
+      const ledger = await slotId("ledger");
+      await note("rain", "it rained all day");
+      await spend("12");
+      const { store, o } = holding();
+      const { binding } = await preview(diary);
+      const first = (await confirm(binding, { immediate: true, store })) as Any;
+      expect(first.execution).toBe("deferred");
+      // While deferred: deferred, the slot's name given.
+      const again = (await confirm(binding, { immediate: true })) as Any;
+      expect(again).toMatchObject({
+        replayed: true,
+        seq: first.seq,
+        execution: "deferred",
+        slot: { slot_id: diary, name: "diary" },
+        deletion: { id: first.deletion.id, expires_at: first.deletion.expires_at },
+      });
+      expect(again.deletion.cancel_with).toBeUndefined();
+      o.held = false;
+      await run(at(first.deletion.expires_at, 60_000), store);
+      // Its request key went with the slot: known by the deletion's row.
+      expect(await rows("SELECT 1 FROM request_keys WHERE op = $1", [first.seq])).toEqual([]);
+      const after = (await confirm(binding, { immediate: true })) as Any;
+      expect(after).toMatchObject({
+        replayed: true,
+        seq: first.seq,
+        execution: "executed",
+        slot: { slot_id: diary },
+        deletion: { id: first.deletion.id, expires_at: first.deletion.expires_at },
+        items_closed: first.items_closed,
+        items_closed_total: first.items_closed_total,
+      });
+      expect(after.slot.name).toBeUndefined();
+      expect(await slotId("ledger")).toBe(ledger);
+    },
+    T,
+  );
+
+  it(
+    "an immediate deletion's replay after it was carried out at once: execution executed, the items it closed with their types",
+    async () => {
+      const diary = await slotId("diary");
+      // An open item in the slot: a draft awaiting confirmation (a schema_change item).
+      const doc = {
+        slot: "diary",
+        base_version: 1,
+        timezone: "UTC",
+        tables: [NOTES],
+        drop_tables: ["moods"],
+      };
+      await note("rain", "it rained all day");
+      const d = (await schemaDraft(s.store, ctx(), { document: doc })) as Any;
+      expect(d.outcome).toBe("pending");
+      const { binding } = await preview(diary);
+      const first = (await confirm(binding, { immediate: true })) as Any;
+      expect(first.execution).toBe("executed");
+      expect(first.items_closed).toEqual([{ item: d.item.id, type: "schema_change" }]);
+      const again = (await confirm(binding, { immediate: true })) as Any;
+      expect(again).toMatchObject({
+        replayed: true,
+        execution: "executed",
+        slot: { slot_id: diary },
+        items_closed: [{ item: d.item.id, type: "schema_change" }],
+        items_closed_total: 1,
+      });
+    },
+    T,
+  );
+});
+
+describe("a deletion with its grace period, replayed after it was carried out", () => {
+  it(
+    "the same deletion, no name, its cancel_with as the first receipt gave it, no execution",
+    async () => {
+      const diary = await slotId("diary");
+      const { binding } = await preview(diary);
+      const first = (await confirm(binding)) as Any;
+      await run(first.deletion.expires_at);
+      const again = (await confirm(binding)) as Any;
+      expect(again).toMatchObject({
+        replayed: true,
+        seq: first.seq,
+        slot: { slot_id: diary },
+        deletion: first.deletion,
+      });
+      expect(again.slot.name).toBeUndefined();
+      expect(again.execution).toBeUndefined();
+    },
+    T,
+  );
+});
+
+describe("the residue clean-up after a whole slot's tombstone (02-architecture «Physical erasure on time»)", () => {
+  // 09-event-format «Deleting a whole slot», the tombstone's `apply`: the tenant-level tables it
+  // deletes or changes the slot's rows of, `log_content` too; not `log_events`, `deleted_slot_ids`
+  // or `principals`.
+  const FIXED = [
+    "base_sources",
+    "block_deps",
+    "catalog",
+    "counts",
+    "deletion_versions",
+    "deletions",
+    "derived_reads",
+    "entity_keys",
+    "erased_stretches",
+    "external_keys",
+    "field_name_usage",
+    "flags",
+    "last_read",
+    "log_content",
+    "migrations",
+    "partitions",
+    "pending_blocks",
+    "pending_entries",
+    "pending_items",
+    "possibly_affected",
+    "premise_decls",
+    "premise_edges",
+    "read_log",
+    "read_log_rows",
+    "request_keys",
+    "row_origins",
+    "schema_versions",
+    "slots",
+    "sources",
+    "table_activity",
+  ];
+
+  it(
+    "hands the fixed set, with the other slots' tables as for any tombstone, and none of the dropped tables",
+    async () => {
+      const diary = await slotId("diary");
+      const ledger = await slotId("ledger");
+      await note("rain", "it rained all day");
+      const dropped = await tablesOf(diary);
+      const r = await deleteWhole(diary);
+      await run(r.deletion.expires_at);
+      const plan = await s.store.read((tx) => planOf(tx));
+      const tomb = await lastSeq();
+      expect(plan?.fromSeq).toBe(tomb);
+      expect(plan?.upTo).toBe(tomb);
+      const kernel = (plan?.tables ?? []).filter((t) => !/^[td]_/.test(t));
+      expect(kernel).toEqual([...new Set([...FIXED, ...RESIDUE_PURGED_KERNEL_TABLES])].sort());
+      for (const t of ["log_events", "deleted_slot_ids", "principals"])
+        expect(kernel).not.toContain(t);
+      const physical = (plan?.tables ?? []).filter((t) => /^[td]_/.test(t));
+      for (const t of dropped) expect(physical.some((p) => p.startsWith(`t_${t}_`))).toBe(false);
+      expect(await tablesOf(ledger)).not.toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "a privacy deletion's tombstone alone hands no table of the fixed set but those it rewrites anyway",
+    async () => {
+      await note("rain", "it rained all day");
+      const p = await privacy("it rained all day");
+      await run(p.deletion.expires_at);
+      const plan = await s.store.read((tx) => planOf(tx));
+      const kernel = (plan?.tables ?? []).filter((t) => !/^[td]_/.test(t));
+      expect(kernel).toEqual([...RESIDUE_PURGED_KERNEL_TABLES].sort());
     },
     T,
   );
@@ -176,45 +752,24 @@ describe("executeSlotDeletion, not built yet", () => {
 
 describe("overdueDeletions", () => {
   it("is empty with no deletion", async () => {
-    expect(await overdueAt(AFTER)).toEqual([]);
+    expect(await s.store.read((tx) => overdueDeletions(tx, "2027-01-01T00:00:00.000Z"))).toEqual(
+      [],
+    );
   });
 
   it(
-    "gives a pending whole slot's deletion from its due time on, not before",
+    "gives a pending whole slot's deletion from its due time on, not before; none once carried out or cancelled",
     async () => {
       const diary = await slotId("diary");
-      await confirmSlot(diary);
-      expect(await overdueAt(BEFORE)).toEqual([]);
-      const one = [{ id: DEL, kind: "slot", slotId: diary, dueAt: DUE }];
-      expect(await overdueAt(DUE)).toEqual(one);
-      expect(await overdueAt(AFTER)).toEqual(one);
-    },
-    T,
-  );
-
-  it(
-    "leaves out a cancelled whole slot's deletion",
-    async () => {
-      const diary = await slotId("diary");
-      await confirmSlot(diary);
-      await cancelSlot(diary);
-      expect(await rows("SELECT state FROM deletions WHERE id = $1", [DEL])).toEqual([
-        { state: "cancelled" },
-      ]);
-      expect(await overdueAt(AFTER)).toEqual([]);
-    },
-    T,
-  );
-
-  it(
-    "leaves out a carried out whole slot's deletion",
-    async () => {
-      const diary = await slotId("diary");
-      await tombstone(diary, await confirmSlot(diary));
-      expect(await rows("SELECT state FROM deletions WHERE id = $1", [DEL])).toEqual([
-        { state: "executed" },
-      ]);
-      expect(await overdueAt(AFTER)).toEqual([]);
+      const r = await deleteWhole(diary);
+      const due = r.deletion.expires_at;
+      const overdue = (when: string) => s.store.read((tx) => overdueDeletions(tx, when));
+      expect(await overdue(at(due, -1))).toEqual([]);
+      const one = [{ id: r.deletion.id, kind: "slot", slotId: diary, dueAt: due }];
+      expect(await overdue(due)).toEqual(one);
+      expect(await overdue(at(due, DAY))).toEqual(one);
+      await run(due);
+      expect(await overdue(at(due, DAY))).toEqual([]);
     },
     T,
   );
@@ -222,31 +777,25 @@ describe("overdueDeletions", () => {
   it(
     "gives a privacy deletion past its due time too, with its slot, the earliest due first",
     async () => {
-      const c = ctx();
-      await write(s.store, c, {
+      await write(s.store, ctx(), {
         sv: 1,
         evidence: [{ kind: "user_message", text: "bought a lamp" }],
-        ops: [{ intent: "insert", table: "ledger.notes", set: { what: "lamp" } }],
+        ops: [{ intent: "insert", table: "ledger.spend", set: { amount: "lamp" } }],
       });
-      const source = (await rows<{ source_id: string }>("SELECT source_id FROM sources"))[0]
-        ?.source_id as string;
-      const { binding } = await previewDeletion(s.store, { sources: [source] });
-      const privacy = await confirmDeletion(s.store, scratchAnchorStore(), ctx(), {
-        binding,
-        handle: "dc_p",
-      });
+      const p = await privacy("bought a lamp");
       const diary = await slotId("diary");
-      await confirmSlot(diary);
       const ledger = await slotId("ledger");
-      const privacyDue = privacy.deletion.expires_at;
-      // The privacy deletion's due time (24 hours from 2026-11-05) comes before the slot's.
-      expect(Date.parse(privacyDue)).toBeLessThan(Date.parse(DUE));
-      expect(await overdueAt(BEFORE)).toEqual([
-        { id: privacy.deletion.id, kind: "privacy", slotId: ledger, dueAt: privacyDue },
+      const r = await deleteWhole(diary);
+      const due = r.deletion.expires_at;
+      const privacyDue = p.deletion.expires_at;
+      expect(Date.parse(privacyDue)).toBeLessThan(Date.parse(due));
+      const overdue = (when: string) => s.store.read((tx) => overdueDeletions(tx, when));
+      expect(await overdue(privacyDue)).toEqual([
+        { id: p.deletion.id, kind: "privacy", slotId: ledger, dueAt: privacyDue },
       ]);
-      expect(await overdueAt(AFTER)).toEqual([
-        { id: privacy.deletion.id, kind: "privacy", slotId: ledger, dueAt: privacyDue },
-        { id: DEL, kind: "slot", slotId: diary, dueAt: DUE },
+      expect(await overdue(due)).toEqual([
+        { id: p.deletion.id, kind: "privacy", slotId: ledger, dueAt: privacyDue },
+        { id: r.deletion.id, kind: "slot", slotId: diary, dueAt: due },
       ]);
     },
     T,

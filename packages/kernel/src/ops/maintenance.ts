@@ -1,6 +1,7 @@
 // Tasks that fall due (docs/zh-CN/spec/02-architecture.md §L6 `maintenance`, §4 `openTenant` step 5,
-// «Background tasks»; 03-data-model/03-deletion.md «deletion register»): in this version, privacy deletions whose grace
-// period is over, carried out by their tombstone (./deletion-execute.ts).
+// «Background tasks»; 03-data-model/03-deletion.md «deletion register»): deletions whose grace
+// period is over, carried out by their tombstone: a privacy deletion's (./deletion-execute.ts), a
+// whole slot's (./slot-deletion-execute.ts).
 //
 // `dueDeletions` is the plan: given a transaction and "now", the pending deletions due by then; it
 // reads no clock and runs nothing. `runDueDeletions` carries them out, one write transaction each,
@@ -15,7 +16,8 @@
 // left) has the run reconcile the registry (./deletion-registry.ts), and is reported when that does
 // not settle it: else the server's scan, which reads the registry, would find the tenant at every
 // run and nothing be done or told. A failure is reported and the rest go on: the deletion stays
-// pending, read as overdue, and the next run tries again (02-architecture «Physical erasure on time»).
+// pending, read as overdue, and the next run tries again, every minute, not with back-off
+// (02-architecture «Physical erasure on time»).
 
 import type { TenantId } from "@fluxvita/saveslot-contract-core";
 import type { AnchorStore } from "../store/anchor.ts";
@@ -23,27 +25,28 @@ import type { ReadTx, TenantStore } from "../store/ports.ts";
 import { WriteError } from "../write/errors.ts";
 import { executeDeletion } from "./deletion-execute.ts";
 import { reconcileDeletionRegistry } from "./deletion-registry.ts";
+import { executeSlotDeletion } from "./slot-deletion-execute.ts";
 
 /** A pending deletion due by "now", the earliest first. */
 export interface DueDeletion {
   readonly id: string;
+  /** Which tombstone carries it out: a privacy deletion's or a whole slot's. */
+  readonly kind: "privacy" | "slot";
   readonly dueAt: string;
 }
 
 /**
- * The pending deletions due by `now` (03-deletion «Cancelling a deletion and the grace period»: `now` against the due time). A
- * whole slot's deletion is left out: its tombstone (09-event-format «Deleting a whole slot») is not
- * written at its due time in this version, and `executeDeletion` refuses one. Once it is, this
- * gives it too, with its kind, for `runDueDeletions` to dispatch on.
+ * The pending deletions due by `now` (03-deletion «Cancelling a deletion and the grace period»:
+ * `now` against the due time), of both kinds, with their kind for `runDueDeletions` to dispatch on.
  */
 export async function dueDeletions(tx: ReadTx, now: string): Promise<DueDeletion[]> {
-  const r = await tx.query<{ id: string; due_at: string }>(
-    "SELECT id, due_at FROM deletions WHERE state = 'pending' AND kind <> 'slot' ORDER BY due_at, id",
+  const r = await tx.query<{ id: string; kind: string; due_at: string }>(
+    "SELECT id, kind, due_at FROM deletions WHERE state = 'pending' ORDER BY due_at, id",
   );
   const at = Date.parse(now);
   return r.rows
     .filter((x) => Date.parse(x.due_at) <= at)
-    .map((x) => ({ id: x.id, dueAt: x.due_at }));
+    .map((x) => ({ id: x.id, kind: x.kind === "slot" ? "slot" : "privacy", dueAt: x.due_at }));
 }
 
 /** What a run did. */
@@ -56,7 +59,7 @@ export interface DueRun {
     /**
      * `drop_waited`: a whole slot's deletion whose tables were not dropped within their wait
      * (./slot-deletion-execute.ts), its tombstone transaction rolled back; the host logs it as
-     * `tenant_drop_waited` too (02-architecture §11). Not given in this version.
+     * `tenant_drop_waited` too (02-architecture §11).
      */
     readonly reason: "registry_mismatch" | "error" | "drop_waited";
     readonly error?: unknown;
@@ -64,16 +67,15 @@ export interface DueRun {
 }
 
 /**
- * Carries out the pending deletions due by `now`.
+ * Carries out the pending deletions due by `now`, in order of due time.
  *
- * A whole slot's deletion (not in this version: `dueDeletions` leaves it out) will be carried out
- * the same way, in the same order of due time, by `executeSlotDeletion` (./slot-deletion-execute.ts)
- * in place of `executeDeletion`, with the same `ifDueBy` and the same check of its registry entry
- * first: `executed` with its tombstone, a deferral (`drop_waited`) in `failed`, any error in `failed`
- * as `error`. A privacy deletion of the slot carried out with it is then no longer pending and is
- * left alone when its turn comes (`ifDueBy`). Until then a whole slot's registry entry pending and
- * due is not among the log's due deletions and has the run reconcile the registry each time (it
- * agrees, and nothing is reported); the step that brings it in ends this.
+ * A whole slot's deletion is carried out the same way by `executeSlotDeletion`
+ * (./slot-deletion-execute.ts) in place of `executeDeletion`, with the same `ifDueBy` and the same
+ * check of its registry entry first: `executed` with its tombstone, a deferral (`drop_waited`) in
+ * `failed`, any error in `failed` as `error`. A privacy deletion of the slot carried out with it is
+ * then no longer pending and is left alone when its turn comes (`ifDueBy`); it is not listed in
+ * `executed`, which lists the deletions given their own tombstone. Its registry entry pending and
+ * due is among the log's due deletions like any other, so it has the run reconcile nothing.
  */
 export async function runDueDeletions(
   store: TenantStore,
@@ -113,13 +115,15 @@ export async function runDueDeletions(
       if (await stillPending(store, d.id)) failed.push({ id: d.id, reason: "registry_mismatch" });
       continue;
     }
+    const run = { tenant: input.tenant, id: d.id, now: input.now, ifDueBy: input.now };
     try {
-      const r = await executeDeletion(store, anchor, {
-        tenant: input.tenant,
-        id: d.id,
-        now: input.now,
-        ifDueBy: input.now,
-      });
+      if (d.kind === "slot") {
+        const r = await executeSlotDeletion(store, anchor, run);
+        if (r?.execution === "executed") executed.push({ id: d.id, seq: r.seq });
+        else if (r?.execution === "deferred") failed.push({ id: d.id, reason: r.why });
+        continue;
+      }
+      const r = await executeDeletion(store, anchor, run);
       if (r !== undefined) executed.push({ id: d.id, seq: r.seq });
     } catch (error) {
       failed.push({ id: d.id, reason: "error", error });

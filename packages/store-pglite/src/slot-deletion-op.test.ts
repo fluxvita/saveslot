@@ -410,7 +410,7 @@ describe("the handle: what outdates it, and the order of the checks", () => {
   );
 
   it(
-    "a migration in progress in the slot refuses it; immediate is not in this version; immediate with a privacy handle is refused",
+    "a migration in progress in the slot refuses it, with immediate too; immediate with a privacy handle is refused",
     async () => {
       const diary = await slotId("diary");
       await note("rain", "it rained all day");
@@ -429,12 +429,11 @@ describe("the handle: what outdates it, and the order of the checks", () => {
         code: "invalid_argument",
         reason: "migration_in_progress",
       });
-      await s.store.write((tx) => tx.query("UPDATE migrations SET state = 'failed'"));
       expect(await thrown(() => confirm(binding, { immediate: true }))).toEqual({
-        code: "not_in_this_version",
-        reason: "parameter",
-        param: "immediate",
+        code: "invalid_argument",
+        reason: "migration_in_progress",
       });
+      await s.store.write((tx) => tx.query("UPDATE migrations SET state = 'failed'"));
       expect(await tail()).toBe(before);
       expect((await anchor.read(TENANT as never)).deletions).toEqual([]);
       const p = await previewDeletion(s.store, { sources: [await sourceId("it rained all day")] });
