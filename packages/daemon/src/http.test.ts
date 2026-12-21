@@ -644,6 +644,34 @@ describe("HTTP's own", () => {
     ]);
   });
 
+  it("GET /v1/slots?counts=true: each slot with its counts, and each table its ID; another value malformed", async () => {
+    type Slot = { slot: string; counts?: { rows: number; pending: number }; tables: object[] };
+    const r = await http({ method: "GET", path: "/v1/slots?counts=true", token: session });
+    expect(r.status).toBe(200);
+    const slots = JSON.parse(r.body).slots as Slot[];
+    expect(slots.length).toBeGreaterThan(0);
+    for (const x of slots) {
+      expect(typeof x.counts?.rows).toBe("number");
+      expect(typeof x.counts?.pending).toBe("number");
+      for (const t of x.tables) expect(t).toHaveProperty("table_id");
+    }
+    const plain = await http({ method: "GET", path: "/v1/slots", token: session });
+    for (const x of JSON.parse(plain.body).slots as Slot[]) expect(x).not.toHaveProperty("counts");
+    const off = await http({ method: "GET", path: "/v1/slots?counts=false", token: session });
+    for (const x of JSON.parse(off.body).slots as Slot[]) expect(x).not.toHaveProperty("counts");
+    // One slot's page: the same list call, the same parameter.
+    const one = await http({ method: "GET", path: "/v1/slots/ledger?counts=true", token: session });
+    expect(one.status).toBe(200);
+    const [ledger] = JSON.parse(one.body).slots as Slot[];
+    expect(ledger?.counts).toEqual(slots.find((x) => x.slot === "ledger")?.counts);
+    const bad = await http({ method: "GET", path: "/v1/slots?counts=1", token: session });
+    expect([bad.status, err(bad)["reason"], err(bad)["param"]]).toEqual([
+      400,
+      "malformed",
+      "counts",
+    ]);
+  });
+
   it("a slot's tables with none named: tables is missing, not malformed (04-contract-types §9)", async () => {
     const none = await http({ method: "GET", path: "/v1/slots/ledger/tables", token: session });
     expect([none.status, err(none)["code"], err(none)["reason"], err(none)["param"]]).toEqual([

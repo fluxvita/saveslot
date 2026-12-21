@@ -72,8 +72,13 @@ const LIST: CatalogList = {
       timezone: "Asia/Shanghai",
       description: "跑步与跑量；不记饮食与睡眠",
       tables: [
-        { table: "health.runs", kind: "base", description: "每次跑步一行" },
-        { table: "health.weekly_mileage", kind: "derived", description: "每周跑量" },
+        { table: "health.runs", table_id: "t1", kind: "base", description: "每次跑步一行" },
+        {
+          table: "health.weekly_mileage",
+          table_id: "t2",
+          kind: "derived",
+          description: "每周跑量",
+        },
       ],
     },
     {
@@ -84,6 +89,7 @@ const LIST: CatalogList = {
       tables: [
         {
           table: "ledger.expenses",
+          table_id: "t1",
           kind: "base",
           description: "日常支出",
           aliases: ["花销", "spending"],
@@ -228,7 +234,7 @@ function replaced(
 }
 
 /** Fields slot list does not show (06 §4.3 asks for none of them); `kind` only marks derived. */
-const NOT_SHOWN: ReadonlySet<string> = new Set(["level", "slot_id", "kind"]);
+const NOT_SHOWN: ReadonlySet<string> = new Set(["level", "slot_id", "table_id", "kind"]);
 
 /** What an attacker would use: an escape, a bidi override, the brackets, a tag of the boundary. */
 const PAYLOAD = (i: number) =>

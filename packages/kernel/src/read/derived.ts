@@ -7,7 +7,8 @@
 //   derived write that last set it; it cannot be written with, so the read registers no row
 //   version for the fallback, only `sv`.
 // - Derived tables have no business time: `valid_at` / `valid_during` are `derived_table`;
-//   `clip` / `coalesce` are `not_state_table`, as on any table but a state table. `include_revoked`
+//   `clip` / `coalesce` are `not_state_table`, as on any table but a state table. `row` / `entity`
+//   are `derived_table` too: a derived row has neither ID. `include_revoked`
 //   gives nothing more: a derived row is never revoked.
 // - A table computed when read (computedAtRead; 06 «Time dependence») is not read from its physical table,
 //   which stays empty: its rule is evaluated at `at` (the entry's instant when not given; "today" is
@@ -55,7 +56,15 @@ import type { ReadTx } from "../store/ports.ts";
 import { mergedSegments } from "../store/segments.ts";
 import { dateInZone, valueOut } from "../time/index.ts";
 import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
-import { bool, type Condition, condition, fieldNamed, QUERY_KEYS, taskOf } from "./params.ts";
+import {
+  bool,
+  type Condition,
+  condition,
+  fieldNamed,
+  oneTargetParam,
+  QUERY_KEYS,
+  taskOf,
+} from "./params.ts";
 import type { QueryInput, QueryOutput } from "./query-io.ts";
 import { cmpKeys, type KeySpec, keyType, keyValue, rangeOf, spansMeet } from "./rows.ts";
 import {
@@ -216,6 +225,10 @@ export async function queryDerived(
   }
   for (const k of ["valid_at", "valid_during"])
     if (has(params, k)) throw invalid("derived_table", k);
+  // A derived row is named by its group key, not a row or an entity ID: `row` / `entity` are
+  // `derived_table`, as the business time is.
+  const one = oneTargetParam(params);
+  if (one !== undefined) throw invalid("derived_table", one);
   for (const k of ["clip", "coalesce"]) if (has(params, k)) throw invalid("not_state_table", k);
   bool(params, "include_revoked", false);
 

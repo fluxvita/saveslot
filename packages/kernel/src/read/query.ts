@@ -64,6 +64,8 @@ export function fingerprint(plan: QueryPlan, params: Obj): string {
     order: plan.order.map((o) => ({ field: o.field.id, dir: o.dir })),
     page: has(params, "limit") || has(params, "position"),
     time: plan.time.kind === "during" ? "during" : plan.time.kind === "at" ? "at" : "none",
+    // One row or entity asked for: which of the two, not its ID.
+    ...(plan.target !== undefined ? { one: plan.kind === "state" ? "entity" : "row" } : {}),
   } as JsonValue);
 }
 

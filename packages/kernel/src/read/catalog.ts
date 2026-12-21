@@ -51,6 +51,7 @@ import {
 } from "./hints.ts";
 import { taskOf } from "./history.ts";
 import { digest, pageAfter, positionOf } from "./page.ts";
+import { openItemCounts } from "./pending.ts";
 import { profileOf, SCALE_BOUNDS, type ScaleBounds, type TableProfile } from "./profile.ts";
 import { type KeySpec, rangeOf } from "./rows.ts";
 import { logPosition, reachOf, restoreCount } from "./select.ts";
@@ -96,8 +97,11 @@ export interface CatalogListResult {
     readonly description?: string;
     /** Worked out when read from the slot's data (./hints.ts); absent: no rows, not its first page, over the limit, or not worked out yet. */
     readonly hints?: SlotHints;
+    /** With `counts: true` only: its rows and its pending items (`slotCounts`). */
+    readonly counts?: { readonly rows: number; readonly pending: number };
     readonly tables: readonly {
       readonly table: string;
+      readonly table_id: TableId;
       readonly kind: "base" | "derived" | "linked";
       readonly description: string;
       readonly aliases?: readonly string[];
@@ -120,6 +124,7 @@ export interface CatalogTable {
   readonly slot: string;
   readonly sv: number;
   readonly timezone: string;
+  readonly table_id: TableId;
   readonly kind: "base" | "derived" | "linked";
   readonly description: string;
   readonly aliases?: readonly string[];
@@ -199,7 +204,7 @@ export interface CatalogSchemaResult {
 export type CatalogResult = CatalogListResult | CatalogTablesResult | CatalogSchemaResult;
 
 const KEYS: Readonly<Record<string, readonly string[]>> = {
-  list: ["level", "slot", "limit", "include_profiles", "position", "task"],
+  list: ["level", "slot", "limit", "include_profiles", "counts", "position", "task"],
   table: ["level", "tables", "task"],
   schema: ["level", "slot", "draft", "task"],
 };
@@ -275,6 +280,7 @@ function tableOf(slot: VisibleSlot, t: CompiledTable, sql: string | undefined): 
     slot: slot.name,
     sv: slot.sv,
     timezone: slot.timezone,
+    table_id: t.id as TableId,
     kind: t.kind,
     description: t.description,
     ...(hasAliases(t) ? { aliases: [...t.aliases] } : {}),
@@ -324,6 +330,30 @@ function tableOf(slot: VisibleSlot, t: CompiledTable, sql: string | undefined): 
       : {}),
     ...(t.together !== undefined ? { together: t.together.map((k) => k.map(own)) } : {}),
   };
+}
+
+/**
+ * Each slot's counts at the list level with `counts: true`: `rows`, the sum of the `profile.rows`
+ * of its base tables the caller sees, counted by the table level's own count (./profile.ts; derived
+ * and linked tables not counted); `pending`, the open items the caller sees, as `pending`'s default
+ * list counts them (./pending.ts). Over all of the slot's visible tables, on every page it is on.
+ */
+async function slotCounts(
+  tx: ReadTx,
+  slots: readonly VisibleSlot[],
+  bounds: ScaleBounds,
+): Promise<Map<VisibleSlot, { rows: number; pending: number }>> {
+  const pending = await openItemCounts(tx, slots);
+  const out = new Map<VisibleSlot, { rows: number; pending: number }>();
+  for (const s of slots) {
+    let rows = 0;
+    for (const t of s.tables) {
+      if (t.kind !== "base") continue;
+      rows += (await profileOf(tx, t, bounds))?.rows ?? 0;
+    }
+    out.set(s, { rows, pending: pending.get(s.slot) ?? 0 });
+  }
+  return out;
 }
 
 /** The slot's policy in effect (04-contract-types §8.2), names for IDs. */
@@ -456,6 +486,11 @@ export async function catalogInTx(
     const bySlot = new Map<VisibleSlot, CompiledTable[]>();
     for (const { s, t } of page) bySlot.set(s, [...(bySlot.get(s) ?? []), t]);
     shown = [...bySlot.keys()];
+    const withCounts = has(params, "counts") ? get(params, "counts") : false;
+    if (typeof withCounts !== "boolean") throw invalid("malformed", "counts");
+    const counts = withCounts
+      ? await slotCounts(tx, shown, input.scaleBounds ?? SCALE_BOUNDS)
+      : new Map<VisibleSlot, { rows: number; pending: number }>();
     // Hints (04-contract §10 `catalog` «Hints at the list level»): over all of a slot's visible base tables,
     // on the first page where it appears (its first table is on it), slot by slot in the page's
     // order until the page's limit; the slots after are counted in `hints_omitted`. At most
@@ -503,6 +538,7 @@ export async function catalogInTx(
       ...(hintsOmitted > 0 ? { hints_omitted: hintsOmitted } : {}),
       slots: [...bySlot].map(([s, ts]) => {
         const h = hints.get(s);
+        const c = counts.get(s);
         return {
           slot: s.name,
           slot_id: s.slot,
@@ -510,10 +546,12 @@ export async function catalogInTx(
           timezone: s.timezone,
           ...(s.compiled.description !== undefined ? { description: s.compiled.description } : {}),
           ...(h !== undefined ? { hints: h } : {}),
+          ...(c !== undefined ? { counts: c } : {}),
           tables: ts.map((t) => {
             const profile = profiles.get(t.id);
             return {
               table: t.name,
+              table_id: t.id as TableId,
               kind: t.kind,
               description: t.description,
               ...(hasAliases(t) ? { aliases: [...t.aliases] } : {}),

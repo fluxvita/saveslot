@@ -625,7 +625,8 @@ function queryParams(search: URLSearchParams): Obj {
         : (key === "include_revoked" ||
               key === "include_pending_deletion" ||
               key === "include_profiles" ||
-              key === "summary") &&
+              key === "summary" ||
+              key === "counts") &&
             (v === "true" || v === "false")
           ? v === "true"
           : key === "tables"
