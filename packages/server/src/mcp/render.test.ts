@@ -1159,6 +1159,15 @@ describe("what 05 §6 asks for", () => {
     expect(x).toContain("ver=h7.0 (a historical version, not for writing)");
   });
 
+  it("history as of a point before the first operation: #0, with no moment to give", () => {
+    const h = ALL["history_asof"] as Sample;
+    const before = { ...h.result, as_of: { seq: 0 }, rows: [], total: 0 };
+    const x = renderResult(h.tool, before);
+    expect(x.split("\n")[0]).toMatch(/^As of #0 · schema v\d+$/);
+    expect(x).not.toMatch(/untrusted-data-[0-9a-f]{16}><\/untrusted-data/);
+    expect(x).toContain("It did not exist yet.");
+  });
+
   it("pending: the list; the detail with its version, what is in effect, the candidates, the choices", () => {
     expect(text("pending_list")).toContain(
       "pi_8VEZWJ3J7BMKMXTV conflict · ledger.expenses r_4KWKRM296X61WJ89DY5XJNVA4P amount · stale_write",

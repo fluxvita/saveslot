@@ -749,6 +749,15 @@ describe("history", () => {
       ["history", "as-of", "expenses", "task:weekly-review"],
       { table: "expenses", mode: "as_of", as_of: { task: "weekly-review" } },
     ],
+    // Spaces around a point are not part of it, whichever kind it is.
+    [
+      ["history", "as-of", "expenses", row, " read:rd_VE4MY5TRXJHK2HQ7 "],
+      { table: "expenses", row, mode: "as_of", as_of: { read: "rd_VE4MY5TRXJHK2HQ7" } },
+    ],
+    [
+      ["history", "as-of", "expenses", " task:weekly-review"],
+      { table: "expenses", mode: "as_of", as_of: { task: "weekly-review" } },
+    ],
   ])("%j", async (argv, body) => {
     answering();
     bodies.length = 0;

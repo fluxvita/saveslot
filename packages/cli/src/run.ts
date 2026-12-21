@@ -1891,10 +1891,11 @@ const historyShowCommand = command(
  * `read:rd_…` what that read saw, `task:<identifier>` what that task saw, anything else a moment.
  */
 function asOfPoint(v: string): unknown {
-  const n = /^#?(0|[1-9][0-9]{0,14})$/.exec(v.trim());
+  const s = v.trim();
+  const n = /^#?(0|[1-9][0-9]{0,14})$/.exec(s);
   if (n !== null) return Number(n[1]);
-  if (v.startsWith("read:")) return { read: v.slice("read:".length) };
-  if (v.startsWith("task:")) return { task: v.slice("task:".length) };
+  if (s.startsWith("read:")) return { read: s.slice("read:".length) };
+  if (s.startsWith("task:")) return { task: s.slice("task:".length) };
   return v;
 }
 
