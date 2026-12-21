@@ -262,6 +262,28 @@ describe("saveslot server restore", () => {
     T,
   );
 
+  it("a restore refused at the bound of its search on orders says so, with the orders tried and the bound", () => {
+    const told = (search?: { tried: number; bound: boolean; limit: number }) =>
+      TEXTS.server.restoreFlowRefused(
+        "deletion_again_not_implemented",
+        ["pi_0000000000000001"],
+        "items_restored",
+        true,
+        search,
+      );
+    const at = told({ tried: 8, bound: true, limit: 8 });
+    expect(at).toContain("reached its bound");
+    expect(at).toContain(
+      "it tried 8 orders besides the registry's (bound: 8 for a group of steps)",
+    );
+    expect(at).toContain("pi_0000000000000001");
+    expect(at).toContain("items_restored");
+    for (const search of [undefined, { tried: 3, bound: false, limit: 8 }]) {
+      expect(told(search)).not.toContain("bound");
+      expect(told(search)).toContain("cannot carry out on the restored database yet");
+    }
+  });
+
   it("the deletions carried out again are listed under their own heading", () => {
     const tenant = "tn_00000000000000000000000001";
     const none = { confirmed: [], executed: [], cancelled: [], marked: [], corrected: [] };
