@@ -79,6 +79,18 @@ const MEALS = {
   ],
 };
 
+/** A timeless table with no required field: a row can hold nothing. */
+const MEMOS = {
+  name: "memos",
+  kind: "base",
+  description: "a memo",
+  time: { type: "none" },
+  fields: [
+    { name: "x", type: "text", description: "a line" },
+    { name: "y", type: "text", description: "another line" },
+  ],
+};
+
 let s: ReusableStore;
 let dir: string;
 let anchor: AnchorStore;
@@ -170,7 +182,7 @@ beforeEach(async () => {
       slot: "home",
       base_version: null,
       timezone: "UTC",
-      tables: [LUNCH, BUDGET, PEOPLE, MEALS, PLANS],
+      tables: [LUNCH, BUDGET, PEOPLE, MEALS, PLANS, MEMOS],
     },
   });
 }, T);
@@ -1893,6 +1905,8 @@ describe("history changes: a row a pending deletion takes away whole", () => {
           fields: { "*": { before: true }, amount: {}, place: {} },
           partially_deleted: true,
         });
+        // Exactly that: `before` only, nothing after it.
+        expect(gone.fields).toEqual({ "*": { before: true }, amount: {}, place: {} });
       }
       const r = await changesSince("lunches", 0);
       expect(r.changes.map((e: Any) => [e.seq, e.target.row, e.intent])).toEqual([
@@ -1965,6 +1979,69 @@ describe("history changes: a row a pending deletion takes away whole", () => {
       const r = await changesSince("lunches", 0);
       expect(r.changes.map((e: Any) => e.target.row)).toEqual([kept]);
       expect(r.partially_deleted).toBe(true);
+    },
+    T,
+  );
+});
+
+// A row taken away whole and brought back, or erased whole after a read: a reader that keeps a
+// copy of the rows from `changes` never loses track of one.
+describe("history changes: a row a deletion takes away whole, then brings back or erases", () => {
+  it(
+    "a cancellation that brings back a row with every field empty has an entry",
+    async () => {
+      const a = await w("A-WORDS: memo a", [{ intent: "insert", table: "memos", set: { x: "a" } }]);
+      const row = a.ops[0].target.row as string;
+      const b = await w("B-WORDS: memo b", [
+        { intent: "correct", table: "memos", row, set: { x: "b" } },
+      ]);
+      await w("undo b", [{ table: "memos", row, ver: b.ops[0].ver, revert: { undo: b.seq } }]);
+      await deleteSource("A-WORDS");
+      const second = await deleteSource("B-WORDS");
+      const gone = (await changesSince("memos", second.seq - 1)).changes;
+      expect(gone.map((e: Any) => [e.seq, e.intent, e.fields["*"]])).toEqual([
+        [second.seq, "deletion", { before: true }],
+      ]);
+      const id = second.deletion.id as string;
+      await cancelPending(
+        s.store,
+        anchor,
+        ctx() as never,
+        { id, request: { content: JSON.stringify({ id, decision: "cancel" }) } } as never,
+      );
+      const now: Any = await query(s.store, ctx(), { table: "memos" });
+      expect(now.rows.map((x: Any) => x.row)).toEqual([row]);
+      // The row is back: an entry with no `*`, as a row coming to exist, whatever its fields hold.
+      const back = (await changesSince("memos", second.seq)).changes;
+      expect(back.map((e: Any) => [e.intent, e.target.row, e.fields["*"]])).toEqual([
+        ["deletion_cancelled", row, undefined],
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "carried out: a read after the insert, before the confirmation, is marked",
+    async () => {
+      const a = await w("DELETED-WORDS: lunch was 45 at home", [
+        { intent: "insert", table: "lunches", set: { amount: "45", place: "HOME-SECRET" } },
+      ]);
+      const del = await deleteSource("DELETED-WORDS");
+      // In the grace period the read since the insert gets the drop.
+      const pending = await changesSince("lunches", a.seq);
+      expect(pending.changes.map((e: Any) => [e.seq, e.intent, e.fields["*"]])).toEqual([
+        [del.seq, "deletion", { before: true }],
+      ]);
+      await executeDeletion(s.store, anchor, {
+        tenant: TENANT as never,
+        id: del.deletion.id,
+        now: ctx().now,
+      });
+      // Once carried out the drop is gone with the stretch [insert, confirmation): no entry, and
+      // the result is marked, so the reader knows it cannot see what happened there.
+      const after = await changesSince("lunches", a.seq);
+      expect(after.changes).toEqual([]);
+      expect(after.partially_deleted).toBe(true);
     },
     T,
   );
