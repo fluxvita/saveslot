@@ -451,13 +451,9 @@ export const TOOL_DESCRIPTIONS = {
       { text: ", or it only adds linked tables (then tell them)", needs: "channel_tables" },
       "; your own or dropping a table with records (ask once; that covers its item): once they agree.",
     ],
+    // Whether each change is in effect or waits is the Effect line's "the receipt says which".
     returns: [
-      "each change, in effect or waiting, and the new schema version",
-      {
-        text: "; each change's category and effect, a newer draft superseding an unconfirmed one",
-        later: "P4",
-      },
-      ".",
+      "each change with its category and effect, the new schema version, any unconfirmed draft superseded.",
     ],
     facts: [
       [
