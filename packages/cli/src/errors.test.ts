@@ -350,7 +350,7 @@ describe("an error's text (06 §6.3)", () => {
     expect(describeError(e).exit).toBe(5);
   });
 
-  it("name_pending_deletion: the deletion keeping the name, when it is due, to wait or cancel; 5", () => {
+  it("name_pending_deletion: the deletion keeping the name and when it is due, no command to cancel it yet; 5", () => {
     const e = new ContractCallError(400, {
       code: "invalid_argument",
       reason: "name_pending_deletion",
@@ -360,8 +360,9 @@ describe("an error's text (06 §6.3)", () => {
       expires_at: "2026-11-11T21:05:00.000Z",
     });
     expect(text(e).split("\n")).toContain(
-      "  the name is kept by a slot whose deletion is pending (pi_4KWKRM296X61WJ8V; due 2026-11-11T21:05:00.000Z): use it once the deletion has run, or cancel the deletion (saveslot deletion cancel pi_4KWKRM296X61WJ8V) to have that slot back",
+      "  the name is kept by a slot whose deletion is pending (pi_4KWKRM296X61WJ8V; due 2026-11-11T21:05:00.000Z): it is free once the deletion has run",
     );
+    expect(text(e)).not.toContain("deletion cancel");
     expect(describeError(e).exit).toBe(5);
   });
 

@@ -290,11 +290,12 @@ export function describeError(
       lines.push(t`  ${blockedBy(t`the target`, deletions, e.body["expires_at"])}`);
     }
     // A name a frozen slot keeps (03-deletion «Deleting a whole slot», "Its name stays taken";
-    // 06 §5.3): which deletion keeps it, when it is due, and the two ways on.
+    // 06 §5.3): which deletion keeps it and when it is due. How to cancel it comes with
+    // `saveslot deletion cancel` for a whole slot, not in this version.
     if (reason === "name_pending_deletion" && typeof e.body["deletion"] === "string") {
       const d = e.body["deletion"];
       lines.push(
-        t`  the name is kept by a slot whose deletion is pending (${idOf(d)}; due ${time(String(e.body["expires_at"] ?? ""))}): use it once the deletion has run, or cancel the deletion (saveslot deletion cancel ${idOf(d)}) to have that slot back`,
+        t`  the name is kept by a slot whose deletion is pending (${idOf(d)}; due ${time(String(e.body["expires_at"] ?? ""))}): it is free once the deletion has run`,
       );
     }
     // The candidates to name with --candidate.
