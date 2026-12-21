@@ -4441,7 +4441,6 @@ const NARROW: ReadonlyMap<string, () => Part[]> = new Map([
   ["tables", () => t`fewer tables (tables)`],
   ["slot", () => t`one slot at a time (slot)`],
   ["type", () => t`one type of item at a time (type)`],
-  ["level", () => t`slot_describe for the tables you need, instead of the whole document`],
   ["sql", () => t`select fewer or shorter columns, or aggregate (sql)`],
   ["sources", () => t`preview fewer sources at a time (sources)`],
   ["block_type", () => t`one kind of block at a time (block_type)`],
