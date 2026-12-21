@@ -10,6 +10,11 @@ export function normalizeLocale(input?: string | null): ViewerLocale {
   return "en";
 }
 
+/** The date range presets' labels of `locale`, English's for one the components do not have. */
+export function presetLabels(locale: ViewerLocale): Record<DateRangePreset, string> {
+  return PRESET_LABELS[locale] ?? PRESET_LABELS.en;
+}
+
 export const PRESET_LABELS: Record<ViewerLocale, Record<DateRangePreset, string>> = {
   "zh-CN": {
     today: "今天",
@@ -64,6 +69,10 @@ export interface UiStrings {
   skippedTimeout: string;
   blockUnavailable: string;
   unknownBlock: (type: string) => string;
+  /** Something a newer version saved that this one cannot draw (12-artifacts/01-spec-format §7). */
+  updateRequired: string;
+  /** A query state or a cell encoding a newer version returns (same section). */
+  valueNeedsUpdate: string;
   scalarMultiRowReason: string;
   insightDefault: string;
   agentInsight: string;
@@ -105,6 +114,38 @@ export interface UiStrings {
     possiblyAffected: (n: number) => string;
     partiallyDeleted: string;
   };
+  cancel: string;
+  save: string;
+  saving: string;
+  dataAsOf: (time: string) => string;
+  unchangedBadge: string;
+  refreshNow: string;
+  paramsAria: string;
+  customRange: string;
+  applyRange: string;
+  rangeInvalidOrder: string;
+  rangeTooLong: (maxDays: number) => string;
+  layoutHint: string;
+  specTitleLabel: string;
+  specDescLabel: string;
+  blocksOrderHeading: string;
+  blockWidthLabel: string;
+  blockTitleLabel: string;
+  blockNoteLabel: string;
+  blockHide: string;
+  blockShow: string;
+  blockHiddenTag: string;
+  moveUp: string;
+  moveDown: string;
+  widthLabels: Record<"full" | "two_thirds" | "half" | "third", string>;
+  changeNoteLabel: string;
+  changeNotePlaceholder: string;
+  noLayoutChanges: string;
+  reloadLatest: string;
+  /** Too many changes for one save (more than 50 patch operations): save some, then the rest. */
+  tooManyLayoutChanges: string;
+  /** The editor is read-only: the components and the service are not the same minor version. */
+  layoutReadOnly: (uiVersion: string, serviceVersion: string) => string;
 }
 
 const STRINGS: Record<ViewerLocale, UiStrings> = {
@@ -118,6 +159,8 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     skippedTimeout: "查询超时已跳过",
     blockUnavailable: "该区块暂不可用",
     unknownBlock: (type) => `这个区块需要更新（未知类型：${type}）`,
+    updateRequired: "需要更新",
+    valueNeedsUpdate: "这个值需要更新才能显示",
     scalarMultiRowReason: "标量查询返回了多行",
     insightDefault: "解读",
     agentInsight: "Agent 解读",
@@ -164,6 +207,42 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
       possiblyAffected: (n) => `${n} 可能受影响`,
       partiallyDeleted: "部分已删除",
     },
+    cancel: "取消",
+    save: "保存布局",
+    saving: "保存中…",
+    dataAsOf: (time) => `数据截至 ${time}`,
+    unchangedBadge: "已是最新",
+    refreshNow: "立即刷新",
+    paramsAria: "页面筛选参数",
+    customRange: "自定义日期",
+    applyRange: "应用",
+    rangeInvalidOrder: "开始日期不能晚于结束日期",
+    rangeTooLong: (maxDays) => `日期跨度不能超过 ${maxDays} 天`,
+    layoutHint: "这里只调整标题、顺序、卡片宽度与显隐；查询与参数由你的 Agent 负责修改。",
+    specTitleLabel: "页面标题",
+    specDescLabel: "页面说明（可选）",
+    blocksOrderHeading: "区块顺序与展示",
+    blockWidthLabel: "宽度",
+    blockTitleLabel: "区块标题",
+    blockNoteLabel: "底部备注",
+    blockHide: "隐藏",
+    blockShow: "显示",
+    blockHiddenTag: "已隐藏",
+    moveUp: "上移",
+    moveDown: "下移",
+    widthLabels: {
+      full: "整行 (12/12)",
+      two_thirds: "三分之二 (8/12)",
+      half: "半宽 (6/12)",
+      third: "三分之一 (4/12)",
+    },
+    changeNoteLabel: "修改说明（可选）",
+    changeNotePlaceholder: "例如：调整指标卡片顺序",
+    noLayoutChanges: "当前没有改动",
+    reloadLatest: "加载最新版",
+    tooManyLayoutChanges: "改动太多，一次保存不下。请撤回一部分改动，先保存其余的，再接着改。",
+    layoutReadOnly: (ui, service) =>
+      `这个页面（${ui}）与服务（${service}）的版本不同，版式只能查看、不能编辑。升级到同一版本后再编辑。`,
   },
   en: {
     loading: "Loading…",
@@ -175,6 +254,8 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
     skippedTimeout: "Skipped (timed out)",
     blockUnavailable: "Block unavailable",
     unknownBlock: (type) => `Update required (unknown block: ${type})`,
+    updateRequired: "Update required",
+    valueNeedsUpdate: "This value needs an update to be shown",
     scalarMultiRowReason: "Scalar query returned multiple rows",
     insightDefault: "Insight",
     agentInsight: "Agent insight",
@@ -220,11 +301,50 @@ const STRINGS: Record<ViewerLocale, UiStrings> = {
       possiblyAffected: (n) => `${n} possibly affected`,
       partiallyDeleted: "partly deleted",
     },
+    cancel: "Cancel",
+    save: "Save layout",
+    saving: "Saving…",
+    dataAsOf: (time) => `Data as of ${time}`,
+    unchangedBadge: "Up to date",
+    refreshNow: "Refresh",
+    paramsAria: "Artifact parameters",
+    customRange: "Custom range",
+    applyRange: "Apply",
+    rangeInvalidOrder: "Start date must be on or before end date",
+    rangeTooLong: (maxDays) => `Range cannot exceed ${maxDays} days`,
+    layoutHint:
+      "Only display settings (titles, block order, widths, visibility) can be changed here. Queries and parameters are edited by your agent.",
+    specTitleLabel: "Page title",
+    specDescLabel: "Description (optional)",
+    blocksOrderHeading: "Blocks & layout",
+    blockWidthLabel: "Width",
+    blockTitleLabel: "Block title",
+    blockNoteLabel: "Note",
+    blockHide: "Hide",
+    blockShow: "Show",
+    blockHiddenTag: "Hidden",
+    moveUp: "Up",
+    moveDown: "Down",
+    widthLabels: {
+      full: "Full (12/12)",
+      two_thirds: "Two-thirds (8/12)",
+      half: "Half (6/12)",
+      third: "Third (4/12)",
+    },
+    changeNoteLabel: "Revision note (optional)",
+    changeNotePlaceholder: "e.g. Reordered KPI cards",
+    noLayoutChanges: "No changes to save",
+    reloadLatest: "Reload latest",
+    tooManyLayoutChanges:
+      "Too many changes to save at once. Undo some of them, save the rest, then make the others.",
+    layoutReadOnly: (ui, service) =>
+      `This page (${ui}) and the service (${service}) are different versions, so the layout can be viewed but not edited. Upgrade them to the same version to edit it.`,
   },
 };
 
+/** The texts of `locale`; one the components do not have (a host's mistake) gives English's. */
 export function getStrings(locale: ViewerLocale): UiStrings {
-  return STRINGS[locale];
+  return STRINGS[locale] ?? STRINGS.en;
 }
 
 export function trimDecimal(n: number, digits = 1): string {
@@ -401,7 +521,7 @@ export function formatValue(
   col?: ArtifactColumn,
   opts?: { compact?: boolean; locale?: ViewerLocale; includeYear?: boolean; timeZone?: string },
 ): string {
-  const loc = opts?.locale ?? "en";
+  const loc = normalizeLocale(opts?.locale);
   const s = STRINGS[loc];
   if (val === null || val === undefined) return s.noRecords;
   if (typeof val === "boolean") return val ? s.yes : s.no;
@@ -468,8 +588,9 @@ export function formatValue(
 export function formatValueParts(
   val: string | number | boolean | null | undefined,
   col?: ArtifactColumn,
-  locale: ViewerLocale = "en",
+  given: ViewerLocale = "en",
 ): { main: string; unit?: string } {
+  const locale = normalizeLocale(given);
   const s = STRINGS[locale];
   if (val === null || val === undefined) return { main: s.noRecords };
   const unit = col?.unit;

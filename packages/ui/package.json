@@ -1,6 +1,6 @@
 {
   "name": "@fluxvita/saveslot-ui",
-  "version": "0.0.0",
+  "version": "0.5.0",
   "private": true,
   "description": "The Artifact components shared by the web viewer and a deployer's console: they take contract data and emit events, and fetch nothing (docs/zh-CN/process/decisions/web-parts-for-host-consoles.md).",
   "license": "Apache-2.0",
@@ -18,6 +18,18 @@
       "source": "./src/blocks/chart-theme.ts",
       "types": "./dist/types/blocks/chart-theme.d.ts"
     },
+    "./icons": {
+      "source": "./src/icons.tsx",
+      "types": "./dist/types/icons.d.ts"
+    },
+    "./layout-patch": {
+      "source": "./src/layout-patch.ts",
+      "types": "./dist/types/layout-patch.d.ts"
+    },
+    "./version": {
+      "source": "./src/version.ts",
+      "types": "./dist/types/version.d.ts"
+    },
     "./styles.css": "./src/styles.css"
   },
   "engines": {
@@ -33,6 +45,10 @@
   "devDependencies": {
     "@fluxvita/saveslot-artifact": "workspace:*",
     "@types/react": "19.3.3",
-    "react": "19.3.1"
+    "@types/react-dom": "19.3.0",
+    "playwright": "1.66.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "vite": "8.3.8"
   }
 }

@@ -38,6 +38,7 @@ export interface WebSession {
   readonly csrf?: string;
   readonly features: readonly string[];
   readonly help_url?: string;
+  readonly version: string;
 }
 
 /** The web session's cookie on the viewer origin (02-sessions §2.2). */
@@ -61,6 +62,8 @@ export interface ServerWebApi {
   readonly operations?: ReadonlySet<Operation>;
   /** `SAVESLOT_WEB_HELP_URL`, when given. */
   readonly helpUrl?: string;
+  /** This saveslot's version, as `/ready` gives it: the page's layout editor reads it. */
+  readonly version: string;
 }
 
 /** The session cookie's value, and whether the request sent more than one of the name. */
@@ -123,7 +126,7 @@ export function csrfGood(
 
 /** The session as the page is given it (02-sessions §5 `WebSession`). */
 export function webSessionOut(
-  web: Pick<ServerWebApi, "csrf" | "helpUrl">,
+  web: Pick<ServerWebApi, "csrf" | "helpUrl" | "version">,
   token: string,
   s: WebSessionRow,
 ): WebSession {
@@ -134,6 +137,7 @@ export function webSessionOut(
     csrf: csrfOf(web.csrf, token),
     features: [],
     ...(web.helpUrl !== undefined ? { help_url: web.helpUrl } : {}),
+    version: web.version,
   };
 }
 
@@ -245,6 +249,8 @@ export interface LocalWebApi {
   readonly operations?: ReadonlySet<Operation>;
   /** `SAVESLOT_WEB_HELP_URL`, when given. */
   readonly helpUrl?: string;
+  /** This saveslot's version, as `/ready` gives it: the page's layout editor reads it. */
+  readonly version: string;
 }
 
 /** The request header of local mode's short-lived token (03-local-access §2 step 3). */
@@ -258,7 +264,7 @@ export function fromLocalViewer(req: IncomingMessage, web: Pick<LocalWebApi, "or
 
 /** The session as the page is given it locally: no CSRF token. */
 export function localWebSessionOut(
-  web: Pick<LocalWebApi, "helpUrl">,
+  web: Pick<LocalWebApi, "helpUrl" | "version">,
   s: WebSessionRow,
 ): WebSession {
   return {
@@ -267,6 +273,7 @@ export function localWebSessionOut(
     expires_at: s.expiresAt,
     features: [],
     ...(web.helpUrl !== undefined ? { help_url: web.helpUrl } : {}),
+    version: web.version,
   };
 }
 

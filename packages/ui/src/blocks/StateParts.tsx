@@ -97,6 +97,15 @@ export function StateBox({
       </div>
     );
   }
+  // A state a newer version returns (12-artifacts/01-spec-format §7).
+  if (status === "unknown") {
+    return (
+      <div className="ss-empty-compact">
+        <span className="ss-lamp unk" />
+        <span>{s.valueNeedsUpdate}</span>
+      </div>
+    );
+  }
   if (status === "skipped") {
     return (
       <div className="ss-empty-compact">

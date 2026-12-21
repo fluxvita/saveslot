@@ -837,6 +837,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         },
         // When, and how it ended; never the code (03 §2).
         redeemed: (result) => say("web_code_redeemed", { result }),
+        version: o.version,
       },
     };
   };
