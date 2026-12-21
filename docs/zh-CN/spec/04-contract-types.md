@@ -1716,7 +1716,7 @@ interface WriteResult extends CommonResult {
   status: "saved" | "pending" | "job" /* @later */;
   /** 回执里的表名、字段名按请求的 sv 那一版给，与这个 sv 一致（同 03-data-model/07 写入解析名字的规则）；
    *  值照写入那一刻生效的版本给（落账的样子：quantity 自带单位，小数自带位数），换算与舍入由首次回执的 unit_converted、rounded 写明。
-   *  重放（replayed）时同样如此，不换算成重放时的当前版本：两次都给出的部分与首次回执逐字节相同。 */
+   *  重放（replayed）时同样如此，不换算成重放时的当前版本：两次都给出的部分与首次回执逐字节相同，link 除外。 */
   sv: Sv;
   /** 这次写入的写入号。请求里全部 op 都是按来源键的 unchanged / skipped 时不产生事件，不给。 */
   seq?: Seq;
@@ -1741,9 +1741,13 @@ interface WriteResult extends CommonResult {
    *    deleted_content（这次写入自己的内容已被删除的部分）；unrecorded_ops（没进事件的按来源键 op：unchanged、skipped）；
    *    existing_keys（existing_keys 与 similar_keys：由写入那一刻的状态算出，不进事件）。
    *  回执超出外化面的结果预算：写入已生效，不报错，截短并列明——field_results、derived_values、affected_reads、lists（各列表的后几条，含 premise_affected.rows）。
+   *  link 从不截。
    *  调用方需要时自己读（history / query）。 */
   omitted?: Array<"affected_reads" | "derived_values" | "before_values" | "skipped_spans" | "deleted_content"
                   | "unrecorded_ops" | "existing_keys" | "field_results" | "lists">;
+  /** 查看界面上这次写入所涉对象的页面（13-web-viewer/01-origins §2；地址见 13-web-viewer/05-browsing §8）：只涉及一行或一个实体时链到这条记录；否则只涉及一张表时链到表；否则链到 slot。
+   *  只由配置与 ID 拼成，从不取名称或任何存储的文本。本机模式下只是页面地址本身（/slots/…），MCP 与 CLI 写成 `saveslot open <地址>`。没有配置地址时、什么都没落账（没有 seq）时、带 original_deleted 时不给。重放按重放时的配置拼。 */
+  link?: string;
   original_deleted?: { deletion: ItemId };   // 重放命中的原写入已被删除（它的请求键已列入待删除）：没有重新写入，不回显内容——ops 为空，omitted 带 deleted_content，只给原操作号与 sv；几项删除都列了它时取确认最早的那一项。所在 slot 被整个删除、在宽限期内的不走这里：报 `unknown_table`（04-contract 第 5.4 节）
   job?: JobId;                   // @later
 }
@@ -2079,11 +2083,13 @@ interface SchemaDraftResult extends CommonResult {
   migration?: MigrationStatus;               // @later：第一版要在写入过的表上重建物理表的草稿不会 applied（这些改动 auto 为 false）；确认之后的迁移状态见 ResolveReceipt.schema 与事项详情
   item?: { id: ItemId; item_ver: ItemVer; user_session_only?: ["confirm"]; confirm_url?: string };  // outcome: pending。本回执已给出事项的全部内容，算读到。user_session_only 与 confirm_url 同事项详情（slot 策略把拿掉或改掉东西的结构改动留给用户会话、这份草稿属于这一类时，contract 第 6 节）
   superseded_draft?: DraftId;                // 被这次提交取代的旧草稿
+  /** 查看界面上这个 slot 的页面（13-web-viewer/05-browsing §8，/slots/{slot_id}），规则同 WriteResult.link。 */
+  link?: string;
   /** 这份草稿删表、删字段、改名时，当前修订里的查询引用了这些表或字段的 Artifact（由服务层计算，12-artifacts/04-lifecycle §5）。 */
   affected_artifacts?: Array<{ id: ArtifactId; title: UntrustedText }>;
   replayed?: true;
   /** 回执超出外化面的结果预算：草稿已提交，不报错，截短并列明——changes（逐项改动的后几条）；document（截掉了文档全文，文本提示用 catalog 的 schema 档带 draft 重读）。
-   *  草稿 ID、目标 sv、新 sv、生成的事项 ID 不截。 */
+   *  草稿 ID、目标 sv、新 sv、生成的事项 ID 与 link 不截。 */
   omitted?: Array<"changes" | "document">;
 }
 

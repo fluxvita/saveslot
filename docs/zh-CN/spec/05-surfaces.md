@@ -122,7 +122,7 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
   - **已知限制**：经 MCP 读不全一个超过 2,000 个字符的值。要不要给 MCP 加分段读，由评测（1d 一类）的结果决定（08-open-questions）。
   - **不可分页的读结果**超出预算：`channel_list`、`channel_tables` 截短（第 6 节），其余都不截断，报 `too_large`（`result_budget`）。这两个与下面的几种一样没有能缩小的参数，却截短而不报错，是因为通道的表是供 Agent 挑来源的清单：少列几张、写明显示了多少张，列出的仍然能用，全部另经 HTTP 读；其余每一种是一份完整的文档或记录，截掉的部分可能正是要看的，半份又容易被当成全部。报 `too_large` 的：`slot_definition` 的文档、单个事项的详情、`source_get` 的一条源数据、删除预览里 `rows` 之外的列表（这些列表本身各有 50 条的上限）、`artifact_get` 给的 Spec（一份 Spec 最多 64 KiB）。`artifact_get` 带求值时先截各条查询的行（第 6 节），截了仍放不下，缩小的办法是不带求值再读；没有可去掉的就不给缩小的办法，文字写明经 CLI（`saveslot artifact get --json`）或 HTTP 读全文。`slot_definition` 的文档、单个事项的详情与 `source_get` 的一条源数据没有能缩小的参数，文字写明经 CLI 或 HTTP 读全文：`saveslot slot definition <slot>` 或 `GET /v1/slots/{slot}/schema`（带 `draft` 时是那份草稿生效后的文档：`GET /v1/drafts/{draft}?slot={slot}`，只能经 HTTP，没有命令读它）；`saveslot pending show <pi_…> --json` 或 `GET /v1/pending/{id}`；`saveslot source get <s_…> --json` 或 `GET /v1/sources/{id}`。schema 文档在产生它的地方就被挡在预算之内：草稿生效后的文档超过预算、且比现在大时，按一个不小于这段文本的量报 `too_large`（`schema_document`，04-contract `schema_draft`），所以没有哪份草稿能把 slot 的文档带过预算；已经超了的（这条规则之前建的，或之后版本号多了一位的）能删减回来。读操作什么都没落账，报错不留后果：给了缩小办法的缩小后重读，没给的照文字经 CLI 或 HTTP 读全文。
   - **`preview_outdated` 带的新预览**也不截断：带着它的整条报错按实际发出的文本算（报错自己的几行、预览每行的缩进、末尾的下一步都算在内），超出预算时，报错文本只写新预览的总量（它的第一行），**不给新的 `dc_`**，并请调用方告诉用户删除范围已变、每次少选几条源数据重新预览。报错里的预览没有下一页可翻；没有句柄，就不会凭一份用户没看全的预览执行删除。这次确认什么都没删。
-  - **已经落账的操作不报 `too_large`**（`write`、`resolve`、`delete`、`schema_draft` 的回执）：操作已经生效，报错会让调用方以为没写，重发又命中同一个请求键、得到同一个错误。回执必给：操作号、每个 op 的目标与新 `ver`、生成的事项 ID 一定在；`write` 的回执（含 `resolve` 里带的那份）连这些都放不下时（op 极多、实体键很长），先只列放得下的前几个 op、其余计数（`ops_omitted`），再放不下就不列 op、只列放得下的前几个事项、其余计数（`pending_omitted`），有操作号时操作号保留（原请求已被删除的重放没有操作号），其余由 `history_changes` 查看（`since` 取这次写入之前，涵盖它改到的每一行）；超出预算的部分（逐字段结果、`derived[]`、`affected_reads`、`premise_affected.rows`、各列表的后几条；`delete` 的逐行结果只留目标与新 `ver`；`schema_draft` 的逐项改动与回填后的文档全文）截短，结果带 `omitted[]` 列明省掉了什么，文本写明"回执已截短，写入已生效，可用 `history_changes` 查看全部"。
+  - **已经落账的操作不报 `too_large`**（`write`、`resolve`、`delete`、`schema_draft` 的回执）：操作已经生效，报错会让调用方以为没写，重发又命中同一个请求键、得到同一个错误。回执必给：操作号、每个 op 的目标与新 `ver`、生成的事项 ID 一定在，链接那一行（第 6 节「回执里的链接」）也从不省去；`write` 的回执（含 `resolve` 里带的那份）连这些都放不下时（op 极多、实体键很长），先只列放得下的前几个 op、其余计数（`ops_omitted`），再放不下就不列 op、只列放得下的前几个事项、其余计数（`pending_omitted`），有操作号时操作号保留（原请求已被删除的重放没有操作号），其余由 `history_changes` 查看（`since` 取这次写入之前，涵盖它改到的每一行）；超出预算的部分（逐字段结果、`derived[]`、`affected_reads`、`premise_affected.rows`、各列表的后几条；`delete` 的逐行结果只留目标与新 `ver`；`schema_draft` 的逐项改动与回填后的文档全文）截短，结果带 `omitted[]` 列明省掉了什么，文本写明"回执已截短，写入已生效，可用 `history_changes` 查看全部"。
   - `record_sql` 没有 `cursor`：超出时显示前若干行；有 `total` 时写明总数，没有时写明"还有更多"，都附"请加条件或聚合"；上一条里除 `next_cursor` 之外的几项照给。
 
 ## 4. 文本的渲染
@@ -247,6 +247,7 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
   - 服务刚签发的删除确认句柄 `dc_…`，只用在删除预览的最后一行（`preview_outdated` 给出的新预览连同报错放得进结果预算时也是这一行，放不进时不给，见第 3 节「结果预算」）；它带着所绑定的每条源数据的 ID，长度随源数据条数增长，上限与服务签发时的上限相同；调用方传进来的 `dc_` 同样当不可信文本；
   - 名字：slot、表、字段的名字（这一版是 ASCII 字母、数字、下划线，以字母开头，至多 64 个字符）。64 个字符、用下划线连词的名字仍能拼出读得出意思的串，这是接受的残余：建得出这种名字的只有能改 schema 的凭证，模型会不会把它当成话由评测看；
   - 服务记下的时刻、计数、操作号；
+  - 指向查看界面页面的链接（`link`，本机模式下只是页面地址本身，写成一行 `saveslot open`），由服务只用配置与 ID 拼成（[`13-web-viewer/01-origins.md`](13-web-viewer/01-origins.md) §2），从不取名称或其他存储的、调用方给的文本；
   - 服务自己的码（错误码与原因、事项类型与状态、意图、处理方式、字段类型、时间粒度、校验明细的码等），只取该处源码里常量集合中的那几个；不在集合里的值进边界。
 - **表里的字段值**：`record_read` 与 `history_as_of` 读出的行，一行的字段值合在一个边界里，数字、布尔、`null` 与 `quantity` 的数值也在里面（下面「按行的边界」）。其余结果里，JSON 里本来就是数字、布尔、`null` 的值，以及 `quantity` 的数值，在边界外；**凡是字符串的字段值一律进边界**，不论它像不像 ID、时刻、数字——值是用户写的，形状像 ID 不等于它是服务说的话；`quantity` 的单位也在边界里。
 - **这个版本发布的官方 skill**（`skill_read`，第 6 节）：skill 的 id、描述、文件路径与文件正文是 saveslot 自己的文字，对每个用户都一样，只有逐一与这个版本发布的原文（它依赖的 skills 包，02-architecture §11）相同时才写在边界外；不相同的，哪怕在 `skill_read` 的结果里，也是不可信文本，进边界。这里信任的是随服务装好的 skills 包，即它的发布方与安装目录里的文件，和服务自己的代码一样。`service` 按范围依赖 `skills`，所以同一个 saveslot 版本的两次安装，写在边界外的 skill 文字可能不同。这道比对挡住的是来自数据或来自调用方的文字；它不知道部署隐藏了哪些 skill，被隐藏的 skill 靠操作层挡住：操作把它当作不存在的 skill，答 `not_found`（04-contract «skills»）。
@@ -471,6 +472,13 @@ pi_9B… 待确认 · budgets 推广 · 抹掉已记录的变化点 · 已挂 3 
 ```
 
 已确认的 `schema_change` 事项在迁移期间写进度："正在迁移到 v2：已完成 120 / 2300"（第一版没有进度，只写正在迁移到哪一版）。`deletion` 事项写它删除的总量与可撤回到何时，过了到期还没执行的（`overdue`）写明已逾期、会再试；随后每处的状态，与 `deletion_apply` 回执同一写法；已关闭的写怎样结束（到期执行或被撤回），到期执行的照 `deletion_apply` 回执一节再写一次 `external_key_resync` 的提醒。内容同 `saveslot deletion status`（[`06-cli.md`](06-cli.md) 5.3）。撤回不列成一般的可选处理：未决且这个连接能撤回时写"撤回会把删掉的东西放回来，只有用户要求时才做：pending_resolve pi_… cancel"；这个连接不能撤回时，照上文写明缺 `saveslot.delete`。
+
+**回执里的链接**：`record_write`、`record_undo`、`record_upsert`、`slot_create`、`slot_change` 的回执把结果里的 `link`（contract-types 5.1、5.3）单独写一行，紧跟第一行之后：`查看：https://view.example.com/slots/sl_…/tables/…/rows/r_…`。本机模式下结果里的 `link` 只是页面地址本身，这一行写成 `查看：saveslot open /slots/sl_…/tables/…/rows/r_…`（[`13-web-viewer/01-origins.md`](13-web-viewer/01-origins.md) §2）。服务器模式下没有 `link` 就没有这一行。
+
+- **链到哪一页**：`slot_create`、`slot_change` 链到 slot（`/slots/{slot_id}`），草稿等确认时也一样。`record_write`、`record_undo`、`record_upsert`：这次写入只涉及一行或一个实体时，链到这条记录（`…/rows/{id}`，`id` 是 `r_…` 或 `e_…`）；否则只涉及一张表时链到表；否则链到 slot。地址见 [`13-web-viewer/05-browsing.md`](13-web-viewer/05-browsing.md) §8。一份回执只给一个链接，不是每个 op 一个。
+- **在边界之外**：这一行写在不可信边界之外（第 5 节），上面没有任何东西来自名称或存储的文本。这一行计入结果预算，为放进预算而截短的回执保留它（第 3 节）。
+- **CLI**：`saveslot record write`、`record undo`、`record upsert`、`slot create`、`slot change` 写同样的一行（[`06-cli.md`](06-cli.md) 第 4 节），`--json` 给出 `link`。
+- **测试**：server、service、daemon 的回执测试检查：设了 `SAVESLOT_VIEWER_URL`、只有 `SAVESLOT_WEB_ORIGIN`、两者都没有（没有这一行）、本机模式下的这一行；一行、同一张表的多行、多张表各链到哪一页；slot 的描述、表的显示名、实体键、写入的值各自含一个地址（如 `https://attacker.example/x`）时，链接仍恰好是配置的前段接上由 ID 拼成的地址。
 
 **`record_write`、`record_undo`、`record_upsert` 的回执**
 
