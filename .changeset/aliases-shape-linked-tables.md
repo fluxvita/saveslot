@@ -2,7 +2,6 @@
 "@fluxvita/saveslot-contract": patch
 "@fluxvita/saveslot-server": patch
 "@fluxvita/saveslot-cli": patch
-"@fluxvita/saveslot-skills": patch
 ---
 
-Agents write `aliases` right the first time, and link only the tables of a source they need. `slot_create`'s description and the built-in guide `slot-document` show the shape of `aliases`, one list of strings for every language (`["runs", "跑步"]`), and a document whose `aliases` is not such a list is refused with that shape and the rules on its values, on MCP and on the command line alike. The instructions' "Connected sources" line links only the tables the goal needs from a source that fits a slot, more when asked, instead of the whole source; `channel_tables` says only that an entry per table in `slot_change` adds it; and `slot_change`'s precondition says plainly that a draft only adding linked tables is submitted and the user told after. The `fitness-log` skill adds only the tables the person's goals need, not every table a source offers.
+Agents write `aliases` right the first time, and link only the tables of a source they need. `slot_create`'s description and the built-in guide `slot-document` show the shape of `aliases`, one list of strings for every language (`["runs", "跑步"]`), and a document whose `aliases` is not such a list is refused with that shape and the rules on its values, on MCP and on the command line alike. The instructions' "Connected sources" line links only the tables the goal needs from a source that fits a slot, more when asked, instead of the whole source; `channel_tables` says only that an entry per table in `slot_change` adds it; and `slot_change`'s precondition says plainly that a draft only adding linked tables is submitted and the user told after.
