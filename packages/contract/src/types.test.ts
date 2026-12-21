@@ -15,6 +15,8 @@ import type {
   PendingDetailResult,
   QueryResult,
   ResolveResult,
+  SlotsCancelDeletionResult,
+  SlotsDeletionStatusResult,
   SqlParams,
   SqlResult,
   TimelineResult,
@@ -279,6 +281,31 @@ const issued = {
   token: "slt_…",
 } satisfies ConnectionsIssueResult;
 
+// 04-contract-types §8.8, the `slots.cancel_deletion` result example.
+const slotDeletionCancelled = {
+  deletion: "pi_8VQ3…",
+  seq: 1290,
+  slot: { slot_id: "sl_4KTZ8M2Q9VHB3XCD", name: "ledger" },
+  items_restored: [{ item: "pi_7Q2W…", type: "conflict" }],
+  items_restored_total: 1,
+  cancelled_at: "2026-12-02T08:00:00+08:00",
+} satisfies SlotsCancelDeletionResult;
+
+// 04-contract-types §8.9, the `slots.deletion_status` result example.
+const slotDeletionStatus = {
+  kind: "slot",
+  deletion: "pi_8VQ3…",
+  slot_id: "sl_4KTZ8M2Q9VHB3XCD",
+  state: "executed",
+  confirmed_at: "2026-12-01T10:00:00+08:00",
+  expires_at: "2026-12-08T10:00:00+08:00",
+  executed_at: "2026-12-08T10:00:04+08:00",
+  states: [
+    { place: "store", state: "physically_deleted", since: "2026-12-08T10:00:04+08:00" },
+    { place: "backups", state: "retained", since: "2026-12-01T10:00:00+08:00", managed: false },
+  ],
+} satisfies SlotsDeletionStatusResult;
+
 // The spec has no JSON error example; this one is built from the §9 table (`unknown_field`:
 // `name`, `nearest`) and the HTTP body of 05-surfaces §13.
 const errorBody = {
@@ -344,6 +371,8 @@ describe("contract types", () => {
       resolveWithWrite,
     ],
     ['"token": "slt_…"', issued],
+    ['"seq": 1290, "slot": { "slot_id": "sl_4KTZ8M2Q9VHB3XCD"', slotDeletionCancelled],
+    ['"kind": "slot", "deletion": "pi_8VQ3…"', slotDeletionStatus],
   ])("the example holding %s is the spec's, as written there", (text, example) => {
     expect(example).toEqual(specExample(text));
   });

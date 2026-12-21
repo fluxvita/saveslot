@@ -6,7 +6,8 @@
 // and `history` (§4.1–§4.5), `pending` (§4.8), `resolve` (§5.2) with the `write` result shapes
 // it reuses (§5.1), `schema_draft` (§5.3), warnings and notices (§7), `connections.*`,
 // `reads.list`, `log.verify`, `log.reconcile` and `log.end` (§8.1, §8.3, §8.4, §8.5), `policy.get` and `policy.set` (§8.2), `sources`
-// (§4.6), `deletion_preview` (§4.7) and `delete` (§5.4), and errors (§9). Not yet covered: `write`
+// (§4.6), `deletion_preview` (§4.7) and `delete` (§5.4), `slots.cancel_deletion`,
+// `slots.deletion_status` and `slots.list_deletions` (§8.8 to §8.10), and errors (§9). Not yet covered: `write`
 // parameters, jobs, export / import.
 //
 // Members the spec marks `@later` (not in this version, §0.2) are omitted. Types whose value set
