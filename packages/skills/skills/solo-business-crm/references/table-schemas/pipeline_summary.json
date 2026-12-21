@@ -1,0 +1,18 @@
+{
+  "name": "pipeline_summary",
+  "kind": "derived",
+  "description": "Active deal pipeline by stage and currency, separating one-time project totals from monthly retainer MRR and ball-in-court counts. Excludes won, lost, and paused deals; hourly/other and unvalued deals are counted in active_deals only.",
+  "rule": {
+    "sql": "SELECT stage, currency, count(*) AS active_deals, sum(value) FILTER (WHERE billing_type = 'one_time' OR billing_type IS NULL) AS one_time_value, sum(value) FILTER (WHERE billing_type = 'monthly_retainer') AS monthly_retainer_mrr, count(*) FILTER (WHERE waiting_on = 'me') AS waiting_on_me, count(*) FILTER (WHERE waiting_on = 'them') AS waiting_on_them FROM deals WHERE stage <> 'won' AND stage <> 'lost' AND stage <> 'paused' GROUP BY stage, currency",
+    "time_dependency": "none"
+  },
+  "fields": [
+    { "name": "stage", "description": "Deal stage" },
+    { "name": "currency", "description": "Currency" },
+    { "name": "active_deals", "description": "Active deals" },
+    { "name": "one_time_value", "description": "One-time project total" },
+    { "name": "monthly_retainer_mrr", "description": "Monthly retainer MRR" },
+    { "name": "waiting_on_me", "description": "Deals waiting on me" },
+    { "name": "waiting_on_them", "description": "Deals waiting on client" }
+  ]
+}

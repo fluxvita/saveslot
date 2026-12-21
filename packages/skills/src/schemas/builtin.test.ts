@@ -1,7 +1,14 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { compileNewSlot } from "@fluxvita/saveslot-kernel";
 import { describe, expect, it } from "vitest";
+import { SKILLS_DIR } from "../skills-folder.ts";
 import { type TemplateDef, text } from "./define.ts";
 import { BUILTIN_TEMPLATES, builtinTables, type Problem, problemsOf, tablesOf } from "./index.ts";
+
+const UPGRADED_SKILL_IDS = BUILTIN_TEMPLATES.map((t) => t.id).filter(
+  (id) => id !== "fitness-log" && id !== "baby-care",
+);
 
 const say = (p: Problem) => `${p.template} · ${p.table}${p.field ? ` · ${p.field}` : ""}: ${p.fix}`;
 
@@ -48,11 +55,49 @@ describe("the built-in templates' tables", () => {
     expect(refused).toEqual([]);
   });
 
-  it("declares a time type for every table: 25 event, 1 state, the rest timeless", () => {
+  it("declares a time type for every table: 26 event, 1 state, the rest timeless", () => {
     const kinds = BUILTIN_TEMPLATES.flatMap((t) => t.tables.map((x) => x.time.type));
-    expect(kinds.filter((k) => k === "event")).toHaveLength(25);
+    expect(kinds.filter((k) => k === "event")).toHaveLength(26);
     expect(kinds.filter((k) => k === "state")).toHaveLength(1);
   });
+
+  it.each(UPGRADED_SKILL_IDS)(
+    "%s built-in tables match references/table-schemas/*.json base tables",
+    (id) => {
+      const schemaDir = join(SKILLS_DIR, id, "references/table-schemas");
+      const refTables = readdirSync(schemaDir)
+        .filter((file) => file.endsWith(".json") && file !== "memory.json")
+        .map(
+          (file) =>
+            JSON.parse(readFileSync(join(schemaDir, file), "utf8")) as Record<string, unknown>,
+        )
+        .filter((table) => table["kind"] === "base")
+        .sort((a, b) => String(a["name"]).localeCompare(String(b["name"])));
+
+      const builtTables = [...(builtinTables(id, "en") ?? [])].sort((a, b) =>
+        a.name.localeCompare(b.name),
+      );
+      const normalizeField = (f: Record<string, unknown>) => ({
+        name: f["name"],
+        type: f["type"],
+        required: f["required"] ?? false,
+        unit: f["unit"] ?? null,
+        scale: f["scale"] ?? null,
+        min: f["min"] ?? null,
+        max: f["max"] ?? null,
+        values: f["values"] ?? null,
+        ref: f["ref"] ?? null,
+      });
+      const normalizeTable = (t: Record<string, unknown>) => ({
+        name: t["name"],
+        time: t["time"],
+        entity_key: t["entity_key"] ?? null,
+        together: t["together"] ?? null,
+        fields: (t["fields"] as Record<string, unknown>[]).map(normalizeField),
+      });
+      expect(builtTables.map(normalizeTable)).toEqual(refTables.map(normalizeTable));
+    },
+  );
 
   it("keeps weight as a number in kg on an event table (Fitness Log)", () => {
     const body = builtinTables("fitness-log", "zh")?.find((t) => t.name === "body");

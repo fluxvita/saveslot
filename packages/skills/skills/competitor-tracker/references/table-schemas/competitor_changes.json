@@ -1,7 +1,7 @@
 {
   "name": "competitor_changes",
   "kind": "base",
-  "description": "Competitor changes. One row per change, on the day you found it; the day it happened may be unknown. The latest is the row with the latest time.",
+  "description": "Competitor changes. One row per product, pricing, positioning, M&A or rumor event on the day found; actual launch date may be blank.",
   "time": {
     "type": "event",
     "field": "found"
@@ -10,7 +10,7 @@
     {
       "name": "found",
       "type": "date",
-      "description": "Found",
+      "description": "Date found",
       "required": true
     },
     {
@@ -24,8 +24,19 @@
     },
     {
       "name": "type",
-      "type": "text",
-      "description": "Type"
+      "type": "enum",
+      "description": "Change category",
+      "values": [
+        "pricing",
+        "feature",
+        "positioning",
+        "packaging",
+        "funding_ma",
+        "leadership",
+        "partnership",
+        "outage_security",
+        "other"
+      ]
     },
     {
       "name": "what_changed",
@@ -36,33 +47,33 @@
     {
       "name": "before",
       "type": "text",
-      "description": "Before"
+      "description": "State or price before change"
     },
     {
       "name": "after",
       "type": "text",
-      "description": "After"
+      "description": "State or price after change"
     },
     {
       "name": "happened",
       "type": "date",
-      "description": "Happened"
+      "description": "Date change took effect (blank if unknown)"
     },
     {
       "name": "evidence",
       "type": "text",
-      "description": "Evidence"
+      "description": "Primary link, screenshot note or buyer call source"
     },
     {
       "name": "importance",
       "type": "enum",
-      "description": "Importance",
+      "description": "Strategic importance",
       "values": ["high", "medium", "low"]
     },
     {
       "name": "verification",
       "type": "enum",
-      "description": "Verification",
+      "description": "Verification status",
       "values": ["unverified", "single_source", "confirmed", "disputed"]
     }
   ]

@@ -1,11 +1,11 @@
 {
   "name": "collaborations",
   "kind": "base",
-  "description": "Collaborations. One row per collaboration. A status change corrects this row. One row per item; correct a row in place.",
+  "description": "Collaborations. One row per campaign collaboration. Status, payment and metrics correct this row in place; a new campaign is a new row.",
   "time": {
     "type": "none"
   },
-  "together": [["fee", "currency"]],
+  "together": [["fee", "product_cost", "shipping_cost", "attributed_revenue", "currency"]],
   "fields": [
     {
       "name": "influencer",
@@ -23,6 +23,12 @@
       "required": true
     },
     {
+      "name": "comp_model",
+      "type": "enum",
+      "description": "Comp model",
+      "values": ["paid", "gifted", "hybrid", "affiliate"]
+    },
+    {
       "name": "status",
       "type": "enum",
       "description": "Status",
@@ -33,7 +39,10 @@
         "agreed",
         "posted",
         "completed",
-        "declined"
+        "declined",
+        "in_production",
+        "paused",
+        "ghosted"
       ]
     },
     {
@@ -44,7 +53,21 @@
     {
       "name": "fee",
       "type": "decimal",
-      "description": "Fee",
+      "description": "Creator fee (confirmed cash fee or settled affiliate payout)",
+      "scale": 4,
+      "min": 0
+    },
+    {
+      "name": "product_cost",
+      "type": "decimal",
+      "description": "Product cost (seeding kit COGS)",
+      "scale": 4,
+      "min": 0
+    },
+    {
+      "name": "shipping_cost",
+      "type": "decimal",
+      "description": "Shipping cost",
       "scale": 4,
       "min": 0
     },
@@ -64,10 +87,15 @@
       "description": "Next follow-up"
     },
     {
+      "name": "usage_rights_until",
+      "type": "date",
+      "description": "Usage rights until"
+    },
+    {
       "name": "payment",
       "type": "enum",
       "description": "Payment",
-      "values": ["unpaid", "deposit", "paid", "refunded"]
+      "values": ["unpaid", "deposit", "paid", "refunded", "not_applicable"]
     },
     {
       "name": "content_link",
@@ -75,9 +103,44 @@
       "description": "Content link"
     },
     {
+      "name": "promo_code",
+      "type": "text",
+      "description": "Promo code"
+    },
+    {
+      "name": "views",
+      "type": "integer",
+      "description": "Verified views (leave blank until read)",
+      "min": 0
+    },
+    {
+      "name": "engagements",
+      "type": "integer",
+      "description": "Engagements",
+      "min": 0
+    },
+    {
+      "name": "clicks",
+      "type": "integer",
+      "description": "Link clicks",
+      "min": 0
+    },
+    {
+      "name": "attributed_revenue",
+      "type": "decimal",
+      "description": "Attributed revenue (unique code or UTM only)",
+      "scale": 4,
+      "min": 0
+    },
+    {
+      "name": "metrics_as_of",
+      "type": "date",
+      "description": "Metrics read on"
+    },
+    {
       "name": "basis",
       "type": "text",
-      "description": "Basis"
+      "description": "Quotes, commission terms, exclusivity, rights scope and source"
     }
   ]
 }

@@ -1,7 +1,7 @@
 {
   "name": "activities_programs",
   "kind": "base",
-  "description": "Activities & Programs. One row per ongoing team, class or camp, with enrollment and fees. One row per item; correct a row in place.",
+  "description": "Activities & Programs. Optional Phase-3 table: one row per ongoing team, class, or camp, with enrollment and seasonal fees.",
   "time": {
     "type": "none"
   },
@@ -15,27 +15,19 @@
     },
     {
       "name": "child",
-      "type": "ref",
-      "description": "Child",
-      "ref": {
-        "table": "children",
-        "target": "row"
-      }
+      "type": "text",
+      "description": "Child (name or All)"
     },
     {
-      "name": "type",
-      "type": "text",
-      "description": "Type"
+      "name": "category",
+      "type": "enum",
+      "description": "Category",
+      "values": ["sports", "music", "arts", "academics", "camp", "aftercare", "club", "other"]
     },
     {
       "name": "organization",
       "type": "text",
       "description": "Organization"
-    },
-    {
-      "name": "coach",
-      "type": "text",
-      "description": "Coach or instructor"
     },
     {
       "name": "usual_location",
@@ -80,20 +72,6 @@
       "type": "enum",
       "description": "Payment status",
       "values": ["unpaid", "partial", "paid", "refunded"]
-    },
-    {
-      "name": "enrollment_deadline",
-      "type": "date",
-      "description": "Enrollment deadline"
-    },
-    {
-      "name": "source_notice",
-      "type": "ref",
-      "description": "Source notice",
-      "ref": {
-        "table": "school_messages",
-        "target": "row"
-      }
     }
   ]
 }

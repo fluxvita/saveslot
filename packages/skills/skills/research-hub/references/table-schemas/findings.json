@@ -1,7 +1,7 @@
 {
   "name": "findings",
   "kind": "base",
-  "description": "Findings. One row per conclusion, with the evidence for and against it. One row per item; correct a row in place.",
+  "description": "Findings. One row per atomic claim or conclusion anchored to a primary source, quote, locator and counter-evidence. Revise status in place; never silently overwrite contradictions.",
   "time": {
     "type": "none"
   },
@@ -22,9 +22,42 @@
       }
     },
     {
+      "name": "primary_source",
+      "type": "ref",
+      "description": "Primary source",
+      "ref": {
+        "table": "sources",
+        "target": "row"
+      }
+    },
+    {
       "name": "type",
+      "type": "enum",
+      "description": "Claim type",
+      "values": ["fact", "inference", "hypothesis"]
+    },
+    {
+      "name": "evidence_type",
+      "type": "enum",
+      "description": "Evidence type",
+      "values": [
+        "empirical",
+        "primary_doc",
+        "expert_opinion",
+        "secondary_citation",
+        "anecdotal",
+        "none"
+      ]
+    },
+    {
+      "name": "quote",
       "type": "text",
-      "description": "Type"
+      "description": "Verbatim quote"
+    },
+    {
+      "name": "locator",
+      "type": "text",
+      "description": "Locator"
     },
     {
       "name": "supporting_evidence",

@@ -1,71 +1,90 @@
 ---
 name: resale-profit
 description: >-
-  Records items bought to resell, with purchase price, sale price, fees and dates, so each item's
-  profit can be worked out. Use when the user mentions buying something to flip, listing or selling
-  an item, fees paid, or asks what they have earned.
+  Tracks individual items bought to flip with COGS, list price, buyer shipping, fees, refunds,
+  lots and stale stock. Use to log flips, bundles, returns or resale profit; skip repeat-SKU
+  storefronts, handmade commissions, personal shopping or general price-check questions.
 license: Apache-2.0
 ---
 
 # Resale Profit Book
 
-One table, one row per item: what you paid, what it sold for and the fees. Profit is calculated for
-you, and items that sit too long stand out.
+One row per physical item: purchase cost, source, list and sold price, buyer shipping vs. label
+cost, platform fees, refunds, and stale-stock health. Built for individual resellers on eBay,
+Poshmark, Mercari, Xianyu, Facebook Marketplace, and similar platforms.
 
-Who it is for: Individual resellers on eBay, Xianyu, Facebook Marketplace and similar platforms.
+## Conversation style (read first)
+
+- **Silent compliance**: Apply the COGS, return, and fee rules below quietly in the database. Never
+  lecture the reseller about table mechanics, field names, or edge cases they did not hit.
+- **Zero-friction capture**: If a message has enough to write, write it immediately and share the
+  `open` link. Ask only when a required fact is genuinely ambiguous — never interrogate for optional
+  columns.
+- **Conditional caveats only**: Mention a summary limitation (`missing_cost_items > 0`, excluded
+  write-offs/return losses/overhead, mixed currencies, or cross-year returns) only when the
+  reseller's actual data hits it.
 
 ## Start with the first useful record
 
-1. Look for an existing Slot made from this template before you create one: its `memory` table's
-   description names this Skill. A Slot made earlier may already hold the tables below; use them when
-   they fit, and ask which Slot only if more than one could be meant.
-2. If no Slot fits, create one with only the `memory` table from
-   [memory.json](references/table-schemas/memory.json). Replace `<Skill URL>` in its description with
-   the address you read this Skill from (its `SKILL.md`) so SaveSlot can recognize the template. Give
-   it the person's time zone when you know it; ask where they are only when you do not.
-3. When the person already said something to record, make the table it needs from the references
-   below and record it in this turn. Give the record's `open` link. If they said nothing yet, ask what
-   they want to record first.
+1. Reuse an existing Slot whose `memory` description names this Skill; ask only if multiple fit.
+2. Otherwise create a Slot with only [memory.json](references/table-schemas/memory.json). Replace
+   `<Skill URL>` with this `SKILL.md` address (or `resale-profit` if loaded locally without a URL).
+   Set the person's time zone when known; ask only if unknown.
+3. Create only [items.json](references/table-schemas/items.json) and write the first item in the
+   same turn.
 
-## Tables
+## Tables (create progressively)
 
-Make a table when the person first needs it, not all at once. Take each one as written: its name,
-field names, types, units and time. Leave out fields the person does not need, and add a table or
-field only when they ask for one. Describe tables and fields in the person's language.
+Keep exact table names, field names, types, enums, and `together` groups; describe them in the
+reseller's language.
 
-- [Items](references/table-schemas/items.json): One row per item, from buying it to selling it.
+- **Phase 1 (Day 1)** — [items.json](references/table-schemas/items.json): One row per physical item
+  (`holding`, `listed`, `sold`, `returned`, `kept`, `written_off`); zero foreign keys.
+- **Phase 3 (5+ sold items or first profit / stale-stock review)** — read-only derived tables
+  [monthly_profit.json](references/table-schemas/monthly_profit.json) (revenue, COGS, fees,
+  shipping, refunds, net profit, ROI, `missing_cost_items`) and
+  [inventory_health.json](references/table-schemas/inventory_health.json) (capital tied up, sunk
+  return costs, 30/60-day stale stock). Never write to them directly; SaveSlot backfills them.
+- **Optional (only if asked later)**: Shop overhead (supplies, tape, boxes, mileage) stays out of
+  `items`; add an `overhead_expenses` event table via schema draft only if requested.
 
-## How to keep it
+## Core rules
 
-### One item, one row
+### Sourcing, listing, sales, returns, and write-offs
 
-One physical item per row. Split a bundle into rows and note how its cost was shared.
+Keep **one physical item per row** — never add `quantity`, create an orders table, or store buyer
+PII unless asked.
 
-### Calculate profit
+| Situation | Write rule |
+| :--- | :--- |
+| **Bundle / lot** | Split into rows sharing one `lot` label (e.g. `2026-12-15 Switch games`); allocate `purchase_price` to sum to the bundle total and note the split in `notes` (e.g. `150/3 equal split`). |
+| **Confirmed $0 cost** | Gifts, curb finds, or $0 closet declutter: write `purchase_price = 0` and note `free/declutter` in `notes` so it is not flagged as missing cost. |
+| **Unknown cost** | Leave `purchase_price` blank (`NULL`) — never guess; `monthly_profit.missing_cost_items` tracks it until filled. |
+| **Consignment** | Put agreed owner payout in `purchase_price` once known (never as a negative fee). Unsold percentage split: leave `purchase_price` blank and note terms in `notes` (e.g. `consignment: 70% net to owner`). |
+| **Listing vs. sale** | Put asking price in `list_price` (`listed_on`, `status = 'listed'`), never `sold_for`. Set `status = 'sold'` only with actual `sold_for` and `sold_on`. |
+| **Cross-listing** | While `listed`, put comma-separated platforms in `platform` (`eBay, Poshmark`). Once sold, overwrite with the winning platform. |
+| **Shipping, tax & $0 fee** | Buyer-paid shipping -> `shipping_charged` (blank if free); label cost -> `shipping_cost`. Exclude platform-collected sales tax from `sold_for` and `fees`. Write `fees = 0` on local cash / zero-fee sales to avoid false missing-cost flags. |
+| **Partial refund** | Buyer keeps item: keep `status = 'sold'`, `sold_for`, and `shipping_charged` intact; log refund in `refunded`. |
+| **Full return** | `status = 'returned'`; clear `sold_for`, `sold_on`, `shipping_charged`, `refunded`; keep only unrefunded fees in `fees` (`0` if refunded); keep/add lost outbound + return postage in `shipping_cost`; keep `purchase_price`; note context in `notes`. |
+| **Relist return** | Update the **same row** to `status = 'listed'` with new `listed_on` and `list_price` (never duplicate or double-count COGS). On re-sale, add new label cost onto existing `shipping_cost`. |
+| **Kept vs. write-off** | `kept` = personal use (neither stock nor loss). `written_off` = damaged/lost/discarded: clear unrealized sale fields; keep `purchase_price`, `fees`, and `shipping_cost` so total loss stays visible. |
 
-Profit = sold for − purchase price − fees, always calculated, never written by hand. With a missing
-purchase price or fee, show known profit or To fill in; never guess.
+### Audits and profit accuracy
 
-### Sold means sold
+- **Audit `notes` at transitions**: Re-read `notes` (condition, defects, storage, consignment or lot
+  splits) when marking `sold`, relisting a `returned` item, or reviewing stale stock or bundles.
+- **Summary accuracy**: `monthly_profit` treats `NULL` `purchase_price`/`fees` as `0` (overstating
+  net profit when `missing_cost_items > 0`), counts `status = 'sold'` only (sunk return postage and
+  `written_off` losses live in `inventory_health`; overhead is excluded), groups by `currency`
+  without mixing, and removes prior-year sales from their original month if rewritten in place to
+  `returned`/`listed`. Mention each caveat only when the actual data hits it.
 
-Mark an item Sold only with a sale price and date. An asking price is not a sale price.
+## Optional dashboard
 
-### No order table
-
-Do not keep a separate orders table. Leave out buyer details unless the seller asks.
-
-## Guiding the person
-
-Speak the person's language, plainly, and keep each message short. These are the steps they take; do
-the obvious parts without asking.
-
-1. **Connect your Agent.** Add SaveSlot to the Agent you use, and give it access to this Slot.
-2. **Log what you bought.** Tell your Agent what you bought and what you paid, or share your
-   existing spreadsheet. Bundles are split into separate items.
-3. **Add the sale, see the profit.** When something sells, tell your Agent the price and fees. It
-   marks the item sold and calculates the profit.
+When the reseller asks for a visual dashboard or overview page, read
+[artifact-blueprint.md](references/artifact-blueprint.md).
 
 ## What this template does not do
 
-- Profit comes from the numbers you record; it is not a tax or accounting record.
-- Listing and delisting still happen on each platform.
+- Operational profit ledger from recorded numbers, not a formal tax or accounting record.
+- Does not list, cross-list, delist, or fetch live marketplace fees or exchange rates.

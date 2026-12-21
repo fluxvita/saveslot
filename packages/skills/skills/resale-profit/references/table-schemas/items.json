@@ -1,11 +1,22 @@
 {
   "name": "items",
   "kind": "base",
-  "description": "Items. One row per item, from buying it to selling it. One row per item; correct a row in place.",
+  "description": "Items. One row per physical item, from sourcing to listing, sale, return or write-off; correct each row in place.",
   "time": {
     "type": "none"
   },
-  "together": [["purchase_price", "sold_for", "fees", "currency"]],
+  "together": [
+    [
+      "purchase_price",
+      "list_price",
+      "sold_for",
+      "shipping_charged",
+      "fees",
+      "shipping_cost",
+      "refunded",
+      "currency"
+    ]
+  ],
   "fields": [
     {
       "name": "photo",
@@ -24,9 +35,26 @@
       "description": "Bought on"
     },
     {
+      "name": "listed_on",
+      "type": "date",
+      "description": "Listed on"
+    },
+    {
+      "name": "sold_on",
+      "type": "date",
+      "description": "Sold on"
+    },
+    {
       "name": "purchase_price",
       "type": "decimal",
       "description": "Purchase price",
+      "scale": 4,
+      "min": 0
+    },
+    {
+      "name": "list_price",
+      "type": "decimal",
+      "description": "List price",
       "scale": 4,
       "min": 0
     },
@@ -38,9 +66,30 @@
       "min": 0
     },
     {
+      "name": "shipping_charged",
+      "type": "decimal",
+      "description": "Buyer shipping",
+      "scale": 4,
+      "min": 0
+    },
+    {
       "name": "fees",
       "type": "decimal",
-      "description": "Fees and shipping",
+      "description": "Platform fees",
+      "scale": 4,
+      "min": 0
+    },
+    {
+      "name": "shipping_cost",
+      "type": "decimal",
+      "description": "Shipping cost",
+      "scale": 4,
+      "min": 0
+    },
+    {
+      "name": "refunded",
+      "type": "decimal",
+      "description": "Refunded",
       "scale": 4,
       "min": 0
     },
@@ -53,17 +102,22 @@
       "name": "status",
       "type": "enum",
       "description": "Status",
-      "values": ["holding", "listed", "sold", "kept", "returned"]
-    },
-    {
-      "name": "sold_on",
-      "type": "date",
-      "description": "Sold on"
+      "values": ["holding", "listed", "sold", "kept", "returned", "written_off"]
     },
     {
       "name": "platform",
       "type": "text",
       "description": "Platform"
+    },
+    {
+      "name": "source",
+      "type": "text",
+      "description": "Source"
+    },
+    {
+      "name": "lot",
+      "type": "text",
+      "description": "Lot or bundle"
     },
     {
       "name": "notes",

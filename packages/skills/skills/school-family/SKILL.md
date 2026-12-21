@@ -1,102 +1,98 @@
 ---
 name: school-family
 description: >-
-  Records children's school details, school messages, events and activities, and the parents' to-dos
-  with deadlines. Use when the user forwards a school email or notice, mentions a school event,
-  deadline, fee or activity sign-up, or asks what is coming up and who does what.
+  Tracks children's school notices, schedule exceptions, pickup handoffs, and parent to-dos (forms,
+  fees, supplies, RSVPs) with deadlines and owners. Use to sort school/club updates or check
+  upcoming pickups; skip adult calendars, general household errands, baby logs, or parenting advice.
 license: Apache-2.0
 ---
 
 # School Parent Organizer
 
-Ask your AI to sort school and club emails by child. See what’s due, who’s handling it and what
-changed, with the original notice one click away.
+Sorts school newsletters, club updates, and teacher notes into schedule exceptions, parent to-dos,
+and ignored fluff — keeping pickup and form ownership one link from the source notice. Built for
+single- or multi-caregiver households juggling one or more children.
 
-Who it is for: Parents juggling school messages, after-school activities and pickup for one or more
-children.
+## Conversation style (read first)
+
+- **Silent compliance**: Apply triage, pickup-safety, and date rules quietly in the database. Never
+  lecture parents about table mechanics, field names, or edge cases they did not hit.
+- **Zero-friction capture**: If a notice or verbal note has enough to write, write it immediately
+  and share `open` links. Ask only when a required fact (such as which child) is ambiguous — never
+  interrogate for optional columns.
+- **Conditional caveats only**: Mention a summary exclusion (7-day radar horizon, undated tasks
+  outside overdue counts, or `activities_programs` tuition excluded from `action_items` fees) only
+  when actual household data contains it.
 
 ## Start with the first useful record
 
-1. Look for an existing Slot made from this template before you create one: its `memory` table's
-   description names this Skill. A Slot made earlier may already hold the tables below; use them when
-   they fit, and ask which Slot only if more than one could be meant.
-2. If no Slot fits, create one with only the `memory` table from
-   [memory.json](references/table-schemas/memory.json). Replace `<Skill URL>` in its description with
-   the address you read this Skill from (its `SKILL.md`) so SaveSlot can recognize the template. Give
-   it the person's time zone when you know it; ask where they are only when you do not.
-3. When the person already said something to record, make the table it needs from the references
-   below and record it in this turn. Give the record's `open` link. If they said nothing yet, ask what
-   they want to record first.
+1. Reuse an existing Slot whose `memory` description names this Skill; ask only if multiple fit.
+2. Otherwise create a Slot with only [memory.json](references/table-schemas/memory.json). Replace
+   `<Skill URL>` with this `SKILL.md` address (or `school-family` if loaded locally without a URL).
+   Set household time zone (ask only if unknown) and store child baselines (school, grade, teacher,
+   bell times, allergies), school info, and regular weekday/custody-week pickup defaults in `memory`
+   (`Child: <Name>`, `School: <Name>`, `Household & Pickup Defaults`) — never create `schools` or
+   `children` tables.
+3. Create only the tables needed right now and write the records in the same turn.
 
-## Tables
+## Tables (create progressively)
 
-Make a table when the person first needs it, not all at once. Take each one as written: its name,
-field names, types, units and time. Leave out fields the person does not need, and add a table or
-field only when they ask for one. Describe tables and fields in the person's language.
+Keep exact table names, field names, types, enums, and `together` groups; describe them in the
+parent's language.
 
-- [Children](references/table-schemas/children.json): One row per child, with school, class and
-  usual pickup.
-- [Schools](references/table-schemas/schools.json): One row per school, with its calendar and bell
-  times.
-- [School Messages](references/table-schemas/school_messages.json): One row per notice received,
-  with its original text.
-- [Activities & Programs](references/table-schemas/activities_programs.json): One row per ongoing
-  team, class or camp, with enrollment and fees.
-- [School Events](references/table-schemas/school_events.json): One row per activity, early
-  dismissal or pickup, on the time it starts. A reschedule corrects this row.
-- [Action Items](references/table-schemas/action_items.json): One row per form, payment, reply or
-  piece of homework, with a deadline and an owner.
+- **Phase 1 (Day 1 — verbal notes / quick to-dos)**:
+  - [school_events.json](references/table-schemas/school_events.json) (schedule exceptions,
+    dismissals, pickup overrides, trips, special days on local `event_date`; omit
+    `school_events.source_notice` and `school_events.program` until those tables exist).
+  - [action_items.json](references/table-schemas/action_items.json) (forms, slips, fees, RSVPs,
+    supplies, replies on local `due` date; omit `action_items.source_notice`, and omit
+    `action_items.linked_plan` if `school_events` does not exist yet).
+- **Phase 2 (when pasted/forwarded notices arrive)**: Add
+  [school_messages.json](references/table-schemas/school_messages.json) (0 FKs) and append
+  optional `school_events.source_notice` and `action_items.source_notice` in one schema draft (`auto`).
+- **Phase 3 (weekly sync / seasonal programs)**: Add read-only derived
+  [action_radar.json](references/table-schemas/action_radar.json) and
+  [week_events_radar.json](references/table-schemas/week_events_radar.json) (never write directly).
+  Optionally add [activities_programs.json](references/table-schemas/activities_programs.json)
+  (0 FKs) for ongoing teams/lessons/camps and append `school_events.program` in the same draft.
 
-## How to keep it
+## Core rules
 
-### Read records before answering
+### Notice triage, pickup safety, handoffs, and dates
 
-Read the child, current arrangements and open to-dos before answering. Cite the original notice and
-distinguish event dates from form or payment deadlines.
+| Situation | Write rule |
+| :--- | :--- |
+| **Forwarded notice** | Archive full text in `school_messages` (`review_status = 'sorted'`, `summary` listing extracted vs. ignored); don't duplicate reminders. Extract only **schedule exceptions** (not routine bell times) to `school_events` and to-dos to `action_items`. |
+| **Pure fluff notice** | Archive with `review_status = 'ignored_fluff'` and write **zero** rows to `school_events` or `action_items` so it isn't re-parsed. |
+| **Whole-school vs. unclear** | Use literal `"All"` in `child` for whole-school closures, all-grades dismissals, or all-kids notices. Use `child = NULL` + `status = 'needs_review'` strictly when unclear (never guess by sender domain). Include `child = 'All'` in every single-child query. |
+| **One-off pickup swap** | Insert a `school_events` row (`type = 'pickup_change'`, `pickup_person`, `latest_change`); **never edit `memory`** defaults for a temporary override. |
+| **Altered pickup time** | On `early_dismissal`, `late_arrival`, `field_trip`, or rescheduled `activity`, leave `pickup_person` blank (`NULL`) until a caregiver confirms coverage so `unassigned_pickup` flags the gap. |
+| **Signed / paid in progress** | Form signed at home or payment started without receipt: set `action_items.status = 'in_progress'`, move `owner` to finishing caregiver, note physical state in `completion_note`. Set `done` (`completed_at`) only after turn-in/receipt is confirmed. |
+| **Single-session rainout** | Update only that date's `school_events` row (`status = 'cancelled'`, reason in `latest_change`); never mark ongoing `activities_programs.enrollment` as `withdrawn`. For cancelled paid events, keep payment info and add a refund-check note or open `action_items` row. |
+| **All-day vs. timed** | Store `event_date` and `due` as local `date` values. Fill `start_time`/`end_time` (`"HH:MM"` 24h) only for timed events; leave blank for all-day rows (`spirit_day`, `no_school`) — never `"00:00"`. |
 
-### Link related records
+### Weekly sync, conflicts, and summary accuracy
 
-One notice can produce one event and several tasks. Match updates to the existing child and event;
-do not duplicate tasks for reminders or forwarded copies. Never identify a child by school domain
-alone.
+- **Tomorrow / Sunday sync**: Read `memory` (pickup defaults, bell times, allergies, custody week)
+  and overlay dated `school_events`. Re-read `school_events.{what_to_bring, latest_change}` and
+  `action_items.completion_note` on `in_progress` and recently `cancelled` rows (backpack handoffs,
+  gear rules, refund checks).
+- **Driver conflicts & source checks**: Run a read-only SQL check on non-cancelled timed
+  `school_events` (`GROUP BY event_date, start_time HAVING count(*) > 1`) and warn on overlapping
+  multi-child pickups. Cite `school_messages.original` and `action_items.source_link` when asked what changed.
+- **Summary accuracy**: `week_events_radar` covers the **next 7 days only**, excludes `done`/
+  `cancelled`, counts `unassigned_pickup` only on `early_dismissal`/`pickup_change`/`activity`/
+  `field_trip`, and misses multi-child collisions. `action_radar` counts undated items in
+  `open_count` only (not overdue/7d). `action_items` fees are per-currency and exclude
+  `activities_programs` tuition (`unpaid`/`partial`). Surface a caveat only if relevant rows exist.
 
-### Keep messages traceable
+## Optional dashboard
 
-Retain the original text. A later arrival is not automatically newer information. Keep ambiguous
-children, dates, unreadable attachments and conflicting sources marked Needs review.
-
-### Track completion
-
-Read does not mean done. Preserve user-confirmed completion and non-participation across reminders.
-Signed is different from handed in; a fee request is not a payment receipt.
-
-### Handle changes
-
-Store local dates and the family timezone; ask about ambiguous relative dates. An elapsed event is
-not proof of attendance. A recurring lesson update affects only the identified occurrence.
-
-### Confirm external actions
-
-These records do not send messages, register children, pay fees or enable reminders. For a
-cancellation, retain prior payment evidence and flag any refund to check.
-
-## Guiding the person
-
-Speak the person's language, plainly, and keep each message short. These are the steps they take; do
-the obvious parts without asking.
-
-1. **Connect the AI you use.** Give your AI access to this Slot. Add your children’s nicknames,
-   schools and usual pickup arrangements.
-2. **Bring a school email or notice.** Start with Gmail if your AI can read it. Share a PDF,
-   screenshot or calendar when the information is somewhere else.
-3. **Review what needs doing.** Try the Gmail request below. Check dates, unfinished actions and
-   unassigned pickups. Come back to Tomorrow Morning or the Parent Action Center.
+When the parent asks for a visual dashboard or overview page, read
+[artifact-blueprint.md](references/artifact-blueprint.md).
 
 ## What this template does not do
 
-- Gmail is read when you ask an AI that has access. A connection alone does not start a scheduled
-  import.
-- The family calendar shows saved records. Compare a work or family calendar by sharing it with your
-  AI.
-- Assigning an owner records the plan. Payments, forms and replies go through the school or
-  provider.
+- Does not import emails, sync calendars, submit forms, pay fees, or message teachers; assigning
+  `owner`/`pickup_person` only records the plan, so notify caregivers directly if they don't check
+  the Slot.

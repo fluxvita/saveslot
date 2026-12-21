@@ -1,0 +1,18 @@
+{
+  "name": "signals_inbox",
+  "kind": "derived",
+  "description": "Active signal triage counts, high-importance items, unverified high-impact items, and unlinked ad-hoc signals by signal type, handling state, and verification status. Excludes ignored noise items.",
+  "rule": {
+    "sql": "SELECT type, handling, verification, count(*) AS signal_count, count(*) FILTER (WHERE importance = 'high') AS high_importance_count, count(*) FILTER (WHERE importance = 'high' AND verification IN ('unverified', 'single_source', 'disputed')) AS high_unverified_count, count(*) FILTER (WHERE watching IS NULL) AS unlinked_count FROM signals WHERE handling IN ('new', 'reviewed', 'acted') GROUP BY 1, 2, 3",
+    "time_dependency": "none"
+  },
+  "fields": [
+    { "name": "type", "description": "Signal type" },
+    { "name": "handling", "description": "Handling state" },
+    { "name": "verification", "description": "Verification status" },
+    { "name": "signal_count", "description": "Active signals" },
+    { "name": "high_importance_count", "description": "High-importance signals" },
+    { "name": "high_unverified_count", "description": "High-importance needing verification" },
+    { "name": "unlinked_count", "description": "Ad-hoc signals not linked to watchlist" }
+  ]
+}

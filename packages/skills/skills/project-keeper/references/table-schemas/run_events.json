@@ -1,7 +1,7 @@
 {
   "name": "run_events",
   "kind": "base",
-  "description": "Run events. One row per thing that happened while working. The latest is the row with the latest time.",
+  "description": "Run events. One row per irreversible deploy, migration, release, incident or environment milestone. The latest is the row with the latest time.",
   "time": {
     "type": "event",
     "field": "at"
@@ -14,15 +14,37 @@
       "required": true
     },
     {
+      "name": "project",
+      "type": "text",
+      "description": "Project"
+    },
+    {
+      "name": "kind",
+      "type": "enum",
+      "description": "Kind",
+      "values": ["deploy", "migration", "release", "incident", "env_change", "ci_run", "other"]
+    },
+    {
       "name": "event",
       "type": "text",
       "description": "Event",
       "required": true
     },
     {
+      "name": "outcome",
+      "type": "enum",
+      "description": "Outcome",
+      "values": ["ok", "failed", "rolled_back", "partial"]
+    },
+    {
       "name": "host",
       "type": "text",
       "description": "Host"
+    },
+    {
+      "name": "branch_or_pr",
+      "type": "text",
+      "description": "Branch or PR"
     }
   ]
 }

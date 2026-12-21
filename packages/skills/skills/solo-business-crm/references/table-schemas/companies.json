@@ -1,7 +1,7 @@
 {
   "name": "companies",
   "kind": "base",
-  "description": "Companies. Organizations behind your contacts and deals, one row each. One row per item; correct a row in place.",
+  "description": "Companies (optional Phase 3). Create only when multiple contacts at the same organization share account details; link via an added optional account ref on contacts and deals.\n公司档案（可选第三阶段）：仅在同家企业有多位联系人需共享信息时启用，通过新增可选 account 外键挂载。",
   "time": {
     "type": "none"
   },
@@ -9,28 +9,28 @@
     {
       "name": "name",
       "type": "text",
-      "description": "Company",
-      "required": true
+      "required": true,
+      "description": "Company · 公司名称"
     },
     {
       "name": "website",
       "type": "text",
-      "description": "Website"
+      "description": "Website · 官网"
     },
     {
       "name": "industry",
       "type": "text",
-      "description": "Industry"
+      "description": "Industry · 行业"
     },
     {
       "name": "size",
       "type": "text",
-      "description": "Size"
+      "description": "Size · 规模"
     },
     {
       "name": "notes",
       "type": "text",
-      "description": "Notes"
+      "description": "Notes · 备注"
     }
   ]
 }

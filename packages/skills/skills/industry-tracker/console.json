@@ -4,8 +4,8 @@
     "zh-CN": "行业动态追踪"
   },
   "summary": {
-    "en": "Watch an industry over time: what you follow and how often, every meaningful change with its source, and the judgments those changes support. Each week you see what changed, not another pile of news.",
-    "zh-CN": "长期关注一个行业：关注哪些对象、多久查一次，每个有意义的变化连同来源记下来，再看这些变化支持哪些判断；每周看到的是变化，而不是又一堆新闻"
+    "en": "Run a signal-first industry radar: active watchlist cadences, verified before/after market shifts, and strategic insights that track counter-evidence instead of burying you in unread news.",
+    "zh-CN": "打造高信噪比的行业雷达：管理关注清单与检查频率、记录经核实的变化前后差异、沉淀带反面证据的行业判断，告别未读新闻堆积"
   },
   "category": "work",
   "tags": ["work"],
@@ -15,22 +15,22 @@
   },
   "scenarios": [
     {
-      "en": "Founders, investors and industry analysts who follow a market, a technology or a set of companies every week.",
-      "zh-CN": "每周都要跟踪一个市场、一项技术或一批公司的创业者、投资研究者和行业分析师"
+      "en": "Founders, product leaders, investors and strategy analysts who monitor a market, emerging technology or regulatory track on a recurring cadence.",
+      "zh-CN": "按固定节奏跟踪市场动向、新兴技术或监管政策的创业者、产品负责人、投资研究者与战略分析师"
     }
   ],
   "examples": [
     {
-      "en": "Watch AI memory, agent connectors and data privacy rules for me. Check weekly and save only real changes.",
-      "zh-CN": "帮我关注 AI Memory、Agent 连接器和数据隐私法规，每周检查一次，只记录真正的变化"
+      "en": "Watch AI memory standards, agent connectors, and EU AI compliance rules weekly. Save only real shifts.",
+      "zh-CN": "帮我每周关注 AI Memory 标准、Agent 连接器和欧盟 AI 合规细则，只记录真正的变化"
     },
     {
-      "en": "What changed in my watchlist this week, and which checks failed?",
-      "zh-CN": "这周我关注的领域有什么变化？哪些检查没成功？"
+      "en": "What new signals landed this week, which high-impact items still need verification, and which checks failed?",
+      "zh-CN": "这周有哪些待处理的新信号？哪些高影响变化还没核实？哪些检查失败了？"
     },
     {
-      "en": "Review my insights against the last two months of signals. Which still hold?",
-      "zh-CN": "用过去两个月的事件复核我的行业判断，哪些还成立？"
+      "en": "Stress-test my holding insights against the last 60 days of signals — does any counter-evidence force a revision?",
+      "zh-CN": "用过去 60 天的事件复核我目前成立的行业判断，有没有反面证据需要修正观点？"
     }
   ]
 }

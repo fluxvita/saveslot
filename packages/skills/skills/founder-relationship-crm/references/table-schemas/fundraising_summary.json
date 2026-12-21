@@ -1,0 +1,23 @@
+{
+  "name": "fundraising_summary",
+  "kind": "derived",
+  "description": "Fundraising progress by currency, strictly separating verbal soft circles from signed commitments and wired cash.",
+  "rule": {
+    "sql": "SELECT currency, count(*) AS total_investors, count(*) FILTER (WHERE stage = 'exploring' OR stage = 'in_talks') AS active_talks_count, sum(amount) FILTER (WHERE stage = 'exploring' OR stage = 'in_talks') AS active_talks_amount, count(*) FILTER (WHERE stage = 'soft_circled') AS soft_circled_count, sum(amount) FILTER (WHERE stage = 'soft_circled') AS soft_circled_amount, count(*) FILTER (WHERE stage = 'committed') AS committed_count, sum(amount) FILTER (WHERE stage = 'committed') AS committed_amount, count(*) FILTER (WHERE stage = 'closed') AS closed_count, sum(amount) FILTER (WHERE stage = 'closed') AS closed_amount, count(*) FILTER (WHERE stage = 'passed' OR stage = 'dropped') AS passed_count, count(*) FILTER (WHERE data_room_status = 'viewed' AND (stage = 'in_talks' OR stage = 'soft_circled')) AS data_room_viewed_active FROM opportunities WHERE type = 'fundraising' GROUP BY currency",
+    "time_dependency": "none"
+  },
+  "fields": [
+    { "name": "currency", "description": "Currency" },
+    { "name": "total_investors", "description": "Total fundraising rows" },
+    { "name": "active_talks_count", "description": "Exploring or in talks" },
+    { "name": "active_talks_amount", "description": "Active talks target amount" },
+    { "name": "soft_circled_count", "description": "Verbal soft circles" },
+    { "name": "soft_circled_amount", "description": "Soft circled amount (verbal)" },
+    { "name": "committed_count", "description": "Signed commitments" },
+    { "name": "committed_amount", "description": "Committed amount (signed)" },
+    { "name": "closed_count", "description": "Closed and wired" },
+    { "name": "closed_amount", "description": "Closed wired amount" },
+    { "name": "passed_count", "description": "Passed or dropped" },
+    { "name": "data_room_viewed_active", "description": "Active diligence with data room viewed" }
+  ]
+}

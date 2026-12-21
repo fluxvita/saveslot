@@ -1,7 +1,7 @@
 {
   "name": "influencers",
   "kind": "base",
-  "description": "Influencers. Every influencer once, one row each. One row per item; correct a row in place.",
+  "description": "Influencers. Every creator account once, one row each. Reuse across campaigns; correct a row in place.",
   "time": {
     "type": "none"
   },
@@ -14,8 +14,20 @@
     },
     {
       "name": "platform",
-      "type": "text",
-      "description": "Platform"
+      "type": "enum",
+      "description": "Platform",
+      "values": [
+        "instagram",
+        "tiktok",
+        "youtube",
+        "x",
+        "pinterest",
+        "newsletter",
+        "podcast",
+        "xiaohongshu",
+        "bilibili",
+        "other"
+      ]
     },
     {
       "name": "profile_link",
@@ -36,12 +48,12 @@
     {
       "name": "contact",
       "type": "text",
-      "description": "Email or channel"
+      "description": "Email, manager or channel"
     },
     {
       "name": "notes",
       "type": "text",
-      "description": "Notes"
+      "description": "Notes (sizing, brand fit, working style)"
     }
   ]
 }

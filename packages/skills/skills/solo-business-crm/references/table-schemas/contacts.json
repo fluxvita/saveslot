@@ -1,7 +1,7 @@
 {
   "name": "contacts",
   "kind": "base",
-  "description": "Contacts. The people you sell to or work with, one row per person. One row per item; correct a row in place.",
+  "description": "Contacts. One row per person you sell to, work with, or receive referrals from; correct a row in place.\n客户与联系人：每位对接人、客户或引荐人一行，原地修正。",
   "time": {
     "type": "none"
   },
@@ -9,47 +9,54 @@
     {
       "name": "name",
       "type": "text",
-      "description": "Name",
-      "required": true
+      "required": true,
+      "description": "Name · 姓名"
     },
     {
       "name": "company",
-      "type": "ref",
-      "description": "Company",
-      "ref": {
-        "table": "companies",
-        "target": "row"
-      }
+      "type": "text",
+      "description": "Company · 公司"
     },
     {
       "name": "role",
       "type": "text",
-      "description": "Role"
+      "description": "Role · 职位"
     },
     {
       "name": "email",
       "type": "text",
-      "description": "Email or channel"
+      "description": "Email or channel · 邮箱或联系方式"
     },
     {
       "name": "relationship",
-      "type": "text",
-      "description": "Relationship"
+      "type": "enum",
+      "values": ["lead", "active_client", "past_client", "partner", "referrer", "network", "other"],
+      "description": "Relationship · 关系类型"
     },
     {
       "name": "lead_source",
-      "type": "text",
-      "description": "Lead source"
+      "type": "enum",
+      "values": ["referral", "inbound", "outbound", "social", "event", "repeat", "other"],
+      "description": "Lead source · 获客来源"
+    },
+    {
+      "name": "referred_by",
+      "type": "ref",
+      "description": "Referred by · 引荐人",
+      "ref": {
+        "table": "contacts",
+        "target": "row"
+      }
     },
     {
       "name": "next_contact",
       "type": "date",
-      "description": "Next contact"
+      "description": "Next contact · 下次联系"
     },
     {
       "name": "notes",
       "type": "text",
-      "description": "Notes"
+      "description": "Notes · 备注"
     }
   ]
 }

@@ -1,7 +1,7 @@
 {
   "name": "signals",
   "kind": "base",
-  "description": "Signals. One row per event or change, on the day you found it; the day it happened may be unknown. The latest is the row with the latest time.",
+  "description": "Signals. One row per real industry change on the day found, with before/after shift, sources, verification level and inbox handling state.",
   "time": {
     "type": "event",
     "field": "found"
@@ -30,8 +30,19 @@
     },
     {
       "name": "type",
-      "type": "text",
-      "description": "Type"
+      "type": "enum",
+      "description": "Signal type",
+      "values": [
+        "product_launch",
+        "funding_ma",
+        "regulation_policy",
+        "pricing_business_model",
+        "tech_standard",
+        "ecosystem_partnership",
+        "macro_shift",
+        "rumor_leak",
+        "other"
+      ]
     },
     {
       "name": "happened",

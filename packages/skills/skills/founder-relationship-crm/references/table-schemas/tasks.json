@@ -1,7 +1,7 @@
 {
   "name": "tasks",
   "kind": "base",
-  "description": "Tasks. Promises you made, follow-ups you owe and replies you are waiting for. One row per item; correct a row in place.",
+  "description": "Tasks. Promises you made, diligence follow-ups, intro nudges and replies you are waiting for. Correct a row in place.",
   "time": {
     "type": "none"
   },
@@ -24,7 +24,7 @@
     {
       "name": "opportunity",
       "type": "ref",
-      "description": "Opportunity",
+      "description": "Opportunity (omit in Phase 1 before opportunities table exists)",
       "ref": {
         "table": "opportunities",
         "target": "row"
@@ -32,13 +32,28 @@
     },
     {
       "name": "kind",
-      "type": "text",
-      "description": "Kind"
+      "type": "enum",
+      "description": "Kind",
+      "values": [
+        "follow_up",
+        "send_deck",
+        "intro_offer",
+        "intro_nudge",
+        "diligence",
+        "investor_update",
+        "other"
+      ]
+    },
+    {
+      "name": "priority",
+      "type": "enum",
+      "description": "Priority",
+      "values": ["high", "medium", "low"]
     },
     {
       "name": "due",
       "type": "date",
-      "description": "Due"
+      "description": "Due date"
     },
     {
       "name": "status",

@@ -1,84 +1,95 @@
 ---
 name: creator-partnerships
 description: >-
-  Records influencers and each paid collaboration with its fee, deliverables, post date, status and
-  next follow-up. Use when the user mentions an influencer, a quote or brief, a collab post going
-  live or a payment, or asks who to follow up with or book again.
+  Brand-side influencer tracker for paid collabs, seeding, fees, product/shipping costs, usage
+  rights, views, promo sales and ROI. Use to log or audit brand partnerships; skip creator-side
+  sponsorship tracking (use content-studio) or generic outreach advice.
 license: Apache-2.0
 ---
 
-# Influencer Collabs
+# Creator Partnerships
 
-Two tables for paid influencer collabs: Influencers, kept once and reused, and Collaborations, one
-row per collab with its fee, deliverables, post date and next follow-up. Tell your Agent what an
-influencer said; it updates the right collab.
+Brand-side ledger for influencer collaborations and seeding campaigns: reusable `influencers`,
+one-row-per-deal `collaborations`, and automatic ROI/pipeline radars. Built for in-house influencer
+marketers, DTC founders, and freelance managers (use `content-studio` for creator-side sponsorships).
 
-Who it is for: In-house influencer marketers working solo and freelance influencer managers running
-paid collabs for brands.
+## Conversation style (read first)
+
+- **Silent compliance**: Apply deduplication, payout, seeding, and attribution rules quietly. Never
+  lecture the marketer on table mechanics, field names, or edge cases not hit.
+- **Zero-friction capture**: If a message has enough to write, write it immediately and share the
+  `open` link. Ask only when a required fact is genuinely ambiguous — never ask for optional columns.
+- **Conditional caveats only**: Mention rollup exclusions or distortions (in-flight/ghosted spend,
+  uncaptured metrics, mixed currencies, unsettled affiliates, shared codes) only when actual data
+  contains them.
 
 ## Start with the first useful record
 
-1. Look for an existing Slot made from this template before you create one: its `memory` table's
-   description names this Skill. A Slot made earlier may already hold the tables below; use them when
-   they fit, and ask which Slot only if more than one could be meant.
-2. If no Slot fits, create one with only the `memory` table from
-   [memory.json](references/table-schemas/memory.json). Replace `<Skill URL>` in its description with
-   the address you read this Skill from (its `SKILL.md`) so SaveSlot can recognize the template. Give
-   it the person's time zone when you know it; ask where they are only when you do not.
-3. When the person already said something to record, make the table it needs from the references
-   below and record it in this turn. Give the record's `open` link. If they said nothing yet, ask what
-   they want to record first.
+1. Reuse an existing Slot whose `memory` description names this Skill; ask only if multiple fit.
+2. Otherwise create a Slot with only [memory.json](references/table-schemas/memory.json). Replace
+   `<Skill URL>` with this `SKILL.md` address (or `creator-partnerships` if loaded locally without
+   a URL). Set time zone when known (ask only if unknown).
+3. Create only the tables needed (`influencers`, `collaborations`) and write the record in the same
+   turn.
 
-## Tables
+## Tables (create progressively)
 
-Make a table when the person first needs it, not all at once. Take each one as written: its name,
-field names, types, units and time. Leave out fields the person does not need, and add a table or
-field only when they ask for one. Describe tables and fields in the person's language.
+Keep exact table names, field names, types, enums, and `together` groups; describe them in the
+user's language.
 
-- [Influencers](references/table-schemas/influencers.json): Every influencer once, one row each.
-- [Collaborations](references/table-schemas/collaborations.json): One row per collaboration. A
-  status change corrects this row.
+- **Phase 1 (Day 1)**: [influencers.json](references/table-schemas/influencers.json) (one row per
+  creator account) and [collaborations.json](references/table-schemas/collaborations.json) (one row
+  per campaign deal; update status/metrics in place; new row per new campaign).
+- **Phase 3 (5+ collabs or first ROI / CPM / follow-up audit)**: Read-only derived rollups
+  [campaign_roi.json](references/table-schemas/campaign_roi.json) (`time_dependency: none`) and
+  [pipeline_health.json](references/table-schemas/pipeline_health.json) (`time_dependency: now`).
+  Never write to them directly.
+- **Expand only when asked**: Add `content_posts` or `affiliate_payouts` child tables only for
+  post-by-post multi-post retainers or recurring affiliate payout runs.
 
-## How to keep it
+## Core rules
 
-### One profile per influencer, one row per collab
+### Creator identity, deals, payouts, and metrics
 
-Read Influencers before writing and reuse the person; match by profile link, or by platform plus
-handle, and ask when unsure. A new campaign is a new row in Collaborations, never an overwrite of
-the last one.
+Read `influencers` first and reuse existing rows — match by `profile_link` or normalized `platform`
+enum + `handle` (`"IG"` -> `instagram`, `"TT"` -> `tiktok`, `"XHS"` -> `xiaohongshu`; lowercase
+standard names on older free-text Slots). A repeat booking for a new campaign is always a **new
+row** in `collaborations`, never an overwrite.
 
-### Status from evidence only
+| Situation | Write rule |
+| :--- | :--- |
+| **Talent manager / agency** | Keep creator's own `handle` and `platform` in `influencers`, manager contact in `contact`, full brand cash outflow in `fee`, agency terms in `basis`. |
+| **Quote / negotiating** | In `prospect`, `contacted`, or `negotiating`, leave `fee` blank and put ask/counter-offer in `basis`. Fill `fee` only when confirmed (`agreed` or later). |
+| **Paid / Gifted / Hybrid** | Cash paid in `fee`, sample COGS in `product_cost`, outbound shipping in `shipping_cost` (bound to `currency`). Pure seeding (`comp_model: gifted`): leave `fee` blank, `payment: not_applicable`. |
+| **Affiliate-only (`affiliate`)** | Leave upfront `fee` blank, `payment: unpaid` (or `not_applicable` if zero sales); note commission rate in `basis`. Never enter guessed estimates — write only the **settled payout** into `fee` once approved (`payment: paid` when settled). Still log `product_cost`/`shipping_cost` if samples shipped. |
+| **Ghosted seeding box** | Creator got a gifted/hybrid kit and stopped replying: set `status: ghosted`, **keep `product_cost` and `shipping_cost` intact**. Never mark `declined` so sunk kits stay in `total_spend`/`effective_cpm` and rebooking flags Do Not Rebook. |
+| **Live post without stats** | Log `views`, `engagements`, `clicks`, `attributed_revenue` with `metrics_as_of`. Leave unpulled metrics `NULL` — never write `0`. |
+| **Ephemeral 24h Story-only** | Views expired uncaptured, no deliverables left: `status: completed`, keep `views` blank (never `0`), clear `next_follow_up`, note `"Ephemeral Story only — views expired uncaptured"` in `basis` (`missing_metrics_count` still counts `posted`/`completed` rows with `views IS NULL`). |
+| **Shared / overlapping code** | Populate `attributed_revenue` only from a creator-unique code/UTM scoped to that collab's window. For shared/overlapping codes, leave `attributed_revenue` blank (never duplicate store-wide sales) and note the code in `basis`. |
 
-Move a collab through To contact → Contacted → Negotiating → Confirmed → In production → Posted →
-Completed, plus Declined or Paused, only when a message, email or the user says so, and keep the
-earlier value and the source. A quote is not an agreed fee, and a drafted email is not a sent one.
-Payment is tracked apart from status.
+### Pipeline checks, unstructured notes, and rollup scope
 
-### Never invent numbers
+- **Evidence-based status**: Advance `prospect` -> `contacted` -> `negotiating` -> `agreed` ->
+  `in_production` -> `posted` -> `completed` (or `paused`, `declined`, `ghosted`) only from real
+  evidence.
+- **Re-read unstructured fields**: Check `collaborations.basis` and `influencers.notes` when (1)
+  shortlisting for rebooking (exclusivity conflicts, agency terms, communication quirks), (2)
+  reviewing `usage_rights_until` within 14 days (confirm Spark Ads, Meta whitelisting, or raw UGC
+  buyout scope and renewal fees before ad spend breaches), and (3) settling invoices or closing
+  affiliate/hybrid campaigns (commission rates, deposit splits, shared-code caveats).
+- **Rollup scope accuracy**: `campaign_roi` sums `agreed`, `in_production`, `posted`, `completed`,
+  `paused`, and `ghosted` per `currency` (never sum across currencies without an FX rate), excluding
+  `prospect`/`contacted`/`negotiating`/`declined` and unsettled `affiliate` fees (`fee` blank).
+  In-flight, `ghosted`, and `missing_metrics_count` rows temporarily raise `effective_cpm` and lower
+  `roas` until live stats land. Surface a caveat only when relevant rows exist.
 
-Never guess followers, rates or emails. Leave unknown fields blank. Record views or sales with the
-date they were read, and never treat missing results as zero.
+## Optional dashboard
 
-### Add tables when needed
-
-Start with these two tables. When one collab has many posts to track, or the user starts gifting
-products or paying commission, add a Content, Gifting or Affiliate table to this Slot when asked.
-
-## Guiding the person
-
-Speak the person's language, plainly, and keep each message short. These are the steps they take; do
-the obvious parts without asking.
-
-1. **Connect your Agent.** Add SaveSlot to the Agent you use, and give it access to this Slot.
-2. **Bring your influencer list.** Share your spreadsheet, a few profile links or a CSV. Your Agent
-   saves each influencer once and leaves followers, rates and emails blank unless they are in what you
-   shared.
-3. **Update a collab in one sentence.** Paste a reply or describe it: "Alice says USD 300, two
-   Reels, posting Friday." Your Agent finds the open collab, updates it with the source and sets the
-   next follow-up.
+When the user asks for a visual dashboard or overview page, read
+[artifact-blueprint.md](references/artifact-blueprint.md).
 
 ## What this template does not do
 
-- It does not read Instagram or TikTok DMs on its own; paste the chat or share a screenshot.
-- Recording a payment does not pay anyone, and a follow-up date does not send a reminder.
-- It is not an influencer search or vetting tool, and it does not check ad-disclosure compliance.
+- Does not read Instagram, TikTok, or YouTube DMs, pull live views, sync e-commerce orders, pay
+  invoices, pause ads, or verify ad-disclosure/contract compliance; not a creator-side ledger
+  (`content-studio`).

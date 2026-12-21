@@ -1,7 +1,7 @@
 {
   "name": "products_and_stock",
   "kind": "base",
-  "description": "Products and stock. One row per product, with the stock last counted. One row per item; correct a row in place.",
+  "description": "Products and stock. One row per product, with price, cost, last counted stock, reorder threshold, and supplier/variant notes.",
   "time": {
     "type": "none"
   },
@@ -59,6 +59,11 @@
       "type": "enum",
       "description": "Status",
       "values": ["active", "paused", "sold_out", "retired"]
+    },
+    {
+      "name": "notes",
+      "type": "text",
+      "description": "Notes"
     }
   ]
 }

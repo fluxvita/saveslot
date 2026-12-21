@@ -1,0 +1,17 @@
+{
+  "name": "pipeline_health",
+  "kind": "derived",
+  "description": "Live collaboration counts, committed spend, overdue follow-ups, and usage rights expiring within 14 days by status and currency. Computed at read time.",
+  "rule": {
+    "sql": "SELECT status, currency, count(*) AS collab_count, sum(coalesce(fee, 0) + coalesce(product_cost, 0) + coalesce(shipping_cost, 0)) AS committed_spend, count(*) FILTER (WHERE next_follow_up <= saveslot_today()) AS overdue_followups, count(*) FILTER (WHERE usage_rights_until IS NOT NULL AND usage_rights_until >= saveslot_today() AND usage_rights_until <= saveslot_today() + 14) AS expiring_rights_14d FROM collaborations GROUP BY 1, 2",
+    "time_dependency": "now"
+  },
+  "fields": [
+    { "name": "status", "description": "Status" },
+    { "name": "currency", "description": "Currency" },
+    { "name": "collab_count", "description": "Collaboration count" },
+    { "name": "committed_spend", "description": "Committed spend" },
+    { "name": "overdue_followups", "description": "Overdue follow-ups" },
+    { "name": "expiring_rights_14d", "description": "Usage rights expiring in 14d" }
+  ]
+}

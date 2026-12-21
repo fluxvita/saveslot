@@ -40,6 +40,16 @@ describe("the static Skill files", () => {
         table: "job_applications",
       }),
       expect.objectContaining({ path: "references/table-schemas/memory.json", table: "memory" }),
+      expect.objectContaining({
+        path: "references/table-schemas/search_funnel.json",
+        table: "search_funnel",
+        kind: "derived",
+      }),
+      expect.objectContaining({
+        path: "references/table-schemas/search_radar.json",
+        table: "search_radar",
+        kind: "derived",
+      }),
     ]);
     expect(
       list.skills.find((s) => s.id === "fitness-log")?.references.map((r) => r.kind),

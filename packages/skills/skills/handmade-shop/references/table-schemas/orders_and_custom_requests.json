@@ -1,72 +1,86 @@
 {
   "name": "orders_and_custom_requests",
   "kind": "base",
-  "description": "Orders and custom requests. One row per order or custom request. The latest is the row with the latest time.",
+  "description": "One row per order line or custom request, with verbatim custom specs, ship-by deadline, deposit payments, shipping and channel fees.\n每笔订单或定制需求一行，保留买家原话、承诺发货日、定金收款、运费与平台费用。",
   "time": {
     "type": "event",
     "field": "order_date"
   },
-  "together": [["amount", "currency"]],
+  "together": [["amount", "amount_paid", "shipping_charged", "shipping_cost", "fees", "currency"]],
   "fields": [
     {
       "name": "order_date",
       "type": "date",
-      "description": "Order date",
-      "required": true
+      "required": true,
+      "description": "Order date · 下单日期"
     },
-    {
-      "name": "buyer",
-      "type": "text",
-      "description": "Buyer"
-    },
+    { "name": "order_ref", "type": "text", "description": "Order ref · 订单号" },
+    { "name": "buyer", "type": "text", "description": "Buyer · 买家" },
+    { "name": "contact", "type": "text", "description": "Contact · 联系方式" },
+    { "name": "item", "type": "text", "required": true, "description": "Item · 商品名称" },
     {
       "name": "product",
       "type": "ref",
-      "description": "Product",
-      "ref": {
-        "table": "products",
-        "target": "row"
-      }
+      "ref": { "table": "products", "target": "row" },
+      "description": "Product · 关联商品"
     },
+    { "name": "qty", "type": "integer", "min": 0, "description": "Qty · 数量" },
+    { "name": "custom_request", "type": "text", "description": "Custom request · 定制需求" },
     {
-      "name": "qty",
-      "type": "integer",
-      "description": "Qty",
-      "min": 0
+      "name": "progress",
+      "type": "enum",
+      "values": ["new", "making", "ready", "shipped", "delivered", "cancelled"],
+      "description": "Progress · 进度"
+    },
+    { "name": "ship_by", "type": "date", "description": "Ship by · 承诺发货" },
+    {
+      "name": "payment",
+      "type": "enum",
+      "values": ["unpaid", "deposit", "paid", "refunded"],
+      "description": "Payment · 收款"
     },
     {
       "name": "amount",
       "type": "decimal",
-      "description": "Amount",
       "scale": 4,
-      "min": 0
+      "min": 0,
+      "description": "Amount (line subtotal) · 商品金额"
     },
     {
-      "name": "currency",
-      "type": "text",
-      "description": "Currency (ISO 4217 code, such as USD)"
+      "name": "amount_paid",
+      "type": "decimal",
+      "scale": 4,
+      "min": 0,
+      "description": "Amount paid · 已收金额"
     },
     {
-      "name": "custom_request",
-      "type": "text",
-      "description": "Custom request"
+      "name": "shipping_charged",
+      "type": "decimal",
+      "scale": 4,
+      "min": 0,
+      "description": "Buyer shipping · 买家付运费"
     },
     {
-      "name": "progress",
+      "name": "shipping_cost",
+      "type": "decimal",
+      "scale": 4,
+      "min": 0,
+      "description": "Shipping cost · 实付运费"
+    },
+    {
+      "name": "fees",
+      "type": "decimal",
+      "scale": 4,
+      "min": 0,
+      "description": "Platform fees · 平台费用"
+    },
+    { "name": "currency", "type": "text", "description": "Currency (ISO 4217) · 币种" },
+    {
+      "name": "channel",
       "type": "enum",
-      "description": "Progress",
-      "values": ["new", "making", "ready", "shipped", "delivered", "cancelled"]
+      "values": ["etsy", "instagram", "craft_fair", "website", "in_person", "other"],
+      "description": "Channel · 渠道"
     },
-    {
-      "name": "payment",
-      "type": "enum",
-      "description": "Payment",
-      "values": ["unpaid", "deposit", "paid", "refunded"]
-    },
-    {
-      "name": "ship_by",
-      "type": "date",
-      "description": "Ship by"
-    }
+    { "name": "notes", "type": "text", "description": "Notes · 备注" }
   ]
 }
