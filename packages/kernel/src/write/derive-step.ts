@@ -71,7 +71,9 @@ export interface DeriveStepInput {
   /**
    * What the write pipeline read in this transaction before the operation, not read again: the
    * log's tail (nothing appended since), its restores and imports (`restoreHistory`), the written
-   * slot's versions. Only the write pipeline gives it.
+   * slot's versions. Only the write pipeline gives it. The versions are the slot's current ones
+   * (with the retired), as `slots.current_sv` and `schema_versions` say them together, never the
+   * request's `sv`: apply's consistency checks rest on them in place of a read of their own.
    */
   readonly known?: {
     readonly tail: LogTail | undefined;

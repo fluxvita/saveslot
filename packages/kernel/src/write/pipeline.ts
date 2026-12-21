@@ -1937,7 +1937,10 @@ async function writeIn(
   // definition (04-write-and-read «What is returned on a resend»), so that a request whose fields a schema switch
   // dropped since still gets it.
   // The request key that lookup found no operation for: looked up again after normalizing only
-  // when normalizing gives another key, as nothing in between records one.
+  // when normalizing gives another key, as nothing in between records one. The two keys differ
+  // only for a request with premises and no explicit key, which is not looked up before
+  // normalizing (`replayBeforeResolving`), so today the comparison always skips; it stays so that a
+  // key normalizing changes is never taken as looked up.
   let missedKey: string | undefined;
   if (nothing === undefined) {
     const replay = await replayBeforeResolving(tx, input, visible, (key) => {
@@ -3774,6 +3777,13 @@ async function writeIn(
       newPartitionId: () => input.newId("partition") as PartitionId,
       fresh,
       // Read above, in this transaction; nothing since appended to the log or changed the slot.
+      // The versions are the current ones, never the request's: apply settles every row in the
+      // current version's shape, whatever `sv` the request was sent at. `slot.sv` (from `slots`)
+      // and `knownSv` (from `schema_versions`) are what apply's own read would find, as
+      // `slots.current_sv` and the `current` row of `schema_versions` are only ever changed
+      // together, by a version switch, and a write's events switch no version. With the tail
+      // given, the op-number half of the check below that the numbers are as planned cannot fail;
+      // the event-number half still can.
       known: {
         tail,
         restores,

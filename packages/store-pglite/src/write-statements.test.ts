@@ -143,12 +143,46 @@ async function counted(params: unknown) {
   return { receipt, sent };
 }
 
+/**
+ * What a write reads once and passes along (write/derive-step.ts `known`): a statement of each
+ * that comes back a second time is named here rather than only raising a count.
+ */
+const ONCE: Record<string, readonly string[]> = {
+  "the log's tail": ["FROM log_events e ORDER BY e.seq DESC LIMIT 1"],
+  "the restore history": [
+    "SELECT seq, header FROM log_events WHERE type IN ('tenant.restored', 'tenant.imported') ORDER BY seq",
+  ],
+  // The pipeline's read, with the versions each table is in; apply's own (`versionsInEffect`).
+  "the slot's versions": [
+    "FROM schema_versions WHERE slot_id = $1 AND state IN ('current', 'retired') UNION ALL",
+    "c.path = 'compiled' WHERE s.slot_id = $1 AND s.state IN ('current', 'retired')",
+  ],
+};
+
+/**
+ * Where one of them is read again, and why. `continueOperation` reads the tail once more, as its
+ * check that nothing came in between, before the derived writes are appended; the receipt of an
+ * update reads the restore history of its own, for the values before the write (`readReceipt`,
+ * not given it yet).
+ */
+const AGAIN: Partial<Record<keyof typeof RECORDED, Record<string, number>>> = {
+  "update one state entity": { "the restore history": 2 },
+  "insert one event row, with a derived table": { "the log's tail": 2 },
+};
+
 /** Holds `sent`'s count at the value recorded for `shape`; the statements are in the message. */
 function hold(shape: keyof typeof RECORDED, sent: readonly string[]) {
   expect(
     sent.length,
     `${shape}: ${sent.length} statements, ${RECORDED[shape]} recorded\n${sent.join("\n")}`,
   ).toBe(RECORDED[shape]);
+  for (const [what, parts] of Object.entries(ONCE)) {
+    const read = sent.filter((q) => parts.some((part) => q.includes(part)));
+    const times = AGAIN[shape]?.[what] ?? 1;
+    expect(read.length, `${shape}: ${what} read ${read.length} times, ${times} recorded`).toBe(
+      times,
+    );
+  }
 }
 
 const insertBalance = (amount: string) =>
