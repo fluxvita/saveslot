@@ -208,8 +208,25 @@ describe("no read record (02-architecture K10: the deletion register is no rows,
       await op("connections.list", {});
       expect(await count()).toBe(before);
       // The count does move: a read of rows is recorded.
-      await op("query", { table: "ledger.expenses" });
-      expect(await count()).toBeGreaterThan(before);
+      // A row there and read back: a read of rows, which is recorded (not a refusal, not an empty
+      // answer that could come from anything).
+      expect(
+        await op("write", {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: "lunch" }],
+          ops: [
+            {
+              table: "ledger.expenses",
+              intent: "insert",
+              set: { date: "2026-11-01", note: "lunch" },
+            },
+          ],
+        }),
+      ).not.toHaveProperty("refused");
+      const written = await count();
+      const q = await op("query", { table: "ledger.expenses" });
+      expect((q["rows"] as unknown[]).length).toBe(1);
+      expect(await count()).toBeGreaterThan(written);
     } finally {
       await s.stop();
     }

@@ -966,7 +966,7 @@ CLI 与 `saveslot mcp` 只用 home 下固定的套接字路径（`run/saveslot.s
 |---|---|---|
 | `connections.issue` / `update` / `revoke` | `connect`、`connection …` | 能签发凭证的 Agent 就能给自己任意 scope，scope 失去意义；能改范围的 Agent 就能把自己扩到全部 slot，范围同样失去意义；吊销与收窄范围是人收回权限的手段 |
 | `slots.remove` | `slot remove` | 移除一个 slot 决定这个租户里有哪些 slot、名额给谁；Agent 建错的空 slot 由用户收拾 |
-| 整个 slot 的删除（`delete` 的 `kind: "slot"`）、`slots.cancel_deletion`、`slots.deletion_status`、`slots.list_deletions` | `slot delete`、`deletion cancel`、`deletion list`、`deletion status`（整个 slot 的） | 逐条的隐私删除范围由引用的源数据限定，整个 slot 没有这个限定；它与 `slots.remove`、导入同一类。连接实例只能预览 |
+| 整个 slot 的删除（`delete` 的 `kind: "slot"`）、`slots.cancel_deletion`、`slots.deletion_status`、`slots.list_deletions`、`deletions.overdue` | `slot delete`、`deletion cancel`、`deletion list`、`deletion status`（整个 slot 的）、`status` 与 `doctor` 的逾期行 | 逐条的隐私删除范围由引用的源数据限定，整个 slot 没有这个限定；它与 `slots.remove`、导入同一类。连接实例只能预览 |
 | `policy.set` | `policy set` | 策略决定哪些改动不经确认就生效、哪些撤回与撤销要用户本人确认，相当于改确认规则 |
 | `reads.list` | `reads` | 审计的对象正是各个连接实例；被审计方不该能读全部审计 |
 | `log.verify`、对拍 | `verify` | 面向运维，读日志全量；对 Agent 没有用处 |
