@@ -16,6 +16,8 @@ import {
   createOpsContext,
   createTenant,
   issueConnection,
+  type LinkedProvider,
+  linkedProviders,
   loadRsql,
   previewDeletion,
   previewSlotDeletion,
@@ -27,7 +29,10 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
+import {
+  slotDeletionEntriesForTests,
+  unsupportedProvider,
+} from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -189,6 +194,117 @@ describe("reads.list during a whole slot's grace period (04-contract §17)", () 
   );
 });
 
+describe("reads.list during the grace period of a slot created with a linked table (04-contract §17)", () => {
+  // A provider standing in for one: nights from a watch.
+  const provider: LinkedProvider = {
+    ...unsupportedProvider(),
+    resolve: async () => ({
+      outcome: "resolved",
+      resolution: {
+        fields: [
+          { name: "start_at", type: "zoned_datetime", description: "when the night began" },
+          { name: "minutes", type: "integer", description: "how long it lasted" },
+        ],
+        time: { type: "event", field: "start_at" },
+        structure_version: "1",
+      },
+    }),
+    read: async () => ({
+      outcome: "rows",
+      rows: [{ start_at: "2026-11-30T23:00:00+00:00[UTC]", minutes: "420" }],
+      filtered: [],
+    }),
+  };
+  const linked = linkedProviders({ channels: provider });
+
+  it(
+    "leaves out a read of its linked table, and the linked table from a read of both slots, on every page",
+    async () => {
+      // The linked table is in the slot's first version: the creating switch writes no catalog
+      // row for it (it has no physical table).
+      await schemaDraft(
+        s.store,
+        ctx(),
+        {
+          document: {
+            slot: "watch",
+            base_version: null,
+            timezone: "UTC",
+            tables: [
+              NOTES,
+              {
+                name: "sleep",
+                kind: "linked",
+                description: "nights, from the watch",
+                link: { provider: "channels", target: "watch/sleep" },
+              },
+            ],
+          },
+        },
+        { linked },
+      );
+      const alone = (await query(s.store, ctx(), { table: "watch.sleep" }, undefined, {
+        linked,
+      })) as Any;
+      expect(alone.total).toBe(1);
+      const mixed = (await sql(
+        s.store,
+        ctx(),
+        { sql: "SELECT n.what, w.minutes FROM ledger.notes AS n CROSS JOIN watch.sleep AS w" },
+        { linked },
+      )) as Any;
+      expect(mixed.rows).toHaveLength(3);
+      const before = (await readsList(s.store, ctx(), {})) as Any;
+      const linkedRead = before.reads.find(
+        (x: Any) => x.operation === "query" && x.table === "watch.sleep",
+      );
+      expect(linkedRead).toBeDefined();
+      const mixedRead = before.reads.find((x: Any) => x.operation === "sql");
+      expect(JSON.stringify(mixedRead)).toContain("watch.sleep");
+
+      await freeze("watch");
+      // A read after the confirmation: a later page of `reads.list` is checked against the state
+      // its first page's last record read, which would otherwise predate the deletion.
+      await query(s.store, ctx(), { table: "ledger.notes" });
+      /** Every read listed, page by page, one a page. */
+      const paged = async () => {
+        const all: Any[] = [];
+        let page = (await readsList(s.store, ctx(), { limit: 1 })) as Any;
+        const total = page.total;
+        for (;;) {
+          all.push(...page.reads);
+          if (page.next_position === undefined) break;
+          page = (await readsList(s.store, ctx(), {
+            limit: 1,
+            position: page.next_position,
+          })) as Any;
+        }
+        return { total, reads: all };
+      };
+      const after = await paged();
+      const latest = (await readsList(s.store, ctx(), { per_connection: 50 })) as Any;
+      for (const r of [after, latest]) {
+        const ids = r.reads.map((x: Any) => x.read);
+        expect(ids).not.toContain(linkedRead.read);
+        expect(r.total).toBe(r.reads.length);
+        // Nothing listed names the frozen slot, by its name or by a raw table ID.
+        const text = JSON.stringify(r.reads);
+        expect(text).not.toContain("watch");
+        expect(text).not.toMatch(/"t\d+"/);
+        // The read of both slots stays, with what it read of the other slot only.
+        const m = r.reads.find((x: Any) => x.read === mixedRead.read);
+        expect(m).toBeDefined();
+        expect(JSON.stringify(m)).toContain("ledger.notes");
+      }
+      // Two pages of one: the read of both slots and the later one; the read of the frozen slot's
+      // linked table left out.
+      expect(before.reads).toHaveLength(2);
+      expect(after.reads).toHaveLength(2);
+    },
+    T,
+  );
+});
+
 describe("a paging position across a whole slot's deletion confirmed (04-contract §15)", () => {
   /** Pages once, freezes `diary`, and pages on with the position. */
   const across = async (read: (p: Record<string, unknown>) => Promise<unknown>, params: Any) => {
@@ -228,6 +344,26 @@ describe("a paging position across a whole slot's deletion confirmed (04-contrac
       });
       const as = () => ctx(c.id, { kind: "scoped", slots: [{ slot: ledger }] });
       expect(await across((p) => sources(s.store, as(), p), { limit: 1 })).toBe("given");
+    },
+    T,
+  );
+
+  it(
+    "a connection whose range has the frozen slot, its read confined to no slot: handle_expired (deletion_changed)",
+    async () => {
+      // Its range includes the frozen slot, and a sources list without a slot filter could cover
+      // it (04-contract §15): the whole slot's deletion expires its position.
+      const both = [await slotId("diary"), await slotId("ledger")].sort();
+      const c = await issueConnection(s.store, ctx(), {
+        name: "desk",
+        slots: both as never,
+        via: "token",
+      });
+      const as = () => ctx(c.id, { kind: "scoped", slots: both.map((slot) => ({ slot })) });
+      expect(await across((p) => sources(s.store, as(), p), { limit: 1 })).toEqual([
+        "handle_expired",
+        "deletion_changed",
+      ]);
     },
     T,
   );

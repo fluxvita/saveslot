@@ -370,6 +370,10 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       why: "schema text of a slot (compiled) of every slot, frozen ones included on purpose (numbering): the names in use and the next free table, rule and field numbers, which a frozen slot still holds; only names and IDs leave it, never a document",
       readers: { numbering: 1 },
     },
+    "read/reads-list.ts": {
+      why: "schema text of a slot (compiled) of the frozen slots, on purpose (tablesOf): every table ID they held in any version, a linked table they were created with included (catalog has no row for it), to leave out of the read audit what was read of them; only IDs leave the query, never a document",
+      readers: { tablesOf: 1 },
+    },
     "schema/migration-failure.ts": {
       why: `${SCHEMA_TEXT}: versionOf, for a migration's slot: a migration in progress refuses a whole slot's confirmation and a frozen slot takes no draft, so migration-build's build never meets a frozen one; migrationFailure is reached from read/pending.ts schemaChangeOf, past placeOf`,
       readers: { versionOf: 2 },

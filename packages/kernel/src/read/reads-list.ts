@@ -207,17 +207,7 @@ export async function readsListInTx(
     "SELECT id FROM slots WHERE frozen_by IS NOT NULL ORDER BY id",
   );
   const frozenSlots = frozen.rows.map((x) => x.id);
-  const frozenTables =
-    frozenSlots.length === 0
-      ? new Set<string>()
-      : new Set(
-          (
-            await tx.query<{ table_id: string }>(
-              "SELECT DISTINCT table_id FROM catalog WHERE slot_id = ANY($1::text[])",
-              [frozenSlots] as never,
-            )
-          ).rows.map((x) => x.table_id),
-        );
+  const frozenTables = await tablesOf(tx, frozenSlots);
   const frozenSources = new Set<string>();
   if (frozenSlots.length > 0) {
     const r = await tx.query<{ source_id: string }>(
@@ -491,4 +481,22 @@ export async function readsListInTx(
       };
     }),
   };
+}
+
+/**
+ * Every table ID the slots `slots` held in any version compiled: from the versions' `compiled`
+ * blocks, not from `catalog`, which has no row for a linked table the slot was created with (the
+ * creating switch writes rows only for tables with a physical table). Read for frozen slots on
+ * purpose, to leave out what was read of them; only the IDs leave the query, never a document.
+ */
+async function tablesOf(tx: ReadTx, slots: readonly string[]): Promise<Set<string>> {
+  if (slots.length === 0) return new Set();
+  const r = await tx.query<{ table_id: string }>(
+    `SELECT DISTINCT t ->> 'id' AS table_id FROM schema_versions v
+     JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     CROSS JOIN LATERAL jsonb_array_elements(c.body::jsonb -> 'tables') t
+     WHERE v.slot_id = ANY($1::text[]) AND c.body IS NOT NULL`,
+    [[...slots]] as never,
+  );
+  return new Set(r.rows.map((x) => x.table_id));
 }
