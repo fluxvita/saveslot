@@ -464,6 +464,30 @@ describe("the address, in the item's detail and the write receipt", () => {
         in_person: { item: id, decision: "confirm", local: true },
       });
       expect(local).toContain(`hand them the command: saveslot pending resolve ${id} confirm.`);
+      // The candidate the call took goes into what is said, so the command takes the same one; a
+      // candidate that is not a number is not passed on.
+      const locally = { ...ctx, confirmUrl: undefined };
+      const taking = await inPersonOf(
+        { principal: conn(A), ctx: locally as never, tenant },
+        error as never,
+        { id, decision: "take_candidate", candidate: 2 },
+      );
+      expect(taking["in_person"]).toMatchObject({ decision: "take_candidate", candidate: 2 });
+      expect(
+        renderError({
+          code: "insufficient_scope",
+          required_scope: "user_session",
+          ...taking,
+        }),
+      ).toContain(
+        `hand them the command: saveslot pending resolve ${id} take_candidate --candidate 2.`,
+      );
+      const notANumber = await inPersonOf(
+        { principal: conn(A), ctx: locally as never, tenant },
+        error as never,
+        { id, decision: "take_candidate", candidate: "2" },
+      );
+      expect(notANumber["in_person"]).not.toHaveProperty("candidate");
     },
     T,
   );

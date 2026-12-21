@@ -4058,6 +4058,23 @@ describe("a decision only the user in person may take: the reason by the item's 
   });
 });
 
+describe("a decision's write shortened to fit (05 §3)", () => {
+  // A decision's write gives no status of its own (04-contract-types `ResolveResult.write`): the
+  // shortened receipt says neither that it took effect nor that it did not.
+  it("says it was shortened, not whether the write took effect", () => {
+    const { status: _, ...write } = sample("write_conflict").result;
+    for (const omitted of [["field_results"], ["lists"]]) {
+      const text = renderStrict("pending_resolve", {
+        ...sample("resolve").result,
+        write: { ...write, omitted },
+      });
+      expect(text).toContain("The receipt was shortened to fit. history_changes shows all of it.");
+      expect(text).not.toContain("the write took effect");
+      expect(text).not.toContain("not all of it in effect");
+    }
+  });
+});
+
 // saveslot's own codes are written as they are (05 §5): a scope, an allowed value that is one of
 // its codes; an Artifact's JSON pointer has no empty first segment (#1144, #1145).
 describe("own codes in a refusal, outside the boundary", () => {
