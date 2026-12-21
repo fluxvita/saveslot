@@ -166,7 +166,11 @@ export interface ErrorDetails {
   line?: number;
   /** No physical names. */
   node?: string;
-  use?: "history";
+  /**
+   * `sql_rejected`: `history`. `not_found` (`deletion`) of `slots.cancel_deletion` given a privacy
+   * deletion's ID: `resolve_cancel`, which cancels that one.
+   */
+  use?: "history" | "resolve_cancel";
 
   // sql_timeout
   elapsed_ms?: number;

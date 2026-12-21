@@ -14,12 +14,27 @@ import {
   NOT_DELETED_KINDS,
   RETAINED_METADATA,
   type ResolveResult,
+  type SlotsCancelDeletionResult,
+  type SlotsDeletionStatusResult,
+  type SlotsListDeletionsResult,
 } from "@fluxvita/saveslot-client";
 import { TEXTS } from "../texts.ts";
 import { artifactsReferencing } from "./artifacts.ts";
 import { deletionStateLine, impactOf, premiseAffectedLines } from "./pending.ts";
 import { warningsAndNotices } from "./results.ts";
-import { code, confirmHandle, join, type Line, num, type Part, t, time, words } from "./text.ts";
+import {
+  code,
+  confirmHandle,
+  handle,
+  join,
+  type Line,
+  name,
+  num,
+  type Part,
+  t,
+  time,
+  words,
+} from "./text.ts";
 import {
   actorOf,
   arr,
@@ -494,4 +509,92 @@ export function cancelReceipt(r: ResolveResult): Line[] {
     out.push(t`A repeated receipt does not list the writes pending again or the derived values`);
   }
   return [...out, ...warningsAndNotices(r)];
+}
+
+/** A whole slot's deletion state, in words (06 §5.3 `deletion status`, `deletion list`). */
+const SLOT_DELETION_STATE: Readonly<Record<string, () => Part[]>> = {
+  pending: () => t`in the grace period`,
+  cancelled: () => t`cancelled`,
+  executed: () => t`executed`,
+};
+
+/** The slot of a whole slot's deletion: its name and ID while it has a name, its ID after. */
+const deletedSlotOf = (slotId: unknown, slotName: unknown): Part[] =>
+  str(slotName) !== undefined
+    ? t`slot ${name(String(slotName))} (${idOf(slotId)})`
+    : t`slot ${idOf(slotId)}`;
+
+/** What a whole slot's deletion came to, and when (its state, its instants, overdue). */
+function slotDeletionWhen(x: R): Part[] {
+  const state = String(x["state"] ?? "");
+  const word = SLOT_DELETION_STATE[state];
+  const what = word !== undefined ? word() : [code(state, new Set())];
+  const at =
+    state === "cancelled" && x["cancelled_at"] !== undefined
+      ? t` ${time(String(x["cancelled_at"]))}`
+      : state === "executed" && x["executed_at"] !== undefined
+        ? t` ${time(String(x["executed_at"]))}`
+        : t`, expires ${time(String(x["expires_at"] ?? ""))}`;
+  const overdue = x["overdue"] === true ? t` · past its expiry, not yet executed` : [];
+  return t`${what}${at}${overdue}`;
+}
+
+/**
+ * `saveslot deletion status <pi_…>` of a whole slot's deletion (06 §5.3): the slot (only its ID
+ * after execution), the state and its instants, and where it stands at each place.
+ */
+export function slotDeletionStatus(r: SlotsDeletionStatusResult): Line[] {
+  const x = r as unknown as R;
+  const out: Line[] = [
+    t`${idOf(x["deletion"])} deletion of the whole ${deletedSlotOf(x["slot_id"], x["name"])}`,
+    t`  ${slotDeletionWhen(x)} · confirmed ${time(String(x["confirmed_at"] ?? ""))}`,
+  ];
+  const states = arr(x["states"]);
+  if (states.length > 0) out.push(t`Where it stands:`, ...states.map(deletionStateLine));
+  return [...out, ...warningsAndNotices(r as never)];
+}
+
+/**
+ * `saveslot deletion list` (06 §5.3): one line a whole slot's deletion, newest first; the handle
+ * of the next page.
+ */
+export function slotDeletionsList(r: SlotsListDeletionsResult): Line[] {
+  const x = r as unknown as R;
+  const items = arr(x["deletions"]);
+  const out: Line[] = [
+    items.length === 0 ? t`no whole-slot deletions` : t`${num(items.length)} whole-slot deletions`,
+  ];
+  for (const d of items) {
+    const e = obj(d);
+    out.push(
+      t`${idOf(e["deletion"])} · ${deletedSlotOf(e["slot_id"], e["name"])} · ${slotDeletionWhen(e)}`,
+    );
+  }
+  const next = str(x["next_cursor"]);
+  if (next !== undefined) out.push(t`next page: the same command with --cursor ${handle(next)}`);
+  return [...out, ...warningsAndNotices(r as never)];
+}
+
+/**
+ * `saveslot deletion cancel <pi_…>` of a whole slot's deletion (06 §5.3): the slot, as it was
+ * before the confirmation, and the items open again.
+ */
+export function slotCancelReceipt(r: SlotsCancelDeletionResult): Line[] {
+  const x = r as unknown as R;
+  const slot = obj(x["slot"]);
+  const out: Line[] = [
+    t`Cancelled: ${idOf(x["deletion"])} (${op(x["seq"])}) · the ${deletedSlotOf(slot["slot_id"], slot["name"])} is as before the confirmation`,
+  ];
+  const restored = arr(x["items_restored"]);
+  const total = int(x["items_restored_total"]) ?? restored.length;
+  if (total > 0) {
+    out.push(
+      t`Open again: ${num(total)} ${total === 1 ? t`item` : t`items`}${restored.length < total ? t` (the first ${num(restored.length)} below)` : []}`,
+    );
+    for (const i of restored) {
+      const e = obj(i);
+      out.push(t`  ${idOf(e["item"])} ${code(String(e["type"] ?? ""), new Set(ITEM_TYPES))}`);
+    }
+  }
+  return [...out, ...warningsAndNotices(r as never)];
 }

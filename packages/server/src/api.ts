@@ -392,8 +392,16 @@ const ROUTES: readonly Route[] = [
     parts: ["id"],
     params: ([id], q) => ({ ...q, id }),
   }),
-  // A deletion's ID is its item's (`pi_…`): the same detail as /v1/pending/{id}, of a deletion
-  // item only (05-surfaces §14).
+  // Whole-slot deletions (05-surfaces §14, 04-contract section 17): the user's list, by `kind`
+  // (this version takes `slot`), and cancelling one by its ID.
+  route("GET", "/v1/deletions", "deletions_list", { operation: "slots.list_deletions" }),
+  route("POST", "/v1/deletions/{}/cancellation", "deletion_cancellation", {
+    operation: "slots.cancel_deletion",
+    parts: ["id"],
+    params: ([deletion], q) => ({ ...q, deletion }),
+  }),
+  // A deletion by its ID (`pi_…`), by its kind (05-surfaces §14): a privacy deletion's item detail,
+  // as /v1/pending/{id} of a deletion item only; a whole slot's status, for user sessions only.
   route("GET", "/v1/deletions/{}", "deletion", {
     operation: "pending",
     parts: ["id"],

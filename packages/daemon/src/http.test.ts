@@ -138,6 +138,50 @@ describe("HTTP's own", () => {
     expect(JSON.parse(pending.body)).toMatchObject({ id, type: "conflict" });
   });
 
+  it("a whole slot's deletion over HTTP, not in this version: cancel and list the user's, refused so; a connection insufficient_scope; its status for a connection as an ID that is no deletion", async () => {
+    const desk = String(
+      (
+        await (async () => {
+          const o = await driver(session, "connections.issue", { name: "slot-deletion-routes" });
+          if (!("result" in o)) throw new Error(JSON.stringify(o.error));
+          return o.result as Record<string, unknown>;
+        })()
+      )["token"],
+    );
+    const id = `pi_${"8".repeat(16)}`;
+    const cancel = (token: string, headers?: Record<string, string>) =>
+      http({
+        method: "POST",
+        path: `/v1/deletions/${id}/cancellation`,
+        token,
+        ...(headers !== undefined ? { headers } : {}),
+      });
+    const list = (token: string) => http({ method: "GET", path: "/v1/deletions?kind=slot", token });
+    for (const r of [await cancel(session), await list(session)]) {
+      expect([err(r)["code"], err(r)["reason"]]).toEqual(["not_in_this_version", "operation"]);
+    }
+    for (const r of [await cancel(desk), await list(desk)]) {
+      expect([r.status, err(r)["code"], err(r)["required_scope"]]).toEqual([
+        403,
+        "insufficient_scope",
+        "user_session",
+      ]);
+    }
+    // It takes no idempotency key (04-contract «slots.cancel_deletion»).
+    const keyed = await cancel(session, { "idempotency-key": "cancel-1" });
+    expect([err(keyed)["code"], err(keyed)["param"]]).toEqual([
+      "invalid_argument",
+      "idempotency_key",
+    ]);
+    // An ID no deletion has: the same answer, whoever asks (05-surfaces §14).
+    const asked = await Promise.all(
+      [session, desk].map((token) => http({ method: "GET", path: `/v1/deletions/${id}`, token })),
+    );
+    expect(asked.map((r) => r.status)).toEqual([404, 404]);
+    expect(asked[1]?.body).toBe(asked[0]?.body);
+    expect(err(asked[1] as Reply)).toMatchObject({ code: "not_found", reason: "item" });
+  });
+
   it("GET /v1/drafts/{id}: the slot's document once switched to the draft; not there, out of range or malformed, refused", async () => {
     const ok = async (r: Promise<Reply>) => {
       const x = await r;

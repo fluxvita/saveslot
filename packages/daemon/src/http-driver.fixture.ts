@@ -160,6 +160,11 @@ export const httpDriver =
       "connections.update": { method: "PATCH", path: `/v1/connections/${id}`, body: true },
       "connections.revoke": { method: "DELETE", path: `/v1/connections/${id}` },
       "slots.remove": { method: "DELETE", path: `/v1/slots/${String(rest["slot_id"])}` },
+      "slots.cancel_deletion": {
+        method: "POST",
+        path: `/v1/deletions/${String(rest["deletion"])}/cancellation`,
+      },
+      "slots.list_deletions": { method: "GET", path: "/v1/deletions" },
       "reads.list": { method: "GET", path: "/v1/reads" },
       // The feed, or a slot's tables (05-surfaces section 14): the mode is the route's.
       activity: {
@@ -196,15 +201,17 @@ export const httpDriver =
           : withoutArtifact
         : operation === "slots.remove"
           ? withoutSlot
-          : operation === "activity"
-            ? activityQuery(rest)
-            : operation === "sources"
-              ? withoutMode
-              : operation === "policy.get" || operation === "policy.set"
-                ? withoutSlotName
-                : inPath
-                  ? rest
-                  : (params as Record<string, unknown>);
+          : operation === "slots.cancel_deletion"
+            ? (({ deletion: _, ...x }) => x)(rest)
+            : operation === "activity"
+              ? activityQuery(rest)
+              : operation === "sources"
+                ? withoutMode
+                : operation === "policy.get" || operation === "policy.set"
+                  ? withoutSlotName
+                  : inPath
+                    ? rest
+                    : (params as Record<string, unknown>);
     const reply = await httpRequest(home(), {
       method: r.method,
       path: r.body ? r.path : `${r.path}${query(p)}`,

@@ -661,6 +661,11 @@ export const TEXTS = {
   ),
   deleteCancelArgs: s("give one deletion's ID: saveslot deletion cancel <pi_…>"),
   deleteCancelAsk: s("Cancel the deletion, putting back what it deleted:"),
+  deleteCancelSlotAsk: s("Cancel the deletion of the whole slot, putting it back as it was:"),
+  deletionListArgs: s(
+    "saveslot deletion list takes no arguments: saveslot deletion list [--state pending|cancelled|executed]",
+  ),
+  deletionStateBad: s("--state takes pending, cancelled or executed"),
   deleteCancelNoTerminal: s(
     "not run: stdin is no terminal to ask on. To cancel without a question: saveslot deletion cancel <pi_…> --yes",
   ),

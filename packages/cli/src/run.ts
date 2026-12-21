@@ -110,6 +110,7 @@ import {
   snippetLines,
   snippetPrompt,
 } from "./render/connections.ts";
+import { slotDeletionsList } from "./render/deletion.ts";
 import { pendingDetail, pendingList, resolveResult } from "./render/pending.ts";
 import { policyShown } from "./render/policy.ts";
 import {
@@ -186,6 +187,8 @@ const OWN_OPTIONS = {
   to: { type: "string" },
   type: { type: "string" },
   status: { type: "string" },
+  // `deletion list`: a whole-slot deletion's state.
+  state: { type: "string" },
   connection: { type: "string" },
   since: { type: "string" },
   "per-connection": { type: "string" },
@@ -1790,6 +1793,7 @@ const deleteIO = (o: Options, io: CliIO, env: Env): DeleteIO => ({
   ...(io.stdinIsTTY !== undefined ? { stdinIsTTY: io.stdinIsTTY } : {}),
   ...(io.ask !== undefined ? { ask: io.ask } : {}),
   say: (lines) => io.err(`${render(lines, boundaryFor(io.stderrIsTTY, o.tags, env))}\n`),
+  ...(env["SAVESLOT_TOKEN"] !== undefined ? { connection: true as const } : {}),
 });
 
 /**
@@ -2808,6 +2812,26 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
     }),
   ],
   ["deletion status", command([], async (o, client) => deletionStatus(o.args, client))],
+  // The tenant's whole-slot deletions (06 §5.3): a user session only; a privacy deletion is an item,
+  // listed by `pending --type deletion`.
+  [
+    "deletion list",
+    userOnly(
+      command(["state"], async (o, client) => {
+        if (o.args.length > 0) throw new UsageError(TEXTS.deletionListArgs);
+        const state = ownString(o, "state");
+        if (state !== undefined && !["pending", "cancelled", "executed"].includes(state))
+          throw new UsageError(TEXTS.deletionStateBad);
+        const r = await (await client()).slots.listDeletions({
+          kind: "slot",
+          ...(state !== undefined ? { state: state as never } : {}),
+          ...(o.limit !== undefined ? { limit: o.limit } : {}),
+          ...(o.cursor !== undefined ? { cursor: o.cursor } : {}),
+        });
+        return { json: r, lines: slotDeletionsList(r) };
+      }),
+    ),
+  ],
   [
     "deletion preview",
     command(["source"], async (o, client) =>
@@ -3295,6 +3319,7 @@ export const NO_TOOL: ReadonlySet<string> = new Set([
   "open",
   "slot templates",
   "deletion cancel",
+  "deletion list",
   "deletion status",
   // Its MCP tool comes later (06 §4).
   "activity list",
