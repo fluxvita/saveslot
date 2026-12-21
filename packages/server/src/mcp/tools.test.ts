@@ -553,6 +553,16 @@ group("each tool's arguments as its operation takes them (05 §2)", () => {
     expect(() => to("record_undo", { table: "t", row: r })).toThrow(
       expect.objectContaining({ code: "invalid_argument" }),
     );
+    // The write's number as the history tools take it (05 §2): `#41`, `41`.
+    for (const undo of ["#41", "41", " #41 "]) {
+      expect(to("record_undo", { table: "t", row: r, undo })?.params["ops"], undo).toEqual([
+        { table: "t", row: r, revert: { undo: 41 } },
+      ]);
+    }
+    // Anything else goes to the operation as sent, which refuses it.
+    expect(to("record_undo", { table: "t", row: r, undo: "#x" })?.params["ops"]).toEqual([
+      { table: "t", row: r, revert: { undo: "#x" } },
+    ]);
   });
 
   it("record_upsert: an op by source key a record, update unless said", () => {

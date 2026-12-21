@@ -136,6 +136,8 @@ const GAPS: Readonly<Record<string, readonly string[]>> = {
   // (#1138).
   write_insert: ["cli only: count 1 op", "cli only: next record_undo"],
   write_state: ["cli only: count 1 op", "cli only: next record_undo", "mcp only: state new entity"],
+  // write_state's, from which it is derived: none of the undo's own.
+  write_undo: ["cli only: count 1 op", "cli only: next record_undo", "mcp only: state new entity"],
   // The command line leaves out what the value was at the version given and what it is now (and
   // who set it, when), the item's version, and that the value did not take effect; it points to
   // `pending show` where MCP points to `pending_resolve` (#1138).
@@ -178,6 +180,30 @@ const DERIVED: Readonly<Record<string, Derived & { cli: (r: never) => Line[] }>>
     };
     (entries[1] as Record<string, unknown>)["via"] = { undo: 7 };
     return { ...s, cli: timelineResult };
+  })(),
+  // An undo on a state table: a stretch left as it is, changed since by a later write, and a
+  // later write undone with it (04-contract-types §5.1 `undo`).
+  write_undo: (() => {
+    const s = structuredClone(SAMPLES["write_state"]) as Derived;
+    const ops = s.result["ops"] as Record<string, unknown>[];
+    ops[0] = {
+      ...(ops[0] as Record<string, unknown>),
+      undo: {
+        of: 3,
+        skipped_superseded: [
+          {
+            field: "amount",
+            valid: { valid_from: "2026-11-01", valid_to: "2026-11-08" },
+            by: 4,
+            actor: { kind: "user", id: "u_YGEAVZA4KGXYZJZ2M8F93HZGJ4" },
+          },
+        ],
+        reverted_later: [
+          { seq: 5, actor: { kind: "user", id: "u_YGEAVZA4KGXYZJZ2M8F93HZGJ4" }, fields: ["note"] },
+        ],
+      },
+    };
+    return { ...s, cli: writeReceipt };
   })(),
   // One source, removed by a deletion: its state, no content.
   source_removed: (() => {
