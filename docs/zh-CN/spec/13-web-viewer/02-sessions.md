@@ -79,6 +79,18 @@
 
 本机模式另有不同，见 [`03-local-access.md`](03-local-access.md)。
 
+### 3.1 随数据刷新
+
+开着的页面靠 `activity` 的长轮询知道数据变了，再决定要不要重新读，不按固定间隔重查（README「做什么」）。`activity` 不留读取记录（[`../04-contract.md`](../04-contract.md) 第 10 节 `activity`），没有相关的变化时页面什么也不读。这一版后续的改动：页面一侧照本节做之前，Artifact 页按 1 分钟的间隔带 `etag` 检查，页面不可见时暂停。
+
+- **一个浏览器一条长轮询**：同一个浏览器里开着的查看界面页面共用一条 `GET /web/activity` 的长轮询（规则见上表 `activity` 那一行），由其中一个页面发起，其余页面经浏览器的页面间消息收到它读到的条目；发起的页面关掉后由另一个接手。多开几个页面也只占一个等待者。满了上限得到 429 `rate_limited`（`busy`）时，按 `retry_after` 再试。
+- **位置**：页面先读一次要显示的内容，再从 `after=end` 开始跟读，之后每次接着上一次应答的 `next_position`。
+- **恢复与导入**：410 `handle_expired`（`restored`）时，开着的页面都重新读，位置换成明细里的 `current`。
+- **Artifact 页什么时候重新求值**：条目的 `slot_id` 是这个 Artifact 引用的 slot，而且 `write`、`resolve` 类的条目它的 `tables` 与上一次求值的 `tables`（[`../12-artifacts/03-evaluation.md`](../12-artifacts/03-evaluation.md) §5）有交集，按表 ID 比；这个 slot 的 `schema_change`、`slot`、`deletion` 类条目一律重新求值。其余条目不求值。重新求值同样不留读取记录（§1）；在后台不求值与合并条目，是为了省下求值的开销。在后台的页面不求值，回到前台时把其间收到的条目一并处理；收到第一条之后等 2 秒，把这段时间里收到的条目合成一次求值，一个 Agent 连着做的几次写入只引起一次求值。
+- **看不到的变化**：`activity` 只列进了日志的操作（[`../04-contract.md`](../04-contract.md) 第 10 节 `activity`「它看不到的」）。外部只读表的行不在日志里，Artifact 读外部只读表时，它们的变化不会让页面刷新。Artifact 存在应用存储里、不进日志，`activity` 里也没有它的条目：只改了 Spec 而数据没变时，页面不会自己刷新；重新求值的结果带修订号，所以数据一变，Spec 改了没有也一并看出来。
+- 查看界面不用 `include_principals` 与 `exclude_actor`。
+- `activity` 只给网页会话这一种属于用户本人的查看方式：以后的共享视图与公开链接拿不到它，它们不该知道写入的时刻与频率（决定记录 [`../../process/decisions/viewer-and-artifacts.md`](../../process/decisions/viewer-and-artifacts.md) §3）。
+
 ## 4. 存储
 
 控制面库新增一组表「网页」，有自己的格式版本（`control_meta` 加一行 `web_format`，从 1 起），按「控制面库的升级」升级（[`../02-architecture.md`](../02-architecture.md) §5、§8）。之后的功能（重新验证、共享、公开链接）各自按步骤加表，格式号随之加一：

@@ -18,7 +18,7 @@ Why it is designed this way, and which approaches were not chosen, is in the dec
 | Management | Revoking a connection, renaming it, narrowing its slot range; removing an empty slot | `connections.revoke` / `update`, `slots.remove` |
 | Artifacts | Listing, opening, switching parameters, adjusting the layout (the display part only), restoring a revision, deleting, health check | `artifact.list`, `artifact.get`, `artifact.evaluate`, `artifact.update`, `artifact.restore`, `artifact.delete`, `artifact.health` ([`../12-artifacts/`](../12-artifacts/README.md)); not `artifact.create` |
 
-**What is released first**: the Artifacts row of the table above, and this directory's mechanisms (the two origins, the web session, local access, packaging and the switch). Browsing and the steps that need a person come next ([`05-browsing.md`](05-browsing.md)); management joins after them.
+**What is released first**: the Artifacts and Following changes rows of the table above, and this directory's mechanisms (the two origins, the web session, local access, packaging and the switch). Browsing and the steps that need a person come next ([`05-browsing.md`](05-browsing.md)); management joins after them.
 
 Operations with heavy consequences, such as issuing a connection, widening a slot range, changing a slot policy and export, can be done only after a re-verification outside the viewer, bound to their parameters; its mechanism is specified separately, and until then a web session cannot do them ([`02-sessions.md`](02-sessions.md) §1).
 

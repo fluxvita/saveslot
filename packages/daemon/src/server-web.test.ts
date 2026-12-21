@@ -27,6 +27,7 @@ import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import { type RunningServer, runServer as startServer } from "./run-server.ts";
 import type { ServerConfig } from "./server-config.ts";
 import { testRoot } from "./test-root.fixture.ts";
+import { WAIT_LIMITS, WatchedWaits } from "./watched-waits.fixture.ts";
 
 type Store = Awaited<ReturnType<ReturnType<typeof testBackend>["open"]>>;
 
@@ -195,6 +196,8 @@ describe("the web viewer's routes, server mode", () => {
   let user: UserId;
   let session = "";
   const records: Record<string, unknown>[] = [];
+  /** The server's waiting long polls, watched: a test acts once one waits. */
+  const waits = new WatchedWaits(WAIT_LIMITS);
   /** A login of the account in the local accounts' table, by its cookie. */
   const login = async (): Promise<{ id: string; cookie: string }> => {
     const id = `wl_${randomBytes(8).toString("hex")}`;
@@ -281,7 +284,7 @@ describe("the web viewer's routes, server mode", () => {
         callRecordSink: async (line) => {
           records.push(JSON.parse(line));
         },
-        testing: { webOperations: new Set(["catalog", ...WEB_OPERATIONS]) },
+        testing: { webOperations: new Set(["catalog", ...WEB_OPERATIONS]), activityWaits: waits },
       }),
     );
   }, T);
@@ -515,6 +518,121 @@ describe("the web viewer's routes, server mode", () => {
         ["web.slots", "session", slots.headers["saveslot-call"]],
         ["web.logout", "session", out.headers["saveslot-call"]],
       ]);
+    },
+    T,
+  );
+
+  it(
+    "activity through /web (02-sessions «Refreshing with the data»): a long poll on the cookie, answered by the user session's write; the tables mode too",
+    async () => {
+      const w = await signedIn();
+      const v1 = (method: string, path: string, body?: unknown) =>
+        send(s, {
+          method,
+          path,
+          headers: { authorization: `Bearer ${session}`, "content-type": "application/json" },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        });
+      const web = (path: string) => send(s, { path, headers: { cookie: w.cookie } });
+      const drafted = await v1("POST", "/v1/drafts", {
+        document: {
+          slot: "grove",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            {
+              name: "nuts",
+              kind: "base",
+              description: "one row per harvest",
+              time: { type: "none" },
+              fields: [{ name: "kind", type: "text", description: "the nut" }],
+            },
+          ],
+        },
+      });
+      expect(drafted.status).toBe(200);
+      const end = json(await web("/web/activity?after=end"));
+      expect(end).toMatchObject({ mode: "feed", entries: [] });
+      // A GET: no Origin and no CSRF token asked for. From a position, not `end`: a write before its
+      // first read is read by that read, so it is answered either way, with no pause to guess.
+      const waiting = web(
+        `/web/activity?after=${end.next_position.seq}:${end.next_position.restore_count}&wait_ms=20000`,
+      );
+      const wrote = await v1("POST", "/v1/writes", {
+        sv: 1,
+        ops: [{ intent: "insert", table: "nuts", set: { kind: "walnut" } }],
+      });
+      expect(wrote.status).toBe(200);
+      const answered = await waiting;
+      expect(answered.status).toBe(200);
+      const entry = json(answered).entries[0];
+      expect(entry).toMatchObject({ kind: "write", slot: "grove", event_type: "write.head" });
+      expect(entry.tables.map((t: { name: string }) => t.name)).toEqual(["nuts"]);
+      const tables = await web(
+        `/web/slots/grove/activity/tables?after=${end.next_position.seq}:${end.next_position.restore_count}`,
+      );
+      expect([tables.status, json(tables).mode]).toEqual([200, "tables"]);
+      expect(json(tables).tables.map((t: { table_id: string }) => t.table_id)).toEqual(
+        entry.tables.map((t: { table_id: string }) => t.table_id),
+      );
+    },
+    T,
+  );
+
+  it(
+    "a web session's long poll, the session voided while it waits: the read after the wake-up checks it again, and the wait ends 401",
+    async () => {
+      const w = await signedIn();
+      const v1 = (method: string, path: string, body: unknown) =>
+        send(s, {
+          method,
+          path,
+          headers: { authorization: `Bearer ${session}`, "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      const drafted = await v1("POST", "/v1/drafts", {
+        document: {
+          slot: "hollow",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            {
+              name: "acorns",
+              kind: "base",
+              description: "one row per count",
+              time: { type: "none" },
+              fields: [{ name: "note", type: "text", description: "what was seen" }],
+            },
+          ],
+        },
+      });
+      expect(drafted.status).toBe(200);
+      const counted = waits.counted();
+      const waiting = send(s, {
+        path: "/web/activity?after=end&wait_ms=20000",
+        headers: { cookie: w.cookie },
+      });
+      // Counted: its first read is over and it waits, holding no use of the tenant.
+      await Promise.race([
+        counted,
+        waiting.then((r) => {
+          throw new Error(`the long poll answered before it waited: ${r.status} ${r.body}`);
+        }),
+      ]);
+      const out = await send(s, {
+        method: "POST",
+        path: "/web/logout",
+        headers: { cookie: w.cookie, origin: VIEWER, "x-csrf-token": w.csrf },
+      });
+      expect(out.status).toBe(204);
+      // A write wakes it; the read after authenticates the web session again, as a new request.
+      const wrote = await v1("POST", "/v1/writes", {
+        sv: 1,
+        ops: [{ intent: "insert", table: "acorns", set: { note: "three" } }],
+      });
+      expect(wrote.status).toBe(200);
+      const answered = await waiting;
+      expect([answered.status, json(answered).error?.code]).toEqual([401, "unauthenticated"]);
     },
     T,
   );

@@ -1242,7 +1242,9 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
             onEffect: (e) => {
               effect = e;
             },
-            ...(web ? { web: true as const } : {}),
+            // The web viewer's session, by the credential resolved, not the path (decision record
+            // web-session-reads): its reads are not recorded.
+            ...(webCaller !== undefined ? { web: true as const } : {}),
             ...(ctx.confirmUrl !== undefined ? { confirmUrl: ctx.confirmUrl } : {}),
             ...(r.onlyType !== undefined ? { onlyType: r.onlyType } : {}),
           });

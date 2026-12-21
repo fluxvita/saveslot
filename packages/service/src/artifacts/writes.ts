@@ -337,6 +337,11 @@ async function trial(
   const reads: ReadEntry[] = [];
   // Never changes the operation's answer: a failure is logged, the rest kept all the same.
   const keep = async (rev: number) => {
+    // The web viewer's session leaves no read record (13-web-viewer/02-sessions §1).
+    if (c.web === true) {
+      reads.length = 0;
+      return;
+    }
     for (const e of reads.splice(0))
       try {
         await keepRead(c.tenant.store, {

@@ -3183,6 +3183,7 @@ interface ArtifactEvaluation {
   sv: Sv;                                         // the schema version of the referenced slot
   etag: string;                                   // 12-artifacts/03-evaluation §7
   queries: Record<QueryName, QueryOutcome>;
+  tables?: TableId[];                             // the tables the queries that succeeded read: the table IDs the analysis bound, linked tables included, each once (12-artifacts/03-evaluation §5)
   /** When each insight block was written; stale is given only to the owner's own user session (12-artifacts/03-evaluation §5). */
   blocks_meta?: Record<string, { written_at: Instant; stale?: true }>;
 }

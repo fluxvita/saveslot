@@ -219,6 +219,11 @@ export interface SqlOutput {
   readonly result: SqlReadResult;
   /** The read to record. */
   readonly entry: ReadEntry;
+  /**
+   * The tables the statement read, as the analysis bound them (linked tables included), each once:
+   * for an Artifact's evaluation (12-artifacts/03-evaluation «Results», `tables`). Not in the result.
+   */
+  readonly tables: readonly TableId[];
 }
 
 // --- errors -------------------------------------------------------------------------------------
@@ -822,6 +827,7 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
       marks_summary: recorded.marks,
     },
     entry,
+    tables: readIds as TableId[],
   };
 }
 

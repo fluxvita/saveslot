@@ -463,6 +463,19 @@ describe("the one-time code and the short-lived token (03-local-access §2)", ()
     expect([r.status, err(r)["code"]]).toEqual([403, "origin_mismatch"]);
   });
 
+  it("activity on the short-lived token: the feed, read only (02-sessions «Refreshing with the data»)", async () => {
+    const { port, code } = await open();
+    const token = body(await redeem(port, code))["token"] as string;
+    secrets.push(token);
+    const r = await loop(port, {
+      method: "GET",
+      path: "/web/activity?after=end",
+      headers: { "x-web-session": token },
+    });
+    expect(r.status).toBe(200);
+    expect(body(r)).toMatchObject({ mode: "feed", restore_count: 0 });
+  });
+
   it("an operation outside the viewer's set: insufficient_scope", async () => {
     const { port, code } = await open();
     const token = body(await redeem(port, code))["token"] as string;

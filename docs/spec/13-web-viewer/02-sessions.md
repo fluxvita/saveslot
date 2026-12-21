@@ -79,6 +79,18 @@ The path of `/web/…` is `/web` followed by the same `/v1` path (for example `P
 
 Local mode differs further; see [`03-local-access.md`](03-local-access.md).
 
+### 3.1 Refreshing with the data
+
+An open page learns that the data changed through the long poll of `activity`, and then decides whether to read again, instead of querying again at a fixed interval (README, "What it does"). `activity` leaves no read record ([`../04-contract.md`](../04-contract.md) section 10 `activity`); with no change that concerns it, the page reads nothing. A later change within this version: until the page side does what this section says, an Artifact page checks with its `etag` every minute, pausing while the page is not visible.
+
+- **One long poll a browser**: the viewer's pages open in one browser share one long poll of `GET /web/activity` (its rules in the `activity` row above). One of the pages makes it, and the others receive the entries it reads through the browser's messages between pages; when that page closes, another takes over. However many pages are open, they hold one waiter. Refused at the bound with 429 `rate_limited` (`busy`), it tries again after `retry_after`.
+- **Position**: a page first reads what it shows, then follows from `after=end`, and each time goes on from the `next_position` of the answer before.
+- **Restore and import**: on 410 `handle_expired` (`restored`), the open pages read again, and the position becomes the `current` in its detail.
+- **When an Artifact page evaluates again**: when an entry's `slot_id` is the slot the Artifact references and, for an entry of kind `write` or `resolve`, its `tables` meet the `tables` of the last evaluation ([`../12-artifacts/03-evaluation.md`](../12-artifacts/03-evaluation.md) §5), compared by table ID; an entry of that slot of kind `schema_change`, `slot` or `deletion` always makes it evaluate again. On other entries it does not. Evaluating again leaves no read record either (§1); not evaluating in the background and joining entries are there to save the cost of evaluations. A page in the background does not evaluate; back in the foreground it handles the entries received meanwhile together. After the first entry arrives it waits 2 seconds, and the entries received in that time make one evaluation, so several writes an agent makes in a row cause one.
+- **Changes it does not see**: `activity` lists only operations that went into the log ([`../04-contract.md`](../04-contract.md) section 10 `activity`, "What it does not see"). A linked table's rows are not in the log: when an Artifact reads one, its changes do not refresh the page. An Artifact is kept in application storage, not in the log, and `activity` has no entry for it either: when only the Spec changed and the data did not, the page does not refresh by itself; an evaluation carries the revision number, so when the data changes, whether the Spec changed is seen with it.
+- The viewer uses neither `include_principals` nor `exclude_actor`.
+- `activity` is given to the web session only, the user's own way of viewing: later shared views and published links do not get it, as they must not learn when and how often writes happen (decision record [`../../zh-CN/process/decisions/viewer-and-artifacts.md`](../../zh-CN/process/decisions/viewer-and-artifacts.md) §3, Chinese).
+
 ## 4. Storage
 
 The control database gets a new set of tables, "web", with a format version of its own (a `web_format` row in `control_meta`, from 1), upgraded by "The control database's upgrade" ([`../02-architecture.md`](../02-architecture.md) §5, §8). Later features (re-verification, sharing, public links) each add tables by a step, and the format number goes up by one with each:

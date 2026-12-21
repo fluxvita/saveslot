@@ -3,6 +3,7 @@
 // application-layer storage, and the kernel does not know them. The Spec's own structure is the
 // `artifact` package's; here it is an object, the stored source as the caller gave it.
 
+import type { TableId } from "@fluxvita/saveslot-contract-core";
 import type {
   Actor,
   CommonParams,
@@ -256,6 +257,12 @@ export interface ArtifactEvaluation {
   sv: Sv;
   etag: string;
   queries: Record<QueryName, QueryOutcome>;
+  /**
+   * The tables the queries that succeeded read: the table IDs the analysis bound, linked tables
+   * included, each once (12-artifacts/03-evaluation «Results»). What tells whether an operation in
+   * `activity` concerns the Artifact; absent when no query ran.
+   */
+  tables?: TableId[];
   /** When each insight block was written; `stale` only to the owner's own user session. */
   blocks_meta?: Record<string, { written_at: Instant; stale?: true }>;
 }

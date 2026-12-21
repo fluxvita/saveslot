@@ -397,6 +397,9 @@ async function evaluateAs(
     budgetMs: ARTIFACT_BUDGET_MS[s.mode],
     ...(c.tenant.linked !== undefined ? { linked: c.tenant.linked } : {}),
     ...(c.clock !== undefined ? { clock: c.clock } : {}),
+    // The web viewer's session is the user reading for themself: its reads leave no read record
+    // (13-web-viewer/02-sessions §1), handed back and dropped.
+    ...(c.web === true ? { deferReads: () => {} } : {}),
     onDatabaseError: (e) =>
       c.warn?.("sql_database_error", {
         code: String((e as { code?: unknown } | null)?.code ?? ""),
@@ -674,6 +677,9 @@ async function evaluation(
     sv: found.slot?.sv ?? 0,
     etag,
     queries,
+    ...(r.evaluated !== undefined && r.evaluated.tables.length > 0
+      ? { tables: [...r.evaluated.tables] }
+      : {}),
     ...(meta !== undefined ? { blocks_meta: meta } : {}),
   };
   // Health is written by an evaluation of the current revision at the defaults, within the budget.

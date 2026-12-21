@@ -123,11 +123,14 @@ const invalid = (param: string, reason: ErrorReason<"invalid_argument"> = "malfo
 
 /**
  * The operations a web session may call (13-web-viewer/README.md, the table "What it does"): the user principal
- * narrowed. The Artifacts row is released first; browsing, the steps that need a person and
- * management join in a later release. Checked before the idempotency record is looked up
- * (13-web-viewer/02-sessions §3); one outside it is `insufficient_scope` (`user_session`).
+ * narrowed. The Artifacts row and Refreshing with the data (`activity`, read only, its long poll
+ * included: 13-web-viewer/02-sessions «Refreshing with the data») are released first; browsing, the
+ * steps that need a person and management join in a later release. Checked before the idempotency
+ * record is looked up (13-web-viewer/02-sessions §3); one outside it is `insufficient_scope`
+ * (`user_session`).
  */
 export const WEB_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
+  "activity",
   "artifact.list",
   "artifact.get",
   "artifact.evaluate",
