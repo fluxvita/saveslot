@@ -1,5 +1,7 @@
 # 参与贡献
 
+[English](CONTRIBUTING.md) · 简体中文
+
 完整的说明在 [`docs/zh-CN/guide/12-contributing.md`](docs/zh-CN/guide/12-contributing.md)：代码怎么分包、每种测试防什么、实现顺序、规格怎么读、改设计时同步什么。这里只列提交流程的要点。搭环境、跑检查、做第一个改动，照 [`docs/zh-CN/development.md`](docs/zh-CN/development.md) 走。
 
 ## 流程
@@ -12,11 +14,15 @@
 6. 合并的条件：CI 在拉取请求上跑的检查全部通过（标题、签名、密钥、禁用词，以及 `pnpm check`）；评审讨论全部解决；由作者之外的一位维护者批准。
 7. 由维护者 squash 合并，`main` 上的提交带着拉取请求的标题与编号。不要合并自己的拉取请求，也不要向 `main` 或发布分支推送：两者都会被拒绝。
 
+## 一版带什么
+
+每个版本对应 GitHub 上的一个 milestone：挂在上面的就是这一版承诺带的，它的说明里写着这一版带什么、不带什么以及目标日期。只有主维护者、或主维护者为这一版指定的维护者，把 Issue 挂上或摘下 milestone，并在 Issue 上说明理由。想提议把某个 Issue 放进某一版，在 Issue 上说明为什么必须进这一版而不是下一版，不要自己挂 milestone。拉取请求可以跟着它关闭的 Issue 挂同一个 milestone。
+
 ## 约定
 
-- **提交信息**用 conventional commits（`feat(kernel): …`、`fix(cli): …`、`docs(spec): …`）。
 - **语言**：提交信息、代码注释、标识符、日志与报错文案一律用英文。规格与讲解有中文、英文两个版本，语义对齐：中文版在 `docs/zh-CN/`，英文版在 `docs/` 下不带语言标记的同名路径（清单见 [`docs/README.md`](docs/README.md)）；`docs/zh-CN/process/` 与 `docs/zh-CN/research/` 只有中文版，英文版不排期。两个版本在同一个拉取请求里一起改；两者不一致算缺陷，请提 Issue。每份文件在开头有一行链到另一个版本：英文文件是 `English · [简体中文](<路径>)`，中文文件是 `[English](<路径>) · 简体中文`，由 `pnpm docs:translations` 检查。一个版本改了、另一个没能在同一个拉取请求里跟上时，在另一个版本的这一行下面加一行说明：英文文件写 `The Chinese edition has changed since: …`，中文文件写 `英文版此后有改动：…`。英文文档里链接有英文版的页面时链英文版；链到它的中文版，同一个检查会失败。
-- **每个提交带 `Signed-off-by`**（`git commit -s`）。这是 DCO（Developer Certificate of Origin）：表示你有权按本项目的许可证提交这段内容。本项目不设 CLA。签名用真实姓名，邮箱与提交作者的邮箱相同；CI 会检查签名与作者是否一致。
+- **提交信息**用 conventional commits（`feat(kernel): …`、`fix(cli): …`、`docs(spec): …`）。
+- **每个提交带 `Signed-off-by`**（`git commit -s`）。这是 DCO（Developer Certificate of Origin）：表示你有权按本项目的许可证提交这段内容。本项目不设 CLA。签名用真实姓名，邮箱与提交作者的邮箱相同；CI 会检查签名与作者是否一致。有一处例外：GitHub 在网页端生成并签名的提交（例如拉取请求的 squash 合并），作者邮箱是账号的 noreply 地址，签名里是作者本人的邮箱；只要提交者是 GitHub、其中一条签名带着作者的名字，且 GitHub 的签名校验通过，CI 就会放行。
 - **借助 AI 完成的贡献**：可以用 AI 工具。签名永远由人来加，不由工具加；签名的人对改动负责，如同亲手写的一样：读过、理解，并且有权按本项目的许可证提交。不要在提交信息里加把改动归于 AI 工具的署名行，签名已经说明谁负责。
 - **规格先行**。改变行为的改动，在同一个拉取请求里改规格（`docs/zh-CN/spec/` 与 `docs/spec/`）；影响读者理解的，同步改讲解（`docs/zh-CN/guide/` 与 `docs/guide/`）。改事件格式、内核不变量、契约的不兼容改动，先在 `docs/zh-CN/process/decisions/` 提一份决定稿并通过评审，再改规格与代码。
 - **规格引用**。代码注释引用规格时写文件和 `«»` 里的标题，照英文版（`docs/spec/`）原文写，如 `03-deletion «Version table»`。标题指那个文件里的一个章节标题、一条加粗条目或一行表格的名字。只有中文版才有的标题会被报出来。引用正文用普通引号，不用 `«»`，引号里只写那个文件里逐字有的话。`pnpm docs:spec-refs` 检查每一处引用，不检查引号里的话。
@@ -40,7 +46,7 @@
 
 ## 在哪讨论
 
-- 缺陷、任务与调研：Issues，选对应的模板。
+- 缺陷、任务与调研：Issues，选对应的模板。提之前先搜一下是否已有同类 Issue。
 - 提问与设计讨论：Discussions。
 - 安全问题：见 [`SECURITY.zh-CN.md`](.github/SECURITY.zh-CN.md)，不要公开提 Issue。
 
