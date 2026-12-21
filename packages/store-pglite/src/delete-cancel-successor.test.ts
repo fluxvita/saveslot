@@ -486,8 +486,8 @@ const BACKUP: Step = ["backup"];
  * The history, then `steps`, each cancellation going through: the deletions by name, the first
  * backup, the live state at the end.
  */
-async function play(two: boolean, steps: readonly Step[]) {
-  await history(two);
+async function play(two: boolean, steps: readonly Step[], other = false) {
+  await h.history(two, other);
   const ids = new Map<string, string>();
   const backups: number[] = [];
   for (const x of steps) {
@@ -502,6 +502,37 @@ async function play(two: boolean, steps: readonly Step[]) {
   }
   expect(await replaysTheSame()).toEqual([]);
   return { ids, backup: backups[0] as number, now: await h.state(h.s.store) };
+}
+
+/**
+ * The backup that ended at `upto` restored with a stop after each write of step 4 in turn and
+ * taken up again (`restoreStopped`), from the anchor as `kept` holds it: each run leaves the
+ * marker, the second takes the restore up again, and both append what `appended` (a run not
+ * stopped) did, leaving the state `now`. The anchor is left as `kept` holds it. How many stops.
+ */
+async function stoppedAtEachStep(
+  upto: number,
+  kept: Buffer | undefined,
+  appended: unknown,
+  now: unknown,
+): Promise<number> {
+  let stops = 0;
+  for (let k = 1; ; k++) {
+    h.setAnchorBytes(kept);
+    const r = await h.restoreStopped(upto, k);
+    if (!r.stopped) break;
+    stops++;
+    expect({ k, marker: r.marker, resumed: r.resumed, error: r.error }).toEqual({
+      k,
+      marker: true,
+      resumed: true,
+      error: undefined,
+    });
+    expect({ k, appended: r.appended }).toEqual({ k, appended });
+    expect({ k, state: await h.state(h.put?.store as never) }).toEqual({ k, state: now });
+  }
+  h.setAnchorBytes(kept);
+  return stops;
 }
 
 /**
@@ -604,6 +635,38 @@ describe("a restore puts back what a backup lacks in an order live could have ha
       T,
     );
   }
+
+  it(
+    'T deletes "other" (another row), D1 "five", D2 "three"; backup; D2, then D1 cancelled, T carried out: stopped after each step and taken up again, the same events and state',
+    async () => {
+      // The registry's order puts T's tombstone first, then D1's withdrawal, refused while D2 is
+      // pending. The run taken up again tries the registry's order of the steps left first, as
+      // the first run did at that point, and so goes on in the order that run found.
+      const { backup, now } = await play(
+        false,
+        [
+          confirmOf("other", "T"),
+          confirmOf("five", "D1"),
+          confirmOf("three", "D2"),
+          BACKUP,
+          cancelOf("D2"),
+          cancelOf("D1"),
+          carryOutOf("T"),
+        ],
+        true,
+      );
+      const kept = h.anchorBytes();
+      const both = await h.restoreBoth(backup);
+      expect(restoreError(both.registry.error)).toMatchObject({
+        code: "deletion_again_not_implemented",
+        kind: "items_restored",
+      });
+      expect(both.now.error).toBeUndefined();
+      expect(await h.state(h.put?.store as never)).toEqual(now);
+      expect(await stoppedAtEachStep(backup, kept, both.now.appended, now)).toBe(3);
+    },
+    T,
+  );
 
   it(
     'two candidates as 0.5.x writes them: D1 deletes "five"; backup; D2 "nine wide", D3 "nine early"; D1, D2 cancelled: accepted in the registry\'s order, the same events',
@@ -1097,6 +1160,7 @@ describe("cancellations in every order, and a backup restored from before each (
           const now = await h.state(h.s.store);
           const restore: string[] = [];
           for (const b of taken) {
+            const kept = h.anchorBytes();
             const both = await h.restoreBoth(b);
             const e = restoreError(both.now.error);
             const before = restoreError(both.registry.error);
@@ -1117,6 +1181,15 @@ describe("cancellations in every order, and a backup restored from before each (
                 (before === undefined ? "" : ` (the registry's order: ${before.kind})`),
             );
             expect(await h.replaysTheSame(put)).toEqual([]);
+            if (before !== undefined) {
+              // Restored in an order the search found: stopped after each step and taken up
+              // again, the same; the anchor then as the run not stopped left it.
+              const left = h.anchorBytes();
+              expect(
+                await stoppedAtEachStep(b, kept, both.now.appended, await h.state(put)),
+              ).toBeGreaterThan(0);
+              h.setAnchorBytes(left);
+            }
           }
           seen[order.map((k) => ds[k]?.name).join(", ")] = { live, restore };
         }

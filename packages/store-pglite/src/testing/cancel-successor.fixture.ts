@@ -47,7 +47,7 @@ const AGENT = `ci_${"2".repeat(26)}`;
 const USER = `u_${"1".repeat(26)}`;
 
 /** The words each write was said with. */
-export type Said = "three" | "five" | "nine early" | "nine wide" | "nine narrow";
+export type Said = "three" | "five" | "nine early" | "nine wide" | "nine narrow" | "other";
 
 export const C = "conflict of nine wide";
 export const S = "awaiting of nine wide, opened by D1";
@@ -150,8 +150,11 @@ export class CancelSuccessor {
     return [...this.writes].find(([, t]) => t === text)?.[0] as number;
   }
 
-  /** The history above; "nine narrow" with `two`. */
-  async history(two: boolean): Promise<void> {
+  /**
+   * The history above; "nine narrow" with `two`; with `other`, "other" inserts a second entity
+   * over [11-05, 11-11), a row none of the others touches.
+   */
+  async history(two: boolean, other = false): Promise<void> {
     const say = async (op: Any, text: string): Promise<Any> => {
       const r: Any = await write(this.s.store, this.ctx(AGENT), {
         sv: 1,
@@ -191,6 +194,17 @@ export class CancelSuccessor {
     const wide = await say(update("2026-11-01", "2026-11-07", "9", seen), "nine wide");
     expect(wide.pending?.map((x: Any) => x.type)).toEqual(["conflict"]);
     if (two) await say(update("2026-11-05", "2026-11-07", "9", seen), "nine narrow");
+    if (other)
+      await say(
+        {
+          intent: "insert",
+          table: "plans",
+          valid_from: "2026-11-05",
+          valid_to: "2026-11-11",
+          set: { note: "7" },
+        },
+        "other",
+      );
   }
 
   /** Confirms the deletion of the source said with `text`, named `name`. */
@@ -474,17 +488,7 @@ export class CancelSuccessor {
    * the live anchor: the restore's error, if any.
    */
   async restoreFrom(upto: number): Promise<unknown> {
-    const put = this.put;
-    if (put === undefined) throw new Error("no store to put a backup back into");
-    await put.reset();
-    const taken = this.backups.get(upto);
-    if (taken === undefined) throw new Error(`no backup ends at ${upto}`);
-    await put.store.write(async (tx) => {
-      await insertRows(tx, "log_events", taken.events);
-      await insertRows(tx, "log_content", taken.content);
-      await applyEvents(tx, await readEvents(tx, 1, upto));
-    });
-    await this.anchor.advanceHighWater(TENANT as never, await this.tail());
+    const put = await this.putBack(upto);
     try {
       await restoreTenant({
         store: put.store,
@@ -496,6 +500,112 @@ export class CancelSuccessor {
       return e;
     }
     return undefined;
+  }
+
+  /** The backup that ended at `upto` put back into `put`, its log applied, as `restoreFrom` does. */
+  async putBack(upto: number): Promise<ReusableStore> {
+    const put = this.put;
+    if (put === undefined) throw new Error("no store to put a backup back into");
+    await put.reset();
+    const taken = this.backups.get(upto);
+    if (taken === undefined) throw new Error(`no backup ends at ${upto}`);
+    await put.store.write(async (tx) => {
+      await insertRows(tx, "log_events", taken.events);
+      await insertRows(tx, "log_content", taken.content);
+      await applyEvents(tx, await readEvents(tx, 1, upto));
+    });
+    await this.anchor.advanceHighWater(TENANT as never, await this.tail());
+    return put;
+  }
+
+  /** The anchor's file as it is now, to put back with `setAnchorBytes`. */
+  anchorBytes(): Buffer | undefined {
+    const path = join(this.dir as string, "anchor.json");
+    return existsSync(path) ? readFileSync(path) : undefined;
+  }
+
+  setAnchorBytes(kept: Buffer | undefined): void {
+    const path = join(this.dir as string, "anchor.json");
+    if (kept !== undefined) writeFileSync(path, kept);
+    else rmSync(path, { force: true });
+    this.anchor = openFileAnchorStore(path);
+  }
+
+  /**
+   * The backup that ended at `upto` restored with a stop after the `k`th write of step 4: the
+   * store's writes are counted once the anchor's "restore in progress" marker is set
+   * (`tenant.restored`, then the connection state, then one for each confirmation, withdrawal or
+   * tombstone), and the restore throws right after the (2 + k)th returns. Then restored again
+   * from where it stopped. Whether it stopped, whether the marker was left, whether the second run
+   * took the restore up again, its error, and what the two appended (`appended`).
+   */
+  async restoreStopped(
+    upto: number,
+    k: number,
+  ): Promise<{
+    stopped: boolean;
+    marker: boolean;
+    resumed: boolean | undefined;
+    error: unknown;
+    appended: unknown[] | undefined;
+  }> {
+    const put = await this.putBack(upto);
+    let begun = false;
+    let writes = 0;
+    const STOP = "stopped after a write of step 4";
+    const anchor = new Proxy(this.anchor, {
+      get(target, key) {
+        const v = Reflect.get(target, key) as unknown;
+        if (key === "beginRestore")
+          return async (...a: Parameters<AnchorStore["beginRestore"]>) => {
+            const r = await target.beginRestore(...a);
+            begun = true;
+            return r;
+          };
+        return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+      },
+    });
+    const store = new Proxy(put.store, {
+      get(target, key) {
+        const v = Reflect.get(target, key) as unknown;
+        if (key === "write")
+          return async (...a: Parameters<TenantStore["write"]>) => {
+            const r = await target.write(...a);
+            if (begun && ++writes === 2 + k) throw new Error(STOP);
+            return r;
+          };
+        return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+      },
+    });
+    const run = (s: TenantStore, a: AnchorStore) =>
+      restoreTenant({
+        store: s,
+        anchor: a,
+        tenant: TENANT as never,
+        now: "2026-11-10T09:30:00.000Z" as never,
+      });
+    let stopped = false;
+    try {
+      await run(store, anchor);
+    } catch (e) {
+      if (!(e instanceof Error && e.message === STOP)) throw e;
+      stopped = true;
+    }
+    const marker = (await this.anchor.read(TENANT as never)).restoreInProgress !== undefined;
+    let resumed: boolean | undefined;
+    let error: unknown;
+    try {
+      resumed = (await run(put.store, this.anchor)).resumed;
+    } catch (e) {
+      error = e;
+    }
+    return {
+      stopped,
+      marker,
+      resumed,
+      error,
+      appended: error === undefined ? await this.appended(upto) : undefined,
+    };
   }
 
   /**
