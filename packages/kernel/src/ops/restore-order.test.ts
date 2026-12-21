@@ -284,7 +284,7 @@ describe("groups of steps touching no row in common, each ordered apart with a b
     const d1 = names.map((x, k) => [`D1${x}`, "cancel", [2 * k + 1]] as const);
     const d2 = names.map((x, k) => [`D2${x}`, "cancel", [2 * k + 2]] as const);
     const xs: Steps = interleaved
-      ? names.flatMap((_, k) => [d1[k], d2[k]] as const)
+      ? names.flatMap((_, k) => [d1[k] as Steps[number], d2[k] as Steps[number]])
       : [...d1, ...d2];
     const s = stepsOf(xs);
     const groupOf = xs.map((x) => x[0].slice(2));
