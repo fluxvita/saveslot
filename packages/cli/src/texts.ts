@@ -698,6 +698,9 @@ export const TEXTS = {
   pendingStatusBad: s("--status takes open, resolved, superseded or all"),
   readsArgs: s("saveslot reads takes options only: --connection, --since, --per-connection"),
   perConnectionInvalid: s("--per-connection takes a whole number from 1 to 50"),
+  perConnectionOlderService: s(
+    "this service does not take --per-connection; update the service, or leave the option out",
+  ),
   perConnectionNotPaged: s(
     "--per-connection gives each connection's latest reads in one go: not with --limit or --cursor",
   ),
