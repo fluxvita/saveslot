@@ -326,7 +326,7 @@ describe("the page", () => {
       expect(r.headers.get("content-security-policy")).toContain("form-action 'self';");
       expect(r.headers.get("referrer-policy")).toBe("same-origin");
       const html = await r.text();
-      expect(html).toContain("This gives the command line full access to your saveslot");
+      expect(html).toContain("This gives the command line full access to your SaveSlot");
       expect(html).toContain("Alex &lt;Example&gt;");
       expect(html).toContain('value="BCDF&quot;&gt;&lt;b&gt;"');
       expect(html).not.toContain("<b>");
@@ -345,26 +345,22 @@ describe("the page", () => {
       const r = await fetch(`${base}${VERIFY}`, {
         headers: { cookie: "sid=s-0", "accept-language": "zh-CN,en;q=0.5" },
       });
-      expect(await r.text()).toContain("登录 saveslot 命令行");
+      expect(await r.text()).toContain("登录 SaveSlot 命令行");
     },
     T,
   );
 
   it(
-    "who answers: in the form, right above its buttons",
+    "shows the account only in the header and omits technical return instructions",
     async () => {
-      for (const [lang, who] of [
-        ["en", "Signed in as Alex &lt;Example&gt;."],
-        ["zh-CN", "当前登录：Alex &lt;Example&gt;。"],
-      ] as const) {
+      for (const lang of ["en", "zh-CN"]) {
         const r = await fetch(`${base}${VERIFY}`, {
           headers: { cookie: "sid=s-0", "accept-language": lang },
         });
-        const form = /<form [^>]*>([\s\S]*?)<\/form>/.exec(await r.text())?.[1] ?? "";
-        expect(form, lang).toMatch(/<p class="fine">[^<]*<\/p>\n<div class="actions">/);
-        expect(/<p class="fine">([^<]*)<\/p>\n<div class="actions">/.exec(form)?.[1], lang).toBe(
-          who,
-        );
+        const html = await r.text();
+        expect(html).toMatch(/<header>.*popovertarget="account".*Alex &lt;Example&gt;.*<\/header>/);
+        expect(html.match(/Alex &lt;Example&gt;/g)).toHaveLength(1);
+        expect(html).not.toContain("code-hint");
       }
     },
     T,
@@ -608,7 +604,7 @@ describe("use another account", () => {
       expect(approveAt).toBeGreaterThan(0);
       expect(switchAt).toBeGreaterThan(approveAt);
       expect(html).toMatch(
-        /<button type="submit" class="link" name="decision" value="switch" formnovalidate>Use another account<\/button><\/p>\s*<\/form>/,
+        /<button type="submit" id="account" popover name="decision" value="switch" formnovalidate>Switch account<\/button>\s*<\/form>/,
       );
     },
     T,

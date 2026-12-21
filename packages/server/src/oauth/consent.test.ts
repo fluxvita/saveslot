@@ -263,7 +263,7 @@ describe("signed out", () => {
 describe("fetching the client document bounded: its own page, not the client's error", () => {
   it.each<[string, Partial<ClientFetchBounds>, number, string]>([
     ["past the source's fetches", { perSource: 0 }, 429, "Too many requests"],
-    ["fetches under way at their bound", { concurrent: 0 }, 503, "saveslot is busy"],
+    ["fetches under way at their bound", { concurrent: 0 }, 503, "SaveSlot is busy"],
   ])(
     "%s: %i",
     async (_, b, status, text) => {
@@ -325,7 +325,7 @@ describe("signed in", () => {
       const { html, token, name } = await shown(r);
       expect(html).not.toContain("<Agent>");
       expect(html).toContain("Example &lt;Agent&gt;");
-      expect(html).toContain("client.example");
+      expect(html).toContain('<p class="host">client.example</p>');
       expect(html).toContain("Alex &lt;Example&gt;");
       expect(entities(name as string)).toBe("Example <Agent>");
       expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -343,6 +343,10 @@ describe("signed in", () => {
       expect(html).toContain('name="scope" value="saveslot.delete" checked');
       expect(html).toContain('name="scope" value="saveslot.artifact" checked');
       expect(html.match(/ checked/g)).toHaveLength(5);
+      expect(html.match(/<b class="risk">High risk<\/b>/g)).toHaveLength(2);
+      expect(html).toMatch(
+        /<legend>Permissions<small>All slots, including future ones<\/small><\/legend>/,
+      );
       // The mark to think twice stays on making schemas and deleting only.
       const label = (scope: string) =>
         new RegExp(
@@ -365,7 +369,7 @@ describe("signed in", () => {
       );
       const { html, name } = await shown(await get(query(), "s-user"));
       expect(html).toContain(
-        `<p class="sub app"><img src="${icon}" alt="" width="32" height="32"><span><strong>Listed Client</strong> wants access to your saveslot.</span></p>`,
+        `<h1 class="app"><img src="${icon}" alt="" width="32" height="32"><span>Allow Listed Client to access SaveSlot</span></h1>`,
       );
       expect(html).not.toContain("Example &lt;Agent&gt;");
       expect(entities(name as string)).toMatch(/^Listed Client( \d+)?$/);
@@ -389,14 +393,14 @@ describe("signed in", () => {
       known = parseKnownApps(JSON.stringify([{ ...entry, hosts: ["client.example"] }]));
       const en = (await shown(await get(query(), "s-user", "en"))).html;
       expect(en).toContain(
-        "<span><strong>Listed Client</strong>, run by <strong>Example &lt;Data&gt; Ltd.</strong>, wants access to your saveslot.</span>",
+        '<span>Allow Listed Client to access SaveSlot</span></h1>\n<p class="sub">Operated by Example &lt;Data&gt; Ltd.</p>',
       );
       expect(en).toContain(
         '<p class="note notice">Reads your records &lt;b&gt;to answer&lt;/b&gt;; withdraw under Connections. See <a href="https://client.example/privacy?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">https://client.example/privacy?a=1&amp;b=2</a>.</p>',
       );
       const zh = (await shown(await get(query(), "s-user", "zh-CN"))).html;
       expect(zh).toContain(
-        "<span><strong>Example &lt;Data&gt; Ltd.</strong>运营的 <strong>Listed Client</strong> 请求访问你的 saveslot。</span>",
+        '<span>授权 Listed Client 访问 SaveSlot</span></h1>\n<p class="sub">运营方：Example &lt;Data&gt; Ltd.</p>',
       );
       expect(zh).toContain(
         '<p class="note notice">读取你的记录用于回答；在“连接”里撤回。详见 <a href="https://client.example/privacy" target="_blank" rel="noopener noreferrer">https://client.example/privacy</a>。</p>',
@@ -422,43 +426,37 @@ describe("signed in", () => {
       const other = (await shown(await get(query(), "s-user", "en"))).html;
       expect(other).not.toContain("Example &lt;Data&gt; Ltd.");
       expect(other).not.toContain('class="note notice"');
-      expect(other).toContain("<strong>client.example</strong>");
+      expect(other).toContain('<p class="host">client.example</p>');
     },
     T,
   );
 
   it(
-    "the client's host is shown as plainly as its name: both in bold",
+    "the client host follows its name in both languages",
     async () => {
       for (const lang of ["en", "zh-CN"]) {
         const { html } = await shown(await get(query(), "s-user", lang));
-        expect(html, lang).toContain("<strong>Example &lt;Agent&gt;</strong>");
-        expect(html, lang).toContain("<strong>client.example</strong>");
+        expect(html, lang).toMatch(/<h1>[^<]*Example &lt;Agent&gt;[^<]*<\/h1>/);
+        expect(html, lang).toContain('<p class="host">client.example</p>');
       }
     },
     T,
   );
 
   it(
-    "who answers and where the answer goes: in the form, right above its buttons, for a client and the CLI",
+    "shows the account only in the header and omits technical return instructions",
     async () => {
-      const cli = query({
-        client_id: "saveslot-cli",
-        redirect_uri: "http://127.0.0.1:49152/callback",
-      });
-      for (const [q, host] of [
-        [query(), "client.example"],
-        [cli, "127.0.0.1:49152"],
-      ] as const) {
-        for (const [lang, who, back] of [
-          ["en", "Signed in as Alex &lt;Example&gt;.", `You will return to ${host}.`],
-          ["zh-CN", "当前登录：Alex &lt;Example&gt;。", `完成后回到 ${host}。`],
-        ] as const) {
+      for (const lang of ["en", "zh-CN"]) {
+        for (const q of [
+          query(),
+          query({ client_id: "saveslot-cli", redirect_uri: "http://127.0.0.1:49152/callback" }),
+        ]) {
           const { html } = await shown(await get(q, "s-user", lang));
-          const form = /<form [^>]*>([\s\S]*?)<\/form>/.exec(html)?.[1] ?? "";
-          const line = /<p class="fine">([^<]*)<\/p>\n<div class="actions">/.exec(form)?.[1] ?? "";
-          expect(line, `${host} ${lang}`).toContain(who);
-          expect(line, `${host} ${lang}`).toContain(back);
+          expect(html).not.toMatch(/You will return to|完成后回到|name-hint|127[.]0[.]0[.]1:49152/);
+          expect(html).toMatch(
+            /<header>.*popovertarget="account".*Alex &lt;Example&gt;.*<\/header>/,
+          );
+          expect(html.match(/Alex &lt;Example&gt;/g)).toHaveLength(1);
         }
       }
     },
@@ -652,7 +650,7 @@ describe("the answer", () => {
     async () => {
       const { html } = await shown(await get(query(), "s-user"));
       expect(html).toMatch(/<form method="post" action="[^"]+" autocomplete="off">/);
-      expect(html).toContain('value="allow" data-busy="Authorizing…">Authorize</button>');
+      expect(html).toContain('value="allow" data-busy="Authorizing…">Allow access</button>');
       expect(html).toContain(`<script>${PAGE_SCRIPT}</script>`);
     },
     T,
@@ -932,7 +930,7 @@ describe("use another account", () => {
       expect(allowAt).toBeGreaterThan(0);
       expect(switchAt).toBeGreaterThan(allowAt);
       expect(html).toMatch(
-        /<button type="submit" class="link" name="decision" value="switch" formnovalidate>Use another account<\/button><\/p>\s*<\/form>/,
+        /<button type="submit" id="account" popover name="decision" value="switch" formnovalidate>Switch account<\/button>\s*<\/form>/,
       );
       // The CLI's page has it too.
       const cli = await shown(

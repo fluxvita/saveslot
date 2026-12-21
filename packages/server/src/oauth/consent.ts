@@ -113,6 +113,7 @@ export function headersOf(req: IncomingMessage): Map<string, string> {
  */
 export const SENT_SECONDS = 10;
 export const PAGE_SCRIPT =
+  'document.querySelector("input[name=name]")?.addEventListener("input",e=>{document.querySelector("summary span").textContent=e.target.value});' +
   'for(const f of document.forms)f.addEventListener("submit",e=>{if(f.classList.contains("sent")){e.preventDefault();return}f.classList.add("sent");const b=e.submitter,t=b&&b.textContent;if(b&&b.dataset.busy)b.textContent=b.dataset.busy;setTimeout(()=>{f.classList.remove("sent");if(b)b.textContent=t},' +
   `${SENT_SECONDS * 1000})});addEventListener("pageshow",e=>{if(e.persisted)location.reload()})`;
 const SCRIPT_SOURCE = `'sha256-${createHash("sha256").update(PAGE_SCRIPT).digest("base64")}'`;
@@ -166,22 +167,33 @@ const ARROW_ICON =
  */
 const STYLE = `*{box-sizing:border-box}
 ::selection{background:#fbe3a6;color:#161a2b}
-html{color-scheme:light;min-height:100%;background:#fdfbf6 radial-gradient(120% 90% at 70% 40%,#fff 0%,#fdfbf6 60%,#f9f4ea 100%) no-repeat}
+html{color-scheme:light;min-height:100%;background:#fcfbf8}
 body{margin:0;min-height:100vh;display:flex;flex-direction:column;color:#161a2b;font:14.5px/1.6 Geist,-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
 a{color:#8a5a08;text-underline-offset:3px;text-decoration-thickness:1px;transition:color .12s}
 a:hover{color:#161a2b}
-header{display:flex;align-items:center;gap:9px;padding:20px 24px;font-size:19px;font-weight:700;letter-spacing:-.02em}
+header{display:flex;align-items:center;gap:8px;padding:16px 24px;font-size:19px;font-weight:600;letter-spacing:-.02em}
+header svg{flex:none}
+.account{margin-left:auto;min-width:0;text-align:right;font-size:14px;letter-spacing:normal;overflow-wrap:anywhere}
+.account button,.account button:hover{max-width:100%;padding:8px 0;background:none;box-shadow:none;font-size:inherit;font-weight:500;text-align:right}
+.account button:after,summary:after{content:"";flex:none;width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:-4px 2px 0 4px}
+.account span{display:block;color:#8a5a08;font-size:13px}
+#account{inset:56px 20px auto auto;margin:0}
+#account:not(:popover-open){display:none}
+#account:popover-open{display:block}
 main{flex:1;display:grid;justify-items:center;align-items:start;padding:clamp(64px,9vh,88px) 16px 56px;overflow-x:clip}
-.card{position:relative;width:min(100%,440px);display:flex;flex-direction:column;gap:16px;padding:34px;background:#fff;border-radius:20px;box-shadow:0 0 0 1px rgba(22,26,43,.1)}
-.handheld{position:absolute;right:-64px;top:-104px;width:112px;pointer-events:none}
-.screen{position:absolute;right:-48px;top:-71px;width:87px;height:56px;display:grid;place-items:center;font:700 19px/1 ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:.06em;color:#f2c35a;pointer-events:none}
-h1{margin:0 36px 0 0;font-size:26px;font-weight:600;line-height:1.25;letter-spacing:-.02em;overflow-wrap:anywhere}
+.card{position:relative;min-width:0;width:min(100%,456px);display:flex;flex-direction:column;gap:16px;padding:32px;background:#fff;border-radius:20px;box-shadow:0 0 0 1px rgba(22,26,43,.1)}
+.handheld{position:absolute;right:-34px;top:-72px;width:84px;pointer-events:none}
+.screen{position:absolute;right:-22px;top:-48px;width:65px;height:42px;display:grid;place-items:center;font:700 15px/1 monospace;color:#f2c35a;pointer-events:none}
+h1{margin:0;font-size:23px;font-weight:600;line-height:1.25;letter-spacing:-.02em;overflow-wrap:anywhere}
 p{margin:0}
 .sub{font-size:15px;color:#5b5d65;overflow-wrap:anywhere}
 .sub strong{color:#161a2b;font-weight:600}
 .app{display:flex;align-items:center;gap:12px}
 .app img{flex:none;width:32px;height:32px;border-radius:8px}
-.fine{font-size:13px;line-height:1.55;color:#6b6b72;overflow-wrap:anywhere}
+.card>.host{font-weight:600;overflow-wrap:anywhere;margin-top:-12px}
+small,summary span{font-size:13px;font-weight:400;color:#626570}
+form .actions button{flex:1;padding:12px 8px}
+form .actions .primary{flex:2}
 .note{padding:12px 16px;border-radius:10px;background:#f6f4f0;font-size:14px}
 .note.bad{background:#fbe0dd}
 .notice{overflow-wrap:anywhere}
@@ -190,14 +202,19 @@ form{display:flex;flex-direction:column;gap:16px;margin:0}
 input[type=text]{width:100%;font:inherit;font-size:15px;font-weight:500;color:inherit;background:#fff;border:1px solid #e6e4df;border-radius:10px;padding:11px 14px;outline:0}
 input[type=text]:focus-visible{outline:3px solid #161a2b;outline-offset:2px}
 fieldset{margin:0;padding:0;border:0;min-width:0}
-legend{padding:0;margin-bottom:4px;font-size:13px;font-weight:700}
+legend{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 12px;width:100%;padding:0;margin-bottom:4px;font-size:15px;font-weight:600}
 .scope{display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid #f0ede7;cursor:pointer}
-.scope:last-child{border-bottom:0}
+.scope:has(:disabled){cursor:default}
 .scope span{flex:1}
 input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:#161a2b;flex:none}
-input[type=checkbox]:disabled+span{color:#6b6b72}
-.risk{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:999px;background:#fbe0dd;color:#b3281d;font-size:12px;font-weight:700;flex:none}
-details summary{width:fit-content;cursor:pointer;font-size:13px;color:#5b5d65}
+input[type=checkbox]:disabled{appearance:none;display:grid;place-items:center;opacity:1;color:inherit}
+input[type=checkbox]:disabled:after{content:"✓";font-weight:700}
+.risk{border-radius:6px;background:#fcebe8;color:#a33225;font-size:12px;font-weight:600;padding:1px 6px;flex:none}
+details summary{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary span{max-width:58%;margin-left:auto;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+details[open] summary span{visibility:hidden}
+details[open] summary:after{transform:rotate(225deg);margin-top:4px}
 details .field{margin:10px 0 6px}
 .actions{display:flex;flex-direction:row-reverse;gap:10px;margin-top:4px}
 button,.actions a{display:inline-flex;align-items:center;justify-content:center;gap:6px;font:inherit;font-size:15px;font-weight:700;line-height:1.2;color:#161a2b;text-decoration:none;padding:11px 20px;border:0;border-radius:10px;background:#fff;box-shadow:inset 0 0 0 1px rgba(22,26,43,.16);cursor:pointer;transition:background .12s,box-shadow .12s}
@@ -209,10 +226,6 @@ button.primary:active,.handoff:not(.denied) .actions a:active{background:#cf972b
 .actions a .arrow{flex:none;transition:transform .16s cubic-bezier(.16,1,.3,1)}
 .actions a:hover .arrow{transform:translateX(2px)}
 form.sent button{opacity:.6;cursor:progress}
-.switch{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
-button.link{padding:0;font-size:13px;font-weight:600;color:#8a5a08;background:none;box-shadow:none;text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
-button.link:hover{color:#161a2b;box-shadow:none}
-button.link:active{background:none}
 .handoff{display:flex;flex-direction:column}
 .handoff h1{margin:0 0 14px}
 .status{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;margin-bottom:12px;animation:pop .26s cubic-bezier(.16,1,.3,1)}
@@ -230,11 +243,13 @@ button.link:active{background:none}
 @media (prefers-reduced-motion:reduce){.status,.spin,.fallback{animation:none}.fallback{grid-template-rows:1fr;opacity:1;visibility:visible;pointer-events:auto}.actions a .arrow{transition:none}.actions a:hover .arrow{transform:none}}
 :focus-visible{outline:3px solid #161a2b;outline-offset:3px}
 @media (max-width:760px){
-main{padding:104px 12px 32px}
-.card{padding:24px}
-.handheld{right:8px;top:-112px;width:80px}
-.screen{right:19px;top:-95px;width:62px;height:40px;font-size:14px}
-h1{margin-right:0;font-size:22px}
+header{padding:12px 16px;font-size:16px}
+.account{font-size:12px}
+main{padding:58px 14px 24px;grid-template-columns:minmax(0,1fr)}
+.card{padding:24px 20px}
+.handheld{right:10px;top:-60px;width:56px}
+.screen{right:18px;top:-44px;width:44px;height:28px;font-size:10px}
+h1{font-size:clamp(17px,5.1vw,22px)}
 .actions button,.actions a{flex:1}
 }`;
 
@@ -248,11 +263,16 @@ export function page(
   title: string = t.title,
   screen = "",
   head = "",
+  account?: { readonly userName: string; readonly hint?: string | undefined },
 ): string {
+  const menu =
+    account === undefined
+      ? ""
+      : `<div class="account"><button type="button" popovertarget="account"><bdi>${escapeHtml(account.userName)}</bdi></button>${account.hint === undefined ? "" : `<span>${escapeHtml(t.hintDiffers(account.hint))}</span>`}</div>`;
   return `<!doctype html>
 <html lang="${t.htmlLang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${PAGE_ICON}${head}<title>${escapeHtml(title)}</title>
 <style>${STYLE}</style>
-</head><body><header>${PAGE_MARK}saveslot</header>
+</head><body><header>${PAGE_MARK}SaveSlot${menu}</header>
 <main><div class="card"><img class="handheld" src="${HANDHELD_IMAGE}" alt="">${screen === "" ? "" : `<span class="screen" aria-hidden="true">${escapeHtml(screen)}</span>`}
 ${body}
 </div></main><script>${PAGE_SCRIPT}</script></body></html>`;
@@ -656,6 +676,11 @@ function noticeHtml(n: KnownAppNotice): string {
   return `${escapeHtml(n.text.slice(0, at))}<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a>${escapeHtml(n.text.slice(at + url.length))}`;
 }
 
+/** Last submitter in the form so Enter keeps the primary action. */
+export function switchAccount(t: OAuthTexts): string {
+  return `<button type="submit" id="account" popover name="decision" value="switch" formnovalidate>${escapeHtml(t.switchAccount)}</button>`;
+}
+
 /** The consent page, with a new one-time form token. */
 async function consentPage(
   ctx: ConsentContext,
@@ -672,33 +697,31 @@ async function consentPage(
   );
   const r = s.request;
   const action = `${OAUTH_AUTHORIZE}?${escapeHtml(s.query)}`;
-  const parts: string[] = [`<h1>${escapeHtml(t.title)}</h1>`];
+  const parts: string[] = [];
   const known = knownApp(ctx.knownApps, r.client, r.redirectUri);
   if (r.client.builtIn) {
-    parts.push(`<p class="sub">${escapeHtml(t.cliAsks)}</p>`);
+    parts.push(`<h1>${escapeHtml(t.cliAsks)}</h1>`);
   } else if (known !== undefined) {
     // An app on the deployment's list, by a host the page vouches for (05 §15 «Apps the deployment knows»): its
     // name and icon from the list, not what the client says about itself.
-    const name = `<strong>${escapeHtml(known.name)}</strong>`;
-    const asks =
-      known.operator === undefined
-        ? t.knownAsks(name)
-        : t.knownAsksRunBy(name, `<strong>${escapeHtml(known.operator)}</strong>`);
     parts.push(
-      `<p class="sub app"><img src="${escapeHtml(known.icon)}" alt="" width="32" height="32"><span>${asks}</span></p>`,
+      `<h1 class="app"><img src="${escapeHtml(known.icon)}" alt="" width="32" height="32"><span>${escapeHtml(t.asksAccess(known.name))}</span></h1>`,
     );
+    if (known.operator !== undefined)
+      parts.push(`<p class="sub">${escapeHtml(t.operator(known.operator))}</p>`);
     // The deployment's notice on what the app gets and how to withdraw (05 §15): plain text, its
     // one link the only markup.
     const notice = noticeFor(known, t.htmlLang === "zh-CN" ? "zh" : "en");
     if (notice !== undefined) parts.push(`<p class="note notice">${noticeHtml(notice)}</p>`);
   } else if (r.client.dynamic) {
+    parts.push(`<h1>${escapeHtml(t.title)}</h1>`);
     parts.push(`<p class="sub">${dynamicAsks(t, r.client.name, r.redirectUri)}</p>`);
     parts.push(`<p class="note">${escapeHtml(t.dynamicNote)}</p>`);
   } else {
     parts.push(
       // The host is the client's only identity, the name is its own claim (05 §15): the host is
       // shown at least as plainly as the name.
-      `<p class="sub">${t.asksAccess(`<strong>${escapeHtml(r.client.name)}</strong>`, `<strong>${escapeHtml(r.client.host ?? "")}</strong>`)}</p>`,
+      `<h1>${escapeHtml(t.asksAccess(r.client.name))}</h1><p class="host">${escapeHtml(r.client.host ?? "")}</p>`,
     );
   }
   if (s.problem !== undefined) {
@@ -714,45 +737,42 @@ async function consentPage(
     // 默认值»): the user unticks what they will not give. Making schemas and deleting stay marked
     // as the ones to think twice about.
     const ticked = s.ticked ?? offered;
-    parts.push(`<fieldset><legend>${escapeHtml(t.scopesLabel)}</legend>`);
+    parts.push(
+      `<fieldset><legend>${escapeHtml(t.scopesLabel)}<small>${escapeHtml(t.allSlots)}</small></legend>`,
+    );
     for (const scope of SCOPES.filter((x) => offered.includes(x))) {
       if (scope === "saveslot.read") {
         // Always granted (contract §12): shown ticked, sent as a hidden field.
         parts.push(
-          `<label class="scope"><input type="checkbox" checked disabled><span>${escapeHtml(t.scope[scope])}</span></label>`,
+          `<label class="scope"><input type="checkbox" checked disabled><span>${escapeHtml(t.scope[scope])}</span><small>${escapeHtml(t.required)}</small></label>`,
           `<input type="hidden" name="scope" value="saveslot.read">`,
         );
       } else {
-        const risk = THINK_TWICE.includes(scope) ? '<b class="risk" aria-hidden="true">!</b>' : "";
+        const risk = THINK_TWICE.includes(scope) ? `<b class="risk">${escapeHtml(t.risk)}</b>` : "";
         parts.push(
           `<label class="scope"><input type="checkbox" name="scope" value="${scope}"${ticked.includes(scope) ? " checked" : ""}><span>${escapeHtml(t.scope[scope])}</span>${risk}</label>`,
         );
       }
     }
     parts.push(
-      `</fieldset><p class="fine">${escapeHtml(t.allSlots)}</p>`,
+      "</fieldset>",
       // The name is filled in already; a problem with the one sent shows it open.
-      `<details${s.nameProblem === true ? " open" : ""}><summary>${escapeHtml(t.nameLabel)}</summary>`,
-      `<label class="field"><input type="text" name="name" maxlength="100" required value="${escapeHtml(s.name ?? "")}" aria-describedby="name-hint"></label>`,
-      `<p class="fine" id="name-hint">${escapeHtml(t.nameHint)}</p></details>`,
+      `<details${s.nameProblem === true ? " open" : ""}><summary>${escapeHtml(t.nameLabel)}<span>${escapeHtml(s.name ?? "")}</span></summary>`,
+      `<label class="field"><input type="text" name="name" maxlength="100" required value="${escapeHtml(s.name ?? "")}" aria-label="${escapeHtml(t.nameLabel)}"></label></details>`,
     );
   }
   parts.push(
-    // Who answers and where the answer goes: in the form, right above its buttons.
-    `<p class="fine">${escapeHtml(t.signedInAs(s.userName))}${t.gap}${escapeHtml(t.redirectsTo(new URL(r.redirectUri).host || r.redirectUri))}</p>`,
-    // The answer that Enter gives comes first; the row shows it on the right.
     '<div class="actions">',
     `<button type="submit" class="primary" name="decision" value="allow" data-busy="${escapeHtml(r.client.builtIn ? t.allowingCli : t.allowing)}">${escapeHtml(r.client.builtIn ? t.allowCli : t.allow)}</button>`,
     `<button type="submit" name="decision" value="deny">${escapeHtml(t.deny)}</button>`,
     "</div>",
-    // After the answers, so that Enter still gives "allow"; sent without the name's check.
-    `<p class="fine switch">${s.hint === undefined ? "" : `<span>${escapeHtml(t.hintDiffers(s.hint))}</span>`}<button type="submit" class="link" name="decision" value="switch" formnovalidate>${escapeHtml(t.switchAccount)}</button></p>`,
+    switchAccount(t),
     "</form>",
   );
   return sendPage(
     res,
     s.status ?? 200,
-    page(t, parts.join("\n"), t.title, "OK?"),
+    page(t, parts.join("\n"), t.title, "", "", s),
     s.cookies ?? [],
     [],
     redirectSource(r.redirectUri),
