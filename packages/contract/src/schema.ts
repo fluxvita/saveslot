@@ -195,6 +195,9 @@ export interface SchemaDraftResult extends CommonResult {
    */
   affected_artifacts?: Array<{ id: string; title: UntrustedText }>;
   replayed?: true;
-  /** Parts cut at the surface's result budget. */
-  omitted?: Array<"changes" | "document">;
+  /**
+   * Parts cut at the surface's result budget, in this order (05-surfaces §3): the changes, the
+   * document, then the affected Artifacts' titles and the IDs past the first that fit.
+   */
+  omitted?: Array<"changes" | "document" | "affected_artifacts">;
 }

@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { budgetFor, sizeOfText } from "./budget.ts";
 import type { ToolName } from "./names.ts";
-import { renderError, renderResult } from "./render.ts";
+import { renderError, renderResult, renderStrict } from "./render.ts";
 import { BUDGET } from "./result-budget.ts";
 import { SAMPLES } from "./samples.fixture.ts";
 
@@ -550,30 +550,124 @@ describe("a schema draft's receipt over the budget (05 §3)", () => {
     expect(budgetFor("slot_create", 100_000).finish(created)).toBe(created);
   });
 
-  it("a change with long lists: only its changes and document go (05 §3); the version it was written on stays", () => {
-    const pending = (
-      JSON.parse(
-        readFileSync(new URL("./schema-drafts.samples.json", import.meta.url), "utf8"),
-      ) as Record<string, { result: R }>
-    )["schema-draft-change-pending"]?.result as R;
+  const pending = (
+    JSON.parse(
+      readFileSync(new URL("./schema-drafts.samples.json", import.meta.url), "utf8"),
+    ) as Record<string, { result: R }>
+  )["schema-draft-change-pending"]?.result as R;
+  const boards = (n: number): R[] =>
+    Array.from({ length: n }, (_, i) => ({
+      id: `ar_${String(i).padStart(16, "0")}`,
+      title: "t".repeat(60),
+    }));
+
+  it("a change with long lists: its changes and document go, then the boards' titles; the version it was written on stays", () => {
     const r: R = {
       ...pending,
-      affected_artifacts: Array.from({ length: 400 }, (_, i) => ({
-        id: `ar_${String(i).padStart(16, "0")}`,
-        title: "t".repeat(60),
-      })),
+      affected_artifacts: boards(40),
       impact: {
         ...(pending["impact"] as R),
-        derived_changed: Array.from({ length: 400 }, (_, i) => ({ table: `d.t_${i}`, rows: 3 })),
+        derived_changed: Array.from({ length: 100 }, (_, i) => ({ table: `d.t_${i}`, rows: 3 })),
       },
     };
-    const out = budgetFor("slot_change", 200).finish(r);
-    expect(out["omitted"]).toEqual(["changes", "document"]);
-    expect(out["affected_artifacts"]).toEqual(r["affected_artifacts"]);
+    const withoutTitles = {
+      ...r,
+      changes: [],
+      document: undefined,
+      affected_artifacts: boards(40).map(({ id }) => ({ id })),
+      omitted: ["changes", "document", "affected_artifacts"],
+    };
+    const budget = sizeOfText(renderResult("slot_change", withoutTitles)) + 10;
+    const out = budgetFor("slot_change", budget).finish(r);
+    expect(out["omitted"]).toEqual(["changes", "document", "affected_artifacts"]);
+    expect(out["affected_artifacts"]).toEqual(boards(40).map(({ id }) => ({ id })));
+    expect(out["artifacts_omitted"]).toBeUndefined();
     expect((out["impact"] as R)["derived_changed"]).toEqual((r["impact"] as R)["derived_changed"]);
+    const text = renderResult("slot_change", out);
+    expect(sizeOfText(text)).toBeLessThanOrEqual(budget);
+    expect(text).toContain("(IDs only, to fit): ar_0000000000000000, ");
+    expect(text).not.toContain("t".repeat(60));
     // The document left out: the head still says the version it was written on.
     const base = (pending["document"] as R)["base_version"];
-    expect(renderResult("slot_change", out)).toContain(`schema v${base} → v`);
+    expect(text).toContain(`schema v${base} → v`);
+  });
+
+  it("many boards: the first IDs that fit, how many of how many, and how to find the rest", () => {
+    const r: R = { ...pending, affected_artifacts: boards(3000) };
+    const out = budgetFor("slot_change", BUDGET).finish(r);
+    expect(out["omitted"]).toEqual(["changes", "document", "affected_artifacts"]);
+    const shown = (out["affected_artifacts"] as R[]).length;
+    expect(shown).toBeGreaterThan(1000);
+    expect(shown).toBeLessThan(3000);
+    expect(out["artifacts_omitted"]).toBe(3000 - shown);
+    expect(out["affected_artifacts"]).toEqual(boards(shown).map(({ id }) => ({ id })));
+    const text = renderResult("slot_change", out);
+    expect(sizeOfText(text)).toBeLessThanOrEqual(BUDGET);
+    expect(text).toContain(`. Showing ${shown} of 3000 boards, IDs only: ar_0000000000000000, `);
+    expect(text).toContain(
+      `The other ${3000 - shown} are not listed, and no read lists them again: artifact_list lists every board, and artifact_get on each shows whether its queries use the tables or fields this change drops or renames.`,
+    );
+    expect(text).toContain(
+      "The receipt was shortened to fit; the draft was submitted all the same.",
+    );
+  });
+
+  it("many boards, for a credential without the Artifact tools: tell the user how many", () => {
+    const who = { scoped: false, schema: true, artifact: false };
+    const r: R = { ...pending, affected_artifacts: boards(3000) };
+    const out = budgetFor("slot_change", BUDGET, undefined, who).finish(r);
+    const shown = (out["affected_artifacts"] as R[]).length;
+    expect(out["artifacts_omitted"]).toBe(3000 - shown);
+    const text = renderResult("slot_change", out, undefined, who);
+    expect(sizeOfText(text)).toBeLessThanOrEqual(BUDGET);
+    expect(text).toContain(
+      `tell the user they may need changing. Showing ${shown} of 3000 boards, IDs only: ar_0000000000000000, `,
+    );
+    expect(text).toContain(
+      `The other ${3000 - shown} are not listed: tell the user 3000 boards may need changing.`,
+    );
+    expect(text).not.toContain("artifact_list");
+    expect(text).not.toContain("artifact_get");
+  });
+
+  it("the worst case of what is never cut fits: warnings and derived changes of 100 tables (08 table limit)", () => {
+    // 05 §3: warnings and impact.derived_changed are not cut, because a slot has at most 100
+    // tables with names of at most 63 characters, and a draft gives at most one warning and one
+    // derived change per table. If either limit is raised, or a per-table warning is added, this
+    // fails first, and how they are cut is decided then.
+    const slot = "s".repeat(63);
+    const tables = Array.from({ length: 100 }, (_, i) => `${slot}.${String(i).padStart(63, "t")}`);
+    const r: R = {
+      ...pending,
+      slot,
+      draft: "d_MY71WHKPK8AJ7V97",
+      superseded_draft: "d_46BEK7NN1HFCB4T9",
+      item: {
+        ...(pending["item"] as R),
+        user_session_only: ["confirm"],
+        confirm_url: `https://${"h".repeat(60)}.example/confirm/${"A".repeat(22)}`,
+      },
+      impact: {
+        ...(pending["impact"] as R),
+        rows_affected: 9_999_999,
+        derived_changed: tables.map((table) => ({ table, rows: 9_999_999 })),
+      },
+      warnings: tables.map((table, i) => ({
+        code: i % 2 === 0 ? "group_key_free_text" : "single_field_external_key",
+        table,
+      })),
+      affected_artifacts: boards(3000),
+    };
+    const out = budgetFor("slot_change", BUDGET).finish(r);
+    expect(out["warnings"]).toEqual(r["warnings"]);
+    expect((out["impact"] as R)["derived_changed"]).toEqual((r["impact"] as R)["derived_changed"]);
+    // With the cut parts gone, room to spare: no cut rule for these two is needed yet.
+    const { affected_artifacts: _a, artifacts_omitted: _o, ...rest } = out;
+    const least = { ...rest, omitted: ["changes", "document"] };
+    // Rendered strictly: a shape the renderer refuses would be measured as its JSON instead.
+    const size = sizeOfText(renderStrict("slot_change", least));
+    expect(size).toBeLessThanOrEqual(BUDGET - 3_000);
+    expect(sizeOfText(renderStrict("slot_change", out))).toBeLessThanOrEqual(BUDGET);
   });
 
   it("a waiting change whose changes were left out is never confirmed as one that loses no data", () => {
