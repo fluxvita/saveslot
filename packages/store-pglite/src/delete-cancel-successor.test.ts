@@ -11,349 +11,52 @@
 // alone: each back awaiting in its successor (restored when D2 superseded it), or W2 in no item as
 // 0.5.x left it, nothing opened. Fictional data.
 
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import {
-  type AnchorStore,
-  appendDeletion,
-  confirmDeletion,
-  createOpsContext,
-  createTenant,
-  executeDeletion,
-  planDeletionOf,
-  previewDeletion,
-  type ReadTx,
-  reconcileLog,
-  resolve,
-  schemaDraft,
-  write,
-} from "@fluxvita/saveslot-kernel";
-import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { writeFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+import {
+  C,
+  CancelSuccessor,
+  S,
+  S2,
+  type Said,
+  TENANT,
+} from "./testing/cancel-successor.fixture.ts";
+import { openReusable } from "./testing/reusable-store.fixture.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
 type Any = any;
 const T = 180_000;
-const TENANT = `tn_${"8".repeat(26)}`;
-const AGENT = `ci_${"2".repeat(26)}`;
 
-let s: ReusableStore;
-let scratch: ReusableStore;
-let dir: string;
-let anchor: AnchorStore;
-let minute = 0;
-const ctx = (actor = `u_${"1".repeat(26)}`) =>
-  createOpsContext({
-    tenant: TENANT,
-    actor,
-    trigger: null,
-    task: "w",
-    visibility: { kind: "all" },
-    idempotency_window: 600_000,
-    idempotency_key_window: 86_400_000,
-    now: `2026-11-10T0${Math.floor(++minute / 60) % 10}:${String(minute % 60).padStart(2, "0")}:00.000Z`,
-    confirmation: null,
-  });
-const rows = async (sql: string, p: unknown[] = []) =>
-  (await s.store.read((tx: ReadTx) => tx.query(sql, p as never))).rows as Any[];
-
+let h: CancelSuccessor;
 beforeAll(async () => {
-  s = await openReusable("saveslot-cancel-successor-");
-  scratch = await openReusable("saveslot-cancel-successor-scratch-");
+  h = new CancelSuccessor(
+    await openReusable("saveslot-cancel-successor-"),
+    await openReusable("saveslot-cancel-successor-scratch-"),
+    await openReusable("saveslot-cancel-successor-put-"),
+  );
 }, T);
 afterAll(async () => {
-  await s?.close();
-  await scratch?.close();
-  if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+  await h?.s.close();
+  await h?.scratch.close();
+  await h?.put?.close();
+  h?.close();
 }, T);
-beforeEach(async () => {
-  await s.reset();
-  minute = 0;
-  if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
-  dir = mkdtempSync(join(tmpdir(), "saveslot-cancel-successor-anchor-"));
-  anchor = openFileAnchorStore(join(dir, "anchor.json"));
-  await createTenant(s.store, ctx());
-  await schemaDraft(s.store, ctx(), {
-    document: {
-      slot: "home",
-      base_version: null,
-      timezone: "UTC",
-      tables: [
-        {
-          name: "plans",
-          kind: "base",
-          description: "a plan over time",
-          time: { type: "state", granularity: "date" },
-          fields: [{ name: "note", type: "text", description: "a note" }],
-        },
-      ],
-    },
-  });
-}, T);
+beforeEach(() => h.reset(), T);
 
-/** Each write's `write.base` seq, by the words it was said with. */
-const writes = new Map<number, string>();
-const said = (seq: unknown) => writes.get(Number(seq)) ?? `#${seq}`;
-
-/** The history above; "nine narrow" with `two`. */
-async function history(two: boolean) {
-  writes.clear();
-  deletions.clear();
-  const say = async (op: Any, text: string): Promise<Any> => {
-    const r: Any = await write(s.store, ctx(AGENT), {
-      sv: 1,
-      evidence: [{ kind: "user_message", text }],
-      ops: [op],
-    });
-    const base = await rows("SELECT seq FROM log_events WHERE type = 'write.base' AND op = $1", [
-      r.seq,
-    ]);
-    writes.set(Number(base[0].seq), text);
-    return r;
-  };
-  const first = await say(
-    {
-      intent: "insert",
-      table: "plans",
-      valid_from: "2026-11-05",
-      valid_to: "2026-11-11",
-      set: { note: "3" },
-    },
-    "three",
-  );
-  const entity = first.ops[0].target.entity as string;
-  const seen = first.ops[0].ver as string;
-  const update = (from: string, to: string, note: string, ver?: string) => ({
-    intent: "update",
-    table: "plans",
-    entity,
-    ...(ver !== undefined ? { ver } : {}),
-    valid_from: from,
-    valid_to: to,
-    set: { note },
-  });
-  await say(update("2026-11-05", "2026-11-09", "5"), "five");
-  await say(update("2026-11-03", "2026-11-05", "9"), "nine early");
-  const wide = await say(update("2026-11-01", "2026-11-07", "9", seen), "nine wide");
-  expect(wide.pending?.map((x: Any) => x.type)).toEqual(["conflict"]);
-  if (two) await say(update("2026-11-05", "2026-11-07", "9", seen), "nine narrow");
-}
-
-let handle = 0;
-/** The deletions confirmed, by their `deletion.confirmed` seq: D1, D2 and so on, in turn. */
-const deletions = new Map<number, string>();
-/** Confirms the deletion of the source said with `text`, named `name`. */
-async function deleteSaid(text: string, name: string): Promise<{ id: string; seq: number }> {
-  const source = (
-    await rows(
-      `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
-       WHERE c.path = 'text' AND c.body LIKE $1`,
-      [`%${JSON.stringify(text)}%`],
-    )
-  )[0]?.source_id as string;
-  const { binding } = (await previewDeletion(s.store, { sources: [source] })) as Any;
-  const r: Any = await confirmDeletion(s.store, anchor, ctx(), {
-    binding,
-    handle: `dc_${++handle}`,
-  });
-  deletions.set(Number(r.seq), name);
-  return { id: r.deletion.id as string, seq: Number(r.seq) };
-}
-
-/**
- * D1, the deletion of "five", as 0.5.x wrote it (one successor for the original item, for its
- * earliest write): both candidates restated awaiting, the one item opened for "nine wide" only
- * ("nine narrow"'s `item.created` left out), with its registry entry as a confirmation leaves it
- * (pending). As deletion-awaiting-successors.test.ts builds it.
- */
-async function oldDeleteFive(): Promise<{ id: string; seq: number }> {
-  const id = `pi_${"7".repeat(16)}`;
-  const narrow = [...writes].find(([, t]) => t === "nine narrow")?.[0] as number;
-  const wide = [...writes].find(([, t]) => t === "nine wide")?.[0] as number;
-  const five = Number(
-    (
-      await rows(
-        `SELECT s.seq FROM sources s JOIN log_content c ON c.seq = s.seq
-         WHERE c.path = 'text' AND c.body LIKE '%"five"%'`,
-      )
-    )[0]?.seq,
-  );
-  const due = "2026-11-11T09:00:00.000Z";
-  const now = ctx().now;
-  const entry = await s.store.write(async (tx) => {
-    const slot = (await tx.query<{ id: string }>("SELECT id FROM slots WHERE name = 'home'"))
-      .rows[0]?.id as string;
-    const plan = await planDeletionOf(tx, { slot, sources: [five as never] });
-    const old = {
-      ...plan,
-      itemEvents: (newId: () => string) =>
-        plan.itemEvents(newId).map((x) => ({
-          ...x,
-          events: x.events.filter(
-            (e: Any) => e.type !== "item.created" || e.blocks.target.origin_event !== narrow,
-          ),
-          opened: x.opened.filter((o) => o.origin !== narrow),
-        })),
-    };
-    const { seq } = await appendDeletion(
-      tx,
-      old as never,
-      {
-        id,
-        dueAt: due,
-        actor: `u_${"1".repeat(26)}` as never,
-        now,
-        newId: (() => {
-          let n = 0;
-          return () => `pi_${String(++n).padStart(16, "0")}`;
-        })(),
-      } as never,
-    );
-    return {
-      deletion: id as never,
-      kind: "privacy" as const,
-      state: "pending" as const,
-      dueAt: due as never,
-      confirmedSeq: seq,
-      sources: [...plan.sources],
-      positions: plan.positions.map((x) => ({ seq: x.seq, path: x.path })) as never,
-    };
-  });
-  await anchor.putDeletion(TENANT as never, entry as never);
-  deletions.set(Number(entry.confirmedSeq), "D1");
-  const created = await rows(
-    `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
-     WHERE e.type = 'item.created' AND c.path = 'target' AND e.seq > $1`,
-    [entry.confirmedSeq],
-  );
-  expect(created.map((x) => JSON.parse(x.body).origin_event)).toEqual([wide]);
-  expect(await pendingOf("nine narrow")).toBe("awaiting in no item");
-  return { id, seq: Number(entry.confirmedSeq) };
-}
-
-const cancel = async (id: string): Promise<Any> =>
-  ((await resolve(s.store, ctx(), { id, decision: "cancel" } as never, { anchor } as never)) as Any)
-    .cancelled;
-
-/** The refusal a cancellation gets: `[code, reason, kind]`, or undefined when it goes through. */
-async function refusal(id: string): Promise<unknown[] | undefined> {
-  try {
-    await cancel(id);
-  } catch (e) {
-    const x = e as Any;
-    return [x?.code, x?.detail?.reason, x?.detail?.kind];
-  }
-  return undefined;
-}
-
-/**
- * Every conflict or awaiting item, by its ID: what it is (its kind, the write it was opened for, the
- * deletion that opened it), the write's `origin_event`, and its state now.
- */
-async function items(): Promise<Map<string, { name: string; origin: number; state: string }>> {
-  const created = await rows(
-    `SELECT e.op, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
-     WHERE e.type = 'item.created' AND c.path = 'target' ORDER BY e.seq`,
-  );
-  const state = new Map(
-    (await rows("SELECT id, state FROM pending_items")).map((x) => [x.id, x.state]),
-  );
-  const out = new Map<string, { name: string; origin: number; state: string }>();
-  for (const x of created) {
-    const t = JSON.parse(x.body);
-    if (t.type !== "conflict" && t.type !== "awaiting_confirmation") continue;
-    const by = deletions.get(Number(x.op));
-    out.set(t.item, {
-      name: `${t.type === "conflict" ? "conflict" : "awaiting"} of ${said(t.origin_event)}${by !== undefined ? `, opened by ${by}` : ""}`,
-      origin: Number(t.origin_event),
-      state: state.get(t.item),
-    });
-  }
-  return out;
-}
-
-/**
- * A write's status now, as the log last gives it (09-event-format §5.7: the most recent readable
- * block): its own `fields/…` block, or a `restated/<k>` of a deletion not cancelled or of a
- * cancellation. With the open awaiting item it is in, if any.
- */
-async function pendingOf(text: string): Promise<string> {
-  const seq = [...writes].find(([, t]) => t === text)?.[0] as number;
-  const blocks = await rows(
-    `SELECT c.seq, c.path, c.body FROM log_content c JOIN log_events e ON e.seq = c.seq
-     WHERE c.body IS NOT NULL AND (
-       (c.seq = $1 AND c.path LIKE 'fields/%')
-       OR (c.path LIKE 'restated/%' AND (e.type = 'deletion.cancelled' OR (
-         e.type = 'deletion.confirmed'
-         AND e.seq IN (SELECT confirmed_seq FROM deletions WHERE state <> 'cancelled')))))
-     ORDER BY c.seq`,
-    [seq],
-  );
-  const given = blocks
-    .map((x) => JSON.parse(x.body))
-    .filter((b, i) => blocks[i].path.startsWith("fields/") || b.event === seq);
-  const status = given.at(-1)?.status as string;
-  const holder = [...(await items()).values()].find(
-    (x) => x.origin === seq && x.state === "open" && !x.name.startsWith("conflict"),
-  );
-  return `${status} in ${holder?.name ?? "no item"}`;
-}
-
-/** The latest cancellation's `restated/<k>` blocks: the write each restates and its status. */
-async function restated(): Promise<string[]> {
-  const blocks = await rows(
-    `SELECT c.body FROM log_content c WHERE c.path LIKE 'restated/%' AND c.seq =
-       (SELECT max(seq) FROM log_events WHERE type = 'deletion.cancelled')`,
-  );
-  return [
-    ...new Set(
-      blocks.map((x) => {
-        const b = JSON.parse(x.body);
-        return `${said(b.event)}: ${b.status}`;
-      }),
-    ),
-  ].sort();
-}
-
-const deletionState = async (id: string) =>
-  (await rows("SELECT state FROM deletions WHERE id = $1", [id]))[0]?.state as string;
-
-const tail = async () => Number((await rows("SELECT max(seq) AS seq FROM log_events"))[0].seq);
-
-const replaysTheSame = async () => {
-  await scratch.reset();
-  return (await reconcileLog({ live: s.store, scratch: scratch.store })).mismatches;
-};
-
-const carryOut = (id: string) =>
-  executeDeletion(s.store, anchor, {
-    tenant: TENANT as never,
-    id,
-    now: "2026-11-12T00:00:00.000Z",
-  } as never);
-
-/** The items by name and state, sorted. */
-const named = async () => [...(await items()).values()].map((x) => `${x.name}: ${x.state}`).sort();
-
-/**
- * What a cancellation's receipt lists, the items' IDs read as their names; the items restored by
- * name (the receipt has them by ID, random here).
- */
-async function receipt(cancelled: Any) {
-  const all = await items();
-  const name = (id: string) => all.get(id)?.name ?? id;
-  return {
-    rows: (cancelled.rows as Any[]).length,
-    reverted: (cancelled.reverted as Any[]).map((x) => said(x.seq)),
-    restored: (cancelled.restored as string[]).map(name).sort(),
-  };
-}
-
-const C = "conflict of nine wide";
-const S = "awaiting of nine wide, opened by D1";
-const S2 = "awaiting of nine narrow, opened by D1";
+const history = (two: boolean) => h.history(two);
+const deleteSaid = (text: Said, name: string) => h.deleteSaid(text, name);
+const oldDeleteFive = () => h.oldDeleteFive();
+const cancel = (id: string) => h.cancel(id);
+const refusal = (id: string) => h.refusal(id);
+const items = () => h.items();
+const pendingOf = (text: Said) => h.pendingOf(text);
+const restated = () => h.restated();
+const deletionState = (id: string) => h.deletionState(id);
+const tail = () => h.tail();
+const replaysTheSame = () => h.replaysTheSame();
+const carryOut = (id: string) => h.carryOut(id);
+const named = () => h.named();
+const receipt = (cancelled: Any) => h.receipt(cancelled);
 
 describe("a later deletion cancelled while an earlier one that opened an awaiting successor is pending (03-deletion «Corollaries»)", () => {
   // Each case: D1 deletes "five", D2 `second`; D2 cancelled. The cancellation goes through and
@@ -361,7 +64,7 @@ describe("a later deletion cancelled while an earlier one that opened an awaitin
   const cases: {
     name: string;
     two: boolean;
-    second: string;
+    second: Said;
     receipt: { rows: number; reverted: string[]; restored: string[] };
     restated: string[];
     items: string[];
@@ -612,4 +315,561 @@ describe("a later deletion cancelled while an earlier one that opened an awaitin
     },
     T,
   );
+});
+
+describe("a write left awaiting in no item: allowed by which deletions were confirmed, not by which are cancelled now (03-deletion «Cancelling a deletion and the grace period»)", () => {
+  it(
+    "a deletion confirmed after d and cancelled first: d's cancellation still refused, and a backup from before both restores",
+    async () => {
+      // D1 deletes "five" as 0.5.x wrote it (W2 awaiting in no item); d deletes W2 ("nine
+      // narrow"), x deletes W ("nine wide"). x cancelled: S restored. Cancelling d would leave W2
+      // awaiting in no item, but x was confirmed after it: refused, as it is while x is pending,
+      // so that a restore putting the withdrawals back in the order of confirmation (d first, x
+      // pending) allows the same.
+      await history(true);
+      const d1 = await oldDeleteFive();
+      const d = await deleteSaid("nine narrow", "d");
+      const x = await deleteSaid("nine wide", "x");
+      const b = await h.backup();
+      expect(await refusal(d.id)).toEqual([
+        "internal",
+        "not_implemented",
+        "cancellation_opens_item",
+      ]);
+      expect(await refusal(x.id)).toBeUndefined();
+      expect(await h.awaitingInNoItem()).toEqual([]);
+      const at = await tail();
+      expect(await refusal(d.id)).toEqual([
+        "internal",
+        "not_implemented",
+        "cancellation_opens_item",
+      ]);
+      expect(await tail()).toBe(at);
+      expect(await deletionState(d.id)).toBe("pending");
+      expect(await deletionState(d1.id)).toBe("pending");
+      const entry = (await h.anchor.read(TENANT as never)).deletions.find(
+        (e) => e.deletion === d.id,
+      );
+      expect(entry?.state).toBe("pending");
+      expect(await replaysTheSame()).toEqual([]);
+      // The backup put back: x's withdrawal made up, d left pending.
+      expect(await h.restoreFrom(b)).toBeUndefined();
+      expect(await h.state(h.put?.store as never)).toEqual(await h.state(h.s.store));
+      expect(await h.replaysTheSame(h.put?.store)).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "once a later deletion was cancelled leaving a write awaiting in no item, an earlier one of the row is refused (cancellation_opens_item)",
+    async () => {
+      // D1 deletes "five" as 0.5.x wrote it; d deletes W2. d cancelled: W2 back awaiting in no
+      // item, as after D1. Cancelling D1 would open nothing itself, but a restore would put D1's
+      // withdrawal back first, with d pending, and d's then: refused, so that it never has to.
+      await history(true);
+      const d1 = await oldDeleteFive();
+      const d = await deleteSaid("nine narrow", "d");
+      const b = await h.backup();
+      expect(await refusal(d.id)).toBeUndefined();
+      expect(await pendingOf("nine narrow")).toBe("awaiting in no item");
+      expect(await h.awaitingInNoItem()).toEqual(["nine narrow"]);
+      const at = await tail();
+      expect(await refusal(d1.id)).toEqual([
+        "internal",
+        "not_implemented",
+        "cancellation_opens_item",
+      ]);
+      expect(await tail()).toBe(at);
+      expect(await deletionState(d1.id)).toBe("pending");
+      expect(await replaysTheSame()).toEqual([]);
+      expect(await h.restoreFrom(b)).toBeUndefined();
+      expect(await h.state(h.put?.store as never)).toEqual(await h.state(h.s.store));
+    },
+    T,
+  );
+
+  it(
+    "a deletion confirmed after it still pending: refused, though its write would be left in no item as the grouping leaves one",
+    async () => {
+      // Two candidates on this version: Dn deletes W2 ("nine narrow"), then D5 deletes "five": S
+      // opened for W, none for W2 (deleted). Cancelling Dn would bring W2 back awaiting with D5
+      // pending; the log never had that state, and W2 would need an item of its own: refused.
+      await history(true);
+      const dn = await deleteSaid("nine narrow", "Dn");
+      const d5 = await deleteSaid("five", "D5");
+      const at = await tail();
+      expect(await refusal(dn.id)).toEqual([
+        "internal",
+        "not_implemented",
+        "cancellation_opens_item",
+      ]);
+      expect(await tail()).toBe(at);
+      expect(await deletionState(dn.id)).toBe("pending");
+      expect(await deletionState(d5.id)).toBe("pending");
+      expect(await replaysTheSame()).toEqual([]);
+    },
+    T,
+  );
+});
+
+describe("a successor restored after an earlier deletion that refreshed it was cancelled (09-event-format §5.7; 03-deletion «Cancelling a deletion and the grace period»)", () => {
+  // D1 deletes "five": S opened for W. D2 deletes "nine early" and refreshes S (its impact read
+  // with "nine early" gone). D3 deletes "nine wide" and supersedes S. D2 cancelled, then D3: S is
+  // restored, and its contents are given again on the state after (D1 alone), not left as D2's
+  // refresh gave them.
+  for (const two of [false, true]) {
+    it(
+      `${two ? "two candidates, each with its own successor" : "one candidate"}: S's impact as the log with D1 alone gives it`,
+      async () => {
+        // The log with D1 alone: S's impact there.
+        await history(two);
+        await deleteSaid("five", "D1");
+        const alone = await h.impactOf(S);
+        // W fills the gap [11-01, 11-03) and overwrites "three"'s 3 on [11-05, 11-07).
+        expect(alone).toMatchObject({
+          filled_gaps: [
+            { field: "note", valid: { valid_from: "2026-11-01", valid_to: "2026-11-03" } },
+          ],
+          overwritten: [
+            {
+              field: "note",
+              value: "3",
+              valid: { valid_from: "2026-11-05", valid_to: "2026-11-07" },
+            },
+          ],
+        });
+        await h.reset();
+        await history(two);
+        const d1 = await deleteSaid("five", "D1");
+        const d2 = await deleteSaid("nine early", "D2");
+        const refreshed = await h.impactOf(S);
+        expect(refreshed).not.toEqual(alone);
+        const d3 = await deleteSaid("nine wide", "D3");
+        expect(await refusal(d2.id)).toBeUndefined();
+        const at = await tail();
+        expect(await refusal(d3.id)).toBeUndefined();
+        expect(await named()).toContain(`${S}: open`);
+        expect(await h.impactOf(S)).toEqual(alone);
+        // Given again by the cancellation: an item.refreshed of S after its event.
+        const regiven = await h.rows(
+          `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
+           WHERE e.type = 'item.refreshed' AND c.path = 'target' AND e.op = $1`,
+          [at + 1],
+        );
+        const sId = [...(await items())].find(([, x]) => x.name === S)?.[0];
+        expect(regiven.map((x) => JSON.parse(x.body))).toContainEqual({
+          item: sId,
+          cause: "entries_restored",
+        });
+        expect(await deletionState(d1.id)).toBe("pending");
+        expect(await replaysTheSame()).toEqual([]);
+      },
+      T,
+    );
+  }
+});
+
+// --- the order of cancellations, and a restore ----------------------------------------------------
+
+/** A deletion confirmed in a shape, by its name. */
+type Named = { readonly id: string; readonly name: string };
+
+/** The shapes above and the review's, each its history and its deletions confirmed in turn. */
+const shapes: { name: string; setup: () => Promise<Named[]> }[] = [
+  ...(
+    [
+      [false, false, "nine wide"],
+      [false, false, "three"],
+      [true, false, "nine early"],
+      [true, false, "nine narrow"],
+      [true, false, "three"],
+      [true, false, "nine wide"],
+      [true, true, "nine early"],
+      [true, true, "nine narrow"],
+      [true, true, "three"],
+      [true, true, "nine wide"],
+    ] as const
+  ).map(([two, old, second]) => ({
+    name: `${two ? "two candidates" : "one candidate"}${old ? " as 0.5.x writes them" : ""}: D1 deletes "five", D2 "${second}"`,
+    setup: async () => {
+      await history(two);
+      const d1 = old ? await oldDeleteFive() : await deleteSaid("five", "D1");
+      const d2 = await deleteSaid(second, "D2");
+      return [
+        { id: d1.id, name: "D1" },
+        { id: d2.id, name: "D2" },
+      ];
+    },
+  })),
+  {
+    name: 'one candidate: Da deletes "nine wide", Db "five"',
+    setup: async () => {
+      await history(false);
+      const da = await deleteSaid("nine wide", "Da");
+      const db = await deleteSaid("five", "Db");
+      return [
+        { id: da.id, name: "Da" },
+        { id: db.id, name: "Db" },
+      ];
+    },
+  },
+  {
+    name: 'one candidate: D0 deletes "three", Dp "five", d "nine wide"',
+    setup: async () => {
+      await history(false);
+      const out: Named[] = [];
+      for (const [text, name] of [
+        ["three", "D0"],
+        ["five", "Dp"],
+        ["nine wide", "d"],
+      ] as const)
+        out.push({ id: (await deleteSaid(text, name)).id, name });
+      return out;
+    },
+  },
+  {
+    name: 'two candidates as 0.5.x writes them: D1 deletes "five", D0 "three", d "nine narrow"',
+    setup: async () => {
+      await history(true);
+      const d1 = await oldDeleteFive();
+      const d0 = await deleteSaid("three", "D0");
+      const d = await deleteSaid("nine narrow", "d");
+      return [
+        { id: d1.id, name: "D1" },
+        { id: d0.id, name: "D0" },
+        { id: d.id, name: "d" },
+      ];
+    },
+  },
+  {
+    name: 'two candidates as 0.5.x writes them: D1 deletes "five", d "nine narrow", x "nine wide"',
+    setup: async () => {
+      await history(true);
+      const d1 = await oldDeleteFive();
+      const d = await deleteSaid("nine narrow", "d");
+      const x = await deleteSaid("nine wide", "x");
+      return [
+        { id: d1.id, name: "D1" },
+        { id: d.id, name: "d" },
+        { id: x.id, name: "x" },
+      ];
+    },
+  },
+  {
+    name: 'one candidate: D1 deletes "five", is cancelled, "D1 again" deletes it again, D2 "nine wide"',
+    setup: async () => {
+      await history(false);
+      const d1 = await deleteSaid("five", "D1");
+      await cancel(d1.id);
+      const again = await deleteSaid("five", "D1 again");
+      const d2 = await deleteSaid("nine wide", "D2");
+      return [
+        { id: again.id, name: "D1 again" },
+        { id: d2.id, name: "D2" },
+      ];
+    },
+  },
+  {
+    name: 'two candidates: Dn deletes "nine narrow", D5 "five"',
+    setup: async () => {
+      await history(true);
+      const dn = await deleteSaid("nine narrow", "Dn");
+      const d5 = await deleteSaid("five", "D5");
+      return [
+        { id: dn.id, name: "Dn" },
+        { id: d5.id, name: "D5" },
+      ];
+    },
+  },
+  ...([false, true] as const).map((old) => ({
+    name: `two candidates${old ? " as 0.5.x writes them" : ""}: D1 deletes "five", D2 "nine early", D3 "nine wide"`,
+    setup: async () => {
+      await history(true);
+      const d1 = old ? await oldDeleteFive() : await deleteSaid("five", "D1");
+      const d2 = await deleteSaid("nine early", "D2");
+      const d3 = await deleteSaid("nine wide", "D3");
+      return [
+        { id: d1.id, name: "D1" },
+        { id: d2.id, name: "D2" },
+        { id: d3.id, name: "D3" },
+      ];
+    },
+  })),
+];
+
+const permutations = <X>(xs: readonly X[]): X[][] =>
+  xs.length <= 1
+    ? [[...xs]]
+    : xs.flatMap((x, i) =>
+        permutations([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p]),
+      );
+
+const restoreError = (e: unknown) =>
+  e === undefined
+    ? undefined
+    : { code: (e as Any).code, kind: (e as Any).kind, message: String(e) };
+
+/** Each shape's orders: what live gave each cancellation, and the restore from each backup. */
+const OUTCOMES: Record<string, Record<string, { live: string[]; restore: string[] }>> = {};
+
+/**
+ * By shape and order of the cancellations tried: what each got live (`cancelled`, or the refusal's
+ * `kind`), and the restore from the backup taken before the first and after each but the last
+ * (`ok`: the restored tenant reads as the live one; else the kind the restore was refused with,
+ * `deletion_again_not_implemented`). A restore puts the withdrawals a backup lacks back in the
+ * order of confirmation. Where live cancelled a later deletion of the row first and an earlier one
+ * after it, the earlier one's withdrawal is then put back while the later one is still pending,
+ * which this version refuses in these shapes (`items_restored`, `cancellation_opens_item`): the
+ * restore is refused as a whole. Those entries are the order of withdrawals the restore does not
+ * know, not the allowance for a write left awaiting in no item, whose verdict the restore repeats.
+ */
+const EXPECTED: Record<string, Record<string, { live: string[]; restore: string[] }>> = {
+  'one candidate: D1 deletes "five", D2 "nine wide"': {
+    "D1, D2": { live: ["D1: cancelled", "D2: cancelled"], restore: ["ok", "ok"] },
+    "D2, D1": { live: ["D2: cancelled", "D1: cancelled"], restore: ["ok", "ok"] },
+  },
+  'one candidate: D1 deletes "five", D2 "three"': {
+    "D1, D2": { live: ["D1: items_restored", "D2: cancelled"], restore: ["ok", "ok"] },
+    "D2, D1": { live: ["D2: cancelled", "D1: cancelled"], restore: ["items_restored", "ok"] },
+  },
+  'two candidates: D1 deletes "five", D2 "nine early"': {
+    "D1, D2": { live: ["D1: items_restored", "D2: cancelled"], restore: ["ok", "ok"] },
+    "D2, D1": { live: ["D2: cancelled", "D1: cancelled"], restore: ["items_restored", "ok"] },
+  },
+  'two candidates: D1 deletes "five", D2 "nine narrow"': {
+    "D1, D2": { live: ["D1: items_restored", "D2: cancelled"], restore: ["ok", "ok"] },
+    "D2, D1": { live: ["D2: cancelled", "D1: cancelled"], restore: ["items_restored", "ok"] },
+  },
+  'two candidates: D1 deletes "five", D2 "three"': {
+    "D1, D2": { live: ["D1: items_restored", "D2: cancelled"], restore: ["ok", "ok"] },
+    "D2, D1": { live: ["D2: cancelled", "D1: cancelled"], restore: ["items_restored", "ok"] },
+  },
+  'two candidates: D1 deletes "five", D2 "nine wide"': {
+    "D1, D2": { live: ["D1: items_restored", "D2: cancelled"], restore: ["ok", "ok"] },
+    "D2, D1": { live: ["D2: cancelled", "D1: cancelled"], restore: ["items_restored", "ok"] },
+  },
+  'two candidates as 0.5.x writes them: D1 deletes "five", D2 "nine early"': {
+    "D1, D2": { live: ["D1: items_restored", "D2: cancelled"], restore: ["ok", "ok"] },
+    "D2, D1": { live: ["D2: cancelled", "D1: cancellation_opens_item"], restore: ["ok", "ok"] },
+  },
+  'two candidates as 0.5.x writes them: D1 deletes "five", D2 "nine narrow"': {
+    "D1, D2": { live: ["D1: items_restored", "D2: cancelled"], restore: ["ok", "ok"] },
+    "D2, D1": { live: ["D2: cancelled", "D1: cancellation_opens_item"], restore: ["ok", "ok"] },
+  },
+  'two candidates as 0.5.x writes them: D1 deletes "five", D2 "three"': {
+    "D1, D2": { live: ["D1: items_restored", "D2: cancelled"], restore: ["ok", "ok"] },
+    "D2, D1": { live: ["D2: cancelled", "D1: cancellation_opens_item"], restore: ["ok", "ok"] },
+  },
+  'two candidates as 0.5.x writes them: D1 deletes "five", D2 "nine wide"': {
+    "D1, D2": { live: ["D1: items_restored", "D2: cancelled"], restore: ["ok", "ok"] },
+    "D2, D1": { live: ["D2: cancelled", "D1: cancelled"], restore: ["items_restored", "ok"] },
+  },
+  'one candidate: Da deletes "nine wide", Db "five"': {
+    "Da, Db": { live: ["Da: cancellation_opens_item", "Db: cancelled"], restore: ["ok", "ok"] },
+    "Db, Da": {
+      live: ["Db: cancelled", "Da: cancelled"],
+      restore: ["cancellation_opens_item", "ok"],
+    },
+  },
+  'one candidate: D0 deletes "three", Dp "five", d "nine wide"': {
+    "D0, Dp, d": {
+      live: ["D0: cancelled", "Dp: cancelled", "d: cancelled"],
+      restore: ["ok", "ok", "ok"],
+    },
+    "D0, d, Dp": {
+      live: ["D0: cancelled", "d: cancellation_opens_item", "Dp: cancelled"],
+      restore: ["ok", "ok", "ok"],
+    },
+    "Dp, D0, d": {
+      live: ["Dp: cancelled", "D0: cancelled", "d: cancelled"],
+      restore: ["ok", "ok", "ok"],
+    },
+    "Dp, d, D0": {
+      live: ["Dp: cancelled", "d: cancelled", "D0: cancelled"],
+      restore: ["ok", "ok", "ok"],
+    },
+    "d, D0, Dp": {
+      live: ["d: cancelled", "D0: cancellation_opens_item", "Dp: cancelled"],
+      restore: ["ok", "ok", "ok"],
+    },
+    "d, Dp, D0": {
+      live: ["d: cancelled", "Dp: cancelled", "D0: cancelled"],
+      restore: ["ok", "cancellation_opens_item", "ok"],
+    },
+  },
+  'two candidates as 0.5.x writes them: D1 deletes "five", D0 "three", d "nine narrow"': {
+    "D1, D0, d": {
+      live: ["D1: items_restored", "D0: cancelled", "d: cancellation_opens_item"],
+      restore: ["ok", "ok", "ok"],
+    },
+    "D1, d, D0": {
+      live: ["D1: items_restored", "d: cancelled", "D0: cancellation_opens_item"],
+      restore: ["ok", "ok", "ok"],
+    },
+    "D0, D1, d": {
+      live: ["D0: cancelled", "D1: items_restored", "d: cancellation_opens_item"],
+      restore: ["ok", "ok", "ok"],
+    },
+    "D0, d, D1": {
+      live: ["D0: cancelled", "d: cancellation_opens_item", "D1: items_restored"],
+      restore: ["ok", "ok", "ok"],
+    },
+    "d, D1, D0": {
+      live: ["d: cancelled", "D1: items_restored", "D0: cancellation_opens_item"],
+      restore: ["ok", "ok", "ok"],
+    },
+    "d, D0, D1": {
+      live: ["d: cancelled", "D0: cancellation_opens_item", "D1: items_restored"],
+      restore: ["ok", "ok", "ok"],
+    },
+  },
+  'two candidates as 0.5.x writes them: D1 deletes "five", d "nine narrow", x "nine wide"': {
+    "D1, d, x": {
+      live: ["D1: cancelled", "d: items_restored", "x: items_restored"],
+      restore: ["ok", "ok", "ok"],
+    },
+    "D1, x, d": {
+      live: ["D1: cancelled", "x: items_restored", "d: items_restored"],
+      restore: ["ok", "ok", "ok"],
+    },
+    "d, D1, x": {
+      live: ["d: cancellation_opens_item", "D1: cancelled", "x: items_restored"],
+      restore: ["ok", "ok", "ok"],
+    },
+    "d, x, D1": {
+      live: ["d: cancellation_opens_item", "x: cancelled", "D1: items_restored"],
+      restore: ["ok", "ok", "ok"],
+    },
+    "x, D1, d": {
+      live: ["x: cancelled", "D1: items_restored", "d: cancellation_opens_item"],
+      restore: ["ok", "ok", "ok"],
+    },
+    "x, d, D1": {
+      live: ["x: cancelled", "d: cancellation_opens_item", "D1: items_restored"],
+      restore: ["ok", "ok", "ok"],
+    },
+  },
+  'one candidate: D1 deletes "five", is cancelled, "D1 again" deletes it again, D2 "nine wide"': {
+    "D1 again, D2": { live: ["D1 again: cancelled", "D2: cancelled"], restore: ["ok", "ok"] },
+    "D2, D1 again": { live: ["D2: cancelled", "D1 again: cancelled"], restore: ["ok", "ok"] },
+  },
+  'two candidates: Dn deletes "nine narrow", D5 "five"': {
+    "Dn, D5": { live: ["Dn: cancellation_opens_item", "D5: cancelled"], restore: ["ok", "ok"] },
+    "D5, Dn": {
+      live: ["D5: cancelled", "Dn: cancelled"],
+      restore: ["cancellation_opens_item", "ok"],
+    },
+  },
+  'two candidates: D1 deletes "five", D2 "nine early", D3 "nine wide"': {
+    "D1, D2, D3": {
+      live: ["D1: items_restored", "D2: cancelled", "D3: cancelled"],
+      restore: ["ok", "ok", "ok"],
+    },
+    "D1, D3, D2": {
+      live: ["D1: items_restored", "D3: cancelled", "D2: cancelled"],
+      restore: ["ok", "ok", "ok"],
+    },
+    "D2, D1, D3": {
+      live: ["D2: cancelled", "D1: items_restored", "D3: cancelled"],
+      restore: ["ok", "ok", "ok"],
+    },
+    "D2, D3, D1": {
+      live: ["D2: cancelled", "D3: cancelled", "D1: cancelled"],
+      restore: ["items_restored", "items_restored", "ok"],
+    },
+    "D3, D1, D2": {
+      live: ["D3: cancelled", "D1: items_restored", "D2: cancelled"],
+      restore: ["ok", "ok", "ok"],
+    },
+    "D3, D2, D1": {
+      live: ["D3: cancelled", "D2: cancelled", "D1: cancelled"],
+      restore: ["items_restored", "items_restored", "ok"],
+    },
+  },
+  'two candidates as 0.5.x writes them: D1 deletes "five", D2 "nine early", D3 "nine wide"': {
+    "D1, D2, D3": {
+      live: ["D1: items_restored", "D2: cancellation_opens_item", "D3: cancelled"],
+      restore: ["ok", "ok", "ok"],
+    },
+    "D1, D3, D2": {
+      live: ["D1: items_restored", "D3: cancelled", "D2: cancellation_opens_item"],
+      restore: ["ok", "ok", "ok"],
+    },
+    "D2, D1, D3": {
+      live: ["D2: cancellation_opens_item", "D1: items_restored", "D3: cancelled"],
+      restore: ["ok", "ok", "ok"],
+    },
+    "D2, D3, D1": {
+      live: ["D2: cancellation_opens_item", "D3: cancelled", "D1: items_restored"],
+      restore: ["ok", "ok", "ok"],
+    },
+    "D3, D1, D2": {
+      live: ["D3: cancelled", "D1: items_restored", "D2: cancellation_opens_item"],
+      restore: ["ok", "ok", "ok"],
+    },
+    "D3, D2, D1": {
+      live: ["D3: cancelled", "D2: cancellation_opens_item", "D1: items_restored"],
+      restore: ["ok", "ok", "ok"],
+    },
+  },
+};
+
+describe("cancellations in every order, and a backup restored from before each (03-deletion «In the restore procedure the register is authoritative and fills in the log»)", () => {
+  for (const shape of shapes) {
+    it(
+      shape.name,
+      async () => {
+        const seen: Record<string, { live: string[]; restore: string[] }> = {};
+        // Each order on a new history.
+        const order0 = await shape.setup();
+        const orders = permutations(order0.map((_, i) => i));
+        for (const [n, order] of orders.entries()) {
+          if (n > 0) await h.reset();
+          const ds = n === 0 ? order0 : await shape.setup();
+          // Backups: before the first cancellation, and after each but the last.
+          const taken = [await h.backup()];
+          const live: string[] = [];
+          for (const [i, k] of order.entries()) {
+            const d = ds[k] as Named;
+            const r = await refusal(d.id);
+            live.push(`${d.name}: ${r === undefined ? "cancelled" : String(r[2])}`);
+            if (i < order.length - 1) taken.push(await h.backup());
+          }
+          // What live refused never reaches the registry; what it allowed is there.
+          const registry = (await h.anchor.read(TENANT as never)).deletions;
+          for (const d of ds) {
+            const cancelled = live.includes(`${d.name}: cancelled`);
+            expect({ d: d.name, state: registry.find((e) => e.deletion === d.id)?.state }).toEqual({
+              d: d.name,
+              state: cancelled ? "cancelled" : "pending",
+            });
+          }
+          expect(await replaysTheSame()).toEqual([]);
+          const now = await h.state(h.s.store);
+          const restore: string[] = [];
+          for (const b of taken) {
+            const e = restoreError(await h.restoreFrom(b));
+            if (e !== undefined) {
+              expect(e.code).toBe("deletion_again_not_implemented");
+              restore.push(String(e.kind));
+              continue;
+            }
+            const put = h.put?.store as never;
+            restore.push(
+              JSON.stringify(await h.state(put)) === JSON.stringify(now) ? "ok" : "differs",
+            );
+            expect(await h.replaysTheSame(put)).toEqual([]);
+          }
+          seen[order.map((k) => ds[k]?.name).join(", ")] = { live, restore };
+        }
+        OUTCOMES[shape.name] = seen;
+        expect(seen).toEqual(EXPECTED[shape.name]);
+      },
+      T * 4,
+    );
+  }
+  afterAll(() => {
+    if (process.env["OUTCOMES_FILE"] !== undefined)
+      writeFileSync(process.env["OUTCOMES_FILE"], JSON.stringify(OUTCOMES));
+  });
 });
