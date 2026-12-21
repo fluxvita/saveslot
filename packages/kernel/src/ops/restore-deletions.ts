@@ -588,19 +588,11 @@ function inOrder(rows: readonly RestoreRow[], order?: readonly DeletionId[]): Re
  * carried out are checked to hold no content, as step 4 checks after (`positions_not_cleared`).
  *
  * In the registry's order first: a restore it accepts is made in that order, as without this
- * search. Where it is refused, other orders of the same steps are tried, each in a transaction of
- * its own, rolled back: orders live could have had, where the restore does not know the order the
- * steps a backup lacks were made in (03-deletion «Cancelling a deletion and the grace period»):
- *
- * - the confirmations (an erasure's included) keep the registry's order among themselves;
- * - a withdrawal of a deletion comes before the confirmation of a later one (in the registry) of
- *   any of the same source data: one pending deletion holds a source at a time;
- * - tombstones come after every confirmation and withdrawal, in the registry's order: live refuses
- *   a confirmation or a withdrawal on a row once a deletion of it was carried out.
- *
- * A refusal rules out every order with the same steps up to the refused one; at most
- * `ORDERS_TRIED` others are tried. When none is accepted, the registry's order's refusal is given:
- * the first step this version refuses there (the later ones depend on it).
+ * search. Where it is refused, other orders of the same steps are tried (`searchOrder`), each in a
+ * transaction of its own, rolled back, where the restore does not know the order the steps a
+ * backup lacks were made in (03-deletion «Cancelling a deletion and the grace period»). When none
+ * is accepted, the registry's order's refusal is given: the first step this version refuses there
+ * (the later ones depend on it).
  *
  * The restore's own events come before step 4 in the flow and not here; working out a deletion
  * reads neither (`tenant.restored` is no write; the connection state is not read by a deletion's
@@ -621,47 +613,70 @@ export async function trialDeletions(o: {
   if (steps.length === 0) return { accepted: true, order: [] };
   const entries = new Map((await o.anchor.read(o.tenant)).deletions.map((e) => [e.deletion, e]));
   const orderOf = (xs: readonly number[]) => xs.map((i) => (steps[i] as RestoreRow).deletion);
-  const registry = steps.map((_, i) => i);
-  const first = await trialIn(
-    o,
+  const found = await searchOrder(
+    steps,
     entries,
-    registry.map((i) => steps[i] as RestoreRow),
+    (xs) =>
+      trialIn(
+        o,
+        entries,
+        xs.map((i) => steps[i] as RestoreRow),
+      ),
+    searchOrders,
   );
   // Tests only: as before the search, the real run then takes the registry's order on its own.
-  if (!searchOrders)
-    return first === undefined
-      ? { accepted: true, order: undefined }
-      : { accepted: false, refused: first.refused, tried: 0, bound: false };
-  if (first === undefined) return { accepted: true, order: orderOf(registry) };
-  const found = await searchOrder(steps, entries, registry.slice(0, first.at + 1), (xs) =>
-    trialIn(
-      o,
-      entries,
-      xs.map((i) => steps[i] as RestoreRow),
-    ),
-  );
+  if (!searchOrders && found.order !== undefined) return { accepted: true, order: undefined };
   if (found.order !== undefined) return { accepted: true, order: orderOf(found.order) };
-  return { accepted: false, refused: first.refused, tried: found.tried, bound: found.bound };
+  return {
+    accepted: false,
+    refused: (found.refused as { readonly refused: RefusedAgain }).refused,
+    tried: found.tried,
+    bound: found.bound,
+  };
 }
 
 /**
- * The orders of `steps` (by index, the registry's order) `trialDeletions` tries past the
- * registry's, depth first, each step's next in the registry's order among those allowed; a refused
- * step (`at`) rules out every order with the same steps up to it, as does `refused` (the registry's
- * order up to its refused step). The first order `trial` accepts, or none, with the count of orders
- * tried and whether the bound stopped the search.
+ * The orders of `steps` (by index, the registry's order) `trialDeletions` tries, depth first over
+ * the orders' beginnings, and the first `trial` accepts. At each beginning (none at first), the
+ * registry's order of the steps left after it is tried first; where that is refused at a step past
+ * the beginning, each step that may come next is tried after it in turn, in the registry's order,
+ * and so on. The steps that may come next are those live could have had there:
+ *
+ * - the confirmations (an erasure's included) keep the registry's order among themselves;
+ * - a withdrawal of a deletion comes before the confirmation of a later one (in the registry) of
+ *   any of the same source data: one pending deletion holds a source at a time;
+ * - tombstones come after every confirmation and withdrawal, in the registry's order: live refuses
+ *   a confirmation or a withdrawal on a row once a deletion of it was carried out.
+ *
+ * A refused step (`at`) rules out every order with the same steps up to it. At most
+ * `ORDERS_TRIED` orders are tried past the registry's (an order tried once is not tried again).
+ * `search` false: the registry's order alone (tests).
+ *
+ * Re-entry. Step 4 appends the order found one step at a time; stopped after the first k, the
+ * restore runs this again on the steps left, on the log those k left. Its first try, the
+ * registry's order of the steps left, is the one this made at the beginning of those k steps, on
+ * the same log (a trial appends what step 4 appends, and step 4's own events are not read), and
+ * from there it goes through the same tries in the same order, each giving the same answer: the
+ * steps that may come next depend only on the steps left (one already made no longer constrains
+ * the others), and whether a step is refused only on the log. Every beginning tried before the
+ * found order's first k+1 steps in the first run was refused, so the re-entry finds the rest of
+ * the same order, within the bound, since it starts its count anew. An order that tried only
+ * orders that follow the three rules past the registry's would not: the registry's order of the
+ * steps left can break them (a tombstone before a withdrawal), and the re-entry would make it
+ * when it is accepted, though the first run never tried it at that point.
  */
-export async function searchOrder(
+export async function searchOrder<R extends { readonly at: number }>(
   steps: readonly RestoreRow[],
   entries: ReadonlyMap<string, DeletionEntry>,
-  refused: readonly number[],
-  trial: (order: readonly number[]) => Promise<{ readonly at: number } | undefined>,
+  trial: (order: readonly number[]) => Promise<R | undefined>,
+  search = true,
 ): Promise<{
   readonly order?: readonly number[];
+  /** The registry's order's refusal, where it is refused. */
+  readonly refused?: R;
   readonly tried: number;
   readonly bound: boolean;
 }> {
-  const n = steps.length;
   const kind = (i: number) => {
     const k = (steps[i] as RestoreRow).step.kind;
     return k === "cancel" ? "cancel" : k === "tombstone" ? "tombstone" : "confirm";
@@ -678,9 +693,6 @@ export async function searchOrder(
             (i) => i < j && kind(i) === "cancel" && [...sources(i)].some((x) => sources(j).has(x)),
           ),
   );
-  const ruledOut = new Set<string>([refused.join(",")]);
-  let tried = 0;
-  let bound = false;
   const next = (placed: ReadonlySet<number>): number[] => {
     const left = steps.map((_, i) => i).filter((i) => !placed.has(i));
     const confirm = left.find((i) => kind(i) === "confirm");
@@ -693,29 +705,46 @@ export async function searchOrder(
     }
     return out.sort((a, b) => a - b);
   };
+  const answers = new Map<string, R | undefined>();
+  let tried = 0;
+  let bound = false;
+  let refused: R | undefined;
+  /** `order` tried, or its answer when tried already; "bound" past the bound. */
+  const attempt = async (order: readonly number[]): Promise<R | undefined | "bound"> => {
+    const key = order.join(",");
+    if (answers.has(key)) return answers.get(key);
+    if (answers.size > 0) {
+      if (tried >= ORDERS_TRIED) return "bound";
+      tried++;
+    }
+    const r = await trial(order);
+    answers.set(key, r);
+    return r;
+  };
   // An order accepted; or the last index of the steps every order beginning with which is
   // refused (-1: none is accepted, or the bound is reached).
   const visit = async (prefix: readonly number[]): Promise<readonly number[] | number> => {
-    if (prefix.length === n) {
-      if (tried >= ORDERS_TRIED) {
-        bound = true;
-        return -1;
-      }
-      tried++;
-      const r = await trial(prefix);
-      return r === undefined ? prefix : r.at;
+    const placed = new Set(prefix);
+    const order = [...prefix, ...steps.map((_, i) => i).filter((i) => !placed.has(i))];
+    const r = await attempt(order);
+    if (r === "bound") {
+      bound = true;
+      return -1;
     }
-    for (const i of next(new Set(prefix))) {
-      const longer = [...prefix, i];
-      if (ruledOut.has(longer.join(","))) continue;
-      const r = await visit(longer);
-      if (typeof r !== "number") return r;
-      if (r < prefix.length) return r;
+    if (r === undefined) return order;
+    if (prefix.length === 0) refused = r;
+    if (!search) return -1;
+    if (r.at < prefix.length) return r.at;
+    for (const i of next(placed)) {
+      const x = await visit([...prefix, i]);
+      if (typeof x !== "number") return x;
+      if (x < prefix.length) return x;
     }
     return prefix.length - 1;
   };
   const r = await visit([]);
-  return typeof r === "number" ? { tried, bound } : { order: r, tried, bound };
+  const out = { tried, bound, ...(refused !== undefined ? { refused } : {}) };
+  return typeof r === "number" ? out : { ...out, order: r };
 }
 
 /**
