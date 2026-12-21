@@ -829,6 +829,17 @@ describe("a deletion over the budget", () => {
     for (const b of boards) expect(text).toContain(b.id);
   });
 
+  it("a receipt cut for its warnings says lists and adds no warnings_total, which the contract does not give", () => {
+    const warnings = Array.from({ length: 60 }, (_, i) => ({ code: "ver_fallback", op: i }));
+    const big = { ...RECEIPT, warnings };
+    const budget = sizeOfText(renderResult("deletion_apply", big)) - 200;
+    const out = budgetFor("deletion_apply", budget).finish(big);
+    expect(sizeOfText(renderResult("deletion_apply", out))).toBeLessThanOrEqual(budget);
+    expect(out["omitted"]).toEqual(expect.arrayContaining(["lists"]));
+    expect((out["warnings"] as unknown[]).length).toBeLessThan(60);
+    expect(out).not.toHaveProperty("warnings_total");
+  });
+
   it("a repeated receipt says it was shortened only when the budget shortened it", () => {
     const REPEATED = "does not give the rows' details";
     const ALSO = "it was also shortened to fit";

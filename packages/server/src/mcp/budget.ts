@@ -325,7 +325,7 @@ const RECEIPTS: ReadonlySet<ResultKind> = new Set(["write", "resolve", "schema_d
 /**
  * The lists of a deletion receipt, each cut to its first entries (05 §3), with what `omitted` then
  * says (04-contract-types `DeleteResult.omitted`: `derived` for the derived values, `lists` for
- * the others). Each keeps its count in the `_total` the contract gives it. Not `now_awaiting`: its
+ * the others). Each keeps its count in the `_total` the contract gives it; `warnings` has none. Not `now_awaiting`: its
  * entries carry the items the deletion generated, which a receipt always gives. Nor
  * `group_keys_cleared`, `affected_artifacts` and `not_deleted`: the contract gives them no limit
  * and no total, so a receipt keeps them whole and never names fewer than there are.
@@ -339,6 +339,11 @@ const DELETE_LISTS = [
   ["derived", "derived"],
   ["warnings", "lists"],
 ] as const;
+
+/** The lists the contract gives a `_total` (04-contract-types `DeleteResult`); `warnings` has none. */
+const DELETE_TOTALS: ReadonlySet<string> = new Set(
+  DELETE_LISTS.map(([l]) => l).filter((l) => l !== "warnings"),
+);
 
 /**
  * A deletion's receipt shortened (05 §3; 04-contract-types `DeleteResult.omitted`): each row keeps
@@ -377,9 +382,10 @@ function shortenDelete(r: R, budget: number): R {
       size: size(xs),
       cut: (x) => {
         omitted.add(said);
+        const cut = { ...x, [list]: xs.slice(0, KEPT) };
+        if (!DELETE_TOTALS.has(list)) return cut;
         return {
-          ...x,
-          [list]: xs.slice(0, KEPT),
+          ...cut,
           [`${list}_total`]:
             typeof x[`${list}_total`] === "number" ? x[`${list}_total`] : xs.length,
         };
