@@ -15,7 +15,7 @@
 - 读写、确认、裁决都记在**用户主体**名下，事件里 `via` 仍为 `call`，事件格式不改。
 - 网页会话只在查看界面的来源上、只对 `/web/…` 有效；`/v1` 照旧只认 `Authorization` 里的用户会话或连接实例令牌。
 - **认证时核的状态与用户会话相同**：账户停用、租户不在启用状态、用户主体已停用（例如导入之后，[`../04-contract.md`](../04-contract.md) 第 17 节），一律 `unauthenticated`，`reason` 同用户会话。网页会话绑在用户主体的 ID 上，导入之后不会落到新的主体上。
-- **网页会话的读不进读取记录，也不作兜底**：它们不写读取记录、不更新 `last_read`（决定记录 `web-session-reads.md`）。所以网页会话读到的版本不作为命令行或 API 的用户会话写入时 `ver` / `sv` 兜底的读取，也不作为后者的 `my_last_read`（[`../04-contract.md`](../04-contract.md) 第 2 节）。`/web` 上没有任何兜底：`ver`、`item_ver`、`sv` 都明确带上，没带的答 `read_first`；撤回删除不需要（[`../04-contract.md`](../04-contract.md) 第 6 节）。
+- **网页会话的读不进读取记录，也不作兜底**：它们不写读取记录、不更新 `last_read`（决定记录 `web-session-reads.md`）。所以网页会话读到的版本不作为命令行或 API 的用户会话写入时 `ver` / `sv` 兜底的读取，也不作为后者的 `my_last_read`（[`../04-contract.md`](../04-contract.md) 第 2 节）。`/web` 上没有任何兜底：`ver`、`item_ver`、`sv` 都明确带上，没带的答 `read_first`；撤回删除不需要（[`../04-contract.md`](../04-contract.md) 第 6 节）。`/web` 上 `since: "my_last_read"` 总是答 `read_first`（`no_read`）：查看界面按位置跟随变化（`activity`，[`05-browsing.md`](05-browsing.md) §7）。
 
 ## 2. 服务器模式
 
