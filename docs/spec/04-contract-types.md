@@ -583,6 +583,7 @@ interface QueryParams extends CommonParams, PageParams {
   table: TableName;
   /** Read only this row (event tables, timeless tables) or this entity (state tables), holding together with where and the other conditions.
    *  When it does not exist, does not belong to this table, or is revoked (without include_revoked), empty rows are returned, not an error. Giving both reports invalid_argument / mutually_exclusive.
+   *  row on a state table: invalid_argument / malformed; entity on an event or timeless table: invalid_argument / not_state_table; on a derived table: derived_table; on a linked table: linked_table, before the provider is asked (04-contract section 10 query).
    *  In this version MCP's saveslot_query does not expose these two parameters (the tool's parameters do not change). */
   row?: RowId;
   entity?: EntityId;
@@ -3033,7 +3034,7 @@ Which operations return which error codes:
 |---|---|
 | General (all operations) | `invalid_argument`, `unauthenticated`, `insufficient_scope`, `rate_limited`, `not_in_this_version`, `unavailable`, `internal` |
 | `catalog` | `unknown_table`, `not_found` (`slot`; `draft`), `too_large` (`result_budget`), `handle_expired` |
-| `query` | `unknown_table`, `unknown_field`, `handle_expired`; reading a linked table also `too_large` (`linked`), `unavailable` (`linked_*`), `invalid_argument` (`linked_structure_changed`), `invalid_argument` (`linked_target_not_found`) |
+| `query` | `unknown_table`, `unknown_field`, `handle_expired`; `invalid_argument` (`mutually_exclusive`, `malformed`, `not_state_table`, `derived_table`, `linked_table`: `row` and `entity`); reading a linked table also `too_large` (`linked`), `unavailable` (`linked_*`), `invalid_argument` (`linked_structure_changed`), `invalid_argument` (`linked_target_not_found`) |
 | `sql` | `sql_rejected` (including `unknown_name`: the table does not exist or is not visible), `sql_timeout`, `handle_expired`; reading a linked table also `too_large` (`linked`), `unavailable` (`linked_*`), `invalid_argument` (`linked_structure_changed`), `invalid_argument` (`linked_target_not_found`) |
 | `history` | `unknown_table`, `unknown_field`, `not_found` (including `as_of: {read}` pointing to a read that is not visible), `read_first`, `handle_expired` |
 | `activity` | `not_found` (`slot`), `insufficient_scope` (a connection passing `include_principals`), `invalid_argument` (`mutually_exclusive`; `missing`: `tables` without `slot`; `malformed`: a negative position, `limit` or `wait_ms` out of its range, or an `after` beyond the end for a user session), `handle_expired` (`restored`), `rate_limited` (`busy`: long polls at their bound, surfaces section 14) |
