@@ -36,7 +36,7 @@
   {
     "name": "slot_describe",
     "title": "See the fields and units of this user's tables",
-    "description": "Describes some tables.\nUse for: before reading or writing by field name and unit, or adding a condition. Not for: data → record_read.\nEffect: Read-only.\nReturns: each table's kind (base or derived; event, state or no time), fields and units, references, row count and time range.",
+    "description": "Describes some tables.\nUse for: before reading or writing by field name and unit, or adding a condition. Not for: data → record_read.\nEffect: Read-only.\nReturns: each table's kind (base, derived or linked; event, state or no time), fields and units, references, row count and time range.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -396,6 +396,7 @@
       "properties": {
         "q": {
           "type": "string",
+          "minLength": 1,
           "description": "Words to find, a substring: the user's likely words, not a question. None: a list, latest first."
         },
         "slot": {
@@ -411,7 +412,7 @@
             "file_ref",
             "api_call"
           ],
-          "description": "Only this kind."
+          "description": "Only this kind. `api_call`: a request kept as its own source."
         },
         "from": {
           "type": "string",
@@ -614,7 +615,7 @@
         "candidate": {
           "type": "integer",
           "minimum": 0,
-          "description": "With several candidates: the index taken."
+          "description": "With several candidates: the index of the one taken, as the detail lists it (from 0)."
         },
         "note": {
           "type": "string",

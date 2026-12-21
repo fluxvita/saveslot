@@ -173,7 +173,7 @@ export const TOOL_DESCRIPTIONS = {
     notFor: [{ when: "data", use: [ref("record_read")] }],
     effect: "read",
     returns: [
-      "each table's kind (base or derived; event, state or no time), fields and units, references, row count and time range.",
+      "each table's kind (base, derived or linked; event, state or no time), fields and units, references, row count and time range.",
     ],
   },
   slot_definition: {
