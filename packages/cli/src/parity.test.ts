@@ -126,11 +126,6 @@ function gapsOf(mcp: string, cli: string): string[] {
  * does; the rest are a fact one renderer was given and the other was not.
  */
 const GAPS: Readonly<Record<string, readonly string[]>> = {
-  // The command line points a disputed mark to its item; MCP's mark names the item only (#1137).
-  query: ["cli only: next pending_show"],
-  // The command line leaves out the stretch a linked table was fetched for (the last 14 days when
-  // no time condition is given) and the stretch the provider did not show (#1137).
-  query_linked: ["mcp only: count 14 day"],
   // The command line counts the ops and says how to take a write back; MCP's receipt does neither
   // (#1138).
   write_insert: ["cli only: count 1 op", "cli only: next record_undo"],
