@@ -302,6 +302,7 @@ export function App({
 
         {state?.kind === "ready" && route.kind === "slot" && (
           <SlotDetailPage
+            key={route.slotId}
             client={client}
             slotId={route.slotId}
             locale={locale}
@@ -315,6 +316,7 @@ export function App({
 
         {state?.kind === "ready" && route.kind === "table" && (
           <TableDetailPage
+            key={`${route.slotId}/${route.tableId}`}
             client={client}
             slotId={route.slotId}
             tableId={route.tableId}
@@ -362,6 +364,7 @@ export function App({
 
         {state?.kind === "ready" && route.kind === "artifact" && (
           <ArtifactDetailPage
+            key={route.id}
             client={client}
             artifactId={route.id}
             sessionMode={state.session.mode}

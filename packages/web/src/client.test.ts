@@ -415,4 +415,34 @@ describe("the 0.6.0 browsing operations through the client and the mock", () => 
       expect(seenUrl).not.toContain("include_profiles=");
     }
   });
+
+  it("resolveTableById propagates 403 insufficient_scope instead of turning it into undefined, and listArtifacts forwards AbortSignal", async () => {
+    const client403 = new WebClient({
+      fetch: async () =>
+        new Response(
+          JSON.stringify({
+            error: { code: "insufficient_scope", message: "insufficient_scope" },
+          }),
+          { status: 403, headers: { "content-type": "application/json" } },
+        ),
+    });
+    const err = await client403
+      .resolveTableById(MOCK_LEDGER_SLOT_ID, "t_1")
+      .catch((e: unknown) => e);
+    expect(err).toMatchObject({ status: 403, code: "insufficient_scope" });
+
+    let receivedSignal: AbortSignal | null | undefined;
+    const clientSig = new WebClient({
+      fetch: async (_input, init) => {
+        receivedSignal = init?.signal;
+        return new Response(JSON.stringify({ artifacts: [], total: 0 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    });
+    const controller = new AbortController();
+    await clientSig.listArtifacts({ slot: MOCK_LEDGER_SLOT_ID, signal: controller.signal });
+    expect(receivedSignal).toBe(controller.signal);
+  });
 });

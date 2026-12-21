@@ -218,8 +218,13 @@ export class WebClient {
     this.#token = undefined;
   }
 
-  listArtifacts(q: { slot?: string; limit?: number; cursor?: string } = {}) {
-    return this.#call<ArtifactListResult>("GET", `/web/artifacts${queryOf(q)}`);
+  listArtifacts(q: { slot?: string; limit?: number; cursor?: string; signal?: AbortSignal } = {}) {
+    const { signal, ...rest } = q;
+    return this.#call<ArtifactListResult>(
+      "GET",
+      `/web/artifacts${queryOf(rest)}`,
+      signal !== undefined ? { signal } : {},
+    );
   }
 
   getArtifact(
@@ -338,7 +343,7 @@ export class WebClient {
           ...(signal !== undefined ? { signal } : {}),
         });
       } catch (err) {
-        if (err instanceof WebError && (err.status === 404 || err.status === 403)) {
+        if (err instanceof WebError && err.status === 404) {
           return undefined;
         }
         throw err;

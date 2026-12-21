@@ -2,12 +2,17 @@
 // and associated Artifacts. Read-only; never auto-refreshes; no whole-slot delete or export.
 
 import type { ArtifactHealth, ArtifactSummary } from "@fluxvita/saveslot-contract";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { BrowsingCatalogSlot } from "../browsing-contract.ts";
-import { fetchFullSlot } from "../catalog-paging.ts";
-import { type WebClient, WebError } from "../client.ts";
+import type { WebClient } from "../client.ts";
+import {
+  mergeArtifactSummaries,
+  runSlotArtifactsLoad,
+  runSlotDetailLoad,
+} from "../detail-loaders.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { pickDisplayName, shortTableName } from "../labels.ts";
+import { RequestGate } from "../request-gate.ts";
 import { ChevronRightIcon, PageDocIcon, RefreshIcon, TableIcon } from "./Icons.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
 
@@ -53,67 +58,101 @@ export function SlotDetailPage({
   const s = getStrings(locale);
   const [slot, setSlot] = useState<BrowsingCatalogSlot | null>(null);
   const [artifacts, setArtifacts] = useState<ArtifactSummary[]>([]);
+  const [artifactsNextCursor, setArtifactsNextCursor] = useState<string | undefined>(undefined);
+  const [artifactsTotal, setArtifactsTotal] = useState<number | undefined>(undefined);
   const [artifactsLoading, setArtifactsLoading] = useState(true);
+  const [artifactsLoadingMore, setArtifactsLoadingMore] = useState(false);
   const [artifactsError, setArtifactsError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadArtifacts = useCallback(async () => {
-    setArtifactsLoading(true);
-    setArtifactsError(null);
-    try {
-      const res = await client.listArtifacts({ slot: slotId });
-      setArtifacts(res.artifacts);
-    } catch (err) {
-      if (err instanceof WebError && err.status === 401) {
-        onUnauthorized(err.login, err.reason);
-        return;
-      }
-      if (err instanceof WebError && err.status === 404) {
-        setArtifacts([]);
-        return;
-      }
-      setArtifactsError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
-    } finally {
-      setArtifactsLoading(false);
-    }
-  }, [client, onUnauthorized, slotId]);
+  const slotGateRef = useRef<RequestGate | null>(null);
+  const artifactsGateRef = useRef<RequestGate | null>(null);
+  if (slotGateRef.current === null) slotGateRef.current = new RequestGate();
+  if (artifactsGateRef.current === null) artifactsGateRef.current = new RequestGate();
+
+  const loadArtifacts = useCallback(
+    async (cursor?: string) => {
+      const gate = artifactsGateRef.current;
+      if (gate === null) return;
+      await runSlotArtifactsLoad(
+        gate,
+        client,
+        slotId,
+        { cursor },
+        {
+          onStart: (append) => {
+            if (append) setArtifactsLoadingMore(true);
+            else setArtifactsLoading(true);
+            setArtifactsError(null);
+          },
+          onSuccess: ({ artifacts: page, nextCursor, total, append }) => {
+            setArtifacts((prev) => (append ? mergeArtifactSummaries(prev, page) : [...page]));
+            setArtifactsNextCursor(nextCursor);
+            setArtifactsTotal(total);
+          },
+          onEmpty: () => {
+            setArtifacts([]);
+            setArtifactsNextCursor(undefined);
+            setArtifactsTotal(0);
+          },
+          onUnauthorized,
+          onError: setArtifactsError,
+          onFinally: (append) => {
+            if (append) setArtifactsLoadingMore(false);
+            else setArtifactsLoading(false);
+          },
+        },
+      );
+    },
+    [client, onUnauthorized, slotId],
+  );
 
   const loadSlot = useCallback(async () => {
-    setLoading(true);
-    setNotFound(false);
-    setError(null);
-    setArtifacts([]);
-    setArtifactsError(null);
-    try {
-      const found = await fetchFullSlot(client, slotId);
-      if (found === undefined) {
+    const gate = slotGateRef.current;
+    if (gate === null) return;
+    artifactsGateRef.current?.abort();
+    await runSlotDetailLoad(gate, client, slotId, {
+      onStart: () => {
+        setLoading(true);
+        setNotFound(false);
+        setError(null);
+        setArtifacts([]);
+        setArtifactsNextCursor(undefined);
+        setArtifactsTotal(undefined);
+        setArtifactsError(null);
+        setArtifactsLoading(true);
+        setArtifactsLoadingMore(false);
+      },
+      onSuccess: (found) => {
+        setSlot(found);
+        void loadArtifacts();
+      },
+      onNotFound: () => {
         setSlot(null);
         setNotFound(true);
-        return;
-      }
-      setSlot(found);
-      void loadArtifacts();
-    } catch (err) {
-      if (err instanceof WebError && err.status === 401) {
-        onUnauthorized(err.login, err.reason);
-        return;
-      }
-      if (err instanceof WebError && (err.status === 404 || err.status === 403)) {
-        setSlot(null);
-        setNotFound(true);
-        return;
-      }
-      setError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
-    } finally {
-      setLoading(false);
-    }
+      },
+      onUnauthorized,
+      onError: setError,
+      onFinally: () => {
+        setLoading(false);
+      },
+    });
   }, [client, loadArtifacts, onUnauthorized, slotId]);
 
   useEffect(() => {
+    const slotGate = slotGateRef.current;
+    const artifactsGate = artifactsGateRef.current;
+    slotGate?.setScope(slotId);
+    artifactsGate?.setScope(slotId);
+    setSlot(null);
     void loadSlot();
-  }, [loadSlot]);
+    return () => {
+      slotGate?.abort();
+      artifactsGate?.abort();
+    };
+  }, [loadSlot, slotId]);
 
   if (loading && slot === null) {
     return <div className="ss-empty-compact">{s.loading}</div>;
@@ -255,55 +294,78 @@ export function SlotDetailPage({
         <div className="wv-section-head">
           <h2>{s.slotArtifactsHeading}</h2>
           {artifactsError === null && !artifactsLoading && (
-            <span className="wv-section-count num">{artifacts.length}</span>
+            <span className="wv-section-count num">{artifactsTotal ?? artifacts.length}</span>
           )}
         </div>
 
-        {artifactsError !== null ? (
+        {artifactsError !== null && (
           <div className="wv-banner wv-banner-bad" role="alert">
             <span>{artifactsError}</span>
-            <button type="button" className="wv-btn wv-btn-sm" onClick={() => void loadArtifacts()}>
+            <button
+              type="button"
+              className="wv-btn wv-btn-sm"
+              onClick={() =>
+                void loadArtifacts(artifacts.length > 0 ? artifactsNextCursor : undefined)
+              }
+            >
               {s.retry}
             </button>
           </div>
-        ) : artifactsLoading && artifacts.length === 0 ? (
-          <div className="ss-empty-compact">{s.loading}</div>
-        ) : artifacts.length === 0 ? (
-          <div className="ss-empty-compact">{s.slotNoArtifacts}</div>
-        ) : (
-          <div className="wv-artifact-grid">
-            {artifacts.map((a) => (
-              <button
-                key={a.id}
-                type="button"
-                className={`wv-artifact-card is-health-${a.health}`}
-                onClick={() => onOpenArtifact(a.id)}
-              >
-                <span className="wv-artifact-icon" aria-hidden="true">
-                  <PageDocIcon />
-                </span>
-                <div className="wv-artifact-body">
-                  <div className="wv-artifact-card-top">
-                    <h3 className="wv-artifact-card-title">{a.title}</h3>
-                    {a.health !== "ok" && (
-                      <span className={`wv-health-pill is-${a.health}`}>
-                        <span className={`ss-lamp ${healthLampClass(a.health)}`} />
-                        <span>{healthLabel(a.health, locale)}</span>
-                      </span>
-                    )}
-                  </div>
-                  <div className="wv-artifact-card-meta">
-                    <span>
-                      {s.updatedByAt(a.updated_by.name, formatInstantShort(a.updated_at, locale))}
-                    </span>
-                    <span className="wv-artifact-rev num">{s.revBadge(a.rev)}</span>
-                  </div>
-                </div>
-                <ChevronRightIcon className="wv-artifact-arrow" />
-              </button>
-            ))}
-          </div>
         )}
+
+        {artifactsLoading && artifacts.length === 0 ? (
+          <div className="ss-empty-compact">{s.loading}</div>
+        ) : artifacts.length === 0 && artifactsError === null ? (
+          <div className="ss-empty-compact">{s.slotNoArtifacts}</div>
+        ) : artifacts.length > 0 ? (
+          <>
+            <div className="wv-artifact-grid">
+              {artifacts.map((a) => (
+                <button
+                  key={a.id}
+                  type="button"
+                  className={`wv-artifact-card is-health-${a.health}`}
+                  onClick={() => onOpenArtifact(a.id)}
+                >
+                  <span className="wv-artifact-icon" aria-hidden="true">
+                    <PageDocIcon />
+                  </span>
+                  <div className="wv-artifact-body">
+                    <div className="wv-artifact-card-top">
+                      <h3 className="wv-artifact-card-title">{a.title}</h3>
+                      {a.health !== "ok" && (
+                        <span className={`wv-health-pill is-${a.health}`}>
+                          <span className={`ss-lamp ${healthLampClass(a.health)}`} />
+                          <span>{healthLabel(a.health, locale)}</span>
+                        </span>
+                      )}
+                    </div>
+                    <div className="wv-artifact-card-meta">
+                      <span>
+                        {s.updatedByAt(a.updated_by.name, formatInstantShort(a.updated_at, locale))}
+                      </span>
+                      <span className="wv-artifact-rev num">{s.revBadge(a.rev)}</span>
+                    </div>
+                  </div>
+                  <ChevronRightIcon className="wv-artifact-arrow" />
+                </button>
+              ))}
+            </div>
+
+            {artifactsNextCursor !== undefined && (
+              <div className="wv-load-more">
+                <button
+                  type="button"
+                  className="wv-btn"
+                  disabled={artifactsLoadingMore}
+                  onClick={() => void loadArtifacts(artifactsNextCursor)}
+                >
+                  {artifactsLoadingMore ? s.loading : s.loadMore}
+                </button>
+              </div>
+            )}
+          </>
+        ) : null}
       </section>
     </div>
   );

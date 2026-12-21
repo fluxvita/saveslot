@@ -87,4 +87,27 @@ describe("catalog paging helpers", () => {
     expect(full?.tables).toHaveLength(52);
     expect(full?.counts).toEqual({ rows: 500, pending: 1 });
   });
+
+  it("fetchFullSlot returns undefined on 404 and propagates 403 insufficient_scope", async () => {
+    const client404 = new WebClient({
+      fetch: async () =>
+        new Response(JSON.stringify({ error: { code: "not_found", message: "not_found" } }), {
+          status: 404,
+          headers: { "content-type": "application/json" },
+        }),
+    });
+    expect(await fetchFullSlot(client404, "sl_missing")).toBeUndefined();
+
+    const client403 = new WebClient({
+      fetch: async () =>
+        new Response(
+          JSON.stringify({
+            error: { code: "insufficient_scope", message: "insufficient_scope" },
+          }),
+          { status: 403, headers: { "content-type": "application/json" } },
+        ),
+    });
+    const err = await fetchFullSlot(client403, "sl_denied").catch((e: unknown) => e);
+    expect(err).toMatchObject({ status: 403, code: "insufficient_scope" });
+  });
 });

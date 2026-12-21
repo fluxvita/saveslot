@@ -69,7 +69,7 @@ export async function fetchFullSlot(
         ...(signal !== undefined ? { signal } : {}),
       });
     } catch (err) {
-      if (err instanceof WebError && (err.status === 404 || err.status === 403)) {
+      if (err instanceof WebError && err.status === 404) {
         return undefined;
       }
       throw err;

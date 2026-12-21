@@ -3,11 +3,13 @@
 // names, field constraints, derivation rules, and linked-provider details. Interactive record
 // browsing lands in PR 2 of #639.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { BrowsingCatalogSlot, BrowsingCatalogTable } from "../browsing-contract.ts";
-import { type WebClient, WebError } from "../client.ts";
+import type { WebClient } from "../client.ts";
+import { runTableDetailLoad } from "../detail-loaders.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { pickDisplayName, shortTableName } from "../labels.ts";
+import { RequestGate } from "../request-gate.ts";
 import { RefreshIcon } from "./Icons.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
 
@@ -51,49 +53,46 @@ export function TableDetailPage({
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const tableGateRef = useRef<RequestGate | null>(null);
+  if (tableGateRef.current === null) tableGateRef.current = new RequestGate();
+
   const loadTable = useCallback(async () => {
-    setLoading(true);
-    setNotFound(false);
-    setError(null);
-    try {
-      const resolved = await client.resolveTableById(slotId, tableId);
-      if (resolved === undefined) {
+    const gate = tableGateRef.current;
+    if (gate === null) return;
+    await runTableDetailLoad(gate, client, slotId, tableId, {
+      onStart: () => {
+        setLoading(true);
+        setNotFound(false);
+        setError(null);
+      },
+      onSuccess: ({ slot: resolvedSlot, table: detail }) => {
+        setSlot(resolvedSlot);
+        setTable(detail);
+      },
+      onNotFound: () => {
         setSlot(null);
         setTable(null);
         setNotFound(true);
-        return;
-      }
-      const detailRes = await client.getTable(resolved.slot.slot_id, resolved.table.table);
-      const detail = detailRes.tables[0];
-      if (detail === undefined) {
-        setSlot(null);
-        setTable(null);
-        setNotFound(true);
-        return;
-      }
-      setSlot(resolved.slot);
-      setTable(detail);
-    } catch (err) {
-      if (err instanceof WebError && err.status === 401) {
-        onUnauthorized(err.login, err.reason);
-        return;
-      }
-      if (err instanceof WebError && (err.status === 404 || err.status === 403)) {
-        setSlot(null);
-        setTable(null);
-        setNotFound(true);
-        return;
-      }
-      setError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
-    } finally {
-      setLoading(false);
-    }
+      },
+      onUnauthorized,
+      onError: setError,
+      onFinally: () => {
+        setLoading(false);
+      },
+    });
   }, [client, onUnauthorized, slotId, tableId]);
 
   useEffect(() => {
+    const gate = tableGateRef.current;
+    gate?.setScope(`${slotId}/${tableId}`);
+    setSlot(null);
+    setTable(null);
     setActiveTab("fields");
     void loadTable();
-  }, [loadTable]);
+    return () => {
+      gate?.abort();
+    };
+  }, [loadTable, slotId, tableId]);
 
   if (loading && table === null) {
     return <div className="ss-empty-compact">{s.loading}</div>;
