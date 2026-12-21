@@ -183,8 +183,13 @@ export interface TenantStore {
    * Serial write transaction. At its start PGlite checks the ownership epoch; PostgreSQL takes the
    * tenant's lock and checks the storage format and the seal (02-architecture §7). Before it, in
    * the same turn of the store's queue, the store writes the reads it keeps in a transaction of
-   * their own (the kernel's `writeBufferedReads`; not when `fn` is that writing itself,
-   * `isReadsFlush`).
+   * their own (the kernel's `writeBufferedReads`). Given the kernel's flush request instead
+   * (`isReadsFlush(fn)`, from `flushReads`), the store does not call `fn`: it writes those reads
+   * alone, every transaction that takes within this one turn, and answers the number written.
+   *
+   * A wrapper must pass `fn` to the store's `write` unchanged: wrapped, `isReadsFlush` no longer
+   * matches it, and the flush is run as an ordinary transaction (one more, the reads written in it
+   * with no record dropped).
    *
    * The kernel keeps a store's reads by the store's own identity (`STORE_IDENTITY`, the kernel's
    * `storeIdentity`). A wrapper given to the kernel in a store's place must be a Proxy of it, which

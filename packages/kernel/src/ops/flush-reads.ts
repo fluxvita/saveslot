@@ -102,33 +102,49 @@ async function writeEachApart(
   return written;
 }
 
-/** Marks a write transaction that is itself the writing of the kept reads (`isReadsFlush`). */
+/** Marks the flush request `flushReads` gives a store's `write` (`isReadsFlush`). */
 const READS_FLUSH = new WeakSet<object>();
 
 /**
- * Whether `fn`, given to a store's `write`, is the writing of its kept reads: the store then does
- * not write them first in a transaction of their own, as `fn` does.
+ * Whether `fn`, given to a store's `write`, is the kernel's request to write the reads the store
+ * keeps (`flushReads`): the store then runs `writeBufferedReads` itself, in its own turn of the
+ * queue, and answers the reads written; `fn` is not called (../store/ports.ts `write`).
  */
 export const isReadsFlush = (fn: object): boolean => READS_FLUSH.has(fn);
 
 /**
- * Writes the buffered reads of `store` (the scheduler's flush, and before the storage is closed),
- * in one write transaction: the store's write, told it is the flush (`isReadsFlush`), does not
- * write them first apart. Nothing to write: no transaction is opened. The reads written.
+ * Writes the buffered reads of `store` (the scheduler's flush, and before the storage is closed):
+ * one call of the store's `write`, given the flush request (`isReadsFlush`). The store writes them
+ * in its own turn of the queue, as before any write transaction: in one transaction, or, refused
+ * for a record in it, one transaction each, with no write of another caller in between (02-
+ * architecture §7 «Durability of read_log»). Nothing to write: no transaction is opened. The reads
+ * written.
  */
 export async function flushReads(store: TenantStore, ctx: OpsContext): Promise<FlushReadsResult> {
   if (ctx.trigger !== "flushReads" && ctx.trigger !== "closeTenant") {
     throw new OpsError("internal", "flushReads runs as the flushReads or closeTenant task");
   }
-  // Not counted against the call it is made in: a read's record changes nothing the caller asked
-  // to change (04-contract «Outer errors», `not_applied`).
-  const flushed = await uncounted(() =>
-    writeBufferedReads(store, (fn) => {
-      READS_FLUSH.add(fn);
-      return store.write(fn);
-    }),
-  );
-  return { flushed };
+  const buffer = readBufferOf(store);
+  if (buffer.size === 0 && seenPending(store) === 0) return { flushed: 0 };
+  // Called only by a store that does not know the request: the kept reads written in this one
+  // transaction, put back if it does not commit; no record dropped.
+  let taken: readonly ReadEntry[] = [];
+  let putBack = () => {};
+  const request = async (tx: Tx): Promise<number> => {
+    taken = await flushBuffer(tx, buffer);
+    putBack = await flushSeen(tx, store);
+    return taken.length;
+  };
+  READS_FLUSH.add(request);
+  try {
+    // Not counted against the call it is made in: a read's record changes nothing the caller asked
+    // to change (04-contract «Outer errors», `not_applied`).
+    return { flushed: await uncounted(() => store.write(request)) };
+  } catch (e) {
+    if (taken.length > 0) buffer.restore(taken);
+    putBack();
+    throw e;
+  }
 }
 
 /**

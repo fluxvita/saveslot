@@ -1012,12 +1012,14 @@ export class PostgresTenantStore implements TenantStore {
     // read_log»); one with `recordReads` keeps none, and nothing is opened for them.
     return countedCommit(
       this.#enqueue(async () => {
+        const reads = (f: (tx: Tx) => Promise<void>) => this.#transaction("write", f);
+        // The kernel's `flushReads`: the reads alone, all their transactions in this one turn;
+        // `fn` is not called, the reads written are the answer.
+        if (isReadsFlush(fn)) return (await writeBufferedReads(this, reads)) as T;
         // Failing there, the transaction asked for is not opened: certainly not committed.
-        // Not when this transaction is that writing itself (the kernel's `flushReads`).
-        if (!isReadsFlush(fn))
-          await writeBufferedReads(this, (f) => this.#transaction("write", f)).catch((e) => {
-            throw markReadsNotWritten(e);
-          });
+        await writeBufferedReads(this, reads).catch((e) => {
+          throw markReadsNotWritten(e);
+        });
         return this.#transaction("write", fn);
       }),
     );

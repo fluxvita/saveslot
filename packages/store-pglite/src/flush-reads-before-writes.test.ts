@@ -387,7 +387,7 @@ describe("a kept read the database refuses for itself: dropped, not held against
   );
 
   it(
-    "the scheduler's flush the same, in one write transaction: the reads written counted",
+    "the scheduler's flush the same: the reads written counted",
     async () => {
       const logged = vi.spyOn(console, "error").mockImplementation(() => {});
       try {
@@ -402,6 +402,181 @@ describe("a kept read the database refuses for itself: dropped, not held against
       } finally {
         logged.mockRestore();
       }
+    },
+    T,
+  );
+});
+
+describe("the scheduler's flush, in the store's own turn of its queue", () => {
+  const OTHER = `u_${"2".repeat(26)}`;
+  const system = () => createOpsContext({ ...ctx(), actor: "system", trigger: "flushReads" });
+  /** One read the database can never store (its operation outside read_log's CHECK), kept. */
+  const keepBad = (like: ReturnType<ReturnType<typeof readBufferOf>["entries"]>[number]) => {
+    const bad = { ...like, read: `rd_${"Z".repeat(16)}`, operation: "not_an_operation" };
+    readBufferOf(s.store).record(bad as never);
+    return bad.read;
+  };
+  const storedIn = async (tx: ReadTx, id: string) =>
+    Number(
+      (await tx.query<{ n: string }>("SELECT count(*) AS n FROM read_log WHERE read_id = $1", [id]))
+        .rows[0]?.n,
+    );
+  /** The store's COMMITs while `fn` runs, whichever backend (PGlite's worker, PostgreSQL's connection). */
+  const commitsIn = async <R>(fn: () => Promise<R>): Promise<[R, number]> => {
+    const o = s.store as Any;
+    const pglite = typeof o._call === "function";
+    const name = pglite ? "_call" : "_run";
+    const own = Object.hasOwn(o, name);
+    const was = o[name];
+    let n = 0;
+    o[name] = function (this: unknown, ...a: Any[]) {
+      if (pglite ? a[0]?.kind === "commit" : a[0] === "COMMIT") n += 1;
+      return was.apply(this, a);
+    };
+    try {
+      return [await fn(), n];
+    } finally {
+      if (own) o[name] = was;
+      else delete o[name];
+    }
+  };
+
+  it(
+    "falling back to one transaction per read, no write of another caller runs between them",
+    async () => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await query(s.store, ctx(), { table: "diary.notes" });
+        const [good] = readBufferOf(s.store).entries();
+        keepBad(good as never);
+        const flushed = flushReads(s.store, system());
+        // Queued right after the flush: the good read is already stored when it runs.
+        const seen = await s.store.write(async (tx) => ({
+          stored: await storedIn(tx, good?.read as string),
+          buffered: readBufferOf(s.store).size,
+        }));
+        expect(seen).toEqual({ stored: 1, buffered: 0 });
+        expect(await flushed).toEqual({ flushed: 1 });
+      } finally {
+        logged.mockRestore();
+      }
+    },
+    T,
+  );
+
+  it(
+    "end to end: a write without sv, made while the flush falls back, finds the read made before it",
+    async () => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        // A second version of the slot: a write without `sv` needs the caller's, by its last read.
+        const d = (await schemaDraft(s.store, ctx(), {
+          document: {
+            slot: "diary",
+            base_version: 1,
+            timezone: "UTC",
+            tables: [
+              {
+                ...NOTES,
+                id: "t1",
+                fields: [
+                  { ...NOTES.fields[0], id: "f1" },
+                  { name: "mood", type: "text", required: false, description: "how it felt" },
+                ],
+              },
+            ],
+          },
+        })) as Any;
+        if (d.item !== undefined) {
+          await resolve(s.store, ctx(), {
+            id: d.item.id,
+            decision: "confirm",
+            item_ver: d.item.item_ver,
+          } as never);
+        }
+        await flushReads(s.store, system());
+        // A principal that never wrote reads the table: its read only says which version it saw.
+        const as = () => ({ ...ctx(), actor: OTHER as never });
+        await query(s.store, as(), { table: "diary.notes" });
+        const [good] = readBufferOf(s.store).entries();
+        keepBad(good as never);
+        const flushed = flushReads(s.store, system());
+        const out = await write(s.store, as(), {
+          evidence: [{ kind: "user_message", text: "sun today" }],
+          ops: [{ intent: "insert", table: "diary.notes", set: { what: "sun" } }],
+        }).then(
+          (r) => ({ ok: r }),
+          (e: Any) => ({ refused: { code: e.code, ...e.detail } }),
+        );
+        expect(out).toMatchObject({ ok: {} });
+        expect(await flushed).toEqual({ flushed: 1 });
+      } finally {
+        logged.mockRestore();
+      }
+    },
+    T,
+  );
+
+  it(
+    "another failure in the middle of the fallback: that read and those after it kept, in order, the error up",
+    async () => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      // A failure of no class 22/23 (P0001, raise_exception), for one read only.
+      const failing = `rd_${"F".repeat(16)}`;
+      await s.store.write((tx) =>
+        tx.exec(`
+          CREATE FUNCTION fail_one_read() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN
+            IF NEW.read_id = '${failing}' THEN RAISE EXCEPTION 'not now'; END IF;
+            RETURN NEW;
+          END $$;
+          CREATE TRIGGER fail_one_read BEFORE INSERT ON read_log
+            FOR EACH ROW EXECUTE FUNCTION fail_one_read();
+        `),
+      );
+      try {
+        await query(s.store, ctx(), { table: "diary.notes" });
+        const [good] = readBufferOf(s.store).take();
+        const after = `rd_${"A".repeat(16)}`;
+        const buffer = readBufferOf(s.store);
+        buffer.record(good as never);
+        keepBad(good as never);
+        buffer.record({ ...good, read: failing } as never);
+        buffer.record({ ...good, read: after } as never);
+        const out = await flushReads(s.store, system()).then(
+          () => "flushed",
+          (e: unknown) => String(e),
+        );
+        expect(out).toContain("not now");
+        expect(buffer.entries().map((e) => e.read)).toEqual([failing, after]);
+        expect(
+          await s.store.read(async (tx) => [
+            await storedIn(tx, good?.read as string),
+            await storedIn(tx, failing),
+            await storedIn(tx, after),
+          ]),
+        ).toEqual([1, 0, 0]);
+      } finally {
+        readBufferOf(s.store).take();
+        await s.store.write((tx) =>
+          tx.exec(
+            "DROP TRIGGER IF EXISTS fail_one_read ON read_log; DROP FUNCTION IF EXISTS fail_one_read()",
+          ),
+        );
+        logged.mockRestore();
+      }
+    },
+    T,
+  );
+
+  it(
+    "with nothing refused, one transaction: the reads written in it, counted",
+    async () => {
+      await query(s.store, ctx(), { table: "diary.notes" });
+      await query(s.store, ctx(), { table: "ledger.notes" });
+      const [out, commits] = await commitsIn(() => flushReads(s.store, system()));
+      expect({ out, commits }).toEqual({ out: { flushed: 2 }, commits: 1 });
+      expect(readBufferOf(s.store).size).toBe(0);
     },
     T,
   );
