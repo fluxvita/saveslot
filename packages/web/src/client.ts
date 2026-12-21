@@ -333,8 +333,6 @@ export class WebClient {
       try {
         res = await this.listSlots({
           slot: slotId,
-          counts: true,
-          include_profiles: true,
           limit: 200,
           ...(cursor !== undefined ? { cursor } : {}),
           ...(signal !== undefined ? { signal } : {}),

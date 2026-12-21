@@ -158,9 +158,9 @@ export function App({
     }
     let cancelled = false;
     void client
-      .listPending({ status: "open", summary: true })
+      .listPending({ status: "open", limit: 1 })
       .then((res) => {
-        if (!cancelled) setPendingCount(res.items.length);
+        if (!cancelled) setPendingCount(res.total);
       })
       .catch(() => {
         // Non-fatal: browsing works even before the pending endpoint is enabled.
@@ -368,7 +368,6 @@ export function App({
             serviceVersion={state.session.version}
             theme={theme}
             locale={locale}
-            onTitleChange={() => {}}
             onBack={() => navigate(artifactsPath())}
             onDeleted={() => navigate(artifactsPath())}
             onUnauthorized={handleUnauthorized}

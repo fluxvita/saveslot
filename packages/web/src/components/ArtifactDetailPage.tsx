@@ -92,7 +92,6 @@ export function ArtifactDetailPage({
   serviceVersion,
   theme,
   locale,
-  onTitleChange,
   onBack,
   onDeleted,
   onUnauthorized,
@@ -104,7 +103,6 @@ export function ArtifactDetailPage({
   readonly serviceVersion: string;
   readonly theme: ThemeMode;
   readonly locale: ViewerLocale;
-  readonly onTitleChange: (title: string | undefined) => void;
   readonly onBack: () => void;
   readonly onDeleted: () => void;
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
@@ -216,11 +214,6 @@ export function ArtifactDetailPage({
       ? data.spec["title"]
       : data.artifact.title;
   }, [data]);
-
-  useEffect(() => {
-    onTitleChange(specTitle);
-    return () => onTitleChange(undefined);
-  }, [specTitle, onTitleChange]);
 
   const evaluateNow = useCallback(
     async (overrideParams?: Record<string, ParamValue>, useEtag = true) => {
@@ -364,6 +357,16 @@ export function ArtifactDetailPage({
 
   return (
     <div className="wv-detail-page">
+      <nav className="wv-breadcrumb" aria-label="Breadcrumb">
+        <button type="button" className="wv-crumb-link" onClick={onBack}>
+          {s.navArtifacts}
+        </button>
+        <span className="wv-crumb-sep" aria-hidden="true">
+          /
+        </span>
+        <span className="wv-crumb-current">{displayTitle}</span>
+      </nav>
+
       <header className="wv-detail-head">
         <ArtifactDetailTitleBlock
           title={displayTitle}

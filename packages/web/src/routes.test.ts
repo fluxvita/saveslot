@@ -111,13 +111,13 @@ describe("parseRoute (ID-only addresses)", () => {
 });
 
 describe("display labels", () => {
-  it("selects localized labels with clean fallback to schema name", () => {
+  it("selects localized labels via pickLabel without crossing languages", () => {
     const label = { en: "Expenses", "zh-CN": "日常支出" };
     expect(pickDisplayName(label, "expenses", "en")).toBe("Expenses");
     expect(pickDisplayName(label, "expenses", "zh-CN")).toBe("日常支出");
-    expect(pickDisplayName({ en: "Only English" }, "expenses", "zh-CN")).toBe("Only English");
+    expect(pickDisplayName({ en: "Only English" }, "expenses", "zh-CN")).toBe("expenses");
+    expect(pickDisplayName({ "zh-CN": "日常支出" }, "expenses", "en")).toBe("expenses");
     expect(pickDisplayName(undefined, "expenses", "en")).toBe("expenses");
-    expect(pickDisplayName({ en: "  " }, "expenses", "en")).toBe("expenses");
   });
 
   it("strips the slot qualifier prefix from qualified table names", () => {

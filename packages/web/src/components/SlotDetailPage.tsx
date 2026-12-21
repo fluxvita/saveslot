@@ -4,6 +4,7 @@
 import type { ArtifactHealth, ArtifactSummary } from "@fluxvita/saveslot-contract";
 import { useCallback, useEffect, useState } from "react";
 import type { BrowsingCatalogSlot } from "../browsing-contract.ts";
+import { fetchFullSlot } from "../catalog-paging.ts";
 import { type WebClient, WebError } from "../client.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { pickDisplayName, shortTableName } from "../labels.ts";
@@ -52,30 +53,48 @@ export function SlotDetailPage({
   const s = getStrings(locale);
   const [slot, setSlot] = useState<BrowsingCatalogSlot | null>(null);
   const [artifacts, setArtifacts] = useState<ArtifactSummary[]>([]);
+  const [artifactsLoading, setArtifactsLoading] = useState(true);
+  const [artifactsError, setArtifactsError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const loadArtifacts = useCallback(async () => {
+    setArtifactsLoading(true);
+    setArtifactsError(null);
+    try {
+      const res = await client.listArtifacts({ slot: slotId });
+      setArtifacts(res.artifacts);
+    } catch (err) {
+      if (err instanceof WebError && err.status === 401) {
+        onUnauthorized(err.login, err.reason);
+        return;
+      }
+      if (err instanceof WebError && err.status === 404) {
+        setArtifacts([]);
+        return;
+      }
+      setArtifactsError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
+    } finally {
+      setArtifactsLoading(false);
+    }
+  }, [client, onUnauthorized, slotId]);
 
   const loadSlot = useCallback(async () => {
     setLoading(true);
     setNotFound(false);
     setError(null);
+    setArtifacts([]);
+    setArtifactsError(null);
     try {
-      const [catalogRes, artifactsRes] = await Promise.all([
-        client.listSlots({ slot: slotId, counts: true, include_profiles: true }),
-        client.listArtifacts({ slot: slotId }).catch((err: unknown) => {
-          if (err instanceof WebError && err.status === 401) throw err;
-          return { artifacts: [] as ArtifactSummary[] };
-        }),
-      ]);
-      const found = catalogRes.slots.find((item) => item.slot_id === slotId);
+      const found = await fetchFullSlot(client, slotId);
       if (found === undefined) {
         setSlot(null);
         setNotFound(true);
         return;
       }
       setSlot(found);
-      setArtifacts(artifactsRes.artifacts);
+      void loadArtifacts();
     } catch (err) {
       if (err instanceof WebError && err.status === 401) {
         onUnauthorized(err.login, err.reason);
@@ -90,7 +109,7 @@ export function SlotDetailPage({
     } finally {
       setLoading(false);
     }
-  }, [client, onUnauthorized, slotId]);
+  }, [client, loadArtifacts, onUnauthorized, slotId]);
 
   useEffect(() => {
     void loadSlot();
@@ -235,10 +254,21 @@ export function SlotDetailPage({
       <section className="wv-section-block">
         <div className="wv-section-head">
           <h2>{s.slotArtifactsHeading}</h2>
-          <span className="wv-section-count num">{artifacts.length}</span>
+          {artifactsError === null && !artifactsLoading && (
+            <span className="wv-section-count num">{artifacts.length}</span>
+          )}
         </div>
 
-        {artifacts.length === 0 ? (
+        {artifactsError !== null ? (
+          <div className="wv-banner wv-banner-bad" role="alert">
+            <span>{artifactsError}</span>
+            <button type="button" className="wv-btn wv-btn-sm" onClick={() => void loadArtifacts()}>
+              {s.retry}
+            </button>
+          </div>
+        ) : artifactsLoading && artifacts.length === 0 ? (
+          <div className="ss-empty-compact">{s.loading}</div>
+        ) : artifacts.length === 0 ? (
           <div className="ss-empty-compact">{s.slotNoArtifacts}</div>
         ) : (
           <div className="wv-artifact-grid">

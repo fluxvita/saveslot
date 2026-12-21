@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { BrowsingCatalogSlot } from "../browsing-contract.ts";
+import { mergeCatalogSlots } from "../catalog-paging.ts";
 import { type WebClient, WebError } from "../client.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
 import { pickDisplayName, shortTableName } from "../labels.ts";
@@ -42,7 +43,7 @@ export function SlotsListPage({
           include_profiles: true,
           ...(cursor !== undefined ? { cursor } : {}),
         });
-        setSlots((prev) => (append ? [...prev, ...res.slots] : res.slots));
+        setSlots((prev) => (append ? mergeCatalogSlots(prev, res.slots) : res.slots));
         setNextCursor(res.next_cursor);
       } catch (err) {
         if (err instanceof WebError && err.status === 401) {

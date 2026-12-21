@@ -6,6 +6,7 @@ import type {
   CompiledPrecision,
   FieldType,
   Granularity,
+  Label,
   LiteralResult,
   PremiseState,
   PrincipalId,
@@ -72,6 +73,7 @@ export {
   LITERAL_RESULTS,
   PREMISE_REASONS,
   PREMISE_STATES,
+  pickLabel,
   REF_TARGETS,
   ROUNDINGS,
   SCHEMA_CHANGE_CODES,
@@ -90,6 +92,7 @@ export {
 export type {
   FieldType,
   Granularity,
+  Label,
   LiteralResult,
   RefTarget,
   Rounding,

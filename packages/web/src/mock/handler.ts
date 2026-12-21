@@ -719,7 +719,12 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
     const typeFilter = url.searchParams.get("type");
     const statusFilter = url.searchParams.get("status") ?? "open";
     const includeSummary = url.searchParams.get("summary") === "true";
-    const items = MOCK_PENDING_ITEMS.filter((item) => {
+    const limitParam = url.searchParams.get("limit");
+    const limit =
+      limitParam !== null && /^\d+$/.test(limitParam)
+        ? Math.min(Math.max(Number(limitParam), 1), 200)
+        : 20;
+    const matched = MOCK_PENDING_ITEMS.filter((item) => {
       if (statusFilter !== "all" && item.status !== statusFilter) return false;
       if (typeFilter !== null && item.type !== typeFilter) return false;
       if (slotFilter !== null) {
@@ -735,7 +740,10 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
       const { summary: _summary, ...rest } = item;
       return rest;
     });
-    const body: BrowsingPendingListResult = { items, total: items.length };
+    const body: BrowsingPendingListResult = {
+      items: matched.slice(0, limit),
+      total: matched.length,
+    };
     return { status: 200, body };
   }
 

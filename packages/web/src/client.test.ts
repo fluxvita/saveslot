@@ -339,14 +339,23 @@ describe("the 0.6.0 browsing operations through the client and the mock", () => 
       expect(item.summary).toBeDefined();
       expect(item).not.toHaveProperty("values");
     }
+
+    // Badge count call: limit=1 without summary still reports full total.
+    const countOnly = await c.listPending({ status: "open", limit: 1 });
+    expect(countOnly.items).toHaveLength(1);
+    expect(countOnly.total).toBe(pendingRes.total);
+    expect(countOnly.items[0]?.summary).toBeUndefined();
   });
 
-  it("resolveTableById walks catalog cursor pages until the table_id is found", async () => {
+  it("resolveTableById walks catalog cursor pages without requesting counts or profiles", async () => {
     let calls = 0;
+    const seenUrls: string[] = [];
     const c = new WebClient({
       fetch: async (input) => {
         calls++;
-        const url = new URL(String(input), "http://localhost");
+        const raw = String(input);
+        seenUrls.push(raw);
+        const url = new URL(raw, "http://localhost");
         const cursor = url.searchParams.get("cursor");
         const body =
           cursor === null
@@ -401,5 +410,9 @@ describe("the 0.6.0 browsing operations through the client and the mock", () => 
     const hit = await c.resolveTableById(MOCK_LEDGER_SLOT_ID, "t_second");
     expect(calls).toBe(2);
     expect(hit?.table.table).toBe("ledger.second");
+    for (const seenUrl of seenUrls) {
+      expect(seenUrl).not.toContain("counts=");
+      expect(seenUrl).not.toContain("include_profiles=");
+    }
   });
 });
