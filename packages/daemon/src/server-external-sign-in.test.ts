@@ -186,6 +186,10 @@ async function platformSignsIn(
   );
 }
 
+function accountInHeader(html: string): string | undefined {
+  return /<header>.*?popovertarget="account"><bdi>([^<]+)<\/bdi>/.exec(html)?.[1];
+}
+
 /** The consent page's form token, and who it says is signed in. */
 async function consentPage(b: Browser) {
   const r = await b.fetch(PAGE);
@@ -194,7 +198,7 @@ async function consentPage(b: Browser) {
   return {
     html,
     token: /name="form_token" value="([^"]+)"/.exec(html)?.[1] as string,
-    who: /Signed in as ([^<]*?)\. You will return/.exec(html)?.[1],
+    who: accountInHeader(html),
   };
 }
 
@@ -320,7 +324,7 @@ describe("the external login, from the authorization request to the code", () =>
       // Back under the new login: the consent page of the request, as ext_cy.
       const shown = await b.fetch(pageWithPrompt);
       expect(shown.status).toBe(200);
-      expect(await shown.text()).toContain("Signed in as ext_cy@example.com.");
+      expect(accountInHeader(await shown.text())).toBe("ext_cy@example.com");
       const asCy = await consentPage(b);
       expect(asCy.who).toBe("ext_cy@example.com");
       expect(await redeem(await allow(b, asCy.token))).toBe(await tenantOf("ext_cy"));
@@ -369,7 +373,7 @@ describe("the external login, from the authorization request to the code", () =>
       expect(back.headers.get("location")).toBe(login);
       const page = await b.fetch(login);
       expect(page.status).toBe(200);
-      expect(await page.text()).toContain("Signed in as ext_di@example.com.");
+      expect(accountInHeader(await page.text())).toBe("ext_di@example.com");
     },
     T,
   );
@@ -409,7 +413,7 @@ describe("the external login, from the authorization request to the code", () =>
       const verifyAs1 = await b2.fetch(verifyUrl);
       expect(verifyAs1.status).toBe(200);
       const verifyHtml1 = await verifyAs1.text();
-      expect(verifyHtml1).toContain("Signed in as ext_bo@example.com.");
+      expect(accountInHeader(verifyHtml1)).toBe("ext_bo@example.com");
       const devToken1 = /name="form_token" value="([^"]+)"/.exec(verifyHtml1)?.[1] as string;
 
       // Switch account on the device verification page: moves on with user_code and prompt=login.
@@ -442,7 +446,7 @@ describe("the external login, from the authorization request to the code", () =>
       const verifyAs2 = await b2.fetch(verifyUrl);
       expect(verifyAs2.status).toBe(200);
       const verifyHtml2 = await verifyAs2.text();
-      expect(verifyHtml2).toContain("Signed in as ext_cy@example.com.");
+      expect(accountInHeader(verifyHtml2)).toBe("ext_cy@example.com");
       const devToken2 = /name="form_token" value="([^"]+)"/.exec(verifyHtml2)?.[1] as string;
 
       const approved = await b2.fetch("/oauth/device/verify", {
