@@ -193,7 +193,8 @@ describe("flushReads", () => {
   it("puts the reads back when the transaction fails", async () => {
     // A statement of the flush fails: nothing commits.
     const failing = {
-      ...store,
+      // A store of its own as far as buffers go (not the real store's identity): its write goes
+      // through the real store, whose own buffer is empty.
       write: (fn: (tx: never) => Promise<unknown>) =>
         store.write((tx) =>
           fn({
@@ -220,7 +221,8 @@ describe("flushReads", () => {
   it("puts the reads back when the commit fails after writing", async () => {
     const e = entry();
     const failing = {
-      ...store,
+      // A store of its own as far as buffers go (not the real store's identity): its write goes
+      // through the real store, whose own buffer is empty.
       write: (fn: (tx: never) => Promise<unknown>) =>
         store.write(async (tx) => {
           await fn(tx as never);
@@ -237,7 +239,8 @@ describe("flushReads", () => {
     // The flush commits, then its caller is told it failed (a commit record written, the answer
     // lost): the reads are put back, though written.
     const committedThenFailed = {
-      ...store,
+      // A store of its own as far as buffers go (not the real store's identity): its write goes
+      // through the real store, whose own buffer is empty.
       write: async (fn: (tx: never) => Promise<unknown>) => {
         await store.write(fn as never);
         throw new Error("an answer that did not come back");

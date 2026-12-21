@@ -3,3 +3,4 @@
 
 export * from "./activity-seen.ts";
 export * from "./reads.ts";
+export * from "./store-identity.ts";

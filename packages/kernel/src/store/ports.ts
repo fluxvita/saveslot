@@ -181,7 +181,25 @@ export interface TenantStore {
   listen?(fn: AppendListener): () => void;
   /**
    * Serial write transaction. At its start PGlite checks the ownership epoch; PostgreSQL takes the
-   * tenant's lock and checks the storage format and the seal (02-architecture §7).
+   * tenant's lock and checks the storage format and the seal (02-architecture §7). Before it, in
+   * the same turn of the store's queue, the store writes the reads it keeps in a transaction of
+   * their own (the kernel's `writeBufferedReads`). Given the kernel's flush request instead
+   * (`isReadsFlush(fn)`, from `flushReads`, or from `keepReads` at the read buffer's bound), the
+   * store does not call `fn`: it writes those reads alone, every transaction that takes within this
+   * one turn, and answers the number written.
+   *
+   * A wrapper must pass `fn` to the store's `write` unchanged. One that replaces it loses the mark
+   * (`isReadsFlush` no longer matches): the store writes its reads first as before any write, in
+   * the same turn, refused records dropped as usual; then it runs the request as an ordinary write
+   * transaction, which finds the buffer empty and writes nothing. The reads are written all the
+   * same, with one more commit, and the flush answers 0 written. Only a store that writes nothing
+   * first has the request's own transaction write them: all in that one transaction, none dropped,
+   * put back if it does not commit.
+   *
+   * The kernel keeps a store's reads by the store's own identity (`STORE_IDENTITY`, the kernel's
+   * `storeIdentity`). A wrapper given to the kernel in a store's place must be a Proxy of it, which
+   * reads the identity through, or must carry the store's `STORE_IDENTITY`: otherwise the reads
+   * kept through the wrapper are not the ones the store's write writes first.
    */
   write<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
   /**
