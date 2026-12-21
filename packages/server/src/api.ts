@@ -291,6 +291,11 @@ interface Route {
   /** The operation; absent: a route of a later version. */
   readonly operation?: Operation;
   /** Takes a JSON body. */
+  /**
+   * The operation takes no body: one given is handed on as the parameter `body`, for the operation
+   * to refuse once the caller is checked (`slots.cancel_deletion`).
+   */
+  readonly noBody?: true;
   readonly body?: true;
   /** The body's `spec` is passed as written too (`WriteExtras.specText`, 01-spec-format §1). */
   readonly specText?: true;
@@ -395,9 +400,12 @@ const ROUTES: readonly Route[] = [
   // Whole-slot deletions (05-surfaces §14, 04-contract section 17): the user's list, by `kind`
   // (this version takes `slot`), and cancelling one by its ID.
   route("GET", "/v1/deletions", "deletions_list", { operation: "slots.list_deletions" }),
+  // The ID's form is the service's to judge, after the caller: a connection is refused whatever
+  // the ID (04-contract «slots.cancel_deletion»). It takes no body: one given is refused there too.
   route("POST", "/v1/deletions/{}/cancellation", "deletion_cancellation", {
     operation: "slots.cancel_deletion",
-    parts: ["id"],
+    parts: ["any"],
+    noBody: true,
     params: ([deletion], q) => ({ ...q, deletion }),
   }),
   // A deletion by its ID (`pi_…`), by its kind (05-surfaces §14): a privacy deletion's item detail,
@@ -1166,6 +1174,8 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
         }
       }
       let params = r.params !== undefined ? r.params(parts, query, body) : r.body ? body : query;
+      // A body where the operation takes none: named, for the operation to refuse in its turn.
+      if (r.noBody && (await readBytes(req)).length > 0) params = { ...params, body: true };
       if (r.operation === "artifact.get") {
         const texts = queryTexts(query);
         if (texts !== undefined) extras = { ...extras, queryParams: texts };

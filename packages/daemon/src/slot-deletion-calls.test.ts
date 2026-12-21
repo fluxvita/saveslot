@@ -27,6 +27,7 @@ import {
 } from "@fluxvita/saveslot-service";
 import { osFileLock } from "@fluxvita/saveslot-store-pglite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { slotDeletionEntriesForTests } from "../../store-pglite/src/testing/slot-deletion-entries.fixture.ts";
 import { testBackend } from "../../store-pglite/src/testing/test-backend.fixture.ts";
 
 const T = 60_000;
@@ -206,6 +207,13 @@ describe("the switch on: the request, then the kind of the ID", () => {
         refused: "invalid_argument",
         param: "slot",
       });
+      // A request body, which the route hands on as `body` (it takes none): refused, not dropped.
+      expect(
+        await cancel({ deletion: SLOT_DELETION, body: { deletion: SLOT_DELETION } }),
+      ).toMatchObject({
+        refused: "invalid_argument",
+        param: "body",
+      });
       expect(await cancel({ deletion: PRIVACY_DELETION })).toEqual({
         refused: "not_found",
         reason: "deletion",
@@ -280,6 +288,101 @@ describe("the switch on: the request, then the kind of the ID", () => {
       expect(
         await call(user, "slots.list_deletions", { kind: "slot" }, { open: true }),
       ).toMatchObject({ refused: "not_in_this_version", reason: "operation" });
+    },
+    T,
+  );
+});
+
+// A real whole slot's deletion (a `deletions` row of kind `slot`), asked about by connections: the
+// answer of an ID no deletion has, byte for byte (05-surfaces §14; 04-contract
+// «slots.deletion_status»), whether the slot is in the connection's range or not.
+describe("a whole slot's deletion that exists, asked about by a connection", () => {
+  let was = false;
+  beforeAll(() => {
+    was = slotDeletionEntriesForTests(true);
+  });
+  afterAll(() => {
+    slotDeletionEntriesForTests(was);
+  });
+
+  /** The whole refusal as a surface writes it: its code, its message and its details. */
+  async function refusal(who: Principal, id: string): Promise<string> {
+    try {
+      const c = kernelCall({
+        principal: who,
+        tenant: t,
+        operation: "pending",
+        body: { id },
+        now: NOW,
+        windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
+        cursors,
+      });
+      await runOperation({
+        tenant: localServedTenant(t, credentials),
+        cursors,
+        operation: "pending",
+        call: c,
+        warn: () => {},
+        onlyType: "deletion",
+      });
+    } catch (e) {
+      if (e instanceof ContractError)
+        return JSON.stringify({ code: e.code, message: e.message, ...e.detail });
+      throw e;
+    }
+    throw new Error("answered");
+  }
+
+  it(
+    "in its range, out of it, or every slot: the not_found of an ID no deletion has, byte for byte",
+    async () => {
+      const table = (name: string) => ({
+        name,
+        kind: "base",
+        description: "one row per thing",
+        time: { type: "none" },
+        fields: [{ name: "what", type: "text", required: true, description: "what it is" }],
+      });
+      for (const slot of ["Pantry", "Cellar"]) {
+        await call(user, "schema_draft", {
+          document: { slot, base_version: null, timezone: "UTC", tables: [table("things")] },
+        });
+      }
+      const idOf = async (name: string) =>
+        t.store.read(
+          async (tx) =>
+            (await tx.query<{ id: string }>("SELECT id FROM slots WHERE name = $1", [name])).rows[0]
+              ?.id as string,
+        );
+      const pantry = await idOf("Pantry");
+      const cellar = await idOf("Cellar");
+      const connection = async (name: string, slots?: string[]) =>
+        principal(
+          (
+            await call(user, "connections.issue", {
+              name,
+              scopes: ["saveslot.read", "saveslot.write"],
+              ...(slots !== undefined ? { slots } : {}),
+            })
+          )["token"] as string,
+        );
+      // Issued before the confirmation: a frozen slot is out of every range from then on.
+      const askers = [
+        desk,
+        await connection("pantry-only", ["Pantry"]),
+        await connection("cellar-only", ["Cellar"]),
+      ];
+      const open = { open: true };
+      const preview = await call(user, "deletion_preview", { kind: "slot", slot_id: pantry }, open);
+      const receipt = await call(user, "delete", { confirm: preview["confirm"] }, open);
+      const deletion = (receipt["deletion"] as { id: string }).id;
+      expect(deletion).toMatch(/^pi_/);
+      for (const who of askers) {
+        const none = await refusal(who, NO_DELETION);
+        expect(JSON.parse(none)).toMatchObject({ code: "not_found", reason: "item" });
+        expect(await refusal(who, deletion)).toBe(none);
+      }
+      expect(cellar).toMatch(/^sl_/);
     },
     T,
   );

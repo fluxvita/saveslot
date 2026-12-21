@@ -184,10 +184,13 @@ export async function pendingItemTypeInTx(
   const r = await tx.query<ItemRow>(`${ITEMS} WHERE p.id = $1`, [id]);
   const x = r.rows[0];
   if (x === undefined) {
-    // A `deletion` item is the deletion's (the deletion table), about its slot as a whole: within
-    // the range only with every table of the slot in it, as a `schema_change` item.
+    // A `deletion` item is a privacy deletion's (the deletion table), about its slot as a whole:
+    // within the range only with every table of the slot in it, as a `schema_change` item. A whole
+    // slot's deletion is no item (05-surfaces §14): not found, as an ID no deletion has, whatever
+    // the range, so that no caller tells one from the other.
     const d = await tx.query<{ slot: string }>(
-      "SELECT e.slot FROM deletions d JOIN log_events e ON e.seq = d.confirmed_seq WHERE d.id = $1",
+      `SELECT e.slot FROM deletions d JOIN log_events e ON e.seq = d.confirmed_seq
+       WHERE d.id = $1 AND d.kind = 'privacy'`,
       [id],
     );
     const slot = d.rows[0]?.slot;

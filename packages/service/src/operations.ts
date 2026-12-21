@@ -673,7 +673,9 @@ async function deletionPreview(
 
 /**
  * The operations on a whole slot's deletion, refused as not in this version (07-scope-v1 §7):
- * after the caller is checked (04-contract section 17), before anything of the request.
+ * after the caller is checked (04-contract section 17), before the operation's own parameters. What
+ * every operation refuses before it runs comes first, as for `slots.remove`: an `Idempotency-Key`
+ * (`invalid_argument`, these take none), a malformed `X-Task-Id`, a `cursor` that does not verify.
  */
 const slotDeletionNotYet = (operation: string) =>
   new ContractError("not_in_this_version", `${operation} is not in this version`, {
@@ -753,8 +755,8 @@ async function listSlotDeletionsCall(
 
 /**
  * `GET /v1/deletions/{id}` (05-surfaces §14), a whole slot's deletion: `slots.deletion_status`, for
- * user sessions only. Any other caller gets the `not_found` (`item`) of an ID that is no deletion,
- * before the switch is looked at: what it is not told, it cannot tell from the switch either.
+ * user sessions only (the caller sends no other here). Any other caller gets the `not_found`
+ * (`item`) of an ID that is no deletion, by the item path, before the switch is looked at.
  */
 async function slotDeletionStatusCall(
   o: { readonly kernel: SlotDeletionKernel; readonly wholeSlotDeletion?: true },
@@ -762,8 +764,7 @@ async function slotDeletionStatusCall(
   ctx: OpsContext,
   id: string,
 ): Promise<unknown> {
-  if (!ctx.actor.startsWith("u_"))
-    throw new ContractError("not_found", "no such deletion item", { reason: "item", param: "id" });
+  // Reached for a user session only: any other caller took the item path (`pending` below).
   if (o.wholeSlotDeletion !== true) throw slotDeletionNotYet("slots.deletion_status");
   return o.kernel.status(tenant, ctx, { deletion: id });
 }

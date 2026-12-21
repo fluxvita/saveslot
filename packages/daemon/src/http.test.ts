@@ -167,6 +167,22 @@ describe("HTTP's own", () => {
         "user_session",
       ]);
     }
+    // A connection is refused whatever the ID, one not of a deletion's form included.
+    const malformed = await http({
+      method: "POST",
+      path: "/v1/deletions/not-an-id/cancellation",
+      token: desk,
+    });
+    expect([malformed.status, err(malformed)["code"]]).toEqual([403, "insufficient_scope"]);
+    // A body given: past the caller and the switch it is refused as a parameter (the service's
+    // slot-deletion-calls.test.ts); here, not in this version, as without one.
+    const bodied = await http({
+      method: "POST",
+      path: `/v1/deletions/${id}/cancellation`,
+      token: session,
+      body: JSON.stringify({ deletion: id }),
+    });
+    expect(err(bodied)["code"]).toBe("not_in_this_version");
     // It takes no idempotency key (04-contract «slots.cancel_deletion»).
     const keyed = await cancel(session, { "idempotency-key": "cancel-1" });
     expect([err(keyed)["code"], err(keyed)["param"]]).toEqual([

@@ -1432,6 +1432,34 @@ describe("a whole slot's deletion", () => {
     ).toEqual(receipt);
   });
 
+  it("cancel, the user session, a privacy deletion: looked up, asked y/N with its ID, then resolve cancel; the lookup not found (4) or not in this version (5): nothing cancelled", async () => {
+    signedIn();
+    answers = [
+      [200, { id: DELETION, type: "deletion", status: "open" }],
+      [200, cancelled()],
+    ];
+    const r = await cli(["deletion", "cancel", DELETION], { answers: ["y"], ...asUser });
+    expect(r.code).toBe(0);
+    expect(asked).toEqual([`${TEXTS.deleteCancelAsk} ${DELETION}? [y/N] `]);
+    expect(sent()).toEqual([
+      lookup,
+      [`POST /v1/pending/${DELETION}/resolution`, { decision: "cancel" }],
+    ]);
+    for (const [status, error, exit] of [
+      [404, { code: "not_found", reason: "item", message: "no such deletion item" }, 4],
+      [
+        501,
+        { code: "not_in_this_version", reason: "operation", message: "not in this version" },
+        5,
+      ],
+    ] as const) {
+      answers = [[status, { error }]];
+      const refused = await cli(["deletion", "cancel", DELETION, "--yes"], asUser);
+      expect(refused.code).toBe(exit);
+      expect(sent()).toEqual([lookup]);
+    }
+  });
+
   it("list: the user session's; kind slot, the state given; a line each; the next page's handle", async () => {
     signedIn();
     const cursor = `cur_eyJzIjoxfQ.${"a".repeat(43)}`;
