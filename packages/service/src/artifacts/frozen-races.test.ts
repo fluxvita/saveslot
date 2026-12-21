@@ -35,7 +35,7 @@ import {
 } from "../local-tenant.ts";
 import { runOperation } from "../operations.ts";
 import { CheckIntervals } from "./interval.ts";
-import { type ArtifactCall, artifactGet, artifactHealth } from "./reads.ts";
+import { type ArtifactCall, artifactEvaluate, artifactGet, artifactHealth } from "./reads.ts";
 import { artifactCreate, artifactDelete, artifactRestore, artifactUpdate } from "./writes.ts";
 
 /** A result read loosely, as a caller of the contract does. */
@@ -612,4 +612,148 @@ describe("a delete across its slot going", () => {
     },
     T,
   );
+});
+
+describe("an update, a restore or a delete sent twice at once, its slot frozen between them: one answer", () => {
+  /**
+   * `send` twice with one key: the later call has looked for its key and found none; before it
+   * saves, the earlier one completes and the slot is frozen. The later call's answer, and a resend's.
+   */
+  async function twice(
+    as: "user" | "connection",
+    slot: string,
+    send: (o: { as: "user" | "connection"; store?: LocalTenant["store"] }) => Promise<unknown>,
+  ) {
+    const later = await refusal(
+      send({
+        as,
+        store: beforeWrite(async () => {
+          await send({ as });
+          await GOES.frozen(slot);
+        }),
+      }),
+    );
+    const again = await refusal(send({ as }));
+    return { later, again };
+  }
+
+  /** A slot and an Artifact on it with two revisions, made by `as`. */
+  async function setUp(name: string, as: "user" | "connection") {
+    const slot = await slotWith(name, 1);
+    const made = (await artifactCreate(call(spend(name), { as }))) as Loose;
+    const second = (await artifactUpdate(
+      call(
+        {
+          artifact: made.artifact.id,
+          base_rev: made.artifact.rev_token,
+          spec: { ...spend(name).spec, title: "Second" },
+        },
+        { as },
+      ),
+    )) as Loose;
+    return { slot, id: made.artifact.id as string, token: second.artifact.rev_token as string };
+  }
+
+  for (const as of ["user", "connection"] as const) {
+    it(
+      `an update, ${as}: the later one answers as the request sent again does`,
+      async () => {
+        const a = await setUp(`twice_update_${as}`, as);
+        const p = {
+          artifact: a.id,
+          base_rev: a.token,
+          spec: { ...spend(`twice_update_${as}`).spec, title: "Third" },
+          idempotency_key: `twice-update-${as}`,
+        };
+        const { later, again } = await twice(as, a.slot, (o) => artifactUpdate(call(p, o)));
+        if (as === "user") {
+          expect([later, again]).toEqual([undefined, undefined]);
+        } else {
+          expect(again).toMatchObject({ code: "not_found", reason: "artifact" });
+          expect(later).toEqual(again);
+        }
+      },
+      T,
+    );
+
+    it(
+      `a restore, ${as}: the later one answers as the request sent again does`,
+      async () => {
+        const a = await setUp(`twice_restore_${as}`, as);
+        const p = {
+          artifact: a.id,
+          base_rev: a.token,
+          to_rev: 1,
+          idempotency_key: `twice-restore-${as}`,
+        };
+        const { later, again } = await twice(as, a.slot, (o) => artifactRestore(call(p, o)));
+        if (as === "user") {
+          expect([later, again]).toEqual([undefined, undefined]);
+        } else {
+          expect(again).toMatchObject({ code: "not_found", reason: "artifact" });
+          expect(later).toEqual(again);
+        }
+      },
+      T,
+    );
+  }
+
+  it(
+    "a connection's delete: the later one answers as the request sent again does (the deleted Artifact's ref)",
+    async () => {
+      const a = await setUp("twice_delete", "connection");
+      const p = { artifact: a.id, base_rev: a.token, idempotency_key: "twice-delete" };
+      let answers: unknown[] = [];
+      const { later, again } = await twice("connection", a.slot, async (o) => {
+        const r = await artifactDelete(call(p, o));
+        answers = [...answers, r];
+        return r;
+      });
+      expect([later, again]).toEqual([undefined, undefined]);
+      // The earlier one deleted it; the later one and the resend are its replay, alike.
+      expect(answers).toHaveLength(3);
+      expect(answers[1]).toEqual(answers[2]);
+      expect(answers[1]).toMatchObject({ artifact: { id: a.id }, replayed: true });
+    },
+    T,
+  );
+});
+
+describe("an evaluation across the slot going: answered by the check made where its health is written", () => {
+  // The queries run on a live slot; the slot goes just before the health is written. The call's
+  // own answer is that check's: each query's source gone to the user session, the read's refusal
+  // to a connection.
+  const ENTRY = {
+    "artifact.evaluate": (p: Record<string, unknown>, o: Parameters<typeof call>[1]) =>
+      artifactEvaluate(call(p, o)),
+    "artifact.get with evaluate": (p: Record<string, unknown>, o: Parameters<typeof call>[1]) =>
+      artifactGet(call({ ...p, evaluate: true }, o)),
+  } as const;
+  for (const [entry, run] of Object.entries(ENTRY))
+    for (const as of ["user", "connection"] as const) {
+      it(
+        `${entry}, ${as}`,
+        async () => {
+          const name = `eval_${entry.length}_${as}`;
+          const slot = await slotWith(name, 1);
+          const made = (await artifactCreate(call(spend(name), { as }))) as Loose;
+          const id = made.artifact.id as string;
+          const o = { as, store: beforeWrite(() => GOES.frozen(slot)) };
+          if (as === "user") {
+            const r = (await run({ artifact: id }, o)) as Loose;
+            const evaluation = entry === "artifact.evaluate" ? r : r.evaluation;
+            expect(Object.values(evaluation.queries).map((q) => (q as Loose).status)).toEqual([
+              "source_removed",
+            ]);
+          } else {
+            const refused = await refusal(run({ artifact: id }, o));
+            const read = await refusal(artifactGet(call({ artifact: id }, { as })));
+            expect(read).toMatchObject({ code: "not_found", reason: "artifact" });
+            expect(refused).toEqual(read);
+          }
+          expect(await storedHealth(id)).toBe("source_removed");
+        },
+        T,
+      );
+    }
 });
