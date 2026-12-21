@@ -25,9 +25,10 @@ A page reads only what it shows; a list does not fetch each item's details to fi
 
 ## 2. Reads and the read record
 
-- A web session's reads are recorded under the user principal, by each operation's own rules (03-data-model/02-integrity-and-records.md "The read record"); `activity` is not recorded. They are not a fallback basis for a user session's writes ([`02-sessions.md`](02-sessions.md) §1).
+- **A web session's reads are not in the read record**: none of the reads of §1 writes `read_log` or updates `last_read` (03-data-model/02-integrity-and-records.md "The read record"). The person reads their own data; the read record keeps what connections read, and what a user session reads on the command line or the API. The web session's call records still show when it called which operation ([`02-sessions.md`](02-sessions.md) §3).
 - **A list carries no values**: `pending` with `summary` gives each item's fields, number of changes or the size of a deletion, never a value. Only viewing an item's details counts as having read its `item_ver` ([`../04-contract.md`](../04-contract.md) section 2), and only then can the page offer its decisions.
-- **A page does not read again by itself** (§7): each read again is a read, recorded as any other, so it happens only when the person asks.
+- **The read audit page** lists what connections and the user session read; it does not include what the person looked at in the viewer, and says so.
+- **A page does not read again by itself** (§7).
 
 ## 3. Data marks and the items behind them
 
