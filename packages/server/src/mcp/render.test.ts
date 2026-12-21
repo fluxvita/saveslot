@@ -3676,9 +3676,11 @@ describe("a result nothing narrows, past the budget: where to read it whole (05 
         narrow_by: [],
         read_whole: "draft",
         whole_of: "d_46BEK7NN1HFCB4T9",
+        whole_slot: "ledger",
       });
       const text = renderError(errorBody(e as ContractError));
-      expect(text).toContain("over HTTP (GET /v1/drafts/d_46BEK7NN1HFCB4T9)");
+      // The slot in the query: the path refuses a call without it (05 §11).
+      expect(text).toContain("over HTTP (GET /v1/drafts/d_46BEK7NN1HFCB4T9?slot=ledger)");
       expect(text).not.toContain("saveslot slot definition");
       expect(text).not.toContain("/v1/slots/");
     }
