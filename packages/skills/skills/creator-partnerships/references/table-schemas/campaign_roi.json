@@ -2,26 +2,91 @@
   "name": "campaign_roi",
   "kind": "derived",
   "description": "Campaign spend (creator fees plus product and shipping costs including ghosted boxes), views, attributed revenue, effective CPM, ROAS, and missing-metrics count by campaign, comp model, and currency.",
+  "label": { "zh-CN": "活动投入产出", "en": "Campaign ROI" },
   "rule": {
     "sql": "SELECT campaign, comp_model, currency, count(*) AS committed_collabs, count(*) FILTER (WHERE status IN ('posted', 'completed')) AS posted_count, count(*) FILTER (WHERE status = 'ghosted') AS ghosted_count, count(*) FILTER (WHERE status IN ('posted', 'completed') AND views IS NULL) AS missing_metrics_count, sum(coalesce(fee, 0)) AS cash_fees, sum(coalesce(product_cost, 0) + coalesce(shipping_cost, 0)) AS seeding_cost, sum(coalesce(fee, 0) + coalesce(product_cost, 0) + coalesce(shipping_cost, 0)) AS total_spend, sum(coalesce(views, 0)) AS total_views, sum(coalesce(engagements, 0)) AS total_engagements, sum(coalesce(clicks, 0)) AS total_clicks, sum(coalesce(attributed_revenue, 0)) AS attributed_revenue, (sum(coalesce(fee, 0) + coalesce(product_cost, 0) + coalesce(shipping_cost, 0)) * 1000) / nullif(sum(coalesce(views, 0)), 0) AS effective_cpm, sum(coalesce(attributed_revenue, 0)) / nullif(sum(coalesce(fee, 0) + coalesce(product_cost, 0) + coalesce(shipping_cost, 0)), 0) AS roas FROM collaborations WHERE status IN ('agreed', 'in_production', 'posted', 'completed', 'paused', 'ghosted') GROUP BY 1, 2, 3",
     "time_dependency": "none"
   },
   "fields": [
-    { "name": "campaign", "description": "Campaign" },
-    { "name": "comp_model", "description": "Comp model" },
-    { "name": "currency", "description": "Currency" },
-    { "name": "committed_collabs", "description": "Committed collaborations" },
-    { "name": "posted_count", "description": "Posted or completed count" },
-    { "name": "ghosted_count", "description": "Ghosted collaborations" },
-    { "name": "missing_metrics_count", "description": "Posted collabs missing views" },
-    { "name": "cash_fees", "description": "Creator cash fees" },
-    { "name": "seeding_cost", "description": "Product and shipping cost" },
-    { "name": "total_spend", "description": "True total spend" },
-    { "name": "total_views", "description": "Total verified views" },
-    { "name": "total_engagements", "description": "Total engagements" },
-    { "name": "total_clicks", "description": "Total link clicks" },
-    { "name": "attributed_revenue", "description": "Attributed revenue" },
-    { "name": "effective_cpm", "description": "Effective CPM" },
-    { "name": "roas", "description": "Blended ROAS" }
+    {
+      "name": "campaign",
+      "description": "Campaign",
+      "label": { "zh-CN": "活动", "en": "Campaign" }
+    },
+    {
+      "name": "comp_model",
+      "description": "Comp model",
+      "label": { "zh-CN": "合作计费方式", "en": "Comp model" }
+    },
+    {
+      "name": "currency",
+      "description": "Currency",
+      "label": { "zh-CN": "币种", "en": "Currency" }
+    },
+    {
+      "name": "committed_collabs",
+      "description": "Committed collaborations",
+      "label": { "zh-CN": "已确定合作", "en": "Committed collaborations" }
+    },
+    {
+      "name": "posted_count",
+      "description": "Posted or completed count",
+      "label": { "zh-CN": "已发布或完成", "en": "Posted or completed" }
+    },
+    {
+      "name": "ghosted_count",
+      "description": "Ghosted collaborations",
+      "label": { "zh-CN": "失联合作", "en": "Ghosted collaborations" }
+    },
+    {
+      "name": "missing_metrics_count",
+      "description": "Posted collabs missing views",
+      "label": { "zh-CN": "已发布缺播放量", "en": "Missing views" }
+    },
+    {
+      "name": "cash_fees",
+      "description": "Creator cash fees",
+      "label": { "zh-CN": "达人现金费用", "en": "Creator cash fees" }
+    },
+    {
+      "name": "seeding_cost",
+      "description": "Product and shipping cost",
+      "label": { "zh-CN": "产品与运费成本", "en": "Product and shipping cost" }
+    },
+    {
+      "name": "total_spend",
+      "description": "True total spend",
+      "label": { "zh-CN": "实际总花费", "en": "Total spend" }
+    },
+    {
+      "name": "total_views",
+      "description": "Total verified views",
+      "label": { "zh-CN": "核实播放总量", "en": "Total views" }
+    },
+    {
+      "name": "total_engagements",
+      "description": "Total engagements",
+      "label": { "zh-CN": "互动总数", "en": "Total engagements" }
+    },
+    {
+      "name": "total_clicks",
+      "description": "Total link clicks",
+      "label": { "zh-CN": "链接点击总数", "en": "Total clicks" }
+    },
+    {
+      "name": "attributed_revenue",
+      "description": "Attributed revenue",
+      "label": { "zh-CN": "归因收入", "en": "Attributed revenue" }
+    },
+    {
+      "name": "effective_cpm",
+      "description": "Effective CPM",
+      "label": { "zh-CN": "实际千次曝光成本", "en": "Effective CPM" }
+    },
+    {
+      "name": "roas",
+      "description": "Blended ROAS",
+      "label": { "zh-CN": "综合广告回报率", "en": "Blended ROAS" }
+    }
   ]
 }

@@ -2,6 +2,7 @@
   "name": "interviews",
   "kind": "base",
   "description": "Interviews. Immutable event log with one row per interview round or take-home. Mark rescheduled rounds and insert a new row for the updated time; the latest is the row with the latest at timestamp.\n面试轮次：每轮面试或笔试一行，改期时保留原行标 rescheduled 并新建一行。",
+  "label": { "zh-CN": "面试记录", "en": "Interviews" },
   "time": {
     "type": "event",
     "field": "at"
@@ -11,12 +12,14 @@
       "name": "at",
       "type": "zoned_datetime",
       "required": true,
-      "description": "Date & time (00:00 if day only) · 时间"
+      "description": "Date & time (00:00 if day only) · 时间",
+      "label": { "zh-CN": "时间", "en": "Date & time" }
     },
     {
       "name": "role",
       "type": "ref",
       "description": "Role · 关联岗位",
+      "label": { "zh-CN": "关联岗位", "en": "Role" },
       "ref": {
         "table": "job_applications",
         "target": "row"
@@ -25,7 +28,8 @@
     {
       "name": "round",
       "type": "text",
-      "description": "Round · 轮次名称"
+      "description": "Round · 轮次名称",
+      "label": { "zh-CN": "轮次", "en": "Round" }
     },
     {
       "name": "round_type",
@@ -42,45 +46,53 @@
         "executive",
         "other"
       ],
-      "description": "Round type · 考察类型"
+      "description": "Round type · 考察类型",
+      "label": { "zh-CN": "考察类型", "en": "Round type" }
     },
     {
       "name": "format",
       "type": "enum",
       "values": ["phone", "video", "onsite", "take_home", "async_video", "other"],
-      "description": "Format · 面试形式"
+      "description": "Format · 面试形式",
+      "label": { "zh-CN": "形式", "en": "Format" }
     },
     {
       "name": "interviewer",
       "type": "text",
-      "description": "Interviewer · 面试官"
+      "description": "Interviewer · 面试官",
+      "label": { "zh-CN": "面试官", "en": "Interviewer" }
     },
     {
       "name": "status",
       "type": "enum",
       "values": ["scheduled", "done", "cancelled", "no_show", "rescheduled"],
-      "description": "Status · 状态"
+      "description": "Status · 状态",
+      "label": { "zh-CN": "状态", "en": "Status" }
     },
     {
       "name": "outcome",
       "type": "enum",
       "values": ["pending", "passed", "rejected", "mixed", "cancelled"],
-      "description": "Outcome · 本轮结果"
+      "description": "Outcome · 本轮结果",
+      "label": { "zh-CN": "本轮结果", "en": "Outcome" }
     },
     {
       "name": "questions",
       "type": "text",
-      "description": "Questions & notes · 考题与笔记"
+      "description": "Questions & notes · 考题与笔记",
+      "label": { "zh-CN": "问题与复盘", "en": "Questions & notes" }
     },
     {
       "name": "feedback",
       "type": "text",
-      "description": "Feedback · 复盘与反馈"
+      "description": "Feedback · 复盘与反馈",
+      "label": { "zh-CN": "反馈", "en": "Feedback" }
     },
     {
       "name": "source",
       "type": "text",
-      "description": "Source · 来源依据"
+      "description": "Source · 来源依据",
+      "label": { "zh-CN": "依据", "en": "Source" }
     }
   ]
 }

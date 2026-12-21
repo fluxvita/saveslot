@@ -2,17 +2,46 @@
   "name": "opportunity_radar",
   "kind": "derived",
   "description": "Open opportunity follow-up radar by type and ball ownership, counting overdue actions, actions due within 7 days, missing next dates, and unviewed data rooms.",
+  "label": { "zh-CN": "机会跟进雷达", "en": "Opportunity radar" },
   "rule": {
     "sql": "SELECT type, waiting_on, count(*) AS active_opps, count(*) FILTER (WHERE next_action_date < saveslot_today()) AS overdue_actions, count(*) FILTER (WHERE next_action_date >= saveslot_today() AND next_action_date <= saveslot_today() + 7) AS due_within_7d, count(*) FILTER (WHERE next_action_date IS NULL) AS missing_next_action, count(*) FILTER (WHERE data_room_status = 'sent') AS data_room_unviewed FROM opportunities WHERE stage <> 'closed' AND stage <> 'dropped' AND stage <> 'passed' GROUP BY type, waiting_on",
     "time_dependency": "now"
   },
   "fields": [
-    { "name": "type", "description": "Opportunity type" },
-    { "name": "waiting_on", "description": "Waiting on" },
-    { "name": "active_opps", "description": "Active opportunities" },
-    { "name": "overdue_actions", "description": "Overdue next actions" },
-    { "name": "due_within_7d", "description": "Due within 7 days" },
-    { "name": "missing_next_action", "description": "Missing next action date" },
-    { "name": "data_room_unviewed", "description": "Data room sent but not viewed" }
+    {
+      "name": "type",
+      "description": "Opportunity type",
+      "label": { "zh-CN": "机会类型", "en": "Opportunity type" }
+    },
+    {
+      "name": "waiting_on",
+      "description": "Waiting on",
+      "label": { "zh-CN": "等待谁", "en": "Waiting on" }
+    },
+    {
+      "name": "active_opps",
+      "description": "Active opportunities",
+      "label": { "zh-CN": "进行中机会", "en": "Active opportunities" }
+    },
+    {
+      "name": "overdue_actions",
+      "description": "Overdue next actions",
+      "label": { "zh-CN": "逾期下一步", "en": "Overdue next actions" }
+    },
+    {
+      "name": "due_within_7d",
+      "description": "Due within 7 days",
+      "label": { "zh-CN": "7 天内到期", "en": "Due within 7 days" }
+    },
+    {
+      "name": "missing_next_action",
+      "description": "Missing next action date",
+      "label": { "zh-CN": "缺下一步日期", "en": "Missing next action" }
+    },
+    {
+      "name": "data_room_unviewed",
+      "description": "Data room sent but not viewed",
+      "label": { "zh-CN": "资料室未查看", "en": "Data room unviewed" }
+    }
   ]
 }

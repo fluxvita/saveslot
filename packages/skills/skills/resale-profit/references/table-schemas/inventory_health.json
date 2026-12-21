@@ -2,19 +2,56 @@
   "name": "inventory_health",
   "kind": "derived",
   "description": "Live inventory count, capital tied up, listed value, sunk shipping/fees, and stale stock (>30d / >60d listed, >30d holding) by status and currency. Computed at read time.",
+  "label": { "zh-CN": "库存概况", "en": "Inventory health" },
   "rule": {
     "sql": "SELECT status, currency, count(*) AS item_count, sum(coalesce(purchase_price, 0)) AS cost_tied_up, sum(coalesce(list_price, 0)) AS listed_value, sum(coalesce(fees, 0) + coalesce(shipping_cost, 0)) AS sunk_costs, count(*) FILTER (WHERE status = 'listed' AND coalesce(listed_on, bought_on) <= saveslot_today() - 30) AS stale_listed_30d, count(*) FILTER (WHERE status = 'listed' AND coalesce(listed_on, bought_on) <= saveslot_today() - 60) AS stale_listed_60d, count(*) FILTER (WHERE status = 'holding' AND bought_on <= saveslot_today() - 30) AS death_pile_30d FROM items GROUP BY 1, 2",
     "time_dependency": "now"
   },
   "fields": [
-    { "name": "status", "description": "Item status" },
-    { "name": "currency", "description": "Currency" },
-    { "name": "item_count", "description": "Item count" },
-    { "name": "cost_tied_up", "description": "Purchase cost in this status" },
-    { "name": "listed_value", "description": "Total asking price" },
-    { "name": "sunk_costs", "description": "Fees and shipping spent" },
-    { "name": "stale_listed_30d", "description": "Listed items sitting >= 30 days" },
-    { "name": "stale_listed_60d", "description": "Listed items sitting >= 60 days" },
-    { "name": "death_pile_30d", "description": "Holding items unlisted >= 30 days" }
+    {
+      "name": "status",
+      "description": "Item status",
+      "label": { "zh-CN": "物品状态", "en": "Status" }
+    },
+    {
+      "name": "currency",
+      "description": "Currency",
+      "label": { "zh-CN": "币种", "en": "Currency" }
+    },
+    {
+      "name": "item_count",
+      "description": "Item count",
+      "label": { "zh-CN": "物品数", "en": "Items" }
+    },
+    {
+      "name": "cost_tied_up",
+      "description": "Purchase cost in this status",
+      "label": { "zh-CN": "占用的进货成本", "en": "Cost tied up" }
+    },
+    {
+      "name": "listed_value",
+      "description": "Total asking price",
+      "label": { "zh-CN": "挂牌总价", "en": "Listed value" }
+    },
+    {
+      "name": "sunk_costs",
+      "description": "Fees and shipping spent",
+      "label": { "zh-CN": "已花费用与运费", "en": "Sunk costs" }
+    },
+    {
+      "name": "stale_listed_30d",
+      "description": "Listed items sitting >= 30 days",
+      "label": { "zh-CN": "挂牌超 30 天", "en": "Listed over 30 days" }
+    },
+    {
+      "name": "stale_listed_60d",
+      "description": "Listed items sitting >= 60 days",
+      "label": { "zh-CN": "挂牌超 60 天", "en": "Listed over 60 days" }
+    },
+    {
+      "name": "death_pile_30d",
+      "description": "Holding items unlisted >= 30 days",
+      "label": { "zh-CN": "囤货未挂超 30 天", "en": "Unlisted over 30 days" }
+    }
   ]
 }

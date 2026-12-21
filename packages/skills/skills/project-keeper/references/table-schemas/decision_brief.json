@@ -2,16 +2,33 @@
   "name": "decision_brief",
   "kind": "derived",
   "description": "Active durable decisions, temporary session hacks, proposals, and superseded counts grouped by project and area.",
+  "label": { "zh-CN": "决策概况", "en": "Decision brief" },
   "rule": {
     "sql": "SELECT project, area, count(*) FILTER (WHERE status = 'decided' AND (scope IS NULL OR scope = 'project')) AS active_project_decisions, count(*) FILTER (WHERE status = 'decided' AND scope = 'session') AS active_session_hacks, count(*) FILTER (WHERE status = 'proposed') AS proposed_count, count(*) FILTER (WHERE status = 'superseded') AS superseded_count FROM decisions GROUP BY project, area",
     "time_dependency": "none"
   },
   "fields": [
-    { "name": "project", "description": "Project" },
-    { "name": "area", "description": "Area" },
-    { "name": "active_project_decisions", "description": "Active project decisions" },
-    { "name": "active_session_hacks", "description": "Active session hacks" },
-    { "name": "proposed_count", "description": "Proposed decisions" },
-    { "name": "superseded_count", "description": "Superseded decisions" }
+    { "name": "project", "description": "Project", "label": { "zh-CN": "项目", "en": "Project" } },
+    { "name": "area", "description": "Area", "label": { "zh-CN": "模块", "en": "Area" } },
+    {
+      "name": "active_project_decisions",
+      "description": "Active project decisions",
+      "label": { "zh-CN": "生效的项目决策", "en": "Active project decisions" }
+    },
+    {
+      "name": "active_session_hacks",
+      "description": "Active session hacks",
+      "label": { "zh-CN": "生效的临时做法", "en": "Active session hacks" }
+    },
+    {
+      "name": "proposed_count",
+      "description": "Proposed decisions",
+      "label": { "zh-CN": "提议中的决策", "en": "Proposed" }
+    },
+    {
+      "name": "superseded_count",
+      "description": "Superseded decisions",
+      "label": { "zh-CN": "已被取代的决策", "en": "Superseded" }
+    }
   ]
 }

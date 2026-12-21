@@ -2,6 +2,7 @@
   "name": "products_and_stock",
   "kind": "base",
   "description": "Products and stock. One row per product, with price, cost, last counted stock, reorder threshold, and supplier/variant notes.",
+  "label": { "zh-CN": "商品与库存", "en": "Products and stock" },
   "time": {
     "type": "none"
   },
@@ -10,18 +11,21 @@
     {
       "name": "photo",
       "type": "text",
-      "description": "Photo"
+      "description": "Photo",
+      "label": { "zh-CN": "图片", "en": "Photo" }
     },
     {
       "name": "product",
       "type": "text",
       "description": "Product",
+      "label": { "zh-CN": "商品", "en": "Product" },
       "required": true
     },
     {
       "name": "price",
       "type": "decimal",
       "description": "Price",
+      "label": { "zh-CN": "售价", "en": "Price" },
       "scale": 4,
       "min": 0
     },
@@ -29,41 +33,48 @@
       "name": "cost",
       "type": "decimal",
       "description": "Cost",
+      "label": { "zh-CN": "成本", "en": "Cost" },
       "scale": 4,
       "min": 0
     },
     {
       "name": "currency",
       "type": "text",
-      "description": "Currency (ISO 4217 code, such as USD)"
+      "description": "Currency (ISO 4217 code, such as USD)",
+      "label": { "zh-CN": "币种", "en": "Currency" }
     },
     {
       "name": "stock_counted",
       "type": "integer",
       "description": "Stock counted",
+      "label": { "zh-CN": "清点库存", "en": "Stock counted" },
       "min": 0
     },
     {
       "name": "counted_on",
       "type": "date",
-      "description": "Counted on"
+      "description": "Counted on",
+      "label": { "zh-CN": "清点日期", "en": "Counted on" }
     },
     {
       "name": "restock_at",
       "type": "integer",
       "description": "Restock at",
+      "label": { "zh-CN": "补货提醒", "en": "Restock at" },
       "min": 0
     },
     {
       "name": "status",
       "type": "enum",
       "description": "Status",
+      "label": { "zh-CN": "状态", "en": "Status" },
       "values": ["active", "paused", "sold_out", "retired"]
     },
     {
       "name": "notes",
       "type": "text",
-      "description": "Notes"
+      "description": "Notes",
+      "label": { "zh-CN": "备注", "en": "Notes" }
     }
   ]
 }

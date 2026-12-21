@@ -2,17 +2,46 @@
   "name": "watchlist_radar",
   "kind": "derived",
   "description": "Live check health across active watched subjects by subject type and priority, counting overdue checks, due-within-7-days checks, failed checks, and never-checked items. Excludes paused and retired subjects.",
+  "label": { "zh-CN": "关注对象检查雷达", "en": "Watchlist radar" },
   "rule": {
     "sql": "SELECT type, priority, count(*) AS watched_count, count(*) FILTER (WHERE next_check IS NOT NULL AND next_check < saveslot_today()) AS overdue_checks, count(*) FILTER (WHERE next_check IS NOT NULL AND next_check >= saveslot_today() AND next_check <= saveslot_today() + 7) AS due_7d_checks, count(*) FILTER (WHERE last_check_result = 'failed') AS failed_checks, count(*) FILTER (WHERE last_check IS NULL) AS never_checked FROM watchlist WHERE status = 'active' GROUP BY 1, 2",
     "time_dependency": "now"
   },
   "fields": [
-    { "name": "type", "description": "Subject type" },
-    { "name": "priority", "description": "Priority" },
-    { "name": "watched_count", "description": "Active subjects" },
-    { "name": "overdue_checks", "description": "Overdue checks" },
-    { "name": "due_7d_checks", "description": "Checks due within 7 days" },
-    { "name": "failed_checks", "description": "Failed last check" },
-    { "name": "never_checked", "description": "Never checked yet" }
+    {
+      "name": "type",
+      "description": "Subject type",
+      "label": { "zh-CN": "对象类型", "en": "Subject type" }
+    },
+    {
+      "name": "priority",
+      "description": "Priority",
+      "label": { "zh-CN": "优先级", "en": "Priority" }
+    },
+    {
+      "name": "watched_count",
+      "description": "Active subjects",
+      "label": { "zh-CN": "关注中对象", "en": "Watched subjects" }
+    },
+    {
+      "name": "overdue_checks",
+      "description": "Overdue checks",
+      "label": { "zh-CN": "逾期检查", "en": "Overdue checks" }
+    },
+    {
+      "name": "due_7d_checks",
+      "description": "Checks due within 7 days",
+      "label": { "zh-CN": "7 天内要检查", "en": "Checks due within 7 days" }
+    },
+    {
+      "name": "failed_checks",
+      "description": "Failed last check",
+      "label": { "zh-CN": "上次检查失败", "en": "Failed last check" }
+    },
+    {
+      "name": "never_checked",
+      "description": "Never checked yet",
+      "label": { "zh-CN": "从未检查", "en": "Never checked" }
+    }
   ]
 }

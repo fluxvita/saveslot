@@ -2,17 +2,46 @@
   "name": "signals_inbox",
   "kind": "derived",
   "description": "Active signal triage counts, high-importance items, unverified high-impact items, and unlinked ad-hoc signals by signal type, handling state, and verification status. Excludes ignored noise items.",
+  "label": { "zh-CN": "信号待处理", "en": "Signals inbox" },
   "rule": {
     "sql": "SELECT type, handling, verification, count(*) AS signal_count, count(*) FILTER (WHERE importance = 'high') AS high_importance_count, count(*) FILTER (WHERE importance = 'high' AND verification IN ('unverified', 'single_source', 'disputed')) AS high_unverified_count, count(*) FILTER (WHERE watching IS NULL) AS unlinked_count FROM signals WHERE handling IN ('new', 'reviewed', 'acted') GROUP BY 1, 2, 3",
     "time_dependency": "none"
   },
   "fields": [
-    { "name": "type", "description": "Signal type" },
-    { "name": "handling", "description": "Handling state" },
-    { "name": "verification", "description": "Verification status" },
-    { "name": "signal_count", "description": "Active signals" },
-    { "name": "high_importance_count", "description": "High-importance signals" },
-    { "name": "high_unverified_count", "description": "High-importance needing verification" },
-    { "name": "unlinked_count", "description": "Ad-hoc signals not linked to watchlist" }
+    {
+      "name": "type",
+      "description": "Signal type",
+      "label": { "zh-CN": "信号类型", "en": "Signal type" }
+    },
+    {
+      "name": "handling",
+      "description": "Handling state",
+      "label": { "zh-CN": "处理状态", "en": "Handling" }
+    },
+    {
+      "name": "verification",
+      "description": "Verification status",
+      "label": { "zh-CN": "核实状态", "en": "Verification" }
+    },
+    {
+      "name": "signal_count",
+      "description": "Active signals",
+      "label": { "zh-CN": "有效信号", "en": "Active signals" }
+    },
+    {
+      "name": "high_importance_count",
+      "description": "High-importance signals",
+      "label": { "zh-CN": "高重要度信号", "en": "High importance" }
+    },
+    {
+      "name": "high_unverified_count",
+      "description": "High-importance needing verification",
+      "label": { "zh-CN": "高重要度待核实", "en": "High importance unverified" }
+    },
+    {
+      "name": "unlinked_count",
+      "description": "Ad-hoc signals not linked to watchlist",
+      "label": { "zh-CN": "未关联关注对象", "en": "Not on watchlist" }
+    }
   ]
 }

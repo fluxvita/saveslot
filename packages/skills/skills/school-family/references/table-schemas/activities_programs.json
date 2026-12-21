@@ -2,6 +2,7 @@
   "name": "activities_programs",
   "kind": "base",
   "description": "Activities & Programs. Optional Phase-3 table: one row per ongoing team, class, or camp, with enrollment and seasonal fees.",
+  "label": { "zh-CN": "课外项目与报名", "en": "Activities & programs" },
   "time": {
     "type": "none"
   },
@@ -11,66 +12,78 @@
       "name": "program",
       "type": "text",
       "description": "Program",
+      "label": { "zh-CN": "项目", "en": "Program" },
       "required": true
     },
     {
       "name": "child",
       "type": "text",
-      "description": "Child (name or All)"
+      "description": "Child (name or All)",
+      "label": { "zh-CN": "孩子", "en": "Child" }
     },
     {
       "name": "category",
       "type": "enum",
       "description": "Category",
+      "label": { "zh-CN": "类别", "en": "Category" },
       "values": ["sports", "music", "arts", "academics", "camp", "aftercare", "club", "other"]
     },
     {
       "name": "organization",
       "type": "text",
-      "description": "Organization"
+      "description": "Organization",
+      "label": { "zh-CN": "机构", "en": "Organization" }
     },
     {
       "name": "usual_location",
       "type": "text",
-      "description": "Usual location"
+      "description": "Usual location",
+      "label": { "zh-CN": "常用地点", "en": "Usual location" }
     },
     {
       "name": "recurring_schedule",
       "type": "text",
-      "description": "Recurring schedule"
+      "description": "Recurring schedule",
+      "label": { "zh-CN": "周期安排", "en": "Recurring schedule" }
     },
     {
       "name": "enrollment",
       "type": "enum",
       "description": "Enrollment",
+      "label": { "zh-CN": "报名状态", "en": "Enrollment" },
       "values": ["interested", "waitlisted", "enrolled", "withdrawn", "ended"]
     },
     {
       "name": "starts",
       "type": "date",
-      "description": "Starts"
+      "description": "Starts",
+      "label": { "zh-CN": "开始日期", "en": "Starts" }
     },
     {
       "name": "ends",
       "type": "date",
-      "description": "Ends"
+      "description": "Ends",
+      "label": { "zh-CN": "结束日期", "en": "Ends" }
     },
     {
       "name": "fee",
       "type": "decimal",
       "description": "Fee",
+      "label": { "zh-CN": "费用", "en": "Fee" },
       "scale": 4,
       "min": 0
     },
     {
       "name": "currency",
       "type": "text",
-      "description": "Currency (ISO 4217 code, such as USD)"
+      "description": "Currency (ISO 4217 code, such as USD)",
+      "label": { "zh-CN": "币种", "en": "Currency" }
     },
     {
       "name": "payment_status",
       "type": "enum",
       "description": "Payment status",
+      "label": { "zh-CN": "缴费状态", "en": "Payment status" },
       "values": ["unpaid", "partial", "paid", "refunded"]
     }
   ]

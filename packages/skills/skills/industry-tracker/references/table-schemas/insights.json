@@ -2,6 +2,7 @@
   "name": "insights",
   "kind": "base",
   "description": "Insights. One row per strategic judgment drawn from signals; update in place when counter-evidence revises or retires the thesis.",
+  "label": { "zh-CN": "行业洞察", "en": "Insights" },
   "time": {
     "type": "none"
   },
@@ -10,55 +11,65 @@
       "name": "judgment",
       "type": "text",
       "description": "Judgment",
+      "label": { "zh-CN": "洞察/判断", "en": "Judgment" },
       "required": true
     },
     {
       "name": "area",
       "type": "text",
-      "description": "Area"
+      "description": "Area",
+      "label": { "zh-CN": "关联行业", "en": "Area" }
     },
     {
       "name": "supporting_signals",
       "type": "text",
-      "description": "Supporting signals"
+      "description": "Supporting signals",
+      "label": { "zh-CN": "支持事件", "en": "Supporting signals" }
     },
     {
       "name": "counter_evidence",
       "type": "text",
-      "description": "Counter-evidence"
+      "description": "Counter-evidence",
+      "label": { "zh-CN": "反面证据", "en": "Counter-evidence" }
     },
     {
       "name": "impact",
       "type": "text",
-      "description": "Impact on you"
+      "description": "Impact on you",
+      "label": { "zh-CN": "潜在影响", "en": "Impact on you" }
     },
     {
       "name": "importance",
       "type": "enum",
       "description": "Importance",
+      "label": { "zh-CN": "重要性", "en": "Importance" },
       "values": ["high", "medium", "low"]
     },
     {
       "name": "confidence",
       "type": "enum",
       "description": "Confidence",
+      "label": { "zh-CN": "可信程度", "en": "Confidence" },
       "values": ["high", "medium", "low"]
     },
     {
       "name": "suggested_action",
       "type": "text",
-      "description": "Suggested action"
+      "description": "Suggested action",
+      "label": { "zh-CN": "建议行动", "en": "Suggested action" }
     },
     {
       "name": "status",
       "type": "enum",
       "description": "Status",
+      "label": { "zh-CN": "状态", "en": "Status" },
       "values": ["draft", "holding", "revised", "retired"]
     },
     {
       "name": "last_assessed",
       "type": "date",
-      "description": "Last assessed"
+      "description": "Last assessed",
+      "label": { "zh-CN": "最后评估", "en": "Last assessed" }
     }
   ]
 }

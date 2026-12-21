@@ -2,18 +2,26 @@
   "name": "payments_actions",
   "kind": "base",
   "description": "Immutable event log of charges, price changes, cancel requests, confirmations and refunds.\n账单上发生过的事：每次扣款、涨价、取消或退款一行。",
+  "label": { "zh-CN": "付款与操作记录", "en": "Payments & actions" },
   "time": {
     "type": "event",
     "field": "date"
   },
   "together": [["previous_amount", "amount", "currency"]],
   "fields": [
-    { "name": "date", "type": "date", "required": true, "description": "Date · 发生日期" },
+    {
+      "name": "date",
+      "type": "date",
+      "required": true,
+      "description": "Date · 发生日期",
+      "label": { "zh-CN": "发生日期", "en": "Date" }
+    },
     {
       "name": "item",
       "type": "ref",
       "ref": { "table": "bills_renewals", "target": "row" },
-      "description": "Item · 关联事项"
+      "description": "Item · 关联事项",
+      "label": { "zh-CN": "关联事项", "en": "Item" }
     },
     {
       "name": "event",
@@ -28,24 +36,49 @@
         "resume",
         "other"
       ],
-      "description": "Event · 事件"
+      "description": "Event · 事件",
+      "label": { "zh-CN": "事件", "en": "Event" }
     },
     {
       "name": "previous_amount",
       "type": "decimal",
       "scale": 4,
       "min": 0,
-      "description": "Previous amount · 变更前金额"
+      "description": "Previous amount · 变更前金额",
+      "label": { "zh-CN": "变更前金额", "en": "Previous amount" }
     },
-    { "name": "amount", "type": "decimal", "scale": 4, "min": 0, "description": "Amount · 金额" },
-    { "name": "currency", "type": "text", "description": "Currency (ISO 4217) · 币种" },
+    {
+      "name": "amount",
+      "type": "decimal",
+      "scale": 4,
+      "min": 0,
+      "description": "Amount · 金额",
+      "label": { "zh-CN": "金额", "en": "Amount" }
+    },
+    {
+      "name": "currency",
+      "type": "text",
+      "description": "Currency (ISO 4217) · 币种",
+      "label": { "zh-CN": "币种", "en": "Currency" }
+    },
     {
       "name": "result",
       "type": "enum",
       "values": ["confirmed", "pending_verification", "failed", "disputed"],
-      "description": "Result · 结果"
+      "description": "Result · 结果",
+      "label": { "zh-CN": "结果", "en": "Result" }
     },
-    { "name": "evidence", "type": "text", "description": "Evidence · 凭据" },
-    { "name": "notes", "type": "text", "description": "Notes · 备注" }
+    {
+      "name": "evidence",
+      "type": "text",
+      "description": "Evidence · 凭据",
+      "label": { "zh-CN": "凭据", "en": "Evidence" }
+    },
+    {
+      "name": "notes",
+      "type": "text",
+      "description": "Notes · 备注",
+      "label": { "zh-CN": "备注", "en": "Notes" }
+    }
   ]
 }

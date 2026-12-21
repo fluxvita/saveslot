@@ -2,16 +2,33 @@
   "name": "search_funnel",
   "kind": "derived",
   "description": "Job search counts by current status and acquisition channel, tracking high-priority roles, remote roles, and offers with a numeric base salary. Reflects current status only (previously interviewed rejections appear under rejected).",
+  "label": { "zh-CN": "求职漏斗", "en": "Search funnel" },
   "rule": {
     "sql": "SELECT status, found_via, count(*) AS role_count, count(*) FILTER (WHERE priority = 'high') AS high_priority_count, count(*) FILTER (WHERE work_mode = 'remote') AS remote_count, count(*) FILTER (WHERE offer_base IS NOT NULL) AS offers_with_base FROM job_applications GROUP BY status, found_via",
     "time_dependency": "none"
   },
   "fields": [
-    { "name": "status", "description": "Status" },
-    { "name": "found_via", "description": "Channel" },
-    { "name": "role_count", "description": "Roles" },
-    { "name": "high_priority_count", "description": "High-priority roles" },
-    { "name": "remote_count", "description": "Remote roles" },
-    { "name": "offers_with_base", "description": "Offers with base salary" }
+    { "name": "status", "description": "Status", "label": { "zh-CN": "状态", "en": "Status" } },
+    {
+      "name": "found_via",
+      "description": "Channel",
+      "label": { "zh-CN": "渠道", "en": "Channel" }
+    },
+    { "name": "role_count", "description": "Roles", "label": { "zh-CN": "职位数", "en": "Roles" } },
+    {
+      "name": "high_priority_count",
+      "description": "High-priority roles",
+      "label": { "zh-CN": "高优先级职位", "en": "High-priority roles" }
+    },
+    {
+      "name": "remote_count",
+      "description": "Remote roles",
+      "label": { "zh-CN": "远程职位", "en": "Remote roles" }
+    },
+    {
+      "name": "offers_with_base",
+      "description": "Offers with base salary",
+      "label": { "zh-CN": "有底薪的 Offer", "en": "Offers with base" }
+    }
   ]
 }

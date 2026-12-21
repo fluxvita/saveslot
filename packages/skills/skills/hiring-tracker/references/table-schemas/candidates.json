@@ -2,6 +2,7 @@
   "name": "candidates",
   "kind": "base",
   "description": "Candidates. One row per candidate-role application. A stage change updates this row; if the same person applies to a second role or re-applies later, add a new row linked to the new role.",
+  "label": { "zh-CN": "候选人", "en": "Candidates" },
   "time": {
     "type": "none"
   },
@@ -10,12 +11,14 @@
       "name": "name",
       "type": "text",
       "description": "Candidate full name",
+      "label": { "zh-CN": "姓名", "en": "Name" },
       "required": true
     },
     {
       "name": "role",
       "type": "ref",
       "description": "Linked open role",
+      "label": { "zh-CN": "应聘职位", "en": "Role" },
       "ref": {
         "table": "open_roles",
         "target": "row"
@@ -25,12 +28,14 @@
       "name": "stage",
       "type": "enum",
       "description": "Current pipeline stage",
+      "label": { "zh-CN": "阶段", "en": "Stage" },
       "values": ["applied", "screening", "interviewing", "offer", "hired", "rejected", "withdrawn"]
     },
     {
       "name": "source_channel",
       "type": "enum",
       "description": "Acquisition channel",
+      "label": { "zh-CN": "来源渠道", "en": "Source channel" },
       "values": [
         "referral",
         "inbound",
@@ -45,53 +50,63 @@
     {
       "name": "date_added",
       "type": "date",
-      "description": "Date added to pipeline"
+      "description": "Date added to pipeline",
+      "label": { "zh-CN": "进入日期", "en": "Date added" }
     },
     {
       "name": "next_step",
       "type": "text",
-      "description": "Next action required"
+      "description": "Next action required",
+      "label": { "zh-CN": "下一步", "en": "Next step" }
     },
     {
       "name": "next_action_date",
       "type": "date",
-      "description": "Target date for next action"
+      "description": "Target date for next action",
+      "label": { "zh-CN": "下一步日期", "en": "Next action date" }
     },
     {
       "name": "offer_deadline",
       "type": "date",
-      "description": "Hard offer or competing-offer deadline"
+      "description": "Hard offer or competing-offer deadline",
+      "label": { "zh-CN": "Offer 截止日", "en": "Offer deadline" }
     },
     {
       "name": "owner",
       "type": "text",
-      "description": "Team member responsible for next step"
+      "description": "Team member responsible for next step",
+      "label": { "zh-CN": "负责人", "en": "Owner" }
     },
     {
       "name": "work_auth",
       "type": "enum",
       "description": "Work authorization status",
+      "label": { "zh-CN": "工作许可", "en": "Work authorization" },
       "values": ["authorized", "needs_sponsorship", "unknown"]
     },
     {
       "name": "notice_period",
       "type": "text",
-      "description": "Notice period or earliest start availability"
+      "description": "Notice period or earliest start availability",
+      "label": { "zh-CN": "离职通知期", "en": "Notice period" }
     },
     {
       "name": "expected_pay",
       "type": "text",
-      "description": "Expected compensation (salary & equity)"
+      "description": "Expected compensation (salary & equity)",
+      "label": { "zh-CN": "期望薪资", "en": "Expected pay" }
     },
     {
       "name": "resume",
       "type": "text",
-      "description": "Resume or portfolio link"
+      "description": "Resume or portfolio link",
+      "label": { "zh-CN": "简历与作品", "en": "Resume or portfolio" }
     },
     {
       "name": "rejection_reason",
       "type": "enum",
       "description": "Standardized company rejection or candidate withdrawal reason",
+      "label": { "zh-CN": "拒绝或退出原因", "en": "Rejection reason" },
       "values": [
         "skills_gap",
         "role_fit",
@@ -108,12 +123,14 @@
     {
       "name": "notes",
       "type": "text",
-      "description": "Job-related notes only (no protected-class or personal details)"
+      "description": "Job-related notes only (no protected-class or personal details)",
+      "label": { "zh-CN": "备注", "en": "Notes" }
     },
     {
       "name": "source",
       "type": "text",
-      "description": "Evidence, referrer name or message context"
+      "description": "Evidence, referrer name or message context",
+      "label": { "zh-CN": "依据", "en": "Source" }
     }
   ]
 }

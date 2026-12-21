@@ -38,9 +38,15 @@ const MEMORY = JSON.stringify({
   name: "memory",
   kind: "base",
   description: "Slot memory.",
+  label: { "zh-CN": "记忆", en: "Memory" },
   fields: [{ name: "title", type: "text" }, { name: "content" }],
 });
-const MEALS = JSON.stringify({ name: "meals", kind: "base", fields: [{ name: "eaten_at" }] });
+const MEALS = JSON.stringify({
+  name: "meals",
+  kind: "base",
+  label: { zh: "饮食" },
+  fields: [{ name: "eaten_at" }],
+});
 
 function pkg(overrides: Record<string, string | null> = {}) {
   const files: Record<string, string | null> = {
@@ -105,9 +111,10 @@ describe("checkSkillPackage", () => {
       "references/table-schemas/memory.json",
     ]);
     expect(skill?.summary.files[0]?.sha256).toMatch(/^[0-9a-f]{64}$/);
+    // By display name, as a reader of each language picks one, else by name.
     expect(skill?.tables).toEqual([
-      { name: { en: "meals", "zh-CN": "meals" }, columns: ["eaten_at"] },
-      { name: { en: "memory", "zh-CN": "memory" }, columns: ["title", "content"] },
+      { name: { en: "meals", "zh-CN": "饮食" }, columns: ["eaten_at"] },
+      { name: { en: "Memory", "zh-CN": "记忆" }, columns: ["title", "content"] },
     ]);
     expect(skill?.body.trim().startsWith("# Fitness Log")).toBe(true);
   });

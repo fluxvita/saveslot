@@ -2,15 +2,36 @@
   "name": "week_events_radar",
   "kind": "derived",
   "description": "Upcoming 7-day school events and schedule changes by type, counting recent changes, unassigned pickups, and items requiring prep.",
+  "label": { "zh-CN": "本周活动雷达", "en": "Week events radar" },
   "rule": {
     "sql": "SELECT type, count(*) AS upcoming_7d, count(*) FILTER (WHERE status = 'changed') AS changed_count, count(*) FILTER (WHERE pickup_person IS NULL AND (type = 'early_dismissal' OR type = 'pickup_change' OR type = 'activity' OR type = 'field_trip')) AS unassigned_pickup, count(*) FILTER (WHERE what_to_bring IS NOT NULL) AS prep_needed FROM school_events WHERE status <> 'cancelled' AND status <> 'done' AND event_date >= saveslot_today() AND event_date <= saveslot_today() + 7 GROUP BY type",
     "time_dependency": "now"
   },
   "fields": [
-    { "name": "type", "description": "Event type" },
-    { "name": "upcoming_7d", "description": "Events in next 7 days" },
-    { "name": "changed_count", "description": "Changed events" },
-    { "name": "unassigned_pickup", "description": "Unassigned pickups" },
-    { "name": "prep_needed", "description": "Needs items packed" }
+    {
+      "name": "type",
+      "description": "Event type",
+      "label": { "zh-CN": "活动类型", "en": "Event type" }
+    },
+    {
+      "name": "upcoming_7d",
+      "description": "Events in next 7 days",
+      "label": { "zh-CN": "未来 7 天活动", "en": "Next 7 days" }
+    },
+    {
+      "name": "changed_count",
+      "description": "Changed events",
+      "label": { "zh-CN": "有变动的活动", "en": "Changed" }
+    },
+    {
+      "name": "unassigned_pickup",
+      "description": "Unassigned pickups",
+      "label": { "zh-CN": "未安排接送", "en": "Unassigned pickups" }
+    },
+    {
+      "name": "prep_needed",
+      "description": "Needs items packed",
+      "label": { "zh-CN": "需要准备物品", "en": "Needs packing" }
+    }
   ]
 }

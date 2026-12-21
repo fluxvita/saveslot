@@ -2,6 +2,7 @@
   "name": "contacts",
   "kind": "base",
   "description": "Contacts. People in your founder network, one row per person (never create a row for yourself). Correct a row in place.",
+  "label": { "zh-CN": "联系人", "en": "Contacts" },
   "time": {
     "type": "none"
   },
@@ -10,27 +11,32 @@
       "name": "name",
       "type": "text",
       "description": "Name",
+      "label": { "zh-CN": "姓名", "en": "Name" },
       "required": true
     },
     {
       "name": "company",
       "type": "text",
-      "description": "Company or fund"
+      "description": "Company or fund",
+      "label": { "zh-CN": "公司", "en": "Company" }
     },
     {
       "name": "role",
       "type": "text",
-      "description": "Role"
+      "description": "Role",
+      "label": { "zh-CN": "职位", "en": "Role" }
     },
     {
       "name": "email",
       "type": "text",
-      "description": "Email or channel"
+      "description": "Email or channel",
+      "label": { "zh-CN": "邮箱或联系方式", "en": "Email or channel" }
     },
     {
       "name": "relationship_type",
       "type": "enum",
       "description": "Relationship type",
+      "label": { "zh-CN": "关系类型", "en": "Relationship type" },
       "values": [
         "investor",
         "angel",
@@ -46,33 +52,39 @@
       "name": "closeness",
       "type": "enum",
       "description": "Closeness",
+      "label": { "zh-CN": "熟悉程度", "en": "Closeness" },
       "values": ["close", "familiar", "acquainted", "new"]
     },
     {
       "name": "stage_focus",
       "type": "enum",
       "description": "Stage focus",
+      "label": { "zh-CN": "关注阶段", "en": "Stage focus" },
       "values": ["pre_seed", "seed", "series_a", "series_b_plus", "multi_stage", "other"]
     },
     {
       "name": "check_size",
       "type": "text",
-      "description": "Typical check size range (text, e.g. $250k-$500k)"
+      "description": "Typical check size range (text, e.g. $250k-$500k)",
+      "label": { "zh-CN": "单笔投资区间", "en": "Check size" }
     },
     {
       "name": "how_met",
       "type": "text",
-      "description": "How you met"
+      "description": "How you met",
+      "label": { "zh-CN": "如何认识", "en": "How you met" }
     },
     {
       "name": "next_contact",
       "type": "date",
-      "description": "Next contact"
+      "description": "Next contact",
+      "label": { "zh-CN": "下次联系", "en": "Next contact" }
     },
     {
       "name": "background",
       "type": "text",
-      "description": "Background and thesis notes"
+      "description": "Background and thesis notes",
+      "label": { "zh-CN": "背景备注", "en": "Background" }
     }
   ]
 }

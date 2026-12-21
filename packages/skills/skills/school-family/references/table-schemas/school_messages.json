@@ -2,6 +2,7 @@
   "name": "school_messages",
   "kind": "base",
   "description": "School Messages. One row per notice received, with original text and triage status. Zero foreign-key dependencies.",
+  "label": { "zh-CN": "学校通知与沟通", "en": "School messages" },
   "time": {
     "type": "event",
     "field": "received"
@@ -11,44 +12,52 @@
       "name": "received",
       "type": "zoned_datetime",
       "description": "Received (00:00 if day only)",
+      "label": { "zh-CN": "收到时间", "en": "Received" },
       "required": true
     },
     {
       "name": "notice",
       "type": "text",
       "description": "Notice",
+      "label": { "zh-CN": "通知", "en": "Notice" },
       "required": true
     },
     {
       "name": "child",
       "type": "text",
-      "description": "Child (name or All)"
+      "description": "Child (name or All)",
+      "label": { "zh-CN": "孩子", "en": "Child" }
     },
     {
       "name": "sender",
       "type": "text",
-      "description": "Sender or channel"
+      "description": "Sender or channel",
+      "label": { "zh-CN": "发件人或渠道", "en": "Sender or channel" }
     },
     {
       "name": "original",
       "type": "text",
-      "description": "Original notice"
+      "description": "Original notice",
+      "label": { "zh-CN": "通知原文", "en": "Original notice" }
     },
     {
       "name": "review_status",
       "type": "enum",
       "description": "Review status",
+      "label": { "zh-CN": "整理状态", "en": "Review status" },
       "values": ["new", "sorted", "needs_review", "ignored_fluff"]
     },
     {
       "name": "source_link",
       "type": "text",
-      "description": "Source link or file"
+      "description": "Source link or file",
+      "label": { "zh-CN": "原文链接或文件", "en": "Source link or file" }
     },
     {
       "name": "summary",
       "type": "text",
-      "description": "Summary"
+      "description": "Summary",
+      "label": { "zh-CN": "内容摘要", "en": "Summary" }
     }
   ]
 }

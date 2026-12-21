@@ -2,20 +2,61 @@
   "name": "deal_receivables",
   "kind": "derived",
   "description": "Brand deal cashflow, receivables, and rights radar by currency: contracted total, fully paid total, delivered-but-unpaid receivables, overdue invoices, uninvoiced deliveries, usage rights expiring within 14 days, and active category exclusivity locks.",
+  "label": { "zh-CN": "商单回款与授权", "en": "Deal receivables" },
   "rule": {
     "sql": "SELECT currency, count(*) FILTER (WHERE status IN ('prospect', 'negotiating', 'signed', 'delivering')) AS active_deals, sum(fee) FILTER (WHERE status IN ('signed', 'delivering', 'delivered')) AS contracted_value, sum(fee) FILTER (WHERE payment = 'paid') AS paid_value, sum(fee) FILTER (WHERE status = 'delivered' AND payment IN ('unpaid', 'invoiced', 'deposit')) AS unpaid_delivered_value, count(*) FILTER (WHERE payment IN ('unpaid', 'invoiced', 'deposit') AND payment_due < saveslot_today()) AS overdue_payment_count, sum(fee) FILTER (WHERE payment IN ('unpaid', 'invoiced', 'deposit') AND payment_due < saveslot_today()) AS overdue_payment_value, count(*) FILTER (WHERE status = 'delivered' AND payment = 'unpaid' AND invoice_sent IS NULL) AS uninvoiced_delivered_count, count(*) FILTER (WHERE usage_rights_until >= saveslot_today() AND usage_rights_until <= saveslot_today() + 14) AS usage_expiring_14d, count(*) FILTER (WHERE exclusivity_until >= saveslot_today()) AS active_exclusivity_count FROM brand_deals WHERE status <> 'cancelled' GROUP BY currency",
     "time_dependency": "now"
   },
   "fields": [
-    { "name": "currency", "description": "Currency" },
-    { "name": "active_deals", "description": "Active deals" },
-    { "name": "contracted_value", "description": "Contracted total" },
-    { "name": "paid_value", "description": "Paid total" },
-    { "name": "unpaid_delivered_value", "description": "Delivered unpaid total" },
-    { "name": "overdue_payment_count", "description": "Overdue invoices" },
-    { "name": "overdue_payment_value", "description": "Overdue receivables" },
-    { "name": "uninvoiced_delivered_count", "description": "Uninvoiced deliveries" },
-    { "name": "usage_expiring_14d", "description": "Usage expiring in 14d" },
-    { "name": "active_exclusivity_count", "description": "Active exclusivity locks" }
+    {
+      "name": "currency",
+      "description": "Currency",
+      "label": { "zh-CN": "币种", "en": "Currency" }
+    },
+    {
+      "name": "active_deals",
+      "description": "Active deals",
+      "label": { "zh-CN": "进行中商单", "en": "Active deals" }
+    },
+    {
+      "name": "contracted_value",
+      "description": "Contracted total",
+      "label": { "zh-CN": "合同总额", "en": "Contracted total" }
+    },
+    {
+      "name": "paid_value",
+      "description": "Paid total",
+      "label": { "zh-CN": "已回款总额", "en": "Paid total" }
+    },
+    {
+      "name": "unpaid_delivered_value",
+      "description": "Delivered unpaid total",
+      "label": { "zh-CN": "已交付未回款", "en": "Delivered unpaid" }
+    },
+    {
+      "name": "overdue_payment_count",
+      "description": "Overdue invoices",
+      "label": { "zh-CN": "逾期未回款笔数", "en": "Overdue invoices" }
+    },
+    {
+      "name": "overdue_payment_value",
+      "description": "Overdue receivables",
+      "label": { "zh-CN": "逾期未回款金额", "en": "Overdue receivables" }
+    },
+    {
+      "name": "uninvoiced_delivered_count",
+      "description": "Uninvoiced deliveries",
+      "label": { "zh-CN": "已交付未开票", "en": "Uninvoiced deliveries" }
+    },
+    {
+      "name": "usage_expiring_14d",
+      "description": "Usage expiring in 14d",
+      "label": { "zh-CN": "14 天内授权到期", "en": "Usage expiring in 14 days" }
+    },
+    {
+      "name": "active_exclusivity_count",
+      "description": "Active exclusivity locks",
+      "label": { "zh-CN": "生效中的排他", "en": "Active exclusivity" }
+    }
   ]
 }

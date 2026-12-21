@@ -2,16 +2,37 @@
   "name": "pipeline_health",
   "kind": "derived",
   "description": "Live collaboration counts, committed spend, overdue follow-ups, and usage rights expiring within 14 days by status and currency. Computed at read time.",
+  "label": { "zh-CN": "合作进展概况", "en": "Pipeline health" },
   "rule": {
     "sql": "SELECT status, currency, count(*) AS collab_count, sum(coalesce(fee, 0) + coalesce(product_cost, 0) + coalesce(shipping_cost, 0)) AS committed_spend, count(*) FILTER (WHERE next_follow_up <= saveslot_today()) AS overdue_followups, count(*) FILTER (WHERE usage_rights_until IS NOT NULL AND usage_rights_until >= saveslot_today() AND usage_rights_until <= saveslot_today() + 14) AS expiring_rights_14d FROM collaborations GROUP BY 1, 2",
     "time_dependency": "now"
   },
   "fields": [
-    { "name": "status", "description": "Status" },
-    { "name": "currency", "description": "Currency" },
-    { "name": "collab_count", "description": "Collaboration count" },
-    { "name": "committed_spend", "description": "Committed spend" },
-    { "name": "overdue_followups", "description": "Overdue follow-ups" },
-    { "name": "expiring_rights_14d", "description": "Usage rights expiring in 14d" }
+    { "name": "status", "description": "Status", "label": { "zh-CN": "状态", "en": "Status" } },
+    {
+      "name": "currency",
+      "description": "Currency",
+      "label": { "zh-CN": "币种", "en": "Currency" }
+    },
+    {
+      "name": "collab_count",
+      "description": "Collaboration count",
+      "label": { "zh-CN": "合作数", "en": "Collaborations" }
+    },
+    {
+      "name": "committed_spend",
+      "description": "Committed spend",
+      "label": { "zh-CN": "已确定花费", "en": "Committed spend" }
+    },
+    {
+      "name": "overdue_followups",
+      "description": "Overdue follow-ups",
+      "label": { "zh-CN": "逾期跟进", "en": "Overdue follow-ups" }
+    },
+    {
+      "name": "expiring_rights_14d",
+      "description": "Usage rights expiring in 14d",
+      "label": { "zh-CN": "14 天内授权到期", "en": "Rights expiring in 14 days" }
+    }
   ]
 }

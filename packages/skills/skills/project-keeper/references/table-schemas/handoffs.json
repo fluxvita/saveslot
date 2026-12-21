@@ -2,6 +2,7 @@
   "name": "handoffs",
   "kind": "base",
   "description": "Handoffs. One row per session handoff between coding agents or people, with exact branch, next step, gotchas and check status. The latest is the row with the latest time.",
+  "label": { "zh-CN": "交接记录", "en": "Handoffs" },
   "time": {
     "type": "event",
     "field": "at"
@@ -11,49 +12,58 @@
       "name": "at",
       "type": "zoned_datetime",
       "description": "When (00:00 if day only)",
+      "label": { "zh-CN": "时间", "en": "When" },
       "required": true
     },
     {
       "name": "project",
       "type": "text",
-      "description": "Project"
+      "description": "Project",
+      "label": { "zh-CN": "项目", "en": "Project" }
     },
     {
       "name": "area",
       "type": "text",
-      "description": "Area (module, e.g. auth)"
+      "description": "Area (module, e.g. auth)",
+      "label": { "zh-CN": "模块", "en": "Area" }
     },
     {
       "name": "handoff",
       "type": "text",
       "description": "Handoff",
+      "label": { "zh-CN": "交接", "en": "Handoff" },
       "required": true
     },
     {
       "name": "next_step",
       "type": "text",
-      "description": "Next step"
+      "description": "Next step",
+      "label": { "zh-CN": "下一步", "en": "Next step" }
     },
     {
       "name": "gotchas",
       "type": "text",
-      "description": "Gotchas (traps or dead ends)"
+      "description": "Gotchas (traps or dead ends)",
+      "label": { "zh-CN": "坑与死路", "en": "Gotchas" }
     },
     {
       "name": "branch_or_pr",
       "type": "text",
-      "description": "Branch or PR"
+      "description": "Branch or PR",
+      "label": { "zh-CN": "分支或 PR", "en": "Branch or PR" }
     },
     {
       "name": "verification_status",
       "type": "enum",
       "description": "Checks (test/CI state)",
+      "label": { "zh-CN": "检查状态", "en": "Checks" },
       "values": ["passing", "failing", "partial", "not_run"]
     },
     {
       "name": "handed_by",
       "type": "text",
-      "description": "From"
+      "description": "From",
+      "label": { "zh-CN": "来自", "en": "From" }
     }
   ]
 }

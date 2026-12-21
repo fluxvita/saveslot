@@ -2,6 +2,7 @@
   "name": "tasks",
   "kind": "base",
   "description": "Tasks. Promises you made, diligence follow-ups, intro nudges and replies you are waiting for. Correct a row in place.",
+  "label": { "zh-CN": "待办", "en": "Tasks" },
   "time": {
     "type": "none"
   },
@@ -10,12 +11,14 @@
       "name": "task",
       "type": "text",
       "description": "Task",
+      "label": { "zh-CN": "事项", "en": "Task" },
       "required": true
     },
     {
       "name": "contact",
       "type": "ref",
       "description": "Contact",
+      "label": { "zh-CN": "联系人", "en": "Contact" },
       "ref": {
         "table": "contacts",
         "target": "row"
@@ -25,6 +28,7 @@
       "name": "opportunity",
       "type": "ref",
       "description": "Opportunity (omit in Phase 1 before opportunities table exists)",
+      "label": { "zh-CN": "合作机会", "en": "Opportunity" },
       "ref": {
         "table": "opportunities",
         "target": "row"
@@ -34,6 +38,7 @@
       "name": "kind",
       "type": "enum",
       "description": "Kind",
+      "label": { "zh-CN": "类别", "en": "Kind" },
       "values": [
         "follow_up",
         "send_deck",
@@ -48,23 +53,27 @@
       "name": "priority",
       "type": "enum",
       "description": "Priority",
+      "label": { "zh-CN": "优先级", "en": "Priority" },
       "values": ["high", "medium", "low"]
     },
     {
       "name": "due",
       "type": "date",
-      "description": "Due date"
+      "description": "Due date",
+      "label": { "zh-CN": "截止日期", "en": "Due" }
     },
     {
       "name": "status",
       "type": "enum",
       "description": "Status",
+      "label": { "zh-CN": "状态", "en": "Status" },
       "values": ["open", "waiting", "done", "cancelled"]
     },
     {
       "name": "basis",
       "type": "text",
-      "description": "Basis"
+      "description": "Basis",
+      "label": { "zh-CN": "依据", "en": "Basis" }
     }
   ]
 }

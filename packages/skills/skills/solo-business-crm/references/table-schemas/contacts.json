@@ -2,6 +2,7 @@
   "name": "contacts",
   "kind": "base",
   "description": "Contacts. One row per person you sell to, work with, or receive referrals from; correct a row in place.\n客户与联系人：每位对接人、客户或引荐人一行，原地修正。",
+  "label": { "zh-CN": "联系人", "en": "Contacts" },
   "time": {
     "type": "none"
   },
@@ -10,39 +11,46 @@
       "name": "name",
       "type": "text",
       "required": true,
-      "description": "Name · 姓名"
+      "description": "Name · 姓名",
+      "label": { "zh-CN": "姓名", "en": "Name" }
     },
     {
       "name": "company",
       "type": "text",
-      "description": "Company · 公司"
+      "description": "Company · 公司",
+      "label": { "zh-CN": "公司", "en": "Company" }
     },
     {
       "name": "role",
       "type": "text",
-      "description": "Role · 职位"
+      "description": "Role · 职位",
+      "label": { "zh-CN": "职位", "en": "Role" }
     },
     {
       "name": "email",
       "type": "text",
-      "description": "Email or channel · 邮箱或联系方式"
+      "description": "Email or channel · 邮箱或联系方式",
+      "label": { "zh-CN": "邮箱或联系方式", "en": "Email or channel" }
     },
     {
       "name": "relationship",
       "type": "enum",
       "values": ["lead", "active_client", "past_client", "partner", "referrer", "network", "other"],
-      "description": "Relationship · 关系类型"
+      "description": "Relationship · 关系类型",
+      "label": { "zh-CN": "关系", "en": "Relationship" }
     },
     {
       "name": "lead_source",
       "type": "enum",
       "values": ["referral", "inbound", "outbound", "social", "event", "repeat", "other"],
-      "description": "Lead source · 获客来源"
+      "description": "Lead source · 获客来源",
+      "label": { "zh-CN": "来源", "en": "Lead source" }
     },
     {
       "name": "referred_by",
       "type": "ref",
       "description": "Referred by · 引荐人",
+      "label": { "zh-CN": "引荐人", "en": "Referred by" },
       "ref": {
         "table": "contacts",
         "target": "row"
@@ -51,12 +59,14 @@
     {
       "name": "next_contact",
       "type": "date",
-      "description": "Next contact · 下次联系"
+      "description": "Next contact · 下次联系",
+      "label": { "zh-CN": "下次联系", "en": "Next contact" }
     },
     {
       "name": "notes",
       "type": "text",
-      "description": "Notes · 备注"
+      "description": "Notes · 备注",
+      "label": { "zh-CN": "备注", "en": "Notes" }
     }
   ]
 }

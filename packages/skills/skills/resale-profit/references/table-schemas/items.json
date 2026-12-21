@@ -2,6 +2,7 @@
   "name": "items",
   "kind": "base",
   "description": "Items. One row per physical item, from sourcing to listing, sale, return or write-off; correct each row in place.",
+  "label": { "zh-CN": "物品", "en": "Items" },
   "time": {
     "type": "none"
   },
@@ -21,33 +22,39 @@
     {
       "name": "photo",
       "type": "text",
-      "description": "Photo"
+      "description": "Photo",
+      "label": { "zh-CN": "图片", "en": "Photo" }
     },
     {
       "name": "item",
       "type": "text",
       "description": "Item",
+      "label": { "zh-CN": "物品", "en": "Item" },
       "required": true
     },
     {
       "name": "bought_on",
       "type": "date",
-      "description": "Bought on"
+      "description": "Bought on",
+      "label": { "zh-CN": "买入日期", "en": "Bought on" }
     },
     {
       "name": "listed_on",
       "type": "date",
-      "description": "Listed on"
+      "description": "Listed on",
+      "label": { "zh-CN": "挂牌日期", "en": "Listed on" }
     },
     {
       "name": "sold_on",
       "type": "date",
-      "description": "Sold on"
+      "description": "Sold on",
+      "label": { "zh-CN": "售出日期", "en": "Sold on" }
     },
     {
       "name": "purchase_price",
       "type": "decimal",
       "description": "Purchase price",
+      "label": { "zh-CN": "进价", "en": "Purchase price" },
       "scale": 4,
       "min": 0
     },
@@ -55,6 +62,7 @@
       "name": "list_price",
       "type": "decimal",
       "description": "List price",
+      "label": { "zh-CN": "挂牌价", "en": "List price" },
       "scale": 4,
       "min": 0
     },
@@ -62,6 +70,7 @@
       "name": "sold_for",
       "type": "decimal",
       "description": "Sold for",
+      "label": { "zh-CN": "卖价", "en": "Sold for" },
       "scale": 4,
       "min": 0
     },
@@ -69,6 +78,7 @@
       "name": "shipping_charged",
       "type": "decimal",
       "description": "Buyer shipping",
+      "label": { "zh-CN": "买家付运费", "en": "Buyer shipping" },
       "scale": 4,
       "min": 0
     },
@@ -76,6 +86,7 @@
       "name": "fees",
       "type": "decimal",
       "description": "Platform fees",
+      "label": { "zh-CN": "费用与运费", "en": "Fees and shipping" },
       "scale": 4,
       "min": 0
     },
@@ -83,6 +94,7 @@
       "name": "shipping_cost",
       "type": "decimal",
       "description": "Shipping cost",
+      "label": { "zh-CN": "实付运费", "en": "Shipping cost" },
       "scale": 4,
       "min": 0
     },
@@ -90,39 +102,46 @@
       "name": "refunded",
       "type": "decimal",
       "description": "Refunded",
+      "label": { "zh-CN": "退款金额", "en": "Refunded" },
       "scale": 4,
       "min": 0
     },
     {
       "name": "currency",
       "type": "text",
-      "description": "Currency (ISO 4217 code, such as USD)"
+      "description": "Currency (ISO 4217 code, such as USD)",
+      "label": { "zh-CN": "币种", "en": "Currency" }
     },
     {
       "name": "status",
       "type": "enum",
       "description": "Status",
+      "label": { "zh-CN": "状态", "en": "Status" },
       "values": ["holding", "listed", "sold", "kept", "returned", "written_off"]
     },
     {
       "name": "platform",
       "type": "text",
-      "description": "Platform"
+      "description": "Platform",
+      "label": { "zh-CN": "平台", "en": "Platform" }
     },
     {
       "name": "source",
       "type": "text",
-      "description": "Source"
+      "description": "Source",
+      "label": { "zh-CN": "进货来源", "en": "Source" }
     },
     {
       "name": "lot",
       "type": "text",
-      "description": "Lot or bundle"
+      "description": "Lot or bundle",
+      "label": { "zh-CN": "批次或组合", "en": "Lot" }
     },
     {
       "name": "notes",
       "type": "text",
-      "description": "Notes"
+      "description": "Notes",
+      "label": { "zh-CN": "备注", "en": "Notes" }
     }
   ]
 }

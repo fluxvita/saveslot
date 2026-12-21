@@ -2,11 +2,18 @@
   "name": "content",
   "kind": "base",
   "description": "One row per piece of content from idea through brand review to published or delivered.\n每条内容一行，记录体裁、阶段、核心观点、草稿、素材、商单关联与下一步。",
+  "label": { "zh-CN": "内容", "en": "Content" },
   "time": {
     "type": "none"
   },
   "fields": [
-    { "name": "title", "type": "text", "required": true, "description": "Title · 标题" },
+    {
+      "name": "title",
+      "type": "text",
+      "required": true,
+      "description": "Title · 标题",
+      "label": { "zh-CN": "标题", "en": "Title" }
+    },
     {
       "name": "format",
       "type": "enum",
@@ -21,24 +28,52 @@
         "ugc_asset",
         "other"
       ],
-      "description": "Format · 体裁"
+      "description": "Format · 体裁",
+      "label": { "zh-CN": "内容类型", "en": "Format" }
     },
     {
       "name": "status",
       "type": "enum",
       "values": ["idea", "drafting", "ready", "published", "archived", "in_review"],
-      "description": "Status · 状态"
+      "description": "Status · 状态",
+      "label": { "zh-CN": "状态", "en": "Status" }
     },
-    { "name": "hook", "type": "text", "description": "Hook / key point · 核心钩子" },
-    { "name": "draft", "type": "text", "description": "Draft · 草稿" },
-    { "name": "assets", "type": "text", "description": "Assets · 素材链接" },
+    {
+      "name": "hook",
+      "type": "text",
+      "description": "Hook / key point · 核心钩子",
+      "label": { "zh-CN": "核心观点", "en": "Hook / key point" }
+    },
+    {
+      "name": "draft",
+      "type": "text",
+      "description": "Draft · 草稿",
+      "label": { "zh-CN": "草稿", "en": "Draft" }
+    },
+    {
+      "name": "assets",
+      "type": "text",
+      "description": "Assets · 素材链接",
+      "label": { "zh-CN": "素材", "en": "Assets" }
+    },
     {
       "name": "brand_deal",
       "type": "ref",
       "ref": { "table": "brand_deals", "target": "row" },
-      "description": "Brand deal · 品牌合作"
+      "description": "Brand deal · 品牌合作",
+      "label": { "zh-CN": "关联合作", "en": "Brand deal" }
     },
-    { "name": "due", "type": "date", "description": "Due · 截止日期" },
-    { "name": "next_step", "type": "text", "description": "Next step · 下一步" }
+    {
+      "name": "due",
+      "type": "date",
+      "description": "Due · 截止日期",
+      "label": { "zh-CN": "截止日期", "en": "Due" }
+    },
+    {
+      "name": "next_step",
+      "type": "text",
+      "description": "Next step · 下一步",
+      "label": { "zh-CN": "下一步", "en": "Next step" }
+    }
   ]
 }

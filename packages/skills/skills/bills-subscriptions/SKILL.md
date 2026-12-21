@@ -39,6 +39,18 @@ and true monthly burn without linking a bank account.
 Keep exact table names, field names, types, enums, and `together` groups; describe them in the
 person's language.
 
+Each table and field in the references has a display name, `label`, in Chinese and English: the
+name people see in the web viewer and in Artifacts, while agents and requests use `name`. Keep them,
+adding the person's language when it is neither, and give a table or field you add one in their
+language (and in English if they also use it). A display name resolves nothing and helps no
+matching: when the person calls a table by a word of their own, put that word in its `aliases` too.
+Up to 4 languages, each at most 40 characters on one line without spaces around it; no two tables,
+and no two fields of one table, may show the same name in one language. Every agent of this person
+reads display names, so write no private words in them. When you change a table, send its `label`
+back as `slot_definition` gave it: one left out is removed. A refusal `label_invalid` names the
+entry and the rule it breaks: fix that entry and send the document again. The rest is in the
+built-in guide (`skill_read slot-document`).
+
 - **Phase 1 (Day 1)** — [bills_renewals.json](references/table-schemas/bills_renewals.json): One row
   per subscription, free trial, recurring bill, insurance policy, or credit-card payment. Zero
   foreign-key dependencies.
