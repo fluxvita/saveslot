@@ -860,6 +860,51 @@ describe("a deletion previewed and confirmed", () => {
     },
     T,
   );
+
+  it(
+    "a state entity on a date table: a bounded stretch after gives its last day, valid_to_inclusive",
+    async () => {
+      // 5000 from October, 4000 on [11-10, 11-20); deleting the 5000's words leaves only the
+      // 4000, a stretch with an end: on a date table the span gives its last day too.
+      const r1 = await w(
+        [{ intent: "insert", table: "budget", valid_from: "2026-10-01", set: { amount: "5000" } }],
+        "budget is 5000 from october",
+      );
+      const entity = r1.ops[0].target.entity as string;
+      await w(
+        [
+          {
+            intent: "update",
+            table: "budget",
+            entity,
+            valid_from: "2026-11-10",
+            valid_to: "2026-11-20",
+            set: { amount: "4000" },
+          },
+        ],
+        "4000 for ten days",
+      );
+      const { preview } = await previewDeletion(s.store, {
+        sources: [await sourceId("budget is 5000 from october")],
+      });
+      expect(preview.rows.map((r) => [r.result, r.after])).toEqual([
+        [
+          "resegmented",
+          {
+            spans: [
+              {
+                valid_from: "2026-11-10",
+                valid_to: "2026-11-20",
+                valid_to_inclusive: "2026-11-19",
+                values: { amount: "4000" },
+              },
+            ],
+          },
+        ],
+      ]);
+    },
+    T,
+  );
 });
 
 describe("history changes of a deletion's operation (04-contract «The entries of changes»)", () => {
@@ -1782,6 +1827,76 @@ describe("the shapes this version refuses, before anything is appended", () => {
     T,
   );
 
+  for (const [label, end, valid] of [
+    [
+      "bounded",
+      { valid_to: "2026-11-15" },
+      { valid_from: "2026-11-12", valid_to: "2026-11-15", valid_to_inclusive: "2026-11-14" },
+    ],
+    ["open-ended", {}, { valid_from: "2026-11-12", valid_to: null }],
+  ] as const) {
+    it(
+      `a conflict's cause deleted on a state table: the stretch put in effect, ${label}, as the contract's interval`,
+      async () => {
+        // #1 5000 from 10-01; #2 (seen #1) 4000 on [11-10, 11-20); #3 (seen #1) 3000 from 11-12,
+        // with or without an end: a candidate against #2. Deleting #2's words puts #3 in effect;
+        // `now_effective` gives its stretch as `Interval` (04-contract-types §4.7), an open end null.
+        const r1 = await w(
+          [
+            {
+              intent: "insert",
+              table: "budget",
+              valid_from: "2026-10-01",
+              set: { amount: "5000" },
+            },
+          ],
+          "budget is 5000 from october",
+        );
+        const entity = r1.ops[0].target.entity as string;
+        const ver = r1.ops[0].ver;
+        await w(
+          [
+            {
+              intent: "update",
+              table: "budget",
+              entity,
+              ver,
+              valid_from: "2026-11-10",
+              valid_to: "2026-11-20",
+              set: { amount: "4000" },
+            },
+          ],
+          "4000 for ten days",
+        );
+        await w(
+          [
+            {
+              intent: "update",
+              table: "budget",
+              entity,
+              ver,
+              valid_from: "2026-11-12",
+              ...end,
+              set: { amount: "3000" },
+            },
+          ],
+          "3000 from the twelfth",
+        );
+        const { preview, binding } = await previewDeletion(s.store, {
+          sources: [await sourceId("4000 for ten days")],
+        });
+        expect(preview.now_effective.map((x) => [x.fields, x.valid])).toEqual([
+          [{ amount: "3000" }, valid],
+        ]);
+        const receipt = await confirm(binding);
+        expect(receipt.now_effective.map((x) => [x.fields, x.valid])).toEqual([
+          [{ amount: "3000" }, valid],
+        ]);
+      },
+      T,
+    );
+  }
+
   it(
     "a conflict cleared, the write still of high impact: the item superseded, an awaiting item opened",
     async () => {
@@ -1836,6 +1951,12 @@ describe("the shapes this version refuses, before anything is appended", () => {
         target: { table: "budget", entity },
         fields: { amount: "3000" },
         from_item: before[0],
+      });
+      // The stretch it would take, as the contract's interval: on a date table with its last day.
+      expect(preview.now_awaiting[0]?.valid).toEqual({
+        valid_from: "2026-09-01",
+        valid_to: "2026-12-01",
+        valid_to_inclusive: "2026-11-30",
       });
       const receipt = await confirm(binding);
       // §5.4: the item opened instead of the values; the impact as the item's details give it.
