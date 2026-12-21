@@ -1000,7 +1000,7 @@ export function noSlotsLine(who: RenderFor): Line {
     return t`There are no slots in what this connection can see. A new slot is made by the user on the command line with saveslot slot create, or through a connection that can see every slot and change schemas.`;
   }
   return who.schema
-    ? t`This user has no slots yet. When they ask for one, or to keep records of something, create it with slot_create (not on a mention, question or supposition; unsure: ask), then tell them its tables, fields and units: it takes effect at once. Show a plan first if they ask for one.`
+    ? t`This user has no slots yet. When they ask for one, or to keep records of something, create it with slot_create (not on a mention, question or supposition; unsure: ask); plan it from a fitting guide (skill_read), then tell them its tables, fields and units: it takes effect at once. Show a plan first if they ask for one.`
     : t`This user has no slots yet; they make one on the command line with saveslot slot create.`;
 }
 

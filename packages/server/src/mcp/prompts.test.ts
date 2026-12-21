@@ -73,7 +73,7 @@ const MIXED: readonly ListedSlot[] = [
 ];
 
 /** The routing entries the hosted default keeps with three slots, worked out by the test below. */
-const HOSTED_THREE = 7;
+const HOSTED_THREE = 6;
 
 const golden = (file: string) => `./__golden__/${file}`;
 
@@ -647,7 +647,7 @@ describe("the slot list: the user's own slots before those a connection created"
 
 describe("what the user asks for is done and told after; what is asked first (05 §4.3 «The division of labor between `instructions` and tool descriptions», 10-evals 5c–5o)", () => {
   const CREATE =
-    "Create a slot when asked for one or to keep records no slot fits (not on a mention, question or supposition; unsure: ask), then say its tables, fields, units; prefer a fitting slot.";
+    "Create a slot when asked for one or to keep records no slot fits (not on a mention, question or supposition; unsure: ask); plan it from a fitting guide (skill_read), then say its tables, fields, units; prefer a fitting slot.";
   const CHANGE =
     "Make a slot change they ask for, then say what changed; ask before one of your own; show a plan first if asked.";
   const ITEMS =
@@ -723,7 +723,7 @@ describe("what the user asks for is done and told after; what is asked first (05
   it("a user with no slots is told the same in the line that stands in for the list", () => {
     const text = instructionsFor(tools("readSchema"), [], { scoped: false });
     expect(text).toContain(
-      "When they ask for one, or to keep records of something, create it with slot_create (not on a mention, question or supposition; unsure: ask), then tell them its tables, fields and units: it takes effect at once. Show a plan first if they ask for one.",
+      "When they ask for one, or to keep records of something, create it with slot_create (not on a mention, question or supposition; unsure: ask); plan it from a fitting guide (skill_read), then tell them its tables, fields and units: it takes effect at once. Show a plan first if they ask for one.",
     );
   });
 });

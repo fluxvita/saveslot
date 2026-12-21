@@ -611,7 +611,7 @@ export const INSTRUCTIONS = {
   /** In place of the list when the credential sees no slot (05 §9 «The slot list» 4). */
   noSlots: {
     schema:
-      "This user has no slots yet. When they ask for one, or to keep records of something, create it with slot_create (not on a mention, question or supposition; unsure: ask), then tell them its tables, fields and units: it takes effect at once. Show a plan first if they ask for one.",
+      "This user has no slots yet. When they ask for one, or to keep records of something, create it with slot_create (not on a mention, question or supposition; unsure: ask); plan it from a fitting guide (skill_read), then tell them its tables, fields and units: it takes effect at once. Show a plan first if they ask for one.",
     noSchema:
       "This user has no slots yet; they make one on the command line with saveslot slot create.",
     scoped:

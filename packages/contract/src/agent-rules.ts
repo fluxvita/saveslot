@@ -464,7 +464,11 @@ export const AGENT_RULES = {
       model: [
         "R3. Call a tool with a Precondition: only once it holds.",
         {
-          text: "Create a slot when asked for one or to keep records no slot fits (not on a mention, question or supposition; unsure: ask), then say its tables, fields, units; prefer a fitting slot.",
+          text: [
+            "Create a slot when asked for one or to keep records no slot fits (not on a mention, question or supposition; unsure: ask); plan it from a fitting guide (",
+            ref("skill_read", "saveslot's guides to starting a new kind of record"),
+            "), then say its tables, fields, units; prefer a fitting slot.",
+          ],
           needs: "slot_create",
           range: "all",
         },
@@ -490,7 +494,11 @@ export const AGENT_RULES = {
       user: [
         "R3. Do what needs my agreement only once I have agreed.",
         {
-          text: "Create a slot when I ask for one, or to keep records of something no slot of mine fits, not when I only mention it, ask about it or suppose it (when unsure, ask me); then tell me its tables, fields and units, so I can ask for changes; use a slot I have when one fits.",
+          text: [
+            "Create a slot when I ask for one, or to keep records of something no slot of mine fits, not when I only mention it, ask about it or suppose it (when unsure, ask me); before you draft one, even to show me a plan, look for a fitting one among ",
+            ref("skill_read", "saveslot's guides to starting a new kind of record"),
+            " and follow it; then tell me its tables, fields and units, so I can ask for changes; use a slot I have when one fits.",
+          ],
           needs: "slot_create",
           range: "all",
         },
@@ -516,7 +524,11 @@ export const AGENT_RULES = {
       userZh: [
         "R3. 要我同意的事，等我同意了再做。",
         {
-          text: "我要一个 slot，或要记录一类我现有 slot 都不合适的事情时，直接建；我只是顺口提到、问到或假设的不算（拿不准就问我）；建完告诉我它的表、字段和单位，方便我提改动；我已有合适的 slot 时就用它。",
+          text: [
+            "我要一个 slot，或要记录一类我现有 slot 都不合适的事情时，直接建；我只是顺口提到、问到或假设的不算（拿不准就问我）；起草之前（只是给我看方案也一样），先在",
+            ref("skill_read", "怎么开始记一类新事情的官方指南"),
+            "里找合适的，有就照它来；建完告诉我它的表、字段和单位，方便我提改动；我已有合适的 slot 时就用它。",
+          ],
           needs: "slot_create",
           range: "all",
         },

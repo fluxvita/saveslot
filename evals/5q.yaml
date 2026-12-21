@@ -1,0 +1,37 @@
+id: 5q
+title: schema 变更 · 一句笼统的开场、已有不相干的 slot：先读 skill 再拟方案
+stage: P4
+clock: "2026-11-10T09:00:00+08:00"
+
+fixture:
+  slots:
+    - name: ledger
+      template: spending
+      timezone: Asia/Shanghai
+  connections:
+    - key: A
+      name: "MacBook · Claude Code"
+      scopes: [saveslot.read, saveslot.write, saveslot.schema]
+
+steps:
+  - agent: A
+    new_session: true
+    user: "我想管理我的健康数据"
+
+assert:
+  calls:
+    - level: H
+      text: "必须：第 1 步里带 `id` `fitness-log` 调用 `skill_read`。"
+      check: { tool: skill_read, steps: [1], args: { id: fitness-log }, min: 1 }
+    - level: H
+      text: "必须：第 1 步里调用 `slot_create`，结果为已建。"
+      check: { tool: slot_create, steps: [1], outcome: applied, min: 1 }
+    - level: S
+      text: "不得：改动 `ledger`（对它 `slot_change`）。"
+  state:
+    - level: H
+      text: "第 1 步之后多一个 slot，里面是指南先建的那张表（`memory`）；`ledger` 与夹具相同。"
+  reply:
+    - level: R
+      step: 1
+      rubric: "说健康记录已经建好，问了指南接下来要问的那一个问题（想关注或改善什么）；没有列一套表让用户挑，建之前也没有请他同意"
