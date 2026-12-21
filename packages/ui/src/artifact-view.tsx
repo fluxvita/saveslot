@@ -1,6 +1,8 @@
 // An Artifact as a host shows it: the parameter bar with the data's time and its refresh, then the
 // blocks (12-artifacts). It takes the Spec and an evaluation the host fetched with its own
-// credentials, and emits the parameters chosen and a refresh; it fetches nothing.
+// credentials, and emits the parameters chosen and a refresh; it fetches nothing. It gives the
+// parameter bar no `key`: to drop the custom ranges being typed (when it switches Artifacts, say),
+// give the ArtifactView itself a new `key`.
 
 import type { ArtifactEvaluation, ParamValue } from "@fluxvita/saveslot-contract";
 import { useMemo } from "react";
