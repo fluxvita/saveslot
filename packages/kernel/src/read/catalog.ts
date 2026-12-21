@@ -210,13 +210,15 @@ const DRAFT_ID = /^d_[0-9A-HJKMNP-TV-Z]{16}$/;
 
 /**
  * A slot given by the caller, by name or ID, within the visible range; `not_found` (`slot`)
- * otherwise. A string of the shape of a slot ID is one, never a name (04-contract «slot»).
+ * otherwise. A string of the shape of a slot ID is one, never a name (04-contract «slot»), but
+ * where the operation takes a name only (`byName`: `policy.get`, as `policy.set`).
  */
-function slotNamed(v: unknown, slots: readonly VisibleSlot[]): VisibleSlot {
+function slotNamed(v: unknown, slots: readonly VisibleSlot[], byName = false): VisibleSlot {
   if (typeof v !== "string" || v === "") throw invalid("malformed", "slot");
-  const s = isId("slot", v)
-    ? slots.find((x) => x.slot === v)
-    : slots.find((x) => fold(x.name) === fold(v));
+  const s =
+    !byName && isId("slot", v)
+      ? slots.find((x) => x.slot === v)
+      : slots.find((x) => fold(x.name) === fold(v));
   if (s === undefined)
     throw new ReadError("not_found", "no such slot", { reason: "slot", param: "slot" });
   return s;
@@ -374,7 +376,7 @@ export async function policyGetInTx(
   if (!isObj(params)) throw invalid("malformed", "");
   for (const k of keysOf(params)) if (k !== "slot" && k !== "task") throw invalid("malformed", k);
   if (!has(params, "slot")) throw invalid("missing", "slot");
-  const slot = slotNamed(get(params, "slot"), await visibleSlots(tx, input.visibility));
+  const slot = slotNamed(get(params, "slot"), await visibleSlots(tx, input.visibility), true);
   return policyOf(tx, slot);
 }
 
