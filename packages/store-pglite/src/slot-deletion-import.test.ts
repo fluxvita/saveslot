@@ -440,38 +440,54 @@ describe("an export in the grace period of a whole slot's deletion", () => {
   );
 
   it(
-    "imported pending, its due time past: the due-time run leaves it, nothing appended, the slot frozen",
+    "imported pending, its due time past: with no register entry the due-time run reports it and appends nothing; once the opening's reconciliation adds the entry, the run carries it out",
     async () => {
       const diary = await diaryId();
       const c = await confirmDiary();
       await imported(await exported({ included: true }));
       const tail = async () => (await staging.store.read((tx) => readTail(tx)))?.seq;
       const before = await tail();
+      const now = "2026-11-13T03:00:00.000Z";
       const dir = mkdtempSync(join(tmpdir(), "saveslot-slot-deletion-due-"));
       try {
         const anchor = openFileAnchorStore(join(dir, "anchor.json"));
-        const r = await runDueDeletions(staging.store, anchor, {
-          tenant: TENANT as never,
-          now: "2026-11-13T03:00:00.000Z",
+        const run = () => runDueDeletions(staging.store, anchor, { tenant: TENANT as never, now });
+        // The log pending, the register without it: a mismatch, left as it is (as for a
+        // deletion by source).
+        expect(await run()).toEqual({
+          executed: [],
+          failed: [{ id: DEL, reason: "registry_mismatch" }],
         });
-        expect(r).toEqual({ executed: [], failed: [] });
-        // Asked directly, it is refused, not written in the form of a deletion by source.
+        // Asked directly, the privacy deletion's entry refuses it, not written in that form.
         const e = await executeDeletion(staging.store, anchor, {
           tenant: TENANT as never,
           id: DEL,
-          now: "2026-11-13T03:00:00.000Z",
+          now,
         }).catch((x: unknown) => x);
         expect(e).toMatchObject({ code: "internal", detail: { reason: "not_implemented" } });
+        expect(await tail()).toBe(before);
+        expect(await rows(staging, "SELECT frozen_by FROM slots WHERE id = $1", [diary])).toEqual([
+          { frozen_by: DEL },
+        ]);
+        expect(
+          await rows(staging, "SELECT state, confirmed_seq::int AS seq FROM deletions"),
+        ).toEqual([{ state: "pending", seq: c }]);
+        await accepting(true, async () => {
+          expect(
+            await reconcileDeletionRegistry({
+              store: staging.store,
+              anchor,
+              tenant: TENANT as never,
+            }),
+          ).toMatchObject({ kind: "agrees" });
+          const r = await run();
+          expect(r).toEqual({ executed: [{ id: DEL, seq: (before ?? 0) + 1 }], failed: [] });
+        });
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
-      expect(await tail()).toBe(before);
-      expect(await rows(staging, "SELECT frozen_by FROM slots WHERE id = $1", [diary])).toEqual([
-        { frozen_by: DEL },
-      ]);
-      expect(await rows(staging, "SELECT state, confirmed_seq::int AS seq FROM deletions")).toEqual(
-        [{ state: "pending", seq: c }],
-      );
+      expect(await rows(staging, "SELECT 1 FROM slots WHERE id = $1", [diary])).toEqual([]);
+      expect(await rows(staging, "SELECT state FROM deletions")).toEqual([{ state: "executed" }]);
     },
     T,
   );
