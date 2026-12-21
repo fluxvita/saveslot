@@ -85,6 +85,34 @@ describe("Viewer React rendering contracts", () => {
     readonly mode: ThemeMode;
     readonly locale: ViewerLocale;
   }>;
+  let NotFoundView: ComponentType<{
+    readonly locale: ViewerLocale;
+    readonly onGoHome: () => void;
+  }>;
+  let TopBar: ComponentType<{
+    readonly session:
+      | {
+          readonly user: { readonly id: string; readonly name: string };
+          readonly mode: "local" | "server";
+          readonly expires_at: string;
+          readonly features: string[];
+        }
+      | undefined;
+    readonly theme: ThemeMode;
+    readonly locale: ViewerLocale;
+    readonly activeSection: "slots" | "pending" | "artifacts" | "reads" | "connections" | undefined;
+    readonly pendingCount: number;
+    readonly signingOut: boolean;
+    readonly onNavigate: (path: string) => void;
+    readonly onThemeChange: (mode: ThemeMode) => void;
+    readonly onLocaleChange: (locale: ViewerLocale) => void;
+    readonly onSignOut: () => void;
+  }>;
+  let SectionPlaceholder: ComponentType<{
+    readonly kind: "pending" | "reads" | "connections" | "row";
+    readonly locale: ViewerLocale;
+    readonly onGoSlots: () => void;
+  }>;
 
   beforeAll(async () => {
     server = await createServer({
@@ -103,9 +131,21 @@ describe("Viewer React rendering contracts", () => {
     const blocksMod = (await server.ssrLoadModule("@fluxvita/saveslot-ui")) as {
       ArtifactBlocks: typeof ArtifactBlocks;
     };
+    const notFoundMod = (await server.ssrLoadModule("/src/components/NotFoundView.tsx")) as {
+      NotFoundView: typeof NotFoundView;
+    };
+    const topBarMod = (await server.ssrLoadModule("/src/components/TopBar.tsx")) as {
+      TopBar: typeof TopBar;
+    };
+    const sectionMod = (await server.ssrLoadModule("/src/components/SectionPlaceholder.tsx")) as {
+      SectionPlaceholder: typeof SectionPlaceholder;
+    };
     AsciiAmbientCanvas = asciiMod.AsciiAmbientCanvas;
     ArtifactDetailTitleBlock = detailMod.ArtifactDetailTitleBlock;
     ArtifactBlocks = blocksMod.ArtifactBlocks;
+    NotFoundView = notFoundMod.NotFoundView;
+    TopBar = topBarMod.TopBar;
+    SectionPlaceholder = sectionMod.SectionPlaceholder;
   }, 30_000);
 
   afterAll(async () => {
@@ -205,6 +245,64 @@ describe("Viewer React rendering contracts", () => {
       }),
     );
     expect(hiddenHeroHtml).not.toContain("ss-hero");
+  });
+
+  it("renders a single neutral NotFoundView without leaking deleted/frozen/permission causes", () => {
+    const enHtml = renderToStaticMarkup(
+      createElement(NotFoundView, { locale: "en", onGoHome: () => {} }),
+    );
+    expect(enHtml).toContain("Not found");
+    expect(enHtml.toLowerCase()).not.toContain("deleted");
+    expect(enHtml.toLowerCase()).not.toContain("frozen");
+
+    const zhHtml = renderToStaticMarkup(
+      createElement(NotFoundView, { locale: "zh-CN", onGoHome: () => {} }),
+    );
+    expect(zhHtml).toContain("找不到内容");
+    expect(zhHtml).not.toContain("删除");
+    expect(zhHtml).not.toContain("冻结");
+  });
+
+  it("renders the 0.6.0 top navigation without 0.6.1 export/template/onboarding entries", () => {
+    const html = renderToStaticMarkup(
+      createElement(TopBar, {
+        session: {
+          user: { id: "u_1", name: "alex" },
+          mode: "local",
+          expires_at: "2026-12-14T20:00:00.000Z",
+          features: [],
+        },
+        theme: "dark",
+        locale: "en",
+        activeSection: "slots",
+        pendingCount: 3,
+        signingOut: false,
+        onNavigate: () => {},
+        onThemeChange: () => {},
+        onLocaleChange: () => {},
+        onSignOut: () => {},
+      }),
+    );
+    expect(html).toContain("Slots");
+    expect(html).toContain("Pending");
+    expect(html).toContain(">3<");
+    expect(html).toContain("Artifacts");
+    expect(html).toContain("Read audit");
+    expect(html).toContain("Connections");
+    expect(html.toLowerCase()).not.toContain("export");
+    expect(html.toLowerCase()).not.toContain("template");
+  });
+
+  it("displays the required read-audit self-view disclosure in both languages", () => {
+    const enHtml = renderToStaticMarkup(
+      createElement(SectionPlaceholder, { kind: "reads", locale: "en", onGoSlots: () => {} }),
+    );
+    expect(enHtml).toContain("Does not include your own views in the web viewer.");
+
+    const zhHtml = renderToStaticMarkup(
+      createElement(SectionPlaceholder, { kind: "reads", locale: "zh-CN", onGoSlots: () => {} }),
+    );
+    expect(zhHtml).toContain("这里不含你自己在查看器里的查看。");
   });
 });
 

@@ -30,6 +30,7 @@ import {
   TrashIcon,
 } from "./Icons.tsx";
 import { LayoutEditorDrawer } from "./LayoutEditorDrawer.tsx";
+import { NotFoundView } from "./NotFoundView.tsx";
 import { RevisionsDrawer } from "./RevisionsDrawer.tsx";
 
 type DrawerKind = "none" | "layout" | "revisions" | "health" | "delete";
@@ -319,17 +320,7 @@ export function ArtifactDetailPage({
   }
 
   if (notFound) {
-    return (
-      <section className="wv-center-stage">
-        <h1>{s.notFoundTitle}</h1>
-        <p>{s.notFoundDesc}</p>
-        <div className="wv-center-actions">
-          <button type="button" className="wv-btn wv-btn-primary" onClick={onBack}>
-            {s.backToList}
-          </button>
-        </div>
-      </section>
-    );
+    return <NotFoundView locale={locale} onGoHome={onBack} />;
   }
 
   if (data === null) {

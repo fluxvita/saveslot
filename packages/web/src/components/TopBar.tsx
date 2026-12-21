@@ -1,7 +1,15 @@
-// Quiet single-row top bar with breadcrumb navigation and compact theme/language toggles.
+// Quiet single-row top bar with primary 0.6.0 viewer navigation and compact theme/language toggles.
 
 import type { ThemeMode } from "@fluxvita/saveslot-ui";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
+import {
+  artifactsPath,
+  connectionsPath,
+  type NavSection,
+  pendingListPath,
+  readsPath,
+  slotsPath,
+} from "../routes.ts";
 import type { WebSession } from "../session.ts";
 import { BrandMarkIcon, MoonIcon, SunIcon } from "./Icons.tsx";
 
@@ -9,9 +17,10 @@ export function TopBar({
   session,
   theme,
   locale,
-  breadcrumbTitle,
+  activeSection,
+  pendingCount,
   signingOut,
-  onGoHome,
+  onNavigate,
   onThemeChange,
   onLocaleChange,
   onSignOut,
@@ -19,14 +28,32 @@ export function TopBar({
   readonly session: WebSession | undefined;
   readonly theme: ThemeMode;
   readonly locale: ViewerLocale;
-  readonly breadcrumbTitle?: string | undefined;
+  readonly activeSection: NavSection;
+  readonly pendingCount: number;
   readonly signingOut: boolean;
-  readonly onGoHome: () => void;
+  readonly onNavigate: (path: string) => void;
   readonly onThemeChange: (mode: ThemeMode) => void;
   readonly onLocaleChange: (locale: ViewerLocale) => void;
   readonly onSignOut: () => void;
 }) {
   const s = getStrings(locale);
+  const navItems: ReadonlyArray<{
+    readonly section: Exclude<NavSection, undefined>;
+    readonly label: string;
+    readonly path: string;
+    readonly count?: number;
+  }> = [
+    { section: "slots", label: s.navSlots, path: slotsPath() },
+    {
+      section: "pending",
+      label: s.navPending,
+      path: pendingListPath(),
+      ...(pendingCount > 0 ? { count: pendingCount } : {}),
+    },
+    { section: "artifacts", label: s.navArtifacts, path: artifactsPath() },
+    { section: "reads", label: s.navReads, path: readsPath() },
+    { section: "connections", label: s.navConnections, path: connectionsPath() },
+  ];
 
   return (
     <header className="wv-topbar">
@@ -35,24 +62,35 @@ export function TopBar({
           <button
             type="button"
             className="wv-brand-btn"
-            onClick={onGoHome}
-            title={breadcrumbTitle !== undefined ? s.backToList : s.appTitle}
+            onClick={() => onNavigate(slotsPath())}
+            title={s.appTitle}
           >
             <BrandMarkIcon className="wv-brand-mark" />
             <span>{s.appTitle}</span>
           </button>
-
-          {breadcrumbTitle !== undefined && (
-            <>
-              <span className="wv-crumb-sep" aria-hidden="true">
-                /
-              </span>
-              <span className="wv-crumb-title" title={breadcrumbTitle}>
-                {breadcrumbTitle}
-              </span>
-            </>
-          )}
         </div>
+
+        {session !== undefined && (
+          <nav className="wv-nav" aria-label={s.navAria}>
+            {navItems.map((item) => {
+              const isActive = activeSection === item.section;
+              return (
+                <button
+                  key={item.section}
+                  type="button"
+                  className={`wv-nav-btn ${isActive ? "is-active" : ""}`}
+                  aria-current={isActive ? "page" : undefined}
+                  onClick={() => onNavigate(item.path)}
+                >
+                  <span>{item.label}</span>
+                  {item.count !== undefined && (
+                    <span className="wv-nav-badge num">{item.count}</span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        )}
 
         <div className="wv-topbar-actions">
           <button

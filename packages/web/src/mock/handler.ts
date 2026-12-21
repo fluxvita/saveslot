@@ -20,8 +20,15 @@ import type {
   DateStr,
 } from "@fluxvita/saveslot-contract";
 import uiPackage from "../../../ui/package.json" with { type: "json" };
+import type {
+  BrowsingCatalogList,
+  BrowsingCatalogSlot,
+  BrowsingCatalogTables,
+  BrowsingPendingListResult,
+} from "../browsing-contract.ts";
 import type { WebErrorBody, WebSession } from "../session.ts";
 import { challengeOf } from "../signin.ts";
+import { MOCK_PENDING_ITEMS, MOCK_SLOTS } from "./browsing-fixtures.ts";
 import { ARTIFACTS, type MockArtifact, REVISION_ACTOR, USER } from "./fixtures.ts";
 
 interface MockRevisionRecord {
@@ -607,10 +614,143 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
   const listSource: readonly (MockArtifact | MutableMockArtifact)[] =
     scenario.store !== undefined ? scenario.store.artifacts : ARTIFACTS;
 
+  const projectSlotSummary = (
+    slot: BrowsingCatalogSlot,
+    counts: boolean,
+    includeProfiles: boolean,
+  ): BrowsingCatalogSlot => {
+    const { counts: slotCounts, tables, ...rest } = slot;
+    return {
+      ...rest,
+      ...(counts && slotCounts !== undefined ? { counts: slotCounts } : {}),
+      tables: tables.map((t) => {
+        if (includeProfiles) return t;
+        const { profile: _profile, ...tableRest } = t;
+        return tableRest;
+      }),
+    };
+  };
+
+  const mockCaller: BrowsingCatalogList["caller"] = {
+    actor: USER.id as BrowsingCatalogList["caller"]["actor"],
+    kind: "user",
+    scopes: ["saveslot.read", "saveslot.write", "saveslot.delete", "saveslot.schema"],
+    slots: "all",
+  };
+
+  if (path === "/web/slots" && method === "GET") {
+    const counts = url.searchParams.get("counts") === "true";
+    const includeProfiles = url.searchParams.get("include_profiles") === "true";
+    const slots = MOCK_SLOTS.map((s) => projectSlotSummary(s.summary, counts, includeProfiles));
+    const body: BrowsingCatalogList = {
+      level: "list",
+      slots,
+      total: slots.length,
+      caller: mockCaller,
+    };
+    return { status: 200, body };
+  }
+
+  const slotTableMatch = /^\/web\/slots\/([^/]+)\/tables\/([^/]+)$/.exec(path);
+  if (slotTableMatch !== null && method === "GET") {
+    const slotKey = decodeURIComponent(slotTableMatch[1] ?? "");
+    const tableKey = decodeURIComponent(slotTableMatch[2] ?? "");
+    const slotMatch = MOCK_SLOTS.find(
+      (s) => s.summary.slot_id === slotKey || s.summary.slot === slotKey,
+    );
+    if (slotMatch === undefined) return error(404, "not_found", { reason: "slot" });
+    const tableMatch = slotMatch.tables.find(
+      (t) =>
+        t.table === tableKey ||
+        t.table === `${slotMatch.summary.slot}.${tableKey}` ||
+        t.table_id === tableKey,
+    );
+    if (tableMatch === undefined) return error(404, "not_found", { reason: "table" });
+    const body: BrowsingCatalogTables = {
+      level: "table",
+      tables: [tableMatch],
+    };
+    return { status: 200, body };
+  }
+
+  const slotTablesMatch = /^\/web\/slots\/([^/]+)\/tables$/.exec(path);
+  if (slotTablesMatch !== null && method === "GET") {
+    const slotKey = decodeURIComponent(slotTablesMatch[1] ?? "");
+    const slotMatch = MOCK_SLOTS.find(
+      (s) => s.summary.slot_id === slotKey || s.summary.slot === slotKey,
+    );
+    if (slotMatch === undefined) return error(404, "not_found", { reason: "slot" });
+    const rawNames = (url.searchParams.get("tables") ?? "")
+      .split(",")
+      .map((t) => t.trim())
+      .filter((t) => t !== "");
+    if (rawNames.length === 0) return error(400, "invalid_argument", { param: "tables" });
+    const tables = rawNames.flatMap((name) => {
+      const hit = slotMatch.tables.find(
+        (t) => t.table === name || t.table === `${slotMatch.summary.slot}.${name}`,
+      );
+      return hit !== undefined ? [hit] : [];
+    });
+    if (tables.length !== rawNames.length) return error(404, "not_found", { reason: "table" });
+    const body: BrowsingCatalogTables = { level: "table", tables };
+    return { status: 200, body };
+  }
+
+  const singleSlotMatch = /^\/web\/slots\/([^/]+)$/.exec(path);
+  if (singleSlotMatch !== null && method === "GET") {
+    const slotKey = decodeURIComponent(singleSlotMatch[1] ?? "");
+    const slotMatch = MOCK_SLOTS.find(
+      (s) => s.summary.slot_id === slotKey || s.summary.slot === slotKey,
+    );
+    if (slotMatch === undefined) return error(404, "not_found", { reason: "slot" });
+    const counts = url.searchParams.get("counts") === "true";
+    const includeProfiles = url.searchParams.get("include_profiles") === "true";
+    const body: BrowsingCatalogList = {
+      level: "list",
+      slots: [projectSlotSummary(slotMatch.summary, counts, includeProfiles)],
+      total: 1,
+      caller: mockCaller,
+    };
+    return { status: 200, body };
+  }
+
+  if (path === "/web/pending" && method === "GET") {
+    const slotFilter = url.searchParams.get("slot");
+    const typeFilter = url.searchParams.get("type");
+    const statusFilter = url.searchParams.get("status") ?? "open";
+    const includeSummary = url.searchParams.get("summary") === "true";
+    const items = MOCK_PENDING_ITEMS.filter((item) => {
+      if (statusFilter !== "all" && item.status !== statusFilter) return false;
+      if (typeFilter !== null && item.type !== typeFilter) return false;
+      if (slotFilter !== null) {
+        const matchedSlot = MOCK_SLOTS.find(
+          (s) => s.summary.slot_id === slotFilter || s.summary.slot === slotFilter,
+        );
+        const slotName = matchedSlot?.summary.slot ?? slotFilter;
+        if (item.slot !== slotName) return false;
+      }
+      return true;
+    }).map((item) => {
+      if (includeSummary) return item;
+      const { summary: _summary, ...rest } = item;
+      return rest;
+    });
+    const body: BrowsingPendingListResult = { items, total: items.length };
+    return { status: 200, body };
+  }
+
   if (path === "/web/artifacts" && method === "GET") {
     const slot = url.searchParams.get("slot");
+    const matchedSlot =
+      slot !== null
+        ? MOCK_SLOTS.find((s) => s.summary.slot_id === slot || s.summary.slot === slot)
+        : undefined;
     const artifacts = listSource
-      .filter((a) => slot === null || a.summary.slot === slot)
+      .filter((a) => {
+        if (slot === null) return true;
+        if (a.summary.slot === slot) return true;
+        return matchedSlot !== undefined && a.summary.slot === matchedSlot.summary.slot_id;
+      })
       .map((a) => a.summary);
     const body: ArtifactListResult = { artifacts, total: artifacts.length };
     return { status: 200, body };

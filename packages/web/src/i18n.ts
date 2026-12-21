@@ -12,8 +12,14 @@ export * from "@fluxvita/saveslot-ui/i18n";
 export interface ViewerStrings extends UiStrings {
   // Shell & Navigation
   appTitle: string;
+  navAria: string;
+  navSlots: string;
+  navPending: string;
   navArtifacts: string;
+  navReads: string;
+  navConnections: string;
   backToList: string;
+  backToSlots: string;
   modeLocal: string;
   modeServer: string;
   signOut: string;
@@ -45,6 +51,65 @@ export interface ViewerStrings extends UiStrings {
   genericErrorTitle: string;
   notFoundTitle: string;
   notFoundDesc: string;
+
+  // Browsing: Slots & Tables (0.6.0, #639)
+  slotsHeading: string;
+  slotsSubtitle: string;
+  slotsEmptyTitle: string;
+  slotsEmptyDesc: string;
+  slotRowsCount: (n: number) => string;
+  slotTablesCount: (n: number) => string;
+  slotPendingCount: (n: number) => string;
+  slotSchemaVer: (sv: number) => string;
+  slotReadOnlyBadge: string;
+  slotTablesHeading: string;
+  slotArtifactsHeading: string;
+  slotNoTables: string;
+  slotNoArtifacts: string;
+  loadMore: string;
+  tableKindBase: string;
+  tableKindDerived: string;
+  tableKindLinked: string;
+  tableTabFields: string;
+  tableTabRecords: string;
+  tableRecordsPendingTitle: string;
+  tableRecordsPendingDesc: string;
+  tableNoFields: string;
+  fieldColName: string;
+  fieldColType: string;
+  fieldColConstraints: string;
+  fieldColDescription: string;
+  fieldRequired: string;
+  fieldUnit: (unit: string) => string;
+  fieldRange: (min?: string, max?: string) => string;
+  fieldRef: (target: string) => string;
+  fieldExamples: (items: string[]) => string;
+  tableTimeEvent: (field: string) => string;
+  tableTimeState: (granularity: string) => string;
+  tableTimeNone: string;
+  tableEntityKey: string;
+  tableExternalKey: string;
+  tableDuplicateKeys: string;
+  tableTogether: string;
+  tableDerivedRule: string;
+  tableDependsOn: string;
+  tableLinkedProvider: string;
+  tableLinkedUnavailable: string;
+  tableTimeRange: string;
+  tableScaleLarge: string;
+  tableScaleBeyond: string;
+  tableDescribedBy: (actor: string, sv: number) => string;
+
+  // Section Shells (PR 2–4 of #639)
+  pendingHeading: string;
+  pendingSubtitle: string;
+  readsHeading: string;
+  readsSubtitle: string;
+  readsSelfNotice: string;
+  connectionsHeading: string;
+  connectionsSubtitle: string;
+  rowDetailHeading: string;
+  sectionPendingImpl: string;
 
   // Artifact List
   listHeading: string;
@@ -119,8 +184,14 @@ export interface ViewerStrings extends UiStrings {
 const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
   "zh-CN": {
     appTitle: "SaveSlot",
+    navAria: "主导航",
+    navSlots: "数据空间",
+    navPending: "待处理",
     navArtifacts: "页面",
-    backToList: "返回列表",
+    navReads: "读取审计",
+    navConnections: "连接",
+    backToList: "返回页面列表",
+    backToSlots: "返回数据空间",
     modeLocal: "本地模式",
     modeServer: "服务模式",
     signOut: "退出登录",
@@ -155,8 +226,72 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     originErrorTitle: "请求来源被拒绝",
     originErrorDesc: "请通过正确的查看器地址打开本页面，不要跨站或改写 Host 访问。",
     genericErrorTitle: "暂时无法加载",
-    notFoundTitle: "找不到该页面",
-    notFoundDesc: "这个页面可能已被删除，或当前账号无权访问。",
+    notFoundTitle: "找不到内容",
+    notFoundDesc: "找不到该内容，或当前会话无法查看。",
+
+    slotsHeading: "数据空间",
+    slotsSubtitle: "只读浏览各个 Slot 的表结构、字段与关联页面；写入与修改交由 Agent 完成。",
+    slotsEmptyTitle: "还没有任何数据空间",
+    slotsEmptyDesc: "让已连接的 Agent 创建或写入一个 Slot 后，这里会自动列出它的表与记录。",
+    slotRowsCount: (n) => `${n.toLocaleString("zh-CN")} 行`,
+    slotTablesCount: (n) => `${n} 张表`,
+    slotPendingCount: (n) => `${n} 项待处理`,
+    slotSchemaVer: (sv) => `结构 v${sv}`,
+    slotReadOnlyBadge: "只读浏览",
+    slotTablesHeading: "数据表",
+    slotArtifactsHeading: "关联页面",
+    slotNoTables: "这个数据空间还没有数据表。",
+    slotNoArtifacts: "这个数据空间还没有关联的 Artifact 页面。",
+    loadMore: "加载更多",
+    tableKindBase: "基础表",
+    tableKindDerived: "派生表",
+    tableKindLinked: "外部只读",
+    tableTabFields: "字段与结构",
+    tableTabRecords: "记录",
+    tableRecordsPendingTitle: "记录浏览即将接入",
+    tableRecordsPendingDesc:
+      "按字段过滤、排序、游标分页、完整数据标记以及单行历史与来源将在 #639 的下一个 PR 中接入。",
+    tableNoFields: "该表暂无已声明的字段。",
+    fieldColName: "字段",
+    fieldColType: "类型",
+    fieldColConstraints: "约束与参考",
+    fieldColDescription: "说明",
+    fieldRequired: "必填",
+    fieldUnit: (unit) => `单位：${unit}`,
+    fieldRange: (min, max) =>
+      min !== undefined && max !== undefined
+        ? `范围：${min} ~ ${max}`
+        : min !== undefined
+          ? `最小：${min}`
+          : `最大：${max ?? ""}`,
+    fieldRef: (target) => `引用：${target}`,
+    fieldExamples: (items) => `示例：${items.join("、")}`,
+    tableTimeEvent: (field) => `事件表 · 时间字段 ${field}`,
+    tableTimeState: (granularity) => `状态表 · 粒度 ${granularity}`,
+    tableTimeNone: "无时间表",
+    tableEntityKey: "实体键",
+    tableExternalKey: "外部键",
+    tableDuplicateKeys: "判重键",
+    tableTogether: "冲突单元",
+    tableDerivedRule: "派生规则",
+    tableDependsOn: "依赖字段",
+    tableLinkedProvider: "数据提供方",
+    tableLinkedUnavailable: "当前无法获取外部统计",
+    tableTimeRange: "时间跨度",
+    tableScaleLarge: "数据量较大",
+    tableScaleBeyond: "超出已测规模",
+    tableDescribedBy: (actor, sv) => `最近结构说明由 ${actor} 在 v${sv} 更新`,
+
+    pendingHeading: "待处理事项",
+    pendingSubtitle: "确认、裁决冲突、回退与隐私删除撤回；列表不含字段值，需点进详情再处理。",
+    readsHeading: "读取审计",
+    readsSubtitle: "列出连接实例与用户会话的读取记录。",
+    readsSelfNotice: "这里不含你自己在查看器里的查看。",
+    connectionsHeading: "连接列表",
+    connectionsSubtitle: "只读查看已连接客户端的权限范围、Slot 范围与最近使用时间。",
+    rowDetailHeading: "记录详情",
+    sectionPendingImpl:
+      "该页面将在 #639 的后续阶段接入（本 PR 先完成导航骨架、ID 路由与数据空间/表结构浏览）。",
 
     listHeading: "我的页面",
     listSubtitle: "由 Agent 为你生成的实时数据视图，随数据写入自动更新。",
@@ -225,8 +360,14 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
   },
   en: {
     appTitle: "SaveSlot",
+    navAria: "Primary navigation",
+    navSlots: "Slots",
+    navPending: "Pending",
     navArtifacts: "Artifacts",
+    navReads: "Read audit",
+    navConnections: "Connections",
     backToList: "All Artifacts",
+    backToSlots: "Back to Slots",
     modeLocal: "Local",
     modeServer: "Server",
     signOut: "Sign out",
@@ -264,8 +405,76 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     originErrorTitle: "Request origin refused",
     originErrorDesc: "Open the viewer directly from its configured origin.",
     genericErrorTitle: "Unable to load",
-    notFoundTitle: "Artifact not found",
-    notFoundDesc: "This Artifact may have been deleted, or your account cannot access it.",
+    notFoundTitle: "Not found",
+    notFoundDesc: "This item could not be found, or is not available in this session.",
+
+    slotsHeading: "Slots",
+    slotsSubtitle:
+      "Browse slots, tables, fields, and linked Artifacts read-only. Ask your agent to add or change records.",
+    slotsEmptyTitle: "No slots yet",
+    slotsEmptyDesc:
+      "Ask a connected agent to create a slot or record data, then refresh to inspect it here.",
+    slotRowsCount: (n) => (n === 1 ? "1 row" : `${n.toLocaleString("en-US")} rows`),
+    slotTablesCount: (n) => (n === 1 ? "1 table" : `${n} tables`),
+    slotPendingCount: (n) => `${n} pending`,
+    slotSchemaVer: (sv) => `Schema v${sv}`,
+    slotReadOnlyBadge: "Read-only",
+    slotTablesHeading: "Tables",
+    slotArtifactsHeading: "Artifacts in this slot",
+    slotNoTables: "This slot has no tables yet.",
+    slotNoArtifacts: "No Artifacts are linked to this slot yet.",
+    loadMore: "Load more",
+    tableKindBase: "Base",
+    tableKindDerived: "Derived",
+    tableKindLinked: "Linked",
+    tableTabFields: "Fields & schema",
+    tableTabRecords: "Records",
+    tableRecordsPendingTitle: "Record browsing follows next",
+    tableRecordsPendingDesc:
+      "Per-field filtering, sorting, cursor paging, full data marks, and row history/sources land in the next PR for #639.",
+    tableNoFields: "No declared fields on this table.",
+    fieldColName: "Field",
+    fieldColType: "Type",
+    fieldColConstraints: "Constraints & refs",
+    fieldColDescription: "Description",
+    fieldRequired: "Required",
+    fieldUnit: (unit) => `Unit: ${unit}`,
+    fieldRange: (min, max) =>
+      min !== undefined && max !== undefined
+        ? `Range: ${min} – ${max}`
+        : min !== undefined
+          ? `Min: ${min}`
+          : `Max: ${max ?? ""}`,
+    fieldRef: (target) => `Ref: ${target}`,
+    fieldExamples: (items) => `Examples: ${items.join(", ")}`,
+    tableTimeEvent: (field) => `Event table · time field ${field}`,
+    tableTimeState: (granularity) => `State table · ${granularity}`,
+    tableTimeNone: "Timeless table",
+    tableEntityKey: "Entity key",
+    tableExternalKey: "External key",
+    tableDuplicateKeys: "Duplicate keys",
+    tableTogether: "Conflict units",
+    tableDerivedRule: "Derivation rule",
+    tableDependsOn: "Depends on",
+    tableLinkedProvider: "Provider",
+    tableLinkedUnavailable: "Provider stats currently unavailable",
+    tableTimeRange: "Time span",
+    tableScaleLarge: "Large table",
+    tableScaleBeyond: "Beyond tested scale",
+    tableDescribedBy: (actor, sv) => `Schema described by ${actor} at v${sv}`,
+
+    pendingHeading: "Pending",
+    pendingSubtitle:
+      "Confirmations, conflict decisions, reverts, and privacy deletion cancellations. Lists carry no values.",
+    readsHeading: "Read audit",
+    readsSubtitle: "Reads recorded for connections and user sessions.",
+    readsSelfNotice: "Does not include your own views in the web viewer.",
+    connectionsHeading: "Connections",
+    connectionsSubtitle:
+      "Read-only list of connected clients, their scopes, slot range, and last use.",
+    rowDetailHeading: "Record detail",
+    sectionPendingImpl:
+      "This view lands in the follow-up PRs for #639. This first PR sets up the shell, ID routes, and slot/table schema browsing.",
 
     listHeading: "Artifacts",
     listSubtitle: "Live views built by your agents, refreshed as your data changes.",

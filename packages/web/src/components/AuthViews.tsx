@@ -3,6 +3,7 @@
 
 import { useState } from "react";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
+import { isDeepViewerPath } from "../routes.ts";
 import { beginSignIn } from "../signin.ts";
 
 export function SignedOutView({
@@ -52,7 +53,7 @@ export function SignedOutView({
     );
   }
 
-  const openCmd = currentPath.startsWith("/artifacts/")
+  const openCmd = isDeepViewerPath(currentPath)
     ? `${s.localOpenCmd} ${currentPath}`
     : s.localOpenCmd;
 
@@ -87,7 +88,7 @@ export function CodeFailedView({
   const [redirecting, setRedirecting] = useState(false);
   const isUsed = code === "code_used";
   const isServer = login !== undefined;
-  const openCmd = currentPath.startsWith("/artifacts/")
+  const openCmd = isDeepViewerPath(currentPath)
     ? `${s.localOpenCmd} ${currentPath}`
     : s.localOpenCmd;
 
