@@ -48,6 +48,11 @@ export default defineConfig({
   resolve: {
     conditions: ["source"],
   },
+  // The render tests load the components on the server: the workspace's sources, transformed.
+  ssr: {
+    resolve: { conditions: ["source"], externalConditions: ["source"] },
+    noExternal: ["@fluxvita/saveslot-ui"],
+  },
   build: {
     // dist/app, apart from dist/types (tsc's declarations), which emptying dist would take away.
     outDir: "dist/app",

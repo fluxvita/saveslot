@@ -16,9 +16,12 @@ const PACKAGE_DEPS = {
   contract: ["contract-core"],
   // The Artifact Spec's structure and structural validation: pure, no kernel or storage.
   artifact: ["contract-core"],
-  // The web viewer, a browser application: the contract's types and the Artifact Spec's structure
-  // only, never the service layer or the kernel.
-  web: ["contract", "artifact"],
+  // The Artifact components the viewer and a deployer's console share: the contract's types and the
+  // Artifact Spec's types only, never the service layer or the kernel.
+  ui: ["contract", "artifact"],
+  // The web viewer, a browser application: the Artifact components, the contract's types and the
+  // Artifact Spec's structure only, never the service layer or the kernel.
+  web: ["ui", "contract", "artifact"],
   service: ["kernel", "contract", "artifact", "skills"],
   server: ["service", "contract"],
   daemon: ["server", "service", "store-pglite", "store-postgres"],

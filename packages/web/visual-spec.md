@@ -16,7 +16,7 @@ The viewer uses a single fixed aesthetic—**Frameless Live Document + Dawn Warm
 
 ## 2. Layout Grid and Breakpoints
 
-Source: `src/styles/viewer.css`, `src/styles/blocks.css`, `src/blocks/ArtifactBlocks.tsx`.
+Source: `src/styles/viewer.css`, `packages/ui/src/styles/blocks.css`, `packages/ui/src/blocks/ArtifactBlocks.tsx`.
 
 | Area | Desktop (`> 768px`) | Narrow / Phone (`≤ 768px`, tested at `390px`) |
 |---|---|---|
@@ -34,7 +34,7 @@ Container-width breakpoints used inside individual blocks:
 
 ## 3. Design Tokens (Light & Dark)
 
-Source: `src/styles/tokens.css`, `src/blocks/chart-theme.ts`.
+Source: `packages/ui/src/styles/tokens.css`, `packages/ui/src/blocks/chart-theme.ts`.
 
 ### 3.1 Surfaces, Hairlines, and Ink
 
@@ -78,7 +78,7 @@ Source: `src/styles/tokens.css`, `src/blocks/chart-theme.ts`.
 
 ## 4. Shared Six-State Presentation Rules
 
-Every block participates in the same six visual states (`src/blocks/StateParts.tsx`, `src/blocks/ArtifactBlocks.tsx`):
+Every block participates in the same six visual states (`packages/ui/src/blocks/StateParts.tsx`, `packages/ui/src/blocks/ArtifactBlocks.tsx`):
 
 | State | Visual treatment |
 |---|---|

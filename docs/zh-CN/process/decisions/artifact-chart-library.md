@@ -34,6 +34,8 @@ Artifact 查看界面（[`viewer-and-artifacts.md`](viewer-and-artifacts.md)）�
 
 选定 **ECharts 6.1.0（按需引入 + Canvas + `richText`）与原生 React/CSS 混合架构**，实装于 `packages/web/src/blocks/`，视觉表现记录在 [`packages/web/visual-spec.md`](../../../../packages/web/visual-spec.md)：
 
+> 注：这些代码后来随 Artifact 组件包搬到了 `packages/ui/src/blocks/`（下文的 `src/blocks/…` 都在那里），区块格式的测试是 `packages/ui/src/blocks-format.test.ts`；为什么拆出组件包见决定记录 [`web-parts-for-host-consoles.md`](web-parts-for-host-consoles.md)。下文保留决定当时的写法。
+
 ### 3.1 渲染分工
 
 - **懒加载 ECharts 6（`src/blocks/ChartBlocks.tsx` + `src/blocks/echarts-setup.ts`）**：负责 `line`、`area`、`bar`、`stacked_bar`、`scatter`、`donut`。
