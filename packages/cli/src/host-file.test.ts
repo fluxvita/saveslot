@@ -5,6 +5,7 @@
 
 import {
   chmodSync,
+  existsSync,
   linkSync,
   lstatSync,
   mkdirSync,
@@ -39,6 +40,21 @@ import {
   withSection,
 } from "./host-file.ts";
 import { hostText } from "./texts.ts";
+
+// realpath as it is, but for a case that makes it fail for another reason than a missing path.
+const fsp = vi.hoisted(() => ({ failRealpath: undefined as string | undefined }));
+vi.mock("node:fs/promises", async (actual) => {
+  const real = await actual<typeof import("node:fs/promises")>();
+  return {
+    ...real,
+    realpath: (async (p: Parameters<typeof real.realpath>[0], ...more: unknown[]) => {
+      if (fsp.failRealpath !== undefined) {
+        throw Object.assign(new Error(fsp.failRealpath), { code: fsp.failRealpath });
+      }
+      return (real.realpath as (...a: unknown[]) => Promise<string>)(p, ...more);
+    }) as typeof real.realpath,
+  };
+});
 
 const dirs: string[] = [];
 const temp = () => {
@@ -438,6 +454,29 @@ describe("writing it", () => {
       replaces: { text: SECTION, own: false },
     });
     expect((await planRemove(home, path)).kind).toBe("remove");
+  });
+
+  it("a path that cannot be resolved for another reason than a missing part: not written or removed by a guessed key", async () => {
+    const home = temp();
+    const path = join(temp(), "CLAUDE.md");
+    fsp.failRealpath = "EACCES";
+    try {
+      expect(await planHostFile(home, path, SECTION)).toEqual({
+        kind: "unusable",
+        path,
+        reason: "EACCES",
+      });
+    } finally {
+      fsp.failRealpath = undefined;
+    }
+    writeFileSync(path, `${SECTION}\n`);
+    fsp.failRealpath = "ELOOP";
+    try {
+      expect(await planRemove(home, path)).toEqual({ kind: "unusable", path, reason: "ELOOP" });
+    } finally {
+      fsp.failRealpath = undefined;
+    }
+    expect(existsSync(recordPath(home))).toBe(false);
   });
 
   it("through a temporary file renamed over it, never in place: a hard link keeps the old text", async () => {

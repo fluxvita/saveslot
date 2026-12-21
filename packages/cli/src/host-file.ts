@@ -348,7 +348,9 @@ export const recordPath = (home: string): string => join(home, "host-files.json"
  * The key of a file in the record: its path with every link resolved, so that two hosts whose files
  * link to one file share its entry. While the file or its directories do not exist yet, the nearest
  * existing ancestor is resolved and the rest kept as given: the key is then the same before the
- * write creates them and after.
+ * write creates them and after. A path that cannot be resolved for another reason (a directory
+ * that cannot be searched, a loop of links) throws: a key taken from the unresolved path would
+ * differ from the one taken once it resolves, so the file is not written or removed by it.
  */
 async function keyOf(path: string): Promise<string> {
   const rest: string[] = [];
@@ -358,10 +360,20 @@ async function keyOf(path: string): Promise<string> {
       return join(await realpath(at), ...rest);
     } catch (e) {
       const up = dirname(at);
-      if (up === at || (e as NodeJS.ErrnoException).code !== "ENOENT") return path;
+      if (up === at || (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
       rest.unshift(basename(at));
       at = up;
     }
+  }
+}
+
+/** The file's key, or why it cannot be taken, as a plan's `unusable` reason. */
+async function keyOrReason(path: string): Promise<{ key: string } | { reason: string }> {
+  try {
+    return { key: await keyOf(path) };
+  } catch (e) {
+    const x = e as NodeJS.ErrnoException;
+    return { reason: x.code ?? x.message };
   }
 }
 
@@ -519,8 +531,10 @@ export async function planHostFile(
   const before = now.kind === "file" ? now.text : undefined;
   const existing = before !== undefined ? sectionOf(before) : undefined;
   if (existing === section) return { kind: "same", path };
+  const k = await keyOrReason(path);
+  if ("reason" in k) return { kind: "unusable", path, reason: k.reason };
   const record = await readRecord(home).catch(() => ({}) as Record<string, Written>);
-  const last = record[await keyOf(path)];
+  const last = record[k.key];
   return {
     kind: "write",
     path,
@@ -609,9 +623,9 @@ export async function planRemove(home: string, path: string): Promise<RemovePlan
   if (now.kind === "missing") return { kind: "none", path };
   const section = sectionOf(now.text);
   if (section === undefined) return { kind: "none", path };
-  const last = (await readRecord(home).catch(() => ({}) as Record<string, Written>))[
-    await keyOf(path)
-  ];
+  const k = await keyOrReason(path);
+  if ("reason" in k) return { kind: "unusable", path, reason: k.reason };
+  const last = (await readRecord(home).catch(() => ({}) as Record<string, Written>))[k.key];
   return isSaveslots(last, section)
     ? { kind: "remove", path, section, before: now.text }
     : { kind: "differs", path, section, last: last?.text };
