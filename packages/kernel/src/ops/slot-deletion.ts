@@ -624,6 +624,15 @@ export async function confirmSlotDeletion(
      * with the error).
      */
     readonly onDeferred?: (why: SlotExecutionDeferral | "error", error?: unknown) => void;
+    /**
+     * Told when the execution `immediate` asks for put its tombstone: its `seq` and the privacy
+     * deletions carried out with it, for the host to run the residue clean-up, as after a due run.
+     * Not told when another process carried it out first (its own run cleans up after it).
+     */
+    readonly onExecuted?: (r: {
+      readonly seq: Seq;
+      readonly alsoExecuted: readonly string[];
+    }) => void;
     readonly local?: boolean;
   },
 ): Promise<SlotDeletionReceipt> {
@@ -790,6 +799,7 @@ export async function confirmSlotDeletion(
           receipt,
           statesInput,
           onDeferred: input.onDeferred,
+          onExecuted: input.onExecuted,
         }),
         effect,
       );
@@ -812,6 +822,9 @@ async function executeNow(
     readonly onDeferred:
       | ((why: SlotExecutionDeferral | "error", error?: unknown) => void)
       | undefined;
+    readonly onExecuted:
+      | ((r: { readonly seq: Seq; readonly alsoExecuted: readonly string[] }) => void)
+      | undefined;
   },
 ): Promise<SlotDeletionReceipt> {
   const id = o.receipt.deletion.id;
@@ -825,6 +838,13 @@ async function executeNow(
       ifDueBy: ctx.now,
     });
     if (r?.execution === "deferred") deferred = r.why;
+    if (r?.execution === "executed") {
+      try {
+        o.onExecuted?.({ seq: r.seq, alsoExecuted: r.alsoExecuted });
+      } catch {
+        // The host's clean-up: the receipt stands whatever it does.
+      }
+    }
   } catch (e) {
     deferred = "error";
     error = e;
@@ -878,7 +898,10 @@ async function replayedReceipt(
     });
   }
   // Immediate: due at the instant of its confirmation (03-deletion «Deleting a whole slot»,
-  // "Immediately"), which the log records; a grace period never ends at it.
+  // "Immediately"), which the log records; a grace period never ends at it. This rests on the
+  // confirmation event's `at` being the instant the user confirmed it: a restore that makes a whole
+  // slot's confirmation up again from the register (not in this version: the restore refuses it,
+  // ./restore-deletions.ts) must write it with that instant and the same `due_at`, or change this.
   const at = await tx.query<{ at: string }>("SELECT at FROM log_events WHERE seq = $1", [was.seq]);
   const immediate = at.rows[0]?.at === was.dueAt;
   // Rebuilt from the log only (04-contract §14 «What a replay returns»): the confirmation records

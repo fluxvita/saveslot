@@ -78,6 +78,7 @@ import {
   closeLocalTenant,
   controlDir,
   DEFAULT_APP_ROLE,
+  deletionDeferredLines,
   flushLocalReads,
   importLocalTenant,
   type LinkedProviders,
@@ -414,6 +415,11 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
       failureWritten = failureWritten.then(write);
     }
   };
+  /** A deletion due not carried out: `deletion_overdue`, and `tenant_drop_waited` for a drop. */
+  const deferred = (deletion: string, reason: string) => {
+    for (const line of deletionDeferredLines({ deletion, reason })) say(line.event, line.fields);
+  };
+
   const since = new Date().toISOString();
   // The test clock: its start, the real time it started at, and how far it was moved forward.
   const evalStart = o.evalClock !== undefined ? evalClockStart(o.evalClock) : undefined;
@@ -761,6 +767,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
           activityWaits,
           // The tenant as it is when a request is served, not as it was when it came in.
           callers: localCallers({
+            afterTombstones: (id, due) => void residue.afterDue(id, due),
             tenant: currentTenant,
             credentials,
             gate,
@@ -814,6 +821,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
       ...rest,
       activityWaits,
       callers: localCallers({
+        afterTombstones: (id, due) => void residue.afterDue(id, due),
         tenant: currentTenant,
         credentials,
         gate,
@@ -1005,7 +1013,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         onStrayFiles,
         onLeftover: leftover,
         now,
-        onDeletionDeferred: (deletion, reason) => say("deletion_overdue", { deletion, reason }),
+        onDeletionDeferred: (deletion, reason) => deferred(deletion, reason),
         onRequestsCleanupFailed: requestsCleanupFailed,
       });
       if (!r.ok) {
@@ -1040,7 +1048,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         onStrayFiles,
         onLeftover: leftover,
         now,
-        onDeletionDeferred: (deletion, reason) => say("deletion_overdue", { deletion, reason }),
+        onDeletionDeferred: (deletion, reason) => deferred(deletion, reason),
         onRequestsCleanupFailed: requestsCleanupFailed,
       });
       if (stopping !== undefined) {
@@ -1237,7 +1245,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         .then(
           (r) => {
             executing = false;
-            for (const f of r.failed) say("deletion_overdue", { deletion: f.id, reason: f.reason });
+            for (const f of r.failed) deferred(f.id, f.reason);
             void residue.afterDue(t.tenant, r);
             if (r.executed.length > 0) workOutLeftInEntries();
           },

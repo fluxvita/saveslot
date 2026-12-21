@@ -90,6 +90,7 @@ import {
   slotTableGone,
 } from "./contract-error.ts";
 import type { CursorKeys } from "./cursor.ts";
+import { deletionDeferredLines } from "./deletion-deferred.ts";
 import { label } from "./label.ts";
 import { skills } from "./skills.ts";
 import { SLOT_DELETION_KERNEL, type SlotDeletionKernel } from "./slot-deletions.ts";
@@ -1227,6 +1228,21 @@ async function operate(o: RunOperation): Promise<unknown> {
                   ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
                   ...(immediate === true ? { immediate: true } : {}),
                   ...(o.tenant.local === true ? { local: true } : {}),
+                  // An immediate deletion whose execution was deferred, logged as a due run's
+                  // (02-architecture §11); one carried out at once, cleaned up after as a due
+                  // run's tombstones are (§7 «Physical erasure on time»).
+                  onDeferred: (why) => {
+                    for (const line of deletionDeferredLines({
+                      tenant: o.tenant.tenant,
+                      deletion: slotBinding.deletion,
+                      reason: why,
+                    }))
+                      o.warn(line.event, line.fields);
+                  },
+                  onExecuted: (r) =>
+                    o.tenant.afterTombstones?.({
+                      executed: [{ id: slotBinding.deletion, seq: r.seq }],
+                    }),
                 }),
               ),
             );

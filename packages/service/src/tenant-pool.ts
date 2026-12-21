@@ -143,6 +143,13 @@ export interface OpenTenant {
   readonly anchor: AnchorStore;
   /** Its application-layer storage as opened, or why it could not be; absent where none is kept. */
   readonly app?: AppStorageOpened | AppStorageUnavailable;
+  /**
+   * The residue clean-up after a use put tombstones (an immediate whole slot's deletion carried out
+   * at once), as after the scan's (`TenantPoolOptions.residue`); absent where none is given.
+   */
+  readonly afterTombstones?: (due: {
+    readonly executed: readonly { readonly id: string; readonly seq: number }[];
+  }) => void;
 }
 
 export interface TenantPoolOptions {
@@ -1587,6 +1594,12 @@ export class TenantPool {
         anchor: control.anchors,
         ref: entry.ref,
         app,
+        ...(this.options.residue !== undefined
+          ? {
+              afterTombstones: (due: Parameters<ResidueRunner["afterDue"]>[1]) =>
+                void this.options.residue?.afterDue(tenant, due),
+            }
+          : {}),
       };
     } catch (e) {
       await store.close().catch(() => {});

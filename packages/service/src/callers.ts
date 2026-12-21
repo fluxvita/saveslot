@@ -55,6 +55,14 @@ export interface ServedTenant {
    * at its expiry (02-architecture §7 «Physical erasure on time»), which its preview and receipt say.
    */
   readonly local?: true;
+  /**
+   * Told when a call put tombstones (an immediate whole slot's deletion carried out at once): the
+   * host's residue clean-up, as after a due run (02-architecture §7 «Physical erasure on time»).
+   * Absent: none is run for it until the next due run or opening.
+   */
+  readonly afterTombstones?: (due: {
+    readonly executed: readonly { readonly id: string; readonly seq: number }[];
+  }) => void;
 }
 
 export interface ConnectionIssuer {
@@ -114,6 +122,7 @@ export function localServedTenant(
   tenant: LocalTenant,
   credentials: Credentials,
   linked?: LinkedProviders,
+  afterTombstones?: ServedTenant["afterTombstones"],
 ): ServedTenant {
   return {
     tenant: tenant.tenant,
@@ -133,6 +142,7 @@ export function localServedTenant(
       revoke: (ctx, id, after) => revokeLocalConnection({ tenant, ctx, id, ...(after ?? {}) }),
     },
     ...(linked !== undefined ? { linked } : {}),
+    ...(afterTombstones !== undefined ? { afterTombstones } : {}),
   };
 }
 
@@ -163,6 +173,11 @@ export function localCallers(o: {
    * clock (`saveslot start --eval-linked-provider`, 02-architecture §11); absent: none.
    */
   readonly linked?: LinkedProviders;
+  /** The residue clean-up after a call's tombstones (`ServedTenant.afterTombstones`), by tenant. */
+  readonly afterTombstones?: (
+    tenant: string,
+    due: { readonly executed: readonly { readonly id: string; readonly seq: number }[] },
+  ) => void;
 }): CallerResolver {
   const asUse = <T>(fn: () => Promise<T>): Promise<T> =>
     o.gate !== undefined ? o.gate.use(fn) : fn();
@@ -181,7 +196,15 @@ export function localCallers(o: {
           ) {
             throw importingError();
           }
-          return fn(localServedTenant(now, o.credentials, o.linked));
+          const after = o.afterTombstones;
+          return fn(
+            localServedTenant(
+              now,
+              o.credentials,
+              o.linked,
+              after !== undefined ? (due) => after(now.tenant, due) : undefined,
+            ),
+          );
         }),
     };
   };
