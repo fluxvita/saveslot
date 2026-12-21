@@ -780,7 +780,8 @@ describe("the read buffer at its bound", () => {
         expect(writes).toHaveBeenCalledTimes(1);
         expect(buffer.size).toBe(READ_BUFFER_MAX);
         expect(buffer.entries()[0]?.read).toBe(`rd_${String(1).padStart(16, "0")}`);
-        expect(buffer.entries().at(-1)?.read).not.toMatch(/^rd_0/);
+        // The newest is the query's own read, not one of the copies kept before it.
+        expect(reads.map((e) => e.read)).not.toContain(buffer.entries().at(-1)?.read);
         expect(full(logged)).toHaveLength(1);
         // The next one drops the oldest again, with no flush tried for it.
         await query(s.store, ctx(), { table: "diary.notes" });
