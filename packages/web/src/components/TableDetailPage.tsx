@@ -1,0 +1,387 @@
+// Table page (`/slots/{slot_id}/tables/{table_id}`): resolves stable `table_id` via `catalog`
+// (`list`), loads the table's full field schema (`catalog` `table`), and renders localized display
+// names, field constraints, derivation rules, and linked-provider details. Interactive record
+// browsing lands in PR 2 of #639.
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { BrowsingCatalogSlot, BrowsingCatalogTable } from "../browsing-contract.ts";
+import type { WebClient } from "../client.ts";
+import { runTableDetailLoad } from "../detail-loaders.ts";
+import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
+import { pickDisplayName, shortTableName } from "../labels.ts";
+import { RequestGate } from "../request-gate.ts";
+import { RefreshIcon } from "./Icons.tsx";
+import { NotFoundView } from "./NotFoundView.tsx";
+
+function tableKindLabel(kind: "base" | "derived" | "linked", locale: ViewerLocale): string {
+  const s = getStrings(locale);
+  if (kind === "derived") return s.tableKindDerived;
+  if (kind === "linked") return s.tableKindLinked;
+  return s.tableKindBase;
+}
+
+function tableTimeLabel(table: BrowsingCatalogTable, locale: ViewerLocale): string | undefined {
+  const s = getStrings(locale);
+  if (table.time === undefined) return undefined;
+  if (table.time.type === "event") return s.tableTimeEvent(table.time.field);
+  if (table.time.type === "state") return s.tableTimeState(table.time.granularity);
+  return s.tableTimeNone;
+}
+
+export function TableDetailPage({
+  client,
+  slotId,
+  tableId,
+  locale,
+  onGoSlots,
+  onOpenSlot,
+  onUnauthorized,
+}: {
+  readonly client: WebClient;
+  readonly slotId: string;
+  readonly tableId: string;
+  readonly locale: ViewerLocale;
+  readonly onGoSlots: () => void;
+  readonly onOpenSlot: (slotId: string) => void;
+  readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
+}) {
+  const s = getStrings(locale);
+  const [slot, setSlot] = useState<BrowsingCatalogSlot | null>(null);
+  const [table, setTable] = useState<BrowsingCatalogTable | null>(null);
+  const [activeTab, setActiveTab] = useState<"fields" | "records">("fields");
+  const [loading, setLoading] = useState(true);
+  const [notFound, setNotFound] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const tableGateRef = useRef<RequestGate | null>(null);
+  if (tableGateRef.current === null) tableGateRef.current = new RequestGate();
+
+  const loadTable = useCallback(async () => {
+    const gate = tableGateRef.current;
+    if (gate === null) return;
+    await runTableDetailLoad(gate, client, slotId, tableId, {
+      onStart: () => {
+        setLoading(true);
+        setNotFound(false);
+        setError(null);
+      },
+      onSuccess: ({ slot: resolvedSlot, table: detail }) => {
+        setSlot(resolvedSlot);
+        setTable(detail);
+      },
+      onNotFound: () => {
+        setSlot(null);
+        setTable(null);
+        setNotFound(true);
+      },
+      onUnauthorized,
+      onError: setError,
+      onFinally: () => {
+        setLoading(false);
+      },
+    });
+  }, [client, onUnauthorized, slotId, tableId]);
+
+  useEffect(() => {
+    const gate = tableGateRef.current;
+    gate?.setScope(`${slotId}/${tableId}`);
+    setSlot(null);
+    setTable(null);
+    setActiveTab("fields");
+    void loadTable();
+    return () => {
+      gate?.abort();
+    };
+  }, [loadTable, slotId, tableId]);
+
+  if (loading && table === null) {
+    return <div className="ss-empty-compact">{s.loading}</div>;
+  }
+
+  if (notFound) {
+    return <NotFoundView locale={locale} onGoHome={onGoSlots} />;
+  }
+
+  if (table === null || slot === null) {
+    return (
+      <div className="wv-banner wv-banner-bad" role="alert">
+        <span>{error ?? s.genericErrorTitle}</span>
+        <button type="button" className="wv-btn wv-btn-sm" onClick={() => void loadTable()}>
+          {s.retry}
+        </button>
+      </div>
+    );
+  }
+
+  const rawShort = shortTableName(table.table, slot.slot);
+  const displayName = pickDisplayName(table.label, rawShort, locale);
+  const timeText = tableTimeLabel(table, locale);
+  const linkedFacts =
+    table.link?.facts !== undefined && !("unavailable" in table.link.facts)
+      ? table.link.facts
+      : undefined;
+  const linkedUnavailable = table.link?.facts !== undefined && "unavailable" in table.link.facts;
+  const rowCount = table.profile?.rows ?? linkedFacts?.rows;
+
+  return (
+    <div className="wv-browsing-page">
+      <nav className="wv-breadcrumb" aria-label="Breadcrumb">
+        <button type="button" className="wv-crumb-link" onClick={onGoSlots}>
+          {s.navSlots}
+        </button>
+        <span className="wv-crumb-sep" aria-hidden="true">
+          /
+        </span>
+        <button type="button" className="wv-crumb-link" onClick={() => onOpenSlot(slot.slot_id)}>
+          {slot.slot}
+        </button>
+        <span className="wv-crumb-sep" aria-hidden="true">
+          /
+        </span>
+        <span className="wv-crumb-current">{displayName}</span>
+      </nav>
+
+      <header className="wv-detail-head">
+        <div className="wv-detail-title-col">
+          <div className="wv-detail-title-row">
+            <h1 className="wv-detail-title">{displayName}</h1>
+            <span className={`wv-kind-pill is-${table.kind}`}>
+              {tableKindLabel(table.kind, locale)}
+            </span>
+            <span className="wv-mono-id num">{table.table_id}</span>
+          </div>
+          {table.description !== "" && <p className="wv-browsing-desc">{table.description}</p>}
+        </div>
+        <div className="wv-detail-actions">
+          <button
+            type="button"
+            className="wv-icon-btn"
+            aria-label={s.refreshNow}
+            title={s.refreshNow}
+            disabled={loading}
+            onClick={() => void loadTable()}
+          >
+            <RefreshIcon className={loading ? "wv-spin" : undefined} />
+          </button>
+        </div>
+      </header>
+
+      <div className="wv-slot-meta-row wv-slot-meta-bar">
+        <span className="wv-mono-id">{table.table}</span>
+        {timeText !== undefined && <span className="wv-meta-chip">{timeText}</span>}
+        {rowCount !== undefined && (
+          <span className="wv-meta-chip num">{s.slotRowsCount(rowCount)}</span>
+        )}
+        <span className="wv-meta-chip num">{s.slotSchemaVer(table.sv)}</span>
+        <span className="wv-meta-chip">{table.timezone}</span>
+        {table.profile?.scale !== undefined && (
+          <span className="wv-health-pill is-broken">
+            <span className="ss-lamp warn" />
+            <span>
+              {table.profile.scale.level === "beyond_tested"
+                ? s.tableScaleBeyond
+                : s.tableScaleLarge}
+            </span>
+          </span>
+        )}
+      </div>
+
+      {error !== null && (
+        <div className="wv-banner wv-banner-bad" role="alert">
+          <span>{error}</span>
+          <button type="button" className="wv-btn wv-btn-sm" onClick={() => void loadTable()}>
+            {s.retry}
+          </button>
+        </div>
+      )}
+
+      <div className="wv-subtabs" role="tablist" aria-label={displayName}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "fields"}
+          className={`wv-subtab ${activeTab === "fields" ? "is-active" : ""}`}
+          onClick={() => setActiveTab("fields")}
+        >
+          <span>{s.tableTabFields}</span>
+          <span className="wv-subtab-count num">{table.fields.length}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "records"}
+          className={`wv-subtab ${activeTab === "records" ? "is-active" : ""}`}
+          onClick={() => setActiveTab("records")}
+        >
+          <span>{s.tableTabRecords}</span>
+        </button>
+      </div>
+
+      {activeTab === "records" ? (
+        <section className="wv-center-stage">
+          <h2>{s.tableRecordsPendingTitle}</h2>
+          <p>{s.tableRecordsPendingDesc}</p>
+        </section>
+      ) : (
+        <div className="wv-schema-stack">
+          <div className="wv-schema-meta-grid">
+            {table.profile?.time_range !== undefined && (
+              <div className="wv-meta-kv">
+                <span className="wv-meta-k">{s.tableTimeRange}</span>
+                <span className="wv-meta-v num">
+                  {table.profile.time_range.from}
+                  {" — "}
+                  {table.profile.time_range.to ?? s.spansOngoing}
+                </span>
+              </div>
+            )}
+            {table.entity_key !== undefined && table.entity_key.length > 0 && (
+              <div className="wv-meta-kv">
+                <span className="wv-meta-k">{s.tableEntityKey}</span>
+                <span className="wv-meta-v wv-mono-text">{table.entity_key.join(", ")}</span>
+              </div>
+            )}
+            {table.external_key !== undefined && table.external_key.length > 0 && (
+              <div className="wv-meta-kv">
+                <span className="wv-meta-k">{s.tableExternalKey}</span>
+                <span className="wv-meta-v wv-mono-text">{table.external_key.join(", ")}</span>
+              </div>
+            )}
+            {table.duplicate_keys !== undefined && table.duplicate_keys.length > 0 && (
+              <div className="wv-meta-kv">
+                <span className="wv-meta-k">{s.tableDuplicateKeys}</span>
+                <span className="wv-meta-v wv-mono-text">
+                  {table.duplicate_keys.map((g) => `(${g.join(", ")})`).join(" · ")}
+                </span>
+              </div>
+            )}
+            {table.together !== undefined && table.together.length > 0 && (
+              <div className="wv-meta-kv">
+                <span className="wv-meta-k">{s.tableTogether}</span>
+                <span className="wv-meta-v wv-mono-text">
+                  {table.together.map((g) => `(${g.join(", ")})`).join(" · ")}
+                </span>
+              </div>
+            )}
+            {table.link !== undefined && (
+              <div className="wv-meta-kv">
+                <span className="wv-meta-k">{s.tableLinkedProvider}</span>
+                <span className="wv-meta-v">
+                  <span className="wv-mono-text">{table.link.provider}</span>
+                  {linkedUnavailable && (
+                    <span className="wv-meta-sub"> · {s.tableLinkedUnavailable}</span>
+                  )}
+                  {linkedFacts?.earliest !== undefined && (
+                    <span className="wv-meta-sub num">
+                      {" · "}
+                      {formatInstantShort(linkedFacts.earliest, locale)}
+                      {linkedFacts.latest !== undefined
+                        ? ` — ${formatInstantShort(linkedFacts.latest, locale)}`
+                        : ""}
+                    </span>
+                  )}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {table.fields.length === 0 ? (
+            <div className="ss-empty-compact">{s.tableNoFields}</div>
+          ) : (
+            <div className="wv-table-scroll">
+              <table className="wv-schema-table">
+                <thead>
+                  <tr>
+                    <th>{s.fieldColName}</th>
+                    <th>{s.fieldColType}</th>
+                    <th>{s.fieldColConstraints}</th>
+                    <th>{s.fieldColDescription}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {table.fields.map((field) => {
+                    const labelText = pickDisplayName(field.label, field.name, locale);
+                    const showRaw = labelText !== field.name;
+                    return (
+                      <tr key={field.name}>
+                        <td>
+                          <div className="wv-field-name-cell">
+                            <span className="wv-field-display">{labelText}</span>
+                            {field.required === true && (
+                              <span className="wv-req-pill">{s.fieldRequired}</span>
+                            )}
+                          </div>
+                          {showRaw && <div className="wv-mono-sub">{field.name}</div>}
+                        </td>
+                        <td>
+                          <span className="wv-type-pill">{field.type}</span>
+                          {field.unit !== undefined && (
+                            <div className="wv-field-sub">{s.fieldUnit(field.unit)}</div>
+                          )}
+                          {field.precision !== undefined && (
+                            <div className="wv-field-sub num">scale {field.precision.scale}</div>
+                          )}
+                        </td>
+                        <td>
+                          <div className="wv-constraints-cell">
+                            {(field.min !== undefined || field.max !== undefined) && (
+                              <span className="wv-constraint-tag num">
+                                {s.fieldRange(field.min, field.max)}
+                              </span>
+                            )}
+                            {field.ref !== undefined && (
+                              <span className="wv-constraint-tag wv-mono-text">
+                                {s.fieldRef(field.ref.table)}
+                              </span>
+                            )}
+                            {field.values !== undefined && field.values.length > 0 && (
+                              <div className="wv-enum-list">
+                                {field.values.map((v) => (
+                                  <span key={v} className="wv-enum-chip">
+                                    {v}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            {field.examples !== undefined && field.examples.length > 0 && (
+                              <div className="wv-field-sub">{s.fieldExamples(field.examples)}</div>
+                            )}
+                          </div>
+                        </td>
+                        <td className="wv-field-desc">{field.description}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {table.rule !== undefined && (
+            <section className="wv-rule-card">
+              <div className="wv-rule-head">
+                <h3>{s.tableDerivedRule}</h3>
+                <span className="wv-mono-id num">
+                  {table.rule.id} · v{table.rule.version}
+                </span>
+              </div>
+              {table.rule.depends_on.length > 0 && (
+                <div className="wv-rule-deps">
+                  <span className="wv-meta-k">{s.tableDependsOn}:</span>
+                  <span className="wv-mono-text">{table.rule.depends_on.join(", ")}</span>
+                </div>
+              )}
+              <pre className="wv-rule-sql">{table.rule.sql}</pre>
+            </section>
+          )}
+
+          {table.described_by !== undefined && (
+            <p className="wv-schema-foot">
+              {s.tableDescribedBy(table.described_by.actor.name, table.described_by.sv)}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -50,7 +50,7 @@ export function ArtifactListPage({
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [selectedSlot, setSelectedSlot] = useState<string>("all");
-  const [knownSlots, setKnownSlots] = useState<string[]>([]);
+  const [knownSlots, setKnownSlots] = useState<Array<{ id: string; name?: string }>>([]);
 
   const loadList = useCallback(
     async (opts?: { cursor?: string; slot?: string }) => {
@@ -67,15 +67,22 @@ export function ArtifactListPage({
         });
         setArtifacts((prev) => (append ? [...prev, ...res.artifacts] : res.artifacts));
         setKnownSlots((prev) => {
-          const uniq = new Set(prev);
+          const map = new Map(prev.map((item) => [item.id, item]));
           let changed = false;
           for (const a of res.artifacts) {
-            if (!uniq.has(a.slot)) {
-              uniq.add(a.slot);
+            const existing = map.get(a.slot);
+            if (existing === undefined) {
+              map.set(a.slot, {
+                id: a.slot,
+                ...(a.slot_name !== undefined ? { name: a.slot_name } : {}),
+              });
+              changed = true;
+            } else if (existing.name === undefined && a.slot_name !== undefined) {
+              map.set(a.slot, { id: a.slot, name: a.slot_name });
               changed = true;
             }
           }
-          return changed ? [...uniq] : prev;
+          return changed ? [...map.values()] : prev;
         });
         setNextCursor(res.next_cursor);
       } catch (err) {
@@ -158,8 +165,8 @@ export function ArtifactListPage({
               >
                 <option value="all">{s.allSlots}</option>
                 {slots.map((slot, idx) => (
-                  <option key={slot} value={slot} title={slot}>
-                    {formatSlotShort(slot, idx, locale)}
+                  <option key={slot.id} value={slot.id} title={slot.id}>
+                    {slot.name ?? formatSlotShort(slot.id, idx, locale)}
                   </option>
                 ))}
               </select>

@@ -7,6 +7,7 @@ import { editsAgainst } from "@fluxvita/saveslot-ui/version";
 import { describe, expect, it } from "vitest";
 import { codeIn } from "./boot.ts";
 import { WebClient, WebError } from "./client.ts";
+import { MOCK_LEDGER_SLOT_ID, MOCK_TABLE_EXPENSES_ID } from "./mock/browsing-fixtures.ts";
 import { ARTIFACTS } from "./mock/fixtures.ts";
 import {
   createMockStore,
@@ -307,5 +308,141 @@ describe("the Artifact operations through the client and the mock", () => {
       const r = validateSpec(a.spec);
       expect(r.ok, `${a.summary.id}: ${JSON.stringify(r.ok ? [] : r.details)}`).toBe(true);
     }
+  });
+});
+
+describe("the 0.6.0 browsing operations through the client and the mock", () => {
+  it("reads slots with counts, table schema, table_id lookup, and value-free pending summaries", async () => {
+    const m = mockFetch(scenarioFrom("server"));
+    const c = new WebClient({ fetch: m.fetch });
+    await c.readSession();
+
+    const slotsRes = await c.listSlots({ counts: true, include_profiles: true });
+    expect(slotsRes.slots.length).toBeGreaterThanOrEqual(2);
+    const ledger = slotsRes.slots.find((s) => s.slot_id === MOCK_LEDGER_SLOT_ID);
+    expect(ledger?.counts).toEqual({ rows: 254, pending: 2 });
+    expect(ledger?.tables.some((t) => t.table_id === MOCK_TABLE_EXPENSES_ID)).toBe(true);
+
+    const resolved = await c.resolveTableById(MOCK_LEDGER_SLOT_ID, MOCK_TABLE_EXPENSES_ID);
+    expect(resolved?.table.table).toBe("ledger.expenses");
+
+    const tableRes = await c.getTable(MOCK_LEDGER_SLOT_ID, "ledger.expenses");
+    expect(tableRes.tables[0]?.table_id).toBe(MOCK_TABLE_EXPENSES_ID);
+    expect(tableRes.tables[0]?.fields.length).toBeGreaterThan(0);
+
+    expect(await c.resolveTableById("sl_missing", MOCK_TABLE_EXPENSES_ID)).toBeUndefined();
+    expect(await c.resolveTableById(MOCK_LEDGER_SLOT_ID, "t_missing")).toBeUndefined();
+
+    const pendingRes = await c.listPending({ status: "open", summary: true });
+    expect(pendingRes.items.length).toBeGreaterThan(0);
+    for (const item of pendingRes.items) {
+      expect(item.summary).toBeDefined();
+      expect(item).not.toHaveProperty("values");
+    }
+
+    // Badge count call: limit=1 without summary still reports full total.
+    const countOnly = await c.listPending({ status: "open", limit: 1 });
+    expect(countOnly.items).toHaveLength(1);
+    expect(countOnly.total).toBe(pendingRes.total);
+    expect(countOnly.items[0]?.summary).toBeUndefined();
+  });
+
+  it("resolveTableById walks catalog cursor pages without requesting counts or profiles", async () => {
+    let calls = 0;
+    const seenUrls: string[] = [];
+    const c = new WebClient({
+      fetch: async (input) => {
+        calls++;
+        const raw = String(input);
+        seenUrls.push(raw);
+        const url = new URL(raw, "http://localhost");
+        const cursor = url.searchParams.get("cursor");
+        const body =
+          cursor === null
+            ? {
+                level: "list",
+                next_cursor: "page2",
+                slots: [
+                  {
+                    slot: "ledger",
+                    slot_id: MOCK_LEDGER_SLOT_ID,
+                    sv: 1,
+                    timezone: "UTC",
+                    tables: [
+                      {
+                        table: "ledger.first",
+                        table_id: "t_first",
+                        kind: "base",
+                        description: "",
+                      },
+                    ],
+                  },
+                ],
+                caller: { actor: "u_1", kind: "user", scopes: ["saveslot.read"], slots: "all" },
+              }
+            : {
+                level: "list",
+                slots: [
+                  {
+                    slot: "ledger",
+                    slot_id: MOCK_LEDGER_SLOT_ID,
+                    sv: 1,
+                    timezone: "UTC",
+                    tables: [
+                      {
+                        table: "ledger.second",
+                        table_id: "t_second",
+                        kind: "base",
+                        description: "",
+                      },
+                    ],
+                  },
+                ],
+                caller: { actor: "u_1", kind: "user", scopes: ["saveslot.read"], slots: "all" },
+              };
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    });
+
+    const hit = await c.resolveTableById(MOCK_LEDGER_SLOT_ID, "t_second");
+    expect(calls).toBe(2);
+    expect(hit?.table.table).toBe("ledger.second");
+    for (const seenUrl of seenUrls) {
+      expect(seenUrl).not.toContain("counts=");
+      expect(seenUrl).not.toContain("include_profiles=");
+    }
+  });
+
+  it("resolveTableById propagates 403 insufficient_scope instead of turning it into undefined, and listArtifacts forwards AbortSignal", async () => {
+    const client403 = new WebClient({
+      fetch: async () =>
+        new Response(
+          JSON.stringify({
+            error: { code: "insufficient_scope", message: "insufficient_scope" },
+          }),
+          { status: 403, headers: { "content-type": "application/json" } },
+        ),
+    });
+    const err = await client403
+      .resolveTableById(MOCK_LEDGER_SLOT_ID, "t_1")
+      .catch((e: unknown) => e);
+    expect(err).toMatchObject({ status: 403, code: "insufficient_scope" });
+
+    let receivedSignal: AbortSignal | null | undefined;
+    const clientSig = new WebClient({
+      fetch: async (_input, init) => {
+        receivedSignal = init?.signal;
+        return new Response(JSON.stringify({ artifacts: [], total: 0 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    });
+    const controller = new AbortController();
+    await clientSig.listArtifacts({ slot: MOCK_LEDGER_SLOT_ID, signal: controller.signal });
+    expect(receivedSignal).toBe(controller.signal);
   });
 });

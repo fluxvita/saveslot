@@ -1,9 +1,14 @@
-// Root Web Viewer application (docs/spec/13-web-viewer).
-// Routes:
-//   - `/`                  -> Artifact list
-//   - `/artifacts/{id}`    -> Permanent Artifact detail page (01-origins §2)
-// Uses `started` from `src/boot.ts` (run once outside React) for single-use `#code=` redemption
-// in local and server PKCE modes, and manages session expiry, logout, theme, and locale.
+// Root Web Viewer application (docs/spec/13-web-viewer, #639).
+// Uses ID-only permanent routes so links survive slot and table renames:
+//   - `/` and `/slots`                                -> Slots list
+//   - `/slots/{slot_id}`                              -> Slot detail (tables + Artifacts)
+//   - `/slots/{slot_id}/tables/{table_id}`            -> Table schema & records
+//   - `/slots/{slot_id}/tables/{table_id}/rows/{id}`  -> Record detail (PR 2)
+//   - `/pending` and `/pending/{item_id}`             -> Pending items (PR 3)
+//   - `/artifacts` and `/artifacts/{artifact_id}`     -> Artifacts list & detail
+//   - `/reads`                                        -> Read audit (PR 4)
+//   - `/connections`                                  -> Connections list (PR 4)
+// Unrecognized paths and missing/frozen/unauthorized targets all render the unified NotFoundView.
 
 import type { ThemeMode } from "@fluxvita/saveslot-ui";
 import { useCallback, useEffect, useState } from "react";
@@ -13,8 +18,23 @@ import { ArtifactDetailPage } from "./components/ArtifactDetailPage.tsx";
 import { ArtifactListPage } from "./components/ArtifactListPage.tsx";
 import { AsciiAmbientCanvas } from "./components/AsciiAmbientCanvas.tsx";
 import { CodeFailedView, FatalErrorView, SignedOutView } from "./components/AuthViews.tsx";
+import { NotFoundView } from "./components/NotFoundView.tsx";
+import { SectionPlaceholder } from "./components/SectionPlaceholder.tsx";
+import { SlotDetailPage } from "./components/SlotDetailPage.tsx";
+import { SlotsListPage } from "./components/SlotsListPage.tsx";
+import { TableDetailPage } from "./components/TableDetailPage.tsx";
 import { TopBar } from "./components/TopBar.tsx";
 import { getStrings, normalizeLocale, type ViewerLocale } from "./i18n.ts";
+import {
+  artifactPath,
+  artifactsPath,
+  parseRoute,
+  pendingListPath,
+  routeSection,
+  slotPath,
+  slotsPath,
+  tablePath,
+} from "./routes.ts";
 
 const THEME_STORAGE_KEY = "saveslot.web.theme.v1";
 const LOCALE_STORAGE_KEY = "saveslot.web.locale.v1";
@@ -57,18 +77,6 @@ function loadInitialTheme(): ThemeMode {
   return "light";
 }
 
-function parseRoute(pathname: string): { kind: "list" } | { kind: "artifact"; id: string } {
-  const m = /^\/artifacts\/([^/]+)\/?$/.exec(pathname);
-  if (m?.[1] !== undefined) {
-    try {
-      return { kind: "artifact", id: decodeURIComponent(m[1]) };
-    } catch {
-      return { kind: "list" };
-    }
-  }
-  return { kind: "list" };
-}
-
 function isCodeFailure(code: string | undefined): boolean {
   return code === "code_used" || code === "code_invalid";
 }
@@ -98,7 +106,7 @@ export function App({
   const [pathname, setPathname] = useState<string>(() => window.location.pathname);
   const [theme, setTheme] = useState<ThemeMode>(loadInitialTheme);
   const [locale, setLocale] = useState<ViewerLocale>(loadInitialLocale);
-  const [breadcrumbTitle, setBreadcrumbTitle] = useState<string | undefined>(undefined);
+  const [pendingCount, setPendingCount] = useState<number>(0);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
 
@@ -142,6 +150,26 @@ export function App({
     };
   }, [started]);
 
+  // Fetch open pending count once when a session becomes ready for the subtle nav badge.
+  useEffect(() => {
+    if (state?.kind !== "ready") {
+      setPendingCount(0);
+      return;
+    }
+    let cancelled = false;
+    void client
+      .listPending({ status: "open", limit: 1 })
+      .then((res) => {
+        if (!cancelled) setPendingCount(res.total);
+      })
+      .catch(() => {
+        // Non-fatal: browsing works even before the pending endpoint is enabled.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [client, state?.kind]);
+
   const reloadSession = useCallback(() => {
     setState(undefined);
     void boot(client, browserBootPlace()).then((outcome) => {
@@ -156,7 +184,6 @@ export function App({
     if (window.location.pathname !== nextPath) {
       window.history.pushState(null, "", nextPath);
     }
-    if (nextPath === "/") setBreadcrumbTitle(undefined);
     setPathname(nextPath);
     window.scrollTo({ top: 0 });
   }, []);
@@ -200,9 +227,10 @@ export function App({
         session={activeSession}
         theme={theme}
         locale={locale}
-        breadcrumbTitle={route.kind === "artifact" ? breadcrumbTitle : undefined}
+        activeSection={routeSection(route)}
+        pendingCount={pendingCount}
         signingOut={signingOut}
-        onGoHome={() => navigate("/")}
+        onNavigate={navigate}
         onThemeChange={setTheme}
         onLocaleChange={setLocale}
         onSignOut={() => void handleSignOut()}
@@ -261,28 +289,112 @@ export function App({
           <FatalErrorView code={state.error} locale={locale} onRetry={reloadSession} />
         )}
 
-        {state?.kind === "ready" && route.kind === "list" && (
+        {state?.kind === "ready" && route.kind === "slots" && (
+          <SlotsListPage
+            client={client}
+            locale={locale}
+            onOpenSlot={(id) => navigate(slotPath(id))}
+            onOpenTable={(sid, tid) => navigate(tablePath(sid, tid))}
+            onOpenPending={() => navigate(pendingListPath())}
+            onUnauthorized={handleUnauthorized}
+          />
+        )}
+
+        {state?.kind === "ready" && route.kind === "slot" && (
+          <SlotDetailPage
+            key={route.slotId}
+            client={client}
+            slotId={route.slotId}
+            locale={locale}
+            onGoSlots={() => navigate(slotsPath())}
+            onOpenTable={(sid, tid) => navigate(tablePath(sid, tid))}
+            onOpenArtifact={(id) => navigate(artifactPath(id))}
+            onOpenPending={() => navigate(pendingListPath())}
+            onUnauthorized={handleUnauthorized}
+          />
+        )}
+
+        {state?.kind === "ready" && route.kind === "table" && (
+          <TableDetailPage
+            key={`${route.slotId}/${route.tableId}`}
+            client={client}
+            slotId={route.slotId}
+            tableId={route.tableId}
+            locale={locale}
+            onGoSlots={() => navigate(slotsPath())}
+            onOpenSlot={(id) => navigate(slotPath(id))}
+            onUnauthorized={handleUnauthorized}
+          />
+        )}
+
+        {state?.kind === "ready" && route.kind === "row" && (
+          <SectionPlaceholder
+            kind="row"
+            locale={locale}
+            itemId={route.rowId}
+            onGoSlots={() => navigate(slotsPath())}
+          />
+        )}
+
+        {state?.kind === "ready" && route.kind === "pending_list" && (
+          <SectionPlaceholder
+            kind="pending"
+            locale={locale}
+            onGoSlots={() => navigate(slotsPath())}
+          />
+        )}
+
+        {state?.kind === "ready" && route.kind === "pending_item" && (
+          <SectionPlaceholder
+            kind="pending"
+            locale={locale}
+            itemId={route.itemId}
+            onGoSlots={() => navigate(slotsPath())}
+          />
+        )}
+
+        {state?.kind === "ready" && route.kind === "artifacts" && (
           <ArtifactListPage
             client={client}
             locale={locale}
-            onOpenArtifact={(id) => navigate(`/artifacts/${encodeURIComponent(id)}`)}
+            onOpenArtifact={(id) => navigate(artifactPath(id))}
             onUnauthorized={handleUnauthorized}
           />
         )}
 
         {state?.kind === "ready" && route.kind === "artifact" && (
           <ArtifactDetailPage
+            key={route.id}
             client={client}
             artifactId={route.id}
             sessionMode={state.session.mode}
             serviceVersion={state.session.version}
             theme={theme}
             locale={locale}
-            onTitleChange={setBreadcrumbTitle}
-            onBack={() => navigate("/")}
-            onDeleted={() => navigate("/")}
+            onBack={() => navigate(artifactsPath())}
+            onDeleted={() => navigate(artifactsPath())}
             onUnauthorized={handleUnauthorized}
           />
+        )}
+
+        {state?.kind === "ready" && route.kind === "reads" && (
+          <SectionPlaceholder
+            kind="reads"
+            locale={locale}
+            onGoSlots={() => navigate(slotsPath())}
+          />
+        )}
+
+        {state?.kind === "ready" && route.kind === "connections" && (
+          <SectionPlaceholder
+            kind="connections"
+            locale={locale}
+            onGoSlots={() => navigate(slotsPath())}
+          />
+        )}
+
+        {state?.kind === "ready" && route.kind === "not_found" && (
+          <NotFoundView locale={locale} onGoHome={() => navigate(slotsPath())} />
         )}
       </main>
     </div>

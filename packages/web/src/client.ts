@@ -16,8 +16,17 @@ import type {
   ArtifactPatchOp,
   ArtifactSpec,
   ArtifactWriteResult,
+  ItemStatus,
+  ItemType,
   ParamValue,
 } from "@fluxvita/saveslot-contract";
+import type {
+  BrowsingCatalogList,
+  BrowsingCatalogSlot,
+  BrowsingCatalogSlotTable,
+  BrowsingCatalogTables,
+  BrowsingPendingListResult,
+} from "./browsing-contract.ts";
 import type { WebErrorBody, WebSession } from "./session.ts";
 
 /**
@@ -106,7 +115,7 @@ interface RedeemAnswer {
   token?: string;
 }
 
-/** The calls of the Artifact pages, and the session's. */
+/** The viewer's calls to `/web/…` (session, Artifacts, and browsing). */
 export class WebClient {
   readonly #fetch: typeof fetch;
   readonly #base: string;
@@ -130,6 +139,7 @@ export class WebClient {
     o: {
       body?: unknown;
       headers?: Record<string, string>;
+      signal?: AbortSignal;
       retried?: boolean;
       /** Never sent twice: a code's redemption (02-sessions §2.1 step 3). */
       once?: true;
@@ -144,6 +154,7 @@ export class WebClient {
       method,
       headers,
       credentials: "same-origin",
+      ...(o.signal !== undefined ? { signal: o.signal } : {}),
       ...(o.body !== undefined ? { body: JSON.stringify(o.body) } : {}),
     });
     const text = await res.text();
@@ -207,8 +218,13 @@ export class WebClient {
     this.#token = undefined;
   }
 
-  listArtifacts(q: { slot?: string; limit?: number; cursor?: string } = {}) {
-    return this.#call<ArtifactListResult>("GET", `/web/artifacts${queryOf(q)}`);
+  listArtifacts(q: { slot?: string; limit?: number; cursor?: string; signal?: AbortSignal } = {}) {
+    const { signal, ...rest } = q;
+    return this.#call<ArtifactListResult>(
+      "GET",
+      `/web/artifacts${queryOf(rest)}`,
+      signal !== undefined ? { signal } : {},
+    );
   }
 
   getArtifact(
@@ -264,6 +280,101 @@ export class WebClient {
     return this.#call<ArtifactDeleteResult>(
       "DELETE",
       `/web/artifacts/${encodeURIComponent(id)}${queryOf({ base_rev: baseRev })}`,
+    );
+  }
+
+  /** `GET /web/slots` or `GET /web/slots/{slot}` (`catalog` at the `list` level). */
+  listSlots(
+    q: {
+      slot?: string;
+      include_profiles?: boolean;
+      counts?: boolean;
+      limit?: number;
+      cursor?: string;
+      signal?: AbortSignal;
+    } = {},
+  ) {
+    const { slot, signal, ...rest } = q;
+    const basePath = slot !== undefined ? `/web/slots/${encodeURIComponent(slot)}` : "/web/slots";
+    return this.#call<BrowsingCatalogList>(
+      "GET",
+      `${basePath}${queryOf(rest)}`,
+      signal !== undefined ? { signal } : {},
+    );
+  }
+
+  /** `GET /web/slots/{slot}/tables/{table}` (`catalog` at the `table` level for one table). */
+  getTable(slot: string, table: string, signal?: AbortSignal) {
+    return this.#call<BrowsingCatalogTables>(
+      "GET",
+      `/web/slots/${encodeURIComponent(slot)}/tables/${encodeURIComponent(table)}`,
+      signal !== undefined ? { signal } : {},
+    );
+  }
+
+  /** `GET /web/slots/{slot}/tables?tables=...` (`catalog` at the `table` level for up to 10 tables). */
+  getTables(slot: string, tables: readonly string[], signal?: AbortSignal) {
+    return this.#call<BrowsingCatalogTables>(
+      "GET",
+      `/web/slots/${encodeURIComponent(slot)}/tables${queryOf({ tables: tables.join(",") })}`,
+      signal !== undefined ? { signal } : {},
+    );
+  }
+
+  /**
+   * Resolves a stable `table_id` inside a slot by walking `catalog` (`list`) pages until the
+   * table is found or the cursor ends. Returns `undefined` if the slot or table cannot be shown.
+   */
+  async resolveTableById(
+    slotId: string,
+    tableId: string,
+    signal?: AbortSignal,
+  ): Promise<
+    { readonly slot: BrowsingCatalogSlot; readonly table: BrowsingCatalogSlotTable } | undefined
+  > {
+    let cursor: string | undefined;
+    for (let page = 0; page < 50; page++) {
+      let res: BrowsingCatalogList;
+      try {
+        res = await this.listSlots({
+          slot: slotId,
+          limit: 200,
+          ...(cursor !== undefined ? { cursor } : {}),
+          ...(signal !== undefined ? { signal } : {}),
+        });
+      } catch (err) {
+        if (err instanceof WebError && err.status === 404) {
+          return undefined;
+        }
+        throw err;
+      }
+      const slot = res.slots.find((s) => s.slot_id === slotId);
+      if (slot === undefined) return undefined;
+      const table = slot.tables.find((t) => t.table_id === tableId);
+      if (table !== undefined) return { slot, table };
+      if (res.next_cursor === undefined) return undefined;
+      cursor = res.next_cursor;
+    }
+    return undefined;
+  }
+
+  /** `GET /web/pending` (`pending` list, optionally with `summary: true` carrying no values). */
+  listPending(
+    q: {
+      slot?: string;
+      type?: ItemType;
+      status?: ItemStatus | "all";
+      summary?: boolean;
+      limit?: number;
+      cursor?: string;
+      signal?: AbortSignal;
+    } = {},
+  ) {
+    const { signal, ...rest } = q;
+    return this.#call<BrowsingPendingListResult>(
+      "GET",
+      `/web/pending${queryOf(rest)}`,
+      signal !== undefined ? { signal } : {},
     );
   }
 }
