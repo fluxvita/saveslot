@@ -161,7 +161,12 @@ const DEL = (() => {
         result: "resegmented",
         after: {
           spans: [
-            { valid_from: "2026-11-01", valid_to: "2026-11-10", values: null },
+            {
+              valid_from: "2026-11-01",
+              valid_to: "2026-11-10",
+              valid_to_inclusive: "2026-11-09",
+              values: null,
+            },
             {
               valid_from: "2026-11-10",
               valid_to: null,
@@ -171,7 +176,11 @@ const DEL = (() => {
         },
         gaps_opened: [
           {
-            valid: { valid_from: "2026-11-01", valid_to: "2026-11-10" },
+            valid: {
+              valid_from: "2026-11-01",
+              valid_to: "2026-11-10",
+              valid_to_inclusive: "2026-11-09",
+            },
             cause: "required_field_removed",
           },
         ],
@@ -2381,8 +2390,10 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
     );
     expect(text).toContain("This row will lose its source key");
     expect(text).toContain(`budgets ${ENT} kept, its periods change`);
+    // A date table's stretch with an end, by its last day (valid_to_inclusive).
+    expect(text).toContain("  2026-11-01 to 2026-11-09 (inclusive): no value\n");
     expect(text).toContain(
-      "2026-11-01 until 2026-11-10 will have no value: a required field has no remaining source there",
+      "  2026-11-01 to 2026-11-09 (inclusive) will have no value: a required field has no remaining source there",
     );
     expect(text).toContain(`It is also frozen by ${PI("F")}`);
     expect(text).toContain("The following writes that were not in effect will take effect:");
