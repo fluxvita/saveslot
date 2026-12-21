@@ -394,7 +394,7 @@ export const TOOL_TEXTS = {
     description: TOOL_DESCRIPTIONS.slot_change,
     params: {
       document: [
-        "slot_definition's whole document, changed, IDs and `base_version` kept: renames are known by ID. A field left out is no deletion (`field_unmatched`): list it in the table's `drop_fields`, a table in `drop_tables`.",
+        "slot_definition's whole document, changed, IDs, `base_version` and `label`s kept: renames are known by ID. A field left out is no deletion (`field_unmatched`): list it in the table's `drop_fields`, a table in `drop_tables`.",
         {
           text: 'A linked table: `name`, `description`, `aliases`?, `link: {provider, target}` (`target` from channel_tables), no `time` or `fields`; `"refresh": true` in `link` takes its source\'s newer structure.',
           needs: "channel_tables",

@@ -27,6 +27,25 @@ describe("the templates are the spec's (06 §3.1)", () => {
     });
   });
 
+  it("the English edition's documents are the same but for the descriptions", () => {
+    const EN = readFileSync(new URL("../../../docs/spec/06-cli.md", import.meta.url), "utf8");
+    const part = EN.slice(EN.indexOf("### 3.1"), EN.indexOf("### 3.2"));
+    const en = [...part.matchAll(/^```json\n([\s\S]*?)^```$/gm)].map((m) =>
+      JSON.parse(m[1] as string),
+    );
+    const bare = (v: unknown): unknown =>
+      Array.isArray(v)
+        ? v.map(bare)
+        : v !== null && typeof v === "object"
+          ? Object.fromEntries(
+              Object.entries(v)
+                .filter(([k]) => k !== "description")
+                .map(([k, x]) => [k, bare(x)]),
+            )
+          : v;
+    expect(en.map(bare)).toEqual([...TEMPLATES.values()].map((t) => bare(t.document)));
+  });
+
   it("each template has its line in schema templates", () => {
     expect([...TEXTS.templates.keys()]).toEqual([...TEMPLATES.keys()]);
     const text = render(schemaTemplates(), { kind: "plain" });
@@ -374,6 +393,28 @@ describe("slot show (06 §4.3)", () => {
       "  entity key: category",
       "  category  text  「the category」",
     ]);
+  });
+
+  it("a table's and a field's display names, every language, inside, after the aliases (07 «Display names»)", () => {
+    const [runs, ...rest] = TABLES.tables;
+    const labelled = {
+      ...TABLES,
+      tables: [
+        {
+          ...runs,
+          label: { "zh-CN": "跑步记录", en: "Runs" },
+          fields: runs?.fields.map((f, i) => (i === 1 ? { ...f, label: { en: "Distance" } } : f)),
+        },
+        ...rest,
+      ],
+    } as never;
+    const lines = render(catalogTables(labelled), terminal).split("\n");
+    expect(lines[1]).toBe(
+      `health.runs (base · event, by date)  「each run」 · aliases: 「jog」, 「跑步」 · ${TEXTS.label} 「en Runs, zh-CN 跑步记录」`,
+    );
+    expect(lines[3]).toBe(
+      `  distance  quantity 「km」 6 decimal places (half_up)  「how far」 · aliases: 「km run」 · ${TEXTS.label} 「en Distance」`,
+    );
   });
 
   it("a table's keys, a field's range, values and reference, a linked table's provider facts: as MCP gives them", () => {

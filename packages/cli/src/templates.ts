@@ -24,6 +24,7 @@ export const TEMPLATES: ReadonlyMap<string, Template> = new Map<string, Template
             name: "runs",
             kind: "base",
             description: "每次跑步一行",
+            label: { "zh-CN": "跑步记录", en: "Runs" },
             time: {
               type: "event",
               field: "date",
@@ -34,6 +35,7 @@ export const TEMPLATES: ReadonlyMap<string, Template> = new Map<string, Template
                 type: "date",
                 required: true,
                 description: "跑步当天（slot 时区的自然日）",
+                label: { "zh-CN": "日期", en: "Date" },
               },
               {
                 name: "distance",
@@ -42,6 +44,7 @@ export const TEMPLATES: ReadonlyMap<string, Template> = new Map<string, Template
                 required: true,
                 min: 0,
                 description: "距离",
+                label: { "zh-CN": "距离", en: "Distance" },
               },
               {
                 name: "duration",
@@ -49,11 +52,13 @@ export const TEMPLATES: ReadonlyMap<string, Template> = new Map<string, Template
                 unit: "min",
                 min: 0,
                 description: "用时",
+                label: { "zh-CN": "用时", en: "Duration" },
               },
               {
                 name: "feeling",
                 type: "text",
                 description: "跑后感受，用户原话",
+                label: { "zh-CN": "感受", en: "Feeling" },
               },
             ],
             duplicate_keys: [["date", "distance"]],
@@ -62,6 +67,7 @@ export const TEMPLATES: ReadonlyMap<string, Template> = new Map<string, Template
             name: "weekly_mileage",
             kind: "derived",
             description: "每周跑量与记录覆盖，周一起算。某一周没有行表示那一周没有任何跑步记录",
+            label: { "zh-CN": "每周跑量", en: "Weekly mileage" },
             rule: {
               sql: "SELECT date_trunc('week', date::timestamp)::date AS week_start, sum(distance) AS total_distance, count(*) AS run_count, count(DISTINCT date) AS days_recorded, min(date) AS first_date, max(date) AS last_date FROM runs GROUP BY 1",
               time_dependency: "bucketed",
@@ -70,26 +76,32 @@ export const TEMPLATES: ReadonlyMap<string, Template> = new Map<string, Template
               {
                 name: "week_start",
                 description: "该周周一",
+                label: { "zh-CN": "周起始", en: "Week of" },
               },
               {
                 name: "total_distance",
                 description: "该周总距离（km）；只含已记录的跑步",
+                label: { "zh-CN": "总距离", en: "Total distance" },
               },
               {
                 name: "run_count",
                 description: "该周跑步次数",
+                label: { "zh-CN": "跑步次数", en: "Run count" },
               },
               {
                 name: "days_recorded",
                 description: "该周有跑步记录的天数（一周 7 天；不是每天都该跑，少于 7 不代表漏记）",
+                label: { "zh-CN": "记录天数", en: "Days recorded" },
               },
               {
                 name: "first_date",
                 description: "该周第一条记录的日期",
+                label: { "zh-CN": "首次记录", en: "First run" },
               },
               {
                 name: "last_date",
                 description: "该周最后一条记录的日期",
+                label: { "zh-CN": "末次记录", en: "Last run" },
               },
             ],
           },
@@ -110,6 +122,7 @@ export const TEMPLATES: ReadonlyMap<string, Template> = new Map<string, Template
             name: "expenses",
             kind: "base",
             description: "每笔支出一行",
+            label: { "zh-CN": "支出", en: "Expenses" },
             time: {
               type: "event",
               field: "date",
@@ -120,12 +133,14 @@ export const TEMPLATES: ReadonlyMap<string, Template> = new Map<string, Template
                 type: "date",
                 required: true,
                 description: "支出当天（slot 时区的自然日）",
+                label: { "zh-CN": "日期", en: "Date" },
               },
               {
                 name: "category",
                 type: "text",
                 required: true,
                 description: "类别，如餐饮、交通",
+                label: { "zh-CN": "类别", en: "Category" },
               },
               {
                 name: "amount",
@@ -134,11 +149,13 @@ export const TEMPLATES: ReadonlyMap<string, Template> = new Map<string, Template
                 required: true,
                 min: 0,
                 description: "金额",
+                label: { "zh-CN": "金额", en: "Amount" },
               },
               {
                 name: "note",
                 type: "text",
                 description: "备注",
+                label: { "zh-CN": "备注", en: "Note" },
               },
             ],
             duplicate_keys: [["date", "category", "amount"]],
@@ -147,6 +164,7 @@ export const TEMPLATES: ReadonlyMap<string, Template> = new Map<string, Template
             name: "monthly_total",
             kind: "derived",
             description: "每月支出合计与记录覆盖。某个月没有行表示那个月没有任何支出记录",
+            label: { "zh-CN": "月度支出", en: "Monthly spending" },
             rule: {
               sql: "SELECT date_trunc('month', date::timestamp)::date AS month, sum(amount) AS total, count(DISTINCT date) AS days_recorded, min(date) AS first_date, max(date) AS last_date FROM expenses GROUP BY 1",
               time_dependency: "bucketed",
@@ -155,22 +173,27 @@ export const TEMPLATES: ReadonlyMap<string, Template> = new Map<string, Template
               {
                 name: "month",
                 description: "该月第一天",
+                label: { "zh-CN": "月份", en: "Month" },
               },
               {
                 name: "total",
                 description: "该月支出合计（CNY）；只含已记录的支出",
+                label: { "zh-CN": "合计", en: "Total" },
               },
               {
                 name: "days_recorded",
                 description: "该月有支出记录的天数（不是每天都有支出，少于当月天数不代表漏记）",
+                label: { "zh-CN": "记录天数", en: "Days recorded" },
               },
               {
                 name: "first_date",
                 description: "该月第一条记录的日期",
+                label: { "zh-CN": "首笔日期", en: "First expense" },
               },
               {
                 name: "last_date",
                 description: "该月最后一条记录的日期",
+                label: { "zh-CN": "末笔日期", en: "Last expense" },
               },
             ],
           },
@@ -191,6 +214,7 @@ export const TEMPLATES: ReadonlyMap<string, Template> = new Map<string, Template
             name: "budgets",
             kind: "base",
             description: "各类别的月度预算",
+            label: { "zh-CN": "预算", en: "Budgets" },
             time: {
               type: "state",
               granularity: "date",
@@ -202,6 +226,7 @@ export const TEMPLATES: ReadonlyMap<string, Template> = new Map<string, Template
                 type: "text",
                 required: true,
                 description: "预算类别",
+                label: { "zh-CN": "类别", en: "Category" },
               },
               {
                 name: "amount",
@@ -210,6 +235,7 @@ export const TEMPLATES: ReadonlyMap<string, Template> = new Map<string, Template
                 required: true,
                 min: 0,
                 description: "月度预算金额",
+                label: { "zh-CN": "预算金额", en: "Budget" },
               },
             ],
           },
