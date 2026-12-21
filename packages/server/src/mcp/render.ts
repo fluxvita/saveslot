@@ -866,16 +866,11 @@ function labelOf(v: unknown): Line {
 }
 
 /**
- * ` · aliases: …` for a table or field that has aliases: stored text of the schema's author, all of
- * an object's inside one boundary, as its display names (05 §6 `slot_describe`).
+ * ` · aliases: …` of a table or field (05 §6 `slot_list`, `slot_describe`): stored text of the
+ * schema's author, each alias inside a boundary of its own, since an alias may hold a comma and
+ * aliases are matched against what the user says.
  */
 function aliasesOf(v: unknown): Line {
-  const aliases = arr(v);
-  return aliases.length > 0 ? t` · aliases: ${untrusted(aliases.map(String).join(", "))}` : [];
-}
-
-/** ` · aliases: …` of a table in slot_list (05 §6): each alias inside a boundary of its own. */
-function aliasesListed(v: unknown): Line {
   const aliases = arr(v);
   return aliases.length > 0
     ? t` · aliases: ${join(
@@ -1147,10 +1142,11 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | JsonResult {
       out.push(
         t`Table ${tableOf(tb["table"])} (${tableKind(tb)})${profileOf(tb)}${linkFactsOf(tb)} · ${stored(String(tb["description"] ?? ""))}${aliasesOf(tb["aliases"])}${labelOf(tb["label"])}`,
       );
-      // Only a base table has records of its own to lose (07 «Who confirms dropping a table»).
+      // Only a base table has records of its own to lose (07 «Who confirms dropping a table»), and
+      // only a credential that may drop tables is told (05 §6); when who is not given, it is said.
       const rows = obj(tb["profile"])["rows"];
       const base = tb["kind"] !== "derived" && tb["kind"] !== "linked";
-      if (base && typeof rows === "number" && rows > 0) {
+      if (who?.schema !== false && base && typeof rows === "number" && rows > 0) {
         out.push(
           t`  dropping it takes its ${count(rows)} ${rows === 1 ? t`row` : t`rows`} ${DROP_CONSEQUENCE}`,
         );
@@ -1215,7 +1211,7 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | JsonResult {
             ? t`linked · read-only`
             : t`base`;
       out.push(
-        t`  ${tableOf(tb["table"])} (${kind}) ${stored(String(tb["description"] ?? ""))}${aliasesListed(tb["aliases"])}`,
+        t`  ${tableOf(tb["table"])} (${kind}) ${stored(String(tb["description"] ?? ""))}${aliasesOf(tb["aliases"])}`,
       );
     }
   }
