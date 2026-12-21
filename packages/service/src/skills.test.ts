@@ -7,8 +7,9 @@ import {
   SLOT_DOCUMENT_GUIDE,
   SLOT_DOCUMENT_ID,
 } from "@fluxvita/saveslot-contract";
+import { compileNewSlot, loadRsql } from "@fluxvita/saveslot-kernel";
 import { officialCatalog, skillFiles } from "@fluxvita/saveslot-skills";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { readSkillsWith, releasedSkill, skills } from "./skills.ts";
 
 const ids = officialCatalog().skills.map((s) => s.id);
@@ -148,5 +149,174 @@ describe("skills: its task, and a package the check refuses", () => {
     });
     // A surface writes it as saveslot's own (05 §6 `skill_read`).
     expect(releasedSkill(SLOT_DOCUMENT_ID)?.files.get("SKILL.md")).toBe(SLOT_DOCUMENT_GUIDE);
+  });
+
+  it("the built-in guide is at most 5,000 bytes (05 §9.1): what is added later fits or replaces something", () => {
+    expect(new TextEncoder().encode(SLOT_DOCUMENT_GUIDE).length).toBeLessThanOrEqual(5_000);
+  });
+});
+
+describe("every key the built-in guide names compiles (05 §9.1)", () => {
+  beforeAll(() => loadRsql());
+
+  /** A document using each key and value the guide names; fictional names. */
+  const DOC = {
+    slot: "diet",
+    base_version: null,
+    timezone: "Asia/Shanghai",
+    description: "What the user eats and weighs.",
+    tables: [
+      {
+        name: "meals",
+        kind: "base",
+        description: "Meals eaten",
+        aliases: ["food log"],
+        time: { type: "event", field: "date" },
+        external_key: ["origin", "external_id"],
+        duplicate_keys: [["date", "food"]],
+        together: [["start", "end"]],
+        fields: [
+          { name: "date", type: "date", description: "the day", required: true },
+          { name: "origin", type: "enum", values: ["app", "watch"], description: "the source" },
+          { name: "external_id", type: "text", description: "its ID there" },
+          { name: "food", type: "text", description: "what was eaten" },
+          { name: "start", type: "zoned_datetime", description: "began" },
+          { name: "end", type: "zoned_datetime", description: "ended" },
+          { name: "count", type: "integer", min: 0, max: 100, description: "servings" },
+          { name: "ok", type: "boolean", description: "as planned" },
+          {
+            name: "energy",
+            type: "quantity",
+            unit: "kcal",
+            min: 0,
+            scale: 1,
+            rounding: "half_up",
+            description: "energy",
+          },
+          {
+            name: "share",
+            type: "decimal",
+            max: 1,
+            scale: 2,
+            rounding: "half_even",
+            description: "the part eaten",
+          },
+          { name: "rate", type: "quantity", unit: "/min", description: "heart rate" },
+          {
+            name: "plan",
+            type: "ref",
+            ref: { table: "plans", target: "row" },
+            description: "plan",
+          },
+          {
+            name: "mood",
+            type: "ref",
+            ref: { table: "moods", target: "entity" },
+            description: "mood",
+          },
+        ],
+      },
+      {
+        name: "moods",
+        kind: "base",
+        description: "How the user feels",
+        time: { type: "state", granularity: "instant" },
+        entity_key: ["who"],
+        fields: [{ name: "who", type: "text", description: "whose", required: true }],
+      },
+      {
+        name: "weights",
+        kind: "base",
+        description: "Weight by day",
+        time: { type: "state", granularity: "date" },
+        fields: [{ name: "kg", type: "quantity", unit: "kg", description: "weight" }],
+      },
+      {
+        name: "plans",
+        kind: "base",
+        description: "Meal plans",
+        time: { type: "none" },
+        fields: [{ name: "title", type: "text", description: "the plan" }],
+      },
+      {
+        name: "sleep",
+        kind: "linked",
+        description: "Nights from a channel",
+        link: { provider: "channels", target: "sleep-v1" },
+      },
+      {
+        name: "daily",
+        kind: "derived",
+        description: "Meals a day",
+        rule: {
+          sql: "SELECT date AS day, count(*) AS meals FROM meals GROUP BY date",
+          time_dependency: "bucketed",
+        },
+        fields: [
+          { name: "day", description: "the day" },
+          { name: "meals", description: "how many" },
+        ],
+      },
+      {
+        name: "total",
+        kind: "derived",
+        description: "Meals in all",
+        rule: {
+          sql: "SELECT food AS food, count(*) AS meals FROM meals GROUP BY food",
+          time_dependency: "none",
+        },
+        fields: [
+          { name: "food", description: "what was eaten" },
+          { name: "meals", description: "how many" },
+        ],
+      },
+    ],
+  };
+
+  /** Every key and every string value in the document. */
+  function words(x: unknown, out = new Set<string>()): Set<string> {
+    if (typeof x === "string") out.add(x);
+    else if (Array.isArray(x)) for (const v of x) words(v, out);
+    else if (typeof x === "object" && x !== null)
+      for (const [k, v] of Object.entries(x)) words(v, out.add(k));
+    return out;
+  }
+
+  it("a document with each of them compiles as a new slot", () => {
+    const result = compileNewSlot({
+      document: DOC,
+      slotId: `sl_${"4".repeat(16)}`,
+      nextTableNumber: 1,
+      nextRuleNumber: 1,
+      existingSlotNames: [],
+      linked: new Map([
+        [
+          "tables/4",
+          {
+            fields: [{ name: "start_at", type: "zoned_datetime", description: "when it began" }],
+            time: { type: "event", field: "start_at" },
+            structure_version: "1",
+          },
+        ],
+      ]),
+    } as never);
+    expect(result.ok ? [] : result.error).toEqual([]);
+  });
+
+  it("each word in the guide's code spans is a key or a value of that document", () => {
+    // A key the guide teaches is in the document above, which compiles: the guide cannot teach a
+    // key that is refused. Add a new one to the document when the guide names it.
+    const known = words(DOC);
+    for (const t of FIELD_TYPES) known.add(t);
+    // Not keys: JSON literals, the `_` names may hold, SQL's `AS`, and the tools' `document`
+    // parameter the document above is passed in.
+    for (const word of ["null", "true", "_", "AS", "document"]) known.add(word);
+    const spans = [...SLOT_DOCUMENT_GUIDE.matchAll(/`([^`]+)`/g)].map((m) => m[1] as string);
+    const named = new Set(spans.flatMap((x) => x.match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? []));
+    expect([...named].filter((w) => !known.has(w))).toEqual([]);
+    for (const key of ["external_key", "granularity", "instant", "min", "max", "scale"])
+      expect(named, key).toContain(key);
+    for (const key of ["rounding", "duplicate_keys", "together", "link"])
+      expect(named, key).toContain(key);
   });
 });
