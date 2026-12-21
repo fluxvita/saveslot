@@ -80,7 +80,7 @@ export async function executeSlotDeletion(
     readonly ifDueBy?: string;
   },
 ): Promise<SlotExecutionOutcome | undefined> {
-  throw new WriteError("not_in_this_version", "expireDeletions is not in this version", {
+  throw new WriteError("not_in_this_version", "executeSlotDeletion is not in this version", {
     reason: "operation",
     operation: "expireDeletions",
   });
