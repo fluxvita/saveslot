@@ -18,16 +18,20 @@ import {
   createOpsContext,
   createTenant,
   executeSlotDeletion,
+  flushReads,
+  loadRsql,
   overdueDeletions,
   planOf,
   previewDeletion,
   previewSlotDeletion,
+  query,
   RESIDUE_PURGED_KERNEL_TABLES,
   readEvents,
   reconcileLog,
   runDueDeletions,
   type SlotDeletionBinding,
   schemaDraft,
+  sql,
   type TenantStore,
   write,
 } from "@fluxvita/saveslot-kernel";
@@ -71,18 +75,18 @@ let dir: string;
 let anchor: AnchorStore;
 let minute = 0;
 const now = () => `2026-12-01T09:${String(++minute % 60).padStart(2, "0")}:00.000Z`;
-const ctx = () =>
-  createOpsContext({
-    tenant: TENANT,
-    actor: USER,
-    trigger: null,
-    task: "tidy",
-    visibility: { kind: "all" },
-    idempotency_window: 600_000,
-    idempotency_key_window: 86_400_000,
-    now: now(),
-    confirmation: null,
-  });
+const ctxFields = () => ({
+  tenant: TENANT,
+  actor: USER,
+  trigger: null,
+  task: "tidy",
+  visibility: { kind: "all" } as const,
+  idempotency_window: 600_000,
+  idempotency_key_window: 86_400_000,
+  now: now(),
+  confirmation: null,
+});
+const ctx = () => createOpsContext(ctxFields());
 const at = (iso: string, ms: number) => new Date(Date.parse(iso) + ms).toISOString();
 
 // A whole slot's register entry is accepted by the anchor stores in tests only
@@ -90,6 +94,7 @@ const at = (iso: string, ms: number) => new Date(Date.parse(iso) + ms).toISOStri
 let accepting = false;
 beforeAll(async () => {
   accepting = slotDeletionEntriesForTests(true);
+  await loadRsql();
   s = await openReusable("saveslot-slot-deletion-execute-");
   scratch = await openReusable("saveslot-slot-deletion-execute-scratch-");
 }, T);
@@ -426,6 +431,64 @@ describe('due execution (03-deletion «Deleting a whole slot», "Due execution")
       expect(await rows("SELECT read_id, table_id, target FROM read_log_rows")).toEqual([
         { read_id: "rd_b", table_id: theirs, target: kRow },
       ]);
+    },
+    T,
+  );
+
+  it(
+    "read records the operations leave: a read of the slot only goes; a sql read of both, the other's table empty, keeps its record and the other slot's last read",
+    async () => {
+      const diary = await slotId("diary");
+      const ledger = await slotId("ledger");
+      await note("rain", "it rained");
+      // ledger.spend has no row: the sql read records rows of diary's table only. It is the last
+      // read of ledger's `sv`, a read of ledger alone before it.
+      await query(s.store, ctx(), { table: "ledger.spend" });
+      await query(s.store, ctx(), { table: "diary.notes" });
+      await sql(s.store, ctx(), {
+        sql: "SELECT what FROM diary.notes UNION ALL SELECT amount FROM ledger.spend",
+      });
+      await flushReads(
+        s.store,
+        createOpsContext({ ...ctxFields(), actor: "system", task: null, trigger: "flushReads" }),
+      );
+      const reads = await rows<{ read_id: string; operation: string; slot_id: string | null }>(
+        "SELECT read_id, operation, slot_id FROM read_log ORDER BY n",
+      );
+      expect(reads.map((x) => [x.operation, x.slot_id])).toEqual([
+        ["query", ledger],
+        ["query", diary],
+        ["sql", null],
+      ]);
+      const [theirs, mine, both] = reads.map((x) => x.read_id);
+      expect(
+        await rows("SELECT target, kind, read_id FROM last_read WHERE kind = 'sv' ORDER BY target"),
+      ).toEqual(
+        [
+          { target: diary, kind: "sv", read_id: both },
+          { target: ledger, kind: "sv", read_id: both },
+        ].sort((a, b) => (a.target < b.target ? -1 : 1)),
+      );
+      expect(
+        await rows("SELECT DISTINCT read_id FROM read_log_rows WHERE read_id = $1", [both]),
+      ).toEqual([{ read_id: both }]);
+      const dropped = await tablesOf(diary);
+      const r = await deleteWhole(diary);
+      await run(r.deletion.expires_at);
+      // Only the read of diary alone goes; the sql read stays, with nothing of diary.
+      expect(await rows("SELECT read_id FROM read_log ORDER BY n")).toEqual([
+        { read_id: theirs },
+        { read_id: both },
+      ]);
+      expect(mine).toBeDefined();
+      expect(await rows("SELECT 1 FROM read_log_rows WHERE table_id = ANY($1)", [dropped])).toEqual(
+        [],
+      );
+      // The other slot's read history as it was: its `sv` last read, whichever read gave it.
+      expect(
+        await rows("SELECT target, kind, read_id FROM last_read ORDER BY kind, target"),
+      ).toEqual([{ target: ledger, kind: "sv", read_id: both }]);
+      await replaysTheSame();
     },
     T,
   );

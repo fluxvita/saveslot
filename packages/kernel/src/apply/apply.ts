@@ -2826,21 +2826,22 @@ export async function applyEvents(
 }
 
 /**
- * The read records of a wholly deleted slot (09 «Deleting a whole slot»; 03-data-model «Read record»): a read of
- * this slot only goes whole, with its rows, the last-read entries it gave and its possibly-affected
- * mark; a read of other slots too keeps all but this slot's rows. Last-read entries naming the
- * slot, its rows or entities, or its items go as well. Run first: the slot's rows and items are
- * known from the materialized state still.
+ * The read records of a wholly deleted slot (09 «Deleting a whole slot»; 03-data-model «Read record»,
+ * "When a whole slot is deleted, only what belongs to it goes"): a read of this slot only goes
+ * whole, with its rows and its possibly-affected mark; a read of other slots too keeps all but this
+ * slot's rows. Last-read entries go by what they name, the slot (`sv`), its rows or entities, or its
+ * items, never by the read that gave them: the latest read of another slot's `sv` may be a read of
+ * both. Run first: the slot's rows and items are known from the materialized state still.
+ *
+ * Which slots a read read is its record's `slot_id`, not its rows: every read confined to one slot
+ * records it (one with a `table_id` records that table's slot too), and one that is not, a `sql`
+ * statement over several slots, a `catalog` or `pending` of several, records none. Its rows cannot
+ * tell: a read of another slot whose rows there are none (an empty table, no row matched) has rows
+ * of this slot alone.
  */
 async function purgeReads(tx: Tx, slot: string, tables: readonly string[]): Promise<void> {
   const only = (
-    await tx.query<{ read_id: string }>(
-      `SELECT r.read_id FROM read_log r WHERE r.slot_id = $1
-         OR (EXISTS (SELECT 1 FROM read_log_rows x WHERE x.read_id = r.read_id)
-           AND NOT EXISTS (SELECT 1 FROM read_log_rows x
-             WHERE x.read_id = r.read_id AND NOT (x.table_id = ANY($2))))`,
-      [slot, [...tables]] as never,
-    )
+    await tx.query<{ read_id: string }>("SELECT read_id FROM read_log WHERE slot_id = $1", [slot])
   ).rows.map((x) => x.read_id);
   const t = [...tables];
   const steps: readonly [string, readonly unknown[]][] = [
@@ -2849,11 +2850,10 @@ async function purgeReads(tx: Tx, slot: string, tables: readonly string[]): Prom
       [only],
     ],
     [
-      `DELETE FROM last_read WHERE read_id = ANY($3)
-         OR (kind = 'sv' AND target = $1)
+      `DELETE FROM last_read WHERE (kind = 'sv' AND target = $1)
          OR (kind = 'ver' AND target IN (SELECT row_id FROM row_origins WHERE table_id = ANY($2)))
          OR (kind = 'item' AND target IN (SELECT id FROM pending_items WHERE slot_id = $1))`,
-      [slot, t, only],
+      [slot, t],
     ],
     ["DELETE FROM read_log_rows WHERE read_id = ANY($1) OR table_id = ANY($2)", [only, t]],
     ["DELETE FROM read_log WHERE read_id = ANY($1)", [only]],
