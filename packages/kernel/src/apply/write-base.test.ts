@@ -59,6 +59,7 @@ const cell = (
   valid_from: d(from),
   valid_to: to === null ? null : d(to),
   src: src === null ? null : { event: src[0], target: "f2", k: src[1] },
+  revoked: false,
   no_value: false,
   rec_from: rec,
 });
