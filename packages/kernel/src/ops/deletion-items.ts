@@ -596,7 +596,10 @@ const notCancelled = (message: string, detail: Record<string, unknown> = {}) =>
  *   `entries_restored` and no `restored_candidates`: its contents read the cancelled deletion's
  *   blocks no more;
  * - an item restored whose contents a deletion cancelled (this one or one before) gave last is
- *   given again the same way.
+ *   given again the same way;
+ * - any other item open after (open now, or restored) whose contents worked out on the state after
+ *   differ from those it was last given is given again the same way: they were worked out on a
+ *   state with another deletion of the row pending that is cancelled now, or before it.
  *
  * A cancellation opens no item: a member whose kind after differs from its original item's, with no
  * successor of that kind, is refused (`cancellation_opens_item`).
@@ -728,6 +731,14 @@ export function cancellationItemEventsOf(input: {
       refreshed.set(id, { item: id, cause: "entries_restored", left: [], back: [] });
     }
   }
+  // Every other item open after: given again only where its contents on the state after differ
+  // from those it was last given (09 §5.8: the groups are given whole each time).
+  const unlessSame = new Set<string>();
+  for (const id of open.keys()) {
+    if (gone.has(id) || refreshed.has(id)) continue;
+    refreshed.set(id, { item: id, cause: "entries_restored", left: [], back: [] });
+    unlessSame.add(id);
+  }
   const refreshEvents: NewEvent[] = [];
   for (const r of [...refreshed.values()].sort((a, b) => (a.item < b.item ? -1 : 1))) {
     const x = input.items.get(r.item);
@@ -787,6 +798,15 @@ export function cancellationItemEventsOf(input: {
       [...x.dropped].filter((k) => !restored.includes(k)).concat(dropped),
     );
     const cause = dropped.length > 0 ? "entries_deleted" : "entries_restored";
+    const contents = contentBlocks(itemContents(after, { ...t, refs, dropped: stillDropped }, at));
+    if (
+      unlessSame.has(r.item) &&
+      dropped.length === 0 &&
+      restored.length === 0 &&
+      Object.keys(regiven).length === 0 &&
+      canonicalJson(contents) === canonicalJson(contentsGiven(r.item, input.events))
+    )
+      continue;
     refreshEvents.push({
       type: "item.refreshed",
       slot: input.slot as never,
@@ -797,7 +817,7 @@ export function cancellationItemEventsOf(input: {
           ...(dropped.length > 0 ? { dropped_candidates: dropped } : {}),
           ...(restored.length > 0 ? { restored_candidates: restored } : {}),
         },
-        ...contentBlocks(itemContents(after, { ...t, refs, dropped: stillDropped }, at)),
+        ...contents,
         ...regiven,
       } as never,
     });
@@ -811,3 +831,22 @@ export function cancellationItemEventsOf(input: {
 
 /** A JSON value's canonical text, for comparing blocks. */
 const canonicalJson = (v: unknown): string => canonicalize(v as JsonValue);
+
+/** The content blocks `contentBlocks` gives, by path. */
+const CONTENT_PATH = /^(scope_valid|(current|previous|proposed|impact)\/\d+)$/;
+
+/**
+ * The contents item `id` was last given: the content blocks of the latest of its events that give
+ * them (`GIVES_GROUPS`), each given whole every time (09-event-format «item.refreshed»).
+ */
+function contentsGiven(id: string, events: readonly StoredEvent[]): Record<string, unknown> {
+  let last: StoredEvent | undefined;
+  for (const e of events) {
+    if (!GIVES_GROUPS.has(e.header.type)) continue;
+    if ((e.blocks["target"] as { item?: string } | undefined)?.item !== id) continue;
+    if (last === undefined || e.header.seq > last.header.seq) last = e;
+  }
+  return Object.fromEntries(
+    Object.entries(last?.blocks ?? {}).filter(([p]) => CONTENT_PATH.test(p)),
+  );
+}
