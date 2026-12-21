@@ -857,4 +857,30 @@ describe("a slot by its ID (04-contract «slot»)", () => {
       param: "slot",
     });
   });
+
+  it("a slot whose name has an ID's shape (named before the rule): that string is looked up as an ID, never as the name", async () => {
+    const idShaped = `sl_${"0".repeat(16)}`;
+    expect(idShaped).not.toBe(SLOT);
+    await s.store.write((tx) =>
+      tx.query("UPDATE slots SET name = $1 WHERE id = $2", [idShaped, SLOT]),
+    );
+    for (const level of ["list", "schema"])
+      expect(await refused({ level, slot: idShaped })).toEqual({
+        code: "not_found",
+        reason: "slot",
+        param: "slot",
+      });
+    // By its ID it is there, under that name; in a table's name the slot is that name.
+    expect((await c({ level: "schema", slot: SLOT }))["slot"]).toBe(idShaped);
+    expect(await c({ level: "table", tables: [`${idShaped}.expenses`] })).toMatchObject({
+      tables: [{ table: "expenses", slot: idShaped }],
+    });
+  });
+
+  it("a table's name takes the slot's name only, not its ID (05-surfaces «Endpoints»)", async () => {
+    expect(await refused({ level: "table", tables: [`${SLOT}.expenses`] })).toMatchObject({
+      code: "unknown_table",
+      param: "tables/0",
+    });
+  });
 });
