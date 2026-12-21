@@ -63,6 +63,8 @@ export const DOMAIN_ERROR_REASONS = {
     // `delete` of a whole slot with a migration in progress in it (04-contract «delete»).
     "migration_in_progress",
     "duplicate_name",
+    // A user session asking for a frozen slot's name (03-deletion «Deleting a whole slot»).
+    "name_pending_deletion",
     "tenant_not_empty",
     "insert_with_external_key",
     "no_external_key",

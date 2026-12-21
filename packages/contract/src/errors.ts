@@ -185,7 +185,10 @@ export interface ErrorDetails {
   // item_closed
   resolution?: ItemResolution;
   superseded?: ItemBase["superseded"];
-  /** `expired`, not yet executed. */
+  /**
+   * `item_closed` (`expired`), not yet executed; `invalid_argument` (`name_pending_deletion`): when
+   * the grace period of the deletion holding the name ends.
+   */
   expires_at?: Instant;
 
   // preview_outdated
@@ -206,8 +209,11 @@ export interface ErrorDetails {
    * slot (creating a slot). */
   required_scope?: Scope | "user_session" | "all_slots";
 
-  // handle_expired
-  /** An executed `dc_`: the deletion ID. */
+  // handle_expired; invalid_argument (name_pending_deletion)
+  /**
+   * An executed `dc_`: the deletion ID. `name_pending_deletion`: the whole-slot deletion holding
+   * the name, which `slots.cancel_deletion` takes.
+   */
   deletion?: ItemId;
 
   // not_in_this_version

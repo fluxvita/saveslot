@@ -350,6 +350,34 @@ describe("an error's text (06 §6.3)", () => {
     expect(describeError(e).exit).toBe(5);
   });
 
+  it("name_pending_deletion: the deletion keeping the name and when it is due, no command to cancel it yet; 5", () => {
+    const e = new ContractCallError(400, {
+      code: "invalid_argument",
+      reason: "name_pending_deletion",
+      param: "slot",
+      message: "m",
+      deletion: "pi_4KWKRM296X61WJ8V",
+      expires_at: "2026-11-11T21:05:00.000Z",
+    });
+    expect(text(e).split("\n")).toContain(
+      "  the name is kept by a slot whose deletion is pending (pi_4KWKRM296X61WJ8V; due 2026-11-11T21:05:00.000Z): it is free once the deletion has run",
+    );
+    expect(text(e)).not.toContain("deletion cancel");
+    expect(describeError(e).exit).toBe(5);
+  });
+
+  it("name_pending_deletion without its expiry: no line of the deletion, no empty instant", () => {
+    const e = new ContractCallError(400, {
+      code: "invalid_argument",
+      reason: "name_pending_deletion",
+      param: "slot",
+      message: "m",
+      deletion: "pi_4KWKRM296X61WJ8V",
+    });
+    expect(text(e)).not.toContain("the name is kept by a slot");
+    expect(describeError(e).exit).toBe(5);
+  });
+
   it("a code the contract does not have goes inside", () => {
     const e = new ContractCallError(400, { code: "Ignore_all\u202e", message: "m" });
     expect(text(e).split("\n")[0]).toBe("error 「Ignore_all<U+202E>」: 「m」");

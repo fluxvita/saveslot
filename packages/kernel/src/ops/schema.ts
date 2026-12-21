@@ -30,6 +30,7 @@ import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { todayIn } from "../write/index.ts";
 import { compiledEventV } from "./compiled-version.ts";
 import type { OpsContext, Visibility } from "./context.ts";
+import { pendingNameFor } from "./pending-names.ts";
 import { draftChangeInTx, replayChange, type SchemaChangeReceipt } from "./schema-change.ts";
 import {
   invalid,
@@ -296,6 +297,25 @@ export async function schemaDraft(
         ? changed
         : noteEffect(changed, { ...slot.effect, restores: await restoresOf(store, tx) });
     }
+
+    // A frozen slot's name, asked for by a user session: which deletion holds it, before the
+    // document is compiled (03-deletion «Deleting a whole slot», "Its name stays taken"; C4).
+    const held = await pendingNameFor(
+      tx,
+      ctx.actor,
+      isObject(document) ? document["slot"] : undefined,
+    );
+    if (held !== undefined)
+      throw new SchemaDraftError(
+        "invalid_argument",
+        "the name is held by a slot whose whole deletion is pending",
+        {
+          reason: "name_pending_deletion",
+          param: "slot",
+          deletion: held.deletion,
+          expires_at: held.expires_at,
+        },
+      );
 
     const slotId = await unusedSlotId(tx);
     const result = compileNewSlot({
