@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  activity,
   createOpsContext,
   issueConnection,
   type LinkedProvider,
@@ -159,6 +160,8 @@ const call = (
     clock?: () => number;
     /** The call's instant; NOW by default. */
     now?: string;
+    /** The web viewer's session: the user principal, its reads left unrecorded. */
+    web?: true;
   } = {},
 ): ArtifactCall => {
   const connection = o.as === "connection";
@@ -185,8 +188,24 @@ const call = (
     cursors: keys,
     params,
     ...(o.clock !== undefined ? { clock: o.clock } : {}),
+    ...(o.web === true ? { web: true as const } : {}),
   };
 };
+
+/** How many reads with `id` as their origin have been kept, buffered or written. */
+const keptFor = (id: string) =>
+  t.store.read(async (tx) => {
+    const { readBufferOf } = await import("@fluxvita/saveslot-kernel");
+    const buffered = readBufferOf(t.store)
+      .entries()
+      .map((e) => e.origin);
+    const written = (
+      await tx.query<{ origin: unknown }>("SELECT origin FROM read_log WHERE origin IS NOT NULL")
+    ).rows.map((r) => r.origin);
+    return [...written, ...buffered].filter(
+      (o) => typeof o === "object" && o !== null && (o as { artifact?: unknown }).artifact === id,
+    ).length;
+  });
 
 const refusal = async (p: Promise<unknown>) => {
   try {
@@ -538,6 +557,7 @@ type Evaluation = {
   params: Record<string, unknown>;
   etag: string;
   queries: Record<string, Loose>;
+  tables?: string[];
   blocks_meta?: Record<string, Loose>;
 };
 
@@ -563,6 +583,52 @@ describe("artifact.evaluate", () => {
         call({ artifact: A, params: { period: { preset: "today" } } }),
       )) as Evaluation;
       expect(today.queries["total"].rows).toEqual([[null]]);
+    },
+    T,
+  );
+
+  it(
+    "tables: the tables its queries read, by the IDs an activity entry names, each once; a failed query adds none",
+    async () => {
+      // The ID of money's spend, as an activity entry of a write to it names it.
+      const feed = (await activity(t.store, localUserContext(t, { now: NOW }), {
+        limit: 200,
+      })) as unknown as {
+        entries: { slot_id: string | null; tables: { table_id: string; name?: string }[] }[];
+      };
+      const spend = feed.entries
+        .filter((e) => e.slot_id === money)
+        .flatMap((e) => e.tables)
+        .find((x) => x.name === "spend")?.table_id;
+      expect(typeof spend).toBe("string");
+      // Both queries read spend: it once. A connection is given them too.
+      for (const as of ["user", "connection"] as const) {
+        const e = (await artifactEvaluate(call({ artifact: A }, { as }))) as Evaluation;
+        expect(e.tables).toEqual([spend]);
+      }
+      // A query refused at its analysis read nothing: the one that ran gives the table.
+      const id = `ar_${"G".repeat(16)}`;
+      await put(id, money, {
+        ...SPEND,
+        queries: { ...SPEND.queries, daily: { sql: "SELECT day FROM nowhere" } },
+      });
+      const half = (await artifactEvaluate(call({ artifact: id }))) as Evaluation;
+      expect(half.queries["daily"].status).toBe("failed");
+      expect(half.tables).toEqual([spend]);
+    },
+    T,
+  );
+
+  it(
+    "the web viewer's session leaves no read record, its evaluation and its health check; the user session's does",
+    async () => {
+      const before = await keptFor(B);
+      await artifactEvaluate(call({ artifact: B }, { web: true }));
+      await artifactHealth(call({ artifact: B }, { web: true }));
+      expect(await keptFor(B)).toBe(before);
+      await artifactEvaluate(call({ artifact: B }));
+      // Its two queries, each one read.
+      expect(await keptFor(B)).toBe(before + 2);
     },
     T,
   );

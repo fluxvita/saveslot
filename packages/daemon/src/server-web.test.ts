@@ -520,6 +520,63 @@ describe("the web viewer's routes, server mode", () => {
   );
 
   it(
+    "activity through /web (02-sessions «Refreshing with the data»): a long poll on the cookie, answered by the user session's write; the tables mode too",
+    async () => {
+      const w = await signedIn();
+      const v1 = (method: string, path: string, body?: unknown) =>
+        send(s, {
+          method,
+          path,
+          headers: { authorization: `Bearer ${session}`, "content-type": "application/json" },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        });
+      const web = (path: string) => send(s, { path, headers: { cookie: w.cookie } });
+      const drafted = await v1("POST", "/v1/drafts", {
+        document: {
+          slot: "grove",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            {
+              name: "nuts",
+              kind: "base",
+              description: "one row per harvest",
+              time: { type: "none" },
+              fields: [{ name: "kind", type: "text", description: "the nut" }],
+            },
+          ],
+        },
+      });
+      expect(drafted.status).toBe(200);
+      const end = json(await web("/web/activity?after=end"));
+      expect(end).toMatchObject({ mode: "feed", entries: [] });
+      // A GET: no Origin and no CSRF token asked for. From a position, not `end`: a write before its
+      // first read is read by that read, so it is answered either way, with no pause to guess.
+      const waiting = web(
+        `/web/activity?after=${end.next_position.seq}:${end.next_position.restore_count}&wait_ms=20000`,
+      );
+      const wrote = await v1("POST", "/v1/writes", {
+        sv: 1,
+        ops: [{ intent: "insert", table: "nuts", set: { kind: "walnut" } }],
+      });
+      expect(wrote.status).toBe(200);
+      const answered = await waiting;
+      expect(answered.status).toBe(200);
+      const entry = json(answered).entries[0];
+      expect(entry).toMatchObject({ kind: "write", slot: "grove", event_type: "write.head" });
+      expect(entry.tables.map((t: { name: string }) => t.name)).toEqual(["nuts"]);
+      const tables = await web(
+        `/web/slots/grove/activity/tables?after=${end.next_position.seq}:${end.next_position.restore_count}`,
+      );
+      expect([tables.status, json(tables).mode]).toEqual([200, "tables"]);
+      expect(json(tables).tables.map((t: { table_id: string }) => t.table_id)).toEqual(
+        entry.tables.map((t: { table_id: string }) => t.table_id),
+      );
+    },
+    T,
+  );
+
+  it(
     "an Artifact operation through /web: listed, its display part changed, its query part refused as queries_need_agent",
     async () => {
       const w = await signedIn();

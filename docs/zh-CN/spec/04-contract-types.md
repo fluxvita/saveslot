@@ -3183,6 +3183,7 @@ interface ArtifactEvaluation {
   sv: Sv;                                         // 引用 slot 的 schema 版本
   etag: string;                                   // 12-artifacts/03-evaluation §7
   queries: Record<QueryName, QueryOutcome>;
+  tables?: TableId[];                             // 这次求值执行成功的各条查询读到的表：分析时绑定的表 ID，外部只读表也算，去重（12-artifacts/03-evaluation §5）
   /** insight 区块的撰写时刻；stale 只给所有者本人的用户会话（12-artifacts/03-evaluation §5）。 */
   blocks_meta?: Record<string, { written_at: Instant; stale?: true }>;
 }

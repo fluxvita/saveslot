@@ -19,7 +19,7 @@ import type {
   ResolvedParam,
 } from "@fluxvita/saveslot-artifact";
 import { queryArgs } from "@fluxvita/saveslot-artifact";
-import type { ArtifactColumn, QueryOutcome } from "@fluxvita/saveslot-contract";
+import type { ArtifactColumn, ArtifactEvaluation, QueryOutcome } from "@fluxvita/saveslot-contract";
 import {
   type LinkedProviders,
   type OpsContext,
@@ -48,6 +48,9 @@ export interface QueryFailure {
   readonly line?: number;
 }
 
+/** A table's ID, as the evaluation result gives it. */
+type TableId = NonNullable<ArtifactEvaluation["tables"]>[number];
+
 export interface Evaluated {
   /** By query name, in the order of `queries`. */
   readonly queries: Record<string, QueryOutcome>;
@@ -56,6 +59,11 @@ export interface Evaluated {
   readonly failures: ReadonlyMap<string, QueryFailure>;
   /** The queries not reached in the budget, in order. */
   readonly skipped: readonly string[];
+  /**
+   * The tables the queries that ran read, as their analysis bound them, each once, in the order
+   * first read (12-artifacts/03-evaluation «Results» `tables`).
+   */
+  readonly tables: readonly TableId[];
 }
 
 export interface EvaluationInput {
@@ -126,6 +134,7 @@ export async function evaluateQueries(o: EvaluationInput): Promise<Evaluated> {
   const results = new Map<string, QueryResultShape>();
   const failures = new Map<string, QueryFailure>();
   const skipped: string[] = [];
+  const tables = new Set<TableId>();
   for (const [name, q] of Object.entries(o.spec.queries) as [string, QueryDecl][]) {
     const left = deadline - clock();
     if (left <= 0 || skipped.length > 0) {
@@ -147,6 +156,9 @@ export async function evaluateQueries(o: EvaluationInput): Promise<Evaluated> {
           ...(o.linked !== undefined ? { linked: o.linked } : {}),
           ...(o.onDatabaseError !== undefined ? { onDatabaseError: o.onDatabaseError } : {}),
           ...(o.deferReads !== undefined ? { deferKeep: o.deferReads } : {}),
+          onTables: (read) => {
+            for (const t of read) tables.add(t);
+          },
         },
       );
       const columns = columnsOf(r);
@@ -183,7 +195,7 @@ export async function evaluateQueries(o: EvaluationInput): Promise<Evaluated> {
       };
     }
   }
-  return { queries: cutToSize(queries), results, failures, skipped };
+  return { queries: cutToSize(queries), results, failures, skipped, tables: [...tables] };
 }
 
 /**

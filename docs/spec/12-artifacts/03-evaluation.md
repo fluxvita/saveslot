@@ -11,8 +11,9 @@ Evaluation takes place **on the server only**. The viewing side requests only by
 | Who | Through | Queries run as | Read record kept under | Read origin |
 |---|---|---|---|---|
 | The owner | A user session | The tenant's user principal | The user principal | `artifact` |
+| The owner | A web session (the viewer, [`../13-web-viewer/02-sessions.md`](../13-web-viewer/02-sessions.md) §1) | The tenant's user principal | None kept: the user is looking at their own data in the viewer | — |
 | An Agent | A connection (evaluation along with `artifact_get`, evaluation over `/v1`) | This connection, with its scope and slot range | The connection | `artifact` |
-| The trial run at save time | The credential that started the save | The credential that started the save | The credential that started the save | `artifact` + `trial` (§6) |
+| The trial run at save time | The credential that started the save | The credential that started the save | The credential that started the save; none for a web session | `artifact` + `trial` (§6) |
 
 ## 2. Narrowing the visible range, and the cases where it cannot be seen
 
@@ -56,6 +57,7 @@ The type of the result is `ArtifactEvaluation` ([`../04-contract-types.md`](../0
 - One result per query: `ok` (columns, rows, truncation, data marks), `failed` (error code and reason code), `skipped`, `source_removed`. Cells are encoded the same as in the result of `sql` (§4.4).
 - **A partial failure does not fail the whole page**: when one query fails, only its status is `failed`; the renderer makes only the blocks that refer to it show "This block is unavailable for now". The whole evaluation fails only when the Artifact is not visible or a parameter is invalid.
 - **Error details**: `failed` carries only the error code and reason code; the `path` of the error is given by the health check (`artifact.health`, or `artifact.get` with `check: true`; [`../04-contract.md`](../04-contract.md) §18 "Health check").
+- **`tables`**: the tables the queries that ran in this evaluation read, as the table IDs the analysis bound (linked tables included), each once. It is what tells whether an operation concerns the Artifact (the viewer refreshing with the data, [`../13-web-viewer/02-sessions.md`](../13-web-viewer/02-sessions.md) §3.1): compared by ID, a renamed table still matches. It says only which tables the Artifact's own queries read, with no moment of any write, so connections are given it too.
 - **`blocks_meta`**: when each `insight` block was written (the time of the revision in which this block was last changed), and "the data has been updated since" (`stale`, [`02-blocks.md`](02-blocks.md) §5).
   - `stale` **is judged by the caller**, regardless of the identity the queries ran as: it is given only to the owner's own user session; connections are not given it. `written_at` is given to all.
   - **The baseline of the comparison**: each `insight`'s baseline is a keyed hash of results, computed over the results of the queries of its `based_on`, and stored in the revision together with the log position it was computed at ([`../02-architecture.md`](../02-architecture.md) "Application-layer storage"). It is computed at the revision in which this `insight` or any query of its `based_on` was last changed; later revisions that change neither keep the earlier baseline: it is copied into the new revision, so deleting earlier revisions does not lose it ([`04-lifecycle.md`](04-lifecycle.md) §1).

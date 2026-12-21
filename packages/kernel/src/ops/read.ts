@@ -9,6 +9,7 @@ import type {
   CompiledLinkedTable,
   CompiledTable,
   SlotId,
+  TableId,
   TenantId,
 } from "@fluxvita/saveslot-contract-core";
 import { noteActivitySeen, type ReadEntry, type ReadOrigin, readBufferOf } from "../audit/index.ts";
@@ -825,6 +826,11 @@ export async function sql(
      * knows what its origin says (a save's trial run: the revision made, or 0 when none was).
      */
     readonly deferKeep?: (entry: ReadEntry) => void;
+    /**
+     * Told the tables the statement read, as the analysis bound them (an Artifact's evaluation,
+     * 12-artifacts/03-evaluation «Results» `tables`); the result does not carry them.
+     */
+    readonly onTables?: (tables: readonly TableId[]) => void;
   } = {},
 ): Promise<SqlReadResult> {
   const timeoutMs =
@@ -842,12 +848,12 @@ export async function sql(
   // the statement run with their rows, the definitions checked again (04-contract «Reading linked tables»).
   const refs = await store.read((tx) => sqlLinkedRefs(tx, { ...base, params }));
   const linked = await fetchSqlLinked(ctx, refs, options.linked ?? NO_LINKED_PROVIDERS);
-  const { result, entry } = await measured(
+  const { result, entry: kept } = await measured(
     store,
     params,
     async (tx, p) => {
       await linkedUnchanged(tx, { ...base, params }, refs, "sql");
-      return sqlInTx(tx, {
+      const out = await sqlInTx(tx, {
         ...base,
         params: p,
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
@@ -856,13 +862,16 @@ export async function sql(
           : {}),
         ...(refs.length > 0 ? { linked } : {}),
       });
+      return { result: out.result, entry: { entry: out.entry, tables: out.tables } };
     },
     (r) => r.rows.length,
     options.fit,
     "max_rows",
   );
+  const { entry, tables } = kept;
   if (options.deferKeep !== undefined) options.deferKeep(entry);
   else await keepRead(store, entry);
+  options.onTables?.(tables);
   return result;
 }
 

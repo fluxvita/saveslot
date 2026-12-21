@@ -542,10 +542,13 @@ describe("a web session's update and restore", () => {
     "the display part changed: a new revision; the query part, by a Spec, a patch or a restore: queries_need_agent, nothing written",
     async () => {
       const { id, token } = await created();
+      const kept = (await origins(id)).length;
       const shown = (await artifactUpdate(
         asWeb({ artifact: id, base_rev: token, spec: { ...SPEND, title: "Shown" } }),
       )) as Loose;
       expect(shown.rev).toBe(2);
+      // Its save's trial run leaves no read record (13-web-viewer/02-sessions §1).
+      expect((await origins(id)).length).toBe(kept);
       const refused = { code: "invalid_argument", reason: "queries_need_agent" };
       expect(
         await refusal(artifactUpdate(asWeb({ artifact: id, base_rev: "2.0", spec: changedQuery }))),
