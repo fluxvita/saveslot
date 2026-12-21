@@ -52,8 +52,10 @@ export function narrowBy(kind: ResultKind, r: R, page: boolean): string[] {
         : r["mode"] === "changes"
           ? ["limit"]
           : [...(evidenceShown(r) ? ["expand_sources"] : []), "limit"];
+    // A slot's whole document takes no parameter that narrows it: it is read whole through the CLI
+    // or HTTP instead (05 §3).
     case "catalog":
-      return r["level"] === "schema" ? ["level"] : r["level"] === "table" ? ["tables"] : ["slot"];
+      return r["level"] === "schema" ? [] : r["level"] === "table" ? ["tables"] : ["slot"];
     case "pending":
       return r["id"] === undefined ? ["slot", "type"] : [];
     case "sources":

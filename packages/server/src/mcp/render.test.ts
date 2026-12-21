@@ -3637,3 +3637,31 @@ describe("each UntrustedText field is drawn by the tool that untrusted-fields.ts
     expect(outside(text)).not.toContain(payload);
   });
 });
+
+describe("slot_definition over the result budget (05 §3)", () => {
+  it("names where to read the document whole, and no way of reading less", () => {
+    const document = {
+      slot: "ledger",
+      base_version: 1,
+      timezone: "UTC",
+      tables: [{ id: "t1", name: "notes", kind: "base", time: { type: "none" }, fields: [] }],
+    };
+    const result = { level: "schema", slot: "ledger", sv: 1, document };
+    try {
+      budgetFor("slot_definition", 1).fit(result);
+      expect.unreachable();
+    } catch (e) {
+      expect((e as { detail: R }).detail).toMatchObject({
+        narrow_by: [],
+        read_whole: "schema",
+        slot: "ledger",
+      });
+      const text = renderError(errorBody(e as ContractError));
+      expect(text).toContain(
+        "Read it whole on the command line (saveslot slot definition ledger) or over HTTP (GET /v1/slots/ledger/schema).",
+      );
+      expect(text).not.toContain("To read less");
+      expect(text).not.toContain("slot_describe");
+    }
+  });
+});

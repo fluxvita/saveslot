@@ -134,7 +134,6 @@ const WAY_ON: Readonly<Record<ToolName, WayOn>> = {
  * nothing is added to it.
  */
 const NOT_YET: Readonly<Partial<Record<ToolName, string>>> = {
-  slot_definition: "#1137: refused naming slot_describe, not where to read the document whole",
   source_get: "#1141: refused with nothing to do",
   pending_show: "#1142: refused with nothing to do",
   channel_list: "#1143: refused with nothing to do, not shortened",

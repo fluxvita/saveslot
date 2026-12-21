@@ -4441,7 +4441,6 @@ const NARROW: ReadonlyMap<string, () => Part[]> = new Map([
   ["tables", () => t`fewer tables (tables)`],
   ["slot", () => t`one slot at a time (slot)`],
   ["type", () => t`one type of item at a time (type)`],
-  ["level", () => t`slot_describe for the tables you need, instead of the whole document`],
   ["sql", () => t`select fewer or shorter columns, or aggregate (sql)`],
   ["sources", () => t`preview fewer sources at a time (sources)`],
   ["block_type", () => t`one kind of block at a time (block_type)`],
@@ -4963,6 +4962,10 @@ function ownNext(error: R): Part[] | undefined {
   // An Artifact too large to show over MCP, with nothing to leave out (05 §3).
   if (c === "too_large" && error["read_whole"] === "artifact") {
     return t`Read it whole on the command line (saveslot artifact get --json) or over HTTP.`;
+  }
+  // A slot's document too large to show over MCP: it takes no parameter that narrows it (05 §3).
+  if (c === "too_large" && error["read_whole"] === "schema") {
+    return t`Read it whole on the command line (saveslot slot definition ${tableOf(error["slot"])}) or over HTTP (GET /v1/slots/${tableOf(error["slot"])}/schema).`;
   }
   if (c === "insufficient_scope" && isObj(error["in_person"]))
     return inPersonNext(error["in_person"]);
