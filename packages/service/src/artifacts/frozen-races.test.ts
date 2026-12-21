@@ -1013,3 +1013,37 @@ describe("a slot frozen before the call, the freezing's marking of the stored he
     T,
   );
 });
+
+describe("a check with an incomplete conclusion across the slot's freezing: no health written, the slot read again", () => {
+  /** A clock that jumps past every budget after its first reading: the check's conclusion incomplete. */
+  const jumping = () => {
+    let n = 0;
+    return () => (n++ === 0 ? 0 : 1e9);
+  };
+  for (const as of ["user", "connection"] as const)
+    for (const [what, f, params] of [
+      ["artifact.health", artifactHealth, {}],
+      ["get with check", artifactGet, { check: true }],
+      ["get with evaluate and check", artifactGet, { evaluate: true, check: true }],
+    ] as const)
+      it(
+        `${what}, ${as}, frozen before its queries: the whole answer as the same call a moment later`,
+        async () => {
+          const name = `incomplete_${as}_${what.replace(/\W+/g, "_")}`;
+          const slot = await slotWith(name, 1);
+          const made = (await artifactCreate(call(spend(name), { as }))) as Loose;
+          const p = { artifact: made.artifact.id, ...params };
+          const r = await answer(
+            f({
+              ...call(p, { as, store: between(2, () => GOES.frozen(slot)) }),
+              clock: jumping(),
+            }),
+          );
+          if (as === "connection")
+            expect(r).toMatchObject({ code: "not_found", reason: "artifact" });
+          else expect((r as Loose).health).toBe("source_removed");
+          expect(r).toEqual(await answer(f({ ...call(p, { as }), clock: jumping() })));
+        },
+        T,
+      );
+});
