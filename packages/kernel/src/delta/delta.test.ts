@@ -108,10 +108,21 @@ describe("targetDelta of a row", () => {
     expect(d[0]).not.toHaveProperty("before");
   });
 
-  it("is nothing for a row with no cell on either side, and refuses a row that goes absent", () => {
+  it("is nothing for a row with no cell on either side", () => {
     expect(targetDelta(row("absent"), row("absent"))).toEqual([]);
-    expect(() => targetDelta(row("live", { f1: ["x"] }), row("absent"))).toThrow(RangeError);
-    expect(() => targetDelta(row("revoked", { f1: ["x"] }), row("absent"))).toThrow(RangeError);
+  });
+
+  // Within a deletion's grace period, a row whose whole record a pending deletion removed goes
+  // from present to absent at the confirmation (03-deletion «Version table»).
+  it("gives a row that goes absent its existence and fields with a before only", () => {
+    expect(targetDelta(row("live", { f1: ["x"], f2: [null] }), row("absent"))).toEqual([
+      { comparable: true, field: "existence", change: "value", before: true },
+      { comparable: true, field: "f1", change: "value", before: "x" },
+    ]);
+    expect(targetDelta(row("revoked", { f1: ["x"] }), row("absent"))).toEqual([
+      { comparable: true, field: "existence", change: "value", before: false },
+      { comparable: true, field: "f1", change: "value", before: "x" },
+    ]);
   });
 
   it("tells value, source only and none apart, in the order of the IDs", () => {
