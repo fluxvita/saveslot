@@ -53,7 +53,8 @@ export function narrowBy(kind: ResultKind, r: R, page: boolean): string[] {
           ? ["limit"]
           : [...(evidenceShown(r) ? ["expand_sources"] : []), "limit"];
     case "catalog":
-      return r["level"] === "schema" ? ["level"] : r["level"] === "table" ? ["tables"] : ["slot"];
+      // A slot's document (`slot_definition`) takes no parameter that narrows it: read whole (05 §3).
+      return r["level"] === "schema" ? [] : r["level"] === "table" ? ["tables"] : ["slot"];
     case "pending":
       return r["id"] === undefined ? ["slot", "type"] : [];
     case "sources":

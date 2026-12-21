@@ -4456,7 +4456,6 @@ const NARROW: ReadonlyMap<string, () => Part[]> = new Map([
   ["tables", () => t`fewer tables (tables)`],
   ["slot", () => t`one slot at a time (slot)`],
   ["type", () => t`one type of item at a time (type)`],
-  ["level", () => t`slot_describe for the tables you need, instead of the whole document`],
   ["sql", () => t`select fewer or shorter columns, or aggregate (sql)`],
   ["sources", () => t`preview fewer sources at a time (sources)`],
   ["block_type", () => t`one kind of block at a time (block_type)`],
@@ -5008,6 +5007,20 @@ function ownNext(error: R): Part[] | undefined {
   // An Artifact too large to show over MCP, with nothing to leave out (05 §3).
   if (c === "too_large" && error["read_whole"] === "artifact") {
     return t`Read it whole on the command line (saveslot artifact get --json) or over HTTP.`;
+  }
+  // A slot's document, one item's detail, one source: nothing narrows them; where to read them
+  // whole, the CLI or HTTP (05 §3).
+  const of = error["whole_of"];
+  if (c === "too_large" && typeof of === "string") {
+    const w = error["read_whole"] === "slot" ? name(of) : id(of);
+    if (error["read_whole"] === "slot")
+      return t`It takes no parameter that asks for less: read it whole on the command line (saveslot slot definition ${w}) or over HTTP (GET /v1/slots/${w}/schema).`;
+    if (error["read_whole"] === "draft" && typeof error["whole_slot"] === "string")
+      return t`It takes no parameter that asks for less: read the draft's whole document over HTTP (GET /v1/drafts/${w}?slot=${name(error["whole_slot"])}); no command reads a draft's document.`;
+    if (error["read_whole"] === "item")
+      return t`It takes no parameter that asks for less: read it whole on the command line (saveslot pending show ${w} --json) or over HTTP (GET /v1/pending/${w}).`;
+    if (error["read_whole"] === "source")
+      return t`It takes no parameter that asks for less: read it whole on the command line (saveslot source get ${w} --json) or over HTTP (GET /v1/sources/${w}).`;
   }
   if (c === "insufficient_scope" && isObj(error["in_person"]))
     return inPersonNext(error["in_person"]);
