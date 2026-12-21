@@ -466,7 +466,7 @@ interface CatalogList extends CommonResult, PageResult {
     counts?: { rows: number; pending: number };
     /** aliases：表的别名，没有时不给。别名不参与名字解析（04-contract 第 10 节 catalog）。 */
     /** profile：只在 include_profiles 时给，与 CatalogTables 的 profile 相同；外部只读表、读时计算的派生表没有。 */
-    tables: Array<{ table: TableName; kind: "base" | "derived" | "linked"; description: UntrustedText; aliases?: UntrustedText[]; label?: Record<string, UntrustedText>; profile?: CatalogTables["tables"][number]["profile"] }>;
+    tables: Array<{ table: TableName; table_id: TableId; kind: "base" | "derived" | "linked"; description: UntrustedText; aliases?: UntrustedText[]; label?: Record<string, UntrustedText>; profile?: CatalogTables["tables"][number]["profile"] }>;
   }>;
   /** 本页有几个 slot 没给 hints：提示的总长到了上限，或它还有表留给之后的调用去算；都给了时不给。 */
   hints_omitted?: number;
@@ -484,6 +484,7 @@ interface CatalogTables extends CommonResult {
   level: "table";
   tables: Array<{
     table: TableName; slot: SlotName; sv: Sv; timezone: string;
+    table_id: TableId;                           // 表的 ID，改名不变（data-model「标识与对象」）；指向这张表的链接用它
     kind: "base" | "derived" | "linked";
     description: UntrustedText;
     aliases?: UntrustedText[];                   // 表的别名，至多 8 个；不参与名字解析
@@ -920,7 +921,8 @@ interface SourcesGetResult extends CommonResult {
   text?: UntrustedText;
   file?: { name: UntrustedText; mime: string; size: number; sha256: string; origin?: UntrustedText; excerpt?: UntrustedText };
   /** 它产生了哪些数据。role：value 是这些项的值来源（同一项它也是操作来源或区间来源时只列这一条）；operation 是这次操作的来源；interval 是这些项区间参数的来源（状态类表上带区间的写入与撤销的 valid_sources），只作区间来源时才列。 */
-  produced?: Array<{ target: TargetRef; seq: Seq; fields: FieldName[]; role: "value" | "operation" | "interval" }>;
+  produced?: Array<{ target: TargetRef; seq: Seq; fields: FieldName[]; role: "value" | "operation" | "interval" }>;   // 至多 50 条
+  produced_total?: number;            // produced 一共有多少条，随 produced 给
   deletion?: SourceDeletion;          // 有它时不给 text / file / produced
 }
 
@@ -972,8 +974,8 @@ type DeletionPreviewParams =
 interface DeletionPreviewResult extends CommonResult, PageResult {   // 分页只对 rows[]；total 是 rows 的总数
   confirm: DeleteConfirm;
   confirm_expires_at: Instant;
-  /** 确认之后可以撤回的时长（秒）；确认后 DeleteResult.deletion.expires_at = 确认时刻 + grace。 */
-  grace: number;
+  /** 宽限期的到期时刻（假如此刻确认：确认时刻加上宽限期），与整个 slot 的预览相同；确认后由 DeleteResult.deletion.expires_at 给出到期时刻。 */
+  grace_until: Instant;
   slot: SlotName;
   kind: "privacy" | "evidence" /* @later */;
   totals: { sources: number; rows: number; derived: number };
@@ -2432,7 +2434,7 @@ interface Connection {
   via: "token" | "oauth";        // 本地令牌 / 静态令牌，或一次 OAuth 授权
   client?: string;               // via: oauth 时的客户端标识
   created_at: Instant;
-  /** 最近一次使用：它最后一个写入事件的记录时刻与它最后一次读取记录的时刻，取较晚的；查询时得出，认证的路径上不写任何东西。
+  /** 最近一次使用：它最后追加进日志的那次操作的记录时刻与它最后一次读取记录的时刻，取较晚的；查询时得出，认证的路径上不写任何东西。
    *  只算写入与读取，不算失败的请求、MCP 的 tools/list 这类不读数据的调用。从没用过时不给。 */
   last_used_at?: Instant;
   last_activity_at?: Instant;    // 最近一次调用 activity 的时刻；没调用过时不给（data-model「读取记录」）

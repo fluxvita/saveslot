@@ -465,7 +465,7 @@ interface CatalogList extends CommonResult, PageResult {
     counts?: { rows: number; pending: number };
     /** aliases: aliases of the table, not given when there are none. Aliases take no part in name resolution (04-contract.md section 10, catalog). */
     /** profile: only with include_profiles, as CatalogTables' profile; never for a linked table or a derived table computed when read. */
-    tables: Array<{ table: TableName; kind: "base" | "derived" | "linked"; description: UntrustedText; aliases?: UntrustedText[]; label?: Record<string, UntrustedText>; profile?: CatalogTables["tables"][number]["profile"] }>;
+    tables: Array<{ table: TableName; table_id: TableId; kind: "base" | "derived" | "linked"; description: UntrustedText; aliases?: UntrustedText[]; label?: Record<string, UntrustedText>; profile?: CatalogTables["tables"][number]["profile"] }>;
   }>;
   /** How many slots on this page were given no hints: the hints' total length reached the limit, or the slot has tables left for a later call to work out; not given when all were given. */
   hints_omitted?: number;
@@ -483,6 +483,7 @@ interface CatalogTables extends CommonResult {
   level: "table";
   tables: Array<{
     table: TableName; slot: SlotName; sv: Sv; timezone: string;
+    table_id: TableId;                           // the table's ID, unchanged by a rename (data model "Identifiers and objects"); what a link to the table uses
     kind: "base" | "derived" | "linked";
     description: UntrustedText;
     aliases?: UntrustedText[];                   // aliases of the table, at most 8; they take no part in name resolution
@@ -919,7 +920,8 @@ interface SourcesGetResult extends CommonResult {
   text?: UntrustedText;
   file?: { name: UntrustedText; mime: string; size: number; sha256: string; origin?: UntrustedText; excerpt?: UntrustedText };
   /** What data it produced. role: value means it is the value source of these items (when it is also the operation source or the interval source of the same item, only this one is listed); operation means it is the operation source of this operation; interval means it is the source of the interval parameters of these items (valid_sources of writes with an interval and of revokes on state tables), listed only when it serves only as an interval source. */
-  produced?: Array<{ target: TargetRef; seq: Seq; fields: FieldName[]; role: "value" | "operation" | "interval" }>;
+  produced?: Array<{ target: TargetRef; seq: Seq; fields: FieldName[]; role: "value" | "operation" | "interval" }>;   // at most 50
+  produced_total?: number;            // how many entries produced has in all, given with produced
   deletion?: SourceDeletion;          // when it is given, text / file / produced are not given
 }
 
@@ -970,8 +972,8 @@ type DeletionPreviewParams =
 interface DeletionPreviewResult extends CommonResult, PageResult {   // paging applies to rows[] only; total is the total number of rows
   confirm: DeleteConfirm;
   confirm_expires_at: Instant;
-  /** How long (in seconds) it can be cancelled after confirmation; after confirmation DeleteResult.deletion.expires_at = the confirmation instant + grace. */
-  grace: number;
+  /** When the grace period would end if confirmed now (the confirmation instant plus the grace period), as for a whole slot's preview; at confirmation DeleteResult.deletion.expires_at gives the instant it ends. */
+  grace_until: Instant;
   slot: SlotName;
   kind: "privacy" | "evidence" /* @later */;
   totals: { sources: number; rows: number; derived: number };
@@ -2429,7 +2431,7 @@ interface Connection {
   via: "token" | "oauth";        // a local token / static token, or one OAuth authorization
   client?: string;               // the client identifier when via: oauth
   created_at: Instant;
-  /** The most recent use: the later of the recorded instant of its last write event and the instant of its last read record; worked out at query time, nothing is written on the authentication path.
+  /** The most recent use: the later of the recorded instant of the last operation it appended to the log and the instant of its last read record; worked out at query time, nothing is written on the authentication path.
    *  Only writes and reads count, not failed requests or calls that read no data, such as MCP's tools/list. Not given when never used. */
   last_used_at?: Instant;
   last_activity_at?: Instant;    // the moment it last called activity; not given when it never has (data model "Read records")
