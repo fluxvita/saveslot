@@ -46,12 +46,12 @@ Writes `dist/app/`: `index.html` without a hash, `.vite/manifest.json`, and scri
 
 ### Charts
 
-The block renderer uses a hybrid of tree-shaken ECharts 6 (`src/blocks/ChartBlocks.tsx`, lazy-loaded via `React.lazy`, for `line`, `area`, `bar`, `stacked_bar`, `scatter`, and `donut`) and native React/CSS (`src/blocks/NativeChartBlocks.tsx` for `hbar` and `funnel`, plus `src/blocks/DataBlocks.tsx` for `goals`, `calendar`, `board`, and `spans`). Under the policy above:
+The block renderer, in `@fluxvita/saveslot-ui` (`packages/ui/src/blocks/`), uses a hybrid of tree-shaken ECharts 6 (`packages/ui/src/blocks/ChartBlocks.tsx`, lazy-loaded via `React.lazy`, for `line`, `area`, `bar`, `stacked_bar`, `scatter`, and `donut`) and native React/CSS (`packages/ui/src/blocks/NativeChartBlocks.tsx` for `hbar` and `funnel`, plus `packages/ui/src/blocks/DataBlocks.tsx` for `goals`, `calendar`, `board`, and `spans`). Under the policy above:
 
 - render ECharts to Canvas (`renderer: "canvas"`), which sets styles through CSSOM/Canvas only;
-- tooltips use `tooltip.renderMode: "richText"` with `confine: true` so ECharts never builds HTML strings with inline `style` attributes, and every user/data string is passed through `escapeRichText` (`src/blocks/chart-theme.ts`) to neutralize `{`, `|`, and `}`;
+- tooltips use `tooltip.renderMode: "richText"` with `confine: true` so ECharts never builds HTML strings with inline `style` attributes, and every user/data string is passed through `escapeRichText` (`packages/ui/src/blocks/chart-theme.ts`) to neutralize `{`, `|`, and `}`;
 - themes and colours go through ECharts' options (`buildEChartsTheme`) or CSS files, not inline `<style>`;
-- import only the chart types and components used (`echarts/core` in `src/blocks/echarts-setup.ts`), keeping the main bundle free of ECharts for list pages and chart-free Artifacts.
+- import only the chart types and components used (`echarts/core` in `packages/ui/src/blocks/echarts-setup.ts`), keeping the main bundle free of ECharts for list pages and chart-free Artifacts.
 
 See [`visual-spec.md`](visual-spec.md) for the six-state visual matrix and [`docs/zh-CN/process/decisions/artifact-chart-library.md`](../../docs/zh-CN/process/decisions/artifact-chart-library.md) (Chinese) for the chart library comparison.
 
@@ -94,8 +94,8 @@ May still change, while `13-web-viewer/` is under review: `WebSession`'s fields,
 | `index.html`, `src/main.tsx` | The entry page and the application's mount |
 | `src/App.tsx` | Top-level router, session lifecycle, theme and locale state |
 | `src/components/` | Viewer shell (`TopBar`), `ArtifactListPage`, `ArtifactDetailPage`, drawers (`RevisionsDrawer`, `HealthDrawer`, `LayoutEditorDrawer`, `DeleteConfirmModal`), and `AuthViews` |
-| `src/blocks/` | 16-block Artifact renderer (`ArtifactBlocks`), lazy ECharts 6 chunk (`ChartBlocks`, `echarts-setup`), pure palette/axis/escape helpers (`chart-theme`), native charts (`NativeChartBlocks`), data blocks (`DataBlocks`), and `StateParts` |
-| `src/styles/` | Design tokens (`tokens.css`), viewer chrome (`viewer.css`), and block styles (`blocks.css`) |
+| `src/styles/` | Viewer chrome (`viewer.css`). The design tokens (`tokens.css`) and block styles (`blocks.css`) are in `@fluxvita/saveslot-ui` (`packages/ui/src/styles/`), imported first by `src/styles.css` |
+| `@fluxvita/saveslot-ui` | The 16-block Artifact renderer (`ArtifactBlocks`), lazy ECharts 6 chunk (`ChartBlocks`, `echarts-setup`), pure palette/axis/escape helpers (`chart-theme`), native charts (`NativeChartBlocks`), data blocks (`DataBlocks`), and `StateParts`, in `packages/ui/src/blocks/` |
 | `src/i18n.ts`, `src/layout-patch.ts` | Localization, value formatting, `marks_summary` helpers, and JSON Patch builders for layout edits |
 | `src/client.ts`, `src/session.ts` | The client of `/web/…` and the `/web`-only types |
 | `src/mock/` | The mock of `/web/…` the dev server serves, and its fixtures |
