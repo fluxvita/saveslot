@@ -45,6 +45,7 @@ import { onlyCancelledGave } from "../judge/restate.ts";
 import type { NewEvent } from "../log/build.ts";
 import { type CallEffect, noteEffect } from "../log/effect.ts";
 import { appendOperation, readEvents, readTail } from "../log/log.ts";
+import type { Visibility } from "../read/slots.ts";
 import { seesWhole } from "../read/sources.ts";
 import type { AnchorStore, TenantId } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
@@ -137,6 +138,26 @@ export async function deletionRow(tx: ReadTx, id: string): Promise<DeletionRow |
         confirmed: Number(x.confirmed_seq) as Seq,
         slot: x.slot,
       };
+}
+
+/**
+ * Whether a caller with `visibility` sees privacy deletion `id` (04-contract `resolve` step 1): a
+ * privacy deletion, in a slot the caller sees whole. A whole slot's deletion is no item
+ * (03-deletion «Deleting a whole slot»: cancelled through `slots.cancel_deletion`, not through
+ * `resolve`): answered as an ID no deletion has.
+ */
+export async function privacyDeletionSeen(
+  tx: ReadTx,
+  visibility: Visibility,
+  id: string,
+): Promise<boolean> {
+  const r = await tx.query<{ slot: string }>(
+    `SELECT e.slot FROM deletions d JOIN log_events e ON e.seq = d.confirmed_seq
+     WHERE d.id = $1 AND d.kind = 'privacy'`,
+    [id],
+  );
+  const slot = r.rows[0]?.slot;
+  return slot !== undefined && seesWhole(visibility, slot);
 }
 
 /**
@@ -678,8 +699,10 @@ export async function cancelDeletion(
       tx,
     ): Promise<{ receipt: CancelReceipt; effect: CallEffect; cancelled?: DeletionRow }> => {
       const d = await deletionRow(tx, input.id);
-      // 1. Not there, or in a slot the caller does not see whole (a deletion is the slot's).
-      if (d === undefined || !seesWhole(ctx.visibility, d.slot)) throw notFound();
+      // 1. Not there, or in a slot the caller does not see whole (a deletion is the slot's), or a
+      // whole slot's (`privacyDeletionSeen`).
+      if (d === undefined || !(await privacyDeletionSeen(tx, ctx.visibility, d.id)))
+        throw notFound();
       await findRequest(tx, key, ctx.now, {
         requestKey: ctx.idempotency_window,
         idempotencyKey: ctx.idempotency_key_window,

@@ -13,7 +13,6 @@
 import { type ReadEntry, readBufferOf } from "../audit/index.ts";
 import { type EffectSlot, noteEffect } from "../log/index.ts";
 import { pendingInTx } from "../read/index.ts";
-import { seesWhole } from "../read/sources.ts";
 import type { AnchorStore } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import {
@@ -25,7 +24,7 @@ import {
   WriteError,
 } from "../write/index.ts";
 import type { OpsContext } from "./context.ts";
-import { cancelDeletion } from "./deletion-cancel.ts";
+import { cancelDeletion, privacyDeletionSeen } from "./deletion-cancel.ts";
 import { keepRead } from "./flush-reads.ts";
 import { newReadId, randomCrockford } from "./ids.ts";
 import { migrationOfItem, migrationStanding, migrationStep } from "./migration-build.ts";
@@ -153,14 +152,8 @@ async function resolveDeletion(
 ): Promise<ResolveReceipt> {
   // Not visible: not_found before anything else (04-contract `resolve` step 1), so that what the
   // request carries tells nothing of a deletion the caller does not see.
-  const seen = await store.read(async (tx) => {
-    const r = await tx.query<{ slot: string }>(
-      "SELECT e.slot FROM deletions d JOIN log_events e ON e.seq = d.confirmed_seq WHERE d.id = $1",
-      [req.id],
-    );
-    const slot = r.rows[0]?.slot;
-    return slot !== undefined && seesWhole(ctx.visibility, slot);
-  });
+  // A whole slot's deletion is not seen either (`privacyDeletionSeen`).
+  const seen = await store.read((tx) => privacyDeletionSeen(tx, ctx.visibility, req.id));
   if (!seen) throw new WriteError("not_found", "no such item", { reason: "item", param: "id" });
   if (req.decision !== "cancel") {
     throw new WriteError("invalid_argument", "the item does not take this decision", {

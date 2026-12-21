@@ -4,7 +4,8 @@
 // back»; 09-event-format «Deleting a whole slot»): the cancellation restores the slot as it was and
 // opens again the items the confirmation closed, commits before the register entry becomes
 // `cancelled`, and answers in the contract's order; a cancellation sent again gets its first result,
-// whatever came after. The status and the list in every state, paged. No operation carries out a whole slot's
+// whatever came after. The status and the list in every state, paged. `resolve` takes no whole
+// slot's deletion. No operation carries out a whole slot's
 // deletion yet: its tombstone is appended by hand, from its confirmation. Fictional names.
 
 import { mkdtempSync, rmSync } from "node:fs";
@@ -643,6 +644,34 @@ describe("slots.cancel_deletion", () => {
         { state: "pending", kind: "privacy" },
       ]);
       await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "resolve given a whole slot's deletion ID: not_found (item), as an ID no deletion has, pending or cancelled",
+    async () => {
+      await note("rain");
+      const d = await confirmWhole("diary");
+      const notFound = { code: "not_found", reason: "item", param: "id" };
+      const at = await tail();
+      expect(
+        await thrown(() =>
+          resolve(s.store, ctx(), { id: d.id, decision: "cancel" } as never, { anchor }),
+        ),
+      ).toEqual(notFound);
+      expect(
+        await thrown(() =>
+          resolve(s.store, ctx(), { id: ABSENT, decision: "cancel" } as never, { anchor }),
+        ),
+      ).toEqual(notFound);
+      expect(await tail()).toBe(at);
+      await cancel(d.id);
+      expect(
+        await thrown(() =>
+          resolve(s.store, ctx(), { id: d.id, decision: "cancel" } as never, { anchor }),
+        ),
+      ).toEqual(notFound);
     },
     T,
   );
