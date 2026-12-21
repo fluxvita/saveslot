@@ -20,8 +20,11 @@
 // is counted. The order of the checks at confirmation and the sources' IDs are the fixed cases'
 // (delete-op.test.ts): here the plan is worked out from the sources' seqs.
 
-import { appendFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
+  type AnchorStore,
   ApplyError,
   appendCancellation,
   appendDeletion,
@@ -33,6 +36,7 @@ import {
   encodeCancellation,
   encodeDeletion,
   eventsOf,
+  executeDeletion,
   JudgeError,
   type NewEvent,
   planCancellation,
@@ -48,6 +52,7 @@ import {
   view,
   WriteError,
 } from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import {
   asWritten,
   COMPILED_V1,
@@ -591,13 +596,18 @@ async function storedItems(tx: ReadTx, id: string) {
 
 let main: ReusableStore;
 let scratch: ReusableStore;
+let anchorDir: string;
+let anchor: AnchorStore;
 beforeAll(async () => {
   main = await openReusable("saveslot-delete-op-prop-");
   scratch = await openReusable("saveslot-delete-op-prop-scratch-");
+  anchorDir = mkdtempSync(join(tmpdir(), "saveslot-delete-op-prop-anchor-"));
+  anchor = openFileAnchorStore(join(anchorDir, "anchor.json"));
 }, 120_000);
 afterAll(async () => {
   await main?.close();
   await scratch?.close();
+  if (anchorDir !== undefined) rmSync(anchorDir, { recursive: true, force: true });
 }, 120_000);
 
 const both = [
@@ -623,10 +633,17 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     listedUnknown: 0,
     revokedRows: 0,
     emptyKept: 0,
+    executed: 0,
   };
   const notYet: Record<string, number> = {};
 
-  const checkSample = async (ops: readonly Op[], decisions: readonly Decision[], pick: number) => {
+  /** After confirmation, one deletion pending is cancelled, or every one pending is carried out. */
+  const checkSample = async (
+    ops: readonly Op[],
+    decisions: readonly Decision[],
+    pick: number,
+    then: "cancel" | "execute" = "cancel",
+  ) => {
     const { steps } = judged(schema, ops.map(asWritten), decisions);
     const ctx = {
       table: (isState ? "t2" : "t1") as never,
@@ -1129,6 +1146,37 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     await scratch.reset();
     const r = await reconcileLog({ live: store, scratch: scratch.store });
     expect(r.mismatches).toEqual([]);
+
+    // Or every deletion pending carried out (03-deletion «The version table when a deletion is
+    // executed»): the current state does not change, so the version table is still judge's view
+    // of the replay; replayed into an empty storage, the same.
+    if (then === "execute") {
+      const pending = await store.read(async (tx) =>
+        (
+          await tx.query<{ id: string }>(
+            "SELECT id FROM deletions WHERE state = 'pending' ORDER BY id",
+          )
+        ).rows.map((x) => x.id),
+      );
+      expect(pending.length).toBe(earlier.length > 0 ? 2 : 1);
+      for (const pid of pending) {
+        await executeDeletion(store, anchor, {
+          tenant: TENANT as never,
+          id: pid,
+          now: CTX_DELETE.now as never,
+        });
+      }
+      expect(plain(await store.read((tx) => fromCells(tx, isState, ids)))).toEqual(v);
+      await store.read(async (tx) => {
+        const d = await tx.query<{ state: string }>("SELECT state FROM deletions");
+        expect(d.rows.map((x) => x.state)).toEqual(pending.map(() => "executed"));
+      });
+      seen.executed++;
+      await scratch.reset();
+      const rx = await reconcileLog({ live: store, scratch: scratch.store });
+      expect(rx.mismatches).toEqual([]);
+      return;
+    }
 
     // One of the deletions pending cancelled: the earlier one or this one, by the pick.
     if (earlier.length === 0) session.confirm(records, DELETION, made.deleted);
@@ -1651,10 +1699,15 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         ],
       } as unknown as { ops: Op[]; decisions: Decision[] };
       // After the first deletion, the undo at #56 restores the row. The second
-      // deletion restates that same existence item as a revoke.
-      const before = seen.cancelled;
+      // deletion restates that same existence item as a revoke. Held when one of the deletions
+      // is cancelled, and when both are carried out instead.
+      const before = { cancelled: seen.cancelled, executed: seen.executed };
       await checkSample(x.ops, x.decisions, 0);
-      expect(seen.cancelled).toBe(before + 1);
+      await checkSample(x.ops, x.decisions, 0, "execute");
+      expect({ cancelled: seen.cancelled, executed: seen.executed }).toEqual({
+        cancelled: before.cancelled + 1,
+        executed: before.executed + 1,
+      });
     },
   );
 
