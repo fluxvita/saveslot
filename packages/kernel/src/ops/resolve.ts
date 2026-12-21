@@ -13,6 +13,7 @@
 import { type ReadEntry, readBufferOf } from "../audit/index.ts";
 import { type EffectSlot, noteEffect } from "../log/index.ts";
 import { pendingInTx } from "../read/index.ts";
+import { privacyDeletionSeen } from "../read/sources.ts";
 import type { AnchorStore } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import {
@@ -24,7 +25,7 @@ import {
   WriteError,
 } from "../write/index.ts";
 import type { OpsContext } from "./context.ts";
-import { cancelDeletion, privacyDeletionSeen } from "./deletion-cancel.ts";
+import { cancelDeletion } from "./deletion-cancel.ts";
 import { keepRead } from "./flush-reads.ts";
 import { newReadId, randomCrockford } from "./ids.ts";
 import { migrationOfItem, migrationStanding, migrationStep } from "./migration-build.ts";

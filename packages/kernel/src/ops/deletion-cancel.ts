@@ -46,8 +46,7 @@ import { onlyCancelledGave } from "../judge/restate.ts";
 import type { NewEvent } from "../log/build.ts";
 import { type CallEffect, noteEffect } from "../log/effect.ts";
 import { appendOperation, readEvents, readTail } from "../log/log.ts";
-import type { Visibility } from "../read/slots.ts";
-import { seesWhole } from "../read/sources.ts";
+import { privacyDeletionSeen } from "../read/sources.ts";
 import type { AnchorStore, TenantId } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
@@ -139,29 +138,6 @@ export async function deletionRow(tx: ReadTx, id: string): Promise<DeletionRow |
         confirmed: Number(x.confirmed_seq) as Seq,
         slot: x.slot,
       };
-}
-
-/**
- * Whether a caller with `visibility` sees privacy deletion `id` (04-contract `resolve` step 1): a
- * privacy deletion, in a slot the caller sees whole that is there and not frozen. A whole slot's
- * deletion is no item (03-deletion «Deleting a whole slot»: cancelled through
- * `slots.cancel_deletion`, not through `resolve`); in a slot a whole slot's deletion froze, nothing
- * exists for any caller in the grace period, its privacy deletions included, as in a slot deleted
- * whole: either is answered as an ID no deletion has.
- */
-export async function privacyDeletionSeen(
-  tx: ReadTx,
-  visibility: Visibility,
-  id: string,
-): Promise<boolean> {
-  const r = await tx.query<{ slot: string }>(
-    `SELECT e.slot FROM deletions d JOIN log_events e ON e.seq = d.confirmed_seq
-     JOIN slots s ON s.id = e.slot AND s.frozen_by IS NULL
-     WHERE d.id = $1 AND d.kind = 'privacy'`,
-    [id],
-  );
-  const slot = r.rows[0]?.slot;
-  return slot !== undefined && seesWhole(visibility, slot);
 }
 
 /**
