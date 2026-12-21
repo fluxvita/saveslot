@@ -169,18 +169,26 @@ describe("the templates, end to end", () => {
     const r = await saveslot("slot", "describe", "health");
     expect(r.code).toBe(0);
     const lines = r.out.split("\n");
-    // The template's display names, after the description (06 §3.1; 05 §6 slot_describe).
+    // Laid out as a database describes a table, the template's display names after the
+    // description (06 §3.1; 05 §6 slot_describe).
+    const runs = lines.find((l) => l.startsWith("Table runs (base · event, by date) · "));
+    expect(runs).toBeDefined();
+    expect(runs).toContain(" · 「每次跑步一行」 · label: 「en Runs, zh-CN 跑步记录」");
+    expect(lines).toContain("  Columns (name | type | rules | description):");
     expect(lines).toContain(
-      "runs (base · event, by date)  「每次跑步一行」 · label: 「en Runs, zh-CN 跑步记录」",
+      "  distance | quantity 「km」 6dp | required, ≥ 「0」 | 「距离」 · label: 「en Distance, zh-CN 距离」",
     );
-    expect(lines).toContain(
-      "  distance  quantity 「km」 6 decimal places (half_up) · required · ≥ 「0」  「距离」 · label: 「en Distance, zh-CN 距离」",
-    );
-    expect(lines).toContain("  duplicate keys declared: date + distance");
-    expect(lines.some((l) => l.startsWith("weekly_mileage (derived, read-only)  「"))).toBe(true);
-    expect(lines.some((l) => l.startsWith("  rule (bucketed): 「SELECT date_trunc('week'"))).toBe(
+    expect(lines).toContain("  duplicate keys: date + distance");
+    expect(lines.some((l) => l.startsWith("Table weekly_mileage (derived, read-only) · "))).toBe(
       true,
     );
+    expect(
+      lines.some((l) =>
+        l.startsWith(
+          "  rule r1 v1 (bucketed) · depends on runs.date, runs.distance: 「SELECT date_trunc('week'",
+        ),
+      ),
+    ).toBe(true);
   });
 
   it("policy show: which changes take effect without confirmation; a slot not there is 4", async () => {
