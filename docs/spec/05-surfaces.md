@@ -441,14 +441,20 @@ For what must be written, see the data model, "What the preview and the receipt 
 
 The list: one line per item, giving the ID, the type, the target, the reason and how long it has been open; no item version (a list does not count as a read). An item with no target row (`schema_change`, which concerns the whole slot) gives its slot; when the reason only repeats the type it is not written.
 
+The target and the end of a list line:
+- **Stretches**: an item on a state table gives, after its target, the stretches it is about (the contract's `ItemTarget.spans`), such as "amount (from 2026-11-03)". Several items on the same entity and field may differ only in their stretches; without them, the lines cannot tell which item is which.
+- **Decisions**: an open item ends its line with the decisions of its type (the contract, section 6; by type, not filtered by credential; the detail is still read before deciding). When the current credential lacks the scope deciding on such an item takes (`saveslot.write` or `saveslot.schema`), the line gives no decisions but says "this connection cannot decide on it (needs saveslot.write)", in the same terms as the detail, so that the model does not call `pending_resolve` from the list only to be refused.
+- **What this does to long lists**: the missing-scope wording is about as long as the decisions it replaces, so the line does not grow. Stretches appear only on items on state tables, each adding about 20 bytes (by day) to 45 bytes (by moment), and as much again for each further stretch. A line was about 170 bytes; a page's budget of 36,000 bytes (section 3) holds about 210 lines, and about 190 when each line carries one stretch by day. The list is paged by the budget, so a long list only takes one more page; it is never refused as `too_large`.
+
 The "Choices" of the detail lists only the ways of resolving that the current credential can use (the service layer filters by scope, the contract, section 6). When none of the ways is available for an open item, it is not written as "nothing to choose"; it says which scope this connection lacks (such as "deciding a schema_change item needs saveslot.schema"), so that the model tells the user to have a connection or session with that permission handle it, instead of believing the item cannot be handled.
 
 An item whose target a deletion still pending affects (the contract's `blocked`, section 6) can be decided by no one for now: in the list its line names no decision, but says "no decision for now: a deletion still pending affects its target" and points to its detail; the detail writes no "Choices" and no missing scope, but which deletions, when the last of them is due, and to decide after they have run, in the same words as the `pending_deletion_target` refusal (section 7). It adds the other way on, cancelling: that cancelling brings back what the deletion removed and is done only when the user asks, each call written out (`pending_resolve pi_… cancel`), and that it needs `saveslot.delete`.
 
 ```
-ledger · 2 pending items
-pi_7C… conflict · expenses r_01JD… amount · opened 1 d ago
-pi_3F… flagged · expenses r_01JE… · possible duplicate · opened 2 d ago
+ledger · 3 pending items
+pi_7C… conflict · expenses r_01JD… amount · opened 1 d ago · decide with keep_effective / take_candidate / take_previous
+pi_3F… flagged · expenses r_01JE… · possible duplicate · opened 2 d ago · decide with keep / revoke
+pi_9K… awaiting_confirmation · budgets e_01JF… amount (from 2026-11-03) · overwrites_change_point · opened 2 h ago · decide with confirm / reject
 ```
 
 The detail: gives the full content of the item and the item version, and lists only the ways of resolving that the current credential can use.
