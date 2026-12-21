@@ -81,7 +81,7 @@ Local mode differs further; see [`03-local-access.md`](03-local-access.md).
 
 ### 3.1 Refreshing with the data
 
-An open page learns that the data changed through the long poll of `activity`, and then decides whether to read again, instead of querying again at a fixed interval (README, "What it does"). `activity` leaves no read record ([`../04-contract.md`](../04-contract.md) section 10 `activity`); with no change that concerns it, the page reads nothing.
+An open page learns that the data changed through the long poll of `activity`, and then decides whether to read again, instead of querying again at a fixed interval (README, "What it does"). `activity` leaves no read record ([`../04-contract.md`](../04-contract.md) section 10 `activity`); with no change that concerns it, the page reads nothing. A later change within this version: until the page side does what this section says, an Artifact page checks with its `etag` every minute, pausing while the page is not visible.
 
 - **One long poll a browser**: the viewer's pages open in one browser share one long poll of `GET /web/activity` (its rules in the `activity` row above). One of the pages makes it, and the others receive the entries it reads through the browser's messages between pages; when that page closes, another takes over. However many pages are open, they hold one waiter. Refused at the bound with 429 `rate_limited` (`busy`), it tries again after `retry_after`.
 - **Position**: a page first reads what it shows, then follows from `after=end`, and each time goes on from the `next_position` of the answer before.

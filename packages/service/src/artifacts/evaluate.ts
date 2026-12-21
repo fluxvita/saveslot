@@ -60,7 +60,7 @@ export interface Evaluated {
   /** The queries not reached in the budget, in order. */
   readonly skipped: readonly string[];
   /**
-   * The tables the queries that ran read, as their analysis bound them, each once, in the order
+   * The tables the queries that succeeded read, as their analysis bound them, each once, in the order
    * first read (12-artifacts/03-evaluation «Results» `tables`).
    */
   readonly tables: readonly TableId[];

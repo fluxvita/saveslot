@@ -620,6 +620,26 @@ describe("artifact.evaluate", () => {
   );
 
   it(
+    "a connection that sees the slot but not its table: its queries refused, and no tables given",
+    async () => {
+      // money in its range, none of money's tables: the Artifact is listed by its slot, and each
+      // query, evaluated within the caller's range, does not find spend.
+      const base = call({ artifact: A }, { as: "connection" });
+      const partial: ArtifactCall = {
+        ...base,
+        ctx: {
+          ...base.ctx,
+          visibility: { kind: "scoped", slots: [{ slot: money as never, tables: [] }] },
+        },
+      };
+      const e = (await artifactEvaluate(partial)) as Evaluation;
+      for (const q of ["total", "daily"]) expect(e.queries[q].status).toBe("failed");
+      expect(e.tables).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
     "the web viewer's session leaves no read record, its evaluation and its health check; the user session's does",
     async () => {
       const before = await keptFor(B);

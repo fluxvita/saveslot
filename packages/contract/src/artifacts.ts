@@ -258,7 +258,7 @@ export interface ArtifactEvaluation {
   etag: string;
   queries: Record<QueryName, QueryOutcome>;
   /**
-   * The tables the queries that ran read: the table IDs the analysis bound, linked tables
+   * The tables the queries that succeeded read: the table IDs the analysis bound, linked tables
    * included, each once (12-artifacts/03-evaluation «Results»). What tells whether an operation in
    * `activity` concerns the Artifact; absent when no query ran.
    */
