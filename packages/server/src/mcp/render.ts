@@ -1117,10 +1117,13 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | JsonResult {
     return {
       json: true,
       lead: [
-        // How to change the schema (05 §5 «A JSON source result»): slot_definition is listed only
-        // with saveslot.schema, where slot_change is (05 §1).
-        t`${which}: the full schema document, as JSON. To change the schema, edit this document and submit it without the tags.`,
-        ...(arr(doc["tables"]).length > 0 ? [DROP_TABLE_NOTE] : []),
+        // For a credential that can submit a draft, how to change the schema and what dropping a
+        // table does (05 §5 «A JSON source result», §6): slot_definition is listed only with
+        // saveslot.schema, yet a credential without it may call it by name (05 §1).
+        who?.schema === true
+          ? t`${which}: the full schema document, as JSON. To change the schema, edit this document and submit it without the tags.`
+          : t`${which}: the full schema document, as JSON.`,
+        ...(who?.schema === true && arr(doc["tables"]).length > 0 ? [DROP_TABLE_NOTE] : []),
       ],
       // Only the document inside the boundary: what slot_change takes back (05 §6).
       body: r["document"],
