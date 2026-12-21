@@ -15,7 +15,7 @@
 - 读写、确认、裁决都记在**用户主体**名下，事件里 `via` 仍为 `call`，事件格式不改。
 - 网页会话只在查看界面的来源上、只对 `/web/…` 有效；`/v1` 照旧只认 `Authorization` 里的用户会话或连接实例令牌。
 - **认证时核的状态与用户会话相同**：账户停用、租户不在启用状态、用户主体已停用（例如导入之后，[`../04-contract.md`](../04-contract.md) 第 17 节），一律 `unauthenticated`，`reason` 同用户会话。网页会话绑在用户主体的 ID 上，导入之后不会落到新的主体上。
-- **网页会话的读取不做兜底的依据**：它读到的版本不作为命令行或 API 的用户会话写入时 `ver` / `sv` 兜底的读取，也不作为后者的 `my_last_read`（[`../04-contract.md`](../04-contract.md) 第 2 节）。网页会话自己的写入照常按它自己的读取兜底；先发布的范围里只有 Artifact 的操作，没有要兜底的写入。
+- **网页会话的读不进读取记录，也不作兜底**：它们不写读取记录、不更新 `last_read`（决定记录 `web-session-reads.md`）。所以网页会话读到的版本不作为命令行或 API 的用户会话写入时 `ver` / `sv` 兜底的读取，也不作为后者的 `my_last_read`（[`../04-contract.md`](../04-contract.md) 第 2 节）。`/web` 上没有任何兜底：`ver`、`item_ver`、`sv` 都明确带上，没带的答 `read_first`；撤回删除不需要（[`../04-contract.md`](../04-contract.md) 第 6 节）。
 
 ## 2. 服务器模式
 
@@ -65,9 +65,10 @@
 | 401 | 不带 OAuth 的 `WWW-Authenticate` 与受保护资源元数据；响应体给出登录地址，同 `GET /web/session` |
 | 允许的操作 | §1 的操作集合 |
 | 集合之外的操作 | 403，`insufficient_scope`，`required_scope: "user_session"`；不带 `WWW-Authenticate` 质询 |
-| 契约里「只给用户会话」的操作 | 在集合之内的，网页会话满足这个要求 |
+| 契约里「只给用户会话」的操作 | 在集合之内的，网页会话满足这个要求，只有两处例外，按集合之外的操作拒绝（`insufficient_scope`，`required_scope: "user_session"`）：`resolve` 用这一项只给用户会话的处理方式（`user_session_only`：slot 策略的 `undo_revoke_others` 为 `user_confirms`，或它的 `user_session_only` 含 `schema_change` 的确认；[`../04-contract.md`](../04-contract.md) 第 6 节），由本人在服务来源自己的确认页（`confirm_url`）或命令行上做；整个 slot 的 `deletion_preview` 与 `delete`（`kind: "slot"`，带不带 `immediate` 都算），查看界面撤不回它 |
 | 幂等的「调用方」 | 网页会话所属的用户主体（与这个用户的用户会话同一个调用方），契约第 14 节其余规则照旧。**先核操作集合与「不能改查询部分」，再查幂等记录**：否则网页会话拿用户会话用过的键与同样的内容重发，就能回放出它本来做不了的操作的结果 |
 | `Idempotency-Key`、`X-Task-Id` | 收，同 `/v1` |
+| `activity` 与它的长轮询 | `GET /web/activity` 与 `GET /web/slots/{slot}/activity/tables`，同 `/v1`（[`../05-surfaces.md`](../05-surfaces.md) 第 14 节「`activity` 的位置与长轮询」）：`wait_ms` 至多 30000；是 `GET`，不要 CSRF 令牌；每次唤醒后的读重新认证网页会话，会话过期或作废时以 401 结束等待。等待计入「用户的各会话合计」那一档上限，与命令行的 `--follow` 共用。本机模式相同，用 `X-Web-Session`（[`03-local-access.md`](03-local-access.md)） |
 | 限流 | 与 `/v1` 同样计入租户的限流，一个请求计一个 |
 | `Saveslot-Call` 应答头 | 给，同 `/v1` |
 | 跨源与 CSRF | 不进 `SAVESLOT_ALLOWED_ORIGINS`；一切非 GET 请求要求 `Origin` 等于查看界面的来源，并带 CSRF 令牌（`POST /web/session` 除外，§2.2） |

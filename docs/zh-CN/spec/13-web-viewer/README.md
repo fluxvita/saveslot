@@ -14,6 +14,7 @@
 |---|---|---|
 | 浏览 | slot 与表、记录（分页、筛选、排序）、行的历史与来源、待处理事项、读取审计、连接实例 | `catalog`、`query`、`history`、`sources`、`pending`、`reads.list`、`connections.list` |
 | 人的环节 | 确认、冲突裁决、回退；删除的预览、确认与撤回 | `resolve`、`deletion_preview`、`delete` |
+| 跟随变化 | 一个位置之后发生了哪些操作、哪些表变了，让页面能提示可能有更新的数据 | `activity`（`feed`、`tables`） |
 | 管理 | 吊销连接实例、改名、收窄 slot 范围；移除空 slot | `connections.revoke` / `update`、`slots.remove` |
 | Artifact | 列出、打开、切换参数、调整版式（只改展示部分）、恢复修订、删除、健康检查 | `artifact.list`、`artifact.get`、`artifact.evaluate`、`artifact.update`、`artifact.restore`、`artifact.delete`、`artifact.health`（[`../12-artifacts/`](../12-artifacts/README.md)）；不含 `artifact.create` |
 

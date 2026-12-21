@@ -14,6 +14,7 @@ Why it is designed this way, and which approaches were not chosen, is in the dec
 |---|---|---|
 | Browsing | Slots and tables, records (paging, filtering, sorting), a row's history and sources, pending items, the read audit, connections | `catalog`, `query`, `history`, `sources`, `pending`, `reads.list`, `connections.list` |
 | The steps that need a person | Confirming, deciding conflicts, reverting; previewing, confirming and cancelling a deletion | `resolve`, `deletion_preview`, `delete` |
+| Following changes | Which operations happened after a position and which tables changed, so that a page can say newer data may be there | `activity` (`feed`, `tables`) |
 | Management | Revoking a connection, renaming it, narrowing its slot range; removing an empty slot | `connections.revoke` / `update`, `slots.remove` |
 | Artifacts | Listing, opening, switching parameters, adjusting the layout (the display part only), restoring a revision, deleting, health check | `artifact.list`, `artifact.get`, `artifact.evaluate`, `artifact.update`, `artifact.restore`, `artifact.delete`, `artifact.health` ([`../12-artifacts/`](../12-artifacts/README.md)); not `artifact.create` |
 
