@@ -595,8 +595,6 @@ const notCancelled = (message: string, detail: Record<string, unknown> = {}) =>
  *   positions (`cancelled`: the deletion's operation) is given again on the state after, with
  *   `entries_restored` and no `restored_candidates`: its contents read the cancelled deletion's
  *   blocks no more;
- * - an item restored whose contents a deletion cancelled (this one or one before) gave last is
- *   given again the same way;
  * - any other item open after (open now, or restored) whose contents worked out on the state after
  *   differ from those it was last given is given again the same way: they were worked out on a
  *   state with another deletion of the row pending that is cancelled now, or before it.
@@ -628,8 +626,6 @@ export function cancellationItemEventsOf(input: {
   readonly lastOnRow?: boolean;
   /** `itemsFromLog`'s `orphans`: the (event, target)s a write awaiting in no item may be. */
   readonly orphans?: ReadonlySet<string>;
-  /** The operations of the deletions cancelled: those before, and the one cancelled now. */
-  readonly cancelledOps?: ReadonlySet<number>;
 }): CancellationItemsOut {
   const { layer, after, self } = input;
   // The last deletion on the row cancelled: each write pending after was pending so before it, in
@@ -708,27 +704,6 @@ export function cancellationItemEventsOf(input: {
     if (x.standing.kind !== "open" || gone.has(x.id) || refreshed.has(x.id)) continue;
     if (x.refreshedBy.has(input.cancelled)) {
       refreshed.set(x.id, { item: x.id, cause: "entries_restored", left: [], back: [] });
-    }
-  }
-  // Restored, its contents last given by a deletion cancelled (its `item.created`, or an
-  // `item.refreshed` of it that a later deletion's supersession left standing): given again on the
-  // state after, as the open items above, so that they no longer read a cancelled deletion's state
-  // (09 §5.7; 03-deletion «Cancelling a deletion and the grace period»).
-  for (const id of restoredNow) {
-    if (refreshed.has(id)) continue;
-    const last = input.events
-      .filter(
-        (e) =>
-          GIVES_GROUPS.has(e.header.type) &&
-          (e.blocks["target"] as { item?: string } | undefined)?.item === id,
-      )
-      .reduce<StoredEvent | undefined>(
-        (m, e) => (m === undefined || e.header.seq > m.header.seq ? e : m),
-        undefined,
-      );
-    const op = last === undefined ? undefined : (last.header.op ?? last.header.seq);
-    if (op !== undefined && input.cancelledOps?.has(op) === true) {
-      refreshed.set(id, { item: id, cause: "entries_restored", left: [], back: [] });
     }
   }
   // Every other item open after: given again only where its contents on the state after differ

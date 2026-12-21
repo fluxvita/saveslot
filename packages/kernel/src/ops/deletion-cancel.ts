@@ -320,10 +320,6 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
       listed: worked.cancelling.listed,
       lastOnRow: lastOnRow(prior, d, withIt.touchedBy),
       orphans: logItems.orphans,
-      cancelledOps: new Set([
-        d.confirmed,
-        ...prior.deletions.filter((x) => x.state === "cancelled").map((x) => x.seq as number),
-      ]),
     });
     rows.push({ table: { id: table.id, name: table.name }, id, isState, result, items });
   }
