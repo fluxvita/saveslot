@@ -140,6 +140,8 @@ async function issue(slots?: string[]): Promise<{ token: string; id: string }> {
 let down = false;
 /** Set: each write waits for it before it reaches the service. */
 let writesWait: Promise<void> | undefined;
+/** Set: called when a write reaches the service, before it waits for `writesWait`. */
+let writeArrived: (() => void) | undefined;
 const sent: { key: string | null; ops: number }[] = [];
 /** Every revoke the service is sent: its row and the version it is at. */
 const revokes: { row: string; ver: string }[] = [];
@@ -148,6 +150,7 @@ let historyFails: { row: string; status: number; code: string; param?: string } 
 const toService: typeof fetch = async (input, init) => {
   if (down) throw new Error("the service is unreachable");
   if (init?.method === "POST" && pathOf(input) === "/v1/writes") {
+    writeArrived?.();
     await writesWait;
     const body = JSON.parse(String(init.body)) as {
       ops: { intent?: string; row?: string; ver?: string }[];
@@ -189,6 +192,7 @@ function coreOn(db: TestDatabase): ConnectorCore {
 beforeEach(async () => {
   down = false;
   writesWait = undefined;
+  writeArrived = undefined;
   sent.length = 0;
   revokes.length = 0;
   historyFails = undefined;
@@ -1448,13 +1452,17 @@ describe("forgetting a source account with subscriptions", () => {
     writesWait = new Promise<void>((r) => {
       letGo = r;
     });
+    const sending = new Promise<void>((r) => {
+      writeArrived = r;
+    });
     // A write starts a sync, which reads its batch and waits to send it.
     await write(core, token, [nightOp("n1", { minutes: 400 })]);
-    await new Promise((r) => setTimeout(r, 100));
+    await sending;
     let forgotten = false;
     const forgetting = core.forgetSourceAccount("acc_ada", sourceAccount).finally(() => {
       forgotten = true;
     });
+    // The send is held, so however long this waits, the call must not have returned.
     await new Promise((r) => setTimeout(r, 300));
     expect(forgotten).toBe(false);
     letGo();
