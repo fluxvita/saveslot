@@ -162,8 +162,8 @@ export const duringBack =
 
 /**
  * A refusal of the operation as the tool names things (05 §7): its `param`, and each of its
- * `details[].path`, by `paramOf`. A `message` the operation wrote names its own parameter, so it is
- * left out once that parameter is renamed: the code, the reason and the parameter say what it said.
+ * `details[].path`, by `paramOf`. A `message` the operation wrote may name its own parameter: where
+ * it does, that name is written as the tool's, and the rest of what it says stays.
  */
 export function errorNamedBack<E extends Record<string, unknown>>(
   error: E,
@@ -176,7 +176,8 @@ export function errorNamedBack<E extends Record<string, unknown>>(
     const named = paramOf(param);
     if (named !== param) {
       out["param"] = named;
-      delete out["message"];
+      if (typeof error["message"] === "string")
+        out["message"] = renamedIn(error["message"], param, named);
     }
   }
   const details = error["details"];
@@ -188,6 +189,12 @@ export function errorNamedBack<E extends Record<string, unknown>>(
     });
   }
   return out as E;
+}
+
+/** A text with each whole mention of a parameter's path (not part of a longer one) renamed. */
+function renamedIn(text: string, from: string, to: string): string {
+  const escaped = from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.replace(new RegExp(`(?<![\\w/])${escaped}(?![\\w/])`, "g"), to);
 }
 
 /** A path's first segments replaced: `ops/0/x` → `x` with `from: "ops/0/"`, `to: ""`. */
