@@ -52,9 +52,11 @@ the table, nothing is copied, and nobody writes to them.
 - Use the available SaveSlot tools to list connected sources during setup and whenever the
   person says they connected one. For each suitable source, use its channel identifier to look up
   the tables it provides. Get each table's link or target from that lookup.
-- Add all suitable tables as linked tables in one draft when creating or updating the Slot.
-  Give each table a name, description and display name (`label`, below), and leave the fields
-  and time settings to the source: a linked table's fields take no display name.
+- Add only the tables the person's goals need as linked tables, in one draft when creating or
+  updating the Slot: for sleep and weight, the sleep and weight tables, not every table the source
+  offers. Add more later when a new goal needs them or the person asks. Give each table a name,
+  description and display name (`label`, below), and leave the fields and time settings to the
+  source: a linked table's fields take no display name.
   Use the link returned for the table when available. If the lookup returns only a target, copy
   that target exactly and use `channels` as the provider.
 - A linked table holds nothing of theirs and dropping it loses nothing, so, like making the Slot,

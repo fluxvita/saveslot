@@ -237,6 +237,29 @@ describe("an error's text (06 §6.3)", () => {
     },
   );
 
+  it("aliases not a list of strings: their shape and rules, as MCP says them; not for another parameter", () => {
+    const refused = (param: string) =>
+      text(
+        new ContractCallError(400, {
+          code: "invalid_argument",
+          reason: "malformed",
+          param,
+          message: `${param}: malformed`,
+        }),
+      ).split("\n");
+    for (const param of [
+      "tables/0/aliases",
+      "tables/2/fields/1/aliases",
+      "tables/2/fields/1/aliases/0",
+    ]) {
+      expect(refused(param), param).toContain(`  ${TEXTS.aliasesShape}`);
+    }
+    expect(TEXTS.aliasesShape).toContain('["runs", "跑步"]');
+    for (const param of ["tables/0/label", "tables/0/fields/1/values", "aliases"]) {
+      expect(refused(param), param).not.toContain(`  ${TEXTS.aliasesShape}`);
+    }
+  });
+
   it("an alias's reason the CLI has no words for: nothing more than the detail", () => {
     for (const reason of ["toString", "not_required", "later"]) {
       const e = new ContractCallError(422, {

@@ -653,7 +653,7 @@
   {
     "name": "slot_create",
     "title": "Start keeping records of a new kind of thing",
-    "description": "Creates a new slot from a schema document.\nUse for: the user wants to record a kind of thing no slot fits, after skill_read. Not for: a table for an existing slot → slot_change.\nEffect: Takes effect at once, with no confirmation step after it.\nPrecondition: the user asked for this slot or such records, not a mention, question or supposition; unsure: ask.\nReturns: the tables as compiled and the schema version.\nNeeds a connection over all slots. Describe the slot in one sentence (what it records and not): other agents pick where to write by it. Units are unit-vocabulary codes (km, min, CNY); per minute (heart rate) is `/min`.",
+    "description": "Creates a new slot from a schema document.\nUse for: the user wants to record a kind of thing no slot fits, after skill_read. Not for: a table for an existing slot → slot_change.\nEffect: Takes effect at once, with no confirmation step after it.\nPrecondition: the user asked for this slot or such records, not a mention, question or supposition; unsure: ask.\nReturns: the tables as compiled and the schema version.\nNeeds a connection over all slots. Describe the slot in one sentence (what it records and not): other agents pick where to write by it. Units are unit-vocabulary codes (km, min, CNY); per minute (heart rate) is `/min`. `aliases` is one list of strings for every language, as `[\"runs\", \"跑步\"]`.",
     "inputSchema": {
       "type": "object",
       "properties": {
