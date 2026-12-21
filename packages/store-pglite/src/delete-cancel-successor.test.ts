@@ -471,6 +471,18 @@ describe("a successor restored after an earlier deletion that refreshed it was c
 
 // --- the order a restore puts back what a backup lacks -------------------------------------------
 
+/**
+ * #1365: a later cancellation, live and on the tenant restored, by the deletion cancelled. D3's is
+ * refused live and accepted on the tenant restored, though the states compared were the same.
+ */
+const FOLLOW_UP: Record<"D2" | "D3", { live: unknown; restored: unknown }> = {
+  D2: {
+    live: ["internal", "not_implemented", "items_restored"],
+    restored: ["internal", "not_implemented", "items_restored"],
+  },
+  D3: { live: ["internal", "not_implemented", "items_restored"], restored: undefined },
+};
+
 /** A step of a history after `history`: a confirmation, a cancellation, a deletion carried out, a backup. */
 type Step =
   | readonly ["confirm", Said, string]
@@ -668,6 +680,40 @@ describe("a restore puts back what a backup lacks in an order live could have ha
     T,
   );
 
+  it.each([false, true] as const)(
+    'two candidates; D1 deletes "five", D2 "nine early", D3 "nine wide", D4 "nine narrow"; backup; all four cancelled newest first (with T, a deletion of another row registered first and cancelled after the backup: %s): the restored tenant as live',
+    async (withOther) => {
+      // The group of the entity needs several reorderings (four withdrawals made newest first take
+      // 6 tries). T's withdrawal, another group, comes first in the registry: ordered alone, each
+      // group counts only its own tries.
+      await h.history(true, withOther);
+      const t = withOther ? await deleteSaid("other", "T") : undefined;
+      const ds: string[] = [];
+      for (const [text, name] of [
+        ["five", "D1"],
+        ["nine early", "D2"],
+        ["nine wide", "D3"],
+        ["nine narrow", "D4"],
+      ] as const)
+        ds.push((await deleteSaid(text, name)).id);
+      const backup = await h.backup();
+      if (t !== undefined) expect(await refusal(t.id)).toBeUndefined();
+      for (const id of [...ds].reverse()) expect(await refusal(id)).toBeUndefined();
+      const now = await h.state(h.s.store);
+      const kept = h.anchorBytes();
+      const both = await h.restoreBoth(backup);
+      expect(restoreError(both.registry.error)).toMatchObject({
+        code: "deletion_again_not_implemented",
+      });
+      expect(restoreError(both.now.error)).toBeUndefined();
+      const put = h.put?.store as never;
+      expect(await h.state(put)).toEqual(now);
+      expect(await h.replaysTheSame(put)).toEqual([]);
+      if (withOther) expect(await stoppedAtEachStep(backup, kept, both.now.appended, now)).toBe(5);
+    },
+    T * 4,
+  );
+
   it.each([
     [4, false],
     [8, true],
@@ -708,6 +754,34 @@ describe("a restore puts back what a backup lacks in an order live could have ha
       if (n === 4) expect(await stoppedAtEachStep(backup, kept, both.now.appended, now)).toBe(8);
     },
     T * 4,
+  );
+
+  it.each(["D2", "D3"] as const)(
+    'two candidates; D1 deletes "five"; backup; D2 "nine wide", D3 "nine narrow"; D1 cancelled: restored in the registry\'s order, D1\'s withdrawal before the later confirmations; then %s cancelled on each (#1365)',
+    async (later) => {
+      // The registry's order puts D1's withdrawal back before D2's and D3's confirmations, where
+      // live made them first; it is accepted, so the search is not reached. The state compared
+      // reads as live; a later cancellation shows what it does not: what that cancellation is
+      // allowed may differ (#1365). The rows and the deletions' states stay the same.
+      await history(true);
+      const d1 = await deleteSaid("five", "D1");
+      const backup = await h.backup();
+      const ids = {
+        D2: (await deleteSaid("nine wide", "D2")).id,
+        D3: (await deleteSaid("nine narrow", "D3")).id,
+      };
+      expect(await refusal(d1.id)).toBeUndefined();
+      const now = await h.state(h.s.store);
+      const both = await h.restoreBoth(backup);
+      expect(both.registry.error).toBeUndefined();
+      const put = h.put?.store as never;
+      expect(await h.state(put)).toEqual(now);
+      const live = await h.refusal(ids[later]);
+      const restored = await h.refusal(ids[later], put);
+      expect({ live, restored }).toEqual(FOLLOW_UP[later]);
+      expect(await h.replaysTheSame(put)).toEqual([]);
+    },
+    T,
   );
 
   it(

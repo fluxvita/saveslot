@@ -224,6 +224,17 @@ describe("cancellations in a random order and a restore from a random backup", (
             state: narrow(now),
           });
           expect(await h.replaysTheSame(h.put?.store)).toEqual([]);
+          // One operation after: a deletion still pending cancelled on each. Whether it is allowed
+          // may differ (#1365), so it is counted, not compared.
+          const pendingNow = ids.filter((_, k) => !live.includes(`${names[k]}: cancelled`));
+          const later = pendingNow.at(-1);
+          if (later !== undefined) {
+            const a = await h.refusal(later);
+            const b = await h.refusal(later, h.put?.store as never);
+            count(
+              `  then a later cancellation: ${JSON.stringify(a) === JSON.stringify(b) ? "the same" : "allowed differently (#1365)"}`,
+            );
+          }
           return;
         }
         count(how);

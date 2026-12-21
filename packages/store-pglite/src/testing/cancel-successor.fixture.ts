@@ -312,9 +312,14 @@ export class CancelSuccessor {
   }
 
   /** The refusal a cancellation gets: `[code, reason, kind]`, or undefined when it goes through. */
-  async refusal(id: string): Promise<unknown[] | undefined> {
+  async refusal(id: string, store: TenantStore = this.s.store): Promise<unknown[] | undefined> {
     try {
-      await this.cancel(id);
+      await resolve(
+        store,
+        this.ctx(),
+        { id, decision: "cancel" } as never,
+        { anchor: this.anchor } as never,
+      );
     } catch (e) {
       const x = e as Any;
       return [x?.code, x?.detail?.reason, x?.detail?.kind];
