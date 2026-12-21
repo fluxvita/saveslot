@@ -133,7 +133,7 @@ describe("saveslot pending resolve", () => {
     expect(r.code).toBe(0);
     expect(r.err).toMatch(/candidate 0: correct .*amount 60 「CNY」/);
     expect(r.asked).toEqual([`take_candidate ${item}? [y/N] `]);
-    expect(r.out).toMatch(new RegExp(`^${item} resolved: take_candidate · version iv_`));
+    expect(r.out).toMatch(new RegExp(`^${item} conflict resolved: take_candidate · version iv_`));
     const q = JSON.parse((await saveslot(["query", "ledger.expenses", "--json"])).out) as {
       rows: { values: { amount: { value: string } } }[];
     };
@@ -204,6 +204,6 @@ describe("saveslot pending resolve of a flagged item", () => {
       detail.item_ver,
     ]);
     expect([r.code, r.err]).toEqual([0, ""]);
-    expect(r.out).toMatch(new RegExp(`^${id} resolved: keep`));
+    expect(r.out).toMatch(new RegExp(`^${id} flagged resolved: keep`));
   });
 });

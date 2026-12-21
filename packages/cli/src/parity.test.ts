@@ -6,8 +6,10 @@
 // The results are MCP's samples, taken from a running service (samples.fixture.ts), and its error
 // samples. What one side says and the other does not is listed in GAPS, by sample: the list only
 // gets shorter. A case fails when a new fact is on one side only, and when a listed one is on
-// both sides now (take it off the list).
+// both sides now (take it off the list). What differs on purpose is in INTENDED, with the reason.
+// Cases MCP's samples do not reach are derived from them in DERIVED, each as the contract gives it.
 
+import { readFileSync } from "node:fs";
 import { ContractCallError, commandOf, TOOL_NAMES } from "@fluxvita/saveslot-client";
 import { describe, expect, it } from "vitest";
 import { renderError, renderStrict } from "../../server/src/mcp/render.ts";
@@ -17,6 +19,7 @@ import { channelsText } from "./render/channels.ts";
 import { pendingDetail, pendingList, resolveResult } from "./render/pending.ts";
 import { asOfResult, queryResult, timelineResult } from "./render/reads.ts";
 import { catalogList, catalogTables } from "./render/results.ts";
+import { sourceDetail, sourcesList } from "./render/sources.ts";
 import { type Boundary, type Line, render } from "./render/text.ts";
 import { writeReceipt } from "./render/writes.ts";
 
@@ -58,6 +61,9 @@ const STATES = [
   "not connected",
   "connected",
   "partly deleted",
+  // A source's state in place of its content (04-contract «sources»).
+  "pending deletion",
+  "deleted",
   "historical version",
   "new entity",
   "candidate",
@@ -144,9 +150,72 @@ const GAPS: Readonly<Record<string, readonly string[]>> = {
     "mcp only: state in effect",
     "mcp only: state not in effect",
   ],
-  // The command line leaves out the kind of item resolved (#1142).
-  resolve: ["mcp only: state conflict"],
 };
+
+/** What differs on purpose, by sample, with the reason: none today. */
+const INTENDED: Readonly<Record<string, readonly string[]>> = {};
+
+type Derived = { tool: (typeof SAMPLES)[string]["tool"]; result: Record<string, unknown> };
+
+/** MCP's samples of reads, kept beside its renderer (reads.samples.json). */
+const READS = JSON.parse(
+  readFileSync(new URL("../../server/src/mcp/reads.samples.json", import.meta.url), "utf8"),
+) as Record<string, Derived>;
+
+/**
+ * Cases MCP's samples do not reach, derived from them as the contract gives each
+ * (04-contract-types `TimelineEntry.via`, `SourcesGetResult.deletion`), with the command line's
+ * renderer.
+ */
+const DERIVED: Readonly<Record<string, Derived & { cli: (r: never) => Line[] }>> = {
+  // A history whose writes came about by a resolution and by an undo.
+  history_via: (() => {
+    const s = structuredClone(SAMPLES["history"]) as Derived;
+    const entries = s.result["entries"] as Record<string, unknown>[];
+    (entries[0] as Record<string, unknown>)["via"] = {
+      resolve: "pi_8VEZWJ3J7BMKMXTV",
+      decision: "keep_effective",
+    };
+    (entries[1] as Record<string, unknown>)["via"] = { undo: 7 };
+    return { ...s, cli: timelineResult };
+  })(),
+  // One source, removed by a deletion: its state, no content.
+  source_removed: (() => {
+    const s = structuredClone(READS["sources-get"]) as Derived;
+    const { text: _, produced: __, ...rest } = s.result;
+    return {
+      tool: "source_get",
+      result: {
+        ...rest,
+        deletion: { state: "removed", at: "2026-11-15T08:00:00.000Z", reason: "privacy" },
+      },
+      cli: sourceDetail,
+    };
+  })(),
+  // A list with one source pending deletion and one removed.
+  sources_deleting: (() => {
+    const s = structuredClone(READS["sources-list"]) as Derived;
+    const sources = s.result["sources"] as Record<string, unknown>[];
+    const { excerpt: _, ...first } = sources[0] as Record<string, unknown>;
+    const { file: __, ...second } = sources[1] as Record<string, unknown>;
+    sources[0] = {
+      ...first,
+      deletion: {
+        state: "pending",
+        item: "pi_4KWKRM296X61WJ8V",
+        expires_at: "2026-11-20T08:00:00.000Z",
+      },
+    };
+    sources[1] = {
+      ...second,
+      deletion: { state: "removed", at: "2026-11-15T08:00:00.000Z", reason: "privacy" },
+    };
+    return { tool: "source_find", result: s.result, cli: sourcesList };
+  })(),
+};
+
+/** The facts on one side only, not counting what differs on purpose. */
+const expected = (k: string) => [...(GAPS[k] ?? []), ...(INTENDED[k] ?? [])].sort();
 
 const sample = (k: string) => structuredClone(SAMPLES[k]) as (typeof SAMPLES)[string];
 
@@ -164,7 +233,20 @@ describe("MCP and the command line say the same facts of a result (06-cli §1–
     const s = sample(k);
     const cli = render((CLI[k] as (r: never) => Line[])(s.result as never), terminal);
     const mcp = renderStrict(s.tool, sample(k).result as never, NOW);
-    expect(gapsOf(mcp, cli)).toEqual(GAPS[k] ?? []);
+    expect(gapsOf(mcp, cli)).toEqual(expected(k));
+  });
+
+  it.each(Object.keys(DERIVED))("%s (derived)", (k) => {
+    const d = DERIVED[k] as Derived & { cli: (r: never) => Line[] };
+    const cli = render(d.cli(structuredClone(d.result) as never), terminal);
+    const mcp = renderStrict(d.tool, structuredClone(d.result) as never, NOW);
+    expect(gapsOf(mcp, cli)).toEqual(expected(k));
+  });
+
+  it("what differs on purpose is not also debt", () => {
+    for (const [k, xs] of Object.entries(INTENDED)) {
+      for (const x of xs) expect(GAPS[k] ?? [], `${k}: ${x}`).not.toContain(x);
+    }
   });
 
   it.each(Object.keys(ERRORS))("%s", (k) => {

@@ -413,14 +413,16 @@ export function premiseAffectedLines(w: R): Line[] {
  */
 export function resolveResult(r: ResolveResult): Line[] {
   const x = r as unknown as R;
+  // The item's kind after its ID, as MCP writes it (05 §6 `pending_resolve`).
+  const kind = x["type"] !== undefined ? t` ${codeOf(x["type"], TYPES)}` : [];
   if (x["replayed"] === true) {
     return [
-      t`${idOf(x["id"])} was already resolved as ${codeOf(x["decision"], DECISION)}; nothing new was recorded`,
+      t`${idOf(x["id"])}${kind} was already resolved as ${codeOf(x["decision"], DECISION)}; nothing new was recorded`,
       ...warningsAndNotices(r),
     ];
   }
   const out: Line[] = [
-    t`${idOf(x["id"])} resolved: ${codeOf(x["decision"], DECISION)} · version ${idOf(x["item_ver"])}`,
+    t`${idOf(x["id"])}${kind} resolved: ${codeOf(x["decision"], DECISION)} · version ${idOf(x["item_ver"])}`,
   ];
   const w = obj(x["write"]);
   if (w["seq"] !== undefined) {

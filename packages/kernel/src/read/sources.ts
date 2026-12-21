@@ -643,7 +643,8 @@ async function getOne(
 ): Promise<{ readonly result: SourcesGetResult; readonly entry: ReadEntry }> {
   if (!has(params, "id")) throw invalid("missing", "id");
   const id = get(params, "id");
-  if (typeof id !== "string" || id === "") throw invalid("malformed", "id");
+  // Not of a source ID's shape: malformed, as any other ID (04-contract «sources»); never one there.
+  if (typeof id !== "string" || !isId("source", id)) throw invalid("malformed", "id");
   // Not there, or in a slot the caller cannot see: the same error, the same bytes.
   const notFound = () =>
     new ReadError("not_found", "no such source", { reason: "source", param: "id" });

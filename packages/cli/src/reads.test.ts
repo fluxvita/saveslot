@@ -856,7 +856,7 @@ describe("--detail detailed: each row's detail below it (06 §4.7, worded as 05 
 describe("a linked table's read says what was fetched, as MCP does (05 §6)", () => {
   const filtered = { from: "2026-11-01", to: "2026-11-05", fields: ["note"], reason: "private" };
 
-  it("record read: the stretch asked, the default window and the option for another, what was left out", () => {
+  it("record read: the stretch asked (open: now and on), the default window and the option for another, no ver, what was left out", () => {
     const lines = render(
       queryResult({
         ...QUERY,
@@ -870,7 +870,7 @@ describe("a linked table's read says what was fetched, as MCP does (05 §6)", ()
       terminal,
     ).split("\n");
     expect(lines).toContain(
-      "fetched from its provider just now, for 2026-12-07T00:00:00Z to now (no time condition given: the last 14 days; --valid-during for another range)",
+      "fetched from its provider just now, for 2026-12-07T00:00:00Z to now and on (no time condition given: the last 14 days; --valid-during for another range); rows of a linked table have no ver and may differ next time",
     );
     expect(lines).toContain(
       "not shown to you by the provider 「2026-11-01」 to 「2026-11-05」, fields 「note」: 「private」",
@@ -888,7 +888,7 @@ describe("a linked table's read says what was fetched, as MCP does (05 §6)", ()
       terminal,
     ).split("\n");
     expect(lines).toContain(
-      "ledger.expenses: fetched from its provider just now, for all of it, with no time range (fetched whole for a derived table computed from it)",
+      "ledger.expenses: fetched from its provider just now, for all of it, with no time range (fetched whole for a derived table computed from it); rows of a linked table have no ver and may differ next time",
     );
   });
 });

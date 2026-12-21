@@ -3768,3 +3768,42 @@ describe("a result nothing narrows, past the budget: where to read it whole (05 
     expect(outside(text)).not.toContain("rm -rf");
   });
 });
+
+describe("source_find's first line (05 §4)", () => {
+  const SOURCES = (
+    JSON.parse(readFileSync(new URL("./reads.samples.json", import.meta.url), "utf8")) as Record<
+      string,
+      Sample
+    >
+  )["sources-list"] as Sample;
+  // The line giving the count: after the note on what the boundaries hold.
+  const first = (r: R) =>
+    renderStrict("source_find", r)
+      .split("\n")
+      .find((l) => / sources/.test(l));
+
+  it('the count, of the total when it differs, latest first when more follow; never "the latest n"', () => {
+    const r = SOURCES.result;
+    expect(first({ ...r, total: 340 })).toBe("3 of 340 sources, latest first");
+    const { next_cursor: _, ...rest } = r;
+    const last: R = { ...rest, total: 340 };
+    expect(first(last)).toBe("3 of 340 sources");
+    expect(first({ ...last, total: 3 })).toBe("3 sources");
+    expect(first({ ...r, mode: "search" })).toBe("3 sources found, latest first");
+    expect(renderStrict("source_find", r)).not.toContain("The latest");
+  });
+
+  it("a page of which not even one source fits: no smaller limit, which takes one", async () => {
+    try {
+      budgetFor("source_find", 50).fit(r0());
+      expect.unreachable();
+    } catch (e) {
+      const narrow = (e as { detail: R }).detail["narrow_by"] as string[];
+      expect(narrow).not.toContain("limit");
+      expect(narrow).toEqual(["slot", "kind", "from", "to"]);
+    }
+    function r0(): R {
+      return JSON.parse(JSON.stringify(SOURCES.result)) as R;
+    }
+  });
+});

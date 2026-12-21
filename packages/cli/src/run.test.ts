@@ -1176,7 +1176,9 @@ describe("pending resolve", () => {
     ]);
     expect(r.err).toContain("proposed: update amount 3");
     expect(asked).toEqual([`confirm ${ID}? [y/N] `]);
-    expect(r.out).toContain(`${ID} resolved: confirm · version iv_A1B2C3D4E5F6G7H8.5.0`);
+    expect(r.out).toContain(
+      `${ID} awaiting_confirmation resolved: confirm · version iv_A1B2C3D4E5F6G7H8.5.0`,
+    );
   });
 
   it("a schema change: confirm asked and sent as for a change awaiting confirmation", async () => {
@@ -1478,7 +1480,9 @@ describe("pending resolve", () => {
       "iv_A1B2C3D4E5F6G7H8.4.0",
     ]);
     expect(r.code).toBe(0);
-    expect(r.out).toContain(`${ID} was already resolved as confirm; nothing new was recorded`);
+    expect(r.out).toContain(
+      `${ID} awaiting_confirmation was already resolved as confirm; nothing new was recorded`,
+    );
   });
 
   it("a mismatch with --yes: 3, and the version the item is at now", async () => {

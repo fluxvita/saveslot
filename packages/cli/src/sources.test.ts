@@ -34,4 +34,21 @@ describe("source find (06 §4.7)", () => {
   it("the last page: no next page", () => {
     expect(render(sourcesList(LIST), terminal)).not.toContain("--cursor");
   });
+
+  it('the first line: the count, of the total when it differs, latest first when more follow; never "the latest n"', () => {
+    const first = (r: unknown) => render(sourcesList(r as never), terminal).split("\n")[0];
+    expect(first({ ...LIST, total: 340, next_cursor: cursor })).toBe(
+      "1 of 340 sources, latest first (more on the next page)",
+    );
+    // The last of several pages: the count of the total, nothing more to come.
+    expect(first({ ...LIST, total: 340 })).toBe("1 of 340 sources");
+    expect(first({ ...LIST, total: 1 })).toBe("1 sources");
+    // A search whose matches are not all counted: no total.
+    expect(first({ ...LIST, mode: "search", total: undefined, next_cursor: cursor })).toBe(
+      "1 sources, latest first (more on the next page)",
+    );
+    expect(render(sourcesList({ ...LIST, next_cursor: cursor } as never), terminal)).not.toContain(
+      "the latest",
+    );
+  });
 });

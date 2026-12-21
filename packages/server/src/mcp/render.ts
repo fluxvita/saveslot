@@ -1371,10 +1371,12 @@ function sources(r: R, now: Date, who?: RenderFor): Line[] {
   }
   need(Array.isArray(r["sources"]));
   const items = arr(r["sources"]);
+  // The count, of the total when it differs; latest first when more follow. Not "the latest n": a
+  // later page is not (05 §4 `source_find`).
+  const total =
+    typeof r["total"] === "number" && r["total"] !== items.length ? r["total"] : undefined;
   const out: Line[] = [
-    str(r["next_cursor"]) !== undefined
-      ? t`The latest ${num(items.length)} sources${r["mode"] === "search" ? t` found` : []}`
-      : t`${num(items.length)} sources${r["mode"] === "search" ? t` found` : []}`,
+    t`${num(items.length)}${total !== undefined ? t` of ${num(total)}` : []} sources${r["mode"] === "search" ? t` found` : []}${str(r["next_cursor"]) !== undefined ? t`, latest first` : []}`,
   ];
   for (const it of items) {
     const s = obj(it);
@@ -5011,6 +5013,11 @@ function ownNext(error: R): Part[] | undefined {
   // A slot's document, one item's detail, one source: nothing narrows them; where to read them
   // whole, the CLI or HTTP (05 §3).
   const of = error["whole_of"];
+  // A history read one entry of which is past the budget: the same read, by its action (05 §3).
+  if (c === "too_large" && error["read_whole"] === "history") {
+    const action = of === "as-of" ? t`as-of` : of === "show" ? t`show` : t`changes`;
+    return t`One entry alone is larger than a result may be over MCP: make the same read on the command line (saveslot history ${action} … --json) or over HTTP.`;
+  }
   if (c === "too_large" && typeof of === "string") {
     const w = error["read_whole"] === "slot" ? name(of) : id(of);
     if (error["read_whole"] === "slot")
