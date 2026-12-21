@@ -568,7 +568,7 @@
 
   | 情形 | 被删内容经接口读得到吗 | 策略 |
   |---|---|---|
-  | 到期的物理删除失败（磁盘满、锁超时、后端报错） | 读不到：确认时就已逻辑删除 | 照常对外服务；按退避重试；这项删除在 `saveslot status`、`saveslot doctor`、事项详情里标"逾期未物理删除"；服务器模式同时告警 |
+  | 到期的物理删除失败（磁盘满、锁超时、后端报错） | 读不到：确认时就已逻辑删除 | 照常对外服务；按退避重试；这项删除在 `saveslot status`、`saveslot doctor`、事项详情（整 slot 删除是它的状态）里标"逾期未物理删除"；服务器模式同时告警 |
   | 要清的内容块校验和不符 | 读不到 | 照删；在 `verify` 里如实报告 |
   | 残留清理出错：语句报错（权限类除外）、打开租户或取锁出错 | 读不到 | 照常对外服务；PGlite 上语句报错按 worker 故障处理（结束 worker、存储进入 `worker_failed`，与其他 worker 故障同一条路）；进度不推进；不算没成，按与没成相同的退避再试（下一行），两种模式都一样，再试时从进度处从头重做（PGlite 上再试会重新打开租户）；服务日志每次记一条 `residue_cleanup_failed`（§9「服务日志」），本机模式的 `saveslot status` 与 `saveslot doctor` 经 `/health` 的 `residue` 写明出错（`why` 为 `failed`）与下次什么时候试 |
   | 原地清理遇到权限类的报错（PostgreSQL） | 读不到 | 不反复重试原地那一串：这个租户的残留不清，留在库的文件里；拒绝（`purge_permission`）与服务日志的 `residue_cleanup_not_done` 带着缺的是哪一项（`missing`，下文「拿不到下一节的权限时」），本机模式的 `saveslot status` 与 `saveslot doctor` 也写明（经 `/health` 的 `residue`，[`06-cli.md`](06-cli.md)）；同一次打开里不再试，补齐之后，下次打开再清 |

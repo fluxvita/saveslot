@@ -2839,10 +2839,10 @@ interface SlotsListDeletionsResult extends PageResult {
 Example:
 
 ```json
-{ "state": "pending" }
+{ "kind": "slot", "state": "pending" }
 ```
 ```json
-{ "deletions": [{ "deletion": "pi_8VQ3…", "slot_id": "sl_4KTZ8M2Q9VHB3XCD", "name": "ledger", "state": "pending",
+{ "total": 1, "deletions": [{ "deletion": "pi_8VQ3…", "slot_id": "sl_4KTZ8M2Q9VHB3XCD", "name": "ledger", "state": "pending",
   "confirmed_at": "2026-12-01T10:00:00+08:00", "expires_at": "2026-12-08T10:00:00+08:00" }] }
 ```
 
