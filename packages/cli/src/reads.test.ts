@@ -655,6 +655,58 @@ describe("history changes (06 §4.7)", () => {
   });
 });
 
+describe("history changes over a stretch an executed deletion erased (06 §4.7, as MCP)", () => {
+  const actor = { kind: "user", id: `u_${"2".repeat(26)}`, name: "me" };
+  const target = { table: "ledger.expenses", row: "r_4KWKRM296X61WJ89DY5XJNVA4P" };
+  const changes = (list: Record<string, unknown>[], more: Record<string, unknown> = {}) =>
+    render(
+      changesResult({
+        ...(CHANGES as unknown as Record<string, unknown>),
+        target: { table: "ledger.expenses" },
+        total: list.length,
+        changes: list,
+        ...more,
+      } as never),
+      terminal,
+    );
+  const entry = (seq: number, fields: Record<string, unknown>) => ({
+    seq,
+    recorded_at: "2026-11-10T06:00:00.000Z",
+    actor,
+    intent: "update",
+    target,
+    partially_deleted: true,
+    fields,
+  });
+
+  it("writes its two ends as where the deleted records start and end, not as revoked or restored", () => {
+    const x = changes([
+      entry(57, { "*": { after: true }, amount: { after: "150" } }),
+      entry(44, { "*": { before: true } }),
+    ]);
+    expect(x).toContain("the records after this were deleted and cannot be read");
+    const end = x.split("\n").find((l) => l.startsWith("#57 "));
+    expect(end).toMatch(
+      /^#57 .* {2}the deleted stretch ends here; amount not shown -> .*150.* · partly deleted: what is not shown came from content deleted since$/,
+    );
+    expect(x).not.toMatch(/\brevoked\b|\brestored\b/);
+  });
+
+  it("says part of the range was deleted after the changes, and not 'no changes' when none is listed", () => {
+    const line = "part of this range was deleted; changes in it cannot be read";
+    const none = changes([], { partially_deleted: true }).split("\n");
+    expect(none).toContain(line);
+    expect(none).not.toContain("no changes");
+    const some = changes([entry(57, { "*": { after: true } })], { partially_deleted: true }).split(
+      "\n",
+    );
+    expect(some.indexOf(line)).toBeGreaterThan(some.findIndex((l) => l.startsWith("#57 ")));
+    const plain = changes([]).split("\n");
+    expect(plain).toContain("no changes");
+    expect(plain).not.toContain(line);
+  });
+});
+
 /** Every string of `v` (keys too), with its path. */
 function strings(
   v: unknown,

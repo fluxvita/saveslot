@@ -551,7 +551,9 @@ export function changesResult(r: ChangesResult): Line[] {
       ? t`from the start to ${op(x0["until"])}`
       : t`after ${op(x0["since"])} up to ${op(x0["until"])}`;
   const out: Line[] = [t`${targetOf(x0["target"])} · ${range} · ${num(list.length)} changes`];
-  if (list.length === 0 && x0["total"] === 0) out.push(t`no changes`);
+  // A stretch an executed deletion erased is not one without changes, as MCP says.
+  const erased = x0["partially_deleted"] === true;
+  if (list.length === 0 && x0["total"] === 0 && !erased) out.push(t`no changes`);
   for (const e of list) {
     const x = obj(e);
     // A side from content deleted since is not given (`partially_deleted`): "not shown", as on MCP.
@@ -564,7 +566,14 @@ export function changesResult(r: ChangesResult): Line[] {
           const c = obj(c0);
           // An end left out (from content a deletion removed) is "(deleted)", not open.
           const period = isObj(c["valid"]) ? t` (${rowPeriodOf(obj(c["valid"]))})` : [];
-          if (f === "*") return t`${c["before"] === true ? t`revoked` : t`restored`}${period}`;
+          if (f === "*") {
+            // One side only: an end of a stretch an executed deletion erased, not a revoke
+            // (04-contract-types `ChangesResult`: at its start `before` only, at its end `after`).
+            if (!Object.hasOwn(c, "after"))
+              return t`the records after this were deleted and cannot be read`;
+            if (!Object.hasOwn(c, "before")) return t`the deleted stretch ends here`;
+            return t`${c["before"] === true ? t`revoked` : t`restored`}${period}`;
+          }
           const change =
             Object.hasOwn(c, "before") || (deleted && x["intent"] !== "insert")
               ? t`${side(c, "before")} -> ${side(c, "after")}`
@@ -579,6 +588,7 @@ export function changesResult(r: ChangesResult): Line[] {
       t`${op(x["seq"])} ${inZone(x["recorded_at"], x0["timezone"])} ${code(String(x["intent"] ?? ""), INTENTS)}  ${actorOf(x["actor"])}  ${idOf(target["row"] ?? target["entity"])}  ${join(fields, t`; `)}${deleted ? t` · partly deleted: what is not shown came from content deleted since` : []}`,
     );
   }
+  if (erased) out.push(t`part of this range was deleted; changes in it cannot be read`);
   return [...out, ...pageOf(x0, list.length, () => t`changes`), ...warningsAndNotices(r)];
 }
 
