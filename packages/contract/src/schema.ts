@@ -194,6 +194,11 @@ export interface SchemaDraftResult extends CommonResult {
    * imported: artifacts.ts reaches this module through read.ts and errors.ts.
    */
   affected_artifacts?: Array<{ id: string; title: UntrustedText }>;
+  /**
+   * How many affected Artifacts past the first that fit the surface's result budget are left out
+   * (05-surfaces §3); only on a receipt the surface cut that far.
+   */
+  artifacts_omitted?: number;
   replayed?: true;
   /**
    * Parts cut at the surface's result budget, in this order (05-surfaces §3): the changes, the

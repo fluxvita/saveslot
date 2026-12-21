@@ -2094,6 +2094,8 @@ interface SchemaDraftResult extends CommonResult {
   path?: string;
   /** When this draft drops a table or a field, or renames: the Artifacts whose queries in the current revision refer to those tables or fields (computed by the service layer, 12-artifacts/04-lifecycle §5). */
   affected_artifacts?: Array<{ id: ArtifactId; title: UntrustedText }>;
+  /** How many affected Artifacts past the first that fit the surface's result budget are left out (05-surfaces §3 «Result budget»); only on a receipt the surface cut that far. */
+  artifacts_omitted?: number;
   replayed?: true;
   /** The receipt exceeds the surface's result budget: the draft is submitted, no error is raised, and the receipt is shortened in this order with what was cut listed (05-surfaces §3 «Result budget»): changes (the change-by-change list, left out whole); document (the full document is cut; the text hint says to read it with slot_definition, with draft while pending); affected_artifacts (the titles first, keeping the IDs, then the IDs past the first that fit, counted).
    *  warnings and impact.derived_changed are not cut (bounded by the table limit per slot, held by a test). The draft ID, the target sv, the new sv, the generated item ID and link are not truncated. */

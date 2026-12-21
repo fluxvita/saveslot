@@ -2097,6 +2097,8 @@ interface SchemaDraftResult extends CommonResult {
   path?: string;
   /** 这份草稿删表、删字段、改名时，当前修订里的查询引用了这些表或字段的 Artifact（由服务层计算，12-artifacts/04-lifecycle §5）。 */
   affected_artifacts?: Array<{ id: ArtifactId; title: UntrustedText }>;
+  /** 超出外化面结果预算时，放得下的前几个之后省掉的受影响 Artifact 个数（05-surfaces 第 3 节「结果预算」）；只在外化面截到这一步的回执上有。 */
+  artifacts_omitted?: number;
   replayed?: true;
   /** 回执超出外化面的结果预算：草稿已提交，不报错，按这个次序截短并列明（05-surfaces 第 3 节「结果预算」）——changes（逐项改动整个省掉）；document（截掉了文档全文，文本提示用 slot_definition 读，待确认的带 draft）；affected_artifacts（先省掉标题、只留 ID，再只列放得下的前几个 ID，其余计数）。
    *  warnings 与 impact.derived_changed 不截（受每个 slot 的表数上限约束，由测试守住）。草稿 ID、目标 sv、新 sv、生成的事项 ID 与 link 不截。 */
