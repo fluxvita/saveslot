@@ -4970,6 +4970,8 @@ function ownNext(error: R): Part[] | undefined {
     const w = error["read_whole"] === "slot" ? name(of) : id(of);
     if (error["read_whole"] === "slot")
       return t`It takes no parameter that asks for less: read it whole on the command line (saveslot slot definition ${w}) or over HTTP (GET /v1/slots/${w}/schema).`;
+    if (error["read_whole"] === "draft")
+      return t`It takes no parameter that asks for less: read the draft's whole document over HTTP (GET /v1/drafts/${w}); no command reads a draft's document.`;
     if (error["read_whole"] === "item")
       return t`It takes no parameter that asks for less: read it whole on the command line (saveslot pending show ${w} --json) or over HTTP (GET /v1/pending/${w}).`;
     if (error["read_whole"] === "source")

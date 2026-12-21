@@ -286,6 +286,8 @@ function readWhole(tool: ToolName, r: R): R {
   if (kindOf(tool) === "artifact_get") return { read_whole: "artifact" };
   const of = (kind: string, id: unknown) =>
     typeof id === "string" && id !== "" ? { read_whole: kind, whole_of: id } : {};
+  // With `draft`, the document that draft would make: over HTTP only, no command reads it.
+  if (tool === "slot_definition" && typeof r["draft"] === "string") return of("draft", r["draft"]);
   if (tool === "slot_definition") return of("slot", r["slot"]);
   if (tool === "pending_show") return of("item", r["id"]);
   if (tool === "source_get") return of("source", r["id"]);

@@ -3666,6 +3666,24 @@ describe("a result nothing narrows, past the budget: where to read it whole (05 
     ],
   ] as const;
 
+  it("slot_definition with a draft: the draft's document over HTTP, not the slot's current one", () => {
+    const r = { ...sample("catalog_schema").result, draft: "d_46BEK7NN1HFCB4T9", sv: 2 };
+    try {
+      budgetFor("slot_definition", 200).fit(r);
+      expect.unreachable();
+    } catch (e) {
+      expect((e as { detail: R }).detail).toMatchObject({
+        narrow_by: [],
+        read_whole: "draft",
+        whole_of: "d_46BEK7NN1HFCB4T9",
+      });
+      const text = renderError(errorBody(e as ContractError));
+      expect(text).toContain("over HTTP (GET /v1/drafts/d_46BEK7NN1HFCB4T9)");
+      expect(text).not.toContain("saveslot slot definition");
+      expect(text).not.toContain("/v1/slots/");
+    }
+  });
+
   it.each(cases)("%s: no way to narrow, the command and the HTTP path", (tool, r, cli, http) => {
     try {
       budgetFor(tool, 200).fit(r);
