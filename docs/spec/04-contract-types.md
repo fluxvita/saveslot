@@ -2313,9 +2313,9 @@ interface SlotDeleteResult extends CommonResult {
   };
   seq: Seq;
   kind: "slot";
-  /** name is not given once the slot has been executed (it was cleared with the deletion): the immediate receipt, and a receipt replayed by the same dc_ after execution. */
+  /** name is not given once the slot has been executed (it was cleared with the deletion): the immediate receipt whose execution has completed, and a receipt replayed by the same dc_ after execution. An immediate receipt with execution deferred gives it. */
   slot: { slot_id: SlotId; name?: SlotName };
-  /** Only with immediate: executed = the execution has completed; deferred = confirmed, due execution completes it later (for example dropping the tables could not get its lock). */
+  /** Only with immediate: executed = the execution has completed; deferred = confirmed, due execution completes it later (for example dropping the tables could not get its lock). A replayed receipt gives the execution state now. */
   execution?: "executed" | "deferred";
   /** From totals to local_deferred: the preview content recomputed on the state at confirmation, with the same limits; items_closed are the items closed.
    *  A replayed receipt gives items_closed, items_closed_total and local_deferred only: the others are not in the log (omitted). */
