@@ -1088,6 +1088,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `DELETE /v1/slots/{slot_id}` | `slots.remove` | —（路径里只收 `sl_…`；给名字报 `invalid_argument`） | 用户会话 |
 | `POST /v1/deletions/{id}/cancellation` | `slots.cancel_deletion`（`id` 是整个 slot 的删除的 `pi_…`） | — | 用户会话 |
 | `GET /v1/deletions` | `slots.list_deletions`：列出整个 slot 的删除。`kind` 必填，这一版只收 `slot`（逐条删除是事项，由 `GET /v1/pending?type=deletion` 列出）；`state`、`limit`、`cursor` | 查询参数 | 用户会话 |
+| `GET /v1/deletions/overdue` | 逾期未物理删除的删除（02-architecture §7「按时物理删除」）：过了到期时间仍待执行的，两种都算，到期早的在前；每项给种类、删除 ID 与到期时间，不给 slot 名；读取不记读取记录（`saveslot status`、`saveslot doctor` 用） | — | 用户会话 |
 | `GET /v1/slots/{slot}/policy` | `policy.get` | — | `saveslot.read` |
 | `PUT /v1/slots/{slot}/policy` | `policy.set` | 请求体 `{"auto_apply"?: [...], "undo_revoke_others"?: "apply" \| "user_confirms"}`，至少给一个，没给的照当前策略；路径里的 `{slot}` 是 slot 的名字，只按名字解析（04-contract `policy.set`） | 用户会话 |
 | `GET /v1/reads` | `reads.list` | `connection`、`slot`、`table`、`of_task`（只列带这个任务标识的读取）、`since`、`until`、`limit`、`cursor`、`per_connection`（一次读回每个连接实例各自最近的读取；不与 `limit`、`cursor` 同给） | 用户会话 |

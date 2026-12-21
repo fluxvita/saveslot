@@ -30,6 +30,7 @@ import {
   type NoticeRefs,
   noteOutsideWrite,
   type OpsContext,
+  overdueDeletions,
   pending,
   pendingItemNow,
   pendingItemsNotices,
@@ -916,6 +917,7 @@ export const READ_ONLY_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "connections.list",
   "reads.list",
   "slots.list_deletions",
+  "deletions.overdue",
   "log.verify",
   "log.end",
   // Its last-seen moment is not the log's, and a run once more only notes it again.
@@ -1425,6 +1427,17 @@ async function operate(o: RunOperation): Promise<unknown> {
             ctx,
             params,
           );
+        case "deletions.overdue": {
+          // Behind the switch with the rest of whole-slot deletion (07-scope-v1 §7).
+          if (o.wholeSlotDeletion !== true) throw slotDeletionNotYet("deletions.overdue");
+          keysOnly(params, []);
+          // Read as the host reads it: no read record, no visibility judged (the user's own
+          // tenant), no slot name.
+          const overdue = await store.read((tx) => overdueDeletions(tx, ctx.now));
+          return {
+            deletions: overdue.map((d) => ({ kind: d.kind, deletion: d.id, due_at: d.dueAt })),
+          };
+        }
         case "slots.remove": {
           keysOnly(params, ["slot_id"]);
           const removed = noted(await removeSlot(store, ctx, params as never));

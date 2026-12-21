@@ -1,21 +1,23 @@
-// The deletions overdue for physical erasure, as the local service's `/health` gives them and
-// `saveslot status` and `saveslot doctor` show them (02-architecture §7 «Physical erasure on time»;
-// 06-cli `saveslot status`): read in the service process after each due-time run, not through a
-// session and not recorded as a read; each its kind, its ID, its due time, how long past it; no slot
-// name. Not in this version (07-scope-v1 §7): only while whole-slot deletion is open, which no
-// surface sets yet. A whole slot's deletion past its due time stays pending in this version (its
-// execution is not built), so it is the overdue deletion here. Fictional data.
+// The deletions overdue for physical erasure (02-architecture §7 «Physical erasure on time»; 06-cli
+// `saveslot status`, `saveslot doctor`): `deletions.overdue` (`GET /v1/deletions/overdue`), the user
+// session's, read without a read record, each its kind, its ID, its due time and no slot name; not
+// in `/health`, which anyone may read. Not in this version (07-scope-v1 §7): the service answers
+// `not_in_this_version` until whole-slot deletion is open. A whole slot's deletion past its due time
+// stays pending in this version (its execution is not built), so it is the overdue deletion here.
+// Fictional data.
 
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   authenticate,
+  ContractError,
   Credentials,
   CursorKeys,
   initLocalHome,
   kernelCall,
   localServedTenant,
+  type Principal,
   runOperation,
   sessionFile,
 } from "@fluxvita/saveslot-service";
@@ -28,6 +30,7 @@ import { overdueFindings } from "./doctor.ts";
 import { homeTemplate } from "./home-copy.fixture.ts";
 import { httpDriver } from "./http-driver.fixture.ts";
 import { health } from "./local-request.ts";
+import { overdueDeletionsOf } from "./probes.ts";
 import { runService, socketFile } from "./service.ts";
 import { overdueLine, TEXTS } from "./texts.ts";
 
@@ -47,7 +50,6 @@ afterAll(() => {
 const CONFIRMED = Date.parse("2099-11-10T09:00:00.000Z");
 const DAY = 86_400_000;
 const iso = (ms: number) => new Date(ms).toISOString();
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const template = homeTemplate(join(root, "template"), (home) =>
   initLocalHome({
@@ -60,46 +62,52 @@ const template = homeTemplate(join(root, "template"), (home) =>
 
 /**
  * A service on a home of its own, on the clock `at()`, with a slot whose whole deletion the user has
- * confirmed (through the service, as the step that opens it will call it): the deletion and when it
- * is due.
+ * confirmed (through the service, as the step that opens it will call it); `op` calls an operation
+ * as `who` (the user by default), the switch on or not.
  */
-async function withConfirmed(open: boolean, at: () => string, dueDeletionsMs = 100) {
+async function withConfirmed(at: () => string) {
   const home = await template.copy(join(root, String(n++)));
   const session = readFileSync(sessionFile(home), "utf8").trim();
-  const s = await runService({
-    home,
-    version: "t",
-    signals: false,
-    readsFlushMs: 50,
-    dueDeletionsMs,
-    clock: at,
-    ...(open ? { wholeSlotDeletion: true as const } : {}),
-  });
+  const s = await runService({ home, version: "t", signals: false, readsFlushMs: 50, clock: at });
   const call = httpDriver(() => home);
   await call(session, "schema_draft" as never, { document: LEDGER } as never);
   const t = s.tenant;
   if (t === undefined) throw new Error("no tenant");
   const credentials = await Credentials.load(home);
   const cursors = await CursorKeys.open(home);
-  const user = await authenticate({ credentials, tenant: t, authorization: `Bearer ${session}` });
-  if (!("kind" in user)) throw new Error(user.reason);
-  const op = async (operation: string, body: unknown) =>
-    (await runOperation({
-      tenant: localServedTenant(t, credentials),
-      cursors,
-      operation: operation as never,
-      call: kernelCall({
-        principal: user,
-        tenant: t,
-        operation: operation as never,
-        body,
-        now: at(),
-        windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
+  const principal = async (token: string) => {
+    const p = await authenticate({ credentials, tenant: t, authorization: `Bearer ${token}` });
+    if (!("kind" in p)) throw new Error(p.reason);
+    return p;
+  };
+  const user = await principal(session);
+  const op = async (
+    operation: string,
+    body: unknown,
+    o: { who?: Principal; open?: boolean } = {},
+  ): Promise<Record<string, unknown>> => {
+    try {
+      return (await runOperation({
+        tenant: localServedTenant(t, credentials),
         cursors,
-      }),
-      warn: () => {},
-      wholeSlotDeletion: true,
-    })) as Record<string, unknown>;
+        operation: operation as never,
+        call: kernelCall({
+          principal: o.who ?? user,
+          tenant: t,
+          operation: operation as never,
+          body,
+          now: at(),
+          windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
+          cursors,
+        }),
+        warn: () => {},
+        ...(o.open !== false ? { wholeSlotDeletion: true as const } : {}),
+      })) as Record<string, unknown>;
+    } catch (e) {
+      if (e instanceof ContractError) return { refused: e.code, ...e.detail };
+      throw e;
+    }
+  };
   const slot = (
     await t.store.read((tx) =>
       tx.query<{ id: string }>("SELECT id FROM slots WHERE name = 'ledger'"),
@@ -108,70 +116,60 @@ async function withConfirmed(open: boolean, at: () => string, dueDeletionsMs = 1
   const preview = await op("deletion_preview", { kind: "slot", slot_id: slot });
   const receipt = await op("delete", { confirm: preview["confirm"] });
   const deletion = receipt["deletion"] as { id: string; expires_at: string };
-  return { s, home, deletion };
+  return { s, home, session, deletion, op, principal, call };
 }
 
-describe("the deletions overdue, in /health (02-architecture §7)", () => {
-  it("whole-slot deletion open: once past its due time, the deletion with its kind and due time, no slot name", async () => {
+describe("deletions.overdue (GET /v1/deletions/overdue)", () => {
+  it("the user session, the switch on: none within the grace period; past it, the deletion with its kind and due time, no slot name", async () => {
     let at = CONFIRMED;
-    const { s, home, deletion } = await withConfirmed(true, () => iso(at));
+    const { s, deletion, op } = await withConfirmed(() => iso(at));
     try {
-      // Within the grace period: none.
-      await sleep(400);
-      expect((await health(socketFile(home)))?.overdue_deletions).toBeUndefined();
+      expect(await op("deletions.overdue", {})).toEqual({ deletions: [] });
       at = Date.parse(deletion.expires_at) + DAY;
-      let got: unknown;
-      for (let i = 0; i < 100 && got === undefined; i++) {
-        await sleep(50);
-        got = (await health(socketFile(home)))?.overdue_deletions;
-      }
-      expect(got).toEqual([{ kind: "slot", deletion: deletion.id, due_at: deletion.expires_at }]);
-      expect(JSON.stringify(got)).not.toContain("ledger");
+      const r = await op("deletions.overdue", {});
+      expect(r).toEqual({
+        deletions: [{ kind: "slot", deletion: deletion.id, due_at: deletion.expires_at }],
+      });
+      expect(JSON.stringify(r)).not.toContain("ledger");
+      expect(await op("deletions.overdue", { slot: "ledger" })).toMatchObject({
+        refused: "invalid_argument",
+        param: "slot",
+      });
     } finally {
       await s.stop();
     }
   });
 
-  it("not open (this version): none, the same deletion past its due time all the same", async () => {
+  it("a connection: insufficient_scope (user_session); the switch off: not_in_this_version", async () => {
     let at = CONFIRMED;
-    const { s, home, deletion } = await withConfirmed(false, () => iso(at));
+    const { s, deletion, op, principal } = await withConfirmed(() => iso(at));
     try {
       at = Date.parse(deletion.expires_at) + DAY;
-      await sleep(600);
+      const issued = await op("connections.issue", { name: "desk" });
+      const desk = await principal(issued["token"] as string);
+      expect(await op("deletions.overdue", {}, { who: desk })).toEqual({
+        refused: "insufficient_scope",
+        required_scope: "user_session",
+      });
+      expect(await op("deletions.overdue", {}, { open: false })).toEqual({
+        refused: "not_in_this_version",
+        reason: "operation",
+      });
+    } finally {
+      await s.stop();
+    }
+  });
+
+  it("over HTTP in this version: /health says nothing of it; the route answers not_in_this_version; status and doctor read none", async () => {
+    let at = CONFIRMED;
+    const { s, home, deletion } = await withConfirmed(() => iso(at));
+    try {
+      at = Date.parse(deletion.expires_at) + DAY;
       const h = await health(socketFile(home));
       expect(h?.state).toBe("ready");
-      expect(h?.overdue_deletions).toBeUndefined();
-    } finally {
-      await s.stop();
-    }
-  });
-});
-
-describe("as the service starts, before its first due-time run", () => {
-  it("a deletion overdue when the service starts: in /health once it is ready, with no run of the timer yet", async () => {
-    let at = CONFIRMED;
-    const first = await withConfirmed(true, () => iso(at), 1_000_000_000);
-    await first.s.stop();
-    at = Date.parse(first.deletion.expires_at) + DAY;
-    // The timer's first run a long way off: only the opening's own catching up has run.
-    const s = await runService({
-      home: first.home,
-      version: "t",
-      signals: false,
-      readsFlushMs: 50,
-      dueDeletionsMs: 1_000_000_000,
-      clock: () => iso(at),
-      wholeSlotDeletion: true,
-    });
-    try {
-      let got: unknown;
-      for (let i = 0; i < 60 && got === undefined; i++) {
-        got = (await health(socketFile(first.home)))?.overdue_deletions;
-        if (got === undefined) await sleep(50);
-      }
-      expect(got).toEqual([
-        { kind: "slot", deletion: first.deletion.id, due_at: first.deletion.expires_at },
-      ]);
+      expect(JSON.stringify(h)).not.toContain(deletion.id);
+      expect(JSON.stringify(h)).not.toContain("overdue");
+      expect(await overdueDeletionsOf(home)).toBeUndefined();
     } finally {
       await s.stop();
     }

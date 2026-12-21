@@ -8,6 +8,7 @@ import type { HealthBody } from "@fluxvita/saveslot-server";
 import type { HandleKeyFileError, RestoreErrorCode } from "@fluxvita/saveslot-service";
 import { BUILTIN_LOCALE } from "@fluxvita/saveslot-store-postgres";
 import { type ConfigEntry, type ConfigProblem, KEYS } from "./config.ts";
+import type { OverdueDeletion } from "./probes.ts";
 import type { ServerConfigProblem } from "./server-config.ts";
 
 /**
@@ -69,10 +70,7 @@ function overdueFor(due: string, now: string): string {
  * 02-architecture §7 «Physical erasure on time»): its kind, its ID, its due time and how long past
  * it; no slot name.
  */
-export function overdueLine(
-  d: NonNullable<HealthBody["overdue_deletions"]>[number],
-  now: string,
-): string {
+export function overdueLine(d: OverdueDeletion, now: string): string {
   const kind = d.kind === "slot" ? "whole-slot deletion" : "deletion";
   return `${kind} ${d.deletion} overdue for physical erasure: due ${d.due_at}, ${overdueFor(d.due_at, now)} past it (tried again at each run, every minute)`;
 }
@@ -234,10 +232,7 @@ export const TEXTS = {
     /** The last residue clean-up not done, when the service says one is. */
     readonly residue?: HealthBody["residue"];
     /** The deletions overdue for physical erasure, when the service gives them, and the time now. */
-    readonly overdue?: {
-      readonly deletions: HealthBody["overdue_deletions"];
-      readonly now: string;
-    };
+    readonly overdue?: { readonly deletions: readonly OverdueDeletion[]; readonly now: string };
   }) =>
     [
       ...(s.evalClock !== undefined
@@ -269,7 +264,7 @@ export const TEXTS = {
       `  pending   ${s.pending === undefined ? "unknown" : s.pending}`,
       ...(s.residue !== undefined ? [`  residue   ${residueLine(s.residue)}`] : []),
       ...(s.overdue?.deletions ?? []).map(
-        (d) => `  overdue   ${overdueLine(d, s.overdue?.now ?? d.due_at)}`,
+        (d: OverdueDeletion) => `  overdue   ${overdueLine(d, s.overdue?.now ?? d.due_at)}`,
       ),
       ...(s.behindMs !== undefined
         ? [

@@ -455,10 +455,12 @@ describe("the operations run once more on a lost connection", () => {
     "log.verify": {},
     "log.end": {},
     "slots.list_deletions": { kind: "slot" },
+    "deletions.overdue": {},
   };
   /** Read-only and not in this version (07-scope-v1 §7): refused so, appending nothing all the same. */
   const NOT_YET: Readonly<Record<string, string>> = {
     "slots.list_deletions": "not_in_this_version",
+    "deletions.overdue": "not_in_this_version",
   };
 
   it("each has a case here, and none appends to the log", async () => {

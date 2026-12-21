@@ -75,18 +75,6 @@ export interface HealthBody {
     readonly step?: string;
     readonly missing?: readonly string[];
   };
-  /**
-   * The deletions of the home's tenant overdue for physical erasure (02-architecture §7 «Physical
-   * erasure on time»; 06-cli `saveslot status`, `saveslot doctor`): pending past their due time, as
-   * the last due-time run left them, the earliest due first. Each its kind, its ID and its due time;
-   * no slot name. Given by the local service, read in the service process, not through a session
-   * and not recorded as a read. Not in this version: only while whole-slot deletion is open (#168).
-   */
-  readonly overdue_deletions?: readonly {
-    readonly kind: "privacy" | "slot";
-    readonly deletion: string;
-    readonly due_at: string;
-  }[];
 }
 
 export interface LocalListener {

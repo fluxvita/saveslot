@@ -9,9 +9,10 @@
 // clock behind the log's end, tables over the comfortable line or the tested one (the catalog's
 // `scale`), and files in the data directory that belong to no relation (from the run directory). What the service is not there for is skipped and said so, not passed.
 //
-// Overdue physical deletions are reminders, as the service's `/health` gives them: only while
-// whole-slot deletion is open (07-scope-v1 §7; until then the check is not shown at all, rather than
-// always passing).
+// Overdue physical deletions are reminders, read with the user session (not from `/health`, which
+// anyone may read): only while whole-slot deletion is open (07-scope-v1 §7; until then the check is
+// not shown at all, rather than always passing). Server mode's doctor sees no tenant: its overdue
+// deletions are in the service log (`deletion_overdue`).
 
 import { execFile } from "node:child_process";
 import { access, constants, readdir, readFile, stat } from "node:fs/promises";
@@ -34,7 +35,13 @@ import { autostartFile, jobProgram, type System } from "./autostart.ts";
 import { readConfig } from "./config.ts";
 import { health } from "./local-request.ts";
 import { daemonVersion } from "./main.ts";
-import { clockBehind, looksSynced, withSession } from "./probes.ts";
+import {
+  clockBehind,
+  looksSynced,
+  type OverdueDeletion,
+  overdueDeletionsOf,
+  withSession,
+} from "./probes.ts";
 import { NODE_FLOOR_TEXT, nodeSupported } from "./runtime.ts";
 import {
   lastFailureFile,
@@ -73,12 +80,12 @@ export function residueFinding(r: HealthBody["residue"] | undefined): Finding | 
 }
 
 /**
- * The deletions overdue for physical erasure, as the service's `/health` gives them (02-architecture
- * §7 «Physical erasure on time»): a reminder each, not a failure (the next run tries again); nothing
- * when there are none.
+ * The deletions overdue for physical erasure, as the user session reads them (02-architecture §7
+ * «Physical erasure on time»; not in `/health`, which anyone may read): a reminder each, not a
+ * failure (the next run tries again); nothing when there are none or they cannot be read.
  */
 export function overdueFindings(
-  ds: HealthBody["overdue_deletions"] | undefined,
+  ds: readonly OverdueDeletion[] | undefined,
   now: string,
 ): Finding[] {
   return (ds ?? []).map((d) => ({ verdict: "remind", item: "overdue", says: overdueLine(d, now) }));
@@ -514,10 +521,10 @@ export async function findings(
     // A residue clean-up not done (02-architecture §7 «Physical erasure on time»): a reminder, not a failure.
     const residue = residueFinding(h.residue);
     if (residue !== undefined) add(residue);
-    // Deletions overdue for physical erasure (02-architecture §7): reminders, not failures. Given by
-    // the service only while whole-slot deletion is open (#168).
+    // Deletions overdue for physical erasure (02-architecture §7): reminders, not failures, read
+    // with the user session; the service gives them only while whole-slot deletion is open (#168).
     for (const f of overdueFindings(
-      h.overdue_deletions,
+      await overdueDeletionsOf(home),
       h.eval_clock?.now ?? new Date().toISOString(),
     ))
       add(f);

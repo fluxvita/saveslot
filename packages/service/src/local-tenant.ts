@@ -34,7 +34,6 @@ import {
   noteSessionRole,
   type OpsContext,
   openTenant,
-  overdueDeletions,
   readTail,
   reconcileDeletionRegistry,
   restorePoint,
@@ -470,24 +469,6 @@ export async function flushLocalReads(
   now: string = new Date().toISOString(),
 ): Promise<number> {
   return (await flushReads(t.store, systemContext(t, "flushReads", now))).flushed;
-}
-
-/**
- * The deletions of the home's tenant overdue for physical erasure at `now` (`saveslot status`,
- * `saveslot doctor`; 02-architecture §7 «Physical erasure on time»): read in the service process,
- * not through a session and not recorded as a read; no slot name.
- */
-export function localOverdueDeletions(
-  t: LocalTenant,
-  now: string,
-): Promise<readonly { kind: "privacy" | "slot"; deletion: string; due_at: string }[]> {
-  return t.store.read(async (tx) =>
-    (await overdueDeletions(tx, now)).map((x) => ({
-      kind: x.kind,
-      deletion: x.id,
-      due_at: x.dueAt,
-    })),
-  );
 }
 
 /**
