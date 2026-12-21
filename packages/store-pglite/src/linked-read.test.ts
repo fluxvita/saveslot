@@ -503,6 +503,8 @@ describe("query of a linked table", () => {
         ["2026-06-05T23:00:00+08:00[Asia/Shanghai]", "2026-06-05", "2026-06-06"],
         // Another offset: the day is the slot's (Asia/Shanghai), not the moment's own.
         ["2026-12-05T23:30:00-05:00", "2026-12-06", "2026-12-07"],
+        // UTC's day is 2026-06-05; the slot's (Asia/Shanghai) is already 2026-06-06.
+        ["2026-06-05T16:00:00Z", "2026-06-06", "2026-06-07"],
       ]) {
         const e = (await refused(read({ table: "sleep", valid_at }))) as Any;
         expect(e.detail.reason).toBe("event_table_valid_at");

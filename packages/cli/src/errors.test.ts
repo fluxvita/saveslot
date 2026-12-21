@@ -133,6 +133,21 @@ describe("an error's text (06 §6.3)", () => {
     expect(text(other)).not.toContain("whole slot");
   });
 
+  it("valid_at on a linked event table: refused as on a base one, request rejected (5)", () => {
+    // As the service gives it for `saveslot record read sleep --valid-at <moment>` (04-contract §4).
+    const e = new ContractCallError(400, {
+      code: "invalid_argument",
+      message: "valid_at: event_table_valid_at",
+      reason: "event_table_valid_at",
+      param: "valid_at",
+      example: { valid_during: ["2026-06-06", "2026-06-07"] },
+    });
+    expect(describeError(e).exit).toBe(5);
+    expect(text(e).split("\n")).toEqual([
+      "error invalid_argument (event_table_valid_at): 「valid_at: event_table_valid_at」",
+    ]);
+  });
+
   it("a block bound to a column its query does not give: the columns the query gives, as MCP says them", () => {
     const e = new ContractCallError(400, {
       code: "validation_failed",

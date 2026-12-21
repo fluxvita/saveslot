@@ -1327,9 +1327,9 @@ describe("refusals", () => {
       },
     ],
     [
-      // The day is the slot's (Asia/Shanghai), not the moment's own offset.
+      // The day is the slot's (Asia/Shanghai): 2026-11-01 in UTC, already 2026-11-02 there.
       "a moment as valid_at on a date event table, another day in the slot's zone",
-      { table: "spend", valid_at: "2026-11-01T20:00:00-05:00" },
+      { table: "spend", valid_at: "2026-11-01T16:00:00Z" },
       {
         code: "invalid_argument",
         reason: "event_table_valid_at",
