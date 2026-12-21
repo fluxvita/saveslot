@@ -20,7 +20,14 @@ import type { Principal } from "@fluxvita/saveslot-service";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { expect, describe as group, it } from "vitest";
 import { boundaryNumber } from "./boundary.ts";
-import { missingScope, namedBack, sdkHeaders, withExample, withSegmentKeys } from "./handler.ts";
+import {
+  createMcpAdapter,
+  missingScope,
+  namedBack,
+  sdkHeaders,
+  withExample,
+  withSegmentKeys,
+} from "./handler.ts";
 import { renderError } from "./render.ts";
 import { compose, EFFECT } from "./texts.ts";
 import {
@@ -1068,6 +1075,34 @@ group("scope", () => {
     id: 1,
     method: "tools/call",
     params: { name },
+  });
+
+  it("served by the SDK past the 403 check, a tool the credential may not call is no tool: Unknown tool", async () => {
+    // serverFor serves only callableBy's tools: should refusedTools ever let a call through, the
+    // tool is still not run. slot_change needs saveslot.schema, which a reader does not have.
+    const adapter = createMcpAdapter({ version: () => "0.0.0" });
+    const who = principal(["saveslot.read"]);
+    const response = await adapter.handler.fetch(
+      new Request("http://local/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify(call("slot_change")),
+      }),
+      {
+        authInfo: {
+          token: "",
+          clientId: who.actor,
+          scopes: [...who.scopes],
+          extra: { caller: { principal: who, ctx: {}, tenant: {}, handshake: false } },
+        },
+      },
+    );
+    const text = await response.text();
+    expect(text).toContain('"error"');
+    expect(text).toContain("Unknown tool");
   });
 
   it("a tool is listed to a credential with its scope", () => {

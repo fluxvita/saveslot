@@ -242,7 +242,7 @@ describe("reads as text: what the samples do not show", () => {
     expect(lines).toContain(`  level | integer | ≥ 1, ≤ ${B}x9${E} | ${B}how${E}`);
   });
 
-  it("aliases of a table and of a field are stored text: each inside a boundary of its own, after the description", () => {
+  it("aliases of a table and of a field are stored text: all inside one boundary, after the description", () => {
     // Without the profile, which follows the aliases (its own cases below).
     const sampled = sample("catalog-table-state-event");
     const r = {
@@ -251,22 +251,23 @@ describe("reads as text: what the samples do not show", () => {
     };
     const lines = text("slot_list", r).split("\n");
     expect(lines).toContain(
-      `Table expenses (base · event, by date) · ${B}one row per expense${E} · aliases: ${B}spending${E}, ${B}花销${E}`,
+      `Table expenses (base · event, by date) · ${B}one row per expense${E} · aliases: ${B}spending, 花销${E}`,
     );
-    expect(lines).toContain(
-      `  note | text | - | ${B}what for${E} · aliases: ${B}memo${E}, ${B}备注${E}`,
-    );
-    // A table without aliases has no such part; the list writes them the same way.
+    expect(lines).toContain(`  note | text | - | ${B}what for${E} · aliases: ${B}memo, 备注${E}`);
+    // A table without aliases has no such part; the list gives each alias a boundary of its own.
     expect(lines.filter((l) => l.includes("aliases:"))).toHaveLength(4);
     expect(text("slot_list", sample("catalog-list"))).toContain(
       `expenses (base) ${B}one row per expense${E} · aliases: ${B}spending${E}, ${B}花销${E}`,
     );
-    // An alias that holds a comma stays one alias: ["a, b", "c"] is not read as ["a", "b", "c"].
+    // An alias holding a comma or a double quote is quoted: ["a, b", "c"] is not ["a", "b", "c"].
     const [budgets] = r["tables"] as R[];
-    const two = text("slot_list", { ...r, tables: [{ ...budgets, aliases: ["a, b", "c"] }] });
-    const three = text("slot_list", { ...r, tables: [{ ...budgets, aliases: ["a", "b", "c"] }] });
-    expect(two).toContain(` · aliases: ${B}a, b${E}, ${B}c${E}`);
-    expect(two).not.toBe(three);
+    const head = (aliases: string[]) =>
+      text("slot_list", { ...r, tables: [{ ...budgets, aliases }] })
+        .split("\n")
+        .find((l) => l.startsWith("Table budgets ")) as string;
+    expect(head(["a, b", "c"])).toContain(` · aliases: ${B}"a, b", c${E}`);
+    expect(head(["a", "b", "c"])).toContain(` · aliases: ${B}a, b, c${E}`);
+    expect(head(['say "hi"', "d"])).toContain(` · aliases: ${B}"say \\\\"hi\\\\"", d${E}`);
   });
 
   it("a table's profile: its rows and range; the hint only over the comfortable line, with the lines the result gives", () => {
