@@ -202,7 +202,7 @@ async function lastEventOf(tx: ReadTx, slot: string): Promise<Seq> {
 }
 
 /** Whether `actor` is the tenant's user (a user session), not a connection instance. */
-async function isUser(tx: ReadTx, actor: string): Promise<boolean> {
+export async function isUser(tx: ReadTx, actor: string): Promise<boolean> {
   const r = await tx.query<{ kind: string }>("SELECT kind FROM principals WHERE id = $1", [actor]);
   return r.rows[0]?.kind === "user";
 }

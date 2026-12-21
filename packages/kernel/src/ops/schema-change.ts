@@ -53,6 +53,7 @@ import { readSlots, schemaItemRemoves } from "../write/reads.ts";
 import { compiledEventV } from "./compiled-version.ts";
 import type { OpsContext } from "./context.ts";
 import { randomCrockford } from "./ids.ts";
+import { pendingNameFor } from "./pending-names.ts";
 import { tightenViolations } from "./schema-checks.ts";
 import {
   FillFailed,
@@ -297,6 +298,20 @@ export async function draftChangeInTx(
       migration: { target_sv: Number(running.target_sv), state: "building" },
     });
 
+  // A rename to a frozen slot's name, by a user session: which deletion holds it, before the draft
+  // is compiled (03-deletion «Deleting a whole slot», "Its name stays taken"; C4).
+  const held = await pendingNameFor(tx, ctx.actor, input.document["rename_to"]);
+  if (held !== undefined)
+    throw new SchemaDraftError(
+      "invalid_argument",
+      "the name is held by a slot whose whole deletion is pending",
+      {
+        reason: "name_pending_deletion",
+        param: "rename_to",
+        deletion: held.deletion,
+        expires_at: held.expires_at,
+      },
+    );
   // The slot's policy (its `slot.policy_set`), the next version number, the names still resolvable.
   const policyRow = await tx.query<{ body: string | null; policy_version: unknown }>(
     `SELECT c.body, s.policy_version FROM slots s JOIN log_content c ON c.seq = s.policy_seq AND c.path = 'policy'

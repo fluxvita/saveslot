@@ -34,7 +34,7 @@ import {
   untrusted,
   words,
 } from "./render/text.ts";
-import { periodOf, type R } from "./render/values.ts";
+import { idOf, periodOf, type R } from "./render/values.ts";
 import { TEXTS } from "./texts.ts";
 
 /** 06 §6.2, by contract code; `rate_limited` by its reason. A code not here exits 5. */
@@ -288,6 +288,14 @@ export function describeError(
     const deletions = Object.hasOwn(e.body, "deletions") ? e.body["deletions"] : undefined;
     if (reason === "pending_deletion_target" && Array.isArray(deletions) && deletions.length > 0) {
       lines.push(t`  ${blockedBy(t`the target`, deletions, e.body["expires_at"])}`);
+    }
+    // A name a frozen slot keeps (03-deletion «Deleting a whole slot», "Its name stays taken";
+    // 06 §5.3): which deletion keeps it, when it is due, and the two ways on.
+    if (reason === "name_pending_deletion" && typeof e.body["deletion"] === "string") {
+      const d = e.body["deletion"];
+      lines.push(
+        t`  the name is kept by a slot whose deletion is pending (${idOf(d)}; due ${time(String(e.body["expires_at"] ?? ""))}): use it once the deletion has run, or cancel the deletion (saveslot deletion cancel ${idOf(d)}) to have that slot back`,
+      );
     }
     // The candidates to name with --candidate.
     const choices = Object.hasOwn(e.body, "candidate_choices")

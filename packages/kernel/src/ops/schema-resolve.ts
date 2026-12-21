@@ -81,6 +81,7 @@ import {
 } from "../write/index.ts";
 import { readSlots, schemaItemRemoves } from "../write/reads.ts";
 import { randomCrockford } from "./ids.ts";
+import { pendingNameFor } from "./pending-names.ts";
 import { brokenBy } from "./schema-change.ts";
 import { draftPath, tightenedWithout } from "./schema-checks.ts";
 import { FillFailed, switchFill, tablesToBuild, writtenTables } from "./schema-common.ts";
@@ -160,6 +161,7 @@ async function outdatedOnConfirm(
   tx: ReadTx,
   draft: Draft,
   slot: { readonly slot: string; readonly name: string; readonly sv: number },
+  actor: string,
 ): Promise<WriteError | undefined> {
   // Compiled as on a table never written: marked so in the log (09 §5.5 `as_never_written`).
   const asNeverWritten = [
@@ -176,6 +178,21 @@ async function outdatedOnConfirm(
     });
   const to = draft.compiled.name;
   if (fold(to) === fold(slot.name)) return undefined;
+  // Held by a slot a whole deletion froze, confirmed by a user session: which deletion holds it, as
+  // when creating a slot of that name (07 «A draft that renames a slot also judges the new name
+  // again at confirmation»); any other caller, `name_taken` below. No event; the item stays open.
+  const held = await pendingNameFor(tx, actor, to);
+  if (held !== undefined)
+    return new WriteError(
+      "invalid_argument",
+      "the name is held by a slot whose whole deletion is pending",
+      {
+        reason: "name_pending_deletion",
+        param: "decision",
+        deletion: held.deletion,
+        expires_at: held.expires_at,
+      },
+    );
   const others = await tx.query<{ name: string }>("SELECT name FROM slots WHERE id <> $1", [
     slot.slot,
   ]);
@@ -491,7 +508,7 @@ export async function resolveSchemaChangeInTx(tx: Tx, input: WriteInput): Promis
       throw new WriteError("internal", "a pending draft not on the current version", {
         reason: "inconsistent",
       });
-    const outdated = await outdatedOnConfirm(tx, draft, slot);
+    const outdated = await outdatedOnConfirm(tx, draft, slot, actor);
     if (outdated !== undefined) throw outdated;
     // A version rebuilding tables: constraints it tightens without a `backfill` are counted again,
     // since the earlier version took writes while the draft waited (07 «Judged again at confirmation»); the build
