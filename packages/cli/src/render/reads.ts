@@ -7,6 +7,7 @@ import {
   type AffectedReason,
   type AsOfResult,
   type ChangesResult,
+  DECISIONS,
   type FieldResultCode,
   type FlaggedReason,
   type LookupResult,
@@ -449,6 +450,27 @@ export function rowsTable(columnsOf: unknown, rowsOf: unknown, marksSummary: unk
 }
 
 const INTENTS: ReadonlySet<string> = new Set<string>(VERSION_INTENTS);
+const DECISION: ReadonlySet<string> = new Set<string>(DECISIONS);
+
+/**
+ * An entry's intent and how it came about, as MCP says it (05 §4 `history_show`): an undo leads
+ * with what it undoes, the intent as recorded after it (an undo records the caller's intent, or the
+ * undone write's); a resolution names its item and decision; a whole-slot deletion its item; a
+ * schema switch its version.
+ */
+function intentOf(x: R): Part[] {
+  const intent = code(String(x["intent"] ?? ""), INTENTS);
+  if (!isObj(x["via"])) return [intent];
+  const v = obj(x["via"]);
+  if (v["undo"] !== undefined) return t`undo of ${op(v["undo"])} (recorded as ${intent})`;
+  if (v["resolve"] !== undefined)
+    return t`${intent}, resolving ${idOf(v["resolve"])} with ${code(String(v["decision"] ?? ""), DECISION)}`;
+  if (v["deletion"] !== undefined)
+    return t`${intent}, by deletion ${idOf(v["deletion"])} (${untrusted(String(v["action"] ?? ""))})`;
+  if (isObj(v["schema"]))
+    return t`${intent}, by the switch to schema v${count(obj(v["schema"])["sv"])}`;
+  return t`${intent}, by ${untrusted(JSON.stringify(v))}`;
+}
 
 const RESULT = textsBy<FieldResultCode | TimelineResultCode>({
   applied: () => t``,
@@ -520,7 +542,7 @@ export function timelineResult(r: TimelineResult): Line[] {
         ? t`; also wrote fields dropped since (history as-of at ${op(x["seq"])} shows them)`
         : [];
     out.push(
-      t`${op(x["seq"])} ${inZone(x["recorded_at"], x0["timezone"])} ${code(String(x["intent"] ?? ""), INTENTS)}${period}  ${actorOf(x["actor"])}  ${fields.length > 0 ? join(fields, t`; `) : none}${dropped}`,
+      t`${op(x["seq"])} ${inZone(x["recorded_at"], x0["timezone"])} ${intentOf(x)}${period}  ${actorOf(x["actor"])}  ${fields.length > 0 ? join(fields, t`; `) : none}${dropped}`,
     );
     out.push(...timelinePremiseLines(premises ?? []));
   }

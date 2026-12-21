@@ -11,7 +11,7 @@ import {
   type SourcesListResult,
 } from "@fluxvita/saveslot-client";
 import { warningsAndNotices } from "./results.ts";
-import { code, handle, join, type Line, name, num, t, time, untrusted } from "./text.ts";
+import { code, handle, join, type Line, name, num, type Part, t, time, untrusted } from "./text.ts";
 import { actorOf, arr, idOf, isObj, obj, op, type R, str, targetOf } from "./values.ts";
 
 const KINDS: ReadonlySet<string> = new Set<string>(SOURCE_KINDS);
@@ -21,6 +21,15 @@ const ROLES: ReadonlySet<string> = new Set(["value", "operation", "interval"]);
 /** A file reference: its name, type and size. */
 const fileOf = (f: R) =>
   t`file ${untrusted(String(f["name"] ?? ""))} (${untrusted(String(f["mime"] ?? ""))}, ${num(Number(f["size"] ?? 0))} bytes)`;
+
+/** A source pending deletion or removed: its state in place of its content, as MCP says it. */
+function deletionOf(d: unknown): Part[] | undefined {
+  if (!isObj(d)) return undefined;
+  const x = obj(d);
+  if (x["state"] === "pending")
+    return t`pending deletion (${idOf(x["item"])}, can be undone until ${time(String(x["expires_at"] ?? ""))})`;
+  return t`deleted (${time(String(x["at"] ?? ""))})`;
+}
 
 /** `saveslot source find` / `sources search`: a line a source. */
 export function sourcesList(r: SourcesListResult): Line[] {
@@ -36,12 +45,15 @@ export function sourcesList(r: SourcesListResult): Line[] {
   ];
   for (const it of items) {
     const s = obj(it);
+    const gone = deletionOf(s["deletion"]);
     const said =
-      s["excerpt"] !== undefined
-        ? t` · ${untrusted(String(s["excerpt"]))}`
-        : isObj(s["file"])
-          ? t` · ${fileOf(obj(s["file"]))}`
-          : [];
+      gone !== undefined
+        ? t` · ${gone}`
+        : s["excerpt"] !== undefined
+          ? t` · ${untrusted(String(s["excerpt"]))}`
+          : isObj(s["file"])
+            ? t` · ${fileOf(obj(s["file"]))}`
+            : [];
     out.push(
       t`${idOf(s["id"])} ${code(String(s["kind"] ?? ""), KINDS)}${s["correction"] === true ? t` (correction)` : []} · ${name(String(s["slot"] ?? ""))} · ${time(String(s["recorded_at"] ?? ""))} · ${actorOf(s["actor"])}${said}`,
     );
@@ -60,6 +72,9 @@ export function sourceDetail(r: SourcesGetResult): Line[] {
     t`  recorded ${time(String(s["recorded_at"] ?? ""))} by ${actorOf(s["actor"])}`,
   ];
   if (s["stated_at"] !== undefined) out.push(t`  stated at ${time(String(s["stated_at"]))}`);
+  // Pending deletion or removed: its state, no content (04-contract «sources»).
+  const gone = deletionOf(s["deletion"]);
+  if (gone !== undefined) out.push(t`  ${gone}`);
   if (s["text"] !== undefined) out.push(t`  text ${untrusted(String(s["text"]))}`);
   if (isObj(s["file"])) {
     const f = obj(s["file"]);
