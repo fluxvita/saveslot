@@ -30,6 +30,7 @@ import {
   applyEvents,
   cancelSlotDeletion,
   catalog,
+  confirmDeletion as confirmPrivacy,
   confirmSlotDeletion,
   createOpsContext,
   createTenant,
@@ -38,10 +39,12 @@ import {
   isMetaBlock,
   KERNEL_TABLES,
   type NewEvent,
+  previewDeletion,
   previewSlotDeletion,
   readEvents,
   readTail,
   reconcileLog,
+  resolve,
   schemaDraft,
   write,
   writeExport,
@@ -157,6 +160,19 @@ const scenario = fc.record({
   cancelled: fc.option(fc.nat(12), { nil: undefined }),
   /** Whether it is by the operations (`previewSlotDeletion`, `confirmSlotDeletion`, `cancelSlotDeletion`). */
   operations: fc.boolean(),
+  /**
+   * With it by the operations: a row of S with an open conflict, and a privacy deletion of one of
+   * the conflict's three sources confirmed before the whole slot's deletion or after its
+   * cancellation, then cancelled or left pending (S's tombstone carries it out).
+   */
+  onConflict: fc.option(
+    fc.record({
+      source: fc.constantFrom(0, 1, 2),
+      when: fc.constantFrom("before" as const, "after" as const),
+      cancel: fc.boolean(),
+    }),
+    { nil: undefined },
+  ),
   /**
    * A deletion by source in S, if one is: carried out at its due time before S is confirmed
    * (`executed`), while S is frozen (`frozen`), or pending until S's tombstone (`pending`).
@@ -319,8 +335,72 @@ async function run(sc: Scenario) {
     if (sc.cancelled !== undefined && sc.cancelled % sc.steps.length === i) {
       // An earlier whole-slot deletion of S, confirmed and cancelled: S is written on after it.
       if (sc.operations) {
+        // A conflict on a row of S, and a privacy deletion of one of its sources, confirmed before
+        // the whole slot's deletion or after its cancellation: as if there had been none.
+        const k = sc.onConflict;
+        let privacy: { id: string; conflict: string; was: string } | undefined;
+        const conflictState = async (item: string) =>
+          (
+            await rowsOf<{ state: string }>(live, "SELECT state FROM pending_items WHERE id = $1", [
+              item,
+            ])
+          )[0]?.state as string;
+        const said = k === undefined ? [] : [0, 1, 2].map((j) => `S conflict ${j} (${++said_})`);
+        let conflict: string | undefined;
+        if (k !== undefined) {
+          const a = await w({
+            sv: 1,
+            evidence: [{ kind: "user_message", text: said[0] }],
+            ops: [{ intent: "insert", table: tables.S, set: { what: "c0" } }],
+          });
+          const at = { row: a.ops[0].target.row, ver: a.ops[0].ver };
+          await w({
+            sv: 1,
+            evidence: [{ kind: "user_message", text: said[1] }],
+            ops: [{ intent: "update", table: tables.S, ...at, set: { what: "c1" } }],
+          });
+          const c = await w({
+            sv: 1,
+            evidence: [{ kind: "user_message", text: said[2] }],
+            ops: [{ intent: "update", table: tables.S, ...at, set: { what: "c2" } }],
+          });
+          expect(c.status).toBe("pending");
+          conflict = c.pending[0].id as string;
+        }
+        const confirmOne = async () => {
+          if (k === undefined || conflict === undefined) return;
+          const text = said[k.source] as string;
+          const source = (
+            await rowsOf<{ source_id: string }>(
+              live,
+              `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
+               WHERE c.path = 'text' AND position($1 in c.body) > 0`,
+              [text],
+            )
+          )[0]?.source_id as string;
+          const was = await conflictState(conflict);
+          const { binding } = await previewDeletion(live.store, { sources: [source] });
+          const r = (await confirmPrivacy(live.store, anchor, ctx(), {
+            binding,
+            handle: `dc_${text}`,
+          })) as Any;
+          privacy = { id: r.deletion.id, conflict, was };
+          const [row] = await rowsOf<{ confirmed_seq: unknown; due_at: string }>(
+            live,
+            "SELECT confirmed_seq, due_at FROM deletions WHERE id = $1",
+            [r.deletion.id],
+          );
+          listed.push({
+            deletion: r.deletion.id,
+            kind: "privacy",
+            seq: Number(row?.confirmed_seq),
+            due_at: row?.due_at as string,
+            state: k.cancel ? "cancelled" : "executed",
+          });
+        };
+        if (k?.when === "before") await confirmOne();
         // By the operations, under the fixed ID: the slot back as it was before the confirmation.
-        const before = await state(live, AS_BEFORE_BUT);
+        const before = await asBefore();
         const c = ctx();
         const { binding } = await previewSlotDeletion(live.store, c, { slot_id: S });
         const made = await confirmSlotDeletion(live.store, anchor, c, {
@@ -333,7 +413,8 @@ async function run(sc: Scenario) {
           slot: { slot_id: S, name: "diary" },
           items_restored_total: made.items_closed_total,
         });
-        expect(await state(live, AS_BEFORE_BUT)).toEqual(before);
+        expect(await asBefore()).toEqual(before);
+        // After a privacy deletion confirmed before it: listed in the order confirmed.
         listed.push({
           deletion: DEL_EARLIER,
           kind: "slot",
@@ -341,6 +422,19 @@ async function run(sc: Scenario) {
           due_at: made.deletion.expires_at,
           state: "cancelled",
         });
+        if (k?.when === "after") await confirmOne();
+        if (k !== undefined && privacy !== undefined) {
+          const p = privacy as { id: string; conflict: string; was: string };
+          if (k.cancel) {
+            // Cancelled through resolve: the conflict as it was before the privacy deletion.
+            const r = (await resolve(live.store, ctx(), { id: p.id, decision: "cancel" } as never, {
+              anchor,
+            })) as Any;
+            expect(r).toMatchObject({ decision: "cancel", status: "resolved" });
+            expect(await conflictState(p.conflict)).toBe(p.was);
+          }
+          withConflict++;
+        }
         cancelled++;
         byOperations++;
       } else {
@@ -622,6 +716,8 @@ let samples = 0;
 let withData = 0;
 let cancelled = 0;
 let byOperations = 0;
+let withConflict = 0;
+let said_ = 0;
 let bySource = 0;
 /**
  * What a whole slot's deletion confirmed and cancelled by the operations changes for good: the
@@ -629,6 +725,18 @@ let bySource = 0;
  * the cancellation is (../../kernel/src/store/table-activity.ts).
  */
 const AS_BEFORE_BUT = ["request_keys", "table_activity"];
+/**
+ * The state compared across a whole slot's deletion confirmed and cancelled: as `state`, but those
+ * tables, and an item's `version_op`, which the confirmation's `item.superseded` and the
+ * cancellation's `restored_items` each move (the item's version changed twice).
+ */
+const asBefore = async () => {
+  const x = await state(live, AS_BEFORE_BUT);
+  x["pending_items"] = (x["pending_items"] ?? [])
+    .map((r) => JSON.stringify({ ...JSON.parse(r), version_op: null }))
+    .sort();
+  return x;
+};
 
 describe("a whole slot's deletion against the log without the slot (oracle)", () => {
   it(
@@ -651,13 +759,29 @@ describe("a whole slot's deletion against the log without the slot (oracle)", ()
         after: 1,
         cancelled: 2,
         operations: false,
+        onConflict: undefined,
         bySource: "pending",
         sameName: true,
       };
       const ways = [
         ...(["pending", "executed", "frozen"] as const).map((bySource) => [{ ...every, bySource }]),
-        // The earlier deletion by the operations.
+        // The earlier deletion by the operations; with a privacy deletion on a conflicted row of S,
+        // confirmed before it and cancelled, or after it and left to S's tombstone.
         [{ ...every, operations: true }],
+        [
+          {
+            ...every,
+            operations: true,
+            onConflict: { source: 1, when: "before" as const, cancel: true },
+          },
+        ],
+        [
+          {
+            ...every,
+            operations: true,
+            onConflict: { source: 1, when: "after" as const, cancel: false },
+          },
+        ],
       ];
       await fc.assert(fc.asyncProperty(scenario, run), {
         examples: ways as [Scenario][],
@@ -671,11 +795,11 @@ describe("a whole slot's deletion against the log without the slot (oracle)", ()
         share: withData / samples >= 0.5 ? "at least 0.5" : withData / samples,
       }).toEqual({ share: "at least 0.5" });
       console.log(
-        `samples ${samples}: ${cancelled} cancelled first (${byOperations} by the operations), ${bySource} by source`,
+        `samples ${samples}: ${cancelled} cancelled first (${byOperations} by the operations, ${withConflict} with a conflict), ${bySource} by source`,
       );
       // The fixed examples made each at least once.
       if (!process.env["PROP_PATH"])
-        expect(Math.min(cancelled, byOperations, bySource)).toBeGreaterThan(0);
+        expect(Math.min(cancelled, byOperations, withConflict, bySource)).toBeGreaterThan(0);
     },
     T,
   );

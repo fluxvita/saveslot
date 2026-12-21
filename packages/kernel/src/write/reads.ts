@@ -278,13 +278,20 @@ export async function rowEvents(
   ];
   // Joins and resolutions of the row's items: their target names the item, not the row.
   // TODO(index): a lookup of an item's events without reading their targets.
+  // A whole slot's deletion cancelled since closed the slot's open items at its confirmation and
+  // its cancellation opened them again by its `restored_items`, no item event (09-event-format
+  // «Deleting a whole slot»): the two cancel out, and its `item.superseded` events are none of
+  // the row's, as if there had been no such deletion (03-deletion «Deleting a whole slot»). One
+  // still pending, or carried out, leaves no slot to read a row of.
   const onItems =
     items.length === 0
       ? []
       : await eventsAt(
           tx,
           `type IN ('item.merged', 'item.refreshed', 'item.superseded', 'item.resolved') AND seq IN (SELECT c.seq FROM log_content c
-             WHERE c.path = 'target' AND c.body IS NOT NULL AND (c.body::jsonb ->> 'item') = ANY($1))`,
+             WHERE c.path = 'target' AND c.body IS NOT NULL AND (c.body::jsonb ->> 'item') = ANY($1))
+             AND NOT EXISTS (SELECT 1 FROM deletions d WHERE d.kind = 'slot' AND d.state = 'cancelled'
+               AND d.confirmed_seq = log_events.op)`,
           [items],
           o,
         );

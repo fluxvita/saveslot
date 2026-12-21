@@ -711,6 +711,95 @@ describe("slots.cancel_deletion", () => {
   );
 });
 
+describe("privacy deletions on a row with an open item, the slot's deletion cancelled before", () => {
+  /**
+   * Lunch said as 45, corrected to 35 by the user, then changed to 30 from the first version: an
+   * open conflict on the row. The deletion of the correction's words takes the 35 away, so the 30
+   * comes into effect and the conflict is superseded (`deleted`).
+   */
+  const lunch = async () => {
+    const a = (await write(s.store, ctx(), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: "lunch was 45" }],
+      ops: [{ intent: "insert", table: "ledger.spend", set: { amount: "45" } }],
+    })) as Any;
+    const at = { row: a.ops[0].target.row, ver: a.ops[0].ver };
+    await write(s.store, ctx(), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: "no, lunch was 35" }],
+      ops: [{ intent: "update", table: "ledger.spend", ...at, set: { amount: "35" } }],
+    });
+    const c = (await write(s.store, ctx(), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: "said 30" }],
+      ops: [{ intent: "update", table: "ledger.spend", ...at, set: { amount: "30" } }],
+    })) as Any;
+    expect(c.status).toBe("pending");
+    return { row: at.row, conflict: c.pending[0].id as string };
+  };
+  const confirmPrivacy = async (text: string): Promise<Any> => {
+    const { binding } = await previewDeletion(s.store, { sources: [await sourceId(text)] });
+    return confirmDeletion(s.store, anchor, ctx(), { binding, handle: `dc_${text}` });
+  };
+  const stateOf = async (item: string) =>
+    (await rows<{ state: string }>("SELECT state FROM pending_items WHERE id = $1", [item]))[0]
+      ?.state;
+  const cancelPrivacy = (id: string) =>
+    resolve(s.store, ctx(), { id, decision: "cancel" } as never, { anchor }) as Promise<Any>;
+
+  it(
+    "confirmed after: the item superseded and the write in effect, as with no slot deletion; its cancellation opens the item again",
+    async () => {
+      const { row, conflict } = await lunch();
+      const whole = await confirmWhole("ledger");
+      await cancel(whole.id);
+      expect(await stateOf(conflict)).toBe("open");
+      const d = await confirmPrivacy("no, lunch was 35");
+      expect(d.superseded).toEqual([{ item: conflict, type: "conflict", reason: "deleted" }]);
+      expect(d.now_effective).toEqual([
+        expect.objectContaining({
+          target: { table: "spend", row },
+          fields: { amount: "30" },
+          item: conflict,
+          item_becomes: "superseded",
+        }),
+      ]);
+      expect(await stateOf(conflict)).toBe("superseded");
+      expect((await cancelPrivacy(d.deletion.id)).cancelled.restored).toEqual([conflict]);
+      expect(await stateOf(conflict)).toBe("open");
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "confirmed before: cancelled after the slot's deletion is, and another one on the row confirmed",
+    async () => {
+      const { conflict } = await lunch();
+      const p = await confirmPrivacy("lunch was 45");
+      expect(await stateOf(conflict)).toBe("open");
+      const whole = await confirmWhole("ledger");
+      await cancel(whole.id);
+      const q = await confirmPrivacy("no, lunch was 35");
+      expect(q.superseded).toEqual([{ item: conflict, type: "conflict", reason: "deleted" }]);
+      expect(await cancelPrivacy(p.deletion.id)).toMatchObject({
+        decision: "cancel",
+        status: "resolved",
+      });
+      expect(
+        await rows("SELECT id, state FROM deletions WHERE kind = 'privacy' ORDER BY id", []),
+      ).toEqual(
+        [
+          { id: p.deletion.id, state: "cancelled" },
+          { id: q.deletion.id, state: "pending" },
+        ].sort((a, b) => (a.id < b.id ? -1 : 1)),
+      );
+      await replaysTheSame();
+    },
+    T,
+  );
+});
+
 describe("slots.deletion_status", () => {
   it(
     "pending, overdue past its expiry, cancelled, executed: each with its instants and places",
