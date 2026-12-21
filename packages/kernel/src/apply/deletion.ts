@@ -680,6 +680,9 @@ export function planDeletionCancelled(seq: Seq, present: Obj, input: Cancellatio
     { kind: "sources_state", seqs: [...input.sources], state: "present" },
   );
   for (const r of input.restored) {
+    // Its item version the cancellation event's `seq`: the cancellation is a head event, so this
+    // is its operation number, as an item event's version is its operation's (./items.ts, the
+    // `op` of `item.superseded`); 03-deletion «Deleting a whole slot» says so of a whole slot's.
     changes.push({ kind: "item_update", id: r.id, state: "open", version_op: seq });
     if (r.flag !== undefined) changes.push({ kind: "flag_insert", row: r.flag });
   }

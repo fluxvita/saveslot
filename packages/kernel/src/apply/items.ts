@@ -160,7 +160,11 @@ export function planItem(
         { kind: "flag_valid", item: id, spans: spans(present["scope_valid"]) },
       ];
     }
-    // §5.8 item.superseded: no longer to handle; its flags go.
+    // §5.8 item.superseded: no longer to handle; its flags go. Its version is the operation number
+    // (`op`) of the operation it is in, a sub-event of it (a resolution's, a deletion's
+    // confirmation); an item a cancellation puts back takes the cancellation event's own `seq`
+    // (./deletion.ts `planDeletionCancelled`), which is its operation number as it is a head event:
+    // two ways of writing it, on purpose, each the number of the operation that changed the item.
     case "item.superseded": {
       const id = (t as Obj)["item"] as string;
       return [

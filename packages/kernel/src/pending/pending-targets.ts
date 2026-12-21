@@ -63,7 +63,10 @@ export async function readPendingTargets(tx: ReadTx): Promise<PendingTargets> {
 
 async function readPendingTargetsNow(tx: ReadTx): Promise<PendingTargets> {
   // Privacy deletions only: a whole slot's lists no position, result or restatement (09 §5.9
-  // «Deleting a whole slot»), and blocks no row of a slot that does not exist for any caller.
+  // «Deleting a whole slot»), and blocks no row of a slot that does not exist for any caller. The
+  // filter is defensive: with none of those blocks, a whole slot's row would add nothing to what
+  // is read below, so leaving it out changes no result (no test can tell the two apart); it keeps
+  // a whole slot's deletion from ever being read as a privacy deletion's here.
   const pending = await tx.query<{ id: string; due_at: string; confirmed_seq: unknown }>(
     "SELECT id, due_at, confirmed_seq FROM deletions WHERE state = 'pending' AND kind = 'privacy' ORDER BY confirmed_seq",
   );
