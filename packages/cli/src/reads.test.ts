@@ -109,7 +109,7 @@ describe("every mark of the contract has a text (05 §4.2)", () => {
       },
     });
     expect(out).toContain(
-      `! disputed (${item}: amount, 「2026-11-01」 to 「2026-11-30」 (inclusive), from 「2026-12-10」;`,
+      `! disputed (${item}: amount, 「2026-11-01」 to 「2026-11-30」 (inclusive), from 「2026-12-10」)`,
     );
     expect(out).toContain(
       `! a change awaiting confirmation (${item}: note, 「2026-11-01」 until 「2026-12-01」):`,
@@ -135,10 +135,8 @@ describe("every mark of the contract has a text (05 §4.2)", () => {
     expect(out).not.toContain("undefined");
   });
 
-  it("a disputed row says how to look at its item, as a CLI command", () => {
-    expect(text({ ...ROW, marks: { disputed: MARK.disputed } })).toContain(
-      `saveslot pending show ${item}`,
-    );
+  it("a disputed row names its item only, as MCP's mark does", () => {
+    expect(text({ ...ROW, marks: { disputed: MARK.disputed } })).not.toContain("pending show");
   });
 });
 
@@ -800,5 +798,45 @@ describe("--detail detailed: each row's detail below it (06 §4.7, worded as 05 
 
   it("without a detail, nothing below the row of it", () => {
     expect(text(ROW)).not.toContain("last changed in");
+  });
+});
+
+describe("a linked table's read says what was fetched, as MCP does (05 §6)", () => {
+  const filtered = { from: "2026-11-01", to: "2026-11-05", fields: ["note"], reason: "private" };
+
+  it("record read: the stretch asked, the default window and the option for another, what was left out", () => {
+    const lines = render(
+      queryResult({
+        ...QUERY,
+        linked: {
+          table: "ledger.expenses",
+          range: { from: "2026-12-07T00:00:00Z" },
+          default_window_hours: 336,
+          filtered: [filtered],
+        },
+      } as never),
+      terminal,
+    ).split("\n");
+    expect(lines).toContain(
+      "fetched from its provider just now, for 2026-12-07T00:00:00Z to now (no time condition given: the last 14 days; --valid-during for another range)",
+    );
+    expect(lines).toContain(
+      "not shown to you by the provider 「2026-11-01」 to 「2026-11-05」, fields 「note」: 「private」",
+    );
+  });
+
+  it("record sql: each linked table by name, one fetched whole for a rule", () => {
+    const lines = render(
+      sqlResult({
+        sv: { ledger: 1 },
+        columns: [{ name: "n", type: "integer" as const }],
+        rows: [["1"]],
+        linked: [{ table: "ledger.expenses", whole: true }],
+      } as never),
+      terminal,
+    ).split("\n");
+    expect(lines).toContain(
+      "ledger.expenses: fetched from its provider just now, for all of it, with no time range (fetched whole for a derived table computed from it)",
+    );
   });
 });

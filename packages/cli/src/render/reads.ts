@@ -109,8 +109,8 @@ const PREMISE_VERB = textsBy<PremiseReason>({
 });
 
 /**
- * A row's marks (05 §4.2), on its line; premises changed, each on a line of its own. The next
- * step for an item is a CLI command.
+ * A row's marks (05 §4.2), on its line, in MCP's words; premises changed, each on a line of its
+ * own.
  */
 function marksOf(m: unknown): { inline: Part[][]; below: Line[] } {
   const k = obj(m);
@@ -118,7 +118,7 @@ function marksOf(m: unknown): { inline: Part[][]; below: Line[] } {
   for (const d of arr(k["disputed"])) {
     const x = obj(d);
     inline.push(
-      t`! disputed (${idOf(x["item"])}: ${join(arr(x["fields"]).map(fieldOf), t`, `)}${spansOf(x)}; saveslot pending show ${idOf(x["item"])})`,
+      t`! disputed (${idOf(x["item"])}: ${join(arr(x["fields"]).map(fieldOf), t`, `)}${spansOf(x)})`,
     );
   }
   for (const a of arr(k["awaiting"])) {
@@ -350,9 +350,60 @@ export function queryResult(r: QueryResult): Line[] {
     ...(r.partially_deleted === true
       ? [t`rows that lie at this moment in a stretch a deletion erased are left out`]
       : []),
+    ...(r.linked !== undefined ? linkedOf(r.linked, "query") : []),
     ...pageOf(r as unknown as R, rows.length, () => t`rows`),
     ...warningsAndNotices(r),
   ];
+}
+
+/**
+ * What reading a linked table used, as MCP says it (05 §6 `record_read`; 04-contract «Reading
+ * linked tables»): the range asked of its provider, the default window when no time was given and
+ * the option for another, and what the provider left out for this caller, its reason inside.
+ * `given`: the call gave its own period (`record lookup`), so no default window is said.
+ */
+function linkedOf(x: unknown, of: "query" | "sql" | "lookup", given = false): Line[] {
+  if (!isObj(x)) return [];
+  const range = obj(x["range"]);
+  const which = of === "sql" ? t`${tableOf(x["table"])}: ` : [];
+  const asked =
+    x["whole"] === true
+      ? t`all of it, with no time range (fetched whole for a derived table computed from it)`
+      : isObj(x["range"])
+        ? t`${time(String(range["from"] ?? ""))} to ${range["to"] !== undefined ? time(String(range["to"])) : t`now`}`
+        : t`no time range (a table with no time)`;
+  const hours = int(x["default_window_hours"]);
+  const last =
+    hours === undefined
+      ? []
+      : hours % 24 === 0
+        ? t`the last ${num(hours / 24)} days`
+        : t`the last ${num(hours)} hours`;
+  const another =
+    of === "sql"
+      ? t`FOR VALID_TIME FROM … TO … after the table's name`
+      : of === "lookup"
+        ? t`--period`
+        : t`--valid-during`;
+  const window =
+    hours === undefined || given
+      ? []
+      : of === "sql"
+        ? t` (the references with no time condition keep ${last}; ${another} for another range)`
+        : t` (no time condition given: ${last}; ${another} for another range)`;
+  const out: Line[] = [t`${which}fetched from its provider just now, for ${asked}${window}`];
+  for (const f of arr(x["filtered"])) {
+    const g = obj(f);
+    const span =
+      g["from"] !== undefined || g["to"] !== undefined
+        ? t` ${g["from"] !== undefined ? untrusted(String(g["from"])) : t`…`} to ${g["to"] !== undefined ? untrusted(String(g["to"])) : t`…`}`
+        : [];
+    const withheld = arr(g["fields"]).map((n) => String(n));
+    out.push(
+      t`not shown to you by the provider${span}${withheld.length > 0 ? t`, fields ${untrusted(withheld.join(", "))}` : []}: ${untrusted(String(g["reason"] ?? ""))}${g["reason_truncated"] === true ? t` (cut)` : []}`,
+    );
+  }
+  return out;
 }
 
 const NUMERIC: ReadonlySet<string> = new Set(["integer", "decimal", "quantity"]);
@@ -369,6 +420,7 @@ export function sqlResult(r: SqlResult): Line[] {
   return [
     t`${join(slots, t`, `)} · ${num(rows.length)} rows`,
     ...rowsTable(r.columns, r.rows, r.marks_summary),
+    ...arr(r.linked).flatMap((l) => linkedOf(l, "sql")),
     ...pageOf(r as unknown as R, rows.length, () => t`rows`),
     ...warningsAndNotices(r),
   ];
@@ -694,19 +746,7 @@ export function lookupResult(r: LookupResult): Line[] {
   if (arr(x["matched"]).length > 0) out.push(t`matched: ${lookupMatchedOf(x["matched"])}`);
   const marks = inputMarksOf(x["marks_summary"], () => t`the rows read`);
   if (marks.length > 0) out.push(marks);
-  for (const l of arr(x["linked"]).map(obj)) {
-    const hours = int(l["default_window_hours"]);
-    const range = obj(l["range"]);
-    out.push(
-      isObj(l["range"])
-        ? t`fetched from its provider just now: ${time(String(range["from"] ?? ""))} to ${range["to"] !== undefined ? time(String(range["to"])) : t`now`}${
-            hours !== undefined && !isObj(x["period"])
-              ? t` (no period given: the last ${num(hours % 24 === 0 ? hours / 24 : hours)} ${hours % 24 === 0 ? t`days` : t`hours`}; --period for another)`
-              : []
-          }`
-        : t`fetched from its provider just now`,
-    );
-  }
+  out.push(...arr(x["linked"]).flatMap((l) => linkedOf(l, "lookup", isObj(x["period"]))));
   if (n === 0)
     out.push(
       x["latest"] !== undefined
