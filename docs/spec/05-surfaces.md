@@ -400,7 +400,7 @@ runs · after #41 up to #57 · 2 changes
 `source_find`: the first line gives the count, and the total when it differs ("20 of 340 sources", "… found" for a search), with ", latest first" when another page follows; not "the latest n", which a later page is not. Each source takes one line, giving the ID, the kind, the slot, the time, the writer, and the beginning of the original text (for a file reference, the name, type and size). One that a correction write used as its value source is marked "(correction)" after the kind (a correction is a mark, not a kind); one that is pending deletion or already deleted does not show its original text and gives its status.
 
 ```
-ledger · 3 of 3 sources
+ledger · 3 sources
 s_2 user_message (correction) · 2026-11-10 12:41 · MacBook · Claude Code · "no, lunch was 54 yuan"
 s_1 user_message · 2026-11-10 12:31 · MacBook · Claude Code · "lunch cost 45 yuan today"
 s_0 user_message · 2026-11-09 20:03 · MacBook · Codex · pending deletion (pi_4K…, can be cancelled until 2026-11-12 09:12)
