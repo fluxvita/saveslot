@@ -229,11 +229,22 @@ describe("a page of changes over the budget", () => {
     expect(text).toContain(`Showing ${shown} of 500 changes${CUT}; next page: cursor=${CURSOR}`);
   });
 
-  it("one change larger than the budget: too large, to ask with a smaller limit", async () => {
+  it("one change larger than the budget: too large, no smaller limit (it takes one), the same read on the CLI or HTTP", async () => {
     const error = await fit("history_show", changes(3, 3), 100, async () => {
       throw new Error("not asked for none");
     }).catch((e: { detail: Record<string, unknown> }) => e);
-    expect(error).toMatchObject({ code: "too_large", detail: { narrow_by: ["limit"] } });
+    expect(error).toMatchObject({
+      code: "too_large",
+      detail: { narrow_by: [], read_whole: "history", whole_of: "show" },
+    });
+    const text = renderError({
+      code: "too_large",
+      ...(error as { detail: Record<string, unknown> }).detail,
+    });
+    expect(text).toContain(
+      "make the same read on the command line (saveslot history show … --json) or over HTTP",
+    );
+    expect(text).not.toContain("limit");
   });
 });
 

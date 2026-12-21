@@ -269,7 +269,9 @@ function revisionsKept(tool: ToolName, r: R, budget: number, who?: RenderFor): n
 
 /** A deletion preview (04-contract-types `DeletionPreviewResult`): its handle and totals. */
 const tooLarge = (tool: ToolName, r: R, page: boolean) => {
-  const narrow = narrowBy(kindOf(tool), r, page);
+  // A page of which not even the first entry fits: a smaller limit gives no smaller page (it takes
+  // at least one), so it is not named (05 §3).
+  const narrow = narrowBy(kindOf(tool), r, page).filter((n) => !(page && n === "limit"));
   return new ContractError("too_large", "the result is larger than a result may be", {
     reason: "result_budget",
     narrow_by: narrow,
@@ -293,6 +295,11 @@ function readWhole(tool: ToolName, r: R): R {
   if (tool === "slot_definition") return of("slot", r["slot"]);
   if (tool === "pending_show") return of("item", r["id"]);
   if (tool === "source_get") return of("source", r["id"]);
+  // A history read of which one entry alone is past the budget: the same read, on the command line
+  // or over HTTP (05 §3), by its action.
+  if (tool === "history_show") return { read_whole: "history", whole_of: "show" };
+  if (tool === "history_as_of") return { read_whole: "history", whole_of: "as-of" };
+  if (tool === "history_changes") return { read_whole: "history", whole_of: "changes" };
   return {};
 }
 

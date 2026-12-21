@@ -27,10 +27,12 @@ export function sourcesList(r: SourcesListResult): Line[] {
   const x = r as unknown as R;
   const items = arr(x["sources"]);
   const next = str(x["next_cursor"]);
+  // The count, of the total when it differs; latest first when more follow. Not "the latest n": a
+  // later page is not (06 §5).
+  const total =
+    typeof x["total"] === "number" && x["total"] !== items.length ? x["total"] : undefined;
   const out: Line[] = [
-    next !== undefined
-      ? t`the latest ${num(items.length)} sources (more on the next page)`
-      : t`${num(items.length)} sources`,
+    t`${num(items.length)}${total !== undefined ? t` of ${num(total)}` : []} sources${next !== undefined ? t`, latest first (more on the next page)` : []}`,
   ];
   for (const it of items) {
     const s = obj(it);

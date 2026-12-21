@@ -521,3 +521,22 @@ describe("the read record", () => {
     T,
   );
 });
+
+describe("get: the shape of the id (04-contract «sources»)", () => {
+  it(
+    "one not of a source ID's shape is malformed; one of that shape not there is not_found (source)",
+    async () => {
+      for (const id of ["s_x; rm -rf", "pi_8VEZWJ3J7BMKMXTV", "s_123"]) {
+        expect(
+          await refusal(() => sources(s.store, ctx({ kind: "all" }), { mode: "get", id })),
+        ).toMatchObject({ code: "invalid_argument", reason: "malformed", param: "id" });
+      }
+      expect(
+        await refusal(() =>
+          sources(s.store, ctx({ kind: "all" }), { mode: "get", id: `s_${"0".repeat(16)}` }),
+        ),
+      ).toMatchObject({ code: "not_found", reason: "source", param: "id" });
+    },
+    T,
+  );
+});
