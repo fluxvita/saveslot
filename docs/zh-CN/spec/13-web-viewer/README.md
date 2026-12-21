@@ -17,7 +17,7 @@
 | 管理 | 吊销连接实例、改名、收窄 slot 范围；移除空 slot | `connections.revoke` / `update`、`slots.remove` |
 | Artifact | 列出、打开、切换参数、调整版式（只改展示部分）、恢复修订、删除、健康检查 | `artifact.list`、`artifact.get`、`artifact.evaluate`、`artifact.update`、`artifact.restore`、`artifact.delete`、`artifact.health`（[`../12-artifacts/`](../12-artifacts/README.md)）；不含 `artifact.create` |
 
-**先发布的范围**：上表的 Artifact 一行，以及本目录的机制（两个来源、网页会话、本机访问、打包与开关）。浏览、人的环节与管理随之后的版本加入。
+**先发布的范围**：上表的 Artifact 一行，以及本目录的机制（两个来源、网页会话、本机访问、打包与开关）。接着是浏览与人的环节（[`05-browsing.md`](05-browsing.md)）；管理在它们之后加入。
 
 签发连接实例、放宽 slot 范围、改 slot 策略、导出这类高后果的操作，要在查看界面之外、绑定参数地重新验证之后才能做；它们的机制另行规定，在那之前网页会话做不了它们（[`02-sessions.md`](02-sessions.md) §1）。
 
@@ -30,3 +30,4 @@
 | [`01-origins.md`](01-origins.md) | 两个来源、打包与开关、响应头、渲染的边界 |
 | [`02-sessions.md`](02-sessions.md) | 网页会话：形态、操作集合、服务器模式怎么得到、作废、`/web` 与 `/v1` 的不同、存储、端点 |
 | [`03-local-access.md`](03-local-access.md) | 本机模式：回环监听、一次性码、短期令牌 |
+| [`05-browsing.md`](05-browsing.md) | 浏览与需要人做的步骤：读什么、读取记录、数据标记与背后的事项、不改数据、确认与裁决、删除、变化之后重读、页面地址 |

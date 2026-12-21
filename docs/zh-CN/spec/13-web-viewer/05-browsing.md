@@ -1,0 +1,73 @@
+# saveslot · 网页查看界面 · 05 浏览与需要人做的步骤
+
+[English](../../../spec/13-web-viewer/05-browsing.md) · 简体中文
+
+人浏览自己的 slot 与数据时网页会话读什么、哪些调用会写，以及需要人做的步骤怎么走：确认、裁决冲突、回退，以及删除的预览、确认与撤回。页面、导航与视觉不在规格里写（[`README.md`](README.md)）；管理类操作与要重新验证的操作不在这一份里。
+
+## 1. 读什么
+
+每个页面都经 [`README.md`](README.md)「做什么」表里的操作来读，走 `/web`，语义同 `/v1`（[`02-sessions.md`](02-sessions.md) §3）。按显示的内容：
+
+| 显示什么 | 操作与参数 |
+|---|---|
+| 各个 slot，各带行数与未决事项数 | `catalog`（`list`，`counts: true`） |
+| 一个 slot 的表与字段，带展示名 | `catalog`（`list`，再 `table`）；`label` 按页面的语言挑（03-data-model/07-schema-evolution.md「展示名」） |
+| 一张表的记录：一页，带过滤与排序 | `query`，带 `where`、`order`、`limit`、`cursor` |
+| 一条记录 | `query` 带 `row`（事件类与无时间表）或 `entity`（状态类表） |
+| 一条记录的历史 | `history`（`timeline`；某个时刻的样子用 `as_of`） |
+| 一条记录的源数据 | `sources`（`get`）：原文与它产生了什么（至多 50 条，另给总数） |
+| 待处理事项：列表 | `pending`（列表，`summary: true`） |
+| 待处理事项：一项 | `pending`（详情） |
+| 读取审计 | `reads.list` |
+| 连接实例，带 scope、slot 范围与最近使用 | `connections.list`（这里只读） |
+
+页面只读它显示的；列表不为了填满自己去逐项取详情。
+
+## 2. 读与读取记录
+
+- 网页会话的读记在用户主体名下，按各个操作自己的规则（03-data-model/02-integrity-and-records.md「读取记录：read_log」）；`activity` 不记。它们不作为用户会话写入时兜底的依据（[`02-sessions.md`](02-sessions.md) §1）。
+- **列表不带值**：`pending` 带 `summary` 时，每项给涉及的字段、改动数或删除的规模，从不给值。只有看了一项的详情才算读过它的 `item_ver`（[`../04-contract.md`](../04-contract.md) 第 2 节），页面这时才能给出它的处理方式。
+- **页面不自己重读**（§7）：每次重读都是一次读，和别的读一样记，所以只在人要求时才读。
+
+## 3. 数据标记与背后的事项
+
+- **显示的每个值都带上它的标记**，照行给的（04-contract-types.md `Marks`；派生行上是 `InputMarks`）：有争议、待确认、已标记、已更正、已撤销、可能受影响、部分已删除、待删除，以及所引用的行的标记。页面不丢标记，也不把不同种类的标记合成一个。
+- **带事项的标记链到那个事项**：`disputed`、`awaiting`、`flagged`、`pending_deletion` 链到各自 `item` 的详情；派生行的 `InputMarks.items` 链到各自的事项。链接用事项的 ID（§8）。
+- 外部只读表的行标 `linked`；不带事项，也不链到事项。
+
+## 4. 不改数据
+
+- 页面不编辑单元格，不新增也不删除记录。写数据的是 Agent 与程序；人要改一条记录，交代给 Agent（[`README.md`](README.md)）。
+- 能写的只有 §5、§6 的几步，都经 `resolve`、`deletion_preview` 与 `delete`，记在用户主体名下，`via` 是 `call`（[`02-sessions.md`](02-sessions.md) §1）。
+
+## 5. 确认、裁决冲突、回退
+
+- 一项的详情给出它的处理方式（`decisions`），页面只给这些。处理经 `resolve` 提交，带所显示的详情的 `item_ver`。
+- 这一项在这之后变了时，`resolve` 答 `confirmation_mismatch`，附 `current`（这一项此刻的详情）；页面显示它、再问一次，不自己重发。这之后已经关了的一项答 `item_closed`。
+- 这几步不加重新验证：做这些就是查看界面的用途（决定记录 [`viewer-and-artifacts.md`](../../process/decisions/viewer-and-artifacts.md) §2「残余」）。
+
+## 6. 删除：预览、确认、撤回
+
+- **按源数据删**（隐私删除）：删任何东西之前，页面先显示 `deletion_preview` 的结果：受影响的行、来源、读到它们的 Artifact，以及 `grace_until`（宽限期到什么时候结束）。人用 `delete` 带预览的 `dc_` 确认。宽限期里，这次删除的事项经 `resolve` 提供 `cancel`；它的详情列出要删的来源与行（各至多 50 条）。
+- 预览与确认都不加重新验证；宽限期就是兜底。
+- **整个 slot 的删除**在界面层开放之前，查看界面不提供（03-data-model/03-deletion.md「整个 slot 的删除」）；那时它的预览、确认、撤回与状态加进这一节。
+- 被整个 slot 的删除冻结的 slot，对查看界面也不存在，和对任何调用方一样（03-data-model/03-deletion.md「整个 slot 的删除」）：它的页面按从未存在过的 slot 回答（§8）。
+
+## 7. 变化之后重读
+
+查看界面经 `/web` 上的 `activity` 得知变化，上限与规则照 [`02-sessions.md`](02-sessions.md) §3。条目涉及浏览页显示的一张表、或它列出的待处理事项所在的 slot 时，页面提示可能有更新的数据，只在人要求时才重读。Artifact 页面照它自己的规则（[`02-sessions.md`](02-sessions.md) §3）。
+
+## 8. 页面地址
+
+页面有只由 ID 组成的固定地址，所以 Agent 给出的链接在改名之后照样有效：
+
+| 页面 | 在查看界面来源上的地址 |
+|---|---|
+| 一个 slot | `/slots/{slot_id}` |
+| 一张表 | `/slots/{slot_id}/tables/{table_id}` |
+| 一条记录 | `/slots/{slot_id}/tables/{table_id}/rows/{id}`：`id` 是行 ID（`r_…`）或实体 ID（`e_…`） |
+| 一项待处理事项 | `/pending/{item_id}` |
+| 一个 Artifact | `/artifacts/{artifact_id}`（[`01-origins.md`](01-origins.md)） |
+
+- 名字只用来显示，从不进地址。`table_id` 从 `catalog` 取。
+- 已被移除、被冻结、不在这个会话看得到的范围里、或从未存在过的 slot、表、记录或事项，一律答同一个「找不到」页；页面不说是哪一种。

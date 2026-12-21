@@ -17,7 +17,7 @@ Why it is designed this way, and which approaches were not chosen, is in the dec
 | Management | Revoking a connection, renaming it, narrowing its slot range; removing an empty slot | `connections.revoke` / `update`, `slots.remove` |
 | Artifacts | Listing, opening, switching parameters, adjusting the layout (the display part only), restoring a revision, deleting, health check | `artifact.list`, `artifact.get`, `artifact.evaluate`, `artifact.update`, `artifact.restore`, `artifact.delete`, `artifact.health` ([`../12-artifacts/`](../12-artifacts/README.md)); not `artifact.create` |
 
-**What is released first**: the Artifacts row of the table above, and this directory's mechanisms (the two origins, the web session, local access, packaging and the switch). Browsing, the steps that need a person and management join in a later release.
+**What is released first**: the Artifacts row of the table above, and this directory's mechanisms (the two origins, the web session, local access, packaging and the switch). Browsing and the steps that need a person come next ([`05-browsing.md`](05-browsing.md)); management joins after them.
 
 Operations with heavy consequences, such as issuing a connection, widening a slot range, changing a slot policy and export, can be done only after a re-verification outside the viewer, bound to their parameters; its mechanism is specified separately, and until then a web session cannot do them ([`02-sessions.md`](02-sessions.md) §1).
 
@@ -30,3 +30,4 @@ Operations with heavy consequences, such as issuing a connection, widening a slo
 | [`01-origins.md`](01-origins.md) | The two origins, packaging and the switch, response headers, the boundary of rendering |
 | [`02-sessions.md`](02-sessions.md) | Web sessions: their form, the set of operations, how one is obtained in server mode, voiding, how `/web` differs from `/v1`, storage, endpoints |
 | [`03-local-access.md`](03-local-access.md) | Local mode: the loopback listener, the one-time code, the short-lived token |
+| [`05-browsing.md`](05-browsing.md) | Browsing and the steps that need a person: what is read, the read record, data marks and their items, no edits to data, confirming and deciding, deleting, reading again after a change, page addresses |
