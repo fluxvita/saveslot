@@ -638,19 +638,21 @@ async function saveHealth(
   s: ArtifactSetting,
   a: StoredArtifact,
   health: StoredHealth,
-) {
+): Promise<boolean> {
   try {
-    await c.tenant.store.write(async (tx) => {
+    return await c.tenant.store.write(async (tx) => {
       const gone = (await liveSlot(tx, a.slot)) === undefined;
-      return withAppStorage(tx, s.role, (x: AppTx) =>
+      await withAppStorage(tx, s.role, (x: AppTx) =>
         writeHealth(x, a.id, a.rev, gone ? "source_removed" : health),
       );
+      return gone;
     });
   } catch (e) {
     c.warn?.("artifact_health_not_written", {
       code: String((e as { code?: unknown } | null)?.code ?? "error"),
     });
   }
+  return false;
 }
 
 /** An evaluation of the current revision or `rev`, as `ArtifactEvaluation`, with what it found. */
@@ -744,8 +746,19 @@ export async function artifactEvaluate(c: ArtifactCall): Promise<unknown> {
       }
     }
   }
-  const e = await evaluation(c, s, found, found.artifact, c.params["params"], restores, pre);
-  if (e.health !== undefined) await saveHealth(c, s, found.artifact, e.health);
+  let e = await evaluation(c, s, found, found.artifact, c.params["params"], restores, pre);
+  // Its slot gone meanwhile: answered as a call made a moment later is (see `check`).
+  if (e.health !== undefined && (await saveHealth(c, s, found.artifact, e.health))) {
+    if (c.principal === "connection") throw notFound("artifact");
+    e = await evaluation(
+      c,
+      s,
+      { ...found, slot: undefined },
+      found.artifact,
+      c.params["params"],
+      restores,
+    );
+  }
   if (ifNoneMatch !== undefined && e.result.etag === ifNoneMatch)
     return { not_modified: true, etag: e.result.etag };
   return e.result;
@@ -761,8 +774,21 @@ async function check(
   const { spec } = specOf(found.artifact.spec);
   const r = await evaluateAs(c, s, found, found.artifact.rev, spec, undefined);
   const h = healthOf(spec, r.evaluated);
-  if (h.complete) await saveHealth(c, s, found.artifact, h.health);
+  const gone = h.complete && (await saveHealth(c, s, found.artifact, h.health));
+  // Its slot gone meanwhile (frozen or removed, seen in the transaction that wrote the health): the
+  // answer is that transaction's, as a call made a moment later would get it, not what queries on
+  // a slot gone concluded.
+  if (h.complete && gone) return slotGoneHealth(c);
   return { health: h.health, ...(h.problems.length > 0 ? { problems: h.problems } : {}) };
+}
+
+/**
+ * The health of an Artifact whose slot went during the call (04-lifecycle §2, §3): a connection no
+ * longer sees it; the user session is told `source_removed`.
+ */
+function slotGoneHealth(c: ArtifactCall): { health: StoredHealth } {
+  if (c.principal === "connection") throw notFound("artifact");
+  return { health: "source_removed" };
 }
 
 export async function artifactHealth(c: ArtifactCall): Promise<unknown> {
@@ -915,17 +941,15 @@ export async function artifactGet(c: ArtifactCall): Promise<unknown> {
   };
   const given = paramsGiven(c, shown.spec);
   if (c.params["evaluate"] === true) {
-    const e = await asQueryParams(c, () =>
-      evaluation(
-        c,
-        s,
-        found,
-        { rev: shown.rev, spec: shown.spec, baselines: shown.baselines },
-        given,
-        restores,
-      ),
-    );
-    if (e.health !== undefined) await saveHealth(c, s, found.artifact, e.health);
+    const revision = { rev: shown.rev, spec: shown.spec, baselines: shown.baselines };
+    let e = await asQueryParams(c, () => evaluation(c, s, found, revision, given, restores));
+    // Its slot gone meanwhile: answered as a call made a moment later is (see `check`).
+    if (e.health !== undefined && (await saveHealth(c, s, found.artifact, e.health))) {
+      if (c.principal === "connection") throw notFound("artifact");
+      e = await asQueryParams(c, () =>
+        evaluation(c, s, { ...found, slot: undefined }, revision, given, restores),
+      );
+    }
     out["evaluation"] = e.result;
   }
   if (c.params["check"] === true) {
