@@ -375,3 +375,19 @@ interface CatalogCaller {
 3. **PR 3（内核与服务层）**：`contract-core` / `contract` 类型、`apply` 维护 `table_activity`、0.6.0 存储格式升级步骤（含 `activity_last_seen` 与局部索引）、`kernel` 实现 `activity` 与 `catalog.caller`、`service` 实现权限裁剪与两级上限 `ActivityNotifier` 长轮询，及双后端对拍与固定用例。
 4. **PR 4（首批外化面：HTTP + CLI）**：`server`（HTTP 端点）、`client`、`cli`（`saveslot activity list` 含 `--follow`、`saveslot activity tables`、`saveslot connection list` 展示 `last_activity_at`）。
 5. **PR 5（后续 MCP `activity_list`）**：通过 `10-evals` §14.5 主动评测验证净收益后，按实测 token 数更新 `05-surfaces` §9 预算、开放 MCP `activity_list` 工具并将 `saveslot activity list` 从无 MCP 对应清单移出。
+
+---
+
+## 修订
+
+**落进规格时改了的地方**（#1117，2026-12-18）。规格稿审了三轮，下面这些与上文不同，以规格为准：
+
+- **末端**：用户会话的末端是日志最后一个事件的 `seq`（与 `log.end` 相同）。所有连接实例都用可见末端，不论范围；上文让全范围凭证看全租户末端，会让只读连接实例从末端的移动推出主体管理、租户事件与整个 slot 删除的时刻，正是 06 §8.3 不给连接实例 `log.end` 的理由。`after` 收末端以内的任何 `seq`，给操作号比它大的条目。
+- **不漏的信号**：整个 slot 的删除，确认与撤回都给这个 slot 的读者（用户会话与范围覆盖它的连接实例），执行只给用户会话；执行之后，这个 slot 的删除条目只给用户会话；撤回为这个 slot 的表写 `table_activity`。连接实例看得到自己最近一次范围变化。见到这几条，调用方用不带位置的 `tables` 重建基线。上文的「撤回后恢复可见」与「范围放宽靠 `catalog` 发现」不够：跟读的调用方收不到信号。
+- **`table_activity`**：整个 slot 的墓碑时才删行，确认时不删；解决事项的表取自事项的 `item.created`；切换按两版 `compiled` 的 JCS 比较定表；外部只读表没有行。条目的 `tables` 与它写的行一致（写入取自 `write.base`、`write.derived`）。
+- **扫描**：一次读至多扫 1,000 个看得见的头事件，按可见 slot 的 `(slot, seq)`、无 slot 的头事件、`principals` 里记的最近一次范围变化、冻结或已删除 slot 的删除头事件几路合并；`next_position` 是扫到的最后一个。三条只收头事件的局部索引：有 slot 的按 `(slot, seq)`、没有 slot 的按 `seq`、删除的按 `(slot, seq)`，都只从日志建；`principals` 加一列（存储格式 8）。
+- **长轮询**：上限改为每个连接实例 2、用户的各会话合计 4、租户 8，连接实例合计至多 4；环境变量是 `SAVESLOT_ACTIVITY_WAITERS_PER_CONNECTION`、`SAVESLOT_ACTIVITY_WAITERS_PER_USER`、`SAVESLOT_ACTIVITY_WAITERS_MAX`。只在追加了日志的提交上唤醒可能相符的等待者；唤醒后的读按新请求鉴权。跨进程不做通知，复查间隔是设置项 `SAVESLOT_ACTIVITY_RECHECK_SECONDS`（缺省 2，0 关掉）。
+- **指定冻结的 slot**：`slot` 参数可以指被整个 slot 的删除冻结、且在调用方范围内的 slot，这时只给那项删除的条目；移除了或已删除的 slot 报 `not_found`，这就是 slot 没了的信号。是不是整个 slot 的删除，看那项删除的确认事件的 `target.kind`，规则只依赖日志。
+- **设置项的非法值**：三个上限的非法组合、`SAVESLOT_ACTIVITY_RECHECK_SECONDS` 的非法值，服务器启动时拒绝。
+- **其他**：`exclude_actor` 收 `"self"`，不认得的 ID 不报错；`activity` 不算读到 `sv`；`activity_last_seen` 走读取记录那种专门的写事务。
+- **外化面**：MCP 工具与 SSE 都不在 0.6.0。
