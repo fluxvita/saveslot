@@ -869,26 +869,7 @@ async function replayedReceipt(
   const head = (await readMetaBlocks(tx, [was.seq])).get(was.seq);
   const ids = (head?.get("superseded_items") ?? []) as string[];
   const executed = was.state === "executed";
-  // While the slot is there its items have their rows; once it is carried out the tombstone took
-  // them with it, and each one's type is read from the `target` of its `item.created`, metadata the
-  // tombstone keeps (09 §5.8).
-  const types = executed
-    ? await closedItemTypesInLog(tx, b.slot, was.seq)
-    : (
-        await tx.query<{ id: string; type: string }>(
-          "SELECT id, type FROM pending_items WHERE id = ANY($1)",
-          [ids] as never,
-        )
-      ).rows;
-  const typeOf = new Map(types.map((x) => [x.id, x.type]));
-  const items = ids.map((item) => {
-    const type = typeOf.get(item);
-    if (type === undefined)
-      throw new WriteError("internal", "an item the deletion closed is not there", {
-        reason: "inconsistent",
-      });
-    return { item, type };
-  });
+  const items = await itemTypes(tx, b.slot, ids, "an item the deletion closed");
   const states = await deletionStatesOf(tx, statesInput);
   const s = executed ? undefined : await slotNow(tx, b.slot);
   if (!executed && s === undefined) {
@@ -930,26 +911,37 @@ async function replayedReceipt(
 }
 
 /**
- * The type of each item created in the slot before `before` (its deletion's confirmation), from the
- * `target` of its `item.created`: a carried out slot's items have no rows any more.
+ * The items `items` of the slot with their types, in the order given, from the `target` of each
+ * one's `item.created` (09 §5.8): metadata, kept by the tombstone, so it reads the same while the
+ * slot is frozen, after a cancellation and once it is carried out (its items' rows gone with it).
+ * An item never created there is refused (`inconsistent`, `what` saying whose).
  */
-async function closedItemTypesInLog(
+export async function itemTypes(
   tx: ReadTx,
   slot: string,
-  before: Seq,
-): Promise<{ id: string; type: string }[]> {
-  const seqs = (
-    await tx.query<{ seq: unknown }>(
-      "SELECT seq FROM log_events WHERE slot = $1 AND type = 'item.created' AND seq < $2",
-      [slot, before],
-    )
-  ).rows.map((x) => Number(x.seq) as Seq);
-  if (seqs.length === 0) return [];
-  return [...(await readMetaBlocks(tx, seqs)).values()].flatMap((m) => {
-    const t = m.get("target") as { item?: unknown; type?: unknown } | undefined;
-    return typeof t?.item === "string" && typeof t.type === "string"
-      ? [{ id: t.item, type: t.type }]
-      : [];
+  items: readonly string[],
+  what: string,
+): Promise<{ item: string; type: string }[]> {
+  if (items.length === 0) return [];
+  const created = await tx.query<{ seq: unknown }>(
+    "SELECT seq FROM log_events WHERE type = 'item.created' AND slot = $1",
+    [slot],
+  );
+  const meta = await readMetaBlocks(
+    tx,
+    created.rows.map((x) => Number(x.seq) as Seq),
+  );
+  const typeOf = new Map(
+    [...meta.values()].map((m) => {
+      const t = m.get("target") as { item: string; type: string };
+      return [t.item, t.type];
+    }),
+  );
+  return items.map((item) => {
+    const type = typeOf.get(item);
+    if (type === undefined)
+      throw new WriteError("internal", `${what} was never created`, { reason: "inconsistent" });
+    return { item, type };
   });
 }
 
