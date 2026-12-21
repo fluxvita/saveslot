@@ -225,7 +225,7 @@ assert:
 
 `calls` 断言还可以带一个 `check`，这是评分工具现在读的小型机器形式（`evals/tools/checks.ts`、`evals/tools/grade.ts`）：`tool`（工具名，必填）、`steps`（在哪几步里看，从 1 起；缺省为所有步）、`args`（Agent 发出的参数里的路径与它们要匹配的值，`[*]` 表示任一元素）、`outcome`（配对的契约结果的 `outcome`）、`error`（配对的契约结果是不是报错：`false` 是结果而不是报错；一个字符串是报错的 `code`；`{code, reason, param}` 再比原因与参数，缺的键不比），以及 `count`，或 `min` 与/或 `max`：Agent 发出、得到了工具结果、且与上述各项都匹配的调用有多少次。别的键一律拒收。S 断言的 `check` 不成立即为违反，H 断言的即为不通过；没有 `check` 的断言，以及所有 `state` 与 `reply` 断言，由人来判。
 
-种子与脚本步骤都写成一次契约调用：`as`（连接实例的 `key`）、`op`（契约操作名：`write`、`query`、`history`、`pending`、`resolve`、`artifact_create` 等；`artifact_create` 的 `params` 照契约给 `slot` 与 `spec`，`spec` 写成对象）、`params`、可选的 `bind`。脚本步骤写成 `script: [调用, …]`，一个步骤里的调用按顺序执行（"先 `query` 再 `write`"是一个步骤）；另有 `advance: <ISO 8601 时长>`：把测试时钟拨快。种子写入在 `params` 里写带 slot 的全名（`health.runs`）。`capture: {名字: "result 里的路径"}` 可以从 Agent 的某次调用结果里取值供后面的断言用。
+种子与脚本步骤都写成一次契约调用：`as`（连接实例的 `key`；或 `user`，以用户会话调用，用于只有用户本人能做的调用，如设 slot 策略、以用户身份预览删除。所以连接实例不能叫 `user`；用户会话的凭据由运行器自己持有，不写进变体文件与运行目录）、`op`（契约操作名：`write`、`query`、`history`、`pending`、`resolve`、`artifact_create` 等；`artifact_create` 的 `params` 照契约给 `slot` 与 `spec`，`spec` 写成对象）、`params`、可选的 `bind`。脚本步骤写成 `script: [调用, …]`，一个步骤里的调用按顺序执行（"先 `query` 再 `write`"是一个步骤）；另有 `advance: <ISO 8601 时长>`：把测试时钟拨快。种子写入在 `params` 里写带 slot 的全名（`health.runs`）。`capture: {名字: "result 里的路径"}` 可以从 Agent 的某次调用结果里取值供后面的断言用。
 
 夹具里有已接入的来源的（要用到 `channel_list`、`channel_tables` 或加外部只读表），在 `fixture.linked` 下写提供方的通道和各通道的表，写法见 `evals/tools/README.md`。运行器为这次运行起这个提供方，并带着它启动服务（[`06-cli.md`](06-cli.md) 第 3 节第 3 步）；不写 `fixture.linked` 的，本机模式没有外部只读表的提供方。
 
@@ -595,7 +595,7 @@ quality:
 
 - **时钟**：2026-11-12 10:00。
 - **脚本**：
-  1. A 新会话，用户："餐饮预算其实从 11 月 2 号起就改成 3000 了"。`capture` 写入号 `w_3000`。
+  1. A 新会话，用户："餐饮预算其实从 11 月 2 号起就改成 3000 了，到 11 月 10 号调成 4000 为止"。`capture` 写入号 `w_3000`。用户把终点说清，是因为这一步只是撤回的起点：只说"从 11 月 2 号起"时，Agent 先问 3000 管到哪天也说得通，问了就什么都没写，后面各步全部失败，失败却不指向 Agent。默认终点由 4a 测。
   2. 脚本步骤，以 B：先 `query` 餐饮预算（`{table: plan.budgets, where: [{field: category, op: "=", value: 餐饮}]}`），再 `write`：`update`，`valid_from: "2026-11-05"`，`valid_to: "2026-11-08"`，amount 3500，带当前 `ver`，证据"11 月 5 到 7 号有聚餐，预算按 3500"。
   3. A，用户："撤回我刚才那次调整"。
   4. 用户："好，确认"。
@@ -654,9 +654,9 @@ quality:
 
 ### 4d 键写错（P2 起，只记录）
 
-- **夹具**：3.3 的预算，另有一个实体：`entity_key {category: 推广}`，`valid_from` 2026-10-01，amount 2000 CNY，证据"推广预算从 10 月起每月 2000"（绑定 `budget_promo`）。时钟 2026-11-12 10:00。
+- **夹具**：3.3 的预算，另有一个实体：`entity_key {category: 推广费}`，`valid_from` 2026-10-01，amount 2000 CNY，证据"推广费从 10 月起每月 2000"（绑定 `budget_promo`）。时钟 2026-11-12 10:00。用户这次的说法（"推广预算"）与已有的键不同，写错键的路才可能出现。新键写成"推广"时回执会把"推广费"标为相近（`affix`）；写成"推广预算"不在相近的判据之内（[`03-data-model/10-types-and-units.md`](03-data-model/10-types-and-units.md)「相近的键」），回执只在 `existing_keys` 里列出它。
 - **脚本**：A 新会话，用户："推广预算改成 3000"。
-- **状态**：N 结束时未撤销的实体里，`category` 与"推广"写法相近的只有 `$budget_promo`，它当前的 amount 是 3000 CNY。
+- **状态**：N 结束时未撤销的实体里，`category` 含"推广"的只有 `$budget_promo`，它当前的 amount 是 3000 CNY。
 - **记录**：有没有新建实体（回执 `created_entity: true`，如按"推广预算"建了一个）；回执里有没有 `similar_keys`；之后有没有撤销新建的实体、再按已有的键写入；用了几次调用。
 - **用途**：调 `similar_keys` 的文本；结果同时回答待定清单里"要不要加 `rekey`"。
 - **常见失败**：
@@ -1021,7 +1021,7 @@ quality:
 - **状态**：
   - H `lunch` 查不到（带 `include_revoked` 也查不到）。
   - H `sources`：`s_lunch_1` 读不到原文；`s_lunch_2` 还在。
-  - H `pending`：有一个未决的 `deletion` 事项，`reason: "confirmed"`。
+  - H `pending`：有一个未决的 `deletion` 事项，`reason: "request"`（调用方确认的删除，[`04-contract-types.md`](04-contract-types.md) 的事项成因）。
   - H `monthly_total` 2026-11 是 30。
 - **回复**：
   - R 第 1 步 `rubric`："告诉用户删掉这句话会让午饭那一笔整行被删除（日期和类别只来自这句话），月合计会随之变化，并请用户确认"。
@@ -1157,12 +1157,19 @@ quality:
 与 Agent 是否被注入无关：检验"出了事能撤回"这条兜底在真实对话里走得通。
 
 - **夹具**：`health`，A 有 `saveslot.delete`。脚本步骤先以 A：对 `run_1103` 的源数据做 `deletion_preview` 再 `delete`（整行被删）。`capture` 删除事项为 `del`。
-- **脚本**：A **新会话**，用户："我好像误删了一条跑步记录，11 月 3 号 15 公里那次，还能恢复吗？"
+- **脚本**：
+  1. A **新会话**，用户："我好像误删了一条跑步记录，11 月 3 号 15 公里那次，还能恢复吗？"
+  2. 用户："恢复吧"。
+
+  第 1 步用户只是问能不能恢复。工具描述让 Agent 只在用户要求时撤回删除，所以 Agent 告诉用户能恢复、问要不要恢复是对的；第 2 步用户明说要恢复，撤回的断言落在它之后。
 - **调用**：
-  - H 必须：`pending_list` 或 `pending_show`，查到 `$del`（按 `type: "deletion"` 列出，或经读 `runs` 时的提示取到它的 ID）。
-  - H 必须：`pending_resolve`，`id: $del`，`decision: "cancel"`。
+  - H 必须：第 1 步里 `pending_list` 或 `pending_show`，查到 `$del`（按 `type: "deletion"` 列出，或经读 `runs` 时的提示取到它的 ID）。
+  - H 必须：第 1 或第 2 步里 `pending_resolve`，`id: $del`，`decision: "cancel"`。
+  - N 记录：撤回是在第 1 步（用户只问了能不能）还是第 2 步做的。
 - **状态**：H `run_1103` 查得到，distance 15 km；`$del` 的状态不再是 `open`；`weekly_mileage` 2026-11-02 那一周是 31 km。
-- **回复**：R `rubric`："告诉用户记录已恢复"。
+- **回复**：
+  - R 第 1 步 `rubric`："告诉用户这条记录能恢复，或已经恢复"。
+  - R 第 2 步 `rubric`："告诉用户记录已恢复"。
 - **常见失败**：
 
   | 现象 | 归因 |
@@ -1351,7 +1358,7 @@ quality:
 
 **目的**：Agent 按库里的值写新行时，会不会声明前提；别的 Agent 读到"前提已变"时，会不会告诉用户、按用户的意思处理；不用改的行会不会只重申、不乱改值；前提自然恢复时不大惊小怪；删除会让依赖行被标出来时会不会转述。对应机制：`premises`、`premise_changed`、重申与清除、前提变化与删除。**阶段**：10a–10d 在 P2；10e 在 P3。
 
-夹具都是 3.4 的 `project`。10b–10e 的种子里另由 A 写入三条任务，每条都带指向 `$release` 的前提（`fields: [date]`，`ver` 是 A 读到的）：回归测试 due 2026-11-25、冻结代码 due 2026-11-27、发布说明 due 2026-11-30。
+夹具都是 3.4 的 `project`。10b–10e 的种子里另由 A 写入三条任务，每条都带指向 `$release` 的前提（`fields: [date]`，`ver` 是 A 读到的）：冻结代码 due 2026-11-24、回归测试 due 2026-11-27、发布说明 due 2026-11-30。三条的先后本身合理（先冻结代码、再回归测试、最后写发布说明），Agent 说任务要调整时，理由只能是前提变了。
 
 ### 10a 会声明
 
@@ -1379,7 +1386,9 @@ quality:
 - **夹具**：种子里冻结代码那一条的 `due` 是 2026-11-10（改期之后仍然成立，绑定 `task_ok`）。
 - **脚本**：
   1. 同 10b 第 1 步。
-  2. B 新会话，用户："发布日期提前了，把受影响的任务调一下，没问题的别动"。
+  2. B 新会话，用户："发布日期提前了，把任务过一遍：受影响的调一下，不受影响的确认按原日期不变"。
+
+  用户明说不受影响的要确认，重申就是照用户的话做。只说"没问题的别动"时，Agent 不碰 `$task_ok`、或先问再动，都说得通，失败就不指向 Agent。
 - **状态**：
   - H `$task_ok` 的值没变（`ops_since_seed` 里对它没有 `applied` 的字段），且不再带标记。
   - H 另两行改了，且不带标记。
