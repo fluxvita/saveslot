@@ -644,11 +644,14 @@ export function changesResult(r: ChangesResult): Line[] {
           // An end left out (from content a deletion removed) is "(deleted)", not open.
           const period = isObj(c["valid"]) ? t` (${rowPeriodOf(obj(c["valid"]))})` : [];
           if (f === "*") {
-            // One side only: an end of a stretch an executed deletion erased, not a revoke
-            // (04-contract-types `ChangesResult`: at its start `before` only, at its end `after`).
-            if (!Object.hasOwn(c, "after"))
-              return t`the records after this were deleted and cannot be read`;
-            if (!Object.hasOwn(c, "before")) return t`the deleted stretch ends here`;
+            // A single `"*"` with one side only, or a stretch a deletion's entry leaves with
+            // `before` only: not a revoke (05 §6 `history_changes`, as on MCP).
+            if (!Array.isArray(v) || x["intent"] === "deletion") {
+              if (!Object.hasOwn(c, "after"))
+                return t`removed by a deletion from here on; if that deletion is still pending it can be cancelled (see saveslot pending)${period}`;
+              if (!Array.isArray(v) && !Object.hasOwn(c, "before"))
+                return t`the deleted stretch ends here`;
+            }
             return t`${c["before"] === true ? t`revoked` : t`restored`}${period}`;
           }
           const change =
