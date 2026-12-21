@@ -387,3 +387,53 @@ describe("a whole slot's deletion that exists, asked about by a connection", () 
     T,
   );
 });
+
+// `delete` with `immediate` (04-contract «delete»; 03-deletion «Deleting a whole slot», "Immediately"):
+// the switch on, the service hands it to the kernel's confirmation as it is (#168 step 5; the kernel
+// refuses it in this version, naming it); a value other than `true` refused by the service.
+describe("delete with immediate, the switch on: handed to the kernel", () => {
+  let was2 = false;
+  beforeAll(() => {
+    was2 = slotDeletionEntriesForTests(true);
+  });
+  afterAll(() => {
+    slotDeletionEntriesForTests(was2);
+  });
+
+  it(
+    "immediate: true reaches the kernel's confirmation; another value is malformed",
+    async () => {
+      const table = {
+        name: "items",
+        kind: "base",
+        description: "one row per item",
+        time: { type: "none" },
+        fields: [{ name: "what", type: "text", required: true, description: "what it is" }],
+      };
+      await call(user, "schema_draft", {
+        document: { slot: "Shelf", base_version: null, timezone: "UTC", tables: [table] },
+      });
+      const shelf = await t.store.read(
+        async (tx) =>
+          (await tx.query<{ id: string }>("SELECT id FROM slots WHERE name = 'Shelf'")).rows[0]
+            ?.id as string,
+      );
+      const open = { open: true };
+      const preview = await call(user, "deletion_preview", { kind: "slot", slot_id: shelf }, open);
+      expect(
+        await call(user, "delete", { confirm: preview["confirm"], immediate: "yes" }, open),
+      ).toMatchObject({ refused: "invalid_argument", reason: "malformed", param: "immediate" });
+      expect(
+        await call(user, "delete", { confirm: preview["confirm"], immediate: true }, open),
+      ).toMatchObject({ refused: "not_in_this_version", reason: "parameter", param: "immediate" });
+      // Without the switch: refused before the kernel, as in this version.
+      expect(
+        await call(user, "delete", { confirm: preview["confirm"], immediate: true }),
+      ).toMatchObject({
+        refused: "not_in_this_version",
+        param: "immediate",
+      });
+    },
+    T,
+  );
+});

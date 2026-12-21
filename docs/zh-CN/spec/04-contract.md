@@ -38,7 +38,7 @@
 | `extract_claim` / `extract_submit` | 写 | `saveslot.read` + `saveslot.write` | 领取、提交抽取工作项 | 后续 |
 | `artifact.catalog` / `list` / `get` / `evaluate` / `health` | 读 | `saveslot.read` | Artifact：区块目录、列出、读取（可附带求值）、求值、健康检查（第 18 节） | 后续 |
 | `artifact.create` / `update` / `restore` / `delete` | 写 | `saveslot.artifact` | Artifact：新建、修改、恢复修订、删除（第 18 节） | 后续 |
-| 管理类（第 17 节） | 读 / 写 | 用户会话¹ | 连接实例、移除空 slot、slot 策略（读与改 `auto_apply`、`undo_revoke_others`）、读取审计、日志校验、对拍、导出、导入到空租户 | 做 |
+| 管理类（第 17 节） | 读 / 写 | 用户会话¹ | 连接实例、移除空 slot、slot 策略（读与改 `auto_apply`、`undo_revoke_others`）、读取审计、逾期的删除、日志校验、对拍、导出、导入到空租户 | 做 |
 
 ¹ `policy.get` 例外：任何有 `saveslot.read` 的凭证都可以调用；`channels.*` 也例外：有 `saveslot.read`、范围为全部 slot 的凭证可以调用。
 
@@ -971,7 +971,7 @@
 
 ## 17. 管理类操作
 
-契约的一部分，除 `policy.get` 与 `channels.*` 外只给用户会话（连接实例调用报 `insufficient_scope`，`required_scope: "user_session"`）；除 `channels.*` 外不进 MCP（surfaces）。参数与结果见 types 第 8 节。
+契约的一部分，除 `policy.get` 与 `channels.*` 外只给用户会话（连接实例调用报 `insufficient_scope`，`required_scope: "user_session"`）；除 `channels.*` 外不进 MCP（surfaces）。参数与结果见 types 第 8 节。操作名的前缀说明它针对什么：`slots.` 针对 slot（移除它、整个删除它），`deletions.` 同等针对各种删除（隐私删除与整个 slot 的删除），`log.` 针对日志。
 
 | 操作 | 做什么 |
 |---|---|
@@ -981,6 +981,7 @@
 | `slots.cancel_deletion` | 撤回一次宽限期内的整个 slot 的删除（data-model「整个 slot 的删除」）。**按删除 ID**（`delete` 回执的 `deletion.id`，或 `name_pending_deletion` 附的 `deletion`），不按 slot：同一个 slot 撤回之后可能又被确认删除一次，按 slot 的撤回重发会撤掉后来那一次。一切回到确认之前：同一个 `slot_id`、同样的表与数据，确认时关闭的事项恢复为未决；记一条 `deletion.cancelled`。不核对任何版本，只要仍在宽限期；宽限期已过报 `item_closed`（`expired`，附到期时刻）。删除 ID 不是一次整个 slot 的删除报 `not_found`（`deletion`）；是一次逐条删除时，另带附带字段 `use: "resolve_cancel"`，指向 `resolve` 的 `cancel`，免得用户以为 ID 写错了，此外不透露这次删除的任何东西（这一条只到得了用户会话：连接实例在查 ID 之前就已被拒）。**先查会话、再查删除 ID**：连接实例调用，不论 ID 是什么都报 `insufficient_scope`（`required_scope: "user_session"`），不会因 ID 存在与否得到不同的应答。幂等照 `slots.remove`：不收 `Idempotency-Key`；已撤回的再撤回一次，返回第一次的结果，其中 slot 的名字是它现在的名字（之后改过名的，给新名字），不记事件，不带 `replayed`；这个 slot 之后已被执行（又一次确认并执行）时，结果不带 slot 的名字 |
 | `slots.deletion_status` | 按删除 ID 查询一次整个 slot 的删除（data-model「整个 slot 的删除」）：`kind: "slot"`、状态（`pending` 宽限期中、`cancelled` 已撤回、`executed` 已执行）、确认、到期、撤回或执行的时刻，已到期而还没执行时带 `overdue: true`，以及每处的状态与时间（`states`）。执行之后、撤回之后照样查得到；执行之后不给 slot 的名字（已随删除清空），只给 `slot_id`。连接实例调用时，不论 ID 是什么，都得到与 ID 不存在时相同的 `not_found`（`item`）：不透露有没有这次删除；HTTP 上先按 ID 查出种类，再按种类核对凭证（surfaces 第 14 节）。用户会话给的删除 ID 不是一次整个 slot 的删除时报 `not_found`（`deletion`）。HTTP 上与逐条删除的状态共用一个入口（surfaces 第 14 节 `GET /v1/deletions/{id}`），按删除的种类分派。只读 |
 | `slots.list_deletions` | 列出这个租户的整个 slot 的删除（data-model「整个 slot 的删除」的「查询」）：每项是删除 ID、`slot_id`、状态、确认、到期、撤回或执行的时刻、是否逾期，名字只在这个 slot 还在时给（执行之后不给）。可按状态过滤（`state`），按确认的先后倒序，翻页同别的列表。先查会话：连接实例报 `insufficient_scope`。用户没拿到回执的删除（另一台设备或控制台确认的、恢复流程重新生成的、导入带过来的）由这里看到。只读 |
+| `deletions.overdue` | 逾期未物理删除的删除（architecture §7「按时物理删除」）：过了到期时间仍待执行的，两种都算（过了宽限期的隐私删除，过了 `expires_at` 的整个 slot 的删除），到期早的在前；每项给种类、删除 ID 与到期时间，不给 slot 名。不带参数；只读，不记读取记录（data-model「哪些读取不记」）。只给用户会话（连接实例报 `insufficient_scope`）；不进 MCP。`saveslot status`、`saveslot doctor` 用它；不放在 `/health`，那里谁都能读 |
 | `channels.list` / `channels.tables` | 外部只读表的通道：账户下的通道（名字、连上没有、最近一次同步与是否失败、没连上时去哪里连、能给的表），一个通道能给的表：一次调用给出这个通道的每一张表（定义、结构版本、加成外部只读表要用的 `target` 与现成的 `link`，以及本租户里已经指向它的外部只读表：所在 slot、表名、登记时的结构版本，提供方的结构比登记时新的标 `newer`）。一份 `schema_draft` 给每张表写一项 `{name, kind: "linked", description, link}`（各为一条 `add_table`），就把整个通道放进一个 slot。都问提供方，只管理、不读数据。任何有 `saveslot.read`、范围为全部 slot 的凭证可调用，限定了范围的报 `insufficient_scope`（`required_scope: "all_slots"`，先于问提供方），与加外部只读表同一条；进 MCP（surfaces 的 `channel_list`、`channel_tables`）。没有配置提供方报 `unavailable`（`linked_not_configured`），提供方取不到或太旧报 `linked_unreachable` / `linked_unsupported`；通道不存在报 `not_found`（`channel`）。通道的名字、去哪里连、表与字段的说明、字段的别名都是提供方给的外来文字 |
 | `policy.get` | slot 策略：策略版本（`policy_version`）、冲突期间的生效值规则（`effective_value_rule`）、来源级别的秩表（第一版只记不用）、哪些 schema 改动自动生效、撤回与撤销别的主体写下的值要不要用户会话放行（`undo_revoke_others`）、哪些处理只接受用户会话（`user_session_only`，不为空时给）。任何有 `saveslot.read` 的凭证可调用；slot 须在它的可见范围内，否则 `not_found`（`slot`） |
 | `policy.set` | 修改 slot 策略的 `auto_apply`、`undo_revoke_others` 与 `user_session_only`。每个键都可选，至少给一个，一个都没给报 `invalid_argument`（`missing`）；没给的键照当前策略原样不变。`auto_apply` 是八个类别（types 8.2）的任意子集，空集也可以，给的是改后的完整集合；`undo_revoke_others` 是 `apply` 或 `user_confirms`（第 6 节），别的取值报 `invalid_argument`（`param: "undo_revoke_others"`）；`user_session_only` 是 `[]` 或 `[{"type": "schema_change", "decision": "confirm"}]`（第 6 节）；别的「事项类型＋它收的处理方式」（`reject`、`keep_effective`、`keep` 除外）报 `not_in_this_version`，其余取值（不是数组、条目不是恰好 `type` 与 `decision`、是那三种之一、同一项出现两次）报 `invalid_argument`，都带 `param: "user_session_only"`。`effective_value_rule`、`rank`、`high_impact` 这一版不能改，请求里出现报 `not_in_this_version`（`param` 指到那个键）。`slot` 是 slot 的名字，与 `policy.get` 一样只按名字解析（名字可以长成 slot ID 的样子，同一个字符串不猜是名字还是 ID），找不到或不在范围报 `not_found`（`slot`）；未知或重复的类别报 `invalid_argument`（`param: "auto_apply"`）。改后的整份策略与当前相同时不记事件，返回当前策略（`policy_version` 不变）；否则记一条 `slot.policy_set`（事件格式 §5.4：`user_session_only` 不为空时 `v` = 4，否则 `undo_revoke_others` 为 `user_confirms` 时 `v` = 3，否则 `v` = 2），策略版本加 1，返回改后的策略。**不追溯**：已经开着的 `schema_change` 事项照旧待确认、记下的策略版本不变，改策略不取代、不确认任何草稿，也不撤回已经生效的改动；只有之后提交的草稿按新策略判。`undo_revoke_others` 同样不追溯写入：一次撤回、撤销按它自己的策略版本判，打开期间写下、被这个键拦下来等用户的（判定成立过的），改回 `apply` 之后照旧等用户会话；打开期间写下、判定从没成立过的，不是被它拦下的，改回之后谁都能照常确认。例外是确认与处理本身：它们是新的操作，按自己的策略版本判，所以打开之后，打开之前就开着的撤回、撤销事项的确认与那几种处理同样受管，改回之后不再受管（第 6 节）。`user_session_only` 同样管设它时已经开着的拿掉或改掉东西的 `schema_change` 事项的确认，改回 `[]` 之后不再管。不收 `Idempotency-Key`：给出的每个键都是那个键改后的完整新值，重发同一个请求天然是同一个结果。不做版本前提 |
@@ -991,7 +992,7 @@
 | `export` | 导出全部日志事件，NDJSON：第一行是清单，之后每行一条事件，形状以 [`09-event-format.md`](09-event-format.md) 第 8 节为准，可在任何后端经 `apply` 重放。宽限期内待删除的内容默认换成占位，`include_pending_deletion: true` 才包含；`after_seq` 从某个位置之后续传（清单里记为 `after`）。读取记录不在导出里；Artifact 也不在：它存在应用层存储里，不在日志里（第 18 节） |
 | `import` | 导入到空租户：把一份导出装进一个空租户（日志里只有创世事件，锚点里没有删除登记、恢复记录与进行中的恢复或导入）。逐事件原样追加并交给 `apply` 重放，追加一条 `tenant.imported`，恢复次数加 1；导入前登记的、仍有效的主体一律停用（已吊销的保持吊销，第 12 节），凭证由用户在目标处重新签发。整体要么完成、要么目标租户保持为空；期间这个租户的其他请求报 `unavailable`（`importing`）。导出里待删除内容的占位在导入时立即补墓碑，那些删除在目标处不可撤回。读取记录、控制面的内容（凭证、授权、签名密钥、源头的删除登记）、外部文件、Artifact 带不过来，结果如实列出（`not_imported`）；要把 Artifact 带过去，在原处用 `saveslot artifact get --json` 取出 Spec，到目标处用 `saveslot artifact create` 新建。错误：`invalid_argument`（`tenant_not_empty`）、`import_rejected`、`rate_limited`（`busy`）、`too_large`（`import_line`：文件的一行超过上限，09 §8）。合并导入、迁移流程不在第一版 |
 
-有记录的 slot 整个删除用 `deletion_preview` → `delete`（`kind: "slot"`，第 10 节），撤回用 `slots.cancel_deletion`，列出与查状态用 `slots.list_deletions`、`slots.deletion_status`；空的 slot 用 `slots.remove` 移除。
+有记录的 slot 整个删除用 `deletion_preview` → `delete`（`kind: "slot"`，第 10 节），撤回用 `slots.cancel_deletion`，列出与查状态用 `slots.list_deletions`、`slots.deletion_status`；空的 slot 用 `slots.remove` 移除。逾期未物理删除的删除（两种都算）用 `deletions.overdue` 读。
 
 ## 18. Artifact
 

@@ -521,7 +521,7 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 | `saveslot setup` | 一条命令完成上手：编排初始化、启动、建 slot、接入宿主（3.3） | `--template`（可重复）、`--timezone`、`--host`（可重复）、`--scope`、`--yes`、`--profile`（服务器模式）、`--device`（服务器模式下登录用设备码） | 每一步"已有 / 本次完成 / 失败"；每个宿主的连接实例与是否已接入；末尾提示 `saveslot snippet` | P1（`--profile` P5） |
 | `saveslot init` | 建目录、写租户创世、生成用户会话令牌 | `--data-dir`、`--rotate-session` | 各目录与权限；同步盘警告 | P1 |
 | `saveslot start` / `saveslot stop` | 启动 / 停止 saveslot 服务 | `--foreground`、`--restored`（数据目录刚从备份恢复：先走恢复流程；P3，这一版尚未提供：`start` 不收它，见 [`07-scope-v1.md`](07-scope-v1.md) 第 7 节）、`--eval-clock`（测试时钟，只用于评测，第 3 节第 3 步）、`--eval-linked-provider` 与 `--eval-linked-key-file`（外部只读表的提供方，只用于评测，与 `--eval-clock` 一起；第 3 节第 3 步）、`--no-upgrade-backup`（这次启动要升级存储格式时不先备份，第 3 节第 3 步） | pid、监听地址；走了恢复流程时写明补删了几项，并列出回来的 Artifact（ID、标题、回到的修订号：本机模式下运维方就是用户本人；备份之后删掉的已按 Artifact 删除登记再删一次，只给个数、不列出，12-artifacts/04-lifecycle §2）；`stop` 时有宽限期内的删除就提醒"到期时若 saveslot 没在运行，物理删除在下次启动时执行" | P1（`--restored` P3） |
-| `saveslot status` | 进程状态 + 概况 | — | 版本、数据目录、监听、单写者锁（经 `/health` 的 `writer_lock`）、省内存设置是开是关（经 `/health` 的 `low_memory`，按服务进程自己的启动参数，不是 `config.toml`）、启动时补跑了哪些到期任务；待处理事项数（经 `pending`）；逾期未物理删除的删除；残留清理未完成时一行（经 `/health` 的 `residue`：自哪条墓碑起、原因、时刻、下次什么时候试；等待超时时挡着它的持有者，锁等待超时时是哪一步，做不了原地清理时缺的各项）；提醒：系统时钟比日志末端的记录时刻早 5 分钟以上（日志末端经 `log.end`，与待处理数一样带用户会话；取不到时这一条不出，也不报错）、行数超过舒适线或实测线的表；服务没在运行而上一次启动失败了时，加一行写出失败的原因码与时刻（`run/last-failure.json`，服务就绪后删掉；只有原因码与时刻，存储格式升级失败时另有失败的那一步）；服务在升级存储格式或升级失败时，加一行写出从哪个格式到哪个格式、正在做或失败在哪一步；以测试时钟运行时，第一行写明测试时钟的当前时刻，时钟落后的提醒也按它算 | P1（删除相关 P3；规模提醒随 P2 的目录概况） |
+| `saveslot status` | 进程状态 + 概况 | — | 版本、数据目录、监听、单写者锁（经 `/health` 的 `writer_lock`）、省内存设置是开是关（经 `/health` 的 `low_memory`，按服务进程自己的启动参数，不是 `config.toml`）、启动时补跑了哪些到期任务；待处理事项数（经 `pending`）；逾期未物理删除的删除（用户会话经 `GET /v1/deletions/overdue` 读：每项写种类、删除 ID、到期时间、逾期多久，不写 slot 名；不经 `/health`，那里谁都能读；`saveslot doctor` 每项给一条提醒；服务器模式下见服务日志的 `deletion_overdue`）；残留清理未完成时一行（经 `/health` 的 `residue`：自哪条墓碑起、原因、时刻、下次什么时候试；等待超时时挡着它的持有者，锁等待超时时是哪一步，做不了原地清理时缺的各项）；提醒：系统时钟比日志末端的记录时刻早 5 分钟以上（日志末端经 `log.end`，与待处理数一样带用户会话；取不到时这一条不出，也不报错）、行数超过舒适线或实测线的表；服务没在运行而上一次启动失败了时，加一行写出失败的原因码与时刻（`run/last-failure.json`，服务就绪后删掉；只有原因码与时刻，存储格式升级失败时另有失败的那一步）；服务在升级存储格式或升级失败时，加一行写出从哪个格式到哪个格式、正在做或失败在哪一步；以测试时钟运行时，第一行写明测试时钟的当前时刻，时钟落后的提醒也按它算 | P1（删除相关 P3；规模提醒随 P2 的目录概况） |
 | `saveslot mcp` | 给 MCP 宿主的 stdio 桥 | 令牌取环境变量 `SAVESLOT_TOKEN`；`--record <文件>`（调用记录，只用于评测，[`05-surfaces.md`](05-surfaces.md) §11） | 不给人看；固定连本地；saveslot 服务未运行时先拉起（细节见 [`05-surfaces.md`](05-surfaces.md) §11「本机的 stdio 桥」） | P1 |
 | `saveslot service install` / `uninstall` | 开机自启 | — | 写入的系统服务位置。作业里记的 Node 写成升级后仍在的路径：包管理器把每个版本放在带版本号的目录里（如 Homebrew 的 `Cellar/node/<版本>/bin/node`，升级后就没了），而固定的几处（`/opt/homebrew/bin`、`/usr/local/bin`、`/home/linuxbrew/.linuxbrew/bin`、`/usr/bin`、`/bin`；不读 PATH，那里可能有只在当前 shell 存活的链接目录）的 `node` 实际指向的正是这个 Node 时，写那个链接；找不到就写当前进程的路径。作业的命令行按安装时的 `service.low_memory` 带不带 Node 的 `--liftoff-only`。`saveslot doctor` 检查作业记的 Node 与 saveslot 入口还在不在、Node 版本够不够，不满足时给出重新 install 的命令；作业里的省内存设置与 `config.toml` 不同时提醒重新 install | P6 |
 | `saveslot doctor` | 逐项自检（第 3 节第 7 步） | — | 每项通过 / 不通过 / 提醒 / 跳过，不通过的附修法；提醒（时钟落后、数据规模、宿主条目看不出这个 saveslot 的路径或查看命令没结束、宿主还没有经连接实例读过、正在运行的服务或开机自启作业的省内存设置与 `config.toml` 不同、slot 名是 `slot_id` 的形状、数据目录里多出来的文件、0.5.0 之前执行的删除在事项条目里留下的块数（经 `/health` 的 `left_in_entries`，服务在后台算，算完之前这一项跳过；逐块的位置看 `saveslot verify`））与跳过（这次没法查的项，写明为什么）不算不通过；另外说明应用层存储用的是哪一道隔离，本机模式是第一道（02-architecture §8「应用层存储」） | P6 |
@@ -817,7 +817,7 @@ $ saveslot deletion apply dc_…
 - 预览有 `affected_artifacts` 时，确认屏另列引用这个 slot 的 Artifact（ID 与标题），写明它们的 Spec 不会被删除、旧修订保留原文，要去掉全部修订只能 `saveslot artifact delete`；删除回执同样列出。
 - **确认要输入 `delete`，不接受单键 `y`**：删除是唯一在宽限期后不可逆的操作。
 - 确认时用的就是刚展示的那份预览的 `dc_`。`preview_outdated` 时契约给出新预览：交互式重新展示、重新提问；非交互式退出码 3，输出新的 `dc_`。`handle_expired`（超过 10 分钟）同理，提示重新预览。
-- **`saveslot deletion apply <dc_…>`**：先用这个 `dc_` 向契约重取预览（`deletion_preview` 的 `{confirm}`），照上面的样子展示，再要求输入 `delete`——拿到的 `dc_` 可能是别的调用方生成的，人要看到它删什么才确认。带 `--yes` 时不展示、不提问，这条路上的保证是"执行的就是生成这个 `dc_` 时算出的范围"。
+- **`saveslot deletion apply <dc_…>`**：先用这个 `dc_` 向契约重取预览（`deletion_preview` 的 `{confirm}`），照上面的样子展示，再要求输入 `delete`，整个 slot 的 `dc_` 则要求输入 slot 的名字（照下面「删除整个 slot」展示）——拿到的 `dc_` 可能是别的调用方生成的，人要看到它删什么才确认。`--now` 发 `immediate`（整个 slot 的删除不留宽限期）；隐私删除的 `dc_` 带 `--now` 时在提问之前就拒，是用法错误（退出码 2），种类由预览得知。带 `--yes` 时不展示、不提问（`--now` 照发，隐私删除由契约拒绝），这条路上的保证是"执行的就是生成这个 `dc_` 时算出的范围"。
 - **预览很长时**：第一屏先写总量，逐行结果分页展示；确认提示里重复总量（"将删除 3 条源数据、影响 1,024 行"）。没翻完也能确认，但人至少看到了规模。"将会生效的写入"、"将转为待确认的写入"或"删除之后会去掉别人的值的撤回、撤销与处理"不为空时，确认提示里同样重复它们的条数。
 - 撤回 `saveslot deletion cancel` 不核对事项版本（[`04-contract.md`](04-contract.md)「待处理事项」），换一个终端也能直接撤回；仍要一次 `y/N` 确认，因为撤回会让宽限期内基于删除后状态的写入重新计算。宽限期内受这项删除影响的行上不能处理事项、不能撤回写入：这类命令报错时写明是哪一项删除、何时到期，并给出两条路（等到期，或先撤回这项删除）。
 - **`saveslot deletion status <pi_…>`** 先照 `saveslot pending show` 输出这项删除（ID、状态、谁在何时确认、totals 与可撤回到何时，关闭后怎样结束），再给 `states` 里每个地方一行：地方、状态、自何时起，并按有无接上下一状态的预计时刻、「已逾期」、「下次启动时」（`deferred_to_next_start`）、「不由 saveslot 管理」（`managed: false`）、缺的权限（`missing`，与 `saveslot doctor` 用的名字一致）。`--json` 输出 `GET /v1/deletions/{id}` 返回的：逐条删除是契约的 `DeletionDetail`，整个 slot 的删除是 `SlotsDeletionStatusResult`（`kind: "slot"`）。它经 `GET /v1/deletions/{id}` 取，所以不是删除的 ID 对应的事项不记为读过。退出码：找到为 0；不是删除的 ID 或不可见（`not_found`）为 4；不是 `pi_…` 形式的 ID 为 2；6、7 与其它读取相同。
@@ -832,12 +832,13 @@ $ saveslot slot delete ledger
 删除后保留：每次操作的事件头与元数据（某时有过一个 slot、做过多少次什么类型的操作），看不出名字与内容
 不会删除：已经导出的文件；外部文件；连接实例的名称
 删除之前建议先导出：saveslot export -o <文件>
-确认后 7 天内可撤回，期间这个 slot 对所有 Agent 都不存在，名字仍被占用
+现在确认的话，可撤回到 2026-12-08T10:00:00+08:00，期间这个 slot 对所有 Agent 都不存在，名字仍被占用
 确认删除请输入 slot 的名字：ledger
-已删除，7 天内（至 12-08 10:00）可撤回：saveslot deletion cancel pi_8VQ3…
+已删除，可撤回到 2026-12-08T10:00:00+08:00：saveslot deletion cancel pi_8VQ3…
 ```
 
 - 预览的各段按 data-model「整个 slot 的删除」里"预览与回执要写明的内容"渲染；"将关闭的事项"与"不会被吊销的连接实例"没有时也写"（无）"。
+- 可撤回到何时照给出的写，不按时长推算：确认屏用预览的 `grace_until`，回执用回执的 `deletion.expires_at`（宽限期由部署设定）。
 - **确认要输入 slot 的名字**，不接受单键 `y`，也不接受 `delete`：删掉的是整个 slot，输入名字让人确认删的是哪一个。
 - `--now`：确认屏另写一句"不留宽限期，确认后立即执行，不能撤回"。回执写"已删除并执行完毕"，或"已确认，执行稍后由到期执行完成"（契约的 `execution`）。
 - 删除只能由用户会话确认：CLI 凭连接实例令牌运行（`SAVESLOT_TOKEN`）时契约报 `insufficient_scope`，照 6.3 展示。迁移进行中报 `migration_in_progress` 时写明等迁移做完或失败再删，退出码 5。
@@ -965,7 +966,7 @@ CLI 与 `saveslot mcp` 只用 home 下固定的套接字路径（`run/saveslot.s
 |---|---|---|
 | `connections.issue` / `update` / `revoke` | `connect`、`connection …` | 能签发凭证的 Agent 就能给自己任意 scope，scope 失去意义；能改范围的 Agent 就能把自己扩到全部 slot，范围同样失去意义；吊销与收窄范围是人收回权限的手段 |
 | `slots.remove` | `slot remove` | 移除一个 slot 决定这个租户里有哪些 slot、名额给谁；Agent 建错的空 slot 由用户收拾 |
-| 整个 slot 的删除（`delete` 的 `kind: "slot"`）、`slots.cancel_deletion`、`slots.deletion_status`、`slots.list_deletions` | `slot delete`、`deletion cancel`、`deletion list`、`deletion status`（整个 slot 的） | 逐条的隐私删除范围由引用的源数据限定，整个 slot 没有这个限定；它与 `slots.remove`、导入同一类。连接实例只能预览 |
+| 整个 slot 的删除（`delete` 的 `kind: "slot"`）、`slots.cancel_deletion`、`slots.deletion_status`、`slots.list_deletions`、`deletions.overdue` | `slot delete`、`deletion cancel`、`deletion list`、`deletion status`（整个 slot 的）、`status` 与 `doctor` 的逾期行 | 逐条的隐私删除范围由引用的源数据限定，整个 slot 没有这个限定；它与 `slots.remove`、导入同一类。连接实例只能预览 |
 | `policy.set` | `policy set` | 策略决定哪些改动不经确认就生效、哪些撤回与撤销要用户本人确认，相当于改确认规则 |
 | `reads.list` | `reads` | 审计的对象正是各个连接实例；被审计方不该能读全部审计 |
 | `log.verify`、对拍 | `verify` | 面向运维，读日志全量；对 Agent 没有用处 |

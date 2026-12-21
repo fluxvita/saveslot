@@ -165,6 +165,7 @@ export const httpDriver =
         path: `/v1/deletions/${String(rest["deletion"])}/cancellation`,
       },
       "slots.list_deletions": { method: "GET", path: "/v1/deletions" },
+      "deletions.overdue": { method: "GET", path: "/v1/deletions/overdue" },
       "reads.list": { method: "GET", path: "/v1/reads" },
       // The feed, or a slot's tables (05-surfaces section 14): the mode is the route's.
       activity: {

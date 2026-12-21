@@ -8,6 +8,7 @@ import type { HealthBody } from "@fluxvita/saveslot-server";
 import type { HandleKeyFileError, RestoreErrorCode } from "@fluxvita/saveslot-service";
 import { BUILTIN_LOCALE } from "@fluxvita/saveslot-store-postgres";
 import { type ConfigEntry, type ConfigProblem, KEYS } from "./config.ts";
+import type { OverdueDeletion } from "./probes.ts";
 import type { ServerConfigProblem } from "./server-config.ts";
 
 /**
@@ -53,6 +54,26 @@ const TABLES = {
 
 const NOT_ALONE =
   "another saveslot server runs on this control database, one is still stopping (it lets go of the server lock only once it has exited, after SAVESLOT_SHUTDOWN_DRAIN and its closing: wait for it to exit, then start), or another saveslot server start was starting at the same moment.";
+
+/** How long past `due` it is at `now`, coarsely: minutes, hours or days. */
+function overdueFor(due: string, now: string): string {
+  const ms = Math.max(0, Date.parse(now) - Date.parse(due));
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours} h`;
+  return `${Math.floor(hours / 24)} days`;
+}
+
+/**
+ * A deletion overdue for physical erasure, in one line (`saveslot status`, `saveslot doctor`;
+ * 02-architecture §7 «Physical erasure on time»): its kind, its ID, its due time and how long past
+ * it; no slot name.
+ */
+export function overdueLine(d: OverdueDeletion, now: string): string {
+  const kind = d.kind === "slot" ? "whole-slot deletion" : "deletion";
+  return `${kind} ${d.deletion} overdue for physical erasure: due ${d.due_at}, ${overdueFor(d.due_at, now)} past it (tried again)`;
+}
 
 /**
  * The residue clean-up not done, in one line (`saveslot status`, `saveslot doctor`): from which
@@ -210,6 +231,8 @@ export const TEXTS = {
     readonly logEnd: string | undefined;
     /** The last residue clean-up not done, when the service says one is. */
     readonly residue?: HealthBody["residue"];
+    /** The deletions overdue for physical erasure, when the service gives them, and the time now. */
+    readonly overdue?: { readonly deletions: readonly OverdueDeletion[]; readonly now: string };
   }) =>
     [
       ...(s.evalClock !== undefined
@@ -240,6 +263,9 @@ export const TEXTS = {
       `  socket    ${s.socket}`,
       `  pending   ${s.pending === undefined ? "unknown" : s.pending}`,
       ...(s.residue !== undefined ? [`  residue   ${residueLine(s.residue)}`] : []),
+      ...(s.overdue?.deletions ?? []).map(
+        (d: OverdueDeletion) => `  overdue   ${overdueLine(d, s.overdue?.now ?? d.due_at)}`,
+      ),
       ...(s.behindMs !== undefined
         ? [
             `warning: this computer's clock is ${Math.floor(s.behindMs / 60_000)} minutes behind the log's end (${s.logEnd}). New events are recorded at the log's end until the clock catches up; check the system clock.`,

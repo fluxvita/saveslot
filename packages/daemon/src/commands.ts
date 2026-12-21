@@ -71,7 +71,13 @@ import { health, upgradeOf } from "./local-request.ts";
 import { nodeOptions } from "./low-memory.ts";
 import { daemonVersion, main } from "./main.ts";
 import { runBridge } from "./mcp-bridge.ts";
-import { CLOCK_BEHIND_MS, clockBehind, looksSynced, withSession } from "./probes.ts";
+import {
+  CLOCK_BEHIND_MS,
+  clockBehind,
+  looksSynced,
+  overdueDeletionsOf,
+  withSession,
+} from "./probes.ts";
 import { providerUrlOf } from "./server-config.ts";
 import {
   type EvalLinked,
@@ -610,6 +616,8 @@ async function statusOf(
     return 7;
   }
   const pending = h.state === "ready" ? await pendingCount(home) : undefined;
+  // The deletions overdue, read with the user session (not in /health, which anyone may read).
+  const overdue = h.state === "ready" ? await overdueDeletionsOf(home) : undefined;
   // The data directory the home records (the one the service opened); unknown when unreadable.
   const data = await readTenantDirectory(home).then(
     (d) => d.dataDir,
@@ -643,6 +651,9 @@ async function statusOf(
       socket,
       pending,
       ...(h.residue !== undefined ? { residue: h.residue } : {}),
+      ...(overdue !== undefined && overdue.length > 0
+        ? { overdue: { deletions: overdue, now: h.eval_clock?.now ?? new Date().toISOString() } }
+        : {}),
     }),
   );
   return h.state === "ready" ? 0 : 7;

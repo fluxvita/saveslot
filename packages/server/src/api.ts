@@ -400,6 +400,9 @@ const ROUTES: readonly Route[] = [
   // Whole-slot deletions (05-surfaces §14, 04-contract section 17): the user's list, by `kind`
   // (this version takes `slot`), and cancelling one by its ID.
   route("GET", "/v1/deletions", "deletions_list", { operation: "slots.list_deletions" }),
+  // The deletions overdue for physical erasure (02-architecture §7): the user session's, for
+  // `saveslot status` and `saveslot doctor`. Before the one-part route, which takes a deletion's ID.
+  route("GET", "/v1/deletions/overdue", "deletions_overdue", { operation: "deletions.overdue" }),
   // The ID's form is the service's to judge, after the caller: a connection is refused whatever
   // the ID (04-contract «slots.cancel_deletion»). It takes no body: one given is refused there too.
   route("POST", "/v1/deletions/{}/cancellation", "deletion_cancellation", {

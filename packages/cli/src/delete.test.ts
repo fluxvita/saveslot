@@ -1499,3 +1499,292 @@ describe("a whole slot's deletion", () => {
     expect(seen).toEqual([]);
   });
 });
+
+// Deleting a whole slot from the command line (06 §5.3 `saveslot slot delete`, `deletion apply
+// --now`): the preview, confirmed by typing the slot's name; `--now`, no grace period; the receipt
+// by the contract's `execution`. The user session's (behind the service's switch in this version,
+// which answers not_in_this_version: exit 5). Fictional IDs.
+describe("saveslot slot delete and deletion apply --now", () => {
+  const SLOT_ID = "sl_4KTZ8M2Q9VHB3XCD";
+  const asUser = { env: {} };
+  const signedIn = () => {
+    mkdirSync(join(home, "credentials"), { recursive: true, mode: 0o700 });
+    writeFileSync(join(home, "credentials", "session"), `sls_${"S".repeat(43)}`, { mode: 0o600 });
+  };
+  const LIST: [number, unknown] = [
+    200,
+    { level: "list", slots: [{ slot: "ledger", slot_id: SLOT_ID, description: "money" }] },
+  ];
+  const dc = (n: number) => `dc_${String(n).repeat(8)}.${"a".repeat(43)}`;
+  const preview = (n = 1): [number, unknown] => [
+    200,
+    {
+      confirm: dc(n),
+      confirm_expires_at: "2026-12-01T10:10:00.000Z",
+      kind: "slot",
+      slot: { slot_id: SLOT_ID, name: "ledger", sv: 1 },
+      totals: { tables: 4, rows: 1832, sources: 2210 },
+      items_closed: [{ item: "pi_7Q2W8VEZWJ3J7BMK", type: "conflict" }],
+      items_closed_total: 1,
+      pending_deletions: [],
+      scoped_connections: [{ id: `ci_${"1".repeat(26)}`, name: "iPhone · Ledger helper" }],
+      scoped_connections_total: 1,
+      grace_until: "2026-12-08T10:00:00.000Z",
+      not_deleted: [
+        { kind: "external_file" },
+        { kind: "retained_metadata" },
+        { kind: "connection_names" },
+      ],
+    },
+  ];
+  const receipt = (over: Record<string, unknown> = {}): [number, unknown] => [
+    202,
+    {
+      deletion: {
+        id: DELETION,
+        expires_at: "2026-12-08T10:00:00.000Z",
+        cancel_with: { op: "slots.cancel_deletion", deletion: DELETION },
+      },
+      seq: 1290,
+      kind: "slot",
+      slot: { slot_id: SLOT_ID, name: "ledger" },
+      items_closed: [{ item: "pi_7Q2W8VEZWJ3J7BMK", type: "conflict" }],
+      items_closed_total: 1,
+      states: [],
+      retained_metadata: [],
+      ...over,
+    },
+  ];
+
+  /** A whole slot's preview changed since the handle: the new one, with its own handle `dc(n)`. */
+  const slotOutdated = (n: number): [number, unknown] => {
+    const { confirm: _c, confirm_expires_at: _e, ...p } = preview(n)[1] as Record<string, unknown>;
+    return [
+      409,
+      {
+        error: {
+          code: "preview_outdated",
+          message: "what the preview lists has changed",
+          preview: { ...p, totals: { tables: 4, rows: 1833, sources: 2210 } },
+          confirm: dc(n),
+          confirm_expires_at: "2026-12-01T10:20:00.000Z",
+        },
+      },
+    ];
+  };
+
+  it("preview_outdated: the new preview shown, the name asked again, the second delete with the new handle", async () => {
+    signedIn();
+    answers = [LIST, preview(1), slotOutdated(2), receipt()];
+    const r = await cli(["slot", "delete", "ledger"], { answers: ["ledger", "ledger"], ...asUser });
+    expect(r.code).toBe(0);
+    expect(asked).toEqual([TEXTS.slotDeletePrompt, TEXTS.slotDeletePrompt]);
+    expect(r.err).toContain("1833 rows");
+    expect(sent().filter((x) => x[0] === "POST /v1/deletions")).toEqual([
+      ["POST /v1/deletions", { confirm: dc(1) }],
+      ["POST /v1/deletions", { confirm: dc(2) }],
+    ]);
+  });
+
+  it("preview_outdated, then another answer than its name: no second delete, exit 8", async () => {
+    signedIn();
+    answers = [LIST, preview(1), slotOutdated(2)];
+    const r = await cli(["slot", "delete", "ledger"], { answers: ["ledger", "y"], ...asUser });
+    expect(r.code).toBe(8);
+    expect(asked).toEqual([TEXTS.slotDeletePrompt, TEXTS.slotDeletePrompt]);
+    expect(sent().filter((x) => x[0] === "POST /v1/deletions")).toEqual([
+      ["POST /v1/deletions", { confirm: dc(1) }],
+    ]);
+  });
+
+  it("asked to type the slot's name; the slot's preview; then delete with the handle; the receipt with how to cancel", async () => {
+    signedIn();
+    answers = [LIST, preview(), receipt()];
+    const r = await cli(["slot", "delete", "ledger"], { answers: ["ledger"], ...asUser });
+    expect([r.code, r.err.split("\n")[0]]).toEqual([
+      0,
+      `Will delete slot ledger (${SLOT_ID}) with all its data: 4 tables, 1832 rows, 2210 pieces of source data`,
+    ]);
+    expect(r.err).toContain(
+      "1 open item will be closed at confirmation: pi_7Q2W8VEZWJ3J7BMK (conflict)",
+    );
+    // The connection's name inside its boundary (it is the user's text).
+    expect(r.err.replace(/<\/?untrusted-data-[0-9a-f]{16}>/g, "")).toContain(
+      "Connections limited to this slot are not revoked and can do nothing afterwards: iPhone · Ledger helper",
+    );
+    expect(r.err).toContain("Can be cancelled until 2026-12-08T10:00:00.000Z if confirmed now");
+    expect(r.err).toContain(
+      "Kept after deletion: the event headers and metadata of each operation (that a slot existed, how many operations of which types), not names or content",
+    );
+    expect(r.err).toContain(
+      "Not deleted: files already exported; external files; connection names",
+    );
+    expect(asked).toEqual([TEXTS.slotDeletePrompt.toString()]);
+    expect(sent()).toEqual([
+      ["GET /v1/slots?limit=100", undefined],
+      ["POST /v1/deletions/preview", { kind: "slot", slot_id: SLOT_ID }],
+      ["POST /v1/deletions", { confirm: dc(1) }],
+    ]);
+    expect(r.out).toBe(
+      `Deleted; can be cancelled until 2026-12-08T10:00:00.000Z: saveslot deletion cancel ${DELETION}\n1 open item closed\n`,
+    );
+  });
+
+  it("another answer than its name, `delete` or `y` included: not done (8), nothing deleted", async () => {
+    signedIn();
+    for (const a of ["delete", "y", "Ledger", ""]) {
+      answers = [LIST, preview()];
+      const r = await cli(["slot", "delete", "ledger"], { answers: [a], ...asUser });
+      expect(r.code).toBe(8);
+      expect(sent().map((x) => x[0])).not.toContain("POST /v1/deletions");
+    }
+  });
+
+  it("--now: the screen says there is no grace period; immediate sent; the receipt by execution", async () => {
+    signedIn();
+    answers = [LIST, preview(), receipt({ execution: "executed", slot: { slot_id: SLOT_ID } })];
+    const r = await cli(["slot", "delete", "ledger", "--now"], { answers: ["ledger"], ...asUser });
+    expect(r.code).toBe(0);
+    expect(r.err).toContain(
+      "No grace period: executed at once after confirmation, cannot be cancelled",
+    );
+    expect(r.err).not.toContain("Can be cancelled until");
+    expect(sent().at(-1)).toEqual(["POST /v1/deletions", { confirm: dc(1), immediate: true }]);
+    expect(r.out.split("\n")[0]).toBe(`Deleted and executed: slot ${SLOT_ID} (${DELETION}, #1290)`);
+    answers = [LIST, preview(), receipt({ execution: "deferred" })];
+    const deferred = await cli(["slot", "delete", "ledger", "--now"], {
+      answers: ["ledger"],
+      ...asUser,
+    });
+    expect(deferred.out.split("\n")[0]).toBe(
+      `Confirmed; execution will be completed later by due execution: slot ledger (${SLOT_ID}) (${DELETION}, #1290)`,
+    );
+  });
+
+  it("--preview: the preview and its handle, nothing deleted; --json the contract's preview", async () => {
+    signedIn();
+    answers = [LIST, preview()];
+    const r = await cli(["slot", "delete", "ledger", "--preview", "--now"], asUser);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(
+      `To confirm: saveslot deletion apply ${dc(1)} --now (valid until 2026-12-01T10:10:00.000Z)`,
+    );
+    expect(sent().map((x) => x[0])).not.toContain("POST /v1/deletions");
+    answers = [LIST, preview()];
+    const json = await cli(["slot", "delete", "ledger", "--preview", "--json"], asUser);
+    expect(JSON.parse(json.out)).toEqual(preview()[1]);
+  });
+
+  it("--yes is no option of it: a usage error (2), nothing sent; no such slot: not found (4)", async () => {
+    signedIn();
+    const yes = await cli(["slot", "delete", "ledger", "--yes"], asUser);
+    expect(yes.code).toBe(2);
+    expect(seen).toEqual([]);
+    answers = [LIST];
+    const none = await cli(["slot", "delete", "attic"], { answers: ["attic"], ...asUser });
+    expect(none.code).toBe(4);
+  });
+
+  it("not in this version (the service's answer): exit 5, nothing deleted", async () => {
+    signedIn();
+    answers = [
+      LIST,
+      [
+        501,
+        {
+          error: {
+            code: "not_in_this_version",
+            reason: "value",
+            param: "kind",
+            value: "slot",
+            message: "not in this version",
+          },
+        },
+      ],
+    ];
+    const r = await cli(["slot", "delete", "ledger"], { answers: ["ledger"], ...asUser });
+    expect(r.code).toBe(5);
+    expect(sent().map((x) => x[0])).not.toContain("POST /v1/deletions");
+  });
+
+  it("deletion apply <dc_> --yes --now: immediate sent, the slot receipt; interactively, a slot's handle asks for its name", async () => {
+    signedIn();
+    answers = [receipt({ execution: "executed", slot: { slot_id: SLOT_ID } })];
+    const r = await cli(["deletion", "apply", dc(1), "--yes", "--now"], asUser);
+    expect(r.code).toBe(0);
+    expect(sent()).toEqual([["POST /v1/deletions", { confirm: dc(1), immediate: true }]]);
+    expect(r.out.split("\n")[0]).toBe(`Deleted and executed: slot ${SLOT_ID} (${DELETION}, #1290)`);
+    answers = [preview(), receipt()];
+    const asked1 = await cli(["deletion", "apply", dc(1)], { answers: ["ledger"], ...asUser });
+    expect(asked1.code).toBe(0);
+    expect(asked).toEqual([TEXTS.slotDeletePrompt.toString()]);
+    expect(sent().at(-1)).toEqual(["POST /v1/deletions", { confirm: dc(1) }]);
+  });
+
+  it("the grace period as the deployment sets it: its end taken from the preview and the receipt, no length of its own", async () => {
+    signedIn();
+    const three = "2026-12-04T10:00:00.000Z";
+    const p = preview();
+    (p[1] as Record<string, unknown>)["grace_until"] = three;
+    const rc = receipt();
+    ((rc[1] as Record<string, unknown>)["deletion"] as Record<string, unknown>)["expires_at"] =
+      three;
+    answers = [LIST, p, rc];
+    const r = await cli(["slot", "delete", "ledger"], { answers: ["ledger"], ...asUser });
+    expect(r.err).toContain(`Can be cancelled until ${three} if confirmed now`);
+    expect(r.out).toContain(`can be cancelled until ${three}`);
+    expect(`${r.err}${r.out}`).not.toContain("7 days");
+  });
+
+  it("a handle past its validity while the person read: the slot previewed again, asked again", async () => {
+    signedIn();
+    answers = [
+      LIST,
+      preview(1),
+      [409, { error: { code: "handle_expired", reason: "expired", message: "expired" } }],
+      preview(2),
+      receipt(),
+    ];
+    const r = await cli(["slot", "delete", "ledger"], { answers: ["ledger", "ledger"], ...asUser });
+    expect(r.code).toBe(0);
+    expect(sent().map((x) => x[0])).toEqual([
+      "GET /v1/slots?limit=100",
+      "POST /v1/deletions/preview",
+      "POST /v1/deletions",
+      "POST /v1/deletions/preview",
+      "POST /v1/deletions",
+    ]);
+    expect(sent().at(-1)).toEqual(["POST /v1/deletions", { confirm: dc(2) }]);
+  });
+
+  it("no terminal to ask on: not run (8), the way without a question said; only the slot looked up", async () => {
+    signedIn();
+    answers = [LIST];
+    const r = await cli(["slot", "delete", "ledger"], { ...asUser, stdinIsTTY: false });
+    expect(r.code).toBe(8);
+    expect(r.err).toContain(TEXTS.slotDeleteNoTerminal.toString());
+    expect(sent().map((x) => x[0])).toEqual(["GET /v1/slots?limit=100"]);
+  });
+
+  it("deletion apply <dc_> --now on a privacy deletion's handle, interactively: refused before asking (exit 2), no delete sent", async () => {
+    signedIn();
+    answers = [
+      [
+        200,
+        {
+          confirm: dc(3),
+          confirm_expires_at: "2026-12-01T10:10:00.000Z",
+          kind: "privacy",
+          totals: { sources: 1, rows: 1, derived: 0 },
+          rows: [],
+          rows_total: 0,
+        },
+      ],
+    ];
+    const r = await cli(["deletion", "apply", dc(3), "--now"], { answers: ["delete"], ...asUser });
+    expect(r.code).toBe(2);
+    expect(r.err).toContain(TEXTS.deleteApplyNowPrivacy.toString());
+    expect(asked).toEqual([]);
+    expect(sent().map((x) => x[0])).toEqual([`POST /v1/deletions/preview`]);
+  });
+});

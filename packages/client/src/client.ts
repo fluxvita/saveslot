@@ -70,6 +70,7 @@ import type {
   DeleteResult,
   DeletionPreviewParams,
   DeletionPreviewResult,
+  DeletionsOverdueResult,
   ExportHeader,
   ExportParams,
   HistoryParams,
@@ -328,6 +329,11 @@ export interface Client {
     cancelDeletion(p: SlotsCancelDeletionParams): Promise<SlotsCancelDeletionResult>;
     /** The tenant's whole-slot deletions (`kind: "slot"`), newest first: a user session only. */
     listDeletions(p: SlotsListDeletionsParams): Promise<SlotsListDeletionsResult>;
+  };
+  /** Operations over every kind of deletion (04-contract §17). */
+  readonly deletions: {
+    /** The deletions overdue for physical erasure, either kind: a user session only. */
+    overdue(): Promise<DeletionsOverdueResult>;
   };
   /** A list (default), a search (with `q`), or one source by its `id` (05-surfaces §14). */
   sources(p: SourcesParams & { mode: "get"; id: string }): Promise<SourcesGetResult>;
@@ -653,6 +659,9 @@ export function createClient(o: ClientOptions): Client {
         }) as Promise<SlotsCancelDeletionResult>;
       },
       listDeletions: async (p) => get("/v1/deletions", p) as Promise<SlotsListDeletionsResult>,
+    },
+    deletions: {
+      overdue: async () => get("/v1/deletions/overdue") as Promise<DeletionsOverdueResult>,
     },
     // The route says the mode: one by its ID; a search is a list with `q` (05-surfaces §14).
     sources: (async (p: SourcesParams = {}) => {

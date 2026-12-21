@@ -84,6 +84,9 @@ export const OPERATIONS = {
   // goes with `pending` on GET /v1/deletions/{id}, by the kind of the ID (operations.ts).
   "slots.cancel_deletion": { scope: "user_session" },
   "slots.list_deletions": { scope: "user_session", paged: true },
+  // The deletions overdue for physical erasure, either kind, for `saveslot status` and `saveslot
+  // doctor` (02-architecture §7): the user's own tenant, read without a read record.
+  "deletions.overdue": { scope: "user_session" },
   // Changes which schema changes take effect without a confirmation: the user's (06-cli §8.3).
   "policy.set": { scope: "user_session" },
   // `per_connection`: each reader's latest reads, not paged (04-contract `reads.list`).

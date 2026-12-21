@@ -176,6 +176,9 @@ const OWN_OPTIONS = {
   note: { type: "string" },
   "evidence-json": { type: "string" },
   yes: { type: "boolean" },
+  // `slot delete`, `deletion apply`: no grace period (`immediate`); `slot delete`: the preview only.
+  now: { type: "boolean" },
+  preview: { type: "boolean" },
   slot: { type: "string" },
   after: { type: "string" },
   before: { type: "string" },
@@ -259,6 +262,7 @@ import {
   deletePreview,
   deletionStatus,
   ITEM_ID,
+  slotDelete,
 } from "./delete.ts";
 import { exportCommand } from "./export.ts";
 import type { Terminal } from "./export-crypto.ts";
@@ -2852,9 +2856,16 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
   [
     "deletion apply",
     command(
-      ["yes"],
+      ["yes", "now"],
       async (o, client, io, env) =>
-        deleteApply(o.args, ownFlag(o, "yes"), client, deleteIO(o, io, env), deletePage(o)),
+        deleteApply(
+          o.args,
+          ownFlag(o, "yes"),
+          client,
+          deleteIO(o, io, env),
+          deletePage(o),
+          ownFlag(o, "now"),
+        ),
       previewAgain,
       TEXTS.deleteApplyUnknown,
     ),
@@ -3159,6 +3170,26 @@ const CURRENT: ReadonlyMap<string, Command> = new Map<string, Command>([
     "slot remove",
     userOnly(command(["yes"], slotRemoveCommand, undefined, TEXTS.slotRemoveUnknown)),
   ],
+  // A whole slot with all its data (06 §5.3): the user session's; no --yes (it is not in TAKES_YES).
+  [
+    "slot delete",
+    userOnly(
+      command(["now", "preview"], async (o, client, io, env) => {
+        const [which, ...extra] = o.args;
+        if (which === undefined || extra.length > 0) throw new UsageError(TEXTS.slotDeleteArgs);
+        const all = await allSlots(await client());
+        // By ID first; by name only when no ID is it, as `slot remove`.
+        const found = all.find((x) => x.slot_id === which) ?? all.find((x) => x.slot === which);
+        if (found === undefined) throw new Failed(TEXTS.slotNotFound, 4);
+        return slotDelete(
+          { slot_id: found.slot_id },
+          { now: ownFlag(o, "now"), preview: ownFlag(o, "preview") },
+          client,
+          deleteIO(o, io, env),
+        );
+      }),
+    ),
+  ],
   [
     "policy show",
     command([], async (o, client) => {
@@ -3312,6 +3343,7 @@ export const NO_TOOL: ReadonlySet<string> = new Set([
   "policy show",
   "policy set",
   "slot remove",
+  "slot delete",
   "reads",
   "verify",
   "export",

@@ -53,7 +53,7 @@ This document writes out the complete design. Parameters, values and operations 
 | The rest of privacy deletion | paging the preview's `rows[]`; `dangling_refs` and `orphaned_sources` in the preview and the receipt | 4.7, 5.4 |
 | Some structural changes | changing the time zone (`change_timezone`) and the time field (`change_time_field`) | 5.3 |
 | Comparison | `log.reconcile` (implemented in the kernel, not yet wired to an interface) | the `log.reconcile` part of 8.4 |
-| Deleting a whole slot | `kind: "slot"` of `deletion_preview` and `delete`; `slots.cancel_deletion`, `slots.deletion_status`, `slots.list_deletions`; the errors that exist only because of it (`migration_in_progress` and `name_pending_deletion` of `invalid_argument`, `deletion` of `not_found`) | 4.7, 5.4, 8.8 to 8.10 |
+| Deleting a whole slot | `kind: "slot"` of `deletion_preview` and `delete`; `slots.cancel_deletion`, `slots.deletion_status`, `slots.list_deletions`, `deletions.overdue`; the errors that exist only because of it (`migration_in_progress` and `name_pending_deletion` of `invalid_argument`, `deletion` of `not_found`) | 4.7, 5.4, 8.8 to 8.11 |
 
 ---
 
@@ -2846,6 +2846,28 @@ Example:
   "confirmed_at": "2026-12-01T10:00:00+08:00", "expires_at": "2026-12-08T10:00:00+08:00" }] }
 ```
 
+### 8.11 `deletions.overdue`
+
+Given only to user sessions; not in MCP; a connection instance gets `insufficient_scope`. The deletions overdue for physical erasure, of either kind ([`04-contract.md`](04-contract.md) section 17). Takes no parameters, HTTP `GET /v1/deletions/overdue`; records no read.
+
+```ts
+interface DeletionsOverdueResult {
+  /** Pending past their due time, the earliest due first; none: an empty array. No slot name. */
+  deletions: Array<{
+    kind: "privacy" | "slot";
+    deletion: ItemId;
+    /** When it was due: a privacy deletion's grace period end, a whole slot's `expires_at`. */
+    due_at: Instant;
+  }>;
+}
+```
+
+Example:
+
+```json
+{ "deletions": [{ "kind": "slot", "deletion": "pi_5M2K…", "due_at": "2026-12-08T10:00:00+08:00" }] }
+```
+
 ## 9. Errors
 
 ```ts
@@ -3012,6 +3034,7 @@ Which operations return which error codes:
 | `slots.cancel_deletion` | `insufficient_scope` (a connection instance, before the ID is looked up), `not_found` (`deletion`), `item_closed` (`expired`) |
 | `slots.deletion_status` | `not_found` (a connection instance: whatever the ID, `item`, as for an ID that does not exist; a user session: `deletion`) |
 | `slots.list_deletions` | `insufficient_scope` (a connection instance), `handle_expired` |
+| `deletions.overdue` | `insufficient_scope` (a connection instance), `invalid_argument` (a parameter given: it takes none) |
 | `policy.get` | `not_found` (`slot`) |
 | `policy.set` | `not_found` (`slot`), `invalid_argument` (`missing`: neither `auto_apply` nor `undo_revoke_others` given; `auto_apply`: an unknown or repeated category; `undo_revoke_others`: neither `apply` nor `user_confirms`), `not_in_this_version` (`param` names a policy key that cannot be changed), `insufficient_scope` (`required_scope: "user_session"`) |
 | `log.reconcile` | `rate_limited` (`busy`: the same tenant already has one running) |

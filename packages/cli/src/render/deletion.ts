@@ -14,6 +14,9 @@ import {
   NOT_DELETED_KINDS,
   RETAINED_METADATA,
   type ResolveResult,
+  SLOT_NOT_DELETED_KINDS,
+  type SlotDeleteResult,
+  type SlotDeletionPreviewResult,
   type SlotsCancelDeletionResult,
   type SlotsDeletionStatusResult,
   type SlotsListDeletionsResult,
@@ -33,6 +36,7 @@ import {
   type Part,
   t,
   time,
+  untrusted,
   words,
 } from "./text.ts";
 import {
@@ -596,5 +600,128 @@ export function slotCancelReceipt(r: SlotsCancelDeletionResult): Line[] {
       out.push(t`  ${idOf(e["item"])} ${code(String(e["type"] ?? ""), new Set(ITEM_TYPES))}`);
     }
   }
+  return [...out, ...warningsAndNotices(r as never)];
+}
+
+const SLOT_NOT_DELETED: ReadonlySet<string> = new Set<string>(SLOT_NOT_DELETED_KINDS);
+
+/** What a whole slot's deletion does not delete, in words (03-deletion «Deleting a whole slot»). */
+const SLOT_NOT_DELETED_WORDS: Readonly<Record<string, () => Part[]>> = {
+  external_file: () => t`external files`,
+  retained_metadata: () => t`the event headers and metadata of each operation`,
+  connection_names: () => t`connection names`,
+};
+
+/**
+ * The preview of deleting a whole slot (06 §5.3 `saveslot slot delete`; 03-deletion «Deleting a
+ * whole slot»): what goes, what is closed, what stays, and the grace period, or with `now` that
+ * there is none. With `handle`, the handle and how to confirm by it.
+ */
+export function slotDeletionPreview(
+  p: SlotDeletionPreviewResult,
+  o: { readonly handle: boolean; readonly now?: boolean },
+): Line[] {
+  const x = p as unknown as R;
+  const slot = obj(x["slot"]);
+  const totals = obj(x["totals"]);
+  const n = (k: string) => num(int(totals[k]) ?? 0);
+  const out: Line[] = [
+    t`Will delete slot ${name(String(slot["name"] ?? ""))} (${idOf(slot["slot_id"])}) with all its data: ${n("tables")} tables, ${n("rows")} rows, ${n("sources")} pieces of source data`,
+  ];
+  const closed = arr(x["items_closed"]).map(obj);
+  const closedTotal = int(x["items_closed_total"]) ?? closed.length;
+  out.push(
+    closedTotal === 0
+      ? t`Open items closed at confirmation: (none)`
+      : t`${num(closedTotal)} open ${closedTotal === 1 ? t`item` : t`items`} will be closed at confirmation: ${join(
+          closed.map(
+            (i) => t`${idOf(i["item"])} (${code(String(i["type"] ?? ""), new Set(ITEM_TYPES))})`,
+          ),
+          t`, `,
+        )}${closed.length < closedTotal ? t`, and ${num(closedTotal - closed.length)} more` : []}`,
+  );
+  const pending = arr(x["pending_deletions"]).map(obj);
+  if (pending.length > 0)
+    out.push(
+      t`Deletions in it not yet carried out are still carried out at their expiry: ${join(
+        pending.map((d) => t`${idOf(d["deletion"])} (${time(String(d["expires_at"] ?? ""))})`),
+        t`, `,
+      )}`,
+    );
+  if (Array.isArray(x["scoped_connections"])) {
+    const scoped = arr(x["scoped_connections"]).map(obj);
+    out.push(
+      scoped.length === 0
+        ? t`Connections limited to this slot: (none)`
+        : t`Connections limited to this slot are not revoked and can do nothing afterwards: ${join(
+            scoped.map((c) => [untrusted(String(c["name"] ?? ""))]),
+            t` · `,
+          )}`,
+    );
+  }
+  const boards = arr(x["affected_artifacts"]).map(obj);
+  if (boards.length > 0)
+    out.push(
+      t`Boards that read it will show their source removed: ${join(
+        boards.map((b) => t`${untrusted(String(b["title"] ?? ""))} (${idOf(b["id"])})`),
+        t`, `,
+      )}`,
+    );
+  const kinds = arr(x["not_deleted"]).map((d) => String(obj(d)["kind"] ?? ""));
+  // What is kept, on a line of its own (06 §5.3): metadata, not names or content.
+  if (kinds.includes("retained_metadata"))
+    out.push(
+      t`Kept after deletion: the event headers and metadata of each operation (that a slot existed, how many operations of which types), not names or content`,
+    );
+  const notDeleted = kinds
+    .filter((k) => k !== "retained_metadata")
+    .map((k) => SLOT_NOT_DELETED_WORDS[k]?.() ?? [code(k, SLOT_NOT_DELETED)]);
+  out.push(t`Not deleted: ${join([t`files already exported`, ...notDeleted], t`; `)}`);
+  out.push(t`Consider exporting before deleting: saveslot export -o <file>`);
+  // The grace period's end as the preview gives it: the deployment sets its length.
+  out.push(
+    o.now === true
+      ? t`No grace period: executed at once after confirmation, cannot be cancelled`
+      : t`Can be cancelled until ${time(String(x["grace_until"] ?? ""))} if confirmed now; meanwhile the slot does not exist for any Agent and its name stays taken`,
+  );
+  if (x["local_deferred"] === true)
+    out.push(
+      t`Local service: if saveslot is not running when the time comes, the physical erasure is carried out at the next start; old copies in system-level backups such as Time Machine are not managed by saveslot`,
+    );
+  if (o.handle)
+    out.push(
+      t`To confirm: saveslot deletion apply ${confirmHandle(String(x["confirm"] ?? ""))}${o.now === true ? t` --now` : []} (valid until ${time(String(x["confirm_expires_at"] ?? ""))})`,
+    );
+  return [...out, ...warningsAndNotices(p as never)];
+}
+
+/**
+ * The receipt of deleting a whole slot (06 §5.3): confirmed, with how to cancel it within its grace
+ * period; with `immediate`, deleted and executed, or confirmed with its execution left to due
+ * execution (the contract's `execution`).
+ */
+export function slotDeleteReceipt(r: SlotDeleteResult): Line[] {
+  const x = r as unknown as R;
+  const d = obj(x["deletion"]);
+  const slot = obj(x["slot"]);
+  const which =
+    str(slot["name"]) !== undefined
+      ? t`slot ${name(String(slot["name"]))} (${idOf(slot["slot_id"])})`
+      : t`slot ${idOf(slot["slot_id"])}`;
+  const out: Line[] =
+    x["execution"] === "executed"
+      ? [t`Deleted and executed: ${which} (${idOf(d["id"])}, ${op(x["seq"])})`]
+      : x["execution"] === "deferred"
+        ? [
+            t`Confirmed; execution will be completed later by due execution: ${which} (${idOf(d["id"])}, ${op(x["seq"])})`,
+          ]
+        : [
+            t`Deleted; can be cancelled until ${time(String(d["expires_at"] ?? ""))}: saveslot deletion cancel ${idOf(d["id"])}`,
+          ];
+  if (x["replayed"] === true)
+    out.unshift(t`This deletion was confirmed already: its receipt again; nothing new was done`);
+  const closedTotal = int(x["items_closed_total"]) ?? 0;
+  if (closedTotal > 0)
+    out.push(t`${num(closedTotal)} open ${closedTotal === 1 ? t`item` : t`items`} closed`);
   return [...out, ...warningsAndNotices(r as never)];
 }
