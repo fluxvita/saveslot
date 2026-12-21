@@ -87,10 +87,11 @@ export class RestoreError extends Error {
    */
   readonly beforeWriting: boolean;
   /**
-   * For a refusal of step 4's trial run: how many orders past the registry's were tried, and
-   * whether the search stopped at its bound before trying every order it allows, and the bound
-   * (`ORDERS_TRIED`, for one group of steps). `tried` counts for the group of the deletion named.
-   * The refusal given (`deletions`, `kind`) is the registry's order's.
+   * For a refusal of step 4's trial run: how many orders the group of the deletion named tried past
+   * its own registry's order, whether it stopped at its bound before trying every order it allows,
+   * and the bound (`ORDERS_TRIED`, for one group of steps). The refusal given (`deletions`, `kind`)
+   * is that group's first, ordered alone; or the registry's order's, with the search off; or that
+   * of the order merged from the groups' (`searchOrder`).
    */
   readonly search:
     | { readonly tried: number; readonly bound: boolean; readonly limit: number }

@@ -589,9 +589,9 @@ function inOrder(rows: readonly RestoreRow[], order?: readonly DeletionId[]): Re
  * In the registry's order first: a restore it accepts is made in that order, as without this
  * search. Where it is refused, other orders of the same steps are tried (`searchOrder`), where the
  * restore does not know the order the steps a backup lacks were made in (03-deletion «Cancelling a
- * deletion and the grace period»), within groups of steps that touch no row in common
- * (`groupsOf`). When none is accepted, the refusal given is the registry's order's, or, where the
- * search stopped at its bound, the first refusal of a step of the group that reached it.
+ * deletion and the grace period»), each group of steps that touch no row in common alone
+ * (`groupsOf`), and the orders found merged and tried whole. When none is accepted, the refusal
+ * given is that of the first group not ordered (its first refusal), or of the merged order.
  *
  * Every step is made under a savepoint of its own: a try goes back to the end of the longest
  * beginning it shares with the try before it and works out only the steps after it. A refusal is
@@ -645,12 +645,15 @@ export async function trialDeletions(o: {
  * The group of each of `steps`: steps whose deletions are joined, directly or through other
  * entries of the registry (`entries`, every one of them, with a step or not), by a row they touch
  * or by source data they delete are in one group. The rows an entry touches are those of the
- * events its positions are in (the deleted writes' rows, its items'): the events' headers, which
- * an erasure leaves, so a re-entry finds the same groups. Steps of different groups do not change
- * what the others are worked out on, so the search orders each group apart (`searchOrder`); a
- * group drawn too small only makes the search try fewer orders, since every try is step 4 whole.
+ * events its positions are in (the deleted writes' rows, its items'), read from the log's
+ * `target_table` and `target_row` index columns, which an erasure leaves (it clears blocks, not
+ * events), so a re-entry finds the same groups. Whether a step is refused is taken not to depend on
+ * the steps of other groups, and the search orders each group alone (`searchOrder`). Derived values
+ * a step appends may still depend on them (a derived partition reading rows of several groups): the
+ * order merged from the groups' is tried whole before it is made, and a group drawn too small only
+ * leads to a restore refused.
  */
-async function groupsOf(
+export async function groupsOf(
   tx: ReadTx,
   steps: readonly RestoreRow[],
   entries: readonly DeletionEntry[],
@@ -699,37 +702,31 @@ async function groupsOf(
 }
 
 /**
- * The orders of `steps` (by index, the registry's order) `trialDeletions` tries, depth first over
- * the orders' beginnings, and the first `trial` accepts. At each beginning (none at first), the
- * registry's order of the steps left after it is tried first. Where that is refused at a step past
- * the beginning, the steps that may come next are tried after it in turn, in the registry's order,
- * and so on: those of the refused step's group (`groups`) that live could have had there,
+ * The order `trialDeletions` makes `steps` (by index, the registry's order) in, and the first
+ * `trial` accepts. The registry's order of every step first. Where it is refused, each group of
+ * steps (`groups`, in the order of its first step) is ordered alone (`groupOrder`): its own steps
+ * only, tried without the other groups' steps, with its own count and bound. The orders the groups
+ * found are then merged, each next step the one, among the groups' next steps, that comes first in
+ * the registry (so groups whose order is the registry's keep their places), and the merged order is
+ * tried whole once. `search` false: the registry's order alone (tests).
  *
- * - the confirmations (an erasure's included) keep the registry's order among themselves;
- * - a withdrawal of a deletion comes before the confirmation of a later one (in the registry) of
- *   any of the same source data: one pending deletion holds a source at a time;
- * - tombstones come after every confirmation and withdrawal: live refuses a confirmation or a
- *   withdrawal on a row once a deletion of it was carried out;
+ * Refused: the first group none of whose orders is accepted, or which reaches its bound, its first
+ * refusal and its count; or, where the merged order is refused, that refusal. A group is ordered
+ * alone on the assumption that the other groups' steps do not change whether its own are refused
+ * (`groupsOf`); the whole try is the check: an order is made only once accepted whole.
  *
- * each within the group (a group holds every step touching its rows). The steps of other groups
- * stay where the registry's order of the steps left puts them; that order may so put another
- * group's tombstone before a withdrawal, which touches another row. A refused step (`at`) rules
- * out every order with the same steps up to it. Each order tried past the registry's counts for
- * the group of the step put next at its beginning; at most `ORDERS_TRIED` for each group, so that
- * groups of rows apart do not use up one another's tries. An order tried once is not tried again.
- * `search` false: the registry's order alone (tests).
- *
- * Re-entry. Step 4 appends the order found one step at a time; stopped after the first k, the
- * restore runs this again on the steps left, on the log those k left. Its first try, the
- * registry's order of the steps left, is the one this made at the beginning of those k steps, on
- * the same log (a trial appends what step 4 appends, and step 4's own events are not read); or,
- * past the last beginning this went through, the rest of the order found, which is in the
- * registry's order and was accepted. From there it goes through the same tries in the same order,
- * each giving the same answer: the steps that may come next depend only on the steps left, the
- * groups (drawn from the whole registry and the events' headers, `groupsOf`) and the answer at that
- * beginning, and whether a step is refused only on the log. Every beginning tried before the found
- * order's first k+1 steps in the first run was refused, so the re-entry finds the rest of the same
- * order; its counts start anew and need no more tries for any group than the first run took there.
+ * Re-entry. Step 4 appends the merged order M one step at a time; stopped after the first k, the
+ * restore runs this again on the steps left, on the log those k left. For each group, the steps
+ * made are the beginning of the order the first run found for it (M keeps each group's order), and
+ * the group's search on the steps left goes through the tries its first search went through from
+ * that beginning (`groupOrder`) and finds the rest of the same order; the other groups' steps made
+ * since do not change its answers, as above. Merging those rests picks the steps in the order M has
+ * them, since the merge takes each next step from the heads of the groups' orders alone. The first
+ * try, the registry's order of the steps left, is accepted only where each group's is, its own
+ * steps alone; for each group that is then the rest of the order found for it (its first search
+ * tried it from that beginning and took it), so it is M's rest too: the registry's order of steps
+ * each group of which is in the registry's order is their merge. The merged rest is accepted, being
+ * the rest of an order accepted on the log its beginning leaves.
  */
 export async function searchOrder<R extends { readonly at: number }>(
   steps: readonly RestoreRow[],
@@ -740,11 +737,99 @@ export async function searchOrder<R extends { readonly at: number }>(
 ): Promise<{
   readonly order?: readonly number[];
   /**
-   * The refusal given: the registry's order's, or, where the bound stopped the search, the first
-   * refusal of a step of the group that reached it.
+   * The refusal given: the registry's order's with the search off; else that of the group not
+   * ordered (its first refusal), or of the merged order.
    */
   readonly refused?: R;
-  /** The orders tried past the registry's for the group of the refused step. */
+  /** The orders the group named tried past its own registry's order; with an order, all groups'. */
+  readonly tried: number;
+  readonly bound: boolean;
+}> {
+  const all = steps.map((_, i) => i);
+  const root = await trial(all);
+  if (root === undefined) return { order: all, tried: 0, bound: false };
+  if (!search) return { refused: root, tried: 0, bound: false };
+  const ids = [...new Set(all.map((i) => groups[i] as number))];
+  const found = new Map<number, readonly number[]>();
+  let total = 0;
+  for (const g of ids) {
+    const own = all.filter((i) => groups[i] === g);
+    // A single group's first try is the registry's order of every step, tried already.
+    const r = await groupOrder(
+      steps,
+      entries,
+      own,
+      trial,
+      own.length === all.length ? root : undefined,
+    );
+    total += r.tried;
+    if (r.order === undefined) {
+      return {
+        ...(r.refused !== undefined ? { refused: r.refused } : {}),
+        tried: r.tried,
+        bound: r.bound,
+      };
+    }
+    found.set(g, r.order);
+  }
+  // One group: its order was tried with every step.
+  if (ids.length === 1)
+    return { order: found.get(ids[0] as number) as number[], tried: total, bound: false };
+  const next = new Map(ids.map((g) => [g, 0]));
+  const merged: number[] = [];
+  while (merged.length < all.length) {
+    let pick: number | undefined;
+    for (const g of ids) {
+      const o = found.get(g) as readonly number[];
+      const k = next.get(g) as number;
+      if (k < o.length && (pick === undefined || (o[k] as number) < (pick as number))) pick = o[k];
+    }
+    const g = groups[pick as number] as number;
+    next.set(g, (next.get(g) as number) + 1);
+    merged.push(pick as number);
+  }
+  const whole = await trial(merged);
+  if (whole === undefined) return { order: merged, tried: total, bound: false };
+  return { refused: whole, tried: total, bound: false };
+}
+
+/**
+ * One group's order (`own`: its steps by index, in the registry's order), its steps alone, depth
+ * first over the orders' beginnings. At each beginning (none at first), the registry's order of
+ * the group's steps left after it is tried first. Where that is refused at a step past the
+ * beginning, the steps that may come next are tried after it in turn, in the registry's order, and
+ * so on: those live could have had there,
+ *
+ * - the confirmations (an erasure's included) keep the registry's order among themselves;
+ * - a withdrawal of a deletion comes before the confirmation of a later one (in the registry) of
+ *   any of the same source data: one pending deletion holds a source at a time;
+ * - tombstones come after every confirmation and withdrawal: live refuses a confirmation or a
+ *   withdrawal on a row once a deletion of it was carried out.
+ *
+ * A refused step (`at`) rules out every order with the same steps up to it. Each order tried past
+ * the group's registry's order counts, an order tried once only once; at most `ORDERS_TRIED`.
+ *
+ * Re-entry. Stopped after the group's first j steps of the order found, the restore runs this on
+ * the group's steps left. Its first try, the registry's order of those, is the one this made at
+ * the beginning of those j steps, on the same log as far as the group is concerned (a trial
+ * appends what step 4 appends, step 4's own events are not read, and other groups' steps do not
+ * change its answers); or, past the last beginning this went through, the rest of the order found,
+ * which is in the registry's order and was accepted. From there it goes through the same tries in
+ * the same order, each giving the same answer: the steps that may come next depend only on the
+ * steps left and the answer at that beginning. Every beginning tried before the found order's
+ * first j+1 steps was refused, so the re-entry finds the rest of the same order, within its bound,
+ * its count starting anew.
+ */
+async function groupOrder<R extends { readonly at: number }>(
+  steps: readonly RestoreRow[],
+  entries: ReadonlyMap<string, DeletionEntry>,
+  own: readonly number[],
+  trial: (order: readonly number[]) => Promise<R | undefined>,
+  /** The answer to the group's registry's order, where it was tried already. */
+  known?: R,
+): Promise<{
+  readonly order?: readonly number[];
+  readonly refused?: R;
   readonly tried: number;
   readonly bound: boolean;
 }> {
@@ -755,20 +840,21 @@ export async function searchOrder<R extends { readonly at: number }>(
   const sources = (i: number) =>
     new Set<number>(entries.get((steps[i] as RestoreRow).deletion)?.sources ?? []);
   // The withdrawals each confirmation comes after: earlier deletions of any of its sources.
-  const after = steps.map((_, j) =>
-    kind(j) !== "confirm"
-      ? []
-      : steps
-          .map((_, i) => i)
-          .filter(
+  const after = new Map(
+    own.map((j) => [
+      j,
+      kind(j) !== "confirm"
+        ? []
+        : own.filter(
             (i) => i < j && kind(i) === "cancel" && [...sources(i)].some((x) => sources(j).has(x)),
           ),
+    ]),
   );
-  const next = (placed: ReadonlySet<number>, group: number): number[] => {
-    const left = steps.map((_, i) => i).filter((i) => !placed.has(i) && groups[i] === group);
+  const next = (placed: ReadonlySet<number>): number[] => {
+    const left = own.filter((i) => !placed.has(i));
     const confirm = left.find((i) => kind(i) === "confirm");
     const out = left.filter((i) => kind(i) === "cancel");
-    if (confirm !== undefined && (after[confirm] as number[]).every((i) => placed.has(i)))
+    if (confirm !== undefined && (after.get(confirm) as number[]).every((i) => placed.has(i)))
       out.push(confirm);
     if (out.length === 0) {
       const tombstone = left.find((i) => kind(i) === "tombstone");
@@ -776,76 +862,47 @@ export async function searchOrder<R extends { readonly at: number }>(
     }
     return out.sort((a, b) => a - b);
   };
-  const answers = new Map<string, R | undefined>();
-  const tried = new Map<number, number>();
-  const firstRefusal = new Map<number, R>();
-  let bound: number | undefined;
-  /** A group no order of which is accepted. */
-  let none: number | undefined;
-  let root: R | undefined;
-  /** `order` tried, counted for `group`, or its answer when tried already; "bound" past it. */
-  const attempt = async (
-    order: readonly number[],
-    group: number | undefined,
-  ): Promise<R | undefined | "bound"> => {
+  const answers = new Map<string, R | undefined>(
+    known === undefined ? [] : [[own.join(","), known]],
+  );
+  let tried = 0;
+  let bound = false;
+  let first: R | undefined = known;
+  /** `order` tried, or its answer when tried already; "bound" past the bound. */
+  const attempt = async (order: readonly number[]): Promise<R | undefined | "bound"> => {
     const key = order.join(",");
     if (answers.has(key)) return answers.get(key);
-    if (group !== undefined) {
-      const n = tried.get(group) ?? 0;
-      if (n >= ORDERS_TRIED) {
-        bound = group;
-        return "bound";
-      }
-      tried.set(group, n + 1);
+    if (answers.size > 0) {
+      if (tried >= ORDERS_TRIED) return "bound";
+      tried++;
     }
     const r = await trial(order);
     answers.set(key, r);
-    if (r !== undefined) {
-      const g = groups[order[r.at] as number] as number;
-      if (!firstRefusal.has(g)) firstRefusal.set(g, r);
-    }
+    if (r !== undefined && first === undefined) first = r;
     return r;
   };
   // An order accepted; or the last index of the steps every order beginning with which is
-  // refused (-1: none is accepted, or a bound is reached).
-  const visit = async (
-    prefix: readonly number[],
-    group: number | undefined,
-  ): Promise<readonly number[] | number> => {
+  // refused (-1: none is accepted, or the bound is reached).
+  const visit = async (prefix: readonly number[]): Promise<readonly number[] | number> => {
     const placed = new Set(prefix);
-    const order = [...prefix, ...steps.map((_, i) => i).filter((i) => !placed.has(i))];
-    const r = await attempt(order, group);
-    if (r === "bound") return -1;
+    const order = [...prefix, ...own.filter((i) => !placed.has(i))];
+    const r = await attempt(order);
+    if (r === "bound") {
+      bound = true;
+      return -1;
+    }
     if (r === undefined) return order;
-    if (prefix.length === 0) root = r;
-    if (!search) return -1;
     if (r.at < prefix.length) return r.at;
-    const refusedIn = groups[order[r.at] as number] as number;
-    for (const i of next(placed, refusedIn)) {
-      const x = await visit([...prefix, i], refusedIn);
+    for (const i of next(placed)) {
+      const x = await visit([...prefix, i]);
       if (typeof x !== "number") return x;
       if (x < prefix.length) return x;
     }
-    // Every step of the refused group that may come next was tried here: with that group's steps
-    // made so far, no order is accepted, wherever the other groups' steps go (they do not change
-    // what that group is worked out on). Back to the last step of that group made; none, none.
-    for (let k = prefix.length - 1; k >= 0; k--)
-      if (groups[prefix[k] as number] === refusedIn) return k;
-    none = refusedIn;
-    return -1;
+    return prefix.length - 1;
   };
-  const r = await visit([], undefined);
-  const total = [...tried.values()].reduce((n, x) => n + x, 0);
-  if (typeof r !== "number") return { order: r, tried: total, bound: false };
-  // Named: the group whose bound was reached, or which no order is accepted of, else that of the
-  // step the registry's order (the steps' own order) is refused at (the search off).
-  const group = bound ?? none ?? (root === undefined ? undefined : (groups[root.at] as number));
-  const named = group === undefined ? root : (firstRefusal.get(group) ?? root);
-  return {
-    ...(named !== undefined ? { refused: named } : {}),
-    tried: group === undefined ? 0 : (tried.get(group) ?? 0),
-    bound: bound !== undefined,
-  };
+  const r = await visit([]);
+  if (typeof r !== "number") return { order: r, tried, bound: false };
+  return { ...(first !== undefined ? { refused: first } : {}), tried, bound };
 }
 
 /**

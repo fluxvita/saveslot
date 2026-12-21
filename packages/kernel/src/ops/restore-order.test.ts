@@ -9,7 +9,9 @@
 import type { Seq } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";
 import type { DeletionEntry, DeletionId } from "../store/anchor.ts";
+import type { ReadTx } from "../store/ports.ts";
 import {
+  groupsOf,
   ORDERS_TRIED,
   type RestoreRow,
   type RestoreStep,
@@ -334,7 +336,8 @@ describe("groups of steps touching no row in common, each ordered apart with a b
 
   it("at the bound, the refusal named is that of the group that reached it, not the registry's order's", async () => {
     // Group 1 (B1, B2): B1 refused while B2 is pending; group 0 (A1 to A4): every order refused at
-    // its last A. The registry's order is refused at B1; the bound is reached in group 0.
+    // its last A. The registry's order is refused at B1; group 1 is ordered, group 0 reaches its
+    // bound.
     const xs: Steps = [
       ["B1", "cancel", [5]],
       ["B2", "cancel", [6]],
@@ -345,16 +348,17 @@ describe("groups of steps touching no row in common, each ordered apart with a b
     ];
     const s = stepsOf(xs);
     const r = await searchOrder(s.steps, s.entries, [1, 1, 0, 0, 0, 0], async (o) => {
-      if (o.indexOf(0) < o.indexOf(1)) return { at: o.indexOf(0) };
-      return { at: Math.max(...[2, 3, 4, 5].map((i) => o.indexOf(i))) };
+      if (o.includes(0) && o.includes(1) && o.indexOf(0) < o.indexOf(1))
+        return { at: o.indexOf(0) };
+      const as = [2, 3, 4, 5].map((i) => o.indexOf(i)).filter((x) => x >= 0);
+      return as.length > 0 ? { at: Math.max(...as) } : undefined;
     });
-    expect(r).toEqual({ refused: { at: 5 }, tried: ORDERS_TRIED, bound: true });
+    expect(r).toEqual({ refused: { at: 3 }, tried: ORDERS_TRIED, bound: true });
   });
 
-  it("a group with no order accepted ends the search there, the other groups' orders not tried again", async () => {
+  it("a group with no order accepted: refused, naming it, the other groups' orders not tried again", async () => {
     // Group 0 (A1 to A3): A1 refused while A2 is pending; group 1 (B1, B2): every order refused at
-    // its last B. Once group 1 is shown to have no order after A2, the other beginnings of group 0
-    // (A3 first, ...) would only fail on group 1 again.
+    // its last B.
     const xs: Steps = [
       ["A1", "cancel", [1]],
       ["A2", "cancel", [2]],
@@ -366,19 +370,93 @@ describe("groups of steps touching no row in common, each ordered apart with a b
     const tried: string[] = [];
     const r = await searchOrder(s.steps, s.entries, [0, 0, 0, 1, 1], async (o) => {
       tried.push(s.name(o));
-      if (o.indexOf(0) < o.indexOf(1)) return { at: o.indexOf(0) };
-      return { at: Math.max(o.indexOf(3), o.indexOf(4)) };
+      if (o.includes(0) && o.includes(1) && o.indexOf(0) < o.indexOf(1))
+        return { at: o.indexOf(0) };
+      const bs = [3, 4].map((i) => o.indexOf(i)).filter((x) => x >= 0);
+      return bs.length > 0 ? { at: Math.max(...bs) } : undefined;
     });
-    expect(tried).toEqual([
-      "A1 A2 A3 B1 B2",
-      "A2 A1 A3 B1 B2",
-      "A2 B1 A1 A3 B2",
-      "A2 B1 B2 A1 A3",
-      "A2 B2 A1 A3 B1",
-      "A2 B2 B1 A1 A3",
-    ]);
-    // Named: group 1's first refusal (B2, the last of the second try), its 4 tries.
-    expect(r).toEqual({ refused: { at: 4 }, tried: 4, bound: false });
+    // The whole in the registry's order; group 0 alone, then group 1 alone.
+    expect(tried).toEqual(["A1 A2 A3 B1 B2", "A1 A2 A3", "A2 A1 A3", "B1 B2", "B2 B1"]);
+    expect(r).toEqual({ refused: { at: 1 }, tried: 1, bound: false });
+  });
+
+  /**
+   * `n` withdrawals of one group live made newest first: each refused while a later one (in the
+   * registry) is pending. Before them in the registry, with `others`, a step of another group.
+   */
+  function newestFirst(n: number, others: boolean) {
+    const xs: Steps = [
+      ...(others ? ([["X", "cancel", [99]]] as const) : []),
+      ...Array.from({ length: n }, (_, k) => [`W${k + 1}`, "cancel", [k + 1]] as const),
+    ];
+    const s = stepsOf(xs);
+    const label = xs.map((x) => x[0]);
+    const groups = label.map((x) => (x === "X" ? 1 : 0));
+    let tries = 0;
+    const trial = async (o: readonly number[]) => {
+      tries++;
+      const made = o.map((i) => label[i] as string);
+      const at = made.findIndex(
+        (x, k) => x !== "X" && made.slice(k + 1).some((y) => y !== "X" && y > x),
+      );
+      return at === -1 ? undefined : { at };
+    };
+    return { s, groups, trial, tries: () => tries };
+  }
+
+  it.each([
+    [3, 3],
+    [4, 6],
+  ] as const)(
+    "%i withdrawals made newest first take %i tries, with or without another group's step first in the registry",
+    async (n, need) => {
+      for (const others of [false, true]) {
+        const e = newestFirst(n, others);
+        const r = await searchOrder(e.s.steps, e.s.entries, e.groups, e.trial);
+        expect({ others, bound: r.bound, tried: r.tried }).toEqual({
+          others,
+          bound: false,
+          tried: need,
+        });
+        expect(
+          r.order
+            ?.filter((i) => (e.s.steps[i] as RestoreRow).deletion !== "X")
+            .map((i) => e.s.steps[i]?.deletion),
+        ).toEqual(Array.from({ length: n }, (_, k) => `W${n - k}`));
+      }
+    },
+  );
+
+  it("5 withdrawals made newest first need 10 tries: refused at the bound of 8", async () => {
+    for (const others of [false, true]) {
+      const e = newestFirst(5, others);
+      const r = await searchOrder(e.s.steps, e.s.entries, e.groups, e.trial);
+      expect({ others, bound: r.bound, tried: r.tried }).toEqual({
+        others,
+        bound: true,
+        tried: ORDERS_TRIED,
+      });
+    }
+  });
+
+  it("two groups with their steps between each other's: each counts its own tries, as alone", async () => {
+    // A and B: three withdrawals each, made newest first; in the registry A1 B1 A2 B2 A3 B3.
+    const xs: Steps = ["A1", "B1", "A2", "B2", "A3", "B3"].map(
+      (x, k) => [x, "cancel", [k + 1]] as const,
+    );
+    const s = stepsOf(xs);
+    const label = xs.map((x) => x[0]);
+    const trial = async (o: readonly number[]) => {
+      const made = o.map((i) => label[i] as string);
+      const at = made.findIndex((x, k) => made.slice(k + 1).some((y) => y[0] === x[0] && y > x));
+      return at === -1 ? undefined : { at };
+    };
+    const both = await searchOrder(s.steps, s.entries, [0, 1, 0, 1, 0, 1], trial);
+    const alone = newestFirst(3, false);
+    const one = await searchOrder(alone.s.steps, alone.s.entries, alone.groups, alone.trial);
+    expect(both).toMatchObject({ bound: false, tried: 2 * one.tried });
+    // Merged: each next step the one among the groups' next steps that comes first in the registry.
+    expect(both.order?.map((i) => label[i])).toEqual(["A3", "A2", "A1", "B3", "B2", "B1"]);
   });
 
   it("taken up again after each first k steps of the order found, the rest of it", async () => {
@@ -408,5 +486,46 @@ describe("groups of steps touching no row in common, each ordered apart with a b
         });
       }
     }
+  });
+});
+
+describe("the groups of steps (groupsOf)", () => {
+  /** A read transaction whose events at `rows` (seq to "table row") are on those rows. */
+  const tx = (rows: Record<number, string>) =>
+    ({
+      query: async () => ({
+        rows: Object.entries(rows).map(([seq, at]) => {
+          const [table, row] = at.split(" ");
+          return { seq, target_table: table, target_row: row };
+        }),
+      }),
+    }) as unknown as ReadTx;
+  const entry = (deletion: string, sources: number[], positions: number[]) =>
+    ({
+      deletion,
+      sources,
+      positions: positions.map((seq) => ({ seq, path: "text" })),
+    }) as unknown as DeletionEntry;
+  const step = (deletion: string) =>
+    ({ deletion, registry: "pending", log: "none", step: { kind: "cancel" } }) as RestoreRow;
+
+  it("deletions of the same source data are one group, with no row in common", async () => {
+    const entries = [entry("A", [5], []), entry("B", [5], []), entry("C", [6], [])];
+    const g = await groupsOf(tx({}), [step("A"), step("B"), step("C")], entries);
+    expect(g[0]).toBe(g[1]);
+    expect(g[2]).not.toBe(g[0]);
+  });
+
+  it("deletions touching one row are one group, joined through an entry with no step", async () => {
+    const entries = [
+      entry("A", [1], [10]),
+      entry("X", [2], [11, 12]),
+      entry("B", [3], [13]),
+      entry("C", [4], [14]),
+    ];
+    const rows = { 10: "t1 r1", 11: "t1 r1", 12: "t1 r2", 13: "t1 r2", 14: "t1 r3" };
+    const g = await groupsOf(tx(rows), [step("A"), step("B"), step("C")], entries);
+    expect(g[0]).toBe(g[1]);
+    expect(g[2]).not.toBe(g[0]);
   });
 });
