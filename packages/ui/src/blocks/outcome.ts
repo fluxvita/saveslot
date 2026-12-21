@@ -285,6 +285,9 @@ export function interpolateText(
           out += `[${s.sourceRemoved}]`;
         } else if (res.status === "skipped") {
           out += `[${s.skippedTimeout}]`;
+        } else if (res.status === "unknown") {
+          // A state a newer version returns (12-artifacts/01-spec-format §7), as the other blocks say it.
+          out += `[${s.valueNeedsUpdate}]`;
         } else {
           const detail = res.error
             ? ` (${res.error.code}${res.error.reason ? `: ${res.error.reason}` : ""})`

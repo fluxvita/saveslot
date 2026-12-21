@@ -174,6 +174,12 @@ describe("what the components do not know", () => {
     expect(cell).toContain("tea");
     expect(cell).toContain("This value needs an update to be shown");
     expect(cell).not.toContain("as a newer version does");
+    // A text block reading the query, through its interpolation, says the same.
+    const text = view(
+      spec({ blocks: [{ id: "t", type: "text", body: "Spent {{newer.total}}." }] }),
+    );
+    expect(text).toContain("Spent [This value needs an update to be shown].");
+    expect(text).not.toContain("Block unavailable");
   });
 });
 
