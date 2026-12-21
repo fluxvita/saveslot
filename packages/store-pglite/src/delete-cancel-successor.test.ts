@@ -5,20 +5,23 @@
 // [11-01, 11-07) at the insert's version, a candidate against "five"; with two candidates, "nine
 // narrow" (W2) sets 9 over [11-05, 11-07) at the insert's version too, in the same conflict item.
 // D1 deletes "five": the conflict is cleared, W is still of high impact and goes awaiting in a
-// successor S (`conflict_cleared_by_deletion`); W2, awaiting too, is in no item. D2, confirmed
-// after it, deletes another source of the entity. Cancelling D2 brings the writes back as they were
-// with D1 alone: W back awaiting in S (restored when D2 superseded it), W2 awaiting in no item,
-// nothing opened. Fictional data.
+// successor S (`conflict_cleared_by_deletion`); W2, awaiting too, in a successor S2 of its own, or,
+// in a log 0.5.x wrote (one successor for the earliest write), in no item. D2, confirmed after it,
+// deletes another source of the entity. Cancelling D2 brings the writes back as they were with D1
+// alone: each back awaiting in its successor (restored when D2 superseded it), or W2 in no item as
+// 0.5.x left it, nothing opened. Fictional data.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type AnchorStore,
+  appendDeletion,
   confirmDeletion,
   createOpsContext,
   createTenant,
   executeDeletion,
+  planDeletionOf,
   previewDeletion,
   type ReadTx,
   reconcileLog,
@@ -159,6 +162,77 @@ async function deleteSaid(text: string, name: string): Promise<{ id: string; seq
   return { id: r.deletion.id as string, seq: Number(r.seq) };
 }
 
+/**
+ * D1, the deletion of "five", as 0.5.x wrote it (one successor for the original item, for its
+ * earliest write): both candidates restated awaiting, the one item opened for "nine wide" only
+ * ("nine narrow"'s `item.created` left out), with its registry entry as a confirmation leaves it
+ * (pending). As deletion-awaiting-successors.test.ts builds it.
+ */
+async function oldDeleteFive(): Promise<{ id: string; seq: number }> {
+  const id = `pi_${"7".repeat(16)}`;
+  const narrow = [...writes].find(([, t]) => t === "nine narrow")?.[0] as number;
+  const wide = [...writes].find(([, t]) => t === "nine wide")?.[0] as number;
+  const five = Number(
+    (
+      await rows(
+        `SELECT s.seq FROM sources s JOIN log_content c ON c.seq = s.seq
+         WHERE c.path = 'text' AND c.body LIKE '%"five"%'`,
+      )
+    )[0]?.seq,
+  );
+  const due = "2026-11-11T09:00:00.000Z";
+  const now = ctx().now;
+  const entry = await s.store.write(async (tx) => {
+    const slot = (await tx.query<{ id: string }>("SELECT id FROM slots WHERE name = 'home'"))
+      .rows[0]?.id as string;
+    const plan = await planDeletionOf(tx, { slot, sources: [five as never] });
+    const old = {
+      ...plan,
+      itemEvents: (newId: () => string) =>
+        plan.itemEvents(newId).map((x) => ({
+          ...x,
+          events: x.events.filter(
+            (e: Any) => e.type !== "item.created" || e.blocks.target.origin_event !== narrow,
+          ),
+          opened: x.opened.filter((o) => o.origin !== narrow),
+        })),
+    };
+    const { seq } = await appendDeletion(
+      tx,
+      old as never,
+      {
+        id,
+        dueAt: due,
+        actor: `u_${"1".repeat(26)}` as never,
+        now,
+        newId: (() => {
+          let n = 0;
+          return () => `pi_${String(++n).padStart(16, "0")}`;
+        })(),
+      } as never,
+    );
+    return {
+      deletion: id as never,
+      kind: "privacy" as const,
+      state: "pending" as const,
+      dueAt: due as never,
+      confirmedSeq: seq,
+      sources: [...plan.sources],
+      positions: plan.positions.map((x) => ({ seq: x.seq, path: x.path })) as never,
+    };
+  });
+  await anchor.putDeletion(TENANT as never, entry as never);
+  deletions.set(Number(entry.confirmedSeq), "D1");
+  const created = await rows(
+    `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
+     WHERE e.type = 'item.created' AND c.path = 'target' AND e.seq > $1`,
+    [entry.confirmedSeq],
+  );
+  expect(created.map((x) => JSON.parse(x.body).origin_event)).toEqual([wide]);
+  expect(await pendingOf("nine narrow")).toBe("awaiting in no item");
+  return { id, seq: Number(entry.confirmedSeq) };
+}
+
 const cancel = async (id: string): Promise<Any> =>
   ((await resolve(s.store, ctx(), { id, decision: "cancel" } as never, { anchor } as never)) as Any)
     .cancelled;
@@ -263,19 +337,23 @@ const carryOut = (id: string) =>
 /** The items by name and state, sorted. */
 const named = async () => [...(await items()).values()].map((x) => `${x.name}: ${x.state}`).sort();
 
-/** What a cancellation's receipt lists, the items' IDs read as their names. */
+/**
+ * What a cancellation's receipt lists, the items' IDs read as their names; the items restored by
+ * name (the receipt has them by ID, random here).
+ */
 async function receipt(cancelled: Any) {
   const all = await items();
   const name = (id: string) => all.get(id)?.name ?? id;
   return {
     rows: (cancelled.rows as Any[]).length,
     reverted: (cancelled.reverted as Any[]).map((x) => said(x.seq)),
-    restored: (cancelled.restored as string[]).map(name),
+    restored: (cancelled.restored as string[]).map(name).sort(),
   };
 }
 
 const C = "conflict of nine wide";
 const S = "awaiting of nine wide, opened by D1";
+const S2 = "awaiting of nine narrow, opened by D1";
 
 describe("a later deletion cancelled while an earlier one that opened an awaiting successor is pending (03-deletion «Corollaries»)", () => {
   // Each case: D1 deletes "five", D2 `second`; D2 cancelled. The cancellation goes through and
@@ -289,6 +367,8 @@ describe("a later deletion cancelled while an earlier one that opened an awaitin
     items: string[];
     wide: string;
     narrow?: string;
+    /** D1 as 0.5.x wrote it (`oldDeleteFive`). */
+    old?: boolean;
   }[] = [
     {
       name: "one candidate, D2 deletes W's own source: S, which D2 superseded, restored; W back awaiting in it",
@@ -309,8 +389,49 @@ describe("a later deletion cancelled while an earlier one that opened an awaitin
       wide: `awaiting in ${S}`,
     },
     {
-      name: 'two candidates as written today, D2 deletes "nine early": W2, in effect with D2, back awaiting in no item; nothing opened',
+      name: 'two candidates, each with its own successor, D2 deletes "nine early": S2, which D2 superseded, restored; W2 restated awaiting in it',
       two: true,
+      second: "nine early",
+      receipt: { rows: 1, reverted: ["nine narrow"], restored: [S2] },
+      restated: ["nine narrow: awaiting"],
+      items: [`${C}: superseded`, `${S}: open`, `${S2}: open`],
+      wide: `awaiting in ${S}`,
+      narrow: `awaiting in ${S2}`,
+    },
+    {
+      name: "two candidates, each with its own successor, D2 deletes W2's own source: S2 restored; W2 back awaiting in it",
+      two: true,
+      second: "nine narrow",
+      receipt: { rows: 0, reverted: [], restored: [S2] },
+      restated: [],
+      items: [`${C}: superseded`, `${S}: open`, `${S2}: open`],
+      wide: `awaiting in ${S}`,
+      narrow: `awaiting in ${S2}`,
+    },
+    {
+      name: "two candidates, each with its own successor, D2 deletes the insert's source: both restated awaiting, S and S2 restored",
+      two: true,
+      second: "three",
+      receipt: { rows: 1, reverted: ["nine wide", "nine narrow"], restored: [S2, S] },
+      restated: ["nine narrow: awaiting", "nine wide: awaiting"],
+      items: [`${C}: superseded`, `${S}: open`, `${S2}: open`],
+      wide: `awaiting in ${S}`,
+      narrow: `awaiting in ${S2}`,
+    },
+    {
+      name: "two candidates, each with its own successor, D2 deletes W's own source: S restored; W2 awaiting in S2 throughout",
+      two: true,
+      second: "nine wide",
+      receipt: { rows: 0, reverted: [], restored: [S] },
+      restated: [],
+      items: [`${C}: superseded`, `${S}: open`, `${S2}: open`],
+      wide: `awaiting in ${S}`,
+      narrow: `awaiting in ${S2}`,
+    },
+    {
+      name: 'two candidates as 0.5.x writes them (one successor for the earliest write), D2 deletes "nine early": W2, in effect with D2, back awaiting in no item; nothing opened',
+      two: true,
+      old: true,
       second: "nine early",
       receipt: { rows: 1, reverted: ["nine narrow"], restored: [] },
       restated: ["nine narrow: awaiting"],
@@ -319,8 +440,9 @@ describe("a later deletion cancelled while an earlier one that opened an awaitin
       narrow: "awaiting in no item",
     },
     {
-      name: "two candidates as written today, D2 deletes W2's own source: W2 back awaiting in no item; nothing opened",
+      name: "two candidates as 0.5.x writes them (one successor for the earliest write), D2 deletes W2's own source: W2 back awaiting in no item; nothing opened",
       two: true,
+      old: true,
       second: "nine narrow",
       receipt: { rows: 0, reverted: [], restored: [] },
       restated: [],
@@ -329,8 +451,9 @@ describe("a later deletion cancelled while an earlier one that opened an awaitin
       narrow: "awaiting in no item",
     },
     {
-      name: "two candidates as written today, D2 deletes the insert's source: both restated awaiting, S restored, W2 in no item",
+      name: "two candidates as 0.5.x writes them (one successor for the earliest write), D2 deletes the insert's source: both restated awaiting, S restored, W2 in no item",
       two: true,
+      old: true,
       second: "three",
       receipt: { rows: 1, reverted: ["nine wide", "nine narrow"], restored: [S] },
       restated: ["nine narrow: awaiting", "nine wide: awaiting"],
@@ -339,8 +462,9 @@ describe("a later deletion cancelled while an earlier one that opened an awaitin
       narrow: "awaiting in no item",
     },
     {
-      name: "two candidates as written today, D2 deletes W's own source: S restored; the item Y D2 opened for W2 stays open with W2 in it",
+      name: "two candidates as 0.5.x writes them (one successor for the earliest write), D2 deletes W's own source: S restored; the item Y D2 opened for W2 stays open with W2 in it",
       two: true,
+      old: true,
       second: "nine wide",
       receipt: { rows: 0, reverted: [], restored: [S] },
       restated: [],
@@ -354,7 +478,7 @@ describe("a later deletion cancelled while an earlier one that opened an awaitin
       c.name,
       async () => {
         await history(c.two);
-        const d1 = await deleteSaid("five", "D1");
+        const d1 = c.old === true ? await oldDeleteFive() : await deleteSaid("five", "D1");
         const d2 = await deleteSaid(c.second, "D2");
         const before = [...(await items()).keys()].sort();
         const cancelled = await cancel(d2.id);
@@ -376,9 +500,6 @@ describe("a later deletion cancelled while an earlier one that opened an awaitin
       T,
     );
   }
-
-  // The shape where the one-successor-per-write fix gives W2 an awaiting item of its own when D1
-  // turns it awaiting is not built here: that fix is not on this branch.
 
   it(
     "an earlier deletion cancelled while a later one is still pending on the row: still refused (cancellation_opens_item), nothing written",
@@ -431,15 +552,15 @@ describe("a later deletion cancelled while an earlier one that opened an awaitin
   );
 
   it(
-    "two candidates, an earlier deletion cancelled after the later one was confirmed: refused (cancellation_opens_item), though W2 is left in no item by the log",
+    "two candidates as 0.5.x writes them, an earlier deletion cancelled after the later one was confirmed: refused (cancellation_opens_item), though W2 is left in no item by the log",
     async () => {
-      // D1 deletes "five": S opened for W, W2 awaiting in no item. D0 deletes the insert's source
+      // D1 deletes "five" as 0.5.x wrote it: S opened for W, W2 awaiting in no item. D0 deletes the insert's source
       // (both in effect, S superseded); d deletes W2. D0 cancelled: S restored. Cancelling d would
       // leave W2 awaiting in no item; d is the last pending deletion on the row, but D0, confirmed
       // before it, was cancelled after its confirmation: the state after is not read as one the
       // log had, and the cancellation is refused as before.
       await history(true);
-      const d1 = await deleteSaid("five", "D1");
+      const d1 = await oldDeleteFive();
       const d0 = await deleteSaid("three", "D0");
       const d = await deleteSaid("nine narrow", "d");
       expect(await refusal(d0.id)).toBeUndefined();
