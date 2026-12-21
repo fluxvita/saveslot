@@ -140,6 +140,8 @@ async function issue(slots?: string[]): Promise<{ token: string; id: string }> {
 let down = false;
 /** Set: each write waits for it before it reaches the service. */
 let writesWait: Promise<void> | undefined;
+/** Set: told when a write arrives, before it waits for `writesWait`. */
+let onWrite: (() => void) | undefined;
 const sent: { key: string | null; ops: number }[] = [];
 /** Every revoke the service is sent: its row and the version it is at. */
 const revokes: { row: string; ver: string }[] = [];
@@ -148,6 +150,7 @@ let historyFails: { row: string; status: number; code: string; param?: string } 
 const toService: typeof fetch = async (input, init) => {
   if (down) throw new Error("the service is unreachable");
   if (init?.method === "POST" && pathOf(input) === "/v1/writes") {
+    onWrite?.();
     await writesWait;
     const body = JSON.parse(String(init.body)) as {
       ops: { intent?: string; row?: string; ver?: string }[];
@@ -189,6 +192,7 @@ function coreOn(db: TestDatabase): ConnectorCore {
 beforeEach(async () => {
   down = false;
   writesWait = undefined;
+  onWrite = undefined;
   sent.length = 0;
   revokes.length = 0;
   historyFails = undefined;
@@ -1494,14 +1498,19 @@ describe("forgetting a source account with subscriptions", () => {
     writesWait = new Promise<void>((r) => {
       letGo = r;
     });
-    // A write starts a sync, which reads its batch and waits to send it.
+    // A write starts a sync, which reads its batch and, sending it, is held: told when it is.
+    const sending = new Promise<void>((r) => {
+      onWrite = r;
+    });
     await write(core, token, [nightOp("n1", { minutes: 400 })]);
-    await new Promise((r) => setTimeout(r, 100));
+    await sending;
     let forgotten = false;
     const forgetting = core.forgetSourceAccount("acc_ada", sourceAccount).finally(() => {
       forgotten = true;
     });
-    await new Promise((r) => setTimeout(r, 300));
+    // However long the rest takes, it has not returned while the batch is held: turns of the event
+    // loop given to it, not a pause that a slow machine may outlast.
+    for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
     expect(forgotten).toBe(false);
     letGo();
     await forgetting;
