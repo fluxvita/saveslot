@@ -2399,7 +2399,7 @@ type Notice =
                                                                                                      // compatible ones included, written as "table" or "table.field", using current names (a dropped one uses its name before the drop); changes to the slot itself
                                                                                                      // (rename, time zone change) are written as the slot's current name. Deduplicated and sorted by name
   | { code: "migration_progress"; slot: SlotName; target_sv: Sv; done: number; total: number; item?: ItemId }  // @later: not given in the first version; a caller learns a migration is open from draft_outdated (migrating) and the migration in catalog and the item's detail
-  | { code: "deletion_overdue"; slot: SlotName; item: ItemId }                                       // a deletion that is due has not yet been physically erased
+  | { code: "deletion_overdue"; slot: SlotName; item: ItemId }                                       // a per-source deletion that is due has not yet been physically erased (a whole-slot deletion: overdue of slots.deletion_status)
   | { code: "job_failed"; slot: SlotName; job: JobId };                                              // @later
 ```
 
@@ -2745,7 +2745,7 @@ interface SlotsCancelDeletionParams {
 interface SlotsCancelDeletionResult {
   deletion: ItemId;
   seq: Seq;                     // the operation number of the cancellation event
-  /** name is not given once the slot has later been executed (confirmed again and executed after the cancellation); a resent request gets the same. */
+  /** The slot's current name: a repeated cancellation returns the first result, with the slot's current name. Not given once the slot has later been executed (confirmed again and executed after the cancellation); a resent request gets the same. */
   slot: { slot_id: SlotId; name?: SlotName };
   /** The items restored to open (those closed at confirmation). At most 50, with the total. */
   items_restored: Array<{ item: ItemId; type: ItemType }>;
@@ -2839,10 +2839,10 @@ interface SlotsListDeletionsResult extends PageResult {
 Example:
 
 ```json
-{ "state": "pending" }
+{ "kind": "slot", "state": "pending" }
 ```
 ```json
-{ "deletions": [{ "deletion": "pi_8VQ3…", "slot_id": "sl_4KTZ8M2Q9VHB3XCD", "name": "ledger", "state": "pending",
+{ "total": 1, "deletions": [{ "deletion": "pi_8VQ3…", "slot_id": "sl_4KTZ8M2Q9VHB3XCD", "name": "ledger", "state": "pending",
   "confirmed_at": "2026-12-01T10:00:00+08:00", "expires_at": "2026-12-08T10:00:00+08:00" }] }
 ```
 

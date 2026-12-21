@@ -304,6 +304,29 @@ export function seesWhole(visibility: Visibility, slot: string): boolean {
   return visibility.slots.some((x) => x.slot === slot && x.tables === undefined);
 }
 
+/**
+ * Whether a caller with `visibility` sees privacy deletion `id` (04-contract `resolve` step 1, and the type the service judges a decision's scope by): a
+ * privacy deletion, in a slot the caller sees whole that is there and not frozen. A whole slot's
+ * deletion is no item (03-deletion «Deleting a whole slot»: cancelled through
+ * `slots.cancel_deletion`, not through `resolve`); in a slot a whole slot's deletion froze, nothing
+ * exists for any caller in the grace period, its privacy deletions included, as in a slot deleted
+ * whole: either is answered as an ID no deletion has.
+ */
+export async function privacyDeletionSeen(
+  tx: ReadTx,
+  visibility: Visibility,
+  id: string,
+): Promise<boolean> {
+  const r = await tx.query<{ slot: string }>(
+    `SELECT e.slot FROM deletions d JOIN log_events e ON e.seq = d.confirmed_seq
+     JOIN slots s ON s.id = e.slot AND s.frozen_by IS NULL
+     WHERE d.id = $1 AND d.kind = 'privacy'`,
+    [id],
+  );
+  const slot = r.rows[0]?.slot;
+  return slot !== undefined && seesWhole(visibility, slot);
+}
+
 /** `sources`: list, search or get, as `actor` with `visibility`. */
 export async function sourcesInTx(
   tx: ReadTx,

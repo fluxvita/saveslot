@@ -74,7 +74,7 @@ import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
 import { cmpKeys, type KeySpec, rangeOf } from "./rows.ts";
 import { logPosition, reachOf, restoreCount } from "./select.ts";
 import { type Visibility, type VisibleSlot, visibleSlots, wholeSlot } from "./slots.ts";
-import { seesWhole } from "./sources.ts";
+import { privacyDeletionSeen, seesWhole } from "./sources.ts";
 import { actors } from "./timeline.ts";
 
 export { closedItemVersion };
@@ -186,15 +186,11 @@ export async function pendingItemTypeInTx(
   if (x === undefined) {
     // A `deletion` item is a privacy deletion's (the deletion table), about its slot as a whole:
     // within the range only with every table of the slot in it, as a `schema_change` item. A whole
-    // slot's deletion is no item (05-surfaces §14): not found, as an ID no deletion has, whatever
-    // the range, so that no caller tells one from the other.
-    const d = await tx.query<{ slot: string }>(
-      `SELECT e.slot FROM deletions d JOIN log_events e ON e.seq = d.confirmed_seq
-       WHERE d.id = $1 AND d.kind = 'privacy'`,
-      [id],
-    );
-    const slot = d.rows[0]?.slot;
-    return slot !== undefined && seesWhole(visibility, slot) ? "deletion" : undefined;
+    // slot's deletion is no item (05-surfaces §14), nor is a privacy deletion in a slot a whole
+    // slot's deletion froze or carried out (03-deletion «Deleting a whole slot»): not found, as an
+    // ID no deletion has, whatever the range, so that no caller tells one from the other
+    // (`privacyDeletionSeen`).
+    return (await privacyDeletionSeen(tx, visibility, id)) ? "deletion" : undefined;
   }
   return placeOf(x, await visibleSlots(tx, visibility)) === undefined ? undefined : x.type;
 }

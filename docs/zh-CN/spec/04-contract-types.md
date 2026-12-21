@@ -2402,7 +2402,7 @@ type Notice =
                                                                                                      // 兼容的也算，写成「表」或「表.字段」，用现在的名字（被删的用删之前的名字）；slot 本身的改动
                                                                                                      // （改名、改时区）写成这个 slot 现在的名字。去重、按名字排序
   | { code: "migration_progress"; slot: SlotName; target_sv: Sv; done: number; total: number; item?: ItemId }  // @later：第一版不给；调用方从 draft_outdated（migrating）与 catalog、事项详情里的 migration 得知有迁移开着
-  | { code: "deletion_overdue"; slot: SlotName; item: ItemId }                                       // 已到期的删除尚未物理删除
+  | { code: "deletion_overdue"; slot: SlotName; item: ItemId }                                       // 已到期的按来源的删除尚未物理删除（整 slot 删除见 slots.deletion_status 的 overdue）
   | { code: "job_failed"; slot: SlotName; job: JobId };                                              // @later
 ```
 
@@ -2745,7 +2745,7 @@ interface SlotsCancelDeletionParams {
 interface SlotsCancelDeletionResult {
   deletion: ItemId;
   seq: Seq;                     // 撤回事件的操作号
-  /** name 在这个 slot 之后已被执行（撤回之后又一次确认并执行）时不给，重发得到的结果同样不给。 */
+  /** slot 现在的名字：再撤回一次返回第一次的结果，其中名字是 slot 现在的名字。这个 slot 之后已被执行（撤回之后又一次确认并执行）时不给，重发得到的结果同样不给。 */
   slot: { slot_id: SlotId; name?: SlotName };
   /** 恢复为未决的事项（确认时关闭的那些）。最多 50 条，另给总数。 */
   items_restored: Array<{ item: ItemId; type: ItemType }>;
@@ -2839,10 +2839,10 @@ interface SlotsListDeletionsResult extends PageResult {
 例：
 
 ```json
-{ "state": "pending" }
+{ "kind": "slot", "state": "pending" }
 ```
 ```json
-{ "deletions": [{ "deletion": "pi_8VQ3…", "slot_id": "sl_4KTZ8M2Q9VHB3XCD", "name": "ledger", "state": "pending",
+{ "total": 1, "deletions": [{ "deletion": "pi_8VQ3…", "slot_id": "sl_4KTZ8M2Q9VHB3XCD", "name": "ledger", "state": "pending",
   "confirmed_at": "2026-12-01T10:00:00+08:00", "expires_at": "2026-12-08T10:00:00+08:00" }] }
 ```
 

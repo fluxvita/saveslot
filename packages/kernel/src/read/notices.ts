@@ -127,7 +127,10 @@ export interface DeletionOverdueNotice {
 /**
  * The `deletion_overdue` notices of a call: one for each deletion still pending in a slot it
  * involves whose due time is not after `now`, the one due first first (then by ID), at most three.
- * The slot is its confirmation's (its `deletion` item is derived from the deletion, 09 §5.9).
+ * The slot is its confirmation's (its `deletion` item is derived from the deletion, 09 §5.9). A
+ * privacy deletion's only (04-contract «notices[]»): a whole slot's deletion past its expiry is
+ * told by `overdue` in its status and the list (./ops/slot-deletion-cancel.ts), its slot being in no
+ * call; frozen, the slot is not involved anyway.
  */
 export async function deletionOverdueNotices(
   store: TenantStore,
@@ -141,7 +144,7 @@ export async function deletionOverdueNotices(
     if (ids.size === 0) return [];
     const r = await tx.query<{ id: string; slot_id: string }>(
       `SELECT d.id, e.slot AS slot_id FROM deletions d JOIN log_events e ON e.seq = d.confirmed_seq
-        WHERE d.state = 'pending' AND d.due_at <= $2 AND e.slot = ANY($1)
+        WHERE d.kind = 'privacy' AND d.state = 'pending' AND d.due_at <= $2 AND e.slot = ANY($1)
         ORDER BY d.due_at, d.id LIMIT ${MAX_NOTICES}`,
       [[...ids], now] as never,
     );

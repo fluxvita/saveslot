@@ -306,7 +306,7 @@ export interface SlotsCancelDeletionResult {
   deletion: ItemId;
   /** The operation number of the cancellation event. */
   seq: Seq;
-  /** `name` is not given once the slot has later been executed (confirmed again and executed after the cancellation); a resent request gets the same. */
+  /** The slot's current name: a repeated cancellation returns the first result, with the slot's current name. Not given once the slot has later been executed (confirmed again and executed after the cancellation); a resent request gets the same. */
   slot: { slot_id: SlotId; name?: SlotName };
   /** The items restored to open (those closed at confirmation). At most 50, with the total. */
   items_restored: Array<{ item: ItemId; type: ItemType }>;

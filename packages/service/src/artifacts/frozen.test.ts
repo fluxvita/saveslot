@@ -1,8 +1,8 @@
 // The Artifacts of a slot frozen by a whole slot's deletion (12-artifacts/04-lifecycle §2, §3;
 // 03-evaluation §2; 04-contract §18 «Visibility»): from the confirmation on, answered as for a
 // removed slot, to a user session and to a connection; after a cancellation, as usual again. The
-// deletion is confirmed through the service, as a local user session calls it; the cancellation is
-// done as its step will do it (the slot unfrozen, the deletion cancelled). Fictional data.
+// deletion is confirmed and cancelled through the service, as a local user session calls them.
+// Fictional data.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -328,10 +328,8 @@ describe("the Artifacts of a slot frozen by a whole slot's deletion", () => {
   it(
     "cancelled: the slot's name back, the health stored left as it was until the next evaluation",
     async () => {
-      await t.store.write(async (tx) => {
-        await tx.query("UPDATE slots SET frozen_by = NULL WHERE id = $1", [money]);
-        await tx.query("UPDATE deletions SET state = 'cancelled' WHERE id = $1", [deletion]);
-      });
+      const back = await op("slots.cancel_deletion", { deletion });
+      expect(back).toMatchObject({ deletion, slot: { slot_id: money, name: "money" } });
       const l = (await artifactList(call({}))) as Loose;
       expect(l.artifacts).toEqual([
         expect.objectContaining({ id: kept.id, slot_name: "money", health: "source_removed" }),

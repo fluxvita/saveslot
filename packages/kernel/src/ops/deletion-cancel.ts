@@ -13,8 +13,9 @@
 // and after get a derived write each (03-deletion «Cancelling a deletion is symmetric with confirming it»).
 //
 // The order (04-contract `resolve`): a deletion not there, or in a slot the caller does not see
-// whole, is `not_found`; cancelled already: the receipt again, `replayed: true`, rebuilt from the
-// event; past its due time (or executed): `item_closed` (`expired`). `item_ver` is not checked.
+// whole or that a whole slot's deletion froze or deleted, is `not_found`; cancelled already: the
+// receipt again, `replayed: true`, rebuilt from the event; past its due time (or executed):
+// `item_closed` (`expired`). `item_ver` is not checked.
 //
 // Then under the tenant's serial write lock, in one write transaction: the event, its item events
 // and derived writes, applied. After the commit the registry entry becomes `cancelled`; a failure
@@ -45,7 +46,7 @@ import { onlyCancelledGave } from "../judge/restate.ts";
 import type { NewEvent } from "../log/build.ts";
 import { type CallEffect, noteEffect } from "../log/effect.ts";
 import { appendOperation, readEvents, readTail } from "../log/log.ts";
-import { seesWhole } from "../read/sources.ts";
+import { privacyDeletionSeen } from "../read/sources.ts";
 import type { AnchorStore, TenantId } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { READABLE_CONTENT } from "../store/readable-content.ts";
@@ -678,8 +679,10 @@ export async function cancelDeletion(
       tx,
     ): Promise<{ receipt: CancelReceipt; effect: CallEffect; cancelled?: DeletionRow }> => {
       const d = await deletionRow(tx, input.id);
-      // 1. Not there, or in a slot the caller does not see whole (a deletion is the slot's).
-      if (d === undefined || !seesWhole(ctx.visibility, d.slot)) throw notFound();
+      // 1. Not there, or in a slot the caller does not see whole (a deletion is the slot's), or a
+      // whole slot's, or in a slot frozen or deleted whole (`privacyDeletionSeen`).
+      if (d === undefined || !(await privacyDeletionSeen(tx, ctx.visibility, d.id)))
+        throw notFound();
       await findRequest(tx, key, ctx.now, {
         requestKey: ctx.idempotency_window,
         idempotencyKey: ctx.idempotency_key_window,

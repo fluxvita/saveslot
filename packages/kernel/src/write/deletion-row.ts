@@ -48,18 +48,21 @@ export interface PriorLog {
   readonly events: readonly StoredEvent[];
 }
 
-/** Reads the slot's deletions and their events. */
+/**
+ * Reads the slot's privacy deletions and their events. A whole slot's deletion of the slot is left
+ * out, with its cancellation: it touches no row and restates nothing (09-event-format «Deleting a
+ * whole slot»), and one the slot is there after was cancelled.
+ */
 export async function priorDeletions(tx: ReadTx, slot: string): Promise<PriorLog> {
-  const heads = await tx.query<{ seq: unknown; type: string; op: unknown }>(
+  const all = await tx.query<{ seq: unknown; type: string; op: unknown }>(
     `SELECT seq, type, op FROM log_events WHERE slot = $1
        AND type IN ('deletion.confirmed', 'deletion.cancelled', 'deletion.executed') ORDER BY seq`,
     [slot],
   );
-  if (heads.rows.length === 0) return { deletions: [], events: [] };
-  const seqs = heads.rows.map((h) => Number(h.seq));
+  if (all.rows.length === 0) return { deletions: [], events: [] };
   const blocks = await tx.query<{ seq: unknown; path: string; body: string | null }>(
     `SELECT seq, path, body FROM ${rawContentOf("$1")} c WHERE body IS NOT NULL`,
-    [seqs] as never,
+    [all.rows.map((h) => Number(h.seq))] as never,
   );
   const by = new Map<number, Record<string, unknown>>();
   for (const b of blocks.rows) {
@@ -68,6 +71,24 @@ export async function priorDeletions(tx: ReadTx, slot: string): Promise<PriorLog
     m[b.path] = JSON.parse(b.body as string);
     by.set(s, m);
   }
+  const whole = new Set(
+    (
+      await tx.query<{ id: string }>(
+        "SELECT d.id FROM deletions d JOIN log_events e ON e.seq = d.confirmed_seq WHERE d.kind = 'slot' AND e.slot = $1",
+        [slot],
+      )
+    ).rows.map((x) => x.id),
+  );
+  const heads = {
+    rows: all.rows.filter(
+      (h) =>
+        !whole.has(
+          (by.get(Number(h.seq))?.["target"] as { deletion?: string } | undefined)?.deletion ?? "",
+        ),
+    ),
+  };
+  if (heads.rows.length === 0) return { deletions: [], events: [] };
+  const seqs = heads.rows.map((h) => Number(h.seq));
   const events: StoredEvent[] = heads.rows.map((h) => ({
     header: { type: h.type, seq: Number(h.seq) as Seq, op: Number(h.op) as never },
     blocks: by.get(Number(h.seq)) ?? {},

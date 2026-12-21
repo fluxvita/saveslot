@@ -17,6 +17,8 @@ import type {
   ResolveResult,
   SlotsCancelDeletionResult,
   SlotsDeletionStatusResult,
+  SlotsListDeletionsParams,
+  SlotsListDeletionsResult,
   SqlParams,
   SqlResult,
   TimelineResult,
@@ -306,6 +308,22 @@ const slotDeletionStatus = {
   ],
 } satisfies SlotsDeletionStatusResult;
 
+// 04-contract-types §8.10, the `slots.list_deletions` parameters and result examples.
+const slotDeletionsListed = { kind: "slot", state: "pending" } satisfies SlotsListDeletionsParams;
+const slotDeletionsList = {
+  total: 1,
+  deletions: [
+    {
+      deletion: "pi_8VQ3…",
+      slot_id: "sl_4KTZ8M2Q9VHB3XCD",
+      name: "ledger",
+      state: "pending",
+      confirmed_at: "2026-12-01T10:00:00+08:00",
+      expires_at: "2026-12-08T10:00:00+08:00",
+    },
+  ],
+} satisfies SlotsListDeletionsResult;
+
 // The spec has no JSON error example; this one is built from the §9 table (`unknown_field`:
 // `name`, `nearest`) and the HTTP body of 05-surfaces §13.
 const errorBody = {
@@ -373,6 +391,8 @@ describe("contract types", () => {
     ['"token": "slt_…"', issued],
     ['"seq": 1290, "slot": { "slot_id": "sl_4KTZ8M2Q9VHB3XCD"', slotDeletionCancelled],
     ['"kind": "slot", "deletion": "pi_8VQ3…"', slotDeletionStatus],
+    ['{ "kind": "slot", "state": "pending" }', slotDeletionsListed],
+    ['"total": 1, "deletions": [{ "deletion": "pi_8VQ3…"', slotDeletionsList],
   ])("the example holding %s is the spec's, as written there", (text, example) => {
     expect(example).toEqual(specExample(text));
   });
