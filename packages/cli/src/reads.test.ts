@@ -459,6 +459,31 @@ describe("history (06 §4.7)", () => {
     expect(lines[1]).toContain("ver=v10.0 (a historical version, not for writing)");
     const empty = render(asOfResult({ ...asOf, rows: [], total: 0 }), terminal);
     expect(empty).toContain("it did not exist yet");
+    // With --valid-at (state tables only): no stretch held that moment, not "did not exist".
+    const none = render(asOfResult({ ...asOf, rows: [], total: 0 }, "2026-10-15"), terminal);
+    expect(none).not.toContain("it did not exist yet");
+    expect(none).toContain(
+      "nothing recorded then holds 「2026-10-15」: the entity had no records yet, or had no value at that moment; run it without --valid-at to see all its stretches then",
+    );
+  });
+
+  it("as of a task: the task's other reads of it, to see one of them", () => {
+    const asOf = {
+      mode: "as_of",
+      as_of: { seq: 41, recorded_at: "2026-11-03T13:05:00.000Z" },
+      sv: 1,
+      timezone: "Asia/Shanghai",
+      total: 0,
+      rows: [],
+      other_reads: [
+        { read: "rd_8C4MY5TRXJHK2HQ7", seq: 38, at: "2026-11-03T12:40:00.000Z" },
+        { read: "rd_9A4MY5TRXJHK2HQ7", seq: 40, at: "2026-11-03T12:58:00.000Z" },
+      ],
+    } as never;
+    const lines = render(asOfResult(asOf), terminal).split("\n");
+    expect(lines[1]).toBe(
+      "this task read it 2 more times: rd_8C4MY5TRXJHK2HQ7 (#38, 2026-11-03 20:40), rd_9A4MY5TRXJHK2HQ7 (#40, 2026-11-03 20:58); this is the last; to see one of them, give read:rd_8C4MY5TRXJHK2HQ7 as the point",
+    );
   });
 
   it("as of a point, an end a deletion removed: (deleted), and the result says what was left out", () => {

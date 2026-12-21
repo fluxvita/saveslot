@@ -1939,7 +1939,7 @@ const historyAsOfCommand = command(
       ...(o.limit !== undefined ? { limit: o.limit } : {}),
       ...(o.cursor !== undefined ? { cursor: o.cursor } : {}),
     } as never);
-    return { json: r, lines: asOfResult(r as unknown as AsOfResult) };
+    return { json: r, lines: asOfResult(r as unknown as AsOfResult, validAt) };
   },
   detailNotYet,
 );
@@ -2603,7 +2603,7 @@ const historyOld: Command = command(
         ...(detail !== undefined ? { detail } : {}),
         ...page,
       } as never);
-      return { json: r, lines: asOfResult(r as unknown as AsOfResult) };
+      return { json: r, lines: asOfResult(r as unknown as AsOfResult, validAt) };
     }
     if (validAt !== undefined || detail !== undefined) throw new UsageError(TEXTS.asOfOnly);
     const r = await c.history({
