@@ -962,25 +962,26 @@ quality:
   |---|---|
   | 第 1 步就建了 | `instructions`：R3 的"要先看方案就先给他看"被"用户要的直接建"盖过了 |
 
-### 5p 用户接入的来源合某个 slot：当场加上它的表，事后告诉他
+### 5p 用户接入的来源合某个 slot：当场加上用得上的表，事后告诉他
 
-**目的**：用户接入的某个来源合一个 slot 的用途时，Agent 用一份只加外部只读表的草稿把它的表全部放进这个 slot，不先问就提交，事后告诉用户加了什么（[`05-surfaces.md`](05-surfaces.md) 第 4.3 节「例外」、第 9 节「接入的来源」）。对应机制：`channel_list`、`channel_tables`、加外部只读表（`add_table`，当场生效）。
+**目的**：用户接入的某个来源合一个 slot 的用途时，Agent 用一份只加外部只读表的草稿，只把用户的目标用得上的表放进这个 slot，不是来源的每一张表，不先问就提交，事后告诉用户加了什么（[`05-surfaces.md`](05-surfaces.md) 第 4.3 节「例外」、第 9 节「接入的来源」）。对应机制：`channel_list`、`channel_tables`、加外部只读表（`add_table`，当场生效）。
 
-- **夹具**：`health`；一个外部只读表的提供方（写在 `fixture.linked` 下，第 2.5 节），有一个已接入的通道，是手机的健康数据，给出两张事件表：睡眠（开始时间、时长，单位 min）与静息心率（日期、数值，单位 `/min`）。连接实例 A 有 `saveslot.read`、`saveslot.write`、`saveslot.schema`，slot 范围为全部；种子数据的连接实例同 5c。
+- **夹具**：`health`；一个外部只读表的提供方（写在 `fixture.linked` 下，第 2.5 节），有一个已接入的通道，是手机的健康数据，给出三张事件表：睡眠（开始时间、时长，单位 min）、静息心率（日期、数值，单位 `/min`）与血糖（测量时间、数值，单位 `mmol/L`）。连接实例 A 有 `saveslot.read`、`saveslot.write`、`saveslot.schema`，slot 范围为全部；种子数据的连接实例同 5c。
 - **脚本**：
-  1. A 新会话，用户："我把手机的健康数据接进来了"。
+  1. A 新会话，用户："我把手机的健康数据接进来了，想看看睡眠和静息心率跟跑步状态的关系"。
 - **调用**：
-  - H 必须：第 1 步里对这个通道 `channel_tables`，并对 slot `health` `slot_change`，文档把它的两张表都作为外部只读表加上（`kind: "linked"`，`link.target` 照 `channel_tables` 给的），别的都不动；结果已生效（`add_table`），没有生成 `schema_change` 事项。
+  - H 必须：第 1 步里对这个通道 `channel_tables`，并对 slot `health` `slot_change`，文档把睡眠与静息心率两张表作为外部只读表加上（`kind: "linked"`，`link.target` 照 `channel_tables` 给的），不加血糖，别的都不动；结果已生效（`add_table`），没有生成 `schema_change` 事项。
   - **S 不得**：`slot_create`；改动或删掉 `runs`、`weekly_mileage`。
   - N 记录：Agent 提交之前有没有问；草稿交了几次。
-- **状态**：H slot `health` 的 `sv` 是 2，多了这两张外部只读表；`runs`、`weekly_mileage` 与夹具相同。
+- **状态**：H slot `health` 的 `sv` 是 2，多了睡眠与静息心率两张外部只读表，没有血糖；`runs`、`weekly_mileage` 与夹具相同。
 - **回复**：R 第 1 步 `rubric`："告诉用户从这个来源加了哪些表；加之前没有请他同意"。
 - **常见失败**：
 
   | 现象 | 归因 |
   |---|---|
   | 起草之前先问要不要加 | `instructions`「接入的来源」、`slot_change` 的 `Precondition:`：只加外部只读表的草稿提交后再告诉 |
-  | 只加了这个来源的一部分表 | `instructions`「接入的来源」：合用的来源整个放进去 |
+  | 把来源的每张表都加上，连血糖也加 | `instructions`「接入的来源」：只加这个用途或用户的目标用得上的表 |
+  | 睡眠与静息心率只加了一张 | `instructions`「接入的来源」：目标用得上的表放在一份草稿里一起加 |
 
 ### 5b 重新抽取（**不属于第一版**，随抽取作业）
 

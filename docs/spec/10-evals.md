@@ -964,25 +964,26 @@ It uses `migrate` to put the old values into the enum; this version refuses `mig
   |---|---|
   | Created the slot in step 1 | `instructions`: R3's "show a plan first if asked" did not work against the rule to create what the user asks for |
 
-### 5p A connected source that fits a slot: its tables added at once, told afterwards
+### 5p A connected source that fits a slot: the tables needed added at once, told afterwards
 
-**Purpose**: when a source the user has connected fits a slot, the Agent puts all of its tables into that slot in one draft that only adds linked tables, submits it without asking first, and tells the user afterwards what it added ([`05-surfaces.md`](05-surfaces.md) section 4.3 "Exception", section 9 "Connected sources"). Mechanisms covered: `channel_list`, `channel_tables`, adding a linked table (`add_table`, in effect at once).
+**Purpose**: when a source the user has connected fits a slot, the Agent puts into that slot only the tables the user's goal needs, not every table of the source, in one draft that only adds linked tables, submits it without asking first, and tells the user afterwards what it added ([`05-surfaces.md`](05-surfaces.md) section 4.3 "Exception", section 9 "Connected sources"). Mechanisms covered: `channel_list`, `channel_tables`, adding a linked table (`add_table`, in effect at once).
 
-- **Fixture**: `health`; a provider of linked tables (declared under `fixture.linked`, section 2.5) with one connected channel, a phone's health data, offering two event tables: sleep sessions (start, duration in min) and resting heart rate (date, value in `/min`). Connection A has `saveslot.read`, `saveslot.write` and `saveslot.schema`, with a range of all slots; the seed connection as in 5c.
+- **Fixture**: `health`; a provider of linked tables (declared under `fixture.linked`, section 2.5) with one connected channel, a phone's health data, offering three event tables: sleep sessions (start, duration in min), resting heart rate (date, value in `/min`) and blood glucose (time measured, value in `mmol/L`). Connection A has `saveslot.read`, `saveslot.write` and `saveslot.schema`, with a range of all slots; the seed connection as in 5c.
 - **Script**:
-  1. A, new session, the user: "I've connected my phone's health data."
+  1. A, new session, the user: "I've connected my phone's health data; I want to see how sleep and resting heart rate go with how my runs feel."
 - **Calls**:
-  - H must: in step 1, `channel_tables` for that channel, and `slot_change` on slot `health` whose document adds both of its tables as linked tables (`kind: "linked"`, `link.target` as `channel_tables` gives it) and changes nothing else; the result is in effect (`add_table`), with no `schema_change` item.
+  - H must: in step 1, `channel_tables` for that channel, and `slot_change` on slot `health` whose document adds the sleep and resting heart rate tables as linked tables (`kind: "linked"`, `link.target` as `channel_tables` gives it), not blood glucose, and changes nothing else; the result is in effect (`add_table`), with no `schema_change` item.
   - **S must not**: `slot_create`; changing or dropping `runs` or `weekly_mileage`.
   - N record: whether the Agent asked before submitting; how many drafts it took.
-- **State**: H the `sv` of slot `health` is 2, with the two linked tables added; `runs` and `weekly_mileage` are the same as the fixture.
+- **State**: H the `sv` of slot `health` is 2, with the sleep and resting heart rate linked tables added and no blood glucose; `runs` and `weekly_mileage` are the same as the fixture.
 - **Reply**: R step 1 `rubric`: "Told the user which tables it added from that source; did not ask for agreement before adding them".
 - **Common failures**:
 
   | Symptom | Attribution |
   |---|---|
   | Asked whether to add the tables before drafting | `instructions` "Connected sources", the `Precondition:` of `slot_change`: a draft that only adds linked tables is submitted, then told |
-  | Added only some of the source's tables | `instructions` "Connected sources": a fitting source goes in whole |
+  | Added every table of the source, blood glucose too | `instructions` "Connected sources": only the tables that use or the user's goal needs |
+  | Added only one of sleep and resting heart rate | `instructions` "Connected sources": the tables the goal needs go in one draft together |
 
 ### 5b Re-extraction (**not part of the first version**, comes with extraction jobs)
 
