@@ -19,6 +19,7 @@ import {
   nestsDeeperThan,
   refuseLevel,
   SOURCE_KINDS,
+  sourceRefIn,
   ToolArgumentError,
   WRITE_TOOL_CONTRACT,
   WRITE_TOOL_REFUSE,
@@ -212,7 +213,7 @@ const SOURCE_REF_LATER =
   "a source_ref segment is not taken over MCP in this version (07-scope-v1 §7)";
 /** The write tools' conversion and refusals, from the contract package (06-cli §2). */
 const writeTool = (n: WriteToolName) => ({
-  refuse: WRITE_TOOL_REFUSE[n],
+  refuse: (args: Args) => WRITE_TOOL_REFUSE[n](args) ?? sourceRefIn(args),
   toContract: asContract(WRITE_TOOL_CONTRACT[n]),
 });
 

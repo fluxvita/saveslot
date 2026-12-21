@@ -56,16 +56,27 @@ export interface WriteToolCall {
   readonly paramOf?: (path: string) => string;
 }
 
-/**
- * What the write tools do not take in an evidence segment (05 §2), as the path within the list:
- * its `level`, or a segment of kind `source_ref`, which MCP does not take yet (07-scope-v1).
- */
+/** What the write tools do not take in an evidence segment (05 §2), as the path within the list: its `level`. */
 function notExposedIn(evidence: unknown): string | undefined {
   if (!Array.isArray(evidence)) return undefined;
   for (const [i, e] of evidence.entries()) {
-    if (e === null || typeof e !== "object") continue;
-    if ("level" in e) return `${i}/level`;
-    if ((e as { kind?: unknown }).kind === "source_ref") return `${i}/kind`;
+    if (e !== null && typeof e === "object" && "level" in e) return `${i}/level`;
+  }
+  return undefined;
+}
+
+/**
+ * A segment of kind `source_ref` in `evidence` or `op_evidence`, as its path: MCP does not take
+ * it yet, while HTTP and the CLI do (07-scope-v1), so only the MCP tools refuse it.
+ */
+export function sourceRefIn(args: Args): string | undefined {
+  for (const list of ["op_evidence", "evidence"] as const) {
+    const xs = args[list];
+    if (!Array.isArray(xs)) continue;
+    for (const [i, e] of xs.entries()) {
+      if (e !== null && typeof e === "object" && (e as { kind?: unknown }).kind === "source_ref")
+        return `${list}/${i}/kind`;
+    }
   }
   return undefined;
 }
@@ -81,7 +92,7 @@ export const SEGMENT_KEYS: Readonly<Record<string, readonly string[]>> = {
   file_ref: ["kind", "name", "mime", "size", "sha256", "origin", "excerpt", "stated_at"],
 };
 
-/** `evidence` with a segment's `level` or a `source_ref` segment: refused (05 §2), at the top. */
+/** `evidence` with a segment's `level`: refused (05 §2), at the top. */
 export const refuseLevel = (args: Args): string | undefined => {
   const at = notExposedIn(args["evidence"]);
   return at !== undefined ? `evidence/${at}` : undefined;
@@ -97,8 +108,8 @@ const exposedAcknowledge = (v: unknown): boolean =>
 /**
  * What record_write does not take in an op: `acknowledge` other than `["discard_unseen"]` (05 §2),
  * `revert` (record_undo's), `premises` and `evidence` (each at the top, `evidence` of an op's own
- * as `op_evidence`: 05 §2). In a segment at the top, its `level` or a `source_ref` segment. The
- * rest goes to the operation, which checks it.
+ * as `op_evidence`: 05 §2). In a segment at the top, its `level`. The rest goes to the operation,
+ * which checks it.
  */
 export function refuseInOps(list: "ops", withheld: readonly string[]) {
   return (args: Args): string | undefined => {
