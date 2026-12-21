@@ -152,10 +152,12 @@ export class CancelSuccessor {
 
   /**
    * The history above; "nine narrow" with `two`; with `other`, "other" inserts a second entity
-   * over [11-05, 11-11), a row none of the others touches.
+   * over [11-05, 11-11), a row none of the others touches. With `tag`, another such entity, each
+   * of its writes said with its words and the tag ("five #2"): histories on entities apart.
    */
-  async history(two: boolean, other = false): Promise<void> {
-    const say = async (op: Any, text: string): Promise<Any> => {
+  async history(two: boolean, other = false, tag = ""): Promise<void> {
+    const say = async (op: Any, said: string): Promise<Any> => {
+      const text = `${said}${tag}`;
       const r: Any = await write(this.s.store, this.ctx(AGENT), {
         sv: 1,
         evidence: [{ kind: "user_message", text }],

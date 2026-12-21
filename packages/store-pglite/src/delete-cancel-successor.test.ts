@@ -668,6 +668,48 @@ describe("a restore puts back what a backup lacks in an order live could have ha
     T,
   );
 
+  it.each([
+    [4, false],
+    [8, true],
+    [9, true],
+  ] as const)(
+    'on %i entities apart, D1 deletes "five", D2 "three" (confirmations interleaved: %s); backup; on each, D2 then D1 cancelled: each entity ordered apart, the restored tenant as live',
+    async (n, interleaved) => {
+      // Each entity in the #1261 shape: in the registry's order D1's withdrawal comes first and is
+      // refused while D2 is pending. The search orders each entity's steps apart, with a bound of
+      // its own: one bound for the whole restore refuses 4 entities with every D1 first, and 9
+      // interleaved.
+      const tags = Array.from({ length: n }, (_, k) => ` #${k + 1}`);
+      for (const tag of tags) await h.history(false, false, tag);
+      const d1: string[] = [];
+      const d2: string[] = [];
+      for (const tag of tags) {
+        d1.push((await deleteSaid(`five${tag}` as Said, `D1${tag}`)).id);
+        if (interleaved) d2.push((await deleteSaid(`three${tag}` as Said, `D2${tag}`)).id);
+      }
+      if (!interleaved)
+        for (const tag of tags) d2.push((await deleteSaid(`three${tag}` as Said, `D2${tag}`)).id);
+      const backup = await h.backup();
+      for (const [k] of tags.entries()) {
+        expect(await refusal(d2[k] as string)).toBeUndefined();
+        expect(await refusal(d1[k] as string)).toBeUndefined();
+      }
+      const now = await h.state(h.s.store);
+      const kept = h.anchorBytes();
+      const both = await h.restoreBoth(backup);
+      expect(restoreError(both.registry.error)).toMatchObject({
+        code: "deletion_again_not_implemented",
+        kind: "items_restored",
+      });
+      expect(restoreError(both.now.error)).toBeUndefined();
+      const put = h.put?.store as never;
+      expect(await h.state(put)).toEqual(now);
+      expect(await h.replaysTheSame(put)).toEqual([]);
+      if (n === 4) expect(await stoppedAtEachStep(backup, kept, both.now.appended, now)).toBe(8);
+    },
+    T * 4,
+  );
+
   it(
     'two candidates as 0.5.x writes them: D1 deletes "five"; backup; D2 "nine wide", D3 "nine early"; D1, D2 cancelled: accepted in the registry\'s order, the same events',
     async () => {
@@ -708,7 +750,7 @@ describe("a restore puts back what a backup lacks in an order live could have ha
       expect(restoreError(both.now.error)).toMatchObject(refused);
       expect((both.now.error as Any).deletions).toEqual((both.registry.error as Any).deletions);
       // Both erasures, which keep the registry's order as confirmations do: no other order to try.
-      expect((both.now.error as Any).search).toEqual({ tried: 0, bound: false });
+      expect((both.now.error as Any).search).toEqual({ tried: 0, bound: false, limit: 8 });
       expect((both.now.error as Any).beforeWriting).toBe(true);
       expect(await h.tail(h.put?.store as never)).toBe(backup);
     },
