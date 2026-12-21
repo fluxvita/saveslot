@@ -16,14 +16,18 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import {
+  cancelSlotDeletion,
   catalog,
+  confirmSlotDeletion,
   createOpsContext,
   createTenant,
   history,
   issueConnection,
   listConnections,
+  listSlotDeletions,
   loadRsql,
   pending,
+  previewSlotDeletion,
   query,
   readsList,
   schemaDraft,
@@ -31,6 +35,7 @@ import {
   sql,
   write,
 } from "@fluxvita/saveslot-kernel";
+import { scratchAnchorStore, slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -119,11 +124,15 @@ let row: string;
 let entity: string;
 let asOf: number;
 
+// Whole slot deletions are made here for `slots.list_deletions` (not in this version: tests only).
+let accepting = false;
 beforeAll(async () => {
+  accepting = slotDeletionEntriesForTests(true);
   await loadRsql();
   s = await openReusable("saveslot-positions-expire-");
 }, T);
 afterAll(async () => {
+  slotDeletionEntriesForTests(accepting);
   await s?.close();
 }, T);
 // Each case on a store of its own: the stand-in event stays in the log, so the store is reset and
@@ -178,6 +187,35 @@ beforeEach(async () => {
     await w([{ intent: "update", table: "notes", ...at, set: { b: `${b}1` } }], { actor: desk.id });
     const c = await w([{ intent: "update", table: "notes", ...at, set: { b: `${b}2` } }]);
     expect(c.pending?.length).toBe(1);
+  }
+  // Two whole slot deletions of another slot, each confirmed and cancelled (`slots.list_deletions`).
+  await schemaDraft(s.store, ctx(), {
+    document: {
+      slot: "attic",
+      base_version: null,
+      timezone: "UTC",
+      tables: [
+        {
+          name: "boxes",
+          kind: "base",
+          description: "one row per box",
+          time: { type: "none" },
+          fields: [{ name: "what", type: "text", required: true, description: "what is in it" }],
+        },
+      ],
+    },
+  });
+  const attic = (
+    await s.store.read((tx) =>
+      tx.query<{ id: string }>("SELECT id FROM slots WHERE name = 'attic'"),
+    )
+  ).rows[0]?.id as string;
+  const anchor = scratchAnchorStore();
+  for (const n of [1, 2]) {
+    const c = ctx();
+    const { binding } = await previewSlotDeletion(s.store, c, { slot_id: attic });
+    const made = await confirmSlotDeletion(s.store, anchor, c, { binding, handle: `dc_${n}` });
+    await cancelSlotDeletion(s.store, anchor, ctx(), { deletion: made.deletion.id });
   }
   // Two reads recorded (`reads.list`).
   await query(s.store, ctx(), { table: "spend" });
@@ -278,6 +316,12 @@ const ENTRIES: readonly Entry[] = [
     params: () => ({ limit: 1 }),
   },
   {
+    name: "slots.list_deletions",
+    file: "ops/slot-deletion-cancel.ts",
+    read: (p) => listSlotDeletions(s.store, ctx(), p as never),
+    params: () => ({ limit: 1 }),
+  },
+  {
     name: "reads.list",
     file: "read/reads-list.ts",
     read: (p) => readsList(s.store, ctx(), p),
@@ -296,7 +340,7 @@ describe("the reads that decode a position", () => {
       .filter((f) => /\b(positionOf|decodePosition)\(/.test(readFileSync(join(root, f), "utf8")))
       .sort();
     expect(callers).toEqual(ENTRIES.map((e) => e.file).sort());
-    expect(callers).toHaveLength(11);
+    expect(callers).toHaveLength(12);
   });
 
   it("and every file that takes the position parameter is one of them, or names it for one", () => {

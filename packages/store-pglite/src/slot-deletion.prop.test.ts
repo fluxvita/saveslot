@@ -1,12 +1,16 @@
 // A whole slot's deletion against an oracle that does not use it (09-event-format «Deleting a whole slot»;
 // 02-architecture «Events after physical erasure», K12): two slots, S and K, written in a random interleaving
 // (inserts, updates, revocations, sometimes a schema change of S), sometimes an earlier whole-slot
-// deletion of S confirmed and cancelled in between (S written on after it), sometimes a deletion by
+// deletion of S confirmed and cancelled in between (S written on after it; by the operations, or
+// its events appended by hand), sometimes a deletion by
 // source in S, carried out at its due time before S is confirmed, or while S is frozen, or pending
 // until S's tombstone carries it out with S; then S confirmed and executed, K written before and
 // after, and sometimes a slot of S's name created and written after the tombstone. The oracle is the
 // same log without any event of S, copied into an empty store and given to apply as it is (no
 // skipped slots, no tombstone of S), with the numbering floor S left added by hand. Checked:
+// - an earlier deletion confirmed and cancelled by the operations leaves every materialized table
+//   but `deletions`, the request keys and the tables' latest operation, and every business table,
+//   as before its confirmation;
 // - in the grace period, an export holds every data block of S as a placeholder, its metadata as
 //   it is;
 // - every materialized table but `deletions`, and every business and derived table, row for row
@@ -24,7 +28,9 @@ import {
   type AnchorStore,
   appendOperation,
   applyEvents,
+  cancelSlotDeletion,
   catalog,
+  confirmSlotDeletion,
   createOpsContext,
   createTenant,
   eventsOf,
@@ -32,6 +38,7 @@ import {
   isMetaBlock,
   KERNEL_TABLES,
   type NewEvent,
+  previewSlotDeletion,
   readEvents,
   readTail,
   reconcileLog,
@@ -40,6 +47,7 @@ import {
   writeExport,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
 import { propRuns } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -111,7 +119,9 @@ const ctx = () =>
     confirmation: null,
   });
 
+let accepting = false;
 beforeAll(async () => {
+  accepting = slotDeletionEntriesForTests(true);
   live = await openReusable("saveslot-slot-deletion-prop-live-");
   oracle = await openReusable("saveslot-slot-deletion-prop-oracle-");
   replay = await openReusable("saveslot-slot-deletion-prop-replay-");
@@ -119,6 +129,7 @@ beforeAll(async () => {
   anchor = openFileAnchorStore(join(anchorDir, "anchor.json"));
 }, T);
 afterAll(async () => {
+  slotDeletionEntriesForTests(accepting);
   await live?.close();
   await oracle?.close();
   await replay?.close();
@@ -144,6 +155,8 @@ const scenario = fc.record({
   after: fc.nat(2),
   /** Before which step an earlier whole-slot deletion of S is confirmed and cancelled, if one is. */
   cancelled: fc.option(fc.nat(12), { nil: undefined }),
+  /** Whether it is by the operations (`previewSlotDeletion`, `confirmSlotDeletion`, `cancelSlotDeletion`). */
+  operations: fc.boolean(),
   /**
    * A deletion by source in S, if one is: carried out at its due time before S is confirmed
    * (`executed`), while S is frozen (`frozen`), or pending until S's tombstone (`pending`).
@@ -158,15 +171,22 @@ const scenario = fc.record({
 const rowsOf = async <R>(st: ReusableStore, sql: string, params: unknown[] = []) =>
   st.store.read(async (tx) => (await tx.query<R>(sql, params as never)).rows);
 
-/** The materialized tables compared, and every business and derived table, row for row. */
-async function state(st: ReusableStore): Promise<Record<string, string[]>> {
+/**
+ * The materialized tables compared, and every business and derived table, row for row; `without`:
+ * kernel tables left out besides `deletions`.
+ */
+async function state(
+  st: ReusableStore,
+  without: readonly string[] = [],
+): Promise<Record<string, string[]>> {
   const out: Record<string, string[]> = {};
   const kernel = KERNEL_TABLES.filter(
     (t) =>
       t.class === "materialized" &&
       t.reconciled !== undefined &&
       t.reconciled !== false &&
-      t.name !== "deletions",
+      t.name !== "deletions" &&
+      !without.includes(t.name),
   ).map((t) => t.name);
   const business = (
     await rowsOf<{ name: string }>(
@@ -202,6 +222,10 @@ async function run(sc: Scenario) {
   await live.reset();
   await oracle.reset();
   await replay.reset();
+  // A register of its own for each run: the operations write the earlier deletion's entry.
+  rmSync(anchorDir, { recursive: true, force: true });
+  anchorDir = mkdtempSync(join(tmpdir(), "saveslot-slot-deletion-prop-anchor-"));
+  anchor = openFileAnchorStore(join(anchorDir, "anchor.json"));
   minute = 0;
   await createTenant(live.store, ctx());
   // Each slot also has a keyed state table with one entity, so that `entity_keys` holds a row of
@@ -294,43 +318,70 @@ async function run(sc: Scenario) {
     // Before one of the steps, whichever the number falls on: always, when there is one.
     if (sc.cancelled !== undefined && sc.cancelled % sc.steps.length === i) {
       // An earlier whole-slot deletion of S, confirmed and cancelled: S is written on after it.
-      const next = ((await live.store.read((tx) => readTail(tx)))?.seq ?? 0) + 1;
-      const seq = await append([
-        {
-          type: "deletion.confirmed",
-          v: 2,
-          slot: S as never,
-          blocks: {
-            ctx: ctxBlock(),
-            target: {
-              deletion: DEL_EARLIER,
-              kind: "slot",
-              due_at: DUE,
-              sources: [],
-              origin: "request",
-              upto: next,
+      if (sc.operations) {
+        // By the operations, under the fixed ID: the slot back as it was before the confirmation.
+        const before = await state(live, AS_BEFORE_BUT);
+        const c = ctx();
+        const { binding } = await previewSlotDeletion(live.store, c, { slot_id: S });
+        const made = await confirmSlotDeletion(live.store, anchor, c, {
+          binding: { ...binding, deletion: DEL_EARLIER },
+          handle: "dc_earlier",
+        });
+        const back = await cancelSlotDeletion(live.store, anchor, ctx(), { deletion: DEL_EARLIER });
+        expect(back).toMatchObject({
+          deletion: DEL_EARLIER,
+          slot: { slot_id: S, name: "diary" },
+          items_restored_total: made.items_closed_total,
+        });
+        expect(await state(live, AS_BEFORE_BUT)).toEqual(before);
+        listed.push({
+          deletion: DEL_EARLIER,
+          kind: "slot",
+          seq: made.seq,
+          due_at: made.deletion.expires_at,
+          state: "cancelled",
+        });
+        cancelled++;
+        byOperations++;
+      } else {
+        const next = ((await live.store.read((tx) => readTail(tx)))?.seq ?? 0) + 1;
+        const seq = await append([
+          {
+            type: "deletion.confirmed",
+            v: 2,
+            slot: S as never,
+            blocks: {
+              ctx: ctxBlock(),
+              target: {
+                deletion: DEL_EARLIER,
+                kind: "slot",
+                due_at: DUE,
+                sources: [],
+                origin: "request",
+                upto: next,
+              },
+              positions: [],
+              max_ids: { table: null, rule: null },
+              deletions: [],
             },
-            positions: [],
-            max_ids: { table: null, rule: null },
-            deletions: [],
           },
-        },
-      ]);
-      await append([
-        {
-          type: "deletion.cancelled",
-          slot: S as never,
-          blocks: { ctx: ctxBlock(), target: { deletion: DEL_EARLIER, origin: "request" } },
-        },
-      ]);
-      listed.push({
-        deletion: DEL_EARLIER,
-        kind: "slot",
-        seq,
-        due_at: DUE,
-        state: "cancelled",
-      });
-      cancelled++;
+        ]);
+        await append([
+          {
+            type: "deletion.cancelled",
+            slot: S as never,
+            blocks: { ctx: ctxBlock(), target: { deletion: DEL_EARLIER, origin: "request" } },
+          },
+        ]);
+        listed.push({
+          deletion: DEL_EARLIER,
+          kind: "slot",
+          seq,
+          due_at: DUE,
+          state: "cancelled",
+        });
+        cancelled++;
+      }
     }
     if (sc.change === i && !changed) {
       await schemaDraft(live.store, ctx(), { document: doc("diary", 1, "notes", "moods") });
@@ -570,7 +621,14 @@ async function run(sc: Scenario) {
 let samples = 0;
 let withData = 0;
 let cancelled = 0;
+let byOperations = 0;
 let bySource = 0;
+/**
+ * What a whole slot's deletion confirmed and cancelled by the operations changes for good: the
+ * request keys of its two operations, and the latest operation of each of the slot's tables, which
+ * the cancellation is (../../kernel/src/store/table-activity.ts).
+ */
+const AS_BEFORE_BUT = ["request_keys", "table_activity"];
 
 describe("a whole slot's deletion against the log without the slot (oracle)", () => {
   it(
@@ -592,12 +650,15 @@ describe("a whole slot's deletion against the log without the slot (oracle)", ()
         grace: 1,
         after: 1,
         cancelled: 2,
+        operations: false,
         bySource: "pending",
         sameName: true,
       };
-      const ways = (["pending", "executed", "frozen"] as const).map((bySource) => [
-        { ...every, bySource },
-      ]);
+      const ways = [
+        ...(["pending", "executed", "frozen"] as const).map((bySource) => [{ ...every, bySource }]),
+        // The earlier deletion by the operations.
+        [{ ...every, operations: true }],
+      ];
       await fc.assert(fc.asyncProperty(scenario, run), {
         examples: ways as [Scenario][],
         numRuns: RUNS,
@@ -609,9 +670,12 @@ describe("a whole slot's deletion against the log without the slot (oracle)", ()
       expect({
         share: withData / samples >= 0.5 ? "at least 0.5" : withData / samples,
       }).toEqual({ share: "at least 0.5" });
-      console.log(`samples ${samples}: ${cancelled} cancelled first, ${bySource} by source`);
-      // The fixed example made each at least once.
-      if (!process.env["PROP_PATH"]) expect(Math.min(cancelled, bySource)).toBeGreaterThan(0);
+      console.log(
+        `samples ${samples}: ${cancelled} cancelled first (${byOperations} by the operations), ${bySource} by source`,
+      );
+      // The fixed examples made each at least once.
+      if (!process.env["PROP_PATH"])
+        expect(Math.min(cancelled, byOperations, bySource)).toBeGreaterThan(0);
     },
     T,
   );

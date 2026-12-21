@@ -9,17 +9,38 @@
 // judges it before calling; each entry here judges it again first, so that a caller that reaches the
 // kernel otherwise gets the same answer.
 //
-// The entries below fix the interface only and are not built yet: each answers
-// `not_in_this_version` (`operation`, naming its operation), as the whole slot's deletion is not
-// reachable from any surface in this version (07-scope-v1 §7). `deletionKindOf`, the lookup the
-// service dispatches by, is built.
+// While the anchor stores refuse a whole slot's entries (../store/anchor-slot-entries.ts) no whole
+// slot's deletion is confirmed, and each entry answers `not_in_this_version` (`operation`, naming
+// its operation), before anything else: the whole slot's deletion is not reachable from any surface
+// in this version (07-scope-v1 §7). `deletionKindOf`, the lookup the service dispatches by, answers
+// either way.
+//
+// The cancellation checks, in this order: a user session (`insufficient_scope`); a whole slot's
+// deletion by that ID (`not_found` (`deletion`), with `use: "resolve_cancel"` for a privacy
+// deletion's ID); cancelled already: its first result again, whatever the time, rebuilt from its
+// event (no event recorded, no `replayed`); executed, or pending past its expiry: `item_closed`
+// (`expired`, with `expires_at` only). Then, in the tenant's write transaction, `deletion.cancelled`
+// with `restored_items` (the items the confirmation closed, by its `superseded_items`), appended and
+// applied: the slot is no longer frozen, the items open again. After the commit the register entry
+// becomes `cancelled`; a failure there is left to normal opening's reconciliation, as for a privacy
+// deletion (./deletion-cancel.ts).
 
-import type { Instant, Seq } from "@fluxvita/saveslot-contract-core";
-import type { AnchorStore, DeletionId } from "../store/anchor.ts";
-import type { ReadTx, TenantStore } from "../store/ports.ts";
+import type { Instant, JsonValue, Seq, SlotId } from "@fluxvita/saveslot-contract-core";
+import { applyEvents, eventsOf } from "../apply/index.ts";
+import type { NewEvent } from "../log/build.ts";
+import { noteEffect } from "../log/effect.ts";
+import { appendOperation, readMetaBlocks, readTail } from "../log/log.ts";
+import { digest, limitOf, logPosition, pageAfter, positionOf, rangeOf } from "../read/index.ts";
+import type { AnchorStore, DeletionId, TenantId } from "../store/anchor.ts";
+import { slotDeletionEntriesAccepted } from "../store/anchor-slot-entries.ts";
+import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
+import { restoreCount } from "../store/restore-point.ts";
 import { WriteError } from "../write/errors.ts";
+import { requestKeyOf } from "../write/request-key.ts";
 import type { OpsContext } from "./context.ts";
-import type { PlaceState } from "./deletion-states.ts";
+import { deletionStatesOf, type PlaceState } from "./deletion-states.ts";
+import { residueStatus } from "./purge-residue.ts";
+import { isUser } from "./slot-deletion.ts";
 
 /** The states of a whole slot's deletion (04-contract-types §8.9, §8.10). */
 export type SlotDeletionStateName = "pending" | "cancelled" | "executed";
@@ -90,25 +111,247 @@ export interface ListSlotDeletionsResult {
   readonly next_position?: string;
 }
 
-/** The answer of an entry not built yet. */
+/** The longest `items_restored` (04-contract-types §8.8: at most 50, with the total). */
+const LIST_LIMIT = 50;
+
+/** The answer of an entry while the anchor stores refuse a whole slot's entries. */
 const notYet = (operation: string) =>
   new WriteError("not_in_this_version", `${operation} is not in this version`, {
     reason: "operation",
     operation,
   });
 
+const userSessionOnly = (operation: string) =>
+  new WriteError("insufficient_scope", `${operation} is for user sessions`, {
+    required_scope: "user_session",
+  });
+
+/** No whole slot's deletion by this ID (04-contract-types §9 `not_found`, `deletion`). */
+const noSuchDeletion = (extra: { readonly use?: "resolve_cancel" } = {}) =>
+  new WriteError("not_found", "no such whole-slot deletion", {
+    reason: "deletion",
+    param: "deletion",
+    ...extra,
+  });
+
+/** A whole slot's deletion as the deletions table and its confirmation event say. */
+interface SlotDeletionRow {
+  readonly id: string;
+  readonly slot: string;
+  readonly state: SlotDeletionStateName;
+  readonly dueAt: Instant;
+  readonly confirmed: Seq;
+  readonly confirmedAt: Instant;
+}
+
+const ROW_SQL = `SELECT d.id, COALESCE(d.slot_id, e.slot) AS slot, d.state, d.due_at, d.confirmed_seq, e.at
+  FROM deletions d JOIN log_events e ON e.seq = d.confirmed_seq WHERE d.kind = 'slot'`;
+
+type RawRow = {
+  id: string;
+  slot: string;
+  state: string;
+  due_at: string;
+  confirmed_seq: unknown;
+  at: string;
+};
+
+const rowOf = (x: RawRow): SlotDeletionRow => ({
+  id: x.id,
+  slot: x.slot,
+  state: x.state as SlotDeletionStateName,
+  dueAt: x.due_at as Instant,
+  confirmed: Number(x.confirmed_seq) as Seq,
+  confirmedAt: x.at as Instant,
+});
+
+/** Whole slot deletion `id`, if there is one. */
+async function slotDeletionRow(tx: ReadTx, id: string): Promise<SlotDeletionRow | undefined> {
+  const r = await tx.query<RawRow>(`${ROW_SQL} AND d.id = $1`, [id]);
+  const x = r.rows[0];
+  return x === undefined ? undefined : rowOf(x);
+}
+
+/** The slot's name while it exists (pending, or cancelled and not executed since). */
+async function nameOf(tx: ReadTx, slot: string): Promise<string | undefined> {
+  const r = await tx.query<{ name: string }>("SELECT name FROM slots WHERE id = $1", [slot]);
+  return r.rows[0]?.name;
+}
+
+/**
+ * The events of `type` in `slot` whose `target` names deletion `id`, by their metadata (kept by a
+ * later tombstone of the slot, 09-event-format «Deleting a whole slot»): the first one's `seq`,
+ * instant and metadata blocks.
+ */
+async function eventNaming(
+  tx: ReadTx,
+  type: "deletion.cancelled" | "deletion.executed",
+  slot: string,
+  id: string,
+  after: Seq,
+): Promise<{ seq: Seq; at: Instant; meta: Map<string, JsonValue> } | undefined> {
+  const r = await tx.query<{ seq: unknown; at: string }>(
+    "SELECT seq, at FROM log_events WHERE type = $1 AND slot = $2 AND seq > $3 ORDER BY seq",
+    [type, slot, after],
+  );
+  if (r.rows.length === 0) return undefined;
+  const meta = await readMetaBlocks(
+    tx,
+    r.rows.map((x) => Number(x.seq) as Seq),
+  );
+  for (const x of r.rows) {
+    const seq = Number(x.seq) as Seq;
+    const m = meta.get(seq);
+    if ((m?.get("target") as { deletion?: unknown } | undefined)?.deletion === id)
+      return { seq, at: x.at as Instant, meta: m as Map<string, JsonValue> };
+  }
+  return undefined;
+}
+
+/**
+ * The type of each item, by its `item.created`'s `target` (metadata: there after the slot's
+ * tombstone too), in the order given.
+ */
+async function itemTypes(
+  tx: ReadTx,
+  slot: string,
+  items: readonly string[],
+): Promise<{ item: string; type: string }[]> {
+  if (items.length === 0) return [];
+  const created = await tx.query<{ seq: unknown }>(
+    "SELECT seq FROM log_events WHERE type = 'item.created' AND slot = $1",
+    [slot],
+  );
+  const meta = await readMetaBlocks(
+    tx,
+    created.rows.map((x) => Number(x.seq) as Seq),
+  );
+  const typeOf = new Map(
+    [...meta.values()].map((m) => {
+      const t = m.get("target") as { item: string; type: string };
+      return [t.item, t.type];
+    }),
+  );
+  return items.map((item) => {
+    const type = typeOf.get(item);
+    if (type === undefined)
+      throw new WriteError("internal", "an item a cancellation restored was never created", {
+        reason: "inconsistent",
+      });
+    return { item, type };
+  });
+}
+
+/**
+ * A cancelled deletion's receipt, from its cancellation event: the same function for the first
+ * result and for every one after, so a cancellation sent again gets the first result (04-contract
+ * «slots.cancel_deletion»), but the slot's `name` once the slot is gone.
+ */
+async function cancelledReceipt(
+  tx: ReadTx,
+  d: SlotDeletionRow,
+): Promise<SlotDeletionCancelReceipt> {
+  const ev = await eventNaming(tx, "deletion.cancelled", d.slot, d.id, d.confirmed);
+  if (ev === undefined)
+    throw new WriteError("internal", "a cancelled deletion with no cancellation in the log", {
+      reason: "inconsistent",
+    });
+  const items = await itemTypes(tx, d.slot, (ev.meta.get("restored_items") ?? []) as string[]);
+  const name = await nameOf(tx, d.slot);
+  return {
+    deletion: d.id,
+    seq: ev.seq,
+    slot: { slot_id: d.slot, ...(name !== undefined ? { name } : {}) },
+    items_restored: items.slice(0, LIST_LIMIT),
+    items_restored_total: items.length,
+    cancelled_at: ev.at,
+  };
+}
+
+/**
+ * The items the confirmation closed (its `superseded_items`, each with `item.superseded`, reason
+ * `deleted`), to open again: those still superseded. Nothing in the slot changes them in the grace
+ * period (03-deletion «Deleting a whole slot»), so this is all of them.
+ */
+async function itemsToRestore(tx: ReadTx, d: SlotDeletionRow): Promise<string[]> {
+  const head = (await readMetaBlocks(tx, [d.confirmed])).get(d.confirmed);
+  const closed = (head?.get("superseded_items") ?? []) as string[];
+  if (closed.length === 0) return [];
+  const r = await tx.query<{ id: string }>(
+    "SELECT id FROM pending_items WHERE id = ANY($1) AND state = 'superseded'",
+    [[...closed]] as never,
+  );
+  const still = new Set(r.rows.map((x) => x.id));
+  return closed.filter((x) => still.has(x));
+}
+
+/**
+ * Appends `deletion.cancelled` of whole slot deletion `d` (09-event-format «Deleting a whole slot»: no
+ * `results`, `restated` or `recreated`; the items in `restored_items`) and applies it: its `seq`.
+ * The caller holds the write lock.
+ */
+async function appendSlotCancellation(
+  tx: Tx,
+  d: SlotDeletionRow,
+  ctx: OpsContext,
+  restored: readonly string[],
+): Promise<Seq> {
+  const policy = await tx.query<{ policy_version: unknown; frozen_by: string | null }>(
+    "SELECT policy_version, frozen_by FROM slots WHERE id = $1",
+    [d.slot],
+  );
+  const slot = policy.rows[0];
+  if (slot === undefined || slot.frozen_by !== d.id)
+    throw new WriteError("internal", "the slot is not frozen by the deletion to cancel", {
+      reason: "inconsistent",
+    });
+  const key = requestKeyOf(ctx.actor, ctx.task, {
+    content: JSON.stringify({ deletion: d.id }),
+  });
+  const self = (((await readTail(tx))?.seq ?? 0) + 1) as Seq;
+  const op = await appendOperation(tx, {
+    actor: ctx.actor,
+    now: ctx.now,
+    events: [
+      {
+        type: "deletion.cancelled",
+        slot: d.slot as SlotId,
+        blocks: {
+          ctx: {
+            now: ctx.now,
+            today: ctx.now.slice(0, 10),
+            ruleset_version: 1,
+            policy_version: Number(slot.policy_version ?? 1),
+          },
+          ...key.block,
+          ...(ctx.task !== null ? { task: ctx.task } : {}),
+          target: { deletion: d.id, origin: "request" },
+          ...(restored.length > 0 ? { restored_items: [...restored] } : {}),
+        },
+      } as NewEvent,
+    ],
+  });
+  const seq = op.events[0]?.seq as Seq;
+  if (seq !== self)
+    throw new WriteError("internal", "the cancellation did not get the seq worked out for it", {
+      reason: "inconsistent",
+    });
+  await applyEvents(tx, eventsOf(op));
+  return seq;
+}
+
 /**
  * Cancels whole slot deletion `params.deletion` within its grace period (04-contract
- * «slots.cancel_deletion»; 03-deletion «Deleting a whole slot», "Cancellation"). Not built yet:
- * `not_in_this_version` (`operation`).
+ * «slots.cancel_deletion»; 03-deletion «Deleting a whole slot», "Cancellation").
  *
  * A user session only, judged before the ID is looked up: a connection gets `insufficient_scope`
- * (`required_scope: "user_session"`) whatever the ID. Then, for a user session:
+ * (`required_scope: "user_session"`) whatever the ID. Then, for a user session, in this order:
  * - an ID that is no deletion: `not_found` (`deletion`); a privacy deletion's ID: the same, with
  *   `use: "resolve_cancel"` and nothing else about it;
- * - past the grace period, executed or not: `item_closed` (`expired`) with `expires_at` only;
- * - cancelled already: the first result again, no event recorded and no `replayed`; its slot's
- *   `name` left out once the slot has since been confirmed again and executed.
+ * - cancelled already: the first result again, whatever the time, no event recorded and no
+ *   `replayed`; its slot's `name` left out once the slot has since been confirmed again and
+ *   executed;
+ * - executed, or pending past its expiry: `item_closed` (`expired`) with `expires_at` only.
  * No version is checked. It takes no `Idempotency-Key`. Otherwise, in the tenant's write
  * transaction: `deletion.cancelled` with `restored_items` (the items the confirmation closed, open
  * again as they were), the slot no longer frozen with the same `slot_id`, tables and data; then,
@@ -117,18 +360,93 @@ const notYet = (operation: string) =>
  * `seq`, the slot, `items_restored` (at most 50) with its total, `cancelled_at`.
  */
 export async function cancelSlotDeletion(
-  _store: TenantStore,
-  _anchor: AnchorStore,
-  _ctx: OpsContext,
-  _params: { readonly deletion: string },
+  store: TenantStore,
+  anchor: AnchorStore,
+  ctx: OpsContext,
+  params: { readonly deletion: string },
 ): Promise<SlotDeletionCancelReceipt> {
-  throw notYet("slots.cancel_deletion");
+  if (!slotDeletionEntriesAccepted()) throw notYet("slots.cancel_deletion");
+  const { receipt, cancelled, seq, restores } = await store.write(async (tx) => {
+    // 1. The session, before the ID is looked up.
+    if (!(await isUser(tx, ctx.actor))) throw userSessionOnly("slots.cancel_deletion");
+    // 2. A whole slot's deletion by this ID.
+    const kind = await deletionKindOf(tx, params.deletion as DeletionId);
+    if (kind === undefined) throw noSuchDeletion();
+    if (kind === "privacy") throw noSuchDeletion({ use: "resolve_cancel" });
+    const d = (await slotDeletionRow(tx, params.deletion)) as SlotDeletionRow;
+    const rc = await restoreCount(tx);
+    // 3. Cancelled already: the first result, whatever the time and whatever came after.
+    if (d.state === "cancelled") {
+      const r = await cancelledReceipt(tx, d);
+      return { receipt: r, seq: r.seq, restores: rc, cancelled: undefined };
+    }
+    // 4. Past its grace period: executed, or due and not yet executed.
+    if (d.state === "executed" || Date.parse(ctx.now) >= Date.parse(d.dueAt)) {
+      throw new WriteError("item_closed", "the deletion's grace period is over", {
+        reason: "expired",
+        expires_at: d.dueAt,
+      } as never);
+    }
+    const s = await appendSlotCancellation(tx, d, ctx, await itemsToRestore(tx, d));
+    // Read back as a cancellation sent again reads it.
+    const after = (await slotDeletionRow(tx, d.id)) as SlotDeletionRow;
+    return { receipt: await cancelledReceipt(tx, after), seq: s, restores: rc, cancelled: d };
+  });
+  if (cancelled !== undefined) {
+    // Committed: the register entry is cancelled. A failure here is left to reconciliation.
+    try {
+      const a = await anchor.read(ctx.tenant as TenantId);
+      const entry = a.deletions.find((x) => x.deletion === cancelled.id);
+      if (entry !== undefined) {
+        await anchor.putDeletion(ctx.tenant as TenantId, { ...entry, state: "cancelled" });
+      }
+    } catch {
+      // Normal opening's reconciliation moves pending to cancelled (the log has the event).
+    }
+  }
+  return noteEffect(receipt, {
+    effect: cancelled !== undefined ? "appended" : "replayed",
+    seq,
+    restores,
+  });
+}
+
+/** When deletion `d` was cancelled or executed, by its event; for a pending one, neither. */
+async function closedAt(
+  tx: ReadTx,
+  d: SlotDeletionRow,
+): Promise<{ cancelled_at?: Instant; executed_at?: Instant }> {
+  if (d.state === "pending") return {};
+  const type = d.state === "cancelled" ? "deletion.cancelled" : "deletion.executed";
+  const ev = await eventNaming(tx, type, d.slot, d.id, d.confirmed);
+  if (ev === undefined)
+    throw new WriteError("internal", `a ${d.state} deletion with no event closing it`, {
+      reason: "inconsistent",
+    });
+  return d.state === "cancelled" ? { cancelled_at: ev.at } : { executed_at: ev.at };
+}
+
+/** One deletion as the list and the status give it, but `states`. */
+async function listedOf(tx: ReadTx, d: SlotDeletionRow, now: string): Promise<ListedSlotDeletion> {
+  // The slot's row is there until the tombstone: its name only then (cleared with the deletion).
+  const name = d.state === "executed" ? undefined : await nameOf(tx, d.slot);
+  return {
+    deletion: d.id,
+    slot_id: d.slot,
+    ...(name !== undefined ? { name } : {}),
+    state: d.state,
+    confirmed_at: d.confirmedAt,
+    expires_at: d.dueAt,
+    ...(await closedAt(tx, d)),
+    ...(d.state === "pending" && Date.parse(now) >= Date.parse(d.dueAt)
+      ? { overdue: true as const }
+      : {}),
+  };
 }
 
 /**
  * Whole slot deletion `params.deletion` as it stands (04-contract «slots.deletion_status»), in any
- * state: pending, cancelled or executed. Read-only. Not built yet: `not_in_this_version`
- * (`operation`).
+ * state: pending, cancelled or executed. Read-only.
  *
  * A user session only, judged before the ID is looked up: a connection gets `not_found` (`item`),
  * as for an ID that does not exist, whatever the ID. For a user session, an ID that is not a whole
@@ -138,29 +456,104 @@ export async function cancelSlotDeletion(
  * place's state (`states`, as in the `delete` receipt; `local` as there).
  */
 export async function slotDeletionStatus(
-  _store: TenantStore,
-  _ctx: OpsContext,
-  _params: { readonly deletion: string; readonly local?: boolean },
+  store: TenantStore,
+  ctx: OpsContext,
+  params: { readonly deletion: string; readonly local?: boolean },
 ): Promise<SlotDeletionStatus> {
-  throw notYet("slots.deletion_status");
+  if (!slotDeletionEntriesAccepted()) throw notYet("slots.deletion_status");
+  return store.read(async (tx) => {
+    if (!(await isUser(tx, ctx.actor)))
+      throw new WriteError("not_found", "no such item", { reason: "item", param: "id" });
+    const d = await slotDeletionRow(tx, params.deletion);
+    if (d === undefined) throw noSuchDeletion();
+    const { deletion: _d, slot_id, ...rest } = await listedOf(tx, d, ctx.now);
+    return {
+      kind: "slot",
+      deletion: d.id,
+      slot_id,
+      ...rest,
+      states: await deletionStatesOf(tx, {
+        id: d.id,
+        now: ctx.now,
+        ...(params.local !== undefined ? { local: params.local } : {}),
+        ...(store.residueMode !== undefined ? { residueMode: store.residueMode } : {}),
+        notDone: residueStatus(store),
+      }),
+    };
+  });
 }
+
+const STATES: readonly SlotDeletionStateName[] = ["pending", "cancelled", "executed"];
 
 /**
  * The tenant's whole slot deletions (04-contract «slots.list_deletions»), newest confirmation
  * first, filtered by `state`, paged as `connections.list`; those the user holds no receipt for
- * included (confirmed elsewhere, regenerated by a restore, imported). Read-only. Not built yet:
- * `not_in_this_version` (`operation`).
+ * included (confirmed elsewhere, regenerated by a restore, imported). Read-only.
  *
  * A user session only: a connection gets `insufficient_scope` (`required_scope: "user_session"`).
  * A page position no longer valid is `handle_expired`, as on other lists. Each entry: the deletion,
  * its `slot_id`, the slot's `name` while the slot exists, the state, the instants, `overdue`.
  */
 export async function listSlotDeletions(
-  _store: TenantStore,
-  _ctx: OpsContext,
-  _params: ListSlotDeletionsParams = {},
+  store: TenantStore,
+  ctx: OpsContext,
+  params: ListSlotDeletionsParams = {},
 ): Promise<ListSlotDeletionsResult> {
-  throw notYet("slots.list_deletions");
+  if (!slotDeletionEntriesAccepted()) throw notYet("slots.list_deletions");
+  return store.read(async (tx) => {
+    if (!(await isUser(tx, ctx.actor))) throw userSessionOnly("slots.list_deletions");
+    const p = params as unknown as Readonly<Record<string, unknown>>;
+    for (const k of Object.keys(p)) {
+      if (!["state", "limit", "position"].includes(k))
+        throw new WriteError("invalid_argument", `unknown parameter ${k}`, {
+          reason: "malformed",
+          param: k,
+        });
+    }
+    const state = p["state"];
+    if (state !== undefined && !STATES.includes(state as SlotDeletionStateName))
+      throw new WriteError("invalid_argument", "state is pending, cancelled or executed", {
+        reason: "malformed",
+        param: "state",
+      });
+    const r = await tx.query<RawRow>(
+      `${ROW_SQL} ${state !== undefined ? "AND d.state = $1" : ""} ORDER BY d.confirmed_seq DESC`,
+      state !== undefined ? [state as string] : [],
+    );
+    const rows = r.rows.map(rowOf);
+    const limit = limitOf(p as never);
+    const specs = [{ type: "count", dir: "desc" }] as const;
+    const identity = digest({ op: "slots.list_deletions", state: (state ?? null) as never });
+    const restore = await restoreCount(tx);
+    const latest = await logPosition(tx);
+    const position = await positionOf(tx, p as never, {
+      identity,
+      specs: specs as never,
+      restoreCount: restore,
+      range: rangeOf(ctx.visibility),
+      latest,
+    });
+    const { page, next } = pageAfter(
+      rows.map((d) => ({ item: d, keys: [d.confirmed as number] })),
+      {
+        specs: specs as never,
+        identity,
+        position,
+        seq: position?.seq ?? latest,
+        at: position?.at ?? ctx.now,
+        restoreCount: restore,
+        range: rangeOf(ctx.visibility),
+        limit,
+      },
+    );
+    const deletions: ListedSlotDeletion[] = [];
+    for (const d of page) deletions.push(await listedOf(tx, d, ctx.now));
+    return {
+      total: rows.length,
+      deletions,
+      ...(next !== undefined ? { next_position: next } : {}),
+    };
+  });
 }
 
 /**
