@@ -17,11 +17,18 @@ export const isOfficialId = (id: string): boolean =>
 export class SkillAnswerBad extends Error {}
 
 /**
+ * A path as a file system that ignores case and Unicode normalization sees it (the macOS default):
+ * two paths with one key name the same file there.
+ */
+const pathKey = (p: string): string => p.normalize("NFC").toLowerCase();
+
+/**
  * A path in a skill as the service gives it, safe to write under the skill's directory: relative,
- * parts joined by `/`, none empty, `.` or `..`, no `\` or control character, and not the manifest.
+ * parts joined by `/`, none empty, `.` or `..`, no `\` or control character, and not the manifest
+ * in any case.
  */
 export function safeSkillPath(p: string): boolean {
-  if (p === "" || p.length > 255 || p === MANIFEST) return false;
+  if (p === "" || p.length > 255 || pathKey(p) === MANIFEST) return false;
   // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused.
   if (/[\\\u0000-\u001f\u007f]/.test(p)) return false;
   return p.split("/").every((part) => part !== "" && part !== "." && part !== "..");
@@ -53,8 +60,16 @@ export async function officialSkillFiles(
   const bad = list.find((p) => !safeSkillPath(p));
   if (bad !== undefined) throw new SkillAnswerBad(`${bad}: not a path inside the skill`);
   const paths = [...new Set(list)].sort();
+  // Two paths differing only in case or Unicode normalization would be one file where those are
+  // ignored, and the manifest would list both, so the next run would see the directory as edited.
+  const keys = paths.map(pathKey);
+  const twin = paths.find((_, i) => keys.indexOf(keys[i] as string) !== i);
+  if (twin !== undefined)
+    throw new SkillAnswerBad(
+      `${twin}: another path in the list is the same file where case and Unicode normalization are ignored`,
+    );
   // A path that is also another one's directory cannot be written as both.
-  const nested = paths.find((p) => paths.some((q) => q.startsWith(`${p}/`)));
+  const nested = paths.find((_, i) => keys.some((k) => k.startsWith(`${keys[i]}/`)));
   if (nested !== undefined) throw new SkillAnswerBad(`${nested}: both a file and a directory`);
   const out = new Map<string, string>();
   for (const p of paths) {
