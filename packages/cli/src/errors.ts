@@ -312,6 +312,13 @@ export function describeError(
         t`  --candidate ${typeof x["index"] === "number" ? num(x["index"]) : untrusted(String(x["index"]))} (#${typeof x["seq"] === "number" ? num(x["seq"]) : untrusted(String(x["seq"]))})`,
       );
     }
+    // A complete correct example the service gives (04-contract-types §9), as JSON as MCP gives it
+    // (05-surfaces «The text of errors»): its keys are the contract's parameters, and it may hold
+    // the caller's names.
+    const example = Object.hasOwn(e.body, "example") ? e.body["example"] : undefined;
+    if (typeof example === "object" && example !== null && !Array.isArray(example)) {
+      lines.push(t`  ${words(TEXTS.example)} ${untrusted(JSON.stringify(example))}`);
+    }
     // A parameter of a few values: those the service takes (a decision an item takes, say).
     const allowed = Object.hasOwn(e.body, "allowed_values") ? e.body["allowed_values"] : undefined;
     if (Array.isArray(allowed) && allowed.length > 0) {
