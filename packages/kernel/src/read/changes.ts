@@ -554,10 +554,18 @@ export async function changesInTx(
         ).flatMap((d) => (d.comparable ? [[d.field, d] as const] : [])),
       );
       const existence = delta.get("existence");
-      // A row coming to exist (a creation, or a cancellation bringing back a row a deletion took
-      // away whole) always has an entry, even when none of its fields holds a value or one that
-      // can be shown (04-contract «The entries of changes»).
-      const appeared = !state && existence?.before === undefined && existence?.after !== undefined;
+      // A cancellation bringing back a row a deletion took away whole always has an entry, even
+      // when none of its fields holds a value or one that can be shown (04-contract «The entries
+      // of changes»): the cells it opens are its own. A write making a row exist is not judged
+      // here: the creation is the row's origin (`row_origins`, below), which a pending deletion
+      // can move to a later write while the cells still start at the earlier one.
+      const appeared =
+        !state &&
+        existence?.before === undefined &&
+        existence?.after !== undefined &&
+        cells.some(
+          (c) => Number(c.rec_from) === op && c.intent === CLOSING_INTENT["deletion.cancelled"],
+        );
       if (!state) {
         // A creation (`absent` to `live`) is not a `*` (04-contract §10).
         if (
