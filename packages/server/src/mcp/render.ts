@@ -2271,7 +2271,7 @@ function mayDecide(type: unknown, who: RenderFor | undefined): boolean {
   if (who === undefined || need === undefined) return true;
   if (need === "saveslot.write") return who.write !== false;
   if (need === "saveslot.schema") return who.schema;
-  return true;
+  return who.delete !== false;
 }
 
 /** Why a candidate is one (04-contract-types `CandidateCause`). */
@@ -2280,17 +2280,23 @@ const CAUSES: ReadonlySet<string> = new Set<string>(CANDIDATE_CAUSES);
 /**
  * A target deletions still pending affect (05 §6 `pending_list`, §7 `pending_deletion_target`):
  * which deletions, when the last of them is due, and that a decision waits until they have run;
- * cancelling them, what that brings back, that it is only for the user to ask, and what it needs.
- * No retry as it is.
+ * cancelling them, what that brings back, that it is only for the user to ask, and what it needs:
+ * each call when this connection may cancel (`saveslot.delete`; a refusal goes to a call that may
+ * decide, and always writes them), otherwise that it cannot. No retry as it is.
  */
-function blockedBy(subject: Part[], deletions: unknown, expiresAt: unknown): Part[] {
+function blockedBy(
+  subject: Part[],
+  deletions: unknown,
+  expiresAt: unknown,
+  mayCancel = true,
+): Part[] {
   const ids = arr(deletions);
   if (ids.length === 0) {
     return t`${subject} is affected by a deletion still pending: decide after it has run.`;
   }
   const one = ids.length === 1;
   const decide = one ? t`decide after it has run.` : t`decide after they have all run.`;
-  return t`${subject} is affected by ${one ? t`a deletion` : t`deletions`} still pending (${whichAndDue(ids, expiresAt)}): ${decide}${cancelling(ids)}`;
+  return t`${subject} is affected by ${one ? t`a deletion` : t`deletions`} still pending (${whichAndDue(ids, expiresAt)}): ${decide}${cancelling(ids, mayCancel)}`;
 }
 
 /**
@@ -2298,23 +2304,33 @@ function blockedBy(subject: Part[], deletions: unknown, expiresAt: unknown): Par
  * drop or first refer to a table the deletion affects, which could then not be cancelled. A draft
  * that waits stays as it is; one that would apply at once was `refused`, and nothing is kept of it.
  */
-function switchBlockedBy(deletions: unknown, expiresAt: unknown, refused = false): Part[] {
+function switchBlockedBy(
+  deletions: unknown,
+  expiresAt: unknown,
+  refused = false,
+  mayCancel = true,
+): Part[] {
   const ids = arr(deletions);
   const one = ids.length <= 1;
   const which = ids.length > 0 ? t` (${whichAndDue(ids, expiresAt)})` : [];
-  return t`its switch rebuilds, drops or first refers to a table ${one ? t`a deletion still pending affects` : t`deletions still pending affect`}${which}, and ${one ? t`it` : t`they`} could not be cancelled after that. ${refused ? t`Submit it again` : t`Confirm this same draft`} after ${one ? t`it has run` : t`they have all run`}.${ids.length > 0 ? cancelling(ids) : []}`;
+  return t`its switch rebuilds, drops or first refers to a table ${one ? t`a deletion still pending affects` : t`deletions still pending affect`}${which}, and ${one ? t`it` : t`they`} could not be cancelled after that. ${refused ? t`Submit it again` : t`Confirm this same draft`} after ${one ? t`it has run` : t`they have all run`}.${ids.length > 0 ? cancelling(ids, mayCancel) : []}`;
 }
 
 const whichAndDue = (ids: readonly unknown[], expiresAt: unknown): Part[] =>
   t`${join(ids.map(idOf), t`, `)}; due ${ids.length === 1 ? [] : t`at the latest `}${timeOf(expiresAt)}`;
 
-/** The other way on: cancelling them, what that brings back, who asks for it, and what it needs. */
-function cancelling(ids: readonly unknown[]): Part[] {
+/**
+ * The other way on: cancelling them, what that brings back, and that it is only for the user to
+ * ask; each call and what it needs when this connection may cancel, otherwise that it cannot.
+ */
+function cancelling(ids: readonly unknown[], mayCancel = true): Part[] {
   const one = ids.length === 1;
-  return t` Cancelling ${one ? t`it` : t`them`} (${join(
-    ids.map((x) => t`pending_resolve ${idOf(x)} cancel`),
-    t`, `,
-  )}, which ${one ? t`needs` : t`need`} saveslot.delete) brings back what ${one ? t`it` : t`they`} removed: do it only if the user asks.`;
+  return mayCancel
+    ? t` Cancelling ${one ? t`it` : t`them`} (${join(
+        ids.map((x) => t`pending_resolve ${idOf(x)} cancel`),
+        t`, `,
+      )}, which ${one ? t`needs` : t`need`} saveslot.delete) brings back what ${one ? t`it` : t`they`} removed: do it only if the user asks.`
+    : t` Cancelling ${one ? t`it` : t`them`} brings back what ${one ? t`it` : t`they`} removed and is only for the user to ask for; this connection cannot cancel ${one ? t`it` : t`them`} (needs saveslot.delete): tell the user that they, or a connection allowed to, do it.`;
 }
 
 /**
@@ -2323,20 +2339,23 @@ function cancelling(ids: readonly unknown[]): Part[] {
  * scope its type takes, and says which, so that the item is not taken for one nobody can decide. A
  * closed item has none and says nothing here.
  */
-function choicesOf(r: R): Line[] {
+function choicesOf(r: R, who?: RenderFor): Line[] {
   if (r["status"] !== "open") return [];
   // Blocked: no decision for now, whatever the scope (04-contract «An item whose target is affected by a deletion that is still pending»).
   if (isObj(r["blocked"])) {
     const b = obj(r["blocked"]);
+    const mayCancel = mayDecide("deletion", who);
     // A draft held up can still be rejected (the detail's decisions say whether by this one).
     if (r["type"] === "schema_change") {
       const left = arr(r["decisions"]).map((d) => [codeIn(d, DECISIONS)]);
       return [
-        t`  Cannot be confirmed for now: ${switchBlockedBy(b["deletions"], b["expires_at"])}`,
+        t`  Cannot be confirmed for now: ${switchBlockedBy(b["deletions"], b["expires_at"], false, mayCancel)}`,
         ...(left.length > 0 ? [t`  Choices: ${join(left, t` / `)}`] : []),
       ];
     }
-    return [t`  No decision for now: ${blockedBy(t`its target`, b["deletions"], b["expires_at"])}`];
+    return [
+      t`  No decision for now: ${blockedBy(t`its target`, b["deletions"], b["expires_at"], mayCancel)}`,
+    ];
   }
   const decisions = arr(r["decisions"]);
   if (decisions.length === 0) {
@@ -2469,7 +2488,7 @@ const deletionsDue = (xs: readonly unknown[]): Part[] =>
  * can be cancelled, or that its grace period ended; each place's state, the same lines as the
  * receipt's; how it ended. Cancelling is named only as the user's to ask for.
  */
-function deletionItem(r: R, now: Date): Line[] {
+function deletionItem(r: R, now: Date, who?: RenderFor): Line[] {
   const totals = obj(r["totals"]);
   const until = timeOf(r["expires_at"]);
   const open = r["status"] === "open";
@@ -2491,9 +2510,11 @@ function deletionItem(r: R, now: Date): Line[] {
   // Past its grace period nothing is left to decide, whatever the scope.
   if (open && arr(r["decisions"]).includes("cancel")) {
     out.push(
-      t`  Cancelling brings back what was deleted; do it only if the user asks: pending_resolve ${idOf(r["id"])} cancel`,
+      mayDecide("deletion", who)
+        ? t`  Cancelling brings back what was deleted; do it only if the user asks: pending_resolve ${idOf(r["id"])} cancel`
+        : t`  Cancelling brings back what was deleted and is only for the user to ask for; this connection cannot cancel it (needs saveslot.delete): tell the user that they, or a connection allowed to, do it.`,
     );
-  } else if (r["overdue"] !== true) out.push(...choicesOf(r));
+  } else if (r["overdue"] !== true) out.push(...choicesOf(r, who));
   const first = arr(r["cancel_first"]);
   if (first.length > 0) {
     out.push(
@@ -2508,8 +2529,8 @@ function pending(r: R, now: Date, who?: RenderFor): Line[] {
   // The moments are as the service recorded them (UTC): a pending result does not give the slot's
   // time zone (05 §4.1 asks for it), and a second read only to learn it is not worth it.
   if (r["id"] !== undefined) {
-    if (r["type"] === "schema_change") return schemaChangeItem(r, now);
-    if (r["type"] === "deletion") return deletionItem(r, now);
+    if (r["type"] === "schema_change") return schemaChangeItem(r, now, who);
+    if (r["type"] === "deletion") return deletionItem(r, now, who);
     const out: Line[] = [itemHead(r, itemTarget(r["target"]), now)];
     // A flagged item (04-contract-types §4.8 `FlaggedDetail`): the key group that matched, the
     // flagged row's values on it, and the rows it may duplicate.
@@ -2567,7 +2588,7 @@ function pending(r: R, now: Date, who?: RenderFor): Line[] {
       out.push(...revertedTell(r["impact"]));
       if (r["status"] === "open") out.push(t`  Not in effect; the value in effect is unchanged.`);
     }
-    out.push(...closedLines(r), ...choicesOf(r));
+    out.push(...closedLines(r), ...choicesOf(r, who));
     return [...out, ...remindersOf(r, now)];
   }
   const items = arr(r["items"]);
@@ -3575,7 +3596,7 @@ function schemaAsk(changes: unknown, id: unknown, omitted: readonly unknown[] = 
  * the document it would make is read (`slot_definition` with `draft`); the detail does not repeat
  * it. The detail gives no version the draft was written on: only the version it goes to.
  */
-function schemaChangeItem(r: R, now: Date): Line[] {
+function schemaChangeItem(r: R, now: Date, who?: RenderFor): Line[] {
   const open = r["status"] === "open";
   const out: Line[] = [
     t`${idOf(r["id"])} ${codeIn(r["type"], ITEM_TYPES)} · ${itemWhere(r)}${itemReason(r)} · ${codeIn(r["status"], ITEM_STATUS)} · opened ${openFor(r["opened_at"], now)} ago (${timeOf(r["opened_at"])}) by ${actorOf(r["opened_by"])}${r["item_ver"] !== undefined ? t` · version ${idOf(r["item_ver"])}` : []}`,
@@ -3588,15 +3609,17 @@ function schemaChangeItem(r: R, now: Date): Line[] {
   ];
   if (open) {
     out.push(t`  Not in effect; the slot is unchanged.`);
-    // Left to the user in person (`user_session_only`): said by `choicesOf`, not asked or
-    // confirmed here; otherwise what is asked or confirmed by whether the change loses data.
+    // Left to the user in person (`user_session_only`), or to a connection with saveslot.schema:
+    // said by `choicesOf`, not asked or confirmed here; otherwise what is asked or confirmed by
+    // whether the change loses data.
     if (
       arr(r["decisions"]).length > 0 &&
       !arr(r["user_session_only"]).includes("confirm") &&
-      !isObj(r["blocked"])
+      !isObj(r["blocked"]) &&
+      mayDecide("schema_change", who)
     )
       out.push(t`  ${schemaAsk(r["changes"], r["id"])}`);
-    out.push(...choicesOf(r));
+    out.push(...choicesOf(r, who));
   }
   return [...out, ...remindersOf(r, now)];
 }

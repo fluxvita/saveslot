@@ -405,15 +405,10 @@ const ERROR_NAMES: Readonly<Record<string, Readonly<Record<string, Scope>>>> = {
 };
 
 /**
- * Results that name a tool some credential receiving them is not listed, kept until #1350: a
- * reader of pending_list is told to use pending_resolve. Only removed from, never added to.
+ * Results that name a tool some credential receiving them is not listed: none. Only removed from,
+ * never added to.
  */
-const RESULT_DEBT: Readonly<Record<string, string>> = {
-  "reads:pending-awaiting-blocked-two": "pending_resolve",
-  "reads:pending-conflict-blocked": "pending_resolve",
-  "reads:pending-schema-change-open": "pending_resolve",
-  "reads:pending-schema-change-rename-slot": "pending_resolve",
-};
+const RESULT_DEBT: Readonly<Record<string, string>> = {};
 
 /** A fixed moment, so the texts do not depend on when the test runs. */
 const NOW = new Date("2026-11-20T00:00:00.000Z");
