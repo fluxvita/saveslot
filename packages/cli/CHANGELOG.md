@@ -1,5 +1,57 @@
 # @fluxvita/saveslot-cli
 
+## 0.5.2
+
+### Patch Changes
+
+- 3ddc7a4: The Artifact operations now check their parameters as every other operation does, whatever surface sends them (MCP, HTTP, the command line):
+  
+  - A parameter an operation requires and was not given (`slot`, `spec`, `artifact`, `base_rev`, `to_rev`) is refused as `invalid_argument` (`missing`), not as `malformed` or `not_found`. An update with neither `spec` nor `patch` is `missing` (`spec`); with both, it is still `mutually_exclusive`.
+  - `slot` is matched by its name without ASCII case, as in every other operation, and an empty `slot` is `malformed` rather than `not_found`.
+  - `idempotency_key` takes up to 256 characters, counted by code points, and refuses control characters and text that is not well-formed, as the kernel does. Before, it took up to 128 UTF-16 units and refused neither: a key with a control character (a line break, for one) that was accepted before is now refused as `invalid_argument` (`malformed`).
+  - The request content is hashed in its canonical form (JCS), so the same request with the members of a patch written in another order is the same request. This changes the hash of nearly every request. A request recorded before the upgrade and sent again within its window (24 hours with an `idempotency_key`, the request-key window without one) is still found and replayed: neither refused as `idempotency_key_reuse` nor carried out a second time.
+  - An unknown `block_type` gives the kinds of block there are (`allowed_values`), and the MCP text points to `artifact_blocks` without `block_type`. MCP and the command line write those kinds as saveslot's own codes, outside the boundary.
+- bb5c600: The Artifact texts, over MCP and on the command line, say what they mean:
+  
+  - A replayed save whose Artifact has moved on since gives the revision the request saved and, apart, the current revision with its token. Before, it put the saved revision next to the current revision's token.
+  - A save gives its revision and token once, not on two lines. A deletion no longer prints the link of what it deleted, and one revision is written "its one revision".
+  - `artifact_list` ends its page as every list does, with how many it shows and the next cursor.
+  - `artifact_get` says which token a change carries (the current revision's), that a health check is of the current revision, whether each earlier revision has the current one's queries, the schema version an evaluation used, and when each insight was written and whether its data has changed since. A query that ran out of time shows `timeout` as saveslot's own code.
+  - A block bound to a column its query does not give lists the columns the query gives.
+  - On MCP, leftover boundary tags in an Artifact no longer mention a note, which MCP does not take; `artifact_update` reports `mutually_exclusive`, a malformed `base_rev` or `artifact_outdated` before checking for strings shown in part.
+  
+  Following the decisions on the Artifact tools' texts:
+  
+  - `artifact_list` over MCP says when each Artifact was last changed, and by whom.
+  - `artifact_get` (MCP) and `saveslot artifact get` (CLI) say which revision's Spec they show: the one asked for, else the current one.
+  - Over MCP, `artifact_get` with `params` but without `evaluate` now says that the parameters were not applied. In this version they are still accepted. The CLI already refuses `--param` without `--eval`.
+  - The Returns lines of `artifact_list`, `artifact_create` and `artifact_update` now name everything the result carries: when and by whom last changed for the list, the link and the warnings for both writes.
+- 0464552: `saveslot channel tables` now lists each field's aliases, the names the provider gives the field for people, as MCP `channel_tables` does.
+- 2142835: `saveslot history changes` no longer writes the two ends of a stretch an executed deletion erased as "revoked" and "restored", nor says "no changes" over such a stretch. As over MCP, the entry where the stretch starts says the records after it were deleted and cannot be read, the entry where it ends says the deleted stretch ends there, and a result whose range meets such a stretch ends with a line saying part of the range was deleted and its changes cannot be read.
+- 3ddca61: The command line now gives the next step MCP gives for refusals it left without one: an unknown field points to `saveslot slot describe`; a schema document refused points to how one is written (`saveslot skill read slot-document`), or, when the slot's name is taken, to another name or `saveslot slot change` on that slot (its document: `saveslot slot definition`); a slot not found points to `saveslot slot list`, a skill not found to `saveslot skill read` without an id, and a skill's file not found to that skill's guide (`saveslot skill read <id>`).
+- 78c1d1e: `saveslot pending resolve <pi_…> confirm` (or `reject`) on a schema change item, asked on a terminal, now shows the item and asks, as for a change awaiting confirmation. It used to refuse with "this kind of item is not resolved by pending resolve in this version", though it is the command an agent hands the user when only the user may confirm a schema change.
+- b02761c: A deletion's texts no longer say what is not so. A repeated or shortened `deletion_apply` receipt no longer reports a kept row as "stays revoked": without the row's details it says only that its sources change. The preview and the receipt now list the undos, revokes and resolutions a connection made that remove other writers' values once the deletion is carried out (`now_removes_others`), and `saveslot deletion apply` repeats their count before asking. The receipt writes each place's state, and `pending_show` on a deletion item now gives its detail (totals, until when it can be cancelled, each place's state, how it ended) instead of pointing to the command line. Cancelling a deletion is named only as the user's to ask for: `pending_list` no longer says "decide with cancel" for it, and a preview says an item "will be superseded" rather than that it no longer applies.
+- bbe6076: A refusal now names everything in the tool's own terms. Before, only its top-level parameter was renamed: the paths in its details kept the operation's names (`ops/0/…` where `record_upsert` takes `records/0/…`), its message still named the parameter before renaming, and an example could name `valid_during` or `mode`, which the MCP tools refuse. Over MCP and in `saveslot record write`, `record undo` and `record upsert`, the details' paths are now named as the tool names them, a message naming the old parameter is left out, and an example is shown as a call of the tool (`valid_from` and `valid_to` for `valid_during`) or not at all.
+- 7976b94: `history_show` and `saveslot history show` now say what a deletion did to a record's history. An item a deletion's replay left no longer counting is marked "no longer in effect after a deletion", instead of its code being quoted as data. A write that also wrote fields dropped since says so, and that `history_as_of` at its operation shows them. When an executed deletion erased a stretch of the record's history, a line after the first says that the changes right after it do not show the value before.
+- 91a2f04: A refusal writes saveslot's own codes as they are instead of marking them as stored data: over MCP the scope a call needs and an allowed value that is one of saveslot's codes (a decision, a kind of source, a field type); on the command line the reason, a rule's SQL reason and such allowed values. An enum field's own values are still shown as stored data. An Artifact's validation path such as `/spec_version` no longer shows an empty segment before its slash.
+- d0796e9: A row's marks say all they carry, over MCP and on the command line: which fields a change awaiting confirmation covers, the stretches of a row a conflict or a change covers, and why a row is flagged. A read that leaves out rows a deletion erased says so under the rows. The line naming the columns says what each row starts with: its ID and ver, only its ID on a linked table, or its group key on a derived table. Over MCP, `record_read`'s `fields` takes at least one name, and `where` says what `is_null`'s value means.
+- b309ebc: A schema change's receipt says what the result carries, over MCP and on the command line:
+  
+  - A draft that superseded one still awaiting confirmation says so: "Superseded the unconfirmed draft d_…; its item is closed".
+  - A change taken as on a table never written to says that a write to that table before confirming outdates the draft.
+  - Over MCP, a change awaiting confirmation says where to read the document it would make (`slot_definition` with `draft`), as 05 §6 says.
+  - `saveslot slot change` now says, as MCP does, whether each change loses data and whether writes in the earlier version are still taken, which derived tables change, the item's version and the boards the change affects.
+  - Over MCP, a receipt shortened to fit the result budget keeps the version it was written on in its first line.
+- 85267e7: The slot list and a slot's tables say what the result carries, over MCP and on the command line:
+  
+  - A slot being migrated says which schema version it goes to, and a failed migration names the item that says why. Before, MCP said nothing, and the CLI said only "migrating".
+  - Several tables of one slot no longer repeat the slot's line before each.
+  - On the command line, `saveslot slot list` marks linked tables as it marks derived ones. `saveslot slot describe` gives what MCP's `slot_describe` does: a linked table's kind and its provider's facts, a table's entity key, source key, duplicate keys and field groups, and a field's rounding, range, values and the table it refers to.
+- 67f1fb4: Over MCP, `slot_definition` gives the schema document alone as JSON, as 05 §6 says and as `saveslot slot definition` does. Then comes the slot's policy, read-only, as a paragraph of its own, and the result's warnings and notices, each a sentence. Before, the whole result went into one JSON block (level, slot, version, draft, document, policy, warnings, notices), so what was handed back to `slot_change` had to be cut out of it. A draft's document names the draft and the version it would make. `saveslot slot definition` gives its warnings and notices too: on stderr, so that standard output stays the document alone.
+- 5ea121e: `saveslot source find` now ends a page that has another after it with `next page: the same command with --cursor <handle>`, as the other list commands do. It used to say only "(more on the next page)", so the next page could not be fetched without `--json`.
+- 980bd78: A write receipt no longer misstates how the write and its items stand. A receipt shortened to fit said "not in effect" even when the write was awaiting confirmation; it now says "awaiting confirmation" when an item awaits, and otherwise "not all of it in effect". A repeated request's receipt now says when one of its items has been resolved or superseded since, without telling the agent to resolve it (the CLI too). Confirming a schema change whose migration is still building or has failed no longer reads "the draft is rejected": it says it is migrating, or that the migration failed and the old version stays current. A revoke that became a conflict now points to `pending_show` for the values in effect.
+- @fluxvita/saveslot-client@0.5.2
+
 ## 0.5.1
 
 ### Patch Changes

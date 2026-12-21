@@ -1,5 +1,27 @@
 # @fluxvita/saveslot-contract
 
+## 0.5.2
+
+### Patch Changes
+
+- 3ddc7a4: The Artifact operations now check their parameters as every other operation does, whatever surface sends them (MCP, HTTP, the command line):
+  
+  - A parameter an operation requires and was not given (`slot`, `spec`, `artifact`, `base_rev`, `to_rev`) is refused as `invalid_argument` (`missing`), not as `malformed` or `not_found`. An update with neither `spec` nor `patch` is `missing` (`spec`); with both, it is still `mutually_exclusive`.
+  - `slot` is matched by its name without ASCII case, as in every other operation, and an empty `slot` is `malformed` rather than `not_found`.
+  - `idempotency_key` takes up to 256 characters, counted by code points, and refuses control characters and text that is not well-formed, as the kernel does. Before, it took up to 128 UTF-16 units and refused neither: a key with a control character (a line break, for one) that was accepted before is now refused as `invalid_argument` (`malformed`).
+  - The request content is hashed in its canonical form (JCS), so the same request with the members of a patch written in another order is the same request. This changes the hash of nearly every request. A request recorded before the upgrade and sent again within its window (24 hours with an `idempotency_key`, the request-key window without one) is still found and replayed: neither refused as `idempotency_key_reuse` nor carried out a second time.
+  - An unknown `block_type` gives the kinds of block there are (`allowed_values`), and the MCP text points to `artifact_blocks` without `block_type`. MCP and the command line write those kinds as saveslot's own codes, outside the boundary.
+- b02761c: A deletion's texts no longer say what is not so. A repeated or shortened `deletion_apply` receipt no longer reports a kept row as "stays revoked": without the row's details it says only that its sources change. The preview and the receipt now list the undos, revokes and resolutions a connection made that remove other writers' values once the deletion is carried out (`now_removes_others`), and `saveslot deletion apply` repeats their count before asking. The receipt writes each place's state, and `pending_show` on a deletion item now gives its detail (totals, until when it can be cancelled, each place's state, how it ended) instead of pointing to the command line. Cancelling a deletion is named only as the user's to ask for: `pending_list` no longer says "decide with cancel" for it, and a preview says an item "will be superseded" rather than that it no longer applies.
+- 94c7c75: `slot_create` and `slot_change` over MCP:
+  
+  - A `document` that is not a JSON object is now refused as `malformed` `document`. Before, `slot_change` passed it on as a new slot's document, and a credential scoped to some slots was refused with `insufficient_scope`.
+  - An error about a value inside the document now names its parameter as `document/<path>`, as the tools' own checks do. Before, errors from the service named only `slot` or `base_version`.
+  - A new slot named like one that already exists now says what to do: pick another name, or add the tables to that slot with `slot_change`.
+  - The slot document guide says a new slot's `base_version` can be `null` or left out. This matches what `slot_create` accepts.
+- bbe6076: A refusal now names everything in the tool's own terms. Before, only its top-level parameter was renamed: the paths in its details kept the operation's names (`ops/0/…` where `record_upsert` takes `records/0/…`), its message still named the parameter before renaming, and an example could name `valid_during` or `mode`, which the MCP tools refuse. Over MCP and in `saveslot record write`, `record undo` and `record upsert`, the details' paths are now named as the tool names them, a message naming the old parameter is left out, and an example is shown as a call of the tool (`valid_from` and `valid_to` for `valid_during`) or not at all.
+- a0ab89f: How a slot's schema document is written is now a built-in guide, `slot-document`, read on demand with `skill_read` (and `saveslot skill read slot-document`), instead of being given in `slot_create`'s `document` parameter to every agent before any work. `slot_create` says to read it first, `slot_change` points to it, and a schema document refused names it. The guide is released with the service itself: listed first among the skills, and no deployment hides it. With the default scopes the tool list is 300 tokens shorter.
+- @fluxvita/saveslot-contract-core@0.5.2
+
 ## 0.5.1
 
 ### Patch Changes

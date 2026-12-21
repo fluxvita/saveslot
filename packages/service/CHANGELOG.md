@@ -1,5 +1,38 @@
 # @fluxvita/saveslot-service
 
+## 0.5.2
+
+### Patch Changes
+
+- 973f8d3: A request whose target is in absolute form (`GET https://host/… HTTP/1.1`) is now routed by the host in its target, which takes precedence over `Host`, as RFC 9112 requires. Before, it was routed by `Host`, so the target and `Host` could name two different origins. The host in the target is compared as written, as `Host` is. A target with a scheme other than `http` or `https`, with user information, with an empty host, or that is not a valid URL is refused with 400, as is a target of no form the service takes; a path that begins `//` is a path, not found, never read as a host. This holds in server mode and on the local viewer's listener.
+  
+  On HTTPS, the sign-in cookie of local accounts is now `__Host-saveslot_login`, as the spec already said, so a sibling host under the same domain cannot plant or shadow it. A browser signed in before the upgrade signs in once more: the old name is no longer read, and the next login or logout clears it; a logout from such a browser still ends its login. Logins from the command line are not affected.
+- 3ddc7a4: The Artifact operations now check their parameters as every other operation does, whatever surface sends them (MCP, HTTP, the command line):
+  
+  - A parameter an operation requires and was not given (`slot`, `spec`, `artifact`, `base_rev`, `to_rev`) is refused as `invalid_argument` (`missing`), not as `malformed` or `not_found`. An update with neither `spec` nor `patch` is `missing` (`spec`); with both, it is still `mutually_exclusive`.
+  - `slot` is matched by its name without ASCII case, as in every other operation, and an empty `slot` is `malformed` rather than `not_found`.
+  - `idempotency_key` takes up to 256 characters, counted by code points, and refuses control characters and text that is not well-formed, as the kernel does. Before, it took up to 128 UTF-16 units and refused neither: a key with a control character (a line break, for one) that was accepted before is now refused as `invalid_argument` (`malformed`).
+  - The request content is hashed in its canonical form (JCS), so the same request with the members of a patch written in another order is the same request. This changes the hash of nearly every request. A request recorded before the upgrade and sent again within its window (24 hours with an `idempotency_key`, the request-key window without one) is still found and replayed: neither refused as `idempotency_key_reuse` nor carried out a second time.
+  - An unknown `block_type` gives the kinds of block there are (`allowed_values`), and the MCP text points to `artifact_blocks` without `block_type`. MCP and the command line write those kinds as saveslot's own codes, outside the boundary.
+- 87e77d3: Over MCP, `artifact_list` and the revisions of `artifact_get` are pages kept to the result budget, as 05 §2 says (`limit` is not exposed; the next page follows by `cursor`). Before, a long list was refused as `too_large` with no way to narrow it but `slot`, and the revisions were never trimmed. The budget is measured as the text is written for the caller, so the local service's `saveslot open /artifacts/…` lines are counted. When an evaluation's rows are cut, the query largest in bytes is cut first, not the one with the most rows, and the hint no longer points to paging with `record_sql`, which MCP does not page: it says to add conditions to the query, or to read the evaluation's whole result through the CLI or HTTP.
+- b56017a: An Artifact operation now takes the `task` it is given, whatever surface sends it (MCP, HTTP with `X-Task-Id`, the command line). Before, the service dropped it: the reads an Artifact made were recorded with no task, so a later write under that task that relied on them for the version last read was refused with `task_mismatch`; two creates of the same Spec under different tasks counted as one request; and a malformed `task` was not refused. It is now checked as every operation's is (`invalid_argument`, `malformed`).
+- 087c7b1: Over HTTP, the nine Artifact operations (`artifact.catalog`, `list`, `get`, `evaluate`, `health`, `create`, `update`, `restore`, `delete`) now refuse a parameter they do not take with `invalid_argument` (`malformed`), naming it in `param`, as every other operation and the same operations over MCP already do. Before, they ignored it, so a misspelled optional parameter (a `slot` filter or a `limit`, say) gave a result that did not do what was asked. A caller that sent an extra key to one of them now gets that error instead of a result; drop the key. 04-contract states the rule for every operation.
+- aad48e0: An identity assertion of the external login may carry `source_address`: the source address of the browser the platform signed it for, so that the platform's server can exchange a session assertion at the token endpoint in the browser's place. When it is there, new users are counted by it instead of by the request's source (by the same rules: an IPv6 address by its /64 and its /48); nothing else reads it. Its value must be a single IPv4 or IPv6 address, with no port, zone, range, brackets or surrounding space, or the whole assertion is refused. An assertion without it is counted by the request's source, as before.
+- a0ab89f: How a slot's schema document is written is now a built-in guide, `slot-document`, read on demand with `skill_read` (and `saveslot skill read slot-document`), instead of being given in `slot_create`'s `document` parameter to every agent before any work. `slot_create` says to read it first, `slot_change` points to it, and a schema document refused names it. The guide is released with the service itself: listed first among the skills, and no deployment hides it. With the default scopes the tool list is 300 tokens shorter.
+- Updated dependencies [3ddc7a4]
+- Updated dependencies [03a9d4a]
+- Updated dependencies [b02761c]
+- Updated dependencies [94c7c75]
+- Updated dependencies [bbe6076]
+- Updated dependencies [56fb91b]
+- Updated dependencies [2b60bbe]
+- Updated dependencies [4a2eecf]
+- Updated dependencies [a0ab89f]
+  - @fluxvita/saveslot-contract@0.5.2
+  - @fluxvita/saveslot-kernel@0.5.2
+  - @fluxvita/saveslot-artifact@0.5.2
+  - @fluxvita/saveslot-contract-core@0.5.2
+
 ## 0.5.1
 
 ### Patch Changes
