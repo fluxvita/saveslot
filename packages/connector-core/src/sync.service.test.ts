@@ -618,6 +618,52 @@ describe("a source's changes", () => {
     );
   });
 
+  // A row the user made, which the sync took over by key: no version of it is the sync's to
+  // revoke at, and a revoke at its first one would take the user's row away without them.
+  it("do not take away a row the user made that the sync took over: the deletion is set aside", async () => {
+    const { sourceAccount, token } = await source();
+    const slot = await userSlot();
+    const sub = await subscribe(sourceAccount, slot, { fields: ["minutes"] });
+    // A write is read at the version the user last read (04-contract «sv»).
+    expect(await rowsOf(`${slot}.sleep`)).toEqual([]);
+    await asUser("POST", "/v1/writes", {
+      ops: [
+        {
+          intent: "update",
+          table: `${slot}.sleep`,
+          external_key: { origin: sourceAccount, record_id: "n1" },
+          set: { minutes: 380 },
+        },
+      ],
+    });
+    await write(core, token, [nightOp("n1", { minutes: 400 })]);
+    await core.idle();
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
+    revokes.length = 0;
+    await write(core, token, [revokeOp("n1")]);
+    await core.idle();
+    expect(revokes).toEqual([]);
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
+    expect((await core.subscriptions("acc_ada"))[0]).toMatchObject({
+      behind: 0,
+      skipped: 1,
+      lastError: null,
+    });
+    expect((await core.skipped("acc_ada", sub.id)).map((k) => [k.recordKey, k.code])).toEqual([
+      ['["n1"]', "made_by_other"],
+    ]);
+    // Made again at the source: the row still stands for the deleted record, and is set aside the same way.
+    sent.length = 0;
+    await write(core, token, [nightOp("n1", { minutes: 450 })]);
+    await core.idle();
+    expect(revokes).toEqual([]);
+    expect(sent).toEqual([]);
+    expect(await minutesOf(`${slot}.sleep`)).toEqual({ n1: "400" });
+    expect((await core.skipped("acc_ada", sub.id)).map((k) => [k.recordKey, k.code])).toEqual([
+      ['["n1"]', "made_by_other"],
+    ]);
+  });
+
   // A sync after the user's correction answers with the row's current version, which already
   // has the correction in it: the deletion must still be revoked at a version before it.
   for (const [what, fields, change] of [
