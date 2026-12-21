@@ -594,6 +594,21 @@ group("each tool's arguments as its operation takes them (05 §2)", () => {
     expect(out?.paramOf?.("ops/0/set/minutes")).toBe("records/0/set/minutes");
   });
 
+  it("record_upsert: what is wrong is named as the tool takes it, not as the operation's ops", () => {
+    const key = { source_id: "w-1" };
+    for (const [args, reason, param] of [
+      [{ table: "t" }, "missing", "records"],
+      [{ table: "t", records: { key } }, "malformed", "records"],
+      [{ table: "t", records: [{ key }, { set: { minutes: 1 } }] }, "missing", "records/1/key"],
+      [{ table: "t", records: [{ key, intent: "insert" }] }, "malformed", "records/0/intent"],
+      [{ table: "t", records: [{ key, intent: "revoke" }] }, "malformed", "records/0/intent"],
+    ] as const) {
+      expect(() => to("record_upsert", args), param).toThrow(
+        expect.objectContaining({ detail: expect.objectContaining({ reason, param }) }),
+      );
+    }
+  });
+
   it("deletion_preview: privacy deletion of the sources given", () => {
     expect(to("deletion_preview", { sources: ["s_1"], task: "x" })?.params).toEqual({
       sources: ["s_1"],

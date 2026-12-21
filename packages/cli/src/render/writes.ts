@@ -37,7 +37,11 @@ function fieldResult(f: string, x: unknown): Part[] {
 /** One op's line: its index, intent, target and version; how an op by source key came out. */
 function opLines(x: unknown, i: number): Line[] {
   const o = obj(x);
-  if (o["target"] === undefined) return [t`  op ${num(int(o["op_index"]) ?? i)}: recorded before`];
+  // A replay's op by source key that entered no event then (05 §6 «Replay»), as MCP says it.
+  if (o["target"] === undefined)
+    return [
+      t`  op ${num(int(o["op_index"]) ?? i)}: unchanged or skipped then; its details were not recorded`,
+    ];
   const outcome = o["outcome"] !== undefined ? t` · ${untrusted(String(o["outcome"]))}` : [];
   const skipped =
     o["skip_reason"] !== undefined ? t` (${untrusted(String(o["skip_reason"]))})` : [];
@@ -74,8 +78,12 @@ export function writeReceipt(r: WriteResult): Line[] {
   });
   const keys = obj(x["external_key_summary"]);
   if (isObj(x["external_key_summary"])) {
+    // A replay leaves out the counts its log does not hold (04-contract-types §5.1): not 0.
+    const n = (f: string) => num(int(keys[f]) ?? 0);
+    const unchanged = keys["unchanged"] === undefined ? [] : t`, ${n("unchanged")} unchanged`;
+    const skipped = keys["skipped"] === undefined ? [] : t`, ${n("skipped")} skipped`;
     out.push(
-      t`  by source key: ${num(int(keys["created"]) ?? 0)} created, ${num(int(keys["updated"]) ?? 0)} updated, ${num(int(keys["unchanged"]) ?? 0)} unchanged, ${num(int(keys["pending"]) ?? 0)} waiting, ${num(int(keys["skipped"]) ?? 0)} skipped`,
+      t`  by source key: ${n("created")} created, ${n("updated")} updated${unchanged}, ${n("pending")} waiting${skipped}`,
     );
   }
   const derived = arr(x["derived"]);

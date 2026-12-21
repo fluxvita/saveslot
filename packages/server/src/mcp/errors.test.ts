@@ -35,6 +35,20 @@ describe("refusals as text (golden)", () => {
 describe("refusals as text: what the samples do not show", () => {
   const text = (error: R) => fixed(renderError(error, NOW));
 
+  // A record of record_upsert takes no ver (05 §2): the way on does not ask for one.
+  it("a value shown in part, written back by source key: again with discard_unseen, no ver", () => {
+    const x = text({
+      code: "partially_shown",
+      param: "records/0/set/note",
+      field: "note",
+      target: { table: "ledger.expenses", row: `r_${"1".repeat(26)}` },
+      length: 2992,
+      shown: 2000,
+    });
+    expect(x).toContain('write the record again with acknowledge: ["discard_unseen"].');
+    expect(x).not.toContain("current ver");
+  });
+
   // A binding's columns (04-contract-types §9 `columns`): what the block can bind to instead.
   it("a block bound to a column its query does not give: the columns the query gives", () => {
     const x = text({

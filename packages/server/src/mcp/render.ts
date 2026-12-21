@@ -3026,9 +3026,12 @@ function write(r: R, now: Date, _who?: RenderFor, tool?: ToolName): Line[] {
   );
   if (isObj(r["external_key_summary"])) {
     const k = r["external_key_summary"];
+    // A replay leaves out the counts its log does not hold (04-contract-types §5.1): not 0.
     const n = (f: string) => num(int(k[f]) ?? 0);
+    const unchanged = k["unchanged"] === undefined ? [] : t` · unchanged ${n("unchanged")}`;
+    const skipped = k["skipped"] === undefined ? [] : t` · skipped ${n("skipped")}`;
     out.push(
-      t`By source key: created ${n("created")} · updated ${n("updated")} · unchanged ${n("unchanged")} · pending ${n("pending")} · skipped ${n("skipped")}`,
+      t`By source key: created ${n("created")} · updated ${n("updated")}${unchanged} · pending ${n("pending")}${skipped}`,
     );
   }
   return [...out, ...receiptOps(r), ...receiptTail(r, now)];
@@ -5005,6 +5008,10 @@ function ownNext(error: R): Part[] | undefined {
   // A Spec string handed back as MCP showed it in part (05 §3 «Writing such a value back»).
   if (c === "partially_shown" && error["path"] !== undefined) {
     return t`Nothing was saved. Change the Spec with a JSON Patch that does not touch that string, or read it whole on the command line (saveslot artifact get --json) and change it there with saveslot artifact update, or over HTTP.`;
+  }
+  // A record of record_upsert (named back as `records/<i>/…`): it takes no ver (05 §2).
+  if (c === "partially_shown" && /^records\//.test(String(error["param"] ?? ""))) {
+    return t`Nothing was written. Read it whole on the command line (saveslot record read), or ask the user; only if the user agrees the rest is to go, write the record again with acknowledge: ["discard_unseen"].`;
   }
   // An Artifact too large to show over MCP, with nothing to leave out (05 §3).
   if (c === "too_large" && error["read_whole"] === "artifact") {
