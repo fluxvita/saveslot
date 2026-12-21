@@ -1,5 +1,26 @@
 # @fluxvita/saveslot-kernel
 
+## 0.5.2
+
+### Patch Changes
+
+- 3ddc7a4: The Artifact operations now check their parameters as every other operation does, whatever surface sends them (MCP, HTTP, the command line):
+  
+  - A parameter an operation requires and was not given (`slot`, `spec`, `artifact`, `base_rev`, `to_rev`) is refused as `invalid_argument` (`missing`), not as `malformed` or `not_found`. An update with neither `spec` nor `patch` is `missing` (`spec`); with both, it is still `mutually_exclusive`.
+  - `slot` is matched by its name without ASCII case, as in every other operation, and an empty `slot` is `malformed` rather than `not_found`.
+  - `idempotency_key` takes up to 256 characters, counted by code points, and refuses control characters and text that is not well-formed, as the kernel does. Before, it took up to 128 UTF-16 units and refused neither: a key with a control character (a line break, for one) that was accepted before is now refused as `invalid_argument` (`malformed`).
+  - The request content is hashed in its canonical form (JCS), so the same request with the members of a patch written in another order is the same request. This changes the hash of nearly every request. A request recorded before the upgrade and sent again within its window (24 hours with an `idempotency_key`, the request-key window without one) is still found and replayed: neither refused as `idempotency_key_reuse` nor carried out a second time.
+  - An unknown `block_type` gives the kinds of block there are (`allowed_values`), and the MCP text points to `artifact_blocks` without `block_type`. MCP and the command line write those kinds as saveslot's own codes, outside the boundary.
+- 03a9d4a: A privacy deletion is now confirmed when an item that leaves a field without a value reaches, after the deletion, from where the entity has no value into where it exists, as an undo's write-back can. Before, confirming it stopped with "the result is not what the row settles to": the deletion could not be confirmed, and the content it deletes stayed readable. Cancelling a deletion that brings back such a shape stopped the same way.
+- 56fb91b: A deletion no longer lists a high-impact write's entries because of a write that merely ends on the same day. The stretches a write awaiting confirmation would overwrite named, at an end that is not the write's edge, every write giving a stop point there: another field's ending on the same date, or an earlier write long covered on the field. Deleting such a write cleared the entry, for good on a closed item, though nothing in it came from that write. The ends are now worked out by what lies beyond them, by the rule removal entries use. Entries written by earlier releases are still listed that way.
+- 2b60bbe: A query of a linked event table refuses a `valid_at` that is not a calendar day (such as `2026-02-31`) as `malformed`, as a base table does. Before, it was checked only for its shape and rolled over into the next month, so the read silently asked the provider for the wrong day.
+- 4a2eecf: - `record_sql` and the lookup refuse a `task` with a control character (a line break, for one) as `malformed`, as every other read does. They had rules of their own that left that check out; every read now checks a `task` by the same rule.
+  - Over MCP, `FOR SYSTEM_TIME` in `record_sql` is answered with how to read a business time (`FOR VALID_TIME AS OF …`) and that `history_as_of` reads what was recorded before. It used to point to `at`, which is the evaluation's moment, not a business time.
+  - A single string shown in part is written "1 string below shows its first 2000 characters", not "1 strings below show".
+  - A `record_sql` result cut at the result budget keeps as many rows as fit. It used to keep room for a next-page handle that `record_sql` never gives over MCP, so it showed fewer rows than it could.
+- @fluxvita/saveslot-contract-core@0.5.2
+  - @fluxvita/saveslot-schema-core@0.5.2
+
 ## 0.5.1
 
 ### Patch Changes
