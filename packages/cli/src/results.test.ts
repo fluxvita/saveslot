@@ -361,7 +361,7 @@ describe("slot show: the data profile (05 §3 `slot_describe`)", () => {
         .split("\n")
         .find((l) => l.startsWith("Table health.runs"));
     const head = "Table health.runs (base · state, by date) · 2 rows";
-    const tail = " · 「each run」 · aliases: 「jog, 跑步」";
+    const tail = " · 「each run」 · aliases: 「jog」, 「跑步」";
     expect(state("date", { from: "2026-10-01" })).toBe(`${head} · from 2026-10-01${tail}`);
     expect(state("date", { from: "2026-10-01", to: "2026-11-20" })).toBe(
       `${head} · 2026-10-01 to 2026-11-19 (inclusive)${tail}`,
@@ -387,7 +387,7 @@ describe("slot show (06 §4.3)", () => {
   it("each table: its header with kind, time and rows; its columns; its table rules, a derived one's rule", () => {
     expect(render(catalogTables(TABLES), terminal).split("\n")).toEqual([
       "health · schema v1 · 「Asia/Shanghai」",
-      "Table health.runs (base · event, by date) · 12 rows · 2026-11-01 – 2026-11-11 · 「each run」 · aliases: 「jog, 跑步」",
+      "Table health.runs (base · event, by date) · 12 rows · 2026-11-01 – 2026-11-11 · 「each run」 · aliases: 「jog」, 「跑步」",
       "  Columns (name | type | rules | description):",
       "  date | date | required | 「the day」",
       // The default rounding is not said.
@@ -423,7 +423,7 @@ describe("slot show (06 §4.3)", () => {
     } as never;
     const lines = render(catalogTables(labelled), terminal).split("\n");
     expect(lines[1]).toBe(
-      `Table health.runs (base · event, by date) · 12 rows · 2026-11-01 – 2026-11-11 · 「each run」 · aliases: 「jog, 跑步」 · ${TEXTS.label} 「en Runs, zh-CN 跑步记录」`,
+      `Table health.runs (base · event, by date) · 12 rows · 2026-11-01 – 2026-11-11 · 「each run」 · aliases: 「jog」, 「跑步」 · ${TEXTS.label} 「en Runs, zh-CN 跑步记录」`,
     );
     expect(lines[4]).toBe(
       `  distance | quantity 「km」 6dp | - | 「how far」 · aliases: 「km run」 · ${TEXTS.label} 「en Distance」`,
@@ -470,7 +470,7 @@ describe("slot show (06 §4.3)", () => {
     expect(text).toContain("  mood | enum | one of 「good」, 「bad」 | 「mood」");
     expect(text).toContain("  shoe | ref | refers to gear (row) | 「shoe」");
     expect(text.find((l) => l.startsWith("Table health.steps"))).toBe(
-      "Table health.steps (linked · event, by date) · from its provider, about 132 rows (as it says now) · 「each run」 · aliases: 「jog, 跑步」",
+      "Table health.steps (linked · event, by date) · from its provider, about 132 rows (as it says now) · 「each run」 · aliases: 「jog」, 「跑步」",
     );
   });
 });
