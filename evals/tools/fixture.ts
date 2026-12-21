@@ -348,6 +348,25 @@ function route(op: string, p: Obj): { method: string; path: string; body?: Obj }
       return { method: "POST", path: `/v1/pending/${id}/resolution`, body: rest };
     case "artifact_create":
       return { method: "POST", path: "/v1/artifacts", body: p };
+    case "sources": {
+      if (p["id"] !== undefined) return { method: "GET", path: `/v1/sources/${id}` };
+      const q = new URLSearchParams(
+        Object.entries(p).map(([k, x]): [string, string] => [k, String(x)]),
+      ).toString();
+      return { method: "GET", path: q === "" ? "/v1/sources" : `/v1/sources?${q}` };
+    }
+    case "deletion_preview":
+      return { method: "POST", path: "/v1/deletions/preview", body: p };
+    case "delete":
+      return { method: "POST", path: "/v1/deletions", body: p };
+    case "policy_set": {
+      const { slot, ...policy } = p;
+      return {
+        method: "PUT",
+        path: `/v1/slots/${encodeURIComponent(String(slot ?? ""))}/policy`,
+        body: policy,
+      };
+    }
     default:
       return fail(`${op}: not an operation this runner makes`);
   }
@@ -356,9 +375,18 @@ function route(op: string, p: Obj): { method: string; path: string; body?: Obj }
 /** The operations a runner's call makes that take an idempotency key. */
 const WRITES: ReadonlySet<string> = new Set(["write", "resolve", "artifact_create"]);
 
-/** Makes `c` as its connection instance, records it, binds what it names; the result. */
+/**
+ * The key a seed or script call gives to be made as the user session rather than a connection
+ * instance (10-evals 4b-uc, 8b: the policy, a preview "with the user session"). No connection may
+ * take it, and its credential is never written to tokens.json.
+ */
+const USER = "user";
+/** The user session, once the service has started. */
+let userSession: string | undefined;
+
+/** Makes `c` as its connection instance (or the user session), records it, binds what it names. */
 async function call(c: Call, key: string): Promise<Obj> {
-  const token = tokens[c.as];
+  const token = c.as === USER ? userSession : tokens[c.as];
   if (token === undefined) fail(`${c.as} is not a connection instance of this fixture`);
   const p = resolveRefs(c.params ?? {}) as Obj;
   // A seed write carries no sv: the one its slot's creation gave (10-evals §2.1).
@@ -377,7 +405,8 @@ async function call(c: Call, key: string): Promise<Obj> {
     join(dir, "calls", name),
     `${JSON.stringify({ key, as: c.as, op: c.op, params: p, status: a.status, result: a.json }, null, 2)}\n`,
   );
-  if (a.status !== 200) fail(`${name}: ${a.status} ${JSON.stringify(a.json)}`);
+  // `delete` answers 202: the deletion is in its grace period (05-surfaces §14).
+  if (a.status < 200 || a.status > 299) fail(`${name}: ${a.status} ${JSON.stringify(a.json)}`);
   for (const [k, path] of Object.entries(c.bind ?? {})) {
     const value = at(a.json, path);
     if (value === undefined) fail(`${name}: nothing at ${path} to bind as ${k}`);
@@ -754,6 +783,7 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
   }
   saveslot(["start", "--home", home, "--eval-clock", v.clock, ...linkedArgs]);
   const session = readFileSync(sessionFile(home), "utf8").trim();
+  userSession = session;
 
   for (const s of v.fixture.slots) {
     const document = documentOf(s);
@@ -769,6 +799,8 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
   const agents = [...new Set(v.steps.flatMap((s) => ("agent" in s ? [s.agent] : [])))];
   const connections: Obj[] = [];
   for (const c of v.fixture.connections) {
+    if (c.key === USER)
+      fail(`a connection instance cannot be called ${USER}: it means the user session`);
     const scopes =
       o.withArtifact === true && agents.includes(c.key) && !c.scopes.includes(ARTIFACT_SCOPE)
         ? [...c.scopes, ARTIFACT_SCOPE]

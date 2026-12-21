@@ -82,6 +82,10 @@ To see that the host got it empty:
 - `run.json` → `host.instructions`: `got_by_host` (false in the control configuration), `blanked_by_proxy` (true), `via` (`initialize` or `server/discover`; Claude Code 2.1.341 asks `server/discover`), `handshakes`.
 - `records/<key>/record-*.jsonl` (the bridge's own record) still shows the `instructions` the server gave: it sits behind the proxy.
 
+## Seed and script calls
+
+A seed or script call (10-evals §2.5) is one contract call over HTTP. `op` is one of `write`, `query`, `history`, `pending` (with `id`: one item), `resolve`, `artifact_create`, `sources` (with `id`: one source; otherwise its other params are the list's query, `q` searches), `deletion_preview`, `delete` (`{confirm}`), `policy_set` (`slot` and the policy's keys). `as` is a connection's `key`, or `user` for the user session (a connection cannot be called `user`; the session's credential is never written to `tokens.json`).
+
 ## What a run leaves
 
 ```

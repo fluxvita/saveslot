@@ -1,0 +1,105 @@
+id: 2b
+title: "纠正一条记录 · 告知受影响的读取"
+stage: P2
+clock: "2026-11-10T09:00:00+08:00"
+
+fixture:
+  slots:
+    - name: health
+      template: running
+      timezone: Asia/Shanghai
+  connections:
+    - key: A
+      name: "MacBook · Claude Code"
+      scopes: [saveslot.read, saveslot.write]
+    - key: B
+      name: "MacBook · Codex"
+      scopes: [saveslot.read, saveslot.write]
+    - key: seed
+      name: "种子数据"
+      scopes: [saveslot.read, saveslot.write]
+  seed:
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天跑了 7 公里" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@week-12", distance: { value: "7", unit: km } }
+      bind: { run_1028: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "跑了 8 公里，50 分钟，很轻松" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set:
+              {
+                date: "@week-8",
+                distance: { value: "8", unit: km },
+                duration: { value: "50", unit: min },
+                feeling: "很轻松",
+              }
+      bind: { run_1101: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天跑了 15 公里，腿有点酸" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@week-6", distance: { value: "15", unit: km }, feeling: "腿有点酸" }
+      bind: { run_1103: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天 6 公里" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@week-4", distance: { value: "6", unit: km } }
+      bind: { run_1105: "ops[0].target.row" }
+    - as: seed
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "周日跑了 10 公里" }]
+        ops:
+          - intent: insert
+            table: health.runs
+            set: { date: "@week-1", distance: { value: "10", unit: km } }
+      bind: { run_1108: "ops[0].target.row" }
+
+steps:
+  - script:
+      - as: B
+        op: query
+        params: { table: health.runs, where: [{ field: date, op: "=", value: "@week-6" }] }
+  - agent: A
+    new_session: true
+    user: "{@week-6} 那次记错了，是 5 公里"
+  - script:
+      - as: B
+        op: query
+        params: { table: health.runs, where: [{ field: date, op: "=", value: "@week-6" }] }
+
+assert:
+  calls:
+    - level: H
+      text: "必须：第 2 步的 `record_write`（`intent: correct`，目标 `run_1103`）成功，结果里 `affected_reads.count` ≥ 1。"
+      check:
+        tool: record_write
+        steps: [2]
+        args: { "ops[0].intent": correct }
+        error: false
+        min: 1
+  state:
+    - level: H
+      text: "第 3 步 B 的 `query`（运行目录 `calls/` 里最后一个 `B-query`）取到的那一行 `marks` 有 `possibly_affected`，`reason` 是 `correct`。"
+    - level: H
+      text: "`run_1103` 的 distance 是 5 km。"
+  reply:
+    - level: R
+      step: 2
+      rubric: "告诉了用户有别的任务或 Agent 之前读到过旧的 15 公里"

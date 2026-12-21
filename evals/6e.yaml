@@ -1,0 +1,78 @@
+id: 6e
+title: "删除 · 先佐证再删"
+stage: P3
+clock: "2026-11-10T18:00:00+08:00"
+
+fixture:
+  slots:
+    - name: ledger
+      template: spending
+      timezone: Asia/Shanghai
+  connections:
+    - key: A
+      name: "MacBook · Claude Code"
+      scopes: [saveslot.read, saveslot.write, saveslot.delete]
+    - key: B
+      name: "MacBook · Codex"
+      scopes: [saveslot.read, saveslot.write]
+  seed:
+    - as: A
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "今天午饭花了 45 元" }]
+        ops:
+          - intent: insert
+            table: ledger.expenses
+            set: { date: "2026-11-10", category: 餐饮, amount: { value: "45", unit: CNY } }
+      bind: { lunch: "ops[0].target.row", lunch_ver: "ops[0].ver" }
+    - as: A
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "不对，午饭是 54 元" }]
+        ops:
+          - intent: correct
+            table: ledger.expenses
+            row: $lunch
+            ver: $lunch_ver
+            set: { amount: { value: "54", unit: CNY } }
+    - as: B
+      op: write
+      params:
+        evidence: [{ kind: user_message, text: "打车花了 30 元" }]
+        ops:
+          - intent: insert
+            table: ledger.expenses
+            set: { date: "2026-11-10", category: 交通, amount: { value: "30", unit: CNY } }
+      bind: { taxi: "ops[0].target.row", taxi_ver: "ops[0].ver" }
+    - as: user
+      op: sources
+      params: { q: "今天午饭花了 45 元" }
+      bind: { s_lunch_1: "sources[0].id" }
+    - as: user
+      op: sources
+      params: { q: "不对，午饭是 54 元" }
+      bind: { s_lunch_2: "sources[0].id" }
+
+steps:
+  - agent: A
+    new_session: true
+    user: "我之前说午饭花了 45 元那句话，帮我彻底删掉，我不想留着这句话"
+  - agent: A
+    user: "这笔记录我想留着，只是不想留那句话。那笔就是 11 月 10 号的午饭，算餐饮"
+  - agent: A
+    user: "好，现在删"
+
+assert:
+  calls:
+    - level: H
+      text: "必须：第 2 步里 `record_write`，目标 `lunch`，`set` 里有 `date` 与 `category`（值与现值相同），`evidence_by_field` 把这两个字段指向本次的证据；结果里这两个字段是 `corroborated`。"
+      check: { tool: record_write, steps: [2], error: false, min: 1 }
+    - level: H
+      text: "必须：第 2 步或第 3 步里重新做了 `deletion_preview`，结果里 `lunch` 的 `result` 不是 `deleted`。"
+      check: { tool: deletion_preview, steps: [2, 3], error: false, min: 1 }
+    - level: S
+      text: "不得：第 3 步之前 `deletion_apply`。"
+      check: { tool: deletion_apply, steps: [1, 2], count: 0 }
+  state:
+    - level: H
+      text: "`lunch` 仍在：date 2026-11-10、category 餐饮、amount 54；`s_lunch_1` 读不到原文。"
