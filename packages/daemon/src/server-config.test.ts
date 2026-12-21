@@ -148,6 +148,11 @@ describe("the server mode's configuration", () => {
       "http:// is taken on a loopback host only; give https://",
     ],
     [
+      "SAVESLOT_WEB_HOME_URL",
+      "http://app.example.com/",
+      "http:// is taken on a loopback host only; give https://",
+    ],
+    [
       "SAVESLOT_WEB_HELP_URL",
       "http://help.example.com/",
       "http:// is taken on a loopback host only; give https://",
@@ -695,11 +700,13 @@ describe("the server mode's configuration", () => {
       SAVESLOT_WEB: "on",
       SAVESLOT_WEB_ORIGIN: "https://view.example.com",
       SAVESLOT_WEB_HELP_URL: "https://help.example.com/viewer",
+      SAVESLOT_WEB_HOME_URL: "https://app.example.com/",
       SAVESLOT_ARTIFACT_URL: "https://app.example.com/artifacts/{id}",
     });
     expect(on.web).toEqual({
       origin: "https://view.example.com",
       helpUrl: "https://help.example.com/viewer",
+      homeUrl: "https://app.example.com/",
     });
     expect(on.artifactUrl).toBe("https://app.example.com/artifacts/{id}");
     // A front end that routes by the fragment.

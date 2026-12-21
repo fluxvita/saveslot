@@ -16,6 +16,8 @@ export interface ViewerStrings extends UiStrings {
   navSlots: string;
   navPending: string;
   navArtifacts: string;
+  workbench: string;
+  openWorkbench: string;
   navReads: string;
   navConnections: string;
   backToList: string;
@@ -188,6 +190,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     navSlots: "数据空间",
     navPending: "待处理",
     navArtifacts: "页面",
+    workbench: "工作台",
+    openWorkbench: "在工作台打开",
     navReads: "读取审计",
     navConnections: "连接",
     backToList: "返回页面列表",
@@ -364,6 +368,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     navSlots: "Slots",
     navPending: "Pending",
     navArtifacts: "Artifacts",
+    workbench: "Workbench",
+    openWorkbench: "Open in workbench",
     navReads: "Read audit",
     navConnections: "Connections",
     backToList: "All Artifacts",

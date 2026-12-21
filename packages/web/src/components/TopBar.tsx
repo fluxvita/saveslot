@@ -37,6 +37,12 @@ export function TopBar({
   readonly onSignOut: () => void;
 }) {
   const s = getStrings(locale);
+  const brand = (
+    <>
+      <BrandMarkIcon className="wv-brand-mark" />
+      <span>{s.appTitle}</span>
+    </>
+  );
   const navItems: ReadonlyArray<{
     readonly section: Exclude<NavSection, undefined>;
     readonly label: string;
@@ -59,15 +65,20 @@ export function TopBar({
     <header className="wv-topbar">
       <div className="wv-topbar-in">
         <div className="wv-brand-group">
-          <button
-            type="button"
-            className="wv-brand-btn"
-            onClick={() => onNavigate(slotsPath())}
-            title={s.appTitle}
-          >
-            <BrandMarkIcon className="wv-brand-mark" />
-            <span>{s.appTitle}</span>
-          </button>
+          {session?.home_url ? (
+            <a className="wv-brand-btn" href={session.home_url} title={s.workbench}>
+              {brand}
+            </a>
+          ) : (
+            <button
+              type="button"
+              className="wv-brand-btn"
+              onClick={() => onNavigate(slotsPath())}
+              title={s.appTitle}
+            >
+              {brand}
+            </button>
+          )}
         </div>
 
         {session !== undefined && (

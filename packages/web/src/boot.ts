@@ -9,6 +9,23 @@ import { type WebClient, WebError } from "./client.ts";
 import type { WebSession } from "./session.ts";
 import { beginSignIn, takeSignIn } from "./signin.ts";
 
+/** Keep only display choices when returning from sign-in, never a redemption code. */
+export function viewerPath({
+  pathname,
+  search,
+  hash,
+}: {
+  pathname: string;
+  search: string;
+  hash: string;
+}) {
+  const choices = new URLSearchParams();
+  for (const [name, value] of new URLSearchParams(hash.slice(1))) {
+    if (name.startsWith("p.")) choices.append(name, value);
+  }
+  return `${pathname}${search}${choices.size ? `#${choices.toString()}` : ""}`;
+}
+
 export type BootState =
   | { readonly kind: "signed_out"; readonly login: string | undefined; readonly failed?: string }
   | { readonly kind: "failed"; readonly error: string }

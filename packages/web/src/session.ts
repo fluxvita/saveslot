@@ -15,6 +15,7 @@ export interface WebSession {
   features: string[];
   /** The deployer's help link, when configured. */
   help_url?: string;
+  home_url?: string;
   /** The service's version, as `/ready` gives it: the layout editor edits only at its own minor version. */
   version: string;
 }

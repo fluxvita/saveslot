@@ -38,6 +38,7 @@ export interface WebSession {
   readonly csrf?: string;
   readonly features: readonly string[];
   readonly help_url?: string;
+  readonly home_url?: string;
   readonly version: string;
 }
 
@@ -62,6 +63,7 @@ export interface ServerWebApi {
   readonly operations?: ReadonlySet<Operation>;
   /** `SAVESLOT_WEB_HELP_URL`, when given. */
   readonly helpUrl?: string;
+  readonly homeUrl?: string;
   /** This saveslot's version, as `/ready` gives it: the page's layout editor reads it. */
   readonly version: string;
 }
@@ -126,7 +128,7 @@ export function csrfGood(
 
 /** The session as the page is given it (02-sessions §5 `WebSession`). */
 export function webSessionOut(
-  web: Pick<ServerWebApi, "csrf" | "helpUrl" | "version">,
+  web: Pick<ServerWebApi, "csrf" | "helpUrl" | "homeUrl" | "version">,
   token: string,
   s: WebSessionRow,
 ): WebSession {
@@ -137,6 +139,7 @@ export function webSessionOut(
     csrf: csrfOf(web.csrf, token),
     features: [],
     ...(web.helpUrl !== undefined ? { help_url: web.helpUrl } : {}),
+    ...(web.homeUrl !== undefined ? { home_url: web.homeUrl } : {}),
     version: web.version,
   };
 }
@@ -249,6 +252,7 @@ export interface LocalWebApi {
   readonly operations?: ReadonlySet<Operation>;
   /** `SAVESLOT_WEB_HELP_URL`, when given. */
   readonly helpUrl?: string;
+  readonly homeUrl?: string;
   /** This saveslot's version, as `/ready` gives it: the page's layout editor reads it. */
   readonly version: string;
 }
@@ -264,7 +268,7 @@ export function fromLocalViewer(req: IncomingMessage, web: Pick<LocalWebApi, "or
 
 /** The session as the page is given it locally: no CSRF token. */
 export function localWebSessionOut(
-  web: Pick<LocalWebApi, "helpUrl" | "version">,
+  web: Pick<LocalWebApi, "helpUrl" | "homeUrl" | "version">,
   s: WebSessionRow,
 ): WebSession {
   return {
@@ -273,6 +277,7 @@ export function localWebSessionOut(
     expires_at: s.expiresAt,
     features: [],
     ...(web.helpUrl !== undefined ? { help_url: web.helpUrl } : {}),
+    ...(web.homeUrl !== undefined ? { home_url: web.homeUrl } : {}),
     version: web.version,
   };
 }

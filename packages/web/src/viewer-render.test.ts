@@ -14,6 +14,7 @@ import { type ComponentType, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { viewerPath } from "./boot.ts";
 import type { ViewerLocale } from "./i18n.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -150,6 +151,69 @@ describe("Viewer React rendering contracts", () => {
 
   afterAll(async () => {
     await server?.close();
+  });
+
+  it("keeps only display options through sign-in and accepts declared values", async () => {
+    const { linkedParams } = (await server.ssrLoadModule(
+      "/src/components/ArtifactDetailPage.tsx",
+    )) as { linkedParams: (spec: Record<string, unknown>, hash: string) => unknown };
+    const hash = "#p.period=last_7_days&p.kind=run&code=ignored&other=ignored";
+    expect(viewerPath({ pathname: "/artifacts/a", search: "", hash })).toBe(
+      "/artifacts/a#p.period=last_7_days&p.kind=run",
+    );
+    const spec = {
+      params: {
+        period: {
+          kind: "date_range",
+          label: "Period",
+          default: "last_30_days",
+          presets: ["last_7_days"],
+        },
+        kind: {
+          kind: "choice",
+          label: "Kind",
+          options: [{ value: "run", label: "Run" }],
+          default: "run",
+        },
+      },
+    };
+    expect(linkedParams(spec, hash)).toEqual({ period: { preset: "last_7_days" }, kind: "run" });
+    expect(linkedParams(spec, "#p.period=bad&p.kind=bad&p.other=run")).toBeUndefined();
+  });
+
+  it("links the brand to a configured home and keeps the Slot list button otherwise", async () => {
+    const { TopBar } = (await server.ssrLoadModule("/src/components/TopBar.tsx")) as {
+      TopBar: ComponentType<Record<string, unknown>>;
+    };
+    const render = (home_url?: string) =>
+      renderToStaticMarkup(
+        createElement(TopBar, {
+          session: { user: { name: "Reader" }, mode: "server", home_url },
+          locale: "en",
+          theme: "light",
+        }),
+      );
+    expect(render("https://app.example.org/home")).toContain('href="https://app.example.org/home"');
+    expect(render()).toMatch(/<button[^>]*class="wv-brand-btn"/);
+  });
+
+  it("offers only a different web origin, keeping the configured route", async () => {
+    const { externalArtifactLink } = (await server.ssrLoadModule(
+      "/src/components/ArtifactDetailPage.tsx",
+    )) as {
+      externalArtifactLink: (link: string | undefined, origin: string) => string | undefined;
+    };
+    const origin = "https://view.example.org";
+    const target = "https://app.example.org/my/a?mode=read";
+    expect(externalArtifactLink(target, origin)).toBe(target);
+    for (const link of [
+      undefined,
+      `${origin}/a`,
+      "javascript:void(0)",
+      "/a",
+      "https://user@app.example.org/",
+    ])
+      expect(externalArtifactLink(link, origin)).toBeUndefined();
   });
 
   it("renders AsciiAmbientCanvas with aria-hidden=true", () => {

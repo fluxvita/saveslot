@@ -5,7 +5,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
-import { boot } from "./boot.ts";
+import { boot, viewerPath } from "./boot.ts";
 import { WebClient } from "./client.ts";
 
 const root = document.getElementById("root");
@@ -18,7 +18,7 @@ const started = boot(client, {
   store: window.sessionStorage,
   // The first load starts the sign-in itself when there is no session (02-sessions §2.1).
   start: {
-    path: window.location.pathname + window.location.search,
+    path: viewerPath(window.location),
     go: (url) => window.location.assign(url),
   },
 });
