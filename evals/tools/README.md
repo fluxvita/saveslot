@@ -20,7 +20,7 @@ The tools that run the evaluation variants in `evals/*.yaml` and grade the runs.
 
   Before the first step the driver asks `claude auth status` (no model call) and stops if the host is not signed in. `run.json` records how it signed in and the organization `claude auth status` names. An account in an organization brings that organization's policies and settings with it; they are not files the driver can see, so note the account with the results.
 - A run directory **outside any git work tree and outside any directory with Claude Code rules above it** (`CLAUDE.md`, `AGENTS.md`, `.claude/…`, `.mcp.json`): the host reads such files from the directories above its working directory, and the driver refuses to start when it finds one. Under your home directory, `~/.claude/CLAUDE.md` is such a file; a directory such as `/tmp/saveslot-evals/` works.
-- A day the variant can run on: a variant's dates are moved to the day it runs, and one whose weeks or months would not keep their meaning that day is refused, with the next days it can run (10-evals §2.1).
+- A day the variant can run on: a variant's dates are moved to the day it runs, and one whose weeks or months would not keep their meaning that day is refused, with the next days it can run (10-evals §2.1). A variant whose dates matter by the weekday they fall on, with no words about weeks to say so, writes `shift: week` at its top level and runs only on its clock's weekday (10a–10e: the project fixture's dates are working days).
 
 ## Running one variant
 
