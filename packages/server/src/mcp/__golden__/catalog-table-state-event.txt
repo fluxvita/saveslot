@@ -7,13 +7,13 @@ Table budgets (base · state, by date) · 4 rows · 2026-10-01 to 2026-11-19 (in
   amount | quantity <untrusted-data-N>CNY</untrusted-data-N> 2dp | required, ≥ 0 | <untrusted-data-N>budget</untrusted-data-N> · aliases: <untrusted-data-N>限额</untrusted-data-N>
   Table rules:
   entity key: category
-Table expenses (base · event, by date) · 1240000 rows · 2026-01-02 to 2026-11-17 · beyond the tested range (tested up to 1000000 rows): writes, derived-table refreshes and reads at a past time may be much slower · <untrusted-data-N>one row per expense</untrusted-data-N> · aliases: <untrusted-data-N>spending</untrusted-data-N>, <untrusted-data-N>花销</untrusted-data-N>
+Table expenses (base · event, by date) · 1240000 rows · 2026-01-02 to 2026-11-17 · beyond the tested range (tested up to 1000000 rows): writes, derived-table refreshes and reads at a past time may be much slower · <untrusted-data-N>one row per expense</untrusted-data-N> · aliases: <untrusted-data-N>spending, 花销</untrusted-data-N>
   dropping it takes its 1240000 rows out of current reads; they stay in the history, and it cannot be made a current table again
   Columns (name | type | rules | description):
   date | date | required | <untrusted-data-N>the day</untrusted-data-N>
   amount | quantity <untrusted-data-N>CNY</untrusted-data-N> 2dp | ≥ 0, ≤ 100000 | <untrusted-data-N>how much</untrusted-data-N>
   currency_note | text | - | <untrusted-data-N>a note on the amount</untrusted-data-N>
   kind | enum | one of <untrusted-data-N>food</untrusted-data-N>, <untrusted-data-N>transport</untrusted-data-N> | <untrusted-data-N>what kind</untrusted-data-N>
-  note | text | - | <untrusted-data-N>what for</untrusted-data-N> · aliases: <untrusted-data-N>memo</untrusted-data-N>, <untrusted-data-N>备注</untrusted-data-N>
+  note | text | - | <untrusted-data-N>what for</untrusted-data-N> · aliases: <untrusted-data-N>memo, 备注</untrusted-data-N>
   Table rules:
   conflict unit: amount + currency_note

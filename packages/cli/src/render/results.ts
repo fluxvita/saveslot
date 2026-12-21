@@ -2,6 +2,7 @@
 // through a shape check in ./text.ts; a stored or caller-written string goes inside, always.
 
 import {
+  aliasesText,
   type CatalogList,
   type CatalogTables,
   type CommonResult,
@@ -92,13 +93,22 @@ function paging(r: PageResult, shown: number, next: (cursor: Part) => Line): Lin
   return out;
 }
 
-/** ` · aliases: …` of a table or field (`slot list`, `slot describe`): the schema author's text, each alias inside a boundary of its own, as MCP writes them. */
+/** ` · aliases: …` of a table in `saveslot slot list`: the schema author's text, each inside. */
 function aliasesOf(aliases: readonly string[] | undefined): Line {
   if (aliases === undefined || aliases.length === 0) return [];
   return t` · ${words(TEXTS.aliases)} ${join(
     aliases.map((a) => [untrusted(a)]),
     t`, `,
   )}`;
+}
+
+/**
+ * ` · aliases: …` of a table or field in `saveslot slot describe`: all inside one boundary, as MCP
+ * slot_describe writes them, an alias holding a comma or a double quote quoted.
+ */
+function aliasesTogether(aliases: readonly string[] | undefined): Line {
+  if (aliases === undefined || aliases.length === 0) return [];
+  return t` · ${words(TEXTS.aliases)} ${untrusted(aliasesText(aliases))}`;
 }
 
 /**
@@ -227,7 +237,7 @@ export function catalogTables(r: CatalogTables): Line[] {
       slotShown = head;
     }
     out.push(
-      t`${words(TEXTS.tableHead)} ${table(tb.table)} (${kind})${profileOf(tb)}${providerFactsOf(tb)} · ${untrusted(tb.description)}${aliasesOf(tb.aliases)}${labelOf(tb.label)}`,
+      t`${words(TEXTS.tableHead)} ${table(tb.table)} (${kind})${profileOf(tb)}${providerFactsOf(tb)} · ${untrusted(tb.description)}${aliasesTogether(tb.aliases)}${labelOf(tb.label)}`,
     );
     if (tb.fields.length > 0) {
       out.push(t`  ${words(TEXTS.columnsHead)}`);
@@ -319,7 +329,7 @@ function fieldLine(f: Record<string, unknown>): Line {
       t`${words(TEXTS.refersTo)} ${table(String(ref["table"] ?? ""))} (${code(String(ref["target"] ?? ""), REF_TARGET)})`,
     );
   const ruled = rules.length > 0 ? join(rules, t`, `) : t`-`;
-  return t`  ${name(String(f["name"] ?? ""))} | ${code(String(f["type"] ?? ""), TYPES)}${unit}${decimals} | ${ruled} | ${untrusted(String(f["description"] ?? ""))}${aliasesOf(f["aliases"] as readonly string[] | undefined)}${labelOf(f["label"])}`;
+  return t`  ${name(String(f["name"] ?? ""))} | ${code(String(f["type"] ?? ""), TYPES)}${unit}${decimals} | ${ruled} | ${untrusted(String(f["description"] ?? ""))}${aliasesTogether(f["aliases"] as readonly string[] | undefined)}${labelOf(f["label"])}`;
 }
 
 /** A linked table's facts from its provider, as MCP gives them; nothing for another table. */

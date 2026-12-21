@@ -17,6 +17,7 @@ import {
   type AffectedReason,
   ARTIFACT_BLOCK_TYPES,
   AUTO_APPLY_CLASSES,
+  aliasesText,
   CHANGE_CLASSES,
   DECISIONS as CONTRACT_DECISIONS,
   FIELD_TYPES as CONTRACT_FIELD_TYPES,
@@ -863,11 +864,17 @@ function labelOf(v: unknown): Line {
 }
 
 /**
- * ` · aliases: …` of a table or field (05 §6 `slot_list`, `slot_describe`): stored text of the
- * schema's author, each alias inside a boundary of its own, since an alias may hold a comma and
- * aliases are matched against what the user says.
+ * ` · aliases: …` for a table or field that has aliases: stored text of the schema's author, all of
+ * an object's inside one boundary, as its display names (05 §6 `slot_describe`); an alias holding a
+ * comma or a double quote is quoted, so the list reads back one alias as one.
  */
 function aliasesOf(v: unknown): Line {
+  const aliases = arr(v);
+  return aliases.length > 0 ? t` · aliases: ${untrusted(aliasesText(aliases.map(String)))}` : [];
+}
+
+/** ` · aliases: …` of a table in slot_list (05 §6): each alias inside a boundary of its own. */
+function aliasesListed(v: unknown): Line {
   const aliases = arr(v);
   return aliases.length > 0
     ? t` · aliases: ${join(
@@ -1208,7 +1215,7 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | JsonResult {
             ? t`linked · read-only`
             : t`base`;
       out.push(
-        t`  ${tableOf(tb["table"])} (${kind}) ${stored(String(tb["description"] ?? ""))}${aliasesOf(tb["aliases"])}`,
+        t`  ${tableOf(tb["table"])} (${kind}) ${stored(String(tb["description"] ?? ""))}${aliasesListed(tb["aliases"])}`,
       );
     }
   }

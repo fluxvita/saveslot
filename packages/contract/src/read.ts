@@ -224,6 +224,15 @@ export interface CatalogList extends CommonResult, PageResult {
   };
 }
 
+/**
+ * A table's or field's aliases as one line of text (05-surfaces §6 `slot_describe`; 06-cli §4.3):
+ * joined with ", ", an alias holding a comma or a double quote written as a JSON string, so one
+ * alias always reads as one item.
+ */
+export function aliasesText(aliases: readonly string[]): string {
+  return aliases.map((a) => (/[,"]/.test(a) ? JSON.stringify(a) : a)).join(", ");
+}
+
 /** 04-contract-types §4.2 one field of `CatalogTables.tables[].fields`. */
 export interface CatalogField {
   name: FieldName;
