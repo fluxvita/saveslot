@@ -222,19 +222,32 @@ export function recordMoment(
 /**
  * `valid_at` on an event table, base or linked: it has no interval in effect (04-contract
  * «Time parameters»). The example rewrites it as that day's `valid_during`, or a `where` on the
- * occurrence time field when the value is not a date.
+ * occurrence time field when the value is not a date. On a linked table a moment is rewritten as
+ * the day holding it in the slot's zone (`linkedZone`): a `where` alone reads only the default
+ * window, so a moment outside it would find no rows and no error.
  */
 export function eventTableValidAt(
   t: CompiledBaseTable | CompiledLinkedTable,
   v: unknown,
+  linkedZone?: string,
 ): ReadError {
   const field = t.fields.find((f) => t.time.type === "event" && f.id === t.time.field);
   return invalid("event_table_valid_at", "valid_at", {
     example:
       typeof v === "string" && validDate(v)
         ? { valid_during: [v, nextDay(v)] }
-        : { where: [{ field: field?.name, op: "=", value: v }] },
+        : (linkedDay(v, linkedZone) ?? { where: [{ field: field?.name, op: "=", value: v }] }),
   });
+}
+
+/** The day holding a moment in a linked table's zone, as that day's `valid_during`. */
+function linkedDay(v: unknown, zone: string | undefined): { valid_during: string[] } | undefined {
+  if (zone === undefined || typeof v !== "string") return undefined;
+  // A zoned date-time as the field's values are written ("…+08:00[Asia/Shanghai]") is taken too.
+  const p = parseDateTime(v, zone, true);
+  if (!p.ok) return undefined;
+  const day = dateInZone(p.epochMs, zone);
+  return validDate(day) ? { valid_during: [day, nextDay(day)] } : undefined;
 }
 
 /**
