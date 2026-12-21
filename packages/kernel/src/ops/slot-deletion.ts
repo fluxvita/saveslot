@@ -63,6 +63,7 @@ import { CONFIRM_NOT_GIVEN } from "./deletion.ts";
 import { deletionStatesOf, type PlaceState } from "./deletion-states.ts";
 import { randomCrockford } from "./ids.ts";
 import { residueStatus } from "./purge-residue.ts";
+import type { SlotExecutionDeferral } from "./slot-deletion-execute.ts";
 
 /** The grace period of a whole slot's deletion (03-deletion «Deleting a whole slot»: 7 days). */
 export const SLOT_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -146,6 +147,11 @@ export interface SlotDeletionReceipt
   readonly seq: Seq;
   readonly kind: "slot";
   readonly slot: { readonly slot_id: string; readonly name?: string };
+  /**
+   * With `immediate` only (04-contract-types §5.4 `SlotDeleteResult.execution`): `executed`, the
+   * execution has completed; `deferred`, confirmed, and due execution completes it later.
+   */
+  readonly execution?: "executed" | "deferred";
   readonly states: readonly PlaceState[];
   readonly retained_metadata: typeof RETAINED_METADATA;
   readonly replayed?: true;
@@ -575,6 +581,23 @@ function receiptOf(
 /**
  * Confirms the whole slot's deletion a verified handle binds (04-contract «delete»). `handle`: the
  * handle as the caller sent it, the request's content for its request key (09 §5.1).
+ *
+ * `immediate` (03-deletion «Deleting a whole slot», "Immediately") is not in this version: after
+ * the checks on the handle and the session, before the migration check, it is refused with
+ * `not_in_this_version` (`parameter`, `param: "immediate"`), nothing written. Once built, after
+ * the same checks: the confirmation as without it, but for its due time, the instant of
+ * confirmation (`expires_at` that instant); committed first, the register entry `pending` after
+ * the commit as usual; then due execution at once on the due-time scan's path
+ * (`executeSlotDeletion`, ./slot-deletion-execute.ts, with `ifDueBy` the same instant). The
+ * receipt: no `cancel_with`; `execution: "executed"` when the tombstone committed, its `states`
+ * read after it (physically deleted), and no slot `name` (cleared with the deletion); `deferred`
+ * when it did not (its tables not dropped within their wait, or any error): the confirmation
+ * stands, the deletion is pending and overdue, the next due-time scan carries it out, and the call
+ * is answered with the receipt, not an error; the slot's `name` is given, the slot not carried out
+ * yet. A deferral is told to `onDeferred`, for the host to log it (`tenant_drop_waited` for
+ * `drop_waited`, `deletion_overdue` with the reason); after `executed` the host runs the residue
+ * clean-up, as after a due run. A replayed receipt is rebuilt from the log (04-contract «delete»):
+ * after the execution it carries no slot `name`.
  */
 export async function confirmSlotDeletion(
   store: TenantStore,
@@ -585,8 +608,13 @@ export async function confirmSlotDeletion(
     readonly handle: string;
     readonly expired?: boolean;
     readonly idempotencyKey?: string;
-    /** No grace period: not in this version (module comment). */
+    /** No grace period: not in this version (above). */
     readonly immediate?: boolean;
+    /**
+     * Told when the execution `immediate` asks for was deferred: why (`drop_waited`, or `error`
+     * with the error). Not called in this version.
+     */
+    readonly onDeferred?: (why: SlotExecutionDeferral | "error", error?: unknown) => void;
     readonly local?: boolean;
   },
 ): Promise<SlotDeletionReceipt> {

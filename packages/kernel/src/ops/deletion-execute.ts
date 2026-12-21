@@ -46,8 +46,10 @@ async function positionsToClear(tx: ReadTx, confirmed: Seq): Promise<{ seq: Seq;
 
 /**
  * Appends pending deletion `id`'s tombstone in `tx` and applies it; returns its seq. Refuses a
- * deletion not pending (`inconsistent`) and a whole slot's (`not_implemented`). The registry is the
- * caller's to write.
+ * deletion not pending (`inconsistent`) and a whole slot's (`not_implemented`: its tombstone is
+ * `executeSlotDeletion`'s, ./slot-deletion-execute.ts, for the due execution; a restore's backfill
+ * and an import's placeholder of one are not in this version). The registry is the caller's to
+ * write.
  */
 export async function appendTombstone(
   tx: Tx,

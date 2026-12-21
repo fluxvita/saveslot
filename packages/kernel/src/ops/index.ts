@@ -51,6 +51,7 @@ export * from "./schema.ts";
 export { callerOf } from "./schema-linked.ts";
 export * from "./slot-deletion.ts";
 export * from "./slot-deletion-cancel.ts";
+export * from "./slot-deletion-execute.ts";
 export * from "./slots.ts";
 export * from "./tenant.ts";
 export * from "./write.ts";

@@ -20,6 +20,7 @@
 import type { TenantId } from "@fluxvita/saveslot-contract-core";
 import type { AnchorStore } from "../store/anchor.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
+import { WriteError } from "../write/errors.ts";
 import { executeDeletion } from "./deletion-execute.ts";
 import { reconcileDeletionRegistry } from "./deletion-registry.ts";
 
@@ -32,7 +33,8 @@ export interface DueDeletion {
 /**
  * The pending deletions due by `now` (03-deletion «Cancelling a deletion and the grace period»: `now` against the due time). A
  * whole slot's deletion is left out: its tombstone (09-event-format «Deleting a whole slot») is not
- * written at its due time in this version, and `executeDeletion` refuses one.
+ * written at its due time in this version, and `executeDeletion` refuses one. Once it is, this
+ * gives it too, with its kind, for `runDueDeletions` to dispatch on.
  */
 export async function dueDeletions(tx: ReadTx, now: string): Promise<DueDeletion[]> {
   const r = await tx.query<{ id: string; due_at: string }>(
@@ -51,12 +53,28 @@ export interface DueRun {
   /** Not carried out: still pending (overdue), with why; the caller retries. */
   readonly failed: readonly {
     readonly id: string;
-    readonly reason: "registry_mismatch" | "error";
+    /**
+     * `drop_waited`: a whole slot's deletion whose tables were not dropped within their wait
+     * (./slot-deletion-execute.ts), its tombstone transaction rolled back; the host logs it as
+     * `tenant_drop_waited` too (02-architecture §11). Not given in this version.
+     */
+    readonly reason: "registry_mismatch" | "error" | "drop_waited";
     readonly error?: unknown;
   }[];
 }
 
-/** Carries out the pending deletions due by `now`. */
+/**
+ * Carries out the pending deletions due by `now`.
+ *
+ * A whole slot's deletion (not in this version: `dueDeletions` leaves it out) will be carried out
+ * the same way, in the same order of due time, by `executeSlotDeletion` (./slot-deletion-execute.ts)
+ * in place of `executeDeletion`, with the same `ifDueBy` and the same check of its registry entry
+ * first: `executed` with its tombstone, a deferral (`drop_waited`) in `failed`, any error in `failed`
+ * as `error`. A privacy deletion of the slot carried out with it is then no longer pending and is
+ * left alone when its turn comes (`ifDueBy`). Until then a whole slot's registry entry pending and
+ * due is not among the log's due deletions and has the run reconcile the registry each time (it
+ * agrees, and nothing is reported); the step that brings it in ends this.
+ */
 export async function runDueDeletions(
   store: TenantStore,
   anchor: AnchorStore,
@@ -116,4 +134,41 @@ async function stillPending(store: TenantStore, id: string): Promise<boolean> {
     tx.query<{ state: string }>("SELECT state FROM deletions WHERE id = $1", [id]),
   );
   return r.rows[0]?.state === "pending";
+}
+
+/** A pending deletion past its due time (`saveslot status`, `saveslot doctor`). */
+export interface OverdueDeletion {
+  readonly id: string;
+  readonly kind: "privacy" | "slot";
+  /** The slot it is in: a whole slot's deletion's slot, a privacy deletion's confirmation's slot. */
+  readonly slotId: string;
+  readonly dueAt: string;
+}
+
+/**
+ * The deletions overdue for physical erasure at `now`: pending, their due time not after `now`, of
+ * either kind, the earliest due first (then by ID). The same judgement as a deletion's `overdue`
+ * and the `deletion_overdue` notice (04-contract «delete», 06-cli «saveslot status»). An immediate
+ * whole slot's deletion whose execution was deferred is overdue from its confirmation (its due time
+ * is that instant). Read-only; no name is given (a whole slot's is not given to any caller but a
+ * user session, through `slots.list_deletions`) and no visibility is judged: the caller gives it to
+ * the user session, or uses it in the host, only.
+ */
+export async function overdueDeletions(tx: ReadTx, now: string): Promise<OverdueDeletion[]> {
+  const r = await tx.query<{ id: string; kind: string; due_at: string; slot: string | null }>(
+    `SELECT d.id, d.kind, d.due_at, COALESCE(d.slot_id, e.slot) AS slot FROM deletions d
+       LEFT JOIN log_events e ON e.seq = d.confirmed_seq
+      WHERE d.state = 'pending' ORDER BY d.due_at, d.id`,
+  );
+  const at = Date.parse(now);
+  return r.rows
+    .filter((x) => Date.parse(x.due_at) <= at)
+    .map((x) => {
+      if ((x.kind !== "privacy" && x.kind !== "slot") || x.slot === null) {
+        throw new WriteError("internal", `deletion ${x.id} is of an unknown kind or slot`, {
+          reason: "inconsistent",
+        });
+      }
+      return { id: x.id, kind: x.kind, slotId: x.slot, dueAt: x.due_at };
+    });
 }
