@@ -91,6 +91,7 @@ import {
 import type { CursorKeys } from "./cursor.ts";
 import { label } from "./label.ts";
 import { skills } from "./skills.ts";
+import { SLOT_DELETION_KERNEL, type SlotDeletionKernel } from "./slot-deletions.ts";
 
 type Obj = Readonly<Record<string, unknown>>;
 
@@ -549,6 +550,7 @@ export const APPENDING_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "connections.update",
   "connections.revoke",
   "slots.remove",
+  "slots.cancel_deletion",
   "policy.set",
   "delete",
 ]);
@@ -667,6 +669,104 @@ async function deletionPreview(
     ctx.now,
   );
   return shown(out.preview, out.binding, signed.handle, signed.expiresAt);
+}
+
+/**
+ * The operations on a whole slot's deletion, refused as not in this version (07-scope-v1 §7):
+ * after the caller is checked (04-contract section 17), before the operation's own parameters. What
+ * every operation refuses before it runs comes first, as for `slots.remove`: an `Idempotency-Key`
+ * (`invalid_argument`, these take none), a malformed `X-Task-Id`, a `cursor` that does not verify.
+ */
+const slotDeletionNotYet = (operation: string) =>
+  new ContractError("not_in_this_version", `${operation} is not in this version`, {
+    reason: "operation",
+  });
+
+/** An item's ID (`pi_` and 16 Crockford base32 characters, 09-event-format §1.4). */
+const ITEM_ID = /^pi_[0-9A-HJKMNP-TV-Z]{16}$/;
+
+/** A deletion's ID as a parameter: a string of an item's shape (`pi_…`). */
+function deletionParam(params: Obj): string {
+  const id = params["deletion"];
+  if (id === undefined)
+    throw new ContractError("invalid_argument", "deletion is required", {
+      reason: "missing",
+      param: "deletion",
+    });
+  if (typeof id !== "string" || !ITEM_ID.test(id))
+    throw new ContractError("invalid_argument", "deletion is not a deletion's ID", {
+      reason: "malformed",
+      param: "deletion",
+    });
+  return id;
+}
+
+/**
+ * `slots.cancel_deletion` (04-contract section 17): by the deletion's ID. A privacy deletion's ID
+ * is not one: `not_found` (`deletion`) with `use: "resolve_cancel"`, which cancels that one.
+ */
+async function cancelSlotDeletionCall(
+  o: { readonly kernel: SlotDeletionKernel; readonly wholeSlotDeletion?: true },
+  tenant: ServedTenant,
+  ctx: OpsContext,
+  params: Obj,
+): Promise<unknown> {
+  if (o.wholeSlotDeletion !== true) throw slotDeletionNotYet("slots.cancel_deletion");
+  keysOnly(params, ["deletion"]);
+  const deletion = deletionParam(params);
+  const kind = await o.kernel.kindOf(tenant, ctx, deletion);
+  if (kind !== "slot")
+    throw new ContractError("not_found", "no such whole-slot deletion", {
+      reason: "deletion",
+      param: "deletion",
+      ...(kind === "privacy" ? { use: "resolve_cancel" as const } : {}),
+    });
+  return o.kernel.cancel(tenant, ctx, { deletion });
+}
+
+/** `slots.list_deletions` (04-contract section 17): `kind` is required, `slot` the one taken. */
+async function listSlotDeletionsCall(
+  o: { readonly kernel: SlotDeletionKernel; readonly wholeSlotDeletion?: true },
+  tenant: ServedTenant,
+  ctx: OpsContext,
+  params: Obj,
+): Promise<unknown> {
+  if (o.wholeSlotDeletion !== true) throw slotDeletionNotYet("slots.list_deletions");
+  keysOnly(params, ["kind", "state", "limit", "position"]);
+  if (params["kind"] === undefined)
+    throw new ContractError("invalid_argument", "kind is required", {
+      reason: "missing",
+      param: "kind",
+    });
+  // A privacy deletion is an item, listed by `pending` with `type: "deletion"`.
+  if (params["kind"] !== "slot")
+    throw new ContractError("invalid_argument", "kind takes slot", {
+      reason: "malformed",
+      param: "kind",
+    });
+  const state = params["state"];
+  if (state !== undefined && state !== "pending" && state !== "cancelled" && state !== "executed")
+    throw new ContractError("invalid_argument", "state is pending, cancelled or executed", {
+      reason: "malformed",
+      param: "state",
+    });
+  return o.kernel.list(tenant, ctx, params);
+}
+
+/**
+ * `GET /v1/deletions/{id}` (05-surfaces §14), a whole slot's deletion: `slots.deletion_status`, for
+ * user sessions only (the caller sends no other here). Any other caller gets the `not_found`
+ * (`item`) of an ID that is no deletion, by the item path, before the switch is looked at.
+ */
+async function slotDeletionStatusCall(
+  o: { readonly kernel: SlotDeletionKernel; readonly wholeSlotDeletion?: true },
+  tenant: ServedTenant,
+  ctx: OpsContext,
+  id: string,
+): Promise<unknown> {
+  // Reached for a user session only: any other caller took the item path (`pending` below).
+  if (o.wholeSlotDeletion !== true) throw slotDeletionNotYet("slots.deletion_status");
+  return o.kernel.status(tenant, ctx, { deletion: id });
 }
 
 /** A whole slot's deletion, refused as not in this version (07-scope-v1 §7). */
@@ -815,6 +915,7 @@ export const READ_ONLY_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "deletion_preview",
   "connections.list",
   "reads.list",
+  "slots.list_deletions",
   "log.verify",
   "log.end",
   // Its last-seen moment is not the log's, and a run once more only notes it again.
@@ -863,10 +964,13 @@ export type RunOperation = {
   readonly onlyType?: string;
   /**
    * A whole slot's deletion (`deletion_preview` with `kind: "slot"`, `delete` with its handle or
-   * with `immediate`) is not in this version (07-scope-v1 §7): answered `not_in_this_version` unless
-   * this is set. No surface sets it yet.
+   * with `immediate`, `slots.cancel_deletion`, `slots.list_deletions`, a whole slot's status on
+   * `GET /v1/deletions/{id}`) is not in this version (07-scope-v1 §7): answered
+   * `not_in_this_version` unless this is set. No surface sets it yet.
    */
   readonly wholeSlotDeletion?: true;
+  /** The kernel's whole-slot deletion operations: tests give their own (./slot-deletions.ts). */
+  readonly slotDeletions?: SlotDeletionKernel;
 };
 
 /**
@@ -1000,6 +1104,25 @@ async function operate(o: RunOperation): Promise<unknown> {
             ...(o.tenant.linked !== undefined ? { linked: o.tenant.linked } : {}),
           });
         case "pending":
+          // A deletion's ID on GET /v1/deletions/{id}: its kind first, then the caller by it
+          // (05-surfaces §14); a whole slot's is its status, a privacy deletion's its item.
+          // Only a user session's ID is looked up for its kind: any other caller takes the item
+          // path, where a whole slot's deletion has no item, so it is answered as an ID that is no
+          // deletion, by the same code and the same queries.
+          if (
+            o.onlyType === "deletion" &&
+            typeof params["id"] === "string" &&
+            ctx.actor.startsWith("u_")
+          ) {
+            const kernel = o.slotDeletions ?? SLOT_DELETION_KERNEL;
+            if ((await kernel.kindOf(o.tenant, ctx, params["id"])) === "slot")
+              return slotDeletionStatusCall(
+                { kernel, ...(o.wholeSlotDeletion === true ? { wholeSlotDeletion: true } : {}) },
+                o.tenant,
+                ctx,
+                params["id"],
+              );
+          }
           if (o.onlyType !== undefined && typeof params["id"] === "string") {
             if ((await pendingItemType(store, ctx, params["id"])) !== o.onlyType)
               throw new ContractError("not_found", `no such ${o.onlyType} item`, {
@@ -1279,6 +1402,29 @@ async function operate(o: RunOperation): Promise<unknown> {
           );
           return connectionOut(c, (await slotNames(o.tenant)).name);
         }
+        case "slots.cancel_deletion":
+          // What it appended, noted for its record (an already cancelled one appends nothing).
+          return noted(
+            await cancelSlotDeletionCall(
+              {
+                kernel: o.slotDeletions ?? SLOT_DELETION_KERNEL,
+                ...(o.wholeSlotDeletion === true ? { wholeSlotDeletion: true } : {}),
+              },
+              o.tenant,
+              ctx,
+              params,
+            ),
+          );
+        case "slots.list_deletions":
+          return listSlotDeletionsCall(
+            {
+              kernel: o.slotDeletions ?? SLOT_DELETION_KERNEL,
+              ...(o.wholeSlotDeletion === true ? { wholeSlotDeletion: true } : {}),
+            },
+            o.tenant,
+            ctx,
+            params,
+          );
         case "slots.remove": {
           keysOnly(params, ["slot_id"]);
           const removed = noted(await removeSlot(store, ctx, params as never));

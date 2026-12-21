@@ -19,8 +19,17 @@ import {
   type Client,
   ContractCallError,
   type DeletionPreviewResult,
+  type PendingDetailResult,
+  type SlotsDeletionStatusResult,
 } from "@fluxvita/saveslot-client";
-import { cancelReceipt, deleteReceipt, deletionPreview, deletionScale } from "./render/deletion.ts";
+import {
+  cancelReceipt,
+  deleteReceipt,
+  deletionPreview,
+  deletionScale,
+  slotCancelReceipt,
+  slotDeletionStatus,
+} from "./render/deletion.ts";
 import { pendingDetail } from "./render/pending.ts";
 import { type Line, render, t, words } from "./render/text.ts";
 import { TEXTS } from "./texts.ts";
@@ -31,6 +40,8 @@ export interface DeleteIO {
   readonly ask?: (prompt: string) => Promise<string | undefined>;
   /** Writes lines to stderr, as the command's boundary has it. */
   readonly say: (lines: Line[]) => void;
+  /** Run with a connection's token (`SAVESLOT_TOKEN`), not the user session. */
+  readonly connection?: true;
 }
 
 /** --limit and --cursor as given, for the preview. */
@@ -123,9 +134,12 @@ export async function deleteApply(
 }
 
 /**
- * `saveslot deletion cancel <pi_…>` (06 §5.3, §5.4): asked `y/N` on a terminal, as the cancellation
- * judges again the writes made on what the deletion changed; `--yes` asks nothing. The contract
- * binds no item version to it, so nothing is read first.
+ * `saveslot deletion cancel <pi_…>` (06 §5.3, §5.4), by the kind of the deletion: the user session
+ * looks the ID up first (`GET /v1/deletions/{id}`), since a privacy deletion's ID and a whole slot's
+ * are alike; a connection's token cancels a privacy deletion only, so it reads nothing first. A
+ * whole slot's goes to `slots.cancel_deletion`, the question naming the slot and its ID; a privacy
+ * deletion's to `resolve` (`cancel`), as the cancellation judges again the writes made on what it
+ * changed. Asked `y/N` on a terminal; `--yes` asks nothing.
  */
 export async function deleteCancel(
   args: readonly string[],
@@ -137,20 +151,37 @@ export async function deleteCancel(
   if (id === undefined || extra.length > 0 || !ITEM_ID.test(id)) {
     throw new UsageError(TEXTS.deleteCancelArgs);
   }
-  if (!yes) {
-    if (io.stdinIsTTY !== true || io.ask === undefined) {
-      throw new NotDone(TEXTS.deleteCancelNoTerminal);
+  // No terminal to ask on, whatever the kind: not run, nothing sent.
+  if (!yes && (io.stdinIsTTY !== true || io.ask === undefined)) {
+    throw new NotDone(TEXTS.deleteCancelNoTerminal);
+  }
+  const ask = io.ask as (prompt: string) => Promise<string | undefined>;
+  const c = await client();
+  // A connection cancels no whole slot's deletion, and may hold no saveslot.read to look one up:
+  // with its token, a privacy deletion's cancellation as before, nothing read first.
+  const found = io.connection === true ? undefined : await c.deletion({ id });
+  if ((found as { kind?: unknown } | undefined)?.kind === "slot") {
+    const st = found as SlotsDeletionStatusResult;
+    if (!yes) {
+      const slot = st.name !== undefined ? `${st.name} (${st.slot_id})` : st.slot_id;
+      const answer = await ask(`${TEXTS.deleteCancelSlotAsk} ${slot}, deletion ${id}? [y/N] `);
+      if (!/^(y|yes)$/i.test((answer ?? "").trim())) throw new NotDone(TEXTS.declined);
     }
-    const answer = await io.ask(`${TEXTS.deleteCancelAsk} ${id}? [y/N] `);
+    const r = await c.slots.cancelDeletion({ deletion: id as `pi_${string}` });
+    return { json: r, lines: slotCancelReceipt(r) };
+  }
+  if (!yes) {
+    const answer = await ask(`${TEXTS.deleteCancelAsk} ${id}? [y/N] `);
     if (!/^(y|yes)$/i.test((answer ?? "").trim())) throw new NotDone(TEXTS.declined);
   }
-  const r = await (await client()).resolve({ id: id as `pi_${string}`, decision: "cancel" });
+  const r = await c.resolve({ id: id as `pi_${string}`, decision: "cancel" });
   return { json: r, lines: cancelReceipt(r) };
 }
 
 /**
- * `saveslot deletion status <pi_…>` (06 §5): a deletion item's detail, each place's state on a line
- * of its own; an ID that is no deletion is not found (4).
+ * `saveslot deletion status <pi_…>` (06 §5), by the kind of the deletion: a whole slot's status
+ * (`kind: "slot"`), or a privacy deletion item's detail, each place's state on a line of its own;
+ * an ID that is no deletion is not found (4).
  */
 export async function deletionStatus(
   args: readonly string[],
@@ -162,8 +193,11 @@ export async function deletionStatus(
   }
   // Asked for as a deletion: another kind of item is not found (4), and not read.
   const r = await (await client()).deletion({ id });
+  if ((r as { kind?: unknown }).kind === "slot") {
+    return { json: r, lines: slotDeletionStatus(r as SlotsDeletionStatusResult) };
+  }
   if ((r as { type?: unknown }).type !== "deletion") throw new Failed(TEXTS.notADeletion, 4);
-  return { json: r, lines: pendingDetail(r, new Date()) };
+  return { json: r, lines: pendingDetail(r as PendingDetailResult, new Date()) };
 }
 
 /** The question, when stdin is a terminal to ask on; not done (8) otherwise. */

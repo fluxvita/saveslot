@@ -4,7 +4,7 @@
 // between the question and the answer, and the receipt. The real service is the entry package's
 // tests' (packages/saveslot/src/delete.test.ts).
 
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -535,30 +535,29 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-async function cli(argv: string[], o: { answers?: string[]; stdinIsTTY?: boolean } = {}) {
+async function cli(
+  argv: string[],
+  o: { answers?: string[]; stdinIsTTY?: boolean; env?: Record<string, string> } = {},
+) {
   seen.length = 0;
   asked.length = 0;
   let out = "";
   let err = "";
-  const code = await run(
-    ["--home", home, ...argv],
-    { SAVESLOT_TOKEN: TOKEN },
-    {
-      out: (s) => {
-        out += s;
-      },
-      err: (s) => {
-        err += s;
-      },
-      stdoutIsTTY: false,
-      stderrIsTTY: false,
-      stdinIsTTY: o.stdinIsTTY ?? o.answers !== undefined,
-      ask: async (prompt) => {
-        asked.push(prompt);
-        return o.answers?.shift();
-      },
+  const code = await run(["--home", home, ...argv], o.env ?? { SAVESLOT_TOKEN: TOKEN }, {
+    out: (s) => {
+      out += s;
     },
-  );
+    err: (s) => {
+      err += s;
+    },
+    stdoutIsTTY: false,
+    stderrIsTTY: false,
+    stdinIsTTY: o.stdinIsTTY ?? o.answers !== undefined,
+    ask: async (prompt) => {
+      asked.push(prompt);
+      return o.answers?.shift();
+    },
+  });
   return { code, out, err };
 }
 
@@ -1213,23 +1212,30 @@ describe("saveslot delete with a server profile", () => {
   it("delete cancel --yes: resolve cancel to the server with the profile's sign-in, nothing at the socket", async () => {
     got.length = 0;
     seen.length = 0;
-    remoteAnswers = [[200, cancelled()]];
+    remoteAnswers = [
+      [200, { id: DELETION, type: "deletion", status: "open" }],
+      [200, cancelled()],
+    ];
     const r = await remoteCli(["deletion", "cancel", DELETION, "--yes"]);
     expect([r.code, r.err]).toEqual([0, ""]);
     expect(r.out.split("\n")[0]).toBe(`Cancelled: ${DELETION} · version iv_4KWKRM296X61WJ8V.50.0`);
-    expect(got).toEqual([
-      {
-        line: `POST /v1/pending/${DELETION}/resolution`,
-        auth: `Bearer ${ACCESS}`,
-        body: { decision: "cancel" },
-      },
+    // Its kind looked up first: a privacy deletion's, cancelled by resolve.
+    expect(got.map((g) => g.line)).toEqual([
+      `GET /v1/deletions/${DELETION}`,
+      `POST /v1/pending/${DELETION}/resolution`,
     ]);
+    expect(got[1]).toEqual({
+      line: `POST /v1/pending/${DELETION}/resolution`,
+      auth: `Bearer ${ACCESS}`,
+      body: { decision: "cancel" },
+    });
     expect(seen).toEqual([]);
   });
 });
 
 describe("saveslot deletion cancel", () => {
   const resolution = [`POST /v1/pending/${DELETION}/resolution`, { decision: "cancel" }];
+  // With a connection's token: nothing read first, a privacy deletion's cancellation (06 §5.3).
 
   it("refused: too late (3, when the grace period ended), not found (4), not allowed (6), not in this version (5)", async () => {
     const refusals: [unknown, number, string[]][] = [
@@ -1325,6 +1331,171 @@ describe("saveslot deletion cancel", () => {
       expect(r.code).toBe(2);
       expect(r.err).toBe(`${TEXTS.usageError(TEXTS.deleteCancelArgs)}\n`);
     }
+    expect(seen).toEqual([]);
+  });
+});
+
+// A whole slot's deletion (06 §5.3; 04-contract-types §8.8–8.10): `deletion status` and `deletion
+// cancel` by the kind the service gives the ID, `deletion list` for the user session. Fictional IDs.
+describe("a whole slot's deletion", () => {
+  const SLOT_ID = "sl_4KTZ8M2Q9VHB3XCD";
+  const status = (over: Record<string, unknown> = {}) => ({
+    kind: "slot",
+    deletion: DELETION,
+    slot_id: SLOT_ID,
+    name: "ledger",
+    state: "pending",
+    confirmed_at: "2026-12-01T10:00:00.000Z",
+    expires_at: "2026-12-08T10:00:00.000Z",
+    states: [{ place: "store", state: "pending", since: "2026-12-01T10:00:00.000Z" }],
+    ...over,
+  });
+  const lookup = [`GET /v1/deletions/${DELETION}`, undefined];
+  const cancellation = [`POST /v1/deletions/${DELETION}/cancellation`, undefined];
+  const receipt = {
+    deletion: DELETION,
+    seq: 1290,
+    slot: { slot_id: SLOT_ID, name: "ledger" },
+    items_restored: [{ item: "pi_7Q2W8VEZWJ3J7BMK", type: "conflict" }],
+    items_restored_total: 1,
+    cancelled_at: "2026-12-02T00:00:00.000Z",
+  };
+
+  it("status: the slot by name and ID, its state and instants, each place; after execution its ID only; overdue said", async () => {
+    answers = [[200, status()]];
+    const r = await cli(["deletion", "status", DELETION]);
+    expect(r.code).toBe(0);
+    expect(sent()).toEqual([lookup]);
+    const lines = r.out.split("\n");
+    expect(lines[0]).toBe(`${DELETION} deletion of the whole slot ledger (${SLOT_ID})`);
+    expect(lines[1]).toBe(
+      "  in the grace period, expires 2026-12-08T10:00:00.000Z · confirmed 2026-12-01T10:00:00.000Z",
+    );
+    expect(lines).toContain("Where it stands:");
+    answers = [
+      [
+        200,
+        status({
+          name: undefined,
+          state: "executed",
+          executed_at: "2026-12-08T10:00:04.000Z",
+        }),
+      ],
+    ];
+    const done = await cli(["deletion", "status", DELETION]);
+    expect(done.out.split("\n")[0]).toBe(`${DELETION} deletion of the whole slot ${SLOT_ID}`);
+    expect(done.out).toContain("executed 2026-12-08T10:00:04.000Z");
+    answers = [[200, status({ overdue: true, expires_at: "2026-11-01T00:00:00.000Z" })]];
+    expect((await cli(["deletion", "status", DELETION])).out).toContain(
+      "past its expiry, not yet executed",
+    );
+    answers = [[200, status()]];
+    expect(JSON.parse((await cli(["deletion", "status", DELETION, "--json"])).out)).toEqual(
+      status(),
+    );
+  });
+
+  /** The user session's sign-in, as `saveslot init` leaves it: run with no token. */
+  const asUser = { env: {} };
+  const signedIn = () => {
+    mkdirSync(join(home, "credentials"), { recursive: true, mode: 0o700 });
+    writeFileSync(join(home, "credentials", "session"), `sls_${"S".repeat(43)}`, { mode: 0o600 });
+  };
+
+  it("cancel, the user session: asked naming the slot and its ID, then slots.cancel_deletion; the receipt; n: no cancellation sent", async () => {
+    signedIn();
+    answers = [
+      [200, status()],
+      [200, receipt],
+    ];
+    const r = await cli(["deletion", "cancel", DELETION], { answers: ["y"], ...asUser });
+    expect(r.code).toBe(0);
+    expect(asked).toEqual([
+      `${TEXTS.deleteCancelSlotAsk} ledger (${SLOT_ID}), deletion ${DELETION}? [y/N] `,
+    ]);
+    expect(sent()).toEqual([lookup, cancellation]);
+    const lines = r.out.split("\n");
+    expect(lines[0]).toBe(
+      `Cancelled: ${DELETION} (#1290) · the slot ledger (${SLOT_ID}) is as before the confirmation`,
+    );
+    expect(lines).toContain("Open again: 1 item");
+    answers = [[200, status()]];
+    const no = await cli(["deletion", "cancel", DELETION], { answers: ["n"], ...asUser });
+    expect(no.code).toBe(8);
+    expect(sent()).toEqual([lookup]);
+    answers = [
+      [200, status()],
+      [200, receipt],
+    ];
+    expect(
+      JSON.parse((await cli(["deletion", "cancel", DELETION, "--yes", "--json"], asUser)).out),
+    ).toEqual(receipt);
+  });
+
+  it("cancel, the user session, a privacy deletion: looked up, asked y/N with its ID, then resolve cancel; the lookup not found (4) or not in this version (5): nothing cancelled", async () => {
+    signedIn();
+    answers = [
+      [200, { id: DELETION, type: "deletion", status: "open" }],
+      [200, cancelled()],
+    ];
+    const r = await cli(["deletion", "cancel", DELETION], { answers: ["y"], ...asUser });
+    expect(r.code).toBe(0);
+    expect(asked).toEqual([`${TEXTS.deleteCancelAsk} ${DELETION}? [y/N] `]);
+    expect(sent()).toEqual([
+      lookup,
+      [`POST /v1/pending/${DELETION}/resolution`, { decision: "cancel" }],
+    ]);
+    for (const [status, error, exit] of [
+      [404, { code: "not_found", reason: "item", message: "no such deletion item" }, 4],
+      [
+        501,
+        { code: "not_in_this_version", reason: "operation", message: "not in this version" },
+        5,
+      ],
+    ] as const) {
+      answers = [[status, { error }]];
+      const refused = await cli(["deletion", "cancel", DELETION, "--yes"], asUser);
+      expect(refused.code).toBe(exit);
+      expect(sent()).toEqual([lookup]);
+    }
+  });
+
+  it("list: the user session's; kind slot, the state given; a line each; the next page's handle", async () => {
+    signedIn();
+    const cursor = `cur_eyJzIjoxfQ.${"a".repeat(43)}`;
+    answers = [
+      [
+        200,
+        {
+          deletions: [
+            status({ states: undefined }),
+            status({
+              name: undefined,
+              state: "cancelled",
+              cancelled_at: "2026-12-02T00:00:00.000Z",
+            }),
+          ].map(({ kind: _k, states: _s, ...d }) => d),
+          next_cursor: cursor,
+        },
+      ],
+    ];
+    const r = await cli(["deletion", "list", "--state", "pending"], asUser);
+    expect([r.code, r.err]).toEqual([0, ""]);
+    expect(sent()).toEqual([["GET /v1/deletions?kind=slot&state=pending", undefined]]);
+    const lines = r.out.split("\n");
+    expect(lines[0]).toBe("2 whole-slot deletions");
+    expect(lines[1]).toBe(
+      `${DELETION} · slot ledger (${SLOT_ID}) · in the grace period, expires 2026-12-08T10:00:00.000Z`,
+    );
+    expect(lines[2]).toBe(`${DELETION} · slot ${SLOT_ID} · cancelled 2026-12-02T00:00:00.000Z`);
+    expect(lines).toContain(`next page: the same command with --cursor ${cursor}`);
+    // A state not one of three: a usage error, nothing sent.
+    const bad = await cli(["deletion", "list", "--state", "open"], asUser);
+    expect(bad.code).toBe(2);
+    expect(seen).toEqual([]);
+    // With a connection's token: not the user session (06 §8.3), nothing sent.
+    const token = await cli(["deletion", "list"]);
+    expect([token.code, token.err]).toEqual([6, `${TEXTS.needsSession}\n`]);
     expect(seen).toEqual([]);
   });
 });

@@ -80,6 +80,10 @@ export const OPERATIONS = {
   "connections.update": { scope: "user_session" },
   "connections.revoke": { scope: "user_session" },
   "slots.remove": { scope: "user_session" },
+  // A whole slot's deletion, cancelled and listed by the user (04-contract section 17); its status
+  // goes with `pending` on GET /v1/deletions/{id}, by the kind of the ID (operations.ts).
+  "slots.cancel_deletion": { scope: "user_session" },
+  "slots.list_deletions": { scope: "user_session", paged: true },
   // Changes which schema changes take effect without a confirmation: the user's (06-cli §8.3).
   "policy.set": { scope: "user_session" },
   // `per_connection`: each reader's latest reads, not paged (04-contract `reads.list`).

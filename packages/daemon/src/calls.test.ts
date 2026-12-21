@@ -454,6 +454,11 @@ describe("the operations run once more on a lost connection", () => {
     activity: {},
     "log.verify": {},
     "log.end": {},
+    "slots.list_deletions": { kind: "slot" },
+  };
+  /** Read-only and not in this version (07-scope-v1 §7): refused so, appending nothing all the same. */
+  const NOT_YET: Readonly<Record<string, string>> = {
+    "slots.list_deletions": "not_in_this_version",
   };
 
   it("each has a case here, and none appends to the log", async () => {
@@ -488,7 +493,7 @@ describe("the operations run once more on a lost connection", () => {
     expect(before).toEqual(expect.any(Number));
     for (const operation of READ_ONLY_OPERATIONS) {
       const r = await call(user, operation, params(operation));
-      expect([operation, r["refused"]]).toEqual([operation, undefined]);
+      expect([operation, r["refused"]]).toEqual([operation, NOT_YET[operation]]);
       expect([operation, await end()]).toEqual([operation, before]);
     }
   });

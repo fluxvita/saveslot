@@ -103,6 +103,8 @@ export const DOMAIN_ERROR_REASONS = {
     "revision",
     "skill",
     "skill_file",
+    // `slots.cancel_deletion`, `slots.deletion_status`: no such whole-slot deletion (04-contract-types §9).
+    "deletion",
   ],
   revoked: [],
   derived_readonly: [],

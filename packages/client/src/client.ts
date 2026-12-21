@@ -94,6 +94,11 @@ import type {
   SchemaDraftParams,
   SchemaDraftResult,
   SlotPolicy,
+  SlotsCancelDeletionParams,
+  SlotsCancelDeletionResult,
+  SlotsDeletionStatusResult,
+  SlotsListDeletionsParams,
+  SlotsListDeletionsResult,
   SlotsRemoveParams,
   SlotsRemoveResult,
   SourcesGetResult,
@@ -284,10 +289,11 @@ export interface Client {
     }): Promise<{ readonly url: string; readonly expires_at?: string }>;
   };
   /**
-   * A deletion's detail by its item's ID (`GET /v1/deletions/{id}`); the ID of another kind of
-   * item is not found, and not read.
+   * A deletion by its ID (`GET /v1/deletions/{id}`, 05-surfaces §14), by the kind of the ID: a
+   * privacy deletion's item detail, or a whole slot's status (`kind: "slot"`, user sessions only).
+   * The ID of another kind of item is not found, and not read.
    */
-  deletion(p: { id: string }): Promise<PendingDetailResult>;
+  deletion(p: { id: string }): Promise<PendingDetailResult | SlotsDeletionStatusResult>;
   readonly connections: {
     issue(p: ConnectionsIssueParams): Promise<ConnectionsIssueResult>;
     list(p?: ConnectionsListParams): Promise<ConnectionsListResult>;
@@ -318,6 +324,10 @@ export interface Client {
      * a user session only. The slot by name only.
      */
     setPolicy(p: PolicySetParams): Promise<SlotPolicy>;
+    /** Cancels a whole slot's deletion within its grace period, by its ID: a user session only. */
+    cancelDeletion(p: SlotsCancelDeletionParams): Promise<SlotsCancelDeletionResult>;
+    /** The tenant's whole-slot deletions (`kind: "slot"`), newest first: a user session only. */
+    listDeletions(p: SlotsListDeletionsParams): Promise<SlotsListDeletionsResult>;
   };
   /** A list (default), a search (with `q`), or one source by its `id` (05-surfaces §14). */
   sources(p: SourcesParams & { mode: "get"; id: string }): Promise<SourcesGetResult>;
@@ -539,7 +549,10 @@ export function createClient(o: ClientOptions): Client {
           readonly expires_at?: string;
         }>,
     },
-    deletion: async (p) => get(`/v1/deletions/${seg(p.id)}`, {}) as Promise<PendingDetailResult>,
+    deletion: async (p) =>
+      get(`/v1/deletions/${seg(p.id)}`, {}) as Promise<
+        PendingDetailResult | SlotsDeletionStatusResult
+      >,
     connections: {
       issue: async (p) => withBody("POST", "/v1/connections", p) as Promise<ConnectionsIssueResult>,
       list: async (p = {}) => get("/v1/connections", p) as Promise<ConnectionsListResult>,
@@ -626,6 +639,20 @@ export function createClient(o: ClientOptions): Client {
         get(`/v1/slots/${seg(slot)}/policy`, rest) as Promise<SlotPolicy>,
       setPolicy: async ({ slot, ...rest }) =>
         withBody("PUT", `/v1/slots/${seg(slot)}/policy`, rest) as Promise<SlotPolicy>,
+      cancelDeletion: async (p) => {
+        const { deletion, ...rest } = p;
+        const extra = Object.keys(rest);
+        if (extra.length > 0) {
+          throw new ClientUsageError(
+            `slots.cancel_deletion takes only deletion, not ${extra.join(", ")}`,
+          );
+        }
+        return send({
+          method: "POST",
+          path: `/v1/deletions/${seg(deletion)}/cancellation`,
+        }) as Promise<SlotsCancelDeletionResult>;
+      },
+      listDeletions: async (p) => get("/v1/deletions", p) as Promise<SlotsListDeletionsResult>,
     },
     // The route says the mode: one by its ID; a search is a list with `q` (05-surfaces §14).
     sources: (async (p: SourcesParams = {}) => {
