@@ -9,7 +9,7 @@
 // insert's version, a candidate against "five"; with two candidates, "nine narrow" (W2) sets 9 over
 // [11-05, 11-07) at the insert's version too, in the same conflict item. Fictional data.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -34,6 +34,7 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { restoreOrderSearchForTests } from "@fluxvita/saveslot-kernel/testing";
 import { expect } from "vitest";
 import { insertRows } from "./copy-log.fixture.ts";
 import type { ReusableStore } from "./reusable-store.fixture.ts";
@@ -495,6 +496,82 @@ export class CancelSuccessor {
       return e;
     }
     return undefined;
+  }
+
+  /**
+   * The events the restore appended to `put` after the backup that ended at `upto`, each its seq,
+   * operation, type, actor, time and blocks, the IDs in them (items', the restore's, the node's)
+   * named by their order of appearance and a confirmation's `summary` hash left out, so that two
+   * restores of one backup compare.
+   */
+  async appended(upto: number): Promise<unknown[]> {
+    const store = this.put?.store as TenantStore;
+    const events = await this.rowsOf(
+      store,
+      "SELECT seq, op, type, actor, at FROM log_events WHERE seq > $1 ORDER BY seq",
+      [upto],
+    );
+    const content = await this.rowsOf(
+      store,
+      "SELECT seq, path, body FROM log_content WHERE seq > $1 ORDER BY seq, path",
+      [upto],
+    );
+    const ids = new Map<string, string>();
+    const named = (body: string) =>
+      body.replace(/\b[a-z]{1,3}_[0-9A-Z]{16,26}\b/g, (id) => {
+        if (!ids.has(id)) ids.set(id, `#${ids.size}`);
+        return ids.get(id) as string;
+      });
+    return events.map((e) => ({
+      seq: Number(e.seq),
+      op: Number(e.op),
+      type: e.type,
+      actor: e.actor,
+      at: e.at,
+      blocks: Object.fromEntries(
+        content
+          .filter((c) => Number(c.seq) === Number(e.seq))
+          // A confirmation's `summary` hashes its impact summary, which names the items by
+          // their IDs: what it hashes is compared in the other blocks.
+          .map((c) => [
+            c.path,
+            c.body === null ? null : c.path === "summary" ? "(hash)" : named(c.body),
+          ]),
+      ),
+    }));
+  }
+
+  /**
+   * The backup that ended at `upto` restored twice from the same anchor (`restoreFrom`): first in
+   * the registry's order alone, as before the restore searched for an order, then as the restore
+   * does now. Each one's error, if any, and what it appended. The anchor is left as the second
+   * leaves it.
+   */
+  async restoreBoth(upto: number): Promise<{
+    registry: { error: unknown; appended: unknown[] | undefined };
+    now: { error: unknown; appended: unknown[] | undefined };
+  }> {
+    const path = join(this.dir as string, "anchor.json");
+    const kept = existsSync(path) ? readFileSync(path) : undefined;
+    restoreOrderSearchForTests(false);
+    let error: unknown;
+    try {
+      error = await this.restoreFrom(upto);
+    } finally {
+      restoreOrderSearchForTests(true);
+    }
+    const registry = {
+      error,
+      appended: error === undefined ? await this.appended(upto) : undefined,
+    };
+    if (kept !== undefined) writeFileSync(path, kept);
+    else rmSync(path, { force: true });
+    this.anchor = openFileAnchorStore(path);
+    const e = await this.restoreFrom(upto);
+    return {
+      registry,
+      now: { error: e, appended: e === undefined ? await this.appended(upto) : undefined },
+    };
   }
 
   /**

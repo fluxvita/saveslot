@@ -469,6 +469,229 @@ describe("a successor restored after an earlier deletion that refreshed it was c
   }
 });
 
+// --- the order a restore puts back what a backup lacks -------------------------------------------
+
+/** A step of a history after `history`: a confirmation, a cancellation, a deletion carried out, a backup. */
+type Step =
+  | readonly ["confirm", Said, string]
+  | readonly ["cancel", string]
+  | readonly ["carry out", string]
+  | readonly ["backup"];
+const confirmOf = (text: Said, name: string): Step => ["confirm", text, name];
+const cancelOf = (name: string): Step => ["cancel", name];
+const carryOutOf = (name: string): Step => ["carry out", name];
+const BACKUP: Step = ["backup"];
+
+/**
+ * The history, then `steps`, each cancellation going through: the deletions by name, the first
+ * backup, the live state at the end.
+ */
+async function play(two: boolean, steps: readonly Step[]) {
+  await history(two);
+  const ids = new Map<string, string>();
+  const backups: number[] = [];
+  for (const x of steps) {
+    if (x[0] === "backup") backups.push(await h.backup());
+    else if (x[0] === "confirm") ids.set(x[2], (await deleteSaid(x[1], x[2])).id);
+    else if (x[0] === "cancel")
+      expect({ x, refused: await refusal(ids.get(x[1]) as string) }).toEqual({
+        x,
+        refused: undefined,
+      });
+    else await carryOut(ids.get(x[1]) as string);
+  }
+  expect(await replaysTheSame()).toEqual([]);
+  return { ids, backup: backups[0] as number, now: await h.state(h.s.store) };
+}
+
+/**
+ * A state as `h.state` reads it, less what a deletion confirmed and cancelled after the backup
+ * leaves (named in `absent`): the restore leaves it out of the log (03-deletion «Absent at
+ * restore»), with the items its confirmation opened.
+ */
+const without = (state: Any, absent: readonly string[]) => {
+  const by = (name: string) => absent.some((d) => name.endsWith(`opened by ${d}`));
+  return {
+    ...state,
+    deletions: Object.fromEntries(
+      Object.entries(state.deletions).filter(([d]) => !absent.includes(d)),
+    ),
+    items: (state.items as string[]).filter((x) => !by(x.split(":")[0] as string)),
+    impact: Object.fromEntries(Object.entries(state.impact).filter(([x]) => !by(x))),
+  };
+};
+
+describe("a restore puts back what a backup lacks in an order live could have had (03-deletion «Cancelling a deletion and the grace period»; 07-scope-v1 «Execution and restore in this version»)", () => {
+  // Each history: refused in the registry's order (`registry`), restored in another, the restored
+  // tenant reading as the live one.
+  const cases: {
+    name: string;
+    two: boolean;
+    steps: readonly Step[];
+    registry: string;
+    absent: readonly string[];
+  }[] = [
+    {
+      name: 'D0 deletes "three", Dp "five"; backup; d "nine wide" confirmed, D0 cancelled: the confirmation before the withdrawal',
+      two: false,
+      steps: [
+        confirmOf("three", "D0"),
+        confirmOf("five", "Dp"),
+        BACKUP,
+        confirmOf("nine wide", "d"),
+        cancelOf("D0"),
+      ],
+      registry: "cancellation_opens_item",
+      absent: [],
+    },
+    {
+      name: 'D0 deletes "three", Dp "five"; backup; d "nine wide" confirmed; D0, Dp, d cancelled: Dp withdrawn before D0, d left out',
+      two: false,
+      steps: [
+        confirmOf("three", "D0"),
+        confirmOf("five", "Dp"),
+        BACKUP,
+        confirmOf("nine wide", "d"),
+        cancelOf("D0"),
+        cancelOf("Dp"),
+        cancelOf("d"),
+      ],
+      registry: "cancellation_opens_item",
+      absent: ["d"],
+    },
+    {
+      // Tombstones after every confirmation and withdrawal.
+      name: 'D1 deletes "nine early", D2 "nine wide"; backup; D2 cancelled, D1 carried out: the withdrawal before the tombstone',
+      two: false,
+      steps: [
+        confirmOf("nine early", "D1"),
+        confirmOf("nine wide", "D2"),
+        BACKUP,
+        cancelOf("D2"),
+        carryOutOf("D1"),
+      ],
+      registry: "executed_deletion_on_row",
+      absent: [],
+    },
+    {
+      name: 'D1 deletes "nine early"; backup; D2 "nine wide" confirmed, D1 carried out: the confirmation before the tombstone',
+      two: false,
+      steps: [
+        confirmOf("nine early", "D1"),
+        BACKUP,
+        confirmOf("nine wide", "D2"),
+        carryOutOf("D1"),
+      ],
+      registry: "executed_deletion_on_row",
+      absent: [],
+    },
+  ];
+  for (const c of cases) {
+    it(
+      c.name,
+      async () => {
+        const { backup, now } = await play(c.two, c.steps);
+        const both = await h.restoreBoth(backup);
+        expect(restoreError(both.registry.error)).toMatchObject({
+          code: "deletion_again_not_implemented",
+          kind: c.registry,
+        });
+        expect(restoreError(both.now.error)).toBeUndefined();
+        const put = h.put?.store as never;
+        expect(without(await h.state(put), c.absent)).toEqual(without(now, c.absent));
+        expect(await h.replaysTheSame(put)).toEqual([]);
+      },
+      T,
+    );
+  }
+
+  it(
+    'two candidates as 0.5.x writes them: D1 deletes "five"; backup; D2 "nine wide", D3 "nine early"; D1, D2 cancelled: accepted in the registry\'s order, the same events',
+    async () => {
+      // The property's counterexample (seed 777123): the confirmations made again carry a
+      // `summary` hash, compared as what it hashes.
+      await history(true);
+      const d1 = await oldDeleteFive();
+      const backup = await h.backup();
+      const d2 = await deleteSaid("nine wide", "D2");
+      await deleteSaid("nine early", "D3");
+      await refusal(d1.id);
+      await refusal(d2.id);
+      const both = await h.restoreBoth(backup);
+      expect(both.registry.error).toBeUndefined();
+      expect(both.now.error).toBeUndefined();
+      expect(both.now.appended).toEqual(both.registry.appended);
+      expect((both.now.appended as Any[]).some((e) => e.blocks.summary === "(hash)")).toBe(true);
+    },
+    T,
+  );
+
+  it(
+    'backup; D1 "nine early" and D2 "nine wide" confirmed and both carried out: refused in every order (#1329), the registry\'s order\'s refusal given, nothing changed',
+    async () => {
+      // A confirmation the backup lacks of a deletion carried out is made with its tombstone, in
+      // one transaction (an erasure): whichever comes first, the other is then refused on the row a
+      // deletion was carried out on. Tracked apart (#1329).
+      const { backup } = await play(false, [
+        BACKUP,
+        confirmOf("nine early", "D1"),
+        confirmOf("nine wide", "D2"),
+        carryOutOf("D1"),
+        carryOutOf("D2"),
+      ]);
+      const both = await h.restoreBoth(backup);
+      const refused = { code: "deletion_again_not_implemented", kind: "executed_deletion_on_row" };
+      expect(restoreError(both.registry.error)).toMatchObject(refused);
+      expect(restoreError(both.now.error)).toMatchObject(refused);
+      expect((both.now.error as Any).deletions).toEqual((both.registry.error as Any).deletions);
+      // Both erasures, which keep the registry's order as confirmations do: no other order to try.
+      expect((both.now.error as Any).search).toEqual({ tried: 0, bound: false });
+      expect((both.now.error as Any).beforeWriting).toBe(true);
+      expect(await h.tail(h.put?.store as never)).toBe(backup);
+    },
+    T,
+  );
+
+  it(
+    'two candidates; D1 deletes "five", D2 "nine early", D3 "nine narrow", D4 "three": the items\' contents after D2 and D4 are cancelled, in either order, are the log\'s with D1 and D3 alone, and a restore gives them',
+    async () => {
+      await history(true);
+      await deleteSaid("five", "D1");
+      await deleteSaid("nine narrow", "D3");
+      const alone = await h.impactOf(S);
+      const states: unknown[] = [];
+      for (const order of [
+        ["D2", "D4"],
+        ["D4", "D2"],
+      ]) {
+        await h.reset();
+        const { backup, now } = await play(true, [
+          confirmOf("five", "D1"),
+          confirmOf("nine early", "D2"),
+          confirmOf("nine narrow", "D3"),
+          confirmOf("three", "D4"),
+          BACKUP,
+          ...order.map(cancelOf),
+        ]);
+        expect({ order, impact: await h.impactOf(S) }).toEqual({ order, impact: alone });
+        // The entity's ID is new with each history.
+        const { cells: _, ...rest } = now as Any;
+        states.push(rest);
+        // Restored in the registry's order, D2's withdrawal first: the same.
+        const both = await h.restoreBoth(backup);
+        expect(both.now.error).toBeUndefined();
+        expect(both.now.appended).toEqual(both.registry.appended);
+        expect({ order, state: await h.state(h.put?.store as never) }).toEqual({
+          order,
+          state: now,
+        });
+      }
+      expect(states[1]).toEqual(states[0]);
+    },
+    T,
+  );
+});
+
 // --- the order of cancellations, and a restore ----------------------------------------------------
 
 /** A deletion confirmed in a shape, by its name. */
@@ -615,13 +838,13 @@ const OUTCOMES: Record<string, Record<string, { live: string[]; restore: string[
 /**
  * By shape and order of the cancellations tried: what each got live (`cancelled`, or the refusal's
  * `kind`), and the restore from the backup taken before the first and after each but the last
- * (`ok`: the restored tenant reads as the live one; else the kind the restore was refused with,
- * `deletion_again_not_implemented`). A restore puts the withdrawals a backup lacks back in the
- * order of confirmation. Where live cancelled a later deletion of the row first and an earlier one
- * after it, the earlier one's withdrawal is then put back while the later one is still pending,
- * which this version refuses in these shapes (`items_restored`, `cancellation_opens_item`): the
- * restore is refused as a whole. Those entries are the order of withdrawals the restore does not
- * know, not the allowance for a write left awaiting in no item, whose verdict the restore repeats.
+ * (`ok`: the restored tenant reads as the live one). A restore puts the withdrawals a backup lacks
+ * back in the registry's order first. Where live cancelled a later deletion of the row first and an
+ * earlier one after it, the earlier one's withdrawal is then put back while the later one is still
+ * pending, which this version refuses in these shapes (`items_restored`, `cancellation_opens_item`):
+ * the restore then finds another order live could have had, and is accepted (`ok (the registry's
+ * order: <the refusal there>)`). Every restore the registry's order accepts appends the same events
+ * as before the restore searched for an order.
  */
 const EXPECTED: Record<string, Record<string, { live: string[]; restore: string[] }>> = {
   'one candidate: D1 deletes "five", D2 "nine wide"': {
@@ -630,23 +853,38 @@ const EXPECTED: Record<string, Record<string, { live: string[]; restore: string[
   },
   'one candidate: D1 deletes "five", D2 "three"': {
     "D1, D2": { live: ["D1: items_restored", "D2: cancelled"], restore: ["ok", "ok"] },
-    "D2, D1": { live: ["D2: cancelled", "D1: cancelled"], restore: ["items_restored", "ok"] },
+    "D2, D1": {
+      live: ["D2: cancelled", "D1: cancelled"],
+      restore: ["ok (the registry's order: items_restored)", "ok"],
+    },
   },
   'two candidates: D1 deletes "five", D2 "nine early"': {
     "D1, D2": { live: ["D1: items_restored", "D2: cancelled"], restore: ["ok", "ok"] },
-    "D2, D1": { live: ["D2: cancelled", "D1: cancelled"], restore: ["items_restored", "ok"] },
+    "D2, D1": {
+      live: ["D2: cancelled", "D1: cancelled"],
+      restore: ["ok (the registry's order: items_restored)", "ok"],
+    },
   },
   'two candidates: D1 deletes "five", D2 "nine narrow"': {
     "D1, D2": { live: ["D1: items_restored", "D2: cancelled"], restore: ["ok", "ok"] },
-    "D2, D1": { live: ["D2: cancelled", "D1: cancelled"], restore: ["items_restored", "ok"] },
+    "D2, D1": {
+      live: ["D2: cancelled", "D1: cancelled"],
+      restore: ["ok (the registry's order: items_restored)", "ok"],
+    },
   },
   'two candidates: D1 deletes "five", D2 "three"': {
     "D1, D2": { live: ["D1: items_restored", "D2: cancelled"], restore: ["ok", "ok"] },
-    "D2, D1": { live: ["D2: cancelled", "D1: cancelled"], restore: ["items_restored", "ok"] },
+    "D2, D1": {
+      live: ["D2: cancelled", "D1: cancelled"],
+      restore: ["ok (the registry's order: items_restored)", "ok"],
+    },
   },
   'two candidates: D1 deletes "five", D2 "nine wide"': {
     "D1, D2": { live: ["D1: items_restored", "D2: cancelled"], restore: ["ok", "ok"] },
-    "D2, D1": { live: ["D2: cancelled", "D1: cancelled"], restore: ["items_restored", "ok"] },
+    "D2, D1": {
+      live: ["D2: cancelled", "D1: cancelled"],
+      restore: ["ok (the registry's order: items_restored)", "ok"],
+    },
   },
   'two candidates as 0.5.x writes them: D1 deletes "five", D2 "nine early"': {
     "D1, D2": { live: ["D1: items_restored", "D2: cancelled"], restore: ["ok", "ok"] },
@@ -662,13 +900,16 @@ const EXPECTED: Record<string, Record<string, { live: string[]; restore: string[
   },
   'two candidates as 0.5.x writes them: D1 deletes "five", D2 "nine wide"': {
     "D1, D2": { live: ["D1: items_restored", "D2: cancelled"], restore: ["ok", "ok"] },
-    "D2, D1": { live: ["D2: cancelled", "D1: cancelled"], restore: ["items_restored", "ok"] },
+    "D2, D1": {
+      live: ["D2: cancelled", "D1: cancelled"],
+      restore: ["ok (the registry's order: items_restored)", "ok"],
+    },
   },
   'one candidate: Da deletes "nine wide", Db "five"': {
     "Da, Db": { live: ["Da: cancellation_opens_item", "Db: cancelled"], restore: ["ok", "ok"] },
     "Db, Da": {
       live: ["Db: cancelled", "Da: cancelled"],
-      restore: ["cancellation_opens_item", "ok"],
+      restore: ["ok (the registry's order: cancellation_opens_item)", "ok"],
     },
   },
   'one candidate: D0 deletes "three", Dp "five", d "nine wide"': {
@@ -694,7 +935,7 @@ const EXPECTED: Record<string, Record<string, { live: string[]; restore: string[
     },
     "d, Dp, D0": {
       live: ["d: cancelled", "Dp: cancelled", "D0: cancelled"],
-      restore: ["ok", "cancellation_opens_item", "ok"],
+      restore: ["ok", "ok (the registry's order: cancellation_opens_item)", "ok"],
     },
   },
   'two candidates as 0.5.x writes them: D1 deletes "five", D0 "three", d "nine narrow"': {
@@ -757,7 +998,7 @@ const EXPECTED: Record<string, Record<string, { live: string[]; restore: string[
     "Dn, D5": { live: ["Dn: cancellation_opens_item", "D5: cancelled"], restore: ["ok", "ok"] },
     "D5, Dn": {
       live: ["D5: cancelled", "Dn: cancelled"],
-      restore: ["cancellation_opens_item", "ok"],
+      restore: ["ok (the registry's order: cancellation_opens_item)", "ok"],
     },
   },
   'two candidates: D1 deletes "five", D2 "nine early", D3 "nine wide"': {
@@ -775,7 +1016,11 @@ const EXPECTED: Record<string, Record<string, { live: string[]; restore: string[
     },
     "D2, D3, D1": {
       live: ["D2: cancelled", "D3: cancelled", "D1: cancelled"],
-      restore: ["items_restored", "items_restored", "ok"],
+      restore: [
+        "ok (the registry's order: items_restored)",
+        "ok (the registry's order: items_restored)",
+        "ok",
+      ],
     },
     "D3, D1, D2": {
       live: ["D3: cancelled", "D1: items_restored", "D2: cancelled"],
@@ -783,7 +1028,11 @@ const EXPECTED: Record<string, Record<string, { live: string[]; restore: string[
     },
     "D3, D2, D1": {
       live: ["D3: cancelled", "D2: cancelled", "D1: cancelled"],
-      restore: ["items_restored", "items_restored", "ok"],
+      restore: [
+        "ok (the registry's order: items_restored)",
+        "ok (the registry's order: items_restored)",
+        "ok",
+      ],
     },
   },
   'two candidates as 0.5.x writes them: D1 deletes "five", D2 "nine early", D3 "nine wide"': {
@@ -848,7 +1097,15 @@ describe("cancellations in every order, and a backup restored from before each (
           const now = await h.state(h.s.store);
           const restore: string[] = [];
           for (const b of taken) {
-            const e = restoreError(await h.restoreFrom(b));
+            const both = await h.restoreBoth(b);
+            const e = restoreError(both.now.error);
+            const before = restoreError(both.registry.error);
+            if (before === undefined) {
+              // Accepted in the registry's order: the same events, one by one, as before the
+              // restore searched for an order.
+              expect(e).toBeUndefined();
+              expect(both.now.appended).toEqual(both.registry.appended);
+            } else expect(before.code).toBe("deletion_again_not_implemented");
             if (e !== undefined) {
               expect(e.code).toBe("deletion_again_not_implemented");
               restore.push(String(e.kind));
@@ -856,7 +1113,8 @@ describe("cancellations in every order, and a backup restored from before each (
             }
             const put = h.put?.store as never;
             restore.push(
-              JSON.stringify(await h.state(put)) === JSON.stringify(now) ? "ok" : "differs",
+              (JSON.stringify(await h.state(put)) === JSON.stringify(now) ? "ok" : "differs") +
+                (before === undefined ? "" : ` (the registry's order: ${before.kind})`),
             );
             expect(await h.replaysTheSame(put)).toEqual([]);
           }

@@ -11,16 +11,19 @@
 // - A restore that goes through gives the live tenant's state (each deletion's state, the items
 //   and their impact, each write's status and item, the version table's open cells), and replays
 //   from empty the same.
-// - It goes through where it puts back what happened after the backup in the order it happened:
-//   every confirmation before the backup, and the cancellations after it that went through, in
-//   the order of confirmation.
-// - It is never refused where a cancellation after the backup left a write awaiting in no item
-//   (the allowance for the shape 0.5.x writes, 03-deletion): that verdict does not depend on the
-//   order of cancellations, which the restore does not know.
+// - Where the registry's order is accepted, the restore appends the same events, one by one, as
+//   with that order alone (before the restore searched for an order).
+// - The registry's order is accepted where it puts back what happened after the backup in the
+//   order it happened: every confirmation before the backup, and the cancellations after it that
+//   went through, in the order of confirmation; and it is never refused where a cancellation after
+//   the backup left a write awaiting in no item (the allowance for the shape 0.5.x writes,
+//   03-deletion): that verdict does not depend on the order of cancellations.
+// - The restore is never refused: live accepted every step it makes again, in an order it finds
+//   (07-scope-v1 «Execution and restore in this version»). These histories carry out no deletion;
+//   the one refusal allowed is the search stopping at its bound, counted by the registry's order's
+//   refusal.
 //
-// Other refusals of the restore (it puts withdrawals back in the order of confirmation, and live
-// cancelled a later deletion of the row before an earlier one, whose cancellation is refused while
-// the later one is pending) are counted by kind, and written to `PROP_OUTCOMES` when set.
+// The outcomes are counted by kind, and written to `PROP_OUTCOMES` when set.
 
 import { appendFileSync } from "node:fs";
 import { propRuns } from "@fluxvita/saveslot-reference/testing";
@@ -99,7 +102,7 @@ const count = (k: string) => {
 };
 
 describe("cancellations in a random order and a restore from a random backup", () => {
-  it("restores what live did, and its refusals never come from the allowance for a write awaiting in no item", async () => {
+  it("restores what live did, in the registry's order where that is accepted, with the same events, and is never refused", async () => {
     await fc.assert(
       fc.asyncProperty(sample, async ({ two, old, others, order, backup }) => {
         await h.reset();
@@ -141,51 +144,76 @@ describe("cancellations in a random order and a restore from a random backup", (
         }
         expect(await h.replaysTheSame()).toEqual([]);
         const now = await h.state(h.s.store);
-        const e = (await h.restoreFrom(taken)) as { code?: string; kind?: string } | undefined;
+        const both = await h.restoreBoth(taken);
+        const before = both.registry.error as { code?: string; kind?: string } | undefined;
+        const e = both.now.error as
+          | { code?: string; kind?: string; search?: { tried: number; bound: boolean } }
+          | undefined;
         // In order: every confirmation in the backup, the cancellations after it in the order
         // of confirmation.
         const inOrder =
           backup >= others.length && after.every((x, i) => i === 0 || (after[i - 1]?.k ?? 0) < x.k);
         const where = { two, old, others, order: order.map((k) => names[k]), backup, live, after };
+        if (before === undefined) {
+          expect({ where, error: e }).toEqual({ where, error: undefined });
+          expect({ where, appended: both.now.appended }).toEqual({
+            where,
+            appended: both.registry.appended,
+          });
+        } else {
+          expect({ where, code: before.code }).toEqual({
+            where,
+            code: "deletion_again_not_implemented",
+          });
+          expect({ where, inOrder }).toEqual({ where, inOrder: false });
+          expect({ where, inNoItem: after.some((x) => x.inNoItem) }).toEqual({
+            where,
+            inNoItem: false,
+          });
+        }
+        if (e !== undefined) {
+          count(`refused, the search at its bound (the registry's order: ${before?.kind})`);
+          expect({ where, code: e.code, bound: e.search?.bound }).toEqual({
+            where,
+            code: "deletion_again_not_implemented",
+            bound: true,
+          });
+          return;
+        }
+        const how =
+          before === undefined
+            ? "restored in the registry's order"
+            : `restored in another order (the registry's: ${before.kind})`;
+        if (process.env["PROP_OUTCOMES"] !== undefined && before !== undefined)
+          appendFileSync(
+            process.env["PROP_OUTCOMES"],
+            `${JSON.stringify({ seed: SEED, ...where, registry: before.kind })}\n`,
+          );
         // A deletion confirmed after the backup and cancelled: the restore leaves it out of the
         // log (03-deletion «Absent at restore»), and what its confirmation opened with it: not
         // compared.
         const absent = others.some(
           (_, i) => i >= backup && live.includes(`${names[i + 1]}: cancelled`),
         );
-        if (e === undefined && absent) {
-          count("restored, a deletion confirmed and cancelled after the backup (not compared)");
+        if (absent) {
+          count(`${how}, a deletion confirmed and cancelled after the backup (not compared)`);
           return;
         }
-        if (e === undefined) {
-          count("restored");
-          expect({ where, state: await h.state(h.put?.store as never) }).toEqual({
-            where,
-            state: now,
-          });
-          expect(await h.replaysTheSame(h.put?.store)).toEqual([]);
-          return;
-        }
-        expect({ where, code: e.code }).toEqual({ where, code: "deletion_again_not_implemented" });
-        expect({ where, inOrder }).toEqual({ where, inOrder: false });
-        expect({ where, inNoItem: after.some((x) => x.inNoItem) }).toEqual({
+        count(how);
+        expect({ where, state: await h.state(h.put?.store as never) }).toEqual({
           where,
-          inNoItem: false,
+          state: now,
         });
-        count(
-          `refused ${e.kind} (${backup >= others.length ? "" : "backup before a confirmation, "}withdrawals out of order)`,
-        );
-        if (process.env["PROP_OUTCOMES"] !== undefined)
-          appendFileSync(
-            process.env["PROP_OUTCOMES"],
-            `${JSON.stringify({ seed: SEED, ...where, refused: e.kind })}\n`,
-          );
+        expect(await h.replaysTheSame(h.put?.store)).toEqual([]);
       }),
       { numRuns: RUNS, ...(SEED !== undefined ? { seed: SEED } : {}) },
     );
     if (process.env["PROP_OUTCOMES"] !== undefined)
       appendFileSync(process.env["PROP_OUTCOMES"], `${JSON.stringify({ seed: SEED, counts })}\n`);
-    // The restores carried through have a floor.
-    expect(counts["restored"] ?? 0).toBeGreaterThanOrEqual(Math.floor(RUNS / 4));
+    // The restores compared have a floor.
+    const compared = Object.entries(counts)
+      .filter(([k]) => k.startsWith("restored") && !k.endsWith("(not compared)"))
+      .reduce((n, [, v]) => n + v, 0);
+    expect(compared).toBeGreaterThanOrEqual(Math.floor(RUNS / 4));
   });
 });
