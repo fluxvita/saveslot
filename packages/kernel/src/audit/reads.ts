@@ -142,10 +142,11 @@ export interface LastReadQuery {
 }
 
 /**
- * The most reads a buffer keeps unwritten. Writes flush it first, so it fills only while its flush
- * keeps failing for a cause outside the records (a sealed or unreachable store, which refuses those
- * writes too): past this, the oldest are dropped, so that memory stays bounded (02-architecture §7
- * «Durability of read_log»: reads not yet written are lost with the process too).
+ * The most reads a buffer keeps unwritten. Reaching it, the reads kept are flushed at once
+ * (`keepReads`, ../ops/flush-reads.ts), not left for the next flush interval; only when that flush
+ * fails for a cause outside the records (a closed or unreachable store, which refuses writes too)
+ * are the oldest dropped past it, so that memory stays bounded (02-architecture §7 «Durability of
+ * read_log»: reads not yet written are lost with the process too).
  */
 export const READ_BUFFER_MAX = 10_000;
 
@@ -154,13 +155,13 @@ export class ReadBuffer {
   #entries: ReadEntry[] = [];
   #dropped = 0;
 
+  /** Kept as given: past `READ_BUFFER_MAX` the caller flushes, then bounds (`bound`). */
   record(entry: ReadEntry): void {
     this.#entries.push(entry);
-    this.#bound();
   }
 
   /** Past `READ_BUFFER_MAX`, the oldest dropped; logged by count, once a thousand. */
-  #bound(): void {
+  bound(): void {
     const over = this.#entries.length - READ_BUFFER_MAX;
     if (over <= 0) return;
     this.#entries.splice(0, over);
@@ -184,10 +185,10 @@ export class ReadBuffer {
     return out;
   }
 
-  /** Puts back reads whose writing failed, before those recorded since. */
+  /** Puts back reads whose writing failed, before those recorded since; then bounded (`bound`). */
   restore(taken: readonly ReadEntry[]): void {
     this.#entries = [...taken, ...this.#entries];
-    this.#bound();
+    this.bound();
   }
 
   /** The latest buffered read of the target, if any. */

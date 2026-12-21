@@ -15,6 +15,7 @@ import {
   flushReads,
   inCommitCount,
   issueConnection,
+  keepRead,
   policySet,
   previewDeletion,
   query,
@@ -582,20 +583,221 @@ describe("the scheduler's flush, in the store's own turn of its queue", () => {
   );
 });
 
-describe("the read buffer is bounded", () => {
-  it("past its bound the oldest reads are dropped, and logged", async () => {
-    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+describe("a store that does not know the flush request", () => {
+  const system = () => createOpsContext({ ...ctx(), actor: "system", trigger: "flushReads" });
+  /** Two reads kept in `store`'s buffer, copies of a real one with IDs of their own. */
+  const keepTwo = async (store: object) => {
+    await query(s.store, ctx(), { table: "diary.notes" });
+    const [one] = readBufferOf(s.store).take();
+    const two = ["1", "2"].map((c) => ({ ...one, read: `rd_${c.repeat(16)}` }));
+    for (const e of two) readBufferOf(store).record(e as never);
+    return two.map((e) => e.read as string);
+  };
+  const storedOf = (ids: readonly string[]) =>
+    s.store.read(async (tx) =>
+      Number(
+        (
+          await tx.query<{ n: string }>(
+            "SELECT count(*) AS n FROM read_log WHERE read_id = ANY($1)",
+            [ids] as never,
+          )
+        ).rows[0]?.n,
+      ),
+    );
+  /** The store's COMMITs while `fn` runs (PGlite's worker, PostgreSQL's connection). */
+  const commitsIn = async <R>(fn: () => Promise<R>): Promise<[R, number]> => {
+    const o = s.store as Any;
+    const pglite = typeof o._call === "function";
+    const name = pglite ? "_call" : "_run";
+    const own = Object.hasOwn(o, name);
+    const was = o[name];
+    let n = 0;
+    o[name] = function (this: unknown, ...a: Any[]) {
+      if (pglite ? a[0]?.kind === "commit" : a[0] === "COMMIT") n += 1;
+      return was.apply(this, a);
+    };
     try {
-      await query(s.store, ctx(), { table: "diary.notes" });
-      const [one] = readBufferOf(s.store).take();
-      const buffer = readBufferOf({});
-      for (let i = 0; i < READ_BUFFER_MAX + 5; i++)
-        buffer.record({ ...one, read: `rd_${String(i).padStart(16, "0")}` } as never);
-      expect(buffer.size).toBe(READ_BUFFER_MAX);
-      expect(buffer.entries()[0]?.read).toBe(`rd_${String(5).padStart(16, "0")}`);
-      expect(logged).toHaveBeenCalled();
+      return [await fn(), n];
     } finally {
-      logged.mockRestore();
+      if (own) o[name] = was;
+      else delete o[name];
     }
-  });
+  };
+  /**
+   * A store of its own as far as buffers go, which writes nothing first: its `write` runs `fn` as
+   * an ordinary transaction of the real store (whose own buffer is empty), `then` after it.
+   */
+  const plain = (then: () => void = () => {}) => {
+    const store = {
+      write: (fn: (tx: never) => Promise<unknown>) =>
+        s.store.write(async (tx) => {
+          const out = await fn(tx as never);
+          then();
+          return out;
+        }),
+    } as unknown as TenantStore;
+    return store;
+  };
+
+  it(
+    "the request run as an ordinary transaction: the reads written in it, one commit",
+    async () => {
+      const store = plain();
+      const ids = await keepTwo(store);
+      const [out, commits] = await commitsIn(() => flushReads(store, system()));
+      expect({ out, commits }).toEqual({ out: { flushed: 2 }, commits: 1 });
+      expect(readBufferOf(store).size).toBe(0);
+      expect(await storedOf(ids)).toBe(2);
+    },
+    T,
+  );
+
+  it(
+    "that transaction not committed: the reads put back, in order, ahead of one kept since",
+    async () => {
+      const later = `rd_${"3".repeat(16)}`;
+      let like: Any;
+      // After the request wrote them: one more read kept, then the transaction rolled back.
+      const store: TenantStore = plain(() => {
+        readBufferOf(store).record({ ...like, read: later });
+        throw new Error("not committed");
+      });
+      const ids = await keepTwo(store);
+      like = readBufferOf(store).entries()[0];
+      await expect(flushReads(store, system())).rejects.toThrow("not committed");
+      expect(
+        readBufferOf(store)
+          .entries()
+          .map((e) => e.read),
+      ).toEqual([...ids, later]);
+      expect(await storedOf([...ids, later])).toBe(0);
+    },
+    T,
+  );
+
+  it(
+    "behind a wrapper that replaces the request: the store writes the reads first, the request finds none, one more commit",
+    async () => {
+      const wrapped = new Proxy(s.store, {
+        get(t, k, r) {
+          if (k === "write")
+            return <T>(fn: (tx: never) => Promise<T>) => t.write((tx) => fn(tx as never));
+          const v = Reflect.get(t, k, r);
+          return typeof v === "function" ? v.bind(t) : v;
+        },
+      });
+      const ids = await keepTwo(s.store);
+      const [out, commits] = await commitsIn(() => flushReads(wrapped, system()));
+      expect({ out, commits }).toEqual({ out: { flushed: 0 }, commits: 2 });
+      expect(readBufferOf(s.store).size).toBe(0);
+      expect(await storedOf(ids)).toBe(2);
+    },
+    T,
+  );
+});
+
+describe("the read buffer at its bound", () => {
+  const LONG = 600_000;
+  const full = (logged: { mock: { calls: unknown[][] } }) =>
+    logged.mock.calls.filter((c) => String(c[0]).includes("read buffer is full"));
+  /** `n` copies of a real read, with IDs of their own from `from`. */
+  const copies = async (n: number, from = 0) => {
+    await query(s.store, ctx(), { table: "diary.notes" });
+    const [one] = readBufferOf(s.store).take();
+    return Array.from(
+      { length: n },
+      (_, i) => ({ ...one, read: `rd_${String(from + i).padStart(16, "0")}` }) as never,
+    );
+  };
+
+  it(
+    "more than it holds within one interval: flushed on reaching it, nothing dropped",
+    async () => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const before = await recorded();
+        const reads = await copies(READ_BUFFER_MAX + 5);
+        // No flush between them but the one the bound asks for.
+        for (const e of reads) await keepRead(s.store, e);
+        expect(readBufferOf(s.store).size).toBe(5);
+        expect(await recorded()).toBe(before + READ_BUFFER_MAX);
+        await flushReads(
+          s.store,
+          createOpsContext({ ...ctx(), actor: "system", trigger: "flushReads" }),
+        );
+        expect(await recorded()).toBe(before + READ_BUFFER_MAX + 5);
+        expect(full(logged)).toEqual([]);
+      } finally {
+        logged.mockRestore();
+      }
+    },
+    LONG,
+  );
+
+  it(
+    "reads reaching it together: one flush, the others wait for it",
+    async () => {
+      const writes = vi.spyOn(s.store, "write");
+      try {
+        const before = await recorded();
+        const reads = await copies(READ_BUFFER_MAX + 2);
+        const buffer = readBufferOf(s.store);
+        for (const e of reads.slice(0, READ_BUFFER_MAX - 1)) buffer.record(e);
+        writes.mockClear();
+        await Promise.all(reads.slice(READ_BUFFER_MAX - 1).map((e) => keepRead(s.store, e)));
+        expect(writes).toHaveBeenCalledTimes(1);
+        expect(buffer.size).toBe(0);
+        expect(await recorded()).toBe(before + READ_BUFFER_MAX + 2);
+      } finally {
+        writes.mockRestore();
+      }
+    },
+    LONG,
+  );
+
+  it(
+    "its flush failing: the oldest dropped and logged, the read answered all the same, not tried again on each read",
+    async () => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      // A failure of no class 22/23 (P0001, raise_exception), for every read written.
+      await s.store.write((tx) =>
+        tx.exec(`
+          CREATE FUNCTION fail_reads() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN RAISE EXCEPTION 'not now'; END $$;
+          CREATE TRIGGER fail_reads BEFORE INSERT ON read_log
+            FOR EACH ROW EXECUTE FUNCTION fail_reads();
+        `),
+      );
+      const writes = vi.spyOn(s.store, "write");
+      try {
+        const buffer = readBufferOf(s.store);
+        const reads = await copies(READ_BUFFER_MAX);
+        for (const e of reads) buffer.record(e);
+        const before = await recorded();
+        // The read that goes past the bound: answered, its flush failed.
+        const out = (await query(s.store, ctx(), { table: "diary.notes" })) as Any;
+        expect(out.rows).toHaveLength(1);
+        expect(writes).toHaveBeenCalledTimes(1);
+        expect(buffer.size).toBe(READ_BUFFER_MAX);
+        expect(buffer.entries()[0]?.read).toBe(`rd_${String(1).padStart(16, "0")}`);
+        expect(buffer.entries().at(-1)?.read).not.toMatch(/^rd_0/);
+        expect(full(logged)).toHaveLength(1);
+        // The next one drops the oldest again, with no flush tried for it.
+        await query(s.store, ctx(), { table: "diary.notes" });
+        expect(writes).toHaveBeenCalledTimes(1);
+        expect(buffer.entries()[0]?.read).toBe(`rd_${String(2).padStart(16, "0")}`);
+        expect(await recorded()).toBe(before);
+      } finally {
+        writes.mockRestore();
+        readBufferOf(s.store).take();
+        await s.store.write((tx) =>
+          tx.exec(
+            "DROP TRIGGER IF EXISTS fail_reads ON read_log; DROP FUNCTION IF EXISTS fail_reads()",
+          ),
+        );
+        logged.mockRestore();
+      }
+    },
+    T,
+  );
 });
