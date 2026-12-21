@@ -2,13 +2,15 @@
 // the preview of deleting some source data with the handle that confirms it, and the receipt of
 // the confirmation. The fields this version does not give yet (07-scope-v1 §7: `dangling_refs`,
 // `orphaned_sources`) are optional here. A whole slot's deletion (`kind: "slot"`, 03-deletion
-// «Deleting a whole slot») has a preview and a receipt of its own shape.
+// «Deleting a whole slot») has a preview and a receipt of its own shape, and is cancelled, queried and
+// listed by its own administrative operations (§8.8 to §8.10).
 
 import type {
   Actor,
   CommonParams,
   CommonResult,
   ConnectionId,
+  Cursor,
   DeleteConfirm,
   FieldName,
   Instant,
@@ -283,4 +285,85 @@ export interface SlotDeleteResult extends CommonResult {
   omitted?: Array<
     "totals" | "pending_deletions" | "scoped_connections" | "affected_artifacts" | "not_deleted"
   >;
+}
+
+// ---------------------------------------------------------------------------------------------
+// §8.8 to §8.10: a whole slot's deletion cancelled, queried and listed. User sessions only.
+
+/** 04-contract-types §8.8 `SlotsCancelDeletionParams`. */
+export interface SlotsCancelDeletionParams {
+  /**
+   * The deletion ID: `deletion.id` of the `delete` receipt, or the `deletion` carried by
+   * `name_pending_deletion` when creating a slot of the same name. By deletion ID, not by slot:
+   * after a cancellation the same slot may be confirmed for deletion again, and a cancellation by
+   * slot sent again would cancel the later one.
+   */
+  deletion: ItemId;
+}
+
+/** 04-contract-types §8.8 `SlotsCancelDeletionResult`: how it is after the cancellation; cancelling one already cancelled returns the same result (no event recorded). */
+export interface SlotsCancelDeletionResult {
+  deletion: ItemId;
+  /** The operation number of the cancellation event. */
+  seq: Seq;
+  /** `name` is not given once the slot has later been executed (confirmed again and executed after the cancellation); a resent request gets the same. */
+  slot: { slot_id: SlotId; name?: SlotName };
+  /** The items restored to open (those closed at confirmation). At most 50, with the total. */
+  items_restored: Array<{ item: ItemId; type: ItemType }>;
+  items_restored_total: number;
+  cancelled_at: Instant;
+}
+
+/** 04-contract-types §8.9 `SlotsDeletionStatusParams`. */
+export interface SlotsDeletionStatusParams {
+  /** As in `SlotsCancelDeletionParams`. */
+  deletion: ItemId;
+}
+
+/** 04-contract-types §8.9 `SlotsDeletionStatusResult`. */
+export interface SlotsDeletionStatusResult {
+  kind: "slot";
+  deletion: ItemId;
+  slot_id: SlotId;
+  /** Given only before execution: after execution the slot's name has been cleared with the deletion. */
+  name?: SlotName;
+  state: "pending" | "cancelled" | "executed";
+  confirmed_at: Instant;
+  /** For an immediate deletion, the instant of confirmation. */
+  expires_at: Instant;
+  /** When cancelled. */
+  cancelled_at?: Instant;
+  /** When executed: the recording instant of the tombstone. */
+  executed_at?: Instant;
+  /** Past its expiry and not yet executed (for example dropping the tables keeps failing to get its lock). */
+  overdue?: true;
+  /** The status and time at each place, the same shape as in the delete receipt. */
+  states: DeletionState[];
+}
+
+/** 04-contract-types §8.10 `SlotsListDeletionsParams`. */
+export interface SlotsListDeletionsParams {
+  /** Required; this version takes only `slot` (privacy deletions are items, listed by `pending`), HTTP `GET /v1/deletions?kind=slot`. */
+  kind: "slot";
+  /** Not given: all. */
+  state?: "pending" | "cancelled" | "executed";
+  limit?: number;
+  cursor?: Cursor;
+}
+
+/** 04-contract-types §8.10 `SlotsListDeletionsResult`. */
+export interface SlotsListDeletionsResult extends PageResult {
+  /** Newest confirmation first. */
+  deletions: Array<{
+    deletion: ItemId;
+    slot_id: SlotId;
+    /** Given while the slot still exists (pending, or cancelled and not executed since); not after execution. */
+    name?: SlotName;
+    state: "pending" | "cancelled" | "executed";
+    confirmed_at: Instant;
+    expires_at: Instant;
+    cancelled_at?: Instant;
+    executed_at?: Instant;
+    overdue?: true;
+  }>;
 }
