@@ -18,6 +18,7 @@ import {
   createOpsContext,
   createTenant,
   eventsOf,
+  executeDeletion,
   pending,
   previewDeletion,
   query,
@@ -1994,6 +1995,116 @@ describe("a switch rebuilding tables", () => {
       );
       expect(r.ops[0].fields.a[0].result).toBe("applied");
       expect(r.ops[0].resolved?.a ?? {}).not.toHaveProperty("filled");
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it.each(["both pending", "both carried out", "the second cancelled"])(
+    "a write-back restoring the row that a deletion's replay made a revoke, %s: the switch rebuilds the row as the replay has it",
+    async (then) => {
+      // The minimized history of the delete-op property (seed -77128156), through the operations.
+      // A row revoked, then brought back by taking a stale write;
+      // another stale write resolved as the previous version, and that resolution undone: the
+      // undo's write-back restores the row. Deleting the insert's source, then the taken write's,
+      // leaves nothing before the revoke to bring back: the second deletion restates the undo's
+      // existence item as a revoke (03-deletion «Definition of the result of a deletion»).
+      const sourceOf = (k: number) =>
+        read(
+          async (tx) =>
+            (
+              await tx.query<Any>(
+                `SELECT so.source_id FROM sources so JOIN log_content c ON c.seq = so.seq
+                 WHERE c.path = 'text' AND c.body LIKE $1`,
+                [`%${JSON.stringify(`said ${k}`)}%`],
+              )
+            ).rows[0].source_id as string,
+        );
+      const r1 = await w({ table: "notes", intent: "insert", set: { a: "1", b: "x" } });
+      const inserted = n;
+      const id1 = r1.ops[0].target.row as string;
+      const ver0 = r1.ops[0].ver as string;
+      await w({ table: "notes", intent: "revoke", row: id1, ver: ver0 });
+      const stale1 = await w({
+        table: "notes",
+        intent: "update",
+        row: id1,
+        ver: ver0,
+        set: { a: "2" },
+      });
+      const taken = n;
+      const take = async (item: string, decision: string) => {
+        const detail: Any = await pending(s.store, ctx(), { id: item });
+        return resolve(s.store, ctx(), { id: item, item_ver: detail.item_ver, decision } as never);
+      };
+      await take(stale1.pending[0].id, "take_candidate");
+      const stale2 = await w({
+        table: "notes",
+        intent: "update",
+        row: id1,
+        ver: ver0,
+        set: { a: "9" },
+      });
+      await take(stale2.pending[0].id, "take_previous");
+      // The resolution's operation: what the undo names.
+      const resolution = await read(
+        async (tx) =>
+          (
+            await tx.query<Any>(
+              "SELECT max(seq)::int AS seq FROM log_events WHERE type = 'item.resolved'",
+            )
+          ).rows[0].seq as number,
+      );
+      const now1 = (await rows("notes"))[0].ver as string;
+      await w({
+        table: "notes",
+        intent: "update",
+        row: id1,
+        ver: now1,
+        revert: { undo: resolution },
+      });
+      expect((await rows("notes")).map((r: Any) => r.values)).toEqual([
+        { a: "2", b: "x", k: null },
+      ]);
+
+      const anchor = anchorStore();
+      const ids: string[] = [];
+      for (const [i, k] of [inserted, taken].entries()) {
+        const { binding } = await previewDeletion(s.store, { sources: [await sourceOf(k)] });
+        const c: Any = await confirmDeletion(s.store, anchor, ctx(), {
+          binding,
+          handle: `dc_replayed${i}`,
+        });
+        ids.push(c.deletion.id);
+      }
+      expect(await rows("notes")).toEqual([]);
+      if (then === "both carried out")
+        for (const id of ids)
+          await executeDeletion(s.store, anchor, { tenant: TENANT as never, id, now: now() });
+      // The cancellation's replay turns the undo's existence item back into a restore.
+      if (then === "the second cancelled") {
+        const detail: Any = await pending(s.store, ctx(), { id: ids[1] });
+        await resolve(
+          s.store,
+          ctx(),
+          { id: ids[1], item_ver: detail.item_ver, decision: "cancel" } as never,
+          { anchor },
+        );
+      }
+      const before = (await rows("notes")).map((r: Any) => r.values);
+      expect(before).toEqual(then === "the second cancelled" ? [{ a: "2", b: null, k: null }] : []);
+
+      const d = await draftFrom(1, [{ ...NOTES, fields: [TXT("a"), K(1)], drop_fields: ["b"] }]);
+      const t = d.compiled.tables.find((x: Any) => x.name === "notes");
+      const [a, k] = ["a", "k"].map((x) => t.fields.find((f: Any) => f.name === x).id);
+      await migrate(d, 1, `m_${"3".repeat(16)}`, [t.id], {
+        [`tables/${t.id}`]: check(
+          before.map((v: Any) => ({ id: id1, fields: { [a]: v.a, [k]: null } })),
+        ),
+      });
+      expect((await rows("notes")).map((r: Any) => r.values)).toEqual(
+        before.map((v: Any) => ({ a: v.a, k: null })),
+      );
       await replaysTheSame();
     },
     T,

@@ -35,13 +35,16 @@ export interface RowItem extends SettleItem {
 
 /**
  * The items in effect on row `rowId` of table `table`, in log order. `constOf`: the constant
- * `backfill` of a field of the table in a version of its slot, for a switch's constant.
+ * `backfill` of a field of the table in a version of its slot, for a switch's constant. `before`:
+ * the event being applied, when the log may already hold later ones (a replay); absent, the whole
+ * log.
  */
 export async function rowItems(
   tx: ReadTx,
   table: string,
   rowId: string,
   constOf: ConstOf,
+  before?: Seq,
 ): Promise<RowItem[]> {
   const stored = await tx.query<{
     event_seq: unknown;
@@ -71,6 +74,11 @@ export async function rowItems(
        CASE WHEN b.field_id = 'existence' THEN 'existence/' || b.k ELSE 'fields/' || b.field_id || '/' || b.k END
      WHERE b.row_id = $1 AND b.n = 0 ORDER BY b.event_seq, b.field_id COLLATE "C", b.k`,
     [rowId],
+  );
+  const restatedExistence = await lastExistenceRestated(
+    tx,
+    stored.rows.filter((r) => r.field_id === "existence").map((r) => Number(r.event_seq)),
+    before,
   );
   const items: RowItem[] = [];
   for (const r of stored.rows) {
@@ -108,10 +116,14 @@ export async function rowItems(
     const b = restated ? given : own;
     if (b === undefined) continue; // the block was removed (a deletion's tombstone)
     const existence = r.field_id === "existence";
+    // An existence item is a restore or a revoke as its latest restatement says: a deletion's
+    // replay may turn a write-back that restored existence when written into a revoke, or back
+    // (03-deletion «Definition of the result of a deletion»; apply/deletion.ts reads the same).
+    const said = existence ? (restatedExistence.get(`${event}/${r.k}`) ?? b) : b;
     items.push({
       ...common,
       content: existence
-        ? b["restored"] === true || own?.["restored"] === true
+        ? said["restored"] === true
           ? { kind: "restore" }
           : { kind: "revoke" }
         : "value" in b
@@ -123,6 +135,38 @@ export async function rowItems(
     });
   }
   return items;
+}
+
+/**
+ * The latest restatement of each existence item of events `events` (`<event>/<k>`), of the deletion
+ * confirmations not cancelled and the cancellations before `before` (all, when absent). A
+ * restatement of existence gives no content block (`given_seq` stays null), so the source table
+ * does not say where it is.
+ */
+async function lastExistenceRestated(
+  tx: ReadTx,
+  events: readonly number[],
+  before: Seq | undefined,
+): Promise<Map<string, Obj>> {
+  const out = new Map<string, Obj>();
+  if (events.length === 0) return out;
+  const r = await tx.query<{ body: string }>(
+    `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
+     WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled')
+       AND c.path LIKE 'restated/%' AND c.body IS NOT NULL
+       AND (c.body::jsonb ->> 'event')::bigint = ANY($1)
+       ${before === undefined ? "" : "AND e.seq < $2"}
+       AND NOT (e.type = 'deletion.confirmed'
+         AND e.seq IN (SELECT confirmed_seq FROM deletions WHERE state = 'cancelled'))
+     ORDER BY e.seq, c.path`,
+    (before === undefined ? [[...new Set(events)]] : [[...new Set(events)], before]) as never,
+  );
+  for (const x of r.rows) {
+    const b = JSON.parse(x.body) as Obj;
+    if (!("existence" in b)) continue;
+    out.set(`${b["event"] as number}/${b["existence"] as number}`, b);
+  }
+  return out;
 }
 
 /**

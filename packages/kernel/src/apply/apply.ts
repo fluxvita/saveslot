@@ -1644,7 +1644,7 @@ async function readRow(
     await slotVersions(tx, slot),
     tableId,
     sv,
-    await rowItems(tx, tableId, rowId, constsOf(tx, slot)),
+    await rowItems(tx, tableId, rowId, constsOf(tx, slot), ev.seq),
   );
   if (!shaped.ok)
     throw new ApplyError(
