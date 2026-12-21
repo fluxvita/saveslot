@@ -25,14 +25,14 @@ A page reads only what it shows; a list does not fetch each item's details to fi
 
 ## 2. Reads and the read record
 
-- **A web session's reads are not in the read record, and nothing is looked up in it**: none of the reads of §1 writes `read_log` or updates `last_read`, and none falls back on an earlier read ([`02-sessions.md`](02-sessions.md) §1) (03-data-model/02-integrity-and-records.md "The read record"). The person reads their own data; the read record keeps what connections read, and what a user session reads on the command line or the API. Where the deployer turns call records on, in server mode, they show the deployer when a web session called which operation, not what it read; the user does not see them, and local mode has none ([`../02-architecture.md`](../02-architecture.md) §9 "Call records").
+- **A web session's reads are not in the read record, and the caller's own reads are not used**: none of the reads of §1 writes `read_log` or updates `last_read`, and none falls back on an earlier read ([`02-sessions.md`](02-sessions.md) §1) (03-data-model/02-integrity-and-records.md "The read record"). The person reads their own data; the read record keeps what connections read, and what a user session reads on the command line or the API. Where the deployer turns call records on, in server mode, they show the deployer when a web session called which operation, not what it read; the user does not see them, and local mode has none ([`../02-architecture.md`](../02-architecture.md) §9 "Call records").
 - **A list carries no values**: `pending` with `summary` gives each item's fields, number of changes or the size of a deletion, never a value. `item_ver` is given only by an item's details ([`../04-contract.md`](../04-contract.md) section 2), so only then can the page offer its decisions; nothing on `/web` falls back on an earlier read ([`02-sessions.md`](02-sessions.md) §1).
 - **The read audit page** lists what connections and the user session read; it does not include what the person looked at in the viewer, and says so.
 - **A page does not read again by itself** (§7).
 
 ## 3. Data marks and the items behind them
 
-- **Every value shown carries its marks**, as the row gives them (04-contract-types.md `Marks`; `InputMarks` on a derived row): disputed, awaiting confirmation, flagged, corrected, revoked, partially deleted, pending deletion, and the marks of a referenced row. `possibly_affected` is worked out from what a caller read and is not given on `/web` ([`02-sessions.md`](02-sessions.md) §1). A page does not drop a mark, nor merge marks of different kinds into one.
+- **Every value shown carries its marks**, as the row gives them (04-contract-types.md `Marks`; `InputMarks` on a derived row): disputed, awaiting confirmation, flagged, corrected, revoked, partially deleted, pending deletion, and the marks of a referenced row. `possibly_affected` (and its count in `marks_summary`) is worked out from what a caller read and is not given on `/web` ([`02-sessions.md`](02-sessions.md) §1). A page does not drop a mark, nor merge marks of different kinds into one.
 - **A mark that names an item links to it**: `disputed`, `awaiting`, `flagged` and `pending_deletion` link to the details of their `item`; a derived row's `InputMarks.items` link to theirs. The link uses the item's ID (§8).
 - A linked table's row is marked `linked`; it names no item and links to none.
 
@@ -80,7 +80,7 @@ Pages have fixed addresses built from IDs only, so a link an Agent gives keeps w
 
 What a web session that is not the person's (a stolen cookie in server mode, or a script injected into a viewer page) can do with this chapter's operations, beyond the Artifacts released first:
 
-- **Read**: every slot's data, its history and source data, the pending items, the read audit and the connections, as the user can. It leaves no read record (§2); in server mode, where the deployer turned call records on, the deployer sees which operations were called, and otherwise nothing is left.
+- **Read**: every slot's data, its history and source data, the pending items, the read audit and the connections, as the user can. It leaves no read record (§2); in server mode, where the deployer turned call records on, the deployer sees which operations were called, and otherwise nothing is left but the moment it last called `activity` (`activity_last_seen`) and, in server mode, a `confirmations` row for each `confirm_url` issued.
 - **Decide**: confirm, reject, decide conflicts and revert, except the decisions given only to a user session (§5).
 - **Delete by source data**, and cancel such a deletion. A confirmed deletion has its grace period, during which the person can cancel it from the viewer or the command line (§6).
 - **Not**: a whole slot's deletion (§6), the decisions given only to a user session (§5), anything that needs re-verification, or any call on `/v1` ([`02-sessions.md`](02-sessions.md) §1).
