@@ -603,6 +603,38 @@ describe("slots.cancel_deletion", () => {
   );
 
   it(
+    "cancelled, then the slot renamed: the first result again, with the slot's current name",
+    async () => {
+      const diary = await slotId("diary");
+      await note("rain");
+      const d = await confirmWhole("diary");
+      const first = await cancel(d.id);
+      expect(first.slot).toEqual({ slot_id: diary, name: "diary" });
+      const r = (await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "diary",
+          base_version: 1,
+          timezone: "UTC",
+          rename_to: "journal",
+          tables: [],
+        },
+      })) as Any;
+      await resolve(s.store, ctx(), {
+        id: r.item.id,
+        decision: "confirm",
+        item_ver: r.item.item_ver,
+      } as never);
+      expect(await rows("SELECT name FROM slots WHERE id = $1", [diary])).toEqual([
+        { name: "journal" },
+      ]);
+      const at = await tail();
+      expect(await cancel(d.id)).toEqual({ ...first, slot: { slot_id: diary, name: "journal" } });
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
     "after a cancellation the slot can be confirmed again, and that deletion cancelled by its own ID",
     async () => {
       const diary = await slotId("diary");

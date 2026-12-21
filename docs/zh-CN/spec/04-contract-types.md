@@ -2745,7 +2745,7 @@ interface SlotsCancelDeletionParams {
 interface SlotsCancelDeletionResult {
   deletion: ItemId;
   seq: Seq;                     // 撤回事件的操作号
-  /** name 在这个 slot 之后已被执行（撤回之后又一次确认并执行）时不给，重发得到的结果同样不给。 */
+  /** slot 现在的名字：再撤回一次返回第一次的结果，其中名字是 slot 现在的名字。这个 slot 之后已被执行（撤回之后又一次确认并执行）时不给，重发得到的结果同样不给。 */
   slot: { slot_id: SlotId; name?: SlotName };
   /** 恢复为未决的事项（确认时关闭的那些）。最多 50 条，另给总数。 */
   items_restored: Array<{ item: ItemId; type: ItemType }>;

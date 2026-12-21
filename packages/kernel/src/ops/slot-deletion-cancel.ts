@@ -50,7 +50,10 @@ export interface SlotDeletionCancelReceipt {
   readonly deletion: string;
   /** The cancellation event's `seq`. */
   readonly seq: Seq;
-  /** `name` is not given once the slot has later been executed (confirmed again and executed). */
+  /**
+   * `name`: the slot's current name, also in a repeated cancellation's (renamed since: the new
+   * one); not given once the slot has later been executed (confirmed again and executed).
+   */
   readonly slot: { readonly slot_id: string; readonly name?: string };
   /** The items closed at the confirmation and restored to open: at most 50, with the total. */
   readonly items_restored: readonly { readonly item: string; readonly type: string }[];
@@ -349,8 +352,8 @@ async function appendSlotCancellation(
  * - an ID that is no deletion: `not_found` (`deletion`); a privacy deletion's ID: the same, with
  *   `use: "resolve_cancel"` and nothing else about it;
  * - cancelled already: the first result again, whatever the time, no event recorded and no
- *   `replayed`; its slot's `name` left out once the slot has since been confirmed again and
- *   executed;
+ *   `replayed`, with the slot's current `name`; left out once the slot has since been confirmed
+ *   again and executed;
  * - executed, or pending past its expiry: `item_closed` (`expired`) with `expires_at` only.
  * No version is checked. It takes no `Idempotency-Key`. Otherwise, in the tenant's write
  * transaction: `deletion.cancelled` with `restored_items` (the items the confirmation closed, open
