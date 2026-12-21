@@ -1862,3 +1862,110 @@ describe("a revoke that missed a deletion whose existence record a carried-out d
       T,
     );
 });
+
+// A deletion within its grace period that removes the whole record of a row on an event or
+// timeless table: at its confirmation the row goes from present to absent in the version table.
+describe("history changes: a row a pending deletion takes away whole", () => {
+  async function lunchDeleted() {
+    const kept = await w("lunch was 20 at the park", [
+      { intent: "insert", table: "lunches", set: { amount: "20", place: "park" } },
+    ]);
+    const a = await w("DELETED-WORDS: lunch was 45 at home", [
+      { intent: "insert", table: "lunches", set: { amount: "45", place: "HOME-SECRET" } },
+    ]);
+    const row = a.ops[0].target.row as string;
+    const del = await deleteSource("DELETED-WORDS");
+    return { kept: kept.ops[0].target.row as string, row, a: a.seq as number, del };
+  }
+
+  it(
+    "lists the insert and the deletion, the removed values not given",
+    async () => {
+      const { kept, row, a, del } = await lunchDeleted();
+      for (const since of [0, a - 1, a]) {
+        const r = await changesSince("lunches", since);
+        expect(text(r)).not.toContain("HOME-SECRET");
+        expect(text(r)).not.toContain('"45"');
+        const gone = r.changes.find((e: Any) => e.seq === del.seq);
+        expect(gone).toMatchObject({
+          intent: "deletion",
+          target: { row },
+          fields: { "*": { before: true }, amount: {}, place: {} },
+          partially_deleted: true,
+        });
+      }
+      const r = await changesSince("lunches", 0);
+      expect(r.changes.map((e: Any) => [e.seq, e.target.row, e.intent])).toEqual([
+        [del.seq, row, "deletion"],
+        [a, row, "insert"],
+        [a - 3, kept, "insert"],
+      ]);
+      expect(r.changes[1]).toMatchObject({
+        fields: { amount: {}, place: {} },
+        partially_deleted: true,
+      });
+      // The row alone, by its ID.
+      const one: Any = await history(s.store, ctx(), {
+        table: "lunches",
+        row,
+        mode: "changes",
+        since: 0,
+      });
+      expect(one.changes.map((e: Any) => e.seq)).toEqual([del.seq, a]);
+    },
+    T,
+  );
+
+  it(
+    "cancelled: the row is back, its values readable again",
+    async () => {
+      const { row, a, del } = await lunchDeleted();
+      const { table, slot } = await compiledOf("lunches");
+      await cancelDeletion(s.store, {
+        slot,
+        table,
+        row,
+        sources: [(await sourceOf("DELETED-WORDS")).seq],
+        id: del.deletion.id,
+        actor: USER,
+        now: ctx().now,
+      });
+      // The version table keeps the confirmation's version: the row is absent there, and the
+      // cancellation brings it back, as a row coming to exist (no `*`).
+      const r = await changesSince("lunches", a - 1);
+      expect(r.changes.map((e: Any) => [e.intent, e.fields, e.partially_deleted])).toEqual([
+        [
+          "deletion_cancelled",
+          { amount: { after: "45" }, place: { after: "HOME-SECRET" } },
+          undefined,
+        ],
+        [
+          "deletion",
+          { "*": { before: true }, amount: { before: "45" }, place: { before: "HOME-SECRET" } },
+          undefined,
+        ],
+        ["insert", { amount: { after: "45" }, place: { after: "HOME-SECRET" } }, undefined],
+      ]);
+      expect(r.changes[1].seq).toBe(del.seq);
+    },
+    T,
+  );
+
+  it(
+    "carried out: the row's erased stretch, no entry left",
+    async () => {
+      const { kept, del } = await lunchDeleted();
+      await executeDeletion(s.store, anchor, {
+        tenant: TENANT as never,
+        id: del.deletion.id,
+        now: ctx().now,
+      });
+      // The stretch runs from the insert to the confirmation, and the row has no cell before or
+      // after it: neither end gives an entry, and the result is marked.
+      const r = await changesSince("lunches", 0);
+      expect(r.changes.map((e: Any) => e.target.row)).toEqual([kept]);
+      expect(r.partially_deleted).toBe(true);
+    },
+    T,
+  );
+});

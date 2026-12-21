@@ -553,7 +553,7 @@ export async function changesInTx(
         )
           fields["*"] = {
             before: (existence.before ?? true) as boolean,
-            after: existence.after as boolean,
+            ...(existence.after === undefined ? {} : { after: existence.after as boolean }),
           };
         for (const f of t.fields) {
           const d = delta.get(f.id);

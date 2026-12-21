@@ -281,8 +281,6 @@ const rowArb: fc.Arbitrary<Row> = fc
     f2: fc.record({ value: valueArb, source: fc.constantFrom(...SOURCES) }),
   })
   .map(({ presence, ...fields }) => ({ kind: "row" as const, presence, fields }));
-/** The pairs of presences the version table can show. */
-const possible = (b: Row, a: Row) => !(a.presence === "absent" && b.presence !== "absent");
 
 describe("targetDelta properties (row)", () => {
   it("is nothing between a state and itself", () => {
@@ -296,10 +294,10 @@ describe("targetDelta properties (row)", () => {
   it("counts existence and fields apart", () => {
     fc.assert(
       fc.property(
-        rowArb.chain((b) => rowArb.map((a) => [b, a] as const)).filter(([b, a]) => possible(b, a)),
+        rowArb.chain((b) => rowArb.map((a) => [b, a] as const)),
         ([b, a]) => {
           const ds = compared(targetDelta(b, a));
-          // Existence: the presence differs, absent to live included; none from an absent side.
+          // Existence: the presence differs, from or to absent included; none from an absent side.
           const e = ds.find((d) => d.field === "existence");
           expect(e !== undefined).toBe(b.presence !== a.presence);
           if (e !== undefined) {
@@ -320,23 +318,15 @@ describe("targetDelta properties (row)", () => {
                   : x.source !== y.source
                     ? "source_only"
                     : "none";
-            else if (y !== undefined && classOf(y.value) !== "N") want = "value";
+            else {
+              const there = x ?? y;
+              if (there !== undefined && classOf(there.value) !== "N") want = "value";
+            }
             expect(ds.find((d) => d.field === f)?.change ?? "none").toBe(want);
           }
         },
       ),
       { numRuns: 400 },
-    );
-  });
-
-  it("refuses the presences the version table cannot show", () => {
-    fc.assert(
-      fc.property(
-        rowArb.chain((b) => rowArb.map((a) => [b, a] as const)).filter(([b, a]) => !possible(b, a)),
-        ([b, a]) => {
-          expect(() => targetDelta(b, a)).toThrow(RangeError);
-        },
-      ),
     );
   });
 });
