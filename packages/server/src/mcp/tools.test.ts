@@ -20,6 +20,7 @@ import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/serve
 import { expect, describe as group, it } from "vitest";
 import { boundaryNumber } from "./boundary.ts";
 import { missingScope, namedBack, sdkHeaders, withExample, withSegmentKeys } from "./handler.ts";
+import { renderError } from "./render.ts";
 import { compose, EFFECT } from "./texts.ts";
 import {
   describe,
@@ -710,6 +711,22 @@ group("each tool's arguments as its operation takes them (05 §2)", () => {
     ).not.toHaveProperty("example");
     const where = { where: [{ field: "date", op: "=", value: "2026-11-05" }] };
     expect(namedBack(e(where), undefined, tool("record_read"))).toMatchObject({ example: where });
+  });
+
+  it("valid_at on a linked event table: the moment's day, as record_read's valid_from and valid_to", () => {
+    // As the kernel refuses `valid_at: "2026-06-05T16:00:00Z"` on a linked table in Asia/Shanghai.
+    const refused = {
+      code: "invalid_argument",
+      reason: "event_table_valid_at",
+      param: "valid_at",
+      example: { valid_during: ["2026-06-06", "2026-06-07"] },
+    };
+    const text = renderError(namedBack(refused, undefined, tool("record_read")) as never);
+    expect(text).toContain("Refused: invalid_argument (event_table_valid_at) · parameter ");
+    expect(text).toMatch(
+      /Example: <untrusted-data-[0-9a-f]{16}>\{"valid_from":"2026-06-06","valid_to":"2026-06-07"\}</,
+    );
+    expect(text).not.toContain("valid_during");
   });
 });
 
