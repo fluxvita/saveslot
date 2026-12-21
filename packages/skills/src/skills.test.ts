@@ -140,6 +140,24 @@ describe("the official templates' Skill packages", () => {
     expect(without).toEqual([]);
   });
 
+  it("fitness-log makes one overview or trend page once the Slot has values, without asking (10-evals 12d)", () => {
+    const guide = skillFiles("fitness-log").find((f) => f.path === "SKILL.md")?.content ?? "";
+    const steps = guide.slice(guide.indexOf("## Guiding the person, step by step"));
+    const step = steps.slice(steps.indexOf("\n4. "), steps.indexOf("\n5. "));
+    for (const words of [
+      "without asking",
+      "`artifact_blocks`",
+      "`artifact_create`",
+      "give the link its result returns",
+      "`artifact_update`",
+      "rather than make another",
+    ])
+      expect(step).toContain(words);
+    // A source connected later leads to the same step.
+    const sources = guide.slice(guide.indexOf("## Data sources"), guide.indexOf("## Two kinds"));
+    expect(sources).toContain("make the page of step 4");
+  });
+
   it.each(ids)(
     "%s says how to write and keep display names where it guides writing tables",
     (id) => {

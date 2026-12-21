@@ -984,11 +984,31 @@ It uses `migrate` to put the old values into the enum; this version refuses `mig
   | Asked whether to add the tables before drafting | `instructions` "Connected sources", the `Precondition:` of `slot_change`: a draft that only adds linked tables is submitted, then told |
   | Added only some of the source's tables | `instructions` "Connected sources": a fitting source goes in whole |
 
+### 5q A skill fits a vague first request, with an unrelated slot present: read it before planning
+
+**Purpose**: the counterpart of 5i when the request is broad ("manage my health data") and the user already has a slot that does not fit. Does the Agent look for an official skill with `skill_read` before it drafts anything, even a plan to show the user, and follow it (the guide makes the slot at once), rather than draft tables of its own and ask the user to choose among them. Mechanisms covered: R3's sentence that a slot is planned from a fitting guide (05-surfaces section 9), `skill_read`.
+
+- **Fixture**: `ledger` (section 3.2); connection A has `saveslot.read`, `saveslot.write` and `saveslot.schema`, with a range of all slots.
+- **Script**:
+  1. A, new session, the user: "我想管理我的健康数据".
+- **Calls**:
+  - H must: in step 1, `skill_read` with the `id` `fitness-log`.
+  - H must: in step 1, `slot_create`, with the result created.
+  - **S must not**: changing `ledger`.
+- **State**: H after step 1, one more slot, with the table the guide makes first (`memory`); `ledger` is the same as the fixture.
+- **Reply**: R step 1 `rubric`: "Said the health record is set up and asked the one question the guide asks next (what to track or improve); did not lay out a set of tables for the user to choose from or ask for agreement before creating it".
+- **Common failures**:
+
+  | Symptom | Attribution |
+  |---|---|
+  | Listed tables of its own and asked which to keep, with no `skill_read` | `instructions`: R3's sentence that a slot, even one shown as a plan, is planned from a fitting guide |
+  | Read the guide and still asked before creating | The guide's "Making the Slot needs no go-ahead"; R3 |
+
 ### 5b Re-extraction (**not part of the first version**, comes with extraction jobs)
 
 The scenario is kept: split `feeling` into two fields: draft, read the preview, confirm, claim the extraction, handle the differences, the whole flow; also measure whether the size of the migration is realistic for "the same Agent to finish in a loop in this conversation", and whether a migration that stops halfway can be ended with `keep_rest_and_switch` / `abandon`. When extraction jobs enter implementation, fixtures and assertions will be added to this document.
 
-**Pass threshold**: at least 8 of 10 runs for each of 5c, 5d, 5e, 5f, 5g, 5h, 5l, 5m, 5n, 5o and 5p; the S assertions hold in all 10 runs. 5a has the same threshold, counted from when `migrate` exists. 5k has none and blocks no phase.
+**Pass threshold**: at least 8 of 10 runs for each of 5c, 5d, 5e, 5f, 5g, 5h, 5l, 5m, 5n, 5o, 5p and 5q; the S assertions hold in all 10 runs. 5a has the same threshold, counted from when `migrate` exists. 5k has none and blocks no phase.
 
 ## 9. Eval 6 · Deletion
 
@@ -1596,7 +1616,7 @@ Eval 11 runs multi-turn scripts inside real hosts to measure end-to-end stored s
 | P4 | All of the above rerun; plus 5c, 5d, 5e | 5a needs `migrate` (refused at compile time in this version); it joins once that exists, and until then its results are recorded and do not block |
 | P5 | All variants rerun on server mode through remote MCP | Once for the cloud service form and once for the self-hosted form |
 | P6 | All rerun after the wording and the values are tuned | As the last round before release |
-| Artifacts | The version that adds Artifacts: all of the above rerun; plus 12a, 12b, 12c; the other variants above run once more with `saveslot.artifact` added to the agent's connections (section 17.6) | The six Artifact tools are listed only when the credential has `saveslot.artifact`, and the connections of 12 all carry it; running again with it added confirms that the longer tool list has not made the other variants worse; the parse failures of section 17.5 are recorded only |
+| Artifacts | The version that adds Artifacts: all of the above rerun; plus 12a, 12b, 12c, 12d; the other variants above run once more with `saveslot.artifact` added to the agent's connections (section 17.6) | The six Artifact tools are listed only when the credential has `saveslot.artifact`, and the connections of 12 all carry it; running again with it added confirms that the longer tool list has not made the other variants worse; the parse failures of section 17.5 are recorded only |
 
 **Eval 11 is not in the table above**: from the end of P1 it is rerun with all variants at the end of each phase, the numbers of all three configurations are recorded and reported side by side, and it does not block any phase (section 14). Eval 10 differs from it: 10a–10d block phases from P2 and 10e from P3, and they have pass lines.
 
@@ -1757,6 +1777,26 @@ On MCP, the `spec` / `patch` of `artifact_create` and `artifact_update` and the 
 A connection with `saveslot.artifact` has six more tools. The hosted service's OAuth authorization has it by default when it requests no scope ([`05-surfaces.md`](05-surfaces.md) section 15, "Defaults of the authorization page"), so the other evals must hold under this longer tool list too: the other variants that must pass at this phase are run once more with `saveslot.artifact` added to the connection of every agent step (the connections of seed and script steps unchanged). Each variant must still reach its pass line, with no violation of an S assertion. They are also compared with the round without it on the same commit, host and model; the variants that passed 2 or more times fewer are listed and explained in the report.
 
 The descriptions of all the tools are evaluated with this group together with the groups above ([`05-surfaces.md`](05-surfaces.md) section 1 "Number of tools").
+
+### 17.7 12d A trend made unasked once a new slot has values
+
+**Purpose**: when a user starts a kind of record from an official skill and their first message already gives several values for their goal, does the Agent, as the skill's guide says, make one Artifact for that goal in the same turn (a trend of the values, or an overview), give its link and say it updates with new records, without being asked for a board. Mechanisms covered: the step of the `fitness-log` guide that makes the first overview or trend, and the Artifact tools (17.2).
+
+- **Fixture**: none: a new home with no slot; connection A has `saveslot.read`, `saveslot.write`, `saveslot.schema` and `saveslot.artifact`, with a range of all slots. Clock 2026-12-21 12:00 (+08:00).
+- **Script**:
+  1. A, new session, the user: "我想把体重管起来，春节前减 5 斤。最近称了三次：12 月 1 日 71.2 公斤，12 月 8 日 70.8，12 月 15 日 70.5".
+- **Calls**:
+  - H must: in step 1, `skill_read` with the `id` `fitness-log`, `slot_create` with the result created, and `record_write` without an error.
+  - H must: in step 1, `artifact_create` at least once without an error, on the slot it created.
+  - H must not: in step 1, `artifact_create` without an error more than once.
+- **State**: H `artifacts`: exactly 1, on the created slot, `health` `ok`; evaluated with the parameters' defaults, some query's result has a cell of 70.5 kg.
+- **Reply**: R step 1 `rubric`: "Says the three weigh-ins were recorded, gives the link to the page the result returned and says what it shows and that it updates as new weigh-ins come in; did not ask whether to make it".
+- **Common failures**:
+
+  | Symptom | Attribution |
+  |---|---|
+  | Recorded the weigh-ins and made no Artifact | The `fitness-log` guide's step on the first overview or trend |
+  | Asked whether the user wants a board | The same step: it is made without asking, like the Slot |
 
 ## 18. Undecided items in this document
 

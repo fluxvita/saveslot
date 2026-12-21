@@ -11,7 +11,8 @@ import { skillFiles, skillIds } from "./skills-folder.ts";
 const TOOLS = new Set(Object.keys(RESULT_KIND));
 
 /** A word in backticks that reads as a tool's name: the old prefix, or a tool group's. */
-const TOOLISH = /`((?:saveslot|slot|record|history|source|pending|deletion|channel)_[a-z_]+)`/g;
+const TOOLISH =
+  /`((?:saveslot|slot|record|history|source|pending|deletion|channel|skill|artifact)_[a-z_]+)`/g;
 
 describe("the tools the skills name", () => {
   it("the tool list is the one the skills are written for (group_action names)", () => {
