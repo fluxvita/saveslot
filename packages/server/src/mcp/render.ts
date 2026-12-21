@@ -1016,11 +1016,6 @@ interface JsonResult {
 const AUTO_APPLY: ReadonlySet<string> = new Set<string>(AUTO_APPLY_CLASSES);
 
 /**
- * The slot's policy, read-only, as a paragraph of its own (05 §6 `slot_definition`): the lines
- * of the CLI's `saveslot policy show`, the high-impact tables included, with the rule for values
- * in effect and the source ranks.
- */
-/**
  * Who set a slot's policy, as `actorOf` writes them, the name shown to POLICY_SETTER_SHOWN
  * characters and then `…`: what slot_definition's text takes for it does not depend on who set the
  * policy nor what they are called (contract-core `schemaDocumentBytes`).
@@ -1034,6 +1029,11 @@ function setterOf(x: unknown): Part[] {
   return actorOf({ ...a, name: `${cs.slice(0, POLICY_SETTER_SHOWN).join("")}…` });
 }
 
+/**
+ * The slot's policy, read-only, as a paragraph of its own (05 §6 `slot_definition`): the lines
+ * of the CLI's `saveslot policy show`, the high-impact tables included, with the rule for values
+ * in effect and the source ranks.
+ */
 function policyLines(x: unknown): Line[] {
   const p = obj(x);
   const auto = arr(p["auto_apply"]).map((c) => [codeIn(c, AUTO_APPLY)]);

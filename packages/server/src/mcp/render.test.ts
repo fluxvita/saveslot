@@ -2837,6 +2837,9 @@ describe("record_sql does not show a column's display name (03-data-model/11, 05
     expect(text).not.toContain("LABEL-SHOWN-NOWHERE");
     expect(text).not.toContain("不显示的展示名");
     expect(text).toContain(String((columns[0] as { name: string }).name));
+  });
+});
+
 describe("display names (07 «Display names»; 05 §6 slot_describe, §7 label_invalid)", () => {
   const B = "<untrusted-data-[0-9a-f]{16}>";
   it("slot_describe: each table's and field's, every language, inside the boundary", () => {
