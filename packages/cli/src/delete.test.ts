@@ -1556,6 +1556,47 @@ describe("saveslot slot delete and deletion apply --now", () => {
     },
   ];
 
+  /** A whole slot's preview changed since the handle: the new one, with its own handle `dc(n)`. */
+  const slotOutdated = (n: number): [number, unknown] => {
+    const { confirm: _c, confirm_expires_at: _e, ...p } = preview(n)[1] as Record<string, unknown>;
+    return [
+      409,
+      {
+        error: {
+          code: "preview_outdated",
+          message: "what the preview lists has changed",
+          preview: { ...p, totals: { tables: 4, rows: 1833, sources: 2210 } },
+          confirm: dc(n),
+          confirm_expires_at: "2026-12-01T10:20:00.000Z",
+        },
+      },
+    ];
+  };
+
+  it("preview_outdated: the new preview shown, the name asked again, the second delete with the new handle", async () => {
+    signedIn();
+    answers = [LIST, preview(1), slotOutdated(2), receipt()];
+    const r = await cli(["slot", "delete", "ledger"], { answers: ["ledger", "ledger"], ...asUser });
+    expect(r.code).toBe(0);
+    expect(asked).toEqual([TEXTS.slotDeletePrompt, TEXTS.slotDeletePrompt]);
+    expect(r.err).toContain("1833 rows");
+    expect(sent().filter((x) => x[0] === "POST /v1/deletions")).toEqual([
+      ["POST /v1/deletions", { confirm: dc(1) }],
+      ["POST /v1/deletions", { confirm: dc(2) }],
+    ]);
+  });
+
+  it("preview_outdated, then another answer than its name: no second delete, exit 8", async () => {
+    signedIn();
+    answers = [LIST, preview(1), slotOutdated(2)];
+    const r = await cli(["slot", "delete", "ledger"], { answers: ["ledger", "y"], ...asUser });
+    expect(r.code).toBe(8);
+    expect(asked).toEqual([TEXTS.slotDeletePrompt, TEXTS.slotDeletePrompt]);
+    expect(sent().filter((x) => x[0] === "POST /v1/deletions")).toEqual([
+      ["POST /v1/deletions", { confirm: dc(1) }],
+    ]);
+  });
+
   it("asked to type the slot's name; the slot's preview; then delete with the handle; the receipt with how to cancel", async () => {
     signedIn();
     answers = [LIST, preview(), receipt()];
@@ -1725,7 +1766,7 @@ describe("saveslot slot delete and deletion apply --now", () => {
     expect(sent().map((x) => x[0])).toEqual(["GET /v1/slots?limit=100"]);
   });
 
-  it("deletion apply <dc_> --now on a privacy deletion's handle, interactively: immediate sent, for the service to refuse, as with --yes", async () => {
+  it("deletion apply <dc_> --now on a privacy deletion's handle, interactively: refused before asking (exit 2), no delete sent", async () => {
     signedIn();
     answers = [
       [
@@ -1739,20 +1780,11 @@ describe("saveslot slot delete and deletion apply --now", () => {
           rows_total: 0,
         },
       ],
-      [
-        400,
-        {
-          error: {
-            code: "invalid_argument",
-            reason: "malformed",
-            param: "immediate",
-            message: "immediate is a whole slot's",
-          },
-        },
-      ],
     ];
     const r = await cli(["deletion", "apply", dc(3), "--now"], { answers: ["delete"], ...asUser });
-    expect(r.code).toBe(5);
-    expect(sent().at(-1)).toEqual(["POST /v1/deletions", { confirm: dc(3), immediate: true }]);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain(TEXTS.deleteApplyNowPrivacy.toString());
+    expect(asked).toEqual([]);
+    expect(sent().map((x) => x[0])).toEqual([`POST /v1/deletions/preview`]);
   });
 });

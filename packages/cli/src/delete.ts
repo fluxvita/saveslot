@@ -150,8 +150,10 @@ export async function deleteApply(
   }
   if ((first as { kind?: unknown }).kind === "slot")
     return slotConfirmed(ask, first as unknown as SlotDeletionPreviewResult, client, io, now);
-  // `--now` with a privacy deletion's handle: sent as with --yes, for the service to refuse.
-  return confirmed(ask, first, client, io, undefined, now);
+  // `--now` with a privacy deletion's handle: refused before asking, its kind known from the preview
+  // (with --yes, no preview: sent, for the service to refuse).
+  if (now) throw new UsageError(TEXTS.deleteApplyNowPrivacy);
+  return confirmed(ask, first, client, io, undefined);
 }
 
 /**
@@ -325,7 +327,6 @@ async function confirmed(
   client: () => Promise<Client>,
   io: DeleteIO,
   again: (() => Promise<DeletionPreviewResult>) | undefined,
-  now = false,
 ): Promise<Done> {
   let shown = first;
   for (let round = 0; round < 3; round++) {
@@ -340,10 +341,7 @@ async function confirmed(
     // purpose; a different case (`Delete`) is not.
     if ((await ask(prompt))?.trim() !== "delete") throw new NotDone(TEXTS.declined);
     try {
-      const r = await (await client()).delete({
-        confirm: shown.confirm,
-        ...(now ? { immediate: true as const } : {}),
-      });
+      const r = await (await client()).delete({ confirm: shown.confirm });
       return { json: r, lines: deleteReceipt(r) };
     } catch (e) {
       const now = outdated(e);

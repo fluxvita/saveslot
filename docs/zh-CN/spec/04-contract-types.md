@@ -53,7 +53,7 @@
 | 隐私删除的其余部分 | 预览 `rows[]` 的分页；预览与回执里的 `dangling_refs`、`orphaned_sources` | 4.7、5.4 |
 | 部分结构改动 | 改时区（`change_timezone`）与改时间字段（`change_time_field`） | 5.3 |
 | 对拍 | `log.reconcile`（内核里有实现，还没有接入接口） | 8.4 里 `log.reconcile` 的部分 |
-| 整个 slot 的删除 | `deletion_preview` 与 `delete` 的 `kind: "slot"`；`slots.cancel_deletion`、`slots.deletion_status`、`slots.list_deletions`；只因它而有的错误（`invalid_argument` 的 `migration_in_progress`、`name_pending_deletion`，`not_found` 的 `deletion`） | 4.7、5.4、8.8 至 8.10 |
+| 整个 slot 的删除 | `deletion_preview` 与 `delete` 的 `kind: "slot"`；`slots.cancel_deletion`、`slots.deletion_status`、`slots.list_deletions`、`deletions.overdue`；只因它而有的错误（`invalid_argument` 的 `migration_in_progress`、`name_pending_deletion`，`not_found` 的 `deletion`） | 4.7、5.4、8.8 至 8.11 |
 
 ---
 
@@ -2846,6 +2846,28 @@ interface SlotsListDeletionsResult extends PageResult {
   "confirmed_at": "2026-12-01T10:00:00+08:00", "expires_at": "2026-12-08T10:00:00+08:00" }] }
 ```
 
+### 8.11 `deletions.overdue`
+
+只给用户会话，不进 MCP；连接实例调用报 `insufficient_scope`。逾期未物理删除的删除，两种都算（[`04-contract.md`](04-contract.md) 第 17 节）。不带参数，HTTP `GET /v1/deletions/overdue`；不记读取记录。
+
+```ts
+interface DeletionsOverdueResult {
+  /** 过了到期时间仍待执行的，到期早的在前；没有时是空数组。不给 slot 名。 */
+  deletions: Array<{
+    kind: "privacy" | "slot";
+    deletion: ItemId;
+    /** 到期时间：隐私删除是宽限期的结束，整个 slot 的删除是 `expires_at`。 */
+    due_at: Instant;
+  }>;
+}
+```
+
+例：
+
+```json
+{ "deletions": [{ "kind": "slot", "deletion": "pi_5M2K…", "due_at": "2026-12-08T10:00:00+08:00" }] }
+```
+
 ## 9. 错误
 
 ```ts
@@ -3012,6 +3034,7 @@ type ValidationDetailCode =
 | `slots.cancel_deletion` | `insufficient_scope`（连接实例，先于查 ID）、`not_found`（`deletion`）、`item_closed`（`expired`） |
 | `slots.deletion_status` | `not_found`（连接实例：不论 ID，`item`，与 ID 不存在时相同；用户会话：`deletion`） |
 | `slots.list_deletions` | `insufficient_scope`（连接实例）、`handle_expired` |
+| `deletions.overdue` | `insufficient_scope`（连接实例）、`invalid_argument`（给了参数：它不带参数） |
 | `policy.get` | `not_found`（`slot`） |
 | `policy.set` | `not_found`（`slot`）、`invalid_argument`（`missing`：`auto_apply` 与 `undo_revoke_others` 都没给；`auto_apply`：未知或重复的类别；`undo_revoke_others`：不是 `apply` 或 `user_confirms`）、`not_in_this_version`（`param` 指到不能改的策略键）、`insufficient_scope`（`required_scope: "user_session"`） |
 | `log.reconcile` | `rate_limited`（`busy`：同一租户已有一次在跑） |

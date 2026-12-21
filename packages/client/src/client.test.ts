@@ -398,6 +398,13 @@ describe("administration", () => {
     });
   });
 
+  it("deletions.overdue by its route, before the one taking a deletion's ID", async () => {
+    expect(req(await sent(() => client.deletions.overdue()))).toMatchObject({
+      method: "GET",
+      url: "/v1/deletions/overdue",
+    });
+  });
+
   it("slots.setPolicy: PUT on the slot's policy route, the slot's name in the path, no idempotency key", async () => {
     // A name can look like a slot ID; it goes in the path as it is.
     const SL = `sl_${"4".repeat(16)}`;

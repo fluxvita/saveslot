@@ -701,6 +701,9 @@ export const TEXTS = {
   deleteApplyUnknown: s(
     "the connection broke before the answer: it is not known whether the deletion was confirmed. See saveslot pending --type deletion; saveslot deletion apply <dc_…> --yes with the same handle gives the receipt of one confirmed already",
   ),
+  deleteApplyNowPrivacy: s(
+    "--now is for a whole slot's deletion: a privacy deletion has its grace period; leave out --now",
+  ),
   deleteApplyYesPage: s(
     "--limit and --cursor page a preview's rows: saveslot deletion apply <dc_…> --yes shows no preview",
   ),

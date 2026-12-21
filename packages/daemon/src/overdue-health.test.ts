@@ -29,7 +29,7 @@ import { LEDGER } from "./contract-suite.fixture.ts";
 import { overdueFindings } from "./doctor.ts";
 import { homeTemplate } from "./home-copy.fixture.ts";
 import { httpDriver } from "./http-driver.fixture.ts";
-import { health } from "./local-request.ts";
+import { health, localRequest } from "./local-request.ts";
 import { overdueDeletionsOf } from "./probes.ts";
 import { runService, socketFile } from "./service.ts";
 import { overdueLine, TEXTS } from "./texts.ts";
@@ -65,7 +65,7 @@ const template = homeTemplate(join(root, "template"), (home) =>
  * confirmed (through the service, as the step that opens it will call it); `op` calls an operation
  * as `who` (the user by default), the switch on or not.
  */
-async function withConfirmed(at: () => string) {
+async function withConfirmed(at: () => string, confirm = true) {
   const home = await template.copy(join(root, String(n++)));
   const session = readFileSync(sessionFile(home), "utf8").trim();
   const s = await runService({ home, version: "t", signals: false, readsFlushMs: 50, clock: at });
@@ -84,7 +84,7 @@ async function withConfirmed(at: () => string) {
   const op = async (
     operation: string,
     body: unknown,
-    o: { who?: Principal; open?: boolean } = {},
+    o: { who?: Principal; open?: boolean; only?: "deletion" } = {},
   ): Promise<Record<string, unknown>> => {
     try {
       return (await runOperation({
@@ -101,6 +101,7 @@ async function withConfirmed(at: () => string) {
           cursors,
         }),
         warn: () => {},
+        ...(o.only !== undefined ? { onlyType: o.only } : {}),
         ...(o.open !== false ? { wholeSlotDeletion: true as const } : {}),
       })) as Record<string, unknown>;
     } catch (e) {
@@ -113,10 +114,12 @@ async function withConfirmed(at: () => string) {
       tx.query<{ id: string }>("SELECT id FROM slots WHERE name = 'ledger'"),
     )
   ).rows[0]?.id as string;
+  if (!confirm)
+    return { s, home, session, deletion: { id: "", expires_at: "" }, op, principal, call, slot };
   const preview = await op("deletion_preview", { kind: "slot", slot_id: slot });
   const receipt = await op("delete", { confirm: preview["confirm"] });
   const deletion = receipt["deletion"] as { id: string; expires_at: string };
-  return { s, home, session, deletion, op, principal, call };
+  return { s, home, session, deletion, op, principal, call, slot };
 }
 
 describe("deletions.overdue (GET /v1/deletions/overdue)", () => {
@@ -162,7 +165,7 @@ describe("deletions.overdue (GET /v1/deletions/overdue)", () => {
 
   it("over HTTP in this version: /health says nothing of it; the route answers not_in_this_version; status and doctor read none", async () => {
     let at = CONFIRMED;
-    const { s, home, deletion } = await withConfirmed(() => iso(at));
+    const { s, home, deletion, session } = await withConfirmed(() => iso(at));
     try {
       at = Date.parse(deletion.expires_at) + DAY;
       const h = await health(socketFile(home));
@@ -170,6 +173,43 @@ describe("deletions.overdue (GET /v1/deletions/overdue)", () => {
       expect(JSON.stringify(h)).not.toContain(deletion.id);
       expect(JSON.stringify(h)).not.toContain("overdue");
       expect(await overdueDeletionsOf(home)).toBeUndefined();
+      // The route itself, not a 404 or a 400 of the one taking a deletion's ID: 501, the code.
+      const a = await localRequest({
+        socketPath: socketFile(home),
+        method: "GET",
+        path: "/v1/deletions/overdue",
+        headers: { authorization: `Bearer ${session}`, accept: "application/json" },
+        timeoutMs: 10_000,
+      });
+      expect([a.status, JSON.parse(a.body.toString("utf8")).error]).toMatchObject([
+        501,
+        { code: "not_in_this_version", reason: "operation" },
+      ]);
+    } finally {
+      await s.stop();
+    }
+  });
+});
+
+describe("no read record (02-architecture K10: the deletion register is no rows, versions or source text)", () => {
+  // slots.list_deletions and slots.deletion_status: the kernel's own not built yet (they answer
+  // not_in_this_version with the switch on), so not here.
+  it("deletions.overdue, log.end and connections.list: reads.list unchanged; a query adds to it", async () => {
+    const { s, op } = await withConfirmed(() => iso(CONFIRMED), false);
+    try {
+      const count = async () => {
+        // Past the read buffer's flush (readsFlushMs 50).
+        await new Promise((r) => setTimeout(r, 200));
+        return ((await op("reads.list", {}))["reads"] as unknown[]).length;
+      };
+      const before = await count();
+      expect(await op("deletions.overdue", {})).toEqual({ deletions: [] });
+      await op("log.end", {});
+      await op("connections.list", {});
+      expect(await count()).toBe(before);
+      // The count does move: a read of rows is recorded.
+      await op("query", { table: "ledger.expenses" });
+      expect(await count()).toBeGreaterThan(before);
     } finally {
       await s.stop();
     }
@@ -185,7 +225,7 @@ describe("how status and doctor show them", () => {
 
   it("a line each: its kind, its ID, its due time and how long past it", () => {
     expect(overdueLine(D, "2026-12-01T09:42:00.000Z")).toBe(
-      `whole-slot deletion ${D.deletion} overdue for physical erasure: due 2026-12-01T09:00:00.000Z, 42 min past it (tried again at each run, every minute)`,
+      `whole-slot deletion ${D.deletion} overdue for physical erasure: due 2026-12-01T09:00:00.000Z, 42 min past it (tried again)`,
     );
     expect(overdueLine({ ...D, kind: "privacy" }, "2026-12-02T12:00:00.000Z")).toMatch(
       /^deletion pi_8{16} overdue for physical erasure: due .*, 27 h past it/,

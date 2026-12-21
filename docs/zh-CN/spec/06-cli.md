@@ -817,7 +817,7 @@ $ saveslot deletion apply dc_…
 - 预览有 `affected_artifacts` 时，确认屏另列引用这个 slot 的 Artifact（ID 与标题），写明它们的 Spec 不会被删除、旧修订保留原文，要去掉全部修订只能 `saveslot artifact delete`；删除回执同样列出。
 - **确认要输入 `delete`，不接受单键 `y`**：删除是唯一在宽限期后不可逆的操作。
 - 确认时用的就是刚展示的那份预览的 `dc_`。`preview_outdated` 时契约给出新预览：交互式重新展示、重新提问；非交互式退出码 3，输出新的 `dc_`。`handle_expired`（超过 10 分钟）同理，提示重新预览。
-- **`saveslot deletion apply <dc_…>`**：先用这个 `dc_` 向契约重取预览（`deletion_preview` 的 `{confirm}`），照上面的样子展示，再要求输入 `delete`——拿到的 `dc_` 可能是别的调用方生成的，人要看到它删什么才确认。带 `--yes` 时不展示、不提问，这条路上的保证是"执行的就是生成这个 `dc_` 时算出的范围"。
+- **`saveslot deletion apply <dc_…>`**：先用这个 `dc_` 向契约重取预览（`deletion_preview` 的 `{confirm}`），照上面的样子展示，再要求输入 `delete`，整个 slot 的 `dc_` 则要求输入 slot 的名字（照下面「删除整个 slot」展示）——拿到的 `dc_` 可能是别的调用方生成的，人要看到它删什么才确认。`--now` 发 `immediate`（整个 slot 的删除不留宽限期）；隐私删除的 `dc_` 带 `--now` 时在提问之前就拒，是用法错误（退出码 2），种类由预览得知。带 `--yes` 时不展示、不提问（`--now` 照发，隐私删除由契约拒绝），这条路上的保证是"执行的就是生成这个 `dc_` 时算出的范围"。
 - **预览很长时**：第一屏先写总量，逐行结果分页展示；确认提示里重复总量（"将删除 3 条源数据、影响 1,024 行"）。没翻完也能确认，但人至少看到了规模。"将会生效的写入"、"将转为待确认的写入"或"删除之后会去掉别人的值的撤回、撤销与处理"不为空时，确认提示里同样重复它们的条数。
 - 撤回 `saveslot deletion cancel` 不核对事项版本（[`04-contract.md`](04-contract.md)「待处理事项」），换一个终端也能直接撤回；仍要一次 `y/N` 确认，因为撤回会让宽限期内基于删除后状态的写入重新计算。宽限期内受这项删除影响的行上不能处理事项、不能撤回写入：这类命令报错时写明是哪一项删除、何时到期，并给出两条路（等到期，或先撤回这项删除）。
 - **`saveslot deletion status <pi_…>`** 先照 `saveslot pending show` 输出这项删除（ID、状态、谁在何时确认、totals 与可撤回到何时，关闭后怎样结束），再给 `states` 里每个地方一行：地方、状态、自何时起，并按有无接上下一状态的预计时刻、「已逾期」、「下次启动时」（`deferred_to_next_start`）、「不由 saveslot 管理」（`managed: false`）、缺的权限（`missing`，与 `saveslot doctor` 用的名字一致）。`--json` 输出 `GET /v1/deletions/{id}` 返回的：逐条删除是契约的 `DeletionDetail`，整个 slot 的删除是 `SlotsDeletionStatusResult`（`kind: "slot"`）。它经 `GET /v1/deletions/{id}` 取，所以不是删除的 ID 对应的事项不记为读过。退出码：找到为 0；不是删除的 ID 或不可见（`not_found`）为 4；不是 `pi_…` 形式的 ID 为 2；6、7 与其它读取相同。
@@ -832,12 +832,13 @@ $ saveslot slot delete ledger
 删除后保留：每次操作的事件头与元数据（某时有过一个 slot、做过多少次什么类型的操作），看不出名字与内容
 不会删除：已经导出的文件；外部文件；连接实例的名称
 删除之前建议先导出：saveslot export -o <文件>
-确认后 7 天内可撤回，期间这个 slot 对所有 Agent 都不存在，名字仍被占用
+现在确认的话，可撤回到 2026-12-08T10:00:00+08:00，期间这个 slot 对所有 Agent 都不存在，名字仍被占用
 确认删除请输入 slot 的名字：ledger
-已删除，7 天内（至 12-08 10:00）可撤回：saveslot deletion cancel pi_8VQ3…
+已删除，可撤回到 2026-12-08T10:00:00+08:00：saveslot deletion cancel pi_8VQ3…
 ```
 
 - 预览的各段按 data-model「整个 slot 的删除」里"预览与回执要写明的内容"渲染；"将关闭的事项"与"不会被吊销的连接实例"没有时也写"（无）"。
+- 可撤回到何时照给出的写，不按时长推算：确认屏用预览的 `grace_until`，回执用回执的 `deletion.expires_at`（宽限期由部署设定）。
 - **确认要输入 slot 的名字**，不接受单键 `y`，也不接受 `delete`：删掉的是整个 slot，输入名字让人确认删的是哪一个。
 - `--now`：确认屏另写一句"不留宽限期，确认后立即执行，不能撤回"。回执写"已删除并执行完毕"，或"已确认，执行稍后由到期执行完成"（契约的 `execution`）。
 - 删除只能由用户会话确认：CLI 凭连接实例令牌运行（`SAVESLOT_TOKEN`）时契约报 `insufficient_scope`，照 6.3 展示。迁移进行中报 `migration_in_progress` 时写明等迁移做完或失败再删，退出码 5。

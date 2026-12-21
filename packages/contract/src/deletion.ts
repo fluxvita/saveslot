@@ -367,3 +367,16 @@ export interface SlotsListDeletionsResult extends PageResult {
     overdue?: true;
   }>;
 }
+
+/**
+ * 04-contract-types §8.11 `DeletionsOverdueResult`: the deletions overdue for physical erasure,
+ * either kind, the earliest due first; no slot name.
+ */
+export interface DeletionsOverdueResult {
+  deletions: Array<{
+    kind: "privacy" | "slot";
+    deletion: ItemId;
+    /** When it was due: a privacy deletion's grace period end, a whole slot's `expires_at`. */
+    due_at: Instant;
+  }>;
+}

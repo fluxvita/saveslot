@@ -72,7 +72,7 @@ function overdueFor(due: string, now: string): string {
  */
 export function overdueLine(d: OverdueDeletion, now: string): string {
   const kind = d.kind === "slot" ? "whole-slot deletion" : "deletion";
-  return `${kind} ${d.deletion} overdue for physical erasure: due ${d.due_at}, ${overdueFor(d.due_at, now)} past it (tried again at each run, every minute)`;
+  return `${kind} ${d.deletion} overdue for physical erasure: due ${d.due_at}, ${overdueFor(d.due_at, now)} past it (tried again)`;
 }
 
 /**
