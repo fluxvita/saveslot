@@ -39,7 +39,7 @@ A page reads only what it shows; a list does not fetch each item's details to fi
 ## 4. No edits to data
 
 - No page edits a cell, adds a record or removes one. Agents and programs write data; to change a record, a person tells an Agent to ([`README.md`](README.md)).
-- The only writes are the steps of §5 and §6, each through `resolve`, `deletion_preview` and `delete`, recorded under the user principal with `via` as `call` ([`02-sessions.md`](02-sessions.md) §1).
+- The only writes are `resolve` (§5) and `delete` (§6), and the Artifact operations that change an Artifact (`artifact.update`, `artifact.restore`, `artifact.delete`; [`../12-artifacts/`](../12-artifacts/)), recorded under the user principal with `via` as `call` ([`02-sessions.md`](02-sessions.md) §1). `deletion_preview` writes nothing to the data: it gives the code that `delete` confirms.
 
 ## 5. Confirming, deciding conflicts, reverting
 

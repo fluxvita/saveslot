@@ -39,7 +39,7 @@
 ## 4. 不改数据
 
 - 页面不编辑单元格，不新增也不删除记录。写数据的是 Agent 与程序；人要改一条记录，交代给 Agent（[`README.md`](README.md)）。
-- 能写的只有 §5、§6 的几步，都经 `resolve`、`deletion_preview` 与 `delete`，记在用户主体名下，`via` 是 `call`（[`02-sessions.md`](02-sessions.md) §1）。
+- 能写的只有 `resolve`（§5）、`delete`（§6），以及改动 Artifact 的那几个操作（`artifact.update`、`artifact.restore`、`artifact.delete`；[`../12-artifacts/`](../12-artifacts/)），记在用户主体名下，`via` 是 `call`（[`02-sessions.md`](02-sessions.md) §1）。`deletion_preview` 不写数据：它给出 `delete` 要确认的那个码。
 
 ## 5. 确认、裁决冲突、回退
 

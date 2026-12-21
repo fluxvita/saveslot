@@ -65,9 +65,10 @@
 | 401 | 不带 OAuth 的 `WWW-Authenticate` 与受保护资源元数据；响应体给出登录地址，同 `GET /web/session` |
 | 允许的操作 | §1 的操作集合 |
 | 集合之外的操作 | 403，`insufficient_scope`，`required_scope: "user_session"`；不带 `WWW-Authenticate` 质询 |
-| 契约里「只给用户会话」的操作 | 在集合之内的，网页会话满足这个要求，只有两处例外，按集合之外的操作拒绝（`insufficient_scope`，`required_scope: "user_session"`）：`resolve` 用这一项只给用户会话的处理方式（`user_session_only`：slot 策略的 `undo_revoke_others` 为 `user_confirms`，或它的 `user_session_only` 含 `schema_change` 的确认；[`../04-contract.md`](../04-contract.md) 第 6 节），由本人在服务来源自己的确认页（`confirm_url`）或命令行上做；整个 slot 的 `deletion_preview` 与 `delete`（`kind: "slot"`，带不带 `immediate` 都算），查看界面撤不回它 |
+| 契约里「只给用户会话」的操作 | 在集合之内的，网页会话满足这个要求，只有两处例外，按集合之外的操作拒绝（`insufficient_scope`，`required_scope: "user_session"`）：`resolve` 用这一项 `user_session_only` 里的处理方式（slot 策略的 `undo_revoke_others` 为 `user_confirms`，或它的 `user_session_only` 含 `schema_change` 的确认；[`../04-contract.md`](../04-contract.md) 第 6 节），在 `resolve` 的事务里按当时的状态判，和那一节判连接实例的调用一样；网页会话看到的 `decisions` 不列这些，由本人在服务来源自己的确认页（`confirm_url`，见下一行）或命令行上做；整个 slot 的 `deletion_preview` 与 `delete`（`kind: "slot"`，带不带 `immediate` 都算），查看界面撤不回它 |
 | 幂等的「调用方」 | 网页会话所属的用户主体（与这个用户的用户会话同一个调用方），契约第 14 节其余规则照旧。**先核操作集合与「不能改查询部分」，再查幂等记录**：否则网页会话拿用户会话用过的键与同样的内容重发，就能回放出它本来做不了的操作的结果 |
 | `Idempotency-Key`、`X-Task-Id` | 收，同 `/v1` |
+| `confirm_url` | 服务器模式：网页会话读到的事项详情，在 `user_session_only` 不为空时带 `confirm_url`，和连接实例一样（[`../05-surfaces.md`](../05-surfaces.md) 第 15 节「本人确认页」）。`confirmations` 那一行把签发者记为查看界面，不带连接实例；「一个签发者对一个对象至多一个有效令牌」对查看界面同样成立，所以再读一次详情给回同一个地址；确认页写明它是从查看界面签发的。签发它是 `/web` 上的 `GET` 唯一会写下的东西，它不是读取记录。本机模式：没有地址，页面给命令 |
 | `activity` 与它的长轮询 | `GET /web/activity` 与 `GET /web/slots/{slot}/activity/tables`，同 `/v1`（[`../05-surfaces.md`](../05-surfaces.md) 第 14 节「`activity` 的位置与长轮询」）：`wait_ms` 至多 30000；是 `GET`，不要 CSRF 令牌；每次唤醒后的读重新认证网页会话，会话过期或作废时以 401 结束等待。等待计入「用户的各会话合计」那一档上限，与命令行的 `--follow` 共用。本机模式相同，用 `X-Web-Session`（[`03-local-access.md`](03-local-access.md)） |
 | 限流 | 与 `/v1` 同样计入租户的限流，一个请求计一个 |
 | `Saveslot-Call` 应答头 | 给，同 `/v1` |
