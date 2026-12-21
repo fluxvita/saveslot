@@ -48,7 +48,8 @@
 //                              in every slot
 //   state/final/pending-all.json  at the end: every item, closed ones too, each with its detail
 //   state/final/sources/<s_…>.json  at the end: each source the histories refer to (value and
-//                              operation sources), as `sources` gives it (./source-ids.ts); one
+//                              operation sources) or the fixture bound, as `sources` gives it
+//                              (./source-ids.ts); one
 //                              that cannot be read is kept as the error it gave
 //   state/final/artifacts.json at the end: every Artifact as the user session reads it, for the
 //                              `artifacts` state assertions (10-evals §2.5): its summary, current
@@ -511,7 +512,7 @@ async function allPages(
 
 /**
  * At the end, what cannot be read once the service is stopped: every row's and entity's history
- * (timeline), the sources those histories refer to, and every item with its detail, closed ones
+ * (timeline), the sources those histories refer to or the fixture bound, and every item with its detail, closed ones
  * too.
  */
 async function archive(session: string): Promise<void> {
@@ -539,6 +540,10 @@ async function archive(session: string): Promise<void> {
       }
     }
   }
+  // The sources the fixture bound too (`s_…`): one no history refers to any more (its row deleted)
+  // is still what an assertion names.
+  for (const v of Object.values(bound))
+    if (typeof v === "string" && /^s_[0-9A-Z]+$/.test(v) && !referred.includes(v)) referred.push(v);
   // The sources the histories refer to, by their IDs. One the service will not give (a deletion)
   // is kept as its error, and the run goes on: the assertion that needs it says so.
   const sourcesDir = join(out, "sources");
