@@ -44,6 +44,7 @@ import {
   tag,
   unusedSlotId,
 } from "./schema-common.ts";
+import { refuseTooLargeDocument } from "./schema-document-budget.ts";
 import { resolveDraftLinks } from "./schema-linked.ts";
 
 export type { SchemaChangeReceipt } from "./schema-change.ts";
@@ -295,6 +296,13 @@ export async function schemaDraft(
             { reason: "parameter", param: `tables/${i}/rule` },
           );
       }
+    });
+
+    // The document this makes fits slot_definition's result (04-contract `schema_draft` «too_large»).
+    await refuseTooLargeDocument(tx, {
+      compiled,
+      sv: 1,
+      draft: document as JsonValue,
     });
 
     const draft = newDraftId();

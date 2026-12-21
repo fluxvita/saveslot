@@ -268,9 +268,21 @@
       "message": "the value replaced is longer than the surface showed of it",
       "param": "ops/0/set/note",
       "field": "note",
-      "target": { "table": "ledger.expenses", "row": "r_G7SPHZW6VTBFW8XPWK0TSGXGSY" },
+      "target": {
+        "table": "ledger.expenses",
+        "row": "r_G7SPHZW6VTBFW8XPWK0TSGXGSY"
+      },
       "length": 2992,
       "shown": 2000
+    }
+  },
+  "error-schema-document": {
+    "error": {
+      "code": "too_large",
+      "message": "the schema document would not fit slot_definition's result",
+      "reason": "schema_document",
+      "limit_bytes": 36000,
+      "actual_bytes": 36410
     }
   }
 }

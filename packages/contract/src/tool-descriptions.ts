@@ -15,6 +15,7 @@
 // is in the credential's tool list (05 §9 "Sentences that appear by scope"). A sentence about what
 // this version's kernel refuses is a `Piece` with `later`.
 
+import { RESULT_BUDGET } from "@fluxvita/saveslot-contract-core";
 import {
   commandOf,
   compose,
@@ -37,7 +38,7 @@ const ref = (tool: ToolName): ToolRef => ({ tool });
  * The budget of a result's text, in UTF-8 bytes (05 §3): bytes bound a host's tokens for every
  * script, where characters do not. The server's result budget, and the number its texts say.
  */
-export const RESULT_BUDGET = 36_000;
+export { RESULT_BUDGET };
 
 /** The budget as the texts write it: `36,000`. */
 export const RESULT_BUDGET_TEXT = RESULT_BUDGET.toLocaleString("en-US");
