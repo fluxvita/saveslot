@@ -334,12 +334,8 @@ group("each tool's parameters are its operation's", () => {
     const all = new Set(TOOLS.map((t) => t.name));
     const withChange = describe(tool("slot_definition"), all);
     expect(withChange.description).toContain("slot_change");
-    // A credential that cannot submit a draft is not told to.
-    const readOnly = describe(
-      tool("slot_definition"),
-      new Set([...all].filter((n) => n !== "slot_change")),
-    );
-    expect(readOnly.description).not.toContain("slot_change");
+    // Listed only where slot_change is (05 §1): the document is for changing a slot.
+    expect(tool("slot_definition").scope).toBe(tool("slot_change").scope);
     // A draft by its ID: the document with the IDs it was given, not the current version.
     const schema = fromJsonSchema(withChange.inputSchema as unknown as JsonSchemaType);
     const d = `d_${"1".repeat(16)}`;
@@ -1035,7 +1031,6 @@ group("scope", () => {
     const reads = [
       "slot_list",
       "slot_describe",
-      "slot_definition",
       "record_read",
       "record_sql",
       "history_show",
@@ -1055,9 +1050,11 @@ group("scope", () => {
       "record_upsert",
       "pending_resolve",
     ]);
-    // skill_read with saveslot.schema only, where slot_create is (05 §1).
+    // slot_definition and skill_read with saveslot.schema only, where slot_change and slot_create are (05 §1).
     expect(toolsFor(principal(["saveslot.read", "saveslot.schema"])).map((t) => t.name)).toEqual([
-      ...reads,
+      ...reads.slice(0, 2),
+      "slot_definition",
+      ...reads.slice(2),
       "pending_resolve",
       "slot_create",
       "slot_change",

@@ -62,7 +62,7 @@ export type ToolName = (typeof TOOL_NAMES)[number];
 export const TOOL_SCOPES: Readonly<Record<ToolName, readonly Scope[]>> = {
   slot_list: ["saveslot.read"],
   slot_describe: ["saveslot.read"],
-  slot_definition: ["saveslot.read"],
+  slot_definition: ["saveslot.schema"],
   record_lookup: ["saveslot.read"],
   record_read: ["saveslot.read"],
   record_sql: ["saveslot.read"],

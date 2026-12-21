@@ -173,24 +173,19 @@ export const TOOL_DESCRIPTIONS = {
     notFor: [{ when: "data", use: [ref("record_read")] }],
     effect: "read",
     returns: [
-      "each table's kind (base, derived or linked; event, state or no time), fields and units, references, row count and time range.",
+      "each table's kind (base: writable; derived: computed",
+      { text: "; linked: from a provider", needs: "channel_list" },
+      ") and time (event, state or none), rows and time range, columns with their rules, and table rules.",
     ],
   },
   slot_definition: {
     what: ["Gets one slot's whole schema document."],
-    useFor: [
-      {
-        text: ["changing a slot: change it and hand it to ", ref("slot_change")],
-        needs: "slot_change",
-      },
-      { text: "a slot's whole definition, with its IDs", without: "slot_change" },
-    ],
+    // Listed with saveslot.schema only, as slot_change is (05 §1): the document is for changing a slot.
+    useFor: [["changing a slot: change it and hand it to ", ref("slot_change")]],
     notFor: [{ when: "only looking at the structure", use: [ref("slot_describe")] }],
     effect: "read",
     returns: [
-      "the JSON as it is, IDs and `base_version` included, inside one boundary",
-      { text: "(hand it back without the tags)", needs: "slot_change" },
-      ".",
+      "the JSON as it is, IDs and `base_version` included, inside one boundary (hand it back without the tags).",
     ],
   },
   record_lookup: {

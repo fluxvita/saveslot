@@ -862,8 +862,17 @@ function labelOf(v: unknown): Line {
     : [];
 }
 
-/** ` · aliases: …` for a table or field that has aliases: stored text of the schema's author. */
+/**
+ * ` · aliases: …` for a table or field that has aliases: stored text of the schema's author, all of
+ * an object's inside one boundary, as its display names (05 §6 `slot_describe`).
+ */
 function aliasesOf(v: unknown): Line {
+  const aliases = arr(v);
+  return aliases.length > 0 ? t` · aliases: ${untrusted(aliases.map(String).join(", "))}` : [];
+}
+
+/** ` · aliases: …` of a table in slot_list (05 §6): each alias inside a boundary of its own. */
+function aliasesListed(v: unknown): Line {
   const aliases = arr(v);
   return aliases.length > 0
     ? t` · aliases: ${join(
@@ -873,33 +882,56 @@ function aliasesOf(v: unknown): Line {
     : [];
 }
 
+/** The rounding a field's precision takes when it names none (03-data-model 10 «Precision and rounding»). */
+const DEFAULT_ROUNDING = "half_up";
+
 /**
- * One field of a catalog table (05 §6 `slot_list` `table`): its name, type, unit, places
- * and rounding, description, whether required, its range, its values, what it refers to.
+ * A field's type cell (05 §6 `slot_describe`): the type, its unit, its places as `2dp`, and its
+ * rounding only when it is not the default.
  */
-function catalogField(fd: R): Line {
+function fieldType(fd: R): Part[] {
   const unit = fd["unit"] !== undefined ? t` ${untrusted(String(fd["unit"]))}` : [];
   const p = obj(fd["precision"]);
   const scale = int(p["scale"]);
-  const rounding = p["rounding"] !== undefined ? t` (${codeIn(p["rounding"], ROUNDING)})` : [];
-  const decimals = scale !== undefined ? t` ${num(scale)} decimal places${rounding}` : [];
-  const required = fd["required"] === true ? t` · required` : [];
-  // Bounds as the schema gives them: decimal strings, shown as numbers when they are numbers.
-  const min = fd["min"] !== undefined ? t` · ≥ ${as(String(fd["min"]), num)}` : [];
-  const max = fd["max"] !== undefined ? t` · ≤ ${as(String(fd["max"]), num)}` : [];
-  const values = arr(fd["values"]);
-  const oneOf =
-    values.length > 0
-      ? t` · one of ${join(
-          values.map((v) => [untrusted(String(v))]),
-          t`, `,
-        )}`
+  const rounding =
+    p["rounding"] !== undefined && p["rounding"] !== DEFAULT_ROUNDING
+      ? t` ${codeIn(p["rounding"], ROUNDING)}`
       : [];
-  const ref = obj(fd["ref"]);
-  const refers = isObj(fd["ref"])
-    ? t` · refers to ${tableOf(ref["table"])} (${codeIn(ref["target"], REF_TARGET)})`
-    : [];
-  return t`  ${fieldOf(fd["name"])}  ${codeIn(fd["type"], FIELD_TYPES)}${unit}${decimals}  ${stored(String(fd["description"] ?? ""))}${aliasesOf(fd["aliases"])}${labelOf(fd["label"])}${required}${min}${max}${oneOf}${refers}`;
+  const decimals = scale !== undefined ? t` ${num(scale)}dp${rounding}` : [];
+  return t`${codeIn(fd["type"], FIELD_TYPES)}${unit}${decimals}`;
+}
+
+/**
+ * A field's rules cell (05 §6 `slot_describe`): what the kernel checks of its values, before the
+ * description: required, its range, its values, what it refers to; `-` when none.
+ */
+function fieldRules(fd: R): Part[] {
+  const rules: Part[][] = [];
+  if (fd["required"] === true) rules.push(t`required`);
+  // Bounds as the schema gives them: decimal strings, shown as numbers when they are numbers.
+  if (fd["min"] !== undefined) rules.push(t`≥ ${as(String(fd["min"]), num)}`);
+  if (fd["max"] !== undefined) rules.push(t`≤ ${as(String(fd["max"]), num)}`);
+  const values = arr(fd["values"]);
+  if (values.length > 0)
+    rules.push(
+      t`one of ${join(
+        values.map((v) => [untrusted(String(v))]),
+        t`, `,
+      )}`,
+    );
+  if (isObj(fd["ref"])) {
+    const ref = fd["ref"];
+    rules.push(t`refers to ${tableOf(ref["table"])} (${codeIn(ref["target"], REF_TARGET)})`);
+  }
+  return rules.length > 0 ? join(rules, t`, `) : t`-`;
+}
+
+/**
+ * One row of a table's columns (05 §6 `slot_describe`): `name | type | rules | description`, the
+ * description, aliases and display names last, inside their boundaries.
+ */
+function catalogField(fd: R): Line {
+  return t`  ${fieldOf(fd["name"])} | ${fieldType(fd)} | ${fieldRules(fd)} | ${stored(String(fd["description"] ?? ""))}${aliasesOf(fd["aliases"])}${labelOf(fd["label"])}`;
 }
 
 /**
@@ -1082,10 +1114,9 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | JsonResult {
     return {
       json: true,
       lead: [
-        // For a credential that can submit a draft, how to change the schema (05 §5 «A JSON source result»).
-        who?.schema === true
-          ? t`${which}: the full schema document, as JSON. To change the schema, edit this document and submit it without the tags.`
-          : t`${which}: the full schema document, as JSON.`,
+        // How to change the schema (05 §5 «A JSON source result»): slot_definition is listed only
+        // with saveslot.schema, where slot_change is (05 §1).
+        t`${which}: the full schema document, as JSON. To change the schema, edit this document and submit it without the tags.`,
         ...(arr(doc["tables"]).length > 0 ? [DROP_TABLE_NOTE] : []),
       ],
       // Only the document inside the boundary: what slot_change takes back (05 §6).
@@ -1098,7 +1129,6 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | JsonResult {
     let slotShown: string | undefined;
     for (const x of arr(r["tables"])) {
       const tb = obj(x);
-      const kind = tableKind(tb);
       // The slot's line once for its tables in a row: not again before each table of it.
       const head = JSON.stringify([tb["slot"], tb["sv"], tb["timezone"]]);
       if (head !== slotShown) {
@@ -1107,37 +1137,47 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | JsonResult {
         );
         slotShown = head;
       }
-      // A derived table's rule: its ID and version, and the base fields it depends on.
-      const rule = obj(tb["rule"]);
-      const ruled = isObj(tb["rule"])
-        ? t` · rule ${as(String(rule["id"] ?? ""), name)} v${count(rule["version"])}${
-            arr(rule["depends_on"]).length > 0
-              ? t` · depends on ${join(arr(rule["depends_on"]).map(tableOf), t`, `)}`
-              : []
-          }`
-        : [];
+      // The header: what the kernel says of the table, then the author's text (05 §6).
       out.push(
-        t`${tableOf(tb["table"])} (${kind}) ${stored(String(tb["description"] ?? ""))}${aliasesOf(tb["aliases"])}${labelOf(tb["label"])}${ruled}${profileOf(tb)}${linkFactsOf(tb)}`,
+        t`Table ${tableOf(tb["table"])} (${tableKind(tb)})${profileOf(tb)}${linkFactsOf(tb)} · ${stored(String(tb["description"] ?? ""))}${aliasesOf(tb["aliases"])}${labelOf(tb["label"])}`,
       );
+      // Only a base table has records of its own to lose (07 «Who confirms dropping a table»).
       const rows = obj(tb["profile"])["rows"];
-      if (tb["kind"] !== "linked" && typeof rows === "number" && rows > 0) {
+      const base = tb["kind"] !== "derived" && tb["kind"] !== "linked";
+      if (base && typeof rows === "number" && rows > 0) {
         out.push(
           t`  dropping it takes its ${count(rows)} ${rows === 1 ? t`row` : t`rows`} ${DROP_CONSEQUENCE}`,
         );
       }
+      const fields = arr(tb["fields"]);
+      if (fields.length > 0) {
+        out.push(t`  Columns (name | type | rules | description):`);
+        for (const f of fields) out.push(catalogField(obj(f)));
+      }
+      const rules: Line[] = [];
       const key = arr(tb["entity_key"]);
-      if (key.length > 0) out.push(t`  entity key: ${join(key.map(fieldOf), t`, `)}`);
+      if (key.length > 0) rules.push(t`  entity key: ${join(key.map(fieldOf), t`, `)}`);
       // The source key (05 §6 `slot_list` «External key»), its fields as the table declares them.
       const source = arr(tb["external_key"]);
-      if (source.length > 0) out.push(t`  source key: ${join(source.map(fieldOf), t` + `)}`);
-      for (const f of arr(tb["fields"])) out.push(catalogField(obj(f)));
+      if (source.length > 0) rules.push(t`  source key: ${join(source.map(fieldOf), t` + `)}`);
       // What the table declares, as declared: a new row matching one group is saved and flagged.
       for (const g of arr(tb["duplicate_keys"])) {
-        out.push(t`  duplicate keys declared: ${join(arr(g).map(fieldOf), t` + `)}`);
+        rules.push(t`  duplicate keys: ${join(arr(g).map(fieldOf), t` + `)}`);
       }
       for (const g of arr(tb["together"])) {
-        out.push(t`  field group (one conflict unit): ${join(arr(g).map(fieldOf), t` + `)}`);
+        rules.push(t`  conflict unit: ${join(arr(g).map(fieldOf), t` + `)}`);
       }
+      // A derived table's rule: its ID and version, and the base fields it depends on.
+      if (isObj(tb["rule"])) {
+        const rule = tb["rule"];
+        const deps = arr(rule["depends_on"]);
+        rules.push(
+          t`  rule ${as(String(rule["id"] ?? ""), name)} v${count(rule["version"])}${
+            deps.length > 0 ? t` · depends on ${join(deps.map(tableOf), t`, `)}` : []
+          }`,
+        );
+      }
+      if (rules.length > 0) out.push(t`  Table rules:`, ...rules);
     }
     return [...out, ...remindersOf(r, now)];
   }
@@ -1169,7 +1209,7 @@ function catalog(r: R, now: Date, who?: RenderFor): Line[] | JsonResult {
             ? t`linked · read-only`
             : t`base`;
       out.push(
-        t`  ${tableOf(tb["table"])} (${kind}) ${stored(String(tb["description"] ?? ""))}${aliasesOf(tb["aliases"])}`,
+        t`  ${tableOf(tb["table"])} (${kind}) ${stored(String(tb["description"] ?? ""))}${aliasesListed(tb["aliases"])}`,
       );
     }
   }

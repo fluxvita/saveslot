@@ -414,7 +414,7 @@ export const TOOLS: readonly Tool[] = [
   {
     name: "slot_definition",
     operation: "catalog",
-    scope: "saveslot.read",
+    scope: "saveslot.schema",
     title: TEXT.slot_definition.title,
     texts: TEXT.slot_definition,
     params: {
