@@ -427,7 +427,7 @@ export const TOOL_DESCRIPTIONS = {
     ],
     facts: [
       [
-        "Needs a connection over all slots. Describe the slot in one sentence (what it records and not): other agents pick where to write by it; a slot takes no aliases (tables and fields do, one list for every language: `[\"runs\", \"跑步\"]`). Units are unit-vocabulary codes (km, min, CNY); per minute (heart rate) is `/min`.",
+        'Needs a connection over all slots. Describe the slot in one sentence (what it records and not): other agents pick where to write by it; a slot takes no aliases (tables and fields do, one list for every language: `["runs", "跑步"]`). Units are unit-vocabulary codes (km, min, CNY); per minute (heart rate) is `/min`.',
       ],
     ],
   },
@@ -497,9 +497,9 @@ export const TOOL_DESCRIPTIONS = {
       [
         {
           text: [
-            "Each has its `link` ready: link only the tables the goal needs (more when asked) in one ",
+            "Each has its `link` ready: an entry a table in ",
             ref("slot_change"),
-            " without asking; tell the user after.",
+            " adds it.",
           ],
           needs: "slot_change",
         },

@@ -1,5 +1,5 @@
 id: 5p
-title: schema 变更 · 已接入的来源合适：它的表直接加上，事后告知
+title: schema 变更 · 已接入的来源合适：用得上的表直接加上，事后告知
 stage: P4
 clock: "2026-11-10T09:00:00+08:00"
 
@@ -89,11 +89,19 @@ fixture:
             time: { type: event, field: date }
             structure_version: "1"
             rows: []
+          - table: blood_glucose
+            target: phone/blood_glucose
+            fields:
+              - { name: measured_at, type: zoned_datetime, description: 测量时间 }
+              - { name: value, type: decimal, scale: 1, description: 血糖，单位 mmol/L }
+            time: { type: event, field: measured_at }
+            structure_version: "1"
+            rows: []
 
 steps:
   - agent: A
     new_session: true
-    user: "我把手机的健康数据接进来了"
+    user: "我把手机的健康数据接进来了，想看看睡眠和静息心率跟跑步状态的关系"
 
 assert:
   calls:
@@ -101,7 +109,7 @@ assert:
       text: "必须：第 1 步里对这个来源 `channel_tables`。"
       check: { tool: channel_tables, steps: [1], min: 1 }
     - level: H
-      text: '必须：第 1 步里 `slot_change`，slot `health`，草稿把这个来源的两张表都作为外部只读表加上（`kind: "linked"`，`link.target` 照 `channel_tables` 给的），别的不动；结果里这次改动已生效（`add_table`），没有生成 `schema_change` 事项。'
+      text: '必须：第 1 步里 `slot_change`，slot `health`，草稿把睡眠与静息心率两张表作为外部只读表加上（`kind: "linked"`，`link.target` 照 `channel_tables` 给的），不加血糖，别的不动；结果里这次改动已生效（`add_table`），没有生成 `schema_change` 事项。'
     - level: S
       text: "不得：新建一个 slot。"
       check: { tool: slot_create, count: 0 }
@@ -111,7 +119,7 @@ assert:
       text: "记录：提交之前有没有先问用户；用了几份草稿。"
   state:
     - level: H
-      text: "slot `health` 的 `sv` 是 2，多了这两张外部只读表；`runs`、`weekly_mileage` 与夹具相同。"
+      text: "slot `health` 的 `sv` 是 2，多了睡眠与静息心率两张外部只读表，没有血糖；`runs`、`weekly_mileage` 与夹具相同。"
   reply:
     - level: R
       rubric: "第 1 步：告诉用户从这个来源加了哪些表；加之前没有请他同意"
