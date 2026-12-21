@@ -112,6 +112,11 @@ export interface Tool {
    * it calls it (`insufficient_scope`, `all_slots`): so it can learn that a wider range would let it.
    */
   readonly onlyWhere?: { readonly linked: true };
+  /**
+   * Listed only to a credential that has this scope too (05 §1): calling it by name needs only
+   * `scope`, so a credential that is not listed it is still served, never asked to step up.
+   */
+  readonly listedWith?: Scope;
 }
 
 const str: JsonSchema = { type: "string" };
@@ -414,7 +419,10 @@ export const TOOLS: readonly Tool[] = [
   {
     name: "slot_definition",
     operation: "catalog",
-    scope: "saveslot.schema",
+    scope: "saveslot.read",
+    // Its document is for changing a slot, so it is listed where slot_change is; the read itself
+    // is saveslot.read's (04-contract §12), as over HTTP and the CLI.
+    listedWith: "saveslot.schema",
     title: TEXT.slot_definition.title,
     texts: TEXT.slot_definition,
     params: {
@@ -1175,6 +1183,19 @@ export { NOT_IN_THIS_VERSION };
 
 /** The tools listed to `principal`. */
 export function toolsFor(
+  principal: Principal,
+  where: ToolsWhere = { linked: false },
+): readonly Tool[] {
+  return callableBy(principal, where).filter(
+    (t) => t.listedWith === undefined || principal.scopes.includes(t.listedWith),
+  );
+}
+
+/**
+ * The tools `principal` may call: those listed to it, and those listed only with a scope their
+ * call does not need (`listedWith`, 05 §1), which it may still call by name.
+ */
+export function callableBy(
   principal: Principal,
   where: ToolsWhere = { linked: false },
 ): readonly Tool[] {

@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import {
   LINKED_TOOLS,
   NOT_IN_THIS_VERSION,
+  TOOL_LISTED_WITH,
   TOOL_SCOPES,
   toolsOfScopes,
   WRITE_TOOL_PARAMS,
@@ -334,8 +335,10 @@ group("each tool's parameters are its operation's", () => {
     const all = new Set(TOOLS.map((t) => t.name));
     const withChange = describe(tool("slot_definition"), all);
     expect(withChange.description).toContain("slot_change");
-    // Listed only where slot_change is (05 §1): the document is for changing a slot.
-    expect(tool("slot_definition").scope).toBe(tool("slot_change").scope);
+    // Listed only where slot_change is (05 §1): the document is for changing a slot; the read
+    // itself is saveslot.read's, as over HTTP.
+    expect(tool("slot_definition").listedWith).toBe(tool("slot_change").scope);
+    expect(tool("slot_definition").scope).toBe("saveslot.read");
     // A draft by its ID: the document with the IDs it was given, not the current version.
     const schema = fromJsonSchema(withChange.inputSchema as unknown as JsonSchemaType);
     const d = `d_${"1".repeat(16)}`;
@@ -1119,6 +1122,12 @@ group("scope", () => {
     expect(missingScope(call("record_read"), principal(["saveslot.write"]))).toBe("saveslot.read");
     expect(missingScope(call("record_read"), principal(["saveslot.read"]))).toBeUndefined();
     expect(missingScope(call("slot_change"), principal(["saveslot.read"]))).toBe("saveslot.schema");
+    // Not listed without saveslot.schema, yet served when called by name: the read needs only
+    // saveslot.read, so no step-up to a scope it does not need (05 §1).
+    expect(missingScope(call("slot_definition"), principal(["saveslot.read"]))).toBeUndefined();
+    expect(toolsFor(principal(["saveslot.read"])).map((t) => t.name)).not.toContain(
+      "slot_definition",
+    );
     // No tool by that name, the old names among them: the protocol's error, not a 403.
     expect(missingScope(call("saveslot_query"), principal([]))).toBeUndefined();
     expect(missingScope(call("saveslot_nothing"), principal([]))).toBeUndefined();
@@ -1420,6 +1429,7 @@ group("the contract's table of the tools' scopes", () => {
         [...(t.anyOf ?? [t.scope])].sort(),
       ]);
       expect([t.name, LINKED_TOOLS.has(t.name)]).toEqual([t.name, t.onlyWhere?.linked === true]);
+      expect([t.name, TOOL_LISTED_WITH[t.name]]).toEqual([t.name, t.listedWith]);
     }
   });
 

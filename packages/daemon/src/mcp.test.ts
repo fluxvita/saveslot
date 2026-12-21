@@ -229,7 +229,6 @@ describe("MCP's own", () => {
     expect(tools.map((t) => t.name)).toEqual([
       "slot_list",
       "slot_describe",
-      "slot_definition",
       "record_read",
       "record_sql",
       "history_show",
@@ -241,6 +240,17 @@ describe("MCP's own", () => {
       "pending_show",
       "deletion_preview",
     ]);
+    // slot_definition is listed only with saveslot.schema, yet the read is saveslot.read's: called
+    // by name it is served, not refused with a step-up (05 §1).
+    const def = await rpc(reader, {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "slot_definition", arguments: { slot: "ledger" } },
+    });
+    expect([def.status, def.headers["www-authenticate"]]).toEqual([200, undefined]);
+    expect(JSON.stringify(def.json)).toContain("the full schema document, as JSON.");
+    expect(JSON.stringify(def.json)).not.toContain("edit this document");
     const r = await rpc(reader, {
       jsonrpc: "2.0",
       id: 1,

@@ -387,7 +387,7 @@ describe("reads as text: what the samples do not show", () => {
   void ACTOR;
 });
 
-describe("catalog, level schema: how to change the schema (#375)", () => {
+describe("catalog, level schema: how to change the schema, for a credential that can (#375)", () => {
   const result = {
     level: "schema",
     slot: "ledger",
@@ -395,10 +395,25 @@ describe("catalog, level schema: how to change the schema (#375)", () => {
     document: { slot: "ledger", base_version: 3, tables: [] },
   } as unknown as R;
   const SENTENCE = "To change the schema, edit this document and submit it without the tags.";
-  it("the lead says it: the tool is listed only with saveslot.schema (05 §1)", () => {
+  it("with saveslot.schema: the lead says it", () => {
     expect(
       fixed(renderStrict("slot_list", result, NOW, { scoped: false, schema: true })),
     ).toContain(SENTENCE);
-    expect(fixed(renderStrict("slot_list", result, NOW))).toContain(SENTENCE);
+  });
+  it("without it, or with no credential given: not said, nor what dropping a table does", () => {
+    // slot_definition is listed only with saveslot.schema, but a credential without it may call it
+    // by name (05 §1): it gets the document and no hint to change it.
+    const withTable = {
+      ...result,
+      document: { slot: "ledger", base_version: 3, tables: [{ name: "expenses" }] },
+    } as unknown as R;
+    for (const who of [{ scoped: false, schema: false }, undefined]) {
+      const text = fixed(renderStrict("slot_list", withTable, NOW, who));
+      expect(text).not.toContain(SENTENCE);
+      expect(text).not.toContain("drop_tables");
+    }
+    expect(
+      fixed(renderStrict("slot_list", withTable, NOW, { scoped: false, schema: true })),
+    ).toContain("drop_tables");
   });
 });

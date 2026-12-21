@@ -947,11 +947,15 @@ describe("what 05 §6 asks for", () => {
     const s = sample("catalog_schema");
     const note =
       "Dropping a table (drop_tables) takes its records out of current reads; they stay in the history, and it cannot be made a current table again. slot_describe gives each table's record count.";
-    expect(renderResult(s.tool, s.result).split("\n")).toContain(note);
+    // Said to a credential that can drop tables (05 §6): slot_definition is listed only to one,
+    // but another may call it by name (05 §1).
+    const who = { scoped: false, schema: true };
+    expect(renderResult(s.tool, s.result, new Date(), who).split("\n")).toContain(note);
+    expect(renderResult(s.tool, s.result)).not.toContain("Dropping a table");
     const doc = s.result["document"] as R;
-    expect(renderResult(s.tool, { ...s.result, document: { ...doc, tables: [] } })).not.toContain(
-      "Dropping a table",
-    );
+    expect(
+      renderResult(s.tool, { ...s.result, document: { ...doc, tables: [] } }, new Date(), who),
+    ).not.toContain("Dropping a table");
   });
 
   it("a new entity with keys written alike: their own line first, why, and how to put it right", () => {
@@ -1020,7 +1024,7 @@ describe("what 05 §6 asks for", () => {
     const s = sample("catalog_schema");
     const x = renderStrict(s.tool, { ...s.result, sv: 2, draft: "d_8VEZWJ3J7BMKMXTV" });
     expect(x).toContain(
-      "ledger · schema v2 as draft d_8VEZWJ3J7BMKMXTV would make it: the full schema document, as JSON. To change the schema, edit this document and submit it without the tags.",
+      "ledger · schema v2 as draft d_8VEZWJ3J7BMKMXTV would make it: the full schema document, as JSON.",
     );
   });
 

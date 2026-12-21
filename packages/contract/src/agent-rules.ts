@@ -54,15 +54,16 @@ export const TOOL_NAMES = [
 export type ToolName = (typeof TOOL_NAMES)[number];
 
 /**
- * The scopes that list each tool, any one of them enough (05-surfaces «Tools and the operations
- * they map to»), as the server lists tools to a credential: what the CLI composes the host text
+ * The scopes that let a credential call each tool, any one of them enough (05-surfaces «Tools and
+ * the operations they map to»), and list it unless `TOOL_LISTED_WITH` asks for one more, as the
+ * server lists tools to a credential: what the CLI composes the host text
  * by, for a connection's scopes, without the server (06-cli §3.4: "It comes in different versions
  * by the credential's scope"). The server's own table is checked against it.
  */
 export const TOOL_SCOPES: Readonly<Record<ToolName, readonly Scope[]>> = {
   slot_list: ["saveslot.read"],
   slot_describe: ["saveslot.read"],
-  slot_definition: ["saveslot.schema"],
+  slot_definition: ["saveslot.read"],
   record_lookup: ["saveslot.read"],
   record_read: ["saveslot.read"],
   record_sql: ["saveslot.read"],
@@ -100,6 +101,20 @@ export const TOOL_SCOPES: Readonly<Record<ToolName, readonly Scope[]>> = {
 export const LINKED_TOOLS: ReadonlySet<ToolName> = new Set(["channel_list", "channel_tables"]);
 
 /**
+ * Tools listed only to a credential that also has a scope it does not need to call them (05-surfaces
+ * §1): `slot_definition`'s document is for changing a slot, so it is listed where `slot_change` is;
+ * a credential without that scope may still call it by name.
+ */
+export const TOOL_LISTED_WITH: Readonly<Partial<Record<ToolName, Scope>>> = {
+  slot_definition: "saveslot.schema",
+};
+
+const listedWith = (t: ToolName, scopes: readonly Scope[]): boolean => {
+  const also = TOOL_LISTED_WITH[t];
+  return also === undefined || scopes.includes(also);
+};
+
+/**
  * The tools this version does not offer, though they are written (05-surfaces «Tools and the
  * operations they map to»): listed to no credential, named in no text, their command not
  * registered. `record_lookup` waits for a stronger matching of the user's words.
@@ -119,6 +134,7 @@ export function toolsOfScopes(
       (t) =>
         !NOT_IN_THIS_VERSION.has(t) &&
         TOOL_SCOPES[t].some((x) => scopes.includes(x)) &&
+        listedWith(t, scopes) &&
         (o.linked === true || !LINKED_TOOLS.has(t)),
     ),
   );

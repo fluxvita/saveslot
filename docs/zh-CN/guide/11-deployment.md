@@ -214,7 +214,7 @@ $ saveslot connect http --name "手环 · 连接器" --slots health
 
 | 权限 | 允许 | 默认 |
 |---|---|---|
-| `saveslot.read` | 全部读操作，含删除预览 | 每个连接实例都必须有 |
+| `saveslot.read` | 全部读操作，含删除预览（MCP 上 `slot_definition` 虽是读，要同时有 `saveslot.schema` 才列出） | 每个连接实例都必须有 |
 | `saveslot.write` | 写入；处理与写入有关的事项 | 给 |
 | `saveslot.schema` | 提交 schema 草稿；处理 schema 变更事项 | 命令行签发时给；OAuth 授权页上应用请求了、或应用没有请求任何 scope 时预先勾选，不想给的自己去掉 |
 | `saveslot.delete` | 执行删除；撤回删除 | 命令行签发时不给，要显式要求；OAuth 授权页上应用请求了、或应用没有请求任何 scope 时预先勾选 |

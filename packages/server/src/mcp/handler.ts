@@ -72,6 +72,7 @@ import { type RenderFor, renderError, renderResult } from "./render.ts";
 import { handedBackCut } from "./spec-shown.ts";
 import { SHOWN_CHARS } from "./text.ts";
 import {
+  callableBy,
   describe,
   mayCall,
   missingParam,
@@ -166,8 +167,9 @@ export function createMcpAdapter(o: { readonly version: () => string }): McpAdap
  * The server one request is served by: the tools of its credential, and no other. This is what
  * keeps a credential to its tools. `refusedTools` reads the same body before the SDK does, but only
  * to choose between a 403 and the protocol's error: should the two ever read a body differently, a
- * tool outside the credential's list is still no tool here, and is never run. So this registers
- * only the credential's tools, never all of them behind that check.
+ * tool the credential may not call is still no tool here, and is never run. So this serves only
+ * the tools the credential may call (its list, and a tool listed only with a scope its call does
+ * not need), never all of them behind that check.
  */
 async function serverFor(caller: Caller, version: string): Promise<Server> {
   const { principal, tenant } = caller;
@@ -205,8 +207,10 @@ async function serverFor(caller: Caller, version: string): Promise<Server> {
   server.setRequestHandler("tools/list", async () => ({
     tools: listed.map((t) => describe(t, names)),
   }));
+  // A tool listed only with a scope its call does not need is still served by name (05 §1).
+  const callable = callableBy(principal, whereOf(tenant));
   server.setRequestHandler("tools/call", async (request) => {
-    const tool = listed.find((t) => t.name === request.params.name);
+    const tool = callable.find((t) => t.name === request.params.name);
     if (tool === undefined) {
       // A tool that exists but is not this credential's is answered with 403 before the SDK;
       // here a name is no tool at all: the protocol's error, not the contract's (05 §3).
