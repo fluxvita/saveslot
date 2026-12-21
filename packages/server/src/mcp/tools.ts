@@ -1252,3 +1252,10 @@ export const WITHHELD_WHY: ReadonlySet<string> = new Set(
     }),
   ),
 );
+
+/** The first parameter the tool requires that `args` does not give (05 §2: what the schema says). */
+export function missingParam(tool: Tool, args: Args): string | undefined {
+  return Object.entries(tool.params).find(
+    ([k, p]) => p.required === true && args[k] === undefined,
+  )?.[0];
+}

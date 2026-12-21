@@ -4896,7 +4896,14 @@ function errorLines(error: R, now: Date, takes: Takes): Line[] {
   lines.push(...paramGuide(error));
   const why = c === "invalid_argument" ? said(REASON_NEXT, error["reason"]) : undefined;
   if (why !== undefined) lines.push(why);
-  const next = c === "read_first" ? readFirstNext(error, takes) : (ownNext(error) ?? said(NEXT, c));
+  // One next step: a reason's own line is it, and the code's general one would contradict it
+  // ("ask the user which one", then "send the request again").
+  const next =
+    why !== undefined
+      ? undefined
+      : c === "read_first"
+        ? readFirstNext(error, takes)
+        : (ownNext(error) ?? said(NEXT, c));
   if (next !== undefined) lines.push(next);
   // The refusal is measured as the text sent, the new preview in it included (05 §3 «Result budget»):
   // over the budget, as a preview over it is refused, the new preview's totals only, and no
@@ -5140,6 +5147,26 @@ function ownNext(error: R): Part[] | undefined {
   }
   if (c === "not_found" && reason === "slot") {
     return t`No slot of that name in this connection's range; slot_list lists the slots.`;
+  }
+  // Not found, by what was not (05 §7 `not_found`): where to find it again. A row or an entity
+  // keeps the general next step, record_read.
+  if (c === "not_found") {
+    switch (reason) {
+      case "item":
+        return t`It may have been resolved or deleted, or be out of this connection's range; pending_list lists the open items.`;
+      case "source":
+        return t`It may have been deleted, or be out of this connection's range; find it again with source_find.`;
+      case "draft":
+        return t`The draft may have been confirmed or replaced: get the slot's current document with slot_definition.`;
+      case "read":
+        return t`No read of yours has that ID: give as_of as #n, a moment, or a read ID one of your reads returned.`;
+      case "channel":
+        return t`No such channel on this connection; channel_list lists them.`;
+      case "artifact":
+        return t`It may have been deleted, or be out of this connection's range; artifact_list lists the Artifacts.`;
+      case "revision":
+        return t`That revision is not kept; artifact_get gives the revisions there are.`;
+    }
   }
   if (c === "handle_expired" && reason === "deletion_changed") {
     return t`A deletion was confirmed or cancelled since the first page: read again from the first page, without cursor.`;
