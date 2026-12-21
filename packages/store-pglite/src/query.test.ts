@@ -1316,6 +1316,38 @@ describe("refusals", () => {
       },
     ],
     [
+      // A where with a moment on a date field is itself refused: the example is the moment's day.
+      "a moment as valid_at on an event table whose time field is a date",
+      { table: "spend", valid_at: "2026-11-01T09:00:00+08:00" },
+      {
+        code: "invalid_argument",
+        reason: "event_table_valid_at",
+        param: "valid_at",
+        example: { valid_during: ["2026-11-01", "2026-11-02"] },
+      },
+    ],
+    [
+      // The day is the slot's (Asia/Shanghai), not the moment's own offset.
+      "a moment as valid_at on a date event table, another day in the slot's zone",
+      { table: "spend", valid_at: "2026-11-01T20:00:00-05:00" },
+      {
+        code: "invalid_argument",
+        reason: "event_table_valid_at",
+        param: "valid_at",
+        example: { valid_during: ["2026-11-02", "2026-11-03"] },
+      },
+    ],
+    [
+      "a moment as valid_at on an event table whose time field is a moment",
+      { table: "visits", valid_at: "2026-11-01T09:00:00+08:00" },
+      {
+        code: "invalid_argument",
+        reason: "event_table_valid_at",
+        param: "valid_at",
+        example: { where: [{ field: "at", op: "=", value: "2026-11-01T09:00:00+08:00" }] },
+      },
+    ],
+    [
       "time on a timeless table",
       { table: "settings", valid_during: ["2026-11-01", null] },
       { code: "invalid_argument", reason: "no_time_table", param: "valid_during" },
