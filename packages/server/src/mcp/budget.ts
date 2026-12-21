@@ -273,11 +273,8 @@ const tooLarge = (tool: ToolName, r: R, page: boolean) => {
   return new ContractError("too_large", "the result is larger than a result may be", {
     reason: "result_budget",
     narrow_by: narrow,
-    // With nothing to leave out: read whole through the CLI or HTTP (05 §3).
+    // An Artifact with nothing to leave out: read whole through the CLI or HTTP (05 §3).
     ...(narrow.length === 0 && kindOf(tool) === "artifact_get" ? { read_whole: "artifact" } : {}),
-    ...(narrow.length === 0 && kindOf(tool) === "catalog" && r["level"] === "schema"
-      ? { read_whole: "schema", slot: r["slot"] }
-      : {}),
   } as never);
 };
 
