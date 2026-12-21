@@ -42,6 +42,7 @@ import { newNodeId, randomCrockford } from "./ids.ts";
 import {
   type DeletionsReapplied,
   heldBeforehand,
+  ORDERS_TRIED,
   RestoreDeletionsError,
   reapplyDeletions,
   restoreRowsOf,
@@ -87,17 +88,20 @@ export class RestoreError extends Error {
   readonly beforeWriting: boolean;
   /**
    * For a refusal of step 4's trial run: how many orders past the registry's were tried, and
-   * whether the search stopped at its bound (`ORDERS_TRIED`) before trying every order it allows.
+   * whether the search stopped at its bound before trying every order it allows, and the bound
+   * (`ORDERS_TRIED`, for one group of steps). `tried` counts for the group of the deletion named.
    * The refusal given (`deletions`, `kind`) is the registry's order's.
    */
-  readonly search: { readonly tried: number; readonly bound: boolean } | undefined;
+  readonly search:
+    | { readonly tried: number; readonly bound: boolean; readonly limit: number }
+    | undefined;
   constructor(
     code: RestoreErrorCode,
     message: string,
     deletions: readonly string[] = [],
     kind?: string,
     beforeWriting = true,
-    search?: { readonly tried: number; readonly bound: boolean },
+    search?: { readonly tried: number; readonly bound: boolean; readonly limit: number },
   ) {
     super(message);
     this.name = "RestoreError";
@@ -224,7 +228,7 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
   const trial = await trialDeletions(o);
   if (!trial.accepted) {
     const refused = trial.refused;
-    const search = { tried: trial.tried, bound: trial.bound };
+    const search = { tried: trial.tried, bound: trial.bound, limit: ORDERS_TRIED };
     throw refused.kind === "registry_log_impossible"
       ? new RestoreError(
           "registry_log_impossible",
@@ -245,7 +249,7 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
           )
         : new RestoreError(
             "deletion_again_not_implemented",
-            `confirming, withdrawing or carrying out a deletion again on the restored log is not implemented for this shape (${refused.kind}), in the registry's order or in any of the ${search.tried} other orders tried${search.bound ? " (the most this version tries)" : ""}`,
+            `confirming, withdrawing or carrying out a deletion again on the restored log is not implemented for this shape (${refused.kind}), in the registry's order or in any of the ${search.tried} other orders tried${search.bound ? `, the most this version tries for a group of steps (${search.limit})` : ""}`,
             [refused.deletion],
             refused.kind,
             true,
