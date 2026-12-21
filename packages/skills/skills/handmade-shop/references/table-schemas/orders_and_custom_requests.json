@@ -2,6 +2,7 @@
   "name": "orders_and_custom_requests",
   "kind": "base",
   "description": "One row per order line or custom request, with verbatim custom specs, ship-by deadline, deposit payments, shipping and channel fees.\n每笔订单或定制需求一行，保留买家原话、承诺发货日、定金收款、运费与平台费用。",
+  "label": { "zh-CN": "订单与定制", "en": "Orders and custom requests" },
   "time": {
     "type": "event",
     "field": "order_date"
@@ -12,75 +13,132 @@
       "name": "order_date",
       "type": "date",
       "required": true,
-      "description": "Order date · 下单日期"
+      "description": "Order date · 下单日期",
+      "label": { "zh-CN": "下单日期", "en": "Order date" }
     },
-    { "name": "order_ref", "type": "text", "description": "Order ref · 订单号" },
-    { "name": "buyer", "type": "text", "description": "Buyer · 买家" },
-    { "name": "contact", "type": "text", "description": "Contact · 联系方式" },
-    { "name": "item", "type": "text", "required": true, "description": "Item · 商品名称" },
+    {
+      "name": "order_ref",
+      "type": "text",
+      "description": "Order ref · 订单号",
+      "label": { "zh-CN": "订单号", "en": "Order ref" }
+    },
+    {
+      "name": "buyer",
+      "type": "text",
+      "description": "Buyer · 买家",
+      "label": { "zh-CN": "买家", "en": "Buyer" }
+    },
+    {
+      "name": "contact",
+      "type": "text",
+      "description": "Contact · 联系方式",
+      "label": { "zh-CN": "联系方式", "en": "Contact" }
+    },
+    {
+      "name": "item",
+      "type": "text",
+      "required": true,
+      "description": "Item · 商品名称",
+      "label": { "zh-CN": "商品名称", "en": "Item" }
+    },
     {
       "name": "product",
       "type": "ref",
       "ref": { "table": "products", "target": "row" },
-      "description": "Product · 关联商品"
+      "description": "Product · 关联商品",
+      "label": { "zh-CN": "商品", "en": "Product" }
     },
-    { "name": "qty", "type": "integer", "min": 0, "description": "Qty · 数量" },
-    { "name": "custom_request", "type": "text", "description": "Custom request · 定制需求" },
+    {
+      "name": "qty",
+      "type": "integer",
+      "min": 0,
+      "description": "Qty · 数量",
+      "label": { "zh-CN": "数量", "en": "Qty" }
+    },
+    {
+      "name": "custom_request",
+      "type": "text",
+      "description": "Custom request · 定制需求",
+      "label": { "zh-CN": "定制需求", "en": "Custom request" }
+    },
     {
       "name": "progress",
       "type": "enum",
       "values": ["new", "making", "ready", "shipped", "delivered", "cancelled"],
-      "description": "Progress · 进度"
+      "description": "Progress · 进度",
+      "label": { "zh-CN": "进度", "en": "Progress" }
     },
-    { "name": "ship_by", "type": "date", "description": "Ship by · 承诺发货" },
+    {
+      "name": "ship_by",
+      "type": "date",
+      "description": "Ship by · 承诺发货",
+      "label": { "zh-CN": "承诺发货", "en": "Ship by" }
+    },
     {
       "name": "payment",
       "type": "enum",
       "values": ["unpaid", "deposit", "paid", "refunded"],
-      "description": "Payment · 收款"
+      "description": "Payment · 收款",
+      "label": { "zh-CN": "收款", "en": "Payment" }
     },
     {
       "name": "amount",
       "type": "decimal",
       "scale": 4,
       "min": 0,
-      "description": "Amount (line subtotal) · 商品金额"
+      "description": "Amount (line subtotal) · 商品金额",
+      "label": { "zh-CN": "金额", "en": "Amount" }
     },
     {
       "name": "amount_paid",
       "type": "decimal",
       "scale": 4,
       "min": 0,
-      "description": "Amount paid · 已收金额"
+      "description": "Amount paid · 已收金额",
+      "label": { "zh-CN": "已收金额", "en": "Amount paid" }
     },
     {
       "name": "shipping_charged",
       "type": "decimal",
       "scale": 4,
       "min": 0,
-      "description": "Buyer shipping · 买家付运费"
+      "description": "Buyer shipping · 买家付运费",
+      "label": { "zh-CN": "买家付运费", "en": "Buyer shipping" }
     },
     {
       "name": "shipping_cost",
       "type": "decimal",
       "scale": 4,
       "min": 0,
-      "description": "Shipping cost · 实付运费"
+      "description": "Shipping cost · 实付运费",
+      "label": { "zh-CN": "实付运费", "en": "Shipping cost" }
     },
     {
       "name": "fees",
       "type": "decimal",
       "scale": 4,
       "min": 0,
-      "description": "Platform fees · 平台费用"
+      "description": "Platform fees · 平台费用",
+      "label": { "zh-CN": "平台费用", "en": "Platform fees" }
     },
-    { "name": "currency", "type": "text", "description": "Currency (ISO 4217) · 币种" },
+    {
+      "name": "currency",
+      "type": "text",
+      "description": "Currency (ISO 4217) · 币种",
+      "label": { "zh-CN": "币种", "en": "Currency" }
+    },
     {
       "name": "channel",
       "type": "enum",
       "values": ["etsy", "instagram", "craft_fair", "website", "in_person", "other"],
-      "description": "Channel · 渠道"
+      "description": "Channel · 渠道",
+      "label": { "zh-CN": "渠道", "en": "Channel" }
     },
-    { "name": "notes", "type": "text", "description": "Notes · 备注" }
+    {
+      "name": "notes",
+      "type": "text",
+      "description": "Notes · 备注",
+      "label": { "zh-CN": "备注", "en": "Notes" }
+    }
   ]
 }

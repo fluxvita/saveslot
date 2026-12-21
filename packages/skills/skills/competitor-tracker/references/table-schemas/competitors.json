@@ -2,6 +2,7 @@
   "name": "competitors",
   "kind": "base",
   "description": "Competitors. One row per competing product (current battlecard). Correct in place only after primary verification; never delete acquired, pivoted or shut-down rivals.",
+  "label": { "zh-CN": "竞品档案", "en": "Competitors" },
   "time": {
     "type": "none"
   },
@@ -10,80 +11,95 @@
       "name": "competitor",
       "type": "text",
       "description": "Competitor name",
+      "label": { "zh-CN": "竞品名称", "en": "Competitor" },
       "required": true
     },
     {
       "name": "website",
       "type": "text",
-      "description": "Website or pricing page URL"
+      "description": "Website or pricing page URL",
+      "label": { "zh-CN": "官网", "en": "Website" }
     },
     {
       "name": "tier",
       "type": "enum",
       "description": "Threat tier",
+      "label": { "zh-CN": "威胁等级", "en": "Threat tier" },
       "values": ["primary", "secondary", "emerging", "niche"]
     },
     {
       "name": "status",
       "type": "enum",
       "description": "Lifecycle status",
+      "label": { "zh-CN": "状态", "en": "Status" },
       "values": ["active", "watching", "acquired", "pivoted", "shut_down"]
     },
     {
       "name": "category",
       "type": "text",
-      "description": "Product category or segment"
+      "description": "Product category or segment",
+      "label": { "zh-CN": "产品类别", "en": "Category" }
     },
     {
       "name": "for_whom",
       "type": "text",
-      "description": "Target buyer or ICP"
+      "description": "Target buyer or ICP",
+      "label": { "zh-CN": "目标用户", "en": "For whom" }
     },
     {
       "name": "core_value",
       "type": "text",
-      "description": "Core value proposition"
+      "description": "Core value proposition",
+      "label": { "zh-CN": "核心价值", "en": "Core value" }
     },
     {
       "name": "main_features",
       "type": "text",
-      "description": "Main features"
+      "description": "Main features",
+      "label": { "zh-CN": "主要功能", "en": "Main features" }
     },
     {
       "name": "pricing_model",
       "type": "enum",
       "description": "Headline pricing model",
+      "label": { "zh-CN": "收费模式", "en": "Pricing model" },
       "values": ["seat", "usage", "flat", "freemium", "custom", "open_source"]
     },
     {
       "name": "pricing",
       "type": "text",
-      "description": "Public list pricing, tier gates and fee traps"
+      "description": "Public list pricing, tier gates and fee traps",
+      "label": { "zh-CN": "定价模式", "en": "Pricing" }
     },
     {
       "name": "strengths",
       "type": "text",
-      "description": "Legitimate strengths (where they win)"
+      "description": "Legitimate strengths (where they win)",
+      "label": { "zh-CN": "主要优势", "en": "Strengths" }
     },
     {
       "name": "weaknesses",
       "type": "text",
-      "description": "Structural weaknesses (where we win)"
+      "description": "Structural weaknesses (where we win)",
+      "label": { "zh-CN": "主要弱点", "en": "Weaknesses" }
     },
     {
       "name": "landmine_questions",
       "type": "text",
-      "description": "2-3 trap-setting discovery questions for buyer calls"
+      "description": "2-3 trap-setting discovery questions for buyer calls",
+      "label": { "zh-CN": "埋雷问题", "en": "Landmine questions" }
     },
     {
       "name": "win_loss_notes",
       "type": "text",
-      "description": "Real buyer objections, private discounting and why we win or lose"
+      "description": "Real buyer objections, private discounting and why we win or lose",
+      "label": { "zh-CN": "赢单与丢单记录", "en": "Win/loss notes" }
     },
     {
       "name": "last_verified",
       "type": "date",
-      "description": "Date last verified against a primary source"
+      "description": "Date last verified against a primary source",
+      "label": { "zh-CN": "最近核实", "en": "Last verified" }
     }
   ]
 }

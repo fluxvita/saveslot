@@ -2,6 +2,7 @@
   "name": "job_applications",
   "kind": "base",
   "description": "Job applications. One row per role you are pursuing (keep separate rows for multiple roles at the same company). Correct this row as status, activity, deadlines or offer terms change; interview rounds live in interviews.\n求职投递：每个目标岗位一行（同公司多岗位分列），阶段、动态、死线或 Offer 变化时原地更新；面试轮次放 interviews。",
+  "label": { "zh-CN": "求职机会", "en": "Job applications" },
   "time": {
     "type": "none"
   },
@@ -11,12 +12,14 @@
       "name": "company",
       "type": "text",
       "required": true,
-      "description": "Company · 公司"
+      "description": "Company · 公司",
+      "label": { "zh-CN": "公司", "en": "Company" }
     },
     {
       "name": "role",
       "type": "text",
-      "description": "Role · 岗位"
+      "description": "Role · 岗位",
+      "label": { "zh-CN": "岗位", "en": "Role" }
     },
     {
       "name": "status",
@@ -33,64 +36,76 @@
         "ghosted",
         "closed"
       ],
-      "description": "Status · 状态"
+      "description": "Status · 状态",
+      "label": { "zh-CN": "阶段", "en": "Status" }
     },
     {
       "name": "priority",
       "type": "enum",
       "values": ["high", "medium", "low"],
-      "description": "Priority · 优先级"
+      "description": "Priority · 优先级",
+      "label": { "zh-CN": "优先级", "en": "Priority" }
     },
     {
       "name": "date_applied",
       "type": "date",
-      "description": "Date applied · 投递日期"
+      "description": "Date applied · 投递日期",
+      "label": { "zh-CN": "投递日期", "en": "Date applied" }
     },
     {
       "name": "last_activity_date",
       "type": "date",
-      "description": "Last activity · 最近动态日期"
+      "description": "Last activity · 最近动态日期",
+      "label": { "zh-CN": "最近动态日期", "en": "Last activity" }
     },
     {
       "name": "deadline",
       "type": "date",
-      "description": "Hard deadline · 硬性截止日"
+      "description": "Hard deadline · 硬性截止日",
+      "label": { "zh-CN": "硬性截止日", "en": "Deadline" }
     },
     {
       "name": "next_step",
       "type": "text",
-      "description": "Next step · 下一步"
+      "description": "Next step · 下一步",
+      "label": { "zh-CN": "下一步", "en": "Next step" }
     },
     {
       "name": "next_action_date",
       "type": "date",
-      "description": "Next action date · 下一步日期"
+      "description": "Next action date · 下一步日期",
+      "label": { "zh-CN": "下一步日期", "en": "Next action date" }
     },
     {
       "name": "job_link",
       "type": "text",
-      "description": "Job link · 岗位链接"
+      "description": "Job link · 岗位链接",
+      "label": { "zh-CN": "岗位链接", "en": "Job link" }
     },
     {
       "name": "work_mode",
       "type": "enum",
       "values": ["remote", "hybrid", "onsite", "flexible"],
-      "description": "Work mode · 办公方式"
+      "description": "Work mode · 办公方式",
+      "label": { "zh-CN": "办公方式", "en": "Work mode" }
     },
     {
       "name": "location",
       "type": "text",
-      "description": "Location · 工作地点"
+      "description": "Location · 工作地点",
+      "label": { "zh-CN": "地点与办公方式", "en": "Location & work type" }
     },
     {
       "name": "salary_range",
       "type": "text",
-      "description": "Salary range · 招聘薪资区间"
+      "description": "Salary range · 招聘薪资区间",
+      "label": { "zh-CN": "薪资范围", "en": "Salary range" }
     },
     {
       "name": "comp_stated",
       "type": "text",
-      "description": "Comp stated · 已报期望薪资"
+      "description": "Comp stated · 已报期望薪资",
+      "label": { "zh-CN": "已报期望薪资", "en": "Comp stated" }
     },
     {
       "name": "found_via",
@@ -105,54 +120,64 @@
         "agency",
         "other"
       ],
-      "description": "Found via · 投递渠道"
+      "description": "Found via · 投递渠道",
+      "label": { "zh-CN": "渠道", "en": "Found via" }
     },
     {
       "name": "referrer",
       "type": "text",
-      "description": "Referrer · 内推人"
+      "description": "Referrer · 内推人",
+      "label": { "zh-CN": "内推人", "en": "Referrer" }
     },
     {
       "name": "resume_used",
       "type": "text",
-      "description": "Resume version (e.g. pm-v2-ai) · 简历版本"
+      "description": "Resume version (e.g. pm-v2-ai) · 简历版本",
+      "label": { "zh-CN": "使用的简历", "en": "Resume used" }
     },
     {
       "name": "contact",
       "type": "text",
-      "description": "Recruiter or contact · 招聘对接人"
+      "description": "Recruiter or contact · 招聘对接人",
+      "label": { "zh-CN": "招聘联系人", "en": "Recruiter or contact" }
     },
     {
       "name": "offer_base",
       "type": "decimal",
       "scale": 4,
       "min": 0,
-      "description": "Offer base (annual cash) · Offer 底薪"
+      "description": "Offer base (annual cash) · Offer 底薪",
+      "label": { "zh-CN": "Offer 底薪", "en": "Offer base" }
     },
     {
       "name": "currency",
       "type": "text",
-      "description": "Currency (ISO 4217) · 币种"
+      "description": "Currency (ISO 4217) · 币种",
+      "label": { "zh-CN": "币种", "en": "Currency" }
     },
     {
       "name": "offer_details",
       "type": "text",
-      "description": "Offer details (equity, bonus) · 期权与奖金条款"
+      "description": "Offer details (equity, bonus) · 期权与奖金条款",
+      "label": { "zh-CN": "期权与奖金条款", "en": "Offer details" }
     },
     {
       "name": "jd_snapshot",
       "type": "text",
-      "description": "JD snapshot · 职位描述存档"
+      "description": "JD snapshot · 职位描述存档",
+      "label": { "zh-CN": "职位描述存档", "en": "JD snapshot" }
     },
     {
       "name": "notes",
       "type": "text",
-      "description": "Notes & red flags · 备注与判断"
+      "description": "Notes & red flags · 备注与判断",
+      "label": { "zh-CN": "备注与职位描述", "en": "Notes & job description" }
     },
     {
       "name": "source",
       "type": "text",
-      "description": "Source · 来源依据"
+      "description": "Source · 来源依据",
+      "label": { "zh-CN": "依据", "en": "Source" }
     }
   ]
 }

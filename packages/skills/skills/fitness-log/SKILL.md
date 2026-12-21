@@ -53,7 +53,8 @@ the table, nothing is copied, and nobody writes to them.
   person says they connected one. For each suitable source, use its channel identifier to look up
   the tables it provides. Get each table's link or target from that lookup.
 - Add all suitable tables as linked tables in one draft when creating or updating the Slot.
-  Give each table a name and description, and leave the fields and time settings to the source.
+  Give each table a name, description and display name (`label`, below), and leave the fields
+  and time settings to the source: a linked table's fields take no display name.
   Use the link returned for the table when available. If the lookup returns only a target, copy
   that target exactly and use `channels` as the provider.
 - A linked table holds nothing of theirs and dropping it loses nothing, so, like making the Slot,
@@ -80,6 +81,18 @@ The table references include the starting `references/table-schemas/memory.json`
 `references/table-schemas/agent-designed.json` for a meal table shaped around one person's goals, and
 `references/table-schemas/rule-derived.json` for a daily summary. Make the tables from them,
 adapting the meal and summary fields to the person's goals.
+
+Each table and field in the references has a display name, `label`, in Chinese and English: the
+name people see in the web viewer and in Artifacts, while agents and requests use `name`. Keep them,
+adding the person's language when it is neither, and give a table or field you add one in their
+language (and in English if they also use it). A display name resolves nothing and helps no
+matching: when the person calls a table by a word of their own, put that word in its `aliases` too.
+Up to 4 languages, each at most 40 characters on one line without spaces around it; no two tables,
+and no two fields of one table, may show the same name in one language. Every agent of this person
+reads display names, so write no private words in them. When you change a table, send its `label`
+back as `slot_definition` gave it: one left out is removed. A refusal `label_invalid` names the
+entry and the rule it breaks: fix that entry and send the document again. The rest is in the
+built-in guide (`skill_read slot-document`).
 
 ## Meals and nutrients
 

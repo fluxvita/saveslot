@@ -2,22 +2,71 @@
   "name": "monthly_profit",
   "kind": "derived",
   "description": "Monthly realized revenue, refunds, COGS, platform fees, shipping cost, net profit, ROI, and missing-cost count by sold month and currency.",
+  "label": { "zh-CN": "每月利润", "en": "Monthly profit" },
   "rule": {
     "sql": "SELECT date_trunc('month', sold_on::timestamp)::date AS month, currency, count(*) AS items_sold, sum(sold_for + coalesce(shipping_charged, 0)) AS gross_revenue, sum(coalesce(refunded, 0)) AS total_refunded, sum(coalesce(purchase_price, 0)) AS total_cogs, sum(coalesce(fees, 0)) AS total_fees, sum(coalesce(shipping_cost, 0)) AS total_shipping_cost, sum(sold_for + coalesce(shipping_charged, 0) - coalesce(refunded, 0) - coalesce(purchase_price, 0) - coalesce(fees, 0) - coalesce(shipping_cost, 0)) AS net_profit, sum(sold_for + coalesce(shipping_charged, 0) - coalesce(refunded, 0) - coalesce(purchase_price, 0) - coalesce(fees, 0) - coalesce(shipping_cost, 0)) / nullif(sum(coalesce(purchase_price, 0)), 0) AS roi, count(*) FILTER (WHERE purchase_price IS NULL OR fees IS NULL) AS missing_cost_items, avg(sold_on - coalesce(listed_on, bought_on)) AS avg_days_to_sell FROM items WHERE status = 'sold' AND sold_on IS NOT NULL AND sold_for IS NOT NULL GROUP BY 1, 2",
     "time_dependency": "bucketed"
   },
   "fields": [
-    { "name": "month", "description": "Sold month (first day)" },
-    { "name": "currency", "description": "Currency" },
-    { "name": "items_sold", "description": "Items sold" },
-    { "name": "gross_revenue", "description": "Gross revenue (item + buyer shipping)" },
-    { "name": "total_refunded", "description": "Partial refunds issued" },
-    { "name": "total_cogs", "description": "Cost of goods sold" },
-    { "name": "total_fees", "description": "Platform fees" },
-    { "name": "total_shipping_cost", "description": "Actual shipping costs" },
-    { "name": "net_profit", "description": "Realized net profit" },
-    { "name": "roi", "description": "Net profit divided by COGS" },
-    { "name": "missing_cost_items", "description": "Sold items missing cost or fee" },
-    { "name": "avg_days_to_sell", "description": "Average days to sell" }
+    {
+      "name": "month",
+      "description": "Sold month (first day)",
+      "label": { "zh-CN": "售出月份", "en": "Month" }
+    },
+    {
+      "name": "currency",
+      "description": "Currency",
+      "label": { "zh-CN": "币种", "en": "Currency" }
+    },
+    {
+      "name": "items_sold",
+      "description": "Items sold",
+      "label": { "zh-CN": "售出件数", "en": "Items sold" }
+    },
+    {
+      "name": "gross_revenue",
+      "description": "Gross revenue (item + buyer shipping)",
+      "label": { "zh-CN": "销售总额", "en": "Gross revenue" }
+    },
+    {
+      "name": "total_refunded",
+      "description": "Partial refunds issued",
+      "label": { "zh-CN": "退款总额", "en": "Refunded" }
+    },
+    {
+      "name": "total_cogs",
+      "description": "Cost of goods sold",
+      "label": { "zh-CN": "进货成本", "en": "Cost of goods" }
+    },
+    {
+      "name": "total_fees",
+      "description": "Platform fees",
+      "label": { "zh-CN": "平台费用", "en": "Platform fees" }
+    },
+    {
+      "name": "total_shipping_cost",
+      "description": "Actual shipping costs",
+      "label": { "zh-CN": "实付运费", "en": "Shipping cost" }
+    },
+    {
+      "name": "net_profit",
+      "description": "Realized net profit",
+      "label": { "zh-CN": "净利润", "en": "Net profit" }
+    },
+    {
+      "name": "roi",
+      "description": "Net profit divided by COGS",
+      "label": { "zh-CN": "投资回报率", "en": "ROI" }
+    },
+    {
+      "name": "missing_cost_items",
+      "description": "Sold items missing cost or fee",
+      "label": { "zh-CN": "缺成本或费用", "en": "Missing cost or fee" }
+    },
+    {
+      "name": "avg_days_to_sell",
+      "description": "Average days to sell",
+      "label": { "zh-CN": "平均售出天数", "en": "Average days to sell" }
+    }
   ]
 }

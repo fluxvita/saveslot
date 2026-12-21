@@ -2,6 +2,7 @@
   "name": "deals",
   "kind": "base",
   "description": "Deals. Each piece of potential business, one row each. Correct this row when stage, billing, value or ball ownership changes; dated events live in interactions.\n商机：每笔潜在合作一行，阶段、报价或球权变化时原地更新；具体沟通留痕放 interactions。",
+  "label": { "zh-CN": "商机", "en": "Deals" },
   "time": {
     "type": "none"
   },
@@ -11,12 +12,14 @@
       "name": "name",
       "type": "text",
       "required": true,
-      "description": "Deal · 商机名称"
+      "description": "Deal · 商机名称",
+      "label": { "zh-CN": "商机", "en": "Deal" }
     },
     {
       "name": "contact",
       "type": "ref",
       "description": "Contact · 联系人",
+      "label": { "zh-CN": "联系人", "en": "Contact" },
       "ref": {
         "table": "contacts",
         "target": "row"
@@ -26,57 +29,67 @@
       "name": "stage",
       "type": "enum",
       "values": ["lead", "qualified", "proposal", "negotiation", "won", "lost", "paused"],
-      "description": "Stage · 阶段"
+      "description": "Stage · 阶段",
+      "label": { "zh-CN": "阶段", "en": "Stage" }
     },
     {
       "name": "billing_type",
       "type": "enum",
       "values": ["one_time", "monthly_retainer", "hourly", "other"],
-      "description": "Billing type · 计费方式"
+      "description": "Billing type · 计费方式",
+      "label": { "zh-CN": "计费方式", "en": "Billing type" }
     },
     {
       "name": "value",
       "type": "decimal",
       "scale": 4,
       "min": 0,
-      "description": "Value · 预计金额"
+      "description": "Value · 预计金额",
+      "label": { "zh-CN": "预计金额", "en": "Value" }
     },
     {
       "name": "currency",
       "type": "text",
-      "description": "Currency (ISO 4217) · 币种"
+      "description": "Currency (ISO 4217) · 币种",
+      "label": { "zh-CN": "币种", "en": "Currency" }
     },
     {
       "name": "waiting_on",
       "type": "enum",
       "values": ["me", "them", "none"],
-      "description": "Waiting on · 当前卡在谁"
+      "description": "Waiting on · 当前卡在谁",
+      "label": { "zh-CN": "当前卡在谁", "en": "Waiting on" }
     },
     {
       "name": "expected_close",
       "type": "date",
-      "description": "Expected close · 预计成交"
+      "description": "Expected close · 预计成交",
+      "label": { "zh-CN": "预计成交", "en": "Expected close" }
     },
     {
       "name": "next_action",
       "type": "text",
-      "description": "Next action · 下一步动作"
+      "description": "Next action · 下一步动作",
+      "label": { "zh-CN": "下一步", "en": "Next action" }
     },
     {
       "name": "next_action_date",
       "type": "date",
-      "description": "Next action date · 下一步日期"
+      "description": "Next action date · 下一步日期",
+      "label": { "zh-CN": "下一步日期", "en": "Next action date" }
     },
     {
       "name": "lost_reason",
       "type": "enum",
       "values": ["budget", "timing", "scope", "competitor", "ghosted", "no_need", "other"],
-      "description": "Lost or pause reason · 丢单或暂停原因"
+      "description": "Lost or pause reason · 丢单或暂停原因",
+      "label": { "zh-CN": "丢单或暂停原因", "en": "Lost or paused reason" }
     },
     {
       "name": "basis",
       "type": "text",
-      "description": "Basis & terms · 报价依据与条款"
+      "description": "Basis & terms · 报价依据与条款",
+      "label": { "zh-CN": "依据", "en": "Basis" }
     }
   ]
 }

@@ -2,19 +2,56 @@
   "name": "production_queue",
   "kind": "derived",
   "description": "Live studio queue counts, overdue and due-within-7-day deadlines, custom orders in progress, open order value, and unpaid balance due by progress stage and currency. Computed at read time.",
+  "label": { "zh-CN": "制作队列", "en": "Production queue" },
   "rule": {
     "sql": "SELECT progress, currency, count(*) AS order_lines, sum(coalesce(qty, 1)) AS total_units, count(*) FILTER (WHERE progress IN ('new', 'making', 'ready') AND ship_by IS NOT NULL AND ship_by < saveslot_today()) AS overdue_count, count(*) FILTER (WHERE progress IN ('new', 'making', 'ready') AND ship_by IS NOT NULL AND ship_by >= saveslot_today() AND ship_by <= saveslot_today() + 7) AS due_7d_count, count(*) FILTER (WHERE progress IN ('new', 'making', 'ready') AND custom_request IS NOT NULL) AS custom_open_count, sum(coalesce(amount, 0)) AS order_value, sum(CASE WHEN progress = 'cancelled' OR payment IN ('paid', 'refunded') THEN 0 ELSE greatest(coalesce(amount, 0) + coalesce(shipping_charged, 0) - coalesce(amount_paid, 0), 0) END) AS balance_due FROM orders_and_custom_requests GROUP BY 1, 2",
     "time_dependency": "now"
   },
   "fields": [
-    { "name": "progress", "description": "Making progress" },
-    { "name": "currency", "description": "Currency" },
-    { "name": "order_lines", "description": "Order lines" },
-    { "name": "total_units", "description": "Total pieces" },
-    { "name": "overdue_count", "description": "Past ship-by date" },
-    { "name": "due_7d_count", "description": "Due within 7 days" },
-    { "name": "custom_open_count", "description": "Open custom orders" },
-    { "name": "order_value", "description": "Item subtotal" },
-    { "name": "balance_due", "description": "Unpaid balance due" }
+    {
+      "name": "progress",
+      "description": "Making progress",
+      "label": { "zh-CN": "制作进度", "en": "Progress" }
+    },
+    {
+      "name": "currency",
+      "description": "Currency",
+      "label": { "zh-CN": "币种", "en": "Currency" }
+    },
+    {
+      "name": "order_lines",
+      "description": "Order lines",
+      "label": { "zh-CN": "订单行数", "en": "Order lines" }
+    },
+    {
+      "name": "total_units",
+      "description": "Total pieces",
+      "label": { "zh-CN": "总件数", "en": "Total pieces" }
+    },
+    {
+      "name": "overdue_count",
+      "description": "Past ship-by date",
+      "label": { "zh-CN": "超过发货日", "en": "Past ship-by date" }
+    },
+    {
+      "name": "due_7d_count",
+      "description": "Due within 7 days",
+      "label": { "zh-CN": "7 天内到期", "en": "Due within 7 days" }
+    },
+    {
+      "name": "custom_open_count",
+      "description": "Open custom orders",
+      "label": { "zh-CN": "未完成定制单", "en": "Open custom orders" }
+    },
+    {
+      "name": "order_value",
+      "description": "Item subtotal",
+      "label": { "zh-CN": "商品小计", "en": "Item subtotal" }
+    },
+    {
+      "name": "balance_due",
+      "description": "Unpaid balance due",
+      "label": { "zh-CN": "待收尾款", "en": "Balance due" }
+    }
   ]
 }

@@ -2,6 +2,7 @@
   "name": "publications",
   "kind": "base",
   "description": "One row per post on one platform, planned or published. Planned posts leave published and metrics blank.\n每条内容在单个平台的一次发布一行；计划帖不填发布时间与播放数据。",
+  "label": { "zh-CN": "发布", "en": "Publications" },
   "time": {
     "type": "none"
   },
@@ -10,7 +11,8 @@
       "name": "content",
       "type": "ref",
       "ref": { "table": "content", "target": "row" },
-      "description": "Content · 关联内容"
+      "description": "Content · 关联内容",
+      "label": { "zh-CN": "关联内容", "en": "Content" }
     },
     {
       "name": "platform",
@@ -27,14 +29,52 @@
         "podcast",
         "other"
       ],
-      "description": "Platform · 平台"
+      "description": "Platform · 平台",
+      "label": { "zh-CN": "平台", "en": "Platform" }
     },
-    { "name": "platform_copy", "type": "text", "description": "Platform copy · 平台文案" },
-    { "name": "planned", "type": "zoned_datetime", "description": "Planned · 计划发布" },
-    { "name": "published", "type": "zoned_datetime", "description": "Published · 实际发布" },
-    { "name": "post_link", "type": "text", "description": "Post link · 帖子链接" },
-    { "name": "views", "type": "integer", "min": 0, "description": "Views · 播放/阅读" },
-    { "name": "engagement", "type": "integer", "min": 0, "description": "Engagement · 互动" },
-    { "name": "stats_as_of", "type": "date", "description": "Stats as of · 数据截至" }
+    {
+      "name": "platform_copy",
+      "type": "text",
+      "description": "Platform copy · 平台文案",
+      "label": { "zh-CN": "平台文案", "en": "Platform copy" }
+    },
+    {
+      "name": "planned",
+      "type": "zoned_datetime",
+      "description": "Planned · 计划发布",
+      "label": { "zh-CN": "计划时间", "en": "Planned" }
+    },
+    {
+      "name": "published",
+      "type": "zoned_datetime",
+      "description": "Published · 实际发布",
+      "label": { "zh-CN": "实际发布时间", "en": "Published" }
+    },
+    {
+      "name": "post_link",
+      "type": "text",
+      "description": "Post link · 帖子链接",
+      "label": { "zh-CN": "发布链接", "en": "Post link" }
+    },
+    {
+      "name": "views",
+      "type": "integer",
+      "min": 0,
+      "description": "Views · 播放/阅读",
+      "label": { "zh-CN": "浏览", "en": "Views" }
+    },
+    {
+      "name": "engagement",
+      "type": "integer",
+      "min": 0,
+      "description": "Engagement · 互动",
+      "label": { "zh-CN": "互动", "en": "Engagement" }
+    },
+    {
+      "name": "stats_as_of",
+      "type": "date",
+      "description": "Stats as of · 数据截至",
+      "label": { "zh-CN": "数据更新", "en": "Stats as of" }
+    }
   ]
 }

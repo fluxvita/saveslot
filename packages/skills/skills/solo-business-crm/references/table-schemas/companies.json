@@ -2,6 +2,7 @@
   "name": "companies",
   "kind": "base",
   "description": "Companies (optional Phase 3). Create only when multiple contacts at the same organization share account details; link via an added optional account ref on contacts and deals.\n公司档案（可选第三阶段）：仅在同家企业有多位联系人需共享信息时启用，通过新增可选 account 外键挂载。",
+  "label": { "zh-CN": "公司", "en": "Companies" },
   "time": {
     "type": "none"
   },
@@ -10,27 +11,32 @@
       "name": "name",
       "type": "text",
       "required": true,
-      "description": "Company · 公司名称"
+      "description": "Company · 公司名称",
+      "label": { "zh-CN": "公司", "en": "Company" }
     },
     {
       "name": "website",
       "type": "text",
-      "description": "Website · 官网"
+      "description": "Website · 官网",
+      "label": { "zh-CN": "官网", "en": "Website" }
     },
     {
       "name": "industry",
       "type": "text",
-      "description": "Industry · 行业"
+      "description": "Industry · 行业",
+      "label": { "zh-CN": "行业", "en": "Industry" }
     },
     {
       "name": "size",
       "type": "text",
-      "description": "Size · 规模"
+      "description": "Size · 规模",
+      "label": { "zh-CN": "规模", "en": "Size" }
     },
     {
       "name": "notes",
       "type": "text",
-      "description": "Notes · 备注"
+      "description": "Notes · 备注",
+      "label": { "zh-CN": "备注", "en": "Notes" }
     }
   ]
 }

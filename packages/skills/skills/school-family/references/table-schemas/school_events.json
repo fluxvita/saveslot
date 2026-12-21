@@ -2,6 +2,7 @@
   "name": "school_events",
   "kind": "base",
   "description": "School Events. One row per schedule exception, early dismissal, pickup override, field trip, or activity on its local event date. A reschedule corrects this row.",
+  "label": { "zh-CN": "学校与课外活动", "en": "School events" },
   "time": {
     "type": "event",
     "field": "event_date"
@@ -11,23 +12,27 @@
       "name": "event_date",
       "type": "date",
       "description": "Event date",
+      "label": { "zh-CN": "活动日期", "en": "Event date" },
       "required": true
     },
     {
       "name": "plan",
       "type": "text",
       "description": "Plan",
+      "label": { "zh-CN": "安排", "en": "Plan" },
       "required": true
     },
     {
       "name": "child",
       "type": "text",
-      "description": "Child (name or All)"
+      "description": "Child (name or All)",
+      "label": { "zh-CN": "孩子", "en": "Child" }
     },
     {
       "name": "type",
       "type": "enum",
       "description": "Type",
+      "label": { "zh-CN": "类型", "en": "Type" },
       "values": [
         "early_dismissal",
         "late_arrival",
@@ -43,43 +48,51 @@
     {
       "name": "start_time",
       "type": "text",
-      "description": "Start time (HH:MM)"
+      "description": "Start time (HH:MM)",
+      "label": { "zh-CN": "开始时间", "en": "Start time" }
     },
     {
       "name": "end_time",
       "type": "text",
-      "description": "End time (HH:MM)"
+      "description": "End time (HH:MM)",
+      "label": { "zh-CN": "结束时间", "en": "End time" }
     },
     {
       "name": "place",
       "type": "text",
-      "description": "Place"
+      "description": "Place",
+      "label": { "zh-CN": "地点", "en": "Place" }
     },
     {
       "name": "pickup_person",
       "type": "text",
-      "description": "Pickup person"
+      "description": "Pickup person",
+      "label": { "zh-CN": "接送人", "en": "Pickup person" }
     },
     {
       "name": "what_to_bring",
       "type": "text",
-      "description": "What to bring"
+      "description": "What to bring",
+      "label": { "zh-CN": "准备物品", "en": "What to bring" }
     },
     {
       "name": "status",
       "type": "enum",
       "description": "Status",
+      "label": { "zh-CN": "状态", "en": "Status" },
       "values": ["planned", "changed", "cancelled", "done"]
     },
     {
       "name": "latest_change",
       "type": "text",
-      "description": "Latest change"
+      "description": "Latest change",
+      "label": { "zh-CN": "最近变化", "en": "Latest change" }
     },
     {
       "name": "source_notice",
       "type": "ref",
       "description": "Source notice",
+      "label": { "zh-CN": "来源通知", "en": "Source notice" },
       "ref": {
         "table": "school_messages",
         "target": "row"
@@ -89,6 +102,7 @@
       "name": "program",
       "type": "ref",
       "description": "Program",
+      "label": { "zh-CN": "课外项目", "en": "Program" },
       "ref": {
         "table": "activities_programs",
         "target": "row"

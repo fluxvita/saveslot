@@ -2,6 +2,7 @@
   "name": "interactions",
   "kind": "base",
   "description": "Interactions. Immutable event log of what already happened: one row per call, meeting, email, message or proposal. The latest is the row with the latest time.\n沟通记录：已发生的每次通话、会议、邮件、消息或报价一行，按时间排序。",
+  "label": { "zh-CN": "互动记录", "en": "Interactions" },
   "time": {
     "type": "event",
     "field": "time"
@@ -11,18 +12,21 @@
       "name": "time",
       "type": "zoned_datetime",
       "required": true,
-      "description": "Time (00:00 if day only) · 时间"
+      "description": "Time (00:00 if day only) · 时间",
+      "label": { "zh-CN": "时间", "en": "Time" }
     },
     {
       "name": "type",
       "type": "enum",
       "values": ["call", "meeting", "email", "message", "proposal", "other"],
-      "description": "Type · 沟通方式"
+      "description": "Type · 沟通方式",
+      "label": { "zh-CN": "方式", "en": "Type" }
     },
     {
       "name": "contact",
       "type": "ref",
       "description": "Contact · 联系人",
+      "label": { "zh-CN": "联系人", "en": "Contact" },
       "ref": {
         "table": "contacts",
         "target": "row"
@@ -32,6 +36,7 @@
       "name": "deal",
       "type": "ref",
       "description": "Deal · 关联商机",
+      "label": { "zh-CN": "商机", "en": "Deal" },
       "ref": {
         "table": "deals",
         "target": "row"
@@ -40,17 +45,20 @@
     {
       "name": "summary",
       "type": "text",
-      "description": "Summary · 摘要"
+      "description": "Summary · 摘要",
+      "label": { "zh-CN": "摘要", "en": "Summary" }
     },
     {
       "name": "commitments",
       "type": "text",
-      "description": "Commitments · 承诺事项"
+      "description": "Commitments · 承诺事项",
+      "label": { "zh-CN": "承诺事项", "en": "Commitments" }
     },
     {
       "name": "source",
       "type": "text",
-      "description": "Source · 来源"
+      "description": "Source · 来源",
+      "label": { "zh-CN": "来源", "en": "Source" }
     }
   ]
 }

@@ -2,35 +2,77 @@
   "name": "inspirations",
   "kind": "base",
   "description": "Event log of content inspirations spotted, with source link, angle, fit score and adoption status.\n值得留下的创作灵感，按发现日期记录来源、切入角度、契合度与采纳状态。",
+  "label": { "zh-CN": "灵感库", "en": "Inspirations" },
   "time": {
     "type": "event",
     "field": "found"
   },
   "fields": [
-    { "name": "found", "type": "date", "required": true, "description": "Found · 发现日期" },
+    {
+      "name": "found",
+      "type": "date",
+      "required": true,
+      "description": "Found · 发现日期",
+      "label": { "zh-CN": "发现时间", "en": "Found" }
+    },
     {
       "name": "inspiration",
       "type": "text",
       "required": true,
-      "description": "Inspiration · 灵感"
+      "description": "Inspiration · 灵感",
+      "label": { "zh-CN": "灵感", "en": "Inspiration" }
     },
-    { "name": "what_happened", "type": "text", "description": "What happened · 发生了什么" },
-    { "name": "source", "type": "text", "description": "Source · 来源" },
-    { "name": "source_link", "type": "text", "description": "Source link · 来源链接" },
-    { "name": "suggested_angle", "type": "text", "description": "Suggested angle · 建议角度" },
-    { "name": "topics", "type": "text", "description": "Topics · 主题" },
-    { "name": "fit", "type": "integer", "min": 1, "max": 5, "description": "Fit (1–5) · 契合度" },
+    {
+      "name": "what_happened",
+      "type": "text",
+      "description": "What happened · 发生了什么",
+      "label": { "zh-CN": "内容摘要", "en": "What happened" }
+    },
+    {
+      "name": "source",
+      "type": "text",
+      "description": "Source · 来源",
+      "label": { "zh-CN": "来源", "en": "Source" }
+    },
+    {
+      "name": "source_link",
+      "type": "text",
+      "description": "Source link · 来源链接",
+      "label": { "zh-CN": "来源链接", "en": "Source link" }
+    },
+    {
+      "name": "suggested_angle",
+      "type": "text",
+      "description": "Suggested angle · 建议角度",
+      "label": { "zh-CN": "创作建议", "en": "Suggested angle" }
+    },
+    {
+      "name": "topics",
+      "type": "text",
+      "description": "Topics · 主题",
+      "label": { "zh-CN": "主题标签", "en": "Topics" }
+    },
+    {
+      "name": "fit",
+      "type": "integer",
+      "min": 1,
+      "max": 5,
+      "description": "Fit (1–5) · 契合度",
+      "label": { "zh-CN": "推荐度", "en": "Fit" }
+    },
     {
       "name": "status",
       "type": "enum",
       "values": ["new", "shortlisted", "used", "dropped"],
-      "description": "Status · 状态"
+      "description": "Status · 状态",
+      "label": { "zh-CN": "状态", "en": "Status" }
     },
     {
       "name": "became",
       "type": "ref",
       "ref": { "table": "content", "target": "row" },
-      "description": "Became · 转为内容"
+      "description": "Became · 转为内容",
+      "label": { "zh-CN": "转成内容", "en": "Became" }
     }
   ]
 }

@@ -2,6 +2,7 @@
   "name": "influencers",
   "kind": "base",
   "description": "Influencers. Every creator account once, one row each. Reuse across campaigns; correct a row in place.",
+  "label": { "zh-CN": "达人库", "en": "Influencers" },
   "time": {
     "type": "none"
   },
@@ -10,12 +11,14 @@
       "name": "handle",
       "type": "text",
       "description": "Handle",
+      "label": { "zh-CN": "达人", "en": "Handle" },
       "required": true
     },
     {
       "name": "platform",
       "type": "enum",
       "description": "Platform",
+      "label": { "zh-CN": "平台", "en": "Platform" },
       "values": [
         "instagram",
         "tiktok",
@@ -32,28 +35,33 @@
     {
       "name": "profile_link",
       "type": "text",
-      "description": "Profile link"
+      "description": "Profile link",
+      "label": { "zh-CN": "主页链接", "en": "Profile link" }
     },
     {
       "name": "niche",
       "type": "text",
-      "description": "Niche"
+      "description": "Niche",
+      "label": { "zh-CN": "领域", "en": "Niche" }
     },
     {
       "name": "followers",
       "type": "integer",
       "description": "Followers",
+      "label": { "zh-CN": "粉丝量", "en": "Followers" },
       "min": 0
     },
     {
       "name": "contact",
       "type": "text",
-      "description": "Email, manager or channel"
+      "description": "Email, manager or channel",
+      "label": { "zh-CN": "联系方式", "en": "Email or channel" }
     },
     {
       "name": "notes",
       "type": "text",
-      "description": "Notes (sizing, brand fit, working style)"
+      "description": "Notes (sizing, brand fit, working style)",
+      "label": { "zh-CN": "备注", "en": "Notes" }
     }
   ]
 }

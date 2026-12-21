@@ -2,6 +2,7 @@
   "name": "hiring_funnel",
   "kind": "derived",
   "description": "Current candidate headcount snapshot by stage and source channel, plus sponsorship and offer-deadline counts. Reflects current stage only (not historical pass-through of later-rejected candidates).",
+  "label": { "zh-CN": "招聘漏斗", "en": "Hiring funnel" },
   "rule": {
     "sql": "SELECT stage, source_channel, count(*) AS candidate_count, count(*) FILTER (WHERE work_auth = 'needs_sponsorship') AS needs_sponsorship_count, count(*) FILTER (WHERE offer_deadline IS NOT NULL) AS offer_deadline_count FROM candidates GROUP BY 1, 2",
     "time_dependency": "none"
@@ -9,23 +10,28 @@
   "fields": [
     {
       "name": "stage",
-      "description": "Current stage"
+      "description": "Current stage",
+      "label": { "zh-CN": "当前阶段", "en": "Stage" }
     },
     {
       "name": "source_channel",
-      "description": "Source channel"
+      "description": "Source channel",
+      "label": { "zh-CN": "来源渠道", "en": "Source channel" }
     },
     {
       "name": "candidate_count",
-      "description": "Candidates currently in stage"
+      "description": "Candidates currently in stage",
+      "label": { "zh-CN": "候选人数", "en": "Candidates" }
     },
     {
       "name": "needs_sponsorship_count",
-      "description": "Candidates needing work sponsorship"
+      "description": "Candidates needing work sponsorship",
+      "label": { "zh-CN": "需工作签证担保", "en": "Needs sponsorship" }
     },
     {
       "name": "offer_deadline_count",
-      "description": "Candidates with a logged offer deadline"
+      "description": "Candidates with a logged offer deadline",
+      "label": { "zh-CN": "有 Offer 截止日", "en": "With offer deadline" }
     }
   ]
 }

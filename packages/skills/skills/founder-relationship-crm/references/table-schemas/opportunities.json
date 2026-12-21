@@ -2,6 +2,7 @@
   "name": "opportunities",
   "kind": "base",
   "description": "Opportunities. One row per fundraising check/SPV, strategic partnership, key hire or design partner. Stage, ball ownership and data room updates correct this row in place.",
+  "label": { "zh-CN": "合作机会", "en": "Opportunities" },
   "time": {
     "type": "none"
   },
@@ -11,18 +12,21 @@
       "name": "name",
       "type": "text",
       "description": "Opportunity",
+      "label": { "zh-CN": "机会", "en": "Opportunity" },
       "required": true
     },
     {
       "name": "type",
       "type": "enum",
       "description": "Type",
+      "label": { "zh-CN": "类型", "en": "Type" },
       "values": ["fundraising", "partnership", "hire", "customer", "other"]
     },
     {
       "name": "contact",
       "type": "ref",
       "description": "Lead contact",
+      "label": { "zh-CN": "联系人", "en": "Contact" },
       "ref": {
         "table": "contacts",
         "target": "row"
@@ -32,6 +36,7 @@
       "name": "stage",
       "type": "enum",
       "description": "Stage",
+      "label": { "zh-CN": "阶段", "en": "Stage" },
       "values": [
         "exploring",
         "in_talks",
@@ -46,30 +51,35 @@
       "name": "amount",
       "type": "decimal",
       "description": "Stated check or deal amount (never probability-weighted)",
+      "label": { "zh-CN": "金额", "en": "Amount" },
       "scale": 4,
       "min": 0
     },
     {
       "name": "currency",
       "type": "text",
-      "description": "Currency (ISO 4217 code, such as USD)"
+      "description": "Currency (ISO 4217 code, such as USD)",
+      "label": { "zh-CN": "币种", "en": "Currency" }
     },
     {
       "name": "waiting_on",
       "type": "enum",
       "description": "Waiting on",
+      "label": { "zh-CN": "等待谁", "en": "Waiting on" },
       "values": ["me", "them", "none"]
     },
     {
       "name": "data_room_status",
       "type": "enum",
       "description": "Data room status",
+      "label": { "zh-CN": "资料室状态", "en": "Data room status" },
       "values": ["not_sent", "sent", "viewed"]
     },
     {
       "name": "pass_reason",
       "type": "enum",
       "description": "Pass reason",
+      "label": { "zh-CN": "放弃原因", "en": "Pass reason" },
       "values": [
         "stage_fit",
         "check_size",
@@ -85,17 +95,20 @@
     {
       "name": "next_action",
       "type": "text",
-      "description": "Next action"
+      "description": "Next action",
+      "label": { "zh-CN": "下一步", "en": "Next action" }
     },
     {
       "name": "next_action_date",
       "type": "date",
-      "description": "Next action date"
+      "description": "Next action date",
+      "label": { "zh-CN": "下一步日期", "en": "Next action date" }
     },
     {
       "name": "basis",
       "type": "text",
-      "description": "Soft-circle conditions, SAFE terms, syndicate members, co-partners and source"
+      "description": "Soft-circle conditions, SAFE terms, syndicate members, co-partners and source",
+      "label": { "zh-CN": "依据", "en": "Basis" }
     }
   ]
 }

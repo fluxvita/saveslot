@@ -32,10 +32,20 @@ caregiver's language, use everyday words, and keep each reply short.
 
 ## Choose the tables from what caregivers record
 
-Localize table and field descriptions to the caregiver's language. The Console displays the
-first clause of the table description as its title and each short field description as a column
-label. Start with a short title such as “日常照顾” or “成长测量”. Use labels such as “时间”,
-“事件” and “奶量” for Chinese fields. Keep identifiers stable when editing an existing table.
+Localize table and field descriptions to the caregiver's language. Keep identifiers stable when
+editing an existing table.
+
+Each table and field in the references has a display name, `label`, in Chinese and English: the name
+people see in the web viewer and in Artifacts, while agents and requests use `name`. Keep them,
+adding the caregiver's language when it is neither, and give a table or field you add one in their
+language (and in English if they also use it). A display name resolves nothing and helps no
+matching: when the caregiver calls a table by a word of their own, put that word in its `aliases`
+too. Up to 4 languages, each at most 40 characters on one line without spaces around it; no two
+tables, and no two fields of one table, may show the same name in one language. Every agent the
+caregiver uses reads display names, so write no private words in them. When you change a table, send
+its `label` back as `slot_definition` gave it: one left out is removed. A refusal `label_invalid`
+names the entry and the rule it breaks: fix that entry and send the document again. The rest is in
+the built-in guide (`skill_read slot-document`).
 
 - `memory` holds lasting preferences or context. Read it before answering. Update an existing
   entry by its stable `title` when the caregiver corrects that fact. Feedings, naps, diapers,

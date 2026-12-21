@@ -2,6 +2,7 @@
   "name": "collaborations",
   "kind": "base",
   "description": "Collaborations. One row per campaign collaboration. Status, payment and metrics correct this row in place; a new campaign is a new row.",
+  "label": { "zh-CN": "合作跟进", "en": "Collaborations" },
   "time": {
     "type": "none"
   },
@@ -11,6 +12,7 @@
       "name": "influencer",
       "type": "ref",
       "description": "Influencer",
+      "label": { "zh-CN": "达人", "en": "Influencer" },
       "ref": {
         "table": "influencers",
         "target": "row"
@@ -20,18 +22,21 @@
       "name": "campaign",
       "type": "text",
       "description": "Campaign",
+      "label": { "zh-CN": "项目名称", "en": "Campaign" },
       "required": true
     },
     {
       "name": "comp_model",
       "type": "enum",
       "description": "Comp model",
+      "label": { "zh-CN": "合作计费方式", "en": "Comp model" },
       "values": ["paid", "gifted", "hybrid", "affiliate"]
     },
     {
       "name": "status",
       "type": "enum",
       "description": "Status",
+      "label": { "zh-CN": "合作状态", "en": "Status" },
       "values": [
         "prospect",
         "contacted",
@@ -48,12 +53,14 @@
     {
       "name": "deliverables",
       "type": "text",
-      "description": "Deliverables"
+      "description": "Deliverables",
+      "label": { "zh-CN": "合作内容", "en": "Deliverables" }
     },
     {
       "name": "fee",
       "type": "decimal",
       "description": "Creator fee (confirmed cash fee or settled affiliate payout)",
+      "label": { "zh-CN": "报价", "en": "Fee" },
       "scale": 4,
       "min": 0
     },
@@ -61,6 +68,7 @@
       "name": "product_cost",
       "type": "decimal",
       "description": "Product cost (seeding kit COGS)",
+      "label": { "zh-CN": "寄样产品成本", "en": "Product cost" },
       "scale": 4,
       "min": 0
     },
@@ -68,79 +76,93 @@
       "name": "shipping_cost",
       "type": "decimal",
       "description": "Shipping cost",
+      "label": { "zh-CN": "运费", "en": "Shipping cost" },
       "scale": 4,
       "min": 0
     },
     {
       "name": "currency",
       "type": "text",
-      "description": "Currency (ISO 4217 code, such as USD)"
+      "description": "Currency (ISO 4217 code, such as USD)",
+      "label": { "zh-CN": "币种", "en": "Currency" }
     },
     {
       "name": "post_date",
       "type": "date",
-      "description": "Post date"
+      "description": "Post date",
+      "label": { "zh-CN": "发布日期", "en": "Post date" }
     },
     {
       "name": "next_follow_up",
       "type": "date",
-      "description": "Next follow-up"
+      "description": "Next follow-up",
+      "label": { "zh-CN": "下次跟进", "en": "Next follow-up" }
     },
     {
       "name": "usage_rights_until",
       "type": "date",
-      "description": "Usage rights until"
+      "description": "Usage rights until",
+      "label": { "zh-CN": "授权截止日", "en": "Usage rights until" }
     },
     {
       "name": "payment",
       "type": "enum",
       "description": "Payment",
+      "label": { "zh-CN": "付款", "en": "Payment" },
       "values": ["unpaid", "deposit", "paid", "refunded", "not_applicable"]
     },
     {
       "name": "content_link",
       "type": "text",
-      "description": "Content link"
+      "description": "Content link",
+      "label": { "zh-CN": "内容链接", "en": "Content link" }
     },
     {
       "name": "promo_code",
       "type": "text",
-      "description": "Promo code"
+      "description": "Promo code",
+      "label": { "zh-CN": "优惠码", "en": "Promo code" }
     },
     {
       "name": "views",
       "type": "integer",
       "description": "Verified views (leave blank until read)",
+      "label": { "zh-CN": "核实播放量", "en": "Views" },
       "min": 0
     },
     {
       "name": "engagements",
       "type": "integer",
       "description": "Engagements",
+      "label": { "zh-CN": "互动数", "en": "Engagements" },
       "min": 0
     },
     {
       "name": "clicks",
       "type": "integer",
       "description": "Link clicks",
+      "label": { "zh-CN": "链接点击数", "en": "Clicks" },
       "min": 0
     },
     {
       "name": "attributed_revenue",
       "type": "decimal",
       "description": "Attributed revenue (unique code or UTM only)",
+      "label": { "zh-CN": "归因收入", "en": "Attributed revenue" },
       "scale": 4,
       "min": 0
     },
     {
       "name": "metrics_as_of",
       "type": "date",
-      "description": "Metrics read on"
+      "description": "Metrics read on",
+      "label": { "zh-CN": "数据读取日期", "en": "Metrics as of" }
     },
     {
       "name": "basis",
       "type": "text",
-      "description": "Quotes, commission terms, exclusivity, rights scope and source"
+      "description": "Quotes, commission terms, exclusivity, rights scope and source",
+      "label": { "zh-CN": "依据", "en": "Basis" }
     }
   ]
 }

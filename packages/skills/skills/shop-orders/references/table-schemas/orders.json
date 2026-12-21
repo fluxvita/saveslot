@@ -2,6 +2,7 @@
   "name": "orders",
   "kind": "base",
   "description": "Orders. One additive row per line item; multi-item parcels share order_ref. Omit optional product ref until products_and_stock exists.",
+  "label": { "zh-CN": "订单", "en": "Orders" },
   "time": {
     "type": "event",
     "field": "order_date"
@@ -12,38 +13,45 @@
       "name": "order_date",
       "type": "date",
       "description": "Order date",
+      "label": { "zh-CN": "下单日期", "en": "Order date" },
       "required": true
     },
     {
       "name": "order_ref",
       "type": "text",
-      "description": "Order ref"
+      "description": "Order ref",
+      "label": { "zh-CN": "订单号", "en": "Order ref" }
     },
     {
       "name": "buyer",
       "type": "text",
-      "description": "Buyer"
+      "description": "Buyer",
+      "label": { "zh-CN": "买家", "en": "Buyer" }
     },
     {
       "name": "contact",
       "type": "text",
-      "description": "Handle or phone"
+      "description": "Handle or phone",
+      "label": { "zh-CN": "账号或电话", "en": "Contact" }
     },
     {
       "name": "item",
       "type": "text",
       "description": "Item",
+      "label": { "zh-CN": "商品名称", "en": "Item" },
       "required": true
     },
     {
       "name": "variant",
       "type": "text",
-      "description": "Variant"
+      "description": "Variant",
+      "label": { "zh-CN": "款式", "en": "Variant" }
     },
     {
       "name": "product",
       "type": "ref",
       "description": "Product",
+      "label": { "zh-CN": "商品", "en": "Product" },
       "ref": {
         "table": "products_and_stock",
         "target": "row"
@@ -53,12 +61,14 @@
       "name": "qty",
       "type": "integer",
       "description": "Qty",
+      "label": { "zh-CN": "数量", "en": "Qty" },
       "min": 0
     },
     {
       "name": "amount",
       "type": "decimal",
       "description": "Amount",
+      "label": { "zh-CN": "金额", "en": "Amount" },
       "scale": 4,
       "min": 0
     },
@@ -66,41 +76,48 @@
       "name": "amount_paid",
       "type": "decimal",
       "description": "Amount paid",
+      "label": { "zh-CN": "已付金额", "en": "Amount paid" },
       "scale": 4,
       "min": 0
     },
     {
       "name": "currency",
       "type": "text",
-      "description": "Currency (ISO 4217 code, such as USD)"
+      "description": "Currency (ISO 4217 code, such as USD)",
+      "label": { "zh-CN": "币种", "en": "Currency" }
     },
     {
       "name": "payment",
       "type": "enum",
       "description": "Payment",
+      "label": { "zh-CN": "收款", "en": "Payment" },
       "values": ["unpaid", "deposit", "paid", "refunded"]
     },
     {
       "name": "fulfillment_type",
       "type": "enum",
       "description": "Fulfillment",
+      "label": { "zh-CN": "交付方式", "en": "Fulfillment" },
       "values": ["shipping", "pickup", "digital"]
     },
     {
       "name": "shipping",
       "type": "enum",
       "description": "Fulfillment status",
+      "label": { "zh-CN": "发货", "en": "Shipping" },
       "values": ["pending", "shipped", "delivered", "returned", "cancelled"]
     },
     {
       "name": "tracking",
       "type": "text",
-      "description": "Tracking or pickup"
+      "description": "Tracking or pickup",
+      "label": { "zh-CN": "物流单号或自提", "en": "Tracking or pickup" }
     },
     {
       "name": "channel",
       "type": "enum",
       "description": "Channel",
+      "label": { "zh-CN": "渠道", "en": "Channel" },
       "values": [
         "instagram",
         "whatsapp",
@@ -115,7 +132,8 @@
     {
       "name": "notes",
       "type": "text",
-      "description": "Notes"
+      "description": "Notes",
+      "label": { "zh-CN": "备注", "en": "Notes" }
     }
   ]
 }

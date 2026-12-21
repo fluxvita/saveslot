@@ -2,6 +2,7 @@
   "name": "competitive_insights",
   "kind": "base",
   "description": "Competitive insights. One row per strategic question or thesis analyzed from changes and battlecards.",
+  "label": { "zh-CN": "竞品分析", "en": "Competitive insights" },
   "time": {
     "type": "none"
   },
@@ -10,49 +11,58 @@
       "name": "question",
       "type": "text",
       "description": "Strategic question or thesis",
+      "label": { "zh-CN": "分析主题", "en": "Question" },
       "required": true
     },
     {
       "name": "competitors",
       "type": "text",
-      "description": "Competitors covered"
+      "description": "Competitors covered",
+      "label": { "zh-CN": "关联竞品", "en": "Competitors" }
     },
     {
       "name": "what_we_found",
       "type": "text",
-      "description": "Key finding (facts separated from judgment)"
+      "description": "Key finding (facts separated from judgment)",
+      "label": { "zh-CN": "关键发现", "en": "What we found" }
     },
     {
       "name": "evidence",
       "type": "text",
-      "description": "Supporting and counter-evidence"
+      "description": "Supporting and counter-evidence",
+      "label": { "zh-CN": "支持证据", "en": "Evidence" }
     },
     {
       "name": "confidence",
       "type": "enum",
       "description": "Confidence level",
+      "label": { "zh-CN": "可信程度", "en": "Confidence" },
       "values": ["high", "medium", "low"]
     },
     {
       "name": "impact",
       "type": "text",
-      "description": "Impact on positioning, roadmap or deals"
+      "description": "Impact on positioning, roadmap or deals",
+      "label": { "zh-CN": "竞争影响", "en": "Impact on us" }
     },
     {
       "name": "suggested_response",
       "type": "text",
-      "description": "Suggested response or battlecard update"
+      "description": "Suggested response or battlecard update",
+      "label": { "zh-CN": "应对建议", "en": "Suggested response" }
     },
     {
       "name": "status",
       "type": "enum",
       "description": "Thesis status",
+      "label": { "zh-CN": "状态", "en": "Status" },
       "values": ["draft", "holding", "revised", "retired"]
     },
     {
       "name": "last_updated",
       "type": "date",
-      "description": "Last updated"
+      "description": "Last updated",
+      "label": { "zh-CN": "最后更新", "en": "Last updated" }
     }
   ]
 }

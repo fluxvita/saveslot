@@ -2,20 +2,61 @@
   "name": "fulfillment_radar",
   "kind": "derived",
   "description": "Live fulfillment queue counts, 3+ day overdue alerts, missing courier tracking, unconfirmed prices, and unpaid balance due by fulfillment type and currency. Computed at read time.",
+  "label": { "zh-CN": "发货雷达", "en": "Fulfillment radar" },
   "rule": {
     "sql": "SELECT fulfillment_type, currency, count(*) FILTER (WHERE shipping IS NULL OR shipping = 'pending') AS open_lines, count(*) FILTER (WHERE (shipping IS NULL OR shipping = 'pending') AND payment = 'paid') AS ready_to_fulfill_lines, count(*) FILTER (WHERE (shipping IS NULL OR shipping = 'pending') AND (payment IS NULL OR payment IN ('unpaid', 'deposit'))) AS awaiting_payment_lines, count(*) FILTER (WHERE (shipping IS NULL OR shipping = 'pending') AND order_date <= saveslot_today() - 3) AS overdue_pending_3d, count(*) FILTER (WHERE (shipping IS NULL OR shipping = 'pending') AND (payment IS NULL OR payment IN ('unpaid', 'deposit')) AND order_date <= saveslot_today() - 3) AS overdue_unpaid_3d, count(*) FILTER (WHERE shipping = 'shipped' AND (fulfillment_type IS NULL OR fulfillment_type = 'shipping') AND tracking IS NULL) AS missing_tracking_shipped, count(*) FILTER (WHERE (shipping IS NULL OR shipping NOT IN ('cancelled', 'returned')) AND amount IS NULL) AS unconfirmed_amount_lines, sum(CASE WHEN shipping IN ('cancelled', 'returned') OR payment IN ('paid', 'refunded') THEN 0 ELSE greatest(coalesce(amount, 0) - coalesce(amount_paid, 0), 0) END) AS balance_due_total FROM orders GROUP BY 1, 2",
     "time_dependency": "now"
   },
   "fields": [
-    { "name": "fulfillment_type", "description": "Fulfillment type" },
-    { "name": "currency", "description": "Currency" },
-    { "name": "open_lines", "description": "Open pending lines" },
-    { "name": "ready_to_fulfill_lines", "description": "Paid lines ready to fulfill" },
-    { "name": "awaiting_payment_lines", "description": "Pending lines awaiting payment" },
-    { "name": "overdue_pending_3d", "description": "Pending lines 3+ days old" },
-    { "name": "overdue_unpaid_3d", "description": "Unpaid lines 3+ days old" },
-    { "name": "missing_tracking_shipped", "description": "Shipped courier lines without tracking" },
-    { "name": "unconfirmed_amount_lines", "description": "Active lines missing amount" },
-    { "name": "balance_due_total", "description": "Total unpaid balance due" }
+    {
+      "name": "fulfillment_type",
+      "description": "Fulfillment type",
+      "label": { "zh-CN": "交付方式", "en": "Fulfillment type" }
+    },
+    {
+      "name": "currency",
+      "description": "Currency",
+      "label": { "zh-CN": "币种", "en": "Currency" }
+    },
+    {
+      "name": "open_lines",
+      "description": "Open pending lines",
+      "label": { "zh-CN": "待处理订单行", "en": "Open lines" }
+    },
+    {
+      "name": "ready_to_fulfill_lines",
+      "description": "Paid lines ready to fulfill",
+      "label": { "zh-CN": "已付款待发货", "en": "Ready to fulfill" }
+    },
+    {
+      "name": "awaiting_payment_lines",
+      "description": "Pending lines awaiting payment",
+      "label": { "zh-CN": "待付款", "en": "Awaiting payment" }
+    },
+    {
+      "name": "overdue_pending_3d",
+      "description": "Pending lines 3+ days old",
+      "label": { "zh-CN": "待处理超 3 天", "en": "Pending over 3 days" }
+    },
+    {
+      "name": "overdue_unpaid_3d",
+      "description": "Unpaid lines 3+ days old",
+      "label": { "zh-CN": "未付款超 3 天", "en": "Unpaid over 3 days" }
+    },
+    {
+      "name": "missing_tracking_shipped",
+      "description": "Shipped courier lines without tracking",
+      "label": { "zh-CN": "已发货缺单号", "en": "Shipped without tracking" }
+    },
+    {
+      "name": "unconfirmed_amount_lines",
+      "description": "Active lines missing amount",
+      "label": { "zh-CN": "缺金额的订单行", "en": "Missing amount" }
+    },
+    {
+      "name": "balance_due_total",
+      "description": "Total unpaid balance due",
+      "label": { "zh-CN": "待收尾款总额", "en": "Balance due" }
+    }
   ]
 }

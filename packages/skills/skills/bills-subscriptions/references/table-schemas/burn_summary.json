@@ -2,16 +2,41 @@
   "name": "burn_summary",
   "kind": "derived",
   "description": "Active recurring monthly cashflow, personal net share, and annual burn by category and currency. Excludes credit card transfers, trials, paused, and cancelled items.",
+  "label": { "zh-CN": "月度支出汇总", "en": "Monthly burn" },
   "rule": {
     "sql": "SELECT category, currency, count(*) AS active_items, sum(CASE WHEN frequency = 'weekly' THEN amount * 52 / 12 WHEN frequency = 'biweekly' THEN amount * 26 / 12 WHEN frequency = 'monthly' THEN amount WHEN frequency = 'quarterly' THEN amount / 3 WHEN frequency = 'semiannual' THEN amount / 6 WHEN frequency = 'yearly' THEN amount / 12 ELSE 0 END) AS monthly_cashflow, sum(CASE WHEN frequency = 'weekly' THEN coalesce(my_share, amount) * 52 / 12 WHEN frequency = 'biweekly' THEN coalesce(my_share, amount) * 26 / 12 WHEN frequency = 'monthly' THEN coalesce(my_share, amount) WHEN frequency = 'quarterly' THEN coalesce(my_share, amount) / 3 WHEN frequency = 'semiannual' THEN coalesce(my_share, amount) / 6 WHEN frequency = 'yearly' THEN coalesce(my_share, amount) / 12 ELSE 0 END) AS monthly_my_share, sum(CASE WHEN frequency = 'weekly' THEN coalesce(my_share, amount) * 52 WHEN frequency = 'biweekly' THEN coalesce(my_share, amount) * 26 WHEN frequency = 'monthly' THEN coalesce(my_share, amount) * 12 WHEN frequency = 'quarterly' THEN coalesce(my_share, amount) * 4 WHEN frequency = 'semiannual' THEN coalesce(my_share, amount) * 2 WHEN frequency = 'yearly' THEN coalesce(my_share, amount) ELSE 0 END) AS annual_my_share FROM bills_renewals WHERE status = 'active' AND type <> 'card_payment' AND amount IS NOT NULL GROUP BY category, currency",
     "time_dependency": "none"
   },
   "fields": [
-    { "name": "category", "description": "Category" },
-    { "name": "currency", "description": "Currency" },
-    { "name": "active_items", "description": "Active items counted" },
-    { "name": "monthly_cashflow", "description": "Monthly cash outflow (gross)" },
-    { "name": "monthly_my_share", "description": "Monthly personal cost (net share)" },
-    { "name": "annual_my_share", "description": "Annual personal cost (net share)" }
+    {
+      "name": "category",
+      "description": "Category",
+      "label": { "zh-CN": "类别", "en": "Category" }
+    },
+    {
+      "name": "currency",
+      "description": "Currency",
+      "label": { "zh-CN": "币种", "en": "Currency" }
+    },
+    {
+      "name": "active_items",
+      "description": "Active items counted",
+      "label": { "zh-CN": "在用项数", "en": "Active items" }
+    },
+    {
+      "name": "monthly_cashflow",
+      "description": "Monthly cash outflow (gross)",
+      "label": { "zh-CN": "每月支出（总额）", "en": "Monthly outflow" }
+    },
+    {
+      "name": "monthly_my_share",
+      "description": "Monthly personal cost (net share)",
+      "label": { "zh-CN": "每月个人支出", "en": "Monthly my share" }
+    },
+    {
+      "name": "annual_my_share",
+      "description": "Annual personal cost (net share)",
+      "label": { "zh-CN": "每年个人支出", "en": "Annual my share" }
+    }
   ]
 }

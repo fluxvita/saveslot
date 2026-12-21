@@ -2,6 +2,7 @@
   "name": "interviews",
   "kind": "base",
   "description": "Interviews. One row per interview round (or per panelist when scores are submitted separately). Never overwrite a rescheduled round: mark the original row rescheduled and add a new scheduled row.",
+  "label": { "zh-CN": "面试记录", "en": "Interviews" },
   "time": {
     "type": "event",
     "field": "at"
@@ -11,12 +12,14 @@
       "name": "at",
       "type": "zoned_datetime",
       "description": "Interview date & time (00:00 if day only)",
+      "label": { "zh-CN": "时间", "en": "Date & time" },
       "required": true
     },
     {
       "name": "candidate",
       "type": "ref",
       "description": "Candidate application",
+      "label": { "zh-CN": "候选人", "en": "Candidate" },
       "ref": {
         "table": "candidates",
         "target": "row"
@@ -25,47 +28,55 @@
     {
       "name": "round",
       "type": "text",
-      "description": "Interview round name"
+      "description": "Interview round name",
+      "label": { "zh-CN": "轮次", "en": "Round" }
     },
     {
       "name": "format",
       "type": "enum",
       "description": "Interview format",
+      "label": { "zh-CN": "形式", "en": "Format" },
       "values": ["phone", "video", "onsite", "take_home", "work_trial", "reference", "other"]
     },
     {
       "name": "interviewer",
       "type": "text",
-      "description": "Interviewer who led the round and authored feedback"
+      "description": "Interviewer who led the round and authored feedback",
+      "label": { "zh-CN": "面试官", "en": "Interviewer" }
     },
     {
       "name": "status",
       "type": "enum",
       "description": "Round status",
+      "label": { "zh-CN": "状态", "en": "Status" },
       "values": ["scheduled", "done", "rescheduled", "cancelled", "no_show"]
     },
     {
       "name": "scorecard_rating",
       "type": "integer",
       "description": "4-point forced-choice rating (1=Strong No, 2=No, 3=Yes, 4=Strong Yes)",
+      "label": { "zh-CN": "面试评分", "en": "Scorecard rating" },
       "min": 1,
       "max": 4
     },
     {
       "name": "feedback",
       "type": "text",
-      "description": "Evidence-based, job-related interview feedback"
+      "description": "Evidence-based, job-related interview feedback",
+      "label": { "zh-CN": "评价", "en": "Feedback" }
     },
     {
       "name": "decision",
       "type": "enum",
       "description": "Round recommendation",
+      "label": { "zh-CN": "结论", "en": "Decision" },
       "values": ["advance", "hold", "reject", "hire"]
     },
     {
       "name": "source",
       "type": "text",
-      "description": "Calendar note, debrief thread or reschedule reason"
+      "description": "Calendar note, debrief thread or reschedule reason",
+      "label": { "zh-CN": "依据", "en": "Source" }
     }
   ]
 }

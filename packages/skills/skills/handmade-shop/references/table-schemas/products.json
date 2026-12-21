@@ -2,46 +2,96 @@
   "name": "products",
   "kind": "base",
   "description": "One row per product you make, with materials, packaging cost, single-unit making time and ready-made stock.\n你做的每个商品一行，记录材料、包装成本、单件制作工时与现货预警。",
+  "label": { "zh-CN": "商品", "en": "Products" },
   "time": {
     "type": "none"
   },
   "together": [["making_cost", "packaging_cost", "price", "currency"]],
   "fields": [
-    { "name": "photo", "type": "text", "description": "Photo · 图片" },
-    { "name": "product", "type": "text", "required": true, "description": "Product · 商品" },
-    { "name": "materials", "type": "text", "description": "Main materials · 主要材料" },
+    {
+      "name": "photo",
+      "type": "text",
+      "description": "Photo · 图片",
+      "label": { "zh-CN": "图片", "en": "Photo" }
+    },
+    {
+      "name": "product",
+      "type": "text",
+      "required": true,
+      "description": "Product · 商品",
+      "label": { "zh-CN": "商品", "en": "Product" }
+    },
+    {
+      "name": "materials",
+      "type": "text",
+      "description": "Main materials · 主要材料",
+      "label": { "zh-CN": "主要材料", "en": "Main materials" }
+    },
     {
       "name": "making_cost",
       "type": "decimal",
       "scale": 4,
       "min": 0,
-      "description": "Making cost · 制作成本"
+      "description": "Making cost · 制作成本",
+      "label": { "zh-CN": "制作成本", "en": "Making cost" }
     },
     {
       "name": "packaging_cost",
       "type": "decimal",
       "scale": 4,
       "min": 0,
-      "description": "Packaging cost · 包装成本"
+      "description": "Packaging cost · 包装成本",
+      "label": { "zh-CN": "包装成本", "en": "Packaging cost" }
     },
-    { "name": "price", "type": "decimal", "scale": 4, "min": 0, "description": "Price · 售价" },
-    { "name": "currency", "type": "text", "description": "Currency (ISO 4217) · 币种" },
+    {
+      "name": "price",
+      "type": "decimal",
+      "scale": 4,
+      "min": 0,
+      "description": "Price · 售价",
+      "label": { "zh-CN": "售价", "en": "Price" }
+    },
+    {
+      "name": "currency",
+      "type": "text",
+      "description": "Currency (ISO 4217) · 币种",
+      "label": { "zh-CN": "币种", "en": "Currency" }
+    },
     {
       "name": "labor_time",
       "type": "quantity",
       "unit": "min",
       "scale": 0,
       "min": 0,
-      "description": "Making time · 制作工时"
+      "description": "Making time · 制作工时",
+      "label": { "zh-CN": "制作工时", "en": "Making time" }
     },
-    { "name": "in_stock", "type": "integer", "min": 0, "description": "In stock · 现货" },
-    { "name": "restock_at", "type": "integer", "min": 0, "description": "Restock at · 补货提醒" },
+    {
+      "name": "in_stock",
+      "type": "integer",
+      "min": 0,
+      "description": "In stock · 现货",
+      "label": { "zh-CN": "现货", "en": "In stock" }
+    },
+    {
+      "name": "restock_at",
+      "type": "integer",
+      "min": 0,
+      "description": "Restock at · 补货提醒",
+      "label": { "zh-CN": "补货提醒", "en": "Restock at" }
+    },
     {
       "name": "status",
       "type": "enum",
       "values": ["active", "made_to_order", "paused", "retired"],
-      "description": "Status · 状态"
+      "description": "Status · 状态",
+      "label": { "zh-CN": "状态", "en": "Status" }
     },
-    { "name": "notes", "type": "text", "description": "Notes · 备注" }
+    {
+      "name": "notes",
+      "type": "text",
+      "description": "Notes · 备注",
+      "label": { "zh-CN": "备注", "en": "Notes" }
+    }
   ]
 }

@@ -113,6 +113,12 @@ describe("the built-in templates' tables", () => {
       type: "zoned_datetime",
       required: true,
     });
+    // Display names in both languages, whichever one describes it.
+    expect(body?.["label"]).toEqual({ "zh-CN": "身体测量", en: "Body" });
+    expect(fields.find((f) => f["name"] === "weight")?.["label"]).toEqual({
+      "zh-CN": "体重",
+      en: "Weight",
+    });
     // The daily summary no longer keeps a second copy of it.
     expect(fieldsOf("fitness-log", "daily_summary").map((f) => f["name"])).toEqual([
       "date",

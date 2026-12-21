@@ -2,6 +2,7 @@
   "name": "competitor_changes",
   "kind": "base",
   "description": "Competitor changes. One row per product, pricing, positioning, M&A or rumor event on the day found; actual launch date may be blank.",
+  "label": { "zh-CN": "竞品变化记录", "en": "Competitor changes" },
   "time": {
     "type": "event",
     "field": "found"
@@ -11,12 +12,14 @@
       "name": "found",
       "type": "date",
       "description": "Date found",
+      "label": { "zh-CN": "发现日期", "en": "Found" },
       "required": true
     },
     {
       "name": "competitor",
       "type": "ref",
       "description": "Competitor",
+      "label": { "zh-CN": "竞品", "en": "Competitor" },
       "ref": {
         "table": "competitors",
         "target": "row"
@@ -26,6 +29,7 @@
       "name": "type",
       "type": "enum",
       "description": "Change category",
+      "label": { "zh-CN": "变化类型", "en": "Type" },
       "values": [
         "pricing",
         "feature",
@@ -42,38 +46,45 @@
       "name": "what_changed",
       "type": "text",
       "description": "What changed",
+      "label": { "zh-CN": "变化内容", "en": "What changed" },
       "required": true
     },
     {
       "name": "before",
       "type": "text",
-      "description": "State or price before change"
+      "description": "State or price before change",
+      "label": { "zh-CN": "变化前", "en": "Before" }
     },
     {
       "name": "after",
       "type": "text",
-      "description": "State or price after change"
+      "description": "State or price after change",
+      "label": { "zh-CN": "变化后", "en": "After" }
     },
     {
       "name": "happened",
       "type": "date",
-      "description": "Date change took effect (blank if unknown)"
+      "description": "Date change took effect (blank if unknown)",
+      "label": { "zh-CN": "事件日期", "en": "Happened" }
     },
     {
       "name": "evidence",
       "type": "text",
-      "description": "Primary link, screenshot note or buyer call source"
+      "description": "Primary link, screenshot note or buyer call source",
+      "label": { "zh-CN": "证据链接", "en": "Evidence" }
     },
     {
       "name": "importance",
       "type": "enum",
       "description": "Strategic importance",
+      "label": { "zh-CN": "重要性", "en": "Importance" },
       "values": ["high", "medium", "low"]
     },
     {
       "name": "verification",
       "type": "enum",
       "description": "Verification status",
+      "label": { "zh-CN": "核实状态", "en": "Verification" },
       "values": ["unverified", "single_source", "confirmed", "disputed"]
     }
   ]

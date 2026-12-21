@@ -2,56 +2,119 @@
   "name": "brand_deals",
   "kind": "base",
   "description": "One row per inbound brand or agency deal, tracking fee, invoicing, Net payment due date, usage rights window and category exclusivity.\n每笔品牌或代理商单一行，记录费用、开票、回款截止、投流授权到期与品类排他。",
+  "label": { "zh-CN": "品牌合作", "en": "Brand deals" },
   "time": {
     "type": "none"
   },
   "together": [["fee", "currency"]],
   "fields": [
-    { "name": "brand", "type": "text", "required": true, "description": "Brand · 品牌" },
-    { "name": "project", "type": "text", "description": "Project · 项目" },
-    { "name": "agency_payer", "type": "text", "description": "Agency / payer · 代理或付款方" },
-    { "name": "contact", "type": "text", "description": "Contact · 对接人" },
+    {
+      "name": "brand",
+      "type": "text",
+      "required": true,
+      "description": "Brand · 品牌",
+      "label": { "zh-CN": "品牌", "en": "Brand" }
+    },
+    {
+      "name": "project",
+      "type": "text",
+      "description": "Project · 项目",
+      "label": { "zh-CN": "合作项目", "en": "Project" }
+    },
+    {
+      "name": "agency_payer",
+      "type": "text",
+      "description": "Agency / payer · 代理或付款方",
+      "label": { "zh-CN": "代理或付款方", "en": "Agency or payer" }
+    },
+    {
+      "name": "contact",
+      "type": "text",
+      "description": "Contact · 对接人",
+      "label": { "zh-CN": "联系人", "en": "Contact" }
+    },
     {
       "name": "status",
       "type": "enum",
       "values": ["prospect", "negotiating", "signed", "delivering", "delivered", "cancelled"],
-      "description": "Status · 状态"
+      "description": "Status · 状态",
+      "label": { "zh-CN": "合作状态", "en": "Status" }
     },
     {
       "name": "fee",
       "type": "decimal",
       "scale": 4,
       "min": 0,
-      "description": "Fee (creator receivable) · 合作费用"
+      "description": "Fee (creator receivable) · 合作费用",
+      "label": { "zh-CN": "报价", "en": "Fee" }
     },
-    { "name": "currency", "type": "text", "description": "Currency (ISO 4217) · 币种" },
-    { "name": "deliverables", "type": "text", "description": "Deliverables · 交付物" },
-    { "name": "due", "type": "date", "description": "Due · 交付截止" },
+    {
+      "name": "currency",
+      "type": "text",
+      "description": "Currency (ISO 4217) · 币种",
+      "label": { "zh-CN": "币种", "en": "Currency" }
+    },
+    {
+      "name": "deliverables",
+      "type": "text",
+      "description": "Deliverables · 交付物",
+      "label": { "zh-CN": "交付要求", "en": "Deliverables" }
+    },
+    {
+      "name": "due",
+      "type": "date",
+      "description": "Due · 交付截止",
+      "label": { "zh-CN": "截止日期", "en": "Due" }
+    },
     {
       "name": "payment",
       "type": "enum",
       "values": ["unpaid", "deposit", "paid", "refunded", "invoiced"],
-      "description": "Payment · 收款状态"
+      "description": "Payment · 收款状态",
+      "label": { "zh-CN": "收款", "en": "Payment" }
     },
-    { "name": "invoice_sent", "type": "date", "description": "Invoice sent · 开票日期" },
-    { "name": "payment_due", "type": "date", "description": "Payment due · 回款截止日" },
+    {
+      "name": "invoice_sent",
+      "type": "date",
+      "description": "Invoice sent · 开票日期",
+      "label": { "zh-CN": "开票日期", "en": "Invoice sent" }
+    },
+    {
+      "name": "payment_due",
+      "type": "date",
+      "description": "Payment due · 回款截止日",
+      "label": { "zh-CN": "回款截止日", "en": "Payment due" }
+    },
     {
       "name": "usage_scope",
       "type": "enum",
       "values": ["organic_only", "paid_ads", "whitelisting", "perpetual", "other"],
-      "description": "Usage scope · 授权范围"
+      "description": "Usage scope · 授权范围",
+      "label": { "zh-CN": "授权范围", "en": "Usage scope" }
     },
     {
       "name": "usage_rights_until",
       "type": "date",
-      "description": "Usage rights until · 授权截止"
+      "description": "Usage rights until · 授权截止",
+      "label": { "zh-CN": "授权截止", "en": "Usage rights until" }
     },
     {
       "name": "exclusivity_until",
       "type": "date",
-      "description": "Exclusivity until · 排他截止日"
+      "description": "Exclusivity until · 排他截止日",
+      "label": { "zh-CN": "排他截止日", "en": "Exclusivity until" }
     },
-    { "name": "exclusivity_scope", "type": "text", "description": "Exclusivity scope · 排他品类" },
-    { "name": "source", "type": "text", "description": "Source & terms · 来源与条款备注" }
+    {
+      "name": "exclusivity_scope",
+      "type": "text",
+      "description": "Exclusivity scope · 排他品类",
+      "label": { "zh-CN": "排他品类", "en": "Exclusivity scope" }
+    },
+    {
+      "name": "source",
+      "type": "text",
+      "description": "Source & terms · 来源与条款备注",
+      "label": { "zh-CN": "依据", "en": "Source" }
+    }
   ]
 }

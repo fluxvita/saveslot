@@ -2,15 +2,36 @@
   "name": "deal_radar",
   "kind": "derived",
   "description": "Active deal follow-up radar by ball ownership (me vs them), counting overdue actions, actions due within 7 days, and deals missing a next action date. Excludes won, lost, and paused deals.",
+  "label": { "zh-CN": "商机跟进雷达", "en": "Deal radar" },
   "rule": {
     "sql": "SELECT waiting_on, count(*) AS active_deals, count(*) FILTER (WHERE next_action_date < saveslot_today()) AS overdue_actions, count(*) FILTER (WHERE next_action_date >= saveslot_today() AND next_action_date <= saveslot_today() + 7) AS due_within_7d, count(*) FILTER (WHERE next_action_date IS NULL) AS missing_next_action FROM deals WHERE stage <> 'won' AND stage <> 'lost' AND stage <> 'paused' GROUP BY waiting_on",
     "time_dependency": "now"
   },
   "fields": [
-    { "name": "waiting_on", "description": "Waiting on" },
-    { "name": "active_deals", "description": "Active deals" },
-    { "name": "overdue_actions", "description": "Overdue next actions" },
-    { "name": "due_within_7d", "description": "Due within 7 days" },
-    { "name": "missing_next_action", "description": "Missing next action date" }
+    {
+      "name": "waiting_on",
+      "description": "Waiting on",
+      "label": { "zh-CN": "等待谁", "en": "Waiting on" }
+    },
+    {
+      "name": "active_deals",
+      "description": "Active deals",
+      "label": { "zh-CN": "进行中商机", "en": "Active deals" }
+    },
+    {
+      "name": "overdue_actions",
+      "description": "Overdue next actions",
+      "label": { "zh-CN": "逾期下一步", "en": "Overdue actions" }
+    },
+    {
+      "name": "due_within_7d",
+      "description": "Due within 7 days",
+      "label": { "zh-CN": "7 天内到期", "en": "Due within 7 days" }
+    },
+    {
+      "name": "missing_next_action",
+      "description": "Missing next action date",
+      "label": { "zh-CN": "缺下一步日期", "en": "Missing next action" }
+    }
   ]
 }

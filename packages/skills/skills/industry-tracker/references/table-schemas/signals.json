@@ -2,6 +2,7 @@
   "name": "signals",
   "kind": "base",
   "description": "Signals. One row per real industry change on the day found, with before/after shift, sources, verification level and inbox handling state.",
+  "label": { "zh-CN": "行业事件与变化", "en": "Signals" },
   "time": {
     "type": "event",
     "field": "found"
@@ -11,18 +12,21 @@
       "name": "found",
       "type": "date",
       "description": "Found",
+      "label": { "zh-CN": "发现日期", "en": "Found" },
       "required": true
     },
     {
       "name": "signal",
       "type": "text",
       "description": "Signal",
+      "label": { "zh-CN": "事件", "en": "Signal" },
       "required": true
     },
     {
       "name": "watching",
       "type": "ref",
       "description": "Watching",
+      "label": { "zh-CN": "关联关注对象", "en": "Watching" },
       "ref": {
         "table": "watchlist",
         "target": "row"
@@ -32,6 +36,7 @@
       "name": "type",
       "type": "enum",
       "description": "Signal type",
+      "label": { "zh-CN": "事件类型", "en": "Type" },
       "values": [
         "product_launch",
         "funding_ma",
@@ -47,44 +52,52 @@
     {
       "name": "happened",
       "type": "date",
-      "description": "Happened"
+      "description": "Happened",
+      "label": { "zh-CN": "事件日期", "en": "Happened" }
     },
     {
       "name": "what_happened",
       "type": "text",
-      "description": "What happened"
+      "description": "What happened",
+      "label": { "zh-CN": "事实描述", "en": "What happened" }
     },
     {
       "name": "before",
       "type": "text",
-      "description": "Before"
+      "description": "Before",
+      "label": { "zh-CN": "变化前", "en": "Before" }
     },
     {
       "name": "after",
       "type": "text",
-      "description": "After"
+      "description": "After",
+      "label": { "zh-CN": "变化后", "en": "After" }
     },
     {
       "name": "sources",
       "type": "text",
-      "description": "Sources"
+      "description": "Sources",
+      "label": { "zh-CN": "来源链接", "en": "Sources" }
     },
     {
       "name": "importance",
       "type": "enum",
       "description": "Importance",
+      "label": { "zh-CN": "重要性", "en": "Importance" },
       "values": ["high", "medium", "low"]
     },
     {
       "name": "verification",
       "type": "enum",
       "description": "Verification",
+      "label": { "zh-CN": "核实状态", "en": "Verification" },
       "values": ["unverified", "single_source", "confirmed", "disputed"]
     },
     {
       "name": "handling",
       "type": "enum",
       "description": "Handling",
+      "label": { "zh-CN": "处理状态", "en": "Handling" },
       "values": ["new", "reviewed", "acted", "ignored"]
     }
   ]

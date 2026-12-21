@@ -2,6 +2,7 @@
   "name": "companies",
   "kind": "base",
   "description": "Optional Phase 3 table for multi-partner funds, startups and organizations. Create only when tracking 2+ partners at the same firm; link via an added optional account field.",
+  "label": { "zh-CN": "公司", "en": "Companies" },
   "time": {
     "type": "none"
   },
@@ -10,12 +11,14 @@
       "name": "name",
       "type": "text",
       "description": "Company or fund",
+      "label": { "zh-CN": "公司", "en": "Company" },
       "required": true
     },
     {
       "name": "type",
       "type": "enum",
       "description": "Organization type",
+      "label": { "zh-CN": "类型", "en": "Type" },
       "values": [
         "vc_fund",
         "angel_group",
@@ -30,27 +33,32 @@
       "name": "stage_focus",
       "type": "enum",
       "description": "Stage focus",
+      "label": { "zh-CN": "关注阶段", "en": "Stage focus" },
       "values": ["pre_seed", "seed", "series_a", "series_b_plus", "multi_stage", "other"]
     },
     {
       "name": "check_size",
       "type": "text",
-      "description": "Typical check size range (text, e.g. $500k-$2M)"
+      "description": "Typical check size range (text, e.g. $500k-$2M)",
+      "label": { "zh-CN": "单笔投资区间", "en": "Check size" }
     },
     {
       "name": "focus",
       "type": "text",
-      "description": "Investment or sector focus"
+      "description": "Investment or sector focus",
+      "label": { "zh-CN": "关注方向", "en": "Focus" }
     },
     {
       "name": "website",
       "type": "text",
-      "description": "Website"
+      "description": "Website",
+      "label": { "zh-CN": "官网", "en": "Website" }
     },
     {
       "name": "notes",
       "type": "text",
-      "description": "Notes"
+      "description": "Notes",
+      "label": { "zh-CN": "备注", "en": "Notes" }
     }
   ]
 }

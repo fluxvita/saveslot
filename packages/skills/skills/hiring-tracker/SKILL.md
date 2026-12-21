@@ -36,6 +36,18 @@ Built for founders, hiring managers, and small teams hiring for active roles wit
 
 Keep exact table names, field names, types, enums, and `ref` links; describe them in the user's language.
 
+Each table and field in the references has a display name, `label`, in Chinese and English: the
+name people see in the web viewer and in Artifacts, while agents and requests use `name`. Keep them,
+adding the person's language when it is neither, and give a table or field you add one in their
+language (and in English if they also use it). A display name resolves nothing and helps no
+matching: when the person calls a table by a word of their own, put that word in its `aliases` too.
+Up to 4 languages, each at most 40 characters on one line without spaces around it; no two tables,
+and no two fields of one table, may show the same name in one language. Every agent of this person
+reads display names, so write no private words in them. When you change a table, send its `label`
+back as `slot_definition` gave it: one left out is removed. A refusal `label_invalid` names the
+entry and the rule it breaks: fix that entry and send the document again. The rest is in the
+built-in guide (`skill_read slot-document`).
+
 - **Phase 1 (Day 1)**: [open_roles.json](references/table-schemas/open_roles.json) (standalone,
   one row per role) and [candidates.json](references/table-schemas/candidates.json) (one row per
   candidate-role application). Create `open_roles` alone for a new req, or both for a first applicant.

@@ -2,6 +2,7 @@
   "name": "decisions",
   "kind": "base",
   "description": "Decisions. One row per architecture decision or temporary session hack, with module area, rationale and supersedes link; correct a row in place.",
+  "label": { "zh-CN": "决定", "en": "Decisions" },
   "time": {
     "type": "none"
   },
@@ -9,34 +10,40 @@
     {
       "name": "project",
       "type": "text",
-      "description": "Project"
+      "description": "Project",
+      "label": { "zh-CN": "项目", "en": "Project" }
     },
     {
       "name": "area",
       "type": "text",
-      "description": "Area (module, e.g. auth)"
+      "description": "Area (module, e.g. auth)",
+      "label": { "zh-CN": "模块", "en": "Area" }
     },
     {
       "name": "decision",
       "type": "text",
       "description": "Decision",
+      "label": { "zh-CN": "决定", "en": "Decision" },
       "required": true
     },
     {
       "name": "why",
       "type": "text",
-      "description": "Why"
+      "description": "Why",
+      "label": { "zh-CN": "理由", "en": "Why" }
     },
     {
       "name": "status",
       "type": "enum",
       "description": "Status",
+      "label": { "zh-CN": "状态", "en": "Status" },
       "values": ["proposed", "decided", "superseded", "deprecated"]
     },
     {
       "name": "scope",
       "type": "enum",
       "description": "Scope (project or session hack)",
+      "label": { "zh-CN": "适用范围", "en": "Scope" },
       "values": ["project", "session"]
     },
     {
@@ -46,7 +53,8 @@
         "table": "decisions",
         "target": "row"
       },
-      "description": "Replaces"
+      "description": "Replaces",
+      "label": { "zh-CN": "取代的决策", "en": "Replaces" }
     }
   ]
 }

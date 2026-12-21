@@ -39,8 +39,9 @@ not from memory.
 - First check with `slot_list` whether a table the user has already fits.
 - Otherwise, when they ask for a slot or to keep records of something no slot fits (not on a
   mention, a question or a supposition; unsure: ask), draft the tables, fields and units, a
-  one-sentence description (what it records and not) and the time zone (ask if unknown; never
-  guess), and create it. It takes effect at once: then tell them its tables, fields and units, so
+  one-sentence description (what it records and not), display names (`label`) in their language
+  for the tables and fields they will see, and the time zone (ask if unknown; never guess), and
+  create it (how a document is written: `skill_read slot-document`). It takes effect at once: then tell them its tables, fields and units, so
   they can ask for changes. Show a plan first only when they ask to see one.
 
 ## Terms, tools and rules
