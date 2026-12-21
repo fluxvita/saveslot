@@ -12,9 +12,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  type ActivityWaiter,
-  type ActivityWaitLimits,
-  ActivityWaits,
   addLocalUser,
   CursorKeys,
   disableExternalUser,
@@ -53,6 +50,7 @@ import {
 } from "./mcp-driver.fixture.ts";
 import { type RunningServer, runServer } from "./run-server.ts";
 import type { ServerConfig } from "./server-config.ts";
+import { WAIT_LIMITS, WatchedWaits } from "./watched-waits.fixture.ts";
 
 /** A store the test backend opens. */
 type Store = Awaited<ReturnType<ReturnType<typeof testBackend>["open"]>>;
@@ -77,30 +75,6 @@ interface Shape {
   readonly rateLimit?: ServerConfig["rateLimit"];
   /** A tenant's uses in flight in a process, at most (SAVESLOT_TENANT_REQUESTS_MAX); default 16. */
   readonly tenantRequestsMax?: number;
-}
-
-/** No check again: a waiting activity is woken by this process's commits alone. */
-const WAIT_LIMITS: ActivityWaitLimits = { perConnection: 2, perUser: 4, max: 8, recheckMs: 0 };
-
-/**
- * The server's waiting long polls, with a look at when the next one starts to wait. A long poll is
- * counted once its first read has returned and found nothing (server/activity-http.ts `longPoll`):
- * its authentication and that read each took one use of the tenant and let it go, so when
- * `counted()` settles the long poll holds no use, and waits.
- */
-class WatchedWaits extends ActivityWaits {
-  readonly #next: (() => void)[] = [];
-
-  /** Settles when a long poll is next counted; called before that long poll is sent. */
-  counted(): Promise<void> {
-    return new Promise((resolve) => this.#next.push(resolve));
-  }
-
-  override count(w: ActivityWaiter): ReturnType<ActivityWaits["count"]> {
-    const full = super.count(w);
-    if (full === undefined) for (const resolve of this.#next.splice(0)) resolve();
-    return full;
-  }
 }
 
 /** The official skill the servers here hide (06-cli §4.1 SAVESLOT_HIDDEN_SKILLS). */
