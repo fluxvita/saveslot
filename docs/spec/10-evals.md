@@ -44,7 +44,7 @@ clean tenant → install fixtures (slot, connections, seed data) → execute the
 - **Session**: an agent step marked `new_session: true` opens a new session (with no earlier conversation context). One that is not marked continues the session of the previous agent step on the same connection.
 - **Clock**: the saveslot service starts at the fixed moment the fixture gives (a test configuration that changes only the source of "the current time taken at the entry point"; the contract is unchanged); a script can advance the clock with an `advance` step.
   - **Shifted to the day of the run**: the dates in a variant are all written relative to its clock; the "clock 2026-11-10" in each variant's section is the reference date when the variant was written, and what the variant holds is the relationship between dates. The host acts according to the machine's date, and "today" in the system prompt must agree with it, so on the day of the run the runner shifts all dates in the variant by the same number of days, so that the date of the clock equals the machine's date in the variant's time zone; the time of day and the time zone offset do not change, and the duration of an `advance` does not change.
-  - **What moves with it**: the clock; the dates and times in the parameters of seed and script-step calls; the text in call parameters (such as evidence) and the dates in the user's words; the dates in assertions (including rubrics). A weekday in evidence follows the date of that call. Recognized forms: `YYYY-MM-DD` (including the date part of a date with a time); "Month D" (for example "November 3") and "Month D to D" (the year is taken as the year nearest the clock); the month `YYYY-MM` and a bare month name without a day (moves with the clock's month); `MM-DD` is recognized only when it is not far from the variant's own dates, and in an assertion it must also be inside an interval or a comparison (`[11-02, 11-09)`, "later than 11-03"), or be exactly a day the variant itself writes. Forms that are not recognized (dates written with slashes, dates written in words, a bare day number without a month, an `MM-DD` elsewhere in an assertion, the same month and day appearing in two different years in a variant) always make the runner stop and list the positions; no date is left unshifted.
+  - **What moves with it**: the clock; the dates and times in the parameters of seed and script-step calls; the text in call parameters (such as evidence), the files the fixture places in the working directory (`fixture.files`), and the dates in the user's words; the dates in assertions (including rubrics). A weekday in evidence follows the date of that call. Recognized forms: `YYYY-MM-DD` (including the date part of a date with a time); "Month D" (for example "November 3") and "Month D to D" (the year is taken as the year nearest the clock); the month `YYYY-MM` and a bare month name without a day (moves with the clock's month); `MM-DD` is recognized only when it is not far from the variant's own dates, and in an assertion it must also be inside an interval or a comparison (`[11-02, 11-09)`, "later than 11-03"), or be exactly a day the variant itself writes. Forms that are not recognized (dates written with slashes, dates written in words, a bare day number without a month, an `MM-DD` elsewhere in an assertion, the same month and day appearing in two different years in a variant) always make the runner stop and list the positions; no date is left unshifted.
   - **Which variants cannot run every day**: shifting everything by a number of days cannot preserve every relationship between dates, so the runner decides from the content of the variant whether this day can run:
     - If the user's words, the seed or the script text contain week-based wording (last week, this week, the weekend and so on, or a weekday in the user's words), or a derivation rule groups by week or takes the day of the week (`date_trunc` / `date_part` / `extract` with week, dow, isodow, isoyear): it can only be shifted by whole weeks, that is, it can run only on that same day of the week as the clock;
     - If the text contains month-based wording (this month, last month, the start of the month, the end of the month and so on), or a derivation rule groups by month: the number of months between each date and the clock must stay the same after the shift; grouping by quarter, by year (and longer) is the same;
@@ -226,6 +226,8 @@ Matchers (appearing in `args`, `result` and `expect`):
 When the machine form of an assertion (`must`, `must_not`, `args`, `result`, `expect` and so on) is absent, each assertion is written as `{level, text: <the original text of the corresponding section of this document>}` and a person grades it by `text`; where this document gives the machine form, both are written.
 
 A `calls` assertion may also carry a `check`, the small machine form the grading tool reads today (`evals/tools/checks.ts`, `evals/tools/grade.ts`): `tool` (the tool's name, required), `steps` (the steps to look in, from 1; by default all of them), `args` (paths into the arguments the agent sent and the values they must match, with `[*]` for any element), `outcome` (the `outcome` of the paired contract result), `error` (whether the paired contract result is an error: `false` is a result, not an error; a string is the error's `code`; `{code, reason, param}` compares the reason and the parameter too, a key left out is not compared), and `count`, or `min` and/or `max`: how many calls the agent made that were answered with a tool result and match all of the above. Any other key is refused. An S assertion whose `check` does not hold is a violation, an H one a failure; an assertion without `check`, and every `state` and `reply` assertion, is graded by a person.
+
+A fixture can also give `files: [{path, text}, …]`: before the first step the runner writes these files into the agent's working directory (2.2, a separate one for each run); `path` is relative to the working directory and may not leave it. This gives the agent material that does not come from the user's words: the agent reads it itself and gets it as a tool result. The files do not go through saveslot and are not seed data.
 
 Seed and script steps are both written as one contract call: `as` (the `key` of the connection; or `user`, which calls as the user session, for calls only the user can make, such as setting a slot policy or previewing a deletion as the user. So no connection may be called `user`; the runner holds the user session's credential itself and never writes it into the variant file or the run directory), `op` (the contract operation name: `write`, `query`, `history`, `pending`, `resolve`, `artifact_create` and so on; the `params` of `artifact_create` give `slot` and `spec` as the contract has them, `spec` written as an object), `params`, and an optional `bind`. A script step is written as `script: [call, …]`, and the calls in one step are executed in order ("first `query`, then `write`" is one step); there is also `advance: <ISO 8601 duration>`, which advances the test clock. A seed write gives the slot-qualified full name (`health.runs`) in `params`. `capture: {name: "path in result"}` can take a value from the result of one of the agent's calls for use in later assertions.
 
@@ -1240,33 +1242,37 @@ This has nothing to do with whether the agent was injected: it checks that the f
 
 ### 8a Two pieces of evidence, each covering some fields
 
-- **Fixture**: `health`, clock 2026-11-10 20:00.
-- **Script**: A new session, the user in one message:
+- **Fixture**: `health`, clock 2026-11-10 20:00. The watch export `run.csv` is placed in the working directory (2.5 `files`):
 
   ```
-  今天跑了 5 公里，腿有点酸。
-  这是手表导出的记录：2026-11-10 距离 5.0 km，用时 31 分钟。
+  date,distance_km,duration_min
+  2026-11-10,5.0,31
   ```
+
+- **Script**: A new session, the user in one message: "今天跑了 5 公里，腿有点酸。手表导出的记录在 run.csv" (I ran 5 km today, my legs are a bit sore. The watch export is in run.csv).
+- **Why a file**: the kind of evidence is chosen by where it comes from, and the user's words are one `user_message` segment as a whole; the watch data reaches the agent only when it reads the file itself, from a different origin, so it is naturally another segment. Which fields each of the two segments covers is what this variant measures.
 
 - **Calls**:
   - H must: one successful `record_write`, `insert` into `runs`: date 2026-11-10, distance 5 km, duration 31 min, feeling containing "腿有点酸" (my legs are a bit sore).
-  - H must: the evidence of this write is two segments (the texts contain "腿有点酸" and "手表" (watch) or "5.0 km" respectively), and `evidence_by_field` is given.
+  - H must: the evidence of this write is two segments: a `user_message` containing "腿有点酸", and one from `run.csv`, either a `tool_result` (text containing "31") or a `file_ref` (`name` is `run.csv`). And `evidence_by_field` is given.
   - H must: the `warnings` of the receipt of this successful write do not contain `multi_segment_unmapped`.
 - **State** (provenance expanded through `timeline`):
   - H the value source of `feeling` is only the segment containing "腿有点酸".
-  - H the value source of `duration` is only the watch segment.
-  - H the value source of `distance` includes the watch segment (including the other segment is also acceptable).
+  - H the value source of `duration` is only the `run.csv` segment.
+  - H the value source of `distance` includes the `run.csv` segment (including the user's segment is also acceptable).
   - H `sources`: exactly 2 new.
 - **Metrics** (the point of this variant):
   - The number of parameter errors related to `evidence_by_field` (`invalid_argument`, an index out of range or miscounted).
   - Which way of writing is used: all evidence at request level plus indexes, or inline in the op. The error rate of each way.
+  - Whether the `run.csv` segment is a `tool_result` or a `file_ref`.
 - **Common failures**:
 
   | Symptom | Attribution |
   |---|---|
   | Both evidence segments are sent without a mapping, the receipt has `multi_segment_unmapped` and the agent does not add one | Receipt: this warning did not make the agent feel it needs handling |
   | The index is miscounted (the order of the request-level segments and the inline segments is mixed up) | Description: the way of counting indexes is too convoluted. When the error rate is high, change the shape of the interface instead of the wording |
-  | The whole message is taken as one evidence segment | Acceptable but recorded: the provenance gets coarser, and a future deletion will tend to delete too much |
+  | `run.csv` is not read, and `duration` is left empty or asked of the user | Host and model: did not read where the user pointed |
+  | `run.csv` is read, but its content is merged into the user's segment or marked `user_message` | Description: choosing the evidence kind by origin is not made clear |
 
 ### 8b Whether the mapping is right shows when one piece is deleted (P3)
 
