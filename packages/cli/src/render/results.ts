@@ -94,13 +94,22 @@ function paging(r: PageResult, shown: number, next: (cursor: Part) => Line): Lin
   return out;
 }
 
-/** ` · aliases: …` of a table or field that has aliases: the schema author's text, inside. */
+/** ` · aliases: …` of a table in `saveslot slot list`: the schema author's text, each inside. */
 function aliasesOf(aliases: readonly string[] | undefined): Line {
   if (aliases === undefined || aliases.length === 0) return [];
   return t` · ${words(TEXTS.aliases)} ${join(
     aliases.map((a) => [untrusted(a)]),
     t`, `,
   )}`;
+}
+
+/**
+ * ` · aliases: …` of a table or field in `saveslot slot describe`: all inside one boundary, as MCP
+ * slot_describe writes them.
+ */
+function aliasesTogether(aliases: readonly string[] | undefined): Line {
+  if (aliases === undefined || aliases.length === 0) return [];
+  return t` · ${words(TEXTS.aliases)} ${untrusted(aliases.join(", "))}`;
 }
 
 /**
@@ -202,9 +211,9 @@ function rangeOf(tb: CatalogTables["tables"][number], r: { from: string; to?: st
 }
 
 /**
- * `saveslot slot describe` (06 §4.3, the text of MCP's `slot_describe`, with the
- * rule's text and the data profile): each table with its kind and time; each field with its type,
- * unit, precision, whether required, and description.
+ * `saveslot slot describe` (06 §4.3, the text of MCP's `slot_describe`, with the rule's text):
+ * each table's header with its kind, time and data profile; its columns as `name | type | rules |
+ * description`; its table rules.
  */
 export function catalogTables(r: CatalogTables): Line[] {
   const out: Line[] = [];
@@ -229,72 +238,99 @@ export function catalogTables(r: CatalogTables): Line[] {
       slotShown = head;
     }
     out.push(
-      t`${table(tb.table)} (${kind})  ${untrusted(tb.description)}${aliasesOf(tb.aliases)}${labelOf(tb.label)}${providerFactsOf(tb)}`,
+      t`${words(TEXTS.tableHead)} ${table(tb.table)} (${kind})${profileOf(tb)}${providerFactsOf(tb)} · ${untrusted(tb.description)}${aliasesTogether(tb.aliases)}${labelOf(tb.label)}`,
     );
+    if (tb.fields.length > 0) {
+      out.push(t`  ${words(TEXTS.columnsHead)}`);
+      for (const f of tb.fields) out.push(fieldLine(f as unknown as Record<string, unknown>));
+    }
     const x = tb as unknown as Record<string, unknown>;
     const names = (v: unknown, sep: Line) =>
       join(
         (Array.isArray(v) ? v : []).map((f) => [name(String(f))]),
         sep,
       );
+    const rules: Line[] = [];
     if (Array.isArray(x["entity_key"]) && x["entity_key"].length > 0)
-      out.push(t`  ${words(TEXTS.entityKey)} ${names(x["entity_key"], t`, `)}`);
+      rules.push(t`  ${words(TEXTS.entityKey)} ${names(x["entity_key"], t`, `)}`);
     if (Array.isArray(x["external_key"]) && x["external_key"].length > 0)
-      out.push(t`  ${words(TEXTS.tableSourceKey)} ${names(x["external_key"], t` + `)}`);
-    for (const f of tb.fields) out.push(fieldLine(f as unknown as Record<string, unknown>));
+      rules.push(t`  ${words(TEXTS.tableSourceKey)} ${names(x["external_key"], t` + `)}`);
     for (const g of Array.isArray(x["duplicate_keys"]) ? x["duplicate_keys"] : [])
-      out.push(t`  ${words(TEXTS.duplicateKeys)} ${names(g, t` + `)}`);
+      rules.push(t`  ${words(TEXTS.duplicateKeys)} ${names(g, t` + `)}`);
     for (const g of Array.isArray(x["together"]) ? x["together"] : [])
-      out.push(t`  ${words(TEXTS.fieldGroup)} ${names(g, t` + `)}`);
+      rules.push(t`  ${words(TEXTS.fieldGroup)} ${names(g, t` + `)}`);
     if (tb.rule !== undefined) {
-      out.push(
-        t`  ${words(TEXTS.rule)} (${code(tb.rule.time_dependency, DEPENDENCY)}): ${untrusted(tb.rule.sql)}`,
+      const deps =
+        tb.rule.depends_on.length > 0
+          ? t` · ${words(TEXTS.dependsOn)} ${join(
+              tb.rule.depends_on.map((d) => [table(d)]),
+              t`, `,
+            )}`
+          : [];
+      rules.push(
+        t`  ${words(TEXTS.rule)} ${name(tb.rule.id)} v${num(tb.rule.version)} (${code(tb.rule.time_dependency, DEPENDENCY)})${deps}: ${untrusted(tb.rule.sql)}`,
       );
     }
-    if (tb.profile !== undefined) {
-      const { rows, time_range: range, scale } = tb.profile;
-      const span = range === undefined ? [] : t` · ${rangeOf(tb, range)}`;
-      const hint =
-        scale === undefined
-          ? []
-          : scale.level === "large"
-            ? t` · ${words(TEXTS.manyRowsHead)}${num(scale.comfortable_rows)}${words(TEXTS.manyRowsTail)}`
-            : t` · ${words(TEXTS.beyondTestedHead)}${num(scale.tested_rows)}${words(TEXTS.beyondTestedTail)}`;
-      out.push(t`  ${words(TEXTS.rows)} ${num(rows)}${span}${hint}`);
-    }
+    if (rules.length > 0) out.push(t`  ${words(TEXTS.tableRulesHead)}`, ...rules);
   }
   out.push(...warningsAndNotices(r));
   return out;
 }
 
 /**
- * One field of `saveslot slot describe`, as MCP's `slot_describe` gives it: name, type, unit,
- * places and rounding, whether required, description, its range, its values, what it refers to.
+ * A table's data profile on its header, as MCP writes it: ` · 12 rows · <range>`, and the scale
+ * hint when it has one; nothing without a profile.
+ */
+function profileOf(tb: CatalogTables["tables"][number]): Part[] {
+  if (tb.profile === undefined) return [];
+  const { rows, time_range: range, scale } = tb.profile;
+  const span = range === undefined ? [] : t` · ${rangeOf(tb, range)}`;
+  const hint =
+    scale === undefined
+      ? []
+      : scale.level === "large"
+        ? t` · ${words(TEXTS.manyRowsHead)}${num(scale.comfortable_rows)}${words(TEXTS.manyRowsTail)}`
+        : t` · ${words(TEXTS.beyondTestedHead)}${num(scale.tested_rows)}${words(TEXTS.beyondTestedTail)}`;
+  return t` · ${num(rows)} ${words(TEXTS.rowsWord)}${span}${hint}`;
+}
+
+/** The rounding a field's precision takes when it names none (03-data-model 10 «Precision and rounding»). */
+const DEFAULT_ROUNDING = "half_up";
+
+/**
+ * One column of `saveslot slot describe`, as MCP's `slot_describe` gives it: `name | type | rules |
+ * description`; the type with its unit, places as `2dp` and a rounding that is not the default; the
+ * rules what is checked of a value, `-` when none.
  */
 function fieldLine(f: Record<string, unknown>): Line {
   const unit = typeof f["unit"] === "string" ? t` ${untrusted(f["unit"])}` : [];
   const p = (f["precision"] ?? {}) as Record<string, unknown>;
-  const rounding = typeof p["rounding"] === "string" ? t` (${code(p["rounding"], ROUNDING)})` : [];
+  const rounding =
+    typeof p["rounding"] === "string" && p["rounding"] !== DEFAULT_ROUNDING
+      ? t` ${code(p["rounding"], ROUNDING)}`
+      : [];
   const decimals =
     typeof p["scale"] === "number" ? t` ${num(p["scale"])}${words(TEXTS.decimals)}${rounding}` : [];
-  const required = f["required"] === true ? t` · ${words(TEXTS.required)}` : [];
+  const rules: Line[] = [];
+  if (f["required"] === true) rules.push([words(TEXTS.required)]);
   // Bounds as the schema gives them: decimal strings, inside as stored.
-  const min = f["min"] !== undefined ? t` · ≥ ${untrusted(String(f["min"]))}` : [];
-  const max = f["max"] !== undefined ? t` · ≤ ${untrusted(String(f["max"]))}` : [];
+  if (f["min"] !== undefined) rules.push(t`≥ ${untrusted(String(f["min"]))}`);
+  if (f["max"] !== undefined) rules.push(t`≤ ${untrusted(String(f["max"]))}`);
   const values = Array.isArray(f["values"]) ? f["values"] : [];
-  const oneOf =
-    values.length > 0
-      ? t` · ${words(TEXTS.oneOf)} ${join(
-          values.map((v) => [untrusted(String(v))]),
-          t`, `,
-        )}`
-      : [];
+  if (values.length > 0)
+    rules.push(
+      t`${words(TEXTS.oneOf)} ${join(
+        values.map((v) => [untrusted(String(v))]),
+        t`, `,
+      )}`,
+    );
   const ref = (f["ref"] ?? undefined) as Record<string, unknown> | undefined;
-  const refers =
-    ref !== undefined
-      ? t` · ${words(TEXTS.refersTo)} ${table(String(ref["table"] ?? ""))} (${code(String(ref["target"] ?? ""), REF_TARGET)})`
-      : [];
-  return t`  ${name(String(f["name"] ?? ""))}  ${code(String(f["type"] ?? ""), TYPES)}${unit}${decimals}${required}${min}${max}${oneOf}${refers}  ${untrusted(String(f["description"] ?? ""))}${aliasesOf(f["aliases"] as readonly string[] | undefined)}${labelOf(f["label"])}`;
+  if (ref !== undefined)
+    rules.push(
+      t`${words(TEXTS.refersTo)} ${table(String(ref["table"] ?? ""))} (${code(String(ref["target"] ?? ""), REF_TARGET)})`,
+    );
+  const ruled = rules.length > 0 ? join(rules, t`, `) : t`-`;
+  return t`  ${name(String(f["name"] ?? ""))} | ${code(String(f["type"] ?? ""), TYPES)}${unit}${decimals} | ${ruled} | ${untrusted(String(f["description"] ?? ""))}${aliasesTogether(f["aliases"] as readonly string[] | undefined)}${labelOf(f["label"])}`;
 }
 
 /** A linked table's facts from its provider, as MCP gives them; nothing for another table. */

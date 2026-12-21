@@ -966,7 +966,7 @@ describe("what 05 §6 asks for", () => {
     expect(x.filter((l) => l.includes("source key"))).toHaveLength(1);
   });
 
-  it("catalog table: a table with records says what dropping it does, once; none for none, no profile or linked (05 §6)", () => {
+  it("catalog table: a base table with records says what dropping it does, once; none for none, no profile, derived or linked (05 §6)", () => {
     const s = sample("catalog_table");
     const tables = s.result["tables"] as R[];
     const first = tables[0] as R;
@@ -985,6 +985,7 @@ describe("what 05 §6 asks for", () => {
     expect(rendered({ profile: { rows: 0 } })).not.toContain("dropping it takes");
     expect(rendered({})).not.toContain("dropping it takes");
     expect(rendered({ kind: "linked", profile: { rows: 3 } })).not.toContain("dropping it takes");
+    expect(rendered({ kind: "derived", profile: { rows: 3 } })).not.toContain("dropping it takes");
   });
 
   it("catalog schema: one fixed note on dropping a table when the document has tables (05 §6)", () => {
@@ -1064,7 +1065,7 @@ describe("what 05 §6 asks for", () => {
     const s = sample("catalog_schema");
     const x = renderStrict(s.tool, { ...s.result, sv: 2, draft: "d_8VEZWJ3J7BMKMXTV" });
     expect(x).toContain(
-      "ledger · schema v2 as draft d_8VEZWJ3J7BMKMXTV would make it: the full schema document, as JSON.",
+      "ledger · schema v2 as draft d_8VEZWJ3J7BMKMXTV would make it: the full schema document, as JSON. To change the schema, edit this document and submit it without the tags.",
     );
   });
 

@@ -238,11 +238,11 @@ describe("reads as text: what the samples do not show", () => {
       { name: "level", type: "integer", description: "how", min: "1", max: "x9" },
     ];
     const lines = text("slot_list", { ...r, tables: [{ ...budgets, fields }] }).split("\n");
-    expect(lines).toContain(`  payee  ref  ${B}who${E} · refers to plan.payees (entity)`);
-    expect(lines).toContain(`  level  integer  ${B}how${E} · ≥ 1 · ≤ ${B}x9${E}`);
+    expect(lines).toContain(`  payee | ref | refers to plan.payees (entity) | ${B}who${E}`);
+    expect(lines).toContain(`  level | integer | ≥ 1, ≤ ${B}x9${E} | ${B}how${E}`);
   });
 
-  it("aliases of a table and of a field are stored text: inside the boundary, after the description", () => {
+  it("aliases of a table and of a field are stored text: all inside one boundary, after the description", () => {
     // Without the profile, which follows the aliases (its own cases below).
     const sampled = sample("catalog-table-state-event");
     const r = {
@@ -251,10 +251,10 @@ describe("reads as text: what the samples do not show", () => {
     };
     const lines = text("slot_list", r).split("\n");
     expect(lines).toContain(
-      `expenses (base · event, by date) ${B}one row per expense${E} · aliases: ${B}spending${E}, ${B}花销${E}`,
+      `Table expenses (base · event, by date) · ${B}one row per expense${E} · aliases: ${B}spending, 花销${E}`,
     );
-    expect(lines).toContain(`  note  text  ${B}what for${E} · aliases: ${B}memo${E}, ${B}备注${E}`);
-    // A table without aliases has no such part, and the list shows a table's aliases the same way.
+    expect(lines).toContain(`  note | text | - | ${B}what for${E} · aliases: ${B}memo, 备注${E}`);
+    // A table without aliases has no such part; the list gives each alias a boundary of its own.
     expect(lines.filter((l) => l.includes("aliases:"))).toHaveLength(4);
     expect(text("slot_list", sample("catalog-list"))).toContain(
       `expenses (base) ${B}one row per expense${E} · aliases: ${B}spending${E}, ${B}花销${E}`,
@@ -270,18 +270,18 @@ describe("reads as text: what the samples do not show", () => {
         tables: [{ ...budgets, aliases: undefined, ...extra, profile }],
       })
         .split("\n")
-        .find((l) => l.startsWith("budgets ")) as string;
+        .find((l) => l.startsWith("Table budgets ")) as string;
     const lines = { comfortable_rows: 100000, tested_rows: 1000000 };
     // No profile: nothing is said; an empty table: its row count and no range.
     expect(head(undefined)).not.toContain(" rows");
     expect(head({ rows: 0 })).toBe(
-      `budgets (base · state, by date) ${B}monthly budget by category${E} · 0 rows`,
+      `Table budgets (base · state, by date) · 0 rows · ${B}monthly budget by category${E}`,
     );
     // At the comfortable line nothing; no thousands separators.
     expect(head({ rows: 100000 })).not.toContain("many rows");
     expect(head({ rows: 100000 })).toContain(" · 100000 rows");
     expect(head({ rows: 100001, scale: { level: "large", ...lines } })).toBe(
-      `budgets (base · state, by date) ${B}monthly budget by category${E} · 100001 rows · many rows (over 100000): writes and derived-table refreshes on this table are slower than on a small table`,
+      `Table budgets (base · state, by date) · 100001 rows · many rows (over 100000): writes and derived-table refreshes on this table are slower than on a small table · ${B}monthly budget by category${E}`,
     );
     expect(head({ rows: 1000001, scale: { level: "beyond_tested", ...lines } })).toContain(
       " · 1000001 rows · beyond the tested range (tested up to 1000000 rows): writes, derived-table refreshes and reads at a past time may be much slower",
@@ -307,25 +307,28 @@ describe("reads as text: what the samples do not show", () => {
         ],
       })
         .split("\n")
-        .find((l) => l.startsWith(`${tb["table"]} `)) as string;
+        .find((l) => l.startsWith(`Table ${tb["table"]} `)) as string;
     const head = (tb: R) =>
-      `${tb["table"]} (base · ${(tb["time"] as R)["type"]}, by ${(tb["time"] as R)["field"] ?? (tb["time"] as R)["granularity"]}) ${B}${tb["description"]}${E} · 2 rows`;
+      `Table ${tb["table"]} (base · ${(tb["time"] as R)["type"]}, by ${(tb["time"] as R)["field"] ?? (tb["time"] as R)["granularity"]}) · 2 rows`;
+    const desc = (tb: R) => ` · ${B}${tb["description"]}${E}`;
     // A state table by date: open-ended; ended, the end exclusive written inclusive.
-    expect(line(budgets as R, "2026-10-01")).toBe(`${head(budgets as R)} · from 2026-10-01`);
+    expect(line(budgets as R, "2026-10-01")).toBe(
+      `${head(budgets as R)} · from 2026-10-01${desc(budgets as R)}`,
+    );
     expect(line(budgets as R, "2026-10-01", "2026-11-20")).toBe(
-      `${head(budgets as R)} · 2026-10-01 to 2026-11-19 (inclusive)`,
+      `${head(budgets as R)} · 2026-10-01 to 2026-11-19 (inclusive)${desc(budgets as R)}`,
     );
     // By instant: start and end as written.
     const rooms = { ...(budgets as R), time: { type: "state", granularity: "instant" } };
     expect(line(rooms, "2026-11-01T10:00:00.000Z", "2026-11-02T10:00:00.000Z")).toBe(
-      `${head(rooms)} · 2026-11-01T10:00:00.000Z until 2026-11-02T10:00:00.000Z`,
+      `${head(rooms)} · 2026-11-01T10:00:00.000Z until 2026-11-02T10:00:00.000Z${desc(rooms)}`,
     );
     // An event table: both ends, inclusive; instants as the slot's wall clock (Asia/Shanghai, UTC+8).
     expect(line(expenses as R, "2026-03-02", "2026-11-08")).toBe(
-      `${head(expenses as R)} · 2026-03-02 to 2026-11-08`,
+      `${head(expenses as R)} · 2026-03-02 to 2026-11-08${desc(expenses as R)}`,
     );
     expect(line(expenses as R, "2026-11-02T15:30:00.000Z", "2026-11-02T16:30:00.000Z")).toBe(
-      `${head(expenses as R)} · 2026-11-02 23:30 to 2026-11-03 00:30`,
+      `${head(expenses as R)} · 2026-11-02 23:30 to 2026-11-03 00:30${desc(expenses as R)}`,
     );
   });
 
@@ -384,7 +387,7 @@ describe("reads as text: what the samples do not show", () => {
   void ACTOR;
 });
 
-describe("catalog, level schema: how to change the schema, for a credential that can (#375)", () => {
+describe("catalog, level schema: how to change the schema (#375)", () => {
   const result = {
     level: "schema",
     slot: "ledger",
@@ -392,15 +395,10 @@ describe("catalog, level schema: how to change the schema, for a credential that
     document: { slot: "ledger", base_version: 3, tables: [] },
   } as unknown as R;
   const SENTENCE = "To change the schema, edit this document and submit it without the tags.";
-  it("with saveslot.schema: the lead says it", () => {
+  it("the lead says it: the tool is listed only with saveslot.schema (05 §1)", () => {
     expect(
       fixed(renderStrict("slot_list", result, NOW, { scoped: false, schema: true })),
     ).toContain(SENTENCE);
-  });
-  it("without it, or with no credential given: not said", () => {
-    expect(
-      fixed(renderStrict("slot_list", result, NOW, { scoped: false, schema: false })),
-    ).not.toContain(SENTENCE);
-    expect(fixed(renderStrict("slot_list", result, NOW))).not.toContain(SENTENCE);
+    expect(fixed(renderStrict("slot_list", result, NOW))).toContain(SENTENCE);
   });
 });

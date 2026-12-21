@@ -36,7 +36,7 @@
   {
     "name": "slot_describe",
     "title": "See the fields and units of this user's tables",
-    "description": "Describes some tables.\nUse for: before reading or writing by field name and unit, or adding a condition. Not for: data → record_read.\nEffect: Read-only.\nReturns: each table's kind (base, derived or linked; event, state or no time), fields and units, references, row count and time range.",
+    "description": "Describes some tables.\nUse for: before reading or writing by field name and unit, or adding a condition. Not for: data → record_read.\nEffect: Read-only.\nReturns: each table's kind (base: writable; derived: computed) and time (event, state or none), rows and time range, columns with their rules, and table rules.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -60,37 +60,6 @@
     },
     "annotations": {
       "title": "See the fields and units of this user's tables",
-      "readOnlyHint": true,
-      "destructiveHint": false,
-      "openWorldHint": false
-    }
-  },
-  {
-    "name": "slot_definition",
-    "title": "Get the full definition of one area of this user's records",
-    "description": "Gets one slot's whole schema document.\nUse for: a slot's whole definition, with its IDs. Not for: only looking at the structure → slot_describe.\nEffect: Read-only.\nReturns: the JSON as it is, IDs and `base_version` included, inside one boundary.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "slot": {
-          "type": "string",
-          "description": "The slot."
-        },
-        "draft": {
-          "type": "string",
-          "description": "A draft (`d_…`): its document with IDs filled in, whatever its state."
-        },
-        "task": {
-          "type": "string",
-          "description": "Task label for all its calls; never user words or data."
-        }
-      },
-      "required": [
-        "slot"
-      ]
-    },
-    "annotations": {
-      "title": "Get the full definition of one area of this user's records",
       "readOnlyHint": true,
       "destructiveHint": false,
       "openWorldHint": false
