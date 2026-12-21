@@ -7,7 +7,14 @@ import { editsAgainst } from "@fluxvita/saveslot-ui/version";
 import { describe, expect, it } from "vitest";
 import { codeIn } from "./boot.ts";
 import { WebClient, WebError } from "./client.ts";
-import { MOCK_LEDGER_SLOT_ID, MOCK_TABLE_EXPENSES_ID } from "./mock/browsing-fixtures.ts";
+import {
+  MOCK_LEDGER_SLOT_ID,
+  MOCK_SOURCE_BULK_ID,
+  MOCK_SOURCE_PENDING_DEL_ID,
+  MOCK_SOURCE_RECEIPT_ID,
+  MOCK_SOURCE_REMOVED_ID,
+  MOCK_TABLE_EXPENSES_ID,
+} from "./mock/browsing-fixtures.ts";
 import { ARTIFACTS } from "./mock/fixtures.ts";
 import {
   createMockStore,
@@ -444,5 +451,130 @@ describe("the 0.6.0 browsing operations through the client and the mock", () => 
     const controller = new AbortController();
     await clientSig.listArtifacts({ slot: MOCK_LEDGER_SLOT_ID, signal: controller.signal });
     expect(receivedSignal).toBe(controller.signal);
+  });
+
+  it("queries rows with where filters, order, cursor paging, row/entity lookup, history, sources, and activity", async () => {
+    const m = mockFetch(scenarioFrom("server"));
+    const c = new WebClient({ fetch: m.fetch });
+    await c.readSession();
+
+    // Cursor pagination (25 non-revoked expenses across 2 pages of 20).
+    const page1 = await c.queryTable({ table: "ledger.expenses", limit: 20 });
+    expect(page1.total).toBe(25);
+    expect(page1.rows).toHaveLength(20);
+    expect(page1.next_cursor).toBeDefined();
+    const page2 = await c.queryTable({
+      table: "ledger.expenses",
+      limit: 20,
+      ...(page1.next_cursor !== undefined ? { cursor: page1.next_cursor } : {}),
+    });
+    expect(page2.rows).toHaveLength(5);
+    expect(page2.next_cursor).toBeUndefined();
+
+    // Include revoked surfaces the 26th row.
+    const withRevoked = await c.queryTable({
+      table: "ledger.expenses",
+      include_revoked: true,
+      limit: 50,
+    });
+    expect(withRevoked.total).toBe(26);
+
+    // Filter + sort.
+    const filtered = await c.queryTable({
+      table: "ledger.expenses",
+      where: [{ field: "category", op: "=", value: "Groceries" }],
+      order: [{ field: "amount", dir: "desc" }],
+    });
+    expect(filtered.rows.length).toBeGreaterThan(1);
+    expect(filtered.rows.every((r) => r.values["category"] === "Groceries")).toBe(true);
+    const firstAmt = Number(filtered.rows[0]?.values["amount"]);
+    const lastAmt = Number(filtered.rows[filtered.rows.length - 1]?.values["amount"]);
+    expect(firstAmt).toBeGreaterThanOrEqual(lastAmt);
+
+    // State table valid_to is_null filter and entity lookup.
+    const ongoing = await c.queryTable({
+      table: "ledger.monthly_budgets",
+      where: [{ field: "valid_to", op: "is_null", value: true }],
+    });
+    expect(ongoing.rows.every((r) => r.valid_to === null)).toBe(true);
+
+    const entityRes = await c.queryTable({
+      table: "ledger.monthly_budgets",
+      entity: `e_${"1".padStart(16, "0")}`,
+      detail: "detailed",
+    });
+    expect(entityRes.rows).toHaveLength(2);
+
+    // Single row lookup + linked metadata.
+    const rowRes = await c.queryTable({
+      table: "ledger.expenses",
+      row: `r_${"1".padStart(16, "0")}`,
+      detail: "detailed",
+    });
+    expect(rowRes.rows).toHaveLength(1);
+    expect(rowRes.rows[0]?.detail?.fields["amount"]).toBeDefined();
+
+    const linkedRes = await c.queryTable({ table: "health.wearable_sleep" });
+    expect(linkedRes.linked?.default_window_hours).toBe(168);
+    expect(linkedRes.rows.every((r) => r.marks?.linked === true)).toBe(true);
+
+    // History timeline & as_of.
+    const timeline = await c.history({
+      mode: "timeline",
+      table: "ledger.expenses",
+      row: `r_${"1".padStart(16, "0")}`,
+      expand_sources: true,
+    });
+    expect(timeline.mode).toBe("timeline");
+    expect(timeline.entries.length).toBeGreaterThanOrEqual(3);
+
+    const asOf = await c.history({
+      mode: "as_of",
+      table: "ledger.expenses",
+      row: `r_${"1".padStart(16, "0")}`,
+      as_of: 96,
+    });
+    expect(asOf.mode).toBe("as_of");
+    expect(asOf.rows[0]?.ver).toBe("h96.0");
+    expect(asOf.rows[0]?.values["amount"]).toBe("19.00");
+
+    // Sources (normal, truncated 50/64, pending deletion, removed, missing).
+    const normalSrc = await c.getSource(MOCK_SOURCE_RECEIPT_ID);
+    expect(normalSrc.text).toContain("Fresh Market");
+    const bulkSrc = await c.getSource(MOCK_SOURCE_BULK_ID);
+    expect(bulkSrc.produced).toHaveLength(50);
+    expect(bulkSrc.produced_total).toBe(64);
+    const pendingDelSrc = await c.getSource(MOCK_SOURCE_PENDING_DEL_ID);
+    expect(pendingDelSrc.deletion?.state).toBe("pending");
+    expect(pendingDelSrc.text).toBeUndefined();
+    const removedSrc = await c.getSource(MOCK_SOURCE_REMOVED_ID);
+    expect(removedSrc.deletion?.state).toBe("removed");
+    expect(removedSrc.produced).toBeUndefined();
+    const missingSrc = await c.getSource("s_missing").catch((x: unknown) => x);
+    expect(missingSrc).toMatchObject({ status: 404, code: "not_found" });
+
+    // Activity feed + tables + wait_ms clamping + handle_expired.
+    const feed = await c.getActivity({
+      slot: "ledger",
+      after: { seq: 99, restore_count: 0 },
+      wait_ms: 99_999,
+    });
+    expect(feed.entries).toHaveLength(1);
+    expect(m.seen[m.seen.length - 1]?.url).toContain("after=99%3A0");
+    expect(m.seen[m.seen.length - 1]?.url).toContain("wait_ms=30000");
+
+    const endFeed = await c.getActivity({ slot: "ledger", after: "end" });
+    expect(endFeed.entries).toHaveLength(0);
+
+    const expired = await c
+      .getActivity({ after: { seq: 1, restore_count: 2 } })
+      .catch((x: unknown) => x);
+    expect(expired).toMatchObject({ status: 410, code: "handle_expired", reason: "restored" });
+
+    const tablesAct = await c.getActivityTables(MOCK_LEDGER_SLOT_ID, {
+      after: { seq: 50, restore_count: 0 },
+    });
+    expect(tablesAct.mode).toBe("tables");
+    expect(tablesAct.tables.length).toBeGreaterThan(0);
   });
 });

@@ -2,11 +2,20 @@
 // Uses type-only workspace imports so `vite.config.ts` can load the mock without built packages.
 
 import type {
+  ActivityEntry,
   Actor,
+  AsOfResult,
   CatalogTable,
   DateStr,
+  EntityId,
+  ItemId,
   PendingListItem,
+  Row,
+  RowId,
   SlotId,
+  SourceId,
+  SourcesGetResult,
+  TimelineResult,
 } from "@fluxvita/saveslot-contract";
 import type { BrowsingCatalogSlot, BrowsingCatalogTable } from "../browsing-contract.ts";
 import { USER } from "./fixtures.ts";
@@ -519,5 +528,574 @@ export const MOCK_PENDING_ITEMS: readonly PendingListItem[] = [
     opened_at: "2026-12-14T06:30:00.000Z",
     opened_by: SYNC_AGENT,
     summary: { fields: ["value"] },
+  },
+  {
+    id: `pi_${"4".repeat(16)}`,
+    type: "deletion",
+    status: "open",
+    slot: "ledger",
+    reason: "request",
+    opened_at: "2026-12-14T05:10:00.000Z",
+    opened_by: USER,
+    summary: { totals: { sources: 1, rows: 1, derived: 1 } },
+  },
+];
+
+export const MOCK_SOURCE_RECEIPT_ID: SourceId = `s_${"1".repeat(16)}`;
+export const MOCK_SOURCE_BULK_ID: SourceId = `s_${"2".repeat(16)}`;
+export const MOCK_SOURCE_PENDING_DEL_ID: SourceId = `s_${"3".repeat(16)}`;
+export const MOCK_SOURCE_REMOVED_ID: SourceId = `s_${"4".repeat(16)}`;
+
+const PENDING_1: ItemId = `pi_${"1".repeat(16)}`;
+const PENDING_2: ItemId = `pi_${"2".repeat(16)}`;
+const PENDING_3: ItemId = `pi_${"3".repeat(16)}`;
+const PENDING_4: ItemId = `pi_${"4".repeat(16)}`;
+
+const padId = (prefix: "r" | "e", n: number): RowId | EntityId =>
+  `${prefix}_${String(n).padStart(16, "0")}` as RowId | EntityId;
+
+const EXPENSE_BASE_ROWS: readonly Row[] = Array.from({ length: 26 }, (_, i) => {
+  const num = i + 1;
+  const day = String(Math.max(1, 28 - i)).padStart(2, "0");
+  const categories = ["Groceries", "Dining", "Transport", "Utilities", "Housing", "Other"] as const;
+  const merchants = [
+    "Fresh Market",
+    "Corner Roasters",
+    "City Transit",
+    "North Power",
+    "Harbor Bakery",
+    "Book Loft",
+  ] as const;
+  const category = categories[i % categories.length] ?? "Other";
+  const merchant = merchants[i % merchants.length] ?? "Fresh Market";
+  const amount = (18.5 + i * 7.25).toFixed(2);
+  const rowId = padId("r", num) as RowId;
+
+  const base: Row = {
+    table: "ledger.expenses",
+    row: rowId,
+    ver: `v${100 - i}.0`,
+    values: {
+      spent_on: `2026-12-${day}`,
+      merchant,
+      category,
+      amount,
+      currency: "USD",
+      receipt_id: `rcp-2026-${String(num).padStart(3, "0")}`,
+      note: i === 0 ? "Weekly grocery basket" : null,
+    },
+    detail: {
+      seq: 100 - i,
+      recorded_at: `2026-12-${day}T09:15:00.000Z`,
+      fields: {
+        spent_on: { field_id: "f_spent_on", level: "user_stated", literal: "hit" },
+        merchant: { field_id: "f_merchant", level: "user_stated", literal: "hit" },
+        category: { field_id: "f_category", level: "agent_inferred", literal: "miss" },
+        amount: { field_id: "f_amount", level: "user_stated", literal: "hit" },
+        currency: { field_id: "f_currency", level: "user_stated", literal: "hit" },
+        receipt_id: { field_id: "f_receipt_id", level: "user_stated", literal: "hit" },
+        note: { field_id: "f_note", level: "user_stated", literal: "hit" },
+      },
+      ...(i === 1
+        ? {
+            premises: [
+              {
+                premise: { table: "ledger.monthly_budgets", entity: padId("e", 1) as EntityId },
+                seen: "v12.0",
+                state: "changed",
+                reason: "update",
+                since: 88,
+                fields: ["amount"],
+                declared: { seq: 86, actor: DESKTOP_AGENT },
+              },
+              {
+                hidden: true,
+                state: "changed",
+                since: 91,
+                fields: ["category"],
+              },
+            ],
+          }
+        : {}),
+    },
+  };
+
+  if (i === 0) {
+    return {
+      ...base,
+      changed_by: DESKTOP_AGENT,
+      marks: {
+        disputed: [{ item: PENDING_1, fields: ["amount", "currency"] }],
+        awaiting: [
+          {
+            item: PENDING_2,
+            fields: ["note"],
+            proposed: { note: "Split with household" },
+          },
+        ],
+        corrected: true,
+      },
+    };
+  }
+  if (i === 1) {
+    return {
+      ...base,
+      marks: {
+        flagged: [
+          {
+            item: PENDING_1,
+            reason: "duplicate_keys",
+            related: { table: "ledger.expenses", row: padId("r", 1) as RowId },
+          },
+        ],
+        possibly_affected: { reason: "correct" },
+        premise_changed: [
+          {
+            premise: { table: "ledger.monthly_budgets", entity: padId("e", 1) as EntityId },
+            seen: "v12.0",
+            reason: "update",
+            since: 88,
+            fields: ["amount"],
+            declared: { seq: 86, actor: DESKTOP_AGENT },
+          },
+          {
+            hidden: true,
+            since: 91,
+            fields: ["category"],
+          },
+        ],
+        premise_changed_total: 12,
+      },
+    };
+  }
+  if (i === 2) {
+    return {
+      ...base,
+      marks: {
+        pending_deletion: { item: PENDING_4 },
+        partially_deleted: true,
+        dangling_ref: [{ field: "budget_ref", state: "deleted" }],
+      },
+    };
+  }
+  if (i === 3) {
+    return {
+      ...base,
+      marks: {
+        awaiting: [{ item: PENDING_2, fields: ["*"], proposed_revert: { undo: 95 } }],
+      },
+    };
+  }
+  if (i === 25) {
+    return {
+      ...base,
+      marks: { revoked: { seq: 77 } },
+    };
+  }
+  return base;
+});
+
+const BUDGET_ROWS: readonly Row[] = [
+  {
+    table: "ledger.monthly_budgets",
+    entity: padId("e", 1) as EntityId,
+    entity_key: { category: "Groceries" },
+    ver: "v14.0",
+    valid_from: "2026-01-01",
+    valid_to: "2026-07-01",
+    valid_to_inclusive: "2026-06-30",
+    values: { category: "Groceries", limit_amount: "800.00", owner_note: "Spring cap" },
+  },
+  {
+    table: "ledger.monthly_budgets",
+    entity: padId("e", 1) as EntityId,
+    entity_key: { category: "Groceries" },
+    ver: "v14.0",
+    valid_from: "2026-07-01",
+    valid_to: null,
+    values: { category: "Groceries", limit_amount: "950.00", owner_note: "Adjusted mid-year" },
+    marks: {
+      awaiting: [
+        { item: PENDING_2, fields: ["limit_amount"], proposed: { limit_amount: "1000.00" } },
+      ],
+    },
+  },
+  {
+    table: "ledger.monthly_budgets",
+    entity: padId("e", 2) as EntityId,
+    entity_key: { category: "Dining" },
+    ver: "v11.0",
+    valid_from: "2026-01-01",
+    valid_to: null,
+    values: { category: "Dining", limit_amount: "400.00", owner_note: null },
+  },
+];
+
+const MONTHLY_SUMMARY_ROWS: readonly Row[] = [
+  {
+    table: "ledger.monthly_summary",
+    key: { month: "2026-12", category: "Groceries" },
+    values: { month: "2026-12", category: "Groceries", total_amount: "612.40", entry_count: "8" },
+    marks: { computed_at_read: true },
+    input_marks: {
+      disputed: 1,
+      awaiting: 1,
+      flagged: 1,
+      premise_changed: 2,
+      items: [PENDING_1, PENDING_2],
+    },
+  },
+  {
+    table: "ledger.monthly_summary",
+    key: { month: "2026-12", category: "Dining" },
+    values: { month: "2026-12", category: "Dining", total_amount: "245.00", entry_count: "4" },
+    marks: { computed_at_read: true },
+  },
+];
+
+const WORKOUT_ROWS: readonly Row[] = [
+  {
+    table: "health.workouts",
+    row: padId("r", 201) as RowId,
+    ver: "v34.0",
+    values: {
+      performed_at: "2026-12-14T07:30:00+08:00",
+      activity: "Run",
+      duration_min: "42",
+      distance_km: { value: "8.1", unit: "km" },
+    },
+  },
+  {
+    table: "health.workouts",
+    row: padId("r", 202) as RowId,
+    ver: "v32.0",
+    values: {
+      performed_at: "2026-12-12T18:10:00+08:00",
+      activity: "Strength",
+      duration_min: "55",
+      distance_km: null,
+    },
+  },
+];
+
+const BODY_METRICS_ROWS: readonly Row[] = [
+  {
+    table: "health.body_metrics",
+    entity: padId("e", 101) as EntityId,
+    entity_key: { metric: "weight" },
+    ver: "v29.0",
+    valid_from: "2026-11-01",
+    valid_to: null,
+    values: {
+      metric: "weight",
+      value: { value: "67.4", unit: "kg" },
+      source_device: "Smart Scale",
+    },
+    marks: { disputed: [{ item: PENDING_3, fields: ["value"] }] },
+  },
+];
+
+const WEARABLE_SLEEP_ROWS: readonly Row[] = [
+  {
+    table: "health.wearable_sleep",
+    row: padId("r", 301) as RowId,
+    values: { sleep_date: "2026-12-14", duration_min: "448", readiness_score: "84" },
+    marks: { linked: true },
+  },
+  {
+    table: "health.wearable_sleep",
+    row: padId("r", 302) as RowId,
+    values: { sleep_date: "2026-12-13", duration_min: "412", readiness_score: "76" },
+    marks: { linked: true },
+  },
+];
+
+const BOOK_ROWS: readonly Row[] = [
+  {
+    table: "reading.books",
+    row: padId("r", 401) as RowId,
+    ver: "v8.0",
+    values: {
+      title: "Designing Data-Intensive Applications",
+      author: "Martin Kleppmann",
+      status: "finished",
+      rating: "5",
+    },
+  },
+  {
+    table: "reading.books",
+    row: padId("r", 402) as RowId,
+    ver: "v9.0",
+    values: {
+      title: "The Timeless Way of Building",
+      author: "Christopher Alexander",
+      status: "reading",
+      rating: null,
+    },
+  },
+];
+
+export const MOCK_TABLE_ROWS: Readonly<Record<string, readonly Row[]>> = {
+  "ledger.expenses": EXPENSE_BASE_ROWS,
+  "ledger.monthly_budgets": BUDGET_ROWS,
+  "ledger.monthly_summary": MONTHLY_SUMMARY_ROWS,
+  "health.workouts": WORKOUT_ROWS,
+  "health.body_metrics": BODY_METRICS_ROWS,
+  "health.wearable_sleep": WEARABLE_SLEEP_ROWS,
+  "reading.books": BOOK_ROWS,
+};
+
+export const MOCK_SOURCES: Readonly<Record<string, SourcesGetResult>> = {
+  [MOCK_SOURCE_RECEIPT_ID]: {
+    mode: "get",
+    id: MOCK_SOURCE_RECEIPT_ID,
+    kind: "user_message",
+    level: "user_stated",
+    slot: "ledger",
+    recorded_at: "2026-12-14T09:15:00.000Z",
+    stated_at: "2026-12-14T08:50:00.000Z",
+    actor: DESKTOP_AGENT,
+    text: "Paid 18.50 USD at Fresh Market for groceries this morning (receipt rcp-2026-001).",
+    produced: [
+      {
+        target: { table: "ledger.expenses", row: padId("r", 1) as RowId },
+        seq: 100,
+        fields: ["spent_on", "merchant", "category", "amount", "currency"],
+        role: "value",
+      },
+    ],
+  },
+  [MOCK_SOURCE_BULK_ID]: {
+    mode: "get",
+    id: MOCK_SOURCE_BULK_ID,
+    kind: "file_ref",
+    level: "user_stated",
+    slot: "ledger",
+    recorded_at: "2026-12-13T12:00:00.000Z",
+    actor: DESKTOP_AGENT,
+    correction: true,
+    file: {
+      name: "december-card-statement.csv",
+      mime: "text/csv",
+      size: 18432,
+      sha256: "a".repeat(64),
+      origin: "uploads/december-card-statement.csv",
+      excerpt:
+        "spent_on,merchant,category,amount,currency\n2026-12-14,Fresh Market,Groceries,18.50,USD",
+    },
+    produced: Array.from({ length: 50 }, (_, idx) => ({
+      target: { table: "ledger.expenses", row: padId("r", idx + 1) as RowId },
+      seq: 100 - idx,
+      fields: ["amount", "merchant"],
+      role: "value" as const,
+    })),
+    produced_total: 64,
+  },
+  [MOCK_SOURCE_PENDING_DEL_ID]: {
+    mode: "get",
+    id: MOCK_SOURCE_PENDING_DEL_ID,
+    kind: "user_message",
+    level: "user_stated",
+    slot: "ledger",
+    recorded_at: "2026-12-11T08:00:00.000Z",
+    actor: USER,
+    deletion: {
+      state: "pending",
+      item: PENDING_4,
+      expires_at: "2026-12-21T08:00:00.000Z",
+    },
+  },
+  [MOCK_SOURCE_REMOVED_ID]: {
+    mode: "get",
+    id: MOCK_SOURCE_REMOVED_ID,
+    kind: "tool_result",
+    level: "user_stated",
+    slot: "ledger",
+    recorded_at: "2026-12-01T08:00:00.000Z",
+    actor: DESKTOP_AGENT,
+    deletion: {
+      state: "removed",
+      at: "2026-12-05T10:00:00.000Z",
+      reason: "expiry",
+    },
+  },
+};
+
+export function mockTimelineFor(table: string, row: Row): TimelineResult {
+  const isFirstExpense = table === "ledger.expenses" && row.row === padId("r", 1);
+  return {
+    mode: "timeline",
+    target: {
+      table,
+      ...(row.row !== undefined ? { row: row.row } : {}),
+      ...(row.entity !== undefined ? { entity: row.entity } : {}),
+    },
+    sv: 4,
+    timezone: "Asia/Shanghai",
+    ver: row.ver ?? "v100.0",
+    total: isFirstExpense ? 3 : 1,
+    ...(isFirstExpense ? { partially_deleted: true as const } : {}),
+    entries: isFirstExpense
+      ? [
+          {
+            seq: 100,
+            recorded_at: "2026-12-14T09:15:00.000Z",
+            actor: DESKTOP_AGENT,
+            intent: "correct",
+            via: { resolve: PENDING_1, decision: "take_candidate" },
+            dropped_fields: true,
+            fields: {
+              amount: {
+                result: "applied",
+                before: "19.00",
+                after: "18.50",
+                sources: {
+                  value: [
+                    {
+                      id: MOCK_SOURCE_BULK_ID,
+                      kind: "file_ref",
+                      correction: true,
+                      level: "user_stated",
+                    },
+                  ],
+                  operation: [],
+                },
+              },
+            },
+            premises: [
+              {
+                target: { table: "ledger.monthly_budgets", entity: padId("e", 1) as EntityId },
+                ver: "v12.0",
+                state: "changed",
+                reason: "update",
+                since: 88,
+              },
+              {
+                hidden: true,
+                state: "ended",
+                since: 80,
+              },
+            ],
+          },
+          {
+            seq: 98,
+            recorded_at: "2026-12-14T08:55:00.000Z",
+            actor: USER,
+            intent: "insert",
+            fields: {
+              merchant: {
+                result: "applied",
+                after: "Fresh Market",
+                sources: {
+                  value: [
+                    { id: MOCK_SOURCE_RECEIPT_ID, kind: "user_message", level: "user_stated" },
+                  ],
+                  operation: [],
+                },
+              },
+              note: {
+                result: "removed",
+                removed: true,
+                sources: {
+                  value: [{ id: MOCK_SOURCE_REMOVED_ID, kind: "tool_result", removed: true }],
+                  operation: [],
+                },
+              },
+            },
+          },
+          {
+            seq: 95,
+            recorded_at: "2026-12-14T08:50:00.000Z",
+            actor: USER,
+            intent: "insert",
+            fields: {
+              spent_on: {
+                result: "applied",
+                after: "2026-12-28",
+                sources: {
+                  value: [
+                    { id: MOCK_SOURCE_PENDING_DEL_ID, kind: "user_message", level: "user_stated" },
+                  ],
+                  operation: [],
+                },
+              },
+            },
+          },
+        ]
+      : [
+          {
+            seq: 50,
+            recorded_at: "2026-12-14T07:30:00.000Z",
+            actor: USER,
+            intent: "insert",
+            fields: {
+              "*": {
+                result: "applied",
+                sources: {
+                  value: [
+                    { id: MOCK_SOURCE_RECEIPT_ID, kind: "user_message", level: "user_stated" },
+                  ],
+                  operation: [],
+                },
+              },
+            },
+          },
+        ],
+    reads: [
+      {
+        read: "rd_mock_0001",
+        seq: 100,
+        at: "2026-12-14T09:20:00.000Z",
+        actor: DESKTOP_AGENT,
+        task: "weekly-budget-check",
+      },
+    ],
+  };
+}
+
+export function mockAsOfFor(table: string, row: Row, asOf: number | string): AsOfResult {
+  const seq = typeof asOf === "number" ? asOf : 98;
+  const historicalRow: Row = {
+    ...row,
+    ver: `h${seq}.0`,
+    historical: true,
+    values:
+      table === "ledger.expenses" && seq < 100 ? { ...row.values, amount: "19.00" } : row.values,
+    ...(seq < 98 ? { marks: { partially_deleted: true as const } } : {}),
+  };
+  return {
+    mode: "as_of",
+    as_of: {
+      seq,
+      ...(typeof asOf === "string"
+        ? { recorded_at: asOf }
+        : seq > 0
+          ? { recorded_at: "2026-12-14T08:55:00.000Z" }
+          : {}),
+    },
+    sv: 4,
+    timezone: "Asia/Shanghai",
+    total: 1,
+    rows: [historicalRow],
+    ...(seq < 98 ? { partially_deleted: true as const } : {}),
+  };
+}
+
+export const MOCK_ACTIVITY_HEAD_SEQ = 100;
+
+export const MOCK_ACTIVITY_ENTRIES: readonly ActivityEntry[] = [
+  {
+    seq: 100,
+    at: "2026-12-14T09:15:00.000Z",
+    slot_id: MOCK_LEDGER_SLOT_ID,
+    slot: "ledger",
+    actor: {
+      id: DESKTOP_AGENT.id as ActivityEntry["actor"]["id"],
+      kind: "connection",
+      name: DESKTOP_AGENT.name,
+    },
+    kind: "write",
+    event_type: "record.corrected",
+    tables: [{ table_id: MOCK_TABLE_EXPENSES_ID, name: "ledger.expenses" }],
   },
 ];

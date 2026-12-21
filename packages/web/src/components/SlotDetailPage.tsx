@@ -10,9 +10,11 @@ import {
   runSlotArtifactsLoad,
   runSlotDetailLoad,
 } from "../detail-loaders.ts";
+import { useActivityPoll } from "../hooks/useActivityPoll.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { pickDisplayName, shortTableName } from "../labels.ts";
 import { RequestGate } from "../request-gate.ts";
+import { ActivityBanner } from "./ActivityBanner.tsx";
 import { ChevronRightIcon, PageDocIcon, RefreshIcon, TableIcon } from "./Icons.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
 
@@ -154,6 +156,19 @@ export function SlotDetailPage({
     };
   }, [loadSlot, slotId]);
 
+  const activity = useActivityPoll({
+    client,
+    slot: slot?.slot,
+    slotId: slot?.slot_id,
+    enabled: slot !== null && !notFound,
+    onUnauthorized,
+  });
+
+  const handleManualRefresh = () => {
+    activity.dismissAndAcknowledge();
+    void loadSlot();
+  };
+
   if (loading && slot === null) {
     return <div className="ss-empty-compact">{s.loading}</div>;
   }
@@ -205,12 +220,20 @@ export function SlotDetailPage({
             aria-label={s.refreshNow}
             title={s.refreshNow}
             disabled={loading}
-            onClick={() => void loadSlot()}
+            onClick={handleManualRefresh}
           >
             <RefreshIcon className={loading ? "wv-spin" : undefined} />
           </button>
         </div>
       </header>
+
+      <ActivityBanner
+        hasUpdates={activity.hasUpdates}
+        restored={activity.restored}
+        locale={locale}
+        refreshing={loading}
+        onRefresh={handleManualRefresh}
+      />
 
       <div className="wv-slot-meta-row wv-slot-meta-bar">
         <span className="wv-meta-chip num">{s.slotTablesCount(slot.tables.length)}</span>

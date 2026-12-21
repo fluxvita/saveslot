@@ -1,6 +1,7 @@
 // The viewer's own texts (its shell, pages and drawers), over those of the Artifact components, whose
 // formatting it uses as they are. All formatted output is plain text (never HTML or Markdown).
 
+import type { WhereOp } from "@fluxvita/saveslot-contract";
 import {
   type UiStrings,
   getStrings as uiStrings,
@@ -112,6 +113,124 @@ export interface ViewerStrings extends UiStrings {
   connectionsSubtitle: string;
   rowDetailHeading: string;
   sectionPendingImpl: string;
+
+  // Records browsing, marks, row detail, history, sources, activity (PR 2 of #639)
+  recordsFilterHeading: string;
+  recordsAddFilter: string;
+  recordsRemoveFilter: string;
+  recordsApplyFilters: string;
+  recordsClearFilters: string;
+  recordsFilterField: string;
+  recordsFilterOp: string;
+  recordsFilterValue: string;
+  recordsFilterValueListHint: string;
+  recordsFilterNullTrue: string;
+  recordsFilterNullFalse: string;
+  recordsEmptyTitle: string;
+  recordsEmptyDesc: string;
+  recordsPageSummary: (page: number, total: number) => string;
+  recordsPageSize: string;
+  recordsPrevPage: string;
+  recordsNextPage: string;
+  recordsColId: string;
+  recordsColValidFrom: string;
+  recordsColValidTo: string;
+  recordsColMarks: string;
+  recordsColAction: string;
+  recordsOpenRow: string;
+  recordsDerivedNoRowLink: string;
+  recordsPartialDeletedNotice: string;
+  recordsLinkedWindowNotice: (hours: number) => string;
+  recordsLinkedFilteredNotice: (n: number) => string;
+  recordsWhereOpLabels: Record<WhereOp, string>;
+  recordsVerLabel: (ver: string) => string;
+  recordsChangedBy: (actor: string) => string;
+
+  markDisputed: (fields: string[]) => string;
+  markAwaiting: (fields: string[], isRevert: boolean, isRevoke: boolean) => string;
+  markFlagged: (reason: string) => string;
+  markCorrected: string;
+  markRevoked: (seq: number) => string;
+  markPossiblyAffected: (reason: string) => string;
+  markPartiallyDeleted: string;
+  markPendingDeletion: string;
+  markDanglingRef: (field: string, state: "revoked" | "deleted") => string;
+  markPremiseChanged: (table: string, reason: string, since: number) => string;
+  markPremiseChangedHidden: (since: number) => string;
+  markPremiseChangedTotal: (total: number, shown: number) => string;
+  markComputedAtRead: string;
+  markLinked: string;
+  inputMarksPrefix: string;
+  inputMarkDisputed: (n: number) => string;
+  inputMarkAwaiting: (n: number) => string;
+  inputMarkFlagged: (n: number) => string;
+  inputMarkPremiseChanged: (n: number) => string;
+  inputMarkItemsLabel: string;
+
+  rowTabValues: string;
+  rowTabHistory: string;
+  rowHistoryTimeline: string;
+  rowHistoryAsOf: string;
+  rowSegmentHeading: (from: string, to: string) => string;
+  rowFieldColValue: string;
+  rowFieldColMeta: string;
+  rowLevelLabel: (level: string) => string;
+  rowLiteralLabel: (literal: string) => string;
+  rowRefSummaryLabel: string;
+  rowPremisesHeading: string;
+  rowPremiseHidden: (state: string) => string;
+  rowPremiseVisible: (table: string, state: string, seen: string) => string;
+  rowNoHistory: string;
+  rowLinkedNoHistory: string;
+  rowHistoryDroppedFields: string;
+  rowHistoryPartialDeleted: string;
+  rowHistorySources: string;
+  rowHistoryReadsHeading: string;
+  rowHistoryViaResolve: (decision: string) => string;
+  rowHistoryViaDeletion: (action: string) => string;
+  rowHistoryViaUndo: (seq: number) => string;
+  rowHistoryViaSchema: (sv: number) => string;
+  rowHistoryBefore: string;
+  rowHistoryAfter: string;
+  rowHistoryNoValue: string;
+  rowHistoryUncovered: string;
+  rowHistoryRemoved: string;
+  rowHistoryPremises: string;
+  rowHistoryAsOfInputLabel: string;
+  rowHistoryAsOfInputPlaceholder: string;
+  rowHistoryAsOfValidAtLabel: string;
+  rowHistoryAsOfApply: string;
+  rowHistoryAsOfMeta: (seq: number, recordedAt?: string) => string;
+  rowHistoryAsOfInvalid: string;
+  rowHistoryAsOfEmpty: string;
+  rowHistoricalBadge: string;
+  rowInspectSeq: (seq: number) => string;
+
+  sourceDrawerTitle: string;
+  sourceKindLabel: string;
+  sourceLevelLabel: string;
+  sourceRecordedAt: string;
+  sourceStatedAt: string;
+  sourceActor: string;
+  sourceCorrectionBadge: string;
+  sourceTextHeading: string;
+  sourceFileHeading: string;
+  sourceFileSize: (bytes: number) => string;
+  sourceFileSha256: string;
+  sourceFileOrigin: string;
+  sourceFileExcerpt: string;
+  sourceProducedHeading: string;
+  sourceProducedTruncated: (shown: number, total: number) => string;
+  sourceProducedRole: (role: "value" | "operation" | "interval") => string;
+  sourceNoProduced: string;
+  sourceDeletionPending: (expiresAt: string) => string;
+  sourceDeletionRemoved: (at: string, reason: string) => string;
+  sourceViewPendingItem: string;
+  sourceNotFound: string;
+
+  activityNewDataBanner: string;
+  activityRefreshBtn: string;
+  activityRestoredBanner: string;
 
   // Artifact List
   listHeading: string;
@@ -297,6 +416,139 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     sectionPendingImpl:
       "该页面将在 #639 的后续阶段接入（本 PR 先完成导航骨架、ID 路由与数据空间/表结构浏览）。",
 
+    recordsFilterHeading: "按字段筛选",
+    recordsAddFilter: "添加条件",
+    recordsRemoveFilter: "移除",
+    recordsApplyFilters: "应用筛选",
+    recordsClearFilters: "清空",
+    recordsFilterField: "字段",
+    recordsFilterOp: "条件",
+    recordsFilterValue: "值",
+    recordsFilterValueListHint: "多个值用英文逗号分隔",
+    recordsFilterNullTrue: "为空",
+    recordsFilterNullFalse: "不为空",
+    recordsEmptyTitle: "没有符合条件的记录",
+    recordsEmptyDesc: "可调整或清空上方的字段筛选条件。",
+    recordsPageSummary: (page, total) => `第 ${page} 页 · 共 ${total} 条`,
+    recordsPageSize: "每页",
+    recordsPrevPage: "上一页",
+    recordsNextPage: "下一页",
+    recordsColId: "记录 ID",
+    recordsColValidFrom: "生效自",
+    recordsColValidTo: "生效至",
+    recordsColMarks: "标记",
+    recordsColAction: "详情",
+    recordsOpenRow: "查看",
+    recordsDerivedNoRowLink: "派生行",
+    recordsPartialDeletedNotice: "该时间点部分数据已被删除，相关记录未列出。",
+    recordsLinkedWindowNotice: (hours) => `外部只读表未指定时间条件，默认读取近 ${hours} 小时。`,
+    recordsLinkedFilteredNotice: (n) => `提供方为当前会话过滤了 ${n} 段数据或字段。`,
+    recordsWhereOpLabels: {
+      "=": "等于",
+      "!=": "不等于",
+      "<": "小于",
+      "<=": "小于等于",
+      ">": "大于",
+      ">=": "大于等于",
+      in: "属于列表",
+      contains: "包含",
+      is_null: "为空判断",
+    },
+    recordsVerLabel: (ver) => `版本 ${ver}`,
+    recordsChangedBy: (actor) => `最近由 ${actor} 写入`,
+
+    markDisputed: (fields) => (fields.length > 0 ? `有争议（${fields.join(", ")}）` : "有争议"),
+    markAwaiting: (fields, isRevert, isRevoke) => {
+      const base = isRevert ? "待确认回退" : isRevoke ? "待确认撤销" : "待确认";
+      return fields.length > 0 ? `${base}（${fields.join(", ")}）` : base;
+    },
+    markFlagged: (reason) => `已标记（${reason}）`,
+    markCorrected: "已更正",
+    markRevoked: (seq) => `已撤销 #${seq}`,
+    markPossiblyAffected: (reason) => `可能受影响（${reason}）`,
+    markPartiallyDeleted: "部分已删除",
+    markPendingDeletion: "待删除",
+    markDanglingRef: (field, state) =>
+      state === "deleted" ? `引用失效（${field} 已删除）` : `引用失效（${field} 已撤销）`,
+    markPremiseChanged: (table, reason, since) => `前提已变（${table} · ${reason} · #${since}）`,
+    markPremiseChangedHidden: (since) => `前提已变（不可见表 · #${since}）`,
+    markPremiseChangedTotal: (total, shown) => `前提变更共 ${total} 条（已显示 ${shown}）`,
+    markComputedAtRead: "读取时计算",
+    markLinked: "外部只读",
+    inputMarksPrefix: "输入标记：",
+    inputMarkDisputed: (n) => `${n} 项争议`,
+    inputMarkAwaiting: (n) => `${n} 项待确认`,
+    inputMarkFlagged: (n) => `${n} 项已标记`,
+    inputMarkPremiseChanged: (n) => `${n} 项前提已变`,
+    inputMarkItemsLabel: "相关待处理",
+
+    rowTabValues: "当前值",
+    rowTabHistory: "历史",
+    rowHistoryTimeline: "时间线",
+    rowHistoryAsOf: "历史时刻快照",
+    rowSegmentHeading: (from, to) => `生效区间 ${from} — ${to}`,
+    rowFieldColValue: "当前值",
+    rowFieldColMeta: "来源与状态",
+    rowLevelLabel: (level) => `来源等级：${level}`,
+    rowLiteralLabel: (literal) => `字面量：${literal}`,
+    rowRefSummaryLabel: "引用摘要",
+    rowPremisesHeading: "生效前提声明",
+    rowPremiseHidden: (state) => `不可见目标（${state}）`,
+    rowPremiseVisible: (table, state, seen) => `${table} · ${state} · 基于 ${seen}`,
+    rowNoHistory: "暂无历史记录。",
+    rowLinkedNoHistory: "外部只读表不在 SaveSlot 日志中保存变更历史。",
+    rowHistoryDroppedFields: "此次写入还包含当前表结构已移除的字段；可用历史时刻快照查看。",
+    rowHistoryPartialDeleted: "此记录包含已被执行删除的历史区间，部分修改前的值不再显示。",
+    rowHistorySources: "来源",
+    rowHistoryReadsHeading: "关联读取记录",
+    rowHistoryViaResolve: (decision) => `裁决：${decision}`,
+    rowHistoryViaDeletion: (action) => `删除操作：${action}`,
+    rowHistoryViaUndo: (seq) => `回退 #${seq}`,
+    rowHistoryViaSchema: (sv) => `结构变更 v${sv}`,
+    rowHistoryBefore: "前",
+    rowHistoryAfter: "后",
+    rowHistoryNoValue: "无值",
+    rowHistoryUncovered: "未覆盖",
+    rowHistoryRemoved: "内容已删除",
+    rowHistoryPremises: "前提",
+    rowHistoryAsOfInputLabel: "操作序号或 RFC 3339 时间",
+    rowHistoryAsOfInputPlaceholder: "例如 12 或 2026-12-10T08:00:00Z",
+    rowHistoryAsOfValidAtLabel: "业务时间（可选）",
+    rowHistoryAsOfApply: "查看快照",
+    rowHistoryAsOfMeta: (seq, recordedAt) =>
+      recordedAt !== undefined ? `操作 #${seq} · ${recordedAt}` : `操作 #${seq}`,
+    rowHistoryAsOfInvalid: "请输入非负整数序号或有效的 RFC 3339 时间。",
+    rowHistoryAsOfEmpty: "该时刻此记录不存在。",
+    rowHistoricalBadge: "历史快照",
+    rowInspectSeq: (seq) => `看 #${seq} 快照`,
+
+    sourceDrawerTitle: "源数据详情",
+    sourceKindLabel: "类型",
+    sourceLevelLabel: "等级",
+    sourceRecordedAt: "记录时间",
+    sourceStatedAt: "声称时间",
+    sourceActor: "写入方",
+    sourceCorrectionBadge: "更正来源",
+    sourceTextHeading: "原始文本",
+    sourceFileHeading: "文件元数据",
+    sourceFileSize: (bytes) => `${bytes.toLocaleString("zh-CN")} 字节`,
+    sourceFileSha256: "SHA-256",
+    sourceFileOrigin: "来源位置",
+    sourceFileExcerpt: "摘要",
+    sourceProducedHeading: "产生的写入",
+    sourceProducedTruncated: (shown, total) => `仅显示前 ${shown} 条（共 ${total} 条）`,
+    sourceProducedRole: (role) =>
+      role === "value" ? "字段值" : role === "operation" ? "操作" : "时间区间",
+    sourceNoProduced: "没有可见的关联写入。",
+    sourceDeletionPending: (expiresAt) => `待删除宽限期内（到期：${expiresAt}），内容已隐藏。`,
+    sourceDeletionRemoved: (at, reason) => `已于 ${at} 删除（原因：${reason}）。`,
+    sourceViewPendingItem: "查看待处理事项",
+    sourceNotFound: "找不到该源数据，或当前会话无法查看。",
+
+    activityNewDataBanner: "可能有新数据。",
+    activityRefreshBtn: "刷新",
+    activityRestoredBanner: "数据已发生恢复或导入，请手动刷新。",
+
     listHeading: "我的页面",
     listSubtitle: "由 Agent 为你生成的实时数据视图，随数据写入自动更新。",
     searchPlaceholder: "搜索页面标题…",
@@ -481,6 +733,149 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     rowDetailHeading: "Record detail",
     sectionPendingImpl:
       "This view lands in the follow-up PRs for #639. This first PR sets up the shell, ID routes, and slot/table schema browsing.",
+
+    recordsFilterHeading: "Filter by field",
+    recordsAddFilter: "Add condition",
+    recordsRemoveFilter: "Remove",
+    recordsApplyFilters: "Apply filters",
+    recordsClearFilters: "Clear",
+    recordsFilterField: "Field",
+    recordsFilterOp: "Operator",
+    recordsFilterValue: "Value",
+    recordsFilterValueListHint: "Comma-separated values",
+    recordsFilterNullTrue: "Is null",
+    recordsFilterNullFalse: "Is not null",
+    recordsEmptyTitle: "No matching records",
+    recordsEmptyDesc: "Adjust or clear the field filters above.",
+    recordsPageSummary: (page, total) => `Page ${page} · ${total} total`,
+    recordsPageSize: "Per page",
+    recordsPrevPage: "Previous",
+    recordsNextPage: "Next",
+    recordsColId: "Record ID",
+    recordsColValidFrom: "Valid from",
+    recordsColValidTo: "Valid to",
+    recordsColMarks: "Marks",
+    recordsColAction: "Detail",
+    recordsOpenRow: "Open",
+    recordsDerivedNoRowLink: "Derived",
+    recordsPartialDeletedNotice:
+      "Part of the data at this point has been deleted; affected rows are omitted.",
+    recordsLinkedWindowNotice: (hours) =>
+      `No time filter given; showing the provider's default ${hours}h window.`,
+    recordsLinkedFilteredNotice: (n) =>
+      `The provider filtered ${n} stretch(es) or field(s) for this session.`,
+    recordsWhereOpLabels: {
+      "=": "=",
+      "!=": "!=",
+      "<": "<",
+      "<=": "<=",
+      ">": ">",
+      ">=": ">=",
+      in: "in",
+      contains: "contains",
+      is_null: "is null",
+    },
+    recordsVerLabel: (ver) => `Ver ${ver}`,
+    recordsChangedBy: (actor) => `Last changed by ${actor}`,
+
+    markDisputed: (fields) => (fields.length > 0 ? `Disputed (${fields.join(", ")})` : "Disputed"),
+    markAwaiting: (fields, isRevert, isRevoke) => {
+      const base = isRevert
+        ? "Awaiting revert"
+        : isRevoke
+          ? "Awaiting revoke"
+          : "Awaiting confirmation";
+      return fields.length > 0 ? `${base} (${fields.join(", ")})` : base;
+    },
+    markFlagged: (reason) => `Flagged (${reason})`,
+    markCorrected: "Corrected",
+    markRevoked: (seq) => `Revoked #${seq}`,
+    markPossiblyAffected: (reason) => `Possibly affected (${reason})`,
+    markPartiallyDeleted: "Partly deleted",
+    markPendingDeletion: "Pending deletion",
+    markDanglingRef: (field, state) => `Dangling ref (${field}: ${state})`,
+    markPremiseChanged: (table, reason, since) =>
+      `Premise changed (${table} · ${reason} · #${since})`,
+    markPremiseChangedHidden: (since) => `Premise changed (hidden target · #${since})`,
+    markPremiseChangedTotal: (total, shown) => `${total} premise changes total (${shown} shown)`,
+    markComputedAtRead: "Computed at read",
+    markLinked: "Linked",
+    inputMarksPrefix: "Input marks:",
+    inputMarkDisputed: (n) => `${n} disputed`,
+    inputMarkAwaiting: (n) => `${n} awaiting`,
+    inputMarkFlagged: (n) => `${n} flagged`,
+    inputMarkPremiseChanged: (n) => `${n} premise changed`,
+    inputMarkItemsLabel: "Pending item",
+
+    rowTabValues: "Current values",
+    rowTabHistory: "History",
+    rowHistoryTimeline: "Timeline",
+    rowHistoryAsOf: "As of",
+    rowSegmentHeading: (from, to) => `Valid ${from} — ${to}`,
+    rowFieldColValue: "Value",
+    rowFieldColMeta: "Provenance",
+    rowLevelLabel: (level) => `Level: ${level}`,
+    rowLiteralLabel: (literal) => `Literal: ${literal}`,
+    rowRefSummaryLabel: "Ref summary",
+    rowPremisesHeading: "Active premise declarations",
+    rowPremiseHidden: (state) => `Hidden target (${state})`,
+    rowPremiseVisible: (table, state, seen) => `${table} · ${state} · seen ${seen}`,
+    rowNoHistory: "No history entries yet.",
+    rowLinkedNoHistory: "Linked tables do not store change history in the SaveSlot log.",
+    rowHistoryDroppedFields:
+      "This write also touched fields removed from the current schema; inspect as-of snapshot to read them.",
+    rowHistoryPartialDeleted:
+      "This record includes a stretch erased by an executed deletion; some prior values are omitted.",
+    rowHistorySources: "Sources",
+    rowHistoryReadsHeading: "Recorded reads",
+    rowHistoryViaResolve: (decision) => `Resolved: ${decision}`,
+    rowHistoryViaDeletion: (action) => `Deletion: ${action}`,
+    rowHistoryViaUndo: (seq) => `Undo #${seq}`,
+    rowHistoryViaSchema: (sv) => `Schema v${sv}`,
+    rowHistoryBefore: "Before",
+    rowHistoryAfter: "After",
+    rowHistoryNoValue: "No value",
+    rowHistoryUncovered: "Uncovered",
+    rowHistoryRemoved: "Removed",
+    rowHistoryPremises: "Premises",
+    rowHistoryAsOfInputLabel: "Operation number or RFC 3339 instant",
+    rowHistoryAsOfInputPlaceholder: "e.g. 12 or 2026-12-10T08:00:00Z",
+    rowHistoryAsOfValidAtLabel: "Business time (optional)",
+    rowHistoryAsOfApply: "Load snapshot",
+    rowHistoryAsOfMeta: (seq, recordedAt) =>
+      recordedAt !== undefined ? `Op #${seq} · ${recordedAt}` : `Op #${seq}`,
+    rowHistoryAsOfInvalid: "Enter a non-negative integer seq or a valid RFC 3339 instant.",
+    rowHistoryAsOfEmpty: "This record did not exist at that point.",
+    rowHistoricalBadge: "Historical",
+    rowInspectSeq: (seq) => `As of #${seq}`,
+
+    sourceDrawerTitle: "Source detail",
+    sourceKindLabel: "Kind",
+    sourceLevelLabel: "Level",
+    sourceRecordedAt: "Recorded at",
+    sourceStatedAt: "Stated at",
+    sourceActor: "Actor",
+    sourceCorrectionBadge: "Correction",
+    sourceTextHeading: "Original text",
+    sourceFileHeading: "File metadata",
+    sourceFileSize: (bytes) => `${bytes.toLocaleString("en-US")} bytes`,
+    sourceFileSha256: "SHA-256",
+    sourceFileOrigin: "Origin",
+    sourceFileExcerpt: "Excerpt",
+    sourceProducedHeading: "Produced writes",
+    sourceProducedTruncated: (shown, total) => `Showing first ${shown} of ${total}`,
+    sourceProducedRole: (role) =>
+      role === "value" ? "Value" : role === "operation" ? "Operation" : "Interval",
+    sourceNoProduced: "No visible produced writes.",
+    sourceDeletionPending: (expiresAt) =>
+      `Deletion pending (grace ends ${expiresAt}); content withheld.`,
+    sourceDeletionRemoved: (at, reason) => `Removed at ${at} (reason: ${reason}).`,
+    sourceViewPendingItem: "Open pending item",
+    sourceNotFound: "Source not found, or not available in this session.",
+
+    activityNewDataBanner: "New data may be available.",
+    activityRefreshBtn: "Refresh",
+    activityRestoredBanner: "Data was restored or imported. Refresh to load the latest state.",
 
     listHeading: "Artifacts",
     listSubtitle: "Live views built by your agents, refreshed as your data changes.",

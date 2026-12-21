@@ -8,7 +8,14 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ArtifactEvaluation, ArtifactHealth } from "@fluxvita/saveslot-contract";
+import {
+  type ArtifactEvaluation,
+  type ArtifactHealth,
+  INPUT_MARK_KEYS,
+  type InputMarks,
+  MARK_KEYS,
+  type Marks,
+} from "@fluxvita/saveslot-contract";
 import { buildEChartsTheme, type ThemeMode } from "@fluxvita/saveslot-ui/chart-theme";
 import { type ComponentType, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -114,6 +121,18 @@ describe("Viewer React rendering contracts", () => {
     readonly locale: ViewerLocale;
     readonly onGoSlots: () => void;
   }>;
+  let MarksBadges: ComponentType<{
+    readonly marks?: Marks | undefined;
+    readonly inputMarks?: InputMarks | undefined;
+    readonly locale: ViewerLocale;
+  }>;
+  let ActivityBanner: ComponentType<{
+    readonly hasUpdates: boolean;
+    readonly restored: boolean;
+    readonly locale: ViewerLocale;
+    readonly refreshing: boolean;
+    readonly onRefresh: () => void;
+  }>;
 
   beforeAll(async () => {
     server = await createServer({
@@ -141,12 +160,20 @@ describe("Viewer React rendering contracts", () => {
     const sectionMod = (await server.ssrLoadModule("/src/components/SectionPlaceholder.tsx")) as {
       SectionPlaceholder: typeof SectionPlaceholder;
     };
+    const marksMod = (await server.ssrLoadModule("/src/components/MarksBadges.tsx")) as {
+      MarksBadges: typeof MarksBadges;
+    };
+    const activityMod = (await server.ssrLoadModule("/src/components/ActivityBanner.tsx")) as {
+      ActivityBanner: typeof ActivityBanner;
+    };
     AsciiAmbientCanvas = asciiMod.AsciiAmbientCanvas;
     ArtifactDetailTitleBlock = detailMod.ArtifactDetailTitleBlock;
     ArtifactBlocks = blocksMod.ArtifactBlocks;
     NotFoundView = notFoundMod.NotFoundView;
     TopBar = topBarMod.TopBar;
     SectionPlaceholder = sectionMod.SectionPlaceholder;
+    MarksBadges = marksMod.MarksBadges;
+    ActivityBanner = activityMod.ActivityBanner;
   }, 30_000);
 
   afterAll(async () => {
@@ -367,6 +394,99 @@ describe("Viewer React rendering contracts", () => {
       createElement(SectionPlaceholder, { kind: "reads", locale: "zh-CN", onGoSlots: () => {} }),
     );
     expect(zhHtml).toContain("这里不含你自己在查看器里的查看。");
+  });
+
+  it("renders all 13 Marks keys and all 5 InputMarks keys without dropping or linking linked rows", () => {
+    expect(MARK_KEYS).toHaveLength(13);
+    expect(INPUT_MARK_KEYS).toHaveLength(5);
+
+    const allMarks: Marks = {
+      disputed: [{ item: "pi_disputed", fields: ["amount"] }],
+      awaiting: [{ item: "pi_awaiting", fields: ["note"], proposed: { note: "hi" } }],
+      flagged: [{ item: "pi_flagged", reason: "duplicate_keys" }],
+      corrected: true,
+      revoked: { seq: 12 },
+      possibly_affected: { reason: "correct" },
+      partially_deleted: true,
+      pending_deletion: { item: "pi_deletion" },
+      dangling_ref: [{ field: "budget_ref", state: "deleted" }],
+      premise_changed: [
+        {
+          premise: { table: "ledger.monthly_budgets", entity: "e_1" },
+          seen: "v1.0",
+          reason: "update",
+          since: 8,
+          fields: ["amount"],
+          declared: { seq: 7, actor: { kind: "user", id: "u_1", name: "alex" } },
+        },
+        { hidden: true, since: 9, fields: ["category"] },
+      ],
+      premise_changed_total: 12,
+      computed_at_read: true,
+      linked: true,
+    };
+    const inputMarks: InputMarks = {
+      disputed: 2,
+      awaiting: 1,
+      flagged: 3,
+      premise_changed: 4,
+      items: ["pi_input_1"],
+    };
+
+    const html = renderToStaticMarkup(
+      createElement(MarksBadges, { marks: allMarks, inputMarks, locale: "en" }),
+    );
+    expect(html).toContain('href="/pending/pi_disputed"');
+    expect(html).toContain('href="/pending/pi_awaiting"');
+    expect(html).toContain('href="/pending/pi_flagged"');
+    expect(html).toContain('href="/pending/pi_deletion"');
+    expect(html).toContain('href="/pending/pi_input_1"');
+    expect(html).toContain("Corrected");
+    expect(html).toContain("Revoked #12");
+    expect(html).toContain("Possibly affected (correct)");
+    expect(html).toContain("Partly deleted");
+    expect(html).toContain("Dangling ref (budget_ref: deleted)");
+    expect(html).toContain("Premise changed (ledger.monthly_budgets");
+    expect(html).toContain("hidden target");
+    expect(html).toContain("12 premise changes total (2 shown)");
+    expect(html).toContain("Computed at read");
+    expect(html).toContain("Linked");
+    expect(html).toContain("2 disputed");
+    expect(html).toContain("1 awaiting");
+    expect(html).toContain("3 flagged");
+    expect(html).toContain("4 premise changed");
+
+    // Linked-only rows must not carry any /pending/ link.
+    const linkedOnly = renderToStaticMarkup(
+      createElement(MarksBadges, { marks: { linked: true }, locale: "en" }),
+    );
+    expect(linkedOnly).toContain("Linked");
+    expect(linkedOnly).not.toContain("/pending/");
+  });
+
+  it("renders ActivityBanner only when updates exist and requires manual refresh", () => {
+    const empty = renderToStaticMarkup(
+      createElement(ActivityBanner, {
+        hasUpdates: false,
+        restored: false,
+        locale: "en",
+        refreshing: false,
+        onRefresh: () => {},
+      }),
+    );
+    expect(empty).toBe("");
+
+    const active = renderToStaticMarkup(
+      createElement(ActivityBanner, {
+        hasUpdates: true,
+        restored: false,
+        locale: "en",
+        refreshing: false,
+        onRefresh: () => {},
+      }),
+    );
+    expect(active).toContain("New data may be available.");
+    expect(active).toContain("Refresh");
   });
 });
 
