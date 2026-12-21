@@ -555,7 +555,7 @@ const APPENDS: ReadonlySet<RestoreStep["kind"]> = new Set([
  * already rules out (every order with the same steps up to the refused one) needs far fewer than
  * all of them: every order of four steps is 24.
  */
-export const ORDERS_TRIED = 64;
+export const ORDERS_TRIED = 8;
 
 /**
  * Tests only: try the registry's order alone and leave the real run to take it on its own, as
