@@ -302,14 +302,14 @@ ledger · schema v2 · Asia/Shanghai · 家里的日常支出与预算；不记�
   monthly_total（派生 · 只读）每月支出合计
 ```
 
-`slot_describe`：表的种类、时间类型、行数与业务时间范围、规模提示（外部只读表写提供方现在说的行数与时间范围，标明是它说的；它现在给不了时写明给不了）；对有记录的每张基础表，另写一行说明删表会怎样（把它的 N 行移出当前读取；它们留在历史里，且这张表不能再恢复为当前表；删除要等用户确认），派生表没有自己的数据可丢、外部只读表的行在提供方，都不写这一行；每个字段的名字、类型、单位、精度（`decimal`、`quantity`：小数位数）、说明、是否必填与范围、别名，以及展示名（`label`，03-data-model/07「展示名」：各语言都写，每项写成「标签 名字」，一个对象的都在同一个边界里，如 `label: zh-CN 距离, en Distance`；表的展示名在表那一行同样写）；疑似重复判据、来源键、字段组；派生表的规则版本与依赖。说明、别名与展示名都是不可信文本，在边界里（例子里省略了标签）。`slot_list` 不写展示名：它是 Agent 挑 slot 用的一览，要守工具列表与结果的预算，而展示名是给人看的。
+`slot_describe`：表的种类、时间类型、行数与业务时间范围、规模提示（外部只读表写提供方现在说的行数与时间范围，标明是它说的；它现在给不了时写明给不了）；对有记录的每张基础表，另写一行说明删表会怎样（把它的 N 行移出当前读取；它们留在历史里，且这张表不能再恢复为当前表；删除要等用户确认），派生表没有自己的数据可丢、外部只读表的行在提供方，都不写这一行；每个字段的名字、类型、单位、精度（`decimal`、`quantity`：小数位数）、说明、是否必填与范围、别名，以及展示名（`label`，03-data-model/07「展示名」：各语言都写，按标签排序，每项写成「标签 名字」，一个对象的都在同一个边界里，如 `label: en Distance, zh-CN 距离`；表的展示名在表那一行同样写）；疑似重复判据、来源键、字段组；派生表的规则版本与依赖。说明、别名与展示名都是不可信文本，在边界里（例子里省略了标签）。`slot_list` 不写展示名：它是 Agent 挑 slot 用的一览，要守工具列表与结果的预算，而展示名是给人看的。
 
 ```
 health · schema v2 · Asia/Shanghai
 runs（基础 · 事件类，按 date）每次跑步一行 · 132 行 · 2026-03-02 至 2026-11-08
   dropping it takes its 132 rows out of current reads; they stay in the history, and it cannot be made a current table again
   date        date        跑步当天（slot 时区的自然日）  必填
-  distance    quantity km 6 位小数 距离  必填 ≥ 0  别名：里程、公里数 · label: zh-CN 距离, en Distance
+  distance    quantity km 6 位小数 距离  必填 ≥ 0  别名：里程、公里数 · label: en Distance, zh-CN 距离
   …
   疑似重复判据：date + distance
 weekly_mileage（派生 · 只读）每周跑量与记录覆盖，周一起算 · 规则 r1 v1 · 依赖 runs.date、runs.distance

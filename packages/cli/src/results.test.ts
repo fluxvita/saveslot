@@ -410,7 +410,7 @@ describe("slot show (06 §4.3)", () => {
     } as never;
     const lines = render(catalogTables(labelled), terminal).split("\n");
     expect(lines[1]).toBe(
-      `health.runs (base · event, by date)  「each run」 · aliases: 「jog」, 「跑步」 · ${TEXTS.label} 「zh-CN 跑步记录, en Runs」`,
+      `health.runs (base · event, by date)  「each run」 · aliases: 「jog」, 「跑步」 · ${TEXTS.label} 「en Runs, zh-CN 跑步记录」`,
     );
     expect(lines[3]).toBe(
       `  distance  quantity 「km」 6 decimal places (half_up)  「how far」 · aliases: 「km run」 · ${TEXTS.label} 「en Distance」`,

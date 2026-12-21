@@ -2855,7 +2855,7 @@ describe("display names (07 «Display names»; 05 §6 slot_describe, §7 label_i
     const x = renderResult(s.tool, { ...s.result, tables });
     expect(x).toMatch(
       // One boundary for all of an object's languages.
-      new RegExp(` · label: ${B}zh-CN 支出, en Expenses</untrusted-data-`),
+      new RegExp(` · label: ${B}en Expenses, zh-CN 支出</untrusted-data-`),
     );
     expect(x).toMatch(new RegExp(` · label: ${B}en Day</untrusted-data-`));
     // Without one, no label part.

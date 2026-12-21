@@ -108,7 +108,10 @@ function aliasesOf(aliases: readonly string[] | undefined): Line {
  */
 function labelOf(label: unknown): Line {
   if (label === null || typeof label !== "object" || Array.isArray(label)) return [];
-  const entries = Object.entries(label as Record<string, unknown>);
+  // By tag, as MCP writes them: the label's own order, not how it was stored.
+  const entries = Object.entries(label as Record<string, unknown>).sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
   if (entries.length === 0) return [];
   return t` · ${words(TEXTS.label)} ${untrusted(entries.map(([tag, v]) => `${tag} ${String(v)}`).join(", "))}`;
 }

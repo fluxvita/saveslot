@@ -849,13 +849,14 @@ const REF_TARGET: ReadonlySet<string> = new Set<string>(REF_TARGETS);
 
 /**
  * A table's or field's display names (07 «Display names»; 05 §6 `slot_describe`): every language
- * given, `tag name` each, all of them inside one boundary (one pair of tags an object, not one a
+ * given, by tag, `tag name` each, all of them inside one boundary (one pair of tags an object, not one a
  * language: a table of 200 fields stays within the result budget). None: nothing. slot_list does
  * not show them.
  */
 function labelOf(v: unknown): Line {
   if (!isObj(v)) return [];
-  const entries = Object.entries(v);
+  // By tag, so the order is the label's own and not how it was stored (its JCS text sorts them).
+  const entries = Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return entries.length > 0
     ? t` · label: ${untrusted(entries.map(([tag, name]) => `${tag} ${String(name)}`).join(", "))}`
     : [];
