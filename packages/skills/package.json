@@ -1,6 +1,6 @@
 {
   "name": "@fluxvita/saveslot-skills",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "The official saveslot skills: Agent Skill packages that tell an agent how to set up and keep a kind of record, with the package format and its checks, the built-in table definitions, and a builder of the static files a host serves. 0.1.x goes with saveslot 0.4; 0.2 and later with saveslot 0.5 and later.",
   "license": "Apache-2.0",
   "repository": {

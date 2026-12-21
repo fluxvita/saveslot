@@ -1,5 +1,13 @@
 # @fluxvita/saveslot-skills
 
+## 0.2.1
+
+### Patch Changes
+
+- dcb351f: The README says the CLI reads the skills from the service: `saveslot skill install <host> --skill <id>` installs one of them into the host's skill directory.
+- a8ebd49: The official skills no longer ask the agent for a record's or a Slot's `open` link, which the receipts of saveslot 0.5 in server mode do not carry. An agent gives a link only when a tool result includes one, such as a source's connection address or an Artifact's link, never builds a SaveSlot address itself, and otherwise names the Slot and table where the result is.
+- f703658: **Upgrade 15 official Skills with audited schemas, derived tables, and concise Agent guides.** All 15 non-health/non-baby official Skills (`bills-subscriptions`, `resale-profit`, `project-keeper`, `solo-business-crm`, `job-search`, `school-family`, `shop-orders`, `handmade-shop`, `content-studio`, `creator-partnerships`, `founder-relationship-crm`, `research-hub`, `competitor-tracker`, `industry-tracker`, and `hiring-tracker`) now ship with tightened enum and foreign-key constraints, 27 read-only derived summary tables, domain edge-case guardrails, concise `SKILL.md` conversation rules (87–101 lines), and on-demand `references/artifact-blueprint.md` dashboard blueprints.
+
 ## 0.2.0
 
 ### Minor Changes
