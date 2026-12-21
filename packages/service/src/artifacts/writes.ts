@@ -50,7 +50,9 @@ import {
 } from "./hashes.ts";
 import {
   type ArtifactCall,
+  callerSees,
   invalid,
+  liveSlot,
   missing,
   narrowed,
   notFound,
@@ -260,6 +262,9 @@ async function replayed(c: ArtifactCall, s: ArtifactSetting, r: Recorded): Promi
   const now = await c.tenant.store.read((tx) =>
     withAppStorage(tx, s.role, (a) => readArtifact(a, r.artifact)),
   );
+  // As any read of it: an Artifact a connection no longer sees (its slot frozen or removed since,
+  // or out of its range) is not found, not handed back by the request sent again.
+  if (now !== undefined && !(await callerSees(c, now.slot))) throw notFound("artifact");
   const ref = { id: r.artifact, rev: r.rev, rev_token: r.revToken };
   if (r.revisionsDeleted !== null)
     return { artifact: ref, revisions: r.revisionsDeleted, replayed: true };
@@ -483,8 +488,11 @@ export async function artifactCreate(c: ArtifactCall, x: WriteExtras = {}): Prom
     const restores = await restoresOf(c);
     const t = await trial(c, s, { artifact: id, rev: 1, slot, spec });
     try {
-      await c.tenant.store.write((tx) =>
-        withAppStorage(tx, s.role, async (a) => {
+      await c.tenant.store.write(async (tx) => {
+        // The slot again, in the transaction that saves: frozen or removed since the trial run, it
+        // is not there, and nothing is saved on it (04-lifecycle §2, §3).
+        if ((await liveSlot(tx, slot.slot)) === undefined) throw notFound("slot");
+        return withAppStorage(tx, s.role, async (a) => {
           if ((await recordOf(a, c.ctx, k)) !== undefined)
             throw new KeyTaken("the request key is recorded");
           const n = Number(
@@ -518,8 +526,8 @@ export async function artifactCreate(c: ArtifactCall, x: WriteExtras = {}): Prom
             ],
           );
           await record(a, c.ctx, k, { artifact: id, rev: 1, revToken: revToken(1, restores) });
-        }),
-      );
+        });
+      });
     } catch (e) {
       await t.keep(0);
       throw e;
@@ -556,8 +564,11 @@ async function revise(
   const rev = found.artifact.rev + 1;
   const t = await trial(c, s, { artifact: found.artifact.id, rev, slot: found.slot, spec });
   try {
-    await c.tenant.store.write((tx) =>
-      withAppStorage(tx, s.role, async (a) => {
+    await c.tenant.store.write(async (tx) => {
+      // The slot again, in the transaction that saves: frozen or removed since the trial run, the
+      // Artifact is not there to change, and no revision is added (04-lifecycle §2, §3).
+      if ((await liveSlot(tx, found.artifact.slot)) === undefined) throw notFound("artifact");
+      return withAppStorage(tx, s.role, async (a) => {
         if ((await recordOf(a, c.ctx, k)) !== undefined)
           throw new KeyTaken("the request key is recorded");
         const locked = await a.query<{ rev: number | string }>(
@@ -597,8 +608,8 @@ async function revise(
           rev,
           revToken: revToken(rev, restores),
         });
-      }),
-    );
+      });
+    });
   } catch (e) {
     await t.keep(0);
     throw e;

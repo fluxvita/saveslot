@@ -178,12 +178,22 @@ export interface Seen {
  * The slot `id` as Artifacts see it: undefined when it is removed, and when a whole slot's deletion
  * froze it, answered alike in its grace period and after it is carried out (04-lifecycle §2).
  */
-async function liveSlot(
+export async function liveSlot(
   tx: Parameters<typeof slotState>[0],
   id: string,
 ): Promise<SlotState | undefined> {
   const state = await slotState(tx, id);
   return state?.frozen === false ? state : undefined;
+}
+
+/**
+ * Whether the caller may see an Artifact on `slot` (04-contract §18 «Visibility»): a connection only
+ * while the slot is there and not frozen, and in its range; the user always.
+ */
+export async function callerSees(c: ArtifactCall, slot: string): Promise<boolean> {
+  if (c.principal !== "connection") return true;
+  if (!inRange(c.ctx, slot)) return false;
+  return (await c.tenant.store.read((tx) => liveSlot(tx, slot))) !== undefined;
 }
 
 export async function seen(c: ArtifactCall, s: ArtifactSetting, id: unknown): Promise<Seen> {
@@ -617,7 +627,12 @@ const resultEtag = (
   queries: Record<string, QueryOutcome>,
 ) => keyedHash(c.cursors.derive(ETAG_PURPOSE), ["result", id, rev, queries]);
 
-/** Writes the health of revision `rev` when it is still the current one; a failure only logged. */
+/**
+ * Writes the health of revision `rev` when it is still the current one; a failure only logged. The
+ * slot is looked at again in the same transaction: frozen or removed since the evaluation read it,
+ * the health is `source_removed`, as its freezing or removal wrote (12-artifacts/04-lifecycle §2,
+ * §3), not what queries failing on a slot gone concluded.
+ */
 async function saveHealth(
   c: ArtifactCall,
   s: ArtifactSetting,
@@ -625,9 +640,12 @@ async function saveHealth(
   health: StoredHealth,
 ) {
   try {
-    await c.tenant.store.write((tx) =>
-      withAppStorage(tx, s.role, (x: AppTx) => writeHealth(x, a.id, a.rev, health)),
-    );
+    await c.tenant.store.write(async (tx) => {
+      const gone = (await liveSlot(tx, a.slot)) === undefined;
+      return withAppStorage(tx, s.role, (x: AppTx) =>
+        writeHealth(x, a.id, a.rev, gone ? "source_removed" : health),
+      );
+    });
   } catch (e) {
     c.warn?.("artifact_health_not_written", {
       code: String((e as { code?: unknown } | null)?.code ?? "error"),
