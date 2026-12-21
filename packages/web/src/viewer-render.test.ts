@@ -15,6 +15,7 @@ import {
   type InputMarks,
   MARK_KEYS,
   type Marks,
+  type TimelineEntry,
 } from "@fluxvita/saveslot-contract";
 import { buildEChartsTheme, type ThemeMode } from "@fluxvita/saveslot-ui/chart-theme";
 import { type ComponentType, createElement } from "react";
@@ -22,6 +23,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { viewerPath } from "./boot.ts";
+import type { BrowsingCatalogTable } from "./browsing-contract.ts";
 import type { ViewerLocale } from "./i18n.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -133,6 +135,14 @@ describe("Viewer React rendering contracts", () => {
     readonly refreshing: boolean;
     readonly onRefresh: () => void;
   }>;
+  let TimelineEntryCard: ComponentType<{
+    readonly entry: TimelineEntry;
+    readonly fieldMap: ReadonlyMap<string, BrowsingCatalogTable["fields"][number]>;
+    readonly timeZone: string;
+    readonly locale: ViewerLocale;
+    readonly onInspectSeq: (seq: number) => void;
+    readonly onOpenSource: (sourceId: string) => void;
+  }>;
 
   beforeAll(async () => {
     server = await createServer({
@@ -166,6 +176,9 @@ describe("Viewer React rendering contracts", () => {
     const activityMod = (await server.ssrLoadModule("/src/components/ActivityBanner.tsx")) as {
       ActivityBanner: typeof ActivityBanner;
     };
+    const rowDetailMod = (await server.ssrLoadModule("/src/components/RowDetailPage.tsx")) as {
+      TimelineEntryCard: typeof TimelineEntryCard;
+    };
     AsciiAmbientCanvas = asciiMod.AsciiAmbientCanvas;
     ArtifactDetailTitleBlock = detailMod.ArtifactDetailTitleBlock;
     ArtifactBlocks = blocksMod.ArtifactBlocks;
@@ -174,6 +187,7 @@ describe("Viewer React rendering contracts", () => {
     SectionPlaceholder = sectionMod.SectionPlaceholder;
     MarksBadges = marksMod.MarksBadges;
     ActivityBanner = activityMod.ActivityBanner;
+    TimelineEntryCard = rowDetailMod.TimelineEntryCard;
   }, 30_000);
 
   afterAll(async () => {
@@ -487,6 +501,96 @@ describe("Viewer React rendering contracts", () => {
     );
     expect(active).toContain("New data may be available.");
     expect(active).toContain("Refresh");
+  });
+
+  it("renders TimelineEntryCard with localized display names, dropped-field fallback, and typed formatting", () => {
+    const fieldMap = new Map<string, BrowsingCatalogTable["fields"][number]>([
+      [
+        "amount",
+        {
+          name: "amount",
+          type: "decimal",
+          unit: "USD",
+          description: "Amount",
+          label: { en: "Amount", "zh-CN": "金额" },
+        },
+      ],
+      [
+        "note",
+        {
+          name: "note",
+          type: "text",
+          description: "Note",
+          label: { en: "Note", "zh-CN": "备注" },
+        },
+      ],
+      [
+        "performed_at",
+        {
+          name: "performed_at",
+          type: "zoned_datetime",
+          description: "Time",
+          label: { en: "Time", "zh-CN": "开始时间" },
+        },
+      ],
+    ]);
+
+    const entry: TimelineEntry = {
+      seq: 14,
+      recorded_at: "2026-12-14T08:00:00Z",
+      actor: { kind: "user", id: "u_1", name: "alex" },
+      intent: "correct",
+      fields: {
+        amount: { result: "applied", before: "18.50", after: "20.00" },
+        note: {
+          result: "applied",
+          before: "2026-01-02T09:00:00Z raw log",
+          after: "2026-01-03T10:00:00Z",
+        },
+        performed_at: {
+          result: "applied",
+          before: "2026-12-10T07:30:00Z",
+          after: "2026-12-10T08:30:00Z",
+        },
+        legacy_tag: { result: "dropped", before: "2026-01-02T09:00:00Z", after: "archived" },
+      },
+    };
+
+    const enHtml = renderToStaticMarkup(
+      createElement(TimelineEntryCard, {
+        entry,
+        fieldMap,
+        timeZone: "UTC",
+        locale: "en",
+        onInspectSeq: () => {},
+        onOpenSource: () => {},
+      }),
+    );
+    expect(enHtml).toContain("Amount");
+    expect(enHtml).toContain("18.50 USD");
+    expect(enHtml).toContain("20.00 USD");
+    // Text field and dropped field with ISO-like string prefixes stay verbatim.
+    expect(enHtml).toContain("2026-01-02T09:00:00Z raw log");
+    expect(enHtml).toContain("2026-01-03T10:00:00Z");
+    expect(enHtml).toContain("legacy_tag");
+    expect(enHtml).toContain("2026-01-02T09:00:00Z");
+    // zoned_datetime field IS formatted as a readable instant.
+    expect(enHtml).not.toContain("2026-12-10T07:30:00Z");
+    expect(enHtml).toContain("Dec 10, 2026");
+
+    const zhHtml = renderToStaticMarkup(
+      createElement(TimelineEntryCard, {
+        entry,
+        fieldMap,
+        timeZone: "UTC",
+        locale: "zh-CN",
+        onInspectSeq: () => {},
+        onOpenSource: () => {},
+      }),
+    );
+    expect(zhHtml).toContain("金额");
+    expect(zhHtml).toContain("备注");
+    expect(zhHtml).toContain("legacy_tag");
   });
 });
 

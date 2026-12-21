@@ -49,7 +49,7 @@ export function SourceDrawer({
           onUnauthorized(err.login, err.reason);
           return;
         }
-        if (err instanceof WebError && (err.status === 404 || err.status === 403)) {
+        if (err instanceof WebError && err.status === 404) {
           setNotFound(true);
           return;
         }

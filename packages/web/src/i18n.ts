@@ -123,9 +123,12 @@ export interface ViewerStrings extends UiStrings {
   recordsFilterField: string;
   recordsFilterOp: string;
   recordsFilterValue: string;
+  recordsFilterUnit: string;
   recordsFilterValueListHint: string;
+  recordsFilterInvalid: string;
   recordsFilterNullTrue: string;
   recordsFilterNullFalse: string;
+  recordsCursorExpiredNotice: string;
   recordsEmptyTitle: string;
   recordsEmptyDesc: string;
   recordsPageSummary: (page: number, total: number) => string;
@@ -424,9 +427,12 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     recordsFilterField: "字段",
     recordsFilterOp: "条件",
     recordsFilterValue: "值",
+    recordsFilterUnit: "单位",
     recordsFilterValueListHint: "多个值用英文逗号分隔",
+    recordsFilterInvalid: "请为高亮的筛选条件填写有效值（数量字段需填写单位）后再应用。",
     recordsFilterNullTrue: "为空",
     recordsFilterNullFalse: "不为空",
+    recordsCursorExpiredNotice: "分页游标已过期，已从第 1 页重新读取。",
     recordsEmptyTitle: "没有符合条件的记录",
     recordsEmptyDesc: "可调整或清空上方的字段筛选条件。",
     recordsPageSummary: (page, total) => `第 ${page} 页 · 共 ${total} 条`,
@@ -742,9 +748,13 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     recordsFilterField: "Field",
     recordsFilterOp: "Operator",
     recordsFilterValue: "Value",
+    recordsFilterUnit: "Unit",
     recordsFilterValueListHint: "Comma-separated values",
+    recordsFilterInvalid:
+      "Enter a valid value for every highlighted filter (including a unit for quantity fields) before applying.",
     recordsFilterNullTrue: "Is null",
     recordsFilterNullFalse: "Is not null",
+    recordsCursorExpiredNotice: "This page cursor expired; reloaded from page 1.",
     recordsEmptyTitle: "No matching records",
     recordsEmptyDesc: "Adjust or clear the field filters above.",
     recordsPageSummary: (page, total) => `Page ${page} · ${total} total`,

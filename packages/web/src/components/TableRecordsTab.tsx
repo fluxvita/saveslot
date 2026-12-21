@@ -6,18 +6,27 @@
 // - Full `Marks` & `InputMarks` rendering with `/pending/{item_id}` links.
 
 import type { FieldType, QueryResult, Row, WhereOp } from "@fluxvita/saveslot-contract";
-import { type MouseEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { type MouseEvent, useEffect, useMemo, useState } from "react";
 import type { BrowsingCatalogSlot, BrowsingCatalogTable } from "../browsing-contract.ts";
 import { type WebClient, WebError } from "../client.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
 import { pickDisplayName } from "../labels.ts";
 import {
+  type AppliedFilterClause,
   formatRecordValue,
   formatTargetLabel,
-  parseFilterValue,
   recordLinkId,
+  validateFilterDrafts,
   validWhereOpsForType,
 } from "../record-format.ts";
+import {
+  INITIAL_RECORDS_PAGE,
+  type RecordsPageState,
+  recordsPageNext,
+  recordsPagePrev,
+  recordsPageReset,
+  shouldRestartOnHandleExpired,
+} from "../records-paging.ts";
 import { rowPath } from "../routes.ts";
 import { MarksBadges } from "./MarksBadges.tsx";
 
@@ -26,18 +35,14 @@ interface FilterDraft {
   readonly field: string;
   readonly op: WhereOp;
   readonly value: string;
-}
-
-interface AppliedFilter {
-  readonly field: string;
-  readonly op: WhereOp;
-  readonly value?: ReturnType<typeof parseFilterValue>;
+  readonly unit: string;
 }
 
 interface FilterableField {
   readonly name: string;
   readonly label: string;
   readonly type: FieldType | "valid_from" | "valid_to";
+  readonly unit?: string | undefined;
   readonly enumValues?: readonly string[] | undefined;
 }
 
@@ -75,6 +80,7 @@ export function TableRecordsTab({
       name: f.name,
       label: pickDisplayName(f.label, f.name, locale),
       type: f.type,
+      unit: f.unit,
       enumValues: f.values,
     }));
     if (isState) {
@@ -92,32 +98,46 @@ export function TableRecordsTab({
     return map;
   }, [filterableFields]);
 
+  const [handledTableId, setHandledTableId] = useState(table.table_id);
+  const [handledRefreshToken, setHandledRefreshToken] = useState(refreshToken);
   const [nextDraftId, setNextDraftId] = useState(1);
   const [drafts, setDrafts] = useState<FilterDraft[]>([]);
-  const [appliedFilters, setAppliedFilters] = useState<AppliedFilter[]>([]);
+  const [invalidDraftIds, setInvalidDraftIds] = useState<ReadonlySet<number>>(() => new Set());
+  const [appliedFilters, setAppliedFilters] = useState<readonly AppliedFilterClause[]>([]);
   const [sort, setSort] = useState<SortState | null>(null);
   const [pageSize, setPageSize] = useState<number>(20);
-  // Stack of cursors for previously visited pages; length === pageIndex (0-based).
-  const [cursorStack, setCursorStack] = useState<Array<string | undefined>>([]);
-  const [currentCursor, setCurrentCursor] = useState<string | undefined>(undefined);
+  const [pageState, setPageState] = useState<RecordsPageState>(INITIAL_RECORDS_PAGE);
 
   const [result, setResult] = useState<QueryResult | null>(null);
   const [loadedPage, setLoadedPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Reset paging/filter state when switching to a different table.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: table.table_id is the intentional reset key.
-  useEffect(() => {
+  // Atomically reset pagination/filters before effects run on table switch or manual refresh
+  // so page 2+ never fires a stale cursor read against the previous snapshot.
+  if (table.table_id !== handledTableId) {
+    setHandledTableId(table.table_id);
+    setHandledRefreshToken(refreshToken);
     setDrafts([]);
+    setInvalidDraftIds(new Set());
     setAppliedFilters([]);
     setSort(null);
-    setCursorStack([]);
-    setCurrentCursor(undefined);
-  }, [table.table_id]);
+    setPageState(INITIAL_RECORDS_PAGE);
+    setResult(null);
+    setLoadedPage(1);
+    setError(null);
+  } else if (refreshToken !== handledRefreshToken) {
+    setHandledRefreshToken(refreshToken);
+    setPageState(recordsPageReset(pageState, false));
+  }
 
-  const loadPage = useCallback(
-    async (signal?: AbortSignal) => {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: pageState.nonce intentionally forces a fresh read on refresh, retry, or handle_expired restart.
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    let restarting = false;
+
+    const run = async () => {
       setLoading(true);
       setError(null);
       try {
@@ -125,13 +145,13 @@ export function TableRecordsTab({
           {
             table: table.table,
             limit: pageSize,
-            ...(currentCursor !== undefined ? { cursor: currentCursor } : {}),
+            ...(pageState.cursor !== undefined ? { cursor: pageState.cursor } : {}),
             ...(appliedFilters.length > 0
               ? {
                   where: appliedFilters.map((f) => ({
                     field: f.field,
                     op: f.op,
-                    ...(f.value !== undefined ? { value: f.value } : {}),
+                    value: f.value,
                   })),
                 }
               : {}),
@@ -139,38 +159,49 @@ export function TableRecordsTab({
           },
           signal,
         );
-        if (signal?.aborted) return;
+        if (signal.aborted) return;
         setResult(res);
-        setLoadedPage(cursorStack.length + 1);
+        setLoadedPage(pageState.stack.length + 1);
       } catch (err) {
-        if (signal?.aborted) return;
+        if (signal.aborted) return;
         if (err instanceof WebError && err.status === 401) {
           onUnauthorized(err.login, err.reason);
           return;
         }
+        if (err instanceof WebError && shouldRestartOnHandleExpired(pageState.cursor, err.code)) {
+          restarting = true;
+          setError(null);
+          setPageState((prev) => recordsPageReset(prev, true));
+          return;
+        }
         setError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
       } finally {
-        if (!signal?.aborted) setLoading(false);
+        if (!signal.aborted && !restarting) setLoading(false);
       }
-    },
-    [
-      appliedFilters,
-      client,
-      currentCursor,
-      cursorStack.length,
-      onUnauthorized,
-      pageSize,
-      sort,
-      table.table,
-    ],
-  );
+    };
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: refreshToken intentionally triggers a manual reload.
-  useEffect(() => {
-    const controller = new AbortController();
-    void loadPage(controller.signal);
+    void run();
     return () => controller.abort();
-  }, [loadPage, refreshToken]);
+  }, [
+    appliedFilters,
+    client,
+    onUnauthorized,
+    pageSize,
+    pageState.cursor,
+    pageState.nonce,
+    pageState.stack.length,
+    sort,
+    table.table,
+  ]);
+
+  const clearInvalidDraft = (id: number) => {
+    setInvalidDraftIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+  };
 
   const addDraft = () => {
     const first = filterableFields[0];
@@ -179,7 +210,13 @@ export function TableRecordsTab({
     const defaultOp: WhereOp = ops[0] ?? "=";
     setDrafts((prev) => [
       ...prev,
-      { id: nextDraftId, field: first.name, op: defaultOp, value: "" },
+      {
+        id: nextDraftId,
+        field: first.name,
+        op: defaultOp,
+        value: "",
+        unit: first.type === "quantity" ? (first.unit ?? "") : "",
+      },
     ]);
     setNextDraftId((n) => n + 1);
   };
@@ -187,6 +224,7 @@ export function TableRecordsTab({
   const updateDraftField = (id: number, fieldName: string) => {
     const meta = fieldMap.get(fieldName);
     const ops = meta !== undefined ? validWhereOpsForType(meta.type) : ["=" as const];
+    clearInvalidDraft(id);
     setDrafts((prev) =>
       prev.map((d) =>
         d.id === id
@@ -195,6 +233,7 @@ export function TableRecordsTab({
               field: fieldName,
               op: ops.includes(d.op) ? d.op : (ops[0] ?? "="),
               value: "",
+              unit: meta?.type === "quantity" ? (meta.unit ?? "") : "",
             }
           : d,
       ),
@@ -202,6 +241,7 @@ export function TableRecordsTab({
   };
 
   const updateDraftOp = (id: number, op: WhereOp) => {
+    clearInvalidDraft(id);
     setDrafts((prev) =>
       prev.map((d) =>
         d.id === id
@@ -216,37 +256,40 @@ export function TableRecordsTab({
   };
 
   const updateDraftValue = (id: number, value: string) => {
+    clearInvalidDraft(id);
     setDrafts((prev) => prev.map((d) => (d.id === id ? { ...d, value } : d)));
   };
 
+  const updateDraftUnit = (id: number, unit: string) => {
+    clearInvalidDraft(id);
+    setDrafts((prev) => prev.map((d) => (d.id === id ? { ...d, unit } : d)));
+  };
+
   const removeDraft = (id: number) => {
+    clearInvalidDraft(id);
     setDrafts((prev) => prev.filter((d) => d.id !== id));
   };
 
   const applyFilters = () => {
-    const built: AppliedFilter[] = [];
-    for (const d of drafts) {
-      const meta = fieldMap.get(d.field);
-      if (meta === undefined) continue;
-      const parsed = parseFilterValue(d.value, meta.type, d.op);
-      if (parsed === undefined) continue;
-      built.push({ field: d.field, op: d.op, value: parsed });
+    const checked = validateFilterDrafts(drafts, fieldMap);
+    if (!checked.ok) {
+      setInvalidDraftIds(new Set(checked.invalidIds));
+      return;
     }
-    setCursorStack([]);
-    setCurrentCursor(undefined);
-    setAppliedFilters(built);
+    setInvalidDraftIds(new Set());
+    setPageState((prev) => recordsPageReset(prev, false));
+    setAppliedFilters(checked.filters);
   };
 
   const clearFilters = () => {
     setDrafts([]);
+    setInvalidDraftIds(new Set());
     setAppliedFilters([]);
-    setCursorStack([]);
-    setCurrentCursor(undefined);
+    setPageState((prev) => recordsPageReset(prev, false));
   };
 
   const toggleSort = (fieldName: string) => {
-    setCursorStack([]);
-    setCurrentCursor(undefined);
+    setPageState((prev) => recordsPageReset(prev, false));
     setSort((prev) => {
       if (prev === null || prev.field !== fieldName) {
         return { field: fieldName, dir: "asc" };
@@ -260,21 +303,21 @@ export function TableRecordsTab({
 
   const handleNextPage = () => {
     if (result?.next_cursor === undefined) return;
-    setCursorStack((prev) => [...prev, currentCursor]);
-    setCurrentCursor(result.next_cursor);
+    const nextCursor = result.next_cursor;
+    setPageState((prev) => recordsPageNext(prev, nextCursor));
   };
 
   const handlePrevPage = () => {
-    if (cursorStack.length === 0) return;
-    const prevCursor = cursorStack[cursorStack.length - 1];
-    setCursorStack((prev) => prev.slice(0, -1));
-    setCurrentCursor(prevCursor);
+    setPageState((prev) => recordsPagePrev(prev));
   };
 
   const handlePageSizeChange = (nextSize: number) => {
     setPageSize(nextSize);
-    setCursorStack([]);
-    setCurrentCursor(undefined);
+    setPageState((prev) => recordsPageReset(prev, false));
+  };
+
+  const retryLoad = () => {
+    setPageState((prev) => ({ ...prev, nonce: prev.nonce + 1 }));
   };
 
   const onRowAnchorClick = (e: MouseEvent<HTMLAnchorElement>, rowId: string) => {
@@ -285,7 +328,7 @@ export function TableRecordsTab({
 
   const rows: readonly Row[] = result?.rows ?? [];
   const totalCount = result?.total ?? rows.length;
-  const canLinkRows = table.kind !== "derived";
+  const canLinkRows = table.kind === "base";
 
   return (
     <div className="wv-records-stack">
@@ -325,6 +368,9 @@ export function TableRecordsTab({
               const meta = fieldMap.get(draft.field);
               const ops = meta !== undefined ? validWhereOpsForType(meta.type) : (["="] as const);
               const isNullOp = draft.op === "is_null";
+              const isQuantity = meta?.type === "quantity" && !isNullOp;
+              const isInvalid = invalidDraftIds.has(draft.id);
+              const invalidCls = isInvalid ? " is-invalid" : "";
               const isEnumSingle =
                 meta?.type === "enum" &&
                 meta.enumValues !== undefined &&
@@ -377,8 +423,9 @@ export function TableRecordsTab({
                     </select>
                   ) : isEnumSingle ? (
                     <select
-                      className="wv-select wv-filter-val"
+                      className={`wv-select wv-filter-val${invalidCls}`}
                       aria-label={s.recordsFilterValue}
+                      aria-invalid={isInvalid || undefined}
                       value={draft.value}
                       onChange={(e) => updateDraftValue(draft.id, e.target.value)}
                     >
@@ -391,8 +438,9 @@ export function TableRecordsTab({
                     </select>
                   ) : isBoolSingle ? (
                     <select
-                      className="wv-select wv-filter-val"
+                      className={`wv-select wv-filter-val${invalidCls}`}
                       aria-label={s.recordsFilterValue}
+                      aria-invalid={isInvalid || undefined}
                       value={draft.value}
                       onChange={(e) => updateDraftValue(draft.id, e.target.value)}
                     >
@@ -401,19 +449,36 @@ export function TableRecordsTab({
                       <option value="false">{s.no}</option>
                     </select>
                   ) : (
-                    <input
-                      type={isDateSingle ? "date" : "text"}
-                      className="wv-input wv-filter-val"
-                      aria-label={s.recordsFilterValue}
-                      placeholder={
-                        draft.op === "in" ? s.recordsFilterValueListHint : s.recordsFilterValue
-                      }
-                      value={draft.value}
-                      onChange={(e) => updateDraftValue(draft.id, e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") applyFilters();
-                      }}
-                    />
+                    <>
+                      <input
+                        type={isDateSingle ? "date" : "text"}
+                        className={`wv-input wv-filter-val${invalidCls}`}
+                        aria-label={s.recordsFilterValue}
+                        aria-invalid={isInvalid || undefined}
+                        placeholder={
+                          draft.op === "in" ? s.recordsFilterValueListHint : s.recordsFilterValue
+                        }
+                        value={draft.value}
+                        onChange={(e) => updateDraftValue(draft.id, e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") applyFilters();
+                        }}
+                      />
+                      {isQuantity && (
+                        <input
+                          type="text"
+                          className={`wv-input wv-filter-unit${isInvalid && draft.unit.trim() === "" ? " is-invalid" : ""}`}
+                          aria-label={s.recordsFilterUnit}
+                          aria-invalid={(isInvalid && draft.unit.trim() === "") || undefined}
+                          placeholder={meta?.unit ?? s.recordsFilterUnit}
+                          value={draft.unit}
+                          onChange={(e) => updateDraftUnit(draft.id, e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") applyFilters();
+                          }}
+                        />
+                      )}
+                    </>
                   )}
 
                   <button
@@ -428,7 +493,19 @@ export function TableRecordsTab({
             })}
           </div>
         )}
+
+        {invalidDraftIds.size > 0 && (
+          <p className="wv-filter-error" role="alert">
+            {s.recordsFilterInvalid}
+          </p>
+        )}
       </section>
+
+      {pageState.expiredReset && (
+        <div className="wv-banner wv-banner-warn" role="status">
+          <span>{s.recordsCursorExpiredNotice}</span>
+        </div>
+      )}
 
       {result?.partially_deleted === true && (
         <div className="wv-banner wv-banner-warn" role="status">
@@ -451,7 +528,7 @@ export function TableRecordsTab({
       {error !== null && (
         <div className="wv-banner wv-banner-bad" role="alert">
           <span>{error}</span>
-          <button type="button" className="wv-btn wv-btn-sm" onClick={() => void loadPage()}>
+          <button type="button" className="wv-btn wv-btn-sm" onClick={retryLoad}>
             {s.retry}
           </button>
         </div>
@@ -506,7 +583,8 @@ export function TableRecordsTab({
               <tbody>
                 {rows.map((row, idx) => {
                   const linkId = canLinkRows ? recordLinkId(row) : undefined;
-                  const targetLabel = formatTargetLabel(row, locale);
+                  const targetLabel =
+                    table.kind === "linked" ? "—" : formatTargetLabel(row, locale);
                   const rowKey = `${linkId ?? targetLabel}-${row.valid_from ?? ""}-${idx}`;
                   return (
                     <tr key={rowKey}>
@@ -612,7 +690,7 @@ export function TableRecordsTab({
               <button
                 type="button"
                 className="wv-btn wv-btn-sm"
-                disabled={cursorStack.length === 0 || loading}
+                disabled={pageState.stack.length === 0 || loading}
                 onClick={handlePrevPage}
               >
                 {s.recordsPrevPage}

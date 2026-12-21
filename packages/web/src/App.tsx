@@ -334,6 +334,7 @@ export function App({
 
         {state?.kind === "ready" && route.kind === "row" && (
           <RowDetailPage
+            key={`${route.slotId}/${route.tableId}/${route.rowId}`}
             client={client}
             slotId={route.slotId}
             tableId={route.tableId}

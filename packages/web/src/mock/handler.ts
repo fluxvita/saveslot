@@ -603,8 +603,47 @@ function rawRowFieldValue(row: Row, field: string): unknown {
   return row.values[field] ?? null;
 }
 
+const MOCK_DECIMAL_RE = /^-?\d+(?:\.\d+)?$/;
+
+function isValidMockQuantity(
+  val: unknown,
+): val is { readonly value: string; readonly unit: string } {
+  if (typeof val !== "object" || val === null || Array.isArray(val)) return false;
+  const obj = val as Record<string, unknown>;
+  return (
+    typeof obj["value"] === "string" &&
+    MOCK_DECIMAL_RE.test(obj["value"].trim()) &&
+    typeof obj["unit"] === "string" &&
+    obj["unit"].trim() !== ""
+  );
+}
+
+function normalizeMockQuantity(q: { readonly value: string; readonly unit: string }): {
+  readonly dimension: string;
+  readonly scaled: number;
+} {
+  const num = Number(q.value);
+  const unit = q.unit.trim();
+  if (unit === "km") return { dimension: "length", scaled: num * 1000 };
+  if (unit === "m") return { dimension: "length", scaled: num };
+  if (unit === "kg") return { dimension: "mass", scaled: num * 1000 };
+  if (unit === "g") return { dimension: "mass", scaled: num };
+  return { dimension: `unit:${unit}`, scaled: num };
+}
+
+function compareQuantityValues(a: unknown, b: unknown): number | undefined {
+  if (!isValidMockQuantity(a) || !isValidMockQuantity(b)) return undefined;
+  const na = normalizeMockQuantity(a);
+  const nb = normalizeMockQuantity(b);
+  if (na.dimension !== nb.dimension) return undefined;
+  return na.scaled - nb.scaled;
+}
+
 function comparableValue(val: unknown): string | number | boolean | null {
   if (val === null || val === undefined) return null;
+  if (isValidMockQuantity(val)) {
+    return normalizeMockQuantity(val).scaled;
+  }
   if (typeof val === "object" && "value" in val) {
     const num = Number((val as { value: unknown }).value);
     return Number.isFinite(num) ? num : String((val as { value: unknown }).value);
@@ -640,6 +679,30 @@ function matchesWhereClause(
     return wantNull ? actual === null : actual !== null;
   }
   if (actual === null) return false;
+  if (fieldType === "quantity") {
+    if (clause.op === "in") {
+      const list = Array.isArray(clause.value) ? clause.value : [];
+      return list.some((candidate) => compareQuantityValues(actual, candidate) === 0);
+    }
+    const cmp = compareQuantityValues(actual, clause.value);
+    if (cmp === undefined) return clause.op === "!=";
+    switch (clause.op) {
+      case "=":
+        return cmp === 0;
+      case "!=":
+        return cmp !== 0;
+      case "<":
+        return cmp < 0;
+      case "<=":
+        return cmp <= 0;
+      case ">":
+        return cmp > 0;
+      case ">=":
+        return cmp >= 0;
+      default:
+        return false;
+    }
+  }
   if (clause.op === "contains") {
     return String(actual)
       .toLowerCase()
@@ -890,6 +953,34 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
       (r) => includeRevoked || r.marks?.revoked === undefined,
     );
 
+    const hasRowParam = Object.hasOwn(body, "row") && body["row"] !== undefined;
+    const hasEntityParam = Object.hasOwn(body, "entity") && body["entity"] !== undefined;
+    if (hasRowParam && hasEntityParam) {
+      return error(400, "invalid_argument", { reason: "mutually_exclusive", param: "entity" });
+    }
+    if (hasRowParam || hasEntityParam) {
+      const targetParam = hasRowParam ? "row" : "entity";
+      if (resolved.table.kind === "derived") {
+        return error(400, "invalid_argument", { reason: "derived_table", param: targetParam });
+      }
+      if (resolved.table.kind === "linked") {
+        return error(400, "invalid_argument", { reason: "linked_table", param: targetParam });
+      }
+      const isStateTable = resolved.table.time?.type === "state";
+      if (hasRowParam) {
+        if (isStateTable || typeof body["row"] !== "string" || !body["row"].startsWith("r_")) {
+          return error(400, "invalid_argument", { reason: "malformed", param: "row" });
+        }
+      } else {
+        if (!isStateTable) {
+          return error(400, "invalid_argument", { reason: "not_state_table", param: "entity" });
+        }
+        if (typeof body["entity"] !== "string" || !body["entity"].startsWith("e_")) {
+          return error(400, "invalid_argument", { reason: "malformed", param: "entity" });
+        }
+      }
+    }
+
     const rowFilter = typeof body["row"] === "string" ? body["row"] : undefined;
     const entityFilter = typeof body["entity"] === "string" ? body["entity"] : undefined;
     let filtered = allRows;
@@ -905,11 +996,26 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
       const clause = rawClause as { field?: unknown; op?: unknown; value?: unknown };
       if (typeof clause.field !== "string" || typeof clause.op !== "string") continue;
       const fieldName = clause.field;
+      const fieldType = fieldTypes.get(fieldName);
+      // Mirror 04-contract `where`: quantity comparison values must carry `{ value, unit }`.
+      if (fieldType === "quantity" && clause.op !== "is_null") {
+        if (clause.op === "in") {
+          if (
+            !Array.isArray(clause.value) ||
+            clause.value.length === 0 ||
+            !clause.value.every(isValidMockQuantity)
+          ) {
+            return error(400, "invalid_argument", { reason: "malformed", param: "where" });
+          }
+        } else if (!isValidMockQuantity(clause.value)) {
+          return error(400, "invalid_argument", { reason: "malformed", param: "where" });
+        }
+      }
       filtered = filtered.filter((r) =>
         matchesWhereClause(
           r,
           { field: fieldName, op: clause.op as WhereOp, value: clause.value },
-          fieldTypes.get(fieldName),
+          fieldType,
         ),
       );
     }
@@ -938,6 +1044,9 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
     const cursorRaw = typeof body["cursor"] === "string" ? body["cursor"] : undefined;
     let offset = 0;
     if (cursorRaw !== undefined) {
+      if (cursorRaw === "cur_mock_expired") {
+        return error(410, "handle_expired", { reason: "expired" });
+      }
       const m = /^cur_mock_(\d+)$/.exec(cursorRaw);
       if (m === null) return error(400, "invalid_argument", { param: "cursor" });
       offset = Number(m[1]);

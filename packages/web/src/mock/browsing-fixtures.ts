@@ -534,6 +534,7 @@ export const MOCK_PENDING_ITEMS: readonly PendingListItem[] = [
     type: "deletion",
     status: "open",
     slot: "ledger",
+    sv: 4,
     reason: "request",
     opened_at: "2026-12-14T05:10:00.000Z",
     opened_by: USER,
@@ -798,13 +799,11 @@ const BODY_METRICS_ROWS: readonly Row[] = [
 const WEARABLE_SLEEP_ROWS: readonly Row[] = [
   {
     table: "health.wearable_sleep",
-    row: padId("r", 301) as RowId,
     values: { sleep_date: "2026-12-14", duration_min: "448", readiness_score: "84" },
     marks: { linked: true },
   },
   {
     table: "health.wearable_sleep",
-    row: padId("r", 302) as RowId,
     values: { sleep_date: "2026-12-13", duration_min: "412", readiness_score: "76" },
     marks: { linked: true },
   },

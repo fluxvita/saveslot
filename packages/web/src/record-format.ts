@@ -41,11 +41,33 @@ export function isListWhereOp(op: WhereOp): boolean {
   return op === "in";
 }
 
-/** Parses a `Value` for a `where` filter clause without coercing decimals through IEEE-754 float. */
+const INTEGER_RE = /^-?\d+$/;
+const DECIMAL_RE = /^-?\d+(?:\.\d+)?$/;
+
+function parseQuantityItem(rawItem: string, defaultUnit?: string): Quantity | undefined {
+  const t = rawItem.trim();
+  if (t === "") return undefined;
+  // Accept explicit "<decimal> <unit>" (e.g. "5000 m") or bare "<decimal>" paired with a unit.
+  const inlineMatch = /^(-?\d+(?:\.\d+)?)\s+(\S+(?:\s+\S+)*)$/.exec(t);
+  if (inlineMatch?.[1] !== undefined && inlineMatch[2] !== undefined) {
+    return { value: inlineMatch[1], unit: inlineMatch[2] };
+  }
+  const unit = defaultUnit?.trim() ?? "";
+  if (unit !== "" && DECIMAL_RE.test(t)) {
+    return { value: t, unit };
+  }
+  return undefined;
+}
+
+/**
+ * Parses a `Value` for a `where` filter clause without coercing decimals through IEEE-754 float.
+ * Quantity fields always produce `{ value, unit }` (or `Quantity[]` for `in`) per 04-contract.
+ */
 export function parseFilterValue(
   raw: string,
   fieldType: FieldType | "valid_from" | "valid_to",
   op: WhereOp,
+  defaultUnit?: string,
 ): Value | Value[] | boolean | undefined {
   const trimmed = raw.trim();
   if (op === "is_null") {
@@ -58,8 +80,20 @@ export function parseFilterValue(
       .map((s) => s.trim())
       .filter((s) => s !== "");
     if (items.length === 0) return undefined;
-    if (fieldType === "integer" || fieldType === "decimal") {
-      return items;
+    if (fieldType === "quantity") {
+      const quantities: Quantity[] = [];
+      for (const item of items) {
+        const parsed = parseQuantityItem(item, defaultUnit);
+        if (parsed === undefined) return undefined;
+        quantities.push(parsed);
+      }
+      return quantities;
+    }
+    if (fieldType === "integer") {
+      return items.every((item) => INTEGER_RE.test(item)) ? items : undefined;
+    }
+    if (fieldType === "decimal") {
+      return items.every((item) => DECIMAL_RE.test(item)) ? items : undefined;
     }
     return items;
   }
@@ -68,8 +102,71 @@ export function parseFilterValue(
     if (trimmed === "false") return false;
     return undefined;
   }
-  // Keep integer/decimal/quantity as exact decimal strings per contract §1.4.
+  if (fieldType === "quantity") {
+    return parseQuantityItem(trimmed, defaultUnit);
+  }
+  if (fieldType === "integer") {
+    return INTEGER_RE.test(trimmed) ? trimmed : undefined;
+  }
+  if (fieldType === "decimal") {
+    return DECIMAL_RE.test(trimmed) ? trimmed : undefined;
+  }
   return trimmed;
+}
+
+export interface FilterDraftInput {
+  readonly id: number;
+  readonly field: string;
+  readonly op: WhereOp;
+  readonly value: string;
+  readonly unit?: string | undefined;
+}
+
+export interface FilterFieldMeta {
+  readonly name: string;
+  readonly type: FieldType | "valid_from" | "valid_to";
+  readonly unit?: string | undefined;
+}
+
+export interface AppliedFilterClause {
+  readonly field: string;
+  readonly op: WhereOp;
+  readonly value: Exclude<ReturnType<typeof parseFilterValue>, undefined>;
+}
+
+export type ValidateFilterDraftsResult =
+  | { readonly ok: true; readonly filters: readonly AppliedFilterClause[] }
+  | { readonly ok: false; readonly invalidIds: readonly number[] };
+
+/**
+ * Validates every filter draft before applying. Never drops unparseable drafts: if any draft is
+ * invalid, returns its IDs so the UI keeps all drafts intact and highlights what needs fixing.
+ */
+export function validateFilterDrafts(
+  drafts: readonly FilterDraftInput[],
+  fieldMap: ReadonlyMap<string, FilterFieldMeta>,
+): ValidateFilterDraftsResult {
+  const filters: AppliedFilterClause[] = [];
+  const invalidIds: number[] = [];
+  for (const draft of drafts) {
+    const meta = fieldMap.get(draft.field);
+    if (meta === undefined) {
+      invalidIds.push(draft.id);
+      continue;
+    }
+    const effectiveUnit =
+      meta.type === "quantity" ? (draft.unit !== undefined ? draft.unit : meta.unit) : undefined;
+    const parsed = parseFilterValue(draft.value, meta.type, draft.op, effectiveUnit);
+    if (parsed === undefined) {
+      invalidIds.push(draft.id);
+      continue;
+    }
+    filters.push({ field: draft.field, op: draft.op, value: parsed });
+  }
+  if (invalidIds.length > 0) {
+    return { ok: false, invalidIds };
+  }
+  return { ok: true, filters };
 }
 
 export function isQuantity(value: Value | undefined): value is Quantity {
@@ -97,13 +194,10 @@ export function formatRecordValue(
     return `${value.value} ${value.unit}`.trim();
   }
   if (typeof value === "string") {
-    if (
-      opts?.fieldType === "zoned_datetime" ||
-      (/^\d{4}-\d{2}-\d{2}T/.test(value) && opts?.fieldType !== "text")
-    ) {
+    if (opts?.fieldType === "zoned_datetime") {
       return formatInstantShort(value, locale, {
         includeYear: true,
-        ...(opts?.timeZone !== undefined ? { timeZone: opts.timeZone } : {}),
+        ...(opts.timeZone !== undefined ? { timeZone: opts.timeZone } : {}),
       });
     }
     if (
@@ -142,7 +236,7 @@ export function formatTargetLabel(target: TargetRef, locale: ViewerLocale): stri
  * Checks whether a URL record ID matches the table's expected temporal dispatch rule:
  * - state tables expect `e_...` (`entity`)
  * - event and timeless tables expect `r_...` (`row`)
- * - derived tables have no single-record `row`/`entity` lookup
+ * - derived and linked tables have no single-record `row`/`entity` lookup (04-contract §10 `query`)
  */
 export function dispatchRecordTarget(
   tableKind: "base" | "derived" | "linked",
@@ -152,7 +246,7 @@ export function dispatchRecordTarget(
   | { readonly kind: "row"; readonly row: RowId }
   | { readonly kind: "entity"; readonly entity: EntityId }
   | undefined {
-  if (tableKind === "derived") return undefined;
+  if (tableKind === "derived" || tableKind === "linked") return undefined;
   if (timeType === "state") {
     return id.startsWith("e_") ? { kind: "entity", entity: id as EntityId } : undefined;
   }

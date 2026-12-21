@@ -491,6 +491,53 @@ describe("the 0.6.0 browsing operations through the client and the mock", () => 
     const lastAmt = Number(filtered.rows[filtered.rows.length - 1]?.values["amount"]);
     expect(firstAmt).toBeGreaterThanOrEqual(lastAmt);
 
+    // Quantity filters require { value, unit }; bare strings must be rejected by the mock.
+    const bareQtyScalar = await c
+      .queryTable({
+        table: "health.workouts",
+        where: [{ field: "distance_km", op: ">=", value: "5.0" }],
+      })
+      .catch((x: unknown) => x);
+    expect(bareQtyScalar).toMatchObject({
+      status: 400,
+      code: "invalid_argument",
+      reason: "malformed",
+    });
+
+    const bareQtyIn = await c
+      .queryTable({
+        table: "health.workouts",
+        where: [{ field: "distance_km", op: "in", value: ["8.1"] }],
+      })
+      .catch((x: unknown) => x);
+    expect(bareQtyIn).toMatchObject({
+      status: 400,
+      code: "invalid_argument",
+      reason: "malformed",
+    });
+
+    const validQtyScalar = await c.queryTable({
+      table: "health.workouts",
+      where: [{ field: "distance_km", op: ">=", value: { value: "5.0", unit: "km" } }],
+    });
+    expect(validQtyScalar.rows).toHaveLength(1);
+    expect(validQtyScalar.rows[0]?.values["activity"]).toBe("Run");
+
+    const validQtyIn = await c.queryTable({
+      table: "health.workouts",
+      where: [{ field: "distance_km", op: "in", value: [{ value: "8100", unit: "m" }] }],
+    });
+    expect(validQtyIn.rows).toHaveLength(1);
+
+    const expiredQueryCursor = await c
+      .queryTable({ table: "ledger.expenses", cursor: "cur_mock_expired" })
+      .catch((x: unknown) => x);
+    expect(expiredQueryCursor).toMatchObject({
+      status: 410,
+      code: "handle_expired",
+      reason: "expired",
+    });
+
     // State table valid_to is_null filter and entity lookup.
     const ongoing = await c.queryTable({
       table: "ledger.monthly_budgets",
@@ -517,6 +564,57 @@ describe("the 0.6.0 browsing operations through the client and the mock", () => 
     const linkedRes = await c.queryTable({ table: "health.wearable_sleep" });
     expect(linkedRes.linked?.default_window_hours).toBe(168);
     expect(linkedRes.rows.every((r) => r.marks?.linked === true)).toBe(true);
+    expect(linkedRes.rows.every((r) => r.row === undefined && r.entity === undefined)).toBe(true);
+
+    // #1358 contract checks for single-record `row` / `entity` queries.
+    const linkedByRow = await c
+      .queryTable({ table: "health.wearable_sleep", row: `r_${"1".padStart(16, "0")}` })
+      .catch((x: unknown) => x);
+    expect(linkedByRow).toMatchObject({
+      status: 400,
+      code: "invalid_argument",
+      reason: "linked_table",
+    });
+
+    const derivedByRow = await c
+      .queryTable({ table: "ledger.monthly_summary", row: `r_${"1".padStart(16, "0")}` })
+      .catch((x: unknown) => x);
+    expect(derivedByRow).toMatchObject({
+      status: 400,
+      code: "invalid_argument",
+      reason: "derived_table",
+    });
+
+    const bothRowAndEntity = await c
+      .queryTable({
+        table: "ledger.expenses",
+        row: `r_${"1".padStart(16, "0")}`,
+        entity: `e_${"1".padStart(16, "0")}`,
+      })
+      .catch((x: unknown) => x);
+    expect(bothRowAndEntity).toMatchObject({
+      status: 400,
+      code: "invalid_argument",
+      reason: "mutually_exclusive",
+    });
+
+    const rowOnState = await c
+      .queryTable({ table: "ledger.monthly_budgets", row: `r_${"1".padStart(16, "0")}` })
+      .catch((x: unknown) => x);
+    expect(rowOnState).toMatchObject({
+      status: 400,
+      code: "invalid_argument",
+      reason: "malformed",
+    });
+
+    const entityOnEvent = await c
+      .queryTable({ table: "ledger.expenses", entity: `e_${"1".padStart(16, "0")}` })
+      .catch((x: unknown) => x);
+    expect(entityOnEvent).toMatchObject({
+      status: 400,
+      code: "invalid_argument",
+      reason: "not_state_table",
+    });
 
     // History timeline & as_of.
     const timeline = await c.history({

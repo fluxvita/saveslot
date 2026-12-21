@@ -1,6 +1,6 @@
 // Row/entity detail page (`/slots/{slot_id}/tables/{table_id}/rows/{id}`, #639).
 // Resolves `(slotId, tableId)` via `resolveTableById`, dispatches `row` (`r_...`) vs `entity`
-// (`e_...`) by table temporal type and ID prefix, and normalizes missing/mismatched/empty/403/404
+// (`e_...`) by table temporal type and ID prefix, and normalizes missing/mismatched/empty/404
 // to the single neutral `NotFoundView`. Renders current values with all marks, `history.timeline`,
 // `history.as_of`, and clickable `sources.get` drawer (respecting the 50-item cap).
 
@@ -14,13 +14,14 @@ import type {
   TimelineParams,
   TimelineResult,
 } from "@fluxvita/saveslot-contract";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BrowsingCatalogSlot, BrowsingCatalogTable } from "../browsing-contract.ts";
 import { type WebClient, WebError } from "../client.ts";
 import { useActivityPoll } from "../hooks/useActivityPoll.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { pickDisplayName, shortTableName } from "../labels.ts";
 import { dispatchRecordTarget, formatRecordValue } from "../record-format.ts";
+import { RequestGate } from "../request-gate.ts";
 import { ActivityBanner } from "./ActivityBanner.tsx";
 import { RefreshIcon } from "./Icons.tsx";
 import { MarksBadges } from "./MarksBadges.tsx";
@@ -59,6 +60,190 @@ function viaLabel(via: TimelineEntry["via"], locale: ViewerLocale): string | und
 
 function flattenTimelineField(item: TimelineField | TimelineField[]): TimelineField[] {
   return Array.isArray(item) ? item : [item];
+}
+
+function SourceLinks({
+  sources,
+  locale,
+  onOpenSource,
+}: {
+  readonly sources: readonly SourceRef[];
+  readonly locale: ViewerLocale;
+  readonly onOpenSource: (sourceId: string) => void;
+}) {
+  if (sources.length === 0) return null;
+  const s = getStrings(locale);
+  return (
+    <div className="wv-source-links">
+      {sources.map((src) => (
+        <button
+          key={src.id}
+          type="button"
+          className={`wv-source-chip ${src.removed === true ? "is-removed" : ""}`}
+          onClick={() => onOpenSource(src.id)}
+        >
+          <span className="wv-mono-text num">{src.id}</span>
+          <span className="wv-source-chip-kind">{src.kind}</span>
+          {src.correction === true && <span>· {s.sourceCorrectionBadge}</span>}
+          {src.removed === true && <span>· {s.rowHistoryRemoved}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Pure presentational card for one `history.timeline` entry, using localized field labels and typed value formatting. */
+export function TimelineEntryCard({
+  entry,
+  fieldMap,
+  timeZone,
+  locale,
+  onInspectSeq,
+  onOpenSource,
+}: {
+  readonly entry: TimelineEntry;
+  readonly fieldMap: ReadonlyMap<string, BrowsingCatalogTable["fields"][number]>;
+  readonly timeZone: string;
+  readonly locale: ViewerLocale;
+  readonly onInspectSeq: (seq: number) => void;
+  readonly onOpenSource: (sourceId: string) => void;
+}) {
+  const s = getStrings(locale);
+  const viaText = viaLabel(entry.via, locale);
+
+  return (
+    <article className="wv-rev-item">
+      <div className="wv-rev-top">
+        <div className="wv-rev-title num">
+          <span>#{entry.seq}</span>
+          <span className="wv-meta-chip">{entry.intent}</span>
+          {viaText !== undefined && <span className="wv-meta-chip">{viaText}</span>}
+        </div>
+        <div className="wv-timeline-actions">
+          <span className="wv-rev-meta num">
+            {entry.actor.name} ·{" "}
+            {formatInstantShort(entry.recorded_at, locale, {
+              includeYear: true,
+              timeZone,
+            })}
+          </span>
+          <button
+            type="button"
+            className="wv-btn wv-btn-sm wv-btn-ghost"
+            onClick={() => onInspectSeq(entry.seq)}
+          >
+            {s.rowInspectSeq(entry.seq)}
+          </button>
+        </div>
+      </div>
+
+      {entry.valid !== undefined && (
+        <div className="wv-rev-meta num">
+          {s.rowSegmentHeading(
+            entry.valid.valid_from ?? "—",
+            entry.valid.valid_to === null
+              ? s.spansOngoing
+              : (entry.valid.valid_to_inclusive ?? entry.valid.valid_to),
+          )}
+        </div>
+      )}
+
+      {entry.dropped_fields === true && (
+        <div className="wv-hint-text">{s.rowHistoryDroppedFields}</div>
+      )}
+
+      <div className="wv-timeline-fields">
+        {Object.entries(entry.fields).map(([fieldName, rawChange]) => {
+          const fieldMeta = fieldMap.get(fieldName);
+          const displayName =
+            fieldMeta !== undefined
+              ? pickDisplayName(fieldMeta.label, fieldName, locale)
+              : fieldName;
+          const formatOpts = {
+            ...(fieldMeta !== undefined ? { fieldType: fieldMeta.type } : {}),
+            ...(fieldMeta?.unit !== undefined ? { unit: fieldMeta.unit } : {}),
+            timeZone,
+          };
+          const items = flattenTimelineField(rawChange);
+          return items.map((item) => {
+            const allSources = [...(item.sources?.value ?? []), ...(item.sources?.operation ?? [])];
+            return (
+              <div
+                key={`${entry.seq}-${fieldName}-${item.result}-${item.valid?.valid_from ?? ""}-${item.valid?.valid_to ?? ""}`}
+                className="wv-tl-field"
+              >
+                <div className="wv-tl-field-top">
+                  <span
+                    className={
+                      displayName === fieldName
+                        ? "wv-mono-text wv-field-display"
+                        : "wv-field-display"
+                    }
+                  >
+                    {displayName}
+                  </span>
+                  {displayName !== fieldName && <span className="wv-mono-sub">{fieldName}</span>}
+                  <span className="wv-meta-chip">{item.result}</span>
+                  {item.no_value === true && (
+                    <span className="wv-meta-chip">{s.rowHistoryNoValue}</span>
+                  )}
+                  {item.uncovered === true && (
+                    <span className="wv-meta-chip">{s.rowHistoryUncovered}</span>
+                  )}
+                  {item.removed === true && (
+                    <span className="wv-mark-chip is-bad">{s.rowHistoryRemoved}</span>
+                  )}
+                </div>
+                {(item.before !== undefined || item.after !== undefined) && (
+                  <div className="wv-tl-diff num">
+                    {item.before !== undefined && (
+                      <span>
+                        {s.rowHistoryBefore}: {formatRecordValue(item.before, locale, formatOpts)}
+                      </span>
+                    )}
+                    {item.before !== undefined && item.after !== undefined && (
+                      <span aria-hidden="true"> → </span>
+                    )}
+                    {item.after !== undefined && (
+                      <span>
+                        {s.rowHistoryAfter}: {formatRecordValue(item.after, locale, formatOpts)}
+                      </span>
+                    )}
+                  </div>
+                )}
+                {allSources.length > 0 && (
+                  <div className="wv-tl-sources">
+                    <span className="wv-meta-k">{s.rowHistorySources}: </span>
+                    <SourceLinks sources={allSources} locale={locale} onOpenSource={onOpenSource} />
+                  </div>
+                )}
+              </div>
+            );
+          });
+        })}
+      </div>
+
+      {entry.premises !== undefined && entry.premises.length > 0 && (
+        <div className="wv-tl-premises">
+          <span className="wv-meta-k">{s.rowHistoryPremises}: </span>
+          {entry.premises.map((p) => (
+            <span
+              key={
+                "hidden" in p
+                  ? `tl-p-hidden-${entry.seq}-${p.state}-${p.since ?? "0"}`
+                  : `tl-p-${entry.seq}-${p.target.table}-${p.target.row ?? p.target.entity ?? ""}-${p.ver}`
+              }
+              className="wv-meta-chip num"
+            >
+              {"hidden" in p
+                ? s.rowPremiseHidden(p.state)
+                : s.rowPremiseVisible(p.target.table, p.state, p.ver)}
+            </span>
+          ))}
+        </div>
+      )}
+    </article>
+  );
 }
 
 export function RowDetailPage({
@@ -108,101 +293,143 @@ export function RowDetailPage({
 
   const [openSourceId, setOpenSourceId] = useState<string | null>(null);
 
-  const loadRecord = useCallback(
-    async (signal?: AbortSignal) => {
-      setLoading(true);
-      setNotFound(false);
-      setError(null);
-      try {
-        const resolved = await client.resolveTableById(slotId, tableId, signal);
-        if (signal?.aborted) return;
-        if (resolved === undefined) {
-          setSlot(null);
-          setTable(null);
-          setRows([]);
-          setNotFound(true);
-          return;
-        }
-        const detailRes = await client.getTable(
-          resolved.slot.slot_id,
-          resolved.table.table,
-          signal,
-        );
-        if (signal?.aborted) return;
-        const detail = detailRes.tables[0];
-        if (detail === undefined) {
-          setSlot(null);
-          setTable(null);
-          setRows([]);
-          setNotFound(true);
-          return;
-        }
-        const target = dispatchRecordTarget(detail.kind, detail.time?.type, rowId);
-        if (target === undefined) {
-          setSlot(null);
-          setTable(null);
-          setRows([]);
-          setNotFound(true);
-          return;
-        }
-        const queryRes = await client.queryTable(
-          {
-            table: detail.table,
-            detail: "detailed",
-            ...(target.kind === "row" ? { row: target.row } : { entity: target.entity }),
-          },
-          signal,
-        );
-        if (signal?.aborted) return;
-        if (queryRes.rows.length === 0) {
-          setSlot(null);
-          setTable(null);
-          setRows([]);
-          setNotFound(true);
-          return;
-        }
-        setSlot(resolved.slot);
-        setTable(detail);
-        setRows(queryRes.rows);
-      } catch (err) {
-        if (signal?.aborted) return;
-        if (err instanceof WebError && err.status === 401) {
-          onUnauthorized(err.login, err.reason);
-          return;
-        }
-        if (err instanceof WebError && (err.status === 404 || err.status === 403)) {
-          setSlot(null);
-          setTable(null);
-          setRows([]);
-          setNotFound(true);
-          return;
-        }
-        setError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
-      } finally {
-        if (!signal?.aborted) setLoading(false);
+  const recordKey = `${slotId}/${tableId}/${rowId}`;
+  const activeKeyRef = useRef(recordKey);
+  activeKeyRef.current = recordKey;
+
+  const recordGateRef = useRef<RequestGate | null>(null);
+  const timelineGateRef = useRef<RequestGate | null>(null);
+  const asOfGateRef = useRef<RequestGate | null>(null);
+  if (recordGateRef.current === null) recordGateRef.current = new RequestGate();
+  if (timelineGateRef.current === null) timelineGateRef.current = new RequestGate();
+  if (asOfGateRef.current === null) asOfGateRef.current = new RequestGate();
+
+  const tableFieldMap = useMemo(() => {
+    const map = new Map<string, BrowsingCatalogTable["fields"][number]>();
+    for (const f of table?.fields ?? []) map.set(f.name, f);
+    return map;
+  }, [table]);
+
+  const loadRecord = useCallback(async () => {
+    const gate = recordGateRef.current;
+    if (gate === null) return;
+    const reqKey = activeKeyRef.current;
+    const req = gate.start(reqKey);
+    setLoading(true);
+    setNotFound(false);
+    setError(null);
+    try {
+      const resolved = await client.resolveTableById(slotId, tableId, req.signal);
+      if (!req.isCurrent() || activeKeyRef.current !== reqKey) return;
+      if (resolved === undefined) {
+        setSlot(null);
+        setTable(null);
+        setRows([]);
+        setNotFound(true);
+        return;
       }
-    },
-    [client, onUnauthorized, rowId, slotId, tableId],
-  );
+      const detailRes = await client.getTable(
+        resolved.slot.slot_id,
+        resolved.table.table,
+        req.signal,
+      );
+      if (!req.isCurrent() || activeKeyRef.current !== reqKey) return;
+      const detail = detailRes.tables[0];
+      if (detail === undefined) {
+        setSlot(null);
+        setTable(null);
+        setRows([]);
+        setNotFound(true);
+        return;
+      }
+      const target = dispatchRecordTarget(detail.kind, detail.time?.type, rowId);
+      if (target === undefined) {
+        setSlot(null);
+        setTable(null);
+        setRows([]);
+        setNotFound(true);
+        return;
+      }
+      const queryRes = await client.queryTable(
+        {
+          table: detail.table,
+          detail: "detailed",
+          ...(target.kind === "row" ? { row: target.row } : { entity: target.entity }),
+        },
+        req.signal,
+      );
+      if (!req.isCurrent() || activeKeyRef.current !== reqKey) return;
+      if (queryRes.rows.length === 0) {
+        setSlot(null);
+        setTable(null);
+        setRows([]);
+        setNotFound(true);
+        return;
+      }
+      setSlot(resolved.slot);
+      setTable(detail);
+      setRows(queryRes.rows);
+    } catch (err) {
+      if (!req.isCurrent() || activeKeyRef.current !== reqKey) return;
+      if (err instanceof WebError && err.status === 401) {
+        onUnauthorized(err.login, err.reason);
+        return;
+      }
+      if (
+        err instanceof WebError &&
+        (err.status === 404 ||
+          (err.status === 400 &&
+            err.code === "invalid_argument" &&
+            (err.reason === "malformed" ||
+              err.reason === "not_state_table" ||
+              err.reason === "derived_table" ||
+              err.reason === "linked_table")))
+      ) {
+        setSlot(null);
+        setTable(null);
+        setRows([]);
+        setNotFound(true);
+        return;
+      }
+      setError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
+    } finally {
+      if (req.isCurrent() && activeKeyRef.current === reqKey) setLoading(false);
+    }
+  }, [client, onUnauthorized, rowId, slotId, tableId]);
 
   useEffect(() => {
+    timelineGateRef.current?.setScope(recordKey);
+    asOfGateRef.current?.setScope(recordKey);
+    setSlot(null);
+    setTable(null);
+    setRows([]);
     setActiveTab("values");
     setHistoryMode("timeline");
     setTimeline(null);
+    setTimelineLoading(false);
     setTimelineError(null);
+    setAsOfInput("");
+    setAsOfValidAt("");
     setAsOfResult(null);
+    setAsOfLoading(false);
     setAsOfError(null);
     setOpenSourceId(null);
-    const controller = new AbortController();
-    void loadRecord(controller.signal);
-    return () => controller.abort();
-  }, [loadRecord]);
+    void loadRecord();
+    return () => {
+      recordGateRef.current?.abort();
+      timelineGateRef.current?.abort();
+      asOfGateRef.current?.abort();
+    };
+  }, [loadRecord, recordKey]);
 
   const loadTimeline = useCallback(
     async (cursor?: string) => {
-      if (table === null || table.kind === "linked") return;
+      const gate = timelineGateRef.current;
+      if (gate === null || table === null || table.kind === "linked") return;
       const target = dispatchRecordTarget(table.kind, table.time?.type, rowId);
       if (target === undefined) return;
+      const reqKey = activeKeyRef.current;
+      const req = gate.start(reqKey);
       setTimelineLoading(true);
       setTimelineError(null);
       try {
@@ -214,20 +441,22 @@ export function RowDetailPage({
           ...(cursor !== undefined ? { cursor } : {}),
           ...(target.kind === "row" ? { row: target.row } : { entity: target.entity }),
         };
-        const res = await client.history(params);
+        const res = await client.history(params, req.signal);
+        if (!req.isCurrent() || activeKeyRef.current !== reqKey) return;
         setTimeline((prev) =>
           cursor !== undefined && prev !== null
             ? { ...res, entries: [...prev.entries, ...res.entries] }
             : res,
         );
       } catch (err) {
+        if (!req.isCurrent() || activeKeyRef.current !== reqKey) return;
         if (err instanceof WebError && err.status === 401) {
           onUnauthorized(err.login, err.reason);
           return;
         }
         setTimelineError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
       } finally {
-        setTimelineLoading(false);
+        if (req.isCurrent() && activeKeyRef.current === reqKey) setTimelineLoading(false);
       }
     },
     [client, onUnauthorized, rowId, table],
@@ -248,7 +477,8 @@ export function RowDetailPage({
   }, [activeTab, historyMode, loadTimeline, table, timeline, timelineError, timelineLoading]);
 
   const runAsOf = async (overridePoint?: number | string) => {
-    if (table === null || table.kind === "linked") return;
+    const gate = asOfGateRef.current;
+    if (gate === null || table === null || table.kind === "linked") return;
     const target = dispatchRecordTarget(table.kind, table.time?.type, rowId);
     if (target === undefined) return;
     const point = overridePoint !== undefined ? overridePoint : parseAsOfInput(asOfInput);
@@ -260,6 +490,8 @@ export function RowDetailPage({
       setAsOfInput(String(overridePoint));
       setHistoryMode("as_of");
     }
+    const reqKey = activeKeyRef.current;
+    const req = gate.start(reqKey);
     setAsOfLoading(true);
     setAsOfError(null);
     try {
@@ -271,16 +503,18 @@ export function RowDetailPage({
         ...(asOfValidAt.trim() !== "" ? { valid_at: asOfValidAt.trim() } : {}),
         ...(target.kind === "row" ? { row: target.row } : { entity: target.entity }),
       };
-      const res = await client.history(params);
+      const res = await client.history(params, req.signal);
+      if (!req.isCurrent() || activeKeyRef.current !== reqKey) return;
       setAsOfResult(res);
     } catch (err) {
+      if (!req.isCurrent() || activeKeyRef.current !== reqKey) return;
       if (err instanceof WebError && err.status === 401) {
         onUnauthorized(err.login, err.reason);
         return;
       }
       setAsOfError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
     } finally {
-      setAsOfLoading(false);
+      if (req.isCurrent() && activeKeyRef.current === reqKey) setAsOfLoading(false);
     }
   };
 
@@ -324,27 +558,6 @@ export function RowDetailPage({
   const tableDisplayName = pickDisplayName(table.label, rawShort, locale);
   const firstRow = rows[0];
   const isState = table.time?.type === "state";
-
-  const renderSourceLinks = (sources: readonly SourceRef[]) => {
-    if (sources.length === 0) return null;
-    return (
-      <div className="wv-source-links">
-        {sources.map((src) => (
-          <button
-            key={src.id}
-            type="button"
-            className={`wv-source-chip ${src.removed === true ? "is-removed" : ""}`}
-            onClick={() => setOpenSourceId(src.id)}
-          >
-            <span className="wv-mono-text num">{src.id}</span>
-            <span className="wv-source-chip-kind">{src.kind}</span>
-            {src.correction === true && <span>· {s.sourceCorrectionBadge}</span>}
-            {src.removed === true && <span>· {s.rowHistoryRemoved}</span>}
-          </button>
-        ))}
-      </div>
-    );
-  };
 
   const renderRowValuesBlock = (row: Row, historical: boolean) => (
     <section
@@ -619,136 +832,17 @@ export function RowDetailPage({
               ) : (
                 <>
                   <div className="wv-timeline-list">
-                    {timeline.entries.map((entry) => {
-                      const viaText = viaLabel(entry.via, locale);
-                      return (
-                        <article key={entry.seq} className="wv-rev-item">
-                          <div className="wv-rev-top">
-                            <div className="wv-rev-title num">
-                              <span>#{entry.seq}</span>
-                              <span className="wv-meta-chip">{entry.intent}</span>
-                              {viaText !== undefined && (
-                                <span className="wv-meta-chip">{viaText}</span>
-                              )}
-                            </div>
-                            <div className="wv-timeline-actions">
-                              <span className="wv-rev-meta num">
-                                {entry.actor.name} ·{" "}
-                                {formatInstantShort(entry.recorded_at, locale, {
-                                  includeYear: true,
-                                  timeZone: timeline.timezone,
-                                })}
-                              </span>
-                              <button
-                                type="button"
-                                className="wv-btn wv-btn-sm wv-btn-ghost"
-                                onClick={() => void runAsOf(entry.seq)}
-                              >
-                                {s.rowInspectSeq(entry.seq)}
-                              </button>
-                            </div>
-                          </div>
-
-                          {entry.valid !== undefined && (
-                            <div className="wv-rev-meta num">
-                              {s.rowSegmentHeading(
-                                entry.valid.valid_from ?? "—",
-                                entry.valid.valid_to === null
-                                  ? s.spansOngoing
-                                  : (entry.valid.valid_to_inclusive ?? entry.valid.valid_to),
-                              )}
-                            </div>
-                          )}
-
-                          {entry.dropped_fields === true && (
-                            <div className="wv-hint-text">{s.rowHistoryDroppedFields}</div>
-                          )}
-
-                          <div className="wv-timeline-fields">
-                            {Object.entries(entry.fields).map(([fieldName, rawChange]) => {
-                              const items = flattenTimelineField(rawChange);
-                              return items.map((item) => {
-                                const allSources = [
-                                  ...(item.sources?.value ?? []),
-                                  ...(item.sources?.operation ?? []),
-                                ];
-                                return (
-                                  <div
-                                    key={`${entry.seq}-${fieldName}-${item.result}-${item.valid?.valid_from ?? ""}-${item.valid?.valid_to ?? ""}`}
-                                    className="wv-tl-field"
-                                  >
-                                    <div className="wv-tl-field-top">
-                                      <span className="wv-mono-text wv-field-display">
-                                        {fieldName}
-                                      </span>
-                                      <span className="wv-meta-chip">{item.result}</span>
-                                      {item.no_value === true && (
-                                        <span className="wv-meta-chip">{s.rowHistoryNoValue}</span>
-                                      )}
-                                      {item.uncovered === true && (
-                                        <span className="wv-meta-chip">
-                                          {s.rowHistoryUncovered}
-                                        </span>
-                                      )}
-                                      {item.removed === true && (
-                                        <span className="wv-mark-chip is-bad">
-                                          {s.rowHistoryRemoved}
-                                        </span>
-                                      )}
-                                    </div>
-                                    {(item.before !== undefined || item.after !== undefined) && (
-                                      <div className="wv-tl-diff num">
-                                        {item.before !== undefined && (
-                                          <span>
-                                            {s.rowHistoryBefore}:{" "}
-                                            {formatRecordValue(item.before, locale)}
-                                          </span>
-                                        )}
-                                        {item.before !== undefined && item.after !== undefined && (
-                                          <span aria-hidden="true"> → </span>
-                                        )}
-                                        {item.after !== undefined && (
-                                          <span>
-                                            {s.rowHistoryAfter}:{" "}
-                                            {formatRecordValue(item.after, locale)}
-                                          </span>
-                                        )}
-                                      </div>
-                                    )}
-                                    {allSources.length > 0 && (
-                                      <div className="wv-tl-sources">
-                                        <span className="wv-meta-k">{s.rowHistorySources}: </span>
-                                        {renderSourceLinks(allSources)}
-                                      </div>
-                                    )}
-                                  </div>
-                                );
-                              });
-                            })}
-                          </div>
-
-                          {entry.premises !== undefined && entry.premises.length > 0 && (
-                            <div className="wv-tl-premises">
-                              <span className="wv-meta-k">{s.rowHistoryPremises}: </span>
-                              {entry.premises.map((p) => (
-                                <span
-                                  key={
-                                    "hidden" in p
-                                      ? `tl-p-hidden-${entry.seq}-${p.state}-${p.since ?? "0"}`
-                                      : `tl-p-${entry.seq}-${p.target.table}-${p.target.row ?? p.target.entity ?? ""}-${p.ver}`
-                                  }
-                                  className="wv-meta-chip num"
-                                >
-                                  {"hidden" in p
-                                    ? s.rowPremiseHidden(p.state)
-                                    : s.rowPremiseVisible(p.target.table, p.state, p.ver)}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                        </article>
-                      );
-                    })}
+                    {timeline.entries.map((entry) => (
+                      <TimelineEntryCard
+                        key={entry.seq}
+                        entry={entry}
+                        fieldMap={tableFieldMap}
+                        timeZone={timeline.timezone}
+                        locale={locale}
+                        onInspectSeq={(seq) => void runAsOf(seq)}
+                        onOpenSource={setOpenSourceId}
+                      />
+                    ))}
                   </div>
 
                   {timeline.next_cursor !== undefined && (

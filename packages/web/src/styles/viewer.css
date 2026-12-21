@@ -424,6 +424,16 @@ textarea {
   pointer-events: none;
 }
 
+.wv-input.is-invalid,
+.wv-select.is-invalid {
+  border-color: var(--ss-bad);
+}
+
+.wv-input.is-invalid:focus,
+.wv-select.is-invalid:focus {
+  border-color: var(--ss-bad);
+}
+
 .wv-search-input {
   width: 100%;
   padding-left: 34px;
@@ -1541,6 +1551,17 @@ textarea {
   min-width: 140px;
 }
 
+.wv-filter-unit {
+  flex: 0 1 92px;
+  min-width: 72px;
+}
+
+.wv-filter-error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ss-bad);
+}
+
 .wv-asof-submit {
   align-self: flex-end;
 }
@@ -1548,7 +1569,8 @@ textarea {
 @media (max-width: 640px) {
   .wv-filter-field,
   .wv-filter-op,
-  .wv-filter-val {
+  .wv-filter-val,
+  .wv-filter-unit {
     flex: 1 1 100%;
     min-width: 0;
   }
