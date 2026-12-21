@@ -648,10 +648,10 @@ export const PROMPTS = {
       what === undefined
         ? "I want to start recording something new: first ask me what it is."
         : `I want to start recording: ${what}.`,
-    all: "Check with slot_list whether one of the existing tables fits; if none does, create a slot for it with slot_create (tables, fields, units), then tell me what you created so I can ask for changes.",
-    // While existing slots cannot be changed, a connection that does not see every slot cannot
-    // add a table anywhere (05 §10.1 notes the wording for when they can).
+    all: "Check with slot_list whether one of the existing tables fits, and use it if one does. If none does but one slot records exactly this, add a table to it with slot_change, then tell me what you added. Otherwise, first see with skill_read whether an official guide fits, and draft by it if one does; then create a slot for it with slot_create (tables, fields, units), and tell me what you created so I can ask for changes.",
+    // A connection that does not see every slot can still add a table to a slot it sees; only
+    // creating a slot takes every slot (05 §10.1 `track`).
     scoped:
-      "Check with slot_list whether one of the tables this connection can see fits; if none does, tell me: only a connection that can see every slot can create a slot.",
+      "Check with slot_list whether one of the tables this connection can see fits, and use it if one does. If none does but one of these slots records exactly this, add a table to it with slot_change, then tell me what you added. Otherwise, tell me: only a connection that can see every slot can create a slot.",
   },
 } as const;

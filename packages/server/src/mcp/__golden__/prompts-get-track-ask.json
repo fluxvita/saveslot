@@ -5,7 +5,7 @@
       "role": "user",
       "content": {
         "type": "text",
-        "text": "I want to start recording something new: first ask me what it is. Check with slot_list whether one of the existing tables fits; if none does, create a slot for it with slot_create (tables, fields, units), then tell me what you created so I can ask for changes."
+        "text": "I want to start recording something new: first ask me what it is. Check with slot_list whether one of the existing tables fits, and use it if one does. If none does but one slot records exactly this, add a table to it with slot_change, then tell me what you added. Otherwise, first see with skill_read whether an official guide fits, and draft by it if one does; then create a slot for it with slot_create (tables, fields, units), and tell me what you created so I can ask for changes."
       }
     }
   ]

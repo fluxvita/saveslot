@@ -542,6 +542,25 @@ describe("prompts: the list and each message (golden)", () => {
   });
 });
 
+describe("track: an existing table, then a table in a slot of the domain, then a new slot (05 §10.1)", () => {
+  const textOf = async (scoped: boolean) =>
+    JSON.stringify(await promptGet("track", { what: "my sleep" }, caller("every", { scoped })));
+  it("every slot: slot_list, then slot_change, then skill_read before slot_create", async () => {
+    const x = await textOf(false);
+    const at = (s: string) => x.indexOf(s);
+    expect(at("slot_list")).toBeGreaterThan(-1);
+    expect(at("slot_list")).toBeLessThan(at("slot_change"));
+    expect(at("slot_change")).toBeLessThan(at("skill_read"));
+    expect(at("skill_read")).toBeLessThan(at("slot_create"));
+  });
+  it("some slots: a table can still be added to a slot it sees; no slot is created", async () => {
+    const x = await textOf(true);
+    expect(x).toContain("add a table to it with slot_change");
+    expect(x).not.toContain("slot_create");
+    expect(x).toContain("only a connection that can see every slot can create a slot");
+  });
+});
+
 describe("prompts/get: what it refuses", () => {
   it("a prompt not listed (track without slot_create), or no prompt at all", async () => {
     expect(await refusal(promptGet("track", {}, caller("readWrite")))).toBe(
