@@ -2,7 +2,7 @@
 
 > 待审。改动面：
 > - **不变量 K10**：契约里的读取操作照旧记入 `read_log`，但经网页会话由用户主体发起的读除外（第 2 节）。
-> - **规格**：03-data-model「读取记录」、12-artifacts/03-evaluation 第 1 节的表、13-web-viewer/02-sessions §1、13-web-viewer/05-browsing 第 2 节、11-claims 加一条断言（第 5 节，随代码改）；决定记录 `viewer-and-artifacts` 第 4 节加一句指针（随这份决定）。
+> - **规格**：02-architecture §7「Artifact 试跑的读取」、03-data-model「读取记录」、12-artifacts/03-evaluation 第 1 节的表（所有者一行与试跑一行）、13-web-viewer/02-sessions §1、13-web-viewer/05-browsing 第 2 节、11-claims 加一条断言（第 5 节，随代码改）；决定记录 `viewer-and-artifacts` 第 4 节加一句指针（随这份决定）。
 > - **事件格式、存储格式、契约的类型**：都不改。
 >
 > 审过之后按第 5 节随代码落进规格。
@@ -11,9 +11,9 @@
 
 结论：
 
-1. **经网页会话由用户主体发起的读，一律不写 `read_log`，也不更新 `last_read`。** 包括浏览查看界面的每一种读，以及所有者打开或刷新 Artifact 时的求值。
+1. **经网页会话由用户主体发起的读，一律不写 `read_log`，也不更新 `last_read`。** 包括浏览查看界面的每一种读，所有者打开或刷新 Artifact 时的求值，以及其他操作附带的读：`artifact.update`（只改版式）与 `artifact.restore` 保存前的试跑、`artifact.health` 与带 `check: true` 的 `artifact.get` 的那次求值、`deletion_preview`（第 4 节）。
 2. **照记的**：连接实例的读，包括 Agent 求值 Artifact（读取来源是 Artifact）；命令行与 API 上用户会话的读（`my_last_read` 依赖它）。
-3. **照旧的**：「看过一项的详情才算读过它的 `item_ver`」（契约第 2 节）。那是裁决之前必须读过事项当前内容的规则，与 `read_log` 无关。
+3. **`item_ver` 的保证换一种方式成立**：`/web` 上不留任何「读过」的状态，所以「看过详情才算读过 `item_ver`」在这里没有东西可查。保证靠的是：`item_ver` 只由一项的详情给出（以及契约第 2 节列的那几种），页面能带的只有从详情拿到的那个；`/web` 上不带 `item_ver` 的 `resolve` 答 `read_first`（第 3 节）。
 4. **不在这份决定里**：公开链接的服务端刷新（服务按间隔替所有者求值，不经网页会话），以及共享给别的账户之后的查看，留给共享与公开链接那一版一起定。
 
 ---
@@ -37,7 +37,7 @@
 
 ## 3. 不变的
 
-- **`item_ver`**：只有看了一项的详情，才算读过它的 `item_ver`，才能处理它（契约第 2 节）。这与 `read_log` 无关，照旧。
+- **`item_ver`**：契约第 2 节的规则（看过一项的详情才算读过它的 `item_ver`）对命令行与 API 照旧。`/web` 上不记任何读，也没有兜底，这条规则在那里无从查起；起作用的是另一面：`item_ver` 只由一项的详情给出（以及契约第 2 节列的那几种回执），页面能带上的只有从详情拿到的那个，所以处理一项之前，页面一定已经拿到过它的当前内容。`/web` 上不带 `item_ver` 的 `resolve` 答 `read_first`；带详情给的 `item_ver` 照常处理，事项在这之后变了就答 `confirmation_mismatch`。
 - **调用记录**：照旧，但只在服务器模式、部署方打开了调用记录时才有（02-architecture §9「调用记录」，`SAVESLOT_CALL_RECORDS` 缺省关）：网页会话每个请求一条，`via` 是 `session`，路由名是 `web.` 加对应的 `/v1` 路由名（13-web-viewer/02-sessions §3）。它写在服务进程的标准输出上，由部署方收集，用户自己看不到；本机模式没有调用记录。所以只有在服务器模式、部署方打开了它时，才看得出网页会话在什么时候调了哪个读操作；它也不记读到了哪些行与版本。
 - **限流、作废链、操作集合**：都照旧。
 - **`activity`**：本来就不记读取，`activity_last_seen` 只对连接有意义，不受影响。
@@ -48,18 +48,21 @@
 - **网页会话读到的内容之后被删除**：`read_log` 里本来就没有这次读，删除时不需要清它，也不留新的残留。
 - **Agent 求值同一个 Artifact**：连接实例的求值照记，读取来源是 Artifact；所有者在查看界面里打开同一个 Artifact 不记。所以读取审计按 Artifact 过滤时，只看到 Agent 的求值。查看界面的读取审计页说明「这里不含你在查看界面里的查看」。
 - **本机模式与服务器模式**：看的是凭证种类，不看部署。本机模式的短期令牌与服务器模式的 Cookie 会话都是网页会话，同样不记。本机模式没有调用记录，所以网页会话的读在本机不留任何痕迹（第 6 节）。
+- **其他操作附带的读**：`artifact.update`（只改版式）与 `artifact.restore` 保存前以调用方身份试跑每一条查询（12-artifacts/01-spec-format §6 第 3 步）；`artifact.health` 与带 `check: true` 的 `artifact.get` 以缺省参数求值一次；`deletion_preview` 读出它要删的范围。经用户会话与连接实例照记（02-architecture §7「Artifact 试跑的读取」；`deletion_preview` 是写读取记录的读操作，05-surfaces 第 1 节），经网页会话都不记，与结论 1 一致。
+- **`since: "my_last_read"`**：网页会话没有读取记录，所以 `/web` 上的 `history` 带它总是答 `read_first`（`no_read`）；查看界面不用它，要看变化，用具体的位置（05-browsing 第 7 节）。
 - **本机模式的读取缓冲**：网页会话的读不进缓冲（02-architecture §7「read_log 的持久性」），不会混进 Agent 的读，也不会在下一次写入前被刷进 `read_log`。
-- **网页会话自己的写**：它能做的写都不靠读取兜底：`resolve` 带 `item_ver`，`delete` 带 `dc_`，Artifact 的写带修订令牌。所以 02-sessions §1 里「网页会话自己的写入照常按它自己的读取兜底」那半句删掉。
+- **网页会话自己的写**：它能做的写都不靠读取兜底：`resolve` 带 `item_ver`，`delete` 带 `dc_`，Artifact 的写带修订令牌；管理的几个操作（`connections.revoke` / `update`、`slots.remove`）本来就不带版本令牌。所以 02-sessions §1 里「网页会话自己的写入照常按它自己的读取兜底」那半句删掉。
 
 ## 5. 改哪些已有的规定
 
 除注明的两条外，随代码的 PR 一起改，规格中英两版同步：
 
 - **02-architecture 内核不变量表 K10**：说明一栏加一句：「经网页会话由用户主体发起的读不记读取记录、不更新 `last_read`（13-web-viewer/02-sessions §1）」。
+- **02-architecture §7「Artifact 试跑的读取」**：加一句：经网页会话的试跑不记（`artifact.update`、`artifact.restore`）。
 - **03-data-model/02-integrity-and-records.md「读取记录：read_log」**：在「`activity` 不记」那一条旁边加一条「网页会话里用户本人的读不记」，写明三个用途为什么都用不上（第 2 节的要点）。
-- **12-artifacts/03-evaluation.md 第 1 节的表**：「所有者」一行拆成两行：经用户会话（命令行、API）照记在用户主体名下；经网页会话不记。
-- **13-web-viewer/02-sessions.md §1**（随浏览一章的规格 PR #1298 改）：「网页会话的读取不做兜底的依据」一条改成「网页会话的读不进读取记录，也不作兜底」，删掉「网页会话自己的写入照常按它自己的读取兜底」那半句：`/web` 上 `ver`、`item_ver`、`sv` 都明确带上，没带的答 `read_first`。
-- **13-web-viewer/05-browsing.md 第 2 节**（随 #1298 写）：照这份决定写：浏览的读不记；列表不带值；看详情才算读过 `item_ver`。
+- **12-artifacts/03-evaluation.md 第 1 节的表**：「所有者」一行拆成两行：经用户会话（命令行、API）照记在用户主体名下；经网页会话不记。「保存时的试跑」一行写明：发起保存的是网页会话时不记。
+- **13-web-viewer/02-sessions.md §1**（随浏览一章的规格 PR #1298 改）：「网页会话的读取不做兜底的依据」一条改成「网页会话的读不进读取记录，也不作兜底」，删掉「网页会话自己的写入照常按它自己的读取兜底」那半句：`/web` 上 `ver`、`item_ver`、`sv` 都明确带上，没带的答 `read_first`；`since: "my_last_read"` 在 `/web` 上总是答 `read_first`（`no_read`）。
+- **13-web-viewer/05-browsing.md 第 2 节**（随 #1298 写）：照这份决定写：浏览的读不记；列表不带值；`item_ver` 只从详情拿到。
 - **11-claims「读取记录与历史」**：加一条断言：经网页会话的任何读取操作前后，`read_log` 与 `last_read` 都不变。
 - **决定记录 `viewer-and-artifacts.md` 第 4 节**：表下加一句指向这份决定（随这份决定一起加）。
 
@@ -84,11 +87,11 @@
 
 ## 8. 怎么验
 
-- 网页会话调每一个读取操作（`catalog`、`query`、`history`、`sources`、`pending` 的列表与详情、`reads.list`、`connections.list`、Artifact 的读取与求值）前后，`read_log`、`read_log_rows` 与 `last_read` 都不变；PGlite 与 PostgreSQL、本机模式与服务器模式都测。
+- 网页会话调每一个读取操作（`catalog`、`query`、`history`、`sources`、`pending` 的列表与详情、`reads.list`、`connections.list`、Artifact 的读取与求值），以及带读的其他操作（`artifact.update` 与 `artifact.restore` 的试跑、`artifact.health`、带 `check: true` 的 `artifact.get`、`deletion_preview`）前后，`read_log`、`read_log_rows` 与 `last_read` 都不变；PGlite 与 PostgreSQL、本机模式与服务器模式都测。
 - 同一个 Artifact：由连接实例求值，记一条，读取来源是它；由网页会话打开，不记。
 - 命令行上用户会话的读照记，`my_last_read` 不受查看界面里的读影响。
 - 服务器模式打开调用记录时，网页会话的请求照旧各有一条调用记录，路由名是 `web.` 加 `/v1` 路由名。
-- 看一项的详情之后能处理它，没看过详情时照旧要求先读（`item_ver` 的规则不变）。
+- `/web` 上：看过一项的详情之后，不带 `item_ver` 的 `resolve` 答 `read_first`；带详情给的 `item_ver` 能处理它。`history` 带 `since: "my_last_read"` 答 `read_first`（`no_read`）。
 
 ## 9. 落在哪里
 
