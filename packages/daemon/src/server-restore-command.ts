@@ -189,9 +189,7 @@ async function restoreHeld(
       return e.code === "unknown_tenant" ? 4 : 5;
     }
     if (e instanceof RestoreError) {
-      io.err(
-        TEXTS.server.restoreFlowRefused(e.code, e.deletions, e.kind, e.beforeWriting, e.search),
-      );
+      io.err(restoreRefusal(e));
       return 5;
     }
     if (e instanceof ConnectionStateError) {
@@ -200,6 +198,11 @@ async function restoreHeld(
     }
     throw e;
   }
+}
+
+/** What `saveslot server restore` says of a refused restore flow: its code, deletions and search. */
+export function restoreRefusal(e: RestoreError): string {
+  return TEXTS.server.restoreFlowRefused(e.code, e.deletions, e.kind, e.beforeWriting, e.search);
 }
 
 function isCode(e: unknown, ...codes: string[]): boolean {

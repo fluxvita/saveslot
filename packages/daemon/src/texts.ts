@@ -574,7 +574,7 @@ export const TEXTS = {
         : code === "tenant_not_active"
           ? "error: the tenant's creation has not finished: there is nothing to restore; nothing was done"
           : `error: the tenant's database ${database ?? ""} is not UTF8 with the builtin locale ${BUILTIN_LOCALE}, which saveslot makes a tenant's database with; nothing was done. Drop it, make it again as saveslot does and put the backup back into it: CREATE DATABASE "${database ?? "<database>"}" TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE '${BUILTIN_LOCALE}' LOCALE 'C' OWNER "${owner ?? "<role>"}"; or let pg_restore --create make it as the backup has it. Then run this command again`,
-    restoreFlowRefused: (
+    restoreFlowRefusedBase: (
       code: RestoreErrorCode,
       deletions: readonly string[],
       kind: string | undefined,
@@ -594,6 +594,22 @@ export const TEXTS = {
         log_empty:
           "error: the tenant's database has no log: put back the backup first. Nothing was done",
       })[code],
+    /**
+     * `restoreFlowRefusedBase`, and where the search on orders stopped at its bound with another
+     * refusal than `deletion_again_not_implemented` (whose text says so itself), a sentence saying
+     * so, with the orders tried and the bound.
+     */
+    restoreFlowRefused: (
+      code: RestoreErrorCode,
+      deletions: readonly string[],
+      kind: string | undefined,
+      beforeWriting: boolean,
+      search?: { readonly tried: number; readonly bound: boolean; readonly limit: number },
+    ): string =>
+      TEXTS.server.restoreFlowRefusedBase(code, deletions, kind, beforeWriting, search) +
+      (search?.bound === true && code !== "deletion_again_not_implemented"
+        ? ` The restore's search on the order of the deletions' steps reached its bound: it tried ${search.tried} orders besides the registry's (bound: ${search.limit} for a group of steps).`
+        : ""),
     restoreConnectionStateImpossible: (connections: readonly string[]) =>
       `error: the control database has these connections disabled while the restored database has them active, which normal running cannot leave: ${connections.join(", ")}. Nothing was changed. Check that the database put back is a backup of this tenant, and that the control database is the one this tenant was served from; then run this command again`,
     restored: (
