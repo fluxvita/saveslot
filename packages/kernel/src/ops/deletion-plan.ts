@@ -253,11 +253,18 @@ async function sourcesOf(
     source_id: string;
     slot_id: string;
     deletion_state: string;
-  }>("SELECT seq, source_id, slot_id, deletion_state FROM sources WHERE source_id = ANY($1)", [
-    [...new Set(ids)] as never,
-  ]);
+    frozen: boolean;
+  }>(
+    `SELECT o.seq, o.source_id, o.slot_id, o.deletion_state, s.frozen_by IS NOT NULL AS frozen
+     FROM sources o LEFT JOIN slots s ON s.id = o.slot_id WHERE o.source_id = ANY($1)`,
+    [[...new Set(ids)] as never],
+  );
+  // A slot frozen by a whole slot's deletion does not exist for any caller during its grace period
+  // (03-deletion «During the grace period»): its sources are as not there, with no state.
   const found = new Map(
-    r.rows.filter((x) => seesWhole(visibility, x.slot_id)).map((x) => [x.source_id, x]),
+    r.rows
+      .filter((x) => x.frozen !== true && seesWhole(visibility, x.slot_id))
+      .map((x) => [x.source_id, x]),
   );
   const pendingBy = await pendingDeletions(
     tx,

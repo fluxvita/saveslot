@@ -70,6 +70,7 @@ import {
   changedPremiseCovers,
   deletionChangedAt,
   logPosition,
+  reachOf,
   readFlagsOf,
   readTableFlags,
   restoreCount,
@@ -671,7 +672,11 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
         restoreCount: restore,
         latest,
         range: rangeOf(input.visibility),
-        deletionChangedAt: await deletionChangedAt(tx),
+        // Confined to the slots of the tables it names (04-contract §15).
+        deletionChangedAt: await deletionChangedAt(
+          tx,
+          reachOf(input.visibility, [...analysis.slots.keys()]),
+        ),
       })
     : undefined;
   if (position !== undefined && !atGiven) at = position.at;

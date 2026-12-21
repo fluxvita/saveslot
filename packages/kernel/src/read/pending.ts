@@ -72,7 +72,7 @@ import { closedItemVersion } from "./item-version.ts";
 import { rebuildEstimate } from "./migration-estimate.ts";
 import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
 import { cmpKeys, type KeySpec, rangeOf } from "./rows.ts";
-import { logPosition, restoreCount } from "./select.ts";
+import { logPosition, reachOf, restoreCount } from "./select.ts";
 import { type Visibility, type VisibleSlot, visibleSlots, wholeSlot } from "./slots.ts";
 import { seesWhole } from "./sources.ts";
 import { actors } from "./timeline.ts";
@@ -465,6 +465,8 @@ async function listOf(
     restoreCount: restore,
     range: rangeOf(visibility),
     latest,
+    // Without a slot filter it could cover any slot of the range (04-contract §15).
+    reach: reachOf(visibility, only === undefined ? undefined : [only.slot]),
   });
   const upTo = position?.seq ?? latest;
   const r = await tx.query<ItemRow>(`${ITEMS} WHERE e.op <= $1 ORDER BY h.at, p.id`, [upTo]);

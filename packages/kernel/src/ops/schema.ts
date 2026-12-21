@@ -130,6 +130,22 @@ async function replay(tx: ReadTx, op: number): Promise<SchemaDraftReceipt> {
   return receiptOf(target.draft_id, document, compiled, changes, true);
 }
 
+/**
+ * The slot of a draft's operation (its events' `slot`: the slot it created or changed) when a
+ * whole-slot deletion's confirmation has frozen it (`slots.frozen_by`): its current name.
+ */
+async function opSlotFrozen(
+  tx: ReadTx,
+  op: number,
+): Promise<{ readonly name: string } | undefined> {
+  const r = await tx.query<{ name: string }>(
+    `SELECT s.name FROM log_events e JOIN slots s ON s.id = e.slot
+     WHERE e.op = $1 AND e.type = 'schema.draft_submitted' AND s.frozen_by IS NOT NULL`,
+    [op],
+  );
+  return r.rows[0];
+}
+
 /** A draft's write transaction asking to be run again with its linked tables resolved. */
 const AGAIN: unique symbol = Symbol("again");
 
@@ -229,13 +245,40 @@ export async function schemaDraft(
       );
       const created = (JSON.parse(kind.rows[0]?.body ?? "{}") as { creates_slot?: boolean })
         .creates_slot;
-      // Sent again: the first submission's result, a replay of its operation.
-      return noteEffect(
-        created === false
-          ? await replayChange(tx, Number(hit.op), true)
-          : await replay(tx, Number(hit.op)),
-        { effect: "replayed", seq: Number(hit.op), restores: await restoresAt(tx, Number(hit.op)) },
-      );
+      // Sent again: the first submission's result, a replay of its operation; unless a whole-slot
+      // deletion has frozen its slot since, whose receipt would hand over the frozen slot's
+      // document (04-contract §14). A cancelled deletion unfreezes it: replayed again.
+      const frozen = await opSlotFrozen(tx, Number(hit.op));
+      if (frozen === undefined)
+        return noteEffect(
+          created === false
+            ? await replayChange(tx, Number(hit.op), true)
+            : await replay(tx, Number(hit.op)),
+          {
+            effect: "replayed",
+            seq: Number(hit.op),
+            restores: await restoresAt(tx, Number(hit.op)),
+          },
+        );
+      // One that changed the slot: as for a slot outside the range.
+      if (created === false)
+        throw new SchemaDraftError(
+          "not_found",
+          `no slot ${isObject(document) ? String(document["slot"]) : ""}`,
+          { reason: "slot", param: "slot" },
+        );
+      // One that created it, the slot renamed since: the name it asks for is no longer the frozen
+      // slot's, and judged as new it would create another slot under the same request key. As for
+      // a slot outside the range, for every caller: nothing written, nothing told of the renaming.
+      const asked = isObject(document) ? String(document["slot"]) : "";
+      if (fold(frozen.name) !== fold(asked))
+        throw new SchemaDraftError("not_found", `no slot ${asked}`, {
+          reason: "slot",
+          param: "slot",
+        });
+      // The name still the frozen slot's: judged as a new request below, refused as the name is
+      // taken, nothing written; it resolves its linked tables first: asked again with them resolved.
+      if (linkedResolutions === undefined) return AGAIN;
     }
     if (changing) {
       const slot: EffectSlot = {};
@@ -375,10 +418,11 @@ export async function schemaDraft(
 
   const out = await store.write(inTx);
   if (out !== AGAIN) return out;
-  // The key found outside the transaction was gone inside it: only a slot's deletion carried out
-  // drops a schema draft's key, with the slot's operations (09 §5.9; 03-deletion «State truthfully
-  // what will not be deleted» keeps a draft out of a source's cascade). The request is then
-  // a new one (03-deletion «Resending during the grace period»: only a key still listed as pending
+  // The key found outside the transaction was gone inside it, or hit the creation of a slot a
+  // whole-slot deletion has frozen (04-contract §14). Only a slot's deletion carried out drops a
+  // schema draft's key, with the slot's operations (09 §5.9; 03-deletion «State truthfully what
+  // will not be deleted» keeps a draft out of a source's cascade). Either way the request is a new
+  // one (03-deletion «Resending during the grace period»: only a key still listed as pending
   // deletion hits): its linked tables resolved with their providers, the transaction run once
   // more, which compiles whether or not it finds the key.
   linkedResolutions = await resolve();

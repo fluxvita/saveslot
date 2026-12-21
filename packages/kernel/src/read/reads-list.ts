@@ -22,7 +22,7 @@ import {
 import type { ReadTx } from "../store/ports.ts";
 import { digest, limitOf, pageAfter, positionOf } from "./page.ts";
 import { type KeySpec, rangeOf } from "./rows.ts";
-import { restoreCount } from "./select.ts";
+import { reachOf, restoreCount } from "./select.ts";
 import { visibleSlots } from "./slots.ts";
 import { actors } from "./timeline.ts";
 import { type Actor, invalid, ReadError } from "./types.ts";
@@ -200,6 +200,23 @@ export async function readsListInTx(
     });
   }
 
+  // Slots frozen by a whole slot's deletion, and their tables (04-contract §17 `reads.list`): during
+  // the grace period the slot does not exist for any caller. Left out as the records are read, not
+  // removed, so that a cancellation lists them again as they were.
+  const frozen = await tx.query<{ id: string }>(
+    "SELECT id FROM slots WHERE frozen_by IS NOT NULL ORDER BY id",
+  );
+  const frozenSlots = frozen.rows.map((x) => x.id);
+  const frozenTables = await tablesOf(tx, frozenSlots);
+  const frozenSources = new Set<string>();
+  if (frozenSlots.length > 0) {
+    const r = await tx.query<{ source_id: string }>(
+      "SELECT source_id FROM sources WHERE slot_id = ANY($1::text[])",
+      [frozenSlots] as never,
+    );
+    for (const x of r.rows) frozenSources.add(x.source_id);
+  }
+
   // The filters as SQL over `read_log l` (04-contract §17): a record is kept as the whole read kept
   // it. `at` is the entry's "now", an instant in one form (`toISOString`, as `isInstant` checks it)
   // in a `COLLATE "C"` column, so comparing its text is comparing the instants, as `since` and
@@ -222,6 +239,23 @@ export async function readsListInTx(
     const t = arg([...tableIds], "::text[]");
     kept.push(
       `(l.table_id = ANY(${t}) OR EXISTS (SELECT 1 FROM read_log_rows r WHERE r.read_id = l.read_id AND r.table_id = ANY(${t})))`,
+    );
+  }
+  // A read that read only frozen slots: what it records of slots (its slot, its table, its source,
+  // the tables of its rows and table-level records) is there and all of it is of frozen slots. A
+  // read that records none (a list over every slot) is not one: it is listed.
+  if (frozenSlots.length > 0) {
+    const f = arg(frozenSlots, "::text[]");
+    const t = arg([...frozenTables], "::text[]");
+    const src = arg([...frozenSources], "::text[]");
+    kept.push(
+      `NOT ((l.slot_id IS NOT NULL OR l.table_id IS NOT NULL OR l.source_id IS NOT NULL
+          OR EXISTS (SELECT 1 FROM read_log_rows r WHERE r.read_id = l.read_id))
+        AND (l.slot_id IS NULL OR l.slot_id = ANY(${f}))
+        AND (l.table_id IS NULL OR l.table_id = ANY(${t}))
+        AND (l.source_id IS NULL OR l.source_id = ANY(${src}))
+        AND NOT EXISTS (SELECT 1 FROM read_log_rows r
+          WHERE r.read_id = l.read_id AND NOT (r.table_id = ANY(${t}))))`,
     );
   }
 
@@ -250,6 +284,8 @@ export async function readsListInTx(
       // For user sessions only: the range is all slots.
       range: rangeOf({ kind: "all" }),
       latest,
+      // A whole slot's deletion changes what is listed unless the slot filter names another slot.
+      reach: reachOf({ kind: "all" }, slotId === undefined ? undefined : [slotId]),
       // The state the first page's last read record read: no later than the first page, so a
       // deletion changed since then only ever expires the position once too often, never misses.
       // Looked up by its number, the point the position gives as it is checked (`readPosition`).
@@ -335,14 +371,15 @@ export async function readsListInTx(
     `SELECT read_id, k, table_id, target, ver_op FROM (
        SELECT r.read_id, r.k, r.table_id, r.target, r.ver_op,
          row_number() OVER (PARTITION BY r.read_id, r.target IS NULL ORDER BY r.k) AS i
-       FROM read_log_rows r WHERE r.read_id = ANY($1::text[])) x
+       FROM read_log_rows r WHERE r.read_id = ANY($1::text[]) AND NOT (r.table_id = ANY($3::text[]))) x
      WHERE target IS NULL OR i <= $2 ORDER BY read_id, k`,
-    [readIds, ROWS_SHOWN] as never,
+    [readIds, ROWS_SHOWN, [...frozenTables]] as never,
   );
   const totals = await tx.query<{ read_id: string; n: string }>(
     `SELECT read_id, count(*)::text AS n FROM read_log_rows
-     WHERE read_id = ANY($1::text[]) AND target IS NOT NULL GROUP BY read_id`,
-    [readIds] as never,
+     WHERE read_id = ANY($1::text[]) AND target IS NOT NULL AND NOT (table_id = ANY($2::text[]))
+     GROUP BY read_id`,
+    [readIds, [...frozenTables]] as never,
   );
   const rowsTotal = new Map(totals.rows.map((x) => [x.read_id, Number(x.n)]));
   const rowsOf = new Map<string, (typeof rows.rows)[number][]>();
@@ -362,11 +399,20 @@ export async function readsListInTx(
       pos: Number(x["pos"]) as never,
       operation: String(x["operation"]) as never,
       ...(x["selfcheck"] === true ? { selfcheck: true as const } : {}),
-      ...(x["slot_id"] !== null ? { slot: x["slot_id"] as never } : {}),
-      ...(x["sv"] !== null ? { sv: Number(x["sv"]) } : {}),
-      ...(x["table_id"] !== null ? { table: x["table_id"] as never } : {}),
+      // What it read of a frozen slot is left out (its rows and table-level records above too).
+      ...(x["slot_id"] !== null && !frozenSlots.includes(String(x["slot_id"]))
+        ? { slot: x["slot_id"] as never }
+        : {}),
+      ...(x["sv"] !== null && !frozenSlots.includes(String(x["slot_id"]))
+        ? { sv: Number(x["sv"]) }
+        : {}),
+      ...(x["table_id"] !== null && !frozenTables.has(String(x["table_id"]))
+        ? { table: x["table_id"] as never }
+        : {}),
       ...(x["valid"] !== null ? { valid: JSON.parse(String(x["valid"])) as ReadValid } : {}),
-      ...(x["source_id"] !== null ? { source: x["source_id"] as never } : {}),
+      ...(x["source_id"] !== null && !frozenSources.has(String(x["source_id"]))
+        ? { source: x["source_id"] as never }
+        : {}),
       ...(x["rule_version"] !== null ? { ruleVersion: Number(x["rule_version"]) } : {}),
       ...(x["evaluated_at"] !== null ? { evaluatedAt: String(x["evaluated_at"]) as never } : {}),
       ...(x["fetched_rows"] !== null && x["fetched_rows"] !== undefined
@@ -435,4 +481,22 @@ export async function readsListInTx(
       };
     }),
   };
+}
+
+/**
+ * Every table ID the slots `slots` held in any version compiled: from the versions' `compiled`
+ * blocks, not from `catalog`, which has no row for a linked table the slot was created with (the
+ * creating switch writes rows only for tables with a physical table). Read for frozen slots on
+ * purpose, to leave out what was read of them; only the IDs leave the query, never a document.
+ */
+async function tablesOf(tx: ReadTx, slots: readonly string[]): Promise<Set<string>> {
+  if (slots.length === 0) return new Set();
+  const r = await tx.query<{ table_id: string }>(
+    `SELECT DISTINCT t ->> 'id' AS table_id FROM schema_versions v
+     JOIN log_content c ON c.seq = v.compiled_seq AND c.path = 'compiled'
+     CROSS JOIN LATERAL jsonb_array_elements(c.body::jsonb -> 'tables') t
+     WHERE v.slot_id = ANY($1::text[]) AND c.body IS NOT NULL`,
+    [[...slots]] as never,
+  );
+  return new Set(r.rows.map((x) => x.table_id));
 }

@@ -64,6 +64,7 @@ import {
   INSTANT_TEXT,
   logPosition,
   physical,
+  reachOf,
   restoreCount,
   selectOf,
 } from "./select.ts";
@@ -649,6 +650,7 @@ export async function asOfInTx(
     latest,
     condition: true,
     version,
+    reach: reachOf(input.visibility, [target.named.slot.slot]),
   });
   let point: { seq: number; at: string | undefined };
   let condition: { at?: string; during?: readonly [string, string | null] } | undefined;
