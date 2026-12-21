@@ -216,7 +216,12 @@ export async function seen(c: ArtifactCall, s: ArtifactSetting, id: unknown): Pr
   return found;
 }
 
-/** The summary of `a` (04-contract-types §10.1). */
+/**
+ * The summary of `a` (04-contract-types §10.1). Its slot not live (frozen or removed), its health is
+ * `source_removed` whatever is stored: answered as for a slot removed from the freezing on
+ * (12-artifacts/04-lifecycle §2), the freezing's own marking of the stored health landed or not. Its
+ * slot live again (a cancellation), the stored health, the latest conclusion.
+ */
 export async function summaryOf(
   c: ArtifactCall,
   s: ArtifactSetting,
@@ -242,7 +247,7 @@ export async function summaryOf(
     rev_token: revToken(a.rev, restores),
     updated_at: a.updatedAt,
     updated_by: who as Actor,
-    health: a.health,
+    health: name === undefined ? "source_removed" : a.health,
     ...(s.link !== undefined ? { link: s.link(a.id) } : {}),
   };
 }
@@ -634,14 +639,15 @@ const resultEtag = (
  * Writes the health of revision `rev` when it is still the current one; a failure only logged. The
  * slot is looked at again in the same transaction: frozen or removed since the evaluation read it,
  * the health is `source_removed`, as its freezing or removal wrote (12-artifacts/04-lifecycle §2,
- * §3), not what queries failing on a slot gone concluded.
+ * §3), not what queries failing on a slot gone concluded. Whether the slot is gone, as that
+ * transaction saw it; undefined when the write failed (nothing seen).
  */
 async function saveHealth(
   c: ArtifactCall,
   s: ArtifactSetting,
   a: StoredArtifact,
   health: StoredHealth,
-): Promise<boolean> {
+): Promise<boolean | undefined> {
   try {
     return await c.tenant.store.write(async (tx) => {
       const gone = (await liveSlot(tx, a.slot)) === undefined;
@@ -655,15 +661,15 @@ async function saveHealth(
       code: String((e as { code?: unknown } | null)?.code ?? "error"),
     });
   }
-  return false;
+  return undefined;
 }
 
 /**
- * After an evaluation of `found`: whether its slot went (frozen or removed) during the call. Seen in
- * the transaction that writes the health when the evaluation gives one (`saveHealth`, which writes
- * it); otherwise, for an evaluation that writes none (parameters other than the defaults, an older
- * revision), the slot read once more after the queries. A slot gone before the call began is
- * answered as such already: nothing went during it.
+ * After an evaluation of `found`: whether its slot went (frozen or removed) during the call. The
+ * health written when the evaluation gives one (`saveHealth`), the slot seen in its transaction;
+ * otherwise (an evaluation that writes none: parameters other than the defaults, an older revision)
+ * or when that write failed, the slot read once more after the queries. A slot gone before the call
+ * began (`found.slot` undefined) was evaluated as gone already: false, nothing went during it.
  */
 async function slotWent(
   c: ArtifactCall,
@@ -671,8 +677,10 @@ async function slotWent(
   found: Seen,
   health: StoredHealth | undefined,
 ): Promise<boolean> {
-  if (health !== undefined) return saveHealth(c, s, found.artifact, health);
+  const seenGone =
+    health !== undefined ? await saveHealth(c, s, found.artifact, health) : undefined;
   if (found.slot === undefined) return false;
+  if (seenGone !== undefined) return seenGone;
   return (await c.tenant.store.read((tx) => liveSlot(tx, found.artifact.slot))) === undefined;
 }
 
@@ -948,15 +956,8 @@ export async function artifactGet(c: ArtifactCall): Promise<unknown> {
   });
   const last = listed[listed.length - 1];
   const out: Record<string, unknown> = {
-    artifact: await summaryOf(
-      c,
-      s,
-      found.artifact,
-      restores,
-      actors,
-      // Its slot as `seen` read it: no second read for the name.
-      new Map(found.slot !== undefined ? [[found.slot.slot as string, found.slot.name]] : []),
-    ),
+    // Built below, once it is known whether the slot went during the call; first in the answer.
+    artifact: undefined,
     spec: specOf(shown.spec).source,
     revisions,
     // PageResult's total (04-contract-types): every revision it keeps, whatever the page.
@@ -993,18 +994,18 @@ export async function artifactGet(c: ArtifactCall): Promise<unknown> {
     out["health"] = h.health;
     if (h.problems !== undefined) out["problems"] = h.problems;
   }
-  // The summary of an answer whose slot went during it: as the rest of the answer, the slot gone (no
-  // slot name, `source_removed`), built from the row the call began with, not read again: the
-  // freezing's own marking of the health may not have landed yet.
-  if (went)
-    out["artifact"] = await summaryOf(
-      c,
-      s,
-      { ...found.artifact, health: "source_removed" },
-      restores,
-      actors,
-      new Map(),
-    );
+  // The summary with its slot as `seen` read it (no second read for the name), or gone when it went
+  // during the call: as the rest of the answer, no slot name and `source_removed` (`summaryOf`).
+  out["artifact"] = await summaryOf(
+    c,
+    s,
+    found.artifact,
+    restores,
+    actors,
+    new Map(
+      !went && found.slot !== undefined ? [[found.slot.slot as string, found.slot.name]] : [],
+    ),
+  );
   // The revisions are the page: as many as the caller keeps, the earlier ones on the next page.
   const keep = kept(c, out, revisions.length);
   if (keep === undefined) return out;

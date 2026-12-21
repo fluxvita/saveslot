@@ -35,7 +35,13 @@ import {
 } from "../local-tenant.ts";
 import { runOperation } from "../operations.ts";
 import { CheckIntervals } from "./interval.ts";
-import { type ArtifactCall, artifactEvaluate, artifactGet, artifactHealth } from "./reads.ts";
+import {
+  type ArtifactCall,
+  artifactEvaluate,
+  artifactGet,
+  artifactHealth,
+  artifactList,
+} from "./reads.ts";
 import { artifactCreate, artifactDelete, artifactRestore, artifactUpdate } from "./writes.ts";
 
 /** A result read loosely, as a caller of the contract does. */
@@ -239,6 +245,43 @@ const refusal = async (p: Promise<unknown>) => {
     throw e;
   }
   return undefined;
+};
+
+/** Sets the health stored for `id`: the freezing's marking undone, or as it lands. */
+const setStoredHealth = (id: string, health: string) =>
+  t.store.write((tx) =>
+    withAppStorage(tx, DEFAULT_APP_ROLE, (a) =>
+      a.query(`UPDATE ${APP_SCHEMA}.artifacts SET health = $2 WHERE id = $1`, [id, health]),
+    ),
+  );
+
+/** The store, its write number `at` failing (as a health write can), once; `then` run before it. */
+function failingWrite(then: () => Promise<void>, at = 1): LocalTenant["store"] {
+  let n = 0;
+  return new Proxy(t.store, {
+    get(target, prop) {
+      const v = Reflect.get(target, prop, target);
+      if (prop === "write")
+        return async (f: never) => {
+          if (++n === at) {
+            await then();
+            throw Object.assign(new Error("injected"), { code: "57P01" });
+          }
+          return (v as (f: never) => unknown).call(target, f);
+        };
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
+}
+
+/** A call's whole answer, or its refusal: what the same call a moment later is compared with. */
+const answer = async (p: Promise<unknown>): Promise<unknown> => {
+  try {
+    return await p;
+  } catch (e) {
+    if (e instanceof ContractError) return { code: e.code, ...e.detail };
+    throw e;
+  }
 };
 
 beforeAll(async () => {
@@ -759,7 +802,7 @@ describe("an evaluation across the slot going: answered by the check made where 
     }
 });
 
-describe("a get with evaluation, or an evaluation that writes no health, across the slot's freezing (#1368)", () => {
+describe("a get with evaluation, or an evaluation that writes no health, across the slot's freezing", () => {
   /** A Spec with a parameter, so that an evaluation with other than the defaults writes no health. */
   const withParam = (name: string) => ({
     slot: name,
@@ -797,63 +840,59 @@ describe("a get with evaluation, or an evaluation that writes no health, across 
     ["removed", 0],
   ] as const) {
     it(
-      `a user session's get with evaluate and check, ${how} before the queries: the summary as the rest, the slot gone`,
+      `a user session's get with evaluate and check, ${how} before the queries: the whole answer as the same call a moment later`,
       async () => {
         const name = `get_summary_${how}`;
         const slot = await slotWith(name, rows);
         const made = (await artifactCreate(call(spend(name)))) as Loose;
+        const p = { artifact: made.artifact.id, evaluate: true, check: true };
         const r = (await artifactGet(
-          call(
-            { artifact: made.artifact.id, evaluate: true, check: true },
-            { store: between(2, () => GOES[how](slot)) },
-          ),
+          call(p, { store: between(2, () => GOES[how](slot)) }),
         )) as Loose;
         expect(statuses(r.evaluation)).toEqual(["source_removed"]);
         expect(r.health).toBe("source_removed");
-        // Not the summary read at the start: no slot name, the slot gone.
         expect(r.artifact).not.toHaveProperty("slot_name");
         expect(r.artifact.health).toBe("source_removed");
+        expect(r).toEqual(await answer(artifactGet(call(p))));
       },
       T,
     );
   }
 
   it(
-    "a user session's get with check only, frozen before its queries: the health and the summary, the slot gone",
+    "a user session's get with check only, frozen before its queries: the whole answer as the same call a moment later",
     async () => {
       const name = "get_check_only";
       const slot = await slotWith(name, 1);
       const made = (await artifactCreate(call(spend(name)))) as Loose;
+      const p = { artifact: made.artifact.id, check: true };
       const r = (await artifactGet(
-        call(
-          { artifact: made.artifact.id, check: true },
-          { store: between(2, () => GOES.frozen(slot)) },
-        ),
+        call(p, { store: between(2, () => GOES.frozen(slot)) }),
       )) as Loose;
       expect(r.health).toBe("source_removed");
       expect(r).not.toHaveProperty("problems");
       expect(r.artifact).not.toHaveProperty("slot_name");
       expect(r.artifact.health).toBe("source_removed");
+      expect(r).toEqual(await answer(artifactGet(call(p))));
     },
     T,
   );
 
   it(
-    "a user session's get with evaluate and check, frozen between the evaluation and the check: the evaluation given again as the slot gone",
+    "a user session's get with evaluate and check, frozen between the evaluation and the check: the whole answer as the same call a moment later",
     async () => {
       const name = "get_between";
       const slot = await slotWith(name, 1);
       const made = (await artifactCreate(call(spend(name)))) as Loose;
+      const p = { artifact: made.artifact.id, evaluate: true, check: true };
       // The evaluation wrote its health (the first write); the slot goes before the check writes its.
       const r = (await artifactGet(
-        call(
-          { artifact: made.artifact.id, evaluate: true, check: true },
-          { store: beforeWrite(() => GOES.frozen(slot), 2) },
-        ),
+        call(p, { store: beforeWrite(() => GOES.frozen(slot), 2) }),
       )) as Loose;
       expect(r.health).toBe("source_removed");
       expect(statuses(r.evaluation)).toEqual(["source_removed"]);
       expect(r.artifact).not.toHaveProperty("slot_name");
+      expect(r).toEqual(await answer(artifactGet(call(p))));
     },
     T,
   );
@@ -866,19 +905,13 @@ describe("a get with evaluation, or an evaluation that writes no health, across 
         const slot = await slotWith(name, 1);
         const made = (await artifactCreate(call(withParam(name), { as }))) as Loose;
         const id = made.artifact.id as string;
-        const params = { what: "other" };
-        const run = (store: LocalTenant["store"]) =>
-          artifactEvaluate(call({ artifact: id, params }, { as, store }));
-        const evaluated = await (as === "user"
-          ? run(between(2, () => GOES.frozen(slot)))
-          : refusal(run(between(2, () => GOES.frozen(slot)))));
-        const read = await refusal(artifactGet(call({ artifact: id }, { as })));
-        if (as === "user") {
-          expect(statuses(evaluated)).toEqual(["source_removed"]);
-        } else {
-          expect(read).toMatchObject({ code: "not_found", reason: "artifact" });
-          expect(evaluated).toEqual(read);
-        }
+        const p = { artifact: id, params: { what: "other" } };
+        const evaluated = await answer(
+          artifactEvaluate(call(p, { as, store: between(2, () => GOES.frozen(slot)) })),
+        );
+        if (as === "user") expect(statuses(evaluated)).toEqual(["source_removed"]);
+        else expect(evaluated).toMatchObject({ code: "not_found", reason: "artifact" });
+        expect(evaluated).toEqual(await answer(artifactEvaluate(call(p, { as }))));
       },
       T,
     );
@@ -900,22 +933,83 @@ describe("a get with evaluation, or an evaluation that writes no health, across 
             { as },
           ),
         );
-        const store = between(2, () => GOES.frozen(slot));
+        const p = { artifact: id, rev: 1, evaluate: true };
+        const r = await answer(
+          artifactGet(call(p, { as, store: between(2, () => GOES.frozen(slot)) })),
+        );
         if (as === "user") {
-          const r = (await artifactGet(
-            call({ artifact: id, rev: 1, evaluate: true }, { as, store }),
-          )) as Loose;
-          expect(statuses(r.evaluation)).toEqual(["source_removed"]);
-          expect(r.artifact).not.toHaveProperty("slot_name");
-        } else {
-          const refused = await refusal(
-            artifactGet(call({ artifact: id, rev: 1, evaluate: true }, { as, store })),
-          );
-          const read = await refusal(artifactGet(call({ artifact: id }, { as })));
-          expect(refused).toEqual(read);
-        }
+          expect(statuses((r as Loose).evaluation)).toEqual(["source_removed"]);
+          expect((r as Loose).artifact).not.toHaveProperty("slot_name");
+        } else expect(r).toMatchObject({ code: "not_found", reason: "artifact" });
+        expect(r).toEqual(await answer(artifactGet(call(p, { as }))));
       },
       T,
     );
   }
+
+  it(
+    "a health write failing after the slot froze: the answer as for the slot gone, not what queries on it concluded",
+    async () => {
+      const name = "write_fails";
+      const slot = await slotWith(name, 1);
+      const made = (await artifactCreate(call(spend(name)))) as Loose;
+      const p = { artifact: made.artifact.id, evaluate: true };
+      // Frozen before the queries; the health write after them fails.
+      let froze = false;
+      const store = failingWrite(async () => {
+        if (!froze) {
+          froze = true;
+          await GOES.frozen(slot);
+        }
+      });
+      const r = (await artifactGet(call(p, { store }))) as Loose;
+      expect(statuses(r.evaluation)).toEqual(["source_removed"]);
+      expect(r.artifact.health).toBe("source_removed");
+      expect(r).toEqual(await answer(artifactGet(call(p))));
+    },
+    T,
+  );
+});
+
+describe("a slot frozen before the call, the freezing's marking of the stored health not landed (04-lifecycle §2)", () => {
+  it(
+    "get with and without evaluation or check, with other parameters or an older revision, and list: the summary's health source_removed, the whole answer as once the marking landed",
+    async () => {
+      const name = "not_marked";
+      const slot = await slotWith(name, 1);
+      const made = (await artifactCreate(call(spend(name)))) as Loose;
+      const id = made.artifact.id as string;
+      await artifactUpdate(
+        call({ artifact: id, base_rev: made.artifact.rev_token, spec: spend(name).spec }),
+      );
+      await GOES.frozen(slot);
+      const calls: [string, () => Promise<unknown>][] = [
+        ["get", () => artifactGet(call({ artifact: id }))],
+        ["get check", () => artifactGet(call({ artifact: id, check: true }))],
+        ["get evaluate", () => artifactGet(call({ artifact: id, evaluate: true }))],
+        ["get evaluate rev", () => artifactGet(call({ artifact: id, rev: 1, evaluate: true }))],
+        [
+          "get evaluate check",
+          () => artifactGet(call({ artifact: id, evaluate: true, check: true })),
+        ],
+        ["list", () => artifactList(call({ slot }))],
+      ];
+      const unmarked: unknown[] = [];
+      for (const [, f] of calls) {
+        // The marking undone before each call: a call at the defaults writes the health itself.
+        await setStoredHealth(id, "ok");
+        unmarked.push(await answer(f()));
+      }
+      await setStoredHealth(id, "source_removed");
+      const marked: unknown[] = [];
+      for (const [, f] of calls) marked.push(await answer(f()));
+      for (const [i, [what]] of calls.entries()) {
+        const u = unmarked[i] as Loose;
+        const summary = what === "list" ? u.artifacts[0] : u.artifact;
+        expect([what, summary.health]).toEqual([what, "source_removed"]);
+        expect([what, u]).toEqual([what, marked[i]]);
+      }
+    },
+    T,
+  );
 });
