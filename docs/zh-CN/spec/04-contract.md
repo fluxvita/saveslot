@@ -156,7 +156,7 @@
     5. 最后才 `clip`。
   - `clip`、`coalesce` 只用于带 `valid_during` 读状态类表：用在别的表上报 `invalid_argument`（`not_state_table`），用在状态类表上却没给 `valid_during` 报 `invalid_argument`（`malformed`）。不悄悄忽略。
   - `valid_at` 与 `valid_during` 同时给：`invalid_argument`（`mutually_exclusive`）。
-- **事件类表**没有生效区间：传 `valid_at` 报 `invalid_argument`（`event_table_valid_at`），`example` 给出改写成 `valid_during` 或 `where` 的写法。事件类的外部只读表也一样，报错与示例相同，不向提供方取数。`valid_during` 按发生时间字段筛选；字段是 `zoned_datetime` 而区间给的是日期时，按 slot 时区的自然日。
+- **事件类表**没有生效区间：传 `valid_at` 报 `invalid_argument`（`event_table_valid_at`），`example` 给出改写后的写法：给的是日期，改写成那一天的 `valid_during`；给的是时刻，外部只读表、发生时间字段是日期的表改写成 slot 时区里含这一时刻的那一天的 `valid_during`，其余改写成发生时间字段上的 `where`。外部只读表不能用 `where`：只带 `where` 只读缺省窗口，时刻落在窗口外时查不到行，也不报错；日期字段的 `where` 不收时刻。事件类的外部只读表也照这样报错、给示例，不向提供方取数。`valid_during` 按发生时间字段筛选；字段是 `zoned_datetime` 而区间给的是日期时，按 slot 时区的自然日。
 - **无时间表**传 `valid_at` / `valid_during`：`invalid_argument`（`no_time_table`）。
 - **派生表**没有业务时间：传 `valid_at` / `valid_during` 报 `invalid_argument`（`derived_table`）；按周、按月分桶的派生表用 `where` 筛分组键。
 - **`as_of: S`** = 操作号不大于 S 的全部操作都已完整生效时的状态；给时刻时换成不晚于它的最后一个操作号，未来的时刻等于最新。`as_of` 不带 `valid_at` 读状态类实体，返回当时所知的全部段。`changes` 的 `since` 不含、`until` 含。
