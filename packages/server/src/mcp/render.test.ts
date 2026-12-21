@@ -1882,7 +1882,7 @@ describe("a stretch of record time an executed deletion erased (05 §6 `changes`
       entry(44, { amount: {}, note: {} }, "insert"),
     ]);
     const gone = pending.split("\n").find((l) => l.startsWith("#57 "));
-    expect(gone).toContain(`${REMOVED}; amount not shown → not shown; note not shown → not shown`);
+    expect(gone).toContain(`${REMOVED}; amount not shown → —; note not shown → —`);
     expect(gone).toMatch(/partly deleted: what is not shown came from content deleted since$/);
     const cancelled = changes([
       {
@@ -1917,6 +1917,29 @@ describe("a stretch of record time an executed deletion erased (05 §6 `changes`
     expect(line).toContain(`${REMOVED} (`);
     expect(line).toContain("2026-11-01");
     expect(x.split("\n").find((l) => l.startsWith("#50 "))).not.toContain("removed by");
+  });
+
+  // A state table's one-sided stretch in an entry that is not a deletion's: an undone fill has no
+  // record from there on, a hidden side is not shown, and `after` only is not an erased stretch's end.
+  it("writes a state table's one-sided stretch of another entry, not as a revoke", () => {
+    const valid = {
+      valid_from: "2026-11-01",
+      valid_to: "2026-11-11",
+      valid_to_inclusive: "2026-11-10",
+    };
+    const x = changes([
+      { ...entry(60, { "*": [{ before: true, valid }] }, "undo"), partially_deleted: undefined },
+      entry(59, { "*": [{ before: true, valid }] }, "update"),
+      { ...entry(58, { "*": [{ after: true, valid }] }, "undo"), partially_deleted: undefined },
+      // A deletion's entry, too: a stretch with `after` only is the row given back there.
+      entry(57, { "*": [{ after: true, valid }] }, "deletion"),
+    ]);
+    const line = (n: number) => x.split("\n").find((l) => l.startsWith(`#${n} `));
+    expect(line(60)).toContain("no longer recorded (");
+    expect(line(59)).toContain("not shown (");
+    expect(line(58)).toContain("restored (");
+    expect(line(57)).toContain("restored (");
+    expect(x).not.toMatch(/\brevoked\b|removed by|deleted stretch ends/);
   });
 
   it("still writes a `*` with both sides as revoked or restored", () => {
