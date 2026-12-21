@@ -362,6 +362,39 @@ describe("an error's text (06 §6.3)", () => {
     expect(refused("tables/0/aliases")).not.toContain(`  ${TEXTS.aliasesOnSlot}`);
   });
 
+  it("a linked table's provider or target not found: what to copy, without the marks (05 §7)", () => {
+    const e = new ContractCallError(422, {
+      code: "validation_failed",
+      reason: "schema",
+      message: "the document does not compile",
+      details: [
+        { path: "tables/1/link/provider", code: "link_provider_unknown", providers: ["channels"] },
+        { path: "tables/2/link/target", code: "link_target_not_found" },
+      ],
+    });
+    const lines = text(e).split("\n");
+    const provider = lines.indexOf(
+      `  link_provider_unknown${TEXTS.detail} path 「tables/1/link/provider」`,
+    );
+    expect(lines.slice(provider + 1, provider + 3)).toEqual([
+      `    ${TEXTS.linkProviderUnknown} channels`,
+      `    ${TEXTS.linkProviderCopy}`,
+    ]);
+    const target = lines.indexOf(
+      `  link_target_not_found${TEXTS.detail} path 「tables/2/link/target」`,
+    );
+    expect(lines[target + 1]).toBe(`    ${TEXTS.linkTargetNotFound}`);
+    // A provider's name the service does not give as its own stays inside the boundary.
+    const other = new ContractCallError(422, {
+      code: "validation_failed",
+      reason: "schema",
+      details: [
+        { path: "tables/0/link/provider", code: "link_provider_unknown", providers: ["x y"] },
+      ],
+    });
+    expect(text(other)).toContain(`${TEXTS.linkProviderUnknown} 「x y」`);
+  });
+
   it("an alias's reason the CLI has no words for: nothing more than the detail", () => {
     for (const reason of ["toString", "not_required", "later"]) {
       const e = new ContractCallError(422, {

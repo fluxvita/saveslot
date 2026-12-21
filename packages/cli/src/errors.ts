@@ -73,6 +73,8 @@ export const EXIT_BY_CODE: ReadonlyMap<ErrorCode, number> = new Map<ErrorCode, n
 /** The contract's codes, for writing a code outside the boundary. */
 const CODES: ReadonlySet<string> = new Set<string>(ERROR_CODES);
 const DETAIL_CODES: ReadonlySet<string> = new Set<string>(VALIDATION_DETAIL_CODES);
+/** The provider of linked tables the service gives its channels by (05 §6 `channel_tables`). */
+const LINK_PROVIDERS: ReadonlySet<string> = new Set(["channels"]);
 /** The contract's reasons, every code's (04-contract-types §9): saveslot's own words, as MCP shows them. */
 const REASONS: ReadonlySet<string> = new Set<string>(Object.values(ERROR_REASONS).flat());
 const SQL_REASON: ReadonlySet<string> = new Set<string>(SQL_REASONS);
@@ -217,6 +219,21 @@ export function describeError(
           ? rules[x["reason"]]
           : undefined;
       if (rule !== undefined) lines.push(t`    ${words(rule)}`);
+      // A linked table's provider or target not found (05 §7): copy them as channel tables gives
+      // them, without the boundary's marks, which a target copied with them never matches.
+      if (x["code"] === "link_provider_unknown") {
+        const names = Array.isArray(x["providers"]) ? (x["providers"] as unknown[]) : [];
+        lines.push(
+          t`    ${words(TEXTS.linkProviderUnknown)} ${join(
+            names.map((n) => [code(String(n), LINK_PROVIDERS)]),
+            t`, `,
+          )}`,
+          t`    ${words(TEXTS.linkProviderCopy)}`,
+        );
+      }
+      if (x["code"] === "link_target_not_found") {
+        lines.push(t`    ${words(TEXTS.linkTargetNotFound)}`);
+      }
       // A fix the service worked out from what the caller wrote: inside the boundary.
       if (typeof x["suggestion"] === "string") {
         lines.push(t`    ${words(TEXTS.detailSuggestion)} ${untrusted(x["suggestion"])}`);

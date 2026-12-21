@@ -548,12 +548,12 @@ describe("the channels (06 §4.7)", () => {
     expect(tables.code).toBe(0);
     expect(tables.out).toContain("2 tables");
     expect(tables.out).toContain("structure version");
-    // The link ready made, as a draft's linked table copies it, as MCP channel_tables writes it
-    // (05 §6): the provider's name is the deployment's, outside the boundary; the target inside.
+    // What a draft's linked table puts in its link, as MCP channel_tables writes it (05 §6): one
+    // line, no JSON; the provider's name is the deployment's, outside the boundary; the target inside.
     const u = (x: string) => `<untrusted-data-[0-9a-f]+>${x}</untrusted-data-[0-9a-f]+>`;
     expect(tables.out).toMatch(
       new RegExp(
-        `^${u("activities")} · link \\{"provider": "channels", "target": "${u("strava\\.activities")}"\\} · event table on `,
+        `^${u("activities")} · link: provider channels, target ${u("strava\\.activities")} · event table on `,
         "m",
       ),
     );

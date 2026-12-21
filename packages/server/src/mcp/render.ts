@@ -3842,12 +3842,13 @@ function channels(r: R): Line[] {
     const time = obj(tb["time"]);
     const when =
       time["type"] === "event" ? t`event table on ${text(time["field"])}` : t`no time field`;
-    // The link ready made, as a draft's linked table copies it (05 §6 `channel_tables`): the
-    // provider's name is the deployment's, the target the provider's (inside the boundary).
+    // The two things a draft's linked table puts in its link (05 §6 `channel_tables`): the
+    // provider's name is the deployment's, the target the provider's (inside the boundary). One
+    // line and no JSON, so that no boundary tag stands inside quotes to be copied with the target.
     const link = obj(tb["link"] ?? {});
     const where =
       link["provider"] !== undefined
-        ? t`link {"provider": "${codeIn(link["provider"], PROVIDERS)}", "target": "${text(link["target"] ?? tb["target"])}"}`
+        ? t`link: provider ${codeIn(link["provider"], PROVIDERS)}, target ${text(link["target"] ?? tb["target"])}`
         : t`target ${text(tb["target"])}`;
     out.push(
       t`${text(tb["table"])} · ${where} · ${when} · structure version ${text(tb["structure_version"])}`,
@@ -3880,7 +3881,7 @@ function channels(r: R): Line[] {
       const g = obj(x);
       out.push(
         g["newer"] === true
-          ? t`  already linked as ${tableOf(`${String(g["slot"] ?? "")}.${String(g["table"] ?? "")}`)} at structure version ${text(g["structure_version"])}; the channel's is newer: to take it, write "refresh": true in its link in a draft`
+          ? t`  already linked as ${tableOf(`${String(g["slot"] ?? "")}.${String(g["table"] ?? "")}`)} at structure version ${text(g["structure_version"])}; the channel's is newer: to take it, write "refresh": true in its link and submit the document with slot_change`
           : t`  already linked as ${tableOf(`${String(g["slot"] ?? "")}.${String(g["table"] ?? "")}`)}`,
       );
     }
@@ -5070,7 +5071,14 @@ function detailGuide(x: R): Line[] {
       t`    no provider of linked tables by this name here; this SaveSlot's: ${join(
         names.map((n) => [codeIn(n, PROVIDERS)]),
         t`, `,
-      )}. Copy each table's link exactly as channel_tables gives it.`,
+      )}. Copy each table's provider and target as channel_tables gives them, without the tags.`,
+    );
+  }
+  // A target the provider does not know, or not this account's (05 §7): look it up again, and copy
+  // it without the boundary's tags, which a target copied with them never matches.
+  if (x["code"] === "link_target_not_found") {
+    lines.push(
+      t`    the table it names does not exist or is not this account's: look it up again with channel_tables, and copy only the text inside the tags as the target`,
     );
   }
   const path = withinDocument(x["path"]);

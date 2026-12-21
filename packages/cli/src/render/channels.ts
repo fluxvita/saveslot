@@ -1,6 +1,6 @@
 // The text of `saveslot channel list` and `saveslot channel tables` (06-cli §4.7: the same text as
 // MCP `channel_list` and `channel_tables`, 05-surfaces §6): the list, one channel a line; or a
-// channel's tables, each with its link ready made (or its target, when the service gives no link),
+// channel's tables, each with what its link takes (or its target, when the service gives no link),
 // time, structure version, its fields, and the linked tables that already point to it. Everything
 // the provider gives is untrusted, its names and moments too, its field types excepted (the
 // contract's codes), and so is a provider's name other than the deployment's own.
@@ -48,11 +48,12 @@ export function channelsText(r: R): Line[] {
     const time = obj(tb["time"]);
     const when =
       time["type"] === "event" ? t`event table on ${text(time["field"])}` : t`no time field`;
-    // The link ready made, as a draft's linked table copies it, as MCP `channel_tables` writes it.
+    // The two things a draft's linked table puts in its link, as MCP `channel_tables` writes them:
+    // one line and no JSON, so that no mark stands inside quotes to be copied with the target.
     const link = obj(tb["link"] ?? {});
     const where =
       link["provider"] !== undefined
-        ? t`link {"provider": "${code(String(link["provider"]), PROVIDERS)}", "target": "${text(link["target"] ?? tb["target"])}"}`
+        ? t`link: provider ${code(String(link["provider"]), PROVIDERS)}, target ${text(link["target"] ?? tb["target"])}`
         : t`target ${text(tb["target"])}`;
     out.push(
       t`${text(tb["table"])} · ${where} · ${when} · structure version ${text(tb["structure_version"])}`,
@@ -86,7 +87,7 @@ export function channelsText(r: R): Line[] {
       const linked = tableOf(`${String(g["slot"] ?? "")}.${String(g["table"] ?? "")}`);
       out.push(
         g["newer"] === true
-          ? t`  already linked as ${linked} at structure version ${text(g["structure_version"])}; the channel's is newer: to take it, write "refresh": true in its link in a draft`
+          ? t`  already linked as ${linked} at structure version ${text(g["structure_version"])}; the channel's is newer: to take it, write "refresh": true in its link and submit the document with saveslot slot change`
           : t`  already linked as ${linked}`,
       );
     }

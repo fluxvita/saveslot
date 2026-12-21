@@ -401,7 +401,7 @@ export const TOOL_TEXTS = {
       document: [
         "slot_definition's whole document, changed, IDs, `base_version` and `label`s kept: renames are known by ID. A field left out is no deletion (`field_unmatched`): list it in the table's `drop_fields`, a table in `drop_tables`.",
         {
-          text: 'A linked table: `name`, `description`, `aliases`?, `link: {provider, target}` (`target` from channel_tables), no `time` or `fields`; `"refresh": true` in `link` takes its source\'s newer structure.',
+          text: 'A linked table: `name`, `description`, `aliases`?, `link: {provider, target}` (from channel_tables, without the tags), no `time` or `fields`; `"refresh": true` in `link` takes its source\'s newer structure.',
           needs: "channel_tables",
         },
         `Otherwise as skill_read \`id: "${SLOT_DOCUMENT_ID}"\` gives it.`,
