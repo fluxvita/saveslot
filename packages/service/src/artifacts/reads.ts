@@ -5,7 +5,8 @@
 // Visibility (04-contract §18 «Visibility»): a connection sees an Artifact only when its slot is in
 // the connection's range and not removed; what it cannot see and what does not exist are the same
 // `not_found` (`artifact`), naming nothing. A user session sees every Artifact; one whose slot was
-// removed is evaluated as `source_removed`.
+// removed is evaluated as `source_removed`. A slot a whole slot's deletion froze is answered as a
+// removed one from the confirmation on (12-artifacts/04-lifecycle §2, §3): `liveSlot`.
 
 import {
   type ArtifactSpec,
@@ -167,10 +168,22 @@ export function narrowed(ctx: OpsContext, slot: string): OpsContext["visibility"
   return { kind: "scoped", slots: ctx.visibility.slots.filter((s) => s.slot === slot) };
 }
 
-/** An Artifact as the caller may see it: its row, and its slot (undefined: removed). */
+/** An Artifact as the caller may see it: its row, and its slot (undefined: removed, or frozen). */
 export interface Seen {
   readonly artifact: StoredArtifact;
   readonly slot: SlotState | undefined;
+}
+
+/**
+ * The slot `id` as Artifacts see it: undefined when it is removed, and when a whole slot's deletion
+ * froze it, answered alike in its grace period and after it is carried out (04-lifecycle §2).
+ */
+async function liveSlot(
+  tx: Parameters<typeof slotState>[0],
+  id: string,
+): Promise<SlotState | undefined> {
+  const state = await slotState(tx, id);
+  return state?.frozen === false ? state : undefined;
 }
 
 export async function seen(c: ArtifactCall, s: ArtifactSetting, id: unknown): Promise<Seen> {
@@ -182,7 +195,7 @@ export async function seen(c: ArtifactCall, s: ArtifactSetting, id: unknown): Pr
     const artifact = await withAppStorage(tx, s.role, (a) => readArtifact(a, id));
     return artifact === undefined
       ? undefined
-      : { artifact, slot: await slotState(tx, artifact.slot) };
+      : { artifact, slot: await liveSlot(tx, artifact.slot) };
   });
   if (found === undefined) throw notFound("artifact");
   if (
@@ -205,11 +218,11 @@ export async function summaryOf(
   const who =
     actors?.get(a.updatedBy) ??
     (await c.tenant.store.read((tx) => actorsNow(tx, [a.updatedBy]))).get(a.updatedBy);
-  // The slot's name now, not stored: it follows a rename, and a removed slot has none.
+  // The slot's name now, not stored: it follows a rename, and a removed (or frozen) slot has none.
   const name =
     names !== undefined
       ? names.get(a.slot)
-      : (await c.tenant.store.read((tx) => slotState(tx, a.slot)))?.name;
+      : (await c.tenant.store.read((tx) => liveSlot(tx, a.slot)))?.name;
   return {
     id: a.id,
     slot: a.slot as SlotId,
@@ -291,7 +304,7 @@ export async function artifactList(c: ArtifactCall): Promise<unknown> {
     }));
     const names = new Map<string, string>();
     for (const id of new Set(list.map((x) => x.slot))) {
-      const state = await slotState(tx, id);
+      const state = await liveSlot(tx, id);
       if (state !== undefined) names.set(id, state.name);
     }
     return {
