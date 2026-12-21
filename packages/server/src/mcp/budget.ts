@@ -273,10 +273,24 @@ const tooLarge = (tool: ToolName, r: R, page: boolean) => {
   return new ContractError("too_large", "the result is larger than a result may be", {
     reason: "result_budget",
     narrow_by: narrow,
-    // An Artifact with nothing to leave out: read whole through the CLI or HTTP (05 §3).
-    ...(narrow.length === 0 && kindOf(tool) === "artifact_get" ? { read_whole: "artifact" } : {}),
+    ...(narrow.length === 0 ? readWhole(tool, r) : {}),
   } as never);
 };
+
+/**
+ * Where a result with nothing to leave out is read whole, through the CLI or HTTP (05 §3): an
+ * Artifact; a slot's document, one item's detail and one source, which take no parameter that
+ * narrows them, by what to read (`whole_of`: the slot's name, the item's or the source's ID).
+ */
+function readWhole(tool: ToolName, r: R): R {
+  if (kindOf(tool) === "artifact_get") return { read_whole: "artifact" };
+  const of = (kind: string, id: unknown) =>
+    typeof id === "string" && id !== "" ? { read_whole: kind, whole_of: id } : {};
+  if (tool === "slot_definition") return of("slot", r["slot"]);
+  if (tool === "pending_show") return of("item", r["id"]);
+  if (tool === "source_get") return of("source", r["id"]);
+  return {};
+}
 
 /** A result as plain JSON: what is measured and written is what JSON would give. */
 export const plain = (r: unknown): R => JSON.parse(JSON.stringify(r)) as R;

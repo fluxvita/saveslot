@@ -3637,3 +3637,60 @@ describe("each UntrustedText field is drawn by the tool that untrusted-fields.ts
     expect(outside(text)).not.toContain(payload);
   });
 });
+
+describe("a result nothing narrows, past the budget: where to read it whole (05 §3)", () => {
+  const SOURCE = (
+    JSON.parse(readFileSync(new URL("./reads.samples.json", import.meta.url), "utf8")) as Record<
+      string,
+      Sample
+    >
+  )["sources-get"] as Sample;
+  const cases = [
+    [
+      "slot_definition",
+      sample("catalog_schema").result,
+      "saveslot slot definition ledger",
+      "GET /v1/slots/ledger/schema",
+    ],
+    [
+      "pending_show",
+      sample("pending_detail").result,
+      "saveslot pending show pi_8VEZWJ3J7BMKMXTV --json",
+      "GET /v1/pending/pi_8VEZWJ3J7BMKMXTV",
+    ],
+    [
+      "source_get",
+      SOURCE.result,
+      "saveslot source get s_2KJ7M3Q9R5T1V8W4 --json",
+      "GET /v1/sources/s_2KJ7M3Q9R5T1V8W4",
+    ],
+  ] as const;
+
+  it.each(cases)("%s: no way to narrow, the command and the HTTP path", (tool, r, cli, http) => {
+    try {
+      budgetFor(tool, 200).fit(r);
+      expect.unreachable();
+    } catch (e) {
+      expect((e as { detail: R }).detail["narrow_by"]).toEqual([]);
+      const text = renderError(errorBody(e as ContractError));
+      expect(text).toContain(`on the command line (${cli}) or over HTTP (${http})`);
+      expect(text).toContain("It takes no parameter that asks for less");
+      expect(text).not.toContain("To read less");
+      expect(text).not.toContain("Ask for less");
+      // Not slot_describe in place of the document: it is not what slot_change takes back.
+      expect(text).not.toContain("slot_describe");
+    }
+  });
+
+  it("a name or an ID not of its shape is not written outside the boundary", () => {
+    const text = renderError({
+      code: "too_large",
+      message: "m",
+      reason: "result_budget",
+      narrow_by: [],
+      read_whole: "source",
+      whole_of: "s_x; rm -rf",
+    });
+    expect(outside(text)).not.toContain("rm -rf");
+  });
+});

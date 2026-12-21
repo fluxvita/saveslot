@@ -4964,6 +4964,18 @@ function ownNext(error: R): Part[] | undefined {
   if (c === "too_large" && error["read_whole"] === "artifact") {
     return t`Read it whole on the command line (saveslot artifact get --json) or over HTTP.`;
   }
+  // A slot's document, one item's detail, one source: nothing narrows them; where to read them
+  // whole, the CLI or HTTP (05 §3).
+  const of = error["whole_of"];
+  if (c === "too_large" && typeof of === "string") {
+    const w = error["read_whole"] === "slot" ? name(of) : id(of);
+    if (error["read_whole"] === "slot")
+      return t`It takes no parameter that asks for less: read it whole on the command line (saveslot slot definition ${w}) or over HTTP (GET /v1/slots/${w}/schema).`;
+    if (error["read_whole"] === "item")
+      return t`It takes no parameter that asks for less: read it whole on the command line (saveslot pending show ${w} --json) or over HTTP (GET /v1/pending/${w}).`;
+    if (error["read_whole"] === "source")
+      return t`It takes no parameter that asks for less: read it whole on the command line (saveslot source get ${w} --json) or over HTTP (GET /v1/sources/${w}).`;
+  }
   if (c === "insufficient_scope" && isObj(error["in_person"]))
     return inPersonNext(error["in_person"]);
   // A schema document refused: how one is written is the built-in guide, read on demand (05 §9).
