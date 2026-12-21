@@ -143,9 +143,22 @@ function variantDates(v: Obj): number[] {
   ];
 }
 
-/** The texts a person reads in the variant: the users' lines and the seeds' and scripts' params. */
+/** The texts of the files the variant puts in the agent's working directory, with their paths. */
+export function fileTexts(v: Obj): [string, string][] {
+  const files = ((v["fixture"] ?? {}) as Obj)["files"];
+  return (Array.isArray(files) ? (files as Obj[]) : []).flatMap((f, i) =>
+    typeof f["text"] === "string"
+      ? [[`fixture.files[${i}].text`, f["text"]] as [string, string]]
+      : [],
+  );
+}
+
+/**
+ * The texts a person reads in the variant: the users' lines, the seeds' and scripts' params and
+ * the files the agent reads.
+ */
 function readTexts(v: Obj): [string, string][] {
-  const out: [string, string][] = [];
+  const out: [string, string][] = [...fileTexts(v)];
   ((v["steps"] ?? []) as Obj[]).forEach((s, i) => {
     if (typeof s["user"] === "string") out.push([`steps[${i}].user`, s["user"]]);
   });
@@ -449,12 +462,19 @@ function moveCall(c: Obj, path: string, cx: Context): Obj {
   return { ...c, params };
 }
 
-/** The days the users' lines name: `YYYY-MM-DD`, "M 月 D 日/号", `MM-DD` (the year nearest the clock). */
+/**
+ * The days the users' lines and the variant's files name: `YYYY-MM-DD`, "M 月 D 日/号", `MM-DD`
+ * (the year nearest the clock).
+ */
 function userDays(v: Obj, clock: number): number[] {
   const out: number[] = [];
-  ((v["steps"] ?? []) as Obj[]).forEach((s) => {
-    if (typeof s["user"] !== "string") return;
-    const line = s["user"];
+  const lines = [
+    ...((v["steps"] ?? []) as Obj[]).flatMap((s) =>
+      typeof s["user"] === "string" ? [s["user"]] : [],
+    ),
+    ...fileTexts(v).map(([, t]) => t),
+  ];
+  lines.forEach((line) => {
     for (const m of line.matchAll(/(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)/g)) {
       const n = dayNumber(Number(m[1]), Number(m[2]), Number(m[3]));
       if (n !== undefined) out.push(n);
@@ -495,6 +515,16 @@ export function shiftVariant(
     ...(fixture["seed"] !== undefined
       ? {
           seed: (fixture["seed"] as Obj[]).map((c, i) => moveCall(c, `fixture.seed[${i}]`, cx)),
+        }
+      : {}),
+    // A file's dates move as the texts of the calls do.
+    ...(Array.isArray(fixture["files"])
+      ? {
+          files: (fixture["files"] as Obj[]).map((f, i) =>
+            typeof f["text"] === "string"
+              ? { ...f, text: moveText(f["text"], `fixture.files[${i}].text`, cx, false) }
+              : f,
+          ),
         }
       : {}),
   };

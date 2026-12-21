@@ -34,6 +34,9 @@
 //                              the slots (slots.json), each slot's tables, the ones an agent
 //                              made too, pending, reads, the log's end
 //   variant.yaml               the variant as given
+//   files/                     the variant's files (fixture.files), dates moved, for the person or
+//                              driver to put in the host's working directory (./host-claude-code.ts
+//                              writes them there itself)
 //   steps.json                 each agent step's tool calls on its connection, by their index in
 //                              its records ([before, after)): the step of each call in calls.jsonl
 //   variant.shifted.yaml       the variant as it runs, its dates moved: what the assertions are read
@@ -72,6 +75,7 @@ import { templateDocument } from "../../packages/cli/src/templates.ts";
 import { anchored, cannotRunAnchored, nextAnchoredDays, usesAnchors } from "./anchors.ts";
 import { type RunnerArgs, runnerArgs } from "./args.ts";
 import { badChecks } from "./checks.ts";
+import { badFiles, type FixtureFile, writeFiles } from "./files.ts";
 import { badLevels, LEVELS } from "./levels.ts";
 import {
   type LinkedFixture,
@@ -104,6 +108,8 @@ interface Variant {
     readonly seed?: Call[];
     /** A provider of linked tables with the channels and tables given (./linked-provider.ts). */
     readonly linked?: LinkedFixture;
+    /** Files put in the agent's working directory before the first step (./files.ts). */
+    readonly files?: FixtureFile[];
   };
   readonly steps: (
     | { agent: string; new_session?: boolean; user: string }
@@ -149,6 +155,11 @@ export interface RunSetup {
   readonly saveslot: readonly string[];
   /** Where the bridge for connection `key` records its sessions (`saveslot mcp --record`). */
   records(key: string): string;
+  /**
+   * The files the host puts in the agent's working directory before the first step, their dates
+   * moved as the variant's (10-evals §2.5 `fixture.files`; ./files.ts `writeFiles`).
+   */
+  readonly files: readonly FixtureFile[];
 }
 
 /** One agent step: the user's words, on a connection, in a new session or the one before. */
@@ -179,6 +190,14 @@ function personHost(): AgentHost {
   return {
     start(r) {
       run = r;
+      if (r.files.length > 0) {
+        // The person (or a driver) copies them into the host's working directory.
+        const into = join(r.dir, "files");
+        writeFiles(into, r.files);
+        say("");
+        say(`Files to put in the host's working directory before step 1, as they are: ${into}`);
+        for (const f of r.files) say(`  ${f.path}`);
+      }
       say("");
       say("System prompt to add (10-evals §2.2), as it is:");
       say(r.systemPrompt);
@@ -666,6 +685,15 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
     }
   }
 
+  {
+    const bad = badFiles(original.fixture.files);
+    if (bad.length > 0) {
+      fail(
+        `files it cannot put in the working directory:\n  ${bad.map((b) => `${b.path}: ${b.problem}`).join("\n  ")}`,
+      );
+    }
+  }
+
   if (original.fixture.linked !== undefined) {
     const bad = linkedProblems(original.fixture.linked);
     if (bad.length > 0) fail(`a provider of linked tables it cannot serve:\n  ${bad.join("\n  ")}`);
@@ -881,6 +909,7 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
     tokens: { ...tokens },
     saveslot: [process.execPath, "--conditions=source", BIN],
     records,
+    files: v.fixture.files ?? [],
   });
   for (const [i, step] of v.steps.entries()) {
     const n = i + 1;

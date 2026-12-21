@@ -19,7 +19,8 @@
 //
 // The host, isolated per run (10-evals §2.2), under <run directory>/host/:
 //   work/           its working directory; in the main configuration `CLAUDE.md` holds the text
-//                   `saveslot snippet claude-code --json` gives (06-cli §3.4), and nothing else;
+//                   `saveslot snippet claude-code --json` gives (06-cli §3.4), and nothing else
+//                   but the variant's files (fixture.files, 10-evals §2.5);
 //                   in the other two there is no such file and no rules file is read
 //                   (CLAUDE_CODE_DISABLE_CLAUDE_MDS). A run directory whose parents hold rules or
 //                   settings a host reads from above, or a git work tree, is refused.
@@ -74,6 +75,7 @@ import {
   signInOf,
   TOOL_PREFIX,
 } from "./claude-code.ts";
+import { writeFiles } from "./files.ts";
 import { type AgentHost, type AgentStep, fail, type RunSetup, runVariant } from "./fixture.ts";
 
 type Obj = Record<string, unknown>;
@@ -212,6 +214,8 @@ function claudeHost(o: HostArgs, layout: HostLayout, env: Record<string, string>
       mkdirSync(layout.home, { recursive: true });
       mkdirSync(layout.config, { recursive: true });
       mkdirSync(layout.steps, { recursive: true });
+      // The variant's files, before the rules file (./files.ts refuses a fixture file of that name).
+      writeFiles(layout.work, r.files);
       auth = signedIn(o.claude, env, layout.home, layout.config, o.dryRun);
       saveInfo();
       if (config === "main") {

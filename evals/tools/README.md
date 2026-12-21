@@ -106,6 +106,8 @@ A seed or script call (10-evals §2.5) is one contract call over HTTP. `op` is o
                         Artifact: summary, current Spec, each revision with its Spec, health, one
                         evaluation with the parameters' defaults)
   home/                 the saveslot home (service log, evaluation results)
+  files/                with `fixture.files`, run by `fixture.ts` alone: the files to copy into the
+                        host's working directory
   linked-provider.key   with `fixture.linked`: the key the service and the provider share (0600)
   linked-calls.json     with `fixture.linked`: every request the service made to the provider
   host/                 work/, home/, mcp-<key>.json (0600, holds the connection's token),
@@ -117,6 +119,10 @@ A seed or script call (10-evals §2.5) is one contract call over HTTP. `op` is o
 ```
 
 The driver also prints the summary as a table at the end. `tokens.json` and `host/mcp-<key>.json` hold the run's connection tokens (for that run's throwaway service only); do not publish a run directory without removing them.
+
+### Files in the agent's working directory: `fixture.files`
+
+`files: [{path, text}, …]` (10-evals §2.5) is material the agent reads itself rather than hears from the user (8a's watch export). `path` is relative to the host's working directory and must stay in it: an absolute path, `..`, `.`, an empty part, a hidden name or a file the host reads there (`CLAUDE.md`, `AGENTS.md`, `CLAUDE.local.md`, `.mcp.json`) is refused before anything starts. The dates in `text` move with the variant (`shift.json` lists each one at `fixture.files[i].text`); with anchors, a placeholder in a file gives `YYYY-MM-DD`, as a program writes it. `host-claude-code.ts` writes the files into `host/work/` before step 1; `fixture.ts` run alone writes them into `<run>/files/` and prints `Files to put in the host's working directory before step 1, as they are: <dir>` with each path, for the person or a driver to copy them there.
 
 ### A connected source: `fixture.linked`
 

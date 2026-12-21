@@ -1,7 +1,9 @@
 // Dates written as anchors, given on the day a variant runs (docs/zh-CN/spec/10-evals.md §2.1,
 // §2.5): `@today`, `@month` (the 1st of this month), `@week` (this week's Monday), each with whole
 // days added or taken (`@month+7`, `@week-7`). A whole value is an anchor (`@today-2`, or a moment
-// `@today-2T18:30:00`, with the clock's offset); a text holds one as `{@month+2}`. The clock stays
+// `@today-2T18:30:00`, with the clock's offset); a text holds one as `{@month+2}`, given as "M 月
+// D 日" in the users' lines and the calls' texts, `MM-DD` in the assertions and `YYYY-MM-DD` in the
+// files the agent reads (`fixture.files`, what a program wrote). The clock stays
 // as written: the reference day, the day the variant was written for. A day the variant can run on
 // is one on which every anchor keeps what it had on the reference day: earlier than today, today,
 // or later; when the variant uses `@month`, as many months from today; when it uses `@week`, as
@@ -10,7 +12,16 @@
 // placeholder that starts like an anchor and is not one.
 
 import type { Replacement, Unknown } from "./shift.ts";
-import { dayOf, isoOf, monthIndex, parts, UNKNOWN_FORMS, WEEKDAY, WEEKDAY_CHARS } from "./shift.ts";
+import {
+  dayOf,
+  fileTexts,
+  isoOf,
+  monthIndex,
+  parts,
+  UNKNOWN_FORMS,
+  WEEKDAY,
+  WEEKDAY_CHARS,
+} from "./shift.ts";
 
 type Obj = Record<string, unknown>;
 
@@ -83,7 +94,7 @@ function calls(v: Obj): [string, Obj][] {
   return out;
 }
 
-/** The strings anchors may be in: the calls' params, the users' lines, the assertions. */
+/** The strings anchors may be in: the calls' params, the users' lines, the files, the assertions. */
 function places(v: Obj): { path: string; s: string; whole: boolean; call: boolean }[] {
   const out: { path: string; s: string; whole: boolean; call: boolean }[] = [];
   for (const [p, c] of calls(v)) {
@@ -96,6 +107,7 @@ function places(v: Obj): { path: string; s: string; whole: boolean; call: boolea
       out.push({ path: `steps[${i}].user`, s: s["user"], whole: false, call: false });
     }
   });
+  for (const [path, s] of fileTexts(v)) out.push({ path, s, whole: false, call: false });
   for (const [path, s] of strings(v["assert"] ?? {}, "assert")) {
     out.push({ path, s, whole: true, call: false });
   }
@@ -305,6 +317,16 @@ export function anchored(v: Obj, today: number): Anchored {
     ...fixture,
     ...(fixture["seed"] !== undefined
       ? { seed: (fixture["seed"] as Obj[]).map((c, i) => moveCall(c, `fixture.seed[${i}]`)) }
+      : {}),
+    // A file is what a program wrote (a watch's export): its placeholders give YYYY-MM-DD.
+    ...(Array.isArray(fixture["files"])
+      ? {
+          files: (fixture["files"] as Obj[]).map((f, i) =>
+            typeof f["text"] === "string"
+              ? { ...f, text: text(f["text"], `fixture.files[${i}].text`, isoOf) }
+              : f,
+          ),
+        }
       : {}),
   };
   out["steps"] = ((v["steps"] ?? []) as Obj[]).map((s, i) => {
