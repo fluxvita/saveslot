@@ -846,14 +846,14 @@ interface ChangesResult extends CommonResult, PageResult {
     seq: Seq; recorded_at: Instant; actor: Actor;
     intent: VersionIntent;       // 含 deletion、deletion_cancelled：由删除确认或撤回产生的版本；deletion 也用于已执行的删除抹掉的一段的起点 o 那一条，此时 seq、actor、recorded_at 是操作 o 的
     target: TargetRef;
-    /** 只列值实际变了的字段；已被删掉的字段不出现。让这一行 / 实体开始存在的操作总有条目，fields 可以为空（只在后来被删的字段上写过值），为空的只会是新增。事件类表、无时间表：每个字段一个对象。状态类表：每个字段是按区间排好的数组，每段各有区间（与 timeline 的 TimelineField[] 同形）。"*" 是这一行 / 这一段是否存在，撤销或撤销的撤回改变它时给，一项删除把一行拿走时也给：事件类表、无时间表上是两侧都给的单个对象，状态类表上是按段的数组、每段都带 before。
+    /** 只列值实际变了的字段；已被删掉的字段不出现。让这一行 / 实体从无到有的操作总有条目，fields 可以为空：新增（只在后来被删的字段上写过值），或事件类表、无时间表上撤回删除把整行带回来（回来的这一行字段都为空）；为空的只会是这两种。事件类表、无时间表：每个字段一个对象。状态类表：每个字段是按区间排好的数组，每段各有区间（与 timeline 的 TimelineField[] 同形）。"*" 是这一行 / 这一段是否存在，撤销或撤销的撤回改变它时给，一项删除把一行拿走时也给：事件类表、无时间表上是两侧都给的单个对象，状态类表上是按段的数组、每段都带 before。
      *  已执行的删除抹掉的一段的两头各一条（04-contract「`history`」）：起点 o 那条只有 "*"，是只带 before 的单个对象；确认 c 那条的 "*" 是只带 after 的单个对象（状态类表上也不按段），另给每个有值字段的 after。读方靠 "*" 的这两种形状认出它们。
-     *  事件类表、无时间表上，宽限期内的删除把一行整个拿走时，确认那条（intent deletion、partially_deleted）的 "*" 也是只带 before 的单个对象，之前有值的字段各给 {}。只带 before 的单个 "*" 一律是「这一行从这次操作起被一项删除拿走」；还能不能撤回看 pending 或读这一行。撤回删除让这一行回来的 deletion_cancelled 条目不给 "*"。 */
+     *  事件类表、无时间表上，宽限期内的删除把一行整个拿走时，确认那条（intent deletion、partially_deleted）的 "*" 也是只带 before 的单个对象，之前有值的字段各给 before、不给 after：出自被删内容的是 {}，出自保留内容的照给。只带 before 的单个 "*" 一律是「这一行从这次操作起被一项删除拿走」；还能不能撤回看 pending（对这一行写入也会报 not_found 带 deletions，timeline 照常应答）。撤回删除让这一行回来的 deletion_cancelled 条目不给 "*"。事件类表、无时间表上，一行从有变成无只出在这两种只带 before 的 "*" 处。 */
     fields: Record<FieldName | "*", ChangedField | Array<ChangedField & { valid: ChangeInterval }>>;
     /** 某个字段的 before 或 after 出自一项已被删除去掉的贡献（宽限期内或已执行）：那一侧不给（data-model「删除 · 版本表」）；或某一段 valid 的一端缺着（ChangeInterval），这一半只按仍待执行的删除判。也用于已执行的删除抹掉的一段的两头（o、c 两条）。 */
     partially_deleted?: true;
   }>;
-  /** 结果的目标里有行或实体有一段被已执行的删除抹掉的记录时间 [o, c) 与窗口有共同的操作（按头事件的操作号）：那段时间不是没有变化，而是读不到。条目一条都没有时也带。 */
+  /** 结果的目标里有行或实体有一段被已执行的删除抹掉的记录时间 [o, c) 与窗口有共同的操作（按头事件的操作号），或窗口只盖住这一段的 c、而那项删除把这一行整个拿走（c 处没有条目）：那段时间不是没有变化，而是读不到。条目一条都没有时也带。 */
   partially_deleted?: true;
 }
 ```
