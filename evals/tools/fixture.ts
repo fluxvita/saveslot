@@ -53,7 +53,8 @@
 //   state/final/artifacts.json at the end: every Artifact as the user session reads it, for the
 //                              `artifacts` state assertions (10-evals §2.5): its summary, current
 //                              Spec, every revision with its Spec, its health check, and one
-//                              evaluation with the parameters' defaults
+//                              evaluation with the parameters' defaults; a health check or
+//                              evaluation that fails is kept as `{failed: {status, answer}}`
 // `--fixture-only` stops after the fixture (and its state), without running the steps, and leaves
 // the service running; otherwise the service the runner started is stopped on every way out.
 
@@ -557,22 +558,28 @@ async function artifactsState(session: string, out: string): Promise<void> {
       const one = await read(`/v1/artifacts/${id}?rev=${Number(entry["rev"])}&limit=1`, session);
       revisions.push({ ...entry, spec: one["spec"] });
     }
-    const health = await read(`/v1/artifacts/${id}/health`, session);
+    // A health check or evaluation that fails is recorded in its place, not fatal: the run's calls
+    // are still paired and it can still be graded; the assertions on that part then do not hold.
+    const health = await http("GET", `/v1/artifacts/${id}/health`, session);
     const evaluation = await http("POST", `/v1/artifacts/${id}/evaluate`, session, {});
-    if (evaluation.status !== 200) {
-      fail(
-        `evaluating artifact ${String(summary["id"])}: ${evaluation.status} ${JSON.stringify(evaluation.json)}`,
-      );
-    }
     artifacts.push({
       summary: current["artifact"] ?? summary,
       spec: current["spec"],
       revisions,
-      health,
-      evaluation: evaluation.json,
+      health: answerOrFailure(health, `health check of artifact ${String(summary["id"])}`),
+      evaluation: answerOrFailure(evaluation, `evaluating artifact ${String(summary["id"])}`),
     });
   }
   writeFileSync(join(out, "artifacts.json"), `${JSON.stringify({ artifacts }, null, 2)}\n`);
+}
+
+/** A 200 answer as it is; any other as `{failed: {status, answer}}`, said on stderr. */
+function answerOrFailure(r: { status: number; json: Obj }, what: string): Obj {
+  if (r.status === 200) return r.json;
+  process.stderr.write(
+    `${what}: ${r.status} ${JSON.stringify(r.json)} (recorded in artifacts.json)\n`,
+  );
+  return { failed: { status: r.status, answer: r.json } };
 }
 
 /** Stops the service this run started, once; not after `--fixture-only`, which leaves it running. */
