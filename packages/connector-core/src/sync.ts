@@ -366,7 +366,10 @@ interface Mapped {
  * anyone but a sync (the account's subscriptions, now or before; the service's schema backfills
  * aside) is, and the revoke is at the version just before it, and waits for the user. With no such
  * change, it is at the version the last sync wrote. A subscription made by a build that recorded
- * no connection cannot tell its writes from others', and revokes at that version too.
+ * no connection cannot tell its writes from others', and revokes at that version too. A row someone
+ * else made (its oldest version is theirs, and a sync took it over by key later) is not revoked:
+ * a source does not take away a row a person made without them, so there is no version, and the
+ * deletion is set aside as `made_by_other`.
  */
 async function revokeVersion(
   endpoint: SaveslotEndpoint,
@@ -374,7 +377,7 @@ async function revokeVersion(
   syncs: ReadonlySet<string>,
   target: string,
   m: Mapped,
-): Promise<string> {
+): Promise<string | undefined> {
   if (syncs.size === 0) return m.ver;
   /** Its versions, newest first, and whether each was a change by someone else. */
   const versions: { seq: string; other: boolean }[] = [];
@@ -404,11 +407,12 @@ async function revokeVersion(
   // aside instead of reaching the user.
   const first = versions.findLastIndex((v) => v.other);
   if (first === -1) return m.ver;
-  // The version before it; the row's first one when someone else made the row.
-  const before = versions[first + 1] ?? versions[first];
+  // The row's oldest version is someone else's: they made it.
+  const before = versions[first + 1];
+  if (before === undefined) return undefined;
   // `ver` is `v<operation>.<restores>` (04-contract-types «Sequence numbers and version tokens»); an older one is the same row's.
   const restores = /^v\d+\.(\d+)$/.exec(String(current ?? m.ver))?.[1] ?? "0";
-  return `v${before?.seq}.${restores}`;
+  return `v${before.seq}.${restores}`;
 }
 
 /**
@@ -489,7 +493,7 @@ export async function syncSubscription(
     const keys: string[] = [];
     /** Records whose row this batch revokes for a deletion: the row stands for no record after. */
     const revoked = new Set<string>();
-    /** Deletions whose row's history the service would not give: set aside, as a refused record. */
+    /** Deletions set aside, as refused records: the row's history the service would not give, or a row someone else made. */
     const unread: Refused[] = [];
     for (const r of rows) {
       const m = map.get(r.record_key);
@@ -502,7 +506,7 @@ export async function syncSubscription(
         // Never synced, or already taken back: nothing to take back.
         if (!m || m.made_seq === null) continue;
         syncs ??= await syncConnections(ctx, sub);
-        let ver: string;
+        let ver: string | undefined;
         try {
           ver = await revokeVersion(endpoint, token, syncs, target, m);
         } catch (err) {
@@ -510,6 +514,14 @@ export async function syncSubscription(
           const reason = historyRefusal(err);
           if (reason === undefined) throw err;
           unread.push({ key: r.record_key, ...reason });
+          continue;
+        }
+        if (ver === undefined) {
+          unread.push({
+            key: r.record_key,
+            code: "made_by_other",
+            message: "someone else made the row; a deletion at the source does not take it away",
+          });
           continue;
         }
         ops.push({ intent: "revoke", table: target, row: m.row_id, ver });
