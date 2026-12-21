@@ -2399,7 +2399,7 @@ type Notice =
                                                                                                      // compatible ones included, written as "table" or "table.field", using current names (a dropped one uses its name before the drop); changes to the slot itself
                                                                                                      // (rename, time zone change) are written as the slot's current name. Deduplicated and sorted by name
   | { code: "migration_progress"; slot: SlotName; target_sv: Sv; done: number; total: number; item?: ItemId }  // @later: not given in the first version; a caller learns a migration is open from draft_outdated (migrating) and the migration in catalog and the item's detail
-  | { code: "deletion_overdue"; slot: SlotName; item: ItemId }                                       // a deletion that is due has not yet been physically erased
+  | { code: "deletion_overdue"; slot: SlotName; item: ItemId }                                       // a per-source deletion that is due has not yet been physically erased (a whole-slot deletion: overdue of slots.deletion_status)
   | { code: "job_failed"; slot: SlotName; job: JobId };                                              // @later
 ```
 

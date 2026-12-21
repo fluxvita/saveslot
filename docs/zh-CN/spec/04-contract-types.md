@@ -2402,7 +2402,7 @@ type Notice =
                                                                                                      // 兼容的也算，写成「表」或「表.字段」，用现在的名字（被删的用删之前的名字）；slot 本身的改动
                                                                                                      // （改名、改时区）写成这个 slot 现在的名字。去重、按名字排序
   | { code: "migration_progress"; slot: SlotName; target_sv: Sv; done: number; total: number; item?: ItemId }  // @later：第一版不给；调用方从 draft_outdated（migrating）与 catalog、事项详情里的 migration 得知有迁移开着
-  | { code: "deletion_overdue"; slot: SlotName; item: ItemId }                                       // 已到期的删除尚未物理删除
+  | { code: "deletion_overdue"; slot: SlotName; item: ItemId }                                       // 已到期的按来源的删除尚未物理删除（整 slot 删除见 slots.deletion_status 的 overdue）
   | { code: "job_failed"; slot: SlotName; job: JobId };                                              // @later
 ```
 

@@ -1,6 +1,7 @@
 // The `deletion_overdue` notice (04-contract-types §7 `Notice`; 04-contract §13): a deletion whose
 // grace period is over and whose tombstone is not recorded yet, told in the calls that involve its
-// slot, until it is carried out; none before it falls due, none once cancelled. Fictional names.
+// slot, until it is carried out; none before it falls due, none once cancelled. A privacy
+// deletion's only: a whole slot's deletion past its expiry is told by its status. Fictional names.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,17 +9,20 @@ import { join } from "node:path";
 import {
   type AnchorStore,
   confirmDeletion,
+  confirmSlotDeletion,
   createOpsContext,
   createTenant,
   deletionOverdueNotices,
   executeDeletion,
   previewDeletion,
+  previewSlotDeletion,
   type ReadTx,
   resolve,
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
+import { slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -124,6 +128,42 @@ describe("the deletion_overdue notice", () => {
       );
       await resolve(s.store, ctx(), { id: d.id, decision: "cancel" } as never, { anchor } as never);
       expect(await deletionOverdueNotices(s.store, ALL, { slots: ["home"] }, d.due)).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "none for a whole slot's deletion past its expiry, even were its slot involved",
+    async () => {
+      const accepting = slotDeletionEntriesForTests(true);
+      try {
+        await write(s.store, ctx(), {
+          sv: 1,
+          ops: [{ intent: "insert", table: "lunches", set: { amount: "12" } }],
+        });
+        const slot = (
+          await s.store.read((tx: ReadTx) =>
+            tx.query<{ id: string }>("SELECT id FROM slots WHERE name = 'home'"),
+          )
+        ).rows[0]?.id as string;
+        const c = ctx();
+        const { binding } = await previewSlotDeletion(s.store, c, { slot_id: slot });
+        const r: Any = await confirmSlotDeletion(s.store, anchor, c, {
+          binding,
+          handle: "dc_whole",
+        });
+        const due = r.deletion.expires_at as string;
+        // Frozen, the slot is in no call: nothing to tell whatever the filter.
+        expect(await deletionOverdueNotices(s.store, ALL, { slots: ["home"] }, due)).toEqual([]);
+        // The slot made visible by hand, the deletion still pending and due: still no notice, as
+        // the notice is a privacy deletion's (04-contract «notices[]»).
+        await s.store.write((tx) =>
+          tx.query("UPDATE slots SET frozen_by = NULL WHERE id = $1", [slot]),
+        );
+        expect(await deletionOverdueNotices(s.store, ALL, { slots: ["home"] }, due)).toEqual([]);
+      } finally {
+        slotDeletionEntriesForTests(accepting);
+      }
     },
     T,
   );
