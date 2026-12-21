@@ -415,6 +415,11 @@ export interface RunServerOptions {
     readonly sharedWaitMs?: number;
     /** The operations a web session may call (`WEB_OPERATIONS` otherwise). */
     readonly webOperations?: ReadonlySet<Operation>;
+    /**
+     * The waiting long polls of `activity` (made from the configuration's bounds otherwise): a test
+     * gives one of its own to see when a long poll has let its tenant go and waits.
+     */
+    readonly activityWaits?: ActivityWaits;
   };
   /** Tests only: the client documents' fetcher (the network's otherwise). */
   readonly fetchClient?: OAuthDeps["fetchClient"];
@@ -622,7 +627,8 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
   });
   let pool: TenantPool | undefined;
   /** The waiting long polls of `activity` in this process (05-surfaces section 14). */
-  const activityWaits = new ActivityWaits(config.activityWaits ?? ACTIVITY_WAIT_DEFAULTS);
+  const activityWaits =
+    o.testing?.activityWaits ?? new ActivityWaits(config.activityWaits ?? ACTIVITY_WAIT_DEFAULTS);
   // The residue clean-up after the execution of due deletions (02-architecture §7 «Physical erasure on time»):
   // one for the process, its lock across processes on the process's own control connection.
   let residue: ResidueRunner | undefined;

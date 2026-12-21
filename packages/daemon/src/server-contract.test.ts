@@ -12,6 +12,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  type ActivityWaiter,
+  type ActivityWaitLimits,
+  ActivityWaits,
   addLocalUser,
   CursorKeys,
   disableExternalUser,
@@ -76,6 +79,30 @@ interface Shape {
   readonly tenantRequestsMax?: number;
 }
 
+/** No check again: a waiting activity is woken by this process's commits alone. */
+const WAIT_LIMITS: ActivityWaitLimits = { perConnection: 2, perUser: 4, max: 8, recheckMs: 0 };
+
+/**
+ * The server's waiting long polls, with a look at when the next one starts to wait. A long poll is
+ * counted once its first read has returned and found nothing (server/activity-http.ts `longPoll`):
+ * its authentication and that read each took one use of the tenant and let it go, so when
+ * `counted()` settles the long poll holds no use, and waits.
+ */
+class WatchedWaits extends ActivityWaits {
+  readonly #next: (() => void)[] = [];
+
+  /** Settles when a long poll is next counted; called before that long poll is sent. */
+  counted(): Promise<void> {
+    return new Promise((resolve) => this.#next.push(resolve));
+  }
+
+  override count(w: ActivityWaiter): ReturnType<ActivityWaits["count"]> {
+    const full = super.count(w);
+    if (full === undefined) for (const resolve of this.#next.splice(0)) resolve();
+    return full;
+  }
+}
+
 /** The official skill the servers here hide (06-cli §4.1 SAVESLOT_HIDDEN_SKILLS). */
 const HIDDEN_SKILL = "baby-care";
 
@@ -96,6 +123,8 @@ interface ShapeUser {
 function serverFixture(shape: Shape) {
   const f = {
     server: undefined as RunningServer | undefined,
+    /** The server's waiting long polls, watched. */
+    waits: new WatchedWaits(WAIT_LIMITS),
     obs: observer(),
     at: () => (f.server as RunningServer).address,
     cp: undefined as ServerControlPlane | undefined,
@@ -190,7 +219,7 @@ function serverFixture(shape: Shape) {
       tenants: { maxOpen: 50, idleSeconds: 300 },
       // No check again: a waiting activity is woken by this process's commits alone, which its
       // test then holds to.
-      activityWaits: { perConnection: 2, perUser: 4, max: 8, recheckMs: 0 },
+      activityWaits: WAIT_LIMITS,
       ...(shape.rateLimit !== undefined ? { rateLimit: shape.rateLimit } : {}),
       ...(shape.tenantRequestsMax !== undefined
         ? { tenantRequestsMax: shape.tenantRequestsMax }
@@ -223,6 +252,7 @@ function serverFixture(shape: Shape) {
       openControl: async () => db,
       backend: f.backend,
       onToolResult: f.obs.onToolResult,
+      testing: { activityWaits: f.waits },
     });
     if (shape.accounts === "external") {
       f.platform = new ExternalIdentity({
@@ -422,8 +452,16 @@ describe("the server mode, one use a tenant in flight", () => {
       const end = (
         result(await http(u.session, "activity", { after: "end" })) as Record<string, unknown>
       )["next_position"];
+      // Written once the long poll waits, its first read over and its use of the tenant let go,
+      // however long that read took (a fixed pause before was too short on a slow runner).
+      const counted = s.waits.counted();
       const waiting = http(u.session, "activity", { after: end, wait_ms: 20_000 });
-      await new Promise((r) => setTimeout(r, 300));
+      await Promise.race([
+        counted,
+        waiting.then((o) => {
+          throw new Error(`the long poll answered before it waited: ${JSON.stringify(o)}`);
+        }),
+      ]);
       const w = result(
         await http(u.session, "write", {
           sv: 1,
