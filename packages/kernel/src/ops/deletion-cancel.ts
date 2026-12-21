@@ -231,6 +231,7 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
   const everOthers = await everConfirmsOthers(tx, d.slot);
   const restores = await restoreHistory(tx);
   const rows: CancelRow[] = [];
+  const cancelledAt = cancellationsOf(prior);
   for (const [id, tableId] of [...byRow].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     const table = compiled.tables.find((t) => t.id === tableId);
     if (table === undefined || table.kind !== "base") {
@@ -251,66 +252,24 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
     const events: StoredEvent[] = await rowEvents(tx, table.id, id, {
       includePendingDeletionBlocks: true,
     });
-    // With the deletion still pending (the state before), and without it (the cancellation's).
-    const withIt = rowInputs(ctx, events, prior);
-    const without = rowInputs(ctx, events, prior, d.id);
-    for (const x of [withIt, without]) {
-      if ("kind" in x) {
+    const worked = await rowCancellation(tx, ctx, id, events, prior, d, mine.deleted, everOthers);
+    if (worked === undefined) continue;
+    const { withIt, records, replayOthers, logItems, result } = worked;
+    // A deletion of the row confirmed after this one, whose cancellation left a write awaiting in
+    // no item (`lastOnRow`): the state after this cancellation would not be one the log had, and a
+    // restore, which puts withdrawals back in the order of confirmation, would put this one back
+    // first and then refuse that one (03-deletion «Cancelling a deletion and the grace period»).
+    for (const x of prior.deletions) {
+      const at = cancelledAt.get(x.id);
+      if (x.state !== "cancelled" || x.seq <= d.confirmed || at === undefined) continue;
+      if (!withIt.touchedBy.includes(x.seq) && !withIt.touchedBy.includes(at as Seq)) continue;
+      if (await leftInNoItem(tx, ctx, id, d.slot, x, at as Seq, withIt.touchedBy, everOthers)) {
         throw refuse(
-          x.kind,
-          x.kind === "ops_after_deletion"
-            ? "on a row written or decided on after a deletion"
-            : "on a row a deletion carried out touched",
-          { row: id, ...x },
+          "cancellation_opens_item",
+          "before a later one whose cancellation left a write awaiting in no item",
+          { row: id, after: x.id },
         );
       }
-    }
-    if ("kind" in withIt || "kind" in without || without.cancelling === undefined) continue;
-    const records = without.records;
-    const replayOthers: ReplayOthers = everOthers
-      ? await othersOf(tx, records, events, id)
-      : { confirms: new Set(), actorOf: new Map(), referenced: new Set() };
-    let logItems: ReturnType<typeof itemsFromLog>;
-    let result: ReturnType<typeof cancellationResult>;
-    // Both replays inside: a replay's refusal (`JudgeError`, `not_implemented`) is the contract's.
-    try {
-      const before = replayDeletion(
-        shape,
-        records,
-        withIt.pendingBefore,
-        [],
-        withIt.latest,
-        new Set(),
-        withIt.keptEffective,
-        undefined,
-        undefined,
-        replayOthers,
-      ).state;
-      logItems = itemsFromLog(events, before, stateFromRecord(shape, records), prior.events);
-      result = cancellationResult(
-        shape,
-        records,
-        without.pendingBefore,
-        mine.deleted,
-        logItems.given,
-        onlyCancelledGave(without.latest, without.cancelling.cancelledGave),
-        new Set([...without.cancelling.fromCancelled, ...without.cancelling.returning]),
-        () => [],
-        {
-          cancelledOp: d.confirmed,
-          // No operation on the row after its earliest deletion event (`rowInputs`): none while it
-          // was covered, whatever the bound.
-          coveredSince: d.confirmed,
-          keptEffective: without.keptEffective,
-          effectiveSince: () => 0,
-        },
-        replayOthers,
-      );
-    } catch (e) {
-      if (e instanceof JudgeError && e.reason === "not_implemented") {
-        throw refuse(String(e.detail["kind"] ?? "replay"), e.message, { row: id });
-      }
-      throw e;
     }
     if (result.keptEffective.length > 0) {
       // Not reached: nothing is written in the grace period of a row this version cancels on.
@@ -358,9 +317,13 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
         return e === undefined ? undefined : (e.header.op ?? e.header.seq);
       },
       removes: replayOthers.confirms,
-      listed: without.cancelling.listed,
+      listed: worked.cancelling.listed,
       lastOnRow: lastOnRow(prior, d, withIt.touchedBy),
       orphans: logItems.orphans,
+      cancelledOps: new Set([
+        d.confirmed,
+        ...prior.deletions.filter((x) => x.state === "cancelled").map((x) => x.seq as number),
+      ]),
     });
     rows.push({ table: { id: table.id, name: table.name }, id, isState, result, items });
   }
@@ -375,27 +338,158 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
   };
 }
 
-/**
- * The deletion `d` cancelled is the last of the deletions that touched the row (`touchedBy`) to
- * change it: the state after its cancellation is the one it was confirmed on, as the log had it.
- * Not so with a deletion confirmed after it still pending, or one confirmed before it and cancelled
- * after its confirmation (the state after is then one the log never had).
- */
-function lastOnRow(prior: PriorLog, d: DeletionRow, touchedBy: readonly Seq[]): boolean {
-  const cancelledAt = new Map<string, number>();
+/** Each deletion's cancellation event, by its ID. */
+function cancellationsOf(prior: PriorLog): Map<string, number> {
+  const at = new Map<string, number>();
   for (const e of prior.events) {
     if (e.header.type !== "deletion.cancelled") continue;
     const id = (e.blocks["target"] as { deletion?: string } | undefined)?.deletion;
-    if (id !== undefined) cancelledAt.set(id, Math.max(cancelledAt.get(id) ?? 0, e.header.seq));
+    if (id !== undefined) at.set(id, Math.max(at.get(id) ?? 0, e.header.seq));
   }
+  return at;
+}
+
+/**
+ * The deletion `d` cancelled is the last of the deletions that touched the row (`touchedBy`) to
+ * change it: the state after its cancellation is the one it was confirmed on, as the log had it.
+ * Not so with a deletion of the row confirmed after it, whatever its state (pending, cancelled or
+ * carried out), or one confirmed before it and cancelled after its confirmation (the state after is
+ * then one the log never had). Which deletions were confirmed, not which are cancelled now: a
+ * restore puts withdrawals back in the order of confirmation, and judges each the same
+ * (03-deletion «Cancelling a deletion and the grace period»).
+ */
+function lastOnRow(
+  prior: PriorLog,
+  d: { readonly id: string; readonly confirmed: Seq },
+  touchedBy: readonly Seq[],
+): boolean {
+  const cancelledAt = cancellationsOf(prior);
   return !prior.deletions.some((x) => {
     if (x.id === d.id) return false;
     const at = cancelledAt.get(x.id);
     if (!touchedBy.includes(x.seq) && (at === undefined || !touchedBy.includes(at as Seq)))
       return false;
-    if (x.state === "pending") return x.seq > d.confirmed;
-    return x.state === "cancelled" && x.seq < d.confirmed && (at ?? 0) > d.confirmed;
+    if (x.seq > d.confirmed) return true;
+    return x.state === "cancelled" && (at ?? 0) > d.confirmed;
   });
+}
+
+/**
+ * One row's cancellation of `d` worked out on the row's events and the slot's deletions as given:
+ * the replays with it and without it, the items as the log has them, judge's result. Undefined
+ * when the deletion is not one the row reads (`rowInputs`). Refuses (`WriteError`) a row this
+ * version does not read, and a replay's refusal.
+ */
+async function rowCancellation(
+  tx: ReadTx,
+  ctx: RowContext,
+  id: string,
+  events: readonly StoredEvent[],
+  prior: PriorLog,
+  d: { readonly id: string; readonly confirmed: Seq },
+  deleted: ReadonlySet<string>,
+  everOthers: boolean,
+) {
+  const shape = ctx.shape;
+  // With the deletion still pending (the state before), and without it (the cancellation's).
+  const withIt = rowInputs(ctx, events, prior);
+  const without = rowInputs(ctx, events, prior, d.id);
+  for (const x of [withIt, without]) {
+    if ("kind" in x) {
+      throw refuse(
+        x.kind,
+        x.kind === "ops_after_deletion"
+          ? "on a row written or decided on after a deletion"
+          : "on a row a deletion carried out touched",
+        { row: id, ...x },
+      );
+    }
+  }
+  if ("kind" in withIt || "kind" in without || without.cancelling === undefined) return undefined;
+  const cancelling = without.cancelling;
+  const records = without.records;
+  const replayOthers: ReplayOthers = everOthers
+    ? await othersOf(tx, records, events, id)
+    : { confirms: new Set(), actorOf: new Map(), referenced: new Set() };
+  let logItems: ReturnType<typeof itemsFromLog>;
+  let result: ReturnType<typeof cancellationResult>;
+  // Both replays inside: a replay's refusal (`JudgeError`, `not_implemented`) is the contract's.
+  try {
+    const before = replayDeletion(
+      shape,
+      records,
+      withIt.pendingBefore,
+      [],
+      withIt.latest,
+      new Set(),
+      withIt.keptEffective,
+      undefined,
+      undefined,
+      replayOthers,
+    ).state;
+    logItems = itemsFromLog(events, before, stateFromRecord(shape, records), prior.events);
+    result = cancellationResult(
+      shape,
+      records,
+      without.pendingBefore,
+      deleted,
+      logItems.given,
+      onlyCancelledGave(without.latest, cancelling.cancelledGave),
+      new Set([...cancelling.fromCancelled, ...cancelling.returning]),
+      () => [],
+      {
+        cancelledOp: d.confirmed,
+        // No operation on the row after its earliest deletion event (`rowInputs`): none while it
+        // was covered, whatever the bound.
+        coveredSince: d.confirmed,
+        keptEffective: without.keptEffective,
+        effectiveSince: () => 0,
+      },
+      replayOthers,
+    );
+  } catch (e) {
+    if (e instanceof JudgeError && e.reason === "not_implemented") {
+      throw refuse(String(e.detail["kind"] ?? "replay"), e.message, { row: id });
+    }
+    throw e;
+  }
+  return { withIt, cancelling, records, replayOthers, logItems, result };
+}
+
+/**
+ * Whether the cancellation of `x` (its event `at`) left a write awaiting in no item on the row
+ * (`cancellationItemEventsOf`'s allowance under `lastOnRow`), read from the log: `x` the last on
+ * the row then, and its cancellation worked out again on the log as it stood just before `at`
+ * opening an item (each such item is one the allowance left out). `touchedBy`: the deletion
+ * events that touched the row, as now.
+ */
+async function leftInNoItem(
+  tx: ReadTx,
+  ctx: RowContext,
+  id: string,
+  slot: string,
+  x: { readonly id: string; readonly seq: Seq },
+  at: Seq,
+  touchedBy: readonly Seq[],
+  everOthers: boolean,
+): Promise<boolean> {
+  const then = await priorDeletions(tx, slot, at);
+  const d = { id: x.id, confirmed: x.seq };
+  if (
+    !lastOnRow(
+      then,
+      d,
+      touchedBy.filter((s) => s < at),
+    )
+  )
+    return false;
+  const mine = then.deletions.find((y) => y.id === x.id);
+  if (mine === undefined || mine.state !== "pending") return false;
+  const events = (
+    await rowEvents(tx, ctx.table, id, { includePendingDeletionBlocks: true })
+  ).filter((e) => e.header.seq < at);
+  const worked = await rowCancellation(tx, ctx, id, events, then, d, mine.deleted, everOthers);
+  return worked !== undefined && worked.result.items.opened.length > 0;
 }
 
 /**

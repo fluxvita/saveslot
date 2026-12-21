@@ -594,7 +594,9 @@ const notCancelled = (message: string, detail: Record<string, unknown> = {}) =>
  * - an open item the deletion cancelled refreshed only because an entry of it was on its list of
  *   positions (`cancelled`: the deletion's operation) is given again on the state after, with
  *   `entries_restored` and no `restored_candidates`: its contents read the cancelled deletion's
- *   blocks no more.
+ *   blocks no more;
+ * - an item restored whose contents a deletion cancelled (this one or one before) gave last is
+ *   given again the same way.
  *
  * A cancellation opens no item: a member whose kind after differs from its original item's, with no
  * successor of that kind, is refused (`cancellation_opens_item`).
@@ -616,12 +618,15 @@ export function cancellationItemEventsOf(input: {
   /** The blocks the other pending deletions list, by `"<seq> <path>"`. */
   readonly listed?: ReadonlySet<string>;
   /**
-   * The deletion cancelled is the last of the pending deletions that touched the row: the state
-   * after is the one it was confirmed on (no operation on the row after it, `rowInputs`).
+   * The deletion cancelled is the last of the deletions confirmed that touched the row, and none
+   * confirmed before it was cancelled after its confirmation: the state after is the one it was
+   * confirmed on (no operation on the row after it, `rowInputs`).
    */
   readonly lastOnRow?: boolean;
   /** `itemsFromLog`'s `orphans`: the (event, target)s a write awaiting in no item may be. */
   readonly orphans?: ReadonlySet<string>;
+  /** The operations of the deletions cancelled: those before, and the one cancelled now. */
+  readonly cancelledOps?: ReadonlySet<number>;
 }): CancellationItemsOut {
   const { layer, after, self } = input;
   // The last deletion on the row cancelled: each write pending after was pending so before it, in
@@ -673,9 +678,12 @@ export function cancellationItemEventsOf(input: {
     }
   }
   const at = { upTo: self as never };
+  const restoredNow = new Set(layer.restored);
+  // The items open after: those open now, and those restored (open again from the cancellation's
+  // event on, 09 §5.9 `restored_items`).
   const open = new Map(
     [...input.items.values()]
-      .filter((x) => x.standing.kind === "open")
+      .filter((x) => x.standing.kind === "open" || restoredNow.has(x.id))
       .map((x) => [x.id, x.versionOp as never]),
   );
   const tracked = new Map(
@@ -697,6 +705,27 @@ export function cancellationItemEventsOf(input: {
     if (x.standing.kind !== "open" || gone.has(x.id) || refreshed.has(x.id)) continue;
     if (x.refreshedBy.has(input.cancelled)) {
       refreshed.set(x.id, { item: x.id, cause: "entries_restored", left: [], back: [] });
+    }
+  }
+  // Restored, its contents last given by a deletion cancelled (its `item.created`, or an
+  // `item.refreshed` of it that a later deletion's supersession left standing): given again on the
+  // state after, as the open items above, so that they no longer read a cancelled deletion's state
+  // (09 §5.7; 03-deletion «Cancelling a deletion and the grace period»).
+  for (const id of restoredNow) {
+    if (refreshed.has(id)) continue;
+    const last = input.events
+      .filter(
+        (e) =>
+          GIVES_GROUPS.has(e.header.type) &&
+          (e.blocks["target"] as { item?: string } | undefined)?.item === id,
+      )
+      .reduce<StoredEvent | undefined>(
+        (m, e) => (m === undefined || e.header.seq > m.header.seq ? e : m),
+        undefined,
+      );
+    const op = last === undefined ? undefined : (last.header.op ?? last.header.seq);
+    if (op !== undefined && input.cancelledOps?.has(op) === true) {
+      refreshed.set(id, { item: id, cause: "entries_restored", left: [], back: [] });
     }
   }
   const refreshEvents: NewEvent[] = [];

@@ -51,13 +51,15 @@ export interface PriorLog {
 /**
  * Reads the slot's privacy deletions and their events. A whole slot's deletion of the slot is left
  * out, with its cancellation: it touches no row and restates nothing (09-event-format «Deleting a
- * whole slot»), and one the slot is there after was cancelled.
+ * whole slot»), and one the slot is there after was cancelled. `before`: as the log stood just
+ * before that event, its deletion events only, each deletion's state the one they give it then.
  */
-export async function priorDeletions(tx: ReadTx, slot: string): Promise<PriorLog> {
+export async function priorDeletions(tx: ReadTx, slot: string, before?: Seq): Promise<PriorLog> {
   const all = await tx.query<{ seq: unknown; type: string; op: unknown }>(
     `SELECT seq, type, op FROM log_events WHERE slot = $1
-       AND type IN ('deletion.confirmed', 'deletion.cancelled', 'deletion.executed') ORDER BY seq`,
-    [slot],
+       AND type IN ('deletion.confirmed', 'deletion.cancelled', 'deletion.executed')
+       ${before === undefined ? "" : "AND seq < $2"} ORDER BY seq`,
+    before === undefined ? [slot] : [slot, before],
   );
   if (all.rows.length === 0) return { deletions: [], events: [] };
   const blocks = await tx.query<{ seq: unknown; path: string; body: string | null }>(
@@ -97,12 +99,23 @@ export async function priorDeletions(tx: ReadTx, slot: string): Promise<PriorLog
     "SELECT id, state, confirmed_seq FROM deletions WHERE confirmed_seq = ANY($1)",
     [seqs] as never,
   );
+  // As of `before`: cancelled or executed by an event before it, else pending.
+  const ended = new Map<string, PriorDeletion["state"]>();
+  for (const e of events) {
+    const id = (e.blocks["target"] as { deletion?: string } | undefined)?.deletion;
+    if (id === undefined) continue;
+    if (e.header.type === "deletion.cancelled") ended.set(id, "cancelled");
+    if (e.header.type === "deletion.executed") ended.set(id, "executed");
+  }
   const deletions: PriorDeletion[] = [];
   for (const d of [...states.rows].sort(
     (a, b) => Number(a.confirmed_seq) - Number(b.confirmed_seq),
   )) {
     const seq = Number(d.confirmed_seq) as Seq;
-    const state = d.state as PriorDeletion["state"];
+    const state =
+      before === undefined
+        ? (d.state as PriorDeletion["state"])
+        : (ended.get(d.id) ?? ("pending" as const));
     let deleted: ReadonlySet<string> = new Set();
     if (state === "pending") {
       const sources = ((by.get(seq)?.["target"] as { sources?: Seq[] } | undefined)?.sources ??
