@@ -2,7 +2,7 @@
 
 > 待审。改动面：
 > - **不变量 K10**：契约里的读取操作照旧记入 `read_log`，但经网页会话由用户主体发起的读除外（第 2 节）。
-> - **规格**：02-architecture §7「Artifact 试跑的读取」、03-data-model「读取记录」、12-artifacts/03-evaluation 第 1 节的表（所有者一行与试跑一行）、13-web-viewer/02-sessions §1、13-web-viewer/05-browsing 第 2 节、11-claims 加一条断言（第 5 节，随代码改）；决定记录 `viewer-and-artifacts` 第 4 节加一句指针（随这份决定）。
+> - **规格**：02-architecture §7「Artifact 试跑的读取」、03-data-model「读取记录」、12-artifacts/03-evaluation 第 1 节的表（所有者一行与试跑一行）与第 6 节第一条、13-web-viewer/02-sessions §1、13-web-viewer/05-browsing 第 2 节、11-claims 加一条断言（第 5 节，随代码改）；决定记录 `viewer-and-artifacts` 第 4 节加一句指针（随这份决定）；指南的 K10 一行（两版）。
 > - **事件格式、存储格式、契约的类型**：都不改。
 >
 > 审过之后按第 5 节随代码落进规格。
@@ -60,9 +60,10 @@
 - **02-architecture 内核不变量表 K10**：说明一栏加一句：「经网页会话由用户主体发起的读不记读取记录、不更新 `last_read`（13-web-viewer/02-sessions §1）」。
 - **02-architecture §7「Artifact 试跑的读取」**：加一句：经网页会话的试跑不记（`artifact.update`、`artifact.restore`）。
 - **03-data-model/02-integrity-and-records.md「读取记录：read_log」**：在「`activity` 不记」那一条旁边加一条「网页会话里用户本人的读不记」，写明三个用途为什么都用不上（第 2 节的要点）。
-- **12-artifacts/03-evaluation.md 第 1 节的表**：「所有者」一行拆成两行：经用户会话（命令行、API）照记在用户主体名下；经网页会话不记。「保存时的试跑」一行写明：发起保存的是网页会话时不记。
+- **12-artifacts/03-evaluation.md 第 1 节的表**：「所有者」一行拆成两行：经用户会话（命令行、API）照记在用户主体名下；经网页会话不记。「保存时的试跑」一行写明：发起保存的是网页会话时不记。第 6 节第一条「每条查询照常按 `sql` 的规则记读取」加上同样的例外（经网页会话不记，见第 1 节的表）。
 - **13-web-viewer/02-sessions.md §1**（随浏览一章的规格 PR #1298 改）：「网页会话的读取不做兜底的依据」一条改成「网页会话的读不进读取记录，也不作兜底」，删掉「网页会话自己的写入照常按它自己的读取兜底」那半句：`/web` 上 `ver`、`item_ver`、`sv` 都明确带上，没带的答 `read_first`；`since: "my_last_read"` 在 `/web` 上总是答 `read_first`（`no_read`）。
-- **13-web-viewer/05-browsing.md 第 2 节**（随 #1298 写）：照这份决定写：浏览的读不记；列表不带值；`item_ver` 只从详情拿到。
+- **13-web-viewer/05-browsing.md 第 2 节**（随 #1298 写）：照这份决定写：浏览的读不记；列表不带值；`item_ver` 只从详情拿到；读取审计页写明「这里不含你在查看界面里的查看」（第 4 节）。
+- **指南 `docs/guide/04-architecture.md` 与 `docs/zh-CN/guide/04-architecture.md` 的不变量表 K10 一行**：「契约里的每次读取操作都记下读到了哪些版本」改成除经网页会话由用户本人发起的读之外（指南里其余讲读取记录的段落说的是连接实例，照旧成立）。
 - **11-claims「读取记录与历史」**：加一条断言：经网页会话的任何读取操作前后，`read_log` 与 `last_read` 都不变。
 - **决定记录 `viewer-and-artifacts.md` 第 4 节**：表下加一句指向这份决定（随这份决定一起加）。
 
