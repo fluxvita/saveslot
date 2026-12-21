@@ -323,20 +323,21 @@ const fitsCut = (tool: ToolName, r: R, budget: number, who?: RenderFor) =>
 const RECEIPTS: ReadonlySet<ResultKind> = new Set(["write", "resolve", "schema_draft", "delete"]);
 
 /**
- * The lists of a deletion receipt, each cut to its first entries (05 §3). Not `now_awaiting`: its
- * entries carry the items the deletion generated, which a receipt always gives.
+ * The lists of a deletion receipt, each cut to its first entries (05 §3), with what `omitted` then
+ * says (04-contract-types `DeleteResult.omitted`: `derived` for the derived values, `lists` for
+ * the others). Each keeps its count in the `_total` the contract gives it. Not `now_awaiting`: its
+ * entries carry the items the deletion generated, which a receipt always gives. Nor
+ * `group_keys_cleared`, `affected_artifacts` and `not_deleted`: the contract gives them no limit
+ * and no total, so a receipt keeps them whole and never names fewer than there are.
  */
 const DELETE_LISTS = [
-  "now_effective",
-  "now_removes_others",
-  "superseded",
-  "dangling_refs",
-  "orphaned_sources",
-  "derived",
-  "group_keys_cleared",
-  "affected_artifacts",
-  "not_deleted",
-  "warnings",
+  ["now_effective", "lists"],
+  ["now_removes_others", "lists"],
+  ["superseded", "lists"],
+  ["dangling_refs", "lists"],
+  ["orphaned_sources", "lists"],
+  ["derived", "derived"],
+  ["warnings", "lists"],
 ] as const;
 
 /**
@@ -369,16 +370,20 @@ function shortenDelete(r: R, budget: number): R {
   // The lists one at a time, the largest text first, until the receipt fits.
   const size = (x: unknown) => JSON.stringify(x ?? null).length;
   const cuts: { size: number; cut: (x: R) => R }[] = [];
-  for (const list of DELETE_LISTS) {
+  for (const [list, said] of DELETE_LISTS) {
     const xs = out[list];
     if (!Array.isArray(xs) || xs.length <= KEPT) continue;
     cuts.push({
       size: size(xs),
-      cut: (x) => ({
-        ...x,
-        [list]: xs.slice(0, KEPT),
-        [`${list}_total`]: typeof x[`${list}_total`] === "number" ? x[`${list}_total`] : xs.length,
-      }),
+      cut: (x) => {
+        omitted.add(said);
+        return {
+          ...x,
+          [list]: xs.slice(0, KEPT),
+          [`${list}_total`]:
+            typeof x[`${list}_total`] === "number" ? x[`${list}_total`] : xs.length,
+        };
+      },
     });
   }
   const pa = out["premise_affected"];
@@ -397,7 +402,6 @@ function shortenDelete(r: R, budget: number): R {
   }
   for (const { cut } of cuts.sort((a, b) => b.size - a.size)) {
     out = cut(out);
-    omitted.add("lists");
     if (ok(done(out))) return done(out);
   }
   const kept = out["rows"] as R[];
