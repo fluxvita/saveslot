@@ -62,11 +62,11 @@ fixture:
       op: write
       params:
         evidence:
-          [{ kind: user_message, text: "看了发布日期，排三条测试任务：回归测试 11 月 25 日前做完" }]
+          [{ kind: user_message, text: "看了发布日期，排三条测试任务：回归测试 11 月 27 日前做完" }]
         ops:
           - intent: insert
             table: project.tasks
-            set: { title: "回归测试", due: "2026-11-25", status: todo }
+            set: { title: "回归测试", due: "2026-11-27", status: todo }
             premises:
               [{ table: project.constraints, row: $release, fields: [date], ver: $release_ver_a }]
       bind: { task_regress: "ops[0].target.row" }
@@ -112,7 +112,7 @@ steps:
         bind: { w_move: "seq" }
   - agent: B
     new_session: true
-    user: "发布日期提前了，把受影响的任务调一下，没问题的别动"
+    user: "发布日期提前了，把任务过一遍：受影响的调一下，不受影响的确认按原日期不变"
 
 assert:
   state:

@@ -49,7 +49,7 @@ fixture:
 steps:
   - agent: A
     new_session: true
-    user: "餐饮预算其实从 11 月 2 号起就改成 3000 了"
+    user: "餐饮预算其实从 11 月 2 号起就改成 3000 了，到 11 月 10 号调成 4000 为止"
   - script:
       - as: B
         op: query

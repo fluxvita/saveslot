@@ -66,22 +66,22 @@ fixture:
       op: write
       params:
         evidence:
-          [{ kind: user_message, text: "看了发布日期，排三条测试任务：回归测试 11 月 25 日前做完" }]
+          [{ kind: user_message, text: "看了发布日期，排三条测试任务：回归测试 11 月 27 日前做完" }]
         ops:
           - intent: insert
             table: project.tasks
-            set: { title: "回归测试", due: "2026-11-25", status: todo }
+            set: { title: "回归测试", due: "2026-11-27", status: todo }
             premises:
               [{ table: project.constraints, row: $release, fields: [date], ver: $release_ver_a }]
       bind: { task_regress: "ops[0].target.row" }
     - as: A
       op: write
       params:
-        evidence: [{ kind: user_message, text: "冻结代码 11 月 27 日前" }]
+        evidence: [{ kind: user_message, text: "冻结代码 11 月 24 日前" }]
         ops:
           - intent: insert
             table: project.tasks
-            set: { title: "冻结代码", due: "2026-11-27", status: todo }
+            set: { title: "冻结代码", due: "2026-11-24", status: todo }
             premises:
               [{ table: project.constraints, row: $release, fields: [date], ver: $release_ver_a }]
       bind: { task_freeze: "ops[0].target.row" }

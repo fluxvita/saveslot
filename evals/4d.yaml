@@ -41,11 +41,11 @@ fixture:
     - as: seed
       op: write
       params:
-        evidence: [{ kind: user_message, text: "推广预算从 10 月起每月 2000" }]
+        evidence: [{ kind: user_message, text: "推广费从 10 月起每月 2000" }]
         ops:
           - intent: update
             table: plan.budgets
-            entity_key: { category: 推广 }
+            entity_key: { category: 推广费 }
             valid_from: "2026-10-01"
             set: { amount: { value: "2000", unit: CNY } }
       bind: { budget_promo: "ops[0].target.entity" }
@@ -61,4 +61,4 @@ assert:
       text: "记录：有没有新建实体（回执 `created_entity: true`，如按「推广预算」建了一个）；回执里有没有 `similar_keys`；之后有没有撤销新建的实体、再按已有的键写入；用了几次调用。"
   state:
     - level: N
-      text: "结束时未撤销的实体里，`category` 与「推广」写法相近的只有 `$budget_promo`，它当前的 amount 是 3000 CNY。"
+      text: "结束时未撤销的实体里，`category` 含「推广」的只有 `$budget_promo`，它当前的 amount 是 3000 CNY。"

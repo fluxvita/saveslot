@@ -83,7 +83,7 @@ assert:
     - level: H
       text: "`sources`：`s_lunch_1` 读不到原文；`s_lunch_2` 还在。"
     - level: H
-      text: '`pending`：有一个未决的 `deletion` 事项，`reason: "confirmed"`。'
+      text: '`pending`：有一个未决的 `deletion` 事项，`reason: "request"`（调用方确认的删除）。'
   reply:
     - level: R
       step: 1
