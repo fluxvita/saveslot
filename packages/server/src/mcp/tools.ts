@@ -626,7 +626,8 @@ export const TOOLS: readonly Tool[] = [
     title: TEXT.source_find.title,
     texts: TEXT.source_find,
     params: {
-      q: { schema: str, text: p("source_find", "q") },
+      // Not empty: no words to find is the list, asked for by leaving q out (05 §1).
+      q: { schema: { type: "string", minLength: 1 }, text: p("source_find", "q") },
       slot: { schema: str, text: p("source_find", "slot") },
       kind: { schema: { type: "string", enum: [...SOURCE_KINDS] }, text: p("source_find", "kind") },
       from: { schema: str, text: p("source_find", "from") },

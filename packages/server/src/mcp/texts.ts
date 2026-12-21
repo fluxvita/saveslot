@@ -265,7 +265,7 @@ export const TOOL_TEXTS = {
         "Words to find, a substring: the user's likely words, not a question. None: a list, latest first.",
       ],
       slot: ["Only this slot."],
-      kind: ["Only this kind."],
+      kind: ["Only this kind. `api_call`: a request kept as its own source."],
       from: [
         "Recorded from (included): when saveslot got it, not a date it mentions. No offset: `slot`'s zone, warned; refused without `slot`.",
       ],
@@ -371,7 +371,9 @@ export const TOOL_TEXTS = {
       item_ver: [
         "The detail's or receipt's `iv_…`, unchanged; if the item changed since: refused, with its latest content. Not for `cancel`.",
       ],
-      candidate: ["With several candidates: the index taken."],
+      candidate: [
+        "With several candidates: the index of the one taken, as the detail lists it (from 0).",
+      ],
       note: ["Why; stored as a source, deletable later."],
       evidence: EVIDENCE_SAME,
       idempotency_key: IDEMPOTENCY_SAME,
