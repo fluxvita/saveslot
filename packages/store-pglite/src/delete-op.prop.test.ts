@@ -1607,6 +1607,57 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     }
   });
 
+  it.runIf(!isState)(
+    "replays a taken candidate as revoked after both sources are removed (seed -77128156)",
+    async () => {
+      const x = {
+        ops: [
+          {
+            kind: "write",
+            op: 10,
+            event: 11,
+            seen: 0,
+            fields: { f2: { value: "1", sources: ["S10"] }, f3: { value: "a", sources: ["S10"] } },
+            acknowledge: ["overwrite"],
+          },
+          { kind: "revoke", op: 20, event: 21, seen: 10 },
+          {
+            kind: "write",
+            op: 30,
+            event: 31,
+            seen: 10,
+            fields: { f2: { value: "2", sources: ["S30"] } },
+          },
+          {
+            kind: "resolve",
+            op: 40,
+            event: 41,
+            decision: "take_candidate",
+            candidates: [31],
+            take: 31,
+            unit: "existence",
+          },
+          {
+            kind: "write",
+            op: 50,
+            event: 51,
+            seen: 10,
+            fields: { f2: { value: "9", sources: ["S3"], explicit: false } },
+          },
+        ],
+        decisions: [
+          { after: 121917464, pick: 0, kind: "previous", flag: 0, focus: false },
+          { after: 1993955029, pick: 757026617, kind: "undo", flag: 0, focus: false },
+        ],
+      } as unknown as { ops: Op[]; decisions: Decision[] };
+      // After the first deletion, the undo at #56 restores the row. The second
+      // deletion restates that same existence item as a revoke.
+      const before = seen.cancelled;
+      await checkSample(x.ops, x.decisions, 0);
+      expect(seen.cancelled).toBe(before + 1);
+    },
+  );
+
   // An event row revoked throughout: #11 writes f2, #21 revokes the row, and the deletion takes
   // #11's source away. The row exists neither before nor after: its preview row is
   // `sources_changed` with no `after` (04-contract-types `DeletionRowResult.after`), which the CLI

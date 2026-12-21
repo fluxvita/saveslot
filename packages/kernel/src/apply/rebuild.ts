@@ -44,6 +44,7 @@ import type { SettleItem } from "./settle.ts";
 import { itemsInShape, type SlotVersion } from "./shapes.ts";
 import {
   BASE_SOURCE_COLUMNS,
+  cellKey,
   columnValues,
   type OpenCell,
   settleRowChanges,
@@ -256,11 +257,12 @@ export async function planRebuildRow(
         valid_from: vf,
         valid_to: vt,
         src,
+        revoked: c["revoked"] === true,
         no_value: c["no_value"] === true,
         rec_from: Number(c["rec_from"]) as Seq,
       };
       openCells.push(cell);
-      openValues.set(identity(field, vf, vt, src, cell.no_value), value);
+      openValues.set(cellKey(cell), value);
     }
   }
 
@@ -309,26 +311,9 @@ export async function planRebuildRow(
     b: { event: number; target: string; k: number } | null,
   ) => a !== null && b !== null && a.event === b.event && a.target === b.target && a.k === b.k;
   /** Settled cells with no converted cell of their identity: opened by the switch. */
-  const opened = settled.cells.filter(
-    (cell) =>
-      !openValues.has(
-        identity(
-          cell.field,
-          cell.valid?.from ?? null,
-          cell.valid?.to ?? null,
-          cell.by,
-          cell.noValue === true,
-        ),
-      ),
-  );
+  const opened = settled.cells.filter((cell) => !openValues.has(cellKey(cell)));
   for (const cell of settled.cells) {
-    const key = identity(
-      cell.field,
-      cell.valid?.from ?? null,
-      cell.valid?.to ?? null,
-      cell.by,
-      cell.noValue === true,
-    );
+    const key = cellKey(cell);
     if (openValues.has(key)) {
       if (canonicalize(openValues.get(key) as JsonValue) !== canonicalize(cell.value as JsonValue))
         throw inconsistent(`cell of ${cell.field} settles to another value than converted`);
@@ -343,6 +328,7 @@ export async function planRebuildRow(
           c.field === cell.field &&
           sameSrc(c.src, cell.by) &&
           c.no_value === (cell.noValue === true) &&
+          c.revoked === (cell.revoked === true) &&
           sameSet(
             meet(
               cellSet(cell.valid?.from ?? null, cell.valid?.to ?? null),
@@ -350,11 +336,8 @@ export async function planRebuildRow(
             ),
             cellSet(cell.valid?.from ?? null, cell.valid?.to ?? null),
           ) &&
-          canonicalize(
-            openValues.get(
-              identity(c.field, c.valid_from, c.valid_to, c.src, c.no_value),
-            ) as JsonValue,
-          ) === canonicalize(cell.value as JsonValue),
+          canonicalize(openValues.get(cellKey(c)) as JsonValue) ===
+            canonicalize(cell.value as JsonValue),
       );
       if (!inside) throw inconsistent(`cell of ${cell.field} settles where no converted cell is`);
     }
@@ -432,13 +415,14 @@ export async function planRebuildRow(
           row[iSrc] !== null ||
           row[iNoValue] === true ||
           openValues.has(
-            identity(
-              row[iField] as string,
-              state ? (row[iFrom] as string) : null,
-              state ? ((row[iTo] as string | null) ?? null) : null,
-              null,
-              false,
-            ),
+            cellKey({
+              field: row[iField] as string,
+              valid_from: state ? (row[iFrom] as string) : null,
+              valid_to: state ? ((row[iTo] as string | null) ?? null) : null,
+              src: null,
+              no_value: false,
+              revoked: false,
+            }),
           ),
       ),
     };
@@ -479,15 +463,6 @@ const emptyOf = (c: {
   readonly value: FieldValue;
   readonly noValue?: true;
 }) => c.by === null && c.value === null && c.noValue !== true;
-
-const identity = (
-  field: string,
-  from: string | null,
-  to: string | null,
-  src: { readonly event: Seq; readonly target: string; readonly k: number } | null,
-  noValue: boolean,
-) =>
-  JSON.stringify([field, from, to, src === null ? null : [src.event, src.target, src.k], noValue]);
 
 /**
  * A table's logical rows counted, and their checksum (09 §5.13): each row not revoked as
