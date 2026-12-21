@@ -1,0 +1,88 @@
+# saveslot · Web viewer · 05 Browsing and the steps that need a person
+
+English · [简体中文](../../zh-CN/spec/13-web-viewer/05-browsing.md)
+
+What a web session reads when a person browses their slots and data, which of its calls write, and how the steps that need a person go: confirming, deciding conflicts, reverting, and a deletion's preview, confirmation and cancellation. Pages, navigation and visual design are not specified here ([`README.md`](README.md)); management and the operations that need re-verification are not in this file.
+
+## 1. What is read
+
+Every page reads through the operations of the "What it does" table in [`README.md`](README.md), on `/web` with the semantics of `/v1` ([`02-sessions.md`](02-sessions.md) §3). By what is shown:
+
+| What is shown | Operation and parameters |
+|---|---|
+| The slots, each with its number of rows and of open pending items | `catalog` (`list`, `counts: true`) |
+| A slot's tables and fields, with their display names | `catalog` (`list`, then `table`); `label` is picked by the page's language (03-data-model/07-schema-evolution.md "Display names") |
+| A table's records: a page of them, filtered and sorted | `query` with `where`, `order`, `limit` and `cursor` |
+| One record | `query` with `row` (event and timeless tables) or `entity` (state tables) |
+| A record's history | `history` (`timeline`; `as_of` for how it was at a moment) |
+| A record's source data | `sources` (`get`): its text and what it produced (at most 50, with the total) |
+| Pending items: the list | `pending` (list, `summary: true`) |
+| Pending items: one item | `pending` (details) |
+| The read audit | `reads.list` |
+| The connections, with their scope, slot range and last use | `connections.list` (read only here) |
+
+A page reads only what it shows; a list does not fetch each item's details to fill itself.
+
+## 2. Reads and the read record
+
+- **A web session's reads are not in the read record, and past reads are not taken as seen**: none of the reads of §1 writes `read_log` or updates `last_read`, and none falls back on an earlier read ([`02-sessions.md`](02-sessions.md) §1) (03-data-model/02-integrity-and-records.md "The read record"). The person reads their own data; the read record keeps what connections read, and what a user session reads on the command line or the API. Where the deployer turns call records on, in server mode, they show the deployer when a web session called which operation, not what it read; the user does not see them, and local mode has none ([`../02-architecture.md`](../02-architecture.md) §9 "Call records").
+- **A list carries no values**: `pending` with `summary` gives each item's fields, number of changes or the size of a deletion, never a value. `item_ver` is given only by an item's details ([`../04-contract.md`](../04-contract.md) section 2), so only then can the page offer its decisions; nothing on `/web` falls back on an earlier read ([`02-sessions.md`](02-sessions.md) §1).
+- **The read audit page** lists what connections and the user session read; it does not include what the person looked at in the viewer, and says so.
+- **A page does not read again by itself** (§7).
+
+## 3. Data marks and the items behind them
+
+- **Every value shown carries its marks**, as the row gives them (04-contract-types.md `Marks`; `InputMarks` on a derived row): disputed, awaiting confirmation, flagged, corrected, revoked, partially deleted, pending deletion, and the marks of a referenced row. `possibly_affected` (and its count in `marks_summary`) is worked out from what a caller read and is not given on `/web` ([`02-sessions.md`](02-sessions.md) §1). A page does not drop a mark, nor merge marks of different kinds into one.
+- **A mark that names an item links to it**: `disputed`, `awaiting`, `flagged` and `pending_deletion` link to the details of their `item`; a derived row's `InputMarks.items` link to theirs. The link uses the item's ID (§8).
+- A linked table's row is marked `linked`; it names no item and links to none.
+
+## 4. No edits to data
+
+- No page edits a cell, adds a record or removes one. Agents and programs write data; to change a record, a person tells an Agent to ([`README.md`](README.md)).
+- The only writes are `resolve` (§5) and `delete` (§6), and the Artifact operations that change an Artifact (`artifact.update`, `artifact.restore`, `artifact.delete`; [`../12-artifacts/`](../12-artifacts/)), recorded under the user principal with `via` as `call` ([`02-sessions.md`](02-sessions.md) §1). `deletion_preview` writes nothing to the data: it gives the code that `delete` confirms.
+
+## 5. Confirming, deciding conflicts, reverting
+
+- An item's details give its decisions (`decisions`), and the page offers those only. A decision is sent with `resolve`, carrying the `item_ver` of the details shown: on `/web` nothing falls back on a read ([`02-sessions.md`](02-sessions.md) §1).
+- **A decision the item gives only to a user session** (`user_session_only`) is not taken from the viewer: `resolve` refuses it to a web session ([`02-sessions.md`](02-sessions.md) §3). The page shows the item, and where to decide it: in server mode its `confirm_url`, the service origin's own confirmation page; in local mode the command line (`saveslot pending resolve <pi_…> <decision>`).
+- When the item changed since, `resolve` answers `confirmation_mismatch` with `current`, the item's details at that moment; the page shows them and asks again, and does not resend the decision by itself. An item closed since answers `item_closed`.
+- These steps take no re-verification: deciding is what the viewer is for (decision record [`viewer-and-artifacts.md`](../../zh-CN/process/decisions/viewer-and-artifacts.md) (Chinese), §2, "Residue").
+
+## 6. Deleting: preview, confirmation, cancellation
+
+- **By source data** (a privacy deletion): the page shows `deletion_preview`'s result before anything is deleted: the rows affected, the sources, the Artifacts that read them, and `grace_until`, when the grace period would end. The person confirms with `delete`, carrying the preview's `dc_`. During the grace period the deletion's item offers `cancel` through `resolve`; its details list the sources and rows it deletes (at most 50 of each).
+- The preview and the confirmation take no re-verification; the grace period is the safeguard.
+- **A whole slot's deletion** is not done from the viewer: `deletion_preview` and `delete` of a whole slot, with `immediate` or without, are refused to a web session ([`02-sessions.md`](02-sessions.md) §3), as the viewer could not cancel it (03-data-model/03-deletion.md "Deleting a whole slot").
+- A slot frozen by a whole slot's deletion does not exist for the viewer, as for any caller (03-data-model/03-deletion.md "Deleting a whole slot"): its pages answer as for a slot that never existed (§8).
+
+## 7. Reading again after a change
+
+The viewer learns of changes through `activity` on `/web`, with the limits and rules of [`02-sessions.md`](02-sessions.md) §3. When an entry names a table a browsing page shows, or the slot of the pending items it lists, the page says that newer data may be there and reads again only when the person asks. Artifact pages follow their own rule ([`02-sessions.md`](02-sessions.md) §3).
+
+A page's long poll counts toward the bound on the user's sessions together ([`02-sessions.md`](02-sessions.md) §3); a `rate_limited` (`busy`) answer is tried again after its `retry_after`.
+
+## 8. Page addresses
+
+Pages have fixed addresses built from IDs only, so a link an Agent gives keeps working after a rename:
+
+| Page | Address on the viewer origin |
+|---|---|
+| A slot | `/slots/{slot_id}` |
+| A table | `/slots/{slot_id}/tables/{table_id}` |
+| A record | `/slots/{slot_id}/tables/{table_id}/rows/{id}`: `id` is the row ID (`r_…`) or the entity ID (`e_…`) |
+| A pending item | `/pending/{item_id}` |
+| An Artifact | `/artifacts/{artifact_id}` ([`01-origins.md`](01-origins.md)) |
+
+- Names are only shown, never part of an address. `table_id` comes from `catalog`.
+- A slot, table, record or item that was removed, is frozen, is outside what the session can see, or never existed is answered by the same "not found" page; the page does not say which.
+
+## 9. Residue
+
+What a web session that is not the person's (a stolen cookie in server mode, or a script injected into a viewer page) can do with this chapter's operations, beyond the Artifacts released first:
+
+- **Read**: every slot's data, its history and source data, the pending items, the read audit and the connections, as the user can. It leaves no read record (§2); in server mode, where the deployer turned call records on, the deployer sees which operations were called, and otherwise nothing is left but the moment it last called `activity` (`activity_last_seen`) and, in server mode, a `confirmations` row for each `confirm_url` issued.
+- **Decide**: confirm, reject, decide conflicts and revert, except the decisions given only to a user session (§5).
+- **Delete by source data**, and cancel such a deletion. A confirmed deletion has its grace period, during which the person can cancel it from the viewer or the command line (§6).
+- **Not**: a whole slot's deletion (§6), the decisions given only to a user session (§5), anything that needs re-verification, or any call on `/v1` ([`02-sessions.md`](02-sessions.md) §1).
+
+The defences are those of the viewer as a whole: the viewer origin apart from the service origin, its content security policy ([`01-origins.md`](01-origins.md)), and a web session voided with the login it came from ([`02-sessions.md`](02-sessions.md) §2.3).

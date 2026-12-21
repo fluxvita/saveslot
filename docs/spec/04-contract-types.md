@@ -439,6 +439,8 @@ interface CatalogParams extends CommonParams {
   tables?: TableName[];          // table: required, 1–10 tables
   limit?: number;                // list only: default 50, maximum 200 (counted in tables)
   include_profiles?: boolean;    // list only: each table of the page with its profile, as the table level gives it; default false
+  /** list only: when true, each slot also gets counts (the number of rows and of pending items). Default false: Agents do not need it day to day and do not pay for it; the MCP tool does not expose it. */
+  counts?: boolean;
   cursor?: Cursor;
 }
 
@@ -458,9 +460,12 @@ interface CatalogList extends CommonResult, PageResult {
       latest?: DateStr;                          // latest record: the latest valid time not after today, as a date in the slot's time zone; not given when no event or state table has a row
       rows_about: "<10" | "10+" | "100+" | "1k+" | "10k+" | "100k+";   // the order of magnitude of the total rows of the visible base tables; each table counted no further than one past comfortable_rows, 100k+ the top
     };
+    /** Given only with counts: true. rows: the sum of profile.rows of the base tables (counted as in the table level's profile; derived tables not counted);
+     *  pending: the number of pending items the caller can see (as in pending's default list). */
+    counts?: { rows: number; pending: number };
     /** aliases: aliases of the table, not given when there are none. Aliases take no part in name resolution (04-contract.md section 10, catalog). */
     /** profile: only with include_profiles, as CatalogTables' profile; never for a linked table or a derived table computed when read. */
-    tables: Array<{ table: TableName; kind: "base" | "derived" | "linked"; description: UntrustedText; aliases?: UntrustedText[]; label?: Record<string, UntrustedText>; profile?: CatalogTables["tables"][number]["profile"] }>;
+    tables: Array<{ table: TableName; table_id: TableId; kind: "base" | "derived" | "linked"; description: UntrustedText; aliases?: UntrustedText[]; label?: Record<string, UntrustedText>; profile?: CatalogTables["tables"][number]["profile"] }>;
   }>;
   /** How many slots on this page were given no hints: the hints' total length reached the limit, or the slot has tables left for a later call to work out; not given when all were given. */
   hints_omitted?: number;
@@ -478,6 +483,7 @@ interface CatalogTables extends CommonResult {
   level: "table";
   tables: Array<{
     table: TableName; slot: SlotName; sv: Sv; timezone: string;
+    table_id: TableId;                           // the table's ID, unchanged by a rename (data model "Identifiers and objects"); what a link to the table uses
     kind: "base" | "derived" | "linked";
     description: UntrustedText;
     aliases?: UntrustedText[];                   // aliases of the table, at most 8; they take no part in name resolution
@@ -575,6 +581,11 @@ Example (`level: "list"`):
 ```ts
 interface QueryParams extends CommonParams, PageParams {
   table: TableName;
+  /** Read only this row (event tables, timeless tables) or this entity (state tables), holding together with where and the other conditions.
+   *  When it does not exist, does not belong to this table, or is revoked (without include_revoked), empty rows are returned, not an error. Giving both reports invalid_argument / mutually_exclusive.
+   *  In this version MCP's saveslot_query does not expose these two parameters (the tool's parameters do not change). */
+  row?: RowId;
+  entity?: EntityId;
   /** Conditions are combined with "and". On a state table with valid_during, field can also be "valid_from" / "valid_to". */
   where?: Array<{ field: FieldName | "valid_from" | "valid_to"; op: WhereOp; value?: Value | Value[] | boolean }>;
   /** Default: event tables by occurrence time, descending; state tables by entity, then by valid_from; timeless tables by latest change, descending; derived tables by group key, ascending. */
@@ -909,7 +920,8 @@ interface SourcesGetResult extends CommonResult {
   text?: UntrustedText;
   file?: { name: UntrustedText; mime: string; size: number; sha256: string; origin?: UntrustedText; excerpt?: UntrustedText };
   /** What data it produced. role: value means it is the value source of these items (when it is also the operation source or the interval source of the same item, only this one is listed); operation means it is the operation source of this operation; interval means it is the source of the interval parameters of these items (valid_sources of writes with an interval and of revokes on state tables), listed only when it serves only as an interval source. */
-  produced?: Array<{ target: TargetRef; seq: Seq; fields: FieldName[]; role: "value" | "operation" | "interval" }>;
+  produced?: Array<{ target: TargetRef; seq: Seq; fields: FieldName[]; role: "value" | "operation" | "interval" }>;   // at most 50
+  produced_total?: number;            // how many entries produced has in all, given with produced
   deletion?: SourceDeletion;          // when it is given, text / file / produced are not given
 }
 
@@ -960,6 +972,8 @@ type DeletionPreviewParams =
 interface DeletionPreviewResult extends CommonResult, PageResult {   // paging applies to rows[] only; total is the total number of rows
   confirm: DeleteConfirm;
   confirm_expires_at: Instant;
+  /** When the grace period would end if confirmed now (the confirmation instant plus the grace period), as for a whole slot's preview; at confirmation DeleteResult.deletion.expires_at gives the instant it ends. */
+  grace_until: Instant;
   slot: SlotName;
   kind: "privacy" | "evidence" /* @later */;
   totals: { sources: number; rows: number; derived: number };
@@ -1121,6 +1135,8 @@ interface PendingParams extends CommonParams, PageParams {
   slot?: SlotName;
   type?: ItemType;
   status?: ItemStatus | "all";   // default open; ordered by pending duration, longest first
+  /** list only: when true, each item also gets summary. Default false; the MCP tool does not expose it. */
+  summary?: boolean;
 }
 
 type ItemType   = "awaiting_confirmation" | "flagged" | "conflict" | "schema_change" | "deletion" | "migration_diff" /* @later */;
@@ -1135,6 +1151,10 @@ interface PendingListResult extends CommonResult, PageResult {
     opened_at: Instant; opened_by: Actor;
     overdue?: true;              // deletion: past its expiry but not yet physically erased
     blocked?: true;              // the target is affected by a deletion that is still waiting to be executed, so the item cannot be handled now; the cause and the expiry time are in blocked in the details
+    /** Given only with summary: true. A one-line summary without field values: values are only in the details, and only reading the details counts as reading them (ItemBase.item_ver).
+     *  fields: the fields involved in awaiting_confirmation, flagged, conflict (an empty array when a whole row is revoked); changes: the number of changes of a schema_change;
+     *  totals: the size of a deletion, as DeletionDetail.totals. */
+    summary?: { fields?: FieldName[]; changes?: number; totals?: { sources: number; rows: number; derived: number } };
   }>;
 }
 
@@ -1310,6 +1330,9 @@ interface DeletionDetail extends ItemBase {
   /** derived is the number of derived writes of the confirmation (one for each derived partition), as in the receipt of a resent confirmation; not the number of
    *  derived values changed that the first receipt gives, and the two are not directly comparable (the log does not record derived values before and after; data-model "Deletion · What the preview and the receipt must state", the totals). */
   totals: { sources: number; rows: number; derived: number };
+  /** What is deleted: the sources and the affected rows, at most 50 of each, the total in totals. Only IDs, without the deleted content. */
+  sources: SourceId[];
+  rows: TargetRef[];
   states: DeletionState[];
 }
 
@@ -2064,11 +2087,13 @@ interface SchemaDraftResult extends CommonResult {
 interface SchemaChange {
   /** The name after the change: a renamed slot, table or field gives the new name (the name of rename_slot is the slot name after the change, the same convention as rename_table / rename_field). */
   target: { slot: true; name: SlotName } | { table: TableName; field?: FieldName; rule?: true };
+  /** rename_slot, rename_table, rename_field only: the name before the change. Filled by the service from the schema before the switch; not recorded in the event. */
+  from?: string;
   /** Which kind of change this is (see the table below). */
   change: SchemaChangeCode;
   /** Class: create creates a slot / table; metadata changes metadata only; deterministic is a deterministic conversion; reextract is re-extraction @later.
    *  A change that takes effect through restructure_unused (a table never written) is always metadata: there are no existing values and no conversion.
-   *  The changes of the event format's schema.compiled have exactly the same keys as this type, except that target uses IDs instead of names. The class does not decide whether a new physical table is needed: that depends on whether the physical shape changes (the migration field). */
+   *  The changes of the event format's schema.compiled have exactly the same keys as this type (except from), except that target uses IDs instead of names. The class does not decide whether a new physical table is needed: that depends on whether the physical shape changes (the migration field). */
   class: "create" | "metadata" | "deterministic" | "reextract";
   /** Whether a write that carries the old sv and writes to this field is still accepted. Always false for an entry with as_never_written: after the switch, writes to this table that carry the old sv are rejected for the whole table. */
   compatible_with_old_writes: boolean;
@@ -2406,7 +2431,9 @@ interface Connection {
   via: "token" | "oauth";        // a local token / static token, or one OAuth authorization
   client?: string;               // the client identifier when via: oauth
   created_at: Instant;
-  last_used_at?: Instant;        // not given in the first version (08-open-questions "The last-used moment of a connection")
+  /** The most recent use: the later of the recorded instant of the last operation it appended to the log and the instant of its last read record; worked out at query time, nothing is written on the authentication path.
+   *  Only writes and reads count, not failed requests or calls that read no data, such as MCP's tools/list. Not given when never used. */
+  last_used_at?: Instant;
   last_activity_at?: Instant;    // the moment it last called activity; not given when it never has (data model "Read records")
   /** Consistent with Actor.state: given when revoked (revoked) or disabled because of an import (disabled); not given when valid. */
   state?: "revoked" | "disabled";

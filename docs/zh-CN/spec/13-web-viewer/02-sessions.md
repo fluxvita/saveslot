@@ -12,10 +12,10 @@
 | 连接实例 | 连接实例 | 按 scope 与 slot 范围 |
 | **网页会话** | 用户 | [`README.md`](README.md)「做什么」表里逐个列出的操作；不含签发连接实例、放宽 slot 范围、改 slot 策略、导出这类要重新验证的操作 |
 
-- 读写、确认、裁决都记在**用户主体**名下，事件里 `via` 仍为 `call`，事件格式不改。
+- 写、确认、裁决记在**用户主体**名下，事件里 `via` 仍为 `call`，事件格式不改。读按下面那一条。
 - 网页会话只在查看界面的来源上、只对 `/web/…` 有效；`/v1` 照旧只认 `Authorization` 里的用户会话或连接实例令牌。
 - **认证时核的状态与用户会话相同**：账户停用、租户不在启用状态、用户主体已停用（例如导入之后，[`../04-contract.md`](../04-contract.md) 第 17 节），一律 `unauthenticated`，`reason` 同用户会话。网页会话绑在用户主体的 ID 上，导入之后不会落到新的主体上。
-- **网页会话的读取不做兜底的依据**：它读到的版本不作为命令行或 API 的用户会话写入时 `ver` / `sv` 兜底的读取，也不作为后者的 `my_last_read`（[`../04-contract.md`](../04-contract.md) 第 2 节）。网页会话自己的写入照常按它自己的读取兜底；先发布的范围里只有 Artifact 的操作，没有要兜底的写入。
+- **网页会话的读不写进读取记录，`/web` 上也不拿调用方本人过去的读当作它看过的东西**（决定记录 `web-session-reads.md`）。网页会话解析出来的是用户主体，和命令行、API 上的用户会话是同一个 actor，所以两样都要：它的读不写 `read_log`、不更新 `last_read`，其他操作附带的读也一样（Artifact 保存前的试跑、`artifact.health`、带 `check: true` 的 `artifact.get`、`deletion_preview`，以及 `resolve` 答 `confirmation_mismatch` 时附带的那次详情读）；`/web` 上凡是按「调用方本人读过什么」作答或作判断的地方，都不查 `last_read`、不查本人的回执。所以 `/web` 上没有兜底：`ver`、`item_ver`、`sv` 都明确带上，没带的答 `read_first`，原因是 `no_read`（不去查别的 task 下的读），命令行先读过同一项、同一张表也一样；一次写入（确认或裁决的 `resolve`）碰到另一个开着的事项的目标时，写入方不算读过那一项（`writer_had_read` 为 `false`），那一项被刷新、保持打开，不被取代；撤回删除不需要（[`../04-contract.md`](../04-contract.md) 第 6 节）。`since: "my_last_read"` 答 `read_first`（`no_read`）：查看界面按位置跟随变化（`activity`，[`05-browsing.md`](05-browsing.md) §7）。按调用方本人的读算的提示 `schema_updated`、标记 `possibly_affected` 及其在 `marks_summary` 里的计数都不给。`/web` 有意读读取记录的地方，和 `/v1` 上一样：读取审计（`reads.list`）、历史时间线里列出的读者、`history` 明确给出的读取点（`as_of: {read}`、`as_of: {task}`）。两条规则出自内核调用上下文里的同一个标志，只由服务层按解析出的凭证设：租户自己的用户、在自己的网页会话里；内核照标志执行，看不到凭证。任何请求参数、请求头、Cookie 都设不了它，别的入口（`/v1`、MCP、确认页）都不能让读不记。被共享的账户查看与生成快照不在其内。
 
 ## 2. 服务器模式
 
@@ -65,9 +65,12 @@
 | 401 | 不带 OAuth 的 `WWW-Authenticate` 与受保护资源元数据；响应体给出登录地址，同 `GET /web/session` |
 | 允许的操作 | §1 的操作集合 |
 | 集合之外的操作 | 403，`insufficient_scope`，`required_scope: "user_session"`；不带 `WWW-Authenticate` 质询 |
-| 契约里「只给用户会话」的操作 | 在集合之内的，网页会话满足这个要求 |
+| 契约里「只给用户会话」的操作 | 在集合之内的，网页会话满足这个要求，只有两处例外，按集合之外的操作拒绝（`insufficient_scope`，`required_scope: "user_session"`）：`resolve` 用这一项 `user_session_only` 里的处理方式（slot 策略的 `undo_revoke_others` 为 `user_confirms`，或它的 `user_session_only` 含 `schema_change` 的确认；[`../04-contract.md`](../04-contract.md) 第 6 节），在 `resolve` 的事务里按当时的状态判，和那一节判连接实例的调用一样；网页会话看到的 `decisions` 不列这些，由本人在服务来源自己的确认页（`confirm_url`，见下一行）或命令行上做；整个 slot 的 `deletion_preview` 与 `delete`（`kind: "slot"`，带不带 `immediate` 都算），查看界面撤不回它 |
 | 幂等的「调用方」 | 网页会话所属的用户主体（与这个用户的用户会话同一个调用方），契约第 14 节其余规则照旧。**先核操作集合与「不能改查询部分」，再查幂等记录**：否则网页会话拿用户会话用过的键与同样的内容重发，就能回放出它本来做不了的操作的结果 |
 | `Idempotency-Key`、`X-Task-Id` | 收，同 `/v1` |
+| 读取记录、兜底与提示 | 不写；不拿调用方本人过去的读当作看过（§1）：`ver` / `item_ver` / `sv` 不兜底（`read_first`，`no_read`），`since: "my_last_read"` 答 `read_first`，不给 `schema_updated`、`possibly_affected` |
+| `confirm_url` | 服务器模式：网页会话读到的事项详情，在 `user_session_only` 不为空时带 `confirm_url`，和连接实例一样（[`../05-surfaces.md`](../05-surfaces.md) 第 15 节「本人确认页」）。`confirmations` 那一行把签发者记为查看界面，不带连接实例；「一个签发者对一个对象至多一个有效令牌」对查看界面同样成立，所以再读一次详情给回同一个地址；确认页写明它是从查看界面签发的。签发它写一行 `confirmations`，它不是读取记录。本机模式：没有地址，页面给命令 |
+| `activity` 与它的长轮询 | `GET /web/activity` 与 `GET /web/slots/{slot}/activity/tables`，同 `/v1`（[`../05-surfaces.md`](../05-surfaces.md) 第 14 节「`activity` 的位置与长轮询」）：`wait_ms` 至多 30000；是 `GET`，不要 CSRF 令牌；每次唤醒后的读重新认证网页会话，会话过期或作废时以 401 结束等待。等待计入「用户的各会话合计」那一档上限，与命令行的 `--follow` 共用。本机模式相同，用 `X-Web-Session`（[`03-local-access.md`](03-local-access.md)） |
 | 限流 | 与 `/v1` 同样计入租户的限流，一个请求计一个 |
 | `Saveslot-Call` 应答头 | 给，同 `/v1` |
 | 跨源与 CSRF | 不进 `SAVESLOT_ALLOWED_ORIGINS`；一切非 GET 请求要求 `Origin` 等于查看界面的来源，并带 CSRF 令牌（`POST /web/session` 除外，§2.2） |

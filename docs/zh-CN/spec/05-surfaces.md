@@ -1002,8 +1002,8 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 
 | 端点 | 操作 | 查询参数 / 请求体 | 所需 scope | 成功状态码 |
 |---|---|---|---|---|
-| `GET /v1/slots` | `catalog`（`list`） | `limit`、`cursor`、`include_profiles`（`true` 时每张表带 `profile`） | `saveslot.read` | 200 |
-| `GET /v1/slots/{slot}` | `catalog`（`list`，只看这个 slot） | `limit`、`cursor`、`include_profiles`（同 `GET /v1/slots`） | `saveslot.read` | 200 |
+| `GET /v1/slots` | `catalog`（`list`） | `limit`、`cursor`、`include_profiles`（`true` 时每张表带 `profile`）、`counts` | `saveslot.read` | 200 |
+| `GET /v1/slots/{slot}` | `catalog`（`list`，只看这个 slot） | `limit`、`cursor`、`include_profiles`、`counts`（同 `GET /v1/slots`） | `saveslot.read` | 200 |
 | `GET /v1/slots/{slot}/schema` | `catalog`（`schema`） | `draft` | `saveslot.read` | 200 |
 | `GET /v1/slots/{slot}/tables/{table}`、`GET /v1/tables/{table}` | `catalog`（`table`，一张表） | — | `saveslot.read` | 200 |
 | `GET /v1/slots/{slot}/tables` | `catalog`（`table`，多张表） | `tables`（必填，最多 10 张） | `saveslot.read` | 200 |
@@ -1018,7 +1018,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | `GET /v1/skills` | `skills`（清单） | — | `saveslot.read` | 200 |
 | `GET /v1/skills/{id}` | `skills`（一个文件） | `file` | `saveslot.read` | 200 |
 | `POST /v1/deletions/preview` | `deletion_preview` | 请求体：`{kind, sources}`、`{kind: "slot", slot_id}` 或 `{confirm}`；`limit`、`cursor` 在请求体里。`slot_id` 给的是名字报 `invalid_argument`（`param: "slot_id"`）并指路 | `saveslot.read`；整个 slot 的要 `saveslot.delete` | 200 |
-| `GET /v1/pending` | `pending`（列表） | `slot`、`type`、`status`、`limit`、`cursor` | `saveslot.read` | 200 |
+| `GET /v1/pending` | `pending`（列表） | `slot`、`type`、`status`、`summary`、`limit`、`cursor` | `saveslot.read` | 200 |
 | `GET /v1/pending/{id}` | `pending`（详情） | — | `saveslot.read` | 200 |
 | `GET /v1/deletions/{id}` | 删除的状态，按 `id`（删除回执里的 `pi_…`）的种类分派：逐条删除对 `deletion` 事项同 `GET /v1/pending/{id}`（形状不变）；整个 slot 的删除是 `slots.deletion_status`，结果带 `kind: "slot"`，只给用户会话。别的类型的事项的 ID 答 `not_found`，那个事项也不记为读过。连接实例问一个整个 slot 的删除的 ID，得到与不存在的 ID 完全相同的 `not_found`（`item`），不报 `insufficient_scope`：先按 ID 查出种类，再按种类核对凭证 | — | `saveslot.read`；整个 slot 的删除是用户会话 | 200 |
 | `GET /v1/drafts/{id}` | `catalog`（`schema`，带 `draft`：切换到这份草稿之后整个 slot 的文档，不论草稿处于什么状态）。草稿不存在、不属于这个 slot 或不可见，报 `not_found`（`draft`）；slot 的表不全在可见范围内时，与 slot 不存在相同。草稿待确认时，它的 `schema_change` 事项的详情经 `GET /v1/pending/{id}` 查看 | `slot`（必填） | `saveslot.read` | 200 |
