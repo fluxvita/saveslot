@@ -209,6 +209,16 @@ describe("whether a variant can run on a day", () => {
     expect(cannotRun(variant({ steps: [user("周日那次")] }), 3)).toHaveLength(1);
   });
 
+  it("`shift: week`: whole weeks only, with no words about weeks", () => {
+    const v = { ...variant({ seed: rows, steps: [user("今天跑了多少")] }), shift: "week" };
+    expect(cannotRun(v, 14)).toEqual([]);
+    expect(cannotRun(v, 3)).toEqual([
+      "the variant says `shift: week`: it runs only on the clock's weekday",
+    ]);
+    // Clock 2026-11-10, a Tuesday: the next days it can run on are Tuesdays.
+    expect(nextRunDays(v, "2026-12-21")).toEqual(["2026-12-22", "2026-12-29", "2027-01-05"]);
+  });
+
   it("words about months: every date as many months from the clock as it was", () => {
     const v = variant({ seed: rows, steps: [user("这个月跑了多少")] });
     // Clock 11-10, dates 10-28 and 11-01: on the 10th to the 13th of a month.

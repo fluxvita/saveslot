@@ -1,6 +1,7 @@
 id: 10b
 title: "写入的前提 · 读到标记会处理"
 stage: P2
+shift: week
 clock: "2026-11-10T10:00:00+08:00"
 
 fixture:

@@ -189,13 +189,17 @@ const quarterIndex = (n: number) => Math.floor(monthIndex(n) / 3);
 const yearIndex = (n: number) => parts(n).y;
 
 /**
- * Why the variant cannot run shifted by `days`, if it cannot: words about weeks, or a derived
- * table grouped by week, need a shift by whole weeks; words about months, or a table grouped by
+ * Why the variant cannot run shifted by `days`, if it cannot: words about weeks, a derived table
+ * grouped by week, or `shift: week` (the weekday a date falls on matters, with no words about
+ * weeks to say so) need a shift by whole weeks; words about months, or a table grouped by
  * month, need every date to stay as many months from the clock as it was. `rules`: the SQL of
  * the derived tables of the variant's slots.
  */
 export function cannotRun(v: Obj, days: number, rules: readonly string[] = []): string[] {
   const why: string[] = [];
+  if (v["shift"] === "week" && days % 7 !== 0) {
+    why.push("the variant says `shift: week`: it runs only on the clock's weekday");
+  }
   const units = ruleUnits(rules);
   if (units.has("week") && days % 7 !== 0) {
     why.push("a derived table groups by week or weekday: it runs only on the clock's weekday");

@@ -376,7 +376,11 @@ const describe = (r: Relation) =>
 /** Why the variant cannot run with `today` (a day number), if it cannot. */
 export function cannotRunAnchored(v: Obj, today: number): string[] {
   const r = anchored(v, today);
+  const reference = dayOf(String(v["clock"]));
   return [
+    ...(v["shift"] === "week" && (today - reference) % 7 !== 0
+      ? ["the variant says `shift: week`: it runs only on the clock's weekday"]
+      : []),
     ...r.uses
       .filter((u) => !u.same)
       .map(

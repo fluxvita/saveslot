@@ -18,8 +18,8 @@
 //
 // The variant's dates are moved to the day it runs (./shift.ts): by the same number of days, so
 // that the system prompt's "today" is the machine's date, which the hosts go by. A variant that
-// cannot keep its meaning on that day (its weeks or months would shift) is refused, with the next
-// days it can run on; a date written in a form the shift does not know stops the run. A variant
+// cannot keep its meaning on that day (its weeks or months would shift, or it says `shift: week`
+// and the day is another weekday) is refused, with the next days it can run on; a date written in a form the shift does not know stops the run. A variant
 // that writes its dates as anchors (`@month+7`, ./anchors.ts) is given them on that day instead,
 // and runs on the days its anchors keep what they had on its clock's day. `--today` sets the day
 // to run as, to check a shift: a host still goes by the machine's date.
@@ -102,6 +102,8 @@ interface Call {
 interface Variant {
   readonly id: string;
   readonly clock: string;
+  /** `week`: the dates move by whole weeks only (10-evals §2.1). */
+  readonly shift?: "week";
   readonly fixture: {
     readonly slots: { name: string; template?: string; schema?: Obj; timezone?: string }[];
     readonly connections: { key: string; name: string; scopes: string[] }[];
@@ -701,6 +703,9 @@ export async function runVariant(o: RunnerOptions, host: AgentHost = personHost(
 
   // --- the day it runs (./shift.ts) --------------------------------------------------------------
 
+  if (original.shift !== undefined && (original.shift as unknown) !== "week") {
+    fail(`shift is "week" or not given; the variant says ${JSON.stringify(original.shift)}`);
+  }
   const rules = original.fixture.slots.flatMap((s) =>
     ((documentOf(s)?.["tables"] ?? []) as Obj[]).flatMap((t) => {
       const sql = (t["rule"] as Obj | undefined)?.["sql"];

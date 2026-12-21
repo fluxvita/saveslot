@@ -205,6 +205,15 @@ describe("the days a variant can run on", () => {
     ]);
     expect(cannotRunAnchored(v, d("2026-12-10"))).toEqual([]);
   });
+
+  it("`shift: week`: only on the clock's weekday", () => {
+    const v = { ...variant({ seed: [run("@today-2")] }), shift: "week" };
+    expect(cannotRunAnchored(v, d("2026-12-22"))).toEqual([]);
+    expect(cannotRunAnchored(v, d("2026-12-21"))).toEqual([
+      "the variant says `shift: week`: it runs only on the clock's weekday",
+    ]);
+    expect(nextAnchoredDays(v, "2026-12-21")).toEqual(["2026-12-22", "2026-12-29", "2027-01-05"]);
+  });
 });
 
 describe("1a, 1c, 7c, 7e, 7f and 7g from the 9th of every month on, 7d from the 13th, with the same seeds this and last month", () => {
