@@ -36,7 +36,8 @@ export async function pendingNameFor(
   name: unknown,
 ): Promise<PendingName | undefined> {
   if (typeof name !== "string") return undefined;
-  const held = await pendingNameOf(tx, name);
-  if (held === undefined) return undefined;
-  return (await isUser(tx, actor)) ? held : undefined;
+  // The caller first: another caller asks nothing of the frozen names, so what it runs is the same
+  // whether a frozen slot holds the name or a live one does.
+  if (!(await isUser(tx, actor))) return undefined;
+  return pendingNameOf(tx, name);
 }

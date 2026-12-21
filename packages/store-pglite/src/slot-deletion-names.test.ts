@@ -44,13 +44,13 @@ let dir: string;
 let anchor: AnchorStore;
 let minute = 0;
 const now = () => `2026-12-01T09:${String(++minute % 60).padStart(2, "0")}:00.000Z`;
-const ctx = (actor = USER) =>
+const ctx = (actor = USER, visibility: unknown = { kind: "all" }) =>
   createOpsContext({
     tenant: TENANT,
     actor,
     trigger: null,
     task: null,
-    visibility: { kind: "all" },
+    visibility: visibility as never,
     idempotency_window: 600_000,
     idempotency_key_window: 86_400_000,
     now: now(),
@@ -144,14 +144,32 @@ const connection = async () =>
       via: "token",
     })
   ).id;
+/** A connection whose range is ledger only, with saveslot.schema: its context. */
+const ledgerOnly = async () => {
+  const ledger = await slotId("ledger");
+  const c = await issueConnection(s.store, ctx(), {
+    name: "till",
+    scopes: ["saveslot.read", "saveslot.write", "saveslot.schema"],
+    slots: [ledger as never],
+    via: "token",
+  });
+  return () => ctx(c.id, { kind: "scoped", slots: [{ slot: ledger }] });
+};
 // Not the document the slots were made with in beforeEach: a request of its own (another request
 // key), not a resend of theirs (resends are 04-contract §14's, below).
 const ENTRIES = { ...NOTES, description: "one row per entry" };
 const create = (slot: string, more: Record<string, unknown> = {}) => ({
   document: { slot, base_version: null, timezone: "UTC", tables: [ENTRIES], ...more },
 });
-const rename = (to: string) => ({
-  document: { slot: "ledger", base_version: 1, timezone: "UTC", rename_to: to, tables: [NOTES] },
+const rename = (to: string, more: Record<string, unknown> = {}) => ({
+  document: {
+    slot: "ledger",
+    base_version: 1,
+    timezone: "UTC",
+    rename_to: to,
+    tables: [NOTES],
+    ...more,
+  },
 });
 
 describe("creating a slot of a frozen slot's name", () => {
@@ -189,15 +207,35 @@ describe("creating a slot of a frozen slot's name", () => {
   );
 
   it(
-    "another caller: the answer for a name in use, as before, nothing of the deletion",
+    "another caller: the very answer it gets when a live slot holds the name, nothing written",
     async () => {
       const c = await connection();
+      // diary live: a refusal writes nothing, keeps no request key; asked again once it is frozen.
+      const live = await thrown(() => schemaDraft(s.store, ctx(c), create("diary")));
+      expect(JSON.stringify(live)).toContain("duplicate_name");
+      await freeze("diary");
+      const at = await tail();
+      expect(await thrown(() => schemaDraft(s.store, ctx(c), create("diary")))).toEqual(live);
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
+    "past its grace period, not carried out yet: the same answer, its expiry in the past",
+    async () => {
       const held = await freeze("diary");
-      const e = await thrown(() => schemaDraft(s.store, ctx(c), create("diary")));
-      expect(e).toMatchObject({ code: "validation_failed" });
-      expect(JSON.stringify(e)).toContain("duplicate_name");
-      expect(JSON.stringify(e)).not.toContain(held.deletion);
-      expect(JSON.stringify(e)).not.toContain("name_pending_deletion");
+      const past = "2026-11-01T00:00:00.000Z";
+      await s.store.write(async (tx) => {
+        await tx.query("UPDATE deletions SET due_at = $1 WHERE id = $2", [past, held.deletion]);
+      });
+      expect(await thrown(() => schemaDraft(s.store, ctx(), create("diary")))).toEqual({
+        code: "invalid_argument",
+        reason: "name_pending_deletion",
+        param: "slot",
+        deletion: held.deletion,
+        expires_at: past,
+      });
     },
     T,
   );
@@ -267,9 +305,11 @@ describe("creating a slot of a frozen slot's name", () => {
 
 describe("renaming a slot to a frozen slot's name", () => {
   it(
-    "at submission, a user session: name_pending_deletion on rename_to; another caller: duplicate_name",
+    "at submission, a user session: name_pending_deletion on rename_to; another caller: the answer for a live slot's name",
     async () => {
       const c = await connection();
+      const live = await thrown(() => schemaDraft(s.store, ctx(c), rename("diary")));
+      expect(JSON.stringify(live)).toContain("duplicate_name");
       const held = await freeze("diary");
       const at = await tail();
       expect(await thrown(() => schemaDraft(s.store, ctx(), rename("diary")))).toEqual({
@@ -279,16 +319,42 @@ describe("renaming a slot to a frozen slot's name", () => {
         deletion: held.deletion,
         expires_at: held.due,
       });
-      const other = await thrown(() => schemaDraft(s.store, ctx(c), rename("diary")));
-      expect(JSON.stringify(other)).toContain("duplicate_name");
-      expect(JSON.stringify(other)).not.toContain(held.deletion);
+      expect(await thrown(() => schemaDraft(s.store, ctx(c), rename("diary")))).toEqual(live);
       expect(await tail()).toBe(at);
     },
     T,
   );
 
   it(
-    "at confirmation, the name frozen since the draft: a user session name_pending_deletion, another caller name_taken; the item stays open",
+    "at submission, judged before the draft is compiled: a draft that would not compile gets it too",
+    async () => {
+      const held = await freeze("diary");
+      const broken = rename("diary", { tables: [{ ...NOTES, description: "" }] });
+      expect(await thrown(() => schemaDraft(s.store, ctx(), broken))).toMatchObject({
+        reason: "name_pending_deletion",
+        param: "rename_to",
+        deletion: held.deletion,
+      });
+    },
+    T,
+  );
+
+  it(
+    "at submission, a connection whose range is the renamed slot only: the answer for a live slot's name",
+    async () => {
+      const as = await ledgerOnly();
+      const live = await thrown(() => schemaDraft(s.store, as(), rename("diary")));
+      expect(JSON.stringify(live)).toContain("duplicate_name");
+      await freeze("diary");
+      const at = await tail();
+      expect(await thrown(() => schemaDraft(s.store, as(), rename("diary")))).toEqual(live);
+      expect(await tail()).toBe(at);
+    },
+    T,
+  );
+
+  it(
+    "at confirmation, the name frozen since the draft: a user session name_pending_deletion, another caller the answer for a live slot's name; the item stays open",
     async () => {
       const c = await connection();
       await policySet(s.store, ctx(), { slot: "ledger", auto_apply: [] } as never);
@@ -296,8 +362,6 @@ describe("renaming a slot to a frozen slot's name", () => {
       expect(pending.outcome).toBe("pending");
       // diary2 is made, then its deletion confirmed: the name the draft asks for is frozen.
       await schemaDraft(s.store, ctx(), create("diary2"));
-      const held = await freeze("diary2");
-      const at = await tail();
       const confirm = (actor: string) =>
         thrown(() =>
           resolve(s.store, ctx(actor), {
@@ -306,6 +370,11 @@ describe("renaming a slot to a frozen slot's name", () => {
             item_ver: pending.item.item_ver,
           }),
         );
+      // diary2 live: the connection's answer, to compare with once it is frozen.
+      const live = await confirm(c);
+      expect(live).toMatchObject({ code: "draft_outdated", reason: "name_taken" });
+      const held = await freeze("diary2");
+      const at = await tail();
       expect(await confirm(USER)).toEqual({
         code: "invalid_argument",
         reason: "name_pending_deletion",
@@ -313,9 +382,7 @@ describe("renaming a slot to a frozen slot's name", () => {
         deletion: held.deletion,
         expires_at: held.due,
       });
-      const other = await confirm(c);
-      expect(other).toMatchObject({ code: "draft_outdated", reason: "name_taken" });
-      expect(JSON.stringify(other)).not.toContain(held.deletion);
+      expect(await confirm(c)).toEqual(live);
       expect(await tail()).toBe(at);
       // The item stays open: once the deletion is cancelled, still name_taken (the slot is back);
       // rejected, it closes.
