@@ -14,6 +14,7 @@ import {
   WEB_CODE_SECONDS,
   type WebSessions,
 } from "@fluxvita/saveslot-service";
+import { requestUrl } from "../request-host.ts";
 import {
   type ConsentContext,
   cookiesOf,
@@ -49,7 +50,7 @@ export async function handleWebLogin(
     res.end();
     return 405;
   }
-  const url = new URL(req.url ?? "/", "http://local");
+  const url = requestUrl(req);
   const challenge = url.searchParams.get("code_challenge");
   if (challenge === null || !CHALLENGE.test(challenge) || url.searchParams.size !== 1) {
     return errorPage(res, t, 400, t.errors.webRequest);

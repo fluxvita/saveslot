@@ -50,6 +50,7 @@ import {
   takesAssertions,
 } from "@fluxvita/saveslot-service";
 import { requestField } from "../api.ts";
+import { requestUrl } from "../request-host.ts";
 import { type ConfirmPageContext, handleConfirm } from "./confirm-page.ts";
 import { type ConsentContext, handleAuthorize } from "./consent.ts";
 import { type DeviceTries, handleDeviceVerify } from "./device-page.ts";
@@ -197,9 +198,8 @@ export async function handleOAuth(
   ctx: OAuthRoutesContext,
 ): Promise<boolean> {
   const started = Date.now();
-  // The path as parsed, as `/v1/` and `/mcp` are matched: an absolute-form target is taken the
-  // same way.
-  const path = new URL(req.url ?? "/", "http://local").pathname;
+  // The path as `/v1/` and `/mcp` are matched: an absolute-form target is taken the same way.
+  const path = requestUrl(req).pathname;
   const external = ctx.deps.external;
   let name: string;
   let status: number;

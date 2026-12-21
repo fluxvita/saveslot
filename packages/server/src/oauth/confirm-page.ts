@@ -44,6 +44,7 @@ import {
   tokenHash,
   type UserId,
 } from "@fluxvita/saveslot-service";
+import { requestUrl } from "../request-host.ts";
 import type { ConfirmationKindHandler, KindCall, KindOutcome } from "./confirm-kinds.ts";
 import { type ConfirmTexts, confirmTexts } from "./confirm-texts.ts";
 import {
@@ -153,7 +154,7 @@ export async function handleConfirm(
 
   const now = ctx.now();
   const form = req.method === "POST" ? await readForm(req) : undefined;
-  const url = new URL(req.url ?? "/", "http://local");
+  const url = requestUrl(req);
   const ident: IdentityRequest = {
     method: req.method,
     path: url.pathname,
