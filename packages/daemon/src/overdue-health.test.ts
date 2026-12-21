@@ -192,10 +192,8 @@ describe("deletions.overdue (GET /v1/deletions/overdue)", () => {
 });
 
 describe("no read record (02-architecture K10: the deletion register is no rows, versions or source text)", () => {
-  // slots.list_deletions and slots.deletion_status: the kernel's own not built yet (they answer
-  // not_in_this_version with the switch on), so not here.
-  it("deletions.overdue, log.end and connections.list: reads.list unchanged; a query adds to it", async () => {
-    const { s, op } = await withConfirmed(() => iso(CONFIRMED), false);
+  it("deletions.overdue, slots.list_deletions, slots.deletion_status, log.end and connections.list: reads.list unchanged; a read of rows adds to it", async () => {
+    const { s, op, slot } = await withConfirmed(() => iso(CONFIRMED), false);
     try {
       const count = async () => {
         // Past the read buffer's flush (readsFlushMs 50).
@@ -227,6 +225,21 @@ describe("no read record (02-architecture K10: the deletion register is no rows,
       const q = await op("query", { table: "ledger.expenses" });
       expect((q["rows"] as unknown[]).length).toBe(1);
       expect(await count()).toBeGreaterThan(written);
+      // A whole slot's deletion confirmed, then listed and looked up by its ID (`GET
+      // /v1/deletions/{id}`: `slots.deletion_status`): nothing recorded either.
+      const preview = await op("deletion_preview", { kind: "slot", slot_id: slot });
+      const id = (
+        (await op("delete", { confirm: preview["confirm"] }))["deletion"] as { id: string }
+      ).id;
+      const confirmed = await count();
+      expect(await op("slots.list_deletions", { kind: "slot" })).toMatchObject({
+        deletions: [{ deletion: id, state: "pending" }],
+      });
+      expect(await op("pending", { id }, { only: "deletion" })).toMatchObject({
+        kind: "slot",
+        deletion: id,
+      });
+      expect(await count()).toBe(confirmed);
     } finally {
       await s.stop();
     }
