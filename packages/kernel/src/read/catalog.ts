@@ -34,7 +34,7 @@ import type {
   UndoRevokeOthers,
   UserSessionOnlyEntry,
 } from "@fluxvita/saveslot-contract-core";
-import { canonicalize, SELFCHECK_TASK } from "@fluxvita/saveslot-contract-core";
+import { canonicalize, isId, SELFCHECK_TASK } from "@fluxvita/saveslot-contract-core";
 import type { ReadEntry, ReadId } from "../audit/index.ts";
 import { fold, get, has, isDenseArray, isObj, keysOf, type Obj } from "../request/index.ts";
 import type { ReadTx } from "../store/ports.ts";
@@ -208,10 +208,15 @@ const LIST_MAX = 200;
 const MAX_TABLES = 10;
 const DRAFT_ID = /^d_[0-9A-HJKMNP-TV-Z]{16}$/;
 
-/** A slot named by the caller within the visible range; `not_found` (`slot`) otherwise. */
+/**
+ * A slot given by the caller, by name or ID, within the visible range; `not_found` (`slot`)
+ * otherwise. A string of the shape of a slot ID is one, never a name (04-contract «slot»).
+ */
 function slotNamed(v: unknown, slots: readonly VisibleSlot[]): VisibleSlot {
   if (typeof v !== "string" || v === "") throw invalid("malformed", "slot");
-  const s = slots.find((x) => fold(x.name) === fold(v));
+  const s = isId("slot", v)
+    ? slots.find((x) => x.slot === v)
+    : slots.find((x) => fold(x.name) === fold(v));
   if (s === undefined)
     throw new ReadError("not_found", "no such slot", { reason: "slot", param: "slot" });
   return s;

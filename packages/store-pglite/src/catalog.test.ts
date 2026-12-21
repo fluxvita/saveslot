@@ -834,3 +834,27 @@ describe("parameters and the read", () => {
     },
   );
 });
+
+describe("a slot by its ID (04-contract «slot»)", () => {
+  it("slot_list and slot_definition take the slot's ID as well as its name", async () => {
+    expect((await c({ slot: SLOT }))["total"]).toBe(3);
+    const r = await c({ level: "schema", slot: SLOT });
+    expect(r["slot"]).toBe("ledger");
+  });
+
+  it("an ID that is no visible slot's is not found, never taken as a name", async () => {
+    const other = `sl_${"9".repeat(16)}`;
+    for (const level of ["list", "schema"])
+      expect(await refused({ level, slot: other })).toEqual({
+        code: "not_found",
+        reason: "slot",
+        param: "slot",
+      });
+    const scoped = { kind: "scoped", slots: [{ slot: other }] };
+    expect(await refused({ slot: SLOT }, { visibility: scoped })).toEqual({
+      code: "not_found",
+      reason: "slot",
+      param: "slot",
+    });
+  });
+});
