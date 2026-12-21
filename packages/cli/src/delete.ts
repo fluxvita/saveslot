@@ -20,6 +20,8 @@ import {
   ContractCallError,
   type DeletionPreviewResult,
   type PendingDetailResult,
+  type SlotDeleteResult,
+  type SlotDeletionPreviewResult,
   type SlotsDeletionStatusResult,
 } from "@fluxvita/saveslot-client";
 import {
@@ -28,6 +30,8 @@ import {
   deletionPreview,
   deletionScale,
   slotCancelReceipt,
+  slotDeleteReceipt,
+  slotDeletionPreview,
   slotDeletionStatus,
 } from "./render/deletion.ts";
 import { pendingDetail } from "./render/pending.ts";
@@ -102,13 +106,24 @@ export async function deleteBySources(
   return confirmed(ask, await preview(), client, io, preview);
 }
 
-/** `saveslot deletion apply <dc_…>` (06 §5.3, §5.4). */
+/** A receipt of `delete`, by its kind: a privacy deletion's or a whole slot's (06 §5.3). */
+const receiptLines = (r: unknown) =>
+  (r as { kind?: unknown }).kind === "slot"
+    ? slotDeleteReceipt(r as SlotDeleteResult)
+    : deleteReceipt(r as Parameters<typeof deleteReceipt>[0]);
+
+/**
+ * `saveslot deletion apply <dc_…>` (06 §5.3, §5.4), by the kind of the handle's preview: a privacy
+ * deletion confirmed by typing `delete`, a whole slot's by typing its name. `--now` (a whole slot's
+ * only, `immediate`; the service refuses it for a privacy deletion's handle): no grace period.
+ */
 export async function deleteApply(
   args: readonly string[],
   yes: boolean,
   client: () => Promise<Client>,
   io: DeleteIO,
   page: DeletePage = {},
+  now = false,
 ): Promise<Done> {
   const [handle, ...extra] = args;
   if (handle === undefined || extra.length > 0 || !/^dc_\S+$/.test(handle)) {
@@ -116,8 +131,11 @@ export async function deleteApply(
   }
   if (yes) {
     if (Object.keys(page).length > 0) throw new UsageError(TEXTS.deleteApplyYesPage);
-    const r = await (await client()).delete({ confirm: handle });
-    return { json: r, lines: deleteReceipt(r) };
+    const r = await (await client()).delete({
+      confirm: handle,
+      ...(now ? { immediate: true as const } : {}),
+    });
+    return { json: r, lines: receiptLines(r) };
   }
   const ask = askable(io);
   let first: DeletionPreviewResult;
@@ -125,12 +143,85 @@ export async function deleteApply(
     first = await (await client()).deletionPreview({ confirm: handle, ...page });
   } catch (e) {
     // Changed since the handle was made: the preview as it is now, with its own handle.
-    const now = outdated(e);
-    if (now === undefined) throw e;
+    const changed = outdated(e);
+    if (changed === undefined) throw e;
     io.say([[words(TEXTS.deleteChanged)]]);
-    first = now;
+    first = changed;
   }
-  return confirmed(ask, first, client, io, undefined);
+  if ((first as { kind?: unknown }).kind === "slot")
+    return slotConfirmed(ask, first as unknown as SlotDeletionPreviewResult, client, io, now);
+  // `--now` with a privacy deletion's handle: sent as with --yes, for the service to refuse.
+  return confirmed(ask, first, client, io, undefined, now);
+}
+
+/**
+ * `saveslot slot delete <slot>` (06 §5.3; 03-deletion «Deleting a whole slot»): the preview, then
+ * the person types the slot's name; `--now`, no grace period; `--preview`, the preview and its
+ * handle only, for `saveslot deletion apply <dc_…> --yes [--now]`. Takes no `--yes`.
+ */
+export async function slotDelete(
+  slot: { readonly slot_id: string },
+  o: { readonly now: boolean; readonly preview: boolean },
+  client: () => Promise<Client>,
+  io: DeleteIO,
+): Promise<Done> {
+  const preview = async () =>
+    (await (
+      await client()
+    ).deletionPreview({
+      kind: "slot",
+      slot_id: slot.slot_id,
+    } as never)) as unknown as SlotDeletionPreviewResult;
+  if (o.preview) {
+    const p = await preview();
+    return { json: p, lines: slotDeletionPreview(p, { handle: true, now: o.now }) };
+  }
+  const ask = askable(io, TEXTS.slotDeleteNoTerminal);
+  return slotConfirmed(ask, await preview(), client, io, o.now, preview);
+}
+
+/**
+ * A whole slot's deletion shown and confirmed by typing its name (06 §5.3), the preview shown again
+ * when it changed before the confirmation, at most three times.
+ */
+async function slotConfirmed(
+  ask: (prompt: string) => Promise<string | undefined>,
+  first: SlotDeletionPreviewResult,
+  client: () => Promise<Client>,
+  io: DeleteIO,
+  now: boolean,
+  again?: () => Promise<SlotDeletionPreviewResult>,
+): Promise<Done> {
+  let shown = first;
+  for (let round = 0; round < 3; round++) {
+    io.say(slotDeletionPreview(shown, { handle: false, now }));
+    const name = shown.slot.name;
+    // Its name, as it is: what is deleted is a whole slot, and typing its name says which.
+    if ((await ask(TEXTS.slotDeletePrompt))?.trim() !== name) throw new NotDone(TEXTS.declined);
+    try {
+      const r = await (await client()).delete({
+        confirm: shown.confirm,
+        ...(now ? { immediate: true as const } : {}),
+      });
+      return { json: r, lines: receiptLines(r) };
+    } catch (e) {
+      const changed = outdated(e);
+      if (changed !== undefined) {
+        io.say([[words(TEXTS.deleteChanged)]]);
+        shown = changed as unknown as SlotDeletionPreviewResult;
+        continue;
+      }
+      // The handle past its validity while the person read: the preview again, by the slot.
+      const expired =
+        e instanceof ContractCallError &&
+        e.code === "handle_expired" &&
+        e.body["reason"] === "expired";
+      if (!expired || again === undefined) throw e;
+      io.say([[words(TEXTS.deleteExpired)]]);
+      shown = await again();
+    }
+  }
+  throw new NotDone(TEXTS.deleteKeptChanging);
 }
 
 /**
@@ -201,8 +292,11 @@ export async function deletionStatus(
 }
 
 /** The question, when stdin is a terminal to ask on; not done (8) otherwise. */
-function askable(io: DeleteIO): (prompt: string) => Promise<string | undefined> {
-  if (io.stdinIsTTY !== true || io.ask === undefined) throw new NotDone(TEXTS.deleteNoTerminal);
+function askable(
+  io: DeleteIO,
+  none: Parameters<typeof words>[0] = TEXTS.deleteNoTerminal,
+): (prompt: string) => Promise<string | undefined> {
+  if (io.stdinIsTTY !== true || io.ask === undefined) throw new NotDone(none);
   return io.ask;
 }
 
@@ -231,6 +325,7 @@ async function confirmed(
   client: () => Promise<Client>,
   io: DeleteIO,
   again: (() => Promise<DeletionPreviewResult>) | undefined,
+  now = false,
 ): Promise<Done> {
   let shown = first;
   for (let round = 0; round < 3; round++) {
@@ -245,7 +340,10 @@ async function confirmed(
     // purpose; a different case (`Delete`) is not.
     if ((await ask(prompt))?.trim() !== "delete") throw new NotDone(TEXTS.declined);
     try {
-      const r = await (await client()).delete({ confirm: shown.confirm });
+      const r = await (await client()).delete({
+        confirm: shown.confirm,
+        ...(now ? { immediate: true as const } : {}),
+      });
       return { json: r, lines: deleteReceipt(r) };
     } catch (e) {
       const now = outdated(e);

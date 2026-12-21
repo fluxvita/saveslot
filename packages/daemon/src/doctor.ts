@@ -9,8 +9,9 @@
 // clock behind the log's end, tables over the comfortable line or the tested one (the catalog's
 // `scale`), and files in the data directory that belong to no relation (from the run directory). What the service is not there for is skipped and said so, not passed.
 //
-// Not in this version: overdue physical deletions (07-scope-v1 §7; the check is not shown at all,
-// rather than always passing).
+// Overdue physical deletions are reminders, as the service's `/health` gives them: only while
+// whole-slot deletion is open (07-scope-v1 §7; until then the check is not shown at all, rather than
+// always passing).
 
 import { execFile } from "node:child_process";
 import { access, constants, readdir, readFile, stat } from "node:fs/promises";
@@ -43,7 +44,7 @@ import {
   socketFile,
   strayFilesFile,
 } from "./service.ts";
-import { residueLine, TEXTS } from "./texts.ts";
+import { overdueLine, residueLine, TEXTS } from "./texts.ts";
 
 export type Verdict = "pass" | "fail" | "remind" | "skipped";
 
@@ -69,6 +70,18 @@ export interface Finding {
 export function residueFinding(r: HealthBody["residue"] | undefined): Finding | undefined {
   if (r === undefined) return undefined;
   return { verdict: "remind", item: "residue", says: residueLine(r) };
+}
+
+/**
+ * The deletions overdue for physical erasure, as the service's `/health` gives them (02-architecture
+ * §7 «Physical erasure on time»): a reminder each, not a failure (the next run tries again); nothing
+ * when there are none.
+ */
+export function overdueFindings(
+  ds: HealthBody["overdue_deletions"] | undefined,
+  now: string,
+): Finding[] {
+  return (ds ?? []).map((d) => ({ verdict: "remind", item: "overdue", says: overdueLine(d, now) }));
 }
 
 /**
@@ -501,6 +514,13 @@ export async function findings(
     // A residue clean-up not done (02-architecture §7 «Physical erasure on time»): a reminder, not a failure.
     const residue = residueFinding(h.residue);
     if (residue !== undefined) add(residue);
+    // Deletions overdue for physical erasure (02-architecture §7): reminders, not failures. Given by
+    // the service only while whole-slot deletion is open (#168).
+    for (const f of overdueFindings(
+      h.overdue_deletions,
+      h.eval_clock?.now ?? new Date().toISOString(),
+    ))
+      add(f);
     // Entries deletions carried out before 0.5.0 left behind: a reminder, not a failure.
     const left = leftInEntriesFinding(h.left_in_entries);
     if (left !== undefined) add(left);

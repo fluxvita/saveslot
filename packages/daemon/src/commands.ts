@@ -643,6 +643,14 @@ async function statusOf(
       socket,
       pending,
       ...(h.residue !== undefined ? { residue: h.residue } : {}),
+      ...(h.overdue_deletions !== undefined
+        ? {
+            overdue: {
+              deletions: h.overdue_deletions,
+              now: h.eval_clock?.now ?? new Date().toISOString(),
+            },
+          }
+        : {}),
     }),
   );
   return h.state === "ready" ? 0 : 7;

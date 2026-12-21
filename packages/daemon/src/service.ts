@@ -90,6 +90,7 @@ import {
   localCallers,
   localEntriesLeftBehind,
   localLogEnd,
+  localOverdueDeletions,
   openLocalTenant,
   probeLocalTenant,
   pruneCredentials,
@@ -195,6 +196,12 @@ export interface RunServiceOptions {
       run: (body: AsyncIterable<Uint8Array>, at: string) => Promise<unknown>,
     ) => void;
   };
+  /**
+   * The deletions overdue for physical erasure in `/health` (`saveslot status`, `saveslot doctor`):
+   * not in this version (07-scope-v1 §7), opened with whole-slot deletion (#168, step 7). No surface
+   * sets it yet.
+   */
+  readonly wholeSlotDeletion?: true;
 }
 
 export interface Exited {
@@ -467,6 +474,27 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
   // behind it for that long, as behind any read, and the request that started none of this waits
   // on nothing.
   let leftInEntries: HealthBody["left_in_entries"];
+  /** The deletions overdue after the last due-time run (`/health`), with whole-slot deletion open. */
+  let overdue: HealthBody["overdue_deletions"];
+  /**
+   * The deletions overdue at `at` (the due-time run's own time), read in this process for `/health`:
+   * not through a session, not recorded as a read. Only while the tenant is open and ready and no
+   * import holds it; not read, nothing is said (a stale list is not kept).
+   */
+  const refreshOverdue = (t: LocalTenant, at: string) => {
+    if (o.wholeSlotDeletion !== true) return;
+    if (state !== "ready" || gate.importing || tenant !== t) return;
+    void gate
+      .use(() => localOverdueDeletions(t, at))
+      .then(
+        (xs) => {
+          if (tenant === t) overdue = xs;
+        },
+        () => {
+          if (tenant === t) overdue = undefined;
+        },
+      );
+  };
   let leftRun = 0;
   const workOutLeftInEntries = () => {
     const t = tenant;
@@ -659,6 +687,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
       if (tenant !== undefined) {
         const t = tenant;
         tenant = undefined;
+        overdue = undefined;
         try {
           const r = await closeLocalTenant(t, now(), requestsOf(t));
           if (r.readsError !== undefined) say("reads_not_flushed", { code: codeOf(r.readsError) });
@@ -905,6 +934,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
       ...((r) => (r !== undefined ? { residue: residueHealth(r) } : {}))(
         tenant === undefined ? undefined : residue.notDone(tenant.tenant),
       ),
+      ...(overdue !== undefined && overdue.length > 0 ? { overdue_deletions: overdue } : {}),
       ...(evalStart !== undefined
         ? {
             eval_clock: {
@@ -973,6 +1003,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
           close: async () => {
             closed = true;
             tenant = undefined;
+            overdue = undefined;
             const r = await closeLocalTenant(t, now());
             if (r.readsError !== undefined)
               say("reads_not_flushed", { code: codeOf(r.readsError) });
@@ -1016,7 +1047,10 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         return;
       }
       tenant = opened(r.tenant);
+      overdue = undefined;
       void residue.opened(r.tenant.tenant, r);
+      // Reopened while ready (after an import): what is left overdue in it.
+      if (state === "ready") refreshOverdue(tenant, now());
       if (credentials !== undefined) {
         const dropped = await pruneCredentials(r.tenant, credentials);
         if (dropped > 0) say("credentials_pruned", { count: dropped });
@@ -1117,6 +1151,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
         return;
       }
       tenant = opened(r.tenant);
+      overdue = undefined;
       void residue.opened(r.tenant.tenant, r);
     } catch (e) {
       if (stopping !== undefined) return;
@@ -1179,6 +1214,8 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
       { mode: 0o600 },
     ).catch(() => say("last_start_not_written", {}));
     state = "ready";
+    // The opening caught up with the deletions due (its own run): what is left overdue, at once.
+    if (tenant !== undefined) refreshOverdue(tenant, now());
     served = true;
     say("ready");
     workOutLeftInEntries();
@@ -1232,18 +1269,21 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
       // at the next run. A use of the tenant, as the probe is.
       if (t === undefined || state !== "ready" || executing || gate.importing) return;
       executing = true;
+      const at = now();
       gate
-        .use(() => runLocalDueDeletions(t, now()))
+        .use(() => runLocalDueDeletions(t, at))
         .then(
           (r) => {
             executing = false;
             for (const f of r.failed) say("deletion_overdue", { deletion: f.id, reason: f.reason });
             void residue.afterDue(t.tenant, r);
             if (r.executed.length > 0) workOutLeftInEntries();
+            refreshOverdue(t, at);
           },
           (e: unknown) => {
             executing = false;
             if (state === "ready") say("deletion_overdue", { deletion: "", reason: codeOf(e) });
+            refreshOverdue(t, at);
           },
         );
     }, o.dueDeletionsMs ?? 60_000);
