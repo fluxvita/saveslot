@@ -386,6 +386,8 @@ export const TOOLS: readonly Tool[] = [
     withheld: {
       include_profiles:
         "the list's row counts are for a client's home page in one call; this version's MCP tools take no new parameter (05 §2)",
+      counts:
+        "each slot's row and pending counts are for the viewer's slot list; this version's MCP tools take no new parameter (05 §2)",
     },
     toContract: withFixed({ level: "list" }),
     annotations: read,
@@ -484,7 +486,12 @@ export const TOOLS: readonly Tool[] = [
       task: { schema: str, text: p("record_read", "task") },
     },
     fills: ["valid_during"],
-    withheld: { detail: DETAIL_LATER },
+    withheld: {
+      detail: DETAIL_LATER,
+      row: "one row by its ID is for the viewer's record page; this version's MCP tools take no new parameter (05 §2)",
+      entity:
+        "one entity by its ID is for the viewer's record page; this version's MCP tools take no new parameter (05 §2)",
+    },
     read: tableNamed,
     toContract: (args) => {
       const { valid_from, valid_to, ...rest } = args;
@@ -689,7 +696,10 @@ export const TOOLS: readonly Tool[] = [
       cursor: { schema: str, text: p("pending_list", "cursor") },
       task: { schema: str, text: p("pending_list", "task") },
     },
-    withheld: {},
+    withheld: {
+      summary:
+        "each item's one-line summary without values is for the viewer's pending list; this version's MCP tools take no new parameter (05 §2)",
+    },
     annotations: read,
     examples: [{}, { slot: "ledger", status: "all", limit: 5 }],
   },
