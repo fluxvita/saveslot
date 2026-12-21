@@ -1,5 +1,104 @@
 # @fluxvita/saveslot
 
+## 0.5.2
+
+### Patch Changes
+
+- 973f8d3: A request whose target is in absolute form (`GET https://host/… HTTP/1.1`) is now routed by the host in its target, which takes precedence over `Host`, as RFC 9112 requires. Before, it was routed by `Host`, so the target and `Host` could name two different origins. The host in the target is compared as written, as `Host` is. A target with a scheme other than `http` or `https`, with user information, with an empty host, or that is not a valid URL is refused with 400, as is a target of no form the service takes; a path that begins `//` is a path, not found, never read as a host. This holds in server mode and on the local viewer's listener.
+  
+  On HTTPS, the sign-in cookie of local accounts is now `__Host-saveslot_login`, as the spec already said, so a sibling host under the same domain cannot plant or shadow it. A browser signed in before the upgrade signs in once more: the old name is no longer read, and the next login or logout clears it; a logout from such a browser still ends its login. Logins from the command line are not affected.
+- 3ddc7a4: The Artifact operations now check their parameters as every other operation does, whatever surface sends them (MCP, HTTP, the command line):
+  
+  - A parameter an operation requires and was not given (`slot`, `spec`, `artifact`, `base_rev`, `to_rev`) is refused as `invalid_argument` (`missing`), not as `malformed` or `not_found`. An update with neither `spec` nor `patch` is `missing` (`spec`); with both, it is still `mutually_exclusive`.
+  - `slot` is matched by its name without ASCII case, as in every other operation, and an empty `slot` is `malformed` rather than `not_found`.
+  - `idempotency_key` takes up to 256 characters, counted by code points, and refuses control characters and text that is not well-formed, as the kernel does. Before, it took up to 128 UTF-16 units and refused neither: a key with a control character (a line break, for one) that was accepted before is now refused as `invalid_argument` (`malformed`).
+  - The request content is hashed in its canonical form (JCS), so the same request with the members of a patch written in another order is the same request. This changes the hash of nearly every request. A request recorded before the upgrade and sent again within its window (24 hours with an `idempotency_key`, the request-key window without one) is still found and replayed: neither refused as `idempotency_key_reuse` nor carried out a second time.
+  - An unknown `block_type` gives the kinds of block there are (`allowed_values`), and the MCP text points to `artifact_blocks` without `block_type`. MCP and the command line write those kinds as saveslot's own codes, outside the boundary.
+- 87e77d3: Over MCP, `artifact_list` and the revisions of `artifact_get` are pages kept to the result budget, as 05 §2 says (`limit` is not exposed; the next page follows by `cursor`). Before, a long list was refused as `too_large` with no way to narrow it but `slot`, and the revisions were never trimmed. The budget is measured as the text is written for the caller, so the local service's `saveslot open /artifacts/…` lines are counted. When an evaluation's rows are cut, the query largest in bytes is cut first, not the one with the most rows, and the hint no longer points to paging with `record_sql`, which MCP does not page: it says to add conditions to the query, or to read the evaluation's whole result through the CLI or HTTP.
+- b56017a: An Artifact operation now takes the `task` it is given, whatever surface sends it (MCP, HTTP with `X-Task-Id`, the command line). Before, the service dropped it: the reads an Artifact made were recorded with no task, so a later write under that task that relied on them for the version last read was refused with `task_mismatch`; two creates of the same Spec under different tasks counted as one request; and a malformed `task` was not refused. It is now checked as every operation's is (`invalid_argument`, `malformed`).
+- bb5c600: The Artifact texts, over MCP and on the command line, say what they mean:
+  
+  - A replayed save whose Artifact has moved on since gives the revision the request saved and, apart, the current revision with its token. Before, it put the saved revision next to the current revision's token.
+  - A save gives its revision and token once, not on two lines. A deletion no longer prints the link of what it deleted, and one revision is written "its one revision".
+  - `artifact_list` ends its page as every list does, with how many it shows and the next cursor.
+  - `artifact_get` says which token a change carries (the current revision's), that a health check is of the current revision, whether each earlier revision has the current one's queries, the schema version an evaluation used, and when each insight was written and whether its data has changed since. A query that ran out of time shows `timeout` as saveslot's own code.
+  - A block bound to a column its query does not give lists the columns the query gives.
+  - On MCP, leftover boundary tags in an Artifact no longer mention a note, which MCP does not take; `artifact_update` reports `mutually_exclusive`, a malformed `base_rev` or `artifact_outdated` before checking for strings shown in part.
+  
+  Following the decisions on the Artifact tools' texts:
+  
+  - `artifact_list` over MCP says when each Artifact was last changed, and by whom.
+  - `artifact_get` (MCP) and `saveslot artifact get` (CLI) say which revision's Spec they show: the one asked for, else the current one.
+  - Over MCP, `artifact_get` with `params` but without `evaluate` now says that the parameters were not applied. In this version they are still accepted. The CLI already refuses `--param` without `--eval`.
+  - The Returns lines of `artifact_list`, `artifact_create` and `artifact_update` now name everything the result carries: when and by whom last changed for the list, the link and the warnings for both writes.
+- 087c7b1: Over HTTP, the nine Artifact operations (`artifact.catalog`, `list`, `get`, `evaluate`, `health`, `create`, `update`, `restore`, `delete`) now refuse a parameter they do not take with `invalid_argument` (`malformed`), naming it in `param`, as every other operation and the same operations over MCP already do. Before, they ignored it, so a misspelled optional parameter (a `slot` filter or a `limit`, say) gave a result that did not do what was asked. A caller that sent an extra key to one of them now gets that error instead of a result; drop the key. 04-contract states the rule for every operation.
+- 73faf72: Over MCP, `channel_tables` and `channel_list` now fit the result budget. Before, a channel with many tables could give a result of any size, because neither tool takes a parameter that asks for less.
+  
+  - `channel_tables` first leaves out the fields' descriptions, aliases and values, then the fields themselves. Each table keeps its link, time field and structure version. If the tables still do not fit, it shows the first ones, says how many there are, and points to the HTTP route that gives all of them.
+  - `channel_list` first leaves out each channel's tables (`channel_tables` gives them), then shows the first channels that fit and says how many there are.
+- 0464552: `saveslot channel tables` now lists each field's aliases, the names the provider gives the field for people, as MCP `channel_tables` does.
+- 2142835: `saveslot history changes` no longer writes the two ends of a stretch an executed deletion erased as "revoked" and "restored", nor says "no changes" over such a stretch. As over MCP, the entry where the stretch starts says the records after it were deleted and cannot be read, the entry where it ends says the deleted stretch ends there, and a result whose range meets such a stretch ends with a line saying part of the range was deleted and its changes cannot be read.
+- 3ddca61: The command line now gives the next step MCP gives for refusals it left without one: an unknown field points to `saveslot slot describe`; a schema document refused points to how one is written (`saveslot skill read slot-document`), or, when the slot's name is taken, to another name or `saveslot slot change` on that slot (its document: `saveslot slot definition`); a slot not found points to `saveslot slot list`, a skill not found to `saveslot skill read` without an id, and a skill's file not found to that skill's guide (`saveslot skill read <id>`).
+- 78c1d1e: `saveslot pending resolve <pi_…> confirm` (or `reject`) on a schema change item, asked on a terminal, now shows the item and asks, as for a change awaiting confirmation. It used to refuse with "this kind of item is not resolved by pending resolve in this version", though it is the command an agent hands the user when only the user may confirm a schema change.
+- 2d87db1: Over MCP, the `cursor` parameter of the nine tools that page now says to pass the value after `cursor=` in a page, at the same length as before. Before, it named `next_cursor`, which the text of a page never shows.
+- 03a9d4a: A privacy deletion is now confirmed when an item that leaves a field without a value reaches, after the deletion, from where the entity has no value into where it exists, as an undo's write-back can. Before, confirming it stopped with "the result is not what the row settles to": the deletion could not be confirmed, and the content it deletes stayed readable. Cancelling a deletion that brings back such a shape stopped the same way.
+- 94c7c75: `slot_create` and `slot_change` over MCP:
+  
+  - A `document` that is not a JSON object is now refused as `malformed` `document`. Before, `slot_change` passed it on as a new slot's document, and a credential scoped to some slots was refused with `insufficient_scope`.
+  - An error about a value inside the document now names its parameter as `document/<path>`, as the tools' own checks do. Before, errors from the service named only `slot` or `base_version`.
+  - A new slot named like one that already exists now says what to do: pick another name, or add the tables to that slot with `slot_change`.
+  - The slot document guide says a new slot's `base_version` can be `null` or left out. This matches what `slot_create` accepts.
+- 32f2ca2: MCP refusals give one next step. A reason that has its own next step, such as `candidate_required` ("ask the user which one") or `insert_with_external_key` ("use record_upsert"), is no longer followed by the general "check the parameter named, and send the request again". `not_found` now says where to find what was not found, by what it was: `pending_list` for an item, `source_find` for a source, `slot_definition` for a draft, `channel_list`, `artifact_list` and `artifact_get` for a channel, an Artifact and a revision; a row or an entity is still located again with `record_read`. A tool called without a parameter it requires is refused with `invalid_argument` (`missing`) for every tool: `pending_show` without `id` used to list the open items instead.
+- 1b29c0c: Over MCP, a value shown in part says "(fields can leave this column out)" only where the tool takes `fields`, which is `record_read`. Before, `history_as_of` rows, and long values in history entries, write receipts and pending items, said it too, pointing to a parameter those tools do not have.
+- 56fb91b: A deletion no longer lists a high-impact write's entries because of a write that merely ends on the same day. The stretches a write awaiting confirmation would overwrite named, at an end that is not the write's edge, every write giving a stop point there: another field's ending on the same date, or an earlier write long covered on the field. Deleting such a write cleared the entry, for good on a closed item, though nothing in it came from that write. The ends are now worked out by what lies beyond them, by the rule removal entries use. Entries written by earlier releases are still listed that way.
+- d06da17: Over MCP, a refusal of `history_as_of` about the point it was given as `read:…` or `task:…` now names the parameter `as_of`. Before, it named `as_ofread` or `as_oftask`, a parameter no tool has.
+- c20bbf0: `history_changes` over MCP no longer writes the two ends of a stretch an executed deletion erased as "revoked" and "restored". The entry where the stretch starts says the records after it were deleted and cannot be read; the entry where it ends says the deleted stretch ends there, followed by the values after it. A result whose range meets such a stretch ends with a line saying part of the range was deleted and its changes cannot be read, and no longer says "No changes." when nothing is listed.
+- 7976b94: `history_show` and `saveslot history show` now say what a deletion did to a record's history. An item a deletion's replay left no longer counting is marked "no longer in effect after a deletion", instead of its code being quoted as data. A write that also wrote fields dropped since says so, and that `history_as_of` at its operation shows them. When an executed deletion erased a stretch of the record's history, a line after the first says that the changes right after it do not show the value before.
+- 3660195: When the server's `instructions` do not fit with the slot list's room, the Live boards paragraph is now given as its short line before any entry of the routing table is cut, and the short line is left out only once the whole routing table is gone. Before, the routing table was cut to nothing first: a connection with the Artifact tools and linked tables could keep the whole boards paragraph and no routing entry. Such connections now keep more of the routing table, which helps every choice of a tool; the boards paragraph only helps requests about boards.
+- 2b60bbe: A query of a linked event table refuses a `valid_at` that is not a calendar day (such as `2026-02-31`) as `malformed`, as a base table does. Before, it was checked only for its shape and rolled over into the next month, so the read silently asked the provider for the wrong day.
+- 693d995: `record_undo` over MCP is no longer told to pass a parameter it does not take. A `read_first` on it says to read the slot once with `slot_describe` or `record_read` (under the same task, when the read was under another), not to pass `sv`. A replayed `record_undo` no longer speaks of a new record: it says that to undo it once more (say, the undo was itself undone), it is submitted again with a new `idempotency_key`.
+- d0796e9: A row's marks say all they carry, over MCP and on the command line: which fields a change awaiting confirmation covers, the stretches of a row a conflict or a change covers, and why a row is flagged. A read that leaves out rows a deletion erased says so under the rows. The line naming the columns says what each row starts with: its ID and ver, only its ID on a linked table, or its group key on a derived table. Over MCP, `record_read`'s `fields` takes at least one name, and `where` says what `is_null`'s value means.
+- 4a2eecf: - `record_sql` and the lookup refuse a `task` with a control character (a line break, for one) as `malformed`, as every other read does. They had rules of their own that left that check out; every read now checks a `task` by the same rule.
+  - Over MCP, `FOR SYSTEM_TIME` in `record_sql` is answered with how to read a business time (`FOR VALID_TIME AS OF …`) and that `history_as_of` reads what was recorded before. It used to point to `at`, which is the evaluation's moment, not a business time.
+  - A single string shown in part is written "1 string below shows its first 2000 characters", not "1 strings below show".
+  - A `record_sql` result cut at the result budget keeps as many rows as fit. It used to keep room for a next-page handle that `record_sql` never gives over MCP, so it showed fewer rows than it could.
+- 77316ca: Over MCP, a refusal now holds to the result budget (36,000 bytes) like every other result. A refusal over it leaves out the example it gives first, then its later lines, says that the rest is left out, and keeps its first line and its next step. Before, only `preview_outdated` was measured, and a refusal with a long list (the nearest tables, the candidates) could exceed what a host shows the model whole.
+- b309ebc: A schema change's receipt says what the result carries, over MCP and on the command line:
+  
+  - A draft that superseded one still awaiting confirmation says so: "Superseded the unconfirmed draft d_…; its item is closed".
+  - A change taken as on a table never written to says that a write to that table before confirming outdates the draft.
+  - Over MCP, a change awaiting confirmation says where to read the document it would make (`slot_definition` with `draft`), as 05 §6 says.
+  - `saveslot slot change` now says, as MCP does, whether each change loses data and whether writes in the earlier version are still taken, which derived tables change, the item's version and the boards the change affects.
+  - Over MCP, a receipt shortened to fit the result budget keeps the version it was written on in its first line.
+- 85267e7: The slot list and a slot's tables say what the result carries, over MCP and on the command line:
+  
+  - A slot being migrated says which schema version it goes to, and a failed migration names the item that says why. Before, MCP said nothing, and the CLI said only "migrating".
+  - Several tables of one slot no longer repeat the slot's line before each.
+  - On the command line, `saveslot slot list` marks linked tables as it marks derived ones. `saveslot slot describe` gives what MCP's `slot_describe` does: a linked table's kind and its provider's facts, a table's entity key, source key, duplicate keys and field groups, and a field's rounding, range, values and the table it refers to.
+- 67f1fb4: Over MCP, `slot_definition` gives the schema document alone as JSON, as 05 §6 says and as `saveslot slot definition` does. Then comes the slot's policy, read-only, as a paragraph of its own, and the result's warnings and notices, each a sentence. Before, the whole result went into one JSON block (level, slot, version, draft, document, policy, warnings, notices), so what was handed back to `slot_change` had to be cut out of it. A draft's document names the draft and the version it would make. `saveslot slot definition` gives its warnings and notices too: on stderr, so that standard output stays the document alone.
+- a0ab89f: How a slot's schema document is written is now a built-in guide, `slot-document`, read on demand with `skill_read` (and `saveslot skill read slot-document`), instead of being given in `slot_create`'s `document` parameter to every agent before any work. `slot_create` says to read it first, `slot_change` points to it, and a schema document refused names it. The guide is released with the service itself: listed first among the skills, and no deployment hides it. With the default scopes the tool list is 300 tokens shorter.
+- 5ea121e: `saveslot source find` now ends a page that has another after it with `next page: the same command with --cursor <handle>`, as the other list commands do. It used to say only "(more on the next page)", so the next page could not be fetched without `--json`.
+- d748425: Over MCP, a call with a parameter the tool does not take on purpose now says why, in the tool's own words: for example, `record_sql` with `cursor` says there is no next page over MCP, and to narrow or aggregate instead. Before, it said only that the parameter was not taken.
+- Updated dependencies [973f8d3]
+- Updated dependencies [3ddc7a4]
+- Updated dependencies [bb5c600]
+- Updated dependencies [0464552]
+- Updated dependencies [2142835]
+- Updated dependencies [3ddca61]
+- Updated dependencies [78c1d1e]
+- Updated dependencies [b02761c]
+- Updated dependencies [bbe6076]
+- Updated dependencies [7976b94]
+- Updated dependencies [91a2f04]
+- Updated dependencies [d0796e9]
+- Updated dependencies [b309ebc]
+- Updated dependencies [85267e7]
+- Updated dependencies [67f1fb4]
+- Updated dependencies [5ea121e]
+- Updated dependencies [980bd78]
+  - @fluxvita/saveslot-daemon@0.5.2
+  - @fluxvita/saveslot-cli@0.5.2
+
 ## 0.5.1
 
 ### Patch Changes

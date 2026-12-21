@@ -1,5 +1,48 @@
 # @fluxvita/saveslot-daemon
 
+## 0.5.2
+
+### Patch Changes
+
+- 973f8d3: A request whose target is in absolute form (`GET https://host/… HTTP/1.1`) is now routed by the host in its target, which takes precedence over `Host`, as RFC 9112 requires. Before, it was routed by `Host`, so the target and `Host` could name two different origins. The host in the target is compared as written, as `Host` is. A target with a scheme other than `http` or `https`, with user information, with an empty host, or that is not a valid URL is refused with 400, as is a target of no form the service takes; a path that begins `//` is a path, not found, never read as a host. This holds in server mode and on the local viewer's listener.
+  
+  On HTTPS, the sign-in cookie of local accounts is now `__Host-saveslot_login`, as the spec already said, so a sibling host under the same domain cannot plant or shadow it. A browser signed in before the upgrade signs in once more: the old name is no longer read, and the next login or logout clears it; a logout from such a browser still ends its login. Logins from the command line are not affected.
+- Updated dependencies [973f8d3]
+- Updated dependencies [3ddc7a4]
+- Updated dependencies [87e77d3]
+- Updated dependencies [b56017a]
+- Updated dependencies [bb5c600]
+- Updated dependencies [087c7b1]
+- Updated dependencies [aad48e0]
+- Updated dependencies [73faf72]
+- Updated dependencies [2d87db1]
+- Updated dependencies [b02761c]
+- Updated dependencies [94c7c75]
+- Updated dependencies [bbe6076]
+- Updated dependencies [32f2ca2]
+- Updated dependencies [1b29c0c]
+- Updated dependencies [d06da17]
+- Updated dependencies [c20bbf0]
+- Updated dependencies [7976b94]
+- Updated dependencies [3660195]
+- Updated dependencies [dc69df4]
+- Updated dependencies [91a2f04]
+- Updated dependencies [29d3181]
+- Updated dependencies [693d995]
+- Updated dependencies [d0796e9]
+- Updated dependencies [4a2eecf]
+- Updated dependencies [77316ca]
+- Updated dependencies [b309ebc]
+- Updated dependencies [85267e7]
+- Updated dependencies [67f1fb4]
+- Updated dependencies [a0ab89f]
+- Updated dependencies [d748425]
+- Updated dependencies [980bd78]
+  - @fluxvita/saveslot-server@0.5.2
+  - @fluxvita/saveslot-service@0.5.2
+  - @fluxvita/saveslot-store-pglite@0.5.2
+  - @fluxvita/saveslot-store-postgres@0.5.2
+
 ## 0.5.1
 
 ### Patch Changes
