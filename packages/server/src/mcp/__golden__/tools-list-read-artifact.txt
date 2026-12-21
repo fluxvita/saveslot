@@ -2,7 +2,7 @@
   {
     "name": "slot_list",
     "title": "See what this user keeps records of",
-    "description": "Lists this user's slots and their tables.\nUse for: seeing which slots and tables there are, or where something goes; not again in this conversation unless a schema update notice came. Not for: fields and units → slot_describe; data → record_read, record_sql.\nEffect: Read-only.\nReturns: each slot's description (what it records and not), time zone, tables and common values.",
+    "description": "Lists this user's slots and their tables.\nUse for: seeing which slots and tables there are, or where something goes; not again in this conversation unless a schema update notice came. Not for: fields and units → slot_describe; data → record_read, record_sql.\nEffect: Read-only.\nReturns: each slot's description (what it records and not), time zone, tables and common values.\nAliases are what the user calls tables and fields, to match their words; requests use the names.",
     "inputSchema": {
       "type": "object",
       "properties": {

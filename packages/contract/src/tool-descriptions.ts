@@ -160,10 +160,7 @@ export const TOOL_DESCRIPTIONS = {
     ],
     facts: [
       [
-        {
-          text: "Aliases are what the user calls tables and fields, to match their words; requests use the names.",
-          later: "P2",
-        },
+        "Aliases are what the user calls tables and fields, to match their words; requests use the names.",
       ],
     ],
   },
