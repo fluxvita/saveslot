@@ -371,7 +371,7 @@ function linkedOf(x: unknown, of: "query" | "sql" | "lookup", given = false): Li
     x["whole"] === true
       ? t`all of it, with no time range (fetched whole for a derived table computed from it)`
       : isObj(x["range"])
-        ? t`${time(String(range["from"] ?? ""))} to ${range["to"] !== undefined ? time(String(range["to"])) : t`now`}`
+        ? t`${time(String(range["from"] ?? ""))} to ${range["to"] !== undefined ? time(String(range["to"])) : t`now and on`}`
         : t`no time range (a table with no time)`;
   const hours = int(x["default_window_hours"]);
   const last =
@@ -392,7 +392,10 @@ function linkedOf(x: unknown, of: "query" | "sql" | "lookup", given = false): Li
       : of === "sql"
         ? t` (the references with no time condition keep ${last}; ${another} for another range)`
         : t` (no time condition given: ${last}; ${another} for another range)`;
-  const out: Line[] = [t`${which}fetched from its provider just now, for ${asked}${window}`];
+  // As MCP: a linked row has no ver, and the provider may give it otherwise next time.
+  const out: Line[] = [
+    t`${which}fetched from its provider just now, for ${asked}${window}; rows of a linked table have no ver and may differ next time`,
+  ];
   for (const f of arr(x["filtered"])) {
     const g = obj(f);
     const span =
