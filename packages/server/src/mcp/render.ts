@@ -1807,6 +1807,10 @@ function timelinePremiseLines(premises: readonly unknown[]): Line[] {
   });
 }
 
+/** A `"*"` with `before` only: what a deletion did to a row (05 §6 `history_changes`). */
+const removedByDeletion = (): Part[] =>
+  t`removed by a deletion from here on; if that deletion is still pending it can be cancelled (see pending_list)`;
+
 /**
  * `history_show` with `mode: "changes"` (05 §6): the range, then each change on a line of its own,
  * newest first: operation, moment, intent, who, which row, and the fields that changed with their
@@ -1840,11 +1844,15 @@ function changesOf(r: R, now: Date): Line[] {
           // An end left out (from content a deletion removed) is "(deleted)", not open.
           const period = isObj(c["valid"]) ? t` (${rowPeriodOf(obj(c["valid"]))})` : [];
           if (f === "*") {
-            // One side only: an end of a stretch an executed deletion erased, not a revoke
-            // (04-contract-types `ChangesResult`: at its start `before` only, at its end `after`).
-            if (!Object.hasOwn(c, "after"))
-              return t`the records after this were deleted and cannot be read`;
-            if (!Object.hasOwn(c, "before")) return t`the deleted stretch ends here`;
+            // A single `"*"` with one side only (04-contract-types `ChangesResult`), not a revoke:
+            // `before` only, a deletion takes the row away from here on (the start of an erased
+            // stretch, or a pending deletion's confirmation); `after` only, the end of an erased
+            // stretch. On a state table, a stretch a deletion's entry leaves with `before` only.
+            if (!Array.isArray(v) || x["intent"] === "deletion") {
+              if (!Object.hasOwn(c, "after")) return t`${removedByDeletion()}${period}`;
+              if (!Array.isArray(v) && !Object.hasOwn(c, "before"))
+                return t`the deleted stretch ends here`;
+            }
             return t`${c["before"] === true ? t`revoked` : t`restored`}${period}`;
           }
           const change =
