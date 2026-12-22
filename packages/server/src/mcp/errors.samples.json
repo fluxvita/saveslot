@@ -284,5 +284,16 @@
       "limit_bytes": 36000,
       "actual_bytes": 36410
     }
+  },
+  "error-event-table-valid-at": {
+    "error": {
+      "code": "invalid_argument",
+      "message": "valid_at: event_table_valid_at",
+      "reason": "event_table_valid_at",
+      "param": "valid_at",
+      "example": {
+        "valid_during": ["2026-06-06", "2026-06-07"]
+      }
+    }
   }
 }
