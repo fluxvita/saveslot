@@ -159,6 +159,27 @@ describe("slot list (06 §4.3)", () => {
     for (const n of [1, 2]) expect(String(TEXTS.hintsOmitted(n))).not.toMatch(/alone/);
   });
 
+  it("a common value holding a comma or a quote reads as one item", () => {
+    const [first, ...rest] = LIST.slots;
+    const lines = render(
+      catalogList({
+        ...LIST,
+        slots: [
+          {
+            ...first,
+            hints: { common: ["Hema, Shanghai", "rent", 'say "hi"'], rows_about: "10+" },
+          },
+          ...rest,
+        ],
+      } as never),
+      terminal,
+    ).split("\n");
+    // Quoted as JSON; the boundary then writes each backslash as two.
+    expect(lines[1]).toBe(
+      `  ${TEXTS.hintsCommon} 「"Hema, Shanghai", rent, "say \\\\"hi\\\\""」 · ${TEXTS.hintsRows("10+")}`,
+    );
+  });
+
   it("a page: how many of how many, and the command for the next", () => {
     const cursor = `cur_abc.${"A".repeat(43)}`;
     const text = render(catalogList({ ...LIST, total: 9, next_cursor: cursor }), plain);

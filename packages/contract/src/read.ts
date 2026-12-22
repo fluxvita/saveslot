@@ -227,6 +227,15 @@ export interface CatalogList extends CommonResult, PageResult {
   };
 }
 
+/**
+ * The `common` values of a slot's hints as one line of text (05-surfaces §6 `slot_list`; 06-cli
+ * §4.3): joined with ", ", a value holding a comma or a double quote written as a JSON string, so
+ * one value always reads as one item.
+ */
+export function commonValuesText(common: readonly string[]): string {
+  return common.map((v) => (/[,"]/.test(v) ? JSON.stringify(v) : v)).join(", ");
+}
+
 /** 04-contract-types §4.2 one field of `CatalogTables.tables[].fields`. */
 export interface CatalogField {
   name: FieldName;

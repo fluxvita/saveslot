@@ -915,6 +915,29 @@ describe("what 05 §6 asks for", () => {
     );
   });
 
+  it("catalog list: a common value holding a comma or a quote reads as one item", () => {
+    const x = renderResult("slot_list", {
+      level: "list",
+      total: 1,
+      slots: [
+        {
+          slot: "ledger",
+          slot_id: "sl_MPG1CD4R15VDJKYT",
+          sv: 1,
+          timezone: "UTC",
+          hints: { common: ["Hema, Shanghai", "rent", 'Joe\'s "Diner"'], rows_about: "10+" },
+          tables: [{ table: "expenses", kind: "base", description: "one row per expense" }],
+        },
+      ],
+    } as never).split("\n");
+    const line = x[x.findIndex((l) => l.startsWith("ledger · ")) + 1] ?? "";
+    expect(line).toMatch(new RegExp(`^  common: ${B}.*${E} · about 10\\+ rows$`));
+    // Quoted as JSON; the boundary then writes each backslash as two (§5).
+    expect(line.replace(new RegExp(`${B}|${E}`, "g"), "")).toBe(
+      '  common: "Hema, Shanghai", rent, "Joe\'s \\\\"Diner\\\\"" · about 10+ rows',
+    );
+  });
+
   it("catalog table: a table with a source key says so on a line of its own (05 §6)", () => {
     const x = text("catalog_table").split("\n");
     expect(x).toContain("  source key: origin + external_id");

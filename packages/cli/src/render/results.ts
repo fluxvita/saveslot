@@ -5,6 +5,7 @@ import {
   type CatalogList,
   type CatalogTables,
   type CommonResult,
+  commonValuesText,
   FIELD_TYPES,
   GRANULARITIES,
   NOTICE_CODES,
@@ -126,7 +127,7 @@ function hintsOf(h: CatalogList["slots"][number]["hints"]): Line {
   if (h === undefined) return [];
   const parts: Line[] = [];
   if (h.common !== undefined && h.common.length > 0)
-    parts.push(t`${words(TEXTS.hintsCommon)} ${untrusted(h.common.join(", "))}`);
+    parts.push(t`${words(TEXTS.hintsCommon)} ${untrusted(commonValuesText(h.common))}`);
   if (h.latest !== undefined) parts.push(t`${words(TEXTS.hintsLatest)} ${bizTime(h.latest)}`);
   if (ROWS_ABOUT.has(h.rows_about)) parts.push([words(TEXTS.hintsRows(h.rows_about))]);
   return join(parts, t` · `);
