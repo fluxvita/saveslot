@@ -26,9 +26,20 @@ import type {
   ArtifactWriteResult,
   DateRangePreset,
   DateStr,
+  Decision,
+  DeleteConfirm,
+  DeleteResult,
+  DeletionDetail,
+  DeletionPreviewResult,
+  ItemId,
+  PendingDetailResult,
+  PendingListItem,
   PendingListResult,
   QueryResult,
+  ResolveResult,
   Row,
+  SourceId,
+  SourcesGetResult,
   WhereOp,
 } from "@fluxvita/saveslot-contract";
 import uiPackage from "../../../ui/package.json" with { type: "json" };
@@ -41,8 +52,11 @@ import type {
 import type { WebErrorBody, WebSession } from "../session.ts";
 import { challengeOf } from "../signin.ts";
 import {
+  buildMockPrivacyDeletionPreview,
   MOCK_ACTIVITY_ENTRIES,
   MOCK_ACTIVITY_HEAD_SEQ,
+  MOCK_PENDING_4_ID,
+  MOCK_PENDING_DETAILS,
   MOCK_PENDING_ITEMS,
   MOCK_SLOTS,
   MOCK_SOURCES,
@@ -67,6 +81,18 @@ interface MutableMockArtifact {
 
 export interface MockStore {
   artifacts: MutableMockArtifact[];
+  pendingItems: PendingListItem[];
+  pendingDetails: Map<string, PendingDetailResult>;
+  sources: Map<string, SourcesGetResult>;
+  deletionPreviews: Map<
+    string,
+    {
+      readonly sources: SourceId[];
+      readonly preview: DeletionPreviewResult;
+      executedDeletionId?: ItemId | undefined;
+    }
+  >;
+  nextDeletionNum: number;
   signedOut: boolean;
   activity: MockActivity;
 }
@@ -244,6 +270,13 @@ export function createMockStore(): MockStore {
   return {
     signedOut: false,
     activity: newActivity(),
+    pendingItems: structuredClone([...MOCK_PENDING_ITEMS]),
+    pendingDetails: new Map(
+      Object.entries(MOCK_PENDING_DETAILS).map(([k, v]) => [k, structuredClone(v)]),
+    ),
+    sources: new Map(Object.entries(MOCK_SOURCES).map(([k, v]) => [k, structuredClone(v)])),
+    deletionPreviews: new Map(),
+    nextDeletionNum: 100,
     artifacts: ARTIFACTS.map((a) => ({
       summary: structuredClone(a.summary),
       spec: structuredClone(a.spec),
@@ -1094,6 +1127,22 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
     return { status: 200, body };
   }
 
+  const projectDetailForMode = (detail: PendingDetailResult): PendingDetailResult => {
+    if (scenario.mode === "server") return structuredClone(detail);
+    const copy = structuredClone(detail);
+    delete copy.confirm_url;
+    return copy;
+  };
+
+  const pendingListSource: readonly PendingListItem[] =
+    scenario.store !== undefined ? scenario.store.pendingItems : MOCK_PENDING_ITEMS;
+
+  const lookupPendingDetail = (id: string): PendingDetailResult | undefined =>
+    scenario.store !== undefined ? scenario.store.pendingDetails.get(id) : MOCK_PENDING_DETAILS[id];
+
+  const lookupSource = (id: string): SourcesGetResult | undefined =>
+    scenario.store !== undefined ? scenario.store.sources.get(id) : MOCK_SOURCES[id];
+
   if (path === "/web/pending" && method === "GET") {
     const slotFilter = url.searchParams.get("slot");
     const typeFilter = url.searchParams.get("type");
@@ -1104,27 +1153,396 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
       limitParam !== null && /^\d+$/.test(limitParam)
         ? Math.min(Math.max(Number(limitParam), 1), 200)
         : 20;
-    const matched = MOCK_PENDING_ITEMS.filter((item) => {
-      if (statusFilter !== "all" && item.status !== statusFilter) return false;
-      if (typeFilter !== null && item.type !== typeFilter) return false;
-      if (slotFilter !== null) {
-        const matchedSlot = MOCK_SLOTS.find(
-          (s) => s.summary.slot_id === slotFilter || s.summary.slot === slotFilter,
-        );
-        const slotName = matchedSlot?.summary.slot ?? slotFilter;
-        if (item.slot !== slotName) return false;
-      }
-      return true;
-    }).map((item) => {
-      if (includeSummary) return item;
-      const { summary: _summary, ...rest } = item;
-      return rest;
-    });
+    const cursorRaw = url.searchParams.get("cursor");
+    let offset = 0;
+    if (cursorRaw !== null && cursorRaw !== "") {
+      const m = /^cur_pending_(\d+)$/.exec(cursorRaw);
+      if (m === null) return error(400, "invalid_argument", { param: "cursor" });
+      offset = Number(m[1]);
+    }
+    const matched = pendingListSource
+      .filter((item) => {
+        if (statusFilter !== "all" && item.status !== statusFilter) return false;
+        if (typeFilter !== null && item.type !== typeFilter) return false;
+        if (slotFilter !== null) {
+          const matchedSlot = MOCK_SLOTS.find(
+            (s) => s.summary.slot_id === slotFilter || s.summary.slot === slotFilter,
+          );
+          const slotName = matchedSlot?.summary.slot ?? slotFilter;
+          if (item.slot !== slotName) return false;
+        }
+        return true;
+      })
+      .map((item) => {
+        if (includeSummary) return item;
+        const { summary: _summary, ...rest } = item;
+        return rest;
+      });
+    const pageItems = matched.slice(offset, offset + limit);
+    const nextOffset = offset + pageItems.length;
     const body: PendingListResult = {
-      items: matched.slice(0, limit),
+      items: pageItems,
       total: matched.length,
+      ...(nextOffset < matched.length ? { next_cursor: `cur_pending_${nextOffset}` } : {}),
     };
     return { status: 200, body };
+  }
+
+  const pendingResolveMatch = /^\/web\/pending\/([^/]+)\/resolution$/.exec(path);
+  if (pendingResolveMatch !== null && method === "POST") {
+    const itemId = decodeURIComponent(pendingResolveMatch[1] ?? "");
+    const body = parseJsonBody(req.body);
+    if (Object.hasOwn(body, "id")) {
+      return error(400, "invalid_argument", { reason: "malformed", param: "id" });
+    }
+    const item = lookupPendingDetail(itemId);
+    if (item === undefined) return error(404, "not_found", { reason: "item" });
+    const decision =
+      typeof body["decision"] === "string" ? (body["decision"] as Decision) : undefined;
+    if (decision === undefined) {
+      return error(400, "invalid_argument", { reason: "missing", param: "decision" });
+    }
+    if (item.status !== "open") {
+      return error(409, "item_closed", {
+        ...(item.resolution !== undefined ? { resolution: item.resolution } : {}),
+        ...(item.superseded !== undefined ? { superseded: item.superseded } : {}),
+      });
+    }
+    if (item.type === "deletion") {
+      if (decision !== "cancel") {
+        return error(400, "invalid_argument", { param: "decision" });
+      }
+      if (body["note"] !== undefined) {
+        return error(400, "invalid_argument", { param: "note" });
+      }
+      const expiresMs = Date.parse(item.expires_at);
+      if (item.overdue === true || (Number.isFinite(expiresMs) && expiresMs <= Date.now())) {
+        return error(409, "item_closed", { reason: "expired", expires_at: item.expires_at });
+      }
+      const nextVer = `${item.item_ver}_cancelled`;
+      const nowIso = new Date().toISOString();
+      if (scenario.store !== undefined) {
+        const updated: DeletionDetail = {
+          ...item,
+          status: "resolved",
+          item_ver: nextVer,
+          decisions: [],
+          states: [],
+          resolution: {
+            decision: "cancel",
+            seq: MOCK_ACTIVITY_HEAD_SEQ + 1,
+            at: nowIso,
+            actor: USER,
+          },
+        };
+        scenario.store.pendingDetails.set(itemId, updated);
+        scenario.store.pendingItems = scenario.store.pendingItems.map((entry) =>
+          entry.id === itemId ? { ...entry, status: "resolved" } : entry,
+        );
+        for (const srcId of item.sources) {
+          const src = scenario.store.sources.get(srcId);
+          if (src !== undefined && src.deletion?.state === "pending") {
+            const { deletion: _del, ...rest } = src;
+            scenario.store.sources.set(srcId, rest);
+          }
+        }
+      }
+      const result: ResolveResult = {
+        id: item.id,
+        type: "deletion",
+        decision: "cancel",
+        item_ver: nextVer,
+        status: "resolved",
+        cancelled: {
+          rows: item.rows.map((target) => ({ target })),
+          reverted: [],
+          restored: [],
+          kept_superseded: [],
+          kept_effective: [],
+          rejudged: [],
+          derived: [],
+        },
+      };
+      return { status: 200, body: result };
+    }
+
+    if (item.user_session_only?.includes(decision) === true) {
+      return error(403, "insufficient_scope", { required_scope: "user_session" });
+    }
+    if (item.blocked !== undefined) {
+      return error(400, "invalid_argument", {
+        reason: "pending_deletion_target",
+        deletions: item.blocked.deletions,
+      });
+    }
+    if (!item.decisions.includes(decision)) {
+      return error(400, "invalid_argument", { param: "decision" });
+    }
+    const itemVer = typeof body["item_ver"] === "string" ? body["item_ver"] : undefined;
+    if (itemVer === undefined || itemVer.trim() === "") {
+      return error(409, "read_first", { reason: "no_read", target: "item", ref: item.id });
+    }
+    if (itemVer !== item.item_ver) {
+      return error(409, "confirmation_mismatch", { current: projectDetailForMode(item) });
+    }
+    const candidate = typeof body["candidate"] === "number" ? body["candidate"] : undefined;
+    if (item.type === "conflict" && decision === "take_candidate") {
+      if (candidate === undefined || !item.candidates.some((c) => c.index === candidate)) {
+        return error(400, "invalid_argument", {
+          reason: "candidate_required",
+          param: "candidate",
+          candidate_choices: item.candidates.map((c) => ({
+            index: c.index,
+            seq: c.seq,
+            actor: c.actor,
+          })),
+        });
+      }
+    }
+    const note =
+      typeof body["note"] === "string" && body["note"].trim() !== ""
+        ? body["note"].trim()
+        : undefined;
+    const nextVer = `${item.item_ver}_resolved`;
+    const nowIso = new Date().toISOString();
+    if (scenario.store !== undefined) {
+      const updated: PendingDetailResult = {
+        ...item,
+        status: "resolved",
+        item_ver: nextVer,
+        decisions: [],
+        resolution: {
+          decision,
+          ...(candidate !== undefined ? { candidate } : {}),
+          seq: MOCK_ACTIVITY_HEAD_SEQ + 1,
+          at: nowIso,
+          actor: USER,
+          ...(note !== undefined ? { note } : {}),
+        },
+      };
+      scenario.store.pendingDetails.set(itemId, updated);
+      scenario.store.pendingItems = scenario.store.pendingItems.map((entry) =>
+        entry.id === itemId ? { ...entry, status: "resolved" } : entry,
+      );
+    }
+    const result: ResolveResult = {
+      id: item.id,
+      type: item.type,
+      decision,
+      item_ver: nextVer,
+      status: "resolved",
+      ...(item.type === "schema_change" && decision === "confirm"
+        ? { schema: { switched: true, sv: item.target_sv } }
+        : {}),
+      ...(item.type === "conflict" && decision === "take_previous"
+        ? { reverted_by_previous: item.reverted_by_previous }
+        : {}),
+    };
+    return { status: 200, body: result };
+  }
+
+  const pendingItemMatch = /^\/web\/pending\/([^/]+)$/.exec(path);
+  if (pendingItemMatch !== null && method === "GET") {
+    const itemId = decodeURIComponent(pendingItemMatch[1] ?? "");
+    const item = lookupPendingDetail(itemId);
+    if (item === undefined) return error(404, "not_found", { reason: "item" });
+    return { status: 200, body: projectDetailForMode(item) };
+  }
+
+  if (path === "/web/deletions/preview" && method === "POST") {
+    const body = parseJsonBody(req.body);
+    if (body["kind"] === "slot") {
+      return error(403, "insufficient_scope", { required_scope: "user_session" });
+    }
+    const limitRaw = typeof body["limit"] === "number" ? Math.floor(body["limit"]) : 50;
+    const limit = Math.min(Math.max(limitRaw, 1), 50);
+    const cursorRaw = typeof body["cursor"] === "string" ? body["cursor"] : undefined;
+    let offset = 0;
+    if (cursorRaw !== undefined) {
+      const m = /^cur_del_(\d+)$/.exec(cursorRaw);
+      if (m === null) return error(400, "invalid_argument", { param: "cursor" });
+      offset = Number(m[1]);
+    }
+    const confirmRaw = typeof body["confirm"] === "string" ? body["confirm"] : undefined;
+    if (confirmRaw !== undefined) {
+      if (confirmRaw === "dc_mock_expired") {
+        return error(410, "handle_expired", { reason: "expired" });
+      }
+      const existing = scenario.store?.deletionPreviews.get(confirmRaw);
+      const sources = existing?.sources ?? ([`s_${"2".repeat(16)}`] as SourceId[]);
+      const preview = buildMockPrivacyDeletionPreview(sources, {
+        confirm: confirmRaw as DeleteConfirm,
+        mode: scenario.mode,
+        offset,
+        limit,
+      });
+      return { status: 200, body: preview };
+    }
+    if (body["kind"] !== "privacy") {
+      return error(400, "invalid_argument", { param: "kind" });
+    }
+    const rawSources = Array.isArray(body["sources"]) ? body["sources"] : [];
+    const sources = rawSources.filter(
+      (s): s is SourceId => typeof s === "string" && s.trim() !== "",
+    );
+    if (sources.length === 0) {
+      return error(400, "invalid_argument", { reason: "missing", param: "sources" });
+    }
+    for (const srcId of sources) {
+      const src = lookupSource(srcId);
+      if (src === undefined) {
+        return error(404, "not_found", {
+          reason: "source",
+          sources: [{ id: srcId, state: "unknown" }],
+        });
+      }
+      if (src.deletion !== undefined) {
+        return error(404, "not_found", {
+          reason: "source",
+          sources: [
+            {
+              id: srcId,
+              state: src.deletion.state === "pending" ? "pending_deletion" : "removed",
+              ...(src.deletion.state === "pending" ? { deletion: src.deletion.item } : {}),
+            },
+          ],
+        });
+      }
+    }
+    const confirmHandle = `dc_mock_${sources.join("_")}` as DeleteConfirm;
+    const preview = buildMockPrivacyDeletionPreview(sources, {
+      confirm: confirmHandle,
+      mode: scenario.mode,
+      offset,
+      limit,
+    });
+    if (scenario.store !== undefined) {
+      scenario.store.deletionPreviews.set(confirmHandle, { sources, preview });
+    }
+    return { status: 200, body: preview };
+  }
+
+  if (path === "/web/deletions" && method === "POST") {
+    const body = parseJsonBody(req.body);
+    if (body["immediate"] !== undefined) {
+      return error(403, "insufficient_scope", { required_scope: "user_session" });
+    }
+    const confirm = typeof body["confirm"] === "string" ? body["confirm"] : undefined;
+    if (confirm === undefined || confirm.trim() === "") {
+      return error(400, "invalid_argument", { reason: "missing", param: "confirm" });
+    }
+    if (confirm === "dc_mock_expired") {
+      return error(410, "handle_expired", { reason: "expired" });
+    }
+    if (confirm === "dc_mock_executed") {
+      return error(410, "handle_expired", { reason: "executed", deletion: MOCK_PENDING_4_ID });
+    }
+    if (confirm === "dc_mock_outdated") {
+      const refreshed = buildMockPrivacyDeletionPreview([`s_${"1".repeat(16)}`], {
+        confirm: "dc_mock_refreshed_1" as DeleteConfirm,
+        mode: scenario.mode,
+      });
+      return error(409, "preview_outdated", { preview: refreshed });
+    }
+    const stored = scenario.store?.deletionPreviews.get(confirm);
+    if (stored?.executedDeletionId !== undefined) {
+      return error(410, "handle_expired", {
+        reason: "executed",
+        deletion: stored.executedDeletionId,
+      });
+    }
+    const sources = stored?.sources ?? ([`s_${"1".repeat(16)}`] as SourceId[]);
+    const preview =
+      stored?.preview ??
+      buildMockPrivacyDeletionPreview(sources, {
+        confirm: confirm as DeleteConfirm,
+        mode: scenario.mode,
+      });
+    const nextNum = scenario.store !== undefined ? scenario.store.nextDeletionNum++ : 900;
+    const deletionId = `pi_${String(nextNum).padStart(16, "0")}` as ItemId;
+    const itemVer = `iv_del_${nextNum}`;
+    const nowIso = new Date().toISOString();
+    const expiresAt = preview.grace_until;
+    const states: DeleteResult["states"] = [
+      { place: "store", state: "logically_deleted", since: nowIso, due: expiresAt },
+      { place: "backups", state: "retained", since: nowIso, managed: false },
+    ];
+    if (scenario.store !== undefined) {
+      if (stored !== undefined) stored.executedDeletionId = deletionId;
+      const newDetail: DeletionDetail = {
+        id: deletionId,
+        item_ver: itemVer,
+        sv: 4,
+        type: "deletion",
+        status: "open",
+        slot: preview.slot,
+        reason: "request",
+        opened_at: nowIso,
+        opened_by: USER,
+        decisions: ["cancel"],
+        kind: "privacy",
+        expires_at: expiresAt,
+        totals: preview.totals,
+        sources: [...sources],
+        rows: preview.rows.slice(0, 50).map((r) => r.target),
+        states,
+      };
+      scenario.store.pendingDetails.set(deletionId, newDetail);
+      scenario.store.pendingItems.unshift({
+        id: deletionId,
+        type: "deletion",
+        status: "open",
+        slot: preview.slot,
+        sv: 4,
+        reason: "request",
+        opened_at: nowIso,
+        opened_by: USER,
+        summary: { totals: preview.totals },
+      });
+      for (const srcId of sources) {
+        const src = scenario.store.sources.get(srcId);
+        if (src !== undefined) {
+          const { text: _t, file: _f, produced: _p, produced_total: _pt, ...meta } = src;
+          scenario.store.sources.set(srcId, {
+            ...meta,
+            deletion: { state: "pending", item: deletionId, expires_at: expiresAt },
+          });
+        }
+      }
+    }
+    const receipt: DeleteResult = {
+      deletion: {
+        id: deletionId,
+        item_ver: itemVer,
+        expires_at: expiresAt,
+        cancel_with: { op: "resolve", id: deletionId, decision: "cancel" },
+      },
+      seq: MOCK_ACTIVITY_HEAD_SEQ + 1,
+      kind: "privacy",
+      totals: preview.totals,
+      rows: preview.rows,
+      rows_total: preview.totals.rows,
+      now_effective: preview.now_effective,
+      now_effective_total: preview.now_effective_total,
+      now_awaiting: [],
+      now_awaiting_total: 0,
+      superseded: preview.superseded,
+      superseded_total: preview.superseded_total,
+      dangling_refs: preview.dangling_refs ?? [],
+      dangling_refs_total: preview.dangling_refs_total ?? 0,
+      not_deleted: preview.not_deleted,
+      orphaned_sources: preview.orphaned_sources ?? [],
+      orphaned_sources_total: preview.orphaned_sources_total ?? 0,
+      ...(preview.affected_artifacts !== undefined
+        ? { affected_artifacts: preview.affected_artifacts }
+        : {}),
+      ...(scenario.mode === "local" ? { local_deferred: true as const } : {}),
+      derived: [],
+      derived_total: preview.totals.derived,
+      states,
+      retained_metadata: ["event_headers", "row_existence", "actors_and_intents"],
+    };
+    return { status: 202, body: receipt };
   }
 
   if (path === "/web/query" && method === "POST") {
@@ -1313,7 +1731,7 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
   const sourceMatch = /^\/web\/sources\/([^/]+)$/.exec(path);
   if (sourceMatch !== null && method === "GET") {
     const sourceId = decodeURIComponent(sourceMatch[1] ?? "");
-    const source = MOCK_SOURCES[sourceId];
+    const source = lookupSource(sourceId);
     if (source === undefined) return error(404, "not_found", { reason: "source" });
     return { status: 200, body: source };
   }
