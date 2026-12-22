@@ -79,6 +79,8 @@ import {
   tableBlock,
   time,
   untrusted,
+  viewerLink,
+  viewerPath,
 } from "./text.ts";
 import { WITHHELD_WHY } from "./tools.ts";
 
@@ -3000,6 +3002,18 @@ function slotOf(r: R): Part[] {
   return slot !== undefined ? t`${as(slot, name)} ` : [];
 }
 
+/**
+ * A receipt's link to the viewer's page of what it touched (05 §6 «The link in a receipt»), outside
+ * the boundary: `View: <link>`; in local mode, from its `path`, `View: saveslot open <path>`. None
+ * when it has neither, or one not of its shape.
+ */
+function viewLine(r: R): Line[] {
+  const link = viewerLink(r["link"]);
+  if (link !== undefined) return [t`View: ${link}`];
+  const path = viewerPath(r["path"]);
+  return path !== undefined ? [t`View: saveslot open ${path}`] : [];
+}
+
 function write(r: R, now: Date, _who?: RenderFor, tool?: ToolName): Line[] {
   need(Array.isArray(r["ops"]) && STATUSES.has(String(r["status"])));
   const status = statusOf(r);
@@ -3025,6 +3039,7 @@ function write(r: R, now: Date, _who?: RenderFor, tool?: ToolName): Line[] {
     nothing
       ? t`No change; nothing was recorded · ${slotOf(r)}schema v${count(r["sv"])}`
       : t`${status} · ${slotOf(r)}schema v${count(r["sv"])}${seq}`,
+    ...viewLine(r),
   );
   if (isObj(r["external_key_summary"])) {
     const k = r["external_key_summary"];
@@ -3293,6 +3308,7 @@ function schemaChange(
       t`Awaiting confirmation · ${head} · item ${idOf(item["id"])} (version ${idOf(item["item_ver"])})`,
     );
   }
+  out.push(...viewLine(r));
   out.push(...changeLines(r["changes"], !applied, "  "), schemaImpactLine(r["impact"], ""));
   // The unconfirmed draft this one took the place of (04-contract-types §5.3 `superseded_draft`).
   if (typeof r["superseded_draft"] === "string") {
@@ -3363,6 +3379,7 @@ function schemaDraft(r: R, now: Date, who?: RenderFor): Line[] {
   if (isChange) return schemaChange(r, now, out, omitted, who);
   out.push(
     t`Created · slot ${tableOf(r["slot"])} · schema v${count(r["sv"])} · draft ${idOf(r["draft"])}`,
+    ...viewLine(r),
   );
   for (const x of arr(obj(r["document"])["tables"])) {
     const tb = obj(x);

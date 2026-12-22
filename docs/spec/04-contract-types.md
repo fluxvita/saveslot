@@ -1714,7 +1714,7 @@ interface WriteResult extends CommonResult {
   status: "saved" | "pending" | "job" /* @later */;
   /** The receipt's table names and field names are given by the version of the request's sv, consistent with this sv (as in the rule of 03-data-model/07 for how a write resolves names);
    *  values are given in the version in effect at the write (as recorded: a quantity carries its unit, a decimal its digits), and the first receipt's unit_converted and rounded say how they were converted and rounded.
-   *  A replay (replayed) does the same, not converted to the version current at the replay: the parts both receipts give are the same byte for byte as the first receipt. */
+   *  A replay (replayed) does the same, not converted to the version current at the replay: the parts both receipts give are the same byte for byte as the first receipt, except link. */
   sv: Sv;
   /** The write number of this write. Not given when all ops in the request are by external key and unchanged / skipped, since no event is produced. */
   seq?: Seq;
@@ -1739,9 +1739,15 @@ interface WriteResult extends CommonResult {
    *    deleted_content (the part of this write's own content that has been deleted); unrecorded_ops (ops by external key that did not enter an event: unchanged, skipped);
    *    existing_keys (existing_keys and similar_keys: computed from the state at the moment of the write, not entered into events).
    *  The receipt exceeds the result budget of the surface: the write has taken effect, no error is reported, the receipt is truncated and the truncation is listed: field_results, derived_values, affected_reads, lists (the last entries of each list, including premise_affected.rows).
+   *  link is never truncated.
    *  The caller reads them itself when needed (history / query). */
   omitted?: Array<"affected_reads" | "derived_values" | "before_values" | "skipped_spans" | "deleted_content"
                   | "unrecorded_ops" | "existing_keys" | "field_results" | "lists">;
+  /** The viewer's page of what this write touched (13-web-viewer/01-origins §2; the addresses are 13-web-viewer/05-browsing §8): the record when the write touched one row or entity; otherwise the table when it touched one table; otherwise the slot.
+   *  A URL, built from the configuration and IDs only, never from a name or any stored text. Absent when no address is configured, in local mode, when nothing was recorded (no seq), and with original_deleted. A replay builds it from the configuration at the replay. */
+  link?: string;
+  /** Local mode only: the same page's address alone (/slots/…), in place of link (the loopback port changes at each start, and a visit needs a one-time code); MCP and the CLI write it as `saveslot open <path>`. Absent as link is otherwise. */
+  path?: string;
   original_deleted?: { deletion: ItemId };   // the original write hit by the replay has been deleted (its request key is listed by a pending deletion): nothing is written again, and the content is not echoed: ops is empty, omitted has deleted_content, only the original operation number and sv are given; when several deletions list it, the one confirmed first. A write whose slot is in the grace period of a whole-slot deletion does not come here: it gets `unknown_table` (04-contract section 5.4)
   job?: JobId;                   // @later
 }
@@ -2076,11 +2082,15 @@ interface SchemaDraftResult extends CommonResult {
   migration?: MigrationStatus;               // @later: in the first version a draft that rebuilds the physical table of a table that has been written to is never applied (those changes have auto false); after a confirmation, the migration's state is in ResolveReceipt.schema and the item's detail
   item?: { id: ItemId; item_ver: ItemVer; user_session_only?: ["confirm"]; confirm_url?: string };  // outcome: pending. This receipt already gives the whole content of the item, so it counts as read. user_session_only and confirm_url as the item's details give them (a draft that takes something away or changes it, in a slot whose policy leaves those to a user session, contract §6)
   superseded_draft?: DraftId;                // the older draft superseded by this submission
+  /** The viewer's page of the slot (13-web-viewer/05-browsing §8, /slots/{slot_id}), by the rule of WriteResult.link. */
+  link?: string;
+  /** Local mode only: the slot's page address alone, by the rule of WriteResult.path. */
+  path?: string;
   /** When this draft drops a table or a field, or renames: the Artifacts whose queries in the current revision refer to those tables or fields (computed by the service layer, 12-artifacts/04-lifecycle §5). */
   affected_artifacts?: Array<{ id: ArtifactId; title: UntrustedText }>;
   replayed?: true;
   /** The receipt exceeds the surface's result budget: the draft is submitted, no error is raised, and the receipt is truncated with the truncation listed: changes (the last entries of the per-change list); document (the full document is cut; the text hint says to re-read it with the schema level of catalog and the draft).
-   *  The draft ID, the target sv, the new sv and the generated item ID are not truncated. */
+   *  The draft ID, the target sv, the new sv, the generated item ID and link are not truncated. */
   omitted?: Array<"changes" | "document">;
 }
 

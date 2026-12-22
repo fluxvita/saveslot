@@ -51,6 +51,12 @@ export interface ServedTenant {
   /** What its Artifacts need of the deployment; absent: Artifacts are not served. */
   readonly artifacts?: ArtifactSetting;
   /**
+   * Server mode: a receipt's `link` from a page's address of 13-web-viewer/05-browsing §8
+   * (13-web-viewer/01-origins §2), the configured base before it; absent: no `link`. Local mode
+   * gives the address alone as `path` instead.
+   */
+  readonly viewer?: (path: string) => string;
+  /**
    * The local mode: a deletion's erasure falls to the next start when the service is not running
    * at its expiry (02-architecture §7 «Physical erasure on time»), which its preview and receipt say.
    */

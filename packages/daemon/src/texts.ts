@@ -30,6 +30,7 @@ const FINGERPRINT_SETTING = {
   web: "SAVESLOT_WEB and SAVESLOT_WEB_ORIGIN",
   api_aliases: "SAVESLOT_API_ALIASES",
   artifact_url: "SAVESLOT_ARTIFACT_URL",
+  viewer_url: "SAVESLOT_VIEWER_URL",
   web_help_url: "SAVESLOT_WEB_HELP_URL",
   web_home_url: "SAVESLOT_WEB_HOME_URL",
 } as const;

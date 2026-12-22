@@ -132,6 +132,22 @@ describe("the server mode's configuration", () => {
     ],
     ["SAVESLOT_SETUP_URL", "https://saveslot.example.com/setup#top", "has a fragment"],
     ["SAVESLOT_WEB", "yes", "on or off"],
+    ["SAVESLOT_VIEWER_URL", "https://app.example.com/view/", "ends with /"],
+    [
+      "SAVESLOT_VIEWER_URL",
+      "https://app.example.com/view?tenant=a",
+      "is not a plain base: protocol, host, port and path segments of letters, digits, . _ ~ - only; no query, fragment, user or percent escape",
+    ],
+    [
+      "SAVESLOT_VIEWER_URL",
+      "https://app.example.com/my%20view",
+      "is not a plain base: protocol, host, port and path segments of letters, digits, . _ ~ - only; no query, fragment, user or percent escape",
+    ],
+    [
+      "SAVESLOT_VIEWER_URL",
+      "http://app.example.com/view",
+      "http:// is taken on a loopback host only; give https://",
+    ],
     [
       "SAVESLOT_ARTIFACT_URL",
       "https://app.example.com/artifacts/",
@@ -716,5 +732,9 @@ describe("the server mode's configuration", () => {
         SAVESLOT_ARTIFACT_URL: "https://app.example.com/#/artifacts/{id}",
       }).artifactUrl,
     ).toBe("https://app.example.com/#/artifacts/{id}");
+    // The base of a receipt's link, kept as written.
+    expect(
+      readServerConfig({ ...GOOD, SAVESLOT_VIEWER_URL: "https://app.example.com/view" }).viewerUrl,
+    ).toBe("https://app.example.com/view");
   });
 });

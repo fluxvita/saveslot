@@ -142,6 +142,7 @@ function servedTenant(
     readonly linked?: LinkedProviders;
     readonly appRole: string;
     readonly artifactLink?: (id: string) => string;
+    readonly viewerLink?: (path: string) => string;
     readonly hiddenSkills?: ReadonlySet<string>;
   },
   tenant: TenantId,
@@ -163,6 +164,7 @@ function servedTenant(
       ...(o.control.artifactRegister !== undefined ? { register: o.control.artifactRegister } : {}),
       ...(o.artifactLink !== undefined ? { link: o.artifactLink } : {}),
     },
+    ...(o.viewerLink !== undefined ? { viewer: o.viewerLink } : {}),
     ...(o.hiddenSkills !== undefined ? { hiddenSkills: o.hiddenSkills } : {}),
     connections: {
       issue: (ctx, params) =>
@@ -207,6 +209,8 @@ export function serverUserCaller(o: {
   readonly appRole: string;
   /** An Artifact's viewing address from its ID (13-web-viewer/01-origins §2); absent: no `link`. */
   readonly artifactLink?: (id: string) => string;
+  /** A receipt's `link` from a page's address (13-web-viewer/01-origins §2); absent: no `link`. */
+  readonly viewerLink?: (path: string) => string;
   /** The official skills the deployment hides, by id (04-contract «skills»); absent: none. */
   readonly hiddenSkills?: ReadonlySet<string>;
   readonly tenant: TenantId;
@@ -263,6 +267,11 @@ export function serverCallers(o: {
    * else the viewer origin's `/artifacts/{id}`; absent: no `link`.
    */
   readonly artifactLink?: (id: string) => string;
+  /**
+   * A receipt's `link` from a page's address of 13-web-viewer/05-browsing §8 (13-web-viewer/01-origins
+   * §2): `SAVESLOT_VIEWER_URL`, else the viewer origin, before it; absent: no `link`.
+   */
+  readonly viewerLink?: (path: string) => string;
   /** The web viewer's sessions, when it is turned on: `resolveWeb` is given. */
   readonly web?: Pick<WebSessions, "sessionState">;
   /** The official skills the deployment hides, by id (04-contract «skills»); absent: none. */

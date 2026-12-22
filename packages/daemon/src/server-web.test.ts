@@ -688,6 +688,21 @@ describe("the web viewer's routes, server mode", () => {
         },
       });
       expect(drafted.status).toBe(200);
+      // A receipt's link with only the viewer origin set: its slot's page, then the row's
+      // (13-web-viewer/01-origins §2).
+      const slotId = json(drafted).slot_id as string;
+      expect(json(drafted).link).toBe(`${VIEWER}/slots/${slotId}`);
+      const wrote = await v1("POST", "/v1/writes", {
+        sv: 1,
+        ops: [
+          { table: "orchard.trees", intent: "insert", set: { kind: "https://attacker.example/x" } },
+        ],
+      });
+      expect(wrote.status).toBe(200);
+      const row = json(wrote).ops[0].target.row as string;
+      expect(json(wrote).link).toMatch(
+        new RegExp(`^${VIEWER}/slots/${slotId}/tables/t[0-9]+/rows/${row}$`),
+      );
       const spec = {
         spec_version: 1,
         title: "Trees",

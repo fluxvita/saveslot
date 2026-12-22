@@ -16,6 +16,7 @@
 // writes it, ` | ` between them, and a line of column names that only the tagged output has;
 // otherwise the fields and their values as every other value is written.
 
+import { VIEWER_LINK, VIEWER_PATH } from "@fluxvita/saveslot-client";
 import type { Static } from "../texts.ts";
 import {
   cutCodePoints,
@@ -122,6 +123,19 @@ function shaped(ok: boolean, v: string): Part {
 }
 
 export const id = (v: string): Part => shaped(SHAPES.id.test(v), v);
+
+/**
+ * A receipt's link to the viewer's page of what it touched (05-surfaces §6 «The link in a
+ * receipt»): `View: <link>`, or in local mode, from its `path`, `View: saveslot open <path>`. None
+ * when it has neither, or one not of its shape (the rule the server checks its base by at start).
+ */
+export function viewLine(r: { readonly link?: unknown; readonly path?: unknown }): Line[] {
+  if (typeof r.link === "string" && VIEWER_LINK.test(r.link)) return [t`View: ${own(r.link)}`];
+  if (typeof r.path === "string" && VIEWER_PATH.test(r.path))
+    return [t`View: saveslot open ${own(r.path)}`];
+  return [];
+}
+
 export const handle = (v: string): Part => shaped(SHAPES.handle.test(v), v);
 export const confirmHandle = (v: string): Part => shaped(SHAPES.confirm.test(v), v);
 export const name = (v: string): Part => shaped(SHAPES.name.test(v), v);

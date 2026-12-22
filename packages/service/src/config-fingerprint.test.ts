@@ -53,6 +53,7 @@ describe("the fingerprint of a process's settings", () => {
       [{ ...BASE, webOrigin: "https://view.example.com" }, "web"],
       [{ ...BASE, apiAliases: ["app.example.com"] }, "api_aliases"],
       [{ ...BASE, artifactUrl: "https://app.example.com/a/{id}" }, "artifact_url"],
+      [{ ...BASE, viewerUrl: "https://app.example.com/view" }, "viewer_url"],
       [{ ...BASE, webHelpUrl: "https://help.example.com/" }, "web_help_url"],
       [{ ...BASE, webHomeUrl: "https://app.example.com/" }, "web_home_url"],
     ];
@@ -127,6 +128,12 @@ describe("the fingerprint of a process's settings", () => {
     // The same viewer origin on another host: still a difference.
     const moved = fingerprintOf({ ...BASE, webOrigin: "https://viewer.example.com" });
     expect(differences(on, moved)).toEqual([{ item: "web" }]);
+  });
+
+  it("a record made before SAVESLOT_VIEWER_URL: read as not set", () => {
+    const here = fingerprintOf(BASE);
+    const { viewer_url: _v, ...older } = here.items;
+    expect(parseFingerprint(JSON.stringify({ v: 1, items: older }))).toEqual(here);
   });
 
   it("api_aliases: the set of hosts, their order and repeats ignored; none recorded is none", () => {

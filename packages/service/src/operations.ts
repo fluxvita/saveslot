@@ -55,7 +55,9 @@ import {
   sqlStateOf,
   type TenantStore,
   type Visibility,
+  type WritePlace,
   write,
+  writePlace,
 } from "@fluxvita/saveslot-kernel";
 import {
   deletionArtifacts,
@@ -1049,6 +1051,52 @@ export const COUNTED_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "schema_draft",
 ]);
 
+/**
+ * A page's address of 13-web-viewer/05-browsing §8, from IDs only (13-web-viewer/01-origins §2):
+ * the record, else the table, else the slot.
+ */
+function pageAddress(p: WritePlace): string {
+  const slot = `/slots/${encodeURIComponent(p.slot)}`;
+  if (p.table === undefined) return slot;
+  const table = `${slot}/tables/${encodeURIComponent(p.table)}`;
+  return p.record === undefined ? table : `${table}/rows/${encodeURIComponent(p.record)}`;
+}
+
+/**
+ * Where a receipt says its page is (13-web-viewer/01-origins §2): in local mode the address alone
+ * (`path`); in server mode its URL (`link`) when the deployment has a base for it; else nothing.
+ */
+function pageOf(
+  t: ServedTenant,
+): ((p: WritePlace) => { link: string } | { path: string }) | undefined {
+  if (t.local === true) return (p) => ({ path: pageAddress(p) });
+  const viewer = t.viewer;
+  return viewer === undefined ? undefined : (p) => ({ link: viewer(pageAddress(p)) });
+}
+
+/**
+ * A write's receipt with its page (04-contract-types `WriteResult.link`, `path`): none when the
+ * deployment has no address for it, nothing was recorded, or the original write was deleted. Read
+ * after the write, as a replay is answered: from the configuration as it is now.
+ */
+async function withWriteLink<T>(t: ServedTenant, receipt: T): Promise<T> {
+  const r = receipt as { readonly seq?: unknown; readonly original_deleted?: unknown };
+  const page = pageOf(t);
+  if (page === undefined || typeof r.seq !== "number" || r.original_deleted !== undefined)
+    return receipt;
+  const place = await writePlace(t.store, r.seq);
+  return place === undefined ? receipt : { ...receipt, ...page(place) };
+}
+
+/** A schema draft's receipt with its slot's page (04-contract-types `SchemaDraftResult.link`, `path`). */
+function withDraftLink<T>(t: ServedTenant, receipt: T): T {
+  const slot = (receipt as { readonly slot_id?: unknown }).slot_id;
+  const page = pageOf(t);
+  return page === undefined || typeof slot !== "string"
+    ? receipt
+    : { ...receipt, ...page({ slot }) };
+}
+
 export async function runOperation(given: RunOperation): Promise<unknown> {
   // The web viewer's session: its reads are not in the read record and nothing falls back on them
   // (13-web-viewer/02-sessions §1). The context says so to the kernel, set here only, for this
@@ -1374,7 +1422,7 @@ async function operate(o: RunOperation): Promise<unknown> {
           return affected.length > 0 ? { ...receipt, affected_artifacts: affected } : receipt;
         }
         case "write":
-          return noted(await write(store, ctx, params));
+          return await withWriteLink(o.tenant, noted(await write(store, ctx, params)));
         case "resolve":
           await checkDecisionScope({ store, call: o.call });
           return noted(
@@ -1397,7 +1445,8 @@ async function operate(o: RunOperation): Promise<unknown> {
             ),
           );
           const affected = await draftAffectedArtifacts(o.tenant, ctx, receipt, o.warn);
-          return affected.length > 0 ? { ...receipt, affected_artifacts: affected } : receipt;
+          const linked = withDraftLink(o.tenant, receipt);
+          return affected.length > 0 ? { ...linked, affected_artifacts: affected } : linked;
         }
         case "reads.list":
           return readsList(store, ctx, params);
