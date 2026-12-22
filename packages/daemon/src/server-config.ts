@@ -30,6 +30,7 @@ export const SERVER_VARIABLES = [
   "SAVESLOT_WEB_ORIGIN",
   "SAVESLOT_API_ALIASES",
   "SAVESLOT_ARTIFACT_URL",
+  "SAVESLOT_VIEWER_URL",
   "SAVESLOT_WEB_HELP_URL",
   "SAVESLOT_WEB_HOME_URL",
   "SAVESLOT_RATE_LIMIT",
@@ -113,6 +114,12 @@ export interface ServerConfig {
    * `/artifacts/{id}` when the viewer is on, no link when it is off.
    */
   readonly artifactUrl?: string;
+  /**
+   * The base of a receipt's `link`, a page's address of 13-web-viewer/05-browsing §8 after it
+   * (`SAVESLOT_VIEWER_URL`; 13-web-viewer/01-origins §2). Absent: the viewer origin when the viewer
+   * is on, no link when it is off.
+   */
+  readonly viewerUrl?: string;
   /**
    * A tenant's requests in flight in a process, at most (`SAVESLOT_TENANT_REQUESTS_MAX`, 16 when not
    * set; 02-architecture §5 «Rate limiting and quotas»). Absent (only where a configuration is built by hand, as
@@ -329,6 +336,13 @@ function artifactUrl(text: string): string {
   if (text.split("{id}").length !== 2) throw new Bad("does not hold {id} exactly once");
   const hash = text.indexOf("#");
   pageUrl((hash < 0 ? text : text.slice(0, hash)).replace("{id}", "ar_0000000000000000"));
+  return text;
+}
+
+/** The base of the viewer's page addresses (06-cli §4.1): a page's address, no trailing `/`. */
+function viewerUrl(text: string): string {
+  if (text.endsWith("/")) throw new Bad("ends with /");
+  pageUrl(text);
   return text;
 }
 
@@ -597,6 +611,7 @@ export function readServerConfig(
     return out;
   });
   const artifactLink = take("SAVESLOT_ARTIFACT_URL", false, artifactUrl);
+  const viewerBase = take("SAVESLOT_VIEWER_URL", false, viewerUrl);
   const helpUrl = take("SAVESLOT_WEB_HELP_URL", false, pageUrl);
   const homeUrl = take("SAVESLOT_WEB_HOME_URL", false, pageUrl);
   const perMinute = take("SAVESLOT_RATE_LIMIT", false, (s) => count(s, 0)) ?? 0;
@@ -733,6 +748,7 @@ export function readServerConfig(
       : {}),
     ...(aliases !== undefined && aliases.length > 0 ? { apiAliases: aliases } : {}),
     ...(artifactLink !== undefined ? { artifactUrl: artifactLink } : {}),
+    ...(viewerBase !== undefined ? { viewerUrl: viewerBase } : {}),
     // The burst means nothing while the limit is off (06-cli §4.1).
     ...(perMinute > 0 ? { rateLimit: { perMinute, burst: burst ?? perMinute } } : {}),
     tenantRequestsMax: requestsMax,

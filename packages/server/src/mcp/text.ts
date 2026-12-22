@@ -199,6 +199,11 @@ const SHAPES = {
   // person»).
   confirmUrl:
     /^https?:\/\/[A-Za-z0-9.:[\]-]{1,255}(?:\/[A-Za-z0-9._~-]{1,255}){0,16}\/confirm\/[A-Za-z0-9_-]{22}$/,
+  // A receipt's link (13-web-viewer/01-origins §2): the configured base (scheme, host, port, path),
+  // or none in local mode, then a page's address of 13-web-viewer/05-browsing §8 made of IDs only.
+  viewerLink: new RegExp(
+    `^(?:https?://[A-Za-z0-9.:[\\]-]{1,255}(?:/[A-Za-z0-9._~-]{1,255}){0,16})?/slots/sl_${CROCKFORD}{16}(?:/tables/t[1-9][0-9]{0,8}(?:/rows/[re]_${CROCKFORD}{26})?)?$`,
+  ),
 } as const;
 
 /** The time zones a moment may name: the runtime's, and UTC. */
@@ -238,6 +243,7 @@ const isShaped = (v: string) =>
   SHAPES.number.test(v) ||
   SHAPES.code.test(v) ||
   SHAPES.confirmUrl.test(v) ||
+  SHAPES.viewerLink.test(v) ||
   isTime(v) ||
   isLocal(v);
 
@@ -257,6 +263,13 @@ export const confirmHandle = (v: string): Part =>
 /** A confirmation page's address the service just issued; never one a caller sent. */
 export const confirmUrl = (v: string): Part =>
   shaped(SHAPES.confirmUrl.test(mustString(v)), "a confirmation page's address", v);
+
+/**
+ * A receipt's link to a page of the viewer, as the service built it from its configuration and IDs
+ * (13-web-viewer/01-origins §2); undefined when it is not of that shape, so that no line is written.
+ */
+export const viewerLink = (v: unknown): Part | undefined =>
+  typeof v === "string" && SHAPES.viewerLink.test(v) ? make("value", v) : undefined;
 
 /** An ID or a version token, as the service writes it; never one a caller sent. */
 export const id = (v: string): Part => shaped(SHAPES.id.test(mustString(v)), "an ID", v);

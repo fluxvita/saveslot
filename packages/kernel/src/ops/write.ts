@@ -52,3 +52,39 @@ export async function write(
     );
   });
 }
+
+/** What a write touched, by ID (13-web-viewer/05-browsing §8): its slot, one table, one record. */
+export interface WritePlace {
+  readonly slot: string;
+  /** Given when every op the log records went to one table. */
+  readonly table?: string;
+  /** A row's or an entity's ID; given when every op the log records went to it. */
+  readonly record?: string;
+}
+
+/**
+ * The page of what operation `op` wrote (04-contract-types `WriteResult.link`): from the log's
+ * index columns (IDs only, never a name or a block's content). Undefined when `op` is not there.
+ */
+export async function writePlace(store: TenantStore, op: number): Promise<WritePlace | undefined> {
+  return store.read(async (tx) => {
+    const r = await tx.query<{
+      slot: string | null;
+      type: string;
+      target_table: string | null;
+      target_row: string | null;
+    }>(
+      "SELECT slot, type, target_table, target_row FROM log_events WHERE op = $1 AND type IN ('write.head', 'write.base') ORDER BY seq",
+      [op] as never,
+    );
+    const slot = r.rows.find((x) => x.slot !== null)?.slot;
+    if (slot === undefined || slot === null) return undefined;
+    const bases = r.rows.filter((x) => x.type === "write.base" && x.target_table !== null);
+    const tables = new Set(bases.map((x) => x.target_table as string));
+    if (tables.size !== 1) return { slot };
+    const table = [...tables][0] as string;
+    const records = new Set(bases.map((x) => x.target_row));
+    const record = records.size === 1 ? [...records][0] : null;
+    return record !== null && record !== undefined ? { slot, table, record } : { slot, table };
+  });
+}

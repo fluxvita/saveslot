@@ -51,6 +51,12 @@ export interface ServedTenant {
   /** What its Artifacts need of the deployment; absent: Artifacts are not served. */
   readonly artifacts?: ArtifactSetting;
   /**
+   * A receipt's `link` from a page's address of 13-web-viewer/05-browsing §8 (13-web-viewer/01-origins
+   * §2): the configured base before it in server mode, the address alone in local mode; absent: no
+   * `link`.
+   */
+  readonly viewer?: (path: string) => string;
+  /**
    * The local mode: a deletion's erasure falls to the next start when the service is not running
    * at its expiry (02-architecture §7 «Physical erasure on time»), which its preview and receipt say.
    */
@@ -137,6 +143,8 @@ export function localServedTenant(
       ...(tenant.artifactRegister !== undefined ? { register: tenant.artifactRegister } : {}),
     },
     local: true,
+    // The address alone: the loopback port changes, and `saveslot open` takes the path.
+    viewer: (path) => path,
     connections: {
       issue: (ctx, params) => issueLocalConnection({ tenant, credentials, ctx, params }),
       revoke: (ctx, id, after) => revokeLocalConnection({ tenant, ctx, id, ...(after ?? {}) }),

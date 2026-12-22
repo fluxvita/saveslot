@@ -828,6 +828,11 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         : config.web !== undefined
           ? (id) => `${(config.web as { origin: string }).origin}/artifacts/${id}`
           : undefined;
+    // A receipt's `link` (13-web-viewer/01-origins §2): `SAVESLOT_VIEWER_URL`, else the viewer
+    // origin when the viewer is on, before a page's address; neither, none.
+    const viewerBase = config.viewerUrl ?? config.web?.origin;
+    const viewerLink: ((path: string) => string) | undefined =
+      viewerBase !== undefined ? (path) => `${viewerBase}${path}` : undefined;
     // The web viewer's sessions, when it is turned on: its tables made by `server init`.
     const web: WebSessions | undefined =
       config.web === undefined
@@ -891,6 +896,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       ...(config.web !== undefined ? { webOrigin: config.web.origin } : {}),
       ...(config.apiAliases !== undefined ? { apiAliases: config.apiAliases } : {}),
       ...(config.artifactUrl !== undefined ? { artifactUrl: config.artifactUrl } : {}),
+      ...(config.viewerUrl !== undefined ? { viewerUrl: config.viewerUrl } : {}),
       ...(config.web?.helpUrl !== undefined ? { webHelpUrl: config.web.helpUrl } : {}),
       ...(config.web?.homeUrl !== undefined ? { webHomeUrl: config.web.homeUrl } : {}),
     });
@@ -1091,6 +1097,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
         appRole,
         ...(web !== undefined ? { web } : {}),
         ...(artifactLink !== undefined ? { artifactLink } : {}),
+        ...(viewerLink !== undefined ? { viewerLink } : {}),
         ...(config.hiddenSkills !== undefined ? { hiddenSkills: config.hiddenSkills } : {}),
       }),
       ...(web !== undefined && config.web !== undefined
@@ -1457,6 +1464,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
               ...(linked !== undefined ? { linked } : {}),
               appRole,
               ...(artifactLink !== undefined ? { artifactLink } : {}),
+              ...(viewerLink !== undefined ? { viewerLink } : {}),
               ...(config.hiddenSkills !== undefined ? { hiddenSkills: config.hiddenSkills } : {}),
             }),
           cursors,
