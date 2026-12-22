@@ -95,6 +95,8 @@ The type of the result is `ArtifactEvaluation` ([`../04-contract-types.md`](../0
   - **A connection**: nothing is judged from the write position. The `etag` is a keyed hash computed over the result of this evaluation itself; every check evaluates, and "not modified" is returned when the result has not changed, which saves the transfer, not the computation: the queries run as usual, and reads are recorded as usual. So it can learn that the data changed only from "whether the result changed", and never gets "whether there were new writes" ([`../06-cli.md`](../06-cli.md) 8.3: the time of the last write belongs to the activity information of the data, and `log.end` is not given to connections at all).
   - When the kernel does not give the last write position per slot, the owner's side uses the tenant's end of the log instead: it evaluates a few more times, and never misses a change.
 
+Only an evaluation in which every query succeeded can use the write position to skip work on the next check. With a failed or skipped query the server uses the result hash. The next check evaluates again even without a write.
+
 ## 8. Rate limiting
 
 - Evaluation requests count toward the tenant's rate limiting under the existing rules ([`../02-architecture.md`](../02-architecture.md) §5): one HTTP request counts one, not one per query; a check answered with "not modified" also counts one.

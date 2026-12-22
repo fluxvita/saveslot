@@ -57,6 +57,8 @@ Give up after a few tries, and give up at once when `Retry-After` is long: when 
 
 saveslot's own HTTP client does this by itself: it waits out a `Retry-After` of up to 30 seconds and sends the same request again, three times at most by default; a 429 without `Retry-After` it sends again after a short backoff (0.5, 1 and 2 seconds).
 
+When an Artifact query fails or is skipped, keep the results already shown. Check at the usual interval with the returned `etag`. The server evaluates again even if nobody has written since.
+
 ## 6. Count an app's requests before shipping it
 
 [`scripts/count-requests.ts`](../../scripts/count-requests.ts) runs an app's flows against a local saveslot service and says, for each flow, how many requests it sent. It needs no package of the repository: copy it, or run it from a clone.
