@@ -558,6 +558,88 @@ describe("history changes (06 §4.7)", () => {
     ]);
   });
 
+  // What a deletion did to a row (05 §6 `history_changes`, 04-contract «`history`»): a single
+  // `"*"` with one side only is not a revoke; pending, cancelled and carried out.
+  const REMOVED =
+    "removed by a deletion from here on; if that deletion is still pending it can be cancelled (see saveslot pending)";
+  const row = "r_4KWKRM296X61WJ89DY5XJNVA4P";
+  const lunches = (changes: Record<string, unknown>[], more: Record<string, unknown> = {}) =>
+    render(
+      changesResult({
+        ...CHANGES,
+        target: { table: "home.lunches" },
+        total: changes.length,
+        changes: changes.map((c) => ({
+          recorded_at: "2026-11-10T06:00:00.000Z",
+          actor,
+          target: { table: "home.lunches", row },
+          ...c,
+        })),
+        ...more,
+      } as never),
+      terminal,
+    ).split("\n");
+
+  it("a pending deletion that takes a row away: removed by a deletion, its values not shown", () => {
+    const lines = lunches([
+      {
+        seq: 13,
+        intent: "deletion",
+        partially_deleted: true,
+        fields: { "*": { before: true }, amount: {} },
+      },
+      { seq: 10, intent: "insert", partially_deleted: true, fields: { amount: {} } },
+    ]);
+    expect(lines[1]).toContain(`${row}  ${REMOVED}; amount not shown -> — · partly deleted`);
+    expect(lines[2]).toContain(`${row}  amount not shown · partly deleted`);
+    expect(lines.join("\n")).not.toMatch(/\brevoked\b|\brestored\b/);
+  });
+
+  it("that deletion cancelled: its entry stays, the values read again; the row back with no `*`", () => {
+    const lines = lunches([
+      { seq: 14, intent: "deletion_cancelled", fields: { amount: { after: "45" } } },
+      { seq: 13, intent: "deletion", fields: { "*": { before: true }, amount: { before: "45" } } },
+    ]);
+    expect(lines[1]).toMatch(/deletion_cancelled .* amount 「45」$/);
+    expect(lines[2]).toContain(`${REMOVED}; amount 「45」 -> —`);
+  });
+
+  it("a state table's stretch a deletion's entry leaves with before only: the same words, its interval", () => {
+    const lines = lunches([
+      {
+        seq: 13,
+        intent: "deletion",
+        partially_deleted: true,
+        target: { table: "plan.budgets", entity: "e_RA2ZPB5ZXRW16YEFMN2EEQAZ81" },
+        fields: { "*": [{ before: true, valid: day("2026-11-12", "2026-11-14") }] },
+      },
+    ]);
+    expect(lines[1]).toContain(`${REMOVED} (「2026-11-12」 until 「2026-11-14」)`);
+  });
+
+  it("a state table's one-sided stretch in another entry: no longer recorded, or not shown; never revoked", () => {
+    const entity = { table: "plan.budgets", entity: "e_RA2ZPB5ZXRW16YEFMN2EEQAZ81" };
+    const valid = day("2026-11-12", "2026-11-14");
+    const lines = lunches([
+      { seq: 15, intent: "undo", target: entity, fields: { "*": [{ before: true, valid }] } },
+      {
+        seq: 14,
+        intent: "update",
+        partially_deleted: true,
+        target: entity,
+        fields: { "*": [{ before: true, valid }] },
+      },
+      { seq: 13, intent: "undo", target: entity, fields: { "*": [{ after: true, valid }] } },
+      { seq: 12, intent: "deletion", target: entity, fields: { "*": [{ after: true, valid }] } },
+    ]);
+    expect(lines[1]).toContain("no longer recorded (「2026-11-12」 until 「2026-11-14」)");
+    expect(lines[2]).toContain("not shown (「2026-11-12」 until 「2026-11-14」)");
+    // A stretch with `after` only on a state table is not the end of an erased stretch.
+    expect(lines[3]).toContain("restored (「2026-11-12」 until 「2026-11-14」)");
+    expect(lines[4]).toContain("restored (「2026-11-12」 until 「2026-11-14」)");
+    expect(lines.join("\n")).not.toMatch(/\brevoked\b|removed by|deleted stretch ends/);
+  });
+
   it("an end of a stretch a deletion removed: (deleted), not open", () => {
     const one = {
       ...CHANGES,
@@ -682,7 +764,9 @@ describe("history changes over a stretch an executed deletion erased (06 §4.7, 
       entry(57, { "*": { after: true }, amount: { after: "150" } }),
       entry(44, { "*": { before: true } }),
     ]);
-    expect(x).toContain("the records after this were deleted and cannot be read");
+    expect(x).toContain(
+      "removed by a deletion from here on; if that deletion is still pending it can be cancelled (see saveslot pending)",
+    );
     const end = x.split("\n").find((l) => l.startsWith("#57 "));
     expect(end).toMatch(
       /^#57 .* {2}the deleted stretch ends here; amount not shown -> .*150.* · partly deleted: what is not shown came from content deleted since$/,

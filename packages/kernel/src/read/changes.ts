@@ -557,6 +557,18 @@ export async function changesInTx(
         ).flatMap((d) => (d.comparable ? [[d.field, d] as const] : [])),
       );
       const existence = delta.get("existence");
+      // A cancellation bringing back a row a deletion took away whole always has an entry, even
+      // when none of its fields holds a value or one that can be shown (04-contract «The entries
+      // of changes»): the cells it opens are its own. A write making a row exist is not judged
+      // here: the creation is the row's origin (`row_origins`, below), which a pending deletion
+      // can move to a later write while the cells still start at the earlier one.
+      const appeared =
+        !state &&
+        existence?.before === undefined &&
+        existence?.after !== undefined &&
+        cells.some(
+          (c) => Number(c.rec_from) === op && c.intent === CLOSING_INTENT["deletion.cancelled"],
+        );
       if (!state) {
         // A creation (`absent` to `live`) is not a `*` (04-contract §10).
         if (
@@ -565,7 +577,7 @@ export async function changesInTx(
         )
           fields["*"] = {
             before: (existence.before ?? true) as boolean,
-            after: existence.after as boolean,
+            ...(existence.after === undefined ? {} : { after: existence.after as boolean }),
           };
         for (const f of t.fields) {
           const d = delta.get(f.id);
@@ -620,7 +632,7 @@ export async function changesInTx(
             }));
         }
       }
-      if (Object.keys(fields).length === 0) continue;
+      if (Object.keys(fields).length === 0 && !appeared) continue;
       // The operation's intent: the latest contribution's among the cells it opened; an operation
       // that opened none, and only closed some, by its own event below.
       const opened = cells
@@ -689,6 +701,17 @@ export async function changesInTx(
     );
     const kind = new Map(r.rows.map((x) => [Number(x.op), CLOSING_INTENT[x.type]]));
     for (const c of found) if (c.intent === undefined) c.intent = kind.get(c.op) ?? "update";
+  }
+  // A row on an event or timeless table goes from present to absent only where a deletion takes it
+  // away whole: at the start of a stretch an executed one erased, or at a pending one's
+  // confirmation (03-deletion «Version table»). Any other operation doing so is a fault.
+  for (const c of found) {
+    const star = c.fields["*"];
+    if (!state && star !== undefined && !Array.isArray(star) && !("after" in star))
+      if (c.intent !== "deletion")
+        throw new RangeError(
+          `a row cannot go from present to absent at a ${c.intent} (op ${c.op})`,
+        );
   }
 
   // Who and when: the operation's head event.
@@ -760,7 +783,7 @@ export async function changesInTx(
     changes: page,
     // A row of the target with an erased stretch sharing an operation with the window: that time
     // is not without change, it cannot be read.
-    ...((await erasedMeets(tx, t.id, target.id, since, until))
+    ...((await erasedMeets(tx, t.id, versions, target.id, since, until))
       ? { partially_deleted: true as const }
       : {}),
     ...(warnings.length > 0 ? { warnings: warnings as never } : {}),
@@ -802,12 +825,15 @@ export async function changesInTx(
 
 /**
  * Whether a row of the target (a row or entity, or any of the table) has an erased stretch [o, c)
- * sharing an operation with the window (since, until] (04-contract «`history`»). A window holding
- * no operation of the stretch, only c, does not: c's entry carries its own mark.
+ * sharing an operation with the window (since, until] (04-contract «`history`»), or one whose c is
+ * in the window while the row has no cell at c: a deletion took that row away whole, and c gives
+ * no entry to say so. A window holding no operation of the stretch, only a c where the row is,
+ * does not: c's entry carries its own mark.
  */
 async function erasedMeets(
   tx: ReadTx,
   table: string,
+  versions: string,
   row: string | undefined,
   since: number,
   until: number,
@@ -817,8 +843,11 @@ async function erasedMeets(
   const r = await tx.query(
     `SELECT 1 FROM erased_stretches s WHERE s.table_id = $1
        ${row === undefined ? "" : "AND s.row_id = $4"}
-       AND EXISTS (SELECT 1 FROM log_events e WHERE e.op = e.seq AND e.seq > $2 AND e.seq <= $3
-         AND e.seq >= s.rec_from AND e.seq < s.rec_to)
+       AND (EXISTS (SELECT 1 FROM log_events e WHERE e.op = e.seq AND e.seq > $2 AND e.seq <= $3
+           AND e.seq >= s.rec_from AND e.seq < s.rec_to)
+         OR (s.rec_to > $2 AND s.rec_to <= $3 AND NOT EXISTS (SELECT 1 FROM ${versions} v
+           WHERE v.row_id = s.row_id AND v.rec_from <= s.rec_to
+             AND (v.rec_to IS NULL OR v.rec_to > s.rec_to))))
      LIMIT 1`,
     (row === undefined ? [table, since, until] : [table, since, until, row]) as never,
   );

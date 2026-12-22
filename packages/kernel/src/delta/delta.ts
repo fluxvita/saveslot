@@ -168,7 +168,9 @@ function existenceStretches(
  *   revoke does not clear them), so a revoke and a write in one operation give both.
  * - A row, by presence. Same presence: the fields. `absent` to `live` or `revoked`: `existence`
  *   and the fields, without a `before`. `live` to `revoked` and back: `existence` and the fields
- *   that differ. `live` or `revoked` to `absent` cannot happen in the version table and throws.
+ *   that differ. `live` or `revoked` to `absent`: `existence` and the fields, without an `after`;
+ *   the version table shows it only within a deletion's grace period, at the confirmation of a
+ *   deletion that removed the row's whole record (03-deletion «Version table»).
  * - An entity. Both sides are cut at all the points where either has a segment or a revoke
  *   boundary, each small stretch is judged, and adjacent stretches with one conclusion and the same
  *   values run together: where the segments are cut is not a change. A stretch is `live` where a
@@ -190,8 +192,6 @@ export function targetDelta(
 ): FieldDelta[] {
   if (before.kind === "row" && after.kind === "row") {
     const [bp, ap] = [before.presence, after.presence];
-    if (ap === "absent" && bp !== "absent")
-      throw new RangeError(`a row cannot go from ${bp} to absent in the version table`);
     const out: ComparedDelta[] = [];
     if (bp !== ap) {
       const [b, a] = [there(bp).value, there(ap).value];

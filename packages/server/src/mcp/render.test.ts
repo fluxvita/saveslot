@@ -1849,6 +1849,9 @@ describe("a changes entry with an end a deletion removed (05 §6 `changes`)", ()
   });
 });
 
+const REMOVED =
+  "removed by a deletion from here on; if that deletion is still pending it can be cancelled (see pending_list)";
+
 describe("a stretch of record time an executed deletion erased (05 §6 `changes`)", () => {
   const actor = { kind: "user", id: `u_${"2".repeat(26)}`, name: "me" };
   const target = { table: "ledger.expenses", row: "r_4KWKRM296X61WJ89DY5XJNVA4P" };
@@ -1878,13 +1881,81 @@ describe("a stretch of record time an executed deletion erased (05 §6 `changes`
       entry(57, { "*": { after: true }, amount: { after: "150" } }),
       entry(44, { "*": { before: true } }),
     ]);
-    expect(x).toContain("the records after this were deleted and cannot be read");
+    expect(x).toContain(REMOVED);
     // The end entry: its other fields as any change marked partly deleted (05 §6 `changes`).
     const end = x.split("\n").find((l) => l.startsWith("#57 "));
     expect(end).toMatch(
       /^#57 .* {2}the deleted stretch ends here; amount not shown → .*150.* · partly deleted: what is not shown came from content deleted since$/,
     );
     expect(x).not.toMatch(/\brevoked\b|\brestored\b/);
+  });
+
+  // A deletion in its grace period that takes a whole row away (04-contract «`history`»): the
+  // confirmation's entry has the same `"*"`, its fields not shown; cancelled, the values are back.
+  it("writes a pending deletion that takes a row away, and its cancellation", () => {
+    const pending = changes([
+      entry(57, { "*": { before: true }, amount: {}, note: {} }, "deletion"),
+      entry(44, { amount: {}, note: {} }, "insert"),
+    ]);
+    const gone = pending.split("\n").find((l) => l.startsWith("#57 "));
+    expect(gone).toContain(`${REMOVED}; amount not shown → —; note not shown → —`);
+    expect(gone).toMatch(/partly deleted: what is not shown came from content deleted since$/);
+    const cancelled = changes([
+      {
+        ...entry(58, { amount: { after: "45" } }, "deletion_cancelled"),
+        partially_deleted: undefined,
+      },
+      {
+        ...entry(57, { "*": { before: true }, amount: { before: "45" } }, "deletion"),
+        partially_deleted: undefined,
+      },
+    ]);
+    expect(cancelled.split("\n").find((l) => l.startsWith("#57 "))).toMatch(
+      new RegExp(`${REMOVED.replace(/[()]/g, "\\$&")}; amount .*45.* → —`),
+    );
+    expect(cancelled.split("\n").find((l) => l.startsWith("#58 "))).not.toContain("removed by");
+    expect(`${pending}${cancelled}`).not.toMatch(/\brevoked\b|\brestored\b/);
+  });
+
+  // On a state table, a stretch a deletion's entry leaves with `before` only: the same words, with
+  // its interval; a one-sided stretch of another entry is not a deletion's.
+  it("writes a state table's stretch a deletion takes away with its interval", () => {
+    const d = {
+      valid_from: "2026-11-01",
+      valid_to: "2026-11-11",
+      valid_to_inclusive: "2026-11-10",
+    };
+    const x = changes([
+      entry(57, { "*": [{ before: true, valid: d }], amount: [{ valid: d }] }, "deletion"),
+      { ...entry(50, { "*": [{ before: true, valid: d }] }, "undo"), partially_deleted: undefined },
+    ]);
+    const line = x.split("\n").find((l) => l.startsWith("#57 "));
+    expect(line).toContain(`${REMOVED} (`);
+    expect(line).toContain("2026-11-01");
+    expect(x.split("\n").find((l) => l.startsWith("#50 "))).not.toContain("removed by");
+  });
+
+  // A state table's one-sided stretch in an entry that is not a deletion's: an undone fill has no
+  // record from there on, a hidden side is not shown, and `after` only is not an erased stretch's end.
+  it("writes a state table's one-sided stretch of another entry, not as a revoke", () => {
+    const valid = {
+      valid_from: "2026-11-01",
+      valid_to: "2026-11-11",
+      valid_to_inclusive: "2026-11-10",
+    };
+    const x = changes([
+      { ...entry(60, { "*": [{ before: true, valid }] }, "undo"), partially_deleted: undefined },
+      entry(59, { "*": [{ before: true, valid }] }, "update"),
+      { ...entry(58, { "*": [{ after: true, valid }] }, "undo"), partially_deleted: undefined },
+      // A deletion's entry, too: a stretch with `after` only is the row given back there.
+      entry(57, { "*": [{ after: true, valid }] }, "deletion"),
+    ]);
+    const line = (n: number) => x.split("\n").find((l) => l.startsWith(`#${n} `));
+    expect(line(60)).toContain("no longer recorded (");
+    expect(line(59)).toContain("not shown (");
+    expect(line(58)).toContain("restored (");
+    expect(line(57)).toContain("restored (");
+    expect(x).not.toMatch(/\brevoked\b|removed by|deleted stretch ends/);
   });
 
   it("still writes a `*` with both sides as revoked or restored", () => {

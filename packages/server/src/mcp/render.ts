@@ -1813,6 +1813,10 @@ function timelinePremiseLines(premises: readonly unknown[]): Line[] {
   });
 }
 
+/** A `"*"` with `before` only: what a deletion did to a row (05 §6 `history_changes`). */
+const removedByDeletion = (): Part[] =>
+  t`removed by a deletion from here on; if that deletion is still pending it can be cancelled (see pending_list)`;
+
 /**
  * `history_show` with `mode: "changes"` (05 §6): the range, then each change on a line of its own,
  * newest first: operation, moment, intent, who, which row, and the fields that changed with their
@@ -1837,8 +1841,14 @@ function changesOf(r: R, now: Date): Line[] {
     // change a missing side is "not shown", never `—` (cleared) nor left out (no value before).
     // An inserted row has no earlier value either way.
     const deleted = x["partially_deleted"] === true;
+    // A deletion that takes the row away from this operation on (a single `"*"` with `before`
+    // only): nothing is after it, so a field's missing `after` is `—`, not a hidden value.
+    const star = obj(x["fields"])["*"];
+    const removal = isObj(star) && !Object.hasOwn(star, "after");
     const side = (c: R, k: "before" | "after"): Part[] =>
-      !Object.hasOwn(c, k) && deleted ? t`not shown` : fieldValue(c[k]);
+      !Object.hasOwn(c, k) && deleted && !(removal && k === "after")
+        ? t`not shown`
+        : fieldValue(c[k]);
     const fields = Object.entries(obj(x["fields"])).map(([f, v]) =>
       join(
         (Array.isArray(v) ? v : [v]).map((p) => {
@@ -1846,11 +1856,19 @@ function changesOf(r: R, now: Date): Line[] {
           // An end left out (from content a deletion removed) is "(deleted)", not open.
           const period = isObj(c["valid"]) ? t` (${rowPeriodOf(obj(c["valid"]))})` : [];
           if (f === "*") {
-            // One side only: an end of a stretch an executed deletion erased, not a revoke
-            // (04-contract-types `ChangesResult`: at its start `before` only, at its end `after`).
+            // A single `"*"` with one side only (04-contract-types `ChangesResult`), not a revoke:
+            // `before` only, a deletion takes the row away from here on (the start of an erased
+            // stretch, or a pending deletion's confirmation); `after` only, the end of an erased
+            // stretch. On a state table, a stretch a deletion's entry leaves with `before` only.
+            if (!Array.isArray(v) || x["intent"] === "deletion") {
+              if (!Object.hasOwn(c, "after")) return t`${removedByDeletion()}${period}`;
+              if (!Array.isArray(v) && !Object.hasOwn(c, "before"))
+                return t`the deleted stretch ends here`;
+            }
+            // A state table's stretch with `before` only in another entry: it has no record from
+            // here on (an undone fill), or what it has is not shown; not a revoke.
             if (!Object.hasOwn(c, "after"))
-              return t`the records after this were deleted and cannot be read`;
-            if (!Object.hasOwn(c, "before")) return t`the deleted stretch ends here`;
+              return deleted ? t`not shown${period}` : t`no longer recorded${period}`;
             return t`${c["before"] === true ? t`revoked` : t`restored`}${period}`;
           }
           const change =

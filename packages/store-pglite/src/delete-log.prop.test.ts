@@ -1072,6 +1072,36 @@ function giversOf(tx: ReadTx, day: string | null) {
 }
 
 /**
+ * On the timeless table, under the deletions pending, cancelled or carried out: whether the row
+ * exists, replayed from `changes` oldest first, is whether the version table has a cell of it
+ * open now (04-contract «The entries of changes»). An entry makes the row exist, unless its single
+ * `"*"` has `before` only (a deletion takes it away from there on); a result marked
+ * `partially_deleted` with no entry for the row says it cannot be followed, and is not compared.
+ */
+async function presenceReplays(store: PgliteTenantStore, seen: { presenceChecked: number }) {
+  const ch: Json = await history(store, READ_CTX(), {
+    table: "rows",
+    mode: "changes",
+    since: 0,
+  } as never);
+  const mine = (ch.changes as Json[]).filter((e) => e.target?.row === ROW);
+  if (mine.length === 0 && ch.partially_deleted === true) return;
+  let exists = false;
+  for (const e of [...mine].sort((a, b) => a.seq - b.seq)) {
+    const star = e.fields?.["*"];
+    exists = !(star !== undefined && !Array.isArray(star) && !("after" in star));
+  }
+  const open = await store.read(async (tx) =>
+    tx.query("SELECT 1 FROM t_t1_v1__ver WHERE row_id = $1 AND rec_to IS NULL LIMIT 1", [ROW]),
+  );
+  seen.presenceChecked++;
+  expect({ exists, from: mine.map((e) => [e.seq, e.intent, e.fields?.["*"]]) }).toEqual({
+    exists: open.rows.length > 0,
+    from: mine.map((e) => [e.seq, e.intent, e.fields?.["*"]]),
+  });
+}
+
+/**
  * On a state table, under the deletions pending, checks of the days the reads give.
  *
  * `as_of`, at each operation probed (each `changes` entry's and the one before): every end of a
@@ -1364,6 +1394,8 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     replayedAsLive: 0,
     /** Of those, with another deletion still pending at the export. */
     replayedWithPending: 0,
+    /** Row presence replayed from `changes` and checked against the version table (timeless). */
+    presenceChecked: 0,
     /** Days of `changes` entries checked against `as_of` (state table). */
     daysChecked: 0,
     /** Ends of `changes` entries left out (from removed content), among those checked. */
@@ -1923,6 +1955,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         if (interval.some((o) => o.kind === "revoke")) seen.revokeInterval++;
         await compare(store, entries, model, done, confirmed);
         if (isState) await changesDaysInAsOf(store, seen);
+        else await presenceReplays(store, seen);
         // A deletion still pending cancelled, in about half the samples.
         if (((pick >> 4) & 1) === 1 && done.length > 0) {
           const victim = done[(pick >> 5) % done.length] as { id: string; seq: number };
@@ -1971,6 +2004,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           expect(again.cancelled.rows).toEqual(receipt.cancelled.rows);
           expect(again.cancelled.restored).toEqual(receipt.cancelled.restored);
           await compare(store, entries, model, done, confirmed);
+          if (!isState) await presenceReplays(store, seen);
         }
       }
       // Writes that missed a deletion event: each sent with a version of the row from before the
@@ -2029,6 +2063,7 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
           executed = false;
         }
         if (executed) await expectAsGiven(store, "after an execution");
+        if (executed && !isState) await presenceReplays(store, seen);
         if (executed) {
           if (isState && done.length >= 2) {
             seen.executedWithPending++;
@@ -3871,6 +3906,8 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
         reached: true,
         counts,
       });
+    if (!isState && RUNS >= 60)
+      expect({ reached: seen.presenceChecked > 0, counts }).toEqual({ reached: true, counts });
   });
 });
 
