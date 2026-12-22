@@ -1,0 +1,1263 @@
+// Pending item detail and human-step resolution page (`/pending/{item_id}`, #639).
+// Follows docs/spec/13-web-viewer/05-browsing.md §5–§6 and 02-sessions.md §1, §3:
+// - Loads `GET /web/pending/{item_id}` via `RequestGate` to obtain `item_ver` before any `resolve`.
+// - Distinguishes 404 (`NotFoundView`) from 403 (`insufficient_scope` error banner + Retry).
+// - Handles `confirmation_mismatch` by refreshing UI from `error.current` (never auto-resending).
+// - Never renders submit buttons for `user_session_only` decisions (`confirm_url` in server mode,
+//   exact `saveslot pending resolve <pi_...> <decision>` CLI command in local mode).
+// - Runs a 1-second local countdown for open privacy deletion grace periods alongside the absolute
+//   deadline timestamp, disabling cancellation cleanly once expired or `item_closed`.
+
+import type {
+  AwaitingDetail,
+  AwaitingImpact,
+  ConflictDetail,
+  Decision,
+  DeletionDetail,
+  FlaggedDetail,
+  PendingDetailResult,
+  SchemaChange,
+  SchemaChangeDetail,
+  Span,
+  Values,
+} from "@fluxvita/saveslot-contract";
+import { type MouseEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type WebClient, WebError } from "../client.ts";
+import { useActivityPoll } from "../hooks/useActivityPoll.ts";
+import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
+import {
+  buildLocalResolveCommand,
+  computeGraceCountdown,
+  extractConfirmationMismatchCurrent,
+  extractItemClosedInfo,
+  formatGraceCountdown,
+  isSafeConfirmUrl,
+  runPendingDetailLoad,
+  viewerSubmittableDecisions,
+} from "../pending-helpers.ts";
+import { formatRecordValue, formatTargetLabel } from "../record-format.ts";
+import { RequestGate } from "../request-gate.ts";
+import { pendingItemPath, pendingListPath } from "../routes.ts";
+import type { WebSession } from "../session.ts";
+import { ActivityBanner } from "./ActivityBanner.tsx";
+import { ArrowLeftIcon, RefreshIcon } from "./Icons.tsx";
+import { NotFoundView } from "./NotFoundView.tsx";
+
+function ValuesKeyValueList({
+  values,
+  locale,
+}: {
+  readonly values: Values | null | undefined;
+  readonly locale: ViewerLocale;
+}) {
+  if (values === null || values === undefined) {
+    return <span className="wv-hint-text">—</span>;
+  }
+  const entries = Object.entries(values);
+  if (entries.length === 0) return <span className="wv-hint-text">—</span>;
+  return (
+    <dl className="wv-kv-table">
+      {entries.flatMap(([field, val]) => [
+        <dt key={`${field}-k`}>{field}</dt>,
+        <dd key={`${field}-v`} className="num">
+          {formatRecordValue(val, locale)}
+        </dd>,
+      ])}
+    </dl>
+  );
+}
+
+function SpansList({
+  spans,
+  locale,
+}: {
+  readonly spans: readonly (Span & { seq?: number; actor?: { name: string } })[];
+  readonly locale: ViewerLocale;
+}) {
+  const s = getStrings(locale);
+  return (
+    <div className="wv-produced-list">
+      {spans.map((sp) => (
+        <div
+          key={`${sp.valid_from ?? "open"}-${sp.valid_to ?? "open"}-${sp.seq ?? "none"}`}
+          className="wv-rev-item"
+        >
+          <div className="wv-rev-top">
+            <span className="wv-mono-text num">
+              {s.rowSegmentHeading(
+                sp.valid_from ?? "—",
+                sp.valid_to === null ? s.spansOngoing : (sp.valid_to_inclusive ?? sp.valid_to),
+              )}
+            </span>
+            {sp.seq !== undefined && (
+              <span className="wv-meta-chip num">
+                #{sp.seq}
+                {sp.actor !== undefined ? ` · ${sp.actor.name}` : ""}
+              </span>
+            )}
+          </div>
+          {sp.values === null ? (
+            <span className="wv-hint-text">{s.rowHistoryNoValue}</span>
+          ) : (
+            <ValuesKeyValueList values={sp.values} locale={locale} />
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ImpactDetails({
+  impact,
+  locale,
+}: {
+  readonly impact: AwaitingImpact;
+  readonly locale: ViewerLocale;
+}) {
+  const s = getStrings(locale);
+  const hasAny =
+    (impact.overwritten?.length ?? 0) > 0 ||
+    (impact.filled_gaps?.length ?? 0) > 0 ||
+    (impact.reverted?.length ?? 0) > 0 ||
+    (impact.referrers?.length ?? 0) > 0;
+  if (!hasAny) return null;
+
+  return (
+    <div className="wv-produced-list">
+      {impact.overwritten !== undefined && impact.overwritten.length > 0 && (
+        <div className="wv-rev-item">
+          <div className="wv-field-display">{s.pendingImpactOverwritten}</div>
+          <div className="wv-produced-list">
+            {impact.overwritten.map((ov) => (
+              <div
+                key={`${ov.field}-${ov.seq}-${ov.valid?.valid_from ?? "open"}-${ov.valid?.valid_to ?? "open"}`}
+                className="wv-rev-meta num"
+              >
+                <span className="wv-mono-text">{ov.field}</span> ={" "}
+                {formatRecordValue(ov.value, locale)} (#{ov.seq} · {ov.actor.name})
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {impact.filled_gaps !== undefined && impact.filled_gaps.length > 0 && (
+        <div className="wv-rev-item">
+          <div className="wv-field-display">{s.pendingImpactFilledGaps}</div>
+          <div className="wv-produced-list">
+            {impact.filled_gaps.map((g) => (
+              <div
+                key={`${g.field ?? "*"}-${g.valid?.valid_from ?? "open"}-${g.valid?.valid_to ?? "open"}-${g.revoked_by ?? "none"}`}
+                className="wv-rev-meta num"
+              >
+                {g.field !== undefined ? <span className="wv-mono-text">{g.field} · </span> : null}
+                {g.valid !== undefined
+                  ? s.rowSegmentHeading(
+                      g.valid.valid_from ?? "—",
+                      g.valid.valid_to === null
+                        ? s.spansOngoing
+                        : (g.valid.valid_to_inclusive ?? g.valid.valid_to),
+                    )
+                  : s.pendingSummaryWholeRow}
+                {g.revoked_by !== undefined ? ` (revoked #${g.revoked_by})` : ""}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {impact.reverted !== undefined && impact.reverted.length > 0 && (
+        <div className="wv-rev-item">
+          <div className="wv-field-display">{s.pendingImpactReverted}</div>
+          <div className="wv-produced-list">
+            {impact.reverted.map((rv) => (
+              <div key={`${rv.seq}-${rv.fields.join(",")}`} className="wv-rev-meta num">
+                #{rv.seq} · {rv.actor.name} ·{" "}
+                <span className="wv-mono-text">{rv.fields.join(", ")}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {impact.referrers !== undefined && impact.referrers.length > 0 && (
+        <div className="wv-rev-item">
+          <div className="wv-field-display">{s.pendingImpactReferrers}</div>
+          <div className="wv-produced-list">
+            {impact.referrers.map((rf) => (
+              <div
+                key={`${rf.table}-${formatTargetLabel(rf, locale)}-${rf.field}`}
+                className="wv-rev-meta wv-mono-text num"
+              >
+                {rf.table} · {formatTargetLabel(rf, locale)} ({rf.field})
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function formatSchemaTarget(target: SchemaChange["target"]): string {
+  if ("slot" in target) return `slot:${target.name}`;
+  if (target.field !== undefined) return `${target.table}.${target.field}`;
+  if (target.rule === true) return `${target.table} (rule)`;
+  return target.table;
+}
+
+function decisionButtonClass(decision: Decision): string {
+  if (decision === "confirm" || decision === "take_candidate" || decision === "keep") {
+    return "wv-btn wv-btn-primary";
+  }
+  if (decision === "revoke" || decision === "take_previous" || decision === "cancel") {
+    return "wv-btn wv-btn-danger";
+  }
+  return "wv-btn";
+}
+
+function AwaitingSection({
+  detail,
+  locale,
+}: {
+  readonly detail: AwaitingDetail;
+  readonly locale: ViewerLocale;
+}) {
+  const s = getStrings(locale);
+  return (
+    <>
+      <section className="wv-pending-card">
+        <div className="wv-pending-card-head">
+          <h2>{s.pendingAwaitingProposalHeading}</h2>
+          <span className="wv-meta-chip num">
+            #{detail.proposal.seq} · {detail.proposal.intent} · {detail.proposal.actor.name}
+          </span>
+        </div>
+        {detail.proposal.valid !== undefined && (
+          <div className="wv-rev-meta num">
+            {s.rowSegmentHeading(
+              detail.proposal.valid.valid_from ?? "—",
+              detail.proposal.valid.valid_to === null
+                ? s.spansOngoing
+                : (detail.proposal.valid.valid_to_inclusive ?? detail.proposal.valid.valid_to),
+            )}
+          </div>
+        )}
+        {detail.proposal.revert !== undefined ? (
+          <div className="wv-banner wv-banner-warn" role="note">
+            <span>
+              {s.pendingProposalRevert(
+                detail.proposal.revert.undo,
+                detail.proposal.revert.include_later === true,
+              )}
+            </span>
+          </div>
+        ) : detail.proposal.set === null ? (
+          <div className="wv-banner wv-banner-warn" role="note">
+            <span>{s.pendingProposalRevoke}</span>
+          </div>
+        ) : (
+          <ValuesKeyValueList values={detail.proposal.set} locale={locale} />
+        )}
+      </section>
+
+      <section className="wv-pending-card">
+        <div className="wv-pending-card-head">
+          <h2>{s.pendingAwaitingCurrentHeading}</h2>
+        </div>
+        {detail.current.partially_deleted === true && (
+          <div className="wv-banner wv-banner-warn" role="note">
+            <span>{s.pendingPartialDeletedNote}</span>
+          </div>
+        )}
+        {detail.current.spans !== undefined ? (
+          <SpansList spans={detail.current.spans} locale={locale} />
+        ) : (
+          <ValuesKeyValueList values={detail.current.values} locale={locale} />
+        )}
+      </section>
+
+      <section className="wv-pending-card">
+        <div className="wv-pending-card-head">
+          <h2>{s.pendingAwaitingImpactHeading}</h2>
+        </div>
+        <ImpactDetails impact={detail.impact} locale={locale} />
+      </section>
+    </>
+  );
+}
+
+function ConflictSection({
+  detail,
+  locale,
+  selectedCandidate,
+  allowCandidateSelect,
+  onSelectCandidate,
+}: {
+  readonly detail: ConflictDetail;
+  readonly locale: ViewerLocale;
+  readonly selectedCandidate: number | undefined;
+  readonly allowCandidateSelect: boolean;
+  readonly onSelectCandidate: (index: number) => void;
+}) {
+  const s = getStrings(locale);
+  return (
+    <>
+      <section className="wv-pending-card">
+        <div className="wv-pending-card-head">
+          <h2>{s.pendingConflictEffectiveHeading}</h2>
+          {detail.effective.seq !== undefined && (
+            <span className="wv-meta-chip num">
+              #{detail.effective.seq}
+              {detail.effective.actor !== undefined ? ` · ${detail.effective.actor.name}` : ""}
+            </span>
+          )}
+        </div>
+        {detail.effective.partially_deleted === true && (
+          <div className="wv-banner wv-banner-warn" role="note">
+            <span>{s.pendingPartialDeletedNote}</span>
+          </div>
+        )}
+        {!detail.effective.exists ? (
+          <p className="wv-hint-text">{s.pendingConflictNoExists}</p>
+        ) : detail.effective.spans !== undefined ? (
+          <SpansList spans={detail.effective.spans} locale={locale} />
+        ) : (
+          <ValuesKeyValueList values={detail.effective.values} locale={locale} />
+        )}
+      </section>
+
+      <section className="wv-pending-card">
+        <div className="wv-pending-card-head">
+          <h2>{s.pendingConflictCandidatesHeading}</h2>
+          <span className="wv-section-count num">{detail.candidates.length}</span>
+        </div>
+        <div className="wv-produced-list">
+          {detail.candidates.map((cand) => {
+            const isSelected = selectedCandidate === cand.index;
+            const candImpact = detail.candidate_impact?.[String(cand.index)];
+            return (
+              <div
+                key={cand.index}
+                className={`wv-candidate-card ${isSelected ? "is-selected" : ""}`}
+              >
+                <div className="wv-rev-top">
+                  <div className="wv-rev-title num">
+                    <span>{s.pendingConflictCandidateHeader(cand.index, cand.seq)}</span>
+                    <span className="wv-meta-chip">{cand.intent}</span>
+                    <span className="wv-meta-chip">{cand.ver}</span>
+                    <span className="wv-meta-chip">{cand.cause}</span>
+                    {cand.level !== undefined && <span className="wv-meta-chip">{cand.level}</span>}
+                    {cand.literal !== undefined && (
+                      <span className="wv-meta-chip">{s.rowLiteralLabel(cand.literal)}</span>
+                    )}
+                  </div>
+                  {allowCandidateSelect && (
+                    <button
+                      type="button"
+                      className={`wv-btn wv-btn-sm ${isSelected ? "wv-btn-primary" : ""}`}
+                      aria-pressed={isSelected}
+                      onClick={() => onSelectCandidate(cand.index)}
+                    >
+                      {isSelected
+                        ? s.pendingConflictCandidateSelected
+                        : s.pendingConflictSelectCandidate(cand.index)}
+                    </button>
+                  )}
+                </div>
+                <div className="wv-rev-meta">{cand.actor.name}</div>
+                {cand.valid !== undefined && (
+                  <div className="wv-rev-meta num">
+                    {s.rowSegmentHeading(
+                      cand.valid.valid_from ?? "—",
+                      cand.valid.valid_to === null
+                        ? s.spansOngoing
+                        : (cand.valid.valid_to_inclusive ?? cand.valid.valid_to),
+                    )}
+                  </div>
+                )}
+                {cand.values !== undefined ? (
+                  <ValuesKeyValueList values={cand.values} locale={locale} />
+                ) : (
+                  <p className="wv-hint-text">{s.pendingProposalRevoke}</p>
+                )}
+                {candImpact !== undefined && <ImpactDetails impact={candImpact} locale={locale} />}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="wv-pending-card">
+        <div className="wv-pending-card-head">
+          <h2>{s.pendingConflictPreviousHeading}</h2>
+          <span className="wv-meta-chip num">#{detail.previous.seq}</span>
+        </div>
+        {detail.previous.partially_deleted === true && (
+          <div className="wv-banner wv-banner-warn" role="note">
+            <span>{s.pendingPartialDeletedNote}</span>
+          </div>
+        )}
+        {!detail.previous.exists ? (
+          <p className="wv-hint-text">{s.pendingConflictNoExists}</p>
+        ) : detail.previous.spans !== undefined ? (
+          <SpansList spans={detail.previous.spans} locale={locale} />
+        ) : (
+          <ValuesKeyValueList values={detail.previous.values} locale={locale} />
+        )}
+        {detail.reverted_by_previous.length > 0 && (
+          <div className="wv-rev-item">
+            <div className="wv-field-display">{s.pendingConflictRevertedByPrevious}</div>
+            <div className="wv-produced-list">
+              {detail.reverted_by_previous.map((rv) => (
+                <div key={`${rv.seq}-${rv.fields.join(",")}`} className="wv-rev-meta num">
+                  #{rv.seq} · {rv.actor.name} ·{" "}
+                  <span className="wv-mono-text">{rv.fields.join(", ")}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
+function FlaggedSection({
+  detail,
+  locale,
+}: {
+  readonly detail: FlaggedDetail;
+  readonly locale: ViewerLocale;
+}) {
+  const s = getStrings(locale);
+  return (
+    <>
+      <section className="wv-pending-card">
+        <div className="wv-pending-card-head">
+          <h2>{s.pendingFlaggedKeysHeading}</h2>
+          <span className="wv-mono-sub">{detail.keys.join(", ")}</span>
+        </div>
+        {detail.partially_deleted === true && (
+          <div className="wv-banner wv-banner-warn" role="note">
+            <span>{s.pendingPartialDeletedNote}</span>
+          </div>
+        )}
+        <ValuesKeyValueList values={detail.matched_values} locale={locale} />
+      </section>
+
+      <section className="wv-pending-card">
+        <div className="wv-pending-card-head">
+          <h2>{s.pendingFlaggedRelatedHeading}</h2>
+          <span className="wv-section-count num">{detail.related.length}</span>
+        </div>
+        <div className="wv-produced-list">
+          {detail.related.map((rel) => (
+            <div
+              key={`${rel.table}-${formatTargetLabel(rel, locale)}`}
+              className="wv-rev-item wv-mono-text num"
+            >
+              {rel.table} · {formatTargetLabel(rel, locale)}
+            </div>
+          ))}
+        </div>
+      </section>
+    </>
+  );
+}
+
+function SchemaChangeSection({
+  detail,
+  locale,
+}: {
+  readonly detail: SchemaChangeDetail;
+  readonly locale: ViewerLocale;
+}) {
+  const s = getStrings(locale);
+  return (
+    <>
+      <section className="wv-pending-card">
+        <div className="wv-pending-card-head">
+          <h2>{s.pendingSchemaChangesHeading}</h2>
+          <span className="wv-meta-chip num">
+            {s.pendingSchemaTargetSv(detail.sv, detail.target_sv)}
+          </span>
+        </div>
+        <div className="wv-rev-meta num">
+          {s.pendingSchemaDraftLabel}: <span className="wv-mono-text">{detail.draft}</span>
+        </div>
+        <div className="wv-produced-list">
+          {detail.changes.map((chg) => (
+            <div
+              key={`${chg.change}-${formatSchemaTarget(chg.target)}-${chg.from ?? ""}`}
+              className="wv-schema-change-item"
+            >
+              <div className="wv-pending-row-head">
+                <span className="wv-type-pill">{chg.change}</span>
+                <span className="wv-meta-chip">{chg.class}</span>
+                <span className="wv-mono-text">{formatSchemaTarget(chg.target)}</span>
+                {chg.destructive && (
+                  <span className="wv-mark-chip is-bad">{s.pendingSchemaDestructive}</span>
+                )}
+                {!chg.compatible_with_old_writes && (
+                  <span className="wv-mark-chip is-warn">{s.pendingSchemaIncompatible}</span>
+                )}
+                {chg.auto && <span className="wv-mark-chip is-good">{s.pendingSchemaAuto}</span>}
+                {chg.as_never_written === true && (
+                  <span className="wv-mark-chip is-neutral">{s.pendingSchemaNeverWritten}</span>
+                )}
+              </div>
+              {chg.from !== undefined && (
+                <div className="wv-schema-rename">
+                  {s.pendingSchemaRenamedFrom(chg.from)} → {formatSchemaTarget(chg.target)}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="wv-pending-card">
+        <div className="wv-pending-card-head">
+          <h2>{s.pendingSchemaImpactHeading}</h2>
+        </div>
+        <div className="wv-pending-meta num">
+          <span>{s.pendingSchemaRowsAffected(detail.impact.rows_affected)}</span>
+          {detail.impact.estimated_seconds !== undefined && (
+            <span>{s.pendingSchemaEstimatedSec(detail.impact.estimated_seconds)}</span>
+          )}
+          {detail.impact.trial !== undefined && (
+            <span>
+              {s.pendingSchemaTrialSummary(detail.impact.trial.rows, detail.impact.trial.failed)}
+            </span>
+          )}
+        </div>
+        {detail.impact.derived_changed.length > 0 && (
+          <div className="wv-rev-item">
+            <div className="wv-field-display">{s.pendingSchemaDerivedChanged}</div>
+            <div className="wv-produced-list">
+              {detail.impact.derived_changed.map((d) => (
+                <div key={d.table} className="wv-rev-meta wv-mono-text num">
+                  {d.table}: {d.rows}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {detail.migration !== undefined && (
+          <div className="wv-rev-item">
+            <div className="wv-field-display">{s.pendingSchemaMigrationHeading}</div>
+            <div className="wv-rev-meta num">
+              v{detail.migration.target_sv} · {detail.migration.state}
+              {detail.migration.progress !== undefined
+                ? ` (${detail.migration.progress.done}/${detail.migration.progress.total})`
+                : ""}
+            </div>
+            {detail.migration.failure !== undefined && (
+              <div className="wv-filter-error wv-mono-text num">
+                {detail.migration.failure.table}.{detail.migration.failure.field} (
+                {detail.migration.failure.row}): {detail.migration.failure.reason}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
+function DeletionSection({
+  detail,
+  locale,
+  nowMs,
+}: {
+  readonly detail: DeletionDetail;
+  readonly locale: ViewerLocale;
+  readonly nowMs: number;
+}) {
+  const s = getStrings(locale);
+  const countdown = computeGraceCountdown(detail.expires_at, nowMs);
+  const isExpired = detail.overdue === true || countdown.expired;
+  const formattedDeadline = formatInstantShort(detail.expires_at, locale, { includeYear: true });
+  const sources = detail.sources ?? [];
+  const rows = detail.rows ?? [];
+
+  return (
+    <>
+      {detail.status === "open" && (
+        <section className="wv-pending-card">
+          <div className="wv-pending-card-head">
+            <h2>{s.pendingDeletionGraceHeading}</h2>
+            <span className="wv-meta-chip num">
+              {s.pendingSummaryDeletion(
+                detail.totals.sources,
+                detail.totals.rows,
+                detail.totals.derived,
+              )}
+            </span>
+          </div>
+          <div className={`wv-grace-box ${isExpired ? "is-expired" : ""}`}>
+            <span className="wv-meta-k">{s.pendingDeletionCountdownLabel}</span>
+            <div className="wv-grace-countdown num">{formatGraceCountdown(countdown, locale)}</div>
+            <div className="wv-grace-deadline num">
+              {s.pendingDeletionAbsoluteDeadline(formattedDeadline)}
+            </div>
+            {isExpired && <div className="wv-filter-error">{s.pendingDeletionGraceEndedNote}</div>}
+          </div>
+        </section>
+      )}
+
+      <section className="wv-pending-card">
+        <div className="wv-pending-card-head">
+          <h2>{s.pendingDeletionSourcesHeading}</h2>
+          <span className="wv-section-count num">{detail.totals.sources}</span>
+        </div>
+        {detail.totals.sources > sources.length && (
+          <div className="wv-banner wv-banner-neutral" role="status">
+            <span>{s.pendingDeletionTruncated(sources.length, detail.totals.sources)}</span>
+          </div>
+        )}
+        <div className="wv-inline-links">
+          {sources.map((srcId) => (
+            <span key={srcId} className="wv-type-pill num">
+              {srcId}
+            </span>
+          ))}
+        </div>
+      </section>
+
+      <section className="wv-pending-card">
+        <div className="wv-pending-card-head">
+          <h2>{s.pendingDeletionRowsHeading}</h2>
+          <span className="wv-section-count num">{detail.totals.rows}</span>
+        </div>
+        {detail.totals.rows > rows.length && (
+          <div className="wv-banner wv-banner-neutral" role="status">
+            <span>{s.pendingDeletionTruncated(rows.length, detail.totals.rows)}</span>
+          </div>
+        )}
+        <div className="wv-produced-list">
+          {rows.map((rowRef) => (
+            <div
+              key={`${rowRef.table}-${formatTargetLabel(rowRef, locale)}`}
+              className="wv-rev-item wv-mono-text num"
+            >
+              {rowRef.table} · {formatTargetLabel(rowRef, locale)}
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {detail.states.length > 0 && (
+        <section className="wv-pending-card">
+          <div className="wv-pending-card-head">
+            <h2>{s.pendingDeletionStatesHeading}</h2>
+          </div>
+          <div className="wv-produced-list">
+            {detail.states.map((st) => (
+              <div key={`${st.place}-${st.state}-${st.since}`} className="wv-rev-item">
+                <div className="wv-pending-row-head">
+                  <span className="wv-type-pill">{st.place}</span>
+                  <span className={`wv-mark-chip ${st.overdue === true ? "is-bad" : "is-neutral"}`}>
+                    {st.state}
+                  </span>
+                  {st.managed === false && (
+                    <span className="wv-meta-chip">{s.pendingDeletionUnmanagedBackup}</span>
+                  )}
+                  {st.deferred_to_next_start === true && (
+                    <span className="wv-meta-chip">{s.pendingDeletionDeferredNextStart}</span>
+                  )}
+                </div>
+                <div className="wv-rev-meta num">
+                  {formatInstantShort(st.since, locale, { includeYear: true })}
+                  {st.due !== undefined
+                    ? ` → ${formatInstantShort(st.due, locale, { includeYear: true })}`
+                    : ""}
+                </div>
+                {st.missing !== undefined && st.missing.length > 0 && (
+                  <div className="wv-rev-meta wv-mono-text">{st.missing.join(", ")}</div>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </>
+  );
+}
+
+/**
+ * Pure presentational body for `/pending/{item_id}` (exported for SSR rendering and contract tests).
+ */
+export function PendingDetailContent({
+  detail,
+  sessionMode,
+  locale,
+  nowMs,
+  selectedCandidate,
+  note,
+  submitting,
+  copiedCommand,
+  onSelectCandidate,
+  onNoteChange,
+  onSubmitDecision,
+  onCopyCommand,
+  onOpenPendingItem,
+}: {
+  readonly detail: PendingDetailResult;
+  readonly sessionMode: WebSession["mode"];
+  readonly locale: ViewerLocale;
+  readonly nowMs: number;
+  readonly selectedCandidate: number | undefined;
+  readonly note: string;
+  readonly submitting: boolean;
+  readonly copiedCommand: string | null;
+  readonly onSelectCandidate: (index: number) => void;
+  readonly onNoteChange: (value: string) => void;
+  readonly onSubmitDecision: (decision: Decision) => void;
+  readonly onCopyCommand: (cmd: string) => void;
+  readonly onOpenPendingItem: (itemId: string) => void;
+}) {
+  const s = getStrings(locale);
+  const deletionCountdown =
+    detail.type === "deletion" ? computeGraceCountdown(detail.expires_at, nowMs) : undefined;
+  const graceExpired =
+    detail.type === "deletion" && (detail.overdue === true || deletionCountdown?.expired === true);
+  const submittable = viewerSubmittableDecisions(detail, graceExpired);
+  const userOnly = detail.status === "open" ? (detail.user_session_only ?? []) : [];
+  const showNoteInput =
+    detail.status === "open" && detail.type !== "deletion" && submittable.length > 0;
+
+  const handlePendingLink = (e: MouseEvent<HTMLAnchorElement>, targetItemId: string) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    onOpenPendingItem(targetItemId);
+  };
+
+  const localCommands: string[] = [];
+  if (sessionMode === "local" && userOnly.length > 0) {
+    for (const dec of userOnly) {
+      if (dec === "take_candidate" && detail.type === "conflict") {
+        if (detail.candidates.length === 0) {
+          localCommands.push(buildLocalResolveCommand(detail.id, dec));
+        } else {
+          for (const cand of detail.candidates) {
+            localCommands.push(buildLocalResolveCommand(detail.id, dec, cand.index));
+          }
+        }
+      } else {
+        localCommands.push(buildLocalResolveCommand(detail.id, dec));
+      }
+    }
+  }
+
+  return (
+    <div className="wv-pending-stack">
+      <div className="wv-schema-meta-grid">
+        <div className="wv-meta-kv">
+          <span className="wv-meta-k">{s.pendingItemVerLabel}</span>
+          <span className="wv-meta-v wv-mono-text num">{detail.item_ver}</span>
+        </div>
+        <div className="wv-meta-kv">
+          <span className="wv-meta-k">{s.pendingSlotFilterLabel}</span>
+          <span className="wv-meta-v wv-mono-text">{detail.slot}</span>
+        </div>
+        <div className="wv-meta-kv">
+          <span className="wv-meta-k">{s.pendingReasonLabel}</span>
+          <span className="wv-meta-v wv-mono-text">{detail.reason}</span>
+        </div>
+        <div className="wv-meta-kv">
+          <span className="wv-meta-k">{s.pendingOpenedByLabel}</span>
+          <span className="wv-meta-v">{detail.opened_by.name}</span>
+        </div>
+        <div className="wv-meta-kv">
+          <span className="wv-meta-k">{s.pendingOpenedAtLabel}</span>
+          <span className="wv-meta-v num">
+            {formatInstantShort(detail.opened_at, locale, { includeYear: true })}
+          </span>
+        </div>
+        {"target" in detail && (
+          <div className="wv-meta-kv">
+            <span className="wv-meta-k">{s.pendingTargetLabel}</span>
+            <span className="wv-meta-v wv-mono-text num">
+              {detail.target.table} · {formatTargetLabel(detail.target, locale)}
+            </span>
+          </div>
+        )}
+        {"target" in detail &&
+          detail.target.unit !== undefined &&
+          detail.target.unit.length > 0 && (
+            <div className="wv-meta-kv">
+              <span className="wv-meta-k">{s.pendingUnitLabel}</span>
+              <span className="wv-meta-v wv-mono-text">{detail.target.unit.join(", ")}</span>
+            </div>
+          )}
+      </div>
+
+      {detail.blocked !== undefined && (
+        <div className="wv-banner wv-banner-warn" role="status">
+          <div className="wv-produced-list">
+            <span>
+              {s.pendingBlockedBanner(
+                formatInstantShort(detail.blocked.expires_at, locale, { includeYear: true }),
+              )}
+            </span>
+            <div className="wv-inline-links">
+              <span className="wv-meta-k">{s.pendingBlockedDeletionsLabel}:</span>
+              {detail.blocked.deletions.map((delId) => (
+                <a
+                  key={delId}
+                  href={pendingItemPath(delId)}
+                  className="wv-mark-chip is-warn num"
+                  onClick={(e) => handlePendingLink(e, delId)}
+                >
+                  {delId}
+                </a>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {detail.type === "deletion" && detail.overdue === true && (
+        <div className="wv-banner wv-banner-bad" role="status">
+          <span>
+            {s.pendingOverdueBanner(
+              formatInstantShort(detail.expires_at, locale, { includeYear: true }),
+            )}
+          </span>
+        </div>
+      )}
+
+      {detail.resolution !== undefined && (
+        <div className="wv-banner wv-banner-good" role="status">
+          <span>
+            {"executed" in detail.resolution
+              ? s.pendingExecutedBanner(
+                  detail.resolution.reason,
+                  formatInstantShort(detail.resolution.at, locale, { includeYear: true }),
+                  detail.resolution.seq,
+                )
+              : s.pendingResolvedBanner(
+                  s.pendingDecisionLabels[detail.resolution.decision],
+                  detail.resolution.actor.name,
+                  formatInstantShort(detail.resolution.at, locale, { includeYear: true }),
+                  detail.resolution.seq,
+                )}
+            {"note" in detail.resolution && detail.resolution.note !== undefined
+              ? ` · ${detail.resolution.note}`
+              : ""}
+          </span>
+        </div>
+      )}
+
+      {detail.superseded !== undefined && (
+        <div className="wv-banner wv-banner-neutral" role="status">
+          <span>
+            {s.pendingSupersededBanner(
+              detail.superseded.reason,
+              formatInstantShort(detail.superseded.at, locale, { includeYear: true }),
+              detail.superseded.by,
+            )}
+          </span>
+        </div>
+      )}
+
+      {detail.type === "awaiting_confirmation" && (
+        <AwaitingSection detail={detail} locale={locale} />
+      )}
+      {detail.type === "conflict" && (
+        <ConflictSection
+          detail={detail}
+          locale={locale}
+          selectedCandidate={selectedCandidate}
+          allowCandidateSelect={submittable.includes("take_candidate")}
+          onSelectCandidate={onSelectCandidate}
+        />
+      )}
+      {detail.type === "flagged" && <FlaggedSection detail={detail} locale={locale} />}
+      {detail.type === "schema_change" && <SchemaChangeSection detail={detail} locale={locale} />}
+      {detail.type === "deletion" && (
+        <DeletionSection detail={detail} locale={locale} nowMs={nowMs} />
+      )}
+
+      {detail.status === "open" && (
+        <section className="wv-pending-card">
+          <div className="wv-pending-card-head">
+            <h2>{s.pendingActionsHeading}</h2>
+          </div>
+
+          {userOnly.length > 0 && (
+            <section className="wv-user-only-box" aria-label={s.pendingUserSessionOnlyTitle}>
+              <h3>{s.pendingUserSessionOnlyTitle}</h3>
+              <p>{s.pendingUserSessionOnlyDesc(userOnly.map((d) => s.pendingDecisionLabels[d]))}</p>
+              {sessionMode === "server" ? (
+                isSafeConfirmUrl(detail.confirm_url) ? (
+                  <div className="wv-decision-bar">
+                    <a
+                      className="wv-btn wv-btn-primary"
+                      href={detail.confirm_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {s.pendingServerConfirmBtn}
+                    </a>
+                  </div>
+                ) : (
+                  <p>{s.pendingServerConfirmUnavailable}</p>
+                )
+              ) : (
+                <>
+                  <p>{s.pendingLocalCommandHint}</p>
+                  <div className="wv-cmd-list">
+                    {localCommands.map((cmd) => (
+                      <div key={cmd} className="wv-cmd-row">
+                        <code className="wv-cmd-code">{cmd}</code>
+                        <button
+                          type="button"
+                          className="wv-btn wv-btn-sm"
+                          onClick={() => onCopyCommand(cmd)}
+                        >
+                          {copiedCommand === cmd ? s.pendingCopiedCommand : s.pendingCopyCommand}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </section>
+          )}
+
+          {showNoteInput && (
+            <label className="wv-field">
+              <span>{s.pendingNoteLabel}</span>
+              <input
+                type="text"
+                className="wv-input"
+                placeholder={s.pendingNotePlaceholder}
+                value={note}
+                disabled={submitting}
+                onChange={(e) => onNoteChange(e.target.value)}
+              />
+            </label>
+          )}
+
+          {submittable.length > 0 ? (
+            <div className="wv-decision-bar">
+              {submittable.map((decision) => {
+                const needsCandidate =
+                  detail.type === "conflict" &&
+                  decision === "take_candidate" &&
+                  selectedCandidate === undefined;
+                return (
+                  <button
+                    key={decision}
+                    type="button"
+                    className={decisionButtonClass(decision)}
+                    disabled={submitting || needsCandidate}
+                    onClick={() => onSubmitDecision(decision)}
+                  >
+                    {submitting ? s.pendingSubmitting : s.pendingDecisionLabels[decision]}
+                  </button>
+                );
+              })}
+            </div>
+          ) : userOnly.length === 0 ? (
+            <p className="wv-hint-text">{s.pendingNoActionsAvailable}</p>
+          ) : null}
+        </section>
+      )}
+    </div>
+  );
+}
+
+export function PendingDetailPage({
+  client,
+  itemId,
+  sessionMode,
+  locale,
+  onGoPendingList,
+  onOpenPendingItem,
+  onPendingMutated,
+  onUnauthorized,
+}: {
+  readonly client: WebClient;
+  readonly itemId: string;
+  readonly sessionMode: WebSession["mode"];
+  readonly locale: ViewerLocale;
+  readonly onGoPendingList: () => void;
+  readonly onOpenPendingItem: (itemId: string) => void;
+  readonly onPendingMutated?: (() => void) | undefined;
+  readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
+}) {
+  const s = getStrings(locale);
+  const [detail, setDetail] = useState<PendingDetailResult | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [notFound, setNotFound] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [selectedCandidate, setSelectedCandidate] = useState<number | undefined>(undefined);
+  const [note, setNote] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [mismatchNotice, setMismatchNotice] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [copiedCommand, setCopiedCommand] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const detailGateRef = useRef<RequestGate | null>(null);
+  if (detailGateRef.current === null) detailGateRef.current = new RequestGate();
+
+  const applyDetail = useCallback((next: PendingDetailResult) => {
+    setDetail(next);
+    if (next.type === "conflict") {
+      setSelectedCandidate((prev) => {
+        if (prev !== undefined && next.candidates.some((c) => c.index === prev)) return prev;
+        return next.candidates.length === 1 ? next.candidates[0]?.index : undefined;
+      });
+    } else {
+      setSelectedCandidate(undefined);
+    }
+  }, []);
+
+  const loadDetail = useCallback(async () => {
+    const gate = detailGateRef.current;
+    if (gate === null) return;
+    await runPendingDetailLoad(gate, client, itemId, {
+      onStart: () => {
+        setLoading(true);
+        setNotFound(false);
+        setLoadError(null);
+      },
+      onSuccess: (res) => {
+        applyDetail(res);
+      },
+      onNotFound: () => setNotFound(true),
+      onUnauthorized,
+      onError: (msg) => setLoadError(msg),
+      onFinally: () => setLoading(false),
+    });
+  }, [applyDetail, client, itemId, onUnauthorized]);
+
+  useEffect(() => {
+    void loadDetail();
+    return () => {
+      detailGateRef.current?.abort();
+    };
+  }, [loadDetail]);
+
+  // Local 1-second timer for open privacy deletion grace periods.
+  useEffect(() => {
+    if (detail?.type !== "deletion" || detail.status !== "open" || detail.overdue === true) {
+      return;
+    }
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1_000);
+    return () => window.clearInterval(timer);
+  }, [detail]);
+
+  const activity = useActivityPoll({
+    client,
+    slot: detail?.slot,
+    enabled: detail !== null && !loading && !notFound,
+    onUnauthorized,
+  });
+
+  const handleManualRefresh = () => {
+    activity.dismissAndAcknowledge();
+    setMismatchNotice(false);
+    setActionError(null);
+    void loadDetail();
+  };
+
+  const handleCopyCommand = (cmd: string) => {
+    if (typeof navigator !== "undefined" && navigator.clipboard !== undefined) {
+      void navigator.clipboard.writeText(cmd).then(
+        () => setCopiedCommand(cmd),
+        () => setCopiedCommand(cmd),
+      );
+    } else {
+      setCopiedCommand(cmd);
+    }
+  };
+
+  const handleSubmitDecision = async (decision: Decision) => {
+    if (detail === null || submitting) return;
+    setSubmitting(true);
+    setMismatchNotice(false);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      const isDeletionCancel = detail.type === "deletion" && decision === "cancel";
+      const result = await client.resolvePendingItem(detail.id, {
+        decision,
+        ...(isDeletionCancel ? {} : { item_ver: detail.item_ver }),
+        ...(detail.type === "conflict" &&
+        decision === "take_candidate" &&
+        selectedCandidate !== undefined
+          ? { candidate: selectedCandidate }
+          : {}),
+        ...(!isDeletionCancel && note.trim() !== "" ? { note: note.trim() } : {}),
+      });
+      const parts = [
+        s.pendingResolveSuccessBanner(s.pendingDecisionLabels[result.decision], result.item_ver),
+      ];
+      if (result.cancelled !== undefined) {
+        parts.push(s.pendingResolveSuccessCancelled(result.cancelled.rows.length));
+      }
+      if (result.schema?.switched === true && result.schema.sv !== undefined) {
+        parts.push(s.pendingResolveSuccessSchema(result.schema.sv));
+      }
+      setActionSuccess(parts.join(" "));
+      setNote("");
+      onPendingMutated?.();
+      await loadDetail();
+    } catch (err: unknown) {
+      if (err instanceof WebError && err.status === 401) {
+        onUnauthorized(err.login, err.reason);
+        return;
+      }
+      const updatedCurrent = extractConfirmationMismatchCurrent(err);
+      if (updatedCurrent !== undefined) {
+        // Refresh UI to server's `current` and require a fresh human confirmation; NEVER auto-resend.
+        applyDetail(updatedCurrent);
+        setMismatchNotice(true);
+        return;
+      }
+      const closedInfo = extractItemClosedInfo(err);
+      if (closedInfo !== undefined) {
+        const detailText =
+          closedInfo.reason === "expired" && closedInfo.expiresAt !== undefined
+            ? s.pendingOverdueBanner(
+                formatInstantShort(closedInfo.expiresAt, locale, { includeYear: true }),
+              )
+            : (closedInfo.reason ??
+              (closedInfo.resolution !== undefined
+                ? "resolved"
+                : closedInfo.superseded !== undefined
+                  ? closedInfo.superseded.reason
+                  : "closed"));
+        setActionError(s.pendingClosedErrorBanner(detailText));
+        onPendingMutated?.();
+        await loadDetail();
+        return;
+      }
+      if (err instanceof WebError && err.code === "read_first") {
+        setActionError(s.pendingReadFirstBanner);
+        return;
+      }
+      if (err instanceof WebError && err.status === 403 && err.code === "insufficient_scope") {
+        setActionError(s.pendingForbiddenBanner);
+        return;
+      }
+      setActionError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleBackClick = (e: MouseEvent<HTMLAnchorElement>) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    onGoPendingList();
+  };
+
+  if (notFound) {
+    return <NotFoundView locale={locale} onGoHome={onGoPendingList} />;
+  }
+
+  return (
+    <div className="wv-list-page">
+      <div className="wv-detail-topbar">
+        <a className="wv-btn wv-btn-sm" href={pendingListPath()} onClick={handleBackClick}>
+          <ArrowLeftIcon />
+          <span>{s.pendingBackToList}</span>
+        </a>
+        <button
+          type="button"
+          className="wv-btn wv-btn-sm"
+          disabled={loading}
+          onClick={handleManualRefresh}
+        >
+          <RefreshIcon />
+          <span>{s.activityRefreshBtn}</span>
+        </button>
+      </div>
+
+      <ActivityBanner
+        hasUpdates={activity.hasUpdates}
+        restored={activity.restored}
+        locale={locale}
+        refreshing={loading}
+        onRefresh={handleManualRefresh}
+      />
+
+      <div className="wv-list-head">
+        <div>
+          <h1 className="wv-break-anywhere num">{detail?.id ?? itemId}</h1>
+          {detail !== null && (
+            <div className="wv-pending-row-head">
+              <span className="wv-meta-chip">{s.pendingTypeLabels[detail.type]}</span>
+              <span
+                className={`wv-mark-chip ${
+                  detail.status === "open"
+                    ? "is-warn"
+                    : detail.status === "resolved"
+                      ? "is-good"
+                      : "is-neutral"
+                }`}
+              >
+                {s.pendingStatusLabels[detail.status]}
+              </span>
+              <span className="wv-meta-chip num">{s.slotSchemaVer(detail.sv)}</span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {loadError !== null && (
+        <div className="wv-banner wv-banner-bad" role="alert">
+          <span>{loadError}</span>
+          <button type="button" className="wv-btn wv-btn-sm" onClick={() => void loadDetail()}>
+            {s.retry}
+          </button>
+        </div>
+      )}
+
+      {mismatchNotice && (
+        <div className="wv-banner wv-banner-warn" role="alert">
+          <span>{s.pendingMismatchBanner}</span>
+        </div>
+      )}
+
+      {actionError !== null && (
+        <div className="wv-banner wv-banner-bad" role="alert">
+          <span>{actionError}</span>
+        </div>
+      )}
+
+      {actionSuccess !== null && (
+        <div className="wv-banner wv-banner-good" role="status">
+          <span>{actionSuccess}</span>
+        </div>
+      )}
+
+      {loading && detail === null ? (
+        <div className="ss-empty-compact">{s.loading}</div>
+      ) : detail !== null ? (
+        <PendingDetailContent
+          detail={detail}
+          sessionMode={sessionMode}
+          locale={locale}
+          nowMs={nowMs}
+          selectedCandidate={selectedCandidate}
+          note={note}
+          submitting={submitting}
+          copiedCommand={copiedCommand}
+          onSelectCandidate={setSelectedCandidate}
+          onNoteChange={setNote}
+          onSubmitDecision={(dec) => void handleSubmitDecision(dec)}
+          onCopyCommand={handleCopyCommand}
+          onOpenPendingItem={onOpenPendingItem}
+        />
+      ) : null}
+    </div>
+  );
+}

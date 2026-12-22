@@ -9,6 +9,12 @@ import { codeIn } from "./boot.ts";
 import { WebClient, WebError } from "./client.ts";
 import {
   MOCK_LEDGER_SLOT_ID,
+  MOCK_PENDING_1_ID,
+  MOCK_PENDING_2_ID,
+  MOCK_PENDING_4_ID,
+  MOCK_PENDING_5_ID,
+  MOCK_PENDING_7_ID,
+  MOCK_PENDING_8_ID,
   MOCK_SOURCE_BULK_ID,
   MOCK_SOURCE_PENDING_DEL_ID,
   MOCK_SOURCE_RECEIPT_ID,
@@ -718,5 +724,180 @@ describe("the 0.6.0 browsing operations through the client and the mock", () => 
     });
     expect(tablesAct.mode).toBe("tables");
     expect(tablesAct.tables.length).toBeGreaterThan(0);
+  });
+
+  it("pending detail, resolve error semantics, and privacy deletion flow work end-to-end against /web mock", async () => {
+    const serverStore = createMockStore();
+    const serverScenario: MockScenario = { mode: "server", state: "ok", store: serverStore };
+    const sm = mockFetch(serverScenario);
+    const serverClient = new WebClient({ fetch: sm.fetch });
+    await serverClient.readSession();
+
+    // Pending list cursor pagination + value-free summary.
+    const p1 = await serverClient.listPending({ status: "open", summary: true, limit: 3 });
+    expect(p1.items).toHaveLength(3);
+    expect(p1.next_cursor).toBe("cur_pending_3");
+    const p2 = await serverClient.listPending({
+      status: "open",
+      summary: true,
+      limit: 3,
+      ...(p1.next_cursor !== undefined ? { cursor: p1.next_cursor } : {}),
+    });
+    expect(p2.items.length).toBeGreaterThan(0);
+
+    // Server mode returns confirm_url for user_session_only; local mode strips it.
+    const serverUserOnly = await serverClient.getPendingItem(MOCK_PENDING_2_ID);
+    expect(serverUserOnly.user_session_only).toEqual(["confirm"]);
+    expect(serverUserOnly.confirm_url).toContain("https://");
+
+    const localScenario: MockScenario = { mode: "local", state: "ok" };
+    const lm = mockFetch(localScenario);
+    const localClient = new WebClient({ fetch: lm.fetch });
+    await localClient.redeem("mock-local-code");
+    const localUserOnly = await localClient.getPendingItem(MOCK_PENDING_2_ID);
+    expect(localUserOnly.user_session_only).toEqual(["confirm"]);
+    expect(localUserOnly.confirm_url).toBeUndefined();
+
+    // Missing item_ver on non-cancel resolve answers 409 read_first (zero fallback on /web).
+    const conflict = await serverClient.getPendingItem(MOCK_PENDING_1_ID);
+    const readFirstErr = await serverClient
+      .resolvePendingItem(MOCK_PENDING_1_ID, { decision: "keep_effective" })
+      .catch((x: unknown) => x);
+    expect(readFirstErr).toMatchObject({ status: 409, code: "read_first", reason: "no_read" });
+
+    // Stale item_ver answers 409 confirmation_mismatch carrying `current` (never auto-retried).
+    const callsBeforeMismatch = sm.seen.length;
+    const mismatchErr = await serverClient
+      .resolvePendingItem(MOCK_PENDING_1_ID, {
+        decision: "keep_effective",
+        item_ver: "iv_stale_0",
+      })
+      .catch((x: unknown) => x);
+    expect(mismatchErr).toMatchObject({ status: 409, code: "confirmation_mismatch" });
+    expect((mismatchErr as WebError).body?.error["current"]).toMatchObject({
+      id: MOCK_PENDING_1_ID,
+      item_ver: conflict.item_ver,
+    });
+    expect(sm.seen.length - callsBeforeMismatch).toBe(1);
+
+    // Submitting a user_session_only decision over /web answers 403 insufficient_scope.
+    const forbiddenErr = await serverClient
+      .resolvePendingItem(MOCK_PENDING_2_ID, {
+        decision: "confirm",
+        item_ver: serverUserOnly.item_ver,
+      })
+      .catch((x: unknown) => x);
+    expect(forbiddenErr).toMatchObject({ status: 403, code: "insufficient_scope" });
+
+    // Already closed item and overdue deletion answer 409 item_closed.
+    const closedErr = await serverClient
+      .resolvePendingItem(MOCK_PENDING_8_ID, { decision: "confirm", item_ver: "iv_resolved_8" })
+      .catch((x: unknown) => x);
+    expect(closedErr).toMatchObject({ status: 409, code: "item_closed" });
+
+    const overdueErr = await serverClient
+      .resolvePendingItem(MOCK_PENDING_7_ID, { decision: "cancel" })
+      .catch((x: unknown) => x);
+    expect(overdueErr).toMatchObject({ status: 409, code: "item_closed", reason: "expired" });
+
+    // Schema change item carries `SchemaChange.from` and confirms cleanly with `item_ver`.
+    const schemaItem = await serverClient.getPendingItem(MOCK_PENDING_5_ID);
+    expect(schemaItem.type).toBe("schema_change");
+    if (schemaItem.type === "schema_change") {
+      expect(schemaItem.changes[0]?.from).toBe("memo");
+    }
+    const schemaResolved = await serverClient.resolvePendingItem(MOCK_PENDING_5_ID, {
+      decision: "confirm",
+      item_ver: schemaItem.item_ver,
+    });
+    expect(schemaResolved.status).toBe("resolved");
+    expect(schemaResolved.schema).toEqual({ switched: true, sv: 5 });
+
+    // Conflict take_candidate carries candidate index and omits `id` from JSON body.
+    const conflictResolved = await serverClient.resolvePendingItem(MOCK_PENDING_1_ID, {
+      decision: "take_candidate",
+      item_ver: conflict.item_ver,
+      candidate: 0,
+      note: "Verified on receipt",
+    });
+    expect(conflictResolved.status).toBe("resolved");
+    const lastResolveBody = JSON.parse(sm.seen[sm.seen.length - 1]?.body ?? "{}") as Record<
+      string,
+      unknown
+    >;
+    expect(lastResolveBody["id"]).toBeUndefined();
+    expect(lastResolveBody["candidate"]).toBe(0);
+
+    // Privacy deletion preview (50-row truncation + cursor paging) and whole-slot 403 rejection.
+    const bulkPreview = await serverClient.previewPrivacyDeletion({
+      sources: [MOCK_SOURCE_BULK_ID],
+    });
+    expect(bulkPreview.kind).toBe("privacy");
+    expect(bulkPreview.grace_until).toBeTruthy();
+    expect(bulkPreview.rows).toHaveLength(50);
+    expect(bulkPreview.totals.rows).toBe(64);
+    expect(bulkPreview.next_cursor).toBe("cur_del_50");
+
+    const bulkPage2 = await serverClient.previewPrivacyDeletion({
+      confirm: bulkPreview.confirm,
+      ...(bulkPreview.next_cursor !== undefined ? { cursor: bulkPreview.next_cursor } : {}),
+    });
+    expect(bulkPage2.rows).toHaveLength(14);
+    expect(bulkPage2.next_cursor).toBeUndefined();
+
+    // Whole-slot deletion preview and immediate deletion are refused with 403 on /web.
+    const slotDelAns = await handleMock(serverScenario, {
+      method: "POST",
+      url: "/web/deletions/preview",
+      headers: { "x-csrf-token": "mock-csrf-token" },
+      body: JSON.stringify({ kind: "slot", slot_id: MOCK_LEDGER_SLOT_ID }),
+    });
+    expect(slotDelAns.status).toBe(403);
+    expect((slotDelAns.body as { error: { code: string } }).error.code).toBe("insufficient_scope");
+
+    const immediateAns = await handleMock(serverScenario, {
+      method: "POST",
+      url: "/web/deletions",
+      headers: { "x-csrf-token": "mock-csrf-token" },
+      body: JSON.stringify({ confirm: bulkPreview.confirm, immediate: true }),
+    });
+    expect(immediateAns.status).toBe(403);
+
+    // preview_outdated & handle_expired error shapes.
+    const outdatedErr = await serverClient
+      .confirmPrivacyDeletion("dc_mock_outdated")
+      .catch((x: unknown) => x);
+    expect(outdatedErr).toMatchObject({ status: 409, code: "preview_outdated" });
+
+    const executedErr = await serverClient
+      .confirmPrivacyDeletion("dc_mock_executed")
+      .catch((x: unknown) => x);
+    expect(executedErr).toMatchObject({ status: 410, code: "handle_expired", reason: "executed" });
+
+    // Full interactive lifecycle: preview -> confirm (202) -> open pending detail -> cancel.
+    const receiptPreview = await serverClient.previewPrivacyDeletion({
+      sources: [MOCK_SOURCE_RECEIPT_ID],
+    });
+    const receipt = await serverClient.confirmPrivacyDeletion(receiptPreview.confirm);
+    expect(receipt.kind).toBe("privacy");
+    expect(receipt.deletion.cancel_with.decision).toBe("cancel");
+
+    const createdItem = await serverClient.getPendingItem(receipt.deletion.id);
+    expect(createdItem.type).toBe("deletion");
+    expect(createdItem.decisions).toEqual(["cancel"]);
+
+    const cancelled = await serverClient.resolvePendingItem(receipt.deletion.id, {
+      decision: "cancel",
+    });
+    expect(cancelled.status).toBe("resolved");
+    expect(cancelled.decision).toBe("cancel");
+
+    // Existing open deletion item detail lists sources & capped 50/54 rows.
+    const existingDel = await serverClient.getPendingItem(MOCK_PENDING_4_ID);
+    expect(existingDel.type).toBe("deletion");
+    if (existingDel.type === "deletion") {
+      expect(existingDel.rows).toHaveLength(50);
+      expect(existingDel.totals.rows).toBe(54);
+    }
   });
 });

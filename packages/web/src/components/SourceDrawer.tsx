@@ -3,12 +3,13 @@
 // Plain text only (zero HTML injection); withholds text/file/produced when deletion state is set.
 
 import type { SourcesGetResult } from "@fluxvita/saveslot-contract";
-import { type MouseEvent, useEffect, useState } from "react";
+import { type MouseEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { type WebClient, WebError } from "../client.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { formatTargetLabel } from "../record-format.ts";
 import { pendingItemPath } from "../routes.ts";
+import { PrivacyDeletionModal } from "./PrivacyDeletionModal.tsx";
 
 export function SourceDrawer({
   client,
@@ -16,6 +17,7 @@ export function SourceDrawer({
   locale,
   onClose,
   onOpenPendingItem,
+  onPendingMutated,
   onUnauthorized,
 }: {
   readonly client: WebClient;
@@ -23,6 +25,7 @@ export function SourceDrawer({
   readonly locale: ViewerLocale;
   readonly onClose: () => void;
   readonly onOpenPendingItem: (itemId: string) => void;
+  readonly onPendingMutated?: (() => void) | undefined;
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
 }) {
   const s = getStrings(locale);
@@ -30,7 +33,14 @@ export function SourceDrawer({
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [deletionModalOpen, setDeletionModalOpen] = useState(false);
+  const [reloadTick, setReloadTick] = useState(0);
 
+  const reloadSource = useCallback(() => {
+    setReloadTick((n) => n + 1);
+  }, []);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reloadTick triggers a fresh source load after privacy deletion/cancel.
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
@@ -59,15 +69,15 @@ export function SourceDrawer({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [client, onUnauthorized, sourceId]);
+  }, [client, onUnauthorized, reloadTick, sourceId]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !deletionModalOpen) onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  }, [deletionModalOpen, onClose]);
 
   const handlePendingClick = (e: MouseEvent<HTMLAnchorElement>, itemId: string) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
@@ -78,6 +88,11 @@ export function SourceDrawer({
   const produced = source?.produced ?? [];
   const producedTotal = source?.produced_total ?? produced.length;
   const isTruncated = producedTotal > produced.length;
+
+  const deletionSources = useMemo(
+    () => (source !== null ? ([source.id] as const) : ([] as const)),
+    [source],
+  );
 
   const drawerNode = (
     <div
@@ -251,10 +266,40 @@ export function SourceDrawer({
                   )}
                 </section>
               )}
+              {source.deletion === undefined && (
+                <div className="wv-source-drawer-actions">
+                  <button
+                    type="button"
+                    className="wv-btn wv-btn-sm wv-btn-danger"
+                    onClick={() => setDeletionModalOpen(true)}
+                  >
+                    {s.sourceDeleteAction}
+                  </button>
+                </div>
+              )}
             </>
           )}
         </div>
       </div>
+
+      {deletionModalOpen && source !== null && (
+        <PrivacyDeletionModal
+          client={client}
+          sources={deletionSources}
+          locale={locale}
+          onClose={() => setDeletionModalOpen(false)}
+          onOpenPendingItem={(id) => {
+            setDeletionModalOpen(false);
+            onClose();
+            onOpenPendingItem(id);
+          }}
+          onDeletionChanged={() => {
+            reloadSource();
+            onPendingMutated?.();
+          }}
+          onUnauthorized={onUnauthorized}
+        />
+      )}
     </div>
   );
 

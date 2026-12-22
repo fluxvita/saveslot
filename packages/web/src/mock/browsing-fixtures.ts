@@ -7,14 +7,18 @@ import type {
   AsOfResult,
   CatalogTable,
   DateStr,
+  DeleteConfirm,
+  DeletionPreviewResult,
   EntityId,
   ItemId,
+  PendingDetailResult,
   PendingListItem,
   Row,
   RowId,
   SlotId,
   SourceId,
   SourcesGetResult,
+  TargetRef,
   TimelineResult,
 } from "@fluxvita/saveslot-contract";
 import type { BrowsingCatalogSlot, BrowsingCatalogTable } from "../browsing-contract.ts";
@@ -474,26 +478,32 @@ export const MOCK_SLOTS: readonly MockSlotFixture[] = [
   ),
 ];
 
+export const MOCK_PENDING_1_ID: ItemId = `pi_${"1".repeat(16)}`;
+export const MOCK_PENDING_2_ID: ItemId = `pi_${"2".repeat(16)}`;
+export const MOCK_PENDING_3_ID: ItemId = `pi_${"3".repeat(16)}`;
+export const MOCK_PENDING_4_ID: ItemId = `pi_${"4".repeat(16)}`;
+export const MOCK_PENDING_5_ID: ItemId = `pi_${"5".repeat(16)}`;
+export const MOCK_PENDING_6_ID: ItemId = `pi_${"6".repeat(16)}`;
+export const MOCK_PENDING_7_ID: ItemId = `pi_${"7".repeat(16)}`;
+export const MOCK_PENDING_8_ID: ItemId = `pi_${"8".repeat(16)}`;
+export const MOCK_PENDING_9_ID: ItemId = `pi_${"9".repeat(16)}`;
+
 export const MOCK_PENDING_ITEMS: readonly PendingListItem[] = [
   {
-    id: `pi_${"1".repeat(16)}`,
+    id: MOCK_PENDING_1_ID,
     type: "conflict",
     status: "open",
     slot: "ledger",
     sv: 4,
     // As the service gives it: the table by name, the row, and the conflict unit by field names.
-    target: {
-      table: "ledger.expenses",
-      row: `r_${"A".repeat(26)}`,
-      unit: ["amount", "currency"],
-    },
+    target: { table: "ledger.expenses", row: `r_${"0".repeat(15)}1`, unit: ["amount", "currency"] },
     reason: "stale_write",
     opened_at: "2026-12-14T07:45:00.000Z",
     opened_by: DESKTOP_AGENT,
     summary: { fields: ["amount", "currency"] },
   },
   {
-    id: `pi_${"2".repeat(16)}`,
+    id: MOCK_PENDING_2_ID,
     type: "awaiting_confirmation",
     status: "open",
     slot: "ledger",
@@ -501,9 +511,9 @@ export const MOCK_PENDING_ITEMS: readonly PendingListItem[] = [
     // A state table's entity, with the item's spans (date granularity: no inclusive end when open).
     target: {
       table: "ledger.monthly_budgets",
-      entity: `e_${"B".repeat(26)}`,
+      entity: `e_${"0".repeat(15)}1`,
       unit: ["limit_amount"],
-      spans: [{ valid_from: "2026-12-01", valid_to: null }],
+      spans: [{ valid_from: "2026-07-01", valid_to: null }],
     },
     reason: "other_writer",
     opened_at: "2026-12-14T07:10:00.000Z",
@@ -511,14 +521,14 @@ export const MOCK_PENDING_ITEMS: readonly PendingListItem[] = [
     summary: { fields: ["limit_amount"] },
   },
   {
-    id: `pi_${"3".repeat(16)}`,
+    id: MOCK_PENDING_3_ID,
     type: "conflict",
     status: "open",
     slot: "health",
     sv: 2,
     target: {
       table: "health.body_metrics",
-      entity: `e_${"C".repeat(26)}`,
+      entity: `e_${"0".repeat(13)}101`,
       unit: ["value"],
       spans: [
         { valid_from: "2026-12-10", valid_to: "2026-12-14", valid_to_inclusive: "2026-12-13" },
@@ -527,18 +537,78 @@ export const MOCK_PENDING_ITEMS: readonly PendingListItem[] = [
     reason: "stale_write",
     opened_at: "2026-12-14T06:30:00.000Z",
     opened_by: SYNC_AGENT,
+    blocked: true,
     summary: { fields: ["value"] },
   },
   {
-    id: `pi_${"4".repeat(16)}`,
+    id: MOCK_PENDING_4_ID,
     type: "deletion",
     status: "open",
     slot: "ledger",
     sv: 4,
     reason: "request",
-    opened_at: "2026-12-14T05:10:00.000Z",
+    opened_at: "2026-12-21T08:00:00.000Z",
     opened_by: USER,
-    summary: { totals: { sources: 1, rows: 1, derived: 1 } },
+    summary: { totals: { sources: 1, rows: 54, derived: 2 } },
+  },
+  {
+    id: MOCK_PENDING_5_ID,
+    type: "schema_change",
+    status: "open",
+    slot: "ledger",
+    sv: 4,
+    reason: "schema_change",
+    opened_at: "2026-12-14T04:20:00.000Z",
+    opened_by: DESKTOP_AGENT,
+    summary: { changes: 3 },
+  },
+  {
+    id: MOCK_PENDING_6_ID,
+    type: "flagged",
+    status: "open",
+    slot: "ledger",
+    sv: 4,
+    target: { table: "ledger.expenses", row: `r_${"0".repeat(15)}2` },
+    reason: "duplicate_keys",
+    opened_at: "2026-12-14T03:50:00.000Z",
+    opened_by: DESKTOP_AGENT,
+    summary: { fields: ["spent_on", "merchant", "amount"] },
+  },
+  {
+    id: MOCK_PENDING_7_ID,
+    type: "deletion",
+    status: "open",
+    slot: "ledger",
+    sv: 4,
+    reason: "request",
+    opened_at: "2026-12-03T08:00:00.000Z",
+    opened_by: USER,
+    overdue: true,
+    summary: { totals: { sources: 1, rows: 2, derived: 1 } },
+  },
+  {
+    id: MOCK_PENDING_8_ID,
+    type: "awaiting_confirmation",
+    status: "resolved",
+    slot: "ledger",
+    sv: 4,
+    target: { table: "ledger.expenses", row: `r_${"0".repeat(15)}4`, unit: ["*"] },
+    reason: "undo_includes_later",
+    opened_at: "2026-12-10T09:00:00.000Z",
+    opened_by: DESKTOP_AGENT,
+    summary: { fields: [] },
+  },
+  {
+    id: MOCK_PENDING_9_ID,
+    type: "conflict",
+    status: "superseded",
+    slot: "health",
+    sv: 2,
+    target: { table: "health.workouts", row: `r_${"0".repeat(13)}201`, unit: ["duration_min"] },
+    reason: "stale_write",
+    opened_at: "2026-12-09T11:00:00.000Z",
+    opened_by: SYNC_AGENT,
+    summary: { fields: ["duration_min"] },
   },
 ];
 
@@ -1098,3 +1168,441 @@ export const MOCK_ACTIVITY_ENTRIES: readonly ActivityEntry[] = [
     tables: [{ table_id: MOCK_TABLE_EXPENSES_ID, name: "ledger.expenses" }],
   },
 ];
+
+const MOCK_DELETION_ROWS_50: TargetRef[] = Array.from({ length: 50 }, (_, idx) => ({
+  table: "ledger.expenses",
+  row: padId("r", idx + 1) as RowId,
+}));
+
+export const MOCK_PENDING_DETAILS: Readonly<Record<string, PendingDetailResult>> = {
+  [MOCK_PENDING_1_ID]: {
+    id: MOCK_PENDING_1_ID,
+    item_ver: "iv_conflict_1",
+    sv: 4,
+    type: "conflict",
+    status: "open",
+    slot: "ledger",
+    reason: "stale_write",
+    opened_at: "2026-12-14T07:45:00.000Z",
+    opened_by: DESKTOP_AGENT,
+    decisions: ["keep_effective", "take_candidate", "take_previous"],
+    target: {
+      table: "ledger.expenses",
+      row: padId("r", 1) as RowId,
+      unit: ["amount", "currency"],
+    },
+    effective: {
+      seq: 99,
+      actor: USER,
+      exists: true,
+      values: { amount: "18.50", currency: "USD" },
+    },
+    candidates: [
+      {
+        index: 0,
+        seq: 100,
+        actor: DESKTOP_AGENT,
+        intent: "correct",
+        ver: "v97.0",
+        values: { amount: "19.25", currency: "USD" },
+        cause: "stale_write",
+        level: "user_stated",
+        literal: "hit",
+      },
+      {
+        index: 1,
+        seq: 101,
+        actor: SYNC_AGENT,
+        intent: "correct",
+        ver: "v97.0",
+        values: { amount: "18.90", currency: "USD" },
+        cause: "stale_write",
+        level: "agent_inferred",
+        literal: "miss",
+      },
+    ],
+    previous: {
+      seq: 97,
+      exists: true,
+      values: { amount: "19.00", currency: "USD" },
+    },
+    reverted_by_previous: [{ seq: 99, actor: USER, fields: ["amount"] }],
+    candidate_impact: {
+      "0": {
+        overwritten: [{ field: "amount", value: "18.50", seq: 99, actor: USER }],
+      },
+    },
+  },
+  [MOCK_PENDING_2_ID]: {
+    id: MOCK_PENDING_2_ID,
+    item_ver: "iv_awaiting_2",
+    sv: 4,
+    type: "awaiting_confirmation",
+    status: "open",
+    slot: "ledger",
+    reason: "other_writer",
+    opened_at: "2026-12-14T07:10:00.000Z",
+    opened_by: DESKTOP_AGENT,
+    // Web sessions cannot submit `user_session_only` decisions (`confirm`); only `reject` is listed.
+    decisions: ["reject"],
+    user_session_only: ["confirm"],
+    confirm_url: "https://service.saveslot.example/oauth/confirm/mock_tok_2222",
+    target: {
+      table: "ledger.monthly_budgets",
+      entity: padId("e", 1) as EntityId,
+      unit: ["limit_amount"],
+      spans: [{ valid_from: "2026-07-01", valid_to: null }],
+    },
+    proposal: {
+      seq: 98,
+      actor: DESKTOP_AGENT,
+      intent: "correct",
+      revert: { undo: 94, include_later: true },
+      valid: { valid_from: "2026-07-01", valid_to: null },
+    },
+    current: {
+      spans: [
+        {
+          valid_from: "2026-07-01",
+          valid_to: null,
+          values: { category: "Groceries", limit_amount: "950.00" },
+        },
+      ],
+    },
+    impact: {
+      overwritten: [
+        {
+          field: "limit_amount",
+          valid: { valid_from: "2026-07-01", valid_to: null },
+          value: "950.00",
+          seq: 94,
+          actor: USER,
+        },
+      ],
+      reverted: [{ seq: 96, actor: USER, fields: ["limit_amount"] }],
+      referrers: [{ table: "ledger.expenses", row: padId("r", 1) as RowId, field: "budget_ref" }],
+    },
+  },
+  [MOCK_PENDING_3_ID]: {
+    id: MOCK_PENDING_3_ID,
+    item_ver: "iv_blocked_3",
+    sv: 2,
+    type: "conflict",
+    status: "open",
+    slot: "health",
+    reason: "stale_write",
+    opened_at: "2026-12-14T06:30:00.000Z",
+    opened_by: SYNC_AGENT,
+    decisions: [],
+    blocked: {
+      reason: "pending_deletion",
+      deletions: [MOCK_PENDING_4_ID],
+      expires_at: "2026-12-28T08:00:00.000Z",
+    },
+    target: {
+      table: "health.body_metrics",
+      entity: padId("e", 101) as EntityId,
+      unit: ["value"],
+    },
+    effective: {
+      seq: 29,
+      actor: SYNC_AGENT,
+      exists: true,
+      values: { value: { value: "67.4", unit: "kg" } },
+    },
+    candidates: [
+      {
+        index: 0,
+        seq: 30,
+        actor: DESKTOP_AGENT,
+        intent: "correct",
+        ver: "v27.0",
+        values: { value: { value: "67.1", unit: "kg" } },
+        cause: "stale_write",
+        level: "user_stated",
+      },
+    ],
+    previous: {
+      seq: 27,
+      exists: true,
+      values: { value: { value: "68.0", unit: "kg" } },
+    },
+    reverted_by_previous: [],
+  },
+  [MOCK_PENDING_4_ID]: {
+    id: MOCK_PENDING_4_ID,
+    item_ver: "iv_deletion_4",
+    sv: 4,
+    type: "deletion",
+    status: "open",
+    slot: "ledger",
+    reason: "request",
+    opened_at: "2026-12-21T08:00:00.000Z",
+    opened_by: USER,
+    decisions: ["cancel"],
+    kind: "privacy",
+    expires_at: "2026-12-28T08:00:00.000Z",
+    totals: { sources: 1, rows: 54, derived: 2 },
+    sources: [MOCK_SOURCE_PENDING_DEL_ID],
+    rows: MOCK_DELETION_ROWS_50,
+    states: [
+      {
+        place: "store",
+        state: "logically_deleted",
+        since: "2026-12-21T08:00:00.000Z",
+        due: "2026-12-28T08:00:00.000Z",
+      },
+      {
+        place: "backups",
+        state: "retained",
+        since: "2026-12-21T08:00:00.000Z",
+        managed: false,
+      },
+    ],
+  },
+  [MOCK_PENDING_5_ID]: {
+    id: MOCK_PENDING_5_ID,
+    item_ver: "iv_schema_5",
+    sv: 4,
+    type: "schema_change",
+    status: "open",
+    slot: "ledger",
+    reason: "schema_change",
+    opened_at: "2026-12-14T04:20:00.000Z",
+    opened_by: DESKTOP_AGENT,
+    decisions: ["confirm", "reject"],
+    draft: `d_${"5".repeat(16)}`,
+    target_sv: 5,
+    changes: [
+      {
+        target: { table: "ledger.expenses", field: "note" },
+        from: "memo",
+        change: "rename_field",
+        class: "metadata",
+        compatible_with_old_writes: true,
+        destructive: false,
+        auto: false,
+      },
+      {
+        target: { table: "ledger.expenses", field: "payment_method" },
+        change: "add_optional_field",
+        class: "metadata",
+        compatible_with_old_writes: true,
+        destructive: false,
+        auto: true,
+      },
+      {
+        target: { table: "ledger.expenses", field: "legacy_tag" },
+        change: "drop_field",
+        class: "metadata",
+        compatible_with_old_writes: false,
+        destructive: true,
+        auto: false,
+      },
+    ],
+    impact: {
+      rows_affected: 248,
+      derived_changed: [{ table: "ledger.monthly_summary", rows: 42 }],
+      estimated_seconds: 2,
+      trial: {
+        rows: 248,
+        failed: 0,
+        samples: [],
+      },
+    },
+  },
+  [MOCK_PENDING_6_ID]: {
+    id: MOCK_PENDING_6_ID,
+    item_ver: "iv_flagged_6",
+    sv: 4,
+    type: "flagged",
+    status: "open",
+    slot: "ledger",
+    reason: "duplicate_keys",
+    opened_at: "2026-12-14T03:50:00.000Z",
+    opened_by: DESKTOP_AGENT,
+    decisions: ["keep", "revoke"],
+    target: { table: "ledger.expenses", row: padId("r", 2) as RowId },
+    related: [{ table: "ledger.expenses", row: padId("r", 1) as RowId }],
+    keys: ["spent_on", "merchant", "amount"],
+    matched_values: { spent_on: "2026-12-27", merchant: "Corner Roasters", amount: "25.75" },
+  },
+  [MOCK_PENDING_7_ID]: {
+    id: MOCK_PENDING_7_ID,
+    item_ver: "iv_overdue_7",
+    sv: 4,
+    type: "deletion",
+    status: "open",
+    slot: "ledger",
+    reason: "request",
+    opened_at: "2026-12-03T08:00:00.000Z",
+    opened_by: USER,
+    decisions: [],
+    kind: "privacy",
+    expires_at: "2026-12-10T08:00:00.000Z",
+    overdue: true,
+    totals: { sources: 1, rows: 2, derived: 1 },
+    sources: [MOCK_SOURCE_REMOVED_ID],
+    rows: [
+      { table: "ledger.expenses", row: padId("r", 20) as RowId },
+      { table: "ledger.expenses", row: padId("r", 21) as RowId },
+    ],
+    states: [
+      {
+        place: "store",
+        state: "logically_deleted",
+        since: "2026-12-03T08:00:00.000Z",
+        due: "2026-12-10T08:00:00.000Z",
+        overdue: true,
+      },
+    ],
+  },
+  [MOCK_PENDING_8_ID]: {
+    id: MOCK_PENDING_8_ID,
+    item_ver: "iv_resolved_8",
+    sv: 4,
+    type: "awaiting_confirmation",
+    status: "resolved",
+    slot: "ledger",
+    reason: "undo_includes_later",
+    opened_at: "2026-12-10T09:00:00.000Z",
+    opened_by: DESKTOP_AGENT,
+    decisions: [],
+    target: { table: "ledger.expenses", row: padId("r", 4) as RowId, unit: ["*"] },
+    proposal: {
+      seq: 91,
+      actor: DESKTOP_AGENT,
+      intent: "correct",
+      revert: { undo: 88, include_later: true },
+    },
+    current: {
+      values: { merchant: "North Power", amount: "40.25", currency: "USD" },
+    },
+    impact: {
+      reverted: [{ seq: 89, actor: DESKTOP_AGENT, fields: ["amount"] }],
+    },
+    resolution: {
+      decision: "confirm",
+      seq: 92,
+      at: "2026-12-10T09:15:00.000Z",
+      actor: USER,
+      note: "Verified statement",
+    },
+  },
+  [MOCK_PENDING_9_ID]: {
+    id: MOCK_PENDING_9_ID,
+    item_ver: "iv_superseded_9",
+    sv: 2,
+    type: "conflict",
+    status: "superseded",
+    slot: "health",
+    reason: "stale_write",
+    opened_at: "2026-12-09T11:00:00.000Z",
+    opened_by: SYNC_AGENT,
+    decisions: [],
+    target: { table: "health.workouts", row: padId("r", 201) as RowId, unit: ["duration_min"] },
+    effective: { seq: 34, actor: USER, exists: true, values: { duration_min: "42" } },
+    candidates: [
+      {
+        index: 0,
+        seq: 33,
+        actor: SYNC_AGENT,
+        intent: "correct",
+        ver: "v31.0",
+        values: { duration_min: "40" },
+        cause: "stale_write",
+      },
+    ],
+    previous: { seq: 31, exists: true, values: { duration_min: "41" } },
+    reverted_by_previous: [],
+    superseded: {
+      reason: "overwritten",
+      by: 34,
+      at: "2026-12-09T12:00:00.000Z",
+    },
+  },
+};
+
+export function buildMockPrivacyDeletionPreview(
+  sources: readonly SourceId[],
+  opts: {
+    readonly confirm: DeleteConfirm;
+    readonly mode: "local" | "server";
+    readonly offset?: number;
+    readonly limit?: number;
+  },
+): DeletionPreviewResult {
+  const isBulk = sources.includes(MOCK_SOURCE_BULK_ID);
+  const totalRows = isBulk ? 64 : 2;
+  const offset = opts.offset ?? 0;
+  const limit = Math.min(Math.max(opts.limit ?? 50, 1), 50);
+  const allRows: DeletionPreviewResult["rows"] = isBulk
+    ? Array.from({ length: totalRows }, (_, idx) => ({
+        target: { table: "ledger.expenses", row: padId("r", idx + 1) as RowId },
+        result: idx % 3 === 0 ? "deleted" : "fields_reverted",
+        ...(idx % 3 !== 0
+          ? {
+              reverted_to: {
+                amount: {
+                  value: "18.00",
+                  from_seq: 90 - (idx % 10),
+                  reason: "later_write_removed" as const,
+                },
+              },
+            }
+          : {}),
+      }))
+    : [
+        {
+          target: { table: "ledger.expenses", row: padId("r", 1) as RowId },
+          result: "fields_reverted",
+          after: {
+            values: {
+              spent_on: "2026-12-28",
+              merchant: "Fresh Market",
+              amount: "19.00",
+              currency: "USD",
+            },
+          },
+          reverted_to: {
+            amount: { value: "19.00", from_seq: 97, reason: "later_write_removed" },
+          },
+        },
+        {
+          target: { table: "ledger.expenses", row: padId("r", 2) as RowId },
+          result: "kept_fields_cleared",
+          cleared: ["note"],
+        },
+      ];
+  const pageRows = allRows.slice(offset, offset + limit);
+  const nextOffset = offset + pageRows.length;
+  return {
+    confirm: opts.confirm,
+    confirm_expires_at: "2026-12-22T12:00:00.000Z",
+    grace_until: "2026-12-29T08:00:00.000Z",
+    slot: "ledger",
+    kind: "privacy",
+    totals: { sources: sources.length, rows: totalRows, derived: isBulk ? 4 : 1 },
+    total: totalRows,
+    rows: pageRows,
+    ...(nextOffset < totalRows ? { next_cursor: `cur_del_${nextOffset}` } : {}),
+    now_effective: [],
+    now_effective_total: 0,
+    now_awaiting: [],
+    now_awaiting_total: 0,
+    superseded: [],
+    superseded_total: 0,
+    dangling_refs: [],
+    dangling_refs_total: 0,
+    not_deleted: [
+      { kind: "schema_text" },
+      { kind: "retained_metadata" },
+      { kind: "connection_names" },
+      { kind: "operation_labels" },
+    ],
+    orphaned_sources: [],
+    orphaned_sources_total: 0,
+    affected_artifacts: [{ id: "ar_0000000000000001", title: "Monthly Spending" }],
+    ...(opts.mode === "local" ? { local_deferred: true as const } : {}),
+  };
+}
