@@ -555,6 +555,65 @@ describe('due execution (03-deletion «Deleting a whole slot», "Due execution")
   );
 
   it(
+    "reads recorded with no slot before 0.6.0: an ambiguous lookup's of the slot only goes, one of both loses the slot from its shape; pending's and sources' stay as they were",
+    async () => {
+      const diary = await slotId("diary");
+      const ledger = await slotId("ledger");
+      const mine = await tablesOf(diary);
+      const [theirs] = await tablesOf(ledger);
+      // As 0.5.x recorded them (../../kernel/src/read/lookup.ts, pending.ts, sources.ts then): no
+      // slot, the shape as it stood; an ambiguous lookup is recorded as `catalog`.
+      const shape = (x: unknown) => JSON.stringify(x);
+      await s.store.write(async (tx) => {
+        const read = (id: string, op: string, sh: string) =>
+          tx.query(
+            `INSERT INTO read_log (read_id, actor, task, at, pos, operation, slot_id, shape)
+             VALUES ($1, $2, 'tidy', '2026-11-05T03:00:00.000Z', 1, $3, NULL, $4)`,
+            [id, USER, op, sh],
+          );
+        await read("rd_lookup_one", "catalog", shape({ slots: [diary], tables: [...mine].sort() }));
+        await read(
+          "rd_lookup_two",
+          "catalog",
+          shape({ slots: [diary, ledger].sort(), tables: [...mine, theirs].sort() }),
+        );
+        await read(
+          "rd_pending",
+          "pending",
+          shape({ list: true, slot: null, status: "open", type: null }),
+        );
+        await read("rd_sources", "sources", shape({ mode: "list" }));
+      });
+      const r = await deleteWhole(diary);
+      await run(r.deletion.expires_at);
+      expect(
+        await rows("SELECT read_id, operation, task, shape FROM read_log ORDER BY read_id"),
+      ).toEqual([
+        {
+          read_id: "rd_lookup_two",
+          operation: "catalog",
+          task: "tidy",
+          shape: shape({ slots: [ledger], tables: [theirs] }),
+        },
+        {
+          read_id: "rd_pending",
+          operation: "pending",
+          task: "tidy",
+          shape: shape({ list: true, slot: null, status: "open", type: null }),
+        },
+        {
+          read_id: "rd_sources",
+          operation: "sources",
+          task: "tidy",
+          shape: shape({ mode: "list" }),
+        },
+      ]);
+      await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
     "a registry entry pending and due that the log has pending too is carried out, the registry not reconciled",
     async () => {
       const diary = await slotId("diary");
