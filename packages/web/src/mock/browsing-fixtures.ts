@@ -463,6 +463,12 @@ export const MOCK_PENDING_ITEMS: readonly PendingListItem[] = [
     status: "open",
     slot: "ledger",
     sv: 4,
+    // As the service gives it: the table by name, the row, and the conflict unit by field names.
+    target: {
+      table: "ledger.expenses",
+      row: `r_${"A".repeat(26)}`,
+      unit: ["amount", "currency"],
+    },
     reason: "stale_write",
     opened_at: "2026-12-14T07:45:00.000Z",
     opened_by: DESKTOP_AGENT,
@@ -474,6 +480,13 @@ export const MOCK_PENDING_ITEMS: readonly PendingListItem[] = [
     status: "open",
     slot: "ledger",
     sv: 4,
+    // A state table's entity, with the item's spans (date granularity: no inclusive end when open).
+    target: {
+      table: "ledger.monthly_budgets",
+      entity: `e_${"B".repeat(26)}`,
+      unit: ["limit_amount"],
+      spans: [{ valid_from: "2026-12-01", valid_to: null }],
+    },
     reason: "other_writer",
     opened_at: "2026-12-14T07:10:00.000Z",
     opened_by: DESKTOP_AGENT,
@@ -485,6 +498,14 @@ export const MOCK_PENDING_ITEMS: readonly PendingListItem[] = [
     status: "open",
     slot: "health",
     sv: 2,
+    target: {
+      table: "health.body_metrics",
+      entity: `e_${"C".repeat(26)}`,
+      unit: ["value"],
+      spans: [
+        { valid_from: "2026-12-10", valid_to: "2026-12-14", valid_to_inclusive: "2026-12-13" },
+      ],
+    },
     reason: "stale_write",
     opened_at: "2026-12-14T06:30:00.000Z",
     opened_by: SYNC_AGENT,
