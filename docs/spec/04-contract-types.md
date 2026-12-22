@@ -53,7 +53,6 @@ This document writes out the complete design. Parameters, values and operations 
 | The rest of privacy deletion | paging the preview's `rows[]`; `dangling_refs` and `orphaned_sources` in the preview and the receipt | 4.7, 5.4 |
 | Some structural changes | changing the time zone (`change_timezone`) and the time field (`change_time_field`) | 5.3 |
 | Comparison | `log.reconcile` (implemented in the kernel, not yet wired to an interface) | the `log.reconcile` part of 8.4 |
-| Deleting a whole slot | `kind: "slot"` of `deletion_preview` and `delete`; `slots.cancel_deletion`, `slots.deletion_status`, `slots.list_deletions`, `deletions.overdue`; the errors that exist only because of it (`migration_in_progress` and `name_pending_deletion` of `invalid_argument`, `deletion` of `not_found`) | 4.7, 5.4, 8.8 to 8.11 |
 
 ---
 

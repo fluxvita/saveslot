@@ -53,7 +53,6 @@
 | 隐私删除的其余部分 | 预览 `rows[]` 的分页；预览与回执里的 `dangling_refs`、`orphaned_sources` | 4.7、5.4 |
 | 部分结构改动 | 改时区（`change_timezone`）与改时间字段（`change_time_field`） | 5.3 |
 | 对拍 | `log.reconcile`（内核里有实现，还没有接入接口） | 8.4 里 `log.reconcile` 的部分 |
-| 整个 slot 的删除 | `deletion_preview` 与 `delete` 的 `kind: "slot"`；`slots.cancel_deletion`、`slots.deletion_status`、`slots.list_deletions`、`deletions.overdue`；只因它而有的错误（`invalid_argument` 的 `migration_in_progress`、`name_pending_deletion`，`not_found` 的 `deletion`） | 4.7、5.4、8.8 至 8.11 |
 
 ---
 

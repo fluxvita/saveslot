@@ -27,10 +27,8 @@
 //   `reapplySlotDeletion`): the privacy deletions of its slot first, its confirmation last; when
 //   the restored log has no such slot at all, its confirmation and tombstone at once.
 //
-// While the anchor stores refuse a whole slot's entries (../store/anchor-slot-entries.ts), a
-// whole slot's deletion in the restored log or in the register is refused before the flow changes anything
-// (`deletion_backfill_not_implemented`, `restoreRowsOf`). A `pending` deletion whose due time has
-// passed is left pending here, for the run of due deletions to carry out.
+// A `pending` deletion whose due time has passed is left pending here, for the run of due
+// deletions to carry out.
 //
 // Re-entry: the flow runs again under the "restore in progress" marker. Each step is found done
 // (the log has the confirmation or withdrawal now; the entry has the state and mark) or done again
@@ -54,7 +52,6 @@ import type {
   ListedDeletionRef,
   TenantId,
 } from "../store/anchor.ts";
-import { slotDeletionEntriesAccepted } from "../store/anchor-slot-entries.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { WriteError } from "../write/errors.ts";
@@ -98,14 +95,6 @@ export type RestoreStep =
    */
   | { readonly kind: "erase"; readonly slotInLog?: boolean }
   /**
-   * A whole slot's deletion to make up in the log again (its confirmation, cancellation, tombstone,
-   * or both of the last): the restore does not make these yet.
-   */
-  | {
-      readonly kind: "not_implemented";
-      readonly what: "tombstone" | "erase" | "confirm" | "cancel" | "add";
-    }
-  /**
    * A combination no timeline leaves: the flow stops, the tenant does not serve. `why`
    * `block_past_upto`: a privacy deletion's step would append an event carrying a block of a slot
    * whose whole-slot confirmation the restored log has, and keeps (03-deletion "When the restored
@@ -116,31 +105,24 @@ export type RestoreStep =
 /**
  * One row of the restore table: the registry's state × what the restored log says of the deletion,
  * and how much of its source data the log has (it decides only the rows where the log has none of
- * the deletion). `wholeSlot`: the deletion deletes a whole slot while the anchor stores refuse its
- * entry, which the restore does not make up then (it takes `slotRestoreStep` otherwise).
+ * the deletion). A whole slot's deletion takes `slotRestoreStep` instead, but where the registry
+ * has no entry of it, which this table decides for both kinds.
  */
 export function restoreStep(
   registry: RegistryState,
   log: LogDeletionState,
   sources: SourcesInLog,
-  wholeSlot = false,
 ): RestoreStep {
   switch (registry) {
     case "absent":
       if (log === "none") return { kind: "none" };
-      // A whole slot's deletion only the log has, while the anchor stores refuse its entry (the
-      // caller's `wholeSlot`): refused before anything changes, not once the entry is written.
-      return wholeSlot ? { kind: "not_implemented", what: "add" } : { kind: "add", state: log };
+      return { kind: "add", state: log };
     case "executed":
       if (log === "executed") return { kind: "none" };
       if (log === "pending") {
-        return wholeSlot ? { kind: "not_implemented", what: "tombstone" } : { kind: "tombstone" };
+        return { kind: "tombstone" };
       }
       if (log === "none") {
-        // A whole slot's entry lists no sources, so "none of them in the log" says nothing of the
-        // slot: its confirmation and tombstone are made up from the register, never marked
-        // executed without them (03-deletion «The restored log has no such slot at all»).
-        if (wholeSlot) return { kind: "not_implemented", what: "confirm" };
         if (sources === "none") return { kind: "mark", state: "executed" };
         return { kind: "erase" };
       }
@@ -149,10 +131,6 @@ export function restoreStep(
     case "pending":
       if (log === "pending") return { kind: "none" };
       if (log === "none") {
-        // A whole slot's entry lists no sources: "none of them in the log" says nothing of the
-        // slot, which is made up from the register (03-deletion «An entry for a whole-slot
-        // deletion»), not marked executed.
-        if (wholeSlot) return { kind: "not_implemented", what: "confirm" };
         return sources === "none"
           ? { kind: "mark", state: "executed" }
           : { kind: "confirm", origin: "restored_pending" };
@@ -160,16 +138,13 @@ export function restoreStep(
       return { kind: "set_state", to: log };
     case "intent":
       if (log === "none") {
-        if (wholeSlot) return { kind: "not_implemented", what: "confirm" };
         return sources === "none"
           ? { kind: "mark", state: "executed" }
           : { kind: "confirm", origin: "restored_unconfirmed" };
       }
       return { kind: "set_state", to: log };
     case "cancelled":
-      // A whole slot's cancellation is not the privacy deletion's (it restates nothing).
-      if (log === "pending")
-        return wholeSlot ? { kind: "not_implemented", what: "cancel" } : { kind: "cancel" };
+      if (log === "pending") return { kind: "cancel" };
       if (log === "cancelled") return { kind: "none" };
       if (log === "none") return { kind: "mark", state: "cancelled" };
       // A tombstone follows only a pending entry.
@@ -732,7 +707,6 @@ export async function restoreRowsOf(
   tenant: TenantId,
 ): Promise<RestoreRow[]> {
   const entries = (await anchor.read(tenant)).deletions;
-  const accepted = slotDeletionEntriesAccepted();
   return store.read(async (tx) => {
     const all = await loggedDeletions(tx);
     const logged = new Map(all.map((d) => [d.id, d.state]));
@@ -743,7 +717,7 @@ export async function restoreRowsOf(
     for (const e of entries) {
       const log = logged.get(e.deletion) ?? "none";
       const wholeSlot = (e.kind as string) === "slot" || slotWide.has(e.deletion);
-      if (wholeSlot && accepted) {
+      if (wholeSlot) {
         const slotId = e.slotId ?? slotOfLog.get(e.deletion);
         rows.push({
           deletion: e.deletion,
@@ -758,7 +732,7 @@ export async function restoreRowsOf(
         continue;
       }
       const sources = (await sourcesInLog(tx, e.sources)).length > 0 ? "some" : "none";
-      const step = restoreStep(e.state, log, sources, wholeSlot);
+      const step = restoreStep(e.state, log, sources);
       // An erasure stopped between its two steps (`stepsOf`): the tombstone left is its second.
       const second =
         step.kind === "tombstone" &&
@@ -774,18 +748,15 @@ export async function restoreRowsOf(
     const listed = new Set<string>(entries.map((e) => e.deletion));
     for (const [id, state] of [...logged].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       if (listed.has(id)) continue;
-      const slotId = slotWide.has(id) && accepted ? slotOfLog.get(id) : undefined;
+      const slotId = slotWide.has(id) ? slotOfLog.get(id) : undefined;
       rows.push({
         deletion: id as DeletionId,
         registry: "absent",
         log: state,
-        // Its entry cannot be added while the anchor stores refuse a whole slot's entries
-        // (../store/anchor-slot-entries.ts), as the import refuses it (./import-event.ts).
-        step: restoreStep("absent", state, "none", slotWide.has(id) && !accepted),
+        step: restoreStep("absent", state, "none"),
         ...(slotId !== undefined ? { slotId } : {}),
       });
     }
-    if (!accepted) return rows;
     const byId = new Map(entries.map((e) => [e.deletion as string, e]));
     const listOf = (r: RestoreRow) =>
       new Set((byId.get(r.deletion)?.deletions ?? []).map((d) => d.deletion as string));
@@ -883,10 +854,7 @@ async function wholeSlotsOf(tx: ReadTx): Promise<Map<string, string>> {
 /** Why the restore flow stops at its deletions. */
 export class RestoreDeletionsError extends Error {
   override readonly name = "RestoreDeletionsError";
-  readonly code:
-    | "registry_log_impossible"
-    | "deletion_backfill_not_implemented"
-    | "positions_not_cleared";
+  readonly code: "registry_log_impossible" | "positions_not_cleared";
   /** The deletions concerned, in the registry's order. */
   readonly deletions: readonly DeletionId[];
   /** For `registry_log_impossible`, the case where it has a name (`block_past_upto`). */
@@ -899,9 +867,7 @@ export class RestoreDeletionsError extends Error {
     super(
       code === "registry_log_impossible"
         ? "the deletion registry and the restored log have a combination no timeline leaves"
-        : code === "deletion_backfill_not_implemented"
-          ? "a whole slot's deletion is in the restored log or in the deletion registry, and this version's registry does not take whole-slot entries"
-          : "an executed deletion's content is still in the log after the restore",
+        : "an executed deletion's content is still in the log after the restore",
     );
     this.code = code;
     this.deletions = deletions;
@@ -1058,7 +1024,6 @@ export async function reapplyDeletions(o: {
         out.executed.push(row.deletion);
         break;
       case "impossible":
-      case "not_implemented":
         // Refused above.
         break;
     }
@@ -1080,8 +1045,7 @@ function isSlotBackfill(step: RestoreStep): step is SlotBackfillStep {
 
 /**
  * The refusal of rows the restore cannot make, or undefined: a combination no timeline leaves first
- * (those without a named case, then those of `block_past_upto`), then a whole slot's deletion the
- * anchor stores do not accept the entry of (`deletion_backfill_not_implemented`).
+ * (those without a named case, then those of `block_past_upto`).
  */
 export function refusedRows(rows: readonly RestoreRow[]): RestoreDeletionsError | undefined {
   const of = (f: (r: RestoreRow) => boolean) => rows.filter(f).map((r) => r.deletion);
@@ -1090,8 +1054,6 @@ export function refusedRows(rows: readonly RestoreRow[]): RestoreDeletionsError 
   const past = of((r) => r.step.kind === "impossible" && r.step.why === "block_past_upto");
   if (past.length > 0)
     return new RestoreDeletionsError("registry_log_impossible", past, "block_past_upto");
-  const no = of((r) => r.step.kind === "not_implemented");
-  if (no.length > 0) return new RestoreDeletionsError("deletion_backfill_not_implemented", no);
   return undefined;
 }
 

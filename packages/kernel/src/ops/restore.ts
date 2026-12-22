@@ -21,9 +21,7 @@
 //
 // A combination no timeline leaves is refused before anything is changed
 // (`registry_log_impossible`), never restored over: a restore that skipped it would let a deleted
-// thing come back. So is a whole slot's deletion in the restored log or in the register while the
-// anchor stores refuse whole-slot entries (`deletion_backfill_not_implemented`): the register could
-// not take it.
+// thing come back.
 
 import type { Instant, NodeId, Seq, TenantId } from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf } from "../apply/index.ts";
@@ -50,13 +48,6 @@ import {
 } from "./restore-deletions.ts";
 
 export type RestoreErrorCode =
-  /**
-   * A whole slot's deletion is in the restored log or in the registry (an entry the log has as a
-   * whole slot's), while the anchor stores refuse whole-slot entries
-   * (../store/anchor-slot-entries.ts; an anchor holding one is refused as a newer release's when
-   * read, `too_new`): the registry could not hold it.
-   */
-  | "deletion_backfill_not_implemented"
   /**
    * The registry and the restored log have a combination no timeline leaves (`cancelled` in one,
    * executed in the other). `kind` `block_past_upto`: a privacy deletion to make up would append a

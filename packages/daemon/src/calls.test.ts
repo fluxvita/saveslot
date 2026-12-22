@@ -34,7 +34,6 @@ import {
 import { recordTestRead } from "@fluxvita/saveslot-service/testing";
 import { osFileLock } from "@fluxvita/saveslot-store-pglite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { slotDeletionEntriesForTests } from "../../store-pglite/src/testing/slot-deletion-entries.fixture.ts";
 import { testBackend } from "../../store-pglite/src/testing/test-backend.fixture.ts";
 import { SAMPLE_SLOT } from "./format-sample.fixture.ts";
 
@@ -63,7 +62,6 @@ async function call(
     now?: string;
     task?: string;
     server?: boolean;
-    wholeSlot?: boolean;
     /** As `/web` runs it: the web viewer's session. */
     web?: boolean;
     idempotencyKey?: string;
@@ -91,7 +89,6 @@ async function call(
       operation,
       call: c,
       warn: (e) => warnings.push(e),
-      ...(o.wholeSlot === true ? { wholeSlotDeletion: true as const } : {}),
       ...(o.web === true ? { web: true as const } : {}),
     })) as Record<string, unknown>;
   } catch (e) {
@@ -472,11 +469,6 @@ describe("the operations run once more on a lost connection", () => {
     "slots.list_deletions": { kind: "slot" },
     "deletions.overdue": {},
   };
-  /** Read-only and not in this version (07-scope-v1 §7): refused so, appending nothing all the same. */
-  const NOT_YET: Readonly<Record<string, string>> = {
-    "slots.list_deletions": "not_in_this_version",
-    "deletions.overdue": "not_in_this_version",
-  };
 
   it("each has a case here, and none appends to the log", async () => {
     expect([...READ_ONLY_OPERATIONS].sort()).toEqual(Object.keys(PARAMS).sort());
@@ -510,7 +502,7 @@ describe("the operations run once more on a lost connection", () => {
     expect(before).toEqual(expect.any(Number));
     for (const operation of READ_ONLY_OPERATIONS) {
       const r = await call(user, operation, params(operation));
-      expect([operation, r["refused"]]).toEqual([operation, NOT_YET[operation]]);
+      expect([operation, r["refused"]]).toEqual([operation, undefined]);
       expect([operation, await end()]).toEqual([operation, before]);
     }
   });
@@ -983,71 +975,9 @@ describe("a deletion preview reaching a derived table, by a connection that may 
   });
 });
 
-// A whole slot's deletion (04-contract «deletion_preview», «delete», kind slot) is not in this
-// version (07-scope-v1 §7): every surface is answered `not_in_this_version`. The service's path for
-// it, run as the step that opens it will, behind `wholeSlotDeletion`.
+// A whole slot's deletion (04-contract «deletion_preview», «delete», kind slot) through the service.
 describe("a whole slot's deletion through the service", () => {
-  // Its registry entry is accepted by the anchor stores in tests only (not in this version).
-  let was = false;
-  beforeAll(() => {
-    was = slotDeletionEntriesForTests(true);
-  });
-  afterAll(() => {
-    slotDeletionEntriesForTests(was);
-  });
-
-  it("is not in this version: by kind, by immediate, and by a handle of one", async () => {
-    const document = {
-      slot: "Attic",
-      base_version: null,
-      timezone: "UTC",
-      tables: [
-        {
-          name: "boxes",
-          kind: "base",
-          description: "one row per box",
-          time: { type: "none" },
-          fields: [{ name: "label", type: "text", required: true, description: "its label" }],
-        },
-      ],
-    };
-    expect(await call(user, "schema_draft", { document })).not.toHaveProperty("refused");
-    const attic = (await call(user, "catalog", {}))["slots"] as {
-      slot: string;
-      slot_id?: string;
-    }[];
-    expect(attic.map((x) => x.slot)).toContain("Attic");
-    const id = await t.store.read(
-      async (tx) =>
-        (await tx.query<{ id: string }>("SELECT id FROM slots WHERE name = 'Attic'")).rows[0]
-          ?.id as string,
-    );
-    expect(await call(user, "deletion_preview", { kind: "slot", slot_id: id })).toEqual({
-      refused: "not_in_this_version",
-      reason: "value",
-      param: "kind",
-      value: "slot",
-    });
-    expect(await call(user, "delete", { confirm: "dc_x", immediate: true })).toEqual({
-      refused: "not_in_this_version",
-      reason: "parameter",
-      param: "immediate",
-    });
-    const opened = await call(
-      user,
-      "deletion_preview",
-      { kind: "slot", slot_id: id },
-      { wholeSlot: true },
-    );
-    for (const op of ["deletion_preview", "delete"] as const) {
-      expect(await call(user, op, { confirm: opened["confirm"] })).toMatchObject({
-        refused: "not_in_this_version",
-        param: "kind",
-      });
-    }
-  });
-
-  it("opened: previewed by slot_id with saveslot.delete, confirmed by the user only, outdated by an event in the slot", async () => {
+  it("previewed by slot_id with saveslot.delete, confirmed by the user only, outdated by an event in the slot", async () => {
     const document = {
       slot: "Shed",
       base_version: null,
@@ -1062,7 +992,7 @@ describe("a whole slot's deletion through the service", () => {
         },
       ],
     };
-    const open = { wholeSlot: true };
+    const open = {};
     expect(await call(user, "schema_draft", { document })).not.toHaveProperty("refused");
     const id = await t.store.read(
       async (tx) =>
@@ -1175,17 +1105,8 @@ describe("a whole slot's deletion through the service", () => {
 // A whole slot's deletion is refused to the web viewer's session as an operation outside its set
 // (13-web-viewer/02-sessions §3): by `kind`, by `immediate`, by a handle of one, before anything
 // else of the request and before the idempotency record is looked up, so that the user session's
-// confirmation under the same key is never replayed to it. Run with the path opened
-// (`wholeSlotDeletion`), so that the refusal is the web session's, not this version's.
+// confirmation under the same key is never replayed to it.
 describe("a whole slot's deletion, by the web viewer's session", () => {
-  let was = false;
-  beforeAll(() => {
-    was = slotDeletionEntriesForTests(true);
-  });
-  afterAll(() => {
-    slotDeletionEntriesForTests(was);
-  });
-
   it("is refused as an operation outside the set, the answer whole, a user session's key not replayed", async () => {
     // The spec's answer (02-sessions §3): insufficient_scope, required_scope user_session.
     expect(outsideWebSetWhole()).toEqual({
@@ -1215,15 +1136,11 @@ describe("a whole slot's deletion, by the web viewer's session", () => {
           ?.id as string,
     );
     const web = { web: true, whole: true };
-    for (const wholeSlot of [false, true]) {
-      expect(
-        await call(user, "deletion_preview", { kind: "slot", slot_id: id }, { ...web, wholeSlot }),
-      ).toEqual(outside);
-      expect(
-        await call(user, "delete", { confirm: "dc_x", immediate: true }, { ...web, wholeSlot }),
-      ).toEqual(outside);
-    }
-    const open = { wholeSlot: true };
+    expect(await call(user, "deletion_preview", { kind: "slot", slot_id: id }, web)).toEqual(
+      outside,
+    );
+    expect(await call(user, "delete", { confirm: "dc_x", immediate: true }, web)).toEqual(outside);
+    const open = {};
     const opened = await call(user, "deletion_preview", { kind: "slot", slot_id: id }, open);
     expect(opened["confirm"]).toMatch(/^dc_/);
     const handle = opened["confirm"] as string;

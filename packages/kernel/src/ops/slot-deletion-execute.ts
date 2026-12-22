@@ -12,10 +12,6 @@
 // due-time scan (`runDueDeletions`, ./maintenance.ts), which dispatches on the deletion's kind, and
 // the confirmation with `immediate` (`confirmSlotDeletion`, ./slot-deletion.ts). No outer layer
 // calls it: the service and the daemon reach it through those two.
-//
-// Reachable in this version from the kernel only: the surfaces refuse a whole slot's deletion
-// (07-scope-v1 §7), and the anchor stores refuse its register entry outside tests
-// (../store/anchor-slot-entries.ts), so no store holds one to carry out.
 
 import {
   deletionEventVersion,

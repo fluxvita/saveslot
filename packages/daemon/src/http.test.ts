@@ -138,7 +138,7 @@ describe("HTTP's own", () => {
     expect(JSON.parse(pending.body)).toMatchObject({ id, type: "conflict" });
   });
 
-  it("a whole slot's deletion over HTTP, not in this version: cancel and list the user's, refused so; a connection insufficient_scope; its status for a connection as an ID that is no deletion", async () => {
+  it("a whole slot's deletion over HTTP: cancel of an ID no deletion has not_found, the list empty; a connection insufficient_scope; its status for a connection as an ID that is no deletion", async () => {
     const desk = String(
       (
         await (async () => {
@@ -157,9 +157,14 @@ describe("HTTP's own", () => {
         ...(headers !== undefined ? { headers } : {}),
       });
     const list = (token: string) => http({ method: "GET", path: "/v1/deletions?kind=slot", token });
-    for (const r of [await cancel(session), await list(session)]) {
-      expect([err(r)["code"], err(r)["reason"]]).toEqual(["not_in_this_version", "operation"]);
-    }
+    const cancelled = await cancel(session);
+    expect([cancelled.status, err(cancelled)["code"], err(cancelled)["reason"]]).toEqual([
+      404,
+      "not_found",
+      "deletion",
+    ]);
+    const listed = await list(session);
+    expect([listed.status, JSON.parse(listed.body)["deletions"]]).toEqual([200, []]);
     for (const r of [await cancel(desk), await list(desk)]) {
       expect([r.status, err(r)["code"], err(r)["required_scope"]]).toEqual([
         403,
@@ -174,15 +179,14 @@ describe("HTTP's own", () => {
       token: desk,
     });
     expect([malformed.status, err(malformed)["code"]]).toEqual([403, "insufficient_scope"]);
-    // A body given: past the caller and the switch it is refused as a parameter (the service's
-    // slot-deletion-calls.test.ts); here, not in this version, as without one.
+    // A body given: the route takes none, refused as a parameter.
     const bodied = await http({
       method: "POST",
       path: `/v1/deletions/${id}/cancellation`,
       token: session,
       body: JSON.stringify({ deletion: id }),
     });
-    expect(err(bodied)["code"]).toBe("not_in_this_version");
+    expect([err(bodied)["code"], err(bodied)["param"]]).toEqual(["invalid_argument", "body"]);
     // It takes no idempotency key (04-contract «slots.cancel_deletion»).
     const keyed = await cancel(session, { "idempotency-key": "cancel-1" });
     expect([err(keyed)["code"], err(keyed)["param"]]).toEqual([

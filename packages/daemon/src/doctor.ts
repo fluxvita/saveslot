@@ -10,8 +10,7 @@
 // `scale`), and files in the data directory that belong to no relation (from the run directory). What the service is not there for is skipped and said so, not passed.
 //
 // Overdue physical deletions are reminders, read with the user session (not from `/health`, which
-// anyone may read): only while whole-slot deletion is open (07-scope-v1 §7; until then the check is
-// not shown at all, rather than always passing). Server mode's doctor sees no tenant: its overdue
+// anyone may read); not shown when they cannot be read. Server mode's doctor sees no tenant: its overdue
 // deletions are in the service log (`deletion_overdue`).
 
 import { execFile } from "node:child_process";

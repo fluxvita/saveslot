@@ -17,7 +17,6 @@ import {
   schemaDraft,
   write,
 } from "@fluxvita/saveslot-kernel";
-import { slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../../test-backend/src/index.fixture.ts";
 import { APP_SCHEMA, DEFAULT_APP_ROLE, withAppStorage } from "../app-storage.ts";
@@ -58,7 +57,6 @@ let t: LocalTenant;
 let keys: CursorKeys;
 let register: FileArtifactRegister;
 let laptop: `ci_${string}`;
-let was = false;
 
 const served = (store = t.store): ServedTenant => ({
   tenant: t.tenant,
@@ -118,7 +116,6 @@ const op = (operation: string, params: Record<string, unknown>): Promise<Loose> 
       scopes: ["saveslot.delete"],
     },
     warn: () => {},
-    wholeSlotDeletion: true,
   });
 
 /** How a slot goes: its whole deletion confirmed (frozen), or removed (an empty slot only). */
@@ -286,7 +283,6 @@ const answer = async (p: Promise<unknown>): Promise<unknown> => {
 };
 
 beforeAll(async () => {
-  was = slotDeletionEntriesForTests(true);
   const home = join(root, "home");
   await initLocalHome({ home, backend, lock: noLock, now: NOW });
   const r = await openLocalTenant({ home, backend, now: () => NOW });
@@ -303,7 +299,6 @@ beforeAll(async () => {
 }, T);
 
 afterAll(async () => {
-  slotDeletionEntriesForTests(was);
   await closeLocalTenant(t).catch(() => {});
   rmSync(root, { recursive: true, force: true });
 }, T);

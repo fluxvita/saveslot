@@ -35,7 +35,6 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -89,16 +88,11 @@ const ctx = (o: { actor?: string; visibility?: Any } = {}) =>
     confirmation: null,
   });
 
-// A whole slot's registry entry is accepted by the anchor stores in tests only (not in this
-// version, ../../kernel/src/store/anchor-slot-entries.ts); a case below checks it off.
-let accepting = false;
 beforeAll(async () => {
-  accepting = slotDeletionEntriesForTests(true);
   s = await openReusable("saveslot-slot-deletion-op-");
   scratch = await openReusable("saveslot-slot-deletion-op-scratch-");
 }, T);
 afterAll(async () => {
-  slotDeletionEntriesForTests(accepting);
   await s?.close();
   await scratch?.close();
 }, T);
@@ -989,56 +983,18 @@ describe("what the preview counts and lists", () => {
   );
 });
 
-describe("a whole slot's registry entry, not accepted in this version", () => {
-  it(
-    "the confirmation is refused before anything, as the import is: nothing appended, the slot not frozen, no entry",
-    async () => {
-      const diary = await slotId("diary");
-      await note("rain");
-      const { binding } = await preview(diary);
-      const at = await tail();
-      const was = slotDeletionEntriesForTests(false);
-      try {
-        // Checked at the confirmation's start, whatever anchor store the host gives (the shipped
-        // ones refuse such an entry too: anchor-conformance.fixture.ts).
-        expect(await thrown(() => confirm(binding))).toEqual({
-          code: "not_in_this_version",
-          reason: "value",
-          param: "kind",
-          value: "slot",
-        });
-      } finally {
-        slotDeletionEntriesForTests(was);
-      }
-      expect(await tail()).toBe(at);
-      expect(await rows("SELECT frozen_by FROM slots WHERE id = $1", [diary])).toEqual([
-        { frozen_by: null },
-      ]);
-      expect((await anchor.read(TENANT as never)).deletions).toEqual([]);
-    },
-    T,
-  );
-});
-
 describe("the restore flow and a whole slot's entry", () => {
   it(
-    "an entry the restored log has nothing of is not marked: made up in the log, by whether the slot is there (the table for refused entries still refuses it)",
+    "an entry the restored log has nothing of is not marked: made up in the log, by whether the slot is there",
     async () => {
-      // The table used while the anchor stores refuse a whole slot's entries.
+      // The table for a privacy deletion's entry, which has no sources: no log, nothing to carry out.
       for (const registry of ["pending", "intent", "executed"] as const) {
-        expect(restoreStep(registry, "none", "none", true)).toEqual({
-          kind: "not_implemented",
-          what: "confirm",
-        });
-        expect(restoreStep(registry, "none", "none", false)).toEqual({
+        expect(restoreStep(registry, "none", "none")).toEqual({
           kind: "mark",
           state: "executed",
         });
       }
-      expect(restoreStep("cancelled", "pending", "none", true)).toEqual({
-        kind: "not_implemented",
-        what: "cancel",
-      });
+      expect(restoreStep("cancelled", "pending", "none")).toEqual({ kind: "cancel" });
       // A backup from before the deletion, as the restore finds it: the entry, no such deletion.
       const diary = await slotId("diary");
       await note("rain");
@@ -1082,9 +1038,9 @@ describe("the restore flow and a whole slot's entry", () => {
   );
 });
 
-describe("while the anchor stores refuse a whole slot's entries (this release, outside tests)", () => {
+describe("the restore and a whole slot's deletion only the log has", () => {
   it(
-    "the restore refuses up front a whole slot's deletion only the log has, as the import does",
+    "the restore adds it to the register, as the import does",
     async () => {
       const diary = await slotId("diary");
       await note("rain");
@@ -1097,15 +1053,6 @@ describe("while the anchor stores refuse a whole slot's entries (this release, o
           (x) => x.deletion === r.deletion.id,
         );
       expect(await row()).toMatchObject({ registry: "absent", step: { kind: "add" } });
-      const was = slotDeletionEntriesForTests(false);
-      try {
-        expect(await row()).toMatchObject({
-          registry: "absent",
-          step: { kind: "not_implemented", what: "add" },
-        });
-      } finally {
-        slotDeletionEntriesForTests(was);
-      }
     },
     T,
   );

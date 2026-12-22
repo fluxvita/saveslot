@@ -9,12 +9,6 @@
 // judges it before calling; each entry here judges it again first, so that a caller that reaches the
 // kernel otherwise gets the same answer.
 //
-// While the anchor stores refuse a whole slot's entries (../store/anchor-slot-entries.ts) no whole
-// slot's deletion is confirmed, and each entry answers `not_in_this_version` (`operation`, naming
-// its operation), before anything else: the whole slot's deletion is not reachable from any surface
-// in this version (07-scope-v1 §7). `deletionKindOf`, the lookup the service dispatches by, answers
-// either way.
-//
 // The cancellation checks, in this order: a user session (`insufficient_scope`); a whole slot's
 // deletion by that ID (`not_found` (`deletion`), with `use: "resolve_cancel"` for a privacy
 // deletion's ID); cancelled already: its first result again, whatever the time, rebuilt from its
@@ -32,7 +26,6 @@ import { noteEffect } from "../log/effect.ts";
 import { appendOperation, readMetaBlocks, readTail } from "../log/log.ts";
 import { digest, limitOf, logPosition, pageAfter, positionOf, rangeOf } from "../read/index.ts";
 import type { AnchorStore, DeletionId, TenantId } from "../store/anchor.ts";
-import { slotDeletionEntriesAccepted } from "../store/anchor-slot-entries.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { restoreCount } from "../store/restore-point.ts";
 import { WriteError } from "../write/errors.ts";
@@ -116,13 +109,6 @@ export interface ListSlotDeletionsResult {
 
 /** The longest `items_restored` (04-contract-types §8.8: at most 50, with the total). */
 const LIST_LIMIT = 50;
-
-/** The answer of an entry while the anchor stores refuse a whole slot's entries. */
-const notYet = (operation: string) =>
-  new WriteError("not_in_this_version", `${operation} is not in this version`, {
-    reason: "operation",
-    operation,
-  });
 
 const userSessionOnly = (operation: string) =>
   new WriteError("insufficient_scope", `${operation} is for user sessions`, {
@@ -343,7 +329,6 @@ export async function cancelSlotDeletion(
   ctx: OpsContext,
   params: { readonly deletion: string },
 ): Promise<SlotDeletionCancelReceipt> {
-  if (!slotDeletionEntriesAccepted()) throw notYet("slots.cancel_deletion");
   const { receipt, cancelled, seq, restores } = await store.write(async (tx) => {
     // 1. The session, before the ID is looked up.
     if (!(await isUser(tx, ctx.actor))) throw userSessionOnly("slots.cancel_deletion");
@@ -451,7 +436,6 @@ export async function slotDeletionStatus(
   ctx: OpsContext,
   params: { readonly deletion: string; readonly local?: boolean },
 ): Promise<SlotDeletionStatus> {
-  if (!slotDeletionEntriesAccepted()) throw notYet("slots.deletion_status");
   return store.read(async (tx) => {
     if (!(await isUser(tx, ctx.actor)))
       throw new WriteError("not_found", "no such item", { reason: "item", param: "id" });
@@ -490,7 +474,6 @@ export async function listSlotDeletions(
   ctx: OpsContext,
   params: ListSlotDeletionsParams = {},
 ): Promise<ListSlotDeletionsResult> {
-  if (!slotDeletionEntriesAccepted()) throw notYet("slots.list_deletions");
   return store.read(async (tx) => {
     if (!(await isUser(tx, ctx.actor))) throw userSessionOnly("slots.list_deletions");
     const p = params as unknown as Readonly<Record<string, unknown>>;

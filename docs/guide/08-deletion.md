@@ -8,7 +8,7 @@ Write numbers follow chapter 2 (write #21 records the lunch, #25 corrects the lu
 
 > This chapter describes the complete design and marks on the spot what the first version does not do.
 >
-> **Privacy deletion in this version**: the preview, the confirmation, cancelling in the grace period and physical erasure at expiry are provided over HTTP, MCP and the command line; re-applying deletions after a backup restore is provided in server mode, and local mode has no restore flow yet. The cases this version refuses as a whole, and what it does not give yet, are in [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7. **Deleting a whole slot** (section 12) is in the first version and not provided yet in this one.
+> **Privacy deletion in this version**: the preview, the confirmation, cancelling in the grace period and physical erasure at expiry are provided over HTTP, MCP and the command line; re-applying deletions after a backup restore is provided in server mode, and local mode has no restore flow yet. The cases this version refuses as a whole, and what it does not give yet, are in [`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7. **Deleting a whole slot** (section 12) is provided too.
 
 ## 1. First, tell them apart: three kinds of "deletion", and deletion is not correction
 
@@ -505,7 +505,7 @@ Neither of these is in the first version; here we only say what they are.
 
 ## 12. Deleting a whole slot
 
-> This section describes the design: deleting a whole slot is in the first version and not provided yet in this one ([`../spec/07-scope-v1.md`](../spec/07-scope-v1.md) section 7); a slot with records cannot be removed in this version.
+> Deleting a whole slot is provided over HTTP and the command line, and MCP has its preview only; a slot with records cannot be removed with `saveslot slot remove`, it is deleted with `saveslot slot delete`.
 
 The user no longer wants a slot: the ledger is no longer kept, a project has ended. They can delete the slot together with all the data in it. Privacy deletion one piece at a time cannot do this: deleting all the source data of a slot does remove the content, but the text in the schema (table names, field names, descriptions, enum values) and the slot's name are not cleared, and the slot itself stays, taking its name and a place.
 

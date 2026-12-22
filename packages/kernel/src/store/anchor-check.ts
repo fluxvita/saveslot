@@ -12,7 +12,6 @@ import {
   PRINCIPAL_STATES,
   type PrincipalEntry,
 } from "./anchor.ts";
-import { slotDeletionEntriesAccepted } from "./anchor-slot-entries.ts";
 
 type Obj = Record<string, unknown>;
 
@@ -57,17 +56,13 @@ function positionProblem(v: unknown): string | undefined {
 
 const ENTRY_KEYS = ["deletion", "kind", "state", "dueAt", "confirmedSeq", "sources", "positions"];
 const ENTRY_OPTIONAL_KEYS = ["absentAtRestore", "confirmedAtRestore"];
-/** A whole slot's entry's own keys, known only while its entries are accepted. */
+/** A whole slot's entry's own keys. */
 const SLOT_ENTRY_KEYS = ["slotId", "deletions"];
 
-/** The kinds known now: a whole slot's only while its entries are accepted. */
-const knownKinds = (): readonly unknown[] =>
-  slotDeletionEntriesAccepted() ? [...DELETION_KINDS, "slot"] : DELETION_KINDS;
-/** The optional keys known now. */
-const optionalKeys = (): readonly string[] =>
-  slotDeletionEntriesAccepted()
-    ? [...ENTRY_OPTIONAL_KEYS, ...SLOT_ENTRY_KEYS]
-    : ENTRY_OPTIONAL_KEYS;
+/** The kinds known: a privacy deletion's and a whole slot's. */
+const knownKinds = (): readonly unknown[] => [...DELETION_KINDS, "slot"];
+/** The optional keys known. */
+const optionalKeys = (): readonly string[] => [...ENTRY_OPTIONAL_KEYS, ...SLOT_ENTRY_KEYS];
 
 /**
  * In a stored anchor, the first deletion entry a newer release wrote, as `[<i>]: <what>`: a kind

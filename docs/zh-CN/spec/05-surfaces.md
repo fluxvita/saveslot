@@ -36,7 +36,7 @@
 | `source_get` | 读 | `sources`（`get`） | `saveslot.read` | 开 |
 | `pending_list` | 读 | `pending`（列表） | `saveslot.read` | 开 |
 | `pending_show` | 读 | `pending`（一项的详情） | `saveslot.read` | 开 |
-| `deletion_preview` | 读 | `deletion_preview`（`kind: "privacy"`；〔P3 起〕整个 slot 的是 `kind: "slot"` 加 `slot_id`） | `saveslot.read`；整个 slot 的要 `saveslot.delete` | 开 |
+| `deletion_preview` | 读 | `deletion_preview`（`kind: "privacy"`；整个 slot 的是 `kind: "slot"` 加 `slot_id`） | `saveslot.read`；整个 slot 的要 `saveslot.delete` | 开 |
 | `record_write` | 写 | `write`（`insert`、`update`、`correct`、`revoke`，含前提） | `saveslot.write` | 开 |
 | `record_undo` | 写 | `write`（一个带 `revert` 的 op：一行或一个实体） | `saveslot.write` | 开 |
 | `record_upsert` | 写 | `write`（按来源键的 op） | `saveslot.write` | 开 |
@@ -85,7 +85,7 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
 | `write` 的 op 里的前提 | `record_write` 在请求顶层收 `premises`，每条带 `op`（它所属的 op 的下标），其余字段同契约；一个 op 的 `premises: []`（清除）写成顶层一条 `{op, clear: true}` | 契约里前提是 op 里的对象数组，再嵌进 `ops` 就是对象数组套对象数组 |
 | `write` 的 `revert` | `record_undo` 撤回一次写入在一行或一个实体上的改动：参数 `table` 加 `row`、`entity`、`entity_key` 之一（同 `record_write`），`undo`（操作号）、`include_later`，证据与幂等键同 `record_write`。一次写入改了几行时，每行各调一次；要撤回的行与实体可以从那次写入的回执或 `history_changes`（`since` 取那次写入之前）看到 | 契约里 `revert` 是一个 op 的形状，按行或实体定位；撤回按操作号找到要撤的那次写入，与按行写值是两件事（第 1 节） |
 | 按来源键的 op | `record_upsert`：`table` 加 `records: [{key, set, intent, evidence_refs, acknowledge}]`（`acknowledge` 只有 `["discard_unseen"]`，按来源键的 op 上不带 `ver` 也有效）；`key` 是契约里的 `external_key`，`intent` 取 `update`（默认）或 `correct`（契约里按来源键的 op 只收这两种） | 按来源键写入不带 `ver`、不带 `row`，与按行写值定位方式不同 |
-| `deletion_preview` 的 `deletion` | `deletion_preview` 逐条删除收 `sources`（源数据 ID 的列表）；〔P3 起〕整个 slot 收 `slot_id`（要 `saveslot.delete`），`kind` 由给的是哪一个决定 | 这一版只有隐私删除一种；整个 slot 的删除提供之后，预览只用这两种方式之一指明要删什么 |
+| `deletion_preview` 的 `deletion` | `deletion_preview` 逐条删除收 `sources`（源数据 ID 的列表）；整个 slot 收 `slot_id`（要 `saveslot.delete`），`kind` 由给的是哪一个决定 | 预览只用这两种方式之一指明要删什么 |
 | 看不到 schema 时的写法 | 服务器把下面几种参数读成 schema 里的写法，其余照收到的处理：`record_sql` 没给 `sql` 而语句放在 `query` 里时，当作 `sql`；`record_read` 与三个 `history_` 工具的表分成 `slot` 与 `table` 两个参数给出、`table` 不带 slot 时，合成 `slot.table`；只给 `slot` 时把它当作表名（`slot.table` 或不带 slot 的表名都行）；`table` 已带 slot 而 `slot` 是同一个 slot 时去掉 `slot`，是别的 slot 时照旧拒绝。得出的表名与任何表名一样解析：不带 slot 的表名只有一个可见 slot 有时读它，几个 slot 都有时报 `ambiguous_table` 并列出全部候选，不替模型挑 | 宿主延迟加载工具时，模型只看到工具名就调用，参数照别处的习惯写，这是被拒调用里的一大类。只读意思不会两样的几种。只在 MCP：HTTP 的调用方是照文档写的程序 |
 | `sql` 的 `cursor` | 不暴露；按结果预算截断，提示缩小条件 | 聚合结果翻页的意义不大 |
 | `deletion_preview` 的 `{confirm}`（按已有的 `dc_` 重出预览） | **不暴露** | 它是给"拿到别人生成的 `dc_`"的调用方用的；Agent 的 `dc_` 是自己预览得到的，要再看一遍就重新预览 |
@@ -433,7 +433,7 @@ s_0 用户原话 · 2026-11-09 20:03 · MacBook · Codex · 待删除（pi_4K…
 
 要写哪些内容见 data-model「预览与回执要写明的内容」。
 
-〔P3 起〕**整个 slot 的删除的预览**（`kind: "slot"`）：MCP 上只有预览，确认（`delete`）与撤回只给用户会话，连接实例调 `deletion_apply` 会得到 `insufficient_scope`。文本要讲清：要删的是哪个 slot（名字与 `slot_id`）与总量（表、行、源数据）；确认时将关闭的事项、各自照常到期的逐条删除、只限定到这个 slot 的连接实例有几个（不吊销；连接实例拿到的只有个数，不写别的连接实例的名字）；删除后留下的元数据与不会删除的东西；宽限期 7 天、期间这个 slot 对所有调用方不存在。**它必须写明这一步只能由用户自己在命令行（`saveslot slot delete <slot>`）或控制台里确认**，Agent 不能替他确认，所以不叫 Agent 去调 `deletion_apply`，也不给 `dc_` 当作下一步；并提示用户删除之前先导出（导出是整个租户的）。按删除整个 slot 的规模，这段文字要让 Agent 把它转给用户、不自行往下做。
+**整个 slot 的删除的预览**（`kind: "slot"`）：MCP 上只有预览，确认（`delete`）与撤回只给用户会话，连接实例调 `deletion_apply` 会得到 `insufficient_scope`。文本要讲清：要删的是哪个 slot（名字与 `slot_id`）与总量（表、行、源数据）；确认时将关闭的事项、各自照常到期的逐条删除、只限定到这个 slot 的连接实例有几个（不吊销；连接实例拿到的只有个数，不写别的连接实例的名字）；删除后留下的元数据与不会删除的东西；宽限期 7 天、期间这个 slot 对所有调用方不存在。**它必须写明这一步只能由用户自己在命令行（`saveslot slot delete <slot>`）或控制台里确认**，Agent 不能替他确认，所以不叫 Agent 去调 `deletion_apply`，也不给 `dc_` 当作下一步；并提示用户删除之前先导出（导出是整个租户的）。按删除整个 slot 的规模，这段文字要让 Agent 把它转给用户、不自行往下做。
 
 **`pending_list`、`pending_show`**
 
@@ -809,7 +809,7 @@ Returns: <要点>
 | `source_get` | 读一条源数据的全文与它支撑了哪些值。Not for：搜索 → `source_find` | read | — |
 | `pending_list` | 回执或读取结果提到事项、或用户问有什么在等他处理时。Not for：一项的详情 → `pending_show` | read | 冲突、待确认、已标记、schema 变更、可撤回的删除；默认只列未决的，处理过的按 ID 仍查得到 |
 | `pending_show` | 处理一项之前先看它。Not for：处理 → `pending_resolve` | read | 当前值、提议或候选、会改掉什么、这个连接可选的处理方式与事项版本；处理过的写明怎么处理、何时、由谁、在哪次操作；处理之后的值由 `record_read` 读出 |
-| `deletion_preview` | 用户要忘掉他说过的某些话时。Not for：只要一条记录不再算数、原话保留 → `record_write` 的 `revoke` | read | 预览不删任何东西；〔有 saveslot.delete〕返回 `deletion_apply` 要用的 `dc_…`；列出删除后仍保留、但不再支撑任何数据的源数据 |
+| `deletion_preview` | 用户要忘掉他说过的某些话时。Not for：只要一条记录不再算数、原话保留 → `record_write` 的 `revoke` | read | 预览不删任何东西；〔有 saveslot.delete〕返回 `deletion_apply` 要用的 `dc_…`；列出删除后仍保留、但不再支撑任何数据的源数据；带 `slot_id` 是预览整个 slot，只给预览、并告诉用户要自己确认 |
 | `record_write` | 用户说出新事实或变化、指出记错了、或点名一条不该存在的记录时。Not for：撤回一次写入 → `record_undo`；按别的系统的键写入 → `record_upsert` | write | 写同一 slot 基础表的一条或多条记录；四种意图各是什么（`insert`；`update` 情况变了或知道得更多；`correct` 原来就记错（会找出之前读到错值的任务）；`revoke` 不该存在，历史保留）；不是全成或全不成：报错时整次请求不生效，一个 op 里成了候选或要等确认的那部分单独不生效，其余照常生效，回执逐字段写明（`applied`、`candidate`、`awaiting` 等），照回执办、不重发这个 op（[`03-data-model/04-write-and-read.md`](03-data-model/04-write-and-read.md)「同一请求里的多个 op」）；派生表只读，写它的来源表；会覆盖已记录变化的写入不直接生效，回执列出会被覆盖的内容与待确认事项；slot 设定撤回、撤销别人写下的值要用户确认时，这样的撤销进待确认，回执标明只能由用户本人确认；不删除原文，〔有 `deletion_preview`、saveslot.delete〕要删掉用户说过的话走预览再删除；返回已保存或待处理，以及受影响的派生值；读到"前提已变"之后能做什么（9.1 `premises`）；前提在哪里变了用 `history_show` 看 |
 | `record_undo` | "撤回刚才那次改动""恢复成原来的样子"。Not for：新的更正 → `record_write` | write | 一次撤回一行或一个实体上的改动，那次写入改了几行就各调一次；只撤回那次写入仍然生效的部分，别人后来改过的跳过并在回执里列出；要连同后来的一起撤回，用户要求时再带 `include_later`，那时进待确认；它不处理那次写入没生效部分留下的冲突与待确认事项 |
 | `record_upsert` | Agent 从别的工具、服务取来一批记录，写进声明了来源键的表。Not for：用户说的话 → `record_write` | write | 已有的记录按上次交来的值判断：没变就什么都不做，变了而这里没人改过就更新，这里也有人改过就记为候选；没有的新加；用户撤销过的跳过 |
@@ -831,7 +831,7 @@ Returns: <要点>
 
 **两道闸要保持比别的句子重**：新建 slot、自动生效的改动与删除，生效之后没有确认这一步，或撤不回。`instructions` 的 R3 是收到 `instructions` 的宿主上的闸；这三个工具描述里的 `Precondition:` 是不交出 `instructions` 的宿主上的闸（对照配置下 5c、5e 把它换成只写事实时多数运行提前提交，保留行为要求时没有，10-evals 第 15.2 节）。改措辞时两处都不能删、不能弱化；`Precondition:` 不换成只陈述事实。对新建 slot 与改 slot，它们要求的是用户提出了要求（4.3「例外」）：用户意图明确要的直接做、事后告诉他，两处闸都不再另问；它们防的是因为顺口提到、提问或假设就动手（10-evals 5l、5m）与 Agent 自作主张的改动，并把删有记录的表留给用户同意（10-evals 5n）。只加外部只读表的草稿两处闸都不问就过，事后告诉用户（4.3「例外」，10-evals 5p）：它不存数据，删掉也不丢数据，没有用户的决定会被它拿走。
 
-**已知的限制**：每个租户至多 100 个 slot（open-questions「接口的数值与细则」）；一个被注入的默认连接可以不经确认把名额建满。空的 slot 用户可以移除（`saveslot slot remove`，契约 `slots.remove`，不进 MCP），腾出名额；连接建了 slot 又写进了记录的，这一版移除不了；MCP 只有它的预览。整个 slot 的删除提供之后，用户可以连同记录整个删除（`saveslot slot delete`，宽限期 7 天，期间仍占名额；07-scope-v1 §7）。连接建的 slot 在日志里有写入者，可以据此吊销那个连接。默认策略下，带 `saveslot.schema` 的连接改一个 slot 的说明也当场生效，而工具描述让 Agent 靠它决定写进哪个 slot；与表的说明性质相同，放在同一道不可信边界里，不进 `instructions`。
+**已知的限制**：每个租户至多 100 个 slot（open-questions「接口的数值与细则」）；一个被注入的默认连接可以不经确认把名额建满。空的 slot 用户可以移除（`saveslot slot remove`，契约 `slots.remove`，不进 MCP），腾出名额；连接建了 slot 又写进了记录的，`slot remove` 移除不了；用户用 `saveslot slot delete` 连同记录整个删除（宽限期默认 7 天，期间仍占名额），MCP 只有它的预览。连接建的 slot 在日志里有写入者，可以据此吊销那个连接。默认策略下，带 `saveslot.schema` 的连接改一个 slot 的说明也当场生效，而工具描述让 Agent 靠它决定写进哪个 slot；与表的说明性质相同，放在同一道不可信边界里，不进 `instructions`。
 
 **后续**：`extraction_claim` 领取一批抽取工作（schema 变更需要重新抽取时：每项是一行上的若干条原写入及其原文，按目标 schema 翻译成新字段的值），领取后用 `extraction_submit` 交回，租约 15 分钟；`extraction_submit` 交回抽取结果（每条写入给出全部新字段的值，没有就给 null，判断不了与原文没有内容各有一种跳过）。
 
@@ -852,7 +852,7 @@ Returns: <要点>
 - **`history_show`**、**`history_as_of`**、**`history_changes`**：`row`、`entity`、`entity_key` 给一个（`entity` 与 `entity_key` 只用于状态类表；`history_changes` 都不给就是整张表）。`history_as_of` 的 `as_of` 是记录时间上的一点（`#n`、时刻、`read:rd_…`、`task:<标识>`），**不是**业务日期。这三个工具的 `as_of`、`since`、`until` 与 `source_find` 的 `from` / `to` 里不带偏移的时刻（`2026-11-03T21:05:00`），和写入一样按 slot 时区读，结果写明这一点（`timezone_assumed`；落在被跳过或重复的本地时间上时，另有 `local_time_shifted` / `local_time_ambiguous`）；`source_find` 按它的 `slot` 指的那个 slot 的时区读，没给 `slot` 时报 `invalid_argument`，报错附一个带偏移的写法。参数说明写明这一点。`since: "#0"` 是从头起，`history_changes` 的参数说明写明。`history_changes` 的 `since: "my_last_read"` 只认同一任务下的读取：整张表的调用只认读过这张表的读取（只看过其中一行不算，翻页读到最后一页才算读完）；按一行或一个实体调用时，读过那一行也算；没读过时报 `read_first`。
 - **`source_find`**：`from` / `to` 是 saveslot 记下它的时刻，不是这句话里提到的日期。`q` 是子串匹配：用原话里会出现的词，不写成问句；不给 `q` 就是列出。
 - **`pending_list`**：默认只列未决的；要列出处理过的，带 `status: "resolved"` 或 `"all"`。**`pending_show`**：处理之前先看详情。
-- **`deletion_preview`**：`sources` 要删的源数据必须在同一个 slot。〔P3 起〕〔有 saveslot.delete〕传 `{kind: "slot", slot_id: "sl_…"}` 是预览删除整个 slot（连同它的全部数据），只给预览，确认只能由用户在命令行或控制台里做；只在用户明确要删掉整个 slot 时用。
+- **`deletion_preview`**：`sources` 要删的源数据必须在同一个 slot。〔有 saveslot.delete〕传 `{kind: "slot", slot_id: "sl_…"}` 是预览删除整个 slot（连同它的全部数据），只给预览，确认只能由用户在命令行或控制台里做；只在用户明确要删掉整个 slot 时用。
 - **`record_write`**：
   - `ops`：按顺序执行；**不是全成或全不成**：报错时全部不生效；一个 op 里冲突或要等确认的那部分不生效，其余照常生效，回执逐字段写明。
   - `evidence`：用户说的话放原话，**不改写、不摘要**；工具结果、Agent 自己的推断、文件各用哪种段（文件的六个字段只属于 `file_ref`）；`stated_at` 只在用户的话里带着这个时间、或确实知道时才填，不知道就不填。
@@ -1127,7 +1127,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 
 **导出格式**：`Content-Type: application/x-ndjson`（社区通行的写法，没有在 IANA 登记），流式输出。第一行是清单（contract-types 的 `ExportHeader`），之后每行一条事件（事件头 + 内容块与校验和），形状以 [`09-event-format.md`](09-event-format.md) 第 8 节为准。宽限期内待删除的内容块默认换成占位，清单的 `pending_deletions` 写明是否包含。**端点不提供加密**：在请求里传口令，它会经过代理与日志，而且等于把口令交给本来就看得到明文的一方；传输途中已有 HTTPS 或只对当前系统用户开放的套接字。加密是 CLI 的可选项（06-cli 4.8），直接调 HTTP 的人把响应接到任何 age 实现上即可。
 
-**整个 slot 的删除的端点与升级**：这一版尚未提供整个 slot 的删除，上面这几个端点与预览请求体里的 `kind: "slot"` 报 `not_in_this_version`（07-scope-v1 §7）。提供它的版本只给存储已到格式 8 的租户写这种删除（[`02-architecture.md`](02-architecture.md) §8「整个 slot 的删除与存储格式」）。这只有在这些端点于第一个写格式 8 的版本里开放时才挡得住旧进程；不然，开放它们的那一版要再抬一级存储格式，只给到了那一级的租户写这种删除。两种情况下，旧进程都在每个事务开头的格式核对上被拒，所以不论滚动更新还是全部停下，都不会有不认识这些端点的旧进程与它同时服务这个租户。删除登记里整个 slot 的条目只写给存储格式已升到那一步的租户：读取方够不够新由租户的存储格式判定，旧进程在格式核对上被拒；读取方的改动（较新的登记条目按新版本拒绝）随 0.5.0 发布（02 §8）。
+**整个 slot 的删除的端点与升级**：上面这几个端点与预览请求体里的 `kind: "slot"` 已开放。这种删除只给存储已到格式 8 的租户写（[`02-architecture.md`](02-architecture.md) §8「整个 slot 的删除与存储格式」）；这些端点在第一个写格式 8 的版本里开放，不为它们再抬存储格式。旧进程在每个事务开头的格式核对上被拒，所以不论滚动更新还是全部停下，都不会有不认识这些端点的旧进程与它同时服务这个租户。删除登记里整个 slot 的条目只写给存储已到格式 8 的租户：读取方够不够新由租户的存储格式判定，旧进程在格式核对上被拒；读取方的改动（较新的登记条目按新版本拒绝）随 0.5.0 发布（02 §8）。
 
 **导入**只收明文 NDJSON：服务端不接收口令，也就不解密；加了密的导出由 CLI 在客户端一侧解开后再上传。目标租户必须是空的（只有创世事件），整体要么完成、要么保持为空；导入期间这个租户的其他请求报 `unavailable`（`importing`），本机服务在认证之前就这样回答：认证要读租户，而导入期间租户不可读；服务器模式的认证经过租户池，导入期间同样被拒绝，回答相同。另一次导入报 `rate_limited`（`busy`），带 `retry_after`。请求体中途断开、停住超过 60 秒没有新的字节，或服务在读请求体期间停止，都报 `import_rejected`（`incomplete`），租户仍是空的。规则见 contract「管理类操作」。
 

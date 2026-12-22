@@ -290,8 +290,7 @@ export function describeError(
       lines.push(t`  ${blockedBy(t`the target`, deletions, e.body["expires_at"])}`);
     }
     // A name a frozen slot keeps (03-deletion «Deleting a whole slot», "Its name stays taken";
-    // 06 §5.3): which deletion keeps it and when it is due. How to cancel it comes with
-    // `saveslot deletion cancel` for a whole slot, not in this version.
+    // 06 §5.3): which deletion keeps it and when it is due.
     if (
       reason === "name_pending_deletion" &&
       typeof e.body["deletion"] === "string" &&

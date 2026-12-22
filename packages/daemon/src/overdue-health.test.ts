@@ -1,10 +1,8 @@
 // The deletions overdue for physical erasure (02-architecture §7 «Physical erasure on time»; 06-cli
 // `saveslot status`, `saveslot doctor`): `deletions.overdue` (`GET /v1/deletions/overdue`), the user
 // session's, read without a read record, each its kind, its ID, its due time and no slot name; not
-// in `/health`, which anyone may read. Not in this version (07-scope-v1 §7): the service answers
-// `not_in_this_version` until whole-slot deletion is open. A whole slot's deletion past its due time
-// stays pending in this version (its execution is not built), so it is the overdue deletion here.
-// Fictional data.
+// in `/health`, which anyone may read. A whole slot's deletion past its due time, no due run having
+// carried it out, is the overdue deletion here. Fictional data.
 
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,8 +20,7 @@ import {
   sessionFile,
 } from "@fluxvita/saveslot-service";
 import { osFileLock } from "@fluxvita/saveslot-store-pglite";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { slotDeletionEntriesForTests } from "../../store-pglite/src/testing/slot-deletion-entries.fixture.ts";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { testBackend } from "../../store-pglite/src/testing/test-backend.fixture.ts";
 import { LEDGER } from "./contract-suite.fixture.ts";
 import { overdueFindings } from "./doctor.ts";
@@ -38,12 +35,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const root = mkdtempSync(join(tmpdir(), "ssd-overdue-"));
 let n = 0;
-let was = false;
-beforeAll(() => {
-  was = slotDeletionEntriesForTests(true);
-});
 afterAll(() => {
-  slotDeletionEntriesForTests(was);
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -62,8 +54,7 @@ const template = homeTemplate(join(root, "template"), (home) =>
 
 /**
  * A service on a home of its own, on the clock `at()`, with a slot whose whole deletion the user has
- * confirmed (through the service, as the step that opens it will call it); `op` calls an operation
- * as `who` (the user by default), the switch on or not.
+ * confirmed through the service; `op` calls an operation as `who` (the user by default).
  */
 async function withConfirmed(at: () => string, confirm = true) {
   const home = await template.copy(join(root, String(n++)));
@@ -84,7 +75,7 @@ async function withConfirmed(at: () => string, confirm = true) {
   const op = async (
     operation: string,
     body: unknown,
-    o: { who?: Principal; open?: boolean; only?: "deletion" } = {},
+    o: { who?: Principal; only?: "deletion" } = {},
   ): Promise<Record<string, unknown>> => {
     try {
       return (await runOperation({
@@ -102,7 +93,6 @@ async function withConfirmed(at: () => string, confirm = true) {
         }),
         warn: () => {},
         ...(o.only !== undefined ? { onlyType: o.only } : {}),
-        ...(o.open !== false ? { wholeSlotDeletion: true as const } : {}),
       })) as Record<string, unknown>;
     } catch (e) {
       if (e instanceof ContractError) return { refused: e.code, ...e.detail };
@@ -143,7 +133,7 @@ describe("deletions.overdue (GET /v1/deletions/overdue)", () => {
     }
   });
 
-  it("a connection: insufficient_scope (user_session); the switch off: not_in_this_version", async () => {
+  it("a connection: insufficient_scope (user_session)", async () => {
     let at = CONFIRMED;
     const { s, deletion, op, principal } = await withConfirmed(() => iso(at));
     try {
@@ -154,16 +144,12 @@ describe("deletions.overdue (GET /v1/deletions/overdue)", () => {
         refused: "insufficient_scope",
         required_scope: "user_session",
       });
-      expect(await op("deletions.overdue", {}, { open: false })).toEqual({
-        refused: "not_in_this_version",
-        reason: "operation",
-      });
     } finally {
       await s.stop();
     }
   });
 
-  it("over HTTP in this version: /health says nothing of it; the route answers not_in_this_version; status and doctor read none", async () => {
+  it("over HTTP: /health says nothing of it; the route gives it to the user session, and status and doctor read it", async () => {
     let at = CONFIRMED;
     const { s, home, deletion, session } = await withConfirmed(() => iso(at));
     try {
@@ -172,8 +158,9 @@ describe("deletions.overdue (GET /v1/deletions/overdue)", () => {
       expect(h?.state).toBe("ready");
       expect(JSON.stringify(h)).not.toContain(deletion.id);
       expect(JSON.stringify(h)).not.toContain("overdue");
-      expect(await overdueDeletionsOf(home)).toBeUndefined();
-      // The route itself, not a 404 or a 400 of the one taking a deletion's ID: 501, the code.
+      const listed = [{ kind: "slot", deletion: deletion.id, due_at: deletion.expires_at }];
+      expect(await overdueDeletionsOf(home)).toEqual(listed);
+      // The route itself, not a 404 or a 400 of the one taking a deletion's ID.
       const a = await localRequest({
         socketPath: socketFile(home),
         method: "GET",
@@ -181,10 +168,7 @@ describe("deletions.overdue (GET /v1/deletions/overdue)", () => {
         headers: { authorization: `Bearer ${session}`, accept: "application/json" },
         timeoutMs: 10_000,
       });
-      expect([a.status, JSON.parse(a.body.toString("utf8")).error]).toMatchObject([
-        501,
-        { code: "not_in_this_version", reason: "operation" },
-      ]);
+      expect([a.status, JSON.parse(a.body.toString("utf8"))]).toEqual([200, { deletions: listed }]);
     } finally {
       await s.stop();
     }

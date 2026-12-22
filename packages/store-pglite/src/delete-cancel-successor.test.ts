@@ -17,7 +17,6 @@ import {
   confirmSlotDeletion,
   previewSlotDeletion,
 } from "@fluxvita/saveslot-kernel";
-import { slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   C,
@@ -767,42 +766,37 @@ describe("a restore puts back what a backup lacks in an order live could have ha
     async () => {
       // A whole-slot deletion withdrawn before the backup has no step: the privacy deletions of its
       // slot are not one group because of it, which would share one bound of 8 among 9 entities.
-      const was = slotDeletionEntriesForTests(true);
-      try {
-        const tags = Array.from({ length: 9 }, (_, k) => ` #${k + 1}`);
-        for (const tag of tags) await h.history(false, false, tag);
-        const slot = (await h.rowsOf(h.s.store, "SELECT id FROM slots WHERE name = 'home'"))[0]
-          ?.id as string;
-        const { binding } = await previewSlotDeletion(h.s.store, h.ctx(), { slot_id: slot });
-        const w = await confirmSlotDeletion(h.s.store, h.anchor, h.ctx(), {
-          binding,
-          handle: "dc_home",
-        });
-        await cancelSlotDeletion(h.s.store, h.anchor, h.ctx(), { deletion: w.deletion.id });
-        const d1: string[] = [];
-        const d2: string[] = [];
-        for (const tag of tags) {
-          d1.push((await deleteSaid(`five${tag}` as Said, `D1${tag}`)).id);
-          d2.push((await deleteSaid(`three${tag}` as Said, `D2${tag}`)).id);
-        }
-        const backup = await h.backup();
-        for (const [k] of tags.entries()) {
-          expect(await refusal(d2[k] as string)).toBeUndefined();
-          expect(await refusal(d1[k] as string)).toBeUndefined();
-        }
-        const now = await h.state(h.s.store);
-        const both = await h.restoreBoth(backup);
-        expect(restoreError(both.registry.error)).toMatchObject({
-          code: "deletion_again_not_implemented",
-          kind: "items_restored",
-        });
-        expect(restoreError(both.now.error)).toBeUndefined();
-        const put = h.put?.store as never;
-        expect(await h.state(put)).toEqual(now);
-        expect(await h.replaysTheSame(put)).toEqual([]);
-      } finally {
-        slotDeletionEntriesForTests(was);
+      const tags = Array.from({ length: 9 }, (_, k) => ` #${k + 1}`);
+      for (const tag of tags) await h.history(false, false, tag);
+      const slot = (await h.rowsOf(h.s.store, "SELECT id FROM slots WHERE name = 'home'"))[0]
+        ?.id as string;
+      const { binding } = await previewSlotDeletion(h.s.store, h.ctx(), { slot_id: slot });
+      const w = await confirmSlotDeletion(h.s.store, h.anchor, h.ctx(), {
+        binding,
+        handle: "dc_home",
+      });
+      await cancelSlotDeletion(h.s.store, h.anchor, h.ctx(), { deletion: w.deletion.id });
+      const d1: string[] = [];
+      const d2: string[] = [];
+      for (const tag of tags) {
+        d1.push((await deleteSaid(`five${tag}` as Said, `D1${tag}`)).id);
+        d2.push((await deleteSaid(`three${tag}` as Said, `D2${tag}`)).id);
       }
+      const backup = await h.backup();
+      for (const [k] of tags.entries()) {
+        expect(await refusal(d2[k] as string)).toBeUndefined();
+        expect(await refusal(d1[k] as string)).toBeUndefined();
+      }
+      const now = await h.state(h.s.store);
+      const both = await h.restoreBoth(backup);
+      expect(restoreError(both.registry.error)).toMatchObject({
+        code: "deletion_again_not_implemented",
+        kind: "items_restored",
+      });
+      expect(restoreError(both.now.error)).toBeUndefined();
+      const put = h.put?.store as never;
+      expect(await h.state(put)).toEqual(now);
+      expect(await h.replaysTheSame(put)).toEqual([]);
     },
     T * 4,
   );

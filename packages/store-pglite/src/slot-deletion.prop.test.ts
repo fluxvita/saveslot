@@ -62,7 +62,6 @@ import {
   writeExport,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
 import { propRuns } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -135,9 +134,7 @@ const ctx = () =>
     confirmation: null,
   });
 
-let accepting = false;
 beforeAll(async () => {
-  accepting = slotDeletionEntriesForTests(true);
   live = await openReusable("saveslot-slot-deletion-prop-live-");
   oracle = await openReusable("saveslot-slot-deletion-prop-oracle-");
   replay = await openReusable("saveslot-slot-deletion-prop-replay-");
@@ -145,7 +142,6 @@ beforeAll(async () => {
   anchor = openFileAnchorStore(join(anchorDir, "anchor.json"));
 }, T);
 afterAll(async () => {
-  slotDeletionEntriesForTests(accepting);
   await live?.close();
   await oracle?.close();
   await replay?.close();

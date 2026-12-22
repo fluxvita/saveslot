@@ -44,7 +44,6 @@ import {
   readMetaBlocks,
   readTail,
 } from "../log/index.ts";
-import { slotDeletionEntriesAccepted } from "../store/anchor-slot-entries.ts";
 import { STORAGE_FORMAT_VERSION } from "../store/format-v1.ts";
 import type { TenantStore, Tx } from "../store/ports.ts";
 import { restorePoint } from "../store/restore-point.ts";
@@ -301,7 +300,7 @@ export async function appendImportEvent(
           [placeholder],
         )
       ).rows[0];
-      if ((whole || d?.kind === "slot") && slotDeletionEntriesAccepted()) {
+      if (whole || d?.kind === "slot") {
         // Cancelled in the file: its placeholders stand for content the file lacks (the file
         // reader refuses it first, `ExportFileReader`).
         if (await cancelledInLog(tx, placeholder))
@@ -313,13 +312,6 @@ export async function appendImportEvent(
         held.push({ seq: placeholder, id: "", whole: true });
         continue;
       }
-      if (whole || d?.kind === "slot") {
-        throw new ImportRejected(
-          "replay_failed",
-          "the export holds a whole slot's deletion in its grace period as placeholders, which this version cannot import: export again once the deletion has been carried out, or export with the pending content included (include_pending_deletion; the CLI's --include-pending-deletion)",
-          { seq: placeholder, kind: "pending_deletion_placeholder" },
-        );
-      }
       if (d === undefined || d.state !== "pending") {
         throw new OpsError(
           "internal",
@@ -327,21 +319,6 @@ export async function appendImportEvent(
         );
       }
       held.push({ seq: placeholder, id: d.id, whole: false });
-    }
-    // A whole slot's deletion pending in the imported log, its content included, stays pending: its
-    // slot frozen as the log has it, step ⑥ makes its `pending` entry (import-finish.ts), and it is
-    // cancelled or carried out as one confirmed at the target (03-deletion «Import into an empty
-    // tenant»). Any whole slot's deletion at all (pending, executed or cancelled) while the anchor
-    // stores refuse its entry (../store/anchor-slot-entries.ts): step ⑥ or the opening after the
-    // import would have to add that entry from the log (03-deletion «The deletion register», "No
-    // register entry" rows), and could not. Refused while nothing is committed; lifted with the
-    // entries' acceptance.
-    if (!slotDeletionEntriesAccepted()) {
-      const any = await tx.query<{ confirmed_seq: unknown }>(
-        "SELECT confirmed_seq FROM deletions WHERE kind = 'slot' ORDER BY confirmed_seq LIMIT 1",
-      );
-      const row = any.rows[0];
-      if (row !== undefined) throw new ImportNotInThisVersion(Number(row.confirmed_seq) as Seq);
     }
     const op = await appendOperation(tx, {
       actor: o.user,

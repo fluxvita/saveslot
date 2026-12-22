@@ -39,7 +39,6 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -94,19 +93,15 @@ const ctx = (o: { actor?: string; visibility?: Any; now?: string } = {}) =>
   });
 const later = (instant: string, ms: number) => new Date(Date.parse(instant) + ms).toISOString();
 
-let accepting = false;
 beforeAll(async () => {
-  accepting = slotDeletionEntriesForTests(true);
   s = await openReusable("saveslot-slot-deletion-cancel-");
   scratch = await openReusable("saveslot-slot-deletion-cancel-scratch-");
 }, T);
 afterAll(async () => {
-  slotDeletionEntriesForTests(accepting);
   await s?.close();
   await scratch?.close();
 }, T);
 beforeEach(async () => {
-  slotDeletionEntriesForTests(true);
   await s.reset();
   minute = 0;
   dir = mkdtempSync(join(tmpdir(), "saveslot-slot-deletion-cancel-anchor-"));
@@ -286,37 +281,6 @@ const slotState = async (slot: string) => ({
     "SELECT source_id, deletion_state FROM sources WHERE slot_id = $1 ORDER BY source_id",
     [slot],
   ),
-});
-
-describe("while the anchor stores refuse a whole slot's entries (this version)", () => {
-  it(
-    "each entry answers not_in_this_version, naming its operation, before anything",
-    async () => {
-      slotDeletionEntriesForTests(false);
-      try {
-        expect(await thrown(() => cancel(ABSENT))).toEqual({
-          code: "not_in_this_version",
-          reason: "operation",
-          operation: "slots.cancel_deletion",
-        });
-        expect(await thrown(() => status(ABSENT))).toEqual({
-          code: "not_in_this_version",
-          reason: "operation",
-          operation: "slots.deletion_status",
-        });
-        expect(await thrown(() => listSlotDeletions(s.store, ctx(), { state: "pending" }))).toEqual(
-          {
-            code: "not_in_this_version",
-            reason: "operation",
-            operation: "slots.list_deletions",
-          },
-        );
-      } finally {
-        slotDeletionEntriesForTests(true);
-      }
-    },
-    T,
-  );
 });
 
 describe("slots.cancel_deletion", () => {

@@ -71,9 +71,8 @@ export type UnsupportedFormatKind = "newer_version" | "unrecognized";
 
 /**
  * 04-contract-types §9: what `replay_failed` found, when it is a shape this version knows it
- * refuses. `pending_deletion_placeholder`: the file holds placeholders it cannot be imported with:
- * of a whole slot's deletion in its grace period (its import tombstone is not in this version), or
- * of a deletion the file later cancels (the content they stand for is not in it).
+ * refuses. `pending_deletion_placeholder`: the file holds placeholders of a deletion it later
+ * cancels (the content they stand for is not in it).
  */
 export type ReplayFailedKind = "pending_deletion_placeholder";
 

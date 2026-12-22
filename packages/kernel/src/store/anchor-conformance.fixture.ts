@@ -3,9 +3,8 @@
 // with a factory for the implementation under test. The file implementation runs it here; the
 // control plane implementation of the service is meant to run it too.
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { AnchorStore, AnchorStoreErrorCode, DeletionEntry, PrincipalEntry } from "./anchor.ts";
-import { slotDeletionEntriesAccepted, slotDeletionEntriesForTests } from "./anchor-slot-entries.ts";
 
 export interface AnchorStoreSubject {
   /** A store with nothing in it. */
@@ -185,11 +184,8 @@ export function anchorStoreConformance(
       });
 
       describe("a whole slot's entry (03-deletion «An entry for a whole-slot deletion»)", () => {
-        it("is refused as this release's readers and writers refuse it, while not accepted", async () => {
+        it("refuses a privacy deletion's entry carrying a whole slot's keys", async () => {
           const { store } = await make();
-          expect(slotDeletionEntriesAccepted()).toBe(false);
-          await refuses(store.putDeletion(TENANT, slotDeletionEntry(1)), "invalid_entry");
-          // Nor does a privacy deletion's entry carry its keys.
           await refuses(
             store.putDeletion(TENANT, { ...deletionEntry(1), deletions: [] }),
             "invalid_entry",
@@ -197,15 +193,7 @@ export function anchorStoreConformance(
           expect((await store.read(TENANT)).deletions).toEqual([]);
         });
 
-        describe("accepted (tests only)", () => {
-          let was = false;
-          beforeEach(() => {
-            was = slotDeletionEntriesForTests(true);
-          });
-          afterEach(() => {
-            slotDeletionEntriesForTests(was);
-          });
-
+        describe("accepted", () => {
           it("keeps a whole slot's entry, its slot and its list in their order, across a reopen", async () => {
             const subject = await make();
             let { store } = subject;

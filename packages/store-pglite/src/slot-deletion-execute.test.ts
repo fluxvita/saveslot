@@ -41,7 +41,6 @@ import {
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -94,17 +93,12 @@ const ctxFields = () => ({
 const ctx = () => createOpsContext(ctxFields());
 const at = (iso: string, ms: number) => new Date(Date.parse(iso) + ms).toISOString();
 
-// A whole slot's register entry is accepted by the anchor stores in tests only
-// (../../kernel/src/store/anchor-slot-entries.ts).
-let accepting = false;
 beforeAll(async () => {
-  accepting = slotDeletionEntriesForTests(true);
   await loadRsql();
   s = await openReusable("saveslot-slot-deletion-execute-");
   scratch = await openReusable("saveslot-slot-deletion-execute-scratch-");
 }, T);
 afterAll(async () => {
-  slotDeletionEntriesForTests(accepting);
   await s?.close();
   await scratch?.close();
 }, T);

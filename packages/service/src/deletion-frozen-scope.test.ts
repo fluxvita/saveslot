@@ -22,8 +22,8 @@ import {
   readMetaBlocks,
   type TenantStore,
 } from "@fluxvita/saveslot-kernel";
-import { scratchAnchorStore, slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { scratchAnchorStore } from "@fluxvita/saveslot-kernel/testing";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import type { Principal } from "./auth.ts";
 import type { ServedTenant } from "./callers.ts";
@@ -118,13 +118,6 @@ const cancelBy = (principal: Principal, id: string) =>
 const scopeFor = (principal: Principal, id: string) =>
   resolveScopeNeeded({ tenant: served(), principal, id, now: at() });
 
-let accepting = false;
-beforeAll(async () => {
-  accepting = slotDeletionEntriesForTests(true);
-}, T);
-afterAll(() => {
-  slotDeletionEntriesForTests(accepting);
-});
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "saveslot-deletion-frozen-scope-"));
   minute = 0;
