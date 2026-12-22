@@ -897,17 +897,20 @@ async function replayedReceipt(
       reason: "inconsistent",
     });
   }
-  // Immediate: due at the instant of its confirmation (03-deletion «Deleting a whole slot»,
-  // "Immediately"), which the confirmation records itself: its `ctx.now` and its `target.due_at`
-  // (09 §5.1, §5.9), equal for an immediate deletion, a grace period apart for any other. Not the
-  // event header's `at`: that is the later of the confirmation's now and the event before's `at`
-  // (09 §2.1), so a clock behind the last event's makes them differ. A confirmation the restore
-  // makes up again from the register (`appendRestoredSlotConfirmation`) has the two equal when it is
-  // carried out at once (`restored_executed`), apart otherwise (its due time the register's, or a
-  // new grace period).
+  // Immediate: no grace period, as the confirmation records it itself, not as the time of the
+  // replay finds it: its own `target.due_at` is not later than its own `ctx.now` (09 §5.1, §5.9).
+  // A live immediate deletion has the two equal (03-deletion «Deleting a whole slot»,
+  // "Immediately"); one the restore made up from the register is due at once when carried out
+  // again (`restored_executed`, due at its own time) or when its due time had passed by the restore
+  // (`restored_pending`); a new grace period (`restored_unconfirmed`), or a due time still ahead,
+  // is not. Not the event header's `at`: that is the later of the confirmation's now and the event
+  // before's `at` (09 §2.1), so a clock behind the last event's makes them differ.
   const ctxNow = (head?.get("ctx") as { now?: unknown } | undefined)?.now;
   const dueAt = (head?.get("target") as { due_at?: unknown } | undefined)?.due_at;
-  const immediate = typeof ctxNow === "string" && ctxNow === dueAt;
+  const immediate =
+    typeof ctxNow === "string" &&
+    typeof dueAt === "string" &&
+    Date.parse(dueAt) <= Date.parse(ctxNow);
   // Rebuilt from the log only (04-contract §14 «What a replay returns»): the confirmation records
   // the deletion, its expiry and the items it closed; what the preview worked out on the state at
   // the confirmation is not recorded, and is left out rather than worked out again now. The

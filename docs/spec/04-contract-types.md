@@ -2306,7 +2306,7 @@ A whole-slot deletion (the `dc_` is bound to a `kind: "slot"` preview) is for us
 
 ```ts
 interface SlotDeleteResult extends CommonResult {
-  /** The deletion ID is not the ID of any item: a whole-slot deletion has no deletion item. With immediate there is no cancellation, and no cancel_with. */
+  /** The deletion ID is not the ID of any item: a whole-slot deletion has no deletion item. With immediate there is no cancellation, and no cancel_with. A replayed receipt is immediate when its confirmation's own due_at is not later than its own ctx.now. */
   deletion: {
     id: ItemId; expires_at: Instant;
     cancel_with?: { op: "slots.cancel_deletion"; deletion: ItemId };

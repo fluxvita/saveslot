@@ -896,6 +896,101 @@ describe("a whole slot's withdrawal before the privacy deletions of its slot", (
   );
 });
 
+describe("a replayed receipt of a confirmation the restore made up: immediate by what it records", () => {
+  /** The store with its bounded statements failing as a lock held past the wait does (55P03). */
+  const heldDrop = (store: TenantStore): TenantStore =>
+    new Proxy(store, {
+      get(target, k) {
+        if (k === "write")
+          return <R>(fn: (tx: never) => Promise<R>) =>
+            target.write((tx) =>
+              fn(
+                new Proxy(tx, {
+                  get(t, m) {
+                    if (m === "execBounded")
+                      return async () => {
+                        throw Object.assign(new Error("canceling statement due to lock timeout"), {
+                          sqlState: "55P03",
+                        });
+                      };
+                    const v = Reflect.get(t, m);
+                    return typeof v === "function" ? v.bind(t) : v;
+                  },
+                }) as never,
+              ),
+            );
+        const v = Reflect.get(target, k);
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    }) as TenantStore;
+  /** The diary previewed, then confirmed by `confirm`: its binding and ID. */
+  const confirmedBy = async (immediate: boolean, store: TenantStore = live.store) => {
+    const { binding } = await previewSlotDeletion(live.store, ctx(), {
+      slot_id: await slotId("diary"),
+    });
+    const r = await confirmSlotDeletion(store, anchor, ctx(), {
+      binding,
+      handle: "dc_diary",
+      ...(immediate ? { immediate: true } : {}),
+    });
+    return { binding, id: r.deletion.id, first: r as Any };
+  };
+  const replayed = async (store: TenantStore, binding: Any): Promise<Any> =>
+    confirmSlotDeletion(store, anchor, ctx(), { binding, handle: "dc_diary" });
+
+  it(
+    "immediate, its execution deferred, made up as restored_pending already due: no cancel_with, its execution given",
+    async () => {
+      await note("diary.notes", "tea", "tea at the station");
+      const b = await backup();
+      const { binding, first } = await confirmedBy(true, heldDrop(live.store));
+      expect(first.execution).toBe("deferred");
+      const store = await putBack(b);
+      await restore(store);
+      const [made] = await appended(store, b);
+      expect(made?.blocks.target.origin).toBe("restored_pending");
+      const r = await replayed(store, binding);
+      expect(r.replayed).toBe(true);
+      expect(r.deletion.cancel_with).toBeUndefined();
+      expect(r.execution).toBe("deferred");
+    },
+    T,
+  );
+
+  it(
+    "carried out, made up as restored_executed: no cancel_with, executed",
+    async () => {
+      await note("diary.notes", "tea", "tea at the station");
+      const b = await backup();
+      const { binding, id } = await confirmedBy(false);
+      await carryOutWhole(id);
+      const store = await putBack(b);
+      await restore(store);
+      const r = await replayed(store, binding);
+      expect(r.deletion.cancel_with).toBeUndefined();
+      expect(r.execution).toBe("executed");
+      expect(r.slot.name).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "intent, made up as restored_unconfirmed with a new grace period: cancel_with kept, no execution",
+    async () => {
+      await note("diary.notes", "tea", "tea at the station");
+      const b = await backup();
+      const { binding, id } = await confirmedBy(false);
+      await anchor.putDeletion(TENANT as never, { ...(await entryOf(id)), state: "intent" });
+      const store = await putBack(b);
+      await restore(store);
+      const r = await replayed(store, binding);
+      expect(r.deletion.cancel_with).toEqual({ op: "slots.cancel_deletion", deletion: id });
+      expect(r.execution).toBeUndefined();
+    },
+    T,
+  );
+});
+
 describe("the check that nothing executed holds content (03-deletion, after re-applying deletions)", () => {
   it(
     "a whole slot executed in both, a data block of its slot up to its upto holding content in the restored log: refused before anything is written",

@@ -2309,7 +2309,7 @@ interface DeleteResult extends CommonResult {
 
 ```ts
 interface SlotDeleteResult extends CommonResult {
-  /** 删除 ID 不是任何事项的 ID：整个 slot 的删除没有 deletion 事项。immediate 时没有撤回，不给 cancel_with。 */
+  /** 删除 ID 不是任何事项的 ID：整个 slot 的删除没有 deletion 事项。immediate 时没有撤回，不给 cancel_with。重放的回执按确认事件自己的 due_at 不晚于它自己的 ctx.now 认作 immediate。 */
   deletion: {
     id: ItemId; expires_at: Instant;
     cancel_with?: { op: "slots.cancel_deletion"; deletion: ItemId };
