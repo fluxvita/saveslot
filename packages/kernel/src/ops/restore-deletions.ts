@@ -574,6 +574,13 @@ export interface RestoreRow {
    * whole-slot deletion's, withdrawn and not in the restored log, is left as it is, unmarked.
    */
   readonly coveredBy?: DeletionId;
+  /**
+   * A privacy deletion's confirmation, erasure or withdrawal, where the registry or the log has a
+   * whole slot's deletion: the slot its step writes in (its sources' in the restored log, or its
+   * confirmation's). Its step comes after the withdrawal of a whole-slot deletion that freezes that
+   * slot (`restoreRowsOf`, `groupOrder`).
+   */
+  readonly inSlot?: string;
 }
 
 /** The entry's deleted sources the log has (`sources` keeps them by their `source.recorded` seq). */
@@ -604,6 +611,9 @@ async function sourcesInLog(
  * - a privacy deletion's confirmation, erasure or withdrawal in a slot whose whole-slot confirmation
  *   the restored log has pending, and keeps (no withdrawal of it here), is a combination no timeline
  *   leaves (`impossible`, `block_past_upto`): no block is written past its `upto`;
+ * - a whole slot's withdrawal comes before every confirmation, erasure or withdrawal of a privacy
+ *   deletion in the slot it freezes (`inSlot`), listed by it or not: on a frozen slot they are
+ *   refused;
  * - a whole slot's confirmation or erasure comes after every step of the privacy deletions it lists
  *   and after every withdrawal of another whole-slot deletion of its slot: it is moved after the
  *   last of them, where the registry has it before (the registry's order is that of the
@@ -691,7 +701,8 @@ export async function restoreRowsOf(
         .filter((d) => d.kind === "slot" && d.state === "pending" && !withdrawn.has(d.id as never))
         .flatMap((d) => slotOfLog.get(d.id) ?? []),
     );
-    if (frozen.size > 0) {
+    // The slot each privacy deletion's step writes in, where a whole slot's deletion is about.
+    if (rows.some((r) => r.slotId !== undefined)) {
       const next: RestoreRow[] = [];
       for (const r of rows) {
         const k = r.step.kind;
@@ -699,17 +710,26 @@ export async function restoreRowsOf(
           next.push(r);
           continue;
         }
-        const slots =
+        const slot =
           k === "cancel"
-            ? [(await deletionRow(tx, r.deletion))?.slot]
-            : (await sourcesInLog(tx, byId.get(r.deletion)?.sources ?? [])).map((x) => x.slot);
-        next.push(
-          slots.some((x) => x !== undefined && frozen.has(x))
-            ? { ...r, step: { kind: "impossible", why: "block_past_upto" } }
-            : r,
-        );
+            ? (await deletionRow(tx, r.deletion))?.slot
+            : (await sourcesInLog(tx, byId.get(r.deletion)?.sources ?? []))[0]?.slot;
+        if (slot !== undefined && frozen.has(slot)) {
+          next.push({ ...r, step: { kind: "impossible", why: "block_past_upto" } });
+        } else next.push(slot === undefined ? r : { ...r, inSlot: slot });
       }
       rows = next;
+    }
+    // A whole slot's withdrawal before every privacy deletion's step in the slot it freezes
+    // (03-deletion "Within a slot": a confirmation or withdrawal on a frozen slot is refused).
+    for (const w of [...rows]) {
+      if (w.slotId === undefined || w.step.kind !== "cancel") continue;
+      const at = rows.indexOf(w);
+      const first = rows.findIndex((r) => r.inSlot === w.slotId);
+      if (first !== -1 && first < at) {
+        rows.splice(at, 1);
+        rows.splice(first, 0, w);
+      }
     }
     // A whole slot's confirmation or erasure after the steps it must follow.
     for (const w of [...rows]) {
@@ -1256,6 +1276,18 @@ export async function groupsOf(
     );
     for (const x of r.rows) rowOf.set(Number(x.seq), `${x.target_table} ${x.target_row}`);
   }
+  // The slots of the registry's whole-slot deletions: a privacy deletion of their sources' slot is
+  // joined with them (its step may wait for their withdrawal, listed by them or not).
+  const wholeSlots = new Set(entries.flatMap((e) => (e.slotId === undefined ? [] : [e.slotId])));
+  const slotOfSource = new Map<number, string>();
+  const sourceSeqs = [...new Set(entries.flatMap((e) => e.sources.map((x) => x as number)))];
+  if (wholeSlots.size > 0 && sourceSeqs.length > 0) {
+    const r = await tx.query<{ seq: unknown; slot_id: string }>(
+      "SELECT seq, slot_id FROM sources WHERE seq = ANY($1)",
+      [sourceSeqs] as never,
+    );
+    for (const x of r.rows) slotOfSource.set(Number(x.seq), x.slot_id);
+  }
   const first = new Map<string, number>();
   const by = (key: string, i: number) => {
     const j = first.get(key);
@@ -1273,6 +1305,10 @@ export async function groupsOf(
     by(`deletion ${e.deletion}`, i);
     if (e.slotId !== undefined) by(`slot ${e.slotId}`, i);
     for (const d of e.deletions ?? []) by(`deletion ${d.deletion}`, i);
+    for (const x of e.sources) {
+      const slot = slotOfSource.get(x as number);
+      if (slot !== undefined && wholeSlots.has(slot)) by(`slot ${slot}`, i);
+    }
   }
   const at = new Map(entries.map((e, i) => [e.deletion as string, i]));
   // A step's deletion is in the registry (steps are made of its entries); one without is its own.
@@ -1424,6 +1460,15 @@ async function groupOrder<R extends { readonly at: number }>(
   const sources = (i: number) =>
     new Set<number>(entries.get((steps[i] as RestoreRow).deletion)?.sources ?? []);
   const slotOf = (i: number) => (steps[i] as RestoreRow).slotId;
+  const inSlotOf = (i: number) => (steps[i] as RestoreRow).inSlot;
+  // A privacy deletion's confirmation or withdrawal comes after the withdrawal of a whole-slot
+  // deletion that freezes its slot (03-deletion "Within a slot").
+  const withdrawnFirst = (j: number): number[] => {
+    const slot = inSlotOf(j);
+    return slot === undefined
+      ? []
+      : own.filter((i) => i !== j && kind(i) === "cancel" && slotOf(i) === slot);
+  };
   const listed = (i: number) =>
     new Set<string>(
       (entries.get((steps[i] as RestoreRow).deletion)?.deletions ?? []).map((d) => d.deletion),
@@ -1437,21 +1482,24 @@ async function groupOrder<R extends { readonly at: number }>(
     own.map((j) => [
       j,
       kind(j) !== "confirm"
-        ? []
+        ? withdrawnFirst(j)
         : own.filter(
             (i) =>
               i !== j &&
               kind(i) === "cancel" &&
               ((i < j && [...sources(i)].some((x) => sources(j).has(x))) ||
                 (slotOf(j) !== undefined &&
-                  (slotOf(i) === slotOf(j) || listed(j).has((steps[i] as RestoreRow).deletion)))),
+                  (slotOf(i) === slotOf(j) || listed(j).has((steps[i] as RestoreRow).deletion))) ||
+                withdrawnFirst(j).includes(i)),
           ),
     ]),
   );
   const next = (placed: ReadonlySet<number>): number[] => {
     const left = own.filter((i) => !placed.has(i));
     const confirm = left.find((i) => kind(i) === "confirm");
-    const out = left.filter((i) => kind(i) === "cancel");
+    const out = left.filter(
+      (i) => kind(i) === "cancel" && (after.get(i) as number[]).every((x) => placed.has(x)),
+    );
     if (confirm !== undefined && (after.get(confirm) as number[]).every((i) => placed.has(i)))
       out.push(confirm);
     if (out.length === 0) {

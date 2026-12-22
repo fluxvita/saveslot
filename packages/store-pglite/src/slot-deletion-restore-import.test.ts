@@ -15,6 +15,7 @@ import { join } from "node:path";
 import {
   type AnchorStore,
   applyEvents,
+  cancelDeletion,
   cancelSlotDeletion,
   confirmDeletion,
   confirmSlotDeletion,
@@ -159,6 +160,8 @@ const withdrawWhole = (id: string) =>
   cancelSlotDeletion(live.store, anchor, ctx(), { deletion: id });
 const carryOutWhole = (id: string) =>
   executeSlotDeletion(live.store, anchor, { tenant: TENANT as never, id, now: now() });
+const cancelPrivacy = (id: string) =>
+  cancelDeletion(live.store, anchor, ctx(), { id, request: { content: `cancel ${id}` } });
 const carryOut = (id: string) =>
   executeDeletion(live.store, anchor, { tenant: TENANT as never, id, now: now() });
 const entryOf = async (id: string) =>
@@ -829,6 +832,65 @@ describe("the order of the backfill in a slot", () => {
       expect(await anchor.read(TENANT as never)).toEqual(before);
       expect(await appended(store, b)).toEqual([]);
       expect(w).toBeDefined();
+    },
+    T,
+  );
+});
+
+describe("a whole slot's withdrawal before the privacy deletions of its slot", () => {
+  it.each([true, false])(
+    "9 privacy deletions it listed, withdrawn after it, the backup in its grace period (the search on: %s): its withdrawal first, then theirs",
+    async (search) => {
+      const said = Array.from({ length: 9 }, (_, i) => `a note number ${i + 1} of the diary`);
+      for (const [i, text] of said.entries()) await note("diary.notes", `n${i}`, text);
+      const ps: string[] = [];
+      for (const text of said) ps.push(await privacy(text));
+      const w = await whole("diary");
+      expect((await entryOf(w)).deletions?.map((d) => d.deletion)).toEqual(ps);
+      const b = await backup();
+      await withdrawWhole(w);
+      for (const p of ps) await cancelPrivacy(p);
+      const store = await putBack(b);
+      restoreOrderSearchForTests(search);
+      const r = await restore(store).finally(() => restoreOrderSearchForTests(true));
+      const made = await appended(store, b);
+      expect(made.map((e) => [e.type, e.trigger, e.blocks.target.deletion])).toEqual(
+        [w, ...ps].map((id) => ["deletion.cancelled", "restore", id]),
+      );
+      expect(r.deletions.cancelled).toEqual([w, ...ps]);
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    T,
+  );
+
+  it(
+    "a privacy deletion confirmed after it was withdrawn, before it in the registry (as reconciliation's sort by ID can give): its withdrawal first, then that confirmation",
+    async () => {
+      await note("diary.notes", "walk", "a long walk by the river");
+      const w = await whole("diary");
+      const b = await backup();
+      await withdrawWhole(w);
+      const p = await privacy("a long walk by the river");
+      expect((await entryOf(w)).deletions).toEqual([]);
+      const e = await entryOf(w);
+      await anchor.removeDeletion(TENANT as never, w as never);
+      await anchor.putDeletion(TENANT as never, e);
+      expect((await anchor.read(TENANT as never)).deletions.map((x) => x.deletion)).toEqual([p, w]);
+      const store = await putBack(b);
+      const r = await restore(store);
+      const made = await appended(store, b);
+      expect(
+        made
+          .filter((x) => String(x.type).startsWith("deletion."))
+          .map((x) => [x.type, x.blocks.target.deletion]),
+      ).toEqual([
+        ["deletion.cancelled", w],
+        ["deletion.confirmed", p],
+      ]);
+      expect(r.deletions).toMatchObject({ cancelled: [w], confirmed: [p] });
+      await quietOpen(store);
+      await replaysTheSame(store);
     },
     T,
   );
