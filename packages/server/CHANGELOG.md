@@ -1,5 +1,12 @@
 # @fluxvita/saveslot-server
 
+## 0.5.3
+
+### Patch Changes
+
+- @fluxvita/saveslot-service@0.5.3
+  - @fluxvita/saveslot-contract@0.5.3
+
 ## 0.5.2
 
 ### Patch Changes
