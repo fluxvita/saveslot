@@ -2833,8 +2833,10 @@ export async function applyEvents(
  * items, never by the read that gave them: the latest read of another slot's `sv` may be a read of
  * both. Run first: the slot's rows and items are known from the materialized state still.
  *
- * Which slots a read read is its record's `slot_id`, not its rows: every read confined to one slot
- * records it (one with a `table_id` records that table's slot too), and one that is not, a `sql`
+ * Which slots a read read is its record's `slot_id`, not its rows: every read that covered one slot
+ * only records it, whether the slot was asked for or was all the caller's range held (`pending`'s
+ * list, `sources`' list and search, an ambiguous `lookup` all of whose candidates are in one slot;
+ * one with a `table_id` records that table's slot too), and one that covered several, a `sql`
  * statement over several slots, a `catalog` or `pending` of several, records none. Its rows cannot
  * tell: a read of another slot whose rows there are none (an empty table, no row matched) has rows
  * of this slot alone.
