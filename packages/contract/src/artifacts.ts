@@ -258,6 +258,9 @@ export interface ArtifactEvaluation {
   params: Record<ParamName, ResolvedParam>;
   /** The schema version of the referenced slot. */
   sv: Sv;
+  /** Multi-source queries that succeeded, by query name and slot ID. */
+  query_versions?: Record<string, Record<string, Sv>>;
+  /** Only when every source was read and its successful reads agree. */
   source_versions?: Record<string, Sv>;
   query_sources?: Record<string, Array<{ slot: SlotId; table: TableId }>>;
   etag: string;

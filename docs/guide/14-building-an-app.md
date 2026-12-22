@@ -105,3 +105,5 @@ The numbers to compare are those of one flow before and after a change; there is
 ## 7. Show several sources on one page
 
 Use `saveslot artifact create training dashboard.json --additional-slots nutrition` to show training and meals together. Qualify tables, for example `training.sessions` and `nutrition.meals`. The primary source training sets the time zone for date parameters. A connection needs both sources. The source set is fixed. Keep the queries unchanged when editing layout.
+
+Check `query_versions` for the schema each query used. If `source_versions` is absent, check for failed or skipped queries and for schema changes between queries. Compute totals and their parts in one query when they must agree.

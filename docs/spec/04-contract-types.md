@@ -3217,13 +3217,14 @@ A replay's receipt is rebuilt from the idempotency record and the current state:
 
 ```ts
 interface ArtifactEvaluation {
+  query_versions?: Record<QueryName, Record<SlotId, Sv>>;
   source_versions?: Record<SlotId, Sv>;
   query_sources?: Record<QueryName, {slot: SlotId; table: TableId}[]>;
   artifact: ArtifactId;
   rev: number;
   at: Instant;                                    // the evaluation instant
   params: Record<ParamName, ResolvedParam>;       // the parameters actually used
-  sv: Sv;                                         // the schema version of the referenced slot
+  sv: Sv;                                         // schema version of the primary slot when evaluation starts
   etag: string;                                   // 12-artifacts/03-evaluation §7
   queries: Record<QueryName, QueryOutcome>;
   tables?: TableId[];                             // the tables the queries that succeeded read: the table IDs the analysis bound, linked tables included, each once (12-artifacts/03-evaluation §5)

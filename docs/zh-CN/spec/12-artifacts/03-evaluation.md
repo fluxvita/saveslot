@@ -57,6 +57,7 @@
 - 每条查询一个结果：`ok`（列、行、截断、数据标记）、`failed`（错误码与原因码）、`skipped`、`source_removed`。单元格的编码与 `sql` 的结果相同（§4.4）。
 - **局部失败不让整页失败**：一条查询失败，只是它的状态为 `failed`；渲染器只让引用它的区块显示「该区块暂不可用」。整个求值失败只在 Artifact 不可见、参数不合法时发生。
 - **错误细节**：`failed` 里只有错误码与原因码；出错的 `path` 经健康检查给出（`artifact.health`，或 `artifact.get` 带 `check: true`；[`../04-contract.md`](../04-contract.md) §18「健康检查」）。
+- 多来源页的 `query_versions` 按查询名、slot ID 给出每条成功查询实际使用的 schema 版本。只有全部来源都有成功读取且同一来源的版本一致，才给出整页的 `source_versions`。求值标记 `etag` 计入各查询版本。`sv` 仍是开始时主来源的版本。结构版本相同也不保证各次读取之间没有写入。
 - **`tables`**：这次求值里执行成功的各条查询读到的表，给的是分析时绑定的表 ID（外部只读表也算），去重。用来判断一次操作与这个 Artifact 有没有关系（查看界面随数据刷新，[`../13-web-viewer/02-sessions.md`](../13-web-viewer/02-sessions.md) §3.1）：按 ID 比，表改名不影响。它只是 Artifact 自己的查询读了哪些表，不带任何写入的时刻，所以连接实例也给。
 - **`blocks_meta`**：`insight` 区块的撰写时刻（这个区块最后一次被改的修订时刻），以及「之后数据有更新」（`stale`，[`02-blocks.md`](02-blocks.md) §5）。
   - `stale` **按调用方判断**，与执行身份无关：只给所有者本人的用户会话；连接实例不给。`written_at` 都给。

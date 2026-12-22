@@ -106,6 +106,8 @@ export interface SqlInput {
   /** Check direct references before any provider fetch and again before execution. */
   readonly checkReferences?: (
     refs: readonly { slot: string; table: string; qualified?: boolean }[],
+    /** Only the execution transaction supplies schema versions, keyed by slot ID. */
+    versions?: ReadonlyMap<string, { readonly sv: number }>,
   ) => void;
   /**
    * The role statements must run as: the one noted when the tenant was opened
@@ -670,7 +672,7 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
   const checked = checkSql({ sql, params: values, slots, context: "S" });
   if (!checked.ok) throw refused(checked.error);
   const { analysis } = checked;
-  input.checkReferences?.([...analysis.tables.values()]);
+  input.checkReferences?.([...analysis.tables.values()], analysis.slots);
 
   // The page asked for: its position fixes the evaluation time of the first page.
   const restore = await restoreCount(tx);

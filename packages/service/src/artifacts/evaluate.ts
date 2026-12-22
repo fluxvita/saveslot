@@ -65,6 +65,7 @@ export interface Evaluated {
    */
   readonly tables: readonly TableId[];
   readonly bindings: Bindings;
+  readonly versions: NonNullable<ArtifactEvaluation["query_versions"]>;
 }
 
 export interface EvaluationInput {
@@ -136,6 +137,7 @@ export async function evaluateQueries(o: EvaluationInput): Promise<Evaluated> {
   const clock = o.clock ?? (() => performance.now());
   const deadline = clock() + o.budgetMs;
   const bindings: Bindings = Object.create(null);
+  const versions: Evaluated["versions"] = Object.create(null);
   const queries: Record<string, QueryOutcome> = {};
   const results = new Map<string, QueryResultShape>();
   const failures = new Map<string, QueryFailure>();
@@ -162,6 +164,7 @@ export async function evaluateQueries(o: EvaluationInput): Promise<Evaluated> {
             : {
                 checkReferences: (
                   refs: readonly { slot: string; table: string; qualified?: boolean }[],
+                  slots?: ReadonlyMap<string, { readonly sv: number }>,
                 ) => {
                   const pairs: [string, string][] = refs.map((x) => [x.slot, x.table]);
                   const collect = o.bindings === null || o.changedQueries?.has(name);
@@ -180,6 +183,8 @@ export async function evaluateQueries(o: EvaluationInput): Promise<Evaluated> {
                       { reason: "unknown_name" },
                     );
                   bindings[name] = pairs;
+                  if (slots)
+                    versions[name] = Object.fromEntries([...slots].map(([id, s]) => [id, s.sv]));
                 },
               }),
           timeoutMs,
@@ -211,6 +216,7 @@ export async function evaluateQueries(o: EvaluationInput): Promise<Evaluated> {
       };
     } catch (e) {
       delete bindings[name];
+      delete versions[name];
       const f = failureOf(e);
       if (f === undefined) throw e;
       // Cut by what was left of the budget, not by its own timeout: not reached in the budget
@@ -227,7 +233,15 @@ export async function evaluateQueries(o: EvaluationInput): Promise<Evaluated> {
       };
     }
   }
-  return { bindings, queries: cutToSize(queries), results, failures, skipped, tables: [...tables] };
+  return {
+    bindings,
+    versions,
+    queries: cutToSize(queries),
+    results,
+    failures,
+    skipped,
+    tables: [...tables],
+  };
 }
 
 /**

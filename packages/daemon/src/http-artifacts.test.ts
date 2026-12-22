@@ -540,6 +540,8 @@ it(
       token: session,
     });
     expect(json(got).evaluation.query_sources.notes).toHaveLength(2);
+    expect(json(got).evaluation.query_versions.notes).toEqual(json(got).evaluation.source_versions);
+    expect(Object.keys(json(got).evaluation.query_versions.notes)).toHaveLength(2);
     expect(json(got).evaluation.queries.notes.rows).toEqual([["0"]]);
   },
   T,

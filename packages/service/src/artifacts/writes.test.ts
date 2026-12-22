@@ -1607,6 +1607,8 @@ describe("pages across slots", () => {
         error: { reason: "unknown_name" },
       });
       expect(ev.query_sources).toEqual({});
+      expect(ev.query_versions).toEqual({});
+      expect(ev).not.toHaveProperty("source_versions");
       expect(
         await refusal(
           artifactUpdate(
@@ -1644,6 +1646,68 @@ describe("pages across slots", () => {
         }),
       );
       await artifactDelete(call({ artifact: id, base_rev: rev_token }));
+    },
+    T,
+  );
+  it(
+    "a switch between queries changes the tag but gives no common schema version",
+    async () => {
+      const spec = {
+        ...board,
+        queries: { total: board.queries.total, second: board.queries.total },
+        blocks: [board.blocks[0], { ...board.blocks[0], id: "again", query: "second" }],
+      };
+      const res = (await artifactCreate(
+        call({ slot: "money", additional_slots: ["exercise"], spec }),
+      )) as Loose;
+      const { artifactEvaluate } = await import("./reads.ts");
+      const { catalog } = await import("@fluxvita/saveslot-kernel");
+      const context = () => localUserContext(t, { now: NOW });
+      const before = (await catalog(t.store, context(), {
+        level: "schema",
+        slot: "exercise",
+      })) as Loose;
+      const input = { artifact: res.artifact.id };
+      const first = (await artifactEvaluate(call(input))) as Loose;
+      let switched = false;
+      const actual: number[] = [];
+      const store = new Proxy(t.store, {
+        get(target, prop) {
+          if (prop === "read")
+            return async (f: Parameters<typeof t.store.read>[0]) => {
+              const ans = (await t.store.read(f)) as Loose;
+              if (ans?.result?.sv && ans.result.rows) {
+                actual.push(ans.result.sv.exercise);
+                if (!switched) {
+                  switched = true;
+                  const doc = structuredClone(before.document);
+                  doc.tables[0].description = "one workout";
+                  const change = await schemaDraft(t.store, context(), { document: doc });
+                  expect(change).toMatchObject({ outcome: "applied", sv: 2 });
+                }
+              }
+              return ans;
+            };
+          const v = Reflect.get(target, prop, target);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      const result = (await artifactEvaluate({
+        ...call({ ...input, if_none_match: first.etag }, { tenant: served({ store }) }),
+        web: true,
+      })) as Loose;
+      expect(switched).toBe(true);
+      expect(actual).toEqual([1, 2]);
+      expect(result.queries).toEqual(first.queries);
+      expect(result.etag).not.toEqual(first.etag);
+      expect(result).not.toHaveProperty("source_versions");
+      expect(result.query_versions).toEqual({
+        total: { [money]: 1, [second]: 1 },
+        second: { [money]: 1, [second]: 2 },
+      });
+      const next = (await artifactEvaluate(call(input))) as Loose;
+      expect(next.source_versions).toEqual({ [money]: 1, [second]: 2 });
+      expect(next.etag).not.toEqual(result.etag);
     },
     T,
   );

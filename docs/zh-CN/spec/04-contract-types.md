@@ -3217,13 +3217,14 @@ interface ArtifactDeleteResult extends CommonResult {
 
 ```ts
 interface ArtifactEvaluation {
+  query_versions?: Record<QueryName, Record<SlotId, Sv>>;
   source_versions?: Record<SlotId, Sv>;
   query_sources?: Record<QueryName, {slot: SlotId; table: TableId}[]>;
   artifact: ArtifactId;
   rev: number;
   at: Instant;                                    // 求值时刻
   params: Record<ParamName, ResolvedParam>;       // 实际用的参数
-  sv: Sv;                                         // 引用 slot 的 schema 版本
+  sv: Sv;                                         // 求值开始时主 slot 的 schema 版本
   etag: string;                                   // 12-artifacts/03-evaluation §7
   queries: Record<QueryName, QueryOutcome>;
   tables?: TableId[];                             // 这次求值执行成功的各条查询读到的表：分析时绑定的表 ID，外部只读表也算，去重（12-artifacts/03-evaluation §5）

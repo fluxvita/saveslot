@@ -732,6 +732,19 @@ async function slotWent(
   return !(await c.tenant.store.read((tx) => liveSources(tx, found.artifact.sources))).length;
 }
 
+function commonVersions(sources: readonly string[], versions: Evaluated["versions"]) {
+  const common = new Map<string, number>();
+  for (const read of Object.values(versions)) {
+    for (const [id, sv] of Object.entries(read)) {
+      if (common.has(id) && common.get(id) !== sv) return {};
+      common.set(id, sv);
+    }
+  }
+  return sources.every((id) => common.has(id))
+    ? { source_versions: Object.fromEntries(common) }
+    : {};
+}
+
 /** An evaluation of the current revision or `rev`, as `ArtifactEvaluation`, with what it found. */
 async function evaluation(
   c: ArtifactCall,
@@ -769,6 +782,7 @@ async function evaluation(
                 canonical(r.params),
                 found.states.map((x) => [x.slot, x.sv]),
                 r.evaluated?.bindings,
+                r.evaluated?.versions,
               ]
             : undefined,
         );
@@ -791,7 +805,8 @@ async function evaluation(
     sv: found.slot?.sv ?? 0,
     ...(found.slot && found.states.length > 1 && r.evaluated
       ? {
-          source_versions: Object.fromEntries(found.states.map((x) => [x.slot, x.sv])),
+          query_versions: r.evaluated.versions,
+          ...commonVersions(found.artifact.sources, r.evaluated.versions),
           query_sources: Object.fromEntries(
             Object.entries(r.evaluated.bindings).map(([name, refs]) => [
               name,
