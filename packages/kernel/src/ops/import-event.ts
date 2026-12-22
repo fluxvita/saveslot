@@ -101,6 +101,19 @@ export class ImportEventError extends Error {
  * while the anchor stores refuse a whole slot's entry, any one at all, whose entry the next opening
  * could not add. `seq`: its confirmation.
  */
+export class ImportNotInThisVersion extends Error {
+  readonly seq: Seq;
+  constructor(seq: Seq, pending: boolean) {
+    super(
+      pending
+        ? "the export holds a whole slot's deletion in its grace period, which this version can neither cancel nor carry out: export again once the deletion has been carried out or cancelled"
+        : "the export holds a whole slot's deletion, which this version cannot import",
+    );
+    this.name = "ImportNotInThisVersion";
+    this.seq = seq;
+  }
+}
+
 /** Whether the deletion confirmed at `confirmed` is cancelled in the log (its slot's events not applied). */
 async function cancelledInLog(tx: Tx, confirmed: Seq): Promise<boolean> {
   const meta = (await readMetaBlocks(tx, [confirmed])).get(confirmed);
@@ -116,19 +129,6 @@ async function cancelledInLog(tx: Tx, confirmed: Seq): Promise<boolean> {
   return [...metas.values()].some(
     (m) => (m.get("target") as { deletion?: unknown } | undefined)?.deletion === id,
   );
-}
-
-export class ImportNotInThisVersion extends Error {
-  readonly seq: Seq;
-  constructor(seq: Seq, pending: boolean) {
-    super(
-      pending
-        ? "the export holds a whole slot's deletion in its grace period, which this version can neither cancel nor carry out: export again once the deletion has been carried out or cancelled"
-        : "the export holds a whole slot's deletion, which this version cannot import",
-    );
-    this.name = "ImportNotInThisVersion";
-    this.seq = seq;
-  }
 }
 
 /**
