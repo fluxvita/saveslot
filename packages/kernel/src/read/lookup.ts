@@ -562,6 +562,10 @@ async function planOf(tx: ReadTx, input: LookupInput): Promise<LookupOutput | Pl
       // Its candidates can show a `text` value taken from rows, so it is recorded as `catalog` is
       // (data-model «What shape a read record keeps»): one entry, the opaque IDs of the candidate tables and their
       // slots; no row versions. A read record's operation has no `lookup` (its statements are `sql`).
+      // With the slot when every candidate is in one (03-data-model «Read record»: a whole slot's
+      // deletion takes a read of that slot only, by its record's slot), as `catalog` records one.
+      const tiedSlots = [...new Map(m.tied.map((x) => [x.at.visible.slot, x.at.visible])).values()];
+      const one = tiedSlots.length === 1 ? tiedSlots[0] : undefined;
       const entry: ReadEntry = {
         read: input.newRead(),
         actor: input.actor,
@@ -569,8 +573,9 @@ async function planOf(tx: ReadTx, input: LookupInput): Promise<LookupOutput | Pl
         at: input.now,
         pos: (await logPosition(tx)) as never,
         operation: "catalog",
+        ...(one !== undefined ? { slot: one.slot, sv: one.sv } : {}),
         shape: canonicalize({
-          slots: [...new Set(m.tied.map((x) => x.at.visible.slot as string))].sort(),
+          slots: tiedSlots.map((x) => x.slot as string).sort(),
           tables: m.tied.map((x) => x.at.table.id as string).sort(),
         }),
         rows: [],

@@ -362,6 +362,10 @@ export async function sourcesInTx(
   const whole = slots.filter((s) => seesWhole(input.visibility, s.slot));
   const bySlot = new Map<string, VisibleSlot>(whole.map((s) => [s.slot, s]));
   const latest = await logPosition(tx);
+  // The slot a read covered when one only: asked for, or the only slot the caller sees whole
+  // (03-data-model «Read record»: a whole slot's deletion takes a read of that slot only, by its
+  // record's slot). The shape keeps what was asked.
+  const onlyOne = whole.length === 1 ? (whole[0]?.slot as SlotId) : undefined;
   const entryOf = (o: { pos: number; slot?: SlotId; source?: SourceId }): ReadEntry => ({
     read: input.read as never,
     actor: input.actor as never,
@@ -369,7 +373,7 @@ export async function sourcesInTx(
     at: input.now as never,
     pos: o.pos as never,
     operation: "sources",
-    ...(o.slot !== undefined ? { slot: o.slot } : {}),
+    ...((o.slot ?? onlyOne) !== undefined ? { slot: (o.slot ?? onlyOne) as SlotId } : {}),
     ...(o.source !== undefined ? { source: o.source } : {}),
     // The mode and the opaque IDs; never the search text.
     shape: canonicalize({

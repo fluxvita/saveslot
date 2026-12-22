@@ -588,10 +588,14 @@ async function listOf(
       ...(blocked ? { blocked: true as const } : {}),
     };
   });
+  // The slot it covered when one only, asked for or the caller's whole range (03-data-model «Read
+  // record»: a whole slot's deletion takes a read of that slot only, by its record's slot). The
+  // shape keeps what was asked.
+  const covered = only ?? (slots.length === 1 ? slots[0] : undefined);
   const entry: ReadEntry = {
     ...base,
     pos: upTo as never,
-    ...(only !== undefined ? { slot: only.slot, sv: only.sv } : {}),
+    ...(covered !== undefined ? { slot: covered.slot, sv: covered.sv } : {}),
     shape: canonicalize({ list: true, slot: only?.slot ?? null, type: type ?? null, status }),
     rows: [],
     coarse: [],

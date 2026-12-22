@@ -246,6 +246,18 @@ describe("not answered, and refused", () => {
     expect(JSON.stringify(result)).not.toContain("vault");
   });
 
+  it("tied tables, recorded as catalog: with the slot when every candidate is in one, without when in two", async () => {
+    // 03-data-model «Read record»: a read of one slot only records it, so that a whole slot's
+    // deletion takes the record with the slot.
+    const one = await lookup({ about: "secrets rooms budgets" }, LEDGER_ONLY);
+    expect(one.result.status).toBe("ambiguous");
+    expect(one.entries.map((e) => [e.operation, e.slot])).toEqual([["catalog", LEDGER]]);
+    expect(one.entries[0]?.sv).toBe(1);
+    const two = await lookup({ about: "secrets rooms budgets" });
+    expect(two.result.status).toBe("ambiguous");
+    expect(two.entries.map((e) => [e.operation, e.slot])).toEqual([["catalog", undefined]]);
+  });
+
   it("visibility by field: refused before anything is read", async () => {
     const byField = {
       kind: "scoped",

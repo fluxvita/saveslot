@@ -19,8 +19,10 @@ import {
   createTenant,
   executeSlotDeletion,
   flushReads,
+  issueConnection,
   loadRsql,
   overdueDeletions,
+  pending as pendingItems,
   planOf,
   previewDeletion,
   previewSlotDeletion,
@@ -31,6 +33,7 @@ import {
   runDueDeletions,
   type SlotDeletionBinding,
   schemaDraft,
+  sources,
   sql,
   type TenantStore,
   write,
@@ -489,6 +492,52 @@ describe('due execution (03-deletion «Deleting a whole slot», "Due execution")
         await rows("SELECT target, kind, read_id FROM last_read ORDER BY kind, target"),
       ).toEqual([{ target: ledger, kind: "sv", read_id: both }]);
       await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "reads of the slot only with no slot asked for (a connection whose range is the slot): pending, sources' list and search go with it; the user's, over both slots, stay",
+    async () => {
+      const diary = await slotId("diary");
+      await note("rain", "it rained all day");
+      const c = (await issueConnection(s.store, ctx(), {
+        name: "diary agent",
+        scopes: ["saveslot.read"],
+        slots: [diary],
+        via: "token",
+      } as never)) as Any;
+      const agent = createOpsContext({
+        ...ctxFields(),
+        actor: c.id,
+        visibility: { kind: "scoped", slots: [{ slot: diary }] },
+      });
+      await pendingItems(s.store, agent, {});
+      await sources(s.store, agent, { mode: "list" });
+      await sources(s.store, agent, { mode: "search", q: "rained" });
+      // The user's, over both slots: kept, less what is of diary.
+      await pendingItems(s.store, ctx(), {});
+      await sources(s.store, ctx(), { mode: "list" });
+      await flushReads(
+        s.store,
+        createOpsContext({ ...ctxFields(), actor: "system", task: null, trigger: "flushReads" }),
+      );
+      const recorded = await rows<{ actor: string; operation: string; slot_id: string | null }>(
+        "SELECT actor, operation, slot_id FROM read_log ORDER BY n",
+      );
+      expect(recorded.map((x) => [x.actor === c.id, x.operation, x.slot_id])).toEqual([
+        [true, "pending", diary],
+        [true, "sources", diary],
+        [true, "sources", diary],
+        [false, "pending", null],
+        [false, "sources", null],
+      ]);
+      const r = await deleteWhole(diary);
+      await run(r.deletion.expires_at);
+      expect(await rows("SELECT actor, operation FROM read_log ORDER BY n")).toEqual([
+        { actor: USER, operation: "pending" },
+        { actor: USER, operation: "sources" },
+      ]);
     },
     T,
   );
