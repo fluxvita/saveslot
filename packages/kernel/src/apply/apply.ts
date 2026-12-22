@@ -2826,17 +2826,18 @@ export async function applyEvents(
 }
 
 /**
- * The ambiguous `lookup` reads that covered the slot, recorded as `catalog` with no slot, their
- * shape the opaque IDs of the candidate slots and tables (`{slots, tables}`), the only part of the
- * record about the slot: those of several slots, and those before 0.6.0 of one (0.6.0 records the
- * slot when every candidate is in one; 07-scope-v1 §7). Those of this slot only go whole (`whole`);
- * the others keep their shape less this slot's ID and its tables' IDs (`rewritten`, written as JCS,
- * as recorded). A `catalog` read's own shape
- * (`level` with it) and `pending`'s and `sources`' with no slot are left as they are: pending's
- * and sources' shapes hold no slot, and 07-scope-v1 §7 takes those written before 0.6.0 as they
- * are.
+ * The `catalog` reads recorded with no slot that covered the slot (02-integrity-and-records "When a
+ * whole slot is deleted, only what belongs to it goes"): a catalog of several slots, and an
+ * ambiguous `lookup` recorded as `catalog` (of several slots, and before 0.6.0 of one too; 0.6.0
+ * records the slot when every candidate is in one: 07-scope-v1 §7). Their shape holds the opaque
+ * IDs of the slots and tables read (`{level?, slots, tables}`), the only part of the record about
+ * the slot. Judged by its `slots`: those of this slot only go whole (`whole`); the others keep their
+ * shape less this slot's ID and its tables' IDs (`rewritten`, written as JCS, as recorded). A
+ * `draft` (an opaque draft ID) comes with a schema read of one slot only, which records its slot,
+ * so it is never here; one that were would be a draft of this slot, and goes. `pending`'s and
+ * `sources`' shapes hold no slot.
  */
-async function lookupShapes(
+async function catalogShapes(
   tx: Tx,
   slot: string,
   tables: readonly string[],
@@ -2856,17 +2857,16 @@ async function lookupShapes(
       continue;
     }
     if (v === null || typeof v !== "object" || Array.isArray(v)) continue;
-    const keys = Object.keys(v).sort();
-    if (keys.length !== 2 || keys[0] !== "slots" || keys[1] !== "tables") continue;
-    const { slots: ss, tables: ts } = v as { slots: unknown; tables: unknown };
+    const { slots: ss, tables: ts, draft: _draft, ...rest } = v as Record<string, unknown>;
     if (!Array.isArray(ss) || !Array.isArray(ts) || !ss.includes(slot)) continue;
-    const rest = ss.filter((s) => s !== slot);
-    if (rest.length === 0) whole.push(x.read_id);
+    const others = ss.filter((s) => s !== slot);
+    if (others.length === 0) whole.push(x.read_id);
     else
       rewritten.push({
         read: x.read_id,
         shape: canonicalize({
-          slots: rest,
+          ...rest,
+          slots: others,
           tables: ts.filter((t) => !gone.has(t as string)),
         } as JsonValue),
       });
@@ -2891,7 +2891,7 @@ async function lookupShapes(
  * of this slot alone.
  */
 async function purgeReads(tx: Tx, slot: string, tables: readonly string[]): Promise<void> {
-  const lookups = await lookupShapes(tx, slot, tables);
+  const lookups = await catalogShapes(tx, slot, tables);
   const only = (
     await tx.query<{ read_id: string }>("SELECT read_id FROM read_log WHERE slot_id = $1", [slot])
   ).rows

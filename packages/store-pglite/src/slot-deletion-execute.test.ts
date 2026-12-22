@@ -13,6 +13,7 @@ import { join } from "node:path";
 import {
   type AnchorStore,
   cancelDeletion,
+  catalog,
   confirmDeletion,
   confirmSlotDeletion,
   createOpsContext,
@@ -609,6 +610,38 @@ describe('due execution (03-deletion «Deleting a whole slot», "Due execution")
         },
       ]);
       await replaysTheSame();
+    },
+    T,
+  );
+
+  it(
+    "a catalog read of both slots stays, its shape without the slot's ID and its tables' IDs",
+    async () => {
+      const diary = await slotId("diary");
+      const ledger = await slotId("ledger");
+      await catalog(s.store, ctx(), {});
+      await flushReads(
+        s.store,
+        createOpsContext({ ...ctxFields(), actor: "system", task: null, trigger: "flushReads" }),
+      );
+      const before = await rows<{ read_id: string; slot_id: string | null; shape: string }>(
+        "SELECT read_id, slot_id, shape FROM read_log WHERE operation = 'catalog'",
+      );
+      expect(before).toHaveLength(1);
+      expect(before[0]?.slot_id).toBeNull();
+      const was = JSON.parse(before[0]?.shape as string);
+      expect(was.slots).toEqual([diary, ledger].sort());
+      const theirs = await tablesOf(ledger);
+      const r = await deleteWhole(diary);
+      await run(r.deletion.expires_at);
+      expect(await rows("SELECT read_id, shape FROM read_log WHERE operation = 'catalog'")).toEqual(
+        [
+          {
+            read_id: before[0]?.read_id,
+            shape: JSON.stringify({ ...was, slots: [ledger], tables: theirs }),
+          },
+        ],
+      );
     },
     T,
   );
