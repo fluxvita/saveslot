@@ -122,6 +122,11 @@ export interface SchemaChange
   > {
   /** The slot, table or field by its name after the change (a renamed one by its new name). */
   target: { slot: true; name: SlotName } | { table: TableName; field?: FieldName; rule?: true };
+  /**
+   * `rename_slot`, `rename_table`, `rename_field` only: the name before the change (a field's name
+   * only), from the schema before the switch; not recorded in the event, absent when not found.
+   */
+  from?: string;
 }
 
 /** 04-contract-types §5.3 `SchemaImpact`. */

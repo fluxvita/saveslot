@@ -140,6 +140,8 @@ export interface SourcesGetResult {
     readonly fields: readonly string[];
     readonly role: "value" | "operation" | "interval";
   }[];
+  /** The number of entries `produced` has in all, in the tables the caller sees. */
+  readonly produced_total?: number;
   readonly deletion?: SourceDeletion;
 }
 
@@ -662,6 +664,9 @@ export async function sourcesInTx(
   };
 }
 
+/** At most this many entries in `get`'s `produced` (04-contract-types `SourcesGetResult`). */
+const PRODUCED_LIMIT = 50;
+
 /** `get`: one source, visible, present; what it produced in the tables the caller sees. */
 async function getOne(
   tx: ReadTx,
@@ -784,8 +789,11 @@ async function getOne(
         }
       : {}),
     // A source pending deletion or removed: what it produced is not given either
-    // (04-contract-types).
-    ...(groups.size > 0 && row.state === "present" ? { produced: [...groups.values()] } : {}),
+    // (04-contract-types). The first entries by operation, at most `PRODUCED_LIMIT`, with the
+    // number of them all; no paging.
+    ...(groups.size > 0 && row.state === "present"
+      ? { produced: [...groups.values()].slice(0, PRODUCED_LIMIT), produced_total: groups.size }
+      : {}),
     ...deletionOf(pendingBy, removedBy, row.seq),
   };
   return { result, entry: entryOf({ pos: latest, slot: slot.slot, source: row.id as SourceId }) };

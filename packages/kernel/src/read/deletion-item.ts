@@ -10,19 +10,28 @@
 //   receipt gives `item_ver`); its `sv` the slot's version when it was last open;
 // - its states as the receipt gives them (../ops/deletion-states.ts, which the caller passes in:
 //   the residue's part is the operations' to work out).
+// Its details also name what it deletes (`sources`, `rows`): the first 50 of each, IDs only, from
+// its confirmation's metadata blocks, which its execution keeps; a list does not read them.
 // Its `totals.derived` is the number of derived writes its confirmation appended (one for each
 // derived partition, `derivedWritesOf`), as a replayed receipt gives it: the values they changed
 // are not in the log (a derived write is recomputed, not copied), so the first receipt's count of
 // derived values changed is not rebuilt, and the two are not to be compared.
 
-import type { Instant, ItemId, TombstoneReason } from "@fluxvita/saveslot-contract-core";
+import type {
+  EntityId,
+  Instant,
+  ItemId,
+  RowId,
+  SourceId,
+  TombstoneReason,
+} from "@fluxvita/saveslot-contract-core";
 import { itemVer } from "../pending/detail.ts";
 import { slotVersions } from "../schema/index.ts";
 import type { ReadTx } from "../store/ports.ts";
 import { closedItemVersion } from "./item-version.ts";
 import { type VisibleSlot, wholeSlot } from "./slots.ts";
 import { actors } from "./timeline.ts";
-import type { Actor } from "./types.ts";
+import { type Actor, ReadError } from "./types.ts";
 
 /** A place's state (04-contract-types §4.8 `DeletionState`), as ../ops/deletion-states.ts gives it. */
 export interface PlaceStateOut {
@@ -60,6 +69,25 @@ export interface DeletionItemOut {
   readonly states: readonly PlaceStateOut[];
 }
 
+/** A deletion item's details: with what it deletes (`extent`). */
+export interface DeletionDetailOut extends DeletionItemOut {
+  /** The sources in the order of its confirmation's `target`; at most 50. */
+  readonly sources: readonly SourceId[];
+  /** The rows by `results/<k>`, `k` ascending as numbers; at most 50. */
+  readonly rows: readonly RowRef[];
+}
+
+/** A row or entity a deletion lists (04-contract-types `TargetRef`), by IDs only. */
+export type RowRef =
+  | { readonly table: string; readonly row: RowId }
+  | { readonly table: string; readonly entity: EntityId };
+
+/** A row or entity as a deletion's confirmation lists it (`results/<k>/target`), with its `k`. */
+type Listed = { k: number; table: string; row?: RowId; entity?: EntityId };
+
+/** At most this many sources and rows in a deletion item's details (04-contract-types `DeletionDetail`). */
+const EXTENT_LIMIT = 50;
+
 /**
  * The number of derived writes (`write.derived`, one for each derived partition) of the operation
  * the event at `seq` is in: what a deletion's replayed receipt and its item give as
@@ -75,7 +103,7 @@ export async function derivedWritesOf(tx: ReadTx, seq: number): Promise<number> 
 }
 
 /** The deletion item `id` as the caller sees it, with its version's operation; undefined: none. */
-export async function deletionItemOf(
+export async function deletionItemOf<E extends boolean = false>(
   tx: ReadTx,
   o: {
     readonly id: string;
@@ -83,9 +111,16 @@ export async function deletionItemOf(
     readonly restore: number;
     readonly now: Instant;
     readonly states: DeletionStates;
+    /** The details: with `sources` and `rows`. */
+    readonly extent?: E;
   },
 ): Promise<
-  { readonly out: DeletionItemOut; readonly versionOp: number; readonly slotId: string } | undefined
+  | {
+      readonly out: E extends true ? DeletionDetailOut : DeletionItemOut;
+      readonly versionOp: number;
+      readonly slotId: string;
+    }
+  | undefined
 > {
   const r = await tx.query<{
     state: string;
@@ -111,13 +146,18 @@ export async function deletionItemOf(
        AND (path = 'target' OR path LIKE 'results/%/target')`,
     [confirmed],
   );
-  let sources = 0;
-  let rows = 0;
+  let sourceSeqs: number[] = [];
+  const results: Listed[] = [];
   for (const b of blocks.rows) {
     if (b.path === "target") {
-      sources = ((JSON.parse(b.body) as { sources?: unknown[] }).sources ?? []).length;
-    } else rows++;
+      sourceSeqs = (JSON.parse(b.body) as { sources?: number[] }).sources ?? [];
+    } else {
+      const t = JSON.parse(b.body) as Omit<Listed, "k">;
+      results.push({ k: Number(b.path.split("/")[1]), ...t });
+    }
   }
+  const sources = sourceSeqs.length;
+  const rows = results.length;
   const closing = await tx.query<{
     seq: unknown;
     type: string;
@@ -138,7 +178,9 @@ export async function deletionItemOf(
     who.get(p) ?? { kind: p === "system" ? "system" : "user", id: p, name: p };
   const versionOp = c !== undefined ? Number(c.seq) : confirmed;
   const open = c === undefined;
-  const sv = open ? slot.sv : closedItemVersion(await slotVersions(tx, slot.slot), versionOp).sv;
+  const versions = open ? undefined : await slotVersions(tx, slot.slot);
+  const inVersion = versions === undefined ? undefined : closedItemVersion(versions, versionOp);
+  const sv = inVersion?.sv ?? slot.sv;
   const inGrace = Date.parse(o.now) < Date.parse(d.due_at);
   const resolution =
     c === undefined
@@ -156,26 +198,100 @@ export async function deletionItemOf(
             at: c.at as Instant,
             reason: (JSON.parse(c.body) as { reason: TombstoneReason }).reason,
           };
+  const out: DeletionItemOut | DeletionDetailOut = {
+    id: o.id as ItemId,
+    item_ver: itemVer(o.id, versionOp, o.restore),
+    type: "deletion",
+    status: open ? "open" : "resolved",
+    slot: slot.name,
+    sv,
+    reason: "request",
+    opened_at: d.at as Instant,
+    opened_by: actorOf(d.actor),
+    decisions: open && inGrace ? ["cancel"] : [],
+    ...(resolution !== undefined ? { resolution } : {}),
+    kind: "privacy",
+    expires_at: d.due_at as Instant,
+    ...(open && !inGrace ? { overdue: true as const } : {}),
+    totals: { sources, rows, derived: await derivedWritesOf(tx, confirmed) },
+    ...(o.extent === true
+      ? await extentOf(tx, sourceSeqs, results, slot, inVersion?.compiled ?? slot.compiled)
+      : {}),
+    states: await o.states(tx, o.id),
+  };
   return {
     versionOp,
     slotId: slot.slot,
-    out: {
-      id: o.id as ItemId,
-      item_ver: itemVer(o.id, versionOp, o.restore),
-      type: "deletion",
-      status: open ? "open" : "resolved",
-      slot: slot.name,
-      sv,
-      reason: "request",
-      opened_at: d.at as Instant,
-      opened_by: actorOf(d.actor),
-      decisions: open && inGrace ? ["cancel"] : [],
-      ...(resolution !== undefined ? { resolution } : {}),
-      kind: "privacy",
-      expires_at: d.due_at as Instant,
-      ...(open && !inGrace ? { overdue: true as const } : {}),
-      totals: { sources, rows, derived: await derivedWritesOf(tx, confirmed) },
-      states: await o.states(tx, o.id),
-    },
+    out: out as E extends true ? DeletionDetailOut : DeletionItemOut,
   };
+}
+
+/**
+ * What a deletion deletes, by IDs only (04-contract-types `DeletionDetail`): its sources in the
+ * order of its confirmation's `target`, its rows by `k` ascending as numbers, the first 50 of each;
+ * the rows only on tables in the caller's range (`rangeTables`, by table ID). A table by its name in the item's version (`compiled`); one that version does not have, by its
+ * name in the latest version that has it.
+ */
+async function extentOf(
+  tx: ReadTx,
+  sourceSeqs: readonly number[],
+  results: readonly Listed[],
+  slot: VisibleSlot,
+  compiled: VisibleSlot["compiled"],
+): Promise<{ sources: SourceId[]; rows: RowRef[] }> {
+  const seqs = sourceSeqs.slice(0, EXTENT_LIMIT);
+  const ids = new Map<number, SourceId>();
+  if (seqs.length > 0) {
+    const r = await tx.query<{ seq: unknown; source_id: SourceId }>(
+      "SELECT seq, source_id FROM sources WHERE seq = ANY($1)",
+      [[...seqs]] as never,
+    );
+    for (const x of r.rows) ids.set(Number(x.seq), x.source_id);
+  }
+  const sources = seqs.map((seq) => {
+    const id = ids.get(seq);
+    if (id === undefined)
+      throw new ReadError("internal", `a deletion's source ${seq} not in the register`, {
+        reason: "inconsistent",
+      });
+    return id;
+  });
+  // Only the rows of tables in the caller's range: a table judged by its ID, one a switch dropped
+  // since included (03-data-model/04-write-and-read «Visible scope»), as `placeOf` judges an item's.
+  const range = slot.rangeTables;
+  const listed = [...results]
+    .filter((x) => range === undefined || range.has(x.table))
+    .sort((a, b) => a.k - b.k)
+    .slice(0, EXTENT_LIMIT);
+  let earlier: Awaited<ReturnType<typeof slotVersions>> | undefined;
+  const names = new Map<string, string>();
+  const nameOf = async (table: string): Promise<string> => {
+    const known = names.get(table);
+    if (known !== undefined) return known;
+    let name = compiled.tables.find((t) => t.id === table)?.name;
+    if (name === undefined) {
+      earlier ??= await slotVersions(tx, slot.slot);
+      name = [...earlier]
+        .reverse()
+        .flatMap((v) => v.compiled.tables)
+        .find((t) => t.id === table)?.name;
+    }
+    if (name === undefined)
+      throw new ReadError("internal", `a deletion's table ${table} in no version of its slot`, {
+        reason: "inconsistent",
+      });
+    names.set(table, name);
+    return name;
+  };
+  const rows: RowRef[] = [];
+  for (const x of listed) {
+    const table = `${slot.name}.${await nameOf(x.table)}`;
+    if (x.entity !== undefined) rows.push({ table, entity: x.entity });
+    else if (x.row !== undefined) rows.push({ table, row: x.row });
+    else
+      throw new ReadError("internal", "a deletion's result names no row", {
+        reason: "inconsistent",
+      });
+  }
+  return { sources, rows };
 }

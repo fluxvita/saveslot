@@ -342,12 +342,21 @@ export function slotCreated(r: SchemaDraftResult, chosenTimezone: string | undef
 }
 
 /** What a change of a schema targets: the slot, a table, a field of one, or a table's rule. */
-function changeTarget(x: unknown): Part[] {
+function changeTarget(x: unknown, from?: unknown): Part[] {
   const g = (x ?? {}) as Record<string, unknown>;
-  if (g["slot"] === true) return t`slot ${untrusted(String(g["name"] ?? ""))}`;
+  // A rename's name before (04-contract-types §5.3 `SchemaChange.from`): "old → new".
+  const was = typeof from === "string" ? untrusted(from) : undefined;
+  if (g["slot"] === true) {
+    const now = untrusted(String(g["name"] ?? ""));
+    return was !== undefined ? t`slot ${was} → ${now}` : t`slot ${now}`;
+  }
   const tb = untrusted(String(g["table"] ?? ""));
-  if (g["field"] !== undefined) return t`${tb}.${untrusted(String(g["field"]))}`;
-  return g["rule"] === true ? t`${tb} rule` : [tb];
+  if (g["field"] !== undefined) {
+    const f = untrusted(String(g["field"]));
+    return was !== undefined ? t`${tb}.${was} → ${f}` : t`${tb}.${f}`;
+  }
+  if (g["rule"] === true) return t`${tb} rule`;
+  return was !== undefined ? t`${was} → ${tb}` : [tb];
 }
 
 /**
@@ -372,7 +381,7 @@ export function slotChanged(r: SchemaDraftResult): Line[] {
     const loses = words(x["destructive"] === true ? TEXTS.changeLoses : TEXTS.changeLosesNothing);
     const never = x["as_never_written"] === true ? t` · ${words(TEXTS.changeAsNeverWritten)}` : [];
     out.push(
-      t`  ${untrusted(String(x["change"] ?? ""))} ${changeTarget(x["target"])} · ${words(x["auto"] === true ? TEXTS.changeAuto : TEXTS.changeAwaits)} · ${old} · ${loses}${never}`,
+      t`  ${untrusted(String(x["change"] ?? ""))} ${changeTarget(x["target"], x["from"])} · ${words(x["auto"] === true ? TEXTS.changeAuto : TEXTS.changeAwaits)} · ${old} · ${loses}${never}`,
     );
   }
   const derived = (r.impact?.derived_changed ?? []).map(

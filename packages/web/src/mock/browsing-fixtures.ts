@@ -1,12 +1,8 @@
 // Fictional browsing fixtures for the 0.6.0 web viewer dev mock and unit tests (#639).
 // Uses type-only workspace imports so `vite.config.ts` can load the mock without built packages.
 
-import type { Actor, DateStr, SlotId } from "@fluxvita/saveslot-contract";
-import type {
-  BrowsingCatalogSlot,
-  BrowsingCatalogTable,
-  BrowsingPendingListItem,
-} from "../browsing-contract.ts";
+import type { Actor, DateStr, PendingListItem, SlotId } from "@fluxvita/saveslot-contract";
+import type { BrowsingCatalogSlot, BrowsingCatalogTable } from "../browsing-contract.ts";
 import { USER } from "./fixtures.ts";
 
 const DESKTOP_AGENT: Actor = {
@@ -460,12 +456,19 @@ export const MOCK_SLOTS: readonly MockSlotFixture[] = [
   ),
 ];
 
-export const MOCK_PENDING_ITEMS: readonly BrowsingPendingListItem[] = [
+export const MOCK_PENDING_ITEMS: readonly PendingListItem[] = [
   {
     id: `pi_${"1".repeat(16)}`,
     type: "conflict",
     status: "open",
     slot: "ledger",
+    sv: 4,
+    // As the service gives it: the table by name, the row, and the conflict unit by field names.
+    target: {
+      table: "ledger.expenses",
+      row: `r_${"A".repeat(26)}`,
+      unit: ["amount", "currency"],
+    },
     reason: "stale_write",
     opened_at: "2026-12-14T07:45:00.000Z",
     opened_by: DESKTOP_AGENT,
@@ -476,6 +479,14 @@ export const MOCK_PENDING_ITEMS: readonly BrowsingPendingListItem[] = [
     type: "awaiting_confirmation",
     status: "open",
     slot: "ledger",
+    sv: 4,
+    // A state table's entity, with the item's spans (date granularity: no inclusive end when open).
+    target: {
+      table: "ledger.monthly_budgets",
+      entity: `e_${"B".repeat(26)}`,
+      unit: ["limit_amount"],
+      spans: [{ valid_from: "2026-12-01", valid_to: null }],
+    },
     reason: "other_writer",
     opened_at: "2026-12-14T07:10:00.000Z",
     opened_by: DESKTOP_AGENT,
@@ -486,6 +497,15 @@ export const MOCK_PENDING_ITEMS: readonly BrowsingPendingListItem[] = [
     type: "conflict",
     status: "open",
     slot: "health",
+    sv: 2,
+    target: {
+      table: "health.body_metrics",
+      entity: `e_${"C".repeat(26)}`,
+      unit: ["value"],
+      spans: [
+        { valid_from: "2026-12-10", valid_to: "2026-12-14", valid_to_inclusive: "2026-12-13" },
+      ],
+    },
     reason: "stale_write",
     opened_at: "2026-12-14T06:30:00.000Z",
     opened_by: SYNC_AGENT,

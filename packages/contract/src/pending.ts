@@ -28,6 +28,7 @@ import type {
   PageResult,
   Seq,
   SlotName,
+  SourceId,
   Sv,
   TargetRef,
   UntrustedText,
@@ -103,6 +104,21 @@ export interface PendingParams extends CommonParams, PageParams {
   type?: ItemType;
   /** Default `open`. */
   status?: ItemStatus | "all";
+  /** List only: each item also gets `summary`. Default false; the MCP tool does not take it. */
+  summary?: boolean;
+}
+
+/**
+ * 04-contract-types §4.8 `PendingListResult.items[].summary`: a line without values (only reading
+ * the details counts as reading the item). `fields`: by their names in the item's `sv`, in the
+ * table's order; an awaiting item's proposal's and a conflict item's unit's, empty when a whole row
+ * is revoked; a flagged item's `duplicate_keys` group, always. `changes`: a schema
+ * change's number of changes, all of them. `totals`: a deletion's, as `DeletionDetail.totals`.
+ */
+export interface PendingSummary {
+  fields?: FieldName[];
+  changes?: number;
+  totals?: { sources: number; rows: number; derived: number };
 }
 
 /** 04-contract-types §4.8 one entry of `PendingListResult.items`. */
@@ -111,6 +127,8 @@ export interface PendingListItem {
   type: ItemType;
   status: ItemStatus;
   slot: SlotName;
+  /** As `ItemBase.sv`: the current version when the item was last open. */
+  sv: Sv;
   target?: ItemTarget;
   reason: ItemReason;
   opened_at: Instant;
@@ -119,6 +137,8 @@ export interface PendingListItem {
   overdue?: true;
   /** The target is affected by a deletion still pending: no decision now (the detail's `blocked`). */
   blocked?: true;
+  /** With `summary: true` only. */
+  summary?: PendingSummary;
 }
 
 /** 04-contract-types §4.8 `PendingListResult`. */
@@ -331,6 +351,13 @@ export interface DeletionDetail extends ItemBase {
   /** Past its expiry and not yet physically erased (open, no decision). */
   overdue?: true;
   totals: { sources: number; rows: number; derived: number };
+  /**
+   * What it deletes, IDs only, at most 50 of each (all in `totals`): the sources in the order of
+   * its confirmation; the rows (`sources_changed` ones included) in the order its confirmation
+   * lists them.
+   */
+  sources: SourceId[];
+  rows: TargetRef[];
   states: DeletionState[];
 }
 

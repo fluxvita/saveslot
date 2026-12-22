@@ -18,13 +18,13 @@ import type {
   ArtifactWriteResult,
   DateRangePreset,
   DateStr,
+  PendingListResult,
 } from "@fluxvita/saveslot-contract";
 import uiPackage from "../../../ui/package.json" with { type: "json" };
 import type {
   BrowsingCatalogList,
   BrowsingCatalogSlot,
   BrowsingCatalogTables,
-  BrowsingPendingListResult,
 } from "../browsing-contract.ts";
 import type { WebErrorBody, WebSession } from "../session.ts";
 import { challengeOf } from "../signin.ts";
@@ -740,7 +740,7 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
       const { summary: _summary, ...rest } = item;
       return rest;
     });
-    const body: BrowsingPendingListResult = {
+    const body: PendingListResult = {
       items: matched.slice(0, limit),
       total: matched.length,
     };

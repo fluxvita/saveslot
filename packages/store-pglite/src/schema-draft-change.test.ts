@@ -150,6 +150,8 @@ describe("a draft that waits for confirmation", () => {
         changes: [
           {
             target: { table: "expenses", field: "memo" },
+            // Its name in the version the draft was written on (04-contract-types §5.3).
+            from: "note",
             change: "rename_field",
             class: "metadata",
             compatible_with_old_writes: true,

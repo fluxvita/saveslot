@@ -1,5 +1,6 @@
 // changesByName (04-contract-types §5.3 `SchemaChange`): targets by names, from the version the
-// draft compiles to, else from the one it was written on.
+// draft compiles to, else from the one it was written on; a rename's `from`, its name in the one it
+// was written on, none when that one does not have it (never an ID) and none on other changes.
 
 import type { CompiledSchema, SchemaChangeRecord } from "@fluxvita/saveslot-contract-core";
 import { describe, expect, it } from "vitest";
@@ -95,11 +96,56 @@ describe("changesByName", () => {
     const [c] = changesByName([record({ table: "t1" }, "rename_table")] as never, NEXT, BEFORE);
     expect(c).toEqual({
       target: { table: "spending" },
+      from: "expenses",
       change: "rename_table",
       class: "metadata",
       compatible_with_old_writes: true,
       destructive: false,
       auto: true,
     });
+  });
+
+  it("a rename's name before: the slot's, the table's, the field's (the field's name only)", () => {
+    expect(
+      changesByName(
+        [
+          record({ slot: true } as never, "rename_slot"),
+          record({ table: "t1" }, "rename_table"),
+          record({ table: "t1", field: "f1" }, "rename_field"),
+        ] as never,
+        { ...NEXT, name: "books" },
+        BEFORE,
+      ).map((c) => [c.target, c.from]),
+    ).toEqual([
+      [{ slot: true, name: "books" }, "ledger"],
+      [{ table: "spending" }, "expenses"],
+      [{ table: "spending", field: "remark" }, "note"],
+    ]);
+  });
+
+  it("a rename whose name before the version written on does not have: no from, never the ID", () => {
+    const out = changesByName(
+      [
+        record({ table: "t9" }, "rename_table"),
+        record({ table: "t9", field: "f1" }, "rename_field"),
+        record({ table: "t1", field: "f9" }, "rename_field"),
+      ] as never,
+      NEXT,
+      BEFORE,
+    );
+    for (const c of out) expect(c).not.toHaveProperty("from");
+  });
+
+  it("no from on a change that is not a rename", () => {
+    const out = changesByName(
+      [
+        record({ table: "t1", field: "f2" }, "drop_field"),
+        record({ table: "t2" }, "drop_table"),
+        record({ table: "t1" }, "change_description"),
+      ] as never,
+      NEXT,
+      BEFORE,
+    );
+    for (const c of out) expect(c).not.toHaveProperty("from");
   });
 });

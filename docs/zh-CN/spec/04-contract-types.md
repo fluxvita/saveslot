@@ -922,8 +922,8 @@ interface SourcesGetResult extends CommonResult {
   text?: UntrustedText;
   file?: { name: UntrustedText; mime: string; size: number; sha256: string; origin?: UntrustedText; excerpt?: UntrustedText };
   /** 它产生了哪些数据。role：value 是这些项的值来源（同一项它也是操作来源或区间来源时只列这一条）；operation 是这次操作的来源；interval 是这些项区间参数的来源（状态类表上带区间的写入与撤销的 valid_sources），只作区间来源时才列。 */
-  produced?: Array<{ target: TargetRef; seq: Seq; fields: FieldName[]; role: "value" | "operation" | "interval" }>;   // 至多 50 条
-  produced_total?: number;            // produced 一共有多少条，随 produced 给
+  produced?: Array<{ target: TargetRef; seq: Seq; fields: FieldName[]; role: "value" | "operation" | "interval" }>;   // 至多 50 条（合并后的一组算一条），按操作号升序取最早的 50 条；不分页
+  produced_total?: number;            // produced 一共有多少条，只数调用方看得见的表；给 produced 时就给
   deletion?: SourceDeletion;          // 有它时不给 text / file / produced
 }
 
@@ -975,7 +975,8 @@ type DeletionPreviewParams =
 interface DeletionPreviewResult extends CommonResult, PageResult {   // 分页只对 rows[]；total 是 rows 的总数
   confirm: DeleteConfirm;
   confirm_expires_at: Instant;
-  /** 宽限期的到期时刻（假如此刻确认：确认时刻加上宽限期），与整个 slot 的预览相同；确认后由 DeleteResult.deletion.expires_at 给出到期时刻。 */
+  /** 宽限期的到期时刻（假如此刻确认：确认时刻加上宽限期），与整个 slot 的预览相同；确认后由 DeleteResult.deletion.expires_at 给出到期时刻。
+   *  在生成预览的那一刻算，凭 {confirm} 重新生成时也是；不在 dc_ 绑定的影响摘要里。 */
   grace_until: Instant;
   slot: SlotName;
   kind: "privacy" | "evidence" /* @later */;
@@ -1154,8 +1155,9 @@ interface PendingListResult extends CommonResult, PageResult {
     opened_at: Instant; opened_by: Actor;
     overdue?: true;              // deletion：已到期但尚未物理删除
     blocked?: true;              // 目标受一项仍待执行的删除影响，此刻不能处理；原因与到期时刻在详情的 blocked 里
-    /** 只在 summary: true 时给。一行摘要，不含字段的值：值只在详情里，看详情才算读到（ItemBase.item_ver）。
-     *  fields：awaiting_confirmation、flagged、conflict 涉及的字段（撤销整行时为空数组）；changes：schema_change 的改动条数；
+    /** 只在 summary: true 时给，已关闭的事项也给。一行摘要，不含字段的值：值只在详情里，看详情才算读到（ItemBase.item_ver）。
+     *  fields：按事项 sv 里的名字，按表的字段顺序：awaiting_confirmation 是其提议的字段；conflict 是其冲突单元的字段
+     *  （这两种撤销整行时为空数组）；flagged 总是命中的那组 duplicate_keys 的字段；changes：schema_change 的改动条数，全部都算（回执的截断不影响它）；
      *  totals：deletion 的规模，同 DeletionDetail.totals。 */
     summary?: { fields?: FieldName[]; changes?: number; totals?: { sources: number; rows: number; derived: number } };
   }>;
@@ -1333,7 +1335,8 @@ interface DeletionDetail extends ItemBase {
   /** derived 是确认那次的派生写入条数（每个派生分区一条），与确认重发时的回执相同；不是首次回执的派生值改动条数，两者不能直接比较
    *  （日志不记派生值的改前改后值，data-model「删除 · 预览与回执要写明的内容」的总量）。 */
   totals: { sources: number; rows: number; derived: number };
-  /** 删了哪些：来源与受影响的行，各至多 50 个，总数见 totals。只是 ID，不含被删的内容。 */
+  /** 删了哪些：来源与受影响的行，各至多 50 个，总数见 totals。只是 ID，不含被删的内容。只在详情里给，删除执行或取消之后也给。
+   *  sources：按确认事件 target 里的顺序；rows：按确认事件里 results/<k> 的顺序，k 按数值升序，含 sources_changed 的行（与 totals.rows 是同一批行）。 */
   sources: SourceId[];
   rows: TargetRef[];
   states: DeletionState[];
@@ -2101,7 +2104,8 @@ interface SchemaDraftResult extends CommonResult {
 interface SchemaChange {
   /** 改动之后的名字：改名的 slot、表、字段给新名字（rename_slot 的 name 是改后的 slot 名，与 rename_table / rename_field 同一个口径）。 */
   target: { slot: true; name: SlotName } | { table: TableName; field?: FieldName; rule?: true };
-  /** 只对 rename_slot、rename_table、rename_field：改之前的名字。由服务按切换之前的 schema 填，事件里不记。 */
+  /** 只对 rename_slot、rename_table、rename_field：改之前的名字（字段只给字段名）。由服务按切换之前的 schema（草稿写在其上的版本）填，事件里不记。
+   *  那个版本里找不到这个名字时不给；绝不给 ID。 */
   from?: string;
   /** 具体是哪一种改动（见下表）。 */
   change: SchemaChangeCode;

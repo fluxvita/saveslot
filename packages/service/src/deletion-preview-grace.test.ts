@@ -1,0 +1,183 @@
+// A privacy deletion's preview gives `grace_until` (04-contract-types `DeletionPreviewResult`):
+// the preview's instant plus the kernel's grace period, on the clock a confirmation's expiry is set
+// by; given again by `{confirm}`, worked out at that moment, and never part of what the handle
+// binds: the same handle, given again later, is still the one `delete` takes. Fictional names.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type AnchorStore,
+  createOpsContext,
+  createTenant,
+  GRACE_MS,
+  type TenantStore,
+} from "@fluxvita/saveslot-kernel";
+import { scratchAnchorStore } from "@fluxvita/saveslot-kernel/testing";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { testBackend } from "../../test-backend/src/index.fixture.ts";
+import type { Principal } from "./auth.ts";
+import type { ServedTenant } from "./callers.ts";
+import { kernelCall, type Operation } from "./calls.ts";
+import { CursorKeys } from "./cursor.ts";
+import { runOperation } from "./operations.ts";
+import { rowsSlot } from "./testing/confirm-item.fixture.ts";
+
+const T = 120_000;
+const TENANT = `tn_${"5".repeat(26)}` as const;
+const USER = `u_${"6".repeat(26)}` as const;
+const START = "2026-11-21T08:00:00.000Z";
+const windows = { requestKey: 600_000, idempotencyKey: 86_400_000 };
+// biome-ignore lint/suspicious/noExplicitAny: results read as JSON
+type Any = any;
+
+const user: Principal = {
+  kind: "user",
+  actor: USER,
+  scopes: ["saveslot.read", "saveslot.write", "saveslot.schema", "saveslot.delete"],
+  visibility: { kind: "all" },
+};
+
+let root: string;
+let store: TenantStore;
+let anchor: AnchorStore;
+let cursors: CursorKeys;
+
+const served = (): ServedTenant => ({
+  tenant: TENANT,
+  store,
+  anchor,
+  connections: {
+    issue: async () => {
+      throw new Error("not here");
+    },
+    revoke: async () => {
+      throw new Error("not here");
+    },
+  },
+});
+const run = (operation: Operation, body: object, now: string): Promise<Any> => {
+  const tenant = served();
+  return runOperation({
+    tenant,
+    cursors,
+    operation,
+    call: kernelCall({ principal: user, tenant, operation, body, now, windows, cursors }),
+    warn: () => {},
+  });
+};
+const later = (ms: number) => new Date(Date.parse(START) + ms).toISOString();
+const graceFrom = (now: string) => new Date(Date.parse(now) + GRACE_MS).toISOString();
+
+beforeEach(async () => {
+  root = mkdtempSync(join(tmpdir(), "saveslot-deletion-preview-grace-"));
+  store = await testBackend().open({ kind: "pglite", dir: join(root, "tenant") }, { create: true });
+  anchor = scratchAnchorStore();
+  await createTenant(
+    store,
+    createOpsContext({
+      tenant: TENANT,
+      actor: USER,
+      trigger: null,
+      task: null,
+      visibility: { kind: "all" },
+      idempotency_window: 600_000,
+      idempotency_key_window: 86_400_000,
+      now: START,
+      confirmation: null,
+    }),
+  );
+  const keyFile = join(root, "handle-key");
+  await CursorKeys.createFile(keyFile);
+  cursors = await CursorKeys.fromFile(keyFile);
+  await rowsSlot(store, USER, later(1_000));
+}, T);
+afterEach(async () => {
+  await store?.close();
+  rmSync(root, { recursive: true, force: true });
+}, T);
+
+describe("deletion_preview: grace_until", () => {
+  it(
+    "the preview's instant plus 24 hours; given again later by its handle, worked out then, the handle the same and still taken by delete",
+    async () => {
+      await run(
+        "write",
+        {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: "it was 7" }],
+          ops: [{ intent: "insert", table: "ledger.rows", set: { b: "7" } }],
+        },
+        later(2_000),
+      );
+      const source = (
+        await store.read((tx) => tx.query<{ source_id: string }>("SELECT source_id FROM sources"))
+      ).rows[0]?.source_id as string;
+      const t1 = later(60_000);
+      const first = await run("deletion_preview", { kind: "privacy", sources: [source] }, t1);
+      expect(GRACE_MS).toBe(24 * 60 * 60 * 1000);
+      expect(first.grace_until).toBe(graceFrom(t1));
+      // Given again five minutes on: the same handle and expiry, the grace worked out now.
+      const t2 = later(360_000);
+      const again = await run("deletion_preview", { confirm: first.confirm }, t2);
+      expect(again.confirm).toBe(first.confirm);
+      expect(again.confirm_expires_at).toBe(first.confirm_expires_at);
+      expect(again.grace_until).toBe(graceFrom(t2));
+      // The handle still confirms: its expiry the grace from the confirmation's instant.
+      const t3 = later(420_000);
+      const done = await run("delete", { confirm: again.confirm }, t3);
+      expect(done.deletion.expires_at).toBe(graceFrom(t3));
+    },
+    T,
+  );
+
+  it(
+    "the new preview a preview_outdated carries: with its grace_until, worked out then",
+    async () => {
+      const w = await run(
+        "write",
+        {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: "it was 8" }],
+          ops: [{ intent: "insert", table: "ledger.rows", set: { b: "8" } }],
+        },
+        later(2_000),
+      );
+      const source = (
+        await store.read((tx) => tx.query<{ source_id: string }>("SELECT source_id FROM sources"))
+      ).rows[0]?.source_id as string;
+      const first = await run(
+        "deletion_preview",
+        { kind: "privacy", sources: [source] },
+        later(60_000),
+      );
+      // The row changed since the preview: what it lists has changed.
+      const op = w.ops[0];
+      await run(
+        "write",
+        {
+          sv: 1,
+          ops: [
+            {
+              intent: "update",
+              table: "ledger.rows",
+              row: op.target.row,
+              ver: op.ver,
+              set: { c: "x" },
+            },
+          ],
+        },
+        later(120_000),
+      );
+      const t = later(180_000);
+      const e = await run("deletion_preview", { confirm: first.confirm }, t).then(
+        () => undefined,
+        (x: Any) => x,
+      );
+      expect(e?.code).toBe("preview_outdated");
+      expect(e.detail.confirm).not.toBe(first.confirm);
+      expect(e.detail.preview.grace_until).toBe(graceFrom(t));
+    },
+    T,
+  );
+});
