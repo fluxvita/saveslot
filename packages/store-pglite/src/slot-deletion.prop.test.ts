@@ -1325,6 +1325,24 @@ describe("a whole slot's deletion made up at a restore, by the register", () => 
           intent: false,
           stop: 1,
         },
+        // Privacy deletions listed by a whole-slot deletion, all withdrawn after the backup cut in
+        // its grace period: its withdrawal first.
+        {
+          actions: [
+            A("write"),
+            A("write"),
+            A("privacy", 0),
+            A("privacy", 0),
+            A("whole"),
+            A("cancelWhole"),
+            A("cancelPrivacy", 0),
+            A("cancelPrivacy", 0),
+          ],
+          cut: 5,
+          late: false,
+          intent: false,
+          stop: 3,
+        },
         // Seed 4057: an earlier one withdrawn, a later one pending, the backup older than S.
         {
           actions: [A("whole"), A("cancelWhole"), A("whole"), A("write")],
