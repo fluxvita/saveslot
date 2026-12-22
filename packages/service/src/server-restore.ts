@@ -65,6 +65,28 @@ export class ServerRestoreError extends Error {
 }
 
 /**
+ * `inner` as the restore flow is given it: `endRestore` first runs `clear` (the tenant's storage
+ * cleared of a deletion's freeze its backup brought back, 02-architecture §8), then `inner`'s own;
+ * every other member is `inner`'s, bound to it. A proxy, not a copy: the control plane's anchor
+ * store is a class instance, whose methods a spread would not carry, and a member the port gains
+ * later is carried as it is.
+ */
+export function clearingFreezeAtEnd(inner: AnchorStore, clear: () => Promise<void>): AnchorStore {
+  return new Proxy(inner, {
+    get(t, k) {
+      if (k === "endRestore") {
+        return async (...a: Parameters<AnchorStore["endRestore"]>) => {
+          await clear();
+          return t.endRestore(...a);
+        };
+      }
+      const v = Reflect.get(t, k, t);
+      return typeof v === "function" ? v.bind(t) : v;
+    },
+  });
+}
+
+/**
  * Runs the restore flow on `tenant`'s storage, opened through `backend`, closed after. Throws
  * `ServerRestoreError` for a tenant the directory does not have or has not finished, and the
  * kernel's `RestoreError` as it gives it.
@@ -127,24 +149,11 @@ export async function restoreTenantFromBackup(o: {
   try {
     // A deletion's freeze the backup brought back is cleared before the restore's marker is: the
     // row is active or unconfirmed, so it stands for no deletion in progress (§8).
-    const inner = o.control.anchors;
-    const anchor: AnchorStore = {
-      read: (t) => inner.read(t),
-      putDeletion: (t, e) => inner.putDeletion(t, e),
-      putPrincipal: (t, e) => inner.putPrincipal(t, e),
-      removeDeletion: (t, d) => inner.removeDeletion(t, d),
-      advanceHighWater: (t, seq) => inner.advanceHighWater(t, seq),
-      beginRestore: (t, r) => inner.beginRestore(t, r),
-      endRestore: async (t, r, highWater) => {
-        await store.write((tx) =>
-          tx.query("DELETE FROM meta WHERE key = $1", [META_KEYS.deletionFreeze]),
-        );
-        return inner.endRestore(t, r, highWater);
-      },
-      beginImport: (t, i) => inner.beginImport(t, i),
-      endImport: (t, i, r) => inner.endImport(t, i, r),
-      abortImport: (t, i) => inner.abortImport(t, i),
-    };
+    const anchor = clearingFreezeAtEnd(o.control.anchors, () =>
+      store
+        .write((tx) => tx.query("DELETE FROM meta WHERE key = $1", [META_KEYS.deletionFreeze]))
+        .then(() => {}),
+    );
     const restored = await restoreTenant({
       store,
       anchor,
