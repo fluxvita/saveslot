@@ -83,6 +83,7 @@ SELECT pg_reload_conf();
 | `SAVESLOT_WEB_ORIGIN` | 网页查看界面的地址，`SAVESLOT_WEB=on` 时必填：`https://`，主机名与 `SAVESLOT_PUBLIC_URL` 的不同，不带路径 | `https://view.saveslot.example.com` |
 | `SAVESLOT_ARTIFACT_URL` | 可选：在你自己的前端里看 Artifact 时，它的查看地址，`{id}` 处换成它的 ID；缺省时，查看界面开着就用查看界面的地址 | `https://app.example.com/artifacts/{id}` |
 | `SAVESLOT_WEB_HELP_URL` | 可选：网页查看界面里链接到的帮助页 | `https://saveslot.example.com/help` |
+| `SAVESLOT_WEB_HOME_URL` | 可选，查看器顶栏的品牌标链接到的首页。没配时回到数据空间列表 | `https://saveslot.example.com/` |
 | `SAVESLOT_SETUP_URL` | 可选：你写给用户的接入说明页。设了，只拿到 MCP 地址的 Agent 能从 OAuth 元数据里找到它，靠猜路径摸到 HTTP 接口的 Agent 能从 401 和「没有这个路由」的报错里看到它 | `https://saveslot.example.com/setup` |
 | `SAVESLOT_HSTS` | 可选：让浏览器之后只用 https 访问你的域名。写 `max-age=<秒>`，要的话加 `includeSubDomains`。设了以后每个应答都带 `Strict-Transport-Security`，没设就不发；只在整个域名都走 https 时才设（规格 06 §4.1） | `max-age=31536000; includeSubDomains` |
 | `SAVESLOT_KNOWN_APPS` | 可选：一个 JSON 文件，按名称、图标和主机列出应用。请求来自名单上某个应用的主机时，授权页显示名单上的名称和图标，不用应用自报的名称；每项还可以写运营这个应用的公司全称和按语言写的告知（拿到哪些数据、做什么用、怎么撤回，可带一个 `https` 隐私政策链接），一并显示在授权页上（格式见规格 06 §4.1） | `/etc/saveslot/known-apps.json` |
@@ -124,7 +125,7 @@ SELECT pg_reload_conf();
 1. 往文件里加一把新密钥，把 `current` 指向它，旧的留着。之后签发用新的，第一步之前签发的照样验得过。
 2. 等一小时（翻页句柄的有效期，登录表单只有 30 分钟），去掉旧的。去掉之前想一下动态注册的宿主：旧密钥签出、授权已经结束的客户端 ID 会随之失效（见上面「动态客户端注册默认开」一段），不急着去掉就一直留着，留着不影响新签发。
 
-**各进程必须一致的设置。** 这几项各进程必须相同：`SAVESLOT_TRUSTED_PROXIES`、`SAVESLOT_PUBLIC_URL`、`SAVESLOT_ALLOWED_ORIGINS`、`SAVESLOT_WEB` 与 `SAVESLOT_WEB_ORIGIN`、`SAVESLOT_ARTIFACT_URL`、`SAVESLOT_WEB_HELP_URL`、登录方式（外部登录的签发方、登录地址与公钥）、句柄签名密钥文件里有哪几把密钥、租户库在哪台 PostgreSQL 上。saveslot 把它们的哈希记在控制面库里，启动时比对。租户库的那台服务器按它的系统标识认；从生产集群克隆出来的集群（物理备库、`pg_basebackup` 的副本）标识与生产的相同，所以指纹分不出一个指向克隆的进程和指向生产的进程，测试环境别用生产的克隆接生产的控制面库。改了其中一项，要停下所有进程，再起：第一个起来的进程独占着「服务器在运行」的锁，会记下新的，并在服务日志里写一条 `config_fingerprint_changed`，只带改了的项名；之后起来的进程与它比对。还有别的进程在跑时，带着不同设置启动的进程会拒绝启动（退出码 5），报错写明哪几项不同。
+**各进程必须一致的设置。** 这几项各进程必须相同：`SAVESLOT_TRUSTED_PROXIES`、`SAVESLOT_PUBLIC_URL`、`SAVESLOT_ALLOWED_ORIGINS`、`SAVESLOT_WEB` 与 `SAVESLOT_WEB_ORIGIN`、`SAVESLOT_ARTIFACT_URL`、`SAVESLOT_WEB_HELP_URL`、`SAVESLOT_WEB_HOME_URL`、登录方式（外部登录的签发方、登录地址与公钥）、句柄签名密钥文件里有哪几把密钥、租户库在哪台 PostgreSQL 上。saveslot 把它们的哈希记在控制面库里，启动时比对。租户库的那台服务器按它的系统标识认；从生产集群克隆出来的集群（物理备库、`pg_basebackup` 的副本）标识与生产的相同，所以指纹分不出一个指向克隆的进程和指向生产的进程，测试环境别用生产的克隆接生产的控制面库。改了其中一项，要停下所有进程，再起：第一个起来的进程独占着「服务器在运行」的锁，会记下新的，并在服务日志里写一条 `config_fingerprint_changed`，只带改了的项名；之后起来的进程与它比对。还有别的进程在跑时，带着不同设置启动的进程会拒绝启动（退出码 5），报错写明哪几项不同。
 
 **升级到改了控制面库格式的版本时，要停下所有进程。** 控制面库的格式不随滚动更新改：先停服务、给控制面库做一份快照，再用新版本 `server start`（或 `server init`），它会先把控制面库升上来：`server start` 的服务日志里逐步记 `control_upgrading`、`control_upgrade_step`、`control_upgraded`，每条带 `tables`，说明升的是哪一组表（控制面、远程授权、本地账户、外部登录各有自己的格式）；`server init` 在终端每组报一行升到了哪个格式，下面每一步一行，带着这一步计下的数。一组升到一半失败（日志里有 `control_upgrade_failed`）时，新版本下次启动会接着升；旧版本见到已经升过的那组会拒绝启动，所以要么修好原因再启动新版本，要么恢复那份快照。库大时升级要一段时间：升级期间 `/ready` 一直回 503，启动探针、存活探针的时限要盖住升级时间，不然正在升级的进程会被杀掉、这一步整步回滚，重启后又从头做；也可以先用 `server init` 把库升完，再起服务。别的进程等锁 30 秒就退出、由进程管理器再拉起，安排停机时留够时间。
 

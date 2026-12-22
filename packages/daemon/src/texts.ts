@@ -31,6 +31,7 @@ const FINGERPRINT_SETTING = {
   api_aliases: "SAVESLOT_API_ALIASES",
   artifact_url: "SAVESLOT_ARTIFACT_URL",
   web_help_url: "SAVESLOT_WEB_HELP_URL",
+  web_home_url: "SAVESLOT_WEB_HOME_URL",
 } as const;
 
 /** The keys `config set` takes (`used` in `KEYS`), in `KEYS` order, as `config --help` and its refusal name them. */

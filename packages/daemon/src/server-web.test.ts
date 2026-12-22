@@ -248,7 +248,11 @@ describe("the web viewer's routes, server mode", () => {
     await initWebTables(store);
     const t = tenants();
     const cfg = config({
-      web: { origin: VIEWER, helpUrl: "https://help.saveslot.example/viewer" },
+      web: {
+        origin: VIEWER,
+        helpUrl: "https://help.saveslot.example/viewer",
+        homeUrl: "https://app.saveslot.example/",
+      },
       apiAliases: [ALIAS, ALIAS_PORTED],
       allowedOrigins: ["https://console.saveslot.example"],
       callRecords: true,
@@ -365,6 +369,7 @@ describe("the web viewer's routes, server mode", () => {
         csrf: expect.stringMatching(/^k[0-9a-f]{16}\.[A-Za-z0-9_-]{43}$/),
         features: [],
         help_url: "https://help.saveslot.example/viewer",
+        home_url: "https://app.saveslot.example/",
         version: "0.0.0-test",
       });
       const again = await redeem(c2);
@@ -1141,6 +1146,7 @@ describe("the web viewer's routes, server mode", () => {
       const sha = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
       expect(items["web"]).toBe(sha(["on", VIEWER]));
       expect(items["web_help_url"]).toBe(sha("https://help.saveslot.example/viewer"));
+      expect(items["web_home_url"]).toBe(sha("https://app.saveslot.example/"));
       expect(items["api_aliases"]).toBe(sha([ALIAS, ALIAS_PORTED].sort()));
       expect(items["artifact_url"]).toBe(sha(null));
     },

@@ -14,6 +14,7 @@ import {
   Freshness,
   ParamsBar,
   paramsDeclared,
+  paramsShown,
   type ThemeMode,
 } from "@fluxvita/saveslot-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -32,6 +33,35 @@ import {
 import { LayoutEditorDrawer } from "./LayoutEditorDrawer.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
 import { RevisionsDrawer } from "./RevisionsDrawer.tsx";
+
+export function linkedParams(spec: Record<string, unknown>, hash: string) {
+  const choices = new URLSearchParams(hash.slice(1));
+  const result: Record<string, ParamValue> = Object.create(null);
+  for (const [name, decl] of paramsShown(spec)) {
+    const value = choices.get(`p.${name}`);
+    if (value === null) continue;
+    if (decl.kind === "choice") {
+      if (decl.options.some((option) => option.value === value)) result[name] = value;
+    } else {
+      const preset = [decl.default, ...(decl.presets ?? [])].find((p) => p === value);
+      if (preset !== undefined) result[name] = { preset };
+    }
+  }
+  return Object.keys(result).length ? result : undefined;
+}
+
+export function externalArtifactLink(link: string | undefined, origin: string) {
+  if (!link || !URL.canParse(link)) return undefined;
+  const url = new URL(link);
+  if (
+    url.origin === origin ||
+    url.username ||
+    url.password ||
+    !["https:", "http:"].includes(url.protocol)
+  )
+    return undefined;
+  return url.href;
+}
 
 type DrawerKind = "none" | "layout" | "revisions" | "health" | "delete";
 
@@ -163,11 +193,18 @@ export function ArtifactDetailPage({
       setError(null);
       setNotFound(false);
       try {
-        const keepParams = preserveParams && activeParamsRef.current !== undefined;
-        const res = await client.getArtifact(artifactId, keepParams ? {} : { evaluate: true });
+        const retained = preserveParams ? activeParamsRef.current : undefined;
+        const hash = window.location.hash;
+        const hasChoices = /(?:^#|&)p\./.test(hash);
+        const res = await client.getArtifact(
+          artifactId,
+          retained || hasChoices ? {} : { evaluate: true },
+        );
         setData(res);
-        if (keepParams && activeParamsRef.current !== undefined) {
-          const ev = await client.evaluateArtifact(artifactId, { params: activeParamsRef.current });
+        const selected = retained ?? (hasChoices ? linkedParams(res.spec, hash) : undefined);
+        if (selected) {
+          setActiveParams(selected);
+          const ev = await client.evaluateArtifact(artifactId, { params: selected });
           if (!("not_modified" in ev)) setEvaluation(ev);
         } else {
           setActiveParams(undefined);
@@ -355,6 +392,7 @@ export function ArtifactDetailPage({
     />
   );
 
+  const externalLink = externalArtifactLink(data.artifact.link, window.location.origin);
   return (
     <div className="wv-detail-page">
       <nav className="wv-breadcrumb" aria-label="Breadcrumb">
@@ -409,6 +447,11 @@ export function ArtifactDetailPage({
                 </div>
 
                 <div className="wv-menu-sep" />
+                {externalLink && (
+                  <a className="wv-menu-item" href={externalLink}>
+                    {s.openWorkbench}
+                  </a>
+                )}
 
                 <button
                   type="button"

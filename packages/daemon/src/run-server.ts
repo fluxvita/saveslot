@@ -892,6 +892,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
       ...(config.apiAliases !== undefined ? { apiAliases: config.apiAliases } : {}),
       ...(config.artifactUrl !== undefined ? { artifactUrl: config.artifactUrl } : {}),
       ...(config.web?.helpUrl !== undefined ? { webHelpUrl: config.web.helpUrl } : {}),
+      ...(config.web?.homeUrl !== undefined ? { webHomeUrl: config.web.homeUrl } : {}),
     });
     // Alone, they are recorded, a change logged (every other process was stopped for it); shared,
     // a change is refused, and so is a deployment with none recorded.
@@ -1103,6 +1104,7 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
               identity,
               csrf: cursors.derive(WEB_CSRF_PURPOSE),
               ...(config.web.helpUrl !== undefined ? { helpUrl: config.web.helpUrl } : {}),
+              ...(config.web.homeUrl !== undefined ? { homeUrl: config.web.homeUrl } : {}),
               version: o.version,
               ...(o.testing?.webOperations !== undefined
                 ? { operations: o.testing.webOperations }

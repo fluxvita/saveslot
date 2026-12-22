@@ -12,7 +12,7 @@
 
 import type { ThemeMode } from "@fluxvita/saveslot-ui";
 import { useCallback, useEffect, useState } from "react";
-import { type BootState, boot } from "./boot.ts";
+import { type BootState, boot, viewerPath } from "./boot.ts";
 import { type WebClient, WebError } from "./client.ts";
 import { ArtifactDetailPage } from "./components/ArtifactDetailPage.tsx";
 import { ArtifactListPage } from "./components/ArtifactListPage.tsx";
@@ -217,7 +217,7 @@ export function App({
 
   const s = getStrings(locale);
   const route = parseRoute(pathname);
-  const currentPath = pathname + window.location.search;
+  const currentPath = viewerPath(window.location);
   const activeSession = state?.kind === "ready" ? state.session : undefined;
 
   return (

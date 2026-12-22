@@ -25,7 +25,8 @@
 - 配置项 `SAVESLOT_WEB`（[`../06-cli.md`](../06-cli.md) 4.1）：服务器模式缺省关；打开时必须同时给 `SAVESLOT_WEB_ORIGIN`。关掉时不提供查看界面的来源，`/web/…` 不存在。本机模式由 `saveslot open` 按需打开（[`03-local-access.md`](03-local-access.md)）。
 - 托管部署关掉它、用自己的前端时，那个前端按现有做法经 `/v1` 调用（[`../05-surfaces.md`](../05-surfaces.md) §13 的 `SAVESLOT_ALLOWED_ORIGINS`），不受本目录网页会话的约束；是否采用网页会话，是托管方的选择。
 - 所有页面是同一个应用的客户端路由；Artifact 的固定链接是查看界面来源上的 `/artifacts/{id}`，链接不随标题、slot 名、修订号变化。
-- **契约里 Artifact 的 `link`**（[`../04-contract-types.md`](../04-contract-types.md) §10）按下面的先后取：设了 `SAVESLOT_ARTIFACT_URL`（[`../06-cli.md`](../06-cli.md) 4.1）就用它，把其中的 `{id}` 换成 Artifact ID，托管部署用它指向自己的前端；否则查看界面打开时是 `SAVESLOT_WEB_ORIGIN` 加 `/artifacts/{id}`；都没有时不给 `link`。本机模式不给 `link`（回环端口每次启动可以不同，打开还要一次性码），MCP 与 CLI 在原处改写成 `saveslot open /artifacts/{id}`。
+- 可在链接片段里带显示选项，如 `#p.period=last_7_days`。只采用该 Artifact 已声明的选项值和时间预设。片段不改变固定地址、访问权限或保存的定义。没有网页会话时，登录往返只带回片段里的 `p.` 参数；一次性码（`#code=…`，[`02-sessions.md`](02-sessions.md) §2.1）不带。
+- **契约里 Artifact 的 `link`**（[`../04-contract-types.md`](../04-contract-types.md) §10）按下面的先后取：设了 `SAVESLOT_ARTIFACT_URL`（[`../06-cli.md`](../06-cli.md) 4.1）就用它，把其中的 `{id}` 换成 Artifact ID，托管部署用它指向自己的前端；否则查看界面打开时是 `SAVESLOT_WEB_ORIGIN` 加 `/artifacts/{id}`；都没有时不给 `link`。本机模式不给 `link`（回环端口每次启动可以不同，打开还要一次性码），MCP 与 CLI 在原处改写成 `saveslot open /artifacts/{id}`。`link` 的来源与查看界面的来源不同时（例如托管部署指向自己的前端），查看界面在 Artifact 详情的菜单里给出在那里打开的入口；相同或没有 `link` 时不给。
 
 ## 3. 响应头
 

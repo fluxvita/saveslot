@@ -54,6 +54,7 @@ describe("the fingerprint of a process's settings", () => {
       [{ ...BASE, apiAliases: ["app.example.com"] }, "api_aliases"],
       [{ ...BASE, artifactUrl: "https://app.example.com/a/{id}" }, "artifact_url"],
       [{ ...BASE, webHelpUrl: "https://help.example.com/" }, "web_help_url"],
+      [{ ...BASE, webHomeUrl: "https://app.example.com/" }, "web_home_url"],
     ];
     for (const [input, item] of changed) {
       expect(differences(base, fingerprintOf(input))).toEqual([{ item }]);
@@ -109,9 +110,16 @@ describe("the fingerprint of a process's settings", () => {
     expect(differences(read as never, other)).toEqual([{ item: "app_role" }]);
   });
 
-  it("a record made before the web viewer's settings: read as the viewer off and neither address set", () => {
+  it("a record made before the web viewer's settings: read as the viewer off and no addresses set", () => {
     const here = fingerprintOf(BASE);
-    const { web: _w, api_aliases: _l, artifact_url: _a, web_help_url: _h, ...older } = here.items;
+    const {
+      web: _w,
+      api_aliases: _l,
+      artifact_url: _a,
+      web_help_url: _h,
+      web_home_url: _home,
+      ...older
+    } = here.items;
     const read = parseFingerprint(JSON.stringify({ v: 1, items: older }));
     expect(read).toEqual(here);
     const on = fingerprintOf({ ...BASE, webOrigin: "https://view.example.com" });

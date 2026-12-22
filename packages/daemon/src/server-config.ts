@@ -31,6 +31,7 @@ export const SERVER_VARIABLES = [
   "SAVESLOT_API_ALIASES",
   "SAVESLOT_ARTIFACT_URL",
   "SAVESLOT_WEB_HELP_URL",
+  "SAVESLOT_WEB_HOME_URL",
   "SAVESLOT_RATE_LIMIT",
   "SAVESLOT_RATE_BURST",
   "SAVESLOT_TENANT_REQUESTS_MAX",
@@ -95,9 +96,9 @@ export interface ServerConfig {
   /**
    * The web viewer turned on (13-web-viewer; 06-cli §4.1 `SAVESLOT_WEB=on`), served on `origin`
    * (`SAVESLOT_WEB_ORIGIN`, as a browser writes it in `Origin`), its help link
-   * (`SAVESLOT_WEB_HELP_URL`) when given. Absent: off, and `Host` is not looked at.
+   * (`SAVESLOT_WEB_HELP_URL`) and home (`SAVESLOT_WEB_HOME_URL`) when given. Absent: off, and `Host` is not looked at.
    */
-  readonly web?: { readonly origin: string; readonly helpUrl?: string };
+  readonly web?: { readonly origin: string; readonly helpUrl?: string; readonly homeUrl?: string };
   /**
    * Hosts that serve only the token API, for a same-origin proxy in front of the service
    * (`SAVESLOT_API_ALIASES`; 13-web-viewer/01-origins §1): each a host as a `Host` header names
@@ -597,6 +598,7 @@ export function readServerConfig(
   });
   const artifactLink = take("SAVESLOT_ARTIFACT_URL", false, artifactUrl);
   const helpUrl = take("SAVESLOT_WEB_HELP_URL", false, pageUrl);
+  const homeUrl = take("SAVESLOT_WEB_HOME_URL", false, pageUrl);
   const perMinute = take("SAVESLOT_RATE_LIMIT", false, (s) => count(s, 0)) ?? 0;
   const burst = take("SAVESLOT_RATE_BURST", false, (s) => count(s, 1));
   const requestsMax =
@@ -721,7 +723,13 @@ export function readServerConfig(
     trustedProxies: trusted,
     allowedOrigins: allowed,
     ...(webOrigin !== undefined
-      ? { web: { origin: webOrigin, ...(helpUrl !== undefined ? { helpUrl } : {}) } }
+      ? {
+          web: {
+            origin: webOrigin,
+            ...(helpUrl !== undefined ? { helpUrl } : {}),
+            ...(homeUrl !== undefined ? { homeUrl } : {}),
+          },
+        }
       : {}),
     ...(aliases !== undefined && aliases.length > 0 ? { apiAliases: aliases } : {}),
     ...(artifactLink !== undefined ? { artifactUrl: artifactLink } : {}),

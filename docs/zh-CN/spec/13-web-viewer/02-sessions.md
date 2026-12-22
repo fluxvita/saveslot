@@ -135,6 +135,7 @@ interface WebSession {
   features: string[];
   help_url?: string;                    // 部署方配置的帮助链接（SAVESLOT_WEB_HELP_URL）；没配时不给
   version: string;                      // 服务的版本，与 /ready 的 version 相同；版式编辑器只在与界面同一个小版本时可用，否则只读
+  home_url?: string;                    // 部署方的首页（SAVESLOT_WEB_HOME_URL），顶栏的品牌标链到它；没配时不给，品牌标回数据空间列表
 }
 ```
 
