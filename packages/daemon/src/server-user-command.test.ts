@@ -280,6 +280,49 @@ describe("saveslot server user add: its tenant waiting past its turn to be made"
   );
 });
 
+describe("saveslot server user add: its tenant held by another process", () => {
+  it(
+    "7, its storage not made, while the tenant's holder lock is held elsewhere (a whole tenant's deletion dropping its database); let go, running it again finishes the account",
+    async () => {
+      const d = await deployment();
+      // The command's own connection, then the holder's: on that one the tenant's lock is held
+      // by another session.
+      let connections = 0;
+      const held: ControlDatabase = {
+        ...d.db,
+        write: (fn) =>
+          d.db.write((tx) =>
+            fn({
+              exec: (sql) => tx.exec(sql),
+              query: async (sql, params) =>
+                sql.includes("pg_try_advisory_lock")
+                  ? ({ rows: [{ got: false }] } as never)
+                  : tx.query(sql, params),
+            }),
+          ),
+      };
+      const opened: string[] = [];
+      const recording: TenantPoolOptions["backend"] = {
+        open: (ref, o) => {
+          opened.push(ref.kind === "postgres" ? ref.database : "?");
+          return d.backend.open(ref, o);
+        },
+      };
+      const r = await d.run(["user", "add", "drew", "--password-file", passwordFile(FIRST)], {
+        openControl: async () => (++connections === 1 ? d.db : held),
+        backend: recording,
+      });
+      expect(r.code).toBe(7);
+      expect(r.err).toContain("run the command again in a moment");
+      expect(connections).toBe(2);
+      expect(opened).toEqual([]);
+      const again = await d.run(["user", "add", "drew", "--password-file", passwordFile(FIRST)]);
+      expect(again.code).toBe(0);
+    },
+    T,
+  );
+});
+
 describe("saveslot server user add and list", () => {
   it(
     "add makes the account and its tenant; list gives name, state and tenant, by name",
