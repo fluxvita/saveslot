@@ -396,6 +396,13 @@ describe("the service in process", () => {
       `reason=log_behind_deletion_registry deletions=${lost}:cancelled/none:privacy`,
     );
     await s.stop();
+    // The record kept for status: its reason and moment only, no deletion, kind or slot.
+    const kept = JSON.parse(readFileSync(lastFailureFile(h), "utf8")) as Record<string, unknown>;
+    expect(kept["reason"]).toBe("log_behind_deletion_registry");
+    expect(Object.keys(kept).every((k) => ["at", "reason", "step", "backup"].includes(k))).toBe(
+      true,
+    );
+    expect(Object.keys(kept)).toContain("at");
   });
 
   it("does not serve a home that was not initialized, or whose tenant directory is corrupt", async () => {

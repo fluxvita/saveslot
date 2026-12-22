@@ -343,12 +343,13 @@ export const TEXTS = {
     ),
   /**
    * An import refused for a whole slot's deletion this version cannot take (`not_in_this_version`,
-   * `not_implemented`, with its confirmation's `seq`): the way besides the one the service's message
-   * gives (export again once the deletion is carried out or cancelled), one choice among them.
+   * `not_implemented`, with its confirmation's `seq`): true whether or not the service's message
+   * gives a way of its own (one in its grace period: export again once it is carried out or
+   * cancelled; any other: none), which the CLI cannot tell apart.
    */
   importSlotNotYet: (seq: number | undefined): Static =>
     s(
-      `another way: import the file with a later version of saveslot that takes a whole slot's deletion${seq !== undefined ? ` (this one confirmed at #${seq})` : ""}`,
+      `a later version of saveslot that takes a whole slot's deletion can import the file${seq !== undefined ? ` (this one confirmed at #${seq})` : ""}`,
     ),
   /** Busy or limiting requests (a status that says so, or OAuth's `temporarily_unavailable`). */
   busy: (remote: boolean): Static =>
