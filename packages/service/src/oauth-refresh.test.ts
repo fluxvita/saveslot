@@ -452,11 +452,26 @@ describe("exchanging a refresh token", () => {
           )
         ).rows.length;
       const before = await credentials();
+      // The tenant is not opened for it either: the look refuses it before (02-architecture §9
+      // «Deleting a whole tenant (server mode)»).
+      let uses = 0;
+      const d = deps();
+      const counting: OAuthDeps = {
+        ...d,
+        pool: new Proxy(d.pool, {
+          get: (t, k) => {
+            const v = Reflect.get(t, k, t);
+            if (k === "use") uses++;
+            return typeof v === "function" ? v.bind(t) : v;
+          },
+        }),
+      };
       await freezeTenant(bed.control, TENANT, true);
       try {
-        expect(await refused(exchange(refreshForm(s.refresh_token), later(10)))).toBe(
+        expect(await refused(exchange(refreshForm(s.refresh_token), later(10), {}, counting))).toBe(
           "invalid_grant",
         );
+        expect(uses).toBe(0);
         expect(await credentials()).toBe(before);
         expect(await voidedAt(s.grant)).toBeUndefined();
         expect(
@@ -467,6 +482,37 @@ describe("exchanging a refresh token", () => {
       }
       const r = await exchange(refreshForm(s.refresh_token), later(20));
       expect(await authenticates(r.access_token)).toBe(s.principal);
+    },
+    T,
+  );
+
+  it(
+    "a freeze that starts after the look and before the access token is written: invalid_grant, nothing written, the refresh token not exchanged",
+    async () => {
+      const s = await signedIn();
+      const credentials = async () =>
+        (
+          await bed.control.read((tx) =>
+            tx.query("SELECT 1 FROM credentials WHERE grant_id = $1", [s.grant]),
+          )
+        ).rows.length;
+      const before = await credentials();
+      try {
+        expect(
+          await refused(
+            exchange(refreshForm(s.refresh_token), later(10), {
+              beforeAccess: () => freezeTenant(bed.control, TENANT, true).then(() => {}),
+            }),
+          ),
+        ).toBe("invalid_grant");
+        expect(await credentials()).toBe(before);
+        expect(await voidedAt(s.grant)).toBeUndefined();
+        expect(
+          (await bed.oauth.refreshToken(tokenHash(s.refresh_token)))?.replacedBy,
+        ).toBeUndefined();
+      } finally {
+        await freezeTenant(bed.control, TENANT, false);
+      }
     },
     T,
   );

@@ -1221,6 +1221,65 @@ describe("a user session issued by the external login", () => {
   );
 });
 
+/** The user's tenant frozen by a whole tenant's deletion (`on`), or as it was. */
+const freezeOwner = (user: UserId, on: boolean) =>
+  db.write((tx) =>
+    tx.query(
+      on
+        ? `UPDATE tenants SET state = 'deleting', deletion = 'td_${"F".repeat(26)}',
+             deletion_started_at = $2, deletion_due_at = $2, deletion_prior = 'active'
+           WHERE owner = $1`
+        : `UPDATE tenants SET state = 'active', deletion = NULL, deletion_started_at = NULL,
+             deletion_due_at = NULL, deletion_prior = NULL WHERE owner = $1`,
+      on ? [user, iso(clock)] : [user],
+    ),
+  );
+
+describe("an account whose tenant a whole tenant's deletion froze", () => {
+  it(
+    "has its login not taken, no new login written, no session from a login, an assertion or a refresh, and is not enabled; withdrawn, all as before",
+    async () => {
+      const p = provider();
+      const sub = account();
+      const { cookie } = await signIn(p, sub);
+      const who = await current(p, cookie);
+      if (who === undefined) throw new Error("not signed in");
+      const user = who.user;
+      const granted = { refresh: { grantedAt: iso(clock - 60_000) } };
+      await freezeOwner(user, true);
+      try {
+        expect(await current(p, cookie)).toBeUndefined();
+        // Signing in again: no login written (the fixture's tenant maker does not look at the
+        // freeze, so this is the check where the login is written).
+        const again = await signIn(p, sub);
+        expect(status(again.r)).toBe(400);
+        expect(again.cookie).toBeUndefined();
+        // The server's own tenant maker refuses an assertion for a frozen tenant as for a
+        // disabled account, its storage not opened.
+        expect(
+          await provider(logins, true).acceptAssertion(sessionFor(sub), "198.51.100.7"),
+        ).toBeUndefined();
+        expect(await sessionCode(issue(p, user, { login: who.session }))).toBe("account_inactive");
+        expect(await sessionCode(issue(p, user, fromAssertion()))).toBe("account_inactive");
+        expect(await sessionCode(issue(p, user, granted))).toBe("account_inactive");
+        expect(await sessionsOf(user)).toBe(0);
+        await disableExternalUser(logins, { issuer: TEST_ISSUER, subject: sub });
+        await expect(
+          enableExternalUser(logins, { issuer: TEST_ISSUER, subject: sub }),
+        ).rejects.toMatchObject({ code: "tenant_deleting" });
+      } finally {
+        await freezeOwner(user, false);
+      }
+      await enableExternalUser(logins, { issuer: TEST_ISSUER, subject: sub });
+      expect((await current(p, cookie))?.user).toBe(user);
+      expect((await signIn(p, sub)).cookie).toBeDefined();
+      expect(await issue(p, user, { login: who.session })).toMatch(/^sls_/);
+      expect(await issue(p, user, granted)).toMatch(/^sls_/);
+    },
+    T,
+  );
+});
+
 /** A platform session or account the platform signed out, recorded as a sign-out records it. */
 async function ended(kind: "sid" | "sub", value: string, endedAt: number, keepMs = 150_000) {
   await db.write((tx) =>
@@ -1442,6 +1501,26 @@ describe.runIf(TEST_BACKEND === "postgres")("a session issued while the account 
       expect(await sessionCode(issue(p, user, from))).toBe("account_inactive");
       await enableExternalUser(logins, { issuer: TEST_ISSUER, subject: sub });
       expect(await issue(p, user, from)).toMatch(/^sls_/);
+    },
+    T,
+  );
+
+  it(
+    "makes a whole tenant's deletion starting wait: the directory row is held, so the session issued comes before the freeze",
+    async () => {
+      const p = provider();
+      const { user, login } = await signedIn(p, account());
+      const starting = (second: ControlDb) =>
+        second.write((tx) =>
+          tx.query(
+            `UPDATE tenants SET state = 'deleting', deletion = 'td_${"W".repeat(26)}',
+               deletion_started_at = $2, deletion_due_at = $2, deletion_prior = 'active'
+             WHERE owner = $1`,
+            [user, iso(clock)],
+          ),
+        );
+      expect(await whileIssuing(user, { login }, starting)).toBe("waiting");
+      expect(await sessionsOf(user)).toBe(1);
     },
     T,
   );
