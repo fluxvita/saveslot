@@ -663,6 +663,17 @@
   position: relative;
   width: 100%;
 }
+.ss-tbl-outer.is-scrollable-right::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 28px;
+  pointer-events: none;
+  z-index: 3;
+  background: linear-gradient(90deg, transparent, var(--ss-bg));
+}
 .ss-tbl-wrap {
   width: 100%;
   overflow-x: auto;
@@ -672,7 +683,8 @@
 }
 .ss-tbl {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
 }
 .ss-tbl.is-wide {
   min-width: 480px;
@@ -682,16 +694,16 @@
   font-size: 11.5px;
   font-weight: 500;
   color: var(--ss-ink-3);
-  padding: 0 16px 11px 0;
+  padding: 0 18px 11px 0;
   border-bottom: 1px solid var(--ss-line-2);
   white-space: nowrap;
 }
 .ss-tbl td {
-  padding: 13px 16px 13px 0;
+  padding: 13px 18px 13px 0;
   border-bottom: 1px solid var(--ss-line-1);
   color: var(--ss-ink-2);
   font-size: 13px;
-  max-width: 240px;
+  max-width: 340px;
   white-space: nowrap;
 }
 .ss-tbl tr:last-child td {
@@ -700,28 +712,47 @@
 .ss-tbl th.r,
 .ss-tbl td.r {
   text-align: right;
-  padding-left: 8px;
-  padding-right: 16px;
+  padding-left: 10px;
+  padding-right: 18px;
 }
 .ss-tbl th:last-child,
 .ss-tbl td:last-child {
   padding-right: 0;
 }
-.ss-tbl .sticky-col {
+/* Only freeze the first column when the table actually overflows horizontally, and always use an
+ * opaque surface so scrolled columns never bleed through underneath. */
+.ss-tbl-outer.is-scrollable-x .ss-tbl .sticky-col {
   position: sticky;
   left: 0;
-  background: transparent;
   z-index: 2;
+  background: var(--ss-bg);
+  background-clip: padding-box;
+  max-width: 220px;
+}
+.ss-tbl-outer.is-scrollable-x .ss-tbl th.sticky-col {
+  z-index: 3;
+}
+.ss-tbl-outer.is-scrolled-left .ss-tbl .sticky-col {
+  box-shadow: inset -1px 0 0 var(--ss-line-2);
+}
+.ss-tbl-outer.is-scrolled-left .ss-tbl .sticky-col::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: -12px;
+  bottom: 0;
+  width: 12px;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgba(22, 26, 43, 0.08), transparent);
+}
+[data-theme="dark"] .ss-tbl-outer.is-scrolled-left .ss-tbl .sticky-col::after {
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.45), transparent);
 }
 .ss-tbl tbody tr:hover td {
-  background: rgba(255, 255, 255, 0.48);
+  background: var(--ss-row-hover);
 }
-.ss-tbl tbody tr:hover .sticky-col {
-  background: rgba(255, 255, 255, 0.48);
-}
-[data-theme="dark"] .ss-tbl tbody tr:hover td,
-[data-theme="dark"] .ss-tbl tbody tr:hover .sticky-col {
-  background: rgba(255, 255, 255, 0.04);
+.ss-tbl-outer.is-scrollable-x .ss-tbl tbody tr:hover .sticky-col {
+  background: var(--ss-row-hover);
 }
 .ss-bar-cell {
   position: relative;
@@ -781,26 +812,15 @@
   display: none;
 }
 @media (max-width: 640px) {
-  .ss-tbl .sticky-col {
+  .ss-tbl-outer.is-scrollable-x .ss-tbl .sticky-col {
     max-width: 132px;
-    background: var(--ss-bg);
   }
   .ss-tbl td {
-    max-width: 150px;
+    max-width: 160px;
   }
-  .ss-mobile-hint {
+  .ss-tbl-outer.is-scrollable-x + .ss-tbl-foot .ss-mobile-hint {
     display: inline;
     color: var(--ss-blue);
-  }
-  .ss-tbl-outer.has-scroll-hint::after {
-    content: "";
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    width: 24px;
-    pointer-events: none;
-    background: linear-gradient(90deg, transparent, var(--ss-bg));
   }
 }
 
@@ -1048,6 +1068,7 @@
   line-height: 1.6;
   color: var(--ss-ink-2);
   white-space: pre-wrap;
+  max-width: 76ch;
   min-width: 0;
   overflow-wrap: anywhere;
   word-break: break-word;
@@ -1055,6 +1076,7 @@
 .ss-insight-body {
   font-size: 13px;
   line-height: 1.5;
+  max-width: 76ch;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;

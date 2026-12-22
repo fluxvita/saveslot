@@ -20,7 +20,7 @@ Source: `src/styles/viewer.css`, `packages/ui/src/styles/blocks.css`, `packages/
 
 | Area | Desktop (`> 768px`) | Narrow / Phone (`≤ 768px`, tested at `390px`) |
 |---|---|---|
-| Stage container (`.wv-main`) | `max-width: 1000px`, padding `32px 24px 72px` | `padding: 20px 14px 48px` (`≤ 640px`), `overflow-x: hidden` on `html, body` |
+| Stage container (`.wv-main`) | `max-width: min(1360px, 92vw)` (`--ss-stage-max`), padding `18px 28px 56px` | `max-width: 100%`, padding `14px 14px 44px` (`≤ 640px`), `overflow-x: hidden` on `html, body` |
 | Block grid (`.ss-bento`) | 12-column CSS Grid (`row-gap: 32px`, `column-gap: 44px`) | Single column (`span 12`, `row-gap: 26px`, `column-gap: 0`) |
 | Width mapping | `full` → 12 cols, `two_thirds` → 8 cols, `half` → 6 cols, `third` → 4 cols | All widths collapse to 12 cols (`100%`) |
 | Page title (`.wv-detail-title`) | `30px` / `650` / `-0.032em` tracking | `24px` (`≤ 640px`), wraps cleanly |

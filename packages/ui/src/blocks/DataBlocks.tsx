@@ -3,7 +3,15 @@
 
 import type { Block } from "@fluxvita/saveslot-artifact";
 import type { ArtifactColumn } from "@fluxvita/saveslot-contract";
-import { type CSSProperties, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   formatValue,
   getStrings,
@@ -46,9 +54,45 @@ export function TableBlockView({
 }) {
   const s = getStrings(locale);
   const [expanded, setExpanded] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [scrollState, setScrollState] = useState<{
+    readonly scrollableX: boolean;
+    readonly scrolledLeft: boolean;
+    readonly scrollableRight: boolean;
+  }>({ scrollableX: false, scrolledLeft: false, scrollableRight: false });
   const defaultLimit = 10;
   const visibleRows = expanded ? rows : rows.slice(0, defaultLimit);
   const hiddenCount = Math.max(0, rows.length - visibleRows.length);
+
+  const syncScrollState = useCallback(() => {
+    const el = wrapRef.current;
+    if (el === null) return;
+    const scrollableX = el.scrollWidth > el.clientWidth + 1;
+    const scrolledLeft = scrollableX && el.scrollLeft > 1;
+    const scrollableRight = scrollableX && el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+    setScrollState((prev) =>
+      prev.scrollableX === scrollableX &&
+      prev.scrolledLeft === scrolledLeft &&
+      prev.scrollableRight === scrollableRight
+        ? prev
+        : { scrollableX, scrolledLeft, scrollableRight },
+    );
+  }, []);
+
+  useEffect(() => {
+    syncScrollState();
+    const el = wrapRef.current;
+    if (el === null) return;
+    const onResize = () => syncScrollState();
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(onResize);
+      ro.observe(el);
+      if (el.firstElementChild !== null) ro.observe(el.firstElementChild);
+      return () => ro.disconnect();
+    }
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [syncScrollState]);
 
   const barCol = block.bar_column;
   const hasBarCol = barCol !== undefined;
@@ -64,11 +108,19 @@ export function TableBlockView({
       : 0;
 
   const isWide = block.columns.length > 3;
+  const outerClasses = [
+    "ss-tbl-outer",
+    scrollState.scrollableX ? "is-scrollable-x" : "",
+    scrollState.scrolledLeft ? "is-scrolled-left" : "",
+    scrollState.scrollableRight ? "is-scrollable-right" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   return (
     <>
-      <div className={`ss-tbl-outer ${isWide ? "has-scroll-hint" : ""}`}>
-        <div className="ss-tbl-wrap">
+      <div className={outerClasses}>
+        <div ref={wrapRef} className="ss-tbl-wrap" onScroll={syncScrollState}>
           <table className={`ss-tbl ${isWide ? "is-wide" : ""}`}>
             <thead>
               <tr>
@@ -83,8 +135,9 @@ export function TableBlockView({
                     <th
                       key={`${c.column}:${c.label}`}
                       className={`${ci === 0 ? "sticky-col" : ""} ${ci === 0 && hasBarCol ? "ss-bar-col" : ""} ${isNum ? "r" : ""}`}
+                      title={c.label}
                     >
-                      {c.label}
+                      <span className="ss-trunc">{c.label}</span>
                     </th>
                   );
                 })}

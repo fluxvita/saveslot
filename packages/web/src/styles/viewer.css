@@ -285,6 +285,11 @@ textarea {
 }
 
 @media (max-width: 768px) {
+  .wv-topbar-in,
+  .wv-main {
+    max-width: 100%;
+  }
+
   .wv-main::before,
   .wv-main::after,
   .wv-eng-tk {
