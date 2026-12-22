@@ -187,9 +187,16 @@ export class ResidueRunner {
       // Frozen by a whole tenant's deletion: nothing runs for it (02-architecture §9 «Deleting a
       // whole tenant (server mode)»). Not a fault: tried again later, as when another process holds
       // it; withdrawn, it runs then, and deleted, it has nothing left to clean up.
-      if ((e as { code?: unknown } | null)?.code === "tenant_deleting") {
+      const code = (e as { code?: unknown } | null)?.code;
+      if (code === "tenant_deleting") {
         this.#later(tenant);
         return { outcome: "busy" };
+      }
+      // Deleted whole since (a retry left from its freeze finds no directory row): nothing of it is
+      // left to clean up, nor to try again or to report.
+      if (code === "unknown_tenant") {
+        this.#forget(tenant);
+        return { outcome: "nothing" };
       }
       this.#logFailed(tenant, e);
       this.#failed(tenant, await this.#fromOf(tenant));
@@ -240,6 +247,16 @@ export class ResidueRunner {
       // outcome stands. This process's own runs are kept to one by `#running` (one runner a process).
       await release?.().catch((e: unknown) => this.#logFailed(tenant, e, "unlock"));
     }
+  }
+
+  /** Everything kept for `tenant`: its tombstones, its report, its back-offs and its retry. */
+  #forget(tenant: string): void {
+    this.#from.delete(tenant);
+    this.#notDone.delete(tenant);
+    this.#failDelay.delete(tenant);
+    this.#lockDelay.delete(tenant);
+    this.#retries.get(tenant)?.cancel();
+    this.#retries.delete(tenant);
   }
 
   /** Tried again after the back-off of a run not made now, a waiting retry kept as it is. */
