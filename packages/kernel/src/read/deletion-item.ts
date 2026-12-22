@@ -228,8 +228,8 @@ export async function deletionItemOf<E extends boolean = false>(
 
 /**
  * What a deletion deletes, by IDs only (04-contract-types `DeletionDetail`): its sources in the
- * order of its confirmation's `target`, its rows by `k` ascending as numbers, the first 50 of each.
- * A table by its name in the item's version (`compiled`); one that version does not have, by its
+ * order of its confirmation's `target`, its rows by `k` ascending as numbers, the first 50 of each;
+ * the rows only on tables in the caller's range (`rangeTables`, by table ID). A table by its name in the item's version (`compiled`); one that version does not have, by its
  * name in the latest version that has it.
  */
 async function extentOf(
@@ -256,7 +256,13 @@ async function extentOf(
       });
     return id;
   });
-  const listed = [...results].sort((a, b) => a.k - b.k).slice(0, EXTENT_LIMIT);
+  // Only the rows of tables in the caller's range: a table judged by its ID, one a switch dropped
+  // since included (03-data-model/04-write-and-read «Visible scope»), as `placeOf` judges an item's.
+  const range = slot.rangeTables;
+  const listed = [...results]
+    .filter((x) => range === undefined || range.has(x.table))
+    .sort((a, b) => a.k - b.k)
+    .slice(0, EXTENT_LIMIT);
   let earlier: Awaited<ReturnType<typeof slotVersions>> | undefined;
   const names = new Map<string, string>();
   const nameOf = async (table: string): Promise<string> => {

@@ -637,8 +637,8 @@ async function listOf(
 /**
  * A listed item's summary (04-contract-types §4.8 `PendingListResult`): never a value. The fields
  * by their names in the item's version, in its table's order: an awaiting item's its proposal's, a
- * conflict item's its conflict unit's, none when the unit is existence (a whole row revoked); a
- * flagged item's the `duplicate_keys` group that matched. A schema change's number of changes, all of them, as the log records them.
+ * conflict item's its conflict unit's, none for either when a whole row is revoked; a flagged
+ * item's the `duplicate_keys` group that matched, always. A schema change's number of changes, all of them, as the log records them.
  */
 function summaryOf(
   x: ItemRow,
@@ -660,10 +660,11 @@ function summaryOf(
     return [...ids].sort((a, b) => at(a) - at(b)).map((id) => n.field(id));
   };
   const unit = e?.unit ?? [];
-  // A whole row revoked: no field, whatever the type.
-  if (unit.includes("existence")) return { fields: [] };
+  // A flagged item: the duplicate keys it hit, however it closed (its unit is never existence).
   if (x.type === "flagged")
     return { fields: order(e?.originEvent !== undefined ? (keys.get(e.originEvent) ?? []) : []) };
+  // An awaiting or conflict item on a whole row revoked: no field.
+  if (unit.includes("existence")) return { fields: [] };
   return { fields: order(unit) };
 }
 

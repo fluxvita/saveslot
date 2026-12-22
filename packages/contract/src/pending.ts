@@ -111,8 +111,8 @@ export interface PendingParams extends CommonParams, PageParams {
 /**
  * 04-contract-types §4.8 `PendingListResult.items[].summary`: a line without values (only reading
  * the details counts as reading the item). `fields`: by their names in the item's `sv`, in the
- * table's order; an awaiting item's proposal's, a conflict item's unit's, a flagged item's
- * `duplicate_keys` group; empty when a whole row is revoked. `changes`: a schema
+ * table's order; an awaiting item's proposal's and a conflict item's unit's, empty when a whole row
+ * is revoked; a flagged item's `duplicate_keys` group, always. `changes`: a schema
  * change's number of changes, all of them. `totals`: a deletion's, as `DeletionDetail.totals`.
  */
 export interface PendingSummary {

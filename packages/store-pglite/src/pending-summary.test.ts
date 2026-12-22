@@ -370,9 +370,94 @@ describe("pending with summary", () => {
     },
     T,
   );
+  it(
+    "a flagged item closed by revoking its row: still the fields of the duplicate keys it hit",
+    async () => {
+      const x = await items();
+      const r: Any = await decide(x.flagged, "revoke");
+      expect(r.status).toBe("resolved");
+      const d = await detail(x.flagged);
+      expect(d.resolution).toMatchObject({ decision: "revoke" });
+      const l = await list({ status: "resolved", type: "flagged", summary: true });
+      expect(byId(l.items, x.flagged)?.summary).toEqual({ fields: ["amount", "place"] });
+      expect(JSON.stringify(l)).not.toContain(SECRET);
+    },
+    T,
+  );
 });
 
 describe("a deletion's details: what it deletes, by IDs", () => {
+  it(
+    "rows within the caller's range: a table dropped since is judged by its ID, and a range without it lists none of its rows",
+    async () => {
+      // One source behind a lunch and a visit; deleted and carried out, then visits dropped.
+      await w(
+        [
+          { intent: "insert", table: "lunches", set: { amount: SECRET } },
+          { intent: "insert", table: "visits", set: { what: SECRET } },
+        ],
+        { said: SAID },
+      );
+      const { binding } = await previewDeletion(s.store, { sources: await sourceOf(SAID) });
+      const receipt: Any = await confirmDeletion(s.store, anchor, ctx(), {
+        binding,
+        handle: "dc_r",
+      });
+      await executeDeletion(s.store, anchor, {
+        tenant: TENANT as never,
+        id: receipt.deletion.id,
+        now: "2026-11-12T08:00:00.000Z",
+      });
+      const before = await compiled();
+      const tableId = (name: string) => before.tables.find((t: Any) => t.name === name).id;
+      const lunches = before.tables.find((t: Any) => t.name === "lunches");
+      const field = (name: string) => lunches.fields.find((f: Any) => f.name === name).id;
+      const draft: Any = await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "home",
+          base_version: 1,
+          timezone: "UTC",
+          tables: [
+            {
+              ...LUNCHES,
+              id: lunches.id,
+              fields: LUNCHES.fields.map((f) => ({ ...f, id: field(f.name) })),
+            },
+          ],
+          drop_tables: ["visits"],
+        },
+      });
+      if (draft.outcome === "pending") await decide(draft.item.id, "confirm");
+      expect((await compiled()).tables.map((t: Any) => t.name)).toEqual(["lunches"]);
+      const read = (visibility: unknown): Promise<Any> =>
+        pending(s.store, ctx({ visibility }), { id: receipt.deletion.id });
+      // Every table: both rows, visits by its name before the drop.
+      const all = await read({ kind: "all" });
+      expect(all.rows.map((r: Any) => r.table).sort()).toEqual(["home.lunches", "home.visits"]);
+      // A range of lunches only (the whole slot now): the lunch's row, not the visit's.
+      const scoped = await read({
+        kind: "scoped",
+        slots: [{ slot: before.slot, tables: [{ table: tableId("lunches") }] }],
+      });
+      expect(scoped.rows.map((r: Any) => r.table)).toEqual(["home.lunches"]);
+      const visit = all.rows.find((r: Any) => r.table === "home.visits");
+      expect(JSON.stringify(scoped)).not.toContain(visit.row);
+      expect(JSON.stringify(scoped)).not.toContain("visits");
+      // A range naming visits by its ID: listed, as before the drop.
+      const both = await read({
+        kind: "scoped",
+        slots: [
+          {
+            slot: before.slot,
+            tables: [{ table: tableId("lunches") }, { table: tableId("visits") }],
+          },
+        ],
+      });
+      expect(both.rows).toEqual(all.rows);
+    },
+    T,
+  );
+
   /** The confirmation's rows as its event lists them, `results/<k>/target` by `k` as a number. */
   const listedRows = (confirmedSeq: number) =>
     read(async (tx) => {
