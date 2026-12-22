@@ -111,6 +111,8 @@ export interface PendingListItem {
   type: ItemType;
   status: ItemStatus;
   slot: SlotName;
+  /** As `ItemBase.sv`: the current version when the item was last open. */
+  sv: Sv;
   target?: ItemTarget;
   reason: ItemReason;
   opened_at: Instant;
