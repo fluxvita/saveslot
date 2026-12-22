@@ -357,6 +357,51 @@ describe("ResidueRunner", () => {
   );
 
   it(
+    "the tombstones of an immediate whole slot's deletion met by the freeze (afterTombstones): not run, nothing logged; withdrawn, the retry cleans up from them; deleted whole instead, the retry finds no tenant and leaves nothing",
+    async () => {
+      for (const end of ["withdrawn", "deleted"] as const) {
+        const { store, calls } = await storeAnswering([{ ok: true }]);
+        let state: "deleting" | "active" | "gone" = "deleting";
+        const scheduled: { ms: number; run: () => void }[] = [];
+        const events: string[] = [];
+        const runner = new ResidueRunner({
+          open: async (_t, fn) => {
+            if (state === "active") return fn(store);
+            throw Object.assign(new Error("refused"), {
+              code: state === "deleting" ? "tenant_deleting" : "unknown_tenant",
+            });
+          },
+          ctxFor,
+          now: () => NOW,
+          warn: (e) => events.push(e),
+          schedule: (ms, run) => {
+            scheduled.push({ ms, run });
+            return { cancel() {} };
+          },
+        });
+        expect(await runner.afterDue(TENANT, { executed: [{ id: "pi_X", seq: 1 }] })).toEqual({
+          outcome: "busy",
+        });
+        expect(events).toEqual([]);
+        expect(runner.notDone(TENANT)).toBeUndefined();
+        expect(scheduled.map((x) => x.ms)).toEqual([60_000]);
+        state = end === "withdrawn" ? "active" : "gone";
+        expect(await runner.run(TENANT)).toEqual(
+          end === "withdrawn"
+            ? expect.objectContaining({ outcome: "done" })
+            : { outcome: "nothing" },
+        );
+        expect(calls.n).toBe(end === "withdrawn" ? 1 : 0);
+        expect(events).toEqual([]);
+        expect(runner.notDone(TENANT)).toBeUndefined();
+        // Nothing more waits for it either way.
+        expect(scheduled).toHaveLength(1);
+      }
+    },
+    T,
+  );
+
+  it(
     "a run that fails lets go of the lock it had",
     async () => {
       const { store } = await storeAnswering([{ ok: true }]);
