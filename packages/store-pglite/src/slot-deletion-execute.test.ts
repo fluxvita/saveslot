@@ -762,7 +762,7 @@ describe('immediately (03-deletion «Deleting a whole slot», "Immediately")', (
   );
 
   it(
-    "its register entry still intent (the confirming process not yet past its commit): another process's due run neither reports it nor carries it out; once pending, it does",
+    "its register entry still intent (the confirming process not yet past its commit): another process's due run neither reports it nor carries it out up to 15 minutes after the confirmation, reports it past them; once pending, it carries it out",
     async () => {
       const diary = await slotId("diary");
       // The confirming process's move to pending after its commit not made (yet): the entry
@@ -789,7 +789,17 @@ describe('immediately (03-deletion «Deleting a whole slot», "Immediately")', (
       expect(await registered(r.deletion.id)).toBe("intent");
       const later = at(r.deletion.expires_at, 60_000);
       expect(await run(later)).toEqual({ executed: [], failed: [] });
+      expect(await run(at(r.deletion.expires_at, 15 * 60_000))).toEqual({
+        executed: [],
+        failed: [],
+      });
       expect(await stateOf(r.deletion.id)).toBe("pending");
+      // Past the limit after its confirmation: the confirming process went down before the move;
+      // reported, as any other mismatch, until reconciliation settles it.
+      expect(await run(at(r.deletion.expires_at, 15 * 60_000 + 1))).toEqual({
+        executed: [],
+        failed: [{ id: r.deletion.id, reason: "registry_mismatch" }],
+      });
       // Normal opening's reconciliation moves it to pending; the next run carries it out.
       expect(
         (await reconcileDeletionRegistry({ store: s.store, anchor, tenant: TENANT as never })).kind,

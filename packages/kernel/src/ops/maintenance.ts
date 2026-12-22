@@ -9,7 +9,8 @@
 // local service's timer, the server's scan. Each is checked again under the write lock (still
 // pending and due), so two callers reaching the same deletion carry it out once. Before it, the
 // registry entry is checked: the registry and the log must both say pending; an entry still
-// `intent` is a confirmation not yet past its move to pending, left alone unreported; an entry
+// `intent` is a confirmation not yet past its move to pending, left alone unreported for
+// `INTENT_LIMIT_MS` after the confirmation; an entry
 // saying otherwise is a combination reconciliation on opening resolves or stops on, so it is left
 // as it is and reported, once the log, read again, still has the deletion pending (another process may
 // have carried it out in between). The other way round, a registry entry pending and due that the log does not have
@@ -112,10 +113,10 @@ export async function runDueDeletions(
     const state = entries.get(d.id);
     // Its confirmation committed, its entry not yet moved to pending by the process that confirmed
     // it (it writes the move after its commit): an immediate deletion is due at that very instant.
-    // Left alone and not reported (no overdue for what is only in passage): the confirming process
-    // moves it, or normal opening's reconciliation does when that process went down in between,
-    // and a later run carries it out.
-    if (state === "intent") continue;
+    // Left alone and not reported for `INTENT_LIMIT_MS` after its confirmation (no overdue for what
+    // is only in passage); past that, the confirming process went down in between, and it is
+    // reported as any other mismatch until normal opening's reconciliation moves it.
+    if (state === "intent" && !(await intentStale(store, d.id, at))) continue;
     if (state !== "pending") {
       // Read again in the log: another process may have carried it out, and written its registry
       // entry, between this run's reading of the log and of the registry. Only a log still saying
@@ -138,6 +139,30 @@ export async function runDueDeletions(
     }
   }
   return { executed, failed };
+}
+
+/**
+ * How long after its confirmation a deletion's register entry may still be `intent` before the
+ * due-time scan reports it (03-deletion «The deletion register: restoring a backup does not bring
+ * deletions back»): 15 minutes. The move to `pending` follows the confirmation's commit at once, in
+ * the same call, before anything else it does (an immediate deletion's execution, with its drop's
+ * wait of at most 5 seconds, comes after it), so a live process takes milliseconds to seconds;
+ * 15 minutes is far past any commit latency or clock difference between processes, and short of
+ * leaving a deletion carried out by nobody, unreported, for long. Measured from the confirmation
+ * event's recorded instant (`at`) in the log: the register entry records no time of its own.
+ */
+export const INTENT_LIMIT_MS = 15 * 60 * 1000;
+
+/** Whether deletion `id`'s confirmation was recorded more than `INTENT_LIMIT_MS` before `at`. */
+async function intentStale(store: TenantStore, id: string, at: number): Promise<boolean> {
+  const r = await store.read((tx) =>
+    tx.query<{ at: string }>(
+      "SELECT e.at FROM deletions d JOIN log_events e ON e.seq = d.confirmed_seq WHERE d.id = $1",
+      [id],
+    ),
+  );
+  const confirmed = r.rows[0]?.at;
+  return confirmed === undefined || at - Date.parse(confirmed) > INTENT_LIMIT_MS;
 }
 
 /** Whether the log still has the deletion pending. */

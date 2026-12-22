@@ -657,6 +657,8 @@ A tombstone in the log guarantees that "export and replay" does not bring data b
 | Cancel | The tenant transaction (the "cancelled" event) | The register is changed to `cancelled` | The log has been cancelled, the register is still `pending`: the register deletes one step more |
 | Physical erasure at expiry | The tenant transaction (the tombstone) | The register is changed to `executed` | The log has been executed, the register is still `pending`: both mean "to be deleted", no difference |
 
+The due-time scan of another process can meet a deletion between its commit and the move of its entry to `pending` (an immediate whole-slot deletion is due at that very instant): it leaves an entry still `intent` alone, without reporting it, for 15 minutes after the confirmation (the recorded instant of the confirmation event; the entry records no time of its own). The move follows the commit at once in the same call, before anything else it does, so a running process takes milliseconds to seconds, and 15 minutes is far past any commit latency or clock difference between processes. Past that the confirming process went down in between, and the scan reports the entry as a register mismatch (`deletion_overdue`, `registry_mismatch`) until the next normal open corrects it.
+
 **On a normal open the log is authoritative and corrects the register.** When: every time a tenant is opened, before every expiry scan, before every deletion-related operation.
 
 | Register | This deletion in the log | Action |
