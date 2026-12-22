@@ -9,7 +9,7 @@ import type { ItemsResult } from "../judge/fates.ts";
 import { emptyState } from "../judge/judge.ts";
 import { shape } from "../judge/scenarios.fixture.ts";
 import type { StoredEvent } from "../write/record.ts";
-import { entryBlocksInUse } from "./deletion-items.ts";
+import { cancellationItemEventsOf, entryBlocksInUse } from "./deletion-items.ts";
 
 const ITEM = `pi_${"1".repeat(16)}`;
 const OTHER = `pi_${"2".repeat(16)}`;
