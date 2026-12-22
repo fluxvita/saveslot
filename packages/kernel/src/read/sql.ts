@@ -103,6 +103,10 @@ const SQL_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 export interface SqlInput {
+  /** Check direct references before any provider fetch and again before execution. */
+  readonly checkReferences?: (
+    refs: readonly { slot: string; table: string; qualified?: boolean }[],
+  ) => void;
   /**
    * The role statements must run as: the one noted when the tenant was opened
    * (store/session-role.ts). Absent, nothing is compared.
@@ -666,6 +670,7 @@ export async function sqlInTx(tx: ReadTx, input: SqlInput): Promise<SqlOutput> {
   const checked = checkSql({ sql, params: values, slots, context: "S" });
   if (!checked.ok) throw refused(checked.error);
   const { analysis } = checked;
+  input.checkReferences?.([...analysis.tables.values()]);
 
   // The page asked for: its position fixes the evaluation time of the first page.
   const restore = await restoreCount(tx);
@@ -866,6 +871,7 @@ export async function sqlLinkedRefs(tx: ReadTx, input: SqlInput): Promise<Linked
   const checked = checkSql({ sql, params: values, slots, context: "S" });
   if (!checked.ok) return [];
   const { analysis } = checked;
+  input.checkReferences?.([...analysis.tables.values()]);
   const converted = new Map<number, SqlValue>();
   try {
     for (const [n, t] of analysis.params)

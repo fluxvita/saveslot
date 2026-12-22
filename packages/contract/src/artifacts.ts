@@ -41,6 +41,7 @@ export interface ArtifactSummary {
   slot: SlotId;
   /** The referenced slot's name as it is now, filled when read, not stored; none when the slot is removed. */
   slot_name?: SlotName;
+  sources?: Array<{ slot: SlotId; slot_name?: SlotName }>;
   title: UntrustedText;
   /** The current revision number, from 1; for display. */
   rev: number;
@@ -91,6 +92,7 @@ export interface ArtifactCatalogParams extends CommonParams {
 }
 export interface ArtifactCatalogResult extends CommonResult {
   spec_version: 1;
+  max_slots?: number;
   blocks: Array<{
     type: string;
     summary: string;
@@ -191,6 +193,7 @@ export interface ArtifactProblem {
 
 export interface ArtifactCreateParams extends WriteCommonParams {
   slot: SlotName | SlotId;
+  additional_slots?: Array<SlotName | SlotId>;
   spec: ArtifactSpec;
   /** At most 200 characters. */
   note?: string;
@@ -255,6 +258,8 @@ export interface ArtifactEvaluation {
   params: Record<ParamName, ResolvedParam>;
   /** The schema version of the referenced slot. */
   sv: Sv;
+  source_versions?: Record<string, Sv>;
+  query_sources?: Record<string, Array<{ slot: SlotId; table: TableId }>>;
   etag: string;
   queries: Record<QueryName, QueryOutcome>;
   /**

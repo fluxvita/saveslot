@@ -240,6 +240,13 @@ export function artifactWritten(
 
 /** An Artifact's slot (04-contract-types §10.1): its name and ID, only its ID once it is removed. */
 const slotNamed = (a: R): Part[] =>
+  Array.isArray(a["sources"])
+    ? join(
+        a["sources"].map((x) => oneSlot(obj(x))),
+        t`, `,
+      )
+    : oneSlot(a);
+const oneSlot = (a: R): Part[] =>
   typeof a["slot_name"] === "string"
     ? t`${name(a["slot_name"])} (${idOf(a["slot"])})`
     : t`${idOf(a["slot"])}`;

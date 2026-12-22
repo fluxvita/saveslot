@@ -16,8 +16,16 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { APP_SCHEMA, AppStorageUnavailable, withAppStorage } from "../app-storage.ts";
 import type { ServedTenant } from "../callers.ts";
+import { inRange, liveSources, narrowed } from "./reads.ts";
 import type { ArtifactSetting } from "./setting.ts";
-import { artifactsOfSlot, markSourceRemoved, titleOf } from "./storage.ts";
+import {
+  artifactsOfSlot,
+  EXTRA,
+  markSourceRemoved,
+  REFERENCES_SLOT,
+  readArtifact,
+  titleOf,
+} from "./storage.ts";
 
 type SlotId = `sl_${string}`;
 
@@ -74,14 +82,38 @@ async function listed(
  * original text. Read only; at the receipt, read after the confirmation commits, and again when it
  * is sent again.
  */
+async function visibleReceipts(
+  t: ServedTenant,
+  s: ArtifactSetting,
+  ctx: OpsContext | undefined,
+  items: readonly AffectedArtifact[],
+) {
+  if (!ctx || ctx.actor.startsWith("u_")) return items;
+  return t.store.read(async (tx) => {
+    const result: AffectedArtifact[] = [];
+    for (const item of items) {
+      const page = await withAppStorage(tx, s.role, (a) => readArtifact(a, item.id));
+      if (!page?.sources.every((id) => inRange(ctx, id))) continue;
+      if (page.sources.length > 1 && !(await liveSources(tx, page.sources)).length) continue;
+      result.push(item);
+    }
+    return result;
+  });
+}
 export function deletionArtifacts(
   t: ServedTenant,
   slot: string,
   operation: "deletion_preview" | "delete",
   warn: Warn,
+  ctx?: OpsContext,
 ): Promise<readonly AffectedArtifact[]> {
-  return listed(t, operation, warn, (s) =>
-    t.store.read((tx) => withAppStorage(tx, s.role, (a) => artifactsOfSlot(a, slot))),
+  return listed(t, operation, warn, async (s) =>
+    visibleReceipts(
+      t,
+      s,
+      ctx,
+      await t.store.read((tx) => withAppStorage(tx, s.role, (a) => artifactsOfSlot(a, slot))),
+    ),
   );
 }
 
@@ -93,11 +125,17 @@ export function slotRemovedArtifacts(
   t: ServedTenant,
   slot: string,
   warn: Warn,
+  ctx?: OpsContext,
 ): Promise<readonly AffectedArtifact[]> {
   // The health left unmarked when this fails: an Artifact whose slot is gone is read as
   // `source_removed` all the same (./reads.ts).
-  return listed(t, "slots.remove", warn, (s) =>
-    t.store.write((tx) => withAppStorage(tx, s.role, (a) => markSourceRemoved(a, slot))),
+  return listed(t, "slots.remove", warn, async (s) =>
+    visibleReceipts(
+      t,
+      s,
+      ctx,
+      await t.store.write((tx) => withAppStorage(tx, s.role, (a) => markSourceRemoved(a, slot))),
+    ),
   );
 }
 
@@ -110,9 +148,15 @@ export function slotDeletedArtifacts(
   t: ServedTenant,
   slot: string,
   warn: Warn,
+  ctx?: OpsContext,
 ): Promise<readonly AffectedArtifact[]> {
-  return listed(t, "delete", warn, (s) =>
-    t.store.write((tx) => withAppStorage(tx, s.role, (a) => markSourceRemoved(a, slot))),
+  return listed(t, "delete", warn, async (s) =>
+    visibleReceipts(
+      t,
+      s,
+      ctx,
+      await t.store.write((tx) => withAppStorage(tx, s.role, (a) => markSourceRemoved(a, slot))),
+    ),
   );
 }
 
@@ -127,6 +171,7 @@ const NAME_CHANGES = new Set([
 
 /** An Artifact's current revision: its ID, title and queries, read from its stored Spec as text. */
 interface Referencing {
+  readonly sources: SlotId[];
   readonly id: string;
   readonly title: string;
   readonly queries: readonly { readonly sql: string; readonly paramCount: number }[];
@@ -171,14 +216,15 @@ export async function draftAffectedArtifacts(
     if (changed === undefined) return [];
     const referencing: Referencing[] = await t.store.read((tx) =>
       withAppStorage(tx, s.role, async (a) => {
-        const r = await a.query<{ id: string; spec: string }>(
-          `SELECT a.id, r.spec FROM ${APP_SCHEMA}.artifacts a
+        const r = await a.query<{ id: string; spec: string; slot_id: SlotId; extras: SlotId[] }>(
+          `SELECT a.id, a.slot_id, ${EXTRA} AS extras,r.spec FROM ${APP_SCHEMA}.artifacts a
                JOIN ${APP_SCHEMA}.artifact_revisions r ON r.artifact_id = a.id AND r.rev = a.rev
-              WHERE a.slot_id = $1 ORDER BY a.id`,
+              WHERE ${REFERENCES_SLOT} ORDER BY a.id`,
           [changed.slot],
         );
         return r.rows.map((x) => ({
           id: x.id,
+          sources: [x.slot_id, ...x.extras],
           title: titleOf(x.spec),
           queries: queriesOf(x.spec),
         }));
@@ -191,10 +237,18 @@ export async function draftAffectedArtifacts(
       n.tables.some((x) => x.slot === slot && tables.has(x.table)) ||
       n.fields.some((x) => x.slot === slot && fields.has(`${x.table}\u0000${x.field}`)) ||
       (changed.slotRenamed && n.qualifiedSlots.includes(slot));
-    // As the Artifact's evaluation binds it: within its slot only (12-artifacts/03-evaluation §2).
-    const within: OpsContext = { ...ctx, visibility: { kind: "scoped", slots: [{ slot }] } };
     const out: AffectedArtifact[] = [];
     for (const x of referencing) {
+      if (!x.sources.every((id) => inRange(ctx, id))) continue;
+      if (
+        x.sources.length > 1 &&
+        !(await t.store.read(async (tx) => (await liveSources(tx, x.sources)).length))
+      )
+        continue;
+      const within: OpsContext = {
+        ...ctx,
+        visibility: narrowed(ctx, x.sources),
+      };
       for (const q of x.queries) {
         let names: SqlNames;
         try {

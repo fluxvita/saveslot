@@ -3072,6 +3072,7 @@ Artifact 的机制见 [`12-artifacts/`](12-artifacts/README.md)，规则见 [`04
 type ArtifactId = string;              // "ar_" + 16 个字符，租户内唯一
 
 interface ArtifactSummary {
+  sources?: {slot: SlotId; slot_name?: SlotName}[];
   id: ArtifactId;
   slot: SlotId;                        // 引用的 slot；创建后不能改
   slot_name?: SlotName;                // 引用的 slot 在读取时的名字，由服务读取时填上，不存储；slot 已被移除时不给（这个名字可能已经属于别的 slot），被整个删除的、确认之后（宽限期内与执行后，12-artifacts/04-lifecycle §2）也不给，这样的 Artifact 只有用户会话看得到
@@ -3092,6 +3093,7 @@ interface ArtifactSummary {
 /** artifact.catalog：区块目录。不读用户数据。 */
 interface ArtifactCatalogParams extends CommonParams { block_type?: string }
 interface ArtifactCatalogResult extends CommonResult {
+  max_slots?: number;
   spec_version: 1;
   /** 不给 block_type：每种区块一行说明与形状；给了：这种区块的 JSON Schema 与最小示例。 */
   blocks: Array<{ type: string; summary: string; shape: "scalar" | "series" | "rows" | "none";
@@ -3153,6 +3155,7 @@ interface ArtifactProblem { path: string; code: ValidationDetailCode | ErrorCode
 ```ts
 /** artifact.create */
 interface ArtifactCreateParams extends WriteCommonParams {
+  additional_slots?: (SlotName | SlotId)[];
   slot: SlotName | SlotId;             // 按名字给时解析成 slot_id 存下
   spec: ArtifactSpec;                  // 按 12-artifacts/01-spec-format §1 的规则存为文本
   note?: string;                       // 这次修订的说明，至多 200 个字符；同 Spec 核对不可信边界标记
@@ -3214,6 +3217,8 @@ interface ArtifactDeleteResult extends CommonResult {
 
 ```ts
 interface ArtifactEvaluation {
+  source_versions?: Record<SlotId, Sv>;
+  query_sources?: Record<QueryName, {slot: SlotId; table: TableId}[]>;
   artifact: ArtifactId;
   rev: number;
   at: Instant;                                    // 求值时刻

@@ -1,9 +1,8 @@
 // Evaluating an Artifact (12-artifacts/03-evaluation): running the queries of one revision with
-// one set of parameters, as the caller, on the referenced slot only. Viewing, an Agent's read and
+// one set of parameters, as the caller, on the declared slots only. Viewing, an Agent's read and
 // the trial run at save time all go through here.
 //
-// - The visible range is the caller's narrowed to the referenced slot (§2): restricted SQL then
-//   finds no table of another slot, and no name is ambiguous across slots.
+// - The visible range is the caller's narrowed to the declared slot IDs (§2).
 // - One evaluation instant for every query (§4): it is the call's `now`.
 // - Each query once, in the order of `queries`, each its own read with the read origin (§6).
 // - A budget for the whole evaluation: the queries not reached in it are `skipped`; each query's
@@ -29,6 +28,7 @@ import {
   sql,
   type TenantStore,
 } from "@fluxvita/saveslot-kernel";
+import type { Bindings } from "./storage.ts";
 
 /**
  * The evaluation budget (08-open-questions «The evaluation budget of Artifacts»: provisional,
@@ -64,9 +64,14 @@ export interface Evaluated {
    * first read (12-artifacts/03-evaluation «Results» `tables`).
    */
   readonly tables: readonly TableId[];
+  readonly bindings: Bindings;
 }
 
 export interface EvaluationInput {
+  /** null collects references on creation. Otherwise each reference must still bind. */
+  readonly bindings?: Bindings | null;
+  /** Only an explicit edit to a query's SQL may establish different references. */
+  readonly changedQueries?: ReadonlySet<string>;
   readonly store: TenantStore;
   /** The caller's context, its `now` the evaluation instant and its visibility already narrowed. */
   readonly ctx: OpsContext;
@@ -130,6 +135,7 @@ function failureOf(e: unknown): QueryFailure | undefined {
 export async function evaluateQueries(o: EvaluationInput): Promise<Evaluated> {
   const clock = o.clock ?? (() => performance.now());
   const deadline = clock() + o.budgetMs;
+  const bindings: Bindings = Object.create(null);
   const queries: Record<string, QueryOutcome> = {};
   const results = new Map<string, QueryResultShape>();
   const failures = new Map<string, QueryFailure>();
@@ -151,6 +157,31 @@ export async function evaluateQueries(o: EvaluationInput): Promise<Evaluated> {
         o.ctx,
         { sql: q.sql, params: queryArgs(o.spec, q, o.params), max_rows: maxRows },
         {
+          ...(o.bindings === undefined
+            ? {}
+            : {
+                checkReferences: (
+                  refs: readonly { slot: string; table: string; qualified?: boolean }[],
+                ) => {
+                  const pairs: [string, string][] = refs.map((x) => [x.slot, x.table]);
+                  const collect = o.bindings === null || o.changedQueries?.has(name);
+                  const expected = bindings[name] ?? (collect ? undefined : o.bindings?.[name]);
+                  const matches =
+                    expected === undefined
+                      ? collect
+                      : expected.length === pairs.length &&
+                        expected.every(
+                          ([slot, table], i) => slot === pairs[i]?.[0] && table === pairs[i]?.[1],
+                        );
+                  if (refs.some((x) => !x.qualified) || !matches)
+                    throw new ReadError(
+                      "sql_rejected",
+                      "Qualify each table with its slot and check the original table identities.",
+                      { reason: "unknown_name" },
+                    );
+                  bindings[name] = pairs;
+                },
+              }),
           timeoutMs,
           origin: o.origin,
           ...(o.linked !== undefined ? { linked: o.linked } : {}),
@@ -179,6 +210,7 @@ export async function evaluateQueries(o: EvaluationInput): Promise<Evaluated> {
           : {}),
       };
     } catch (e) {
+      delete bindings[name];
       const f = failureOf(e);
       if (f === undefined) throw e;
       // Cut by what was left of the budget, not by its own timeout: not reached in the budget
@@ -195,7 +227,7 @@ export async function evaluateQueries(o: EvaluationInput): Promise<Evaluated> {
       };
     }
   }
-  return { queries: cutToSize(queries), results, failures, skipped, tables: [...tables] };
+  return { bindings, queries: cutToSize(queries), results, failures, skipped, tables: [...tables] };
 }
 
 /**

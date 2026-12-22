@@ -66,10 +66,11 @@ When the transaction of ③ rolls back, the entry is removed first and then the 
 
 ## 3. The referenced slot is removed
 
-When the referenced slot is deleted whole, this section applies alike once the deletion is confirmed (in the grace period and after execution; the table in §2).
+When any referenced slot is deleted whole, this section applies alike once the deletion is confirmed (in the grace period and after execution; the table in §2).
 
 - The Artifact is not deleted with it. Its health state becomes `source_removed`; when a user session evaluates it, every query is marked `source_removed`, and blocks show "The data source has been deleted" ([`03-evaluation.md`](03-evaluation.md) §2). The owner can delete it; to have it reference another slot instead, the owner exports the Spec with the CLI as the user session (`saveslot artifact get --json`) and hands it to an Agent to create a new one. A connection cannot see it in any operation (`artifact.list` does not list it, the others report `not_found`), whatever its slot range, and cannot get this Spec through it ([`../04-contract.md`](../04-contract.md) §18 "Visibility").
 - The receipt of removing a slot (`slots.remove`, `affected_artifacts`) and the CLI's confirmation screen list the Artifacts that reference it.
+- Freezing or removing any source suspends the entire page. Layout changes and restoring historical revisions cannot rebind a replacement table by name on multi-source pages.
 - References are by `slot_id`: a slot created later with the same name after the removal is another slot, and is not connected ([`../03-data-model/01-objects.md`](../03-data-model/01-objects.md) "How identifiers are written").
 
 ## 4. Privacy deletion

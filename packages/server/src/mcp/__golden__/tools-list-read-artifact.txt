@@ -685,14 +685,23 @@
   },
   {
     "name": "artifact_create",
-    "title": "Make a live board or report for this user",
-    "description": "Creates an Artifact, test-running each query first.\nUse for: a board or report that updates with the data. Not for: a one-off chart → just answer.\nEffect: Saves at once; the slot's data is untouched; earlier revisions are kept (the latest 100), and the user can restore one.\nReturns: revision, token, link, warnings; or each error's `path` and code. `{{query.column}}` shows its unit.",
+    "title": "Create a live board",
+    "description": "Tests queries and saves an Artifact.\nUse for: live boards. Not for: a one-off chart → just answer.\nEffect: Saves immediately without changing data. Restore any of the last 100 revisions.\nReturns: revision, token, link, warnings or errors by path.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "slot": {
           "type": "string",
-          "description": "Slot it reads."
+          "description": "Primary slot."
+        },
+        "additional_slots": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 7,
+          "description": "Use all as slot.table."
         },
         "spec": {
           "type": "string",
@@ -713,7 +722,7 @@
       ]
     },
     "annotations": {
-      "title": "Make a live board or report for this user",
+      "title": "Create a live board",
       "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -723,7 +732,7 @@
   {
     "name": "artifact_update",
     "title": "Change a board or report made for this user",
-    "description": "Changes an Artifact: whole Spec or JSON Patch.\nUse for: changing a board. Not for: another one → artifact_create.\nEffect: Saves at once; the slot's data is untouched; earlier revisions are kept (the latest 100), and the user can restore one.\nReturns: revision, token, link, warnings.\nRestoring is the user's (viewer, `saveslot artifact restore`).",
+    "description": "Changes an Artifact: whole Spec or JSON Patch.\nUse for: changing a board. Not for: another one → artifact_create.\nEffect: Saves immediately without changing data. Restore any of the last 100 revisions.\nReturns: revision, token, link, warnings.\nRestoring is the user's (viewer, `saveslot artifact restore`).",
     "inputSchema": {
       "type": "object",
       "properties": {

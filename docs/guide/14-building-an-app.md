@@ -101,3 +101,7 @@ What to look for in the report:
 - **Refused for an unknown name**: the app asks for a table or field the slot does not have.
 
 The numbers to compare are those of one flow before and after a change; there is no target count that is right for every app.
+
+## 7. Show several sources on one page
+
+Use `saveslot artifact create training dashboard.json --additional-slots nutrition` to show training and meals together. Qualify tables, for example `training.sessions` and `nutrition.meals`. The primary source training sets the time zone for date parameters. A connection needs both sources. The source set is fixed. Keep the queries unchanged when editing layout.

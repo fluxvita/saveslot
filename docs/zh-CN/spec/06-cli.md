@@ -693,7 +693,7 @@ skill 是一个目录，里面是带描述头的 `SKILL.md`，可附参考文件
 | `saveslot artifact blocks [<区块类型>]` | `artifact.catalog` | — | 每种区块一行；给了区块类型时附它的 JSON Schema 与最小示例 |
 | `saveslot artifact list` | `artifact.list` | `--slot` | 每个 Artifact 一行：ID、标题、slot 名（slot 已被移除的写 `slot_id`）、修订号、健康状态 |
 | `saveslot artifact get <ar_…>` | `artifact.get` | `--rev <修订号>`、`--eval`（附带一次求值；`--param <名>=<值>` 可重复，只随 `--eval` 给，单给是用法错误，发请求前就拒）、`--json` | 摘要（含修订标记与链接，本机模式写 `saveslot open /artifacts/{id}`）、修订列表与 Spec 原文；`--eval` 时每条查询的结果，写法同 `saveslot record sql`。`--json` 给契约的结果，其中的 `spec` 是存下的原文 |
-| `saveslot artifact create <slot> <文件>` | `artifact.create` | `--note` | 新修订号、修订标记与链接（本机模式写 `saveslot open /artifacts/{id}`）；校验失败时逐条列出 `path` 与明细码 |
+| `saveslot artifact create <slot> <文件>` | `artifact.create` | `--additional-slots a,b`, `--note` | 新修订号、修订标记与链接（本机模式写 `saveslot open /artifacts/{id}`）；校验失败时逐条列出 `path` 与明细码 |
 | `saveslot artifact update --id <ar_…> --base-rev <修订标记> <文件>`；`… --patch <文件>` | `artifact.update`（整份替换；`--patch`：文件是 JSON Patch 数组） | `--note` | 新修订号、修订标记、链接（本机模式写 `saveslot open /artifacts/{id}`）与提醒 |
 | `saveslot artifact delete --id <ar_…> --base-rev <修订标记>` | `artifact.delete` | `--yes` | 先显示要删的内容（Artifact 与修订数）再确认；写明 slot 数据不动。确认方式同 slot remove（y/N）；删除连同所有修订一起删、撤不回，槽里的数据不受影响 |
 | `saveslot artifact restore --id <ar_…> --base-rev <修订标记> --to <修订号>` | `artifact.restore` | — | 新修订号、修订标记与链接（本机模式写 `saveslot open /artifacts/{id}`） |

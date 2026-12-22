@@ -36,10 +36,10 @@
 
 ```
 租户 ──< Artifact ──< 修订（rev 1, 2, …，不可变）
-             └─ 引用一个 slot（slot_id）
+             └─ 引用 1 到 8 个 slot（slot_id）
 ```
 
-- 一个 Artifact 引用一个 slot。以后可以引用同一租户内的多个 slot，Spec 以只做加法的方式扩展（[`01-spec-format.md`](01-spec-format.md) §7）。
+- 一个 Artifact 固定引用同一租户的一个主 slot 和至多七个附加 slot。
 - slot 被移除时 Artifact 不随之删除（[`04-lifecycle.md`](04-lifecycle.md) §3）。
 - 租户删除时，Artifact 与修订一起删除。
 

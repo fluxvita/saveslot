@@ -831,6 +831,9 @@ export async function sql(
      * Told the tables the statement read, as the analysis bound them (an Artifact's evaluation,
      * 12-artifacts/03-evaluation «Results» `tables`); the result does not carry them.
      */
+    readonly checkReferences?: (
+      refs: readonly { slot: string; table: string; qualified?: boolean }[],
+    ) => void;
     readonly onTables?: (tables: readonly TableId[]) => void;
   } = {},
 ): Promise<SqlReadResult> {
@@ -842,6 +845,7 @@ export async function sql(
     now: ctx.now,
     visibility: ctx.visibility,
     read: newReadId(),
+    ...(options.checkReferences ? { checkReferences: options.checkReferences } : {}),
     ...(options.origin !== undefined ? { origin: options.origin } : {}),
     ...(sessionRoleOf(store) !== undefined ? { role: sessionRoleOf(store) as string } : {}),
   };
