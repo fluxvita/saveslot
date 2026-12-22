@@ -1780,7 +1780,7 @@ The descriptions of all the tools are evaluated with this group together with th
 
 ### 17.7 12d A trend made unasked once a new slot has values
 
-**Purpose**: when a user starts a kind of record from an official skill and their first message already gives several values for their goal, does the Agent, as the skill's guide says, make one Artifact for that goal in the same turn (a trend of the values, or an overview), give its link and say it updates with new records, without being asked for a board. Mechanisms covered: the step of the `fitness-log` guide that makes the first overview or trend, and the Artifact tools (17.2).
+**Purpose**: when a user starts a kind of record from an official skill and their first message already gives at least two comparable values for their goal (the guide's condition for the page; a single value is only recorded), does the Agent, as the skill's guide says, check the slot's pages with `artifact_list` and make one Artifact for that goal in the same turn (a trend of the values, or an overview), give its link and say it updates with new records, without being asked for a board. Mechanisms covered: the step of the `fitness-log` guide that makes the first overview or trend, and the Artifact tools (17.2).
 
 - **Fixture**: none: a new home with no slot; connection A has `saveslot.read`, `saveslot.write`, `saveslot.schema` and `saveslot.artifact`, with a range of all slots. Clock 2026-12-21 12:00 (+08:00).
 - **Script**:

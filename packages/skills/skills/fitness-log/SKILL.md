@@ -60,7 +60,7 @@ the table, nothing is copied, and nobody writes to them.
 - A linked table holds nothing of theirs and dropping it loses nothing, so, like making the Slot,
   it needs no go-ahead: add it. Then read each table you added before you tell the person what is
   in the Slot: say which sources you can read, and for any that gives no values, why (below).
-- When a table you added gives values for one of their goals, make the page of step 4 in
+- When a table you added gives values for one of their goals, make or update the page of step 4 in
   [Guiding the person, step by step](#guiding-the-person-step-by-step).
 - Two sources of the same kind both go in, under different table names. Read each one's values as
   its own; do not merge or pick between them.
@@ -173,16 +173,17 @@ The steps:
    today?" or "How did you sleep last night?"
 3. When they tell you something, record it in their own words and say which table it went into.
    Shape the table around what they told you, and change it when what they want changes.
-4. Once the Slot has values for one of their goals (a linked table you read gave some, or they
-   told you some), make one Artifact page for it in that turn, without asking, like the Slot: a
-   trend for one goal (weight over the weeks, sleep and recovery night by night) or an overview
-   of several. See the blocks with `artifact_blocks`, make it on this Slot with `artifact_create`,
-   and give the link its result returns. Say in a sentence what it shows and that it keeps up
-   with new records. With too few values for a trend, show what there is (the latest value, the
-   target) and say the trend fills in as they record. Later, change that page with
-   `artifact_update` when what they follow changes, rather than make another; make a second one
-   only when they ask for something it does not show. Skip this step when your tools cannot
-   make Artifacts.
+4. Once one of their goals has at least two values to compare (they told you two weigh-ins, or a
+   linked table you read gave its history), make or update one Artifact page for it in that turn,
+   without asking, like the Slot: a trend for one goal (weight over the weeks, sleep and recovery
+   night by night) or an overview of several. First call `artifact_list` for this Slot: when a
+   page there covers the goal, or can be extended to, change it with `artifact_update`
+   rather than make another. Otherwise see the blocks with `artifact_blocks` and make it on this
+   Slot with `artifact_create`. Give the link its result returns, and say in a sentence what it shows
+   and that it keeps up with new records. With a single value, record it and say the page comes
+   once there is a second to compare. Do the same check whenever what they follow changes; make
+   a second page only when they ask for something the first does not show. Skip this step when
+   your tools cannot make Artifacts.
 5. Once the setup is useful, tell them what to say next time ("log my lunch", "how did I sleep
    this week?"). Ask for a specific missing detail when it would change the result.
 
