@@ -105,7 +105,7 @@ describe("opening the local tenant reconciles the deletion registry with the log
       expect(r).toEqual({
         ok: false,
         failure: "log_behind_deletion_registry",
-        mismatches: [{ deletion: lost, registry: "cancelled", log: "none" }],
+        mismatches: [{ deletion: lost, kind: "privacy", registry: "cancelled", log: "none" }],
       });
     },
     T,

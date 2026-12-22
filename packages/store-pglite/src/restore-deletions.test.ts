@@ -338,6 +338,7 @@ describe("a confirmation the backup lacks", () => {
         cancelled: [],
         marked: [],
         corrected: [],
+        slots: [],
       });
       const [event, ...more] = await deletionEvents(store, r.restoredSeq);
       expect(more).toEqual([]);
@@ -435,6 +436,7 @@ describe("nothing of the deletion in the backup (03-deletion «Absent at restore
         cancelled: [],
         marked: [entry.deletion],
         corrected: [],
+        slots: [],
       });
       expect(r.logEnd).toBe(r.restoredSeq);
       expect((await anchor.read(TENANT)).deletions).toEqual([
@@ -464,6 +466,7 @@ describe("nothing of the deletion in the backup (03-deletion «Absent at restore
         cancelled: [],
         marked: [entry.deletion],
         corrected: [],
+        slots: [],
       });
       // A withdrawal is not undone: nothing appended, the source and its value as the person left them.
       expect(await deletionEvents(store, r.restoredSeq)).toEqual([]);
@@ -638,6 +641,7 @@ describe("a withdrawal the backup lacks, and the registry behind the log", () =>
         cancelled: [entry.deletion],
         marked: [],
         corrected: [],
+        slots: [],
       });
       const [event, ...more] = await deletionEvents(store, r.restoredSeq);
       expect(more).toEqual([]);
@@ -752,6 +756,7 @@ describe("a withdrawal the backup lacks, and the registry behind the log", () =>
         cancelled: [],
         marked: [],
         corrected: [],
+        slots: [],
       });
       expect((await anchor.read(TENANT)).deletions).toEqual([entry]);
     },
@@ -786,6 +791,7 @@ describe("an executed deletion the backup has not executed", () => {
         cancelled: [],
         marked: [],
         corrected: [],
+        slots: [],
       });
       const events = await deletionEvents(store, r.restoredSeq);
       expect(events).toEqual([
@@ -822,6 +828,7 @@ describe("an executed deletion the backup has not executed", () => {
         cancelled: [],
         marked: [],
         corrected: [],
+        slots: [],
       });
       const events = await deletionEvents(store, r.restoredSeq);
       expect(events.map((e) => [e.type, e.actor, e.trigger])).toEqual([

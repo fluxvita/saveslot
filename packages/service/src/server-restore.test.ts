@@ -402,6 +402,7 @@ describe("restoreTenantFromBackup", () => {
         cancelled: [],
         marked: [],
         corrected: [],
+        slots: [],
       });
       const [entry] = (await cp.anchors.read(id)).deletions;
       expect(entry).toMatchObject({
@@ -444,6 +445,7 @@ describe("restoreTenantFromBackup", () => {
         cancelled: [],
         marked: [deletionEntry(1).deletion],
         corrected: [],
+        slots: [],
       });
       expect(r.logEnd).toBe(r.restoredSeq);
       expect((await cp.anchors.read(id)).deletions).toEqual([
@@ -470,6 +472,7 @@ describe("restoreTenantFromBackup", () => {
         cancelled: [],
         marked: [],
         corrected: [],
+        slots: [],
       });
       expect(await deletionEvents(id, r.restoredSeq)).toEqual([
         ["deletion.executed", "system", "restore_backfill"],
@@ -495,6 +498,7 @@ describe("restoreTenantFromBackup", () => {
         cancelled: [],
         marked: [],
         corrected: [],
+        slots: [],
       });
       expect(await deletionEvents(id, r.restoredSeq)).toEqual([
         ["deletion.confirmed", "system", "restore"],

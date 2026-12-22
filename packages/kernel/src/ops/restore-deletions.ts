@@ -146,6 +146,186 @@ export function restoreStep(
   }
 }
 
+/**
+ * One row of the restore table for a whole slot's deletion, as 03-deletion «An entry for a
+ * whole-slot deletion» designs it: what `restoreStep` will give for such a row once the restore makes
+ * a whole slot's deletion up in the log. Not used by the restore yet: `restoreStep` still answers
+ * `not_implemented` for every row that writes an event, and the restore refuses it
+ * (`deletion_backfill_not_implemented`).
+ *
+ * A whole slot's entry lists no sources, so the rows a privacy deletion's decide by its sources in
+ * the log are decided here by whether the restored log has the slot at all (`slotInLog`,
+ * `slotInRestoredLog`). Steps whose names are `RestoreStep`'s mean the same; what the whole-slot
+ * form changes is in `reapplySlotDeletion`.
+ */
+export type SlotRestoreStep =
+  | { readonly kind: "none" }
+  | { readonly kind: "set_state"; readonly to: SettledState }
+  | { readonly kind: "add"; readonly state: SettledState }
+  /**
+   * The confirmation worked out again in the whole-slot form: `restored_pending` keeps the
+   * register's due time, `restored_unconfirmed` gets a new grace period of 7 days from the restore
+   * (`SLOT_GRACE_MS`, ./slot-deletion.ts), not a privacy deletion's 24 hours.
+   */
+  | { readonly kind: "confirm"; readonly origin: "restored_unconfirmed" | "restored_pending" }
+  /** The withdrawal appended (`restore_cancel`). */
+  | { readonly kind: "cancel" }
+  /** `cancelled` × none: no event, the "absent at restore" mark, whether or not the slot is there. */
+  | { readonly kind: "mark"; readonly state: "cancelled" }
+  /** The tombstone appended (`restore_backfill`), its `upto` the confirmation's in the log. */
+  | { readonly kind: "tombstone" }
+  /**
+   * The confirmation worked out again (`restored_executed`) and its tombstone (`restore_backfill`)
+   * in one transaction. `slotInLog` false: the restored log has no such slot at all, for an entry
+   * `executed`, `pending` or `intent` alike; the confirmation's `upto` is its own `seq`, and the
+   * entry becomes `executed` after the commit.
+   */
+  | { readonly kind: "erase"; readonly slotInLog: boolean }
+  | { readonly kind: "impossible" };
+
+/** `slotRestoreStep`'s kinds that write an event or a mark: what `reapplySlotDeletion` makes. */
+export type SlotBackfillStep = Extract<
+  SlotRestoreStep,
+  { readonly kind: "confirm" | "cancel" | "mark" | "tombstone" | "erase" }
+>;
+
+/**
+ * The row of the restore table for a whole slot's deletion (`SlotRestoreStep`; 03-deletion «An entry
+ * for a whole-slot deletion»): the registry's state × what the restored log says of the deletion,
+ * and whether the restored log has the slot at all. Pure; not used by the restore yet.
+ */
+export function slotRestoreStep(
+  registry: RegistryState,
+  log: LogDeletionState,
+  slotInLog: boolean,
+): SlotRestoreStep {
+  switch (registry) {
+    case "absent":
+      return log === "none" ? { kind: "none" } : { kind: "add", state: log };
+    case "executed":
+      if (log === "executed") return { kind: "none" };
+      if (log === "pending") return { kind: "tombstone" };
+      if (log === "none") return { kind: "erase", slotInLog };
+      return { kind: "impossible" };
+    case "pending":
+      if (log === "pending") return { kind: "none" };
+      if (log === "none") {
+        return slotInLog
+          ? { kind: "confirm", origin: "restored_pending" }
+          : { kind: "erase", slotInLog: false };
+      }
+      return { kind: "set_state", to: log };
+    case "intent":
+      if (log === "none") {
+        return slotInLog
+          ? { kind: "confirm", origin: "restored_unconfirmed" }
+          : { kind: "erase", slotInLog: false };
+      }
+      return { kind: "set_state", to: log };
+    case "cancelled":
+      if (log === "pending") return { kind: "cancel" };
+      if (log === "cancelled") return { kind: "none" };
+      if (log === "none") return { kind: "mark", state: "cancelled" };
+      return { kind: "impossible" };
+  }
+}
+
+/**
+ * Whether the restored log has slot `slot` at all: some event header's `slot` is it (03-deletion
+ * «An entry for a whole-slot deletion», "The restored log has no such slot at all").
+ */
+export async function slotInRestoredLog(tx: ReadTx, slot: string): Promise<boolean> {
+  const r = await tx.query<{ one: unknown }>(
+    "SELECT 1 AS one FROM log_events WHERE slot = $1 LIMIT 1",
+    [slot],
+  );
+  return r.rows.length > 0;
+}
+
+/** What step 4 made up of one whole slot's deletion (`DeletionsReapplied.slots`). */
+export interface SlotReapplied {
+  readonly deletion: DeletionId;
+  /** Its slot (`sl_…`), from its register entry. */
+  readonly slotId: string;
+  /**
+   * What was made up: `confirmed` (the confirmation worked out again, the deletion pending again),
+   * `executed` (a tombstone, or the confirmation and a tombstone), `cancelled` (`restore_cancel`),
+   * `marked` (a `cancelled` entry with nothing of it in the restored log). The deletion is also in
+   * the list of `DeletionsReapplied` of the same name.
+   */
+  readonly did: "confirmed" | "executed" | "cancelled" | "marked";
+  /** False: the restored log had no such slot at all (the backup is older than the slot). */
+  readonly slotInLog: boolean;
+  /**
+   * With `confirmed`: its due time, the register's for `restored_pending`, 7 days from the restore
+   * for `restored_unconfirmed` (a deletion the person may not know of, to be seen in
+   * `slots.list_deletions` and cancelled there).
+   */
+  readonly dueAt?: Instant;
+  /**
+   * With `executed`: the privacy deletions of its list the tombstone lists as `executed`, whose
+   * register entries this step wrote `executed` with no event of their own (03-deletion "Only when
+   * the whole-slot entry is `executed`"), in the list's order. They are counted in the reapplied
+   * `executed` list as well, so the report misses none; this field says which whole-slot deletion
+   * carried them out.
+   */
+  readonly alsoExecuted?: readonly DeletionId[];
+}
+
+/**
+ * Makes up whole slot deletion `entry` in the restored log by `step` (03-deletion «An entry for a
+ * whole-slot deletion»; 09-event-format «Deleting a whole slot»), in step 4 of the restore flow.
+ * Not built yet: `not_in_this_version` (`operation`, `restore`, the flow's name in 02 §8); unreachable, as the restore
+ * refuses such a row before writing anything (`restoreStep`, `deletion_backfill_not_implemented`).
+ *
+ * The events are of the whole-slot form, `system`, and nothing is worked out again (no result, no
+ * restatement): a confirmation at `v` = 2 of the same shape as a live one: it closes the slot's open
+ * items as a live confirmation does (`superseded_items`), so a cancellation can restore them; its
+ * `max_ids` worked out on the restored log by the function a live confirmation uses; its list
+ * (`deletions`) taken from the register entry, not from the log; `upto` is the confirmation's own
+ * `seq`. A tombstone at `v` = 2, `trigger: "restore_backfill"`,
+ * `target.reason: "restore_backfill"`, its `upto` taken from the confirmation event in the log,
+ * never from the register; it lists each deletion of the list as the register has it (ID and kind
+ * from the list, confirmation `seq`, due time and state from that deletion's own entry). As a
+ * privacy deletion's (02 §8), the register is written first for a confirmation (`intent` ×
+ * none: the new due time and this restore's count, then the event; the entry `pending` after the
+ * commit) and after the log for a tombstone; with `erase` and the slot absent from the restored
+ * log, the confirmation and tombstone commit together and the entry, then the listed privacy
+ * deletions not `cancelled`, become `executed` after, with no "absent at restore" mark. `mark` writes
+ * the entry `cancelled` with this restore's count as its mark, no event.
+ *
+ * Order, which the caller keeps (03-deletion "Other deletions in the same slot, and the order of the
+ * backfill"): the privacy deletions of the slot are made up first, each by its own row (but none of
+ * them when the whole-slot entry is `executed`: the tombstone lists them), the whole-slot
+ * confirmation last; within a slot, the cancellation of an earlier whole-slot deletion before the
+ * confirmation of a later one. When the restored log has the confirmation already, a privacy
+ * deletion of the slot that needs an event carrying a block of the slot after it is refused
+ * (`registry_log_impossible`, its `kind` naming that case): no block is written past `upto`. The
+ * restore's own order search (`trialDeletions`) keeps this order for a whole slot's steps: the slot's
+ * privacy deletions first, its confirmation last. Re-entry finds each step done by the
+ * same table. After step 4, the check that nothing executed holds content covers, for a whole
+ * slot's entry, every data block of the slot up to its confirmation's `upto`.
+ *
+ * Returns what it made up, or undefined when a re-entry finds it made already.
+ */
+export async function reapplySlotDeletion(
+  _o: {
+    readonly store: TenantStore;
+    readonly anchor: AnchorStore;
+    readonly tenant: TenantId;
+    readonly now: Instant;
+    /** The count of this restore's `tenant.restored`: the mark's, and an `intent` entry's. */
+    readonly restoreCount: number;
+  },
+  _entry: DeletionEntry,
+  _step: SlotBackfillStep,
+): Promise<SlotReapplied | undefined> {
+  throw new WriteError("not_in_this_version", "restore is not in this version", {
+    reason: "operation",
+    operation: "restore",
+  });
+}
+
 /** One deletion's row of the restore table, as the registry and the restored log have it now. */
 export interface RestoreRow {
   readonly deletion: DeletionId;
@@ -252,6 +432,12 @@ export interface DeletionsReapplied {
   readonly marked: readonly DeletionId[];
   /** Entries corrected or added from the log. */
   readonly corrected: readonly DeletionId[];
+  /**
+   * The whole slots' deletions among the confirmed, executed, cancelled and marked, with what was
+   * made up of each (`SlotReapplied`), in the registry's order. Always empty in this version: the
+   * restore refuses a whole slot's deletion to make up (`deletion_backfill_not_implemented`).
+   */
+  readonly slots: readonly SlotReapplied[];
 }
 
 /** Why the restore flow appends a tombstone (09 §5.9). */
@@ -304,6 +490,7 @@ export async function reapplyDeletions(o: {
     cancelled: [] as DeletionId[],
     marked: [] as DeletionId[],
     corrected: [] as DeletionId[],
+    slots: [] as SlotReapplied[],
   };
   for (const row of rows) {
     const entry = (await o.anchor.read(o.tenant)).deletions.find(

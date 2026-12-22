@@ -36,8 +36,9 @@ import { applyEvents, eventsOf } from "../apply/index.ts";
 import { appendOperation, forgetRestores, ImportRejected, readTail } from "../log/index.ts";
 import { slotDeletionEntriesAccepted } from "../store/anchor-slot-entries.ts";
 import { STORAGE_FORMAT_VERSION } from "../store/format-v1.ts";
-import type { TenantStore } from "../store/ports.ts";
+import type { TenantStore, Tx } from "../store/ports.ts";
 import { restorePoint } from "../store/restore-point.ts";
+import { WriteError } from "../write/errors.ts";
 import { appendTombstone } from "./deletion-execute.ts";
 import { OpsError } from "./errors.ts";
 import { newNodeId } from "./ids.ts";
@@ -103,6 +104,42 @@ export class ImportNotInThisVersion extends Error {
     this.name = "ImportNotInThisVersion";
     this.seq = seq;
   }
+}
+
+/**
+ * Appends, in `tx`, the import tombstone of the whole slot's deletion confirmed at `input.confirmed`,
+ * which the file holds as placeholders (09-event-format «tenant.imported», «Deleting a whole slot»;
+ * 03-deletion "Import into an empty tenant"), and applies it; returns its `seq`. Not built yet:
+ * `not_in_this_version` (`operation`, `import`); unreachable until step 6 opens the import's judgement
+ * of a whole slot's deletion (the register's acceptance of such entries stays closed until step 7), as `appendImportEvent` refuses such a
+ * file before it appends anything (`replay_failed`, `kind` `pending_deletion_placeholder`).
+ *
+ * Called by `appendImportEvent` after `tenant.imported`, with the privacy deletions' import
+ * tombstones, all in ascending order of their confirmations' `seq`, for each `placeholders` entry that
+ * is a whole slot's confirmation. `deletion.executed` at `v` = 2, `system`, `trigger: "import"`,
+ * `target.reason: "import_placeholder"`, everything from the event headers and metadata blocks of the
+ * imported log, nothing from the slot's data blocks (its events were not applied): `upto` and
+ * `max_ids` copied from the confirmation event, `confirmed` its `seq` and `target.due_at`, and one
+ * `deletions/<k>` for each deletion the confirmation's `deletions` lists, its kind copied, its
+ * confirmation `seq` and due time from its own confirmation event, `cancelled` when the imported log
+ * cancels it and `executed` otherwise. Applied as a due tombstone is, on a slot whose events were not
+ * applied: the deletions table holds the deletion and each listed one in the state it lists, and the
+ * numbering floor and the used `slot_id` are recorded. The deletion cannot be cancelled at the
+ * target. The register is not written here: `finishImport` (step ⑥) builds it from the log, where
+ * these deletions are no longer pending.
+ */
+export async function appendSlotPlaceholderTombstone(
+  _tx: Tx,
+  _input: {
+    /** The `seq` of the whole slot's `deletion.confirmed`. */
+    readonly confirmed: Seq;
+    readonly now: Instant;
+  },
+): Promise<Seq> {
+  throw new WriteError("not_in_this_version", "import is not in this version", {
+    reason: "operation",
+    operation: "import",
+  });
 }
 
 /**

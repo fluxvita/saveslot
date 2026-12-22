@@ -182,7 +182,7 @@ describe("a combination normal running cannot reach: nothing corrected, each one
       const before = (await anchor.read(TENANT)).deletions;
       expect(await reconciled()).toEqual({
         kind: "log_behind_registry",
-        mismatches: [{ deletion: entry.deletion, registry, log }],
+        mismatches: [{ deletion: entry.deletion, registry, log, kind: "privacy" }],
       });
       expect((await anchor.read(TENANT)).deletions).toEqual(before);
     },
@@ -228,7 +228,7 @@ describe('the "absent at restore" mark (03-deletion «Absent at restore»)', () 
       await anchor.putDeletion(TENANT, { ...entry, state, absentAtRestore: count + 1 });
       expect(await reconciled()).toEqual({
         kind: "log_behind_registry",
-        mismatches: [{ deletion: entry.deletion, registry: state, log: "none" }],
+        mismatches: [{ deletion: entry.deletion, registry: state, log: "none", kind: "privacy" }],
       });
     },
     T,
@@ -263,7 +263,9 @@ describe('the "absent at restore" mark (03-deletion «Absent at restore»)', () 
       });
       expect(await reconciled()).toEqual({
         kind: "log_behind_registry",
-        mismatches: [{ deletion: entry.deletion, registry: "executed", log: "none" }],
+        mismatches: [
+          { deletion: entry.deletion, registry: "executed", log: "none", kind: "privacy" },
+        ],
       });
     },
     T,
