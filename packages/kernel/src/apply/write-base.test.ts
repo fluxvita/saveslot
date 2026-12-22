@@ -10,7 +10,12 @@ import { interval } from "../time/index.ts";
 import { ApplyError, type ApplyEvent, eventsOf, planEvent } from "./apply.ts";
 import type { SettleItem } from "./settle.ts";
 import { SLOT } from "./slot.fixture.ts";
-import { corroborationEnds, type OpenCell, type WriteBaseInput } from "./write-base.ts";
+import {
+  corroborationEnds,
+  type OpenCell,
+  settleRowChanges,
+  type WriteBaseInput,
+} from "./write-base.ts";
 
 const USER = `u_${"1".repeat(26)}` as const;
 const ENTITY = `e_${"7".repeat(26)}`;
@@ -59,6 +64,7 @@ const cell = (
   valid_from: d(from),
   valid_to: to === null ? null : d(to),
   src: src === null ? null : { event: src[0], target: "f2", k: src[1] },
+  revoked: false,
   no_value: false,
   rec_from: rec,
 });
@@ -549,4 +555,75 @@ describe("a corroboration's explicit endpoints (05-time «Corroboration endpoint
     // A correction's span is resolved, not given: no explicit end.
     expect(corroborationEnds(iv("11-05", "11-20"), "corrected_span", NOW_DAY)).toEqual([]);
   });
+});
+
+describe("an existence item a deletion's replay turns from a restore into a revoke, or back", () => {
+  const EVENTS = {
+    ...TABLE,
+    id: "t1",
+    name: "runs",
+    time: { type: "none" },
+    physical: { table: "t_t1_v1" },
+  } as const;
+  const f2: SettleItem = {
+    event: 11,
+    target: "f2",
+    k: 0,
+    status: "applied",
+    valid: [],
+    content: { kind: "value", value: "1" },
+    reverted: [],
+  };
+  const existence = (kind: "restore" | "revoke"): SettleItem => ({
+    event: 56,
+    target: "existence",
+    k: 0,
+    status: "applied",
+    valid: [],
+    content: { kind },
+    reverted: [],
+  });
+  /** The open cells as the row settles with the existence item as `kind`. */
+  const openAs = (kind: "restore" | "revoke"): OpenCell[] =>
+    settleRowChanges(
+      EVENTS as never,
+      "r_1",
+      [f2, existence(kind)],
+      [],
+      0,
+      56,
+      "update",
+    ).settled.cells.map((c) => ({
+      field: c.field,
+      valid_from: null,
+      valid_to: null,
+      src: c.by,
+      revoked: c.revoked === true,
+      no_value: c.noValue === true,
+      rec_from: 56,
+    }));
+  it.each([
+    ["restore", "revoke"],
+    ["revoke", "restore"],
+  ] as const)(
+    "same source item, %s to %s: its existence cell closes and opens anew",
+    (was, now) => {
+      const { changes } = settleRowChanges(
+        EVENTS as never,
+        "r_1",
+        [f2, existence(now)],
+        openAs(was),
+        was === "revoke" ? 0 : 1,
+        70,
+        "deletion",
+      );
+      const cells = changes.find((c) => c.kind === "cells");
+      if (cells?.kind !== "cells") throw new Error("no cells change");
+      expect(cells.close).toEqual([{ field: "existence", valid_from: null, rec_from: 56 }]);
+      const at = (name: string) => cells.columns.indexOf(name);
+      expect(
+        cells.rows.map((r) => [r[at("field_id")], r[at("src_event")], r[at("revoked")]]),
+      ).toEqual([["existence", 56, now === "revoke" ? true : null]]);
+    },
+  );
 });

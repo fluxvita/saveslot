@@ -20,8 +20,11 @@
 // is counted. The order of the checks at confirmation and the sources' IDs are the fixed cases'
 // (delete-op.test.ts): here the plan is worked out from the sources' seqs.
 
-import { appendFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
+  type AnchorStore,
   ApplyError,
   appendCancellation,
   appendDeletion,
@@ -33,6 +36,7 @@ import {
   encodeCancellation,
   encodeDeletion,
   eventsOf,
+  executeDeletion,
   JudgeError,
   type NewEvent,
   planCancellation,
@@ -48,6 +52,7 @@ import {
   view,
   WriteError,
 } from "@fluxvita/saveslot-kernel";
+import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import {
   asWritten,
   COMPILED_V1,
@@ -591,13 +596,18 @@ async function storedItems(tx: ReadTx, id: string) {
 
 let main: ReusableStore;
 let scratch: ReusableStore;
+let anchorDir: string;
+let anchor: AnchorStore;
 beforeAll(async () => {
   main = await openReusable("saveslot-delete-op-prop-");
   scratch = await openReusable("saveslot-delete-op-prop-scratch-");
+  anchorDir = mkdtempSync(join(tmpdir(), "saveslot-delete-op-prop-anchor-"));
+  anchor = openFileAnchorStore(join(anchorDir, "anchor.json"));
 }, 120_000);
 afterAll(async () => {
   await main?.close();
   await scratch?.close();
+  if (anchorDir !== undefined) rmSync(anchorDir, { recursive: true, force: true });
 }, 120_000);
 
 const both = [
@@ -623,10 +633,17 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     listedUnknown: 0,
     revokedRows: 0,
     emptyKept: 0,
+    executed: 0,
   };
   const notYet: Record<string, number> = {};
 
-  const checkSample = async (ops: readonly Op[], decisions: readonly Decision[], pick: number) => {
+  /** After confirmation, one deletion pending is cancelled, or every one pending is carried out. */
+  const checkSample = async (
+    ops: readonly Op[],
+    decisions: readonly Decision[],
+    pick: number,
+    then: "cancel" | "execute" = "cancel",
+  ) => {
     const { steps } = judged(schema, ops.map(asWritten), decisions);
     const ctx = {
       table: (isState ? "t2" : "t1") as never,
@@ -1130,6 +1147,37 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
     const r = await reconcileLog({ live: store, scratch: scratch.store });
     expect(r.mismatches).toEqual([]);
 
+    // Or every deletion pending carried out (03-deletion «The version table when a deletion is
+    // executed»): the current state does not change, so the version table is still judge's view
+    // of the replay; replayed into an empty storage, the same.
+    if (then === "execute") {
+      const pending = await store.read(async (tx) =>
+        (
+          await tx.query<{ id: string }>(
+            "SELECT id FROM deletions WHERE state = 'pending' ORDER BY id",
+          )
+        ).rows.map((x) => x.id),
+      );
+      expect(pending.length).toBe(earlier.length > 0 ? 2 : 1);
+      for (const pid of pending) {
+        await executeDeletion(store, anchor, {
+          tenant: TENANT as never,
+          id: pid,
+          now: CTX_DELETE.now as never,
+        });
+      }
+      expect(plain(await store.read((tx) => fromCells(tx, isState, ids)))).toEqual(v);
+      await store.read(async (tx) => {
+        const d = await tx.query<{ state: string }>("SELECT state FROM deletions");
+        expect(d.rows.map((x) => x.state)).toEqual(pending.map(() => "executed"));
+      });
+      seen.executed++;
+      await scratch.reset();
+      const rx = await reconcileLog({ live: store, scratch: scratch.store });
+      expect(rx.mismatches).toEqual([]);
+      return;
+    }
+
     // One of the deletions pending cancelled: the earlier one or this one, by the pick.
     if (earlier.length === 0) session.confirm(records, DELETION, made.deleted);
     const which = earlier.length > 0 && ((pick >> 9) & 1) === 1 ? EARLIER : DELETION;
@@ -1606,6 +1654,62 @@ describe.each(both)("%s table", (_, schema: TableSchema, isState) => {
       expect(seen.opened).toBe(at + 1);
     }
   });
+
+  it.runIf(!isState)(
+    "replays a taken candidate as revoked after both sources are removed (seed -77128156)",
+    async () => {
+      const x = {
+        ops: [
+          {
+            kind: "write",
+            op: 10,
+            event: 11,
+            seen: 0,
+            fields: { f2: { value: "1", sources: ["S10"] }, f3: { value: "a", sources: ["S10"] } },
+            acknowledge: ["overwrite"],
+          },
+          { kind: "revoke", op: 20, event: 21, seen: 10 },
+          {
+            kind: "write",
+            op: 30,
+            event: 31,
+            seen: 10,
+            fields: { f2: { value: "2", sources: ["S30"] } },
+          },
+          {
+            kind: "resolve",
+            op: 40,
+            event: 41,
+            decision: "take_candidate",
+            candidates: [31],
+            take: 31,
+            unit: "existence",
+          },
+          {
+            kind: "write",
+            op: 50,
+            event: 51,
+            seen: 10,
+            fields: { f2: { value: "9", sources: ["S3"], explicit: false } },
+          },
+        ],
+        decisions: [
+          { after: 121917464, pick: 0, kind: "previous", flag: 0, focus: false },
+          { after: 1993955029, pick: 757026617, kind: "undo", flag: 0, focus: false },
+        ],
+      } as unknown as { ops: Op[]; decisions: Decision[] };
+      // After the first deletion, the undo at #56 restores the row. The second
+      // deletion restates that same existence item as a revoke. Held when one of the deletions
+      // is cancelled, and when both are carried out instead.
+      const before = { cancelled: seen.cancelled, executed: seen.executed };
+      await checkSample(x.ops, x.decisions, 0);
+      await checkSample(x.ops, x.decisions, 0, "execute");
+      expect({ cancelled: seen.cancelled, executed: seen.executed }).toEqual({
+        cancelled: before.cancelled + 1,
+        executed: before.executed + 1,
+      });
+    },
+  );
 
   // An event row revoked throughout: #11 writes f2, #21 revokes the row, and the deletion takes
   // #11's source away. The row exists neither before nor after: its preview row is

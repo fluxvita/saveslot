@@ -54,6 +54,7 @@ export interface OpenCell {
   readonly valid_from: string | null;
   readonly valid_to: string | null;
   readonly src: ItemKey | null;
+  readonly revoked: boolean;
   /** The cell says the entity has no value there (a state table's field cell). */
   readonly no_value: boolean;
   readonly rec_from: Seq;
@@ -412,15 +413,8 @@ export function settleRowChanges(
   // Version cells (02-architecture §8 «version table»): an open cell no longer current is closed at this
   // operation, or dropped when this operation opened it (a later op of one operation overwrites);
   // a current cell not open yet is opened at this operation.
-  const now = new Map(
-    settled.cells.map((c) => [
-      cellKey(c.field, c.valid?.from ?? null, c.valid?.to ?? null, c.by, c.noValue === true),
-      c,
-    ]),
-  );
-  const open = new Map(
-    openCells.map((c) => [cellKey(c.field, c.valid_from, c.valid_to, c.src, c.no_value), c]),
-  );
+  const now = new Map(settled.cells.map((c) => [cellKey(c), c]));
+  const open = new Map(openCells.map((c) => [cellKey(c), c]));
   const renew = (src: ItemKey | null) =>
     src !== null && renewed.has(`${src.event}/${src.target}/${src.k}`);
   const close = [...open].filter(([k, c]) => !now.has(k) || renew(c.src)).map(([, c]) => c);
@@ -475,15 +469,19 @@ export function settleRowChanges(
   return { settled, changes };
 }
 
-/** A cell's identity: what it covers, who gave it, and whether it says the entity has no value. */
-const cellKey = (
-  field: string,
-  from: string | null,
-  to: string | null,
-  src: ItemKey | null,
-  noValue: boolean,
-) =>
-  JSON.stringify([field, from, to, src === null ? null : [src.event, src.target, src.k], noValue]);
+/** Deletion replay can turn a restore into a revoke or back without changing the source item. */
+export function cellKey(cell: Cell | Omit<OpenCell, "rec_from">): string {
+  const stored = "src" in cell;
+  const src = stored ? cell.src : cell.by;
+  return JSON.stringify([
+    cell.field,
+    stored ? cell.valid_from : (cell.valid?.from ?? null),
+    stored ? cell.valid_to : (cell.valid?.to ?? null),
+    src === null ? null : [src.event, src.target, src.k],
+    stored ? cell.no_value : cell.noValue === true,
+    cell.revoked === true,
+  ]);
+}
 
 export function planWriteBase(
   seq: Seq,

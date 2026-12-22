@@ -35,13 +35,16 @@ export interface RowItem extends SettleItem {
 
 /**
  * The items in effect on row `rowId` of table `table`, in log order. `constOf`: the constant
- * `backfill` of a field of the table in a version of its slot, for a switch's constant.
+ * `backfill` of a field of the table in a version of its slot, for a switch's constant. `before`:
+ * the event being applied, when the log may already hold later ones (a replay); absent, the whole
+ * log.
  */
 export async function rowItems(
   tx: ReadTx,
   table: string,
   rowId: string,
   constOf: ConstOf,
+  before?: Seq,
 ): Promise<RowItem[]> {
   const stored = await tx.query<{
     event_seq: unknown;
@@ -57,6 +60,7 @@ export async function rowItems(
     source_kind: string;
     schema_const_sv: number | null;
     type: string;
+    slot: string | null;
   }>(
     // The restating block is read by a scalar subquery, not a second join of `log_content`: it is at
     // most one row (the key of `log_content`), null when `given_seq` is, and as a join it made the
@@ -65,12 +69,20 @@ export async function rowItems(
        CASE WHEN b.given_seq IS NULL THEN NULL ELSE
          (SELECT g.body FROM log_content g WHERE g.seq = b.given_seq AND g.path = b.given_path) END
          AS given,
-       b.given_seq, b.source_kind, b.schema_const_sv, e.type
+       b.given_seq, b.source_kind, b.schema_const_sv, e.type, e.slot
      FROM base_sources b JOIN log_events e ON e.seq = b.event_seq
      LEFT JOIN log_content c ON c.seq = b.event_seq AND c.path =
        CASE WHEN b.field_id = 'existence' THEN 'existence/' || b.k ELSE 'fields/' || b.field_id || '/' || b.k END
      WHERE b.row_id = $1 AND b.n = 0 ORDER BY b.event_seq, b.field_id COLLATE "C", b.k`,
     [rowId],
+  );
+  const existence = stored.rows.filter((r) => r.field_id === "existence");
+  const restatedExistence = await lastExistenceRestated(
+    tx,
+    // The row's slot: a deletion restates only items of its own slot's events.
+    existence.find((r) => r.slot !== null)?.slot ?? null,
+    existence.map((r) => Number(r.event_seq)),
+    before,
   );
   const items: RowItem[] = [];
   for (const r of stored.rows) {
@@ -108,10 +120,14 @@ export async function rowItems(
     const b = restated ? given : own;
     if (b === undefined) continue; // the block was removed (a deletion's tombstone)
     const existence = r.field_id === "existence";
+    // An existence item is a restore or a revoke as its latest restatement says: a deletion's
+    // replay may turn a write-back that restored existence when written into a revoke, or back
+    // (03-deletion «Definition of the result of a deletion»; apply/deletion.ts reads the same).
+    const said = existence ? (restatedExistence.get(`${event}/${r.k}`) ?? b) : b;
     items.push({
       ...common,
       content: existence
-        ? b["restored"] === true || own?.["restored"] === true
+        ? said["restored"] === true
           ? { kind: "restore" }
           : { kind: "revoke" }
         : "value" in b
@@ -123,6 +139,48 @@ export async function rowItems(
     });
   }
   return items;
+}
+
+/**
+ * The latest restatement of each existence item of events `events` (`<event>/<k>`) of slot `slot`,
+ * of the deletion confirmations not cancelled and the cancellations before `before` (all, when
+ * absent). A restatement of existence gives no content block (`given_seq` stays null), so the source
+ * table does not say where it is.
+ *
+ * Read by the row's slot, as apply.ts reads a deletion's own restatements: the index
+ * `log_events_slot (slot, seq)` does not hold the event type, so the read walks the slot's events
+ * before `before` (all of them, when absent) and keeps its deletion confirmations and cancellations,
+ * whose `restated/*` blocks it then reads and parses. Its cost grows with the slot's events and its
+ * deletions' restatements, not with the other slots'. A deletion restates only items of its own
+ * slot's events, so no other is missed.
+ */
+async function lastExistenceRestated(
+  tx: ReadTx,
+  slot: string | null,
+  events: readonly number[],
+  before: Seq | undefined,
+): Promise<Map<string, Obj>> {
+  const out = new Map<string, Obj>();
+  if (events.length === 0 || slot === null) return out;
+  const r = await tx.query<{ body: string }>(
+    `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
+     WHERE e.slot = $1 AND e.type IN ('deletion.confirmed', 'deletion.cancelled')
+       AND c.path LIKE 'restated/%' AND c.body IS NOT NULL
+       AND (c.body::jsonb ->> 'event')::bigint = ANY($2)
+       ${before === undefined ? "" : "AND e.seq < $3"}
+       AND NOT (e.type = 'deletion.confirmed'
+         AND e.seq IN (SELECT confirmed_seq FROM deletions WHERE state = 'cancelled'))
+     ORDER BY e.seq, c.path`,
+    (before === undefined
+      ? [slot, [...new Set(events)]]
+      : [slot, [...new Set(events)], before]) as never,
+  );
+  for (const x of r.rows) {
+    const b = JSON.parse(x.body) as Obj;
+    if (!("existence" in b)) continue;
+    out.set(`${b["event"] as number}/${b["existence"] as number}`, b);
+  }
+  return out;
 }
 
 /**

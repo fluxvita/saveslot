@@ -1540,12 +1540,13 @@ async function cellsOf(
     src_event: unknown;
     src_field: string | null;
     src_k: number | null;
+    revoked: boolean | null;
     no_value: boolean | null;
     rec_from: unknown;
   }>(
     `SELECT field_id, ${isState ? asText("valid_from", instant) : "NULL"} AS valid_from,
        ${isState ? asText("valid_to", instant) : "NULL"} AS valid_to, src_event, src_field, src_k,
-       no_value, rec_from
+       revoked, no_value, rec_from
      FROM "${name}__ver" WHERE row_id = $1 AND rec_to IS NULL`,
     [rowId],
   );
@@ -1557,6 +1558,7 @@ async function cellsOf(
       c.src_event === null
         ? null
         : { event: Number(c.src_event), target: c.src_field as never, k: c.src_k as number },
+    revoked: c.revoked === true,
     no_value: c.no_value === true,
     rec_from: Number(c.rec_from),
   }));
@@ -1642,7 +1644,7 @@ async function readRow(
     await slotVersions(tx, slot),
     tableId,
     sv,
-    await rowItems(tx, tableId, rowId, constsOf(tx, slot)),
+    await rowItems(tx, tableId, rowId, constsOf(tx, slot), ev.seq),
   );
   if (!shaped.ok)
     throw new ApplyError(
