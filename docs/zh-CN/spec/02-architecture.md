@@ -1122,7 +1122,7 @@ interface AnchorStore {
   | `control_upgrade_step` | 控制面库一组表升级的一步做完（带这一步的计数） |
   | `control_upgraded` | 控制面库一组表升级做完 |
   | `control_upgrade_failed` | 控制面库一组表升级的一步失败（步骤与 SQLSTATE） |
-  | `deletion_overdue` | 一项已到期的删除没有执行成（租户、删除 ID、原因码）；它仍待执行，下次扫描或打开时再试（§7「物理删除按时执行」） |
+  | `deletion_overdue` | 一项已到期的删除没有执行成（租户、删除 ID、原因码；整个 slot 的立即删除因出错而推迟时，另给记下这个错误的 `internal` 那一行的事故编号）；它仍待执行，下次扫描或打开时再试（§7「物理删除按时执行」） |
   | `deletion_scan_failed` | 跨租户找已到期删除的扫描失败（错误名，不写错误信息）；下一个间隔再跑 |
   | `control_database_lost` | 控制面库的连接断了（§9「一个部署多个进程」） |
   | `control_database_reconnected` | 控制面库断开之后重新连上、取到共享的锁、代数没变，接着服务（`ms`：断开了多久，§7「控制面库断开」） |

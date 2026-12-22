@@ -1121,7 +1121,7 @@ The service process's operational log for the deployer: request lines and call r
   | `control_upgrade_step` | A step of a control database group's upgrade done (with the step's counts) |
   | `control_upgraded` | A control database group's upgrade done |
   | `control_upgrade_failed` | A step of a control database group's upgrade failed (the step and the SQLSTATE) |
-  | `deletion_overdue` | A deletion that fell due was not carried out (the tenant, the deletion ID, the reason code); it stays pending and is tried again at the next scan or opening (§7 "Physical erasure on time") |
+  | `deletion_overdue` | A deletion that fell due was not carried out (the tenant, the deletion ID, the reason code; for an immediate whole-slot deletion deferred by an error, the incident of the `internal` line that logged the error); it stays pending and is tried again at the next scan or opening (§7 "Physical erasure on time") |
   | `deletion_scan_failed` | The scan for deletions that fell due across tenants failed (the error's name, never its message); it runs again at the next interval |
   | `control_database_lost` | The control database's connection broke (§9 "More than one process a deployment") |
   | `control_database_reconnected` | After a break of the control database, connected again, the lock taken shared and the generation unchanged: serving on (`ms`: how long the break lasted, §7 "Break of the control database") |

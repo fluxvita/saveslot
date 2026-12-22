@@ -10,10 +10,16 @@ export function deletionDeferredLines(o: {
   readonly tenant?: string;
   readonly deletion: string;
   readonly reason: string;
+  /** With `error`: the incident of the `internal` line the error was logged with. */
+  readonly incident?: string;
 }): { readonly event: string; readonly fields: Readonly<Record<string, string>> }[] {
   const tenant = o.tenant !== undefined ? { tenant: o.tenant } : {};
+  const incident = o.incident !== undefined ? { incident: o.incident } : {};
   return [
-    { event: "deletion_overdue", fields: { ...tenant, deletion: o.deletion, reason: o.reason } },
+    {
+      event: "deletion_overdue",
+      fields: { ...tenant, deletion: o.deletion, reason: o.reason, ...incident },
+    },
     ...(o.reason === "drop_waited"
       ? [{ event: "tenant_drop_waited", fields: { ...tenant, deletion: o.deletion } }]
       : []),

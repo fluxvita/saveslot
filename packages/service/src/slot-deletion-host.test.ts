@@ -167,6 +167,14 @@ describe("the service log's lines for a deletion deferred", () => {
     expect(deletionDeferredLines({ tenant: TENANT, deletion: "pi_A", reason: "error" })).toEqual([
       { event: "deletion_overdue", fields: { tenant: TENANT, deletion: "pi_A", reason: "error" } },
     ]);
+    expect(deletionDeferredLines({ deletion: "pi_A", reason: "error", incident: "inc_1" })).toEqual(
+      [
+        {
+          event: "deletion_overdue",
+          fields: { deletion: "pi_A", reason: "error", incident: "inc_1" },
+        },
+      ],
+    );
     expect(deletionDeferredLines({ deletion: "pi_A", reason: "drop_waited" })).toEqual([
       { event: "deletion_overdue", fields: { deletion: "pi_A", reason: "drop_waited" } },
       { event: "tenant_drop_waited", fields: { deletion: "pi_A" } },
@@ -220,6 +228,65 @@ describe('delete with immediate (03-deletion «Deleting a whole slot», "Immedia
         ["tenant_drop_waited", { tenant: TENANT, deletion: r.deletion.id }],
       ]);
       expect(after).toEqual([]);
+    },
+    T,
+  );
+});
+
+describe("delete with immediate, its execution failing", () => {
+  it(
+    "deferred by an error: the error logged as internal with an incident (its name and code, never its text), the overdue line naming that incident",
+    async () => {
+      const preview = await run("deletion_preview", { kind: "slot", slot_id: await slotId() });
+      const warned: [string, Readonly<Record<string, string>>][] = [];
+      // The drop failing with an error of the store's that is no lock wait.
+      const failing = new Proxy(store, {
+        get(target, k) {
+          if (k === "write")
+            return <R>(fn: (tx: never) => Promise<R>) =>
+              target.write((tx) =>
+                fn(
+                  new Proxy(tx, {
+                    get(t, m) {
+                      if (m === "exec")
+                        return async (sql: string) => {
+                          if (sql.startsWith("DROP TABLE"))
+                            throw Object.assign(new Error("disk full: /secret/path"), {
+                              sqlState: "53100",
+                            });
+                          return t.exec(sql);
+                        };
+                      const v = Reflect.get(t, m);
+                      return typeof v === "function" ? v.bind(t) : v;
+                    },
+                  }) as never,
+                ),
+              );
+          const v = Reflect.get(target, k);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      }) as TenantStore;
+      const r = await run(
+        "delete",
+        { confirm: preview.confirm, immediate: true },
+        {
+          tenant: served({ store: failing }),
+          warn: (e, f) => {
+            if (e === "internal" || DELETION_EVENTS.has(e)) warned.push([e, f]);
+          },
+        },
+      );
+      expect(r.execution).toBe("deferred");
+      expect(warned.map(([e]) => e)).toEqual(["internal", "deletion_overdue"]);
+      const [internal, overdue] = warned.map(([, f]) => f);
+      expect(internal?.["incident"]).toMatch(/^inc_/);
+      expect(overdue).toEqual({
+        tenant: TENANT,
+        deletion: r.deletion.id,
+        reason: "error",
+        incident: internal?.["incident"],
+      });
+      expect(JSON.stringify(warned)).not.toContain("secret");
     },
     T,
   );
