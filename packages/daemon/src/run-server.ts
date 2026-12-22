@@ -91,6 +91,7 @@ import {
   DCR_KEY_PURPOSE,
   DEFAULT_APP_ROLE,
   type DiscardDatabase,
+  deletionDeferredLines,
   type FingerprintDifference,
   fingerprintOf,
   HOLD_KEEPALIVE,
@@ -1000,8 +1001,10 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
           ...(detail !== undefined ? { detail } : {}),
         }),
       // A deletion due that was not carried out: it stays pending (overdue), tried at the next scan.
-      onDeletionDeferred: (tenant, deletion, reason) =>
-        warn("deletion_overdue", { tenant, deletion, reason }),
+      onDeletionDeferred: (tenant, deletion, reason) => {
+        for (const line of deletionDeferredLines({ tenant, deletion, reason }))
+          warn(line.event, line.fields);
+      },
       // A tenant opened again for a use: its connection gone, or another database named for it.
       onReopen: (tenant, why) => warn("tenant_reopened", { tenant, why }),
       // A use refused while a failed storage format upgrade waits out its back-off, once a wait

@@ -2826,22 +2826,79 @@ export async function applyEvents(
 }
 
 /**
- * The read records of a wholly deleted slot (09 «Deleting a whole slot»; 03-data-model «Read record»): a read of
- * this slot only goes whole, with its rows, the last-read entries it gave and its possibly-affected
- * mark; a read of other slots too keeps all but this slot's rows. Last-read entries naming the
- * slot, its rows or entities, or its items go as well. Run first: the slot's rows and items are
- * known from the materialized state still.
+ * The `catalog` reads recorded with no slot that covered the slot (02-integrity-and-records "When a
+ * whole slot is deleted, only what belongs to it goes"): a catalog of several slots, and an
+ * ambiguous `lookup` recorded as `catalog` (of several slots, and before 0.6.0 of one too; 0.6.0
+ * records the slot when every candidate is in one: 07-scope-v1 §7). Their shape holds the opaque
+ * IDs of the slots and tables read (`{level?, slots, tables}`), the only part of the record about
+ * the slot. Judged by its `slots`: those of this slot only go whole (`whole`); the others keep their
+ * shape less this slot's ID and its tables' IDs (`rewritten`, written as JCS, as recorded). A
+ * `draft` (an opaque draft ID) comes with a schema read of one slot only, which records its slot,
+ * so it is never here; one that were would be a draft of this slot, and goes. `pending`'s and
+ * `sources`' shapes hold no slot.
+ */
+async function catalogShapes(
+  tx: Tx,
+  slot: string,
+  tables: readonly string[],
+): Promise<{ whole: string[]; rewritten: { read: string; shape: string }[] }> {
+  const r = await tx.query<{ read_id: string; shape: string }>(
+    `SELECT read_id, shape FROM read_log
+      WHERE slot_id IS NULL AND operation = 'catalog' AND shape IS NOT NULL`,
+  );
+  const gone = new Set(tables);
+  const whole: string[] = [];
+  const rewritten: { read: string; shape: string }[] = [];
+  for (const x of r.rows) {
+    let v: unknown;
+    try {
+      v = JSON.parse(x.shape);
+    } catch {
+      continue;
+    }
+    if (v === null || typeof v !== "object" || Array.isArray(v)) continue;
+    const { slots: ss, tables: ts, draft: _draft, ...rest } = v as Record<string, unknown>;
+    if (!Array.isArray(ss) || !Array.isArray(ts) || !ss.includes(slot)) continue;
+    const others = ss.filter((s) => s !== slot);
+    if (others.length === 0) whole.push(x.read_id);
+    else
+      rewritten.push({
+        read: x.read_id,
+        shape: canonicalize({
+          ...rest,
+          slots: others,
+          tables: ts.filter((t) => !gone.has(t as string)),
+        } as JsonValue),
+      });
+  }
+  return { whole, rewritten };
+}
+
+/**
+ * The read records of a wholly deleted slot (09 «Deleting a whole slot»; 03-data-model «Read record»,
+ * "When a whole slot is deleted, only what belongs to it goes"): a read of this slot only goes
+ * whole, with its rows and its possibly-affected mark; a read of other slots too keeps all but this
+ * slot's rows. Last-read entries go by what they name, the slot (`sv`), its rows or entities, or its
+ * items, never by the read that gave them: the latest read of another slot's `sv` may be a read of
+ * both. Run first: the slot's rows and items are known from the materialized state still.
+ *
+ * Which slots a read read is its record's `slot_id`, not its rows: every read that covered one slot
+ * only records it, whether the slot was asked for or was all the caller's range held (`pending`'s
+ * list, `sources`' list and search, an ambiguous `lookup` all of whose candidates are in one slot;
+ * one with a `table_id` records that table's slot too), and one that covered several, a `sql`
+ * statement over several slots, a `catalog` or `pending` of several, records none. Its rows cannot
+ * tell: a read of another slot whose rows there are none (an empty table, no row matched) has rows
+ * of this slot alone.
  */
 async function purgeReads(tx: Tx, slot: string, tables: readonly string[]): Promise<void> {
+  const lookups = await catalogShapes(tx, slot, tables);
   const only = (
-    await tx.query<{ read_id: string }>(
-      `SELECT r.read_id FROM read_log r WHERE r.slot_id = $1
-         OR (EXISTS (SELECT 1 FROM read_log_rows x WHERE x.read_id = r.read_id)
-           AND NOT EXISTS (SELECT 1 FROM read_log_rows x
-             WHERE x.read_id = r.read_id AND NOT (x.table_id = ANY($2))))`,
-      [slot, [...tables]] as never,
-    )
-  ).rows.map((x) => x.read_id);
+    await tx.query<{ read_id: string }>("SELECT read_id FROM read_log WHERE slot_id = $1", [slot])
+  ).rows
+    .map((x) => x.read_id)
+    .concat(lookups.whole);
+  for (const x of lookups.rewritten)
+    await tx.query("UPDATE read_log SET shape = $2 WHERE read_id = $1", [x.read, x.shape]);
   const t = [...tables];
   const steps: readonly [string, readonly unknown[]][] = [
     [
@@ -2849,11 +2906,10 @@ async function purgeReads(tx: Tx, slot: string, tables: readonly string[]): Prom
       [only],
     ],
     [
-      `DELETE FROM last_read WHERE read_id = ANY($3)
-         OR (kind = 'sv' AND target = $1)
+      `DELETE FROM last_read WHERE (kind = 'sv' AND target = $1)
          OR (kind = 'ver' AND target IN (SELECT row_id FROM row_origins WHERE table_id = ANY($2)))
          OR (kind = 'item' AND target IN (SELECT id FROM pending_items WHERE slot_id = $1))`,
-      [slot, t, only],
+      [slot, t],
     ],
     ["DELETE FROM read_log_rows WHERE read_id = ANY($1) OR table_id = ANY($2)", [only, t]],
     ["DELETE FROM read_log WHERE read_id = ANY($1)", [only]],

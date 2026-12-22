@@ -51,6 +51,16 @@ const DYNAMIC: readonly {
       pattern: new RegExp(String.raw`event:\s*${NAME}`, "g"),
     },
   },
+  // A deletion due not carried out, the lines deletion-deferred.ts gives (the due scan's, in
+  // run-server; an immediate whole slot's deletion deferred, in operations).
+  ...["packages/daemon/src/run-server.ts", "packages/service/src/operations.ts"].map((file) => ({
+    file,
+    argument: "line.event",
+    names: {
+      file: "packages/service/src/deletion-deferred.ts",
+      pattern: new RegExp(String.raw`event:\s*${NAME}`, "g"),
+    },
+  })),
   // The OAuth endpoints' failures, each named where its route calls `failed` or `pageOrError`.
   {
     file: "packages/server/src/oauth/routes.ts",

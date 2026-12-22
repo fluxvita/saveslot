@@ -401,7 +401,7 @@ describe("delete with immediate, the switch on: handed to the kernel", () => {
   });
 
   it(
-    "immediate: true reaches the kernel's confirmation; another value is malformed",
+    "immediate: true reaches the kernel's confirmation, which carries it out at once; another value is malformed",
     async () => {
       const table = {
         name: "items",
@@ -423,9 +423,6 @@ describe("delete with immediate, the switch on: handed to the kernel", () => {
       expect(
         await call(user, "delete", { confirm: preview["confirm"], immediate: "yes" }, open),
       ).toMatchObject({ refused: "invalid_argument", reason: "malformed", param: "immediate" });
-      expect(
-        await call(user, "delete", { confirm: preview["confirm"], immediate: true }, open),
-      ).toMatchObject({ refused: "not_in_this_version", reason: "parameter", param: "immediate" });
       // Without the switch: refused before the kernel, as in this version.
       expect(
         await call(user, "delete", { confirm: preview["confirm"], immediate: true }),
@@ -433,6 +430,22 @@ describe("delete with immediate, the switch on: handed to the kernel", () => {
         refused: "not_in_this_version",
         param: "immediate",
       });
+      // With it: confirmed and carried out at once (03-deletion «Deleting a whole slot»,
+      // "Immediately"): no grace period to cancel in, the slot's name cleared with it.
+      const done = await call(
+        user,
+        "delete",
+        { confirm: preview["confirm"], immediate: true },
+        open,
+      );
+      expect(done).toMatchObject({ kind: "slot", execution: "executed", slot: { slot_id: shelf } });
+      expect((done["slot"] as Record<string, unknown>)["name"]).toBeUndefined();
+      expect((done["deletion"] as Record<string, unknown>)["cancel_with"]).toBeUndefined();
+      expect(
+        await t.store.read(
+          async (tx) => (await tx.query("SELECT 1 FROM slots WHERE id = $1", [shelf])).rows,
+        ),
+      ).toEqual([]);
     },
     T,
   );

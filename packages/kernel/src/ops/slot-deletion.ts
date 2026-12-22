@@ -12,9 +12,9 @@
 // sees the bound slot whole (else the answer for a handle never given); a handle confirmed already
 // is replayed to the user, and answered as never given to any other caller; expired or restored since is `handle_expired`; the slot's last event or what the
 // preview states changed is `preview_outdated`, with the preview now and its binding; then only a
-// user session confirms (`insufficient_scope`, `user_session`); `immediate` is not in this version
-// (its due execution, which follows the confirmation at once, is not here yet); a migration in
-// progress in the slot refuses it (`migration_in_progress`).
+// user session confirms (`insufficient_scope`, `user_session`); a migration in progress in the slot
+// refuses it (`migration_in_progress`). With `immediate`, due execution follows the commit at once
+// (./slot-deletion-execute.ts).
 //
 // Then, under the tenant's serial write lock: the registry entry as `intent`, of kind `slot` with
 // its slot and the list of the slot's other deletions (03-deletion «An entry for a whole-slot
@@ -63,7 +63,7 @@ import { CONFIRM_NOT_GIVEN } from "./deletion.ts";
 import { deletionStatesOf, type PlaceState } from "./deletion-states.ts";
 import { randomCrockford } from "./ids.ts";
 import { residueStatus } from "./purge-residue.ts";
-import type { SlotExecutionDeferral } from "./slot-deletion-execute.ts";
+import { executeSlotDeletion, type SlotExecutionDeferral } from "./slot-deletion-execute.ts";
 
 /** The grace period of a whole slot's deletion (03-deletion «Deleting a whole slot»: 7 days). */
 export const SLOT_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -146,10 +146,17 @@ export interface SlotDeletionReceipt
   };
   readonly seq: Seq;
   readonly kind: "slot";
+  /**
+   * `name` is given while the slot is there: not once it is carried out (cleared with it), as on an
+   * immediate receipt whose execution completed and on a receipt replayed after the execution. An
+   * immediate receipt whose execution was deferred gives it: the slot is not carried out yet, and
+   * the caller is the user who confirmed it.
+   */
   readonly slot: { readonly slot_id: string; readonly name?: string };
   /**
    * With `immediate` only (04-contract-types §5.4 `SlotDeleteResult.execution`): `executed`, the
-   * execution has completed; `deferred`, confirmed, and due execution completes it later.
+   * execution has completed; `deferred`, confirmed, and due execution completes it later. A replayed
+   * receipt gives the execution's state now, not the one its first receipt gave.
    */
   readonly execution?: "executed" | "deferred";
   readonly states: readonly PlaceState[];
@@ -558,13 +565,17 @@ function receiptOf(
   },
   states: readonly PlaceState[],
   replayed: boolean,
+  immediate = false,
 ): SlotDeletionReceipt {
   const { kind: _kind, slot, grace_until: _grace, items_closed: _i, ...rest } = preview;
   return {
     deletion: {
       id: d.id,
       expires_at: d.dueAt,
-      cancel_with: { op: "slots.cancel_deletion", deletion: d.id },
+      // No grace period with `immediate`: nothing to cancel it with.
+      ...(immediate
+        ? {}
+        : { cancel_with: { op: "slots.cancel_deletion" as const, deletion: d.id } }),
     },
     seq: d.seq,
     kind: "slot",
@@ -582,22 +593,20 @@ function receiptOf(
  * Confirms the whole slot's deletion a verified handle binds (04-contract «delete»). `handle`: the
  * handle as the caller sent it, the request's content for its request key (09 §5.1).
  *
- * `immediate` (03-deletion «Deleting a whole slot», "Immediately") is not in this version: after
- * the checks on the handle and the session, before the migration check, it is refused with
- * `not_in_this_version` (`parameter`, `param: "immediate"`), nothing written. Once built, after
- * the same checks: the confirmation as without it, but for its due time, the instant of
- * confirmation (`expires_at` that instant); committed first, the register entry `pending` after
- * the commit as usual; then due execution at once on the due-time scan's path
- * (`executeSlotDeletion`, ./slot-deletion-execute.ts, with `ifDueBy` the same instant). The
- * receipt: no `cancel_with`; `execution: "executed"` when the tombstone committed, its `states`
- * read after it (physically deleted), and no slot `name` (cleared with the deletion); `deferred`
- * when it did not (its tables not dropped within their wait, or any error): the confirmation
- * stands, the deletion is pending and overdue, the next due-time scan carries it out, and the call
- * is answered with the receipt, not an error; the slot's `name` is given, the slot not carried out
- * yet. A deferral is told to `onDeferred`, for the host to log it (`tenant_drop_waited` for
+ * `immediate` (03-deletion «Deleting a whole slot», "Immediately"), after the same checks: the
+ * confirmation as without it, but for its due time, the instant of confirmation (`expires_at` that
+ * instant); committed first, the register entry `pending` after the commit as usual; then due
+ * execution at once on the due-time scan's path (`executeSlotDeletion`, ./slot-deletion-execute.ts,
+ * with `ifDueBy` the same instant). The receipt: no `cancel_with`; `execution: "executed"` when the
+ * tombstone committed, its `states` read after it (physically deleted), and no slot `name`
+ * (cleared with the deletion); `deferred` when it did not (its tables not dropped within their
+ * wait, or any error): the confirmation stands, the deletion is pending and overdue, the next
+ * due-time scan carries it out, and the call is answered with the receipt, not an error; the slot's
+ * `name` is given (the caller is the user who confirmed it, and the slot is not carried out yet). A
+ * deferral is told to `onDeferred`, for the host to log it (`tenant_drop_waited` for
  * `drop_waited`, `deletion_overdue` with the reason); after `executed` the host runs the residue
  * clean-up, as after a due run. A replayed receipt is rebuilt from the log (04-contract «delete»):
- * after the execution it carries no slot `name`.
+ * after the execution it carries no slot `name`, and its `execution` is the state now.
  */
 export async function confirmSlotDeletion(
   store: TenantStore,
@@ -608,13 +617,22 @@ export async function confirmSlotDeletion(
     readonly handle: string;
     readonly expired?: boolean;
     readonly idempotencyKey?: string;
-    /** No grace period: not in this version (above). */
+    /** No grace period: due execution follows the confirmation at once (above). */
     readonly immediate?: boolean;
     /**
      * Told when the execution `immediate` asks for was deferred: why (`drop_waited`, or `error`
-     * with the error). Not called in this version.
+     * with the error).
      */
     readonly onDeferred?: (why: SlotExecutionDeferral | "error", error?: unknown) => void;
+    /**
+     * Told when the execution `immediate` asks for put its tombstone: its `seq` and the privacy
+     * deletions carried out with it, for the host to run the residue clean-up, as after a due run.
+     * Not told when another process carried it out first (its own run cleans up after it).
+     */
+    readonly onExecuted?: (r: {
+      readonly seq: Seq;
+      readonly alsoExecuted: readonly string[];
+    }) => void;
     readonly local?: boolean;
   },
 ): Promise<SlotDeletionReceipt> {
@@ -629,6 +647,7 @@ export async function confirmSlotDeletion(
     });
   }
   const b = input.binding;
+  const immediate = input.immediate === true;
   const statesInput = {
     id: b.deletion,
     now: ctx.now,
@@ -667,7 +686,12 @@ export async function confirmSlotDeletion(
       });
       const rc = await restoreCount(tx);
       // 1. Confirmed already: its receipt again, the items it closed from its event, the rest as
-      // the slot is now (frozen, nothing in it changes but its privacy deletions carried out).
+      // the slot is now (frozen, nothing in it changes but its privacy deletions carried out; or
+      // carried out itself).
+      // Known by the deletion's row, not by the request key: once the deletion is carried out its
+      // tombstone has taken the request key of its confirmation away with the slot (09 §5.9: the
+      // rows of `request_keys` for the slot's operations), and the row stays (03-deletion «Deleting
+      // a whole slot», "What is deleted, what is kept").
       const was = await confirmedAs(tx, b.deletion);
       if (was !== undefined) {
         // The receipt again for the user only: to any other caller the slot is no slot from the
@@ -688,13 +712,6 @@ export async function confirmSlotDeletion(
           "insufficient_scope",
           "only the user confirms deleting a whole slot, in a user session",
           { required_scope: "user_session" },
-        );
-      }
-      if (input.immediate === true) {
-        throw new WriteError(
-          "not_in_this_version",
-          "deleting a whole slot immediately is not in this version",
-          { reason: "parameter", param: "immediate" },
         );
       }
       const migrating = await tx.query(
@@ -724,7 +741,8 @@ export async function confirmSlotDeletion(
         deletion: d.id,
         kind: d.kind as ListedDeletionRef["kind"],
       }));
-      const dueAt = new Date(Date.parse(ctx.now) + SLOT_GRACE_MS).toISOString();
+      // With `immediate`, due at the instant of confirmation.
+      const dueAt = new Date(Date.parse(ctx.now) + (immediate ? 0 : SLOT_GRACE_MS)).toISOString();
       const self = (((await readTail(tx))?.seq ?? 0) + 1) as Seq;
       const entry: DeletionEntry = {
         deletion: b.deletion,
@@ -760,6 +778,7 @@ export async function confirmSlotDeletion(
           { id: b.deletion, seq, dueAt, items },
           await deletionStatesOf(tx, statesInput),
           false,
+          immediate,
         ),
         registered: entry,
         effect: { effect: "appended", seq, restores: rc },
@@ -774,56 +793,138 @@ export async function confirmSlotDeletion(
     } catch {
       // Normal opening's reconciliation moves intent to pending.
     }
+    if (immediate) {
+      return noteEffect(
+        await executeNow(store, anchor, ctx, {
+          receipt,
+          statesInput,
+          onDeferred: input.onDeferred,
+          onExecuted: input.onExecuted,
+        }),
+        effect,
+      );
+    }
   }
   return noteEffect(receipt, effect);
+}
+
+/**
+ * The due execution an immediate confirmation is followed by, once it committed: the receipt with
+ * its outcome (`executeSlotDeletion`; above, `confirmSlotDeletion`).
+ */
+async function executeNow(
+  store: TenantStore,
+  anchor: AnchorStore,
+  ctx: OpsContext,
+  o: {
+    readonly receipt: SlotDeletionReceipt;
+    readonly statesInput: Parameters<typeof deletionStatesOf>[1];
+    readonly onDeferred:
+      | ((why: SlotExecutionDeferral | "error", error?: unknown) => void)
+      | undefined;
+    readonly onExecuted:
+      | ((r: { readonly seq: Seq; readonly alsoExecuted: readonly string[] }) => void)
+      | undefined;
+  },
+): Promise<SlotDeletionReceipt> {
+  const id = o.receipt.deletion.id;
+  let deferred: SlotExecutionDeferral | "error" | undefined;
+  let error: unknown;
+  try {
+    const r = await executeSlotDeletion(store, anchor, {
+      tenant: ctx.tenant as TenantId,
+      id,
+      now: ctx.now,
+      ifDueBy: ctx.now,
+    });
+    if (r?.execution === "deferred") deferred = r.why;
+    if (r?.execution === "executed") {
+      try {
+        o.onExecuted?.({ seq: r.seq, alsoExecuted: r.alsoExecuted });
+      } catch {
+        // The host's clean-up: the receipt stands whatever it does.
+      }
+    }
+  } catch (e) {
+    deferred = "error";
+    error = e;
+  }
+  // Read after it: carried out by it, or by another process's due-time scan in between (then
+  // `executeSlotDeletion` left it alone, as no longer pending).
+  const after = await store.read(async (tx) => {
+    const state = (await confirmedAs(tx, id))?.state;
+    return state === "executed" ? await deletionStatesOf(tx, o.statesInput) : undefined;
+  });
+  // `execution` right after `slot`, where a replayed receipt has it (`replayedReceipt`).
+  const { deletion, seq, kind, slot, ...rest } = o.receipt;
+  if (after !== undefined) {
+    return {
+      deletion,
+      seq,
+      kind,
+      slot: { slot_id: slot.slot_id },
+      execution: "executed",
+      ...rest,
+      states: after,
+    };
+  }
+  if (deferred !== undefined) {
+    try {
+      o.onDeferred?.(deferred, ...(deferred === "error" ? [error] : []));
+    } catch {
+      // The host's logging: the receipt stands whatever it does.
+    }
+  }
+  return { deletion, seq, kind, slot, execution: "deferred", ...rest };
 }
 
 /** A confirmed handle's receipt again (04-contract «delete», `replayed: true`). */
 async function replayedReceipt(
   tx: ReadTx,
   b: SlotDeletionBinding,
-  was: { readonly seq: Seq; readonly dueAt: string },
+  was: { readonly seq: Seq; readonly dueAt: string; readonly state: string },
   look: { readonly now: string; readonly actor: string; readonly local?: boolean },
   statesInput: Parameters<typeof deletionStatesOf>[1],
 ): Promise<SlotDeletionReceipt> {
   const head = (await readMetaBlocks(tx, [was.seq])).get(was.seq);
   const ids = (head?.get("superseded_items") ?? []) as string[];
-  const types = await tx.query<{ id: string; type: string }>(
-    "SELECT id, type FROM pending_items WHERE id = ANY($1)",
-    [ids] as never,
-  );
-  const typeOf = new Map(types.rows.map((x) => [x.id, x.type]));
-  const items = ids.map((item) => {
-    const type = typeOf.get(item);
-    // Every item it closed has its row while the slot is there (the tombstone takes them with it).
-    if (type === undefined)
-      throw new WriteError("internal", "an item the deletion closed is not there", {
-        reason: "inconsistent",
-      });
-    return { item, type };
-  });
+  const executed = was.state === "executed";
+  const items = await itemTypes(tx, b.slot, ids, "an item the deletion closed");
   const states = await deletionStatesOf(tx, statesInput);
-  const s = await slotNow(tx, b.slot);
-  if (s === undefined) {
-    // Carried out: the slot's name is cleared with it. Not reached in this version, which carries
-    // out no whole slot's deletion.
-    throw new WriteError("not_in_this_version", "a carried out whole slot's receipt again", {
-      reason: "not_implemented",
+  const s = executed ? undefined : await slotNow(tx, b.slot);
+  if (!executed && s === undefined) {
+    throw new WriteError("internal", "the slot of a deletion not carried out is not there", {
+      reason: "inconsistent",
     });
   }
+  // Immediate: due at the instant of its confirmation (03-deletion «Deleting a whole slot»,
+  // "Immediately"), which the confirmation records itself: its `ctx.now` and its `target.due_at`
+  // (09 §5.1, §5.9), equal for an immediate deletion, a grace period apart for any other. Not the
+  // event header's `at`: that is the later of the confirmation's now and the event before's `at`
+  // (09 §2.1), so a clock behind the last event's makes them differ. A confirmation the restore
+  // makes up again from the register (not in this version: the restore refuses a whole slot's,
+  // ./restore-deletions.ts) must keep the two equal for an immediate deletion, or change this.
+  const ctxNow = (head?.get("ctx") as { now?: unknown } | undefined)?.now;
+  const dueAt = (head?.get("target") as { due_at?: unknown } | undefined)?.due_at;
+  const immediate = typeof ctxNow === "string" && ctxNow === dueAt;
   // Rebuilt from the log only (04-contract §14 «What a replay returns»): the confirmation records
   // the deletion, its expiry and the items it closed; what the preview worked out on the state at
   // the confirmation is not recorded, and is left out rather than worked out again now. The
-  // deletion's states are its current ones, as an item's are.
+  // deletion's states are its current ones, as an item's are, and so is an immediate one's
+  // `execution` (04-contract «delete»): `executed` once carried out, whatever the first receipt
+  // said. Once carried out the slot's name is cleared with it and not given.
   return {
     deletion: {
       id: b.deletion,
       expires_at: was.dueAt,
-      cancel_with: { op: "slots.cancel_deletion", deletion: b.deletion },
+      ...(immediate
+        ? {}
+        : { cancel_with: { op: "slots.cancel_deletion" as const, deletion: b.deletion } }),
     },
     seq: was.seq,
     kind: "slot",
-    slot: { slot_id: s.slot, name: s.name },
+    slot: s === undefined ? { slot_id: b.slot } : { slot_id: s.slot, name: s.name },
+    ...(immediate ? { execution: executed ? ("executed" as const) : ("deferred" as const) } : {}),
     // In the first receipt's order (`receiptOf`): the parts both give are the same byte for byte.
     items_closed_total: items.length,
     ...(look.local === true ? { local_deferred: true as const } : {}),
@@ -833,6 +934,41 @@ async function replayedReceipt(
     replayed: true,
     omitted: SLOT_REPLAY_OMITTED,
   };
+}
+
+/**
+ * The items `items` of the slot with their types, in the order given, from the `target` of each
+ * one's `item.created` (09 §5.8): metadata, kept by the tombstone, so it reads the same while the
+ * slot is frozen, after a cancellation and once it is carried out (its items' rows gone with it).
+ * An item never created there is refused (`inconsistent`, `what` saying whose).
+ */
+export async function itemTypes(
+  tx: ReadTx,
+  slot: string,
+  items: readonly string[],
+  what: string,
+): Promise<{ item: string; type: string }[]> {
+  if (items.length === 0) return [];
+  const created = await tx.query<{ seq: unknown }>(
+    "SELECT seq FROM log_events WHERE type = 'item.created' AND slot = $1",
+    [slot],
+  );
+  const meta = await readMetaBlocks(
+    tx,
+    created.rows.map((x) => Number(x.seq) as Seq),
+  );
+  const typeOf = new Map(
+    [...meta.values()].map((m) => {
+      const t = m.get("target") as { item: string; type: string };
+      return [t.item, t.type];
+    }),
+  );
+  return items.map((item) => {
+    const type = typeOf.get(item);
+    if (type === undefined)
+      throw new WriteError("internal", `${what} was never created`, { reason: "inconsistent" });
+    return { item, type };
+  });
 }
 
 /**

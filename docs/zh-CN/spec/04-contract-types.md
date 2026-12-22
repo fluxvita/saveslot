@@ -2316,9 +2316,9 @@ interface SlotDeleteResult extends CommonResult {
   };
   seq: Seq;
   kind: "slot";
-  /** name 在这个 slot 已被执行之后不给（已随删除清空）：immediate 的回执，与执行之后按同一个 dc_ 重放的回执。 */
+  /** name 在这个 slot 已被执行之后不给（已随删除清空）：执行已完成的 immediate 回执，与执行之后按同一个 dc_ 重放的回执。执行推迟的 immediate 回执给它。 */
   slot: { slot_id: SlotId; name?: SlotName };
-  /** 只在 immediate 时有：executed = 执行已完成；deferred = 已确认，稍后由到期执行完成（如删表等不到锁）。 */
+  /** 只在 immediate 时有：executed = 执行已完成；deferred = 已确认，稍后由到期执行完成（如删表等不到锁）。重放的回执给现在的执行状态。 */
   execution?: "executed" | "deferred";
   /** 从 totals 到 local_deferred：按确认时的状态重算的预览内容，上限同预览；items_closed 是已关闭的事项。
    *  重放的回执只给 items_closed、items_closed_total 与 local_deferred：其余日志里没有（omitted）。 */

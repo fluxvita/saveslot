@@ -9,6 +9,7 @@
 // the kernel a store object of its own (a proxy of the reusable store), as an open does: what the
 // kernel keeps in memory about the clean-up is kept by store object. Fictional names.
 
+import { readFileSync } from "node:fs";
 import {
   createOpsContext,
   createTenant,
@@ -25,6 +26,7 @@ import {
   RETRY_MAX_MS,
   residueStatus,
   runResidueCleanUp,
+  SLOT_TOMBSTONE_RESIDUE_TABLES,
   schemaDraft,
   slotTableOf,
   type TenantStore,
@@ -279,6 +281,42 @@ describe("the tables", () => {
     );
     expect(content.length).toBeGreaterThan(0);
     for (const n of content) expect([n, RESIDUE_KERNEL_TABLES[n]]).toEqual([n, "purge"]);
+  });
+
+  it("every kernel table is handed over after a whole slot's tombstone, or left out for a reason; every table its apply deletes from is handed over", () => {
+    // 02-architecture «Physical erasure on time», «The tables handed to `purgeResidue`»; 09-event-format
+    // «Deleting a whole slot», the tombstone's `apply`. A table added to the format must be put on
+    // one side or the other: one keyed by a slot, a table or a read is a whole slot's to clear.
+    const LEFT_OUT: Readonly<Record<string, string>> = {
+      log_events: "event headers are not changed",
+      principals: "a connection's range keeps the slot ID, filtered out on reads",
+      deleted_slot_ids: "the tombstone adds a row of IDs and numbers only",
+      meta: "local, not written by a tombstone",
+      task_cursors: "local, not written by a tombstone",
+      activity_last_seen: "local, principals and instants only",
+      residue_progress: "local, not written by a tombstone",
+    };
+    const handed = new Set(SLOT_TOMBSTONE_RESIDUE_TABLES);
+    for (const n of Object.keys(LEFT_OUT)) expect([n, handed.has(n)]).toEqual([n, false]);
+    expect([...handed, ...Object.keys(LEFT_OUT)].sort()).toEqual(
+      KERNEL_TABLES.map((t) => t.name).sort(),
+    );
+    // What the tombstone's apply deletes from (apply.ts `purgeSlot` and `purgeReads`), and the log's
+    // blocks it empties.
+    const apply = readFileSync(new URL("../../kernel/src/apply/apply.ts", import.meta.url), "utf8");
+    const body = (name: string) => {
+      const from = apply.indexOf(`async function ${name}(`);
+      expect(from, name).toBeGreaterThan(0);
+      return apply.slice(from, apply.indexOf("\n}\n", from));
+    };
+    const deleted = new Set(
+      [body("purgeSlot"), body("purgeReads")].flatMap((b) =>
+        [...b.matchAll(/DELETE FROM (\w+)/g)].map((m) => m[1] as string),
+      ),
+    );
+    expect(deleted.size).toBeGreaterThan(20);
+    for (const n of [...deleted, "log_content", "deletions", "table_activity"])
+      expect([n, handed.has(n)]).toEqual([n, true]);
   });
 
   it(

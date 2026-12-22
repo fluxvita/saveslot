@@ -311,8 +311,9 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
     "ops/policy.ts": { why: META, readers: { policyBlock: 1 } },
     // A tombstone's `target` block: which deletion it carried out.
     "ops/deletion-states.ts": { why: META, readers: { tombstoneOf: 1 } },
-    // A tombstone's `positions` block: where the blocks it cleared were, not what they held.
-    "ops/purge-residue.ts": { why: META, readers: { planOf: 1 } },
+    // A tombstone's `positions` block: where the blocks it cleared were, not what they held; and
+    // its `target`, whether it is a whole slot's (`upto`).
+    "ops/purge-residue.ts": { why: META, readers: { planOf: 2 } },
     // A draft's `target` and its compile result's `changes`: IDs and change codes.
     "ops/draft-name-changes.ts": { why: META, readers: { draftNameChanges: 1 } },
     "ops/migration-build.ts": {

@@ -18,6 +18,11 @@
 //   names (this deletion executed, each one it lists in the state listed, closed by it);
 // - the catalog lists no S; a slot created next gets the same table numbers in both, above S's;
 // - the log replayed from an empty store gives the live state (log.reconcile).
+// S's tombstone is written by hand, or by the kernel's due execution (`executeSlotDeletion`), whose
+// tombstone must be the one written by hand, byte for byte in its blocks, and which carries out the
+// pending deletion by source with S; sometimes its drop first does not get its lock (55P03), and
+// that run must change nothing, live or in the materialized state, before the next one carries it
+// out.
 // Not generated here: reads (read records), rules and derived tables in S.
 // Fictional IDs and data.
 
@@ -36,6 +41,7 @@ import {
   createTenant,
   eventsOf,
   executeDeletion,
+  executeSlotDeletion,
   isMetaBlock,
   KERNEL_TABLES,
   type NewEvent,
@@ -46,6 +52,7 @@ import {
   reconcileLog,
   resolve,
   schemaDraft,
+  type TenantStore,
   write,
   writeExport,
 } from "@fluxvita/saveslot-kernel";
@@ -182,7 +189,41 @@ const scenario = fc.record({
   }),
   /** Whether a slot of S's name is created and written after the tombstone. */
   sameName: fc.boolean(),
+  /** S's tombstone written by hand, or by the kernel's due execution. */
+  by: fc.constantFrom("hand" as const, "kernel" as const),
+  /** With the kernel's: its drop first not getting its lock, the run deferred. */
+  held: fc.boolean(),
 });
+
+/**
+ * The store with its bounded statements (`Tx.execBounded`, the drop of a slot's tables) failing as
+ * PostgreSQL's do when another process holds a lock past the wait: SQLSTATE 55P03.
+ */
+const heldDrop = (store: TenantStore): TenantStore =>
+  new Proxy(store, {
+    get(target, k) {
+      if (k === "write")
+        return <R>(fn: (tx: never) => Promise<R>) =>
+          target.write((tx) =>
+            fn(
+              new Proxy(tx, {
+                get(t, m) {
+                  if (m === "execBounded")
+                    return async () => {
+                      throw Object.assign(new Error("canceling statement due to lock timeout"), {
+                        sqlState: "55P03",
+                      });
+                    };
+                  const v = Reflect.get(t, m);
+                  return typeof v === "function" ? v.bind(t) : v;
+                },
+              }) as never,
+            ),
+          );
+      const v = Reflect.get(target, k);
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  }) as TenantStore;
 
 const rowsOf = async <R>(st: ReusableStore, sql: string, params: unknown[] = []) =>
   st.store.read(async (tx) => (await tx.query<R>(sql, params as never)).rows);
@@ -601,24 +642,72 @@ async function run(sc: Scenario) {
       });
     }
   expect(removed > 0).toBe(sourceTombstone !== undefined);
-  await append(
-    [
-      {
-        type: "deletion.executed",
-        v: 2,
-        slot: S as never,
-        trigger: "deletion_expiry",
-        blocks: {
-          target: { deletion: DEL, reason: "expiry", upto: confirmed },
-          positions: [],
-          confirmed: { seq: confirmed, due_at: DUE },
-          max_ids: { table: maxTable, rule: null },
-          ...Object.fromEntries(listed.map((d, k) => [`deletions/${k}`, d])),
+  const blocks = {
+    target: { deletion: DEL, reason: "expiry", upto: confirmed },
+    positions: [],
+    confirmed: { seq: confirmed, due_at: DUE },
+    max_ids: { table: maxTable, rule: null },
+    ...Object.fromEntries(listed.map((d, k) => [`deletions/${k}`, d])),
+  };
+  if (sc.by === "hand") {
+    await append(
+      [
+        {
+          type: "deletion.executed",
+          v: 2,
+          slot: S as never,
+          trigger: "deletion_expiry",
+          blocks: blocks as never,
         },
-      },
-    ],
-    "system",
-  );
+      ],
+      "system",
+    );
+  } else {
+    const run = { tenant: TENANT as never, id: DEL, now: now(), ifDueBy: DUE };
+    const tail = async () => (await live.store.read((tx) => readTail(tx)))?.seq ?? 0;
+    if (sc.held) {
+      // Rolled back whole: the log and every table as they were, the deletion still pending.
+      const before = { tail: await tail(), state: await state(live) };
+      expect(await executeSlotDeletion(heldDrop(live.store), anchor, run)).toEqual({
+        execution: "deferred",
+        why: "drop_waited",
+      });
+      expect({ tail: await tail(), state: await state(live) }).toEqual(before);
+      heldFirst++;
+    }
+    const seq = (await tail()) + 1;
+    // The privacy deletions it lists still pending: carried out with S, in the order listed.
+    const pending = new Set(
+      (
+        await rowsOf<{ id: string }>(
+          live,
+          "SELECT id FROM deletions WHERE kind = 'privacy' AND state = 'pending'",
+        )
+      ).map((x) => x.id),
+    );
+    expect(await executeSlotDeletion(live.store, anchor, run)).toEqual({
+      execution: "executed",
+      seq,
+      alsoExecuted: listed.filter((d) => pending.has(d.deletion)).map((d) => d.deletion),
+    });
+    const [ev] = await live.store.read((tx) => readEvents(tx, seq as never, seq as never));
+    expect({
+      type: ev?.header["type"],
+      v: ev?.header["v"],
+      actor: ev?.header["actor"],
+      trigger: ev?.header["trigger"],
+      slot: ev?.header["slot"],
+      blocks: Object.fromEntries([...(ev?.blocks ?? [])].map(([p, b]) => [p, (b as Any).value])),
+    }).toEqual({
+      type: "deletion.executed",
+      v: 2,
+      actor: "system",
+      trigger: "deletion_expiry",
+      slot: S,
+      blocks,
+    });
+    byKernel++;
+  }
   for (let i = 0; i < sc.after; i++) await apply("K", "update", 700 + i);
   if (sc.sameName) {
     // A slot of S's name: another slot, written as any; the oracle has its events too.
@@ -719,6 +808,8 @@ let byOperations = 0;
 let withConflict = 0;
 let said_ = 0;
 let bySource = 0;
+let byKernel = 0;
+let heldFirst = 0;
 /**
  * What a whole slot's deletion confirmed and cancelled by the operations changes for good: the
  * request keys of its two operations, and the latest operation of each of the slot's tables, which
@@ -762,9 +853,15 @@ describe("a whole slot's deletion against the log without the slot (oracle)", ()
         onConflict: undefined,
         bySource: "pending",
         sameName: true,
+        by: "hand",
+        held: false,
       };
       const ways = [
-        ...(["pending", "executed", "frozen"] as const).map((bySource) => [{ ...every, bySource }]),
+        ...(["pending", "executed", "frozen"] as const).flatMap((bySource) => [
+          [{ ...every, bySource }],
+          // Carried out by the kernel's due execution; once its drop first held.
+          [{ ...every, bySource, by: "kernel" as const, held: bySource === "pending" }],
+        ]),
         // The earlier deletion by the operations; with a privacy deletion on a conflicted row of S,
         // confirmed before it and cancelled, or after it and left to S's tombstone.
         [{ ...every, operations: true }],
@@ -779,6 +876,7 @@ describe("a whole slot's deletion against the log without the slot (oracle)", ()
           {
             ...every,
             operations: true,
+            by: "kernel" as const,
             onConflict: { source: 1, when: "after" as const, cancel: false },
           },
         ],
@@ -795,11 +893,13 @@ describe("a whole slot's deletion against the log without the slot (oracle)", ()
         share: withData / samples >= 0.5 ? "at least 0.5" : withData / samples,
       }).toEqual({ share: "at least 0.5" });
       console.log(
-        `samples ${samples}: ${cancelled} cancelled first (${byOperations} by the operations, ${withConflict} with a conflict), ${bySource} by source`,
+        `samples ${samples}: ${cancelled} cancelled first (${byOperations} by the operations, ${withConflict} with a conflict), ${bySource} by source, ${byKernel} by the kernel (${heldFirst} held first)`,
       );
       // The fixed examples made each at least once.
       if (!process.env["PROP_PATH"])
-        expect(Math.min(cancelled, byOperations, withConflict, bySource)).toBeGreaterThan(0);
+        expect(
+          Math.min(cancelled, byOperations, withConflict, bySource, byKernel, heldFirst),
+        ).toBeGreaterThan(0);
     },
     T,
   );

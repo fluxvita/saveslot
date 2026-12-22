@@ -19,7 +19,9 @@
 // 03-deletion «Plaintext residue list» lists them under materialized state. The kernel's are classified one by
 // one below (`RESIDUE_KERNEL_TABLES`); each slot a tombstone touches adds every physical table of
 // its tables, every version of them (retired ones too), their version tables and derived tables.
-// A superset of what one tombstone rewrote: rewriting a table it left alone only costs time.
+// A superset of what one tombstone rewrote: rewriting a table it left alone only costs time. A whole
+// slot's tombstone has no positions and drops the slot's tables: it adds the fixed set
+// `SLOT_TOMBSTONE_RESIDUE_TABLES` instead (02-architecture «Physical erasure on time»).
 
 import type { Instant } from "@fluxvita/saveslot-contract-core";
 import {
@@ -53,9 +55,8 @@ export const RESIDUE_KERNEL_TABLES: Readonly<Record<string, "purge" | { readonly
     // `derived_reads`, `pending_items`, `pending_entries`, `premise_edges`, `erased_stretches` and
     // `deletion_versions` (and of the local read records and `field_name_usage` below); it upserts `deletions` and inserts
     // `deleted_slot_ids`. A slot's name and the `task` its operations report are deleted content of
-    // such a deletion (event format §9.7), and their old row versions stay where the clean-up does
-    // not reach in this version: whether it covers a whole slot's deletion is settled with the step
-    // that writes these events.
+    // such a deletion (event format §9.7): its tombstone hands these tables to the clean-up too
+    // (`SLOT_TOMBSTONE_RESIDUE_TABLES`), a privacy deletion's does not.
     slots: {
       kept: "the schema document is not in a deletion's cascade by source",
     },
@@ -101,6 +102,47 @@ export const RESIDUE_PURGED_KERNEL_TABLES: readonly string[] = Object.entries(RE
   .filter(([, c]) => c === "purge")
   .map(([n]) => n)
   .sort();
+
+/**
+ * The kernel tables a whole slot's tombstone deletes or changes the slot's rows of, `log_content`
+ * among them (09-event-format «Deleting a whole slot», `apply`'s list; 02-architecture «Physical
+ * erasure on time»): handed to the clean-up for every such tombstone, as it has no positions to
+ * work tables out from. Not `log_events` (headers are not changed), `deleted_slot_ids` (a row of IDs
+ * and numbers is added) or `principals` (a connection's range keeps the slot ID). The dropped
+ * physical tables are not there to hand over.
+ */
+export const SLOT_TOMBSTONE_RESIDUE_TABLES: readonly string[] = [
+  "base_sources",
+  "block_deps",
+  "catalog",
+  "counts",
+  "deletion_versions",
+  "deletions",
+  "derived_reads",
+  "entity_keys",
+  "erased_stretches",
+  "external_keys",
+  "field_name_usage",
+  "flags",
+  "last_read",
+  "log_content",
+  "migrations",
+  "partitions",
+  "pending_blocks",
+  "pending_entries",
+  "pending_items",
+  "possibly_affected",
+  "premise_decls",
+  "premise_edges",
+  "read_log",
+  "read_log_rows",
+  "request_keys",
+  "row_origins",
+  "schema_versions",
+  "slots",
+  "sources",
+  "table_activity",
+];
 
 /** A physical table of a slot's table: `t_<id>_v<n>`, its `__ver`, or `d_<id>_v<n>`; the ID. */
 const PHYSICAL = /^[td]_(.+)_v[0-9]+(?:__ver)?$/;
@@ -286,9 +328,15 @@ export async function planOf(tx: ReadTx): Promise<Plan | undefined> {
   ).rows[0];
   const after = progress === undefined ? 0 : Number(progress.seq);
   const tombstones = (
-    await tx.query<{ seq: string | number; slot: string | null; positions: string | null }>(
-      `SELECT e.seq, e.slot, c.body AS positions
+    await tx.query<{
+      seq: string | number;
+      slot: string | null;
+      positions: string | null;
+      target: string | null;
+    }>(
+      `SELECT e.seq, e.slot, c.body AS positions, t.body AS target
        FROM log_events e LEFT JOIN log_content c ON c.seq = e.seq AND c.path = 'positions'
+       LEFT JOIN log_content t ON t.seq = e.seq AND t.path = 'target'
        WHERE e.type = 'deletion.executed' AND e.seq > $1
        ORDER BY e.seq`,
       [after],
@@ -298,10 +346,13 @@ export async function planOf(tx: ReadTx): Promise<Plan | undefined> {
   const seqs = new Set<number>();
   const slots = new Set<string>();
   let everySlot = false;
+  let wholeSlot = false;
   for (const t of tombstones) {
     if (t.positions === null) {
       throw new OpsError("internal", `tombstone ${t.seq} has no positions block`);
     }
+    // A whole slot's: its `target` carries `upto` (09 §5.9 «Deleting a whole slot»).
+    if (t.target !== null && "upto" in (JSON.parse(t.target) as object)) wholeSlot = true;
     if (t.slot === null) everySlot = true;
     else slots.add(t.slot);
     for (const p of JSON.parse(t.positions) as { seq: number }[]) seqs.add(p.seq);
@@ -347,7 +398,11 @@ export async function planOf(tx: ReadTx): Promise<Plan | undefined> {
     return id !== undefined && (tableIds.has(id) || !named.has(id));
   });
   const kernel = new Set(present);
-  const tables = [...RESIDUE_PURGED_KERNEL_TABLES.filter((n) => kernel.has(n)), ...physical].sort();
+  const purged = new Set([
+    ...RESIDUE_PURGED_KERNEL_TABLES,
+    ...(wholeSlot ? SLOT_TOMBSTONE_RESIDUE_TABLES : []),
+  ]);
+  const tables = [...[...purged].filter((n) => kernel.has(n)), ...physical].sort();
   const first = tombstones[0] as { seq: string | number };
   const last = tombstones[tombstones.length - 1] as { seq: string | number };
   return { fromSeq: Number(first.seq), upTo: Number(last.seq), tables };

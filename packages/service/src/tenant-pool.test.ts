@@ -1819,6 +1819,30 @@ describe("TenantPool.runDue: the deletions that fell due", () => {
   );
 
   it(
+    "a lent tenant tells the residue clean-up of the tombstones a use put (an immediate whole slot's deletion), with its tenant; none without a clean-up",
+    async () => {
+      const told: string[] = [];
+      const residue = {
+        afterDue: async (t: string, d: { executed: readonly { id: string; seq: number }[] }) => {
+          told.push(`afterDue ${t} ${d.executed.map((x) => `${x.id}@${x.seq}`).join(",")}`);
+          return undefined;
+        },
+        opened: async () => undefined,
+      };
+      const p = pool(60_000, { residue });
+      const a = await tenantWithDeletion(p);
+      await p.use(a.id, async (t) => t.afterTombstones?.({ executed: [{ id: "pi_X", seq: 9 }] }));
+      expect(told).toEqual([`afterDue ${a.id} pi_X@9`]);
+      await p.closeAll();
+      const bare = pool(60_000);
+      const b = await tenantWithDeletion(bare);
+      expect(await bare.use(b.id, async (t) => t.afterTombstones)).toBeUndefined();
+      await bare.closeAll();
+    },
+    T,
+  );
+
+  it(
     "a deletion not carried out is told with its tenant, ID and reason, stays pending, and the next run carries it out",
     async () => {
       const told: string[] = [];

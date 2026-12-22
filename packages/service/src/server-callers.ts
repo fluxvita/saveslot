@@ -153,6 +153,7 @@ function servedTenant(
     store: t.store,
     anchor: o.control.anchors,
     retryOnLost,
+    ...(t.afterTombstones !== undefined ? { afterTombstones: t.afterTombstones } : {}),
     ...(o.linked !== undefined ? { linked: o.linked } : {}),
     artifacts: {
       mode: "server",

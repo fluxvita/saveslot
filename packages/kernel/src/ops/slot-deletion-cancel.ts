@@ -40,7 +40,7 @@ import { requestKeyOf } from "../write/request-key.ts";
 import type { OpsContext } from "./context.ts";
 import { deletionStatesOf, type PlaceState } from "./deletion-states.ts";
 import { residueStatus } from "./purge-residue.ts";
-import { isUser } from "./slot-deletion.ts";
+import { isUser, itemTypes } from "./slot-deletion.ts";
 
 /** The states of a whole slot's deletion (04-contract-types §8.9, §8.10). */
 export type SlotDeletionStateName = "pending" | "cancelled" | "executed";
@@ -212,40 +212,6 @@ async function eventNaming(
 }
 
 /**
- * The type of each item, by its `item.created`'s `target` (metadata: there after the slot's
- * tombstone too), in the order given.
- */
-async function itemTypes(
-  tx: ReadTx,
-  slot: string,
-  items: readonly string[],
-): Promise<{ item: string; type: string }[]> {
-  if (items.length === 0) return [];
-  const created = await tx.query<{ seq: unknown }>(
-    "SELECT seq FROM log_events WHERE type = 'item.created' AND slot = $1",
-    [slot],
-  );
-  const meta = await readMetaBlocks(
-    tx,
-    created.rows.map((x) => Number(x.seq) as Seq),
-  );
-  const typeOf = new Map(
-    [...meta.values()].map((m) => {
-      const t = m.get("target") as { item: string; type: string };
-      return [t.item, t.type];
-    }),
-  );
-  return items.map((item) => {
-    const type = typeOf.get(item);
-    if (type === undefined)
-      throw new WriteError("internal", "an item a cancellation restored was never created", {
-        reason: "inconsistent",
-      });
-    return { item, type };
-  });
-}
-
-/**
  * A cancelled deletion's receipt, from its cancellation event: the same function for the first
  * result and for every one after, so a cancellation sent again gets the first result (04-contract
  * «slots.cancel_deletion»), but the slot's `name` once the slot is gone.
@@ -259,7 +225,12 @@ async function cancelledReceipt(
     throw new WriteError("internal", "a cancelled deletion with no cancellation in the log", {
       reason: "inconsistent",
     });
-  const items = await itemTypes(tx, d.slot, (ev.meta.get("restored_items") ?? []) as string[]);
+  const items = await itemTypes(
+    tx,
+    d.slot,
+    (ev.meta.get("restored_items") ?? []) as string[],
+    "an item a cancellation restored",
+  );
   const name = await nameOf(tx, d.slot);
   return {
     deletion: d.id,
