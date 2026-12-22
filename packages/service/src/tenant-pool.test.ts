@@ -1039,79 +1039,137 @@ describe("TenantPool", () => {
 // Opening takes up a migration a crash left started (08-schema-migration «Failure and crash»), before the
 // tenant serves; a lock of its own is not taken: the build's write transaction holds the tenant's.
 describe("TenantPool and a migration left started", () => {
+  /** A tenant whose storage holds a migration confirmed and left before its build. */
+  async function leftStarted(p: TenantPool) {
+    const u = owner();
+    const e = await tenantOf(u);
+    const ctx = () =>
+      createOpsContext({
+        tenant: e.id,
+        actor: u,
+        trigger: null,
+        task: null,
+        visibility: { kind: "all" },
+        idempotency_window: 600_000,
+        idempotency_key_window: 86_400_000,
+        now: NOW,
+        confirmation: null,
+      });
+    const runs = (unit: string) => ({
+      name: "runs",
+      kind: "base",
+      description: "one row per run",
+      time: { type: "none" },
+      fields: [
+        {
+          name: "distance",
+          type: "quantity",
+          required: true,
+          description: "how far",
+          unit,
+          scale: 3,
+        },
+      ],
+    });
+    await p.use(e.id, async (t) => {
+      await schemaDraft(t.store, ctx(), {
+        document: { slot: "home", base_version: null, timezone: "UTC", tables: [runs("km")] },
+      });
+      await write(t.store, ctx(), {
+        sv: 1,
+        ops: [{ table: "runs", intent: "insert", set: { distance: { value: "2", unit: "km" } } }],
+      });
+      await schemaDraft(t.store, ctx(), {
+        document: { slot: "home", base_version: 1, timezone: "UTC", tables: [runs("m")] },
+      });
+      const slot = await t.store.read(
+        async (tx) =>
+          (await tx.query<{ slot_id: string }>("SELECT slot_id FROM schema_versions WHERE sv = 2"))
+            .rows[0]?.slot_id as string,
+      );
+      // The confirmation, then the process gone before the build.
+      await t.store.write((tx) =>
+        startMigrationForTests(tx, {
+          slot,
+          from: 1,
+          to: 2,
+          id: `m_${"4".repeat(16)}`,
+          actor: u,
+          now: NOW,
+        }),
+      );
+    });
+    return e;
+  }
+  const migrations = (t: OpenTenant) =>
+    t.store.read(
+      async (tx) => (await tx.query<{ state: string }>("SELECT state FROM migrations")).rows,
+    );
+
   it(
     "the next opening builds and switches it before the tenant is lent",
     async () => {
-      const u = owner();
-      const e = await tenantOf(u);
-      const ctx = () =>
-        createOpsContext({
-          tenant: e.id,
-          actor: u,
-          trigger: null,
-          task: null,
-          visibility: { kind: "all" },
-          idempotency_window: 600_000,
-          idempotency_key_window: 86_400_000,
-          now: NOW,
-          confirmation: null,
-        });
-      const runs = (unit: string) => ({
-        name: "runs",
-        kind: "base",
-        description: "one row per run",
-        time: { type: "none" },
-        fields: [
-          {
-            name: "distance",
-            type: "quantity",
-            required: true,
-            description: "how far",
-            unit,
-            scale: 3,
-          },
-        ],
-      });
       const p = pool();
-      await p.use(e.id, async (t) => {
-        await schemaDraft(t.store, ctx(), {
-          document: { slot: "home", base_version: null, timezone: "UTC", tables: [runs("km")] },
-        });
-        await write(t.store, ctx(), {
-          sv: 1,
-          ops: [{ table: "runs", intent: "insert", set: { distance: { value: "2", unit: "km" } } }],
-        });
-        await schemaDraft(t.store, ctx(), {
-          document: { slot: "home", base_version: 1, timezone: "UTC", tables: [runs("m")] },
-        });
-        const slot = await t.store.read(
-          async (tx) =>
-            (
-              await tx.query<{ slot_id: string }>(
-                "SELECT slot_id FROM schema_versions WHERE sv = 2",
-              )
-            ).rows[0]?.slot_id as string,
-        );
-        // The confirmation, then the process gone before the build.
-        await t.store.write((tx) =>
-          startMigrationForTests(tx, {
-            slot,
-            from: 1,
-            to: 2,
-            id: `m_${"4".repeat(16)}`,
-            actor: u,
-            now: NOW,
-          }),
-        );
-      });
+      const e = await leftStarted(p);
       await p.closeAll();
       const q = pool();
-      const state = await q.use(e.id, (t) =>
-        t.store.read(
-          async (tx) => (await tx.query<{ state: string }>("SELECT state FROM migrations")).rows,
-        ),
-      );
-      expect(state).toEqual([{ state: "switched" }]);
+      expect(await q.use(e.id, migrations)).toEqual([{ state: "switched" }]);
+      await q.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "a frozen tenant's opening (a revocation's use) neither builds it nor deletes the expired idempotency records; withdrawn, the next use opens it again and does both",
+    async () => {
+      const EXPIRED = "2026-11-20T09:30:00.000Z";
+      const requests = (t: OpenTenant) =>
+        t.store.read((tx) =>
+          withAppStorage(tx, DEFAULT_APP_ROLE, async (a) =>
+            (
+              await a.query<{ request_key: string }>(
+                `SELECT request_key FROM ${APP_SCHEMA}.artifact_requests`,
+              )
+            ).rows.map((r) => r.request_key),
+          ),
+        );
+      // Closed before the record expires: the close deletes none (it deletes what expired by then).
+      const p = pool(60_000, { now: () => "2026-11-20T09:00:00.000Z" });
+      const e = await leftStarted(p);
+      const left = await p.use(e.id, async (t) => {
+        await t.store.write((tx) =>
+          withAppStorage(tx, DEFAULT_APP_ROLE, (a) =>
+            a.query(
+              `INSERT INTO ${APP_SCHEMA}.artifact_requests VALUES ($1, $2, 'h', $3, $4, 1, '1.0', NULL)`,
+              [`u_${"1".repeat(26)}`, "r:k0", EXPIRED, `ar_${"A".repeat(16)}`],
+            ),
+          ),
+        );
+        return migrations(t);
+      });
+      expect(left).not.toEqual([{ state: "switched" }]);
+      await p.closeAll();
+      const freeze = (on: boolean) =>
+        control.write((tx) =>
+          tx.query(
+            on
+              ? `UPDATE tenants SET state = 'deleting', deletion = 'td_${"M".repeat(26)}',
+                   deletion_started_at = $2, deletion_due_at = $2, deletion_prior = 'active'
+                 WHERE id = $1`
+              : `UPDATE tenants SET state = 'active', deletion = NULL, deletion_started_at = NULL,
+                   deletion_due_at = NULL, deletion_prior = NULL WHERE id = $1`,
+            on ? [e.id, NOW] : [e.id],
+          ),
+        );
+      await freeze(true);
+      const reopened: string[] = [];
+      const q = pool(60_000, { onReopen: (t, why) => reopened.push(`${t} ${why}`) });
+      expect(await q.use(e.id, migrations)).toEqual(left);
+      expect(await q.use(e.id, requests)).toEqual(["r:k0"]);
+      await freeze(false);
+      expect(await q.use(e.id, migrations)).toEqual([{ state: "switched" }]);
+      expect(await q.use(e.id, requests)).toEqual([]);
+      expect(reopened).toEqual([`${e.id} withdrawn`]);
       await q.closeAll();
     },
     T,
@@ -1776,6 +1834,37 @@ describe("TenantPool.runDue: the deletions that fell due", () => {
       expect(await tombstones(p, a.id)).toBe(1);
       expect((await cp.anchors.read(a.id)).deletions.map((d) => d.state)).toEqual(["executed"]);
       expect(told).toEqual([]);
+      await p.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "a request's use that saw the tenant frozen (deleting) and finds it purging as it opens: refused, its storage not opened",
+    async () => {
+      const u = owner();
+      const e = await tenantOf(u);
+      const opens = () => opened.get(e.ref.kind === "postgres" ? e.ref.database : "") ?? 0;
+      const before = opens();
+      const set = (state: "deleting" | "purging") =>
+        control.write((tx) =>
+          tx.query(
+            `UPDATE tenants SET state = $3, deletion = 'td_${"Q".repeat(26)}',
+               deletion_started_at = $2, deletion_due_at = $2, deletion_prior = 'active' WHERE id = $1`,
+            [e.id, NOW, state],
+          ),
+        );
+      await set("deleting");
+      // The entry as the request's authentication read it, before the deletion passed its point
+      // of no return.
+      const seen = await cp.tenant(e.id);
+      expect(seen?.deletion?.state).toBe("deleting");
+      await set("purging");
+      const p = pool(60_000);
+      await expect(
+        p.use(e.id, async () => "x", { entry: seen as TenantEntry }),
+      ).rejects.toMatchObject({ code: "tenant_deleting" });
+      expect(opens()).toBe(before);
       await p.closeAll();
     },
     T,

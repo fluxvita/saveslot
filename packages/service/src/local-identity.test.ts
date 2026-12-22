@@ -21,6 +21,7 @@ import {
   type IdentityResponse,
   PAGE_HEADERS,
   UserSessionError,
+  writeUserSession,
 } from "./identity.ts";
 import {
   disableLocalUser,
@@ -1705,6 +1706,10 @@ describe("a user session issued by the local accounts", () => {
       expect(await p.currentUser(req)).toBeUndefined();
       expect(await sessionCode(issue(a.user, login))).toBe("account_inactive");
       expect(await sessionCode(refresh(a.user, granted))).toBe("account_inactive");
+      // The session's write refuses it of itself as well, whoever calls it.
+      expect(
+        await sessionCode(db.write((tx) => writeUserSession(tx, a.user, { expiresAt: LATER }))),
+      ).toBe("account_inactive");
       expect(await sessionsOf(a.user)).toBe(0);
       await disableLocalUser(accounts, { name: a.name });
       await expect(enableLocalUser(accounts, { name: a.name })).rejects.toMatchObject({
@@ -1823,6 +1828,25 @@ describe.runIf(TEST_BACKEND === "postgres")("a session issued while the account 
         setLocalPassword(on, { name: a.name, password: "another long one", now: NOW }),
       );
       expect(got).toEqual({ first: "waiting", sessions: 0 });
+    },
+    T,
+  );
+
+  it(
+    "makes a whole tenant's deletion starting wait: the directory row is held, so the session issued comes before the freeze",
+    async () => {
+      const a = await owner();
+      const got = await whileIssuing(a.user, { login: await webLogin(a.user) }, (_on, second) =>
+        second.write(async (tx) => {
+          await tx.query(
+            `UPDATE tenants SET state = 'deleting', deletion = 'td_${"W".repeat(26)}',
+               deletion_started_at = $2, deletion_due_at = $2, deletion_prior = 'active'
+             WHERE id = $1`,
+            [a.tenant, NOW],
+          );
+        }),
+      );
+      expect(got).toEqual({ first: "waiting", sessions: 1 });
     },
     T,
   );

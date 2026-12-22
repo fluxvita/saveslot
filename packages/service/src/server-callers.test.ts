@@ -13,6 +13,7 @@ import type { CheckCredential } from "./server-auth.ts";
 import {
   type AccountStates,
   type AuthenticateServer,
+  poolContractError,
   serverCallers,
   serverUserCaller,
 } from "./server-callers.ts";
@@ -231,6 +232,13 @@ describe("the server mode's callers", () => {
       expect(await outcome(callers.resolve("Bearer t"))).toBe(refused);
     },
   );
+
+  it("a tenant a whole tenant's deletion refuses at the pool (tenant_deleting): unavailable, busy, retry_after 1", () => {
+    expect(poolContractError(new TenantPoolError("tenant_deleting", "x"))).toMatchObject({
+      code: "unavailable",
+      detail: { reason: "busy", retry_after: 1 },
+    });
+  });
 
   it("a tenant that stops serving between authentication and use is unavailable at the use", async () => {
     const p = {
