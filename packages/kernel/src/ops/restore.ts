@@ -91,7 +91,8 @@ export class RestoreError extends Error {
    * its own registry's order, whether it stopped at its bound before trying every order it allows,
    * and the bound (`ORDERS_TRIED`, for one group of steps). The refusal given (`deletions`, `kind`)
    * is that group's first, ordered alone; or the registry's order's, with the search off; or that
-   * of the order merged from the groups' (`searchOrder`).
+   * of the order merged from the groups' (`searchOrder`). For the merged order refused, `tried` is
+   * the sum of every group's tries, which may exceed `limit` while `bound` is false.
    */
   readonly search:
     | { readonly tried: number; readonly bound: boolean; readonly limit: number }

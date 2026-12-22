@@ -459,6 +459,30 @@ describe("groups of steps touching no row in common, each ordered apart with a b
     expect(both.order?.map((i) => label[i])).toEqual(["A3", "A2", "A1", "B3", "B2", "B1"]);
   });
 
+  it("each group ordered alone, the merged order refused: the restore refused with that refusal, the groups' tries summed", async () => {
+    // A1 refused while A2 is pending (group 0); B alone passes (group 1); any order holding a step
+    // of each group refused at the second group's first step: the groups are not independent,
+    // and only the whole try shows it.
+    const xs: Steps = [
+      ["A1", "cancel", [1]],
+      ["B1", "cancel", [3]],
+      ["A2", "cancel", [2]],
+    ];
+    const s = stepsOf(xs);
+    const tried: string[] = [];
+    const r = await searchOrder(s.steps, s.entries, [0, 1, 0], async (o) => {
+      tried.push(s.name(o));
+      if (o.includes(0) && o.includes(2) && o.indexOf(0) < o.indexOf(2))
+        return { at: o.indexOf(0) };
+      const a = o.findIndex((i) => i !== 1);
+      const b = o.indexOf(1);
+      if (a !== -1 && b !== -1) return { at: Math.max(a, b) };
+      return undefined;
+    });
+    expect(tried).toEqual(["A1 B1 A2", "A1 A2", "A2 A1", "B1", "B1 A2 A1"]);
+    expect(r).toEqual({ refused: { at: 1 }, tried: 1, bound: false });
+  });
+
   it("taken up again after each first k steps of the order found, the rest of it", async () => {
     for (const [n, interleaved] of [
       [4, false],

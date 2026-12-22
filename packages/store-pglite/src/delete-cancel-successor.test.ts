@@ -756,14 +756,54 @@ describe("a restore puts back what a backup lacks in an order live could have ha
     T * 4,
   );
 
+  it(
+    'two entities, their steps interleaved in the registry (B1 A1 A2 B2): B1 "five #b", A1 "five #a", A2 "three #a", B2 "nine wide #b"; backup; A2, A1, B1, B2 cancelled: merged by registry position, stopped after each step and taken up again, the same events',
+    async () => {
+      // Group A (the #1261 pair) is reordered (A2, A1); group B keeps its order. Merged by
+      // registry position the withdrawals go B1, A2, A1, B2; one group after another would give
+      // B1, B2, A2, A1.
+      await h.history(false, false, " #b");
+      await h.history(false, false, " #a");
+      const id = {
+        B1: (await deleteSaid("five #b" as Said, "B1")).id,
+        A1: (await deleteSaid("five #a" as Said, "A1")).id,
+        A2: (await deleteSaid("three #a" as Said, "A2")).id,
+        B2: (await deleteSaid("nine wide #b" as Said, "B2")).id,
+      };
+      const backup = await h.backup();
+      for (const k of ["A2", "A1", "B1", "B2"] as const)
+        expect({ k, refused: await refusal(id[k]) }).toEqual({ k, refused: undefined });
+      const now = await h.state(h.s.store);
+      const kept = h.anchorBytes();
+      const both = await h.restoreBoth(backup);
+      expect(restoreError(both.registry.error)).toMatchObject({ kind: "items_restored" });
+      expect(restoreError(both.now.error)).toBeUndefined();
+      const put = h.put?.store as never;
+      expect(await h.state(put)).toEqual(now);
+      const withdrawn = await h.rowsOf(
+        put,
+        `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
+         WHERE e.type = 'deletion.cancelled' AND e.seq > $1 ORDER BY e.seq`,
+        [backup],
+      );
+      expect(withdrawn.map((x) => h.deletions.get(JSON.parse(x.body).deletion))).toEqual([
+        "B1",
+        "A2",
+        "A1",
+        "B2",
+      ]);
+      expect(await stoppedAtEachStep(backup, kept, both.now.appended, now)).toBe(4);
+    },
+    T * 2,
+  );
+
   it.each(["D2", "D3"] as const)(
     'two candidates; D1 deletes "five"; backup; D2 "nine wide", D3 "nine narrow"; D1 cancelled: restored in the registry\'s order, D1\'s withdrawal before the later confirmations; then %s cancelled on each (#1365)',
     async (later) => {
       // The registry's order puts D1's withdrawal back before D2's and D3's confirmations, where
-      // live made them first; it is accepted, so the search is not reached. The deletions' states,
-      // the version table and the items open read as live (the items closed may differ: on the
-      // release line, the superseded successor D2 opened for "nine narrow" is not there); a later
-      // cancellation shows what they do not: what it is allowed may differ (#1365).
+      // live made them first; it is accepted, so the search is not reached. The state compared
+      // reads as live; a later cancellation shows what it does not: what that cancellation is
+      // allowed may differ (#1365). The rows and the deletions' states stay the same.
       await history(true);
       const d1 = await deleteSaid("five", "D1");
       const backup = await h.backup();
@@ -776,15 +816,7 @@ describe("a restore puts back what a backup lacks in an order live could have ha
       const both = await h.restoreBoth(backup);
       expect(both.registry.error).toBeUndefined();
       const put = h.put?.store as never;
-      const narrow = (x: unknown) => {
-        const y = x as { deletions: unknown; cells: unknown; items: string[] };
-        return {
-          deletions: y.deletions,
-          cells: y.cells,
-          open: y.items.filter((i) => i.endsWith(": open")),
-        };
-      };
-      expect(narrow(await h.state(put))).toEqual(narrow(now));
+      expect(await h.state(put)).toEqual(now);
       const live = await h.refusal(ids[later]);
       const restored = await h.refusal(ids[later], put);
       expect({ live, restored }).toEqual(FOLLOW_UP[later]);
