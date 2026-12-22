@@ -734,6 +734,40 @@ describe('immediately (03-deletion «Deleting a whole slot», "Immediately")', (
   );
 
   it(
+    "its replay when an earlier event's instant is later than the confirmation's now (a clock behind): still immediate, executed, no cancel_with",
+    async () => {
+      const diary = await slotId("diary");
+      const later = "2026-12-01T11:00:02.000Z";
+      const behind = "2026-12-01T11:00:00.000Z";
+      await write(s.store, createOpsContext({ ...ctxFields(), now: later }), {
+        sv: 1,
+        ops: [{ intent: "insert", table: "ledger.spend", set: { amount: "3" } }],
+      });
+      const c = createOpsContext({ ...ctxFields(), now: behind });
+      const { binding } = await previewSlotDeletion(s.store, c, { slot_id: diary });
+      const send = () =>
+        confirmSlotDeletion(s.store, anchor, createOpsContext({ ...ctxFields(), now: behind }), {
+          binding,
+          handle: "dc_whole",
+          immediate: true,
+        }) as Promise<Any>;
+      const first = await send();
+      expect(first.execution).toBe("executed");
+      expect(first.deletion).toEqual({ id: first.deletion.id, expires_at: behind });
+      // The log's instant is not the confirmation's now: the previous event's is later.
+      expect((await eventAt(first.seq)).header.at).toBe(later);
+      const again = await send();
+      expect(again).toMatchObject({
+        replayed: true,
+        execution: "executed",
+        slot: { slot_id: diary },
+      });
+      expect(again.deletion).toEqual({ id: first.deletion.id, expires_at: behind });
+    },
+    T,
+  );
+
+  it(
     "an immediate deletion's replay after it was carried out at once: execution executed, the items it closed with their types",
     async () => {
       const diary = await slotId("diary");

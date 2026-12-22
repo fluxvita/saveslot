@@ -898,12 +898,15 @@ async function replayedReceipt(
     });
   }
   // Immediate: due at the instant of its confirmation (03-deletion «Deleting a whole slot»,
-  // "Immediately"), which the log records; a grace period never ends at it. This rests on the
-  // confirmation event's `at` being the instant the user confirmed it: a restore that makes a whole
-  // slot's confirmation up again from the register (not in this version: the restore refuses it,
-  // ./restore-deletions.ts) must write it with that instant and the same `due_at`, or change this.
-  const at = await tx.query<{ at: string }>("SELECT at FROM log_events WHERE seq = $1", [was.seq]);
-  const immediate = at.rows[0]?.at === was.dueAt;
+  // "Immediately"), which the confirmation records itself: its `ctx.now` and its `target.due_at`
+  // (09 §5.1, §5.9), equal for an immediate deletion, a grace period apart for any other. Not the
+  // event header's `at`: that is the later of the confirmation's now and the event before's `at`
+  // (09 §2.1), so a clock behind the last event's makes them differ. A confirmation the restore
+  // makes up again from the register (not in this version: the restore refuses a whole slot's,
+  // ./restore-deletions.ts) must keep the two equal for an immediate deletion, or change this.
+  const ctxNow = (head?.get("ctx") as { now?: unknown } | undefined)?.now;
+  const dueAt = (head?.get("target") as { due_at?: unknown } | undefined)?.due_at;
+  const immediate = typeof ctxNow === "string" && ctxNow === dueAt;
   // Rebuilt from the log only (04-contract §14 «What a replay returns»): the confirmation records
   // the deletion, its expiry and the items it closed; what the preview worked out on the state at
   // the confirmation is not recorded, and is left out rather than worked out again now. The
