@@ -1,5 +1,14 @@
 # @fluxvita/saveslot
 
+## 0.5.3
+
+### Patch Changes
+
+- bb4a1d7: A privacy deletion can now be cancelled during its grace period after it made a write leave the awaiting-confirmation item an earlier deletion had opened, by putting the write in effect or by deleting it. Before, the cancellation was refused (`not_in_this_version`, `cancellation_opens_item`), and the deletion was carried out at its expiry. The write goes back into that item, which is restored. A write left awaiting with no item, where a deletion opened one item for several writes, stays as it was when the cancellation would otherwise have had to open one for it. A cancellation that would need a new item for a write is still refused. Where a deletion opened one item for several writes (as 0.5.x does), a cancellation may leave such a write awaiting with no item only while no later deletion of the row has been confirmed, even one cancelled since; and once a deletion has been cancelled that way, an earlier deletion of the same row can no longer be cancelled.
+- bb4a1d7: Restoring a backup no longer refuses a history only because the confirmations, cancellations and tombstones the backup lacks are put back in the deletion registry's order. When that order is refused, the restore tries other orders that live could have had, and follows the first one accepted. The steps are ordered in groups: deletions that touch no row in common, and share no source data, are each ordered alone, on their own steps, with at most 8 orders tried for each group, and the orders found are tried together once before they are made. A restore the registry's order accepts appends the same events as before. When no order tried is accepted, the restore is refused as a whole, as before; when the search stopped at its bound, `saveslot server restore` says so and prints how many orders were tried and the bound. Where a backup lacks a later confirmation and an earlier deletion was cancelled after the backup, the restored tenant's rows and open items read as live, but a write's status and the items already closed may still differ, as before this release, and the restored tenant may then accept a later cancellation that live would have refused; no data is deleted or kept wrongly by it. A restore takes about the steps it works out times the registry's entries, and the tenant does not serve meanwhile: on PGlite, with 300 other entries in the registry that are no steps, about 12 seconds when the registry's order is accepted and about 2 minutes when nine groups each have to be reordered; the time grows with the square of the steps a backup lacks, so restoring a large registry may take minutes. Cancelling a deletion now also gives an open item's contents again when they differ on the state after the cancellation, so they no longer depend on the order in which deletions were cancelled.
+- @fluxvita/saveslot-daemon@0.5.3
+  - @fluxvita/saveslot-cli@0.5.3
+
 ## 0.5.2
 
 ### Patch Changes
