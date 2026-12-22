@@ -1129,7 +1129,7 @@
   {
     "name": "artifact_create",
     "title": "Create a live board",
-    "description": "Tests queries and saves an Artifact.\nUse for: live boards. Not for: a one-off chart → just answer.\nEffect: Saves immediately without changing data. Restore any of the last 100 revisions.\nReturns: revision, token, link, warnings or errors by path.",
+    "description": "Tests queries and saves an Artifact.\nUse for: live boards. Not for: a one-off chart → just answer.\nEffect: Saves at once without changing slot data. Restore any of the last 100 revisions.\nReturns: revision, token, link, warnings or errors by path.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1175,7 +1175,7 @@
   {
     "name": "artifact_update",
     "title": "Change a board or report made for this user",
-    "description": "Changes an Artifact: whole Spec or JSON Patch.\nUse for: changing a board. Not for: another one → artifact_create.\nEffect: Saves immediately without changing data. Restore any of the last 100 revisions.\nReturns: revision, token, link, warnings.\nRestoring is the user's (viewer, `saveslot artifact restore`).",
+    "description": "Changes an Artifact: whole Spec or JSON Patch.\nUse for: changing a board. Not for: another one → artifact_create.\nEffect: Saves at once without changing slot data. Restore any of the last 100 revisions.\nReturns: revision, token, link, warnings.\nRestoring is the user's (viewer, `saveslot artifact restore`).",
     "inputSchema": {
       "type": "object",
       "properties": {

@@ -70,7 +70,7 @@ export const EFFECT = {
     ref("pending_resolve"),
     ".",
   ],
-  "view-save": "Saves immediately without changing data. Restore any of the last 100 revisions.",
+  "view-save": "Saves at once without changing slot data. Restore any of the last 100 revisions.",
   "view-delete":
     "Deletes the view and all its revisions at once; cannot be undone; the slot's data is untouched.",
 } as const satisfies Readonly<Record<string, Words>>;
