@@ -10,10 +10,10 @@
 // pending and due), so two callers reaching the same deletion carry it out once. Before it, the
 // registry entry is checked: the registry and the log must both say pending; an entry still
 // `intent` is a confirmation not yet past its move to pending, left alone unreported for
-// `INTENT_LIMIT_MS` after the confirmation; an entry
-// saying otherwise is a combination reconciliation on opening resolves or stops on, so it is left
-// as it is and reported, once the log, read again, still has the deletion pending (another process may
-// have carried it out in between). The other way round, a registry entry pending and due that the log does not have
+// `INTENT_LIMIT_MS` after the confirmation; an entry saying otherwise is a combination
+// reconciliation on opening resolves or stops on, so it is left as it is and reported, once the
+// log, read again, still has the deletion pending (another process may have carried it out in
+// between). The other way round, a registry entry pending and due that the log does not have
 // pending (the registry's write after a tombstone failed, left to reconciliation; an entry a restore
 // left) has the run reconcile the registry (./deletion-registry.ts), and is reported when that does
 // not settle it: else the server's scan, which reads the registry, would find the tenant at every
