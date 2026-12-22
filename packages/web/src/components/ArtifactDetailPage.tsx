@@ -20,6 +20,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type WebClient, WebError } from "../client.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
+import { useViewerTitle } from "../viewer-title.ts";
 import { DeleteConfirmModal } from "./DeleteConfirmModal.tsx";
 import { HealthDrawer } from "./HealthDrawer.tsx";
 import {
@@ -345,6 +346,10 @@ export function ArtifactDetailPage({
     return count;
   }, [rawBlocks]);
 
+  useViewerTitle(
+    locale,
+    notFound ? s.notFoundTitle : specTitle || (loading ? s.loading : s.genericErrorTitle),
+  );
   if (loading && data === null) {
     return <div className="ss-empty-compact">{s.loading}</div>;
   }

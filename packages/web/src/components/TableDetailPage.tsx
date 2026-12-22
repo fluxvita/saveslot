@@ -10,6 +10,7 @@ import { runTableDetailLoad } from "../detail-loaders.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { pickDisplayName, shortTableName } from "../labels.ts";
 import { RequestGate } from "../request-gate.ts";
+import { useViewerTitle } from "../viewer-title.ts";
 import { RefreshIcon } from "./Icons.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
 
@@ -94,6 +95,12 @@ export function TableDetailPage({
     };
   }, [loadTable, slotId, tableId]);
 
+  const rawShort = table && slot ? shortTableName(table.table, slot.slot) : "";
+  const displayName = table && slot ? pickDisplayName(table.label, rawShort, locale) : "";
+  useViewerTitle(
+    locale,
+    notFound ? s.notFoundTitle : displayName || (loading ? s.loading : s.genericErrorTitle),
+  );
   if (loading && table === null) {
     return <div className="ss-empty-compact">{s.loading}</div>;
   }
@@ -113,8 +120,6 @@ export function TableDetailPage({
     );
   }
 
-  const rawShort = shortTableName(table.table, slot.slot);
-  const displayName = pickDisplayName(table.label, rawShort, locale);
   const timeText = tableTimeLabel(table, locale);
   const linkedFacts =
     table.link?.facts !== undefined && !("unavailable" in table.link.facts)
