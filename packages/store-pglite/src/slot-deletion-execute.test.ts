@@ -308,6 +308,17 @@ describe('due execution (03-deletion «Deleting a whole slot», "Due execution")
         [diary, upto],
       );
       expect(Number(held[0]?.n)).toBe(0);
+      // The slot policy is metadata, codes and numbers only (09 §5.4): kept as it was.
+      const policies = await rows<{ body: string | null; removed_by: unknown }>(
+        `SELECT c.body, c.removed_by FROM log_content c JOIN log_events e ON e.seq = c.seq
+         WHERE e.slot = $1 AND e.type = 'slot.policy_set' AND c.path = 'policy'`,
+        [diary],
+      );
+      expect(policies.length).toBeGreaterThan(0);
+      for (const p of policies) {
+        expect(p.removed_by).toBeNull();
+        expect(JSON.parse(p.body as string)).toMatchObject({ policy_version: 1 });
+      }
       // The four: its row executed, the slot ID used, the numbering floor.
       expect(
         await rows("SELECT kind, state, due_at, slot_id, closed_by FROM deletions WHERE id = $1", [
