@@ -24,7 +24,7 @@ Then open the address Vite prints. The dev server answers `/web/…` from a mock
 | `server,csrf_once` | The first non-GET request is refused with `csrf_mismatch`; the client reads the session again and sends it once more |
 | `code_used` | Redeeming a one-time code (`#code=…` in the address) answers `code_used` |
 
-For example `SAVESLOT_WEB_MOCK=server,csrf_once pnpm --filter @fluxvita/saveslot-web dev`. The mock keeps its state (codes issued, signed in or not) until the dev server restarts. The mock's Artifacts are in `src/mock/fixtures.ts`, typed by the contract's types: when the contract changes, a fixture that no longer fits fails the type check. Asking for the same Artifact's evaluation again with its `etag` answers `not_modified`.
+For example `SAVESLOT_WEB_MOCK=server,csrf_once pnpm --filter @fluxvita/saveslot-web dev`. The mock keeps its state (codes issued, signed in or not) until the dev server restarts. The mock's Artifacts are in `src/mock/fixtures.ts`, typed by the contract's types: when the contract changes, a fixture that no longer fits fails the type check. Asking for the same Artifact's evaluation again with its `etag` answers `not_modified`. The mock's `activity` is a long poll the developer drives: `POST /web/__mock/activity` with an entry's fields (`{"slot_id": "sl_3333333333333333", "tables": [{"table_id": "t_aaaaaaaaaaaaaaaa"}]}`; a `write` by default) adds an operation, wakes the waiting poll and changes the `etag` of the Artifacts of that slot, and `{"restore": true}` plays a restore (`410 handle_expired`); tests use `appendMockActivity` and `restoreMockActivity`. Like the service, it lets four long polls wait at once and answers a fifth `429` `busy`.
 
 Once the service serves the viewer, the same pages run against it (`saveslot open` in local mode; `SAVESLOT_WEB` and `SAVESLOT_WEB_ORIGIN` in server mode).
 
@@ -74,6 +74,7 @@ See [`visual-spec.md`](visual-spec.md) for the six-state visual matrix and [`doc
 | `getArtifact` | `GET /web/artifacts/{id}` | `ArtifactGetResult` |
 | `evaluateArtifact` | `POST /web/artifacts/{id}/evaluate`, `If-None-Match` | `ArtifactEvaluateResult` (`not_modified` with a 200, never a 304) |
 | `artifactHealth` | `GET /web/artifacts/{id}/health` | `ArtifactHealthResult` |
+| `activity` | `GET /web/activity` (`after` written `<seq>:<restore_count>` or `end`, `wait_ms`) | `ActivityFeedResult` |
 | `updateArtifact`, `restoreArtifact`, `deleteArtifact` | `PATCH`, `POST …/restore`, `DELETE` | `ArtifactWriteResult`, `ArtifactDeleteResult` |
 
 A refused call throws `WebError` with its status, `code` and `reason`; `csrf_mismatch` is retried once after reading the session again.
@@ -87,6 +88,13 @@ May still change, while `13-web-viewer/` is under review: `WebSession`'s fields,
 - **`POST /web/session` answers `{session, token?}`** in both modes: the session, and in local mode only the short-lived token, apart from `WebSession` (a credential does not travel with the description of the session; `GET /web/session` gives `WebSession` as it is). Settled; it goes into the spec with local access, and the client and the mock follow it now.
 - **`artifact.get`'s parameter values in its query string**: still open, to be settled with the HTTP surface of the Artifact operations. Until then the client passes parameters to `evaluateArtifact` only, in its request body.
 
+## Refreshing with the data
+
+An open Artifact page refreshes from `activity` (02-sessions §3.1), in two parts:
+
+- `src/activity-hub.ts`: the browser's one long poll. A Web Lock picks the page that polls; a `BroadcastChannel` carries its entries, its position, a restore and a 401 to the other pages, and when it closes another page takes over from the last position it sent. Where either is missing, each page polls on its own. `src/activity-hub.browser.test.ts` holds the takeover in Chromium.
+- `src/artifact-refresh.ts`: which entries concern an Artifact (its slot; the tables of its last evaluation, or any write of the slot when it named none; schema changes, slot changes and deletions there), and when the one evaluation they ask for is made (2 seconds after the first, 30 seconds after the last evaluation, after `retry_after`; nothing in the background or under a drawer; the hourly check only in the foreground).
+
 ## Layout
 
 | Path | What |
@@ -98,7 +106,9 @@ May still change, while `13-web-viewer/` is under review: `WebSession`'s fields,
 | `@fluxvita/saveslot-ui` | The 16-block Artifact renderer (`ArtifactBlocks`), lazy ECharts 6 chunk (`ChartBlocks`, `echarts-setup`), pure palette/axis/escape helpers (`chart-theme`), native charts (`NativeChartBlocks`), data blocks (`DataBlocks`), and `StateParts`, in `packages/ui/src/blocks/` |
 | `src/i18n.ts` | The viewer's own texts; the components' texts, value formatting and `marks_summary` helpers come from `@fluxvita/saveslot-ui/i18n`, which it re-exports. The JSON Patch builders for layout edits are `@fluxvita/saveslot-ui/layout-patch` (their test stays here, `src/layout-patch.test.ts`) |
 | `src/client.ts`, `src/session.ts` | The client of `/web/…` and the `/web`-only types |
+| `src/activity-hub.ts`, `src/artifact-refresh.ts` | Refreshing with the data (above) |
 | `src/mock/` | The mock of `/web/…` the dev server serves, and its fixtures |
+| `browser/` | The page `src/activity-hub.browser.test.ts` loads in Chromium |
 | `src/csp.ts` | The check of built pages for inline code |
 | `visual-spec.md` | Look-only visual specification and six-state matrix for all blocks |
 | `vite.config.ts` | The build and the dev server with the mock |

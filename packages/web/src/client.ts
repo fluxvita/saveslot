@@ -8,6 +8,8 @@
 // `X-Web-Session`; there is no cookie and no CSRF token.
 
 import type {
+  ActivityFeedResult,
+  ActivityPosition,
   ArtifactDeleteResult,
   ArtifactEvaluateResult,
   ArtifactGetResult,
@@ -280,6 +282,28 @@ export class WebClient {
     return this.#call<ArtifactDeleteResult>(
       "DELETE",
       `/web/artifacts/${encodeURIComponent(id)}${queryOf({ base_rev: baseRev })}`,
+    );
+  }
+
+  /**
+   * `GET /web/activity` (`feed`, ascending): the operations after a position, the long poll when
+   * `wait_ms` is above 0 (05-surfaces section 14, "Positions and long polling of `activity`": a
+   * position is written `<seq>:<restore_count>`). Being a `GET`, it carries no CSRF token.
+   */
+  activity(q: {
+    after: ActivityPosition | "end";
+    wait_ms?: number;
+    limit?: number;
+    signal?: AbortSignal;
+  }) {
+    const { after, signal, ...rest } = q;
+    return this.#call<ActivityFeedResult>(
+      "GET",
+      `/web/activity${queryOf({
+        after: after === "end" ? "end" : `${after.seq}:${after.restore_count}`,
+        ...rest,
+      })}`,
+      signal !== undefined ? { signal } : {},
     );
   }
 

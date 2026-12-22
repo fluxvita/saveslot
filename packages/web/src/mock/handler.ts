@@ -3,11 +3,17 @@
 // (dev server), mutations update an in-memory copy so layout editing, restore, delete, logout,
 // and parameter switching can be exercised interactively end-to-end.
 //
+// `activity` is played as a long poll the caller controls: `appendMockActivity` (or, on the dev
+// server, `POST /web/__mock/activity`) adds an operation and wakes the waiting polls, and
+// `restoreMockActivity` plays a restore (README.md, "Run it").
+//
 // Imported directly by `vite.config.ts`, so this module must keep workspace imports type-only
 // (`import type`) and avoid runtime imports from unbuilt workspace packages; a workspace package's
 // package.json, which needs no build, is read as JSON.
 
 import type {
+  ActivityEntry,
+  ActivityFeedResult,
   ArtifactDeleteResult,
   ArtifactEvaluateResult,
   ArtifactEvaluation,
@@ -47,6 +53,149 @@ interface MutableMockArtifact {
 export interface MockStore {
   artifacts: MutableMockArtifact[];
   signedOut: boolean;
+  activity: MockActivity;
+}
+
+/** The log as `activity` reads it, and the long polls waiting on it. */
+export interface MockActivity {
+  restoreCount: number;
+  /** The end of the log: the last operation's `seq`. */
+  end: number;
+  entries: ActivityEntry[];
+  /** The long polls waiting now (at most `MOCK_ACTIVITY_WAITERS`, as for the user's sessions). */
+  waiting: number;
+  /** Every call of `GET /web/activity`, with its query, for tests. */
+  readonly calls: string[];
+  readonly wake: Set<() => void>;
+}
+
+/** The bound on the user's waiting long polls (05-surfaces section 14, "Bounds": 4 by default). */
+export const MOCK_ACTIVITY_WAITERS = 4;
+
+const newActivity = (): MockActivity => ({
+  restoreCount: 0,
+  end: 100,
+  entries: [],
+  waiting: 0,
+  calls: [],
+  wake: new Set(),
+});
+
+/**
+ * Adds an operation to the mock's log and wakes the waiting long polls. A `write`, `resolve` or
+ * `schema_change` in an Artifact's slot also changes that Artifact's `etag`, so its next
+ * evaluation is not "not modified".
+ */
+export function appendMockActivity(
+  store: MockStore,
+  op: Partial<Omit<ActivityEntry, "seq">> & Pick<ActivityEntry, "slot_id">,
+): ActivityEntry {
+  const a = store.activity;
+  a.end += 1;
+  const entry: ActivityEntry = {
+    at: new Date().toISOString(),
+    actor: { id: "c_mockagent000001" as ActivityEntry["actor"]["id"], kind: "connection" },
+    kind: "write",
+    event_type: "write.head",
+    tables: [],
+    ...op,
+    seq: a.end,
+  };
+  a.entries.push(entry);
+  if (["write", "resolve", "schema_change"].includes(entry.kind))
+    for (const art of store.artifacts)
+      if (art.summary.slot === entry.slot_id && art.evaluation !== undefined) {
+        art.evaluation.etag = `${art.evaluation.etag.replace(/~\d+$/, "")}~${entry.seq}`;
+        art.evaluation.at = entry.at;
+      }
+  for (const w of [...a.wake]) w();
+  return entry;
+}
+
+/** A restore: the restore count goes up, every stored position expires (410). */
+export function restoreMockActivity(store: MockStore): void {
+  store.activity.restoreCount += 1;
+  for (const w of [...store.activity.wake]) w();
+}
+
+const ACTIVITY_POSITION = /^(0|[1-9][0-9]{0,15}):(0|[1-9][0-9]{0,8})$/;
+
+/** `GET /web/activity`: one read, and the wait when it finds nothing (05-surfaces section 14). */
+async function mockActivity(
+  store: MockStore | undefined,
+  req: MockRequest,
+  url: URL,
+): Promise<MockAnswer> {
+  const a = store?.activity ?? newActivity();
+  a.calls.push(url.search);
+  const afterText = url.searchParams.get("after") ?? "0:0";
+  const m = ACTIVITY_POSITION.exec(afterText);
+  if (afterText !== "end" && m === null)
+    return error(400, "invalid_argument", { reason: "malformed", param: "after" });
+  const waitText = url.searchParams.get("wait_ms") ?? "0";
+  const waitMs = /^\d+$/.test(waitText) ? Number(waitText) : Number.NaN;
+  if (!(waitMs >= 0 && waitMs <= 30_000))
+    return error(400, "invalid_argument", { reason: "malformed", param: "wait_ms" });
+  const limit = Number(url.searchParams.get("limit") ?? "50");
+  const from = m === null ? a.end : Number(m[1]);
+  const restore = m === null ? a.restoreCount : Number(m[2]);
+  const read = (): MockAnswer => {
+    if (restore !== a.restoreCount)
+      return error(410, "handle_expired", {
+        reason: "restored",
+        current: { seq: a.end, restore_count: a.restoreCount },
+      });
+    if (from > a.end)
+      return error(400, "invalid_argument", { reason: "malformed", param: "after" });
+    const after = a.entries.filter((e) => e.seq > from);
+    const entries = after.slice(0, limit);
+    const hasMore = after.length > entries.length;
+    const last = entries.at(-1);
+    const body: ActivityFeedResult = {
+      mode: "feed",
+      restore_count: a.restoreCount,
+      head_seq: a.end,
+      entries,
+      next_position: {
+        seq: hasMore && last !== undefined ? last.seq : a.end,
+        restore_count: a.restoreCount,
+      },
+      has_more: hasMore,
+    };
+    return { status: 200, body };
+  };
+  const first = read();
+  const page = first.body as Partial<ActivityFeedResult> | undefined;
+  if (
+    first.status !== 200 ||
+    waitMs === 0 ||
+    store === undefined ||
+    (page?.entries?.length ?? 0) > 0 ||
+    page?.has_more
+  )
+    return first;
+  if (a.waiting >= MOCK_ACTIVITY_WAITERS)
+    return {
+      ...error(429, "rate_limited", { reason: "busy", retry_after: 1 }),
+      headers: { "retry-after": "1" },
+    };
+  a.waiting += 1;
+  try {
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        a.wake.delete(done);
+        req.signal?.removeEventListener("abort", done);
+        resolve();
+      };
+      const timer = setTimeout(done, waitMs);
+      a.wake.add(done);
+      req.signal?.addEventListener("abort", done);
+    });
+  } finally {
+    a.waiting -= 1;
+  }
+  return read();
 }
 
 /**
@@ -74,6 +223,7 @@ const STATES = ["ok", "unauthenticated", "csrf_once", "code_used"] as const;
 export function createMockStore(): MockStore {
   return {
     signedOut: false,
+    activity: newActivity(),
     artifacts: ARTIFACTS.map((a) => ({
       summary: structuredClone(a.summary),
       spec: structuredClone(a.spec),
@@ -115,6 +265,8 @@ export interface MockRequest {
   /** Lower-case names. */
   readonly headers: Readonly<Record<string, string>>;
   readonly body: string;
+  /** Aborted when the client goes away: a waiting long poll ends. */
+  readonly signal?: AbortSignal;
 }
 
 export interface MockAnswer {
@@ -581,6 +733,28 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
     return { status: 302, headers: { location: `/#code=${code}` } };
   }
   if (path === "/web/session" && method === "POST") return redeem(scenario, req);
+  // The dev server's control of the mock's log: an operation as `appendMockActivity` takes it, or
+  // `{"restore": true}`. Not a route of the service.
+  if (path === "/web/__mock/activity" && method === "POST" && scenario.store !== undefined) {
+    let op: Record<string, unknown> = {};
+    try {
+      op = req.body.trim() === "" ? {} : (JSON.parse(req.body) as Record<string, unknown>);
+    } catch {
+      return error(400, "invalid_argument", { reason: "malformed", param: "" });
+    }
+    if (op["restore"] === true) {
+      restoreMockActivity(scenario.store);
+      return { status: 200, body: {} };
+    }
+    const slotId = typeof op["slot_id"] === "string" ? op["slot_id"] : null;
+    return {
+      status: 200,
+      body: appendMockActivity(scenario.store, {
+        ...(op as Partial<ActivityEntry>),
+        slot_id: slotId as ActivityEntry["slot_id"],
+      }),
+    };
+  }
   if (
     (scenario.state === "unauthenticated" && scenario.signedIn !== true) ||
     scenario.store?.signedOut === true
@@ -605,6 +779,7 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
       return error(403, "csrf_mismatch");
     }
   }
+  if (path === "/web/activity" && method === "GET") return mockActivity(scenario.store, req, url);
   if (path === "/web/logout" && method === "POST") {
     scenario.signedIn = false;
     if (scenario.store !== undefined) scenario.store.signedOut = true;

@@ -753,34 +753,6 @@ textarea {
   color: var(--ss-ink-4);
 }
 
-.wv-menu-refresh-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
-}
-
-.wv-menu-refresh-lbl {
-  font-size: 12.5px;
-  color: var(--ss-ink-2);
-  font-weight: 500;
-}
-
-.wv-menu-select {
-  appearance: none;
-  -webkit-appearance: none;
-  border: 1px solid var(--ss-line-2);
-  background: var(--ss-row);
-  color: var(--ss-ink);
-  border-radius: 7px;
-  padding: 4px 24px 4px 8px;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  outline: none;
-}
-
 /* Controls Strip (Params + Freshness) */
 
 /* Drawers & Modals */

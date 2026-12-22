@@ -9,7 +9,7 @@ The viewer uses a single fixed aesthetic—**Frameless Live Document + Dawn Warm
 - **Frameless sections**: data blocks sit directly on the page canvas separated by `1px` top hairlines (`--ss-line-1`) and generous spacing (`row-gap: 32px; column-gap: 44px`), rather than heavy nested box shadows.
 - **Dawn Warm Mist canvas**: a pure-CSS dual-radial atmospheric wash over `#FAF8F5` (Light) or `#121214` (Dark). No remote images, icons, or web fonts are loaded.
 - **Single frosted highlight surface**: the frosted vellum card (`.ss-insight-card`) is reserved for `insight` blocks so agent prose reads as visually distinct from raw queried data.
-- **Quiet top chrome**: a sticky single-row header (`min-height: 52px`, frosted `--ss-chrome` backdrop blur) with breadcrumb (`saveslot / <Artifact title>`), language toggle, Light/Dark toggle, and a `···` overflow menu for secondary actions (revisions, health, layout, refresh interval, delete).
+- **Quiet top chrome**: a sticky single-row header (`min-height: 52px`, frosted `--ss-chrome` backdrop blur) with breadcrumb (`saveslot / <Artifact title>`), language toggle, Light/Dark toggle, and a `···` overflow menu for secondary actions (revisions, health, layout, delete).
 - **Strict CSP & plain-text rendering**: zero inline scripts, zero `<style>` tags, zero HTML string tooltips, and zero `dangerouslySetInnerHTML`. Every user and query string renders as plain text; Canvas tooltips escape ECharts rich-text delimiters (`{`, `|`, `}`).
 
 ---
