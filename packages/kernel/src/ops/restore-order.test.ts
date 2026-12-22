@@ -553,3 +553,83 @@ describe("the groups of steps (groupsOf)", () => {
     expect(g[2]).not.toBe(g[0]);
   });
 });
+
+describe("a whole slot's withdrawal and the privacy deletions of its slot", () => {
+  /** P1…Pn withdrawn in slot S, then W withdrawn, which freezes S in the restored log. */
+  const frozen = (n: number) => {
+    const steps: RestoreRow[] = [
+      ...Array.from(
+        { length: n },
+        (_, i): RestoreRow => ({
+          deletion: `P${i + 1}` as DeletionId,
+          registry: "cancelled",
+          log: "pending",
+          step: { kind: "cancel" },
+          inSlot: "S",
+        }),
+      ),
+      {
+        deletion: "W" as DeletionId,
+        registry: "cancelled",
+        log: "pending",
+        step: { kind: "cancel" },
+        slotId: "S",
+      },
+    ];
+    const entries = new Map(
+      steps.map((s) => [
+        s.deletion as string,
+        { deletion: s.deletion, sources: [] } as unknown as DeletionEntry,
+      ]),
+    );
+    return { steps, entries };
+  };
+  /** Refused at the first privacy step before W: it meets a frozen slot. */
+  const trial = (steps: readonly RestoreRow[]) => async (o: readonly number[]) => {
+    const w = o.findIndex((i) => steps[i]?.slotId !== undefined);
+    return w === 0 ? undefined : { at: 0 };
+  };
+
+  it("9 withdrawals listed before it in the registry: its withdrawal is tried first, within the bound", async () => {
+    const { steps, entries } = frozen(9);
+    const r = await searchOrder(steps, entries, oneGroup(steps), trial(steps));
+    expect(r.order?.[0]).toBe(9);
+    expect(r).toMatchObject({ tried: 1, bound: false });
+  });
+});
+
+describe("the groups of a whole slot's deletion (groupsOf)", () => {
+  it("a privacy deletion whose source is in the slot of a whole slot's deletion is in its group, listed by it or not", async () => {
+    const tx = {
+      query: async (sql: string) => ({
+        rows: /FROM sources/.test(sql)
+          ? [
+              { seq: 5, slot_id: "S" },
+              { seq: 6, slot_id: "T" },
+            ]
+          : [],
+      }),
+    } as unknown as ReadTx;
+    const entries = [
+      { deletion: "P", sources: [5], positions: [] },
+      { deletion: "W", sources: [], positions: [], slotId: "S", deletions: [] },
+      { deletion: "Q", sources: [6], positions: [] },
+    ] as unknown as DeletionEntry[];
+    const step = (deletion: string, slotId?: string) =>
+      ({
+        deletion,
+        registry: "pending",
+        log: "none",
+        step: { kind: "cancel" },
+        ...(slotId !== undefined ? { slotId } : {}),
+      }) as RestoreRow;
+    const g = await groupsOf(tx, [step("P"), step("W", "S"), step("Q")], entries);
+    expect(g[0]).toBe(g[1]);
+    expect(g[2]).not.toBe(g[0]);
+    // W with no step in this restore (withdrawn long before), not made by it either: it joins
+    // nothing; made by it already (a re-entry), it joins as before.
+    const wFirst = [entries[1], entries[0], entries[2]] as DeletionEntry[];
+    expect(await groupsOf(tx, [step("P"), step("Q")], wFirst)).toEqual([1, 2]);
+    expect(await groupsOf(tx, [step("P"), step("Q")], wFirst, new Set(["W"]))).toEqual([0, 2]);
+  });
+});

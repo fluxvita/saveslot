@@ -30,6 +30,7 @@ import { appendOperation, readMetaBlocks } from "../log/log.ts";
 import type { AnchorStore } from "../store/anchor.ts";
 import { type ReadTx, sqlStateOf, type TenantStore, type Tx } from "../store/ports.ts";
 import { WriteError } from "../write/errors.ts";
+import type { ExecutionReason } from "./deletion-execute.ts";
 
 /**
  * Why a whole slot's deletion due was not carried out, the deletion staying pending (overdue):
@@ -198,7 +199,7 @@ async function appendSlotTombstone(
     ).rows.map((x) => [x.id, x]),
   );
   const alsoExecuted: string[] = [];
-  const blocks = listed.map((d) => {
+  const blocks = listed.map((d): ListedInTombstone => {
     const now = states.get(d.deletion);
     const pendingPrivacy = now?.state === "pending" && d.kind === "privacy";
     if (now === undefined || now.kind !== d.kind || (now.state === "pending" && !pendingPrivacy)) {
@@ -214,31 +215,83 @@ async function appendSlotTombstone(
       kind: d.kind,
       seq: Number(now.seq),
       due_at: now.due_at,
-      state: pendingPrivacy ? "executed" : now.state,
+      state: pendingPrivacy ? "executed" : (now.state as ListedInTombstone["state"]),
     };
   });
-  const tombstoneTarget = { deletion: input.id, reason: "expiry", upto: target.upto };
+  const seq = await appendWholeSlotTombstone(tx, {
+    id: input.id,
+    slot,
+    now: input.now,
+    upto: target.upto as Seq,
+    confirmed: { seq: confirmed, due_at: input.row.due_at },
+    maxIds,
+    listed: blocks,
+    why: { reason: "expiry", trigger: "deletion_expiry" },
+  });
+  return { seq, alsoExecuted };
+}
+
+/** One deletion a whole slot's tombstone lists (09-event-format «deletion.executed (tombstone)»). */
+export interface ListedInTombstone {
+  readonly deletion: string;
+  readonly kind: string;
+  /** The `seq` of its confirmation. */
+  readonly seq: number;
+  readonly due_at: string;
+  readonly state: "executed" | "cancelled";
+}
+
+/**
+ * Appends a whole slot's tombstone (`deletion.executed` at `v` = 2, `system`; 09-event-format
+ * «Deleting a whole slot») and applies it, its tables dropped within `DROP_WAIT_MS`: its `seq`.
+ * Every source of such a tombstone builds it here (the due execution, a restore's backfill, an
+ * import's placeholder), each giving what it takes from where: `upto` and `max_ids` always from the
+ * confirmation event in the log, `confirmed` its `seq` and due time, and the deletions it lists.
+ */
+export async function appendWholeSlotTombstone(
+  tx: Tx,
+  t: {
+    readonly id: string;
+    readonly slot: string;
+    readonly now: string;
+    readonly upto: Seq;
+    readonly confirmed: { readonly seq: Seq; readonly due_at: string };
+    readonly maxIds: JsonValue;
+    readonly listed: readonly ListedInTombstone[];
+    readonly why: ExecutionReason;
+  },
+): Promise<Seq> {
+  const target = { deletion: t.id, reason: t.why.reason, upto: t.upto };
   const op = await appendOperation(tx, {
     actor: "system" as never,
-    now: input.now as never,
+    now: t.now as never,
     events: [
       {
         type: "deletion.executed",
-        v: deletionEventVersion("deletion.executed", tombstoneTarget),
-        trigger: "deletion_expiry",
-        slot: slot as never,
+        v: deletionEventVersion("deletion.executed", target),
+        trigger: t.why.trigger,
+        slot: t.slot as never,
         blocks: {
-          target: tombstoneTarget,
+          target,
           positions: [],
-          confirmed: { seq: confirmed, due_at: input.row.due_at },
-          max_ids: maxIds,
+          confirmed: { seq: t.confirmed.seq, due_at: t.confirmed.due_at },
+          max_ids: t.maxIds,
           ...Object.fromEntries(
-            blocks.map((b, k) => [`deletions/${k}`, b as unknown as JsonValue]),
+            t.listed.map((b, k) => [
+              `deletions/${k}`,
+              {
+                deletion: b.deletion,
+                kind: b.kind,
+                seq: b.seq,
+                due_at: b.due_at,
+                state: b.state,
+              } as unknown as JsonValue,
+            ]),
           ),
         },
       } as NewEvent,
     ],
   });
   await applyEvents(tx, eventsOf(op), { dropWaitMs: DROP_WAIT_MS });
-  return { seq: op.events[0]?.seq as Seq, alsoExecuted };
+  return op.events[0]?.seq as Seq;
 }

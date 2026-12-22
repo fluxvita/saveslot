@@ -21,19 +21,25 @@
 // - Where the registry is one step behind, the log is the truth, as when a tenant opens.
 // - Then every position of an `executed` entry is checked to hold no content.
 //
-// Not done here yet: making up a whole slot's deletion in the log (its events have another form);
-// a registry holding such an entry the restored log lacks a step of (its confirmation, its
-// cancellation or its tombstone) is refused before the flow changes anything
-// (`deletion_backfill_not_implemented`, `restoreRowsOf`). A `pending` deletion whose due time has passed is left pending here, for the run of due
-// deletions to carry out.
+// - A whole slot's deletion is made up by the same table in its own form (`slotRestoreStep`,
+//   `reapplySlotDeletion`): the privacy deletions of its slot first, its confirmation last; when
+//   the restored log has no such slot at all, its confirmation and tombstone at once.
+//
+// While the anchor stores refuse a whole slot's entries (../store/anchor-slot-entries.ts), a
+// whole slot's deletion in the restored log or in the register is refused before the flow changes anything
+// (`deletion_backfill_not_implemented`, `restoreRowsOf`). A `pending` deletion whose due time has
+// passed is left pending here, for the run of due deletions to carry out.
 //
 // Re-entry: the flow runs again under the "restore in progress" marker. Each step is found done
 // (the log has the confirmation or withdrawal now; the entry has the state and mark) or done again
 // with the same result: the confirmation worked out again is a function of the log and the
 // deleted sources (03-deletion «An event regenerated on re-entry is the same as the first time»). An erasure's confirmation and
-// tombstone commit together: a re-entry finds the deletion executed in the log, or not at all.
+// tombstone commit together: a re-entry finds the deletion executed in the log, or not at all; so do
+// a whole slot's.
 
 import type { Instant, Seq } from "@fluxvita/saveslot-contract-core";
+import { readMetaBlocks, readTail } from "../log/log.ts";
+import { isMetaBlock } from "../log/verify.ts";
 import { loadRsql } from "../rules/index.ts";
 import type { AnchorStore, DeletionEntry, DeletionId, TenantId } from "../store/anchor.ts";
 import { slotDeletionEntriesAccepted } from "../store/anchor-slot-entries.ts";
@@ -47,6 +53,9 @@ import { type DeletionPlan, planDeletionOf } from "./deletion-plan.ts";
 import { entryFromLog, loggedDeletions } from "./deletion-registry.ts";
 import { randomCrockford } from "./ids.ts";
 import type { LogDeletionState, RegistryState, SettledState } from "./reconcile-deletions.ts";
+import { appendRestoredSlotConfirmation, SLOT_GRACE_MS } from "./slot-deletion.ts";
+import { appendRestoredSlotCancellation } from "./slot-deletion-cancel.ts";
+import { appendWholeSlotTombstone, type ListedInTombstone } from "./slot-deletion-execute.ts";
 
 /** How much of a deletion's source data the restored log has. */
 export type SourcesInLog = "none" | "some";
@@ -69,8 +78,11 @@ export type RestoreStep =
   | { readonly kind: "mark"; readonly state: "cancelled" | "executed" }
   /** The tombstone is appended (`restore_backfill`), the confirmation as the log has it. */
   | { readonly kind: "tombstone" }
-  /** The confirmation is worked out again (`restored_executed`) and its tombstone appended. */
-  | { readonly kind: "erase" }
+  /**
+   * The confirmation is worked out again (`restored_executed`) and its tombstone appended. A whole
+   * slot's (`SlotRestoreStep`) says whether the restored log has the slot at all.
+   */
+  | { readonly kind: "erase"; readonly slotInLog?: boolean }
   /**
    * A whole slot's deletion to make up in the log again (its confirmation, cancellation, tombstone,
    * or both of the last): the restore does not make these yet.
@@ -79,14 +91,19 @@ export type RestoreStep =
       readonly kind: "not_implemented";
       readonly what: "tombstone" | "erase" | "confirm" | "cancel" | "add";
     }
-  /** A combination no timeline leaves: the flow stops, the tenant does not serve. */
-  | { readonly kind: "impossible" };
+  /**
+   * A combination no timeline leaves: the flow stops, the tenant does not serve. `why`
+   * `block_past_upto`: a privacy deletion's step would append an event carrying a block of a slot
+   * whose whole-slot confirmation the restored log has, and keeps (03-deletion "When the restored
+   * log already has the whole-slot confirmation").
+   */
+  | { readonly kind: "impossible"; readonly why?: "block_past_upto" };
 
 /**
  * One row of the restore table: the registry's state × what the restored log says of the deletion,
  * and how much of its source data the log has (it decides only the rows where the log has none of
- * the deletion). `wholeSlot`: the deletion deletes a whole slot, which this version does not carry
- * out again.
+ * the deletion). `wholeSlot`: the deletion deletes a whole slot while the anchor stores refuse its
+ * entry, which the restore does not make up then (it takes `slotRestoreStep` otherwise).
  */
 export function restoreStep(
   registry: RegistryState,
@@ -147,11 +164,8 @@ export function restoreStep(
 }
 
 /**
- * One row of the restore table for a whole slot's deletion, as 03-deletion «An entry for a
- * whole-slot deletion» designs it: what `restoreStep` will give for such a row once the restore makes
- * a whole slot's deletion up in the log. Not used by the restore yet: `restoreStep` still answers
- * `not_implemented` for every row that writes an event, and the restore refuses it
- * (`deletion_backfill_not_implemented`).
+ * One row of the restore table for a whole slot's deletion (03-deletion «An entry for a whole-slot
+ * deletion»), while the anchor stores accept such entries (`restoreRowsOf`).
  *
  * A whole slot's entry lists no sources, so the rows a privacy deletion's decide by its sources in
  * the log are decided here by whether the restored log has the slot at all (`slotInLog`,
@@ -192,7 +206,7 @@ export type SlotBackfillStep = Extract<
 /**
  * The row of the restore table for a whole slot's deletion (`SlotRestoreStep`; 03-deletion «An entry
  * for a whole-slot deletion»): the registry's state × what the restored log says of the deletion,
- * and whether the restored log has the slot at all. Pure; not used by the restore yet.
+ * and whether the restored log has the slot at all. Pure.
  */
 export function slotRestoreStep(
   registry: RegistryState,
@@ -275,15 +289,14 @@ export interface SlotReapplied {
 /**
  * Makes up whole slot deletion `entry` in the restored log by `step` (03-deletion «An entry for a
  * whole-slot deletion»; 09-event-format «Deleting a whole slot»), in step 4 of the restore flow.
- * Not built yet: `not_in_this_version` (`operation`, `restore`, the flow's name in 02 §8); unreachable, as the restore
- * refuses such a row before writing anything (`restoreStep`, `deletion_backfill_not_implemented`).
  *
  * The events are of the whole-slot form, `system`, and nothing is worked out again (no result, no
  * restatement): a confirmation at `v` = 2 of the same shape as a live one: it closes the slot's open
  * items as a live confirmation does (`superseded_items`), so a cancellation can restore them; its
  * `max_ids` worked out on the restored log by the function a live confirmation uses; its list
- * (`deletions`) taken from the register entry, not from the log; `upto` is the confirmation's own
- * `seq`. A tombstone at `v` = 2, `trigger: "restore_backfill"`,
+ * (`deletions`) taken from the register entry, not from the log; `upto` the operation's last event,
+ * as live: its own `seq` when it closes no item, as where the slot is not in the restored log
+ * (`appendRestoredSlotConfirmation`). A tombstone at `v` = 2, `trigger: "restore_backfill"`,
  * `target.reason: "restore_backfill"`, its `upto` taken from the confirmation event in the log,
  * never from the register; it lists each deletion of the list as the register has it (ID and kind
  * from the list, confirmation `seq`, due time and state from that deletion's own entry). As a
@@ -309,7 +322,7 @@ export interface SlotReapplied {
  * Returns what it made up, or undefined when a re-entry finds it made already.
  */
 export async function reapplySlotDeletion(
-  _o: {
+  o: {
     readonly store: TenantStore;
     readonly anchor: AnchorStore;
     readonly tenant: TenantId;
@@ -317,13 +330,229 @@ export async function reapplySlotDeletion(
     /** The count of this restore's `tenant.restored`: the mark's, and an `intent` entry's. */
     readonly restoreCount: number;
   },
-  _entry: DeletionEntry,
-  _step: SlotBackfillStep,
+  entry: DeletionEntry,
+  step: SlotBackfillStep,
 ): Promise<SlotReapplied | undefined> {
-  throw new WriteError("not_in_this_version", "restore is not in this version", {
-    reason: "operation",
-    operation: "restore",
+  const slotId = entry.slotId;
+  if (slotId === undefined)
+    throw new RestoreDeletionsError("registry_log_impossible", [entry.deletion]);
+  const id = entry.deletion;
+  const made = (r: Omit<SlotReapplied, "deletion" | "slotId">): SlotReapplied => ({
+    deletion: id,
+    slotId,
+    ...r,
   });
+  switch (step.kind) {
+    case "mark":
+      await o.anchor.putDeletion(o.tenant, {
+        ...unmarked(entry),
+        state: step.state,
+        absentAtRestore: o.restoreCount,
+      });
+      return made({
+        did: "marked",
+        slotInLog: await o.store.read((tx) => slotInRestoredLog(tx, slotId)),
+      });
+    case "cancel": {
+      const seq = await o.store.write((tx) => appendRestoredSlotCancellation(tx, id, o.now));
+      if (entry.absentAtRestore !== undefined)
+        await o.anchor.putDeletion(o.tenant, unmarked(entry));
+      return seq === undefined ? undefined : made({ did: "cancelled", slotInLog: true });
+    }
+    case "confirm": {
+      const dueAt = dueAtOf(entry, step.origin, o.now, o.restoreCount, SLOT_GRACE_MS);
+      const written = await o.store.write(async (tx) => {
+        if ((await deletionRow(tx, id)) !== undefined) return undefined;
+        await notFrozenByAnother(tx, slotId, id);
+        // The register first, with the seq the event gets (under this lock, the tail's next).
+        const next: DeletionEntry = {
+          ...unmarked(entry),
+          dueAt,
+          confirmedSeq: (((await readTail(tx))?.seq ?? 0) + 1) as Seq,
+          ...(step.origin === "restored_unconfirmed" ? { confirmedAtRestore: o.restoreCount } : {}),
+        };
+        await o.anchor.putDeletion(o.tenant, next);
+        await confirmSlotAgain(tx, next, step.origin, dueAt, o.now);
+        return next;
+      });
+      if (written === undefined) return undefined;
+      // Committed: an `intent` entry is pending now; a failure here is left to the re-entry, which
+      // finds `intent` × pending.
+      if (written.state === "intent") {
+        await o.anchor.putDeletion(o.tenant, unmarked({ ...written, state: "pending" }));
+      }
+      return made({ did: "confirmed", slotInLog: true, dueAt: dueAt as Instant });
+    }
+    case "tombstone": {
+      if (entry.absentAtRestore !== undefined)
+        await o.anchor.putDeletion(o.tenant, unmarked(entry));
+      const all = (await o.anchor.read(o.tenant)).deletions;
+      const done = await o.store.write((tx) => tombstoneSlotAgain(tx, entry, all, o.now));
+      if (done === undefined) return undefined;
+      await listedExecuted(o, done.alsoExecuted);
+      return made({ did: "executed", slotInLog: true, alsoExecuted: done.alsoExecuted });
+    }
+    case "erase": {
+      const all = (await o.anchor.read(o.tenant)).deletions;
+      const done = await o.store.write(async (tx) => {
+        if ((await deletionRow(tx, id)) !== undefined) return undefined;
+        await notFrozenByAnother(tx, slotId, id);
+        // The entry keeps its state and due time; it records the confirmation made now (02 §8, as
+        // a privacy deletion's erasure), written before the events commit.
+        await o.anchor.putDeletion(o.tenant, {
+          ...unmarked(entry),
+          confirmedSeq: (((await readTail(tx))?.seq ?? 0) + 1) as Seq,
+        });
+        await confirmSlotAgain(tx, entry, "restored_executed", o.now, o.now);
+        return tombstoneSlotAgain(tx, entry, all, o.now);
+      });
+      if (done === undefined) return undefined;
+      // Committed: the entry `executed` (an `intent` or `pending` one whose slot the restored log
+      // lacks; the log written first, 03-deletion «The restored log has no such slot at all»), then
+      // the privacy deletions the tombstone carried out with it. A failure here is left to the
+      // re-entry: `pending` × executed is corrected by the table.
+      const now = (await o.anchor.read(o.tenant)).deletions.find((e) => e.deletion === id);
+      if (now !== undefined && now.state !== "executed")
+        await o.anchor.putDeletion(o.tenant, { ...unmarked(now), state: "executed" });
+      await listedExecuted(o, done.alsoExecuted);
+      return made({ did: "executed", slotInLog: step.slotInLog, alsoExecuted: done.alsoExecuted });
+    }
+  }
+}
+
+/**
+ * A whole slot's confirmation made up in `tx` (`appendRestoredSlotConfirmation`), its list the
+ * register entry's.
+ */
+async function confirmSlotAgain(
+  tx: Tx,
+  entry: DeletionEntry,
+  origin: "restored_unconfirmed" | "restored_pending" | "restored_executed",
+  dueAt: string,
+  now: Instant,
+): Promise<Seq> {
+  const r = await appendRestoredSlotConfirmation(tx, {
+    id: entry.deletion,
+    slot: entry.slotId as string,
+    dueAt,
+    origin,
+    list: entry.deletions ?? [],
+    now,
+  });
+  return r.seq;
+}
+
+/**
+ * A slot frozen by another whole slot's deletion pending in the restored log takes no second
+ * confirmation (`apply` would stop): the order of the steps put that deletion's withdrawal first, or
+ * no timeline leaves this (`registry_log_impossible`). Also a privacy deletion's confirmation or
+ * withdrawal made again in a frozen slot: it would carry a block past that deletion's `upto`.
+ */
+async function notFrozenByAnother(tx: ReadTx, slot: string, id: string): Promise<void> {
+  const r = await tx.query<{ frozen_by: string | null }>(
+    "SELECT frozen_by FROM slots WHERE id = $1",
+    [slot],
+  );
+  const by = r.rows[0]?.frozen_by;
+  if (by !== undefined && by !== null && by !== id)
+    throw new RestoreDeletionsError("registry_log_impossible", [id as DeletionId]);
+}
+
+/**
+ * The tombstone of whole slot deletion `entry`, pending in the restored log, appended in `tx`
+ * (`restore_backfill`; 09-event-format «Deleting a whole slot»): its `upto`, `max_ids` and
+ * `confirmed` from its confirmation in the log, never from the register; one `deletions/<k>` for each
+ * deletion the register entry lists, in its order, ID and kind from the list, confirmation `seq`,
+ * due time and state from that deletion's own entry (`all`): `cancelled` as it is, any other state
+ * `executed` (a privacy deletion carried out with the slot). A listed deletion the register lacks
+ * is taken as the log has it; one neither has, or a whole slot's listed not `cancelled`, is a
+ * combination no timeline leaves. Undefined when the log has the deletion no longer pending
+ * (carried out since the rows were read).
+ */
+async function tombstoneSlotAgain(
+  tx: Tx,
+  entry: DeletionEntry,
+  all: readonly DeletionEntry[],
+  now: Instant,
+): Promise<{ readonly seq: Seq; readonly alsoExecuted: DeletionId[] } | undefined> {
+  const r = await tx.query<{
+    state: string;
+    due_at: string;
+    confirmed_seq: unknown;
+    slot_id: string | null;
+  }>(
+    "SELECT state, due_at, confirmed_seq, slot_id FROM deletions WHERE id = $1 AND kind = 'slot'",
+    [entry.deletion],
+  );
+  const row = r.rows[0];
+  if (row === undefined || row.state !== "pending") return undefined;
+  const confirmed = Number(row.confirmed_seq) as Seq;
+  const meta = (await readMetaBlocks(tx, [confirmed])).get(confirmed);
+  const upto = (meta?.get("target") as { upto?: unknown } | undefined)?.upto;
+  const maxIds = meta?.get("max_ids");
+  if (row.slot_id === null || typeof upto !== "number" || maxIds === undefined) {
+    throw new RestoreDeletionsError("registry_log_impossible", [entry.deletion]);
+  }
+  const list = entry.deletions ?? [];
+  const logged =
+    list.length === 0
+      ? new Map<string, { state: string; due_at: string; confirmed_seq: unknown }>()
+      : new Map(
+          (
+            await tx.query<{ id: string; state: string; due_at: string; confirmed_seq: unknown }>(
+              "SELECT id, state, due_at, confirmed_seq FROM deletions WHERE id = ANY($1)",
+              [list.map((d) => d.deletion)] as never,
+            )
+          ).rows.map((x) => [x.id, x]),
+        );
+  const listed = list.map((d): ListedInTombstone => {
+    const e = all.find((x) => x.deletion === d.deletion);
+    const l = logged.get(d.deletion);
+    const state = e?.state ?? l?.state;
+    if (state === undefined || (d.kind === "slot" && state !== "cancelled"))
+      throw new RestoreDeletionsError("registry_log_impossible", [entry.deletion]);
+    return {
+      deletion: d.deletion,
+      kind: d.kind,
+      seq: e !== undefined ? e.confirmedSeq : Number(l?.confirmed_seq),
+      due_at: e !== undefined ? e.dueAt : (l?.due_at as string),
+      state: state === "cancelled" ? "cancelled" : "executed",
+    };
+  });
+  const seq = await appendWholeSlotTombstone(tx, {
+    id: entry.deletion,
+    slot: row.slot_id,
+    now,
+    upto: upto as Seq,
+    confirmed: { seq: confirmed, due_at: row.due_at },
+    maxIds,
+    listed,
+    why: RESTORE_BACKFILL,
+  });
+  return {
+    seq,
+    alsoExecuted: listed
+      .filter((b) => b.kind === "privacy" && b.state === "executed")
+      .map((b) => b.deletion as DeletionId),
+  };
+}
+
+/**
+ * After a whole slot's tombstone committed: the privacy deletions it lists `executed` have their
+ * entries `executed`, with no "absent at restore" mark (03-deletion «The restored log has no such
+ * slot at all», "Only when the whole-slot entry is `executed`").
+ */
+async function listedExecuted(
+  o: { readonly anchor: AnchorStore; readonly tenant: TenantId },
+  ids: readonly DeletionId[],
+): Promise<void> {
+  if (ids.length === 0) return;
+  const entries = (await o.anchor.read(o.tenant)).deletions;
+  for (const id of ids) {
+    const e = entries.find((x) => x.deletion === id);
+    if (e !== undefined && (e.state !== "executed" || e.absentAtRestore !== undefined))
+      await o.anchor.putDeletion(o.tenant, { ...unmarked(e), state: "executed" });
+  }
 }
 
 /** One deletion's row of the restore table, as the registry and the restored log have it now. */
@@ -332,6 +561,26 @@ export interface RestoreRow {
   readonly registry: RegistryState;
   readonly log: LogDeletionState;
   readonly step: RestoreStep;
+  /**
+   * A whole slot's deletion, while the anchor stores accept its entry: its slot (`sl_…`). Its step
+   * is `slotRestoreStep`'s, made by `reapplySlotDeletion`.
+   */
+  readonly slotId?: string;
+  /**
+   * A deletion listed by whole slot deletion `coveredBy`, whose step carries that one out
+   * (`tombstone`, `erase`): no step of its own (`none`); that tombstone lists it (03-deletion "Only
+   * when the whole-slot entry is `executed`", «The restored log has no such slot at all»). A
+   * privacy deletion's entry is written `executed` after it, unless `cancelled`; an earlier
+   * whole-slot deletion's, withdrawn and not in the restored log, is left as it is, unmarked.
+   */
+  readonly coveredBy?: DeletionId;
+  /**
+   * A privacy deletion's confirmation, erasure or withdrawal, where the registry or the log has a
+   * whole slot's deletion: the slot its step writes in (its sources' in the restored log, or its
+   * confirmation's). Its step comes after the withdrawal of a whole-slot deletion that freezes that
+   * slot (`restoreRowsOf`, `groupOrder`).
+   */
+  readonly inSlot?: string;
 }
 
 /** The entry's deleted sources the log has (`sources` keeps them by their `source.recorded` seq). */
@@ -353,7 +602,22 @@ async function sourcesInLog(
 
 /**
  * Every deletion's row of the restore table, the registry's entries in their order, then the log's
- * deletions the registry has no entry for.
+ * deletions the registry has no entry for. A whole slot's entry, while the anchor stores accept such
+ * entries, takes its row from `slotRestoreStep`; then (03-deletion "Other deletions in the same
+ * slot, and the order of the backfill"):
+ *
+ * - the privacy deletions a whole slot's tombstone or erasure here lists have no step of their own
+ *   (`coveredBy`), nor has an earlier whole-slot deletion it lists that the restored log lacks;
+ * - a privacy deletion's confirmation, erasure or withdrawal in a slot whose whole-slot confirmation
+ *   the restored log has pending, and keeps (no withdrawal of it here), is a combination no timeline
+ *   leaves (`impossible`, `block_past_upto`): no block is written past its `upto`;
+ * - a whole slot's withdrawal comes before every confirmation, erasure or withdrawal of a privacy
+ *   deletion in the slot it freezes (`inSlot`), listed by it or not: on a frozen slot they are
+ *   refused;
+ * - a whole slot's confirmation or erasure comes after every step of the privacy deletions it lists
+ *   and after every withdrawal of another whole-slot deletion of its slot: it is moved after the
+ *   last of them, where the registry has it before (the registry's order is that of the
+ *   confirmations, so this keeps it as it is but where an entry was added out of order).
  */
 export async function restoreRowsOf(
   store: TenantStore,
@@ -361,15 +625,31 @@ export async function restoreRowsOf(
   tenant: TenantId,
 ): Promise<RestoreRow[]> {
   const entries = (await anchor.read(tenant)).deletions;
+  const accepted = slotDeletionEntriesAccepted();
   return store.read(async (tx) => {
     const all = await loggedDeletions(tx);
     const logged = new Map(all.map((d) => [d.id, d.state]));
     const slotWide = new Set(all.filter((d) => d.kind === "slot").map((d) => d.id));
-    const rows: RestoreRow[] = [];
+    const slotOfLog = await wholeSlotsOf(tx);
+    let rows: RestoreRow[] = [];
     for (const e of entries) {
       const log = logged.get(e.deletion) ?? "none";
-      const sources = (await sourcesInLog(tx, e.sources)).length > 0 ? "some" : "none";
       const wholeSlot = (e.kind as string) === "slot" || slotWide.has(e.deletion);
+      if (wholeSlot && accepted) {
+        const slotId = e.slotId ?? slotOfLog.get(e.deletion);
+        rows.push({
+          deletion: e.deletion,
+          registry: e.state,
+          log,
+          step:
+            slotId === undefined
+              ? { kind: "impossible" }
+              : slotRestoreStep(e.state, log, await slotInRestoredLog(tx, slotId)),
+          ...(slotId !== undefined ? { slotId } : {}),
+        });
+        continue;
+      }
+      const sources = (await sourcesInLog(tx, e.sources)).length > 0 ? "some" : "none";
       rows.push({
         deletion: e.deletion,
         registry: e.state,
@@ -380,22 +660,106 @@ export async function restoreRowsOf(
     const listed = new Set<string>(entries.map((e) => e.deletion));
     for (const [id, state] of [...logged].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       if (listed.has(id)) continue;
+      const slotId = slotWide.has(id) && accepted ? slotOfLog.get(id) : undefined;
       rows.push({
         deletion: id as DeletionId,
         registry: "absent",
         log: state,
         // Its entry cannot be added while the anchor stores refuse a whole slot's entries
         // (../store/anchor-slot-entries.ts), as the import refuses it (./import-event.ts).
-        step: restoreStep(
-          "absent",
-          state,
-          "none",
-          slotWide.has(id) && !slotDeletionEntriesAccepted(),
-        ),
+        step: restoreStep("absent", state, "none", slotWide.has(id) && !accepted),
+        ...(slotId !== undefined ? { slotId } : {}),
       });
+    }
+    if (!accepted) return rows;
+    const byId = new Map(entries.map((e) => [e.deletion as string, e]));
+    const listOf = (r: RestoreRow) =>
+      new Set((byId.get(r.deletion)?.deletions ?? []).map((d) => d.deletion as string));
+    // The deletions a whole slot's tombstone made here lists, no step of their own: its privacy
+    // deletions, and an earlier whole-slot deletion of the slot withdrawn that the restored log has
+    // nothing of (it would be marked absent, while the tombstone lists it `cancelled`). One the
+    // restored log has pending keeps its withdrawal, which comes before this one's confirmation.
+    const covered = new Map<string, DeletionId>();
+    for (const r of rows) {
+      if (r.slotId === undefined || (r.step.kind !== "tombstone" && r.step.kind !== "erase"))
+        continue;
+      for (const d of byId.get(r.deletion)?.deletions ?? []) covered.set(d.deletion, r.deletion);
+    }
+    rows = rows.map((r) => {
+      const by = covered.get(r.deletion);
+      if (by === undefined) return r;
+      const k = r.step.kind;
+      const covers = r.slotId === undefined ? k !== "impossible" && k !== "add" : k === "mark";
+      return covers ? { ...r, step: { kind: "none" }, coveredBy: by } : r;
+    });
+    // The slots frozen in the restored log by a whole slot's deletion this restore does not withdraw.
+    const withdrawn = new Set(
+      rows.filter((r) => r.slotId !== undefined && r.step.kind === "cancel").map((r) => r.deletion),
+    );
+    const frozen = new Set(
+      all
+        .filter((d) => d.kind === "slot" && d.state === "pending" && !withdrawn.has(d.id as never))
+        .flatMap((d) => slotOfLog.get(d.id) ?? []),
+    );
+    // The slot each privacy deletion's step writes in, where a whole slot's deletion is about.
+    if (rows.some((r) => r.slotId !== undefined)) {
+      const next: RestoreRow[] = [];
+      for (const r of rows) {
+        const k = r.step.kind;
+        if (r.slotId !== undefined || (k !== "confirm" && k !== "erase" && k !== "cancel")) {
+          next.push(r);
+          continue;
+        }
+        const slot =
+          k === "cancel"
+            ? (await deletionRow(tx, r.deletion))?.slot
+            : (await sourcesInLog(tx, byId.get(r.deletion)?.sources ?? []))[0]?.slot;
+        if (slot !== undefined && frozen.has(slot)) {
+          next.push({ ...r, step: { kind: "impossible", why: "block_past_upto" } });
+        } else next.push(slot === undefined ? r : { ...r, inSlot: slot });
+      }
+      rows = next;
+    }
+    // A whole slot's withdrawal before every privacy deletion's step in the slot it freezes
+    // (03-deletion "Within a slot": a confirmation or withdrawal on a frozen slot is refused).
+    for (const w of [...rows]) {
+      if (w.slotId === undefined || w.step.kind !== "cancel") continue;
+      const at = rows.indexOf(w);
+      const first = rows.findIndex((r) => r.inSlot === w.slotId);
+      if (first !== -1 && first < at) {
+        rows.splice(at, 1);
+        rows.splice(first, 0, w);
+      }
+    }
+    // A whole slot's confirmation or erasure after the steps it must follow.
+    for (const w of [...rows]) {
+      if (w.slotId === undefined || (w.step.kind !== "confirm" && w.step.kind !== "erase"))
+        continue;
+      const members = listOf(w);
+      const at = rows.indexOf(w);
+      let last = at;
+      rows.forEach((r, i) => {
+        if (i <= at || !APPENDS.has(r.step.kind)) return;
+        const before =
+          (r.slotId === undefined && members.has(r.deletion)) ||
+          (r.slotId === w.slotId && r.step.kind === "cancel");
+        if (before) last = i;
+      });
+      if (last > at) {
+        rows.splice(at, 1);
+        rows.splice(last, 0, w);
+      }
     }
     return rows;
   });
+}
+
+/** The log's whole slots' deletions, by ID: their slots. */
+async function wholeSlotsOf(tx: ReadTx): Promise<Map<string, string>> {
+  const r = await tx.query<{ id: string; slot_id: string | null }>(
+    "SELECT id, slot_id FROM deletions WHERE kind = 'slot'",
+  );
+  return new Map(r.rows.flatMap((x) => (x.slot_id === null ? [] : [[x.id, x.slot_id]])));
 }
 
 /** Why the restore flow stops at its deletions. */
@@ -407,20 +771,30 @@ export class RestoreDeletionsError extends Error {
     | "positions_not_cleared";
   /** The deletions concerned, in the registry's order. */
   readonly deletions: readonly DeletionId[];
-  constructor(code: RestoreDeletionsError["code"], deletions: readonly DeletionId[]) {
+  /** For `registry_log_impossible`, the case where it has a name (`block_past_upto`). */
+  readonly kind: string | undefined;
+  constructor(
+    code: RestoreDeletionsError["code"],
+    deletions: readonly DeletionId[],
+    kind?: string,
+  ) {
     super(
       code === "registry_log_impossible"
         ? "the deletion registry and the restored log have a combination no timeline leaves"
         : code === "deletion_backfill_not_implemented"
-          ? "the deletion registry has deletions of a whole slot the restored log lacks a step of; making them up in the log is not implemented yet"
+          ? "a whole slot's deletion is in the restored log or in the deletion registry, and this version's registry does not take whole-slot entries"
           : "an executed deletion's content is still in the log after the restore",
     );
     this.code = code;
     this.deletions = deletions;
+    this.kind = kind;
   }
 }
 
-/** What step 4 did, each list in the registry's order. */
+/**
+ * What step 4 did, each list in the order made: the registry's, but a whole slot's confirmation
+ * after the steps of its slot it follows (`restoreRowsOf`), and the order the trial found.
+ */
 export interface DeletionsReapplied {
   /** Confirmations worked out again and appended. */
   readonly confirmed: readonly DeletionId[];
@@ -434,8 +808,8 @@ export interface DeletionsReapplied {
   readonly corrected: readonly DeletionId[];
   /**
    * The whole slots' deletions among the confirmed, executed, cancelled and marked, with what was
-   * made up of each (`SlotReapplied`), in the registry's order. Always empty in this version: the
-   * restore refuses a whole slot's deletion to make up (`deletion_backfill_not_implemented`).
+   * made up of each (`SlotReapplied`), in the order they were made. The privacy deletions a whole
+   * slot's tombstone carried out with it are in `executed` too (`alsoExecuted`).
    */
   readonly slots: readonly SlotReapplied[];
 }
@@ -475,15 +849,8 @@ export async function reapplyDeletions(o: {
   // evaluated, and a host calls this without having opened the tenant to serve.
   await loadRsql();
   const rows = inOrder(await restoreRowsOf(o.store, o.anchor, o.tenant), o.order);
-  for (const kind of ["impossible", "not_implemented"] as const) {
-    const stop = rows.filter((r) => r.step.kind === kind);
-    if (stop.length > 0) {
-      throw new RestoreDeletionsError(
-        kind === "impossible" ? "registry_log_impossible" : "deletion_backfill_not_implemented",
-        stop.map((r) => r.deletion),
-      );
-    }
-  }
+  const refused = refusedRows(rows);
+  if (refused !== undefined) throw refused;
   const out = {
     confirmed: [] as DeletionId[],
     executed: [] as DeletionId[],
@@ -493,10 +860,20 @@ export async function reapplyDeletions(o: {
     slots: [] as SlotReapplied[],
   };
   for (const row of rows) {
+    // Listed by a whole slot's tombstone made here, which writes its entry.
+    if (row.coveredBy !== undefined) continue;
     const entry = (await o.anchor.read(o.tenant)).deletions.find(
       (e) => e.deletion === row.deletion,
     );
     const step = row.step;
+    if (row.slotId !== undefined && entry !== undefined && isSlotBackfill(step)) {
+      const made = await reapplySlotDeletion(o, entry, step);
+      if (made === undefined) continue;
+      out[made.did].push(row.deletion);
+      for (const x of made.alsoExecuted ?? []) if (!out.executed.includes(x)) out.executed.push(x);
+      out.slots.push(made);
+      continue;
+    }
     switch (step.kind) {
       case "none":
         // A mark from an earlier restore holds only while its row is one that writes it.
@@ -563,6 +940,34 @@ export async function reapplyDeletions(o: {
   return out;
 }
 
+/** A whole slot's step `reapplySlotDeletion` makes. */
+function isSlotBackfill(step: RestoreStep): step is SlotBackfillStep {
+  return (
+    step.kind === "confirm" ||
+    step.kind === "cancel" ||
+    step.kind === "tombstone" ||
+    step.kind === "erase" ||
+    (step.kind === "mark" && step.state === "cancelled")
+  );
+}
+
+/**
+ * The refusal of rows the restore cannot make, or undefined: a combination no timeline leaves first
+ * (those without a named case, then those of `block_past_upto`), then a whole slot's deletion the
+ * anchor stores do not accept the entry of (`deletion_backfill_not_implemented`).
+ */
+export function refusedRows(rows: readonly RestoreRow[]): RestoreDeletionsError | undefined {
+  const of = (f: (r: RestoreRow) => boolean) => rows.filter(f).map((r) => r.deletion);
+  const plain = of((r) => r.step.kind === "impossible" && r.step.why === undefined);
+  if (plain.length > 0) return new RestoreDeletionsError("registry_log_impossible", plain);
+  const past = of((r) => r.step.kind === "impossible" && r.step.why === "block_past_upto");
+  if (past.length > 0)
+    return new RestoreDeletionsError("registry_log_impossible", past, "block_past_upto");
+  const no = of((r) => r.step.kind === "not_implemented");
+  if (no.length > 0) return new RestoreDeletionsError("deletion_backfill_not_implemented", no);
+  return undefined;
+}
+
 /**
  * The confirmation the restored log lacks, worked out again from the entry's sources it has, in
  * `tx`; undefined when the log has it already (appended since the rows were read). A source another
@@ -581,6 +986,7 @@ async function planAgain(tx: Tx, entry: DeletionEntry): Promise<DeletionPlan | u
   if (slots.length !== 1) {
     throw new RestoreDeletionsError("registry_log_impossible", [entry.deletion]);
   }
+  await notFrozenByAnother(tx, slots[0] as string, entry.deletion);
   return planWithDerived(
     tx,
     await planDeletionOf(tx, { slot: slots[0] as string, sources: sources.map((s) => s.seq) }),
@@ -599,11 +1005,13 @@ const dueAtOf = (
   origin: "restored_unconfirmed" | "restored_pending",
   now: Instant,
   restoreCount: number | undefined,
+  /** The grace period: a privacy deletion's (24 hours), or a whole slot's (7 days). */
+  grace: number = GRACE_MS,
 ): DeletionEntry["dueAt"] => {
   if (origin === "restored_pending") return entry.dueAt;
   const ours = restoreCount !== undefined && entry.confirmedAtRestore === restoreCount;
   if (ours && Date.parse(entry.dueAt) > Date.parse(now)) return entry.dueAt;
-  return new Date(Date.parse(now) + GRACE_MS).toISOString() as DeletionEntry["dueAt"];
+  return new Date(Date.parse(now) + grace).toISOString() as DeletionEntry["dueAt"];
 };
 
 /**
@@ -809,7 +1217,12 @@ export async function trialDeletions(o: {
   const found = await o.store.write(async (tx) => {
     await tx.query("SAVEPOINT restore_deletions_trial");
     try {
-      const groups = await groupsOf(tx, steps, all);
+      const groups = await groupsOf(
+        tx,
+        steps,
+        all,
+        await madeByThisRestore(tx, o.anchor, o.tenant),
+      );
       const trial = new TrialRun(tx, o.now, entries, steps);
       return await searchOrder(steps, entries, groups, (xs) => trial.run(xs), searchOrders);
     } finally {
@@ -831,7 +1244,8 @@ export async function trialDeletions(o: {
 /**
  * The group of each of `steps`: steps whose deletions are joined, directly or through other
  * entries of the registry (`entries`, every one of them, with a step or not), by a row they touch
- * or by source data they delete are in one group. The rows an entry touches are those of the
+ * or by source data they delete, or a whole slot's deletion by its slot and by the deletions it
+ * lists, are in one group. The rows an entry touches are those of the
  * events its positions are in (the deleted writes' rows, its items'), read from the log's
  * `target_table` and `target_row` index columns, which an erasure leaves (it clears blocks, not
  * events), so a re-entry finds the same groups. Whether a step is refused is taken not to depend on
@@ -844,6 +1258,11 @@ export async function groupsOf(
   tx: ReadTx,
   steps: readonly RestoreRow[],
   entries: readonly DeletionEntry[],
+  /**
+   * The whole-slot deletions this restore made a step of already (`madeByThisRestore`): with those
+   * it has a step for still, the ones whose slot and list join other deletions.
+   */
+  made: ReadonlySet<string> = new Set(),
 ): Promise<number[]> {
   const parent = entries.map((_, i) => i);
   const find = (i: number): number => {
@@ -867,6 +1286,28 @@ export async function groupsOf(
     );
     for (const x of r.rows) rowOf.set(Number(x.seq), `${x.target_table} ${x.target_row}`);
   }
+  // The whole-slot deletions this restore has a step for, or made one of already: each is joined
+  // with the other whole-slot deletions of its slot, the deletions it lists and the privacy
+  // deletions of its sources' slot (their steps may wait for its withdrawal, listed by it or not).
+  // One with no step in this restore (withdrawn or carried out long before) joins nothing: the
+  // privacy deletions of its slot stay apart, each group with a bound of its own. Its steps made,
+  // a re-entry finds it among `made`, so the groups stay the first run's.
+  const active = new Set<string>([
+    ...made,
+    ...steps.flatMap((s) => (s.slotId === undefined ? [] : [s.deletion as string])),
+  ]);
+  const wholeSlots = new Set(
+    entries.flatMap((e) => (e.slotId === undefined || !active.has(e.deletion) ? [] : [e.slotId])),
+  );
+  const slotOfSource = new Map<number, string>();
+  const sourceSeqs = [...new Set(entries.flatMap((e) => e.sources.map((x) => x as number)))];
+  if (wholeSlots.size > 0 && sourceSeqs.length > 0) {
+    const r = await tx.query<{ seq: unknown; slot_id: string }>(
+      "SELECT seq, slot_id FROM sources WHERE seq = ANY($1)",
+      [sourceSeqs] as never,
+    );
+    for (const x of r.rows) slotOfSource.set(Number(x.seq), x.slot_id);
+  }
   const first = new Map<string, number>();
   const by = (key: string, i: number) => {
     const j = first.get(key);
@@ -879,6 +1320,17 @@ export async function groupsOf(
       const row = rowOf.get(p.seq as number);
       if (row !== undefined) by(`row ${row}`, i);
     }
+    // A whole slot's deletion with the other whole-slot deletions of its slot and the deletions it
+    // lists (03-deletion "Other deletions in the same slot, and the order of the backfill").
+    by(`deletion ${e.deletion}`, i);
+    if (e.slotId !== undefined && active.has(e.deletion)) {
+      by(`slot ${e.slotId}`, i);
+      for (const d of e.deletions ?? []) by(`deletion ${d.deletion}`, i);
+    }
+    for (const x of e.sources) {
+      const slot = slotOfSource.get(x as number);
+      if (slot !== undefined && wholeSlots.has(slot)) by(`slot ${slot}`, i);
+    }
   }
   const at = new Map(entries.map((e, i) => [e.deletion as string, i]));
   // A step's deletion is in the registry (steps are made of its entries); one without is its own.
@@ -886,6 +1338,47 @@ export async function groupsOf(
     const i = at.get(s.deletion);
     return i === undefined ? entries.length + k : find(i);
   });
+}
+
+/**
+ * The whole-slot deletions the restore in progress (the anchor's marker) made a step of already:
+ * those an event after its `tenant.restored` names in its `target` (a confirmation, withdrawal or
+ * tombstone of step 4). None before that event is appended.
+ */
+async function madeByThisRestore(
+  tx: ReadTx,
+  anchor: AnchorStore,
+  tenant: TenantId,
+): Promise<Set<string>> {
+  const restore = (await anchor.read(tenant)).restoreInProgress;
+  if (restore === undefined) return new Set();
+  const restored = await tx.query<{ seq: unknown; header: string }>(
+    "SELECT seq, header FROM log_events WHERE type = 'tenant.restored' ORDER BY seq DESC",
+  );
+  const at = restored.rows.find(
+    (x) => (JSON.parse(x.header) as { restore_id?: string }).restore_id === restore,
+  );
+  if (at === undefined) return new Set();
+  const r = await tx.query<{ seq: unknown }>(
+    `SELECT e.seq FROM log_events e WHERE e.seq > $1 AND e.slot IS NOT NULL
+     AND e.type IN ('deletion.confirmed', 'deletion.cancelled', 'deletion.executed')`,
+    [Number(at.seq)],
+  );
+  if (r.rows.length === 0) return new Set();
+  const meta = await readMetaBlocks(
+    tx,
+    r.rows.map((x) => Number(x.seq) as Seq),
+  );
+  const named = [...meta.values()].flatMap((m) => {
+    const d = (m.get("target") as { deletion?: unknown } | undefined)?.deletion;
+    return typeof d === "string" ? [d] : [];
+  });
+  if (named.length === 0) return new Set();
+  const whole = await tx.query<{ id: string }>(
+    "SELECT id FROM deletions WHERE kind = 'slot' AND id = ANY($1)",
+    [named] as never,
+  );
+  return new Set(whole.rows.map((x) => x.id));
 }
 
 /**
@@ -989,7 +1482,10 @@ export async function searchOrder<R extends { readonly at: number }>(
  *
  * - the confirmations (an erasure's included) keep the registry's order among themselves;
  * - a withdrawal of a deletion comes before the confirmation of a later one (in the registry) of
- *   any of the same source data: one pending deletion holds a source at a time;
+ *   any of the same source data: one pending deletion holds a source at a time; and before a whole
+ *   slot's confirmation (its erasure's too) when it is another whole-slot deletion of that slot, or
+ *   one it lists (03-deletion "Within a slot"); the privacy deletions it lists come before it in
+ *   the registry's order (`restoreRowsOf`), which the confirmations keep;
  * - tombstones come after every confirmation and withdrawal: live refuses a confirmation or a
  *   withdrawal on a row once a deletion of it was carried out.
  *
@@ -1026,21 +1522,47 @@ async function groupOrder<R extends { readonly at: number }>(
   };
   const sources = (i: number) =>
     new Set<number>(entries.get((steps[i] as RestoreRow).deletion)?.sources ?? []);
-  // The withdrawals each confirmation comes after: earlier deletions of any of its sources.
+  const slotOf = (i: number) => (steps[i] as RestoreRow).slotId;
+  const inSlotOf = (i: number) => (steps[i] as RestoreRow).inSlot;
+  // A privacy deletion's confirmation or withdrawal comes after the withdrawal of a whole-slot
+  // deletion that freezes its slot (03-deletion "Within a slot").
+  const withdrawnFirst = (j: number): number[] => {
+    const slot = inSlotOf(j);
+    return slot === undefined
+      ? []
+      : own.filter((i) => i !== j && kind(i) === "cancel" && slotOf(i) === slot);
+  };
+  const listed = (i: number) =>
+    new Set<string>(
+      (entries.get((steps[i] as RestoreRow).deletion)?.deletions ?? []).map((d) => d.deletion),
+    );
+  // The withdrawals each confirmation comes after: earlier deletions of any of its sources; for a
+  // whole slot's confirmation (an erasure's included), every withdrawal of another whole-slot
+  // deletion of its slot and of a deletion it lists (03-deletion "Within a slot"). The privacy
+  // deletions it lists come before it in the registry's order (`restoreRowsOf`), which the
+  // confirmations keep among themselves.
   const after = new Map(
     own.map((j) => [
       j,
       kind(j) !== "confirm"
-        ? []
+        ? withdrawnFirst(j)
         : own.filter(
-            (i) => i < j && kind(i) === "cancel" && [...sources(i)].some((x) => sources(j).has(x)),
+            (i) =>
+              i !== j &&
+              kind(i) === "cancel" &&
+              ((i < j && [...sources(i)].some((x) => sources(j).has(x))) ||
+                (slotOf(j) !== undefined &&
+                  (slotOf(i) === slotOf(j) || listed(j).has((steps[i] as RestoreRow).deletion))) ||
+                withdrawnFirst(j).includes(i)),
           ),
     ]),
   );
   const next = (placed: ReadonlySet<number>): number[] => {
     const left = own.filter((i) => !placed.has(i));
     const confirm = left.find((i) => kind(i) === "confirm");
-    const out = left.filter((i) => kind(i) === "cancel");
+    const out = left.filter(
+      (i) => kind(i) === "cancel" && (after.get(i) as number[]).every((x) => placed.has(x)),
+    );
     if (confirm !== undefined && (after.get(confirm) as number[]).every((i) => placed.has(i)))
       out.push(confirm);
     if (out.length === 0) {
@@ -1164,6 +1686,7 @@ class TrialRun {
   /** `row`'s step made in `tx`: the deletion it carried out, if any. Throws a refusal. */
   async #make(row: RestoreRow): Promise<DeletionEntry | undefined> {
     const tx = this.tx;
+    if (row.slotId !== undefined) return this.#makeSlot(row, row.slotId);
     if (row.step.kind === "confirm") {
       const entry = this.entries.get(row.deletion) as DeletionEntry;
       const plan = await planAgain(tx, entry);
@@ -1197,6 +1720,7 @@ class TrialRun {
     if (row.step.kind === "cancel") {
       const d = await deletionRow(tx, row.deletion);
       if (d === undefined || d.state !== "pending") return undefined;
+      await notFrozenByAnother(tx, d.slot, row.deletion);
       await appendCancellation(tx, await planCancellation(tx, d), {
         actor: "system",
         now: this.now,
@@ -1204,6 +1728,32 @@ class TrialRun {
       });
     }
     return undefined;
+  }
+
+  /** A whole slot's step, as `reapplySlotDeletion` makes it in the log, the anchor untouched. */
+  async #makeSlot(row: RestoreRow, slot: string): Promise<DeletionEntry | undefined> {
+    const tx = this.tx;
+    const entry = this.entries.get(row.deletion) as DeletionEntry;
+    const step = row.step;
+    if (step.kind === "cancel") {
+      await appendRestoredSlotCancellation(tx, row.deletion, this.now);
+      return undefined;
+    }
+    if (step.kind === "tombstone") {
+      const done = await tombstoneSlotAgain(tx, entry, [...this.entries.values()], this.now);
+      return done === undefined ? undefined : entry;
+    }
+    if (step.kind !== "confirm" && step.kind !== "erase") return undefined;
+    if ((await deletionRow(tx, row.deletion)) !== undefined) return undefined;
+    await notFrozenByAnother(tx, slot, row.deletion);
+    if (step.kind === "confirm") {
+      const dueAt = dueAtOf(entry, step.origin, this.now, undefined, SLOT_GRACE_MS);
+      await confirmSlotAgain(tx, entry, step.origin, dueAt, this.now);
+      return undefined;
+    }
+    await confirmSlotAgain(tx, entry, "restored_executed", this.now, this.now);
+    const done = await tombstoneSlotAgain(tx, entry, [...this.entries.values()], this.now);
+    return done === undefined ? undefined : entry;
   }
 }
 
@@ -1226,6 +1776,7 @@ async function withdraw(
     const d = await deletionRow(tx, id);
     // Withdrawn since the rows were read: nothing to append.
     if (d === undefined || d.state !== "pending") return;
+    await notFrozenByAnother(tx, d.slot, id);
     await appendCancellation(tx, await planCancellation(tx, d), {
       actor: "system",
       now: o.now,
@@ -1266,9 +1817,12 @@ export async function heldBeforehand(o: {
       .filter((r) => r.step.kind === "mark" && r.step.state === "executed")
       .map((r) => r.deletion as string),
   );
+  // Carried out again here: by a tombstone or an erasure of its own, or listed by a whole slot's.
   const carried = new Set(
     rows
-      .filter((r) => r.step.kind === "tombstone" || r.step.kind === "erase")
+      .filter(
+        (r) => r.step.kind === "tombstone" || r.step.kind === "erase" || r.coveredBy !== undefined,
+      )
       .map((r) => r.deletion as string),
   );
   const entries = (await o.anchor.read(o.tenant)).deletions.filter(
@@ -1286,10 +1840,18 @@ async function positionsHeld(
   return store.read((tx) => heldIn(tx, entries));
 }
 
-/** `positionsHeld` in `tx`. */
+/**
+ * `positionsHeld` in `tx`. A whole slot's entry lists no positions: for it, every data block of its
+ * slot up to its confirmation's `upto` in the log (03-deletion, the check after re-applying
+ * deletions), when the log has the confirmation.
+ */
 async function heldIn(tx: ReadTx, entries: readonly DeletionEntry[]): Promise<DeletionId[]> {
   const out: DeletionId[] = [];
   for (const e of entries) {
+    if ((e.kind as string) === "slot") {
+      if (await slotHeld(tx, e.deletion)) out.push(e.deletion);
+      continue;
+    }
     const seqs = [...new Set(e.positions.map((p) => p.seq))];
     if (seqs.length === 0) continue;
     const r = await tx.query<{ seq: unknown; path: string }>(
@@ -1300,4 +1862,31 @@ async function heldIn(tx: ReadTx, entries: readonly DeletionEntry[]): Promise<De
     if (r.rows.some((x) => listed.has(`${Number(x.seq)} ${x.path}`))) out.push(e.deletion);
   }
   return out;
+}
+
+/**
+ * Whether a data block of whole slot deletion `id`'s slot, up to its confirmation's `upto` in the
+ * log, holds a body: addresses and whether a body is there, never the body.
+ */
+async function slotHeld(tx: ReadTx, id: DeletionId): Promise<boolean> {
+  const d = (
+    await tx.query<{ confirmed_seq: unknown; slot_id: string | null }>(
+      "SELECT confirmed_seq, slot_id FROM deletions WHERE id = $1 AND kind = 'slot'",
+      [id],
+    )
+  ).rows[0];
+  if (d === undefined || d.slot_id === null) return false;
+  const confirmed = Number(d.confirmed_seq) as Seq;
+  const upto = (
+    (await readMetaBlocks(tx, [confirmed])).get(confirmed)?.get("target") as
+      | { upto?: unknown }
+      | undefined
+  )?.upto;
+  if (typeof upto !== "number") return false;
+  const r = await tx.query<{ type: string; path: string }>(
+    `SELECT e.type, c.path FROM log_events e JOIN log_content c ON c.seq = e.seq
+     WHERE e.slot = $1 AND e.seq <= $2 AND c.body IS NOT NULL`,
+    [d.slot_id, upto],
+  );
+  return r.rows.some((x) => !isMetaBlock(x.type, x.path));
 }

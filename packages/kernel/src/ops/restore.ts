@@ -19,11 +19,11 @@
 // marker: any step done is found done (step 2 by the marker's restore ID in a `tenant.restored`
 // header, steps 3 and 4 by comparing again and finding nothing to append) and not done again.
 //
-// The restore does not yet make a whole slot's deletion up in the log (an entry of one whose
-// confirmation, cancellation or tombstone the restored log lacks). A registry holding one, or a combination no timeline leaves, is
-// refused before anything is changed (`deletion_backfill_not_implemented`,
-// `registry_log_impossible`), never restored over: a restore that skipped it would let a deleted
-// thing come back.
+// A combination no timeline leaves is refused before anything is changed
+// (`registry_log_impossible`), never restored over: a restore that skipped it would let a deleted
+// thing come back. So is a whole slot's deletion in the restored log or in the register while the
+// anchor stores refuse whole-slot entries (`deletion_backfill_not_implemented`): the register could
+// not take it.
 
 import type { Instant, NodeId, Seq, TenantId } from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf } from "../apply/index.ts";
@@ -45,19 +45,24 @@ import {
   ORDERS_TRIED,
   RestoreDeletionsError,
   reapplyDeletions,
+  refusedRows,
   restoreRowsOf,
   trialDeletions,
 } from "./restore-deletions.ts";
 
 export type RestoreErrorCode =
   /**
-   * The registry has an entry of a whole slot's deletion whose confirmation, cancellation or
-   * tombstone the restored log lacks: making it up in the log is not provided yet.
+   * A whole slot's deletion is in the restored log or in the registry (an entry the log has as a
+   * whole slot's), while the anchor stores refuse whole-slot entries
+   * (../store/anchor-slot-entries.ts; an anchor holding one is refused as a newer release's when
+   * read, `too_new`): the registry could not hold it.
    */
   | "deletion_backfill_not_implemented"
   /**
    * The registry and the restored log have a combination no timeline leaves (`cancelled` in one,
-   * executed in the other).
+   * executed in the other). `kind` `block_past_upto`: a privacy deletion to make up would append a
+   * block of a slot after the whole-slot confirmation the restored log has and keeps (03-deletion
+   * "When the restored log already has the whole-slot confirmation").
    */
   | "registry_log_impossible"
   /**
@@ -79,7 +84,10 @@ export class RestoreError extends Error {
   readonly code: RestoreErrorCode;
   /** The deletions the refusal is about, for the codes of the registry. */
   readonly deletions: readonly string[];
-  /** For `deletion_again_not_implemented`: the shape this version refuses. */
+  /**
+   * For `deletion_again_not_implemented`: the shape this version refuses; for
+   * `registry_log_impossible`, the case where it has a name (`block_past_upto`).
+   */
   readonly kind: string | undefined;
   /**
    * Refused by the checks before the restore writes anything: nothing was changed. False only when
@@ -198,22 +206,18 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
   // registry's refusals are.
   const impossible = await o.store.read((tx) => impossibleConnections(tx, before.principals));
   if (impossible.length > 0) throw new ConnectionStateError(impossible);
-  // Step 4's rows this version cannot do, refused before anything changes.
-  const rows = await restoreRowsOf(o.store, o.anchor, o.tenant);
-  const stop = (kind: "not_implemented" | "impossible") =>
-    rows.filter((r) => r.step.kind === kind).map((r) => r.deletion as string);
-  if (stop("impossible").length > 0) {
+  // Step 4's rows no timeline leaves, or this version cannot do, refused before anything changes.
+  const stop = refusedRows(await restoreRowsOf(o.store, o.anchor, o.tenant));
+  if (stop !== undefined) {
     throw new RestoreError(
-      "registry_log_impossible",
-      "the deletion registry and the restored log have a combination no timeline leaves",
-      stop("impossible"),
-    );
-  }
-  if (stop("not_implemented").length > 0) {
-    throw new RestoreError(
-      "deletion_backfill_not_implemented",
-      "the deletion registry has deletions of a whole slot the restored log lacks a step of; making them up in the log is not implemented yet",
-      stop("not_implemented"),
+      stop.code,
+      stop.code === "registry_log_impossible"
+        ? stop.kind === "block_past_upto"
+          ? "a deletion to make up in the restored log would write a block of a slot past the upto of its whole-slot confirmation, which the restored log has"
+          : "the deletion registry and the restored log have a combination no timeline leaves"
+        : "a whole slot's deletion is in the restored log or in the deletion registry, and this version's registry does not take whole-slot entries",
+      stop.deletions,
+      stop.kind,
     );
   }
   const held = await heldBeforehand(o);
@@ -336,7 +340,7 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
   }).catch((e: unknown) => {
     // The marker stays: the tenant does not serve, and running the flow again re-enters here.
     if (e instanceof RestoreDeletionsError) {
-      throw new RestoreError(e.code, e.message, e.deletions, undefined, false);
+      throw new RestoreError(e.code, e.message, e.deletions, e.kind, false);
     }
     throw e;
   });

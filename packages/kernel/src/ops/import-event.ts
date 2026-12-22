@@ -18,11 +18,13 @@
 // judged by the file's blocks (09 §5.2, `ExportFileReader`), not by the manifest's
 // `pending_deletions`: segments may differ (§8), and the manifest is under no checksum. A file that
 // includes the pending content imports, its deletions still pending. A whole slot's deletion held as
-// placeholders is refused here (`replay_failed`, `kind` `pending_deletion_placeholder`, saying what
-// to do instead), before ④, the tenant left empty: its tombstone is not in this version. One held
-// with its content, pending in the imported log, is refused here too (`ImportNotInThisVersion`): this
-// version can neither cancel nor carry it out; so is any whole slot's deletion while the anchor
-// stores refuse its entry, which the next opening would have to add.
+// placeholders gets its tombstone too, in the same order (`appendSlotPlaceholderTombstone`), while
+// the anchor stores accept its entry; while they refuse it, it is refused here (`replay_failed`,
+// `kind` `pending_deletion_placeholder`, saying what to do instead), before ④, the tenant left
+// empty. One held with its content, pending in the imported log, is refused here too
+// (`ImportNotInThisVersion`): this version can neither cancel nor carry it out; so is any whole
+// slot's deletion while the anchor stores refuse its entry, which the next opening would have to
+// add.
 
 import type {
   ExportManifest,
@@ -33,15 +35,21 @@ import type {
   UserId,
 } from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf } from "../apply/index.ts";
-import { appendOperation, forgetRestores, ImportRejected, readTail } from "../log/index.ts";
+import {
+  appendOperation,
+  forgetRestores,
+  ImportRejected,
+  readMetaBlocks,
+  readTail,
+} from "../log/index.ts";
 import { slotDeletionEntriesAccepted } from "../store/anchor-slot-entries.ts";
 import { STORAGE_FORMAT_VERSION } from "../store/format-v1.ts";
 import type { TenantStore, Tx } from "../store/ports.ts";
 import { restorePoint } from "../store/restore-point.ts";
-import { WriteError } from "../write/errors.ts";
 import { appendTombstone } from "./deletion-execute.ts";
 import { OpsError } from "./errors.ts";
 import { newNodeId } from "./ids.ts";
+import { appendWholeSlotTombstone, type ListedInTombstone } from "./slot-deletion-execute.ts";
 
 export interface ImportEventInput {
   /** The importing user, registered by the event. */
@@ -106,13 +114,27 @@ export class ImportNotInThisVersion extends Error {
   }
 }
 
+/** Whether the deletion confirmed at `confirmed` is cancelled in the log (its slot's events not applied). */
+async function cancelledInLog(tx: Tx, confirmed: Seq): Promise<boolean> {
+  const meta = (await readMetaBlocks(tx, [confirmed])).get(confirmed);
+  const id = (meta?.get("target") as { deletion?: unknown } | undefined)?.deletion;
+  const r = await tx.query<{ seq: unknown }>(
+    "SELECT e.seq FROM log_events e JOIN log_events c ON c.seq = $1 AND e.slot = c.slot WHERE e.type = 'deletion.cancelled' AND e.seq > $1",
+    [confirmed],
+  );
+  const metas = await readMetaBlocks(
+    tx,
+    r.rows.map((x) => Number(x.seq) as Seq),
+  );
+  return [...metas.values()].some(
+    (m) => (m.get("target") as { deletion?: unknown } | undefined)?.deletion === id,
+  );
+}
+
 /**
  * Appends, in `tx`, the import tombstone of the whole slot's deletion confirmed at `input.confirmed`,
  * which the file holds as placeholders (09-event-format «tenant.imported», «Deleting a whole slot»;
- * 03-deletion "Import into an empty tenant"), and applies it; returns its `seq`. Not built yet:
- * `not_in_this_version` (`operation`, `import`); unreachable until step 6 opens the import's judgement
- * of a whole slot's deletion (the register's acceptance of such entries stays closed until step 7), as `appendImportEvent` refuses such a
- * file before it appends anything (`replay_failed`, `kind` `pending_deletion_placeholder`).
+ * 03-deletion "Import into an empty tenant"), and applies it; returns its `seq`.
  *
  * Called by `appendImportEvent` after `tenant.imported`, with the privacy deletions' import
  * tombstones, all in ascending order of their confirmations' `seq`, for each `placeholders` entry that
@@ -126,19 +148,90 @@ export class ImportNotInThisVersion extends Error {
  * applied: the deletions table holds the deletion and each listed one in the state it lists, and the
  * numbering floor and the used `slot_id` are recorded. The deletion cannot be cancelled at the
  * target. The register is not written here: `finishImport` (step ⑥) builds it from the log, where
- * these deletions are no longer pending.
+ * these deletions are no longer pending. A confirmation that is no whole slot's, or a listed
+ * deletion the imported log does not confirm in the slot, is `internal`.
  */
 export async function appendSlotPlaceholderTombstone(
-  _tx: Tx,
-  _input: {
+  tx: Tx,
+  input: {
     /** The `seq` of the whole slot's `deletion.confirmed`. */
     readonly confirmed: Seq;
     readonly now: Instant;
   },
 ): Promise<Seq> {
-  throw new WriteError("not_in_this_version", "import is not in this version", {
-    reason: "operation",
-    operation: "import",
+  const head = (
+    await tx.query<{ slot: string | null; type: string }>(
+      "SELECT slot, type FROM log_events WHERE seq = $1",
+      [input.confirmed],
+    )
+  ).rows[0];
+  const meta = (await readMetaBlocks(tx, [input.confirmed])).get(input.confirmed);
+  const target = meta?.get("target") as
+    | { deletion?: unknown; due_at?: unknown; upto?: unknown }
+    | undefined;
+  const maxIds = meta?.get("max_ids");
+  const list = meta?.get("deletions") as { deletion: string; kind: string }[] | undefined;
+  const slot = head?.slot;
+  if (
+    head?.type !== "deletion.confirmed" ||
+    slot === null ||
+    slot === undefined ||
+    typeof target?.deletion !== "string" ||
+    typeof target.due_at !== "string" ||
+    typeof target.upto !== "number" ||
+    maxIds === undefined ||
+    !Array.isArray(list)
+  ) {
+    throw new OpsError(
+      "internal",
+      `appendSlotPlaceholderTombstone: ${input.confirmed} is no whole slot's confirmation`,
+    );
+  }
+  // The slot's confirmations and cancellations, by the deletion their `target` names: metadata,
+  // which the export writes as it is (a placeholder stands for data blocks only).
+  const events = await tx.query<{ seq: unknown; type: string }>(
+    `SELECT seq, type FROM log_events
+     WHERE slot = $1 AND type IN ('deletion.confirmed', 'deletion.cancelled') ORDER BY seq`,
+    [slot],
+  );
+  const metas = await readMetaBlocks(
+    tx,
+    events.rows.map((x) => Number(x.seq) as Seq),
+  );
+  const confirmedAt = new Map<string, { seq: Seq; due_at: string }>();
+  const cancelled = new Set<string>();
+  for (const e of events.rows) {
+    const seq = Number(e.seq) as Seq;
+    const t = metas.get(seq)?.get("target") as { deletion?: string; due_at?: string } | undefined;
+    if (t?.deletion === undefined) continue;
+    if (e.type === "deletion.cancelled") cancelled.add(t.deletion);
+    else if (!confirmedAt.has(t.deletion))
+      confirmedAt.set(t.deletion, { seq, due_at: t.due_at as string });
+  }
+  const listed = list.map((d): ListedInTombstone => {
+    const c = confirmedAt.get(d.deletion);
+    if (c === undefined)
+      throw new OpsError(
+        "internal",
+        `appendSlotPlaceholderTombstone: ${d.deletion}, listed by ${target.deletion as string}, is not confirmed in its slot`,
+      );
+    return {
+      deletion: d.deletion,
+      kind: d.kind,
+      seq: c.seq,
+      due_at: c.due_at,
+      state: cancelled.has(d.deletion) ? "cancelled" : "executed",
+    };
+  });
+  return appendWholeSlotTombstone(tx, {
+    id: target.deletion,
+    slot,
+    now: input.now,
+    upto: target.upto as Seq,
+    confirmed: { seq: input.confirmed, due_at: target.due_at },
+    maxIds,
+    listed,
+    why: { reason: "import_placeholder", trigger: "import" },
   });
 }
 
@@ -190,9 +283,11 @@ export async function appendImportEvent(
         `the manifest's restore count is not the imported log's own (${latest.restoreCount})`,
       );
     }
-    // The deletions the tombstones below carry out, as the replayed log has them: pending, by
-    // source. A whole slot's is refused.
-    const held: { seq: Seq; id: string }[] = [];
+    // The deletions the tombstones below carry out, in ascending order of their confirmations: by
+    // source, pending as the replayed log has them; a whole slot's, whose slot's events were not
+    // applied, by its confirmation in the log (refused while the anchor stores refuse its entry,
+    // as before anything else here).
+    const held: { seq: Seq; id: string; whole: boolean }[] = [];
     for (const placeholder of [...(o.placeholders ?? [])].sort((x, y) => x - y)) {
       // A whole slot's confirmation names its `upto` (09 §5.9 «Deleting a whole slot»); its slot's events
       // are not applied at import, so the deletions table does not hold it.
@@ -209,6 +304,18 @@ export async function appendImportEvent(
           [placeholder],
         )
       ).rows[0];
+      if ((whole || d?.kind === "slot") && slotDeletionEntriesAccepted()) {
+        // Cancelled in the file: its placeholders stand for content the file lacks (the file
+        // reader refuses it first, `ExportFileReader`).
+        if (await cancelledInLog(tx, placeholder))
+          throw new ImportRejected(
+            "replay_failed",
+            "the export holds placeholders of a deletion it later cancels, so the content they stand for is not in it: export again from before this deletion was confirmed, or export with the pending content included (include_pending_deletion; the CLI's --include-pending-deletion)",
+            { seq: placeholder, kind: "pending_deletion_placeholder" },
+          );
+        held.push({ seq: placeholder, id: "", whole: true });
+        continue;
+      }
       if (whole || d?.kind === "slot") {
         throw new ImportRejected(
           "replay_failed",
@@ -222,7 +329,7 @@ export async function appendImportEvent(
           `appendImportEvent: the deletion confirmed at ${placeholder} is not pending in the imported log`,
         );
       }
-      held.push({ seq: placeholder, id: d.id });
+      held.push({ seq: placeholder, id: d.id, whole: false });
     }
     // A whole slot's deletion pending in the imported log, its content included: refused, as its
     // placeholders are above (whatever the anchor stores accept of its entry).
@@ -271,6 +378,10 @@ export async function appendImportEvent(
     });
     await applyEvents(tx, eventsOf(op));
     for (const d of held) {
+      if (d.whole) {
+        await appendSlotPlaceholderTombstone(tx, { confirmed: d.seq, now: o.now });
+        continue;
+      }
       await appendTombstone(tx, {
         id: d.id,
         now: o.now,

@@ -897,16 +897,20 @@ async function replayedReceipt(
       reason: "inconsistent",
     });
   }
-  // Immediate: due at the instant of its confirmation (03-deletion «Deleting a whole slot»,
-  // "Immediately"), which the confirmation records itself: its `ctx.now` and its `target.due_at`
-  // (09 §5.1, §5.9), equal for an immediate deletion, a grace period apart for any other. Not the
-  // event header's `at`: that is the later of the confirmation's now and the event before's `at`
-  // (09 §2.1), so a clock behind the last event's makes them differ. A confirmation the restore
-  // makes up again from the register (not in this version: the restore refuses a whole slot's,
-  // ./restore-deletions.ts) must keep the two equal for an immediate deletion, or change this.
+  // Immediate: no grace period, as the confirmation records it itself, not as the time of the
+  // replay finds it: its own `target.due_at` is not later than its own `ctx.now` (09 §5.1, §5.9).
+  // A live immediate deletion has the two equal (03-deletion «Deleting a whole slot»,
+  // "Immediately"); one the restore made up from the register is due at once when carried out
+  // again (`restored_executed`, due at its own time) or when its due time had passed by the restore
+  // (`restored_pending`); a new grace period (`restored_unconfirmed`), or a due time still ahead,
+  // is not. Not the event header's `at`: that is the later of the confirmation's now and the event
+  // before's `at` (09 §2.1), so a clock behind the last event's makes them differ.
   const ctxNow = (head?.get("ctx") as { now?: unknown } | undefined)?.now;
   const dueAt = (head?.get("target") as { due_at?: unknown } | undefined)?.due_at;
-  const immediate = typeof ctxNow === "string" && ctxNow === dueAt;
+  const immediate =
+    typeof ctxNow === "string" &&
+    typeof dueAt === "string" &&
+    Date.parse(dueAt) <= Date.parse(ctxNow);
   // Rebuilt from the log only (04-contract §14 «What a replay returns»): the confirmation records
   // the deletion, its expiry and the items it closed; what the preview worked out on the state at
   // the confirmation is not recorded, and is left out rather than worked out again now. The
@@ -992,6 +996,11 @@ async function appendSlotDeletion(
     readonly actor: OpsContext["actor"];
     readonly now: OpsContext["now"];
     readonly head: Readonly<Record<string, JsonValue>>;
+    /**
+     * Why it is confirmed (09 §5.9 `target.origin`): `request` (the default), or the restore flow's,
+     * appended as `system` with `trigger: "restore"`.
+     */
+    readonly origin?: "request" | "restored_unconfirmed" | "restored_pending" | "restored_executed";
   },
 ): Promise<Seq> {
   const upto = d.self + d.items.length;
@@ -1000,7 +1009,7 @@ async function appendSlotDeletion(
     kind: "slot",
     due_at: d.dueAt,
     sources: [],
-    origin: "request",
+    origin: d.origin ?? "request",
     upto,
   };
   const op = await appendOperation(tx, {
@@ -1011,6 +1020,7 @@ async function appendSlotDeletion(
         type: "deletion.confirmed",
         v: deletionEventVersion("deletion.confirmed", target),
         slot: d.slot as SlotId,
+        ...(d.actor === "system" ? { trigger: "restore" } : {}),
         blocks: {
           ctx: {
             now: d.now,
@@ -1044,4 +1054,62 @@ async function appendSlotDeletion(
   }
   await applyEvents(tx, eventsOf(op));
   return seq;
+}
+
+/**
+ * A whole slot's confirmation the restore flow makes up from the register (03-deletion «An entry for
+ * a whole-slot deletion»; ./restore-deletions.ts `reapplySlotDeletion`), appended and applied in
+ * `tx` as `system` (`trigger: "restore"`): of the same shape as a live one (`appendSlotDeletion`),
+ * worked out on the restored log as a live confirmation works it out there: it closes the slot's
+ * open items (`superseded_items`, one `item.superseded` each), its `max_ids` by `maxIdsOf`, its
+ * `summary` the hash a preview of the slot would bind now (of the slot's identity alone when the
+ * restored log has no current version of it, or no such slot at all); its list (`deletions`) the
+ * register's, given; `upto` the operation's last event. Its `seq` and `upto`.
+ */
+export async function appendRestoredSlotConfirmation(
+  tx: Tx,
+  d: {
+    readonly id: string;
+    readonly slot: string;
+    readonly dueAt: string;
+    readonly origin: "restored_unconfirmed" | "restored_pending" | "restored_executed";
+    readonly list: readonly ListedDeletionRef[];
+    readonly now: OpsContext["now"];
+  },
+): Promise<{ readonly seq: Seq; readonly upto: Seq }> {
+  const s = await slotNow(tx, d.slot);
+  const items = await openItemsOf(tx, d.slot);
+  const last = await lastEventOf(tx, d.slot);
+  const hash =
+    s === undefined
+      ? createHash("sha256")
+          .update(canonicalize({ slot: d.slot, last } as unknown as JsonValue), "utf8")
+          .digest("hex")
+      : summaryHash(
+          d.slot,
+          last,
+          (await previewIn(tx, s, { now: d.now, user: true })).preview,
+          items,
+        );
+  const policy = await tx.query<{ policy_version: unknown }>(
+    "SELECT policy_version FROM slots WHERE id = $1",
+    [d.slot],
+  );
+  const self = (((await readTail(tx))?.seq ?? 0) + 1) as Seq;
+  const seq = await appendSlotDeletion(tx, {
+    id: d.id,
+    slot: d.slot,
+    self,
+    dueAt: d.dueAt,
+    hash,
+    policyVersion: Number(policy.rows[0]?.policy_version ?? 1),
+    items: items.map((x) => x.item),
+    list: d.list,
+    maxIds: await maxIdsOf(tx, d.slot),
+    actor: "system" as OpsContext["actor"],
+    now: d.now,
+    head: {},
+    origin: d.origin,
+  });
+  return { seq, upto: (seq + items.length) as Seq };
 }
