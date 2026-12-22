@@ -615,10 +615,21 @@ describe("the groups of a whole slot's deletion (groupsOf)", () => {
       { deletion: "W", sources: [], positions: [], slotId: "S", deletions: [] },
       { deletion: "Q", sources: [6], positions: [] },
     ] as unknown as DeletionEntry[];
-    const step = (deletion: string) =>
-      ({ deletion, registry: "pending", log: "none", step: { kind: "cancel" } }) as RestoreRow;
-    const g = await groupsOf(tx, [step("P"), step("W"), step("Q")], entries);
+    const step = (deletion: string, slotId?: string) =>
+      ({
+        deletion,
+        registry: "pending",
+        log: "none",
+        step: { kind: "cancel" },
+        ...(slotId !== undefined ? { slotId } : {}),
+      }) as RestoreRow;
+    const g = await groupsOf(tx, [step("P"), step("W", "S"), step("Q")], entries);
     expect(g[0]).toBe(g[1]);
     expect(g[2]).not.toBe(g[0]);
+    // W with no step in this restore (withdrawn long before), not made by it either: it joins
+    // nothing; made by it already (a re-entry), it joins as before.
+    const wFirst = [entries[1], entries[0], entries[2]] as DeletionEntry[];
+    expect(await groupsOf(tx, [step("P"), step("Q")], wFirst)).toEqual([1, 2]);
+    expect(await groupsOf(tx, [step("P"), step("Q")], wFirst, new Set(["W"]))).toEqual([0, 2]);
   });
 });

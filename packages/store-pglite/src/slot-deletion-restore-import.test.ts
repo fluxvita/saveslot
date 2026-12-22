@@ -896,6 +896,51 @@ describe("a whole slot's withdrawal before the privacy deletions of its slot", (
   );
 });
 
+describe("the group of a whole slot's withdrawal (the order search)", () => {
+  it(
+    "Q1 listed by W1; after the backup W1 and Q1 withdrawn, Q2 confirmed on Q1's source, P on another; Q2 before Q1 in the registry: P waits for W1's withdrawal in its group, restored",
+    async () => {
+      await note("diary.notes", "walk", "a long walk by the river");
+      await note("diary.notes", "swim", "a swim in the cold lake");
+      const q1 = await privacy("a long walk by the river");
+      const w1 = await whole("diary");
+      expect((await entryOf(w1)).deletions).toEqual([{ deletion: q1, kind: "privacy" }]);
+      const b = await backup();
+      await withdrawWhole(w1);
+      await cancelPrivacy(q1);
+      const q2 = await privacy("a long walk by the river");
+      const p = await privacy("a swim in the cold lake");
+      const e = await entryOf(q1);
+      await anchor.removeDeletion(TENANT as never, q1 as never);
+      await anchor.putDeletion(TENANT as never, e);
+      expect((await anchor.read(TENANT as never)).deletions.map((x) => x.deletion)).toEqual([
+        w1,
+        q2,
+        p,
+        q1,
+      ]);
+      const store = await putBack(b);
+      const r = await restore(store);
+      const made = await appended(store, b);
+      const names: Record<string, string> = { [w1]: "w1", [q1]: "q1", [q2]: "q2", [p]: "p" };
+      expect(
+        made
+          .filter((x) => String(x.type).startsWith("deletion."))
+          .map((x) => `${x.type} ${names[x.blocks.target.deletion]}`),
+      ).toEqual([
+        "deletion.cancelled w1",
+        "deletion.cancelled q1",
+        "deletion.confirmed q2",
+        "deletion.confirmed p",
+      ]);
+      expect(r.deletions).toMatchObject({ cancelled: [w1, q1] });
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    T,
+  );
+});
+
 describe("a replayed receipt of a confirmation the restore made up: immediate by what it records", () => {
   /** The store with its bounded statements failing as a lock held past the wait does (55P03). */
   const heldDrop = (store: TenantStore): TenantStore =>

@@ -1217,7 +1217,12 @@ export async function trialDeletions(o: {
   const found = await o.store.write(async (tx) => {
     await tx.query("SAVEPOINT restore_deletions_trial");
     try {
-      const groups = await groupsOf(tx, steps, all);
+      const groups = await groupsOf(
+        tx,
+        steps,
+        all,
+        await madeByThisRestore(tx, o.anchor, o.tenant),
+      );
       const trial = new TrialRun(tx, o.now, entries, steps);
       return await searchOrder(steps, entries, groups, (xs) => trial.run(xs), searchOrders);
     } finally {
@@ -1253,6 +1258,11 @@ export async function groupsOf(
   tx: ReadTx,
   steps: readonly RestoreRow[],
   entries: readonly DeletionEntry[],
+  /**
+   * The whole-slot deletions this restore made a step of already (`madeByThisRestore`): with those
+   * it has a step for still, the ones whose slot and list join other deletions.
+   */
+  made: ReadonlySet<string> = new Set(),
 ): Promise<number[]> {
   const parent = entries.map((_, i) => i);
   const find = (i: number): number => {
@@ -1276,9 +1286,19 @@ export async function groupsOf(
     );
     for (const x of r.rows) rowOf.set(Number(x.seq), `${x.target_table} ${x.target_row}`);
   }
-  // The slots of the registry's whole-slot deletions: a privacy deletion of their sources' slot is
-  // joined with them (its step may wait for their withdrawal, listed by them or not).
-  const wholeSlots = new Set(entries.flatMap((e) => (e.slotId === undefined ? [] : [e.slotId])));
+  // The whole-slot deletions this restore has a step for, or made one of already: each is joined
+  // with the other whole-slot deletions of its slot, the deletions it lists and the privacy
+  // deletions of its sources' slot (their steps may wait for its withdrawal, listed by it or not).
+  // One with no step in this restore (withdrawn or carried out long before) joins nothing: the
+  // privacy deletions of its slot stay apart, each group with a bound of its own. Its steps made,
+  // a re-entry finds it among `made`, so the groups stay the first run's.
+  const active = new Set<string>([
+    ...made,
+    ...steps.flatMap((s) => (s.slotId === undefined ? [] : [s.deletion as string])),
+  ]);
+  const wholeSlots = new Set(
+    entries.flatMap((e) => (e.slotId === undefined || !active.has(e.deletion) ? [] : [e.slotId])),
+  );
   const slotOfSource = new Map<number, string>();
   const sourceSeqs = [...new Set(entries.flatMap((e) => e.sources.map((x) => x as number)))];
   if (wholeSlots.size > 0 && sourceSeqs.length > 0) {
@@ -1303,8 +1323,10 @@ export async function groupsOf(
     // A whole slot's deletion with the other whole-slot deletions of its slot and the deletions it
     // lists (03-deletion "Other deletions in the same slot, and the order of the backfill").
     by(`deletion ${e.deletion}`, i);
-    if (e.slotId !== undefined) by(`slot ${e.slotId}`, i);
-    for (const d of e.deletions ?? []) by(`deletion ${d.deletion}`, i);
+    if (e.slotId !== undefined && active.has(e.deletion)) {
+      by(`slot ${e.slotId}`, i);
+      for (const d of e.deletions ?? []) by(`deletion ${d.deletion}`, i);
+    }
     for (const x of e.sources) {
       const slot = slotOfSource.get(x as number);
       if (slot !== undefined && wholeSlots.has(slot)) by(`slot ${slot}`, i);
@@ -1316,6 +1338,47 @@ export async function groupsOf(
     const i = at.get(s.deletion);
     return i === undefined ? entries.length + k : find(i);
   });
+}
+
+/**
+ * The whole-slot deletions the restore in progress (the anchor's marker) made a step of already:
+ * those an event after its `tenant.restored` names in its `target` (a confirmation, withdrawal or
+ * tombstone of step 4). None before that event is appended.
+ */
+async function madeByThisRestore(
+  tx: ReadTx,
+  anchor: AnchorStore,
+  tenant: TenantId,
+): Promise<Set<string>> {
+  const restore = (await anchor.read(tenant)).restoreInProgress;
+  if (restore === undefined) return new Set();
+  const restored = await tx.query<{ seq: unknown; header: string }>(
+    "SELECT seq, header FROM log_events WHERE type = 'tenant.restored' ORDER BY seq DESC",
+  );
+  const at = restored.rows.find(
+    (x) => (JSON.parse(x.header) as { restore_id?: string }).restore_id === restore,
+  );
+  if (at === undefined) return new Set();
+  const r = await tx.query<{ seq: unknown }>(
+    `SELECT e.seq FROM log_events e WHERE e.seq > $1 AND e.slot IS NOT NULL
+     AND e.type IN ('deletion.confirmed', 'deletion.cancelled', 'deletion.executed')`,
+    [Number(at.seq)],
+  );
+  if (r.rows.length === 0) return new Set();
+  const meta = await readMetaBlocks(
+    tx,
+    r.rows.map((x) => Number(x.seq) as Seq),
+  );
+  const named = [...meta.values()].flatMap((m) => {
+    const d = (m.get("target") as { deletion?: unknown } | undefined)?.deletion;
+    return typeof d === "string" ? [d] : [];
+  });
+  if (named.length === 0) return new Set();
+  const whole = await tx.query<{ id: string }>(
+    "SELECT id FROM deletions WHERE kind = 'slot' AND id = ANY($1)",
+    [named] as never,
+  );
+  return new Set(whole.rows.map((x) => x.id));
 }
 
 /**
