@@ -1,9 +1,18 @@
 // Fictional browsing fixtures for the 0.6.0 web viewer dev mock and unit tests (#639).
 // Uses type-only workspace imports so `vite.config.ts` can load the mock without built packages.
 
-import type { Actor, DateStr, PendingListItem, SlotId } from "@fluxvita/saveslot-contract";
+import type {
+  Actor,
+  CatalogTable,
+  DateStr,
+  PendingListItem,
+  SlotId,
+} from "@fluxvita/saveslot-contract";
 import type { BrowsingCatalogSlot, BrowsingCatalogTable } from "../browsing-contract.ts";
 import { USER } from "./fixtures.ts";
+
+/** A table's ID as the contract types it (`t` and a number). */
+type TableId = CatalogTable["table_id"];
 
 const DESKTOP_AGENT: Actor = {
   kind: "connection",
@@ -21,13 +30,13 @@ export const MOCK_LEDGER_SLOT_ID: SlotId = `sl_${"3".repeat(16)}`;
 export const MOCK_HEALTH_SLOT_ID: SlotId = `sl_${"4".repeat(16)}`;
 export const MOCK_READING_SLOT_ID: SlotId = `sl_${"5".repeat(16)}`;
 
-export const MOCK_TABLE_EXPENSES_ID = `t_${"a".repeat(16)}`;
-export const MOCK_TABLE_BUDGETS_ID = `t_${"b".repeat(16)}`;
-export const MOCK_TABLE_MONTHLY_SUMMARY_ID = `t_${"c".repeat(16)}`;
-export const MOCK_TABLE_WORKOUTS_ID = `t_${"d".repeat(16)}`;
-export const MOCK_TABLE_WEIGHT_ID = `t_${"e".repeat(16)}`;
-export const MOCK_TABLE_WEARABLE_SLEEP_ID = `t_${"f".repeat(16)}`;
-export const MOCK_TABLE_BOOKS_ID = `t_${"g".repeat(16)}`;
+export const MOCK_TABLE_EXPENSES_ID: TableId = "t101";
+export const MOCK_TABLE_BUDGETS_ID: TableId = "t102";
+export const MOCK_TABLE_MONTHLY_SUMMARY_ID: TableId = "t103";
+export const MOCK_TABLE_WORKOUTS_ID: TableId = "t104";
+export const MOCK_TABLE_WEIGHT_ID: TableId = "t105";
+export const MOCK_TABLE_WEARABLE_SLEEP_ID: TableId = "t106";
+export const MOCK_TABLE_BOOKS_ID: TableId = "t107";
 
 export interface MockSlotFixture {
   readonly summary: BrowsingCatalogSlot;

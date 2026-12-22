@@ -3,10 +3,13 @@ import type { BrowsingCatalogSlot } from "./browsing-contract.ts";
 import { fetchFullSlot, mergeCatalogSlots } from "./catalog-paging.ts";
 import { WebClient } from "./client.ts";
 
+/** A table's ID as the contract types it (`t` and a number). */
+type TableId = BrowsingCatalogSlot["tables"][number]["table_id"];
+
 function makeSlot(
   slotId: `sl_${string}`,
   slot: string,
-  tableIds: readonly string[],
+  tableIds: readonly TableId[],
   counts?: { rows: number; pending: number },
 ): BrowsingCatalogSlot {
   return {
@@ -27,17 +30,17 @@ function makeSlot(
 describe("catalog paging helpers", () => {
   it("merges straddling slots by slot_id and deduplicates tables without duplicating cards", () => {
     const page1 = [
-      makeSlot("sl_0001", "ledger", ["t_1", "t_2"], { rows: 100, pending: 2 }),
-      makeSlot("sl_0002", "health", ["t_3"]),
+      makeSlot("sl_0001", "ledger", ["t1", "t2"], { rows: 100, pending: 2 }),
+      makeSlot("sl_0002", "health", ["t3"]),
     ];
     const page2 = [
-      makeSlot("sl_0002", "health", ["t_3", "t_4", "t_5"], { rows: 40, pending: 0 }),
-      makeSlot("sl_0003", "reading", ["t_6"]),
+      makeSlot("sl_0002", "health", ["t3", "t4", "t5"], { rows: 40, pending: 0 }),
+      makeSlot("sl_0003", "reading", ["t6"]),
     ];
 
     const merged = mergeCatalogSlots(page1, page2);
     expect(merged.map((s) => s.slot_id)).toEqual(["sl_0001", "sl_0002", "sl_0003"]);
-    expect(merged[1]?.tables.map((t) => t.table_id)).toEqual(["t_3", "t_4", "t_5"]);
+    expect(merged[1]?.tables.map((t) => t.table_id)).toEqual(["t3", "t4", "t5"]);
     expect(merged[1]?.counts).toEqual({ rows: 40, pending: 0 });
   });
 
@@ -59,7 +62,7 @@ describe("catalog paging helpers", () => {
                   makeSlot(
                     "sl_big",
                     "big",
-                    Array.from({ length: 50 }, (_, i) => `t_${i + 1}`),
+                    Array.from({ length: 50 }, (_, i): TableId => `t${i + 1}`),
                     { rows: 500, pending: 1 },
                   ),
                 ],
@@ -68,7 +71,7 @@ describe("catalog paging helpers", () => {
             : {
                 level: "list",
                 total: 2,
-                slots: [makeSlot("sl_big", "big", ["t_51", "t_52"])],
+                slots: [makeSlot("sl_big", "big", ["t51", "t52"])],
                 caller: { actor: "u_1", kind: "user", scopes: ["saveslot.read"], slots: "all" },
               };
         return new Response(JSON.stringify(body), {
