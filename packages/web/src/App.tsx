@@ -44,6 +44,8 @@ import {
   tablePath,
 } from "./routes.ts";
 import type { WebSession } from "./session.ts";
+import { useViewerTitle } from "./viewer-title.ts";
+import { routeTitle } from "./viewer-title-format.ts";
 
 const THEME_STORAGE_KEY = "saveslot.web.theme.v1";
 const LOCALE_STORAGE_KEY = "saveslot.web.locale.v1";
@@ -296,6 +298,16 @@ export function App({
   const s = getStrings(locale);
   const route = parseRoute(pathname);
   const currentPath = viewerPath(window.location);
+  useViewerTitle(
+    locale,
+    state?.kind === "ready"
+      ? routeTitle(locale, route.kind)
+      : state?.kind === "signed_out"
+        ? s.signedOutTitle
+        : state?.kind === "failed"
+          ? s.genericErrorTitle
+          : s.loading,
+  );
   const activeSession = state?.kind === "ready" ? state.session : undefined;
 
   return (
