@@ -212,7 +212,7 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
         ? stop.kind === "block_past_upto"
           ? "a deletion to make up in the restored log would write a block of a slot past the upto of its whole-slot confirmation, which the restored log has"
           : "the deletion registry and the restored log have a combination no timeline leaves"
-        : "the log holds a deletion of a whole slot the deletion registry lacks, and the anchor store does not accept its entry",
+        : "the restored log has deletions of a whole slot the deletion registry lacks, and this version's registry does not accept a whole slot's entry",
       stop.deletions,
       stop.kind,
     );

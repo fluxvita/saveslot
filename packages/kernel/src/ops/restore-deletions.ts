@@ -782,7 +782,7 @@ export class RestoreDeletionsError extends Error {
       code === "registry_log_impossible"
         ? "the deletion registry and the restored log have a combination no timeline leaves"
         : code === "deletion_backfill_not_implemented"
-          ? "the deletion registry has deletions of a whole slot the restored log lacks a step of; making them up in the log is not implemented yet"
+          ? "the restored log has deletions of a whole slot the deletion registry lacks, and this version's registry does not accept a whole slot's entry"
           : "an executed deletion's content is still in the log after the restore",
     );
     this.code = code;
