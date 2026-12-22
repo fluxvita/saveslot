@@ -7,13 +7,14 @@
 // out. Fictional data.
 
 import { readdirSync, readFileSync } from "node:fs";
-import { blockCatalog } from "@fluxvita/saveslot-service";
+import { blockCatalog, type Principal, SCOPES, type Scope } from "@fluxvita/saveslot-service";
 import { describe, expect, it } from "vitest";
 import { BUDGET, budgetFor, sizeOfText } from "./budget.ts";
+import { renderForOf } from "./handler.ts";
 import type { ToolName } from "./names.ts";
 import { renderError, renderResult } from "./render.ts";
 import { SAMPLES } from "./samples.fixture.ts";
-import { TOOLS } from "./tools.ts";
+import { TOOLS, toolsFor } from "./tools.ts";
 
 type R = Record<string, unknown>;
 
@@ -325,5 +326,164 @@ describe("the recorded texts", () => {
       const code = codes.exec(text)?.[1];
       for (const t of toolsIn(text)) if (t !== code) expect(NAMES, f).toContain(t);
     }
+  });
+});
+
+/**
+ * Every credential a text can be written for: each set of scopes with `saveslot.read` (no
+ * connection is issued without it), a provider of linked tables or none, a range of all slots or
+ * some, served locally or not.
+ */
+const CREDENTIALS = Array.from({ length: 1 << SCOPES.length }, (_, mask) =>
+  SCOPES.filter((_, i) => (mask & (1 << i)) !== 0),
+)
+  .filter((s) => s.includes("saveslot.read"))
+  .flatMap((scopes) =>
+    [false, true].flatMap((linked) =>
+      [false, true].flatMap((scoped) =>
+        [false, true].map((local) => {
+          const principal: Principal = {
+            kind: "connection",
+            actor: `ci_${"1".repeat(16)}`,
+            scopes,
+            visibility: scoped
+              ? ({ kind: "scoped", slots: [{ slot: "sl_MPG1CD4R15VDJKYT" }] } as never)
+              : { kind: "all" },
+          };
+          const tenant = { linked: () => (linked ? {} : undefined), local } as never;
+          return {
+            scopes: scopes as readonly Scope[],
+            linked,
+            at: [
+              scopes.join(" "),
+              linked ? "linked" : "",
+              scoped ? "scoped" : "",
+              local ? "local" : "",
+            ]
+              .filter((x) => x !== "")
+              .join(" · "),
+            listed: new Set<string>(toolsFor(principal, { linked }).map((t) => t.name)),
+            who: renderForOf(principal, tenant),
+          };
+        }),
+      ),
+    ),
+  );
+
+/**
+ * Tools an error's text names that `saveslot.read` alone is not listed, each with the scope that
+ * lists it: an error's text is the same for every caller, so it names one only where the error is
+ * reachable only with that scope. By the error sample's name.
+ */
+const ERROR_NAMES: Readonly<Record<string, Readonly<Record<string, Scope>>>> = {
+  // A write's refusals: only a credential with saveslot.write writes.
+  "errors:error-insert-with-external-key": { record_upsert: "saveslot.write" },
+  "errors:error-pending-deletion-target": { pending_resolve: "saveslot.write" },
+  "errors:error-revoked": { record_undo: "saveslot.write" },
+  // A schema draft's refusals: only a credential with saveslot.schema submits one.
+  ...Object.fromEntries(
+    [
+      "alias-invalid",
+      "compile-failed",
+      "derived-field-type",
+      "no-tables",
+      "rule-sql-rejected",
+      "time-field-optional",
+      "time-field-text",
+      "too-many-tables",
+      "unknown-type",
+      "untrusted-marker",
+    ].map((k) => [`schema-drafts:schema-draft-${k}`, { skill_read: "saveslot.schema" as Scope }]),
+  ),
+};
+
+/**
+ * Results that name a tool some credential receiving them is not listed, kept until #1350: a
+ * reader of pending_list is told to use pending_resolve. Only removed from, never added to.
+ */
+const RESULT_DEBT: Readonly<Record<string, string>> = {
+  "reads:pending-awaiting-blocked-two": "pending_resolve",
+  "reads:pending-conflict-blocked": "pending_resolve",
+  "reads:pending-schema-change-open": "pending_resolve",
+  "reads:pending-schema-change-rename-slot": "pending_resolve",
+};
+
+/** A fixed moment, so the texts do not depend on when the test runs. */
+const NOW = new Date("2026-11-20T00:00:00.000Z");
+
+const samples = (file: string) =>
+  JSON.parse(readFileSync(new URL(`./${file}.samples.json`, import.meta.url), "utf8")) as Record<
+    string,
+    { tool?: string; result?: R; error?: R }
+  >;
+
+/** Every result sample, under the tool whose caller receives it. */
+const RESULTS: readonly { key: string; tool: string; result: R }[] = [
+  ...Object.entries(SAMPLES).map(([key, s]) => ({ key, tool: s.tool, result: s.result })),
+  ...["reads", "receipts", "impacts", "schema-drafts"].flatMap((file) =>
+    Object.entries(samples(file)).flatMap(([key, s]) =>
+      s.tool !== undefined && s.result !== undefined
+        ? [{ key: `${file}:${key}`, tool: s.tool, result: s.result }]
+        : [],
+    ),
+  ),
+  ...CASES.map(([tool, result]) => ({ key: `case:${tool}`, tool, result })),
+];
+
+/** Every error sample. */
+const ERRORS: readonly { key: string; error: R }[] = ["errors", "schema-drafts"].flatMap((file) =>
+  Object.entries(samples(file)).flatMap(([key, s]) =>
+    s.error !== undefined ? [{ key: `${file}:${key}`, error: s.error }] : [],
+  ),
+);
+
+describe("a text names only tools its reader can reach", () => {
+  const least = CREDENTIALS.find((c) => c.at === "saveslot.read · scoped")?.listed;
+
+  it("a result: every tool it names is listed to every credential that can receive it", () => {
+    expect(RESULTS.length).toBeGreaterThan(100);
+    const off: string[] = [];
+    const owed = new Set<string>();
+    for (const { key, tool, result } of RESULTS) {
+      for (const c of CREDENTIALS.filter((c) => c.listed.has(tool))) {
+        for (const named of new Set(toolsIn(renderResult(tool as ToolName, result, NOW, c.who)))) {
+          if (!NAMES.has(named) || c.listed.has(named)) continue;
+          if (RESULT_DEBT[key] === named) owed.add(key);
+          else off.push(`${key} names ${named} to ${c.at}`);
+        }
+      }
+    }
+    // A debt paid is taken off the list.
+    for (const key of Object.keys(RESULT_DEBT)) {
+      if (!owed.has(key))
+        off.push(`${key} no longer names ${RESULT_DEBT[key]}: take it off RESULT_DEBT`);
+    }
+    expect(off).toEqual([]);
+  });
+
+  it("an error: a tool saveslot.read alone is not listed is named only where the error needs the scope that lists it", () => {
+    expect(ERRORS.length).toBeGreaterThan(30);
+    const off: string[] = [];
+    for (const { key, error } of ERRORS) {
+      const named = [...new Set(toolsIn(renderError(error, NOW)))].filter(
+        (t) => NAMES.has(t) && least?.has(t) !== true,
+      );
+      const declared = ERROR_NAMES[key] ?? {};
+      for (const t of named) {
+        const scope = declared[t];
+        if (scope === undefined)
+          off.push(`${key} names ${t}, which saveslot.read alone is not listed`);
+        // The scope lists it to every credential that holds it (with a provider, for its tools).
+        for (const c of CREDENTIALS.filter(
+          (c) => scope !== undefined && c.scopes.includes(scope) && c.linked,
+        )) {
+          if (!c.listed.has(t)) off.push(`${key}: ${scope} does not list ${t} to ${c.at}`);
+        }
+      }
+      for (const t of Object.keys(declared)) {
+        if (!named.includes(t)) off.push(`${key} is declared to name ${t}, and does not`);
+      }
+    }
+    expect(off).toEqual([]);
   });
 });
