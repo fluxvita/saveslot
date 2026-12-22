@@ -14,7 +14,13 @@
 // holding the lock, before its transaction commits.
 
 import type { JsonValue, Seq } from "@fluxvita/saveslot-contract-core";
-import type { AnchorStore, DeletionEntry, DeletionId, TenantId } from "../store/anchor.ts";
+import type {
+  AnchorStore,
+  DeletionEntry,
+  DeletionId,
+  DeletionKind,
+  TenantId,
+} from "../store/anchor.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { correctConnectionState } from "./connection-state.ts";
@@ -33,6 +39,10 @@ export interface RegistryMismatch {
   readonly deletion: DeletionId;
   readonly registry: RegistryState;
   readonly log: LogDeletionState;
+  /** Its kind, as the registry's entry has it, or else the log (`slot`: a whole slot's deletion). */
+  readonly kind: DeletionKind;
+  /** A whole slot's deletion only: its slot (`sl_…`), from the entry, or else the log. */
+  readonly slotId?: string;
 }
 
 export type RegistryReconciled =
@@ -140,6 +150,14 @@ export async function entryFromLog(
   };
 }
 
+/** The log's whole slots' deletions, by ID: their slots. */
+async function wholeSlotsInLog(tx: ReadTx): Promise<Map<string, string>> {
+  const r = await tx.query<{ id: string; slot_id: string | null }>(
+    "SELECT id, slot_id FROM deletions WHERE kind = 'slot'",
+  );
+  return new Map(r.rows.flatMap((x) => (x.slot_id === null ? [] : [[x.id, x.slot_id]])));
+}
+
 /**
  * Reconciles the tenant's deletion registry with its log, in a write transaction of the tenant
  * (`openTenant` step 4): every correction `reconcileDeletions` gives is made, then the connection
@@ -162,16 +180,29 @@ export async function reconcileDeletionRegistry(o: {
     const plan = reconcileDeletions(entries, log, restoreCounts);
     if (plan.needsRestore) {
       const entryOf = new Map(entries.map((e) => [e.deletion as string, e]));
-      const logOf = new Map(logged.map((d) => [d.id, d.state]));
+      const logOf = new Map(logged.map((d) => [d.id, d]));
+      const slotOf = await wholeSlotsInLog(tx);
       const ids = [...new Set([...entryOf.keys(), ...logOf.keys()])].sort();
       const mismatches = ids.flatMap((id): RegistryMismatch[] => {
         const entry = entryOf.get(id);
         const registry = entry?.state ?? "absent";
-        const state = logOf.get(id) ?? "none";
-        return reconcileStep(registry, state, checkedAtRestore(entry, restoreCounts)).kind ===
+        const state = logOf.get(id)?.state ?? "none";
+        if (
+          reconcileStep(registry, state, checkedAtRestore(entry, restoreCounts)).kind !==
           "impossible"
-          ? [{ deletion: id as DeletionId, registry, log: state }]
-          : [];
+        )
+          return [];
+        const kind = (entry?.kind ?? logOf.get(id)?.kind ?? "privacy") as DeletionKind;
+        const slotId = kind === "slot" ? (entry?.slotId ?? slotOf.get(id)) : undefined;
+        return [
+          {
+            deletion: id as DeletionId,
+            registry,
+            log: state,
+            kind,
+            ...(slotId !== undefined ? { slotId } : {}),
+          },
+        ];
       });
       return { kind: "log_behind_registry", mismatches };
     }

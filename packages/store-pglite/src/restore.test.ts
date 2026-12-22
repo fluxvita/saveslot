@@ -293,6 +293,7 @@ describe("restoreTenant", () => {
         cancelled: [],
         marked: [entry.deletion],
         corrected: [],
+        slots: [],
       });
       expect((await anchor.read(TENANT)).deletions).toEqual([
         { ...entry, state: "executed", absentAtRestore: 1 },

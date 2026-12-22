@@ -156,6 +156,7 @@ const NOTHING_REAPPLIED: DeletionsReapplied = {
   cancelled: [],
   marked: [],
   corrected: [],
+  slots: [],
 };
 
 /** The `tenant.restored` event for `restore`, if the log has one. */

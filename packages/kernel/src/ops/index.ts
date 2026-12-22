@@ -42,9 +42,15 @@ export {
   type DeletionsReapplied,
   type RestoreRow,
   type RestoreStep,
+  reapplySlotDeletion,
   restoreRowsOf,
   restoreStep,
+  type SlotBackfillStep,
+  type SlotReapplied,
+  type SlotRestoreStep,
   type SourcesInLog,
+  slotInRestoredLog,
+  slotRestoreStep,
 } from "./restore-deletions.ts";
 export * from "./retry.ts";
 export * from "./schema.ts";
