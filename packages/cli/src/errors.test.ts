@@ -86,6 +86,18 @@ describe("an error's text (06 §6.3)", () => {
       "  the file holds placeholders of a deletion (confirmed at #42) without the content they stand for: export again with --include-pending-deletion, and import that file",
     );
     expect(text(e)).not.toContain("whole slot");
+    // The other source: a whole slot's deletion in its grace period held as placeholders.
+    const whole = new ContractCallError(400, {
+      code: "import_rejected",
+      reason: "replay_failed",
+      message:
+        "the export holds a whole slot's deletion in its grace period as placeholders, which this version cannot import: export again once the deletion has been carried out, or export with the pending content included (include_pending_deletion; the CLI's --include-pending-deletion)",
+      seq: 9,
+      kind: "pending_deletion_placeholder",
+    });
+    expect(text(whole).split("\n").at(-1)).toBe(
+      "  the file holds placeholders of a deletion (confirmed at #9) without the content they stand for: export again with --include-pending-deletion, and import that file",
+    );
     // Another replay_failed: not this step.
     const other = new ContractCallError(400, {
       code: "import_rejected",
@@ -95,15 +107,16 @@ describe("an error's text (06 §6.3)", () => {
     expect(text(other)).not.toContain("placeholders of a deletion");
   });
 
-  it("an import refused for a whole slot's deletion this version cannot take: a later version, with the confirmation's seq", () => {
+  it("an import refused for a whole slot's deletion this version cannot take: after the service's way out, a later version as another, with the confirmation's seq", () => {
     const e = new ContractCallError(501, {
       code: "not_in_this_version",
       reason: "not_implemented",
-      message: "the export holds a whole slot's deletion, which this version cannot import",
+      message:
+        "the export holds a whole slot's deletion in its grace period, which this version can neither cancel nor carry out: export again once the deletion has been carried out or cancelled",
       seq: 7,
     });
     expect(text(e).split("\n").at(-1)).toBe(
-      "  the file holds a whole slot's deletion (confirmed at #7), which this version of saveslot cannot import: import the file with a later version",
+      "  another way: import the file with a later version of saveslot that takes a whole slot's deletion (this one confirmed at #7)",
     );
     // Not in this version for anything else (no seq): not this step.
     const other = new ContractCallError(501, { code: "not_in_this_version", reason: "operation" });
