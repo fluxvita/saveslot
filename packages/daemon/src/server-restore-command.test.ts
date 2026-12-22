@@ -14,6 +14,7 @@ import {
   initControlPlane,
   initLocalAccounts,
   type LocalAccounts,
+  RestoreError,
   type ServerControlPlane,
   serverGeneration,
   type TenantId,
@@ -25,6 +26,7 @@ import { secondConnection } from "../../test-backend/src/second-connection.fixtu
 import { serverCommand } from "./server-commands.ts";
 import { SERVER_LOCK } from "./server-lock.ts";
 import type { ServerRestoreIO } from "./server-restore-command.ts";
+import { restoreRefusal } from "./server-restore-command.ts";
 import { TEXTS } from "./texts.ts";
 
 /** A store the test backend opens. */
@@ -260,6 +262,60 @@ describe("saveslot server restore", () => {
       expect(await tables()).toEqual(before);
     },
     T,
+  );
+
+  it("a restore refused at the bound of its search on orders says so, with the orders tried and the bound", () => {
+    const told = (search?: { tried: number; bound: boolean; limit: number }) =>
+      TEXTS.server.restoreFlowRefused(
+        "deletion_again_not_implemented",
+        ["pi_0000000000000001"],
+        "items_restored",
+        true,
+        search,
+      );
+    const at = told({ tried: 8, bound: true, limit: 8 });
+    expect(at).toContain("reached its bound");
+    expect(at).toContain(
+      "it tried 8 orders besides the registry's (bound: 8 for a group of steps)",
+    );
+    expect(at).toContain("pi_0000000000000001");
+    expect(at).toContain("items_restored");
+    for (const search of [undefined, { tried: 3, bound: false, limit: 8 }]) {
+      expect(told(search)).not.toContain("bound");
+      expect(told(search)).toContain("cannot carry out on the restored database yet");
+    }
+  });
+
+  it.each([
+    "deletion_again_not_implemented",
+    "registry_log_impossible",
+    "positions_not_cleared",
+  ] as const)(
+    "a restore refused (%s) where the search on orders stopped at its bound: the message says so, with the orders tried and the bound",
+    (code) => {
+      const at = { tried: 8, bound: true, limit: 8 };
+      const told = restoreRefusal(
+        new RestoreError(code, "refused", ["pi_0000000000000001"], "items_restored", true, at),
+      );
+      expect(told).toContain("reached its bound");
+      expect(told).toContain(
+        "it tried 8 orders besides the registry's (bound: 8 for a group of steps)",
+      );
+      expect(told).toContain("pi_0000000000000001");
+      for (const search of [undefined, { tried: 3, bound: false, limit: 8 }]) {
+        const plain = restoreRefusal(
+          new RestoreError(
+            code,
+            "refused",
+            ["pi_0000000000000001"],
+            "items_restored",
+            true,
+            search,
+          ),
+        );
+        expect(plain).not.toContain("bound");
+      }
+    },
   );
 
   it("the deletions carried out again are listed under their own heading", () => {

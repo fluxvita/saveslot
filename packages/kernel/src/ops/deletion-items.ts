@@ -114,7 +114,15 @@ export function itemsFromLog(
    * says; its operation is their version, as apply records it.
    */
   deletionEvents: readonly StoredEvent[] = [],
-): { readonly given: ItemsGiven; readonly items: ReadonlyMap<string, LogItem> } {
+): {
+  readonly given: ItemsGiven;
+  readonly items: ReadonlyMap<string, LogItem>;
+  /**
+   * The (event, target)s a write awaiting in no item may be, as the log has them: of a conflict
+   * item another write of which has an awaiting successor a deletion opened for it alone.
+   */
+  readonly orphans: ReadonlySet<string>;
+} {
   type Mutable = {
     id: string;
     type: LogItem["type"];
@@ -128,6 +136,8 @@ export function itemsFromLog(
     versionOp: number;
   };
   const items = new Map<string, Mutable>();
+  /** Awaiting items a deletion opened where a conflict was cleared (09 §5.8 `item.created`). */
+  const clearedConflict = new Set<string>();
   const cancellations = deletionEvents.filter((e) => e.header.type === "deletion.cancelled");
   for (const e of [...events, ...cancellations].sort((a, b) => a.header.seq - b.header.seq)) {
     if (e.header.type === "deletion.cancelled") {
@@ -159,6 +169,8 @@ export function itemsFromLog(
         standing: { kind: "open" },
         versionOp: op,
       });
+      if (t.type === "awaiting_confirmation" && t.reason === "conflict_cleared_by_deletion")
+        clearedConflict.add(t.item);
     }
     const x = items.get(t.item);
     if (x === undefined) continue;
@@ -203,11 +215,52 @@ export function itemsFromLog(
       }
     }
   }
+  // The awaiting item a deletion opened for a write's candidates (`clearedConflict`), by the
+  // (event, target)s of its write in its unit whose original item is a conflict item: by the log's
+  // item events, not by a state (where a later deletion may have put the write in effect or deleted
+  // it, superseding that item). The latest one; one a cancellation superseded is not counted (the
+  // write went back to its conflict item then).
+  const successor = new Map<string, string>();
+  for (const x of items.values()) {
+    if (!clearedConflict.has(x.id)) continue;
+    if (x.standing.kind === "superseded" && x.standing.reason === "deletion_cancelled") continue;
+    for (const [key, id] of original) {
+      if (items.get(id)?.type !== "conflict") continue;
+      const at = key.indexOf("/");
+      if (Number(key.slice(0, at)) !== x.origin) continue;
+      const target = key.slice(at + 1);
+      if (x.unit !== "existence" && !(x.unit.fields as readonly string[]).includes(target))
+        continue;
+      successor.set(key, x.id);
+    }
+  }
+  // The (event, target)s left awaiting in no item by a deletion that turned the candidates of a
+  // conflict item awaiting and opened an item for one write only (logs written before each write had
+  // a successor of its own): the original item a conflict item, of which another write has a
+  // successor such a deletion opened (`clearedConflict`, one a cancellation superseded not counted).
+  const grouped = new Map<string, Set<number>>();
+  for (const x of items.values()) {
+    if (!clearedConflict.has(x.id)) continue;
+    if (x.standing.kind === "superseded" && x.standing.reason === "deletion_cancelled") continue;
+    for (const [key, id] of original) {
+      if (items.get(id)?.type !== "conflict") continue;
+      if (Number(key.slice(0, key.indexOf("/"))) !== x.origin) continue;
+      grouped.set(id, (grouped.get(id) ?? new Set()).add(x.origin));
+    }
+  }
+  const orphans = new Set<string>();
+  for (const [key, id] of original) {
+    const origins = grouped.get(id);
+    if (origins === undefined) continue;
+    const event = Number(key.slice(0, key.indexOf("/")));
+    if ([...origins].some((o) => o !== event)) orphans.add(key);
+  }
   const kindOf = (t: LogItem["type"]): PendingKind => (t === "conflict" ? "conflict" : "awaiting");
   return {
     given: {
       original,
       of,
+      successor,
       items: new Map(
         [...items.values()].map((x) => [
           x.id,
@@ -216,6 +269,7 @@ export function itemsFromLog(
       ),
     },
     items,
+    orphans,
   };
 }
 
@@ -540,7 +594,10 @@ const notCancelled = (message: string, detail: Record<string, unknown> = {}) =>
  * - an open item the deletion cancelled refreshed only because an entry of it was on its list of
  *   positions (`cancelled`: the deletion's operation) is given again on the state after, with
  *   `entries_restored` and no `restored_candidates`: its contents read the cancelled deletion's
- *   blocks no more.
+ *   blocks no more;
+ * - any other item open after (open now, or restored) whose contents worked out on the state after
+ *   differ from those it was last given is given again the same way: they were worked out on a
+ *   state with another deletion of the row pending that is cancelled now, or before it.
  *
  * A cancellation opens no item: a member whose kind after differs from its original item's, with no
  * successor of that kind, is refused (`cancellation_opens_item`).
@@ -561,9 +618,27 @@ export function cancellationItemEventsOf(input: {
   readonly removes?: ReadonlySet<number>;
   /** The blocks the other pending deletions list, by `"<seq> <path>"`. */
   readonly listed?: ReadonlySet<string>;
+  /**
+   * The deletion cancelled is the last of the deletions confirmed that touched the row, and none
+   * confirmed before it was cancelled after its confirmation: the state after is the one it was
+   * confirmed on (no operation on the row after it, `rowInputs`).
+   */
+  readonly lastOnRow?: boolean;
+  /** `itemsFromLog`'s `orphans`: the (event, target)s a write awaiting in no item may be. */
+  readonly orphans?: ReadonlySet<string>;
 }): CancellationItemsOut {
   const { layer, after, self } = input;
-  if (layer.opened.length > 0) {
+  // The last deletion on the row cancelled: each write pending after was pending so before it, in
+  // the item it goes back to (`destination`), or in none where the log has it so (a deletion that
+  // turned the candidates of one conflict item awaiting opened an item for the earliest write
+  // only: `orphans`). Such a write stays pending in no item, as before the deletion: nothing is
+  // opened. Any other member an item would be opened for is refused.
+  const leftInNoItem =
+    input.lastOnRow === true &&
+    layer.opened.every(
+      (o) => o.kind === "awaiting" && o.members.every((m) => input.orphans?.has(m) === true),
+    );
+  if (layer.opened.length > 0 && !leftInNoItem) {
     throw notCancelled("opening an item", {
       kind: "cancellation_opens_item",
       // Each original item once, though it has one successor for each of its writes.
@@ -602,9 +677,12 @@ export function cancellationItemEventsOf(input: {
     }
   }
   const at = { upTo: self as never };
+  const restoredNow = new Set(layer.restored);
+  // The items open after: those open now, and those restored (open again from the cancellation's
+  // event on, 09 §5.9 `restored_items`).
   const open = new Map(
     [...input.items.values()]
-      .filter((x) => x.standing.kind === "open")
+      .filter((x) => x.standing.kind === "open" || restoredNow.has(x.id))
       .map((x) => [x.id, x.versionOp as never]),
   );
   const tracked = new Map(
@@ -627,6 +705,14 @@ export function cancellationItemEventsOf(input: {
     if (x.refreshedBy.has(input.cancelled)) {
       refreshed.set(x.id, { item: x.id, cause: "entries_restored", left: [], back: [] });
     }
+  }
+  // Every other item open after: given again only where its contents on the state after differ
+  // from those it was last given (09 §5.8: the groups are given whole each time).
+  const unlessSame = new Set<string>();
+  for (const id of open.keys()) {
+    if (gone.has(id) || refreshed.has(id)) continue;
+    refreshed.set(id, { item: id, cause: "entries_restored", left: [], back: [] });
+    unlessSame.add(id);
   }
   const refreshEvents: NewEvent[] = [];
   for (const r of [...refreshed.values()].sort((a, b) => (a.item < b.item ? -1 : 1))) {
@@ -687,6 +773,15 @@ export function cancellationItemEventsOf(input: {
       [...x.dropped].filter((k) => !restored.includes(k)).concat(dropped),
     );
     const cause = dropped.length > 0 ? "entries_deleted" : "entries_restored";
+    const contents = contentBlocks(itemContents(after, { ...t, refs, dropped: stillDropped }, at));
+    if (
+      unlessSame.has(r.item) &&
+      dropped.length === 0 &&
+      restored.length === 0 &&
+      Object.keys(regiven).length === 0 &&
+      canonicalJson(contents) === canonicalJson(contentsGiven(r.item, input.events))
+    )
+      continue;
     refreshEvents.push({
       type: "item.refreshed",
       slot: input.slot as never,
@@ -697,7 +792,7 @@ export function cancellationItemEventsOf(input: {
           ...(dropped.length > 0 ? { dropped_candidates: dropped } : {}),
           ...(restored.length > 0 ? { restored_candidates: restored } : {}),
         },
-        ...contentBlocks(itemContents(after, { ...t, refs, dropped: stillDropped }, at)),
+        ...contents,
         ...regiven,
       } as never,
     });
@@ -711,3 +806,22 @@ export function cancellationItemEventsOf(input: {
 
 /** A JSON value's canonical text, for comparing blocks. */
 const canonicalJson = (v: unknown): string => canonicalize(v as JsonValue);
+
+/** The content blocks `contentBlocks` gives, by path. */
+const CONTENT_PATH = /^(scope_valid|(current|previous|proposed|impact)\/\d+)$/;
+
+/**
+ * The contents item `id` was last given: the content blocks of the latest of its events that give
+ * them (`GIVES_GROUPS`), each given whole every time (09-event-format «item.refreshed»).
+ */
+function contentsGiven(id: string, events: readonly StoredEvent[]): Record<string, unknown> {
+  let last: StoredEvent | undefined;
+  for (const e of events) {
+    if (!GIVES_GROUPS.has(e.header.type)) continue;
+    if ((e.blocks["target"] as { item?: string } | undefined)?.item !== id) continue;
+    if (last === undefined || e.header.seq > last.header.seq) last = e;
+  }
+  return Object.fromEntries(
+    Object.entries(last?.blocks ?? {}).filter(([p]) => CONTENT_PATH.test(p)),
+  );
+}

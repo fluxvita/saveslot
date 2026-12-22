@@ -1,7 +1,9 @@
 // The restore flow's step 4: the deletion registry is the truth, and the log is made up from it
 // (docs/zh-CN/spec/03-data-model/03-deletion.md «In the restore procedure the register is authoritative and fills in the log», «Absent at restore»;
 // 02-architecture §8). Each entry is judged by the restore table, in the registry's order: what
-// the restored log says of the deletion, and whether any of its deleted source data is in it.
+// the restored log says of the deletion, and whether any of its deleted source data is in it. The
+// confirmations, withdrawals and tombstones to append are made in the order the trial run found
+// (`trialDeletions`): the registry's, or where that is refused another one live could have had.
 //
 // - A confirmation the restored log lacks is worked out again from the entry's sources that are in
 //   the log and appended as `system` (`trigger: "restore"`), the entry written first (02 §8): a
@@ -277,11 +279,16 @@ export async function reapplyDeletions(o: {
   readonly tenant: TenantId;
   readonly now: Instant;
   readonly restoreCount: number;
+  /**
+   * The order to append in, as the trial run found it (`trialDeletions`): the deletions of the
+   * confirmations, withdrawals and tombstones. Undefined: the registry's.
+   */
+  readonly order?: readonly DeletionId[] | undefined;
 }): Promise<DeletionsReapplied> {
   // Carrying out a deletion again, or replaying, refreshes derived tables: their rules are
   // evaluated, and a host calls this without having opened the tenant to serve.
   await loadRsql();
-  const rows = await restoreRowsOf(o.store, o.anchor, o.tenant);
+  const rows = inOrder(await restoreRowsOf(o.store, o.anchor, o.tenant), o.order);
   for (const kind of ["impossible", "not_implemented"] as const) {
     const stop = rows.filter((r) => r.step.kind === kind);
     if (stop.length > 0) {
@@ -516,14 +523,81 @@ export interface RefusedAgain {
   readonly kind: string;
 }
 
+/** What the trial run of step 4 found. */
+export type TrialOfDeletions =
+  /**
+   * An order accepted: the deletions of the steps to append, in it (undefined only with the
+   * search off, `restoreOrderSearchForTests`: the registry's order, as the real run reads it).
+   */
+  | { readonly accepted: true; readonly order: readonly DeletionId[] | undefined }
+  /**
+   * No order tried is accepted: the refusal in the registry's order, the count of the other orders
+   * tried, and whether the search stopped at its bound (`ORDERS_TRIED`) before trying them all.
+   */
+  | {
+      readonly accepted: false;
+      readonly refused: RefusedAgain;
+      readonly tried: number;
+      readonly bound: boolean;
+    };
+
+/** The steps of step 4 that append: tried by the trial run, made in the order it found. */
+const APPENDS: ReadonlySet<RestoreStep["kind"]> = new Set([
+  "confirm",
+  "cancel",
+  "tombstone",
+  "erase",
+]);
+
+/**
+ * The most orders, past the registry's, the trial run tries for one group of steps
+ * (`searchOrder`) before the restore is refused. Each try is step 4 worked out again, rolled back,
+ * from the longest beginning it shares with the try before it.
+ */
+export const ORDERS_TRIED = 8;
+
+/**
+ * Tests only: try the registry's order alone and leave the real run to take it on its own, as
+ * before the search (`trialDeletions`).
+ */
+let searchOrders = true;
+export function restoreOrderSearchForTests(on: boolean): void {
+  searchOrders = on;
+}
+
+/** `rows` with their steps that append in `order` (the deletions'), the others where they are. */
+function inOrder(rows: readonly RestoreRow[], order?: readonly DeletionId[]): RestoreRow[] {
+  if (order === undefined) return [...rows];
+  const appends = rows.filter((r) => APPENDS.has(r.step.kind));
+  const by = new Map(appends.map((r) => [r.deletion as string, r]));
+  const listed = new Set<string>(order);
+  const next = [
+    ...order.flatMap((id) => by.get(id) ?? []),
+    ...appends.filter((r) => !listed.has(r.deletion)),
+  ];
+  let i = 0;
+  return rows.map((r) => (APPENDS.has(r.step.kind) ? (next[i++] as RestoreRow) : r));
+}
+
 /**
  * Step 4 tried before the restore writes anything (`tenant.restored`, the connection state):
- * every confirmation, withdrawal and tombstone it would append, in the registry's order, each on the
- * log the ones before it leave, appended and applied under a savepoint and all of it rolled back, as
- * a deletion's derived side is worked out (`planWithDerived`). Nothing is written to the anchor. The
- * first one this version refuses, or undefined when none is: the later ones depend on it. Then the
- * deletions it carried out are checked to hold no content, as step 4 checks after
- * (`positions_not_cleared`).
+ * every confirmation, withdrawal and tombstone it would append, each on the log the ones before it
+ * leave, appended and applied in one transaction, all of it rolled back, as a deletion's derived
+ * side is worked out (`planWithDerived`). Nothing is written to the anchor. Then the deletions it
+ * carried out are checked to hold no content, as step 4 checks after (`positions_not_cleared`).
+ *
+ * In the registry's order first: a restore it accepts is made in that order, as without this
+ * search. Where it is refused, other orders of the same steps are tried (`searchOrder`), where the
+ * restore does not know the order the steps a backup lacks were made in (03-deletion «Cancelling a
+ * deletion and the grace period»), each group of steps that touch no row in common alone
+ * (`groupsOf`), and the orders found merged and tried whole. When none is accepted, the refusal
+ * given is that of the first group not ordered (its first refusal), or of the merged order.
+ *
+ * Every step is made under a savepoint of its own: a try goes back to the end of the longest
+ * beginning it shares with the try before it and works out only the steps after it. A refusal is
+ * thrown before the refused step's statements fail (a `not_implemented` or an inconsistency found
+ * by reading), so going back to its savepoint leaves the transaction as it was; a statement that
+ * fails is not a refusal and stops the restore, its transaction rolled back.
  *
  * The restore's own events come before step 4 in the flow and not here; working out a deletion
  * reads neither (`tenant.restored` is no write; the connection state is not read by a deletion's
@@ -534,78 +608,426 @@ export async function trialDeletions(o: {
   readonly anchor: AnchorStore;
   readonly tenant: TenantId;
   readonly now: Instant;
-}): Promise<RefusedAgain | undefined> {
+}): Promise<TrialOfDeletions> {
   // Carrying out a deletion again, or replaying, refreshes derived tables: their rules are
   // evaluated, and a host calls this without having opened the tenant to serve.
   await loadRsql();
-  const rows = await restoreRowsOf(o.store, o.anchor, o.tenant);
-  const tried = new Set<RestoreStep["kind"]>(["confirm", "cancel", "tombstone", "erase"]);
-  if (!rows.some((r) => tried.has(r.step.kind))) return undefined;
-  const entries = new Map((await o.anchor.read(o.tenant)).deletions.map((e) => [e.deletion, e]));
-  return o.store.write(async (tx) => {
+  const steps = (await restoreRowsOf(o.store, o.anchor, o.tenant)).filter((r) =>
+    APPENDS.has(r.step.kind),
+  );
+  if (steps.length === 0) return { accepted: true, order: [] };
+  const all = (await o.anchor.read(o.tenant)).deletions;
+  const entries = new Map(all.map((e) => [e.deletion, e]));
+  const orderOf = (xs: readonly number[]) => xs.map((i) => (steps[i] as RestoreRow).deletion);
+  const found = await o.store.write(async (tx) => {
     await tx.query("SAVEPOINT restore_deletions_trial");
     try {
-      // The deletions carried out here, with the positions step 4 leaves on their entries.
-      const carried: DeletionEntry[] = [];
-      for (const row of rows) {
-        try {
-          if (row.step.kind === "confirm") {
-            const entry = entries.get(row.deletion) as DeletionEntry;
-            const plan = await planAgain(tx, entry);
-            if (plan === undefined) continue;
-            await appendDeletion(tx, plan, {
-              id: entry.deletion,
-              dueAt: dueAtOf(entry, row.step.origin, o.now, undefined),
-              actor: "system",
-              now: o.now,
-              origin: row.step.origin,
-              newId: () => `pi_${randomCrockford(16)}`,
-            });
-          } else if (row.step.kind === "erase") {
-            const entry = entries.get(row.deletion) as DeletionEntry;
-            const plan = await planAgain(tx, entry);
-            if (plan === undefined) continue;
-            await appendErasure(tx, entry.deletion, plan, o.now);
-            carried.push({
-              ...entry,
-              positions: plan.positions.map((p) => ({ seq: p.seq, path: p.path })) as never,
-            });
-          } else if (row.step.kind === "tombstone") {
-            const d = await deletionRow(tx, row.deletion);
-            if (d === undefined || d.state !== "pending") continue;
-            await appendTombstone(tx, {
-              id: row.deletion,
-              now: o.now,
-              why: RESTORE_BACKFILL,
-            });
-            carried.push(entries.get(row.deletion) as DeletionEntry);
-          } else if (row.step.kind === "cancel") {
-            const d = await deletionRow(tx, row.deletion);
-            if (d === undefined || d.state !== "pending") continue;
-            await appendCancellation(tx, await planCancellation(tx, d), {
-              actor: "system",
-              now: o.now,
-              origin: "restore_cancel",
-            });
-          }
-        } catch (e) {
-          if (e instanceof RestoreDeletionsError) {
-            return { deletion: row.deletion, kind: "registry_log_impossible" };
-          }
-          const detail = e instanceof WriteError ? (e.detail as Record<string, unknown>) : {};
-          if (detail["reason"] === "not_implemented") {
-            return { deletion: row.deletion, kind: String(detail["kind"] ?? "not_implemented") };
-          }
-          throw e;
-        }
-      }
-      const [held] = await heldIn(tx, carried);
-      return held === undefined ? undefined : { deletion: held, kind: "positions_not_cleared" };
+      const groups = await groupsOf(tx, steps, all);
+      const trial = new TrialRun(tx, o.now, entries, steps);
+      return await searchOrder(steps, entries, groups, (xs) => trial.run(xs), searchOrders);
     } finally {
       await tx.query("ROLLBACK TO SAVEPOINT restore_deletions_trial");
       await tx.query("RELEASE SAVEPOINT restore_deletions_trial");
     }
   });
+  // Tests only: as before the search, the real run then takes the registry's order on its own.
+  if (!searchOrders && found.order !== undefined) return { accepted: true, order: undefined };
+  if (found.order !== undefined) return { accepted: true, order: orderOf(found.order) };
+  return {
+    accepted: false,
+    refused: (found.refused as { readonly refused: RefusedAgain }).refused,
+    tried: found.tried,
+    bound: found.bound,
+  };
+}
+
+/**
+ * The group of each of `steps`: steps whose deletions are joined, directly or through other
+ * entries of the registry (`entries`, every one of them, with a step or not), by a row they touch
+ * or by source data they delete are in one group. The rows an entry touches are those of the
+ * events its positions are in (the deleted writes' rows, its items'), read from the log's
+ * `target_table` and `target_row` index columns, which an erasure leaves (it clears blocks, not
+ * events), so a re-entry finds the same groups. Whether a step is refused is taken not to depend on
+ * the steps of other groups, and the search orders each group alone (`searchOrder`). Derived values
+ * a step appends may still depend on them (a derived partition reading rows of several groups): the
+ * order merged from the groups' is tried whole before it is made, and a group drawn too small only
+ * leads to a restore refused.
+ */
+export async function groupsOf(
+  tx: ReadTx,
+  steps: readonly RestoreRow[],
+  entries: readonly DeletionEntry[],
+): Promise<number[]> {
+  const parent = entries.map((_, i) => i);
+  const find = (i: number): number => {
+    while (parent[i] !== i) {
+      parent[i] = parent[parent[i] as number] as number;
+      i = parent[i] as number;
+    }
+    return i;
+  };
+  const join = (a: number, b: number) => {
+    const x = find(a);
+    const y = find(b);
+    if (x !== y) parent[Math.max(x, y)] = Math.min(x, y);
+  };
+  const seqs = [...new Set(entries.flatMap((e) => e.positions.map((p) => p.seq as number)))];
+  const rowOf = new Map<number, string>();
+  if (seqs.length > 0) {
+    const r = await tx.query<{ seq: unknown; target_table: string; target_row: string }>(
+      "SELECT seq, target_table, target_row FROM log_events WHERE seq = ANY($1) AND target_row IS NOT NULL",
+      [seqs] as never,
+    );
+    for (const x of r.rows) rowOf.set(Number(x.seq), `${x.target_table} ${x.target_row}`);
+  }
+  const first = new Map<string, number>();
+  const by = (key: string, i: number) => {
+    const j = first.get(key);
+    if (j === undefined) first.set(key, i);
+    else join(i, j);
+  };
+  for (const [i, e] of entries.entries()) {
+    for (const s of e.sources) by(`source ${s}`, i);
+    for (const p of e.positions) {
+      const row = rowOf.get(p.seq as number);
+      if (row !== undefined) by(`row ${row}`, i);
+    }
+  }
+  const at = new Map(entries.map((e, i) => [e.deletion as string, i]));
+  // A step's deletion is in the registry (steps are made of its entries); one without is its own.
+  return steps.map((s, k) => {
+    const i = at.get(s.deletion);
+    return i === undefined ? entries.length + k : find(i);
+  });
+}
+
+/**
+ * The order `trialDeletions` makes `steps` (by index, the registry's order) in, and the first
+ * `trial` accepts. The registry's order of every step first. Where it is refused, each group of
+ * steps (`groups`, in the order of its first step) is ordered alone (`groupOrder`): its own steps
+ * only, tried without the other groups' steps, with its own count and bound. The orders the groups
+ * found are then merged, each next step the one, among the groups' next steps, that comes first in
+ * the registry (so groups whose order is the registry's keep their places), and the merged order is
+ * tried whole once. `search` false: the registry's order alone (tests).
+ *
+ * Refused: the first group none of whose orders is accepted, or which reaches its bound, its first
+ * refusal and its count; or, where the merged order is refused, that refusal. A group is ordered
+ * alone on the assumption that the other groups' steps do not change whether its own are refused
+ * (`groupsOf`); the whole try is the check: an order is made only once accepted whole.
+ *
+ * Re-entry. Step 4 appends the merged order M one step at a time; stopped after the first k, the
+ * restore runs this again on the steps left, on the log those k left. For each group, the steps
+ * made are the beginning of the order the first run found for it (M keeps each group's order), and
+ * the group's search on the steps left goes through the tries its first search went through from
+ * that beginning (`groupOrder`) and finds the rest of the same order; the other groups' steps made
+ * since do not change its answers, as above. Merging those rests picks the steps in the order M has
+ * them, since the merge takes each next step from the heads of the groups' orders alone. The first
+ * try, the registry's order of the steps left, is accepted only where each group's is, its own
+ * steps alone; for each group that is then the rest of the order found for it (its first search
+ * tried it from that beginning and took it), so it is M's rest too: the registry's order of steps
+ * each group of which is in the registry's order is their merge. The merged rest is accepted, being
+ * the rest of an order accepted on the log its beginning leaves.
+ */
+export async function searchOrder<R extends { readonly at: number }>(
+  steps: readonly RestoreRow[],
+  entries: ReadonlyMap<string, DeletionEntry>,
+  groups: readonly number[],
+  trial: (order: readonly number[]) => Promise<R | undefined>,
+  search = true,
+): Promise<{
+  readonly order?: readonly number[];
+  /**
+   * The refusal given: the registry's order's with the search off; else that of the group not
+   * ordered (its first refusal), or of the merged order.
+   */
+  readonly refused?: R;
+  /** The orders the group named tried past its own registry's order; with an order, all groups'. */
+  readonly tried: number;
+  readonly bound: boolean;
+}> {
+  const all = steps.map((_, i) => i);
+  const root = await trial(all);
+  if (root === undefined) return { order: all, tried: 0, bound: false };
+  if (!search) return { refused: root, tried: 0, bound: false };
+  const ids = [...new Set(all.map((i) => groups[i] as number))];
+  const found = new Map<number, readonly number[]>();
+  let total = 0;
+  for (const g of ids) {
+    const own = all.filter((i) => groups[i] === g);
+    // A single group's first try is the registry's order of every step, tried already.
+    const r = await groupOrder(
+      steps,
+      entries,
+      own,
+      trial,
+      own.length === all.length ? root : undefined,
+    );
+    total += r.tried;
+    if (r.order === undefined) {
+      return {
+        ...(r.refused !== undefined ? { refused: r.refused } : {}),
+        tried: r.tried,
+        bound: r.bound,
+      };
+    }
+    found.set(g, r.order);
+  }
+  // One group: its order was tried with every step.
+  if (ids.length === 1)
+    return { order: found.get(ids[0] as number) as number[], tried: total, bound: false };
+  const next = new Map(ids.map((g) => [g, 0]));
+  const merged: number[] = [];
+  while (merged.length < all.length) {
+    let pick: number | undefined;
+    for (const g of ids) {
+      const o = found.get(g) as readonly number[];
+      const k = next.get(g) as number;
+      if (k < o.length && (pick === undefined || (o[k] as number) < (pick as number))) pick = o[k];
+    }
+    const g = groups[pick as number] as number;
+    next.set(g, (next.get(g) as number) + 1);
+    merged.push(pick as number);
+  }
+  const whole = await trial(merged);
+  if (whole === undefined) return { order: merged, tried: total, bound: false };
+  return { refused: whole, tried: total, bound: false };
+}
+
+/**
+ * One group's order (`own`: its steps by index, in the registry's order), its steps alone, depth
+ * first over the orders' beginnings. At each beginning (none at first), the registry's order of
+ * the group's steps left after it is tried first. Where that is refused at a step past the
+ * beginning, the steps that may come next are tried after it in turn, in the registry's order, and
+ * so on: those live could have had there,
+ *
+ * - the confirmations (an erasure's included) keep the registry's order among themselves;
+ * - a withdrawal of a deletion comes before the confirmation of a later one (in the registry) of
+ *   any of the same source data: one pending deletion holds a source at a time;
+ * - tombstones come after every confirmation and withdrawal: live refuses a confirmation or a
+ *   withdrawal on a row once a deletion of it was carried out.
+ *
+ * A refused step (`at`) rules out every order with the same steps up to it. Each order tried past
+ * the group's registry's order counts, an order tried once only once; at most `ORDERS_TRIED`.
+ *
+ * Re-entry. Stopped after the group's first j steps of the order found, the restore runs this on
+ * the group's steps left. Its first try, the registry's order of those, is the one this made at
+ * the beginning of those j steps, on the same log as far as the group is concerned (a trial
+ * appends what step 4 appends, step 4's own events are not read, and other groups' steps do not
+ * change its answers); or, past the last beginning this went through, the rest of the order found,
+ * which is in the registry's order and was accepted. From there it goes through the same tries in
+ * the same order, each giving the same answer: the steps that may come next depend only on the
+ * steps left and the answer at that beginning. Every beginning tried before the found order's
+ * first j+1 steps was refused, so the re-entry finds the rest of the same order, within its bound,
+ * its count starting anew.
+ */
+async function groupOrder<R extends { readonly at: number }>(
+  steps: readonly RestoreRow[],
+  entries: ReadonlyMap<string, DeletionEntry>,
+  own: readonly number[],
+  trial: (order: readonly number[]) => Promise<R | undefined>,
+  /** The answer to the group's registry's order, where it was tried already. */
+  known?: R,
+): Promise<{
+  readonly order?: readonly number[];
+  readonly refused?: R;
+  readonly tried: number;
+  readonly bound: boolean;
+}> {
+  const kind = (i: number) => {
+    const k = (steps[i] as RestoreRow).step.kind;
+    return k === "cancel" ? "cancel" : k === "tombstone" ? "tombstone" : "confirm";
+  };
+  const sources = (i: number) =>
+    new Set<number>(entries.get((steps[i] as RestoreRow).deletion)?.sources ?? []);
+  // The withdrawals each confirmation comes after: earlier deletions of any of its sources.
+  const after = new Map(
+    own.map((j) => [
+      j,
+      kind(j) !== "confirm"
+        ? []
+        : own.filter(
+            (i) => i < j && kind(i) === "cancel" && [...sources(i)].some((x) => sources(j).has(x)),
+          ),
+    ]),
+  );
+  const next = (placed: ReadonlySet<number>): number[] => {
+    const left = own.filter((i) => !placed.has(i));
+    const confirm = left.find((i) => kind(i) === "confirm");
+    const out = left.filter((i) => kind(i) === "cancel");
+    if (confirm !== undefined && (after.get(confirm) as number[]).every((i) => placed.has(i)))
+      out.push(confirm);
+    if (out.length === 0) {
+      const tombstone = left.find((i) => kind(i) === "tombstone");
+      if (tombstone !== undefined) out.push(tombstone);
+    }
+    return out.sort((a, b) => a - b);
+  };
+  const answers = new Map<string, R | undefined>(
+    known === undefined ? [] : [[own.join(","), known]],
+  );
+  let tried = 0;
+  let bound = false;
+  let first: R | undefined = known;
+  /** `order` tried, or its answer when tried already; "bound" past the bound. */
+  const attempt = async (order: readonly number[]): Promise<R | undefined | "bound"> => {
+    const key = order.join(",");
+    if (answers.has(key)) return answers.get(key);
+    if (answers.size > 0) {
+      if (tried >= ORDERS_TRIED) return "bound";
+      tried++;
+    }
+    const r = await trial(order);
+    answers.set(key, r);
+    if (r !== undefined && first === undefined) first = r;
+    return r;
+  };
+  // An order accepted; or the last index of the steps every order beginning with which is
+  // refused (-1: none is accepted, or the bound is reached).
+  const visit = async (prefix: readonly number[]): Promise<readonly number[] | number> => {
+    const placed = new Set(prefix);
+    const order = [...prefix, ...own.filter((i) => !placed.has(i))];
+    const r = await attempt(order);
+    if (r === "bound") {
+      bound = true;
+      return -1;
+    }
+    if (r === undefined) return order;
+    if (r.at < prefix.length) return r.at;
+    for (const i of next(placed)) {
+      const x = await visit([...prefix, i]);
+      if (typeof x !== "number") return x;
+      if (x < prefix.length) return x;
+    }
+    return prefix.length - 1;
+  };
+  const r = await visit([]);
+  if (typeof r !== "number") return { order: r, tried, bound: false };
+  return { ...(first !== undefined ? { refused: first } : {}), tried, bound };
+}
+
+/**
+ * Step 4 worked out in `tx`, each step under a savepoint of its own (`trialDeletions`): `run`
+ * goes back to the end of the longest beginning the order shares with the steps made, and makes the
+ * rest in turn. The first step this version refuses, with its index (the last for
+ * `positions_not_cleared`, found after them all), or undefined when none is; the steps before a
+ * refused one stay made, for the next try to start from.
+ */
+class TrialRun {
+  /** The steps made, accepted, in order; savepoint `restore_step_<k>` is the log before step k. */
+  readonly #made: number[] = [];
+  /** For each step made, the deletion it carried out, with its positions, if any. */
+  readonly #carried: (DeletionEntry | undefined)[] = [];
+  #opened = false;
+
+  readonly tx: Tx;
+  readonly now: Instant;
+  readonly entries: ReadonlyMap<string, DeletionEntry>;
+  readonly steps: readonly RestoreRow[];
+
+  constructor(
+    tx: Tx,
+    now: Instant,
+    entries: ReadonlyMap<string, DeletionEntry>,
+    steps: readonly RestoreRow[],
+  ) {
+    this.tx = tx;
+    this.now = now;
+    this.entries = entries;
+    this.steps = steps;
+  }
+
+  async run(
+    order: readonly number[],
+  ): Promise<{ readonly at: number; readonly refused: RefusedAgain } | undefined> {
+    if (!this.#opened) {
+      await this.tx.query("SAVEPOINT restore_step_0");
+      this.#opened = true;
+    }
+    let k = 0;
+    while (k < this.#made.length && k < order.length && this.#made[k] === order[k]) k++;
+    if (k < this.#made.length) {
+      await this.tx.query(`ROLLBACK TO SAVEPOINT restore_step_${k}`);
+      this.#made.length = k;
+      this.#carried.length = k;
+    }
+    for (let at = k; at < order.length; at++) {
+      const row = this.steps[order[at] as number] as RestoreRow;
+      let carried: DeletionEntry | undefined;
+      try {
+        carried = await this.#make(row);
+      } catch (e) {
+        const refused = refusalOf(e, row);
+        if (refused === undefined) throw e;
+        await this.tx.query(`ROLLBACK TO SAVEPOINT restore_step_${at}`);
+        return { at, refused };
+      }
+      this.#made.push(order[at] as number);
+      this.#carried.push(carried);
+      await this.tx.query(`SAVEPOINT restore_step_${at + 1}`);
+    }
+    const [held] = await heldIn(
+      this.tx,
+      this.#carried.filter((x): x is DeletionEntry => x !== undefined),
+    );
+    return held === undefined
+      ? undefined
+      : { at: order.length - 1, refused: { deletion: held, kind: "positions_not_cleared" } };
+  }
+
+  /** `row`'s step made in `tx`: the deletion it carried out, if any. Throws a refusal. */
+  async #make(row: RestoreRow): Promise<DeletionEntry | undefined> {
+    const tx = this.tx;
+    if (row.step.kind === "confirm") {
+      const entry = this.entries.get(row.deletion) as DeletionEntry;
+      const plan = await planAgain(tx, entry);
+      if (plan === undefined) return undefined;
+      await appendDeletion(tx, plan, {
+        id: entry.deletion,
+        dueAt: dueAtOf(entry, row.step.origin, this.now, undefined),
+        actor: "system",
+        now: this.now,
+        origin: row.step.origin,
+        newId: () => `pi_${randomCrockford(16)}`,
+      });
+      return undefined;
+    }
+    if (row.step.kind === "erase") {
+      const entry = this.entries.get(row.deletion) as DeletionEntry;
+      const plan = await planAgain(tx, entry);
+      if (plan === undefined) return undefined;
+      await appendErasure(tx, entry.deletion, plan, this.now);
+      return {
+        ...entry,
+        positions: plan.positions.map((p) => ({ seq: p.seq, path: p.path })) as never,
+      };
+    }
+    if (row.step.kind === "tombstone") {
+      const d = await deletionRow(tx, row.deletion);
+      if (d === undefined || d.state !== "pending") return undefined;
+      await appendTombstone(tx, { id: row.deletion, now: this.now, why: RESTORE_BACKFILL });
+      return this.entries.get(row.deletion) as DeletionEntry;
+    }
+    if (row.step.kind === "cancel") {
+      const d = await deletionRow(tx, row.deletion);
+      if (d === undefined || d.state !== "pending") return undefined;
+      await appendCancellation(tx, await planCancellation(tx, d), {
+        actor: "system",
+        now: this.now,
+        origin: "restore_cancel",
+      });
+    }
+    return undefined;
+  }
+}
+
+/** The refusal `e` is for `row`'s step, or undefined when it is no refusal. */
+function refusalOf(e: unknown, row: RestoreRow): RefusedAgain | undefined {
+  if (e instanceof RestoreDeletionsError)
+    return { deletion: row.deletion, kind: "registry_log_impossible" };
+  const detail = e instanceof WriteError ? (e.detail as Record<string, unknown>) : {};
+  if (detail["reason"] === "not_implemented")
+    return { deletion: row.deletion, kind: String(detail["kind"] ?? "not_implemented") };
+  return undefined;
 }
 
 /** The withdrawal the restored log lacks, appended as `system` (`restore_cancel`). */
