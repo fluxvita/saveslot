@@ -46,7 +46,9 @@ const SETTLED: Record<ToolName, number> = {
   source_get: 140,
   pending_list: 251,
   pending_show: 137,
-  deletion_preview: 164,
+  // 164 when its text was settled; 168 once whole-slot deletion opened and it took `slot_id`
+  // (a new capability, as record_lookup's: one parameter, its words kept short).
+  deletion_preview: 168,
   // Settled again with `as`, `evidence_by_field` and `op_evidence` (05 §2): 1,025 before.
   record_write: 1165,
   record_undo: 394,

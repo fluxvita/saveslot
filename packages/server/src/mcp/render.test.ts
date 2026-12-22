@@ -654,6 +654,26 @@ const GROUP_KEY_TABLE = /(^|\.)group_keys_cleared\.\d+\.table$/;
 /** Whether a path may stand outside: on the list, and not where a user's data is. */
 const mayStandOutside = (where: string) => OUTSIDE.test(where) && !DATA.test(where);
 
+/** A whole slot's deletion preview (04-contract-types `SlotDeletionPreviewResult`); fictional data. */
+const SLOT_PREVIEW = {
+  confirm: `dc_${"1".repeat(8)}.${"a".repeat(43)}`,
+  confirm_expires_at: "2026-12-01T10:10:00.000Z",
+  kind: "slot",
+  slot: { slot_id: "sl_4KTZ8M2Q9VHB3XCD", name: "ledger", sv: 1 },
+  totals: { tables: 4, rows: 1832, sources: 2210 },
+  items_closed: [{ item: "pi_7Q2W8VEZWJ3J7BMK", type: "conflict" }],
+  items_closed_total: 1,
+  pending_deletions: [],
+  scoped_connections_total: 1,
+  affected_artifacts: [{ id: `ar_${"A".repeat(16)}`, title: "Spending by day" }],
+  grace_until: "2026-12-08T10:00:00.000Z",
+  not_deleted: [
+    { kind: "external_file" },
+    { kind: "retained_metadata" },
+    { kind: "connection_names" },
+  ],
+};
+
 describe("each sample by its renderer", () => {
   it.each(Object.entries(ALL))("%s", (_, { tool, result }) => {
     expect(() => renderStrict(tool, result)).not.toThrow();
@@ -3804,6 +3824,10 @@ describe("each UntrustedText field is drawn by the tool that untrusted-fields.ts
     },
     "ArtifactSummary.title": { result: of("artifact-list"), at: ["artifacts", 0, "title"] },
     "ArtifactGetResult.note": { result: of("artifact-get"), at: ["revisions", 0, "note"] },
+    "SlotDeletionPreviewResult.title": {
+      result: SLOT_PREVIEW,
+      at: ["affected_artifacts", 0, "title"],
+    },
   };
 
   const shown = Object.entries(UNTRUSTED_FIELDS).flatMap(([k, v]) =>
@@ -3828,6 +3852,30 @@ describe("each UntrustedText field is drawn by the tool that untrusted-fields.ts
           );
     expect(text).toContain(payload);
     expect(outside(text)).not.toContain(payload);
+  });
+});
+
+describe("the preview of a whole slot's deletion (05 §6)", () => {
+  const text = renderStrict(
+    "deletion_preview",
+    SLOT_PREVIEW as unknown as R,
+    new Date("2026-12-01T10:00:00Z"),
+  );
+  it("what goes, what is closed and kept, until when it can be cancelled; only the user confirms, no handle offered", () => {
+    expect(text).toContain(
+      "Would delete the whole slot ledger (sl_4KTZ8M2Q9VHB3XCD) with all its data: 4 tables, 1832 rows, 2210 sources.",
+    );
+    expect(text).toContain("Open items closed at confirmation (1): pi_7Q2W8VEZWJ3J7BMK.");
+    expect(text).toContain("1 connection is limited to this slot only");
+    expect(text).not.toContain("iPhone");
+    expect(text).toContain("can be cancelled until 2026-12-08");
+    expect(text).toContain(
+      "Only the user can confirm this, in the command line (saveslot slot delete ledger)",
+    );
+    expect(text).toContain("suggest they export first");
+    // No handle and no deletion_apply as the next step (05 §6).
+    expect(text).not.toContain("dc_");
+    expect(text).not.toContain("deletion_apply");
   });
 });
 

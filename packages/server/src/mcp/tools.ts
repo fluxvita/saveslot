@@ -737,8 +737,8 @@ export const TOOLS: readonly Tool[] = [
       sources: {
         schema: { type: "array", minItems: 1, items: str },
         text: p("deletion_preview", "sources"),
-        required: true,
       },
+      slot_id: { schema: str, text: p("deletion_preview", "slot_id") },
       task: { schema: str, text: p("deletion_preview", "task") },
     },
     fixed: ["kind"],
@@ -746,13 +746,13 @@ export const TOOLS: readonly Tool[] = [
       confirm:
         "the preview again by a dc_ is for a caller that got one from someone else; an agent previews again (05 §2)",
       rows: "not in this version (04-contract-types §0.2)",
-      slot_id: "a whole slot's deletion is not in this version (07-scope-v1 §7)",
       limit: "a preview has no page in this version (05 §3)",
       cursor: "a preview has no page in this version (05 §3)",
     },
+    // The kind follows from which is given (05 §2): `slot_id` a whole slot, `sources` otherwise.
     toContract: (args) => ({
-      params: { ...args, kind: "privacy" },
-      paramOf: (q) => (q === "kind" ? "sources" : q),
+      params: { ...args, kind: args["slot_id"] !== undefined ? "slot" : "privacy" },
+      paramOf: (q) => (q === "kind" ? (args["slot_id"] !== undefined ? "slot_id" : "sources") : q),
     }),
     annotations: read,
     examples: [{ sources: [`s_${"1".repeat(16)}`] }],

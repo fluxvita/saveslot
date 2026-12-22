@@ -1388,7 +1388,8 @@ function deletionOf(d: unknown): Part[] | undefined {
  */
 function sources(r: R, now: Date, who?: RenderFor): Line[] {
   // `mode: "deletion_preview"` gives the operation `deletion_preview`'s result (05 §1).
-  if (typeof r["confirm"] === "string" && isObj(r["totals"])) return deletionPreview(r, now, who);
+  if (typeof r["confirm"] === "string" && isObj(r["totals"]))
+    return r["kind"] === "slot" ? slotDeletionPreview(r) : deletionPreview(r, now, who);
   if (r["mode"] === "get") {
     need(typeof r["id"] === "string");
     const out: Line[] = [
@@ -4016,6 +4017,70 @@ function deletionPreview(r: R, now: Date, who?: RenderFor): Line[] {
     who?.delete === false
       ? t`Deletion handle: ${dc}.`
       : t`Tell the user the range above and carry it out only after they agree: deletion_apply with confirm ${dc}.`,
+  );
+  return out;
+}
+
+/** What a whole slot's deletion does not delete (04-contract-types `SlotDeletionPreviewResult`). */
+const SLOT_NOT_DELETED = textsBy({
+  external_file: () => t`files already exported and external files`,
+  retained_metadata: () =>
+    t`the operations' headers and metadata (that a slot existed, how many operations of which kinds), no names or content`,
+  connection_names: () => t`the connections' names`,
+});
+
+/**
+ * The preview of a whole slot's deletion (05 §6 «The preview of a whole-slot deletion»): what goes,
+ * what is closed and kept, when the grace period would end, and that only the user confirms it, in
+ * the command line or the console; no handle offered, and nothing for the Agent to do but tell them.
+ */
+function slotDeletionPreview(r: R): Line[] {
+  const slot = obj(r["slot"]);
+  const totals = obj(r["totals"]);
+  const out: Line[] = [
+    t`Would delete the whole slot ${tableOf(slot["name"])} (${idOf(slot["slot_id"])}) with all its data: ${count(totals["tables"])} tables, ${rowCount(int(totals["rows"]) ?? 0)}, ${sourceCount(int(totals["sources"]) ?? 0)}.`,
+  ];
+  const items = arr(r["items_closed"]).map(obj);
+  const itemsTotal = int(r["items_closed_total"]) ?? items.length;
+  out.push(
+    items.length === 0
+      ? t`Open items closed at confirmation: none.`
+      : t`Open items closed at confirmation (${num(itemsTotal)}): ${join(
+          items.map((i) => [idOf(i["item"])]),
+          t`, `,
+        )}${itemsTotal > items.length ? t`, and ${num(itemsTotal - items.length)} more` : []}.`,
+  );
+  const pending = arr(r["pending_deletions"]).map(obj);
+  if (pending.length > 0)
+    out.push(
+      t`Privacy deletions in this slot still carried out at their own expiry: ${join(
+        pending.map((d) => t`${idOf(d["deletion"])} (${timeOf(d["expires_at"])})`),
+        t`, `,
+      )}.`,
+    );
+  const scopedN = int(r["scoped_connections_total"]) ?? 0;
+  if (scopedN > 0)
+    out.push(
+      t`${num(scopedN)} ${scopedN === 1 ? t`connection is` : t`connections are`} limited to this slot only: not revoked, they can do nothing afterwards.`,
+    );
+  out.push(...affectedArtifacts(r["affected_artifacts"], AFFECTED_BY_DELETION));
+  const kept = arr(r["not_deleted"]).map((k) => obj(k)["kind"]);
+  if (kept.length > 0)
+    out.push(
+      t`Not deleted: ${join(
+        kept.map((k) => said(SLOT_NOT_DELETED, k) ?? [untrusted(String(k))]),
+        t`; `,
+      )}.`,
+    );
+  out.push(
+    t`If confirmed now, it can be cancelled until ${timeOf(r["grace_until"])}; meanwhile the slot does not exist for any caller.`,
+  );
+  if (r["local_deferred"] === true)
+    out.push(
+      t`When the saveslot service is not running at the end of the grace period, the deletion is carried out at its next start.`,
+    );
+  out.push(
+    t`Only the user can confirm this, in the command line (saveslot slot delete ${tableOf(slot["name"])}) or the console; you cannot confirm it for them. Tell the user what it would delete, and suggest they export first (saveslot export covers the whole tenant).`,
   );
   return out;
 }
