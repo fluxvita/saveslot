@@ -247,7 +247,7 @@ MCP 按最差宿主设计（positioning「saveslot 管什么，不管什么」�
   - 服务刚签发的删除确认句柄 `dc_…`，只用在删除预览的最后一行（`preview_outdated` 给出的新预览连同报错放得进结果预算时也是这一行，放不进时不给，见第 3 节「结果预算」）；它带着所绑定的每条源数据的 ID，长度随源数据条数增长，上限与服务签发时的上限相同；调用方传进来的 `dc_` 同样当不可信文本；
   - 名字：slot、表、字段的名字（这一版是 ASCII 字母、数字、下划线，以字母开头，至多 64 个字符）。64 个字符、用下划线连词的名字仍能拼出读得出意思的串，这是接受的残余：建得出这种名字的只有能改 schema 的凭证，模型会不会把它当成话由评测看；
   - 服务记下的时刻、计数、操作号；
-  - 指向查看界面页面的链接（`link`，本机模式下只是页面地址本身，写成一行 `saveslot open`），由服务只用配置与 ID 拼成（[`13-web-viewer/01-origins.md`](13-web-viewer/01-origins.md) §2），从不取名称或其他存储的、调用方给的文本；
+  - 指向查看界面页面的链接（`link`，以及本机模式下只是页面地址本身的 `path`，写成一行 `saveslot open`），由服务只用配置与 ID 拼成（[`13-web-viewer/01-origins.md`](13-web-viewer/01-origins.md) §2），从不取名称或其他存储的、调用方给的文本；
   - 服务自己的码（错误码与原因、事项类型与状态、意图、处理方式、字段类型、时间粒度、校验明细的码等），只取该处源码里常量集合中的那几个；不在集合里的值进边界。
 - **表里的字段值**：`record_read` 与 `history_as_of` 读出的行，一行的字段值合在一个边界里，数字、布尔、`null` 与 `quantity` 的数值也在里面（下面「按行的边界」）。其余结果里，JSON 里本来就是数字、布尔、`null` 的值，以及 `quantity` 的数值，在边界外；**凡是字符串的字段值一律进边界**，不论它像不像 ID、时刻、数字——值是用户写的，形状像 ID 不等于它是服务说的话；`quantity` 的单位也在边界里。
 - **这个版本发布的官方 skill**（`skill_read`，第 6 节）：skill 的 id、描述、文件路径与文件正文是 saveslot 自己的文字，对每个用户都一样，只有逐一与这个版本发布的原文（它依赖的 skills 包，02-architecture §11）相同时才写在边界外；不相同的，哪怕在 `skill_read` 的结果里，也是不可信文本，进边界。这里信任的是随服务装好的 skills 包，即它的发布方与安装目录里的文件，和服务自己的代码一样。`service` 按范围依赖 `skills`，所以同一个 saveslot 版本的两次安装，写在边界外的 skill 文字可能不同。这道比对挡住的是来自数据或来自调用方的文字；它不知道部署隐藏了哪些 skill，被隐藏的 skill 靠操作层挡住：操作把它当作不存在的 skill，答 `not_found`（04-contract «skills»）。
@@ -473,12 +473,11 @@ pi_9B… 待确认 · budgets 推广 · 抹掉已记录的变化点 · 已挂 3 
 
 已确认的 `schema_change` 事项在迁移期间写进度："正在迁移到 v2：已完成 120 / 2300"（第一版没有进度，只写正在迁移到哪一版）。`deletion` 事项写它删除的总量与可撤回到何时，过了到期还没执行的（`overdue`）写明已逾期、会再试；随后每处的状态，与 `deletion_apply` 回执同一写法；已关闭的写怎样结束（到期执行或被撤回），到期执行的照 `deletion_apply` 回执一节再写一次 `external_key_resync` 的提醒。内容同 `saveslot deletion status`（[`06-cli.md`](06-cli.md) 5.3）。撤回不列成一般的可选处理：未决且这个连接能撤回时写"撤回会把删掉的东西放回来，只有用户要求时才做：pending_resolve pi_… cancel"；这个连接不能撤回时，照上文写明缺 `saveslot.delete`。
 
-**回执里的链接**：`record_write`、`record_undo`、`record_upsert`、`slot_create`、`slot_change` 的回执把结果里的 `link`（contract-types 5.1、5.3）单独写一行，紧跟第一行之后：`查看：https://view.example.com/slots/sl_…/tables/…/rows/r_…`。本机模式下结果里的 `link` 只是页面地址本身，这一行写成 `查看：saveslot open /slots/sl_…/tables/…/rows/r_…`（[`13-web-viewer/01-origins.md`](13-web-viewer/01-origins.md) §2）。服务器模式下没有 `link` 就没有这一行。
+**回执里的链接**：`record_write`、`record_undo`、`record_upsert`、`slot_create`、`slot_change` 的回执把结果里的 `link`（contract-types 5.1、5.3）单独写一行，紧跟第一行之后：`查看：https://view.example.com/slots/sl_…/tables/…/rows/r_…`。本机模式下结果里没有 `link`，而是 `path`（页面地址本身），这一行写成 `查看：saveslot open /slots/sl_…/tables/…/rows/r_…`（[`13-web-viewer/01-origins.md`](13-web-viewer/01-origins.md) §2）。两者都没有就没有这一行。
 
 - **链到哪一页**：`slot_create`、`slot_change` 链到 slot（`/slots/{slot_id}`），草稿等确认时也一样。`record_write`、`record_undo`、`record_upsert`：这次写入只涉及一行或一个实体时，链到这条记录（`…/rows/{id}`，`id` 是 `r_…` 或 `e_…`）；否则只涉及一张表时链到表；否则链到 slot。地址见 [`13-web-viewer/05-browsing.md`](13-web-viewer/05-browsing.md) §8。一份回执只给一个链接，不是每个 op 一个。
 - **在边界之外**：这一行写在不可信边界之外（第 5 节），上面没有任何东西来自名称或存储的文本。这一行计入结果预算，为放进预算而截短的回执保留它（第 3 节）。
-- **CLI**：`saveslot record write`、`record undo`、`record upsert`、`slot create`、`slot change` 写同样的一行（[`06-cli.md`](06-cli.md) 第 4 节），`--json` 给出 `link`。
-- **测试**：server、service、daemon 的回执测试检查：设了 `SAVESLOT_VIEWER_URL`、只有 `SAVESLOT_WEB_ORIGIN`、两者都没有（没有这一行）、本机模式下的这一行；一行、同一张表的多行、多张表各链到哪一页；slot 的描述、表的显示名、实体键、写入的值各自含一个地址（如 `https://attacker.example/x`）时，链接仍恰好是配置的前段接上由 ID 拼成的地址。
+- **CLI**：`saveslot record write`、`record undo`、`record upsert`、`slot create`、`slot change` 写同样的一行（[`06-cli.md`](06-cli.md) 第 4 节），`--json` 给出 `link` 或 `path`。
 
 **`record_write`、`record_undo`、`record_upsert` 的回执**
 

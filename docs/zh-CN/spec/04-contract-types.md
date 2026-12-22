@@ -1746,8 +1746,10 @@ interface WriteResult extends CommonResult {
   omitted?: Array<"affected_reads" | "derived_values" | "before_values" | "skipped_spans" | "deleted_content"
                   | "unrecorded_ops" | "existing_keys" | "field_results" | "lists">;
   /** 查看界面上这次写入所涉对象的页面（13-web-viewer/01-origins §2；地址见 13-web-viewer/05-browsing §8）：只涉及一行或一个实体时链到这条记录；否则只涉及一张表时链到表；否则链到 slot。
-   *  只由配置与 ID 拼成，从不取名称或任何存储的文本。本机模式下只是页面地址本身（/slots/…），MCP 与 CLI 写成 `saveslot open <地址>`。没有配置地址时、什么都没落账（没有 seq）时、带 original_deleted 时不给。重放按重放时的配置拼。 */
+   *  是一个 URL，只由配置与 ID 拼成，从不取名称或任何存储的文本。没有配置地址时、本机模式下、什么都没落账（没有 seq）时、带 original_deleted 时不给。重放按重放时的配置拼。 */
   link?: string;
+  /** 只在本机模式：同一个页面的地址本身（/slots/…），顶替 link（回环端口每次启动可以不同，每次打开还要一次性码）；MCP 与 CLI 写成 `saveslot open <path>`。其余不给的情形同 link。 */
+  path?: string;
   original_deleted?: { deletion: ItemId };   // 重放命中的原写入已被删除（它的请求键已列入待删除）：没有重新写入，不回显内容——ops 为空，omitted 带 deleted_content，只给原操作号与 sv；几项删除都列了它时取确认最早的那一项。所在 slot 被整个删除、在宽限期内的不走这里：报 `unknown_table`（04-contract 第 5.4 节）
   job?: JobId;                   // @later
 }
@@ -2085,6 +2087,8 @@ interface SchemaDraftResult extends CommonResult {
   superseded_draft?: DraftId;                // 被这次提交取代的旧草稿
   /** 查看界面上这个 slot 的页面（13-web-viewer/05-browsing §8，/slots/{slot_id}），规则同 WriteResult.link。 */
   link?: string;
+  /** 只在本机模式：这个 slot 的页面地址本身，规则同 WriteResult.path。 */
+  path?: string;
   /** 这份草稿删表、删字段、改名时，当前修订里的查询引用了这些表或字段的 Artifact（由服务层计算，12-artifacts/04-lifecycle §5）。 */
   affected_artifacts?: Array<{ id: ArtifactId; title: UntrustedText }>;
   replayed?: true;

@@ -1744,8 +1744,10 @@ interface WriteResult extends CommonResult {
   omitted?: Array<"affected_reads" | "derived_values" | "before_values" | "skipped_spans" | "deleted_content"
                   | "unrecorded_ops" | "existing_keys" | "field_results" | "lists">;
   /** The viewer's page of what this write touched (13-web-viewer/01-origins §2; the addresses are 13-web-viewer/05-browsing §8): the record when the write touched one row or entity; otherwise the table when it touched one table; otherwise the slot.
-   *  Built from the configuration and IDs only, never from a name or any stored text. In local mode it is the page's address alone (/slots/…), which MCP and the CLI write as `saveslot open <address>`. Absent when no address is configured, when nothing was recorded (no seq), and with original_deleted. A replay builds it from the configuration at the replay. */
+   *  A URL, built from the configuration and IDs only, never from a name or any stored text. Absent when no address is configured, in local mode, when nothing was recorded (no seq), and with original_deleted. A replay builds it from the configuration at the replay. */
   link?: string;
+  /** Local mode only: the same page's address alone (/slots/…), in place of link (the loopback port changes at each start, and a visit needs a one-time code); MCP and the CLI write it as `saveslot open <path>`. Absent as link is otherwise. */
+  path?: string;
   original_deleted?: { deletion: ItemId };   // the original write hit by the replay has been deleted (its request key is listed by a pending deletion): nothing is written again, and the content is not echoed: ops is empty, omitted has deleted_content, only the original operation number and sv are given; when several deletions list it, the one confirmed first. A write whose slot is in the grace period of a whole-slot deletion does not come here: it gets `unknown_table` (04-contract section 5.4)
   job?: JobId;                   // @later
 }
@@ -2082,6 +2084,8 @@ interface SchemaDraftResult extends CommonResult {
   superseded_draft?: DraftId;                // the older draft superseded by this submission
   /** The viewer's page of the slot (13-web-viewer/05-browsing §8, /slots/{slot_id}), by the rule of WriteResult.link. */
   link?: string;
+  /** Local mode only: the slot's page address alone, by the rule of WriteResult.path. */
+  path?: string;
   /** When this draft drops a table or a field, or renames: the Artifacts whose queries in the current revision refer to those tables or fields (computed by the service layer, 12-artifacts/04-lifecycle §5). */
   affected_artifacts?: Array<{ id: ArtifactId; title: UntrustedText }>;
   replayed?: true;
