@@ -1153,8 +1153,8 @@ interface PendingListResult extends CommonResult, PageResult {
     overdue?: true;              // deletion: past its expiry but not yet physically erased
     blocked?: true;              // the target is affected by a deletion that is still waiting to be executed, so the item cannot be handled now; the cause and the expiry time are in blocked in the details
     /** Given only with summary: true, also for closed items. A one-line summary without field values: values are only in the details, and only reading the details counts as reading them (ItemBase.item_ver).
-     *  fields: by their names in the item's sv, in the order of the table's fields: of awaiting_confirmation, the fields of its proposal; of conflict, the fields of its conflict unit; of flagged, the fields of the duplicate_keys set that matched
-     *  (an empty array when a whole row is revoked); changes: the number of changes of a schema_change, all of them (a receipt's truncation does not change it);
+     *  fields: by their names in the item's sv, in the order of the table's fields: of awaiting_confirmation, the fields of its proposal; of conflict, the fields of its conflict unit
+     *  (for these two an empty array when a whole row is revoked); of flagged, always the fields of the duplicate_keys set that matched; changes: the number of changes of a schema_change, all of them (a receipt's truncation does not change it);
      *  totals: the size of a deletion, as DeletionDetail.totals. */
     summary?: { fields?: FieldName[]; changes?: number; totals?: { sources: number; rows: number; derived: number } };
   }>;

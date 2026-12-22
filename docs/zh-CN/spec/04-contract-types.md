@@ -1155,8 +1155,8 @@ interface PendingListResult extends CommonResult, PageResult {
     overdue?: true;              // deletion：已到期但尚未物理删除
     blocked?: true;              // 目标受一项仍待执行的删除影响，此刻不能处理；原因与到期时刻在详情的 blocked 里
     /** 只在 summary: true 时给，已关闭的事项也给。一行摘要，不含字段的值：值只在详情里，看详情才算读到（ItemBase.item_ver）。
-     *  fields：按事项 sv 里的名字，按表的字段顺序：awaiting_confirmation 是其提议的字段；conflict 是其冲突单元的字段；flagged 是命中的那组 duplicate_keys 的字段
-     *  （撤销整行时为空数组）；changes：schema_change 的改动条数，全部都算（回执的截断不影响它）；
+     *  fields：按事项 sv 里的名字，按表的字段顺序：awaiting_confirmation 是其提议的字段；conflict 是其冲突单元的字段
+     *  （这两种撤销整行时为空数组）；flagged 总是命中的那组 duplicate_keys 的字段；changes：schema_change 的改动条数，全部都算（回执的截断不影响它）；
      *  totals：deletion 的规模，同 DeletionDetail.totals。 */
     summary?: { fields?: FieldName[]; changes?: number; totals?: { sources: number; rows: number; derived: number } };
   }>;
