@@ -432,7 +432,7 @@ export const TOOL_DESCRIPTIONS = {
     ],
     facts: [
       [
-        "Needs a connection over all slots. Describe the slot in one sentence (what it records and not): other agents pick where to write by it. Units are unit-vocabulary codes (km, min, CNY); per minute (heart rate) is `/min`.",
+        "Needs a connection over all slots. Describe the slot in one sentence (what it records and not): other agents pick where to write by it; a slot takes no aliases (tables and fields do). Units are unit-vocabulary codes (km, min, CNY); per minute (heart rate) is `/min`.",
       ],
     ],
   },

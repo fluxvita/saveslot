@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import { commandOf, type Piece, TOOL_NAMES, type ToolName, type Words } from "./agent-rules.ts";
+import { SLOT_DOCUMENT_GUIDE } from "./slot-document.ts";
 import {
   commandHelp,
   composeDescription,
@@ -45,6 +46,16 @@ function namesOnly<T>(x: T): T {
 }
 
 describe("the tools' descriptions", () => {
+  // Agents wrote `aliases` on the slot itself, which a document does not take (07-schema-evolution «Aliases»: no
+  // slot-level aliases): refused as `malformed`, with nothing saying why.
+  it("slot_create and the slot-document guide say a slot takes no aliases", () => {
+    const d = composeDescription(TOOL_DESCRIPTIONS.slot_create as Description, ALL, "names");
+    expect(d).toContain("a slot takes no aliases (tables and fields do)");
+    expect(SLOT_DOCUMENT_GUIDE).toContain(
+      "At most 8 `aliases` on a table or field (a slot has none)",
+    );
+  });
+
   it("every tool has one", () => {
     expect(Object.keys(TOOL_DESCRIPTIONS).sort()).toEqual([...TOOL_NAMES].sort());
   });
