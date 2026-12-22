@@ -1020,10 +1020,11 @@ describe("a whole slot's registry entry, not accepted in this version", () => {
   );
 });
 
-describe("the restore flow and a whole slot's entry (until it makes such a deletion up in the log)", () => {
+describe("the restore flow and a whole slot's entry", () => {
   it(
-    "an entry the restored log has no step of is not marked: the restore stops before changing anything",
+    "an entry the restored log has nothing of is not marked: made up in the log, by whether the slot is there (the table for refused entries still refuses it)",
     async () => {
+      // The table used while the anchor stores refuse a whole slot's entries.
       for (const registry of ["pending", "intent", "executed"] as const) {
         expect(restoreStep(registry, "none", "none", true)).toEqual({
           kind: "not_implemented",
@@ -1047,35 +1048,35 @@ describe("the restore flow and a whole slot's entry (until it makes such a delet
       await s.reset();
       minute = 0;
       await createTenant(s.store, ctx());
-      expect(await restoreRowsOf(s.store, anchor, TENANT as never)).toEqual([
+      // The restored log predates the slot: its confirmation and tombstone at once.
+      const absent = (registry: string) => [
         {
           deletion: entry.deletion,
-          registry: "pending",
+          registry,
           log: "none",
-          step: { kind: "not_implemented", what: "confirm" },
-        },
-      ]);
-      // The register says executed; the restored log predates the slot, then holds it and its data.
-      await anchor.putDeletion(TENANT as never, { ...entry, state: "executed" });
-      const executed = [
-        {
-          deletion: entry.deletion,
-          registry: "executed",
-          log: "none",
-          step: { kind: "not_implemented", what: "confirm" },
+          step: { kind: "erase", slotInLog: false },
+          slotId: diary,
         },
       ];
-      expect(await restoreRowsOf(s.store, anchor, TENANT as never)).toEqual(executed);
+      expect(await restoreRowsOf(s.store, anchor, TENANT as never)).toEqual(absent("pending"));
+      await anchor.putDeletion(TENANT as never, { ...entry, state: "executed" });
+      expect(await restoreRowsOf(s.store, anchor, TENANT as never)).toEqual(absent("executed"));
+      // Then it holds the slot and its data: the confirmation made up, and the tombstone.
       await schemaDraft(s.store, ctx(), {
         document: { slot: "diary", base_version: null, timezone: "UTC", tables: [NOTES, MOODS] },
       });
       await note("rain");
-      await anchor.putDeletion(TENANT as never, {
-        ...entry,
-        state: "executed",
-        slotId: await slotId("diary"),
-      });
-      expect(await restoreRowsOf(s.store, anchor, TENANT as never)).toEqual(executed);
+      const again = await slotId("diary");
+      await anchor.putDeletion(TENANT as never, { ...entry, state: "executed", slotId: again });
+      expect(await restoreRowsOf(s.store, anchor, TENANT as never)).toEqual([
+        {
+          deletion: entry.deletion,
+          registry: "executed",
+          log: "none",
+          step: { kind: "erase", slotInLog: true },
+          slotId: again,
+        },
+      ]);
     },
     T,
   );

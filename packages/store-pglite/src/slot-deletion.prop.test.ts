@@ -26,13 +26,14 @@
 // Not generated here: reads (read records), rules and derived tables in S.
 // Fictional IDs and data.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type AnchorStore,
   appendOperation,
   applyEvents,
+  cancelDeletion,
   cancelSlotDeletion,
   catalog,
   confirmDeletion as confirmPrivacy,
@@ -47,12 +48,16 @@ import {
   type NewEvent,
   previewDeletion,
   previewSlotDeletion,
+  type RestoreError,
   readEvents,
   readTail,
+  reconcileDeletionRegistry,
   reconcileLog,
   resolve,
+  restoreTenant,
   schemaDraft,
   type TenantStore,
+  wholeSlotTombstones,
   write,
   writeExport,
 } from "@fluxvita/saveslot-kernel";
@@ -61,6 +66,7 @@ import { slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
 import { propRuns } from "@fluxvita/saveslot-reference/testing";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { insertRows } from "./testing/copy-log.fixture.ts";
 import { confirmDeletion } from "./testing/deletion.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
@@ -899,6 +905,456 @@ describe("a whole slot's deletion against the log without the slot (oracle)", ()
       if (!process.env["PROP_PATH"])
         expect(
           Math.min(cancelled, byOperations, withConflict, bySource, byKernel, heldFirst),
+        ).toBeGreaterThan(0);
+    },
+    T,
+  );
+});
+
+// A whole slot's deletion made up at a restore (03-deletion «An entry for a whole-slot deletion»,
+// "Other deletions in the same slot, and the order of the backfill"; 02-architecture §8): a
+// history of S by the operations, at random (notes written, privacy deletions of them confirmed,
+// withdrawn or carried out, whole-slot deletions of S confirmed, withdrawn or carried out; S
+// sometimes made only after the backup), a backup cut at a random point of it, then the restore
+// flow over the backup with the live register. Sometimes the last whole-slot deletion's entry is
+// left `intent` (its process went down). Checked, for every restore that is not refused for a
+// privacy deletion's shape this version refuses (`deletion_again_not_implemented`, counted):
+// - each whole-slot and privacy deletion of the register is in the restored log in the state the
+//   register has it, or absent with the "absent at restore" mark;
+// - S is there, frozen by the deletion the register has pending, as live; gone where live it is;
+//   and no data block of S up to an executed whole-slot deletion's `upto` holds a body;
+// - the next opening reconciles quietly; the restored log replays from empty the same;
+// - with `stop`, the restore stopped after that write and taken up again appends what the run not
+//   stopped appended, and leaves the same register.
+// No refusal but that one is expected: every history here is one live could have had.
+
+const action = fc.record({
+  kind: fc.constantFrom(
+    "write" as const,
+    "write" as const,
+    "privacy" as const,
+    "cancelPrivacy" as const,
+    "executePrivacy" as const,
+    "whole" as const,
+    "cancelWhole" as const,
+    "executeWhole" as const,
+  ),
+  n: fc.nat(50),
+});
+const restoreScenario = fc.record({
+  actions: fc.array(action, { minLength: 1, maxLength: 12 }),
+  /** Where the backup is cut, as an index into the actions (past the end: after the last). */
+  cut: fc.nat(13),
+  /** S made after the backup, not in the restored log at all. */
+  late: fc.boolean(),
+  /** The last whole-slot deletion still pending left `intent` in the register. */
+  intent: fc.boolean(),
+  /** Stop the restore after this write once it began, and take it up again. */
+  stop: fc.option(fc.integer({ min: 1, max: 8 }), { nil: undefined }),
+});
+type RestoreScenario = typeof restoreScenario extends fc.Arbitrary<infer X> ? X : never;
+
+let restoreSamples = 0;
+let restored = 0;
+let refusedShape = 0;
+const madeUp = { confirmed: 0, executed: 0, cancelled: 0, marked: 0, absent: 0, also: 0 };
+let stoppedAndTakenUp = 0;
+
+async function runRestore(sc: RestoreScenario) {
+  restoreSamples++;
+  await live.reset();
+  await oracle.reset();
+  await replay.reset();
+  rmSync(anchorDir, { recursive: true, force: true });
+  anchorDir = mkdtempSync(join(tmpdir(), "saveslot-slot-deletion-prop-anchor-"));
+  const path = join(anchorDir, "anchor.json");
+  anchor = openFileAnchorStore(path);
+  minute = 0;
+  await createTenant(live.store, ctx());
+  await schemaDraft(live.store, ctx(), { document: doc("ledger", null, "spend") });
+  await write(live.store, ctx(), {
+    sv: 1,
+    ops: [{ intent: "insert", table: "ledger.spend", set: { what: "coffee" } }],
+  });
+  const makeS = () => schemaDraft(live.store, ctx(), { document: doc("diary", null, "notes") });
+  if (!sc.late) await makeS();
+  let backup:
+    | {
+        upto: number;
+        events: readonly Record<string, unknown>[];
+        content: readonly Record<string, unknown>[];
+      }
+    | undefined;
+  const takeBackup = async () => {
+    const upto = (await live.store.read((tx) => readTail(tx)))?.seq ?? 0;
+    backup = await live.store.read(async (tx) => ({
+      upto,
+      events: (await tx.query("SELECT * FROM log_events WHERE seq <= $1 ORDER BY seq", [upto]))
+        .rows,
+      content: (
+        await tx.query("SELECT * FROM log_content WHERE seq <= $1 ORDER BY seq, path", [upto])
+      ).rows,
+    }));
+  };
+  if (sc.late) {
+    await takeBackup();
+    await makeS();
+  }
+  const slotS = (await rowsOf<{ id: string }>(live, "SELECT id FROM slots WHERE name = 'diary'"))[0]
+    ?.id as string;
+  // The model: S's notes said (each deleted at most once), its privacy deletions, whole ones.
+  const notes: { said: string; deleted: boolean }[] = [];
+  const privacy: { id: string; state: string }[] = [];
+  const wholes: { id: string; state: string }[] = [];
+  let gone = false;
+  const frozen = () => wholes.some((x) => x.state === "pending");
+  let said = 0;
+  for (const [i, a] of sc.actions.entries()) {
+    if (!sc.late && i === sc.cut) await takeBackup();
+    if (gone) continue;
+    if (a.kind === "write" && !frozen()) {
+      const text = `the diary said ${a.n} (${++said})`;
+      await write(live.store, ctx(), {
+        sv: 1,
+        evidence: [{ kind: "user_message", text }],
+        ops: [{ intent: "insert", table: "diary.notes", set: { what: `n${said}` } }],
+      });
+      notes.push({ said: text, deleted: false });
+    } else if (a.kind === "privacy" && !frozen()) {
+      const left = notes.filter((x) => !x.deleted);
+      const pick = left[a.n % Math.max(left.length, 1)];
+      if (pick === undefined) continue;
+      pick.deleted = true;
+      const source = (
+        await rowsOf<{ source_id: string }>(
+          live,
+          `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
+           WHERE c.path = 'text' AND c.body LIKE $1`,
+          [`%${pick.said}%`],
+        )
+      )[0]?.source_id as string;
+      try {
+        const { binding } = await previewDeletion(live.store, { sources: [source] });
+        const r = await confirmPrivacy(live.store, anchor, ctx(), {
+          binding,
+          handle: `dc_p${++said}`,
+        });
+        privacy.push({ id: r.deletion.id, state: "pending" });
+      } catch (e) {
+        if ((e as { code?: string }).code !== "not_in_this_version") throw e;
+      }
+    } else if (a.kind === "cancelPrivacy" && !frozen()) {
+      const p = privacy.filter((x) => x.state === "pending")[a.n % 3];
+      if (p === undefined) continue;
+      try {
+        await cancelDeletion(live.store, anchor, ctx(), {
+          id: p.id,
+          request: { content: `cancel ${p.id}` },
+        });
+        p.state = "cancelled";
+      } catch (e) {
+        if ((e as { code?: string }).code !== "not_in_this_version") throw e;
+      }
+    } else if (a.kind === "executePrivacy") {
+      const p = privacy.filter((x) => x.state === "pending")[a.n % 3];
+      if (p === undefined) continue;
+      await executeDeletion(live.store, anchor, { tenant: TENANT as never, id: p.id, now: now() });
+      p.state = "executed";
+    } else if (a.kind === "whole" && !frozen()) {
+      const { binding } = await previewSlotDeletion(live.store, ctx(), { slot_id: slotS });
+      const r = await confirmSlotDeletion(live.store, anchor, ctx(), {
+        binding,
+        handle: `dc_w${++said}`,
+      });
+      wholes.push({ id: r.deletion.id, state: "pending" });
+    } else if (a.kind === "cancelWhole" && frozen()) {
+      const w = wholes.find((x) => x.state === "pending") as { id: string; state: string };
+      await cancelSlotDeletion(live.store, anchor, ctx(), { deletion: w.id });
+      w.state = "cancelled";
+    } else if (a.kind === "executeWhole" && frozen()) {
+      const w = wholes.find((x) => x.state === "pending") as { id: string; state: string };
+      expect(
+        (
+          await executeSlotDeletion(live.store, anchor, {
+            tenant: TENANT as never,
+            id: w.id,
+            now: now(),
+          })
+        )?.execution,
+      ).toBe("executed");
+      w.state = "executed";
+      for (const p of privacy) if (p.state === "pending") p.state = "executed";
+      gone = true;
+    }
+  }
+  if (backup === undefined) await takeBackup();
+  const pendingWhole = wholes.find((x) => x.state === "pending");
+  if (sc.intent && pendingWhole !== undefined) {
+    const e = (await anchor.read(TENANT as never)).deletions.find(
+      (x) => x.deletion === pendingWhole.id,
+    );
+    if (e !== undefined) await anchor.putDeletion(TENANT as never, { ...e, state: "intent" });
+  }
+  const end = (await live.store.read((tx) => readTail(tx)))?.seq ?? 0;
+  await anchor.advanceHighWater(TENANT as never, end);
+  const taken = backup as NonNullable<typeof backup>;
+  const putBack = async () => {
+    await oracle.reset();
+    await oracle.store.write(async (tx) => {
+      await insertRows(tx, "log_events", taken.events);
+      await insertRows(tx, "log_content", taken.content);
+      await applyEvents(tx, await readEvents(tx, 1, taken.upto), {
+        deletedSlots: await wholeSlotTombstones(tx),
+      });
+    });
+    return oracle.store;
+  };
+  const at = "2026-11-20T10:00:00.000Z";
+  const appended = async (store: TenantStore) => {
+    const tail = (await store.read((tx) => readTail(tx)))?.seq ?? 0;
+    return (await store.read((tx) => readEvents(tx, taken.upto + 1, tail))).map((e) => [
+      e.seq,
+      e.header["type"],
+      e.header["trigger"] ?? null,
+      e.blocks.get("target")?.state === "present"
+        ? ((e.blocks.get("target") as { value: Any }).value.deletion ?? null)
+        : null,
+    ]);
+  };
+  const kept = existsSync(path) ? readFileSync(path) : undefined;
+  const store = await putBack();
+  let r: Awaited<ReturnType<typeof restoreTenant>>;
+  try {
+    r = await restoreTenant({ store, anchor, tenant: TENANT as never, now: at as never });
+  } catch (e) {
+    // A privacy deletion's shape this version refuses, whatever the whole slot's steps.
+    expect({
+      e,
+      code: (e as RestoreError).code,
+      before: (e as RestoreError).beforeWriting,
+    }).toEqual({ e, code: "deletion_again_not_implemented", before: true });
+    refusedShape++;
+    return;
+  }
+  restored++;
+  for (const x of r.deletions.slots) {
+    madeUp[x.did]++;
+    if (!x.slotInLog) madeUp.absent++;
+    if ((x.alsoExecuted ?? []).length > 0) madeUp.also++;
+  }
+  const want = { events: await appended(store), anchor: await anchor.read(TENANT as never) };
+  // Each deletion of the register as the restored log has it, or marked absent.
+  const logged = new Map(
+    (
+      await store.read((tx) =>
+        tx.query<{ id: string; state: string }>("SELECT id, state FROM deletions"),
+      )
+    ).rows.map((x) => [x.id, x.state]),
+  );
+  for (const e of want.anchor.deletions) {
+    if (e.absentAtRestore !== undefined) {
+      expect({ id: e.deletion, log: logged.get(e.deletion) }).toEqual({
+        id: e.deletion,
+        log: undefined,
+      });
+      continue;
+    }
+    expect({ id: e.deletion, log: logged.get(e.deletion) }).toEqual({
+      id: e.deletion,
+      log: e.state === "intent" ? "pending" : e.state,
+    });
+  }
+  // S as live: gone, frozen by the pending one, or open; never there when the backup is older
+  // than it (a restore makes up deletions, not the slot).
+  const sNow = async (st: TenantStore) =>
+    (
+      await st.read((tx) =>
+        tx.query<{ frozen_by: string | null }>("SELECT frozen_by FROM slots WHERE id = $1", [
+          slotS,
+        ]),
+      )
+    ).rows;
+  expect(await sNow(store)).toEqual(sc.late ? [] : await sNow(live.store));
+  // Nothing of S up to an executed whole-slot deletion's `upto` holds a body.
+  for (const w of wholes.filter((x) => x.state === "executed")) {
+    const confirmed = (
+      await store.read((tx) =>
+        tx.query<{ confirmed_seq: unknown }>("SELECT confirmed_seq FROM deletions WHERE id = $1", [
+          w.id,
+        ]),
+      )
+    ).rows[0]?.confirmed_seq;
+    const [c] = await store.read((tx) => readEvents(tx, Number(confirmed), Number(confirmed)));
+    const upto = (c?.blocks.get("target") as { value: Any } | undefined)?.value.upto as number;
+    const held = (
+      await store.read((tx) =>
+        tx.query<{ type: string; path: string }>(
+          `SELECT e.type, c.path FROM log_events e JOIN log_content c ON c.seq = e.seq
+           WHERE e.slot = $1 AND e.seq <= $2 AND c.body IS NOT NULL`,
+          [slotS, upto],
+        ),
+      )
+    ).rows.filter((x) => !isMetaBlock(x.type, x.path));
+    expect(held).toEqual([]);
+  }
+  // The next opening reconciles quietly; the restored log replays the same.
+  expect(await reconcileDeletionRegistry({ store, anchor, tenant: TENANT as never })).toEqual({
+    kind: "agrees",
+    corrected: [],
+    connections: [],
+  });
+  await replay.reset();
+  expect((await reconcileLog({ live: store, scratch: replay.store })).mismatches).toEqual([]);
+  if (sc.stop === undefined) return;
+  // Stopped after a write once it began, taken up again: the same.
+  if (kept !== undefined) writeFileSync(path, kept);
+  else rmSync(path, { force: true });
+  anchor = openFileAnchorStore(path);
+  const again = await putBack();
+  let begun = false;
+  let writes = 0;
+  const STOP = "stopped";
+  const tick = () => {
+    if (begun && ++writes === sc.stop) throw new Error(STOP);
+  };
+  const a = new Proxy(anchor, {
+    get(target, key) {
+      const v = Reflect.get(target, key) as unknown;
+      if (key === "beginRestore")
+        return async (...x: Parameters<AnchorStore["beginRestore"]>) => {
+          const b = await target.beginRestore(...x);
+          begun = true;
+          return b;
+        };
+      if (key === "putDeletion")
+        return async (...x: Parameters<AnchorStore["putDeletion"]>) => {
+          await target.putDeletion(...x);
+          tick();
+        };
+      return typeof v === "function" ? (v as (...y: unknown[]) => unknown).bind(target) : v;
+    },
+  });
+  const st = new Proxy(again, {
+    get(target, key) {
+      const v = Reflect.get(target, key) as unknown;
+      if (key === "write")
+        return async (...x: Parameters<TenantStore["write"]>) => {
+          const b = await target.write(...x);
+          tick();
+          return b;
+        };
+      return typeof v === "function" ? (v as (...y: unknown[]) => unknown).bind(target) : v;
+    },
+  });
+  try {
+    await restoreTenant({ store: st, anchor: a, tenant: TENANT as never, now: at as never });
+  } catch (e) {
+    if (!(e instanceof Error && e.message === STOP)) throw e;
+    stoppedAndTakenUp++;
+    const r2 = await restoreTenant({
+      store: again,
+      anchor,
+      tenant: TENANT as never,
+      now: at as never,
+    });
+    expect(r2.resumed).toBe(true);
+  }
+  expect({ events: await appended(again), anchor: await anchor.read(TENANT as never) }).toEqual(
+    want,
+  );
+}
+
+describe("a whole slot's deletion made up at a restore, by the register", () => {
+  it(
+    "the restored log has every deletion as the register, S as live, nothing of S left past an executed upto; a quiet opening, the same replay, and the same after a stop",
+    async () => {
+      const seed = SEED ?? Math.floor(Math.random() * 2 ** 31);
+      console.log(`seed ${seed}`);
+      const A = (kind: Any, n = 0) => ({ kind, n });
+      const ways: RestoreScenario[] = [
+        // Privacy deletions, one carried out, then the slot confirmed; the backup before them all.
+        {
+          actions: [
+            A("write"),
+            A("write"),
+            A("privacy", 0),
+            A("privacy", 0),
+            A("executePrivacy", 1),
+            A("whole"),
+          ],
+          cut: 2,
+          late: false,
+          intent: false,
+          stop: 3,
+        },
+        // The same carried out whole, the backup before its execution, and before its confirmation.
+        ...[3, 4].map((cut) => ({
+          actions: [A("write"), A("write"), A("privacy", 0), A("whole"), A("executeWhole")],
+          cut,
+          late: false,
+          intent: false,
+          stop: 2,
+        })),
+        // An earlier one withdrawn after the backup, a later one carried out.
+        {
+          actions: [
+            A("write"),
+            A("whole"),
+            A("cancelWhole"),
+            A("write"),
+            A("whole"),
+            A("executeWhole"),
+          ],
+          cut: 2,
+          late: false,
+          intent: false,
+          stop: 4,
+        },
+        // S made after the backup: pending left intent, and carried out.
+        {
+          actions: [A("write"), A("privacy", 0), A("whole")],
+          cut: 0,
+          late: true,
+          intent: true,
+          stop: undefined,
+        },
+        {
+          actions: [A("write"), A("whole"), A("cancelWhole")],
+          cut: 0,
+          late: true,
+          intent: false,
+          stop: 1,
+        },
+        // Seed 4057: an earlier one withdrawn, a later one pending, the backup older than S.
+        {
+          actions: [A("whole"), A("cancelWhole"), A("whole"), A("write")],
+          cut: 0,
+          late: true,
+          intent: false,
+          stop: undefined,
+        },
+      ];
+      await fc.assert(fc.asyncProperty(restoreScenario, runRestore), {
+        examples: ways.map((w) => [w]) as [RestoreScenario][],
+        numRuns: RUNS,
+        seed,
+        ...(process.env["PROP_PATH"] ? { path: process.env["PROP_PATH"], endOnFailure: true } : {}),
+      });
+      console.log(
+        `samples ${restoreSamples}: ${restored} restored, ${refusedShape} refused for a privacy deletion's shape; whole slots made up ${JSON.stringify(madeUp)}; ${stoppedAndTakenUp} stopped and taken up`,
+      );
+      // The fixed examples made each kind at least once.
+      if (!process.env["PROP_PATH"])
+        expect(
+          Math.min(
+            madeUp.confirmed,
+            madeUp.executed,
+            madeUp.cancelled,
+            madeUp.marked,
+            madeUp.absent,
+            madeUp.also,
+            stoppedAndTakenUp,
+          ),
         ).toBeGreaterThan(0);
     },
     T,

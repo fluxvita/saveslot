@@ -267,7 +267,14 @@ async function itemsToRestore(tx: ReadTx, d: SlotDeletionRow): Promise<string[]>
 async function appendSlotCancellation(
   tx: Tx,
   d: SlotDeletionRow,
-  ctx: OpsContext,
+  by: {
+    readonly actor: OpsContext["actor"];
+    readonly now: OpsContext["now"];
+    /** The caller's request key and task; none for the restore flow's. */
+    readonly head: Readonly<Record<string, JsonValue>>;
+    /** 09 §5.9 `target.origin`: `restore_cancel` is appended as `system`, `trigger: "restore"`. */
+    readonly origin: "request" | "restore_cancel";
+  },
   restored: readonly string[],
 ): Promise<Seq> {
   const policy = await tx.query<{ policy_version: unknown; frozen_by: string | null }>(
@@ -279,27 +286,24 @@ async function appendSlotCancellation(
     throw new WriteError("internal", "the slot is not frozen by the deletion to cancel", {
       reason: "inconsistent",
     });
-  const key = requestKeyOf(ctx.actor, ctx.task, {
-    content: JSON.stringify({ deletion: d.id }),
-  });
   const self = (((await readTail(tx))?.seq ?? 0) + 1) as Seq;
   const op = await appendOperation(tx, {
-    actor: ctx.actor,
-    now: ctx.now,
+    actor: by.actor,
+    now: by.now,
     events: [
       {
         type: "deletion.cancelled",
         slot: d.slot as SlotId,
+        ...(by.actor === "system" ? { trigger: "restore" } : {}),
         blocks: {
           ctx: {
-            now: ctx.now,
-            today: ctx.now.slice(0, 10),
+            now: by.now,
+            today: by.now.slice(0, 10),
             ruleset_version: 1,
             policy_version: Number(slot.policy_version ?? 1),
           },
-          ...key.block,
-          ...(ctx.task !== null ? { task: ctx.task } : {}),
-          target: { deletion: d.id, origin: "request" },
+          ...by.head,
+          target: { deletion: d.id, origin: by.origin },
           ...(restored.length > 0 ? { restored_items: [...restored] } : {}),
         },
       } as NewEvent,
@@ -361,7 +365,20 @@ export async function cancelSlotDeletion(
         expires_at: d.dueAt,
       } as never);
     }
-    const s = await appendSlotCancellation(tx, d, ctx, await itemsToRestore(tx, d));
+    const key = requestKeyOf(ctx.actor, ctx.task, {
+      content: JSON.stringify({ deletion: d.id }),
+    });
+    const s = await appendSlotCancellation(
+      tx,
+      d,
+      {
+        actor: ctx.actor,
+        now: ctx.now,
+        head: { ...key.block, ...(ctx.task !== null ? { task: ctx.task } : {}) },
+        origin: "request",
+      },
+      await itemsToRestore(tx, d),
+    );
     // Read back as a cancellation sent again reads it.
     const after = (await slotDeletionRow(tx, d.id)) as SlotDeletionRow;
     return { receipt: await cancelledReceipt(tx, after), seq: s, restores: rc, cancelled: d };
@@ -546,4 +563,26 @@ export async function deletionKindOf(
   throw new WriteError("internal", `deletion ${id} is of an unknown kind`, {
     reason: "inconsistent",
   });
+}
+
+/**
+ * The withdrawal of whole slot deletion `id` the restore flow appends from the register
+ * (`restore_cancel`; 03-deletion «An entry for a whole-slot deletion», "Within a slot"), in `tx`, as
+ * `system` with `trigger: "restore"`, of the same shape as a caller's (the items the confirmation
+ * closed open again, the slot no longer frozen): its `seq`, or undefined when the log has the
+ * deletion no longer pending (withdrawn since the restore's rows were read).
+ */
+export async function appendRestoredSlotCancellation(
+  tx: Tx,
+  id: string,
+  now: OpsContext["now"],
+): Promise<Seq | undefined> {
+  const d = await slotDeletionRow(tx, id);
+  if (d === undefined || d.state !== "pending") return undefined;
+  return appendSlotCancellation(
+    tx,
+    d,
+    { actor: "system" as OpsContext["actor"], now, head: {}, origin: "restore_cancel" },
+    await itemsToRestore(tx, d),
+  );
 }

@@ -1,57 +1,81 @@
-// The interface of making a whole slot's deletion up in the log at a restore, and of its import
-// tombstone (03-deletion «The deletion register: restoring a backup does not bring deletions back»,
-// «An entry for a whole-slot deletion», "Import into an empty tenant"; 09-event-format «Deleting a
-// whole slot»): the designed restore table for a whole slot's row, pure and not used by the restore
-// yet; whether the restored log has a slot at all; the two kernel entries as stubs answering
-// `not_in_this_version`; the restore's refusal unchanged and its result's `slots`, empty; and a
-// mismatch of the registry naming a whole slot's deletion by its kind and slot. Fictional names.
+// A whole slot's deletion made up in the log at a restore (03-deletion «The deletion register:
+// restoring a backup does not bring deletions back», «An entry for a whole-slot deletion», "Other
+// deletions in the same slot, and the order of the backfill"; 09-event-format «Deleting a whole
+// slot»; 02-architecture §8): the restore table for a whole slot's row, each row restored from a
+// backup end to end, the order with the slot's privacy deletions and with an earlier whole-slot
+// deletion withdrawn, the refusal of a block past `upto`, re-entry after each write, the order
+// search left as it was, and the refusal while the anchor stores refuse such entries. The backup is
+// the live log up to its end, copied into a second store and replayed there (the slots a tombstone
+// deleted whole not applied). The anchor stores accept a whole slot's entries here, as from the
+// release that opens it (tests only). Fictional names.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type AnchorStore,
-  appendSlotPlaceholderTombstone,
+  applyEvents,
+  cancelSlotDeletion,
+  confirmDeletion,
   confirmSlotDeletion,
   createOpsContext,
   createTenant,
   type DeletionEntry,
+  executeDeletion,
+  executeSlotDeletion,
+  isMetaBlock,
   LOG_DELETION_STATES,
+  previewDeletion,
   previewSlotDeletion,
   RestoreError,
-  reapplySlotDeletion,
+  readEvents,
+  readTail,
   reconcileDeletionRegistry,
+  reconcileLog,
   restoreStep,
   restoreTenant,
   schemaDraft,
   slotInRestoredLog,
   slotRestoreStep,
+  type TenantStore,
+  wholeSlotTombstones,
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
+import {
+  restoreOrderSearchForTests,
+  slotDeletionEntriesForTests,
+} from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { insertRows } from "./testing/copy-log.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
 
 const T = 120_000;
 const TENANT = `tn_${"7".repeat(26)}`;
 const USER = `u_${"2".repeat(26)}`;
+const DAY = 24 * 60 * 60 * 1000;
+/** When the restore runs. */
+const LATER = "2026-12-03T10:00:00.000Z";
 // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
 type Any = any;
 
-const NOTES = {
-  name: "notes",
+const table = (name: string, keyed = false) => ({
+  name,
   kind: "base",
-  description: "one row per note",
+  description: `one row per ${name}`,
   time: { type: "none" },
+  ...(keyed ? { duplicate_keys: [["what"]] } : {}),
   fields: [{ name: "what", type: "text", required: true, description: "what it was" }],
-};
+});
 
-let s: ReusableStore;
+let live: ReusableStore;
+let put: ReusableStore;
+let scratch: ReusableStore;
 let dir: string;
 let anchor: AnchorStore;
 let minute = 0;
-const now = () => `2026-12-01T09:${String(++minute % 60).padStart(2, "0")}:00.000Z`;
+const now = () =>
+  `2026-12-01T${String(9 + Math.floor(++minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}:00.000Z`;
 const ctx = () =>
   createOpsContext({
     tenant: TENANT,
@@ -68,54 +92,195 @@ const ctx = () =>
 let accepting = false;
 beforeAll(async () => {
   accepting = slotDeletionEntriesForTests(true);
-  s = await openReusable("saveslot-slot-deletion-restore-");
+  live = await openReusable("saveslot-slot-deletion-restore-live-");
+  put = await openReusable("saveslot-slot-deletion-restore-put-");
+  scratch = await openReusable("saveslot-slot-deletion-restore-scratch-");
 }, T);
 afterAll(async () => {
   slotDeletionEntriesForTests(accepting);
-  await s?.close();
+  await live?.close();
+  await put?.close();
+  await scratch?.close();
 }, T);
 beforeEach(async () => {
-  await s.reset();
+  await live.reset();
   minute = 0;
+  backups.clear();
   dir = mkdtempSync(join(tmpdir(), "saveslot-slot-deletion-restore-anchor-"));
   anchor = openFileAnchorStore(join(dir, "anchor.json"));
-  await createTenant(s.store, ctx());
-  await schemaDraft(s.store, ctx(), {
-    document: { slot: "diary", base_version: null, timezone: "UTC", tables: [NOTES] },
-  });
+  await createTenant(live.store, ctx());
+  await slotOf("diary", table("notes", true), table("moods"));
+  await slotOf("home", table("lunches"));
 }, T);
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const slotId = async () =>
-  s.store.read(
-    async (tx) =>
-      (await tx.query<{ id: string }>("SELECT id FROM slots WHERE name = 'diary'")).rows[0]
-        ?.id as string,
-  );
-/** The diary's whole-slot deletion confirmed, with a note in it: its register entry. */
-const confirmedWhole = async (): Promise<DeletionEntry> => {
-  await write(s.store, ctx(), {
-    sv: 1,
-    ops: [{ intent: "insert", table: "diary.notes", set: { what: "rain" } }],
+const slotOf = (name: string, ...tables: object[]) =>
+  schemaDraft(live.store, ctx(), {
+    document: { slot: name, base_version: null, timezone: "UTC", tables },
   });
-  const { binding } = await previewSlotDeletion(s.store, ctx(), { slot_id: await slotId() });
-  const r = await confirmSlotDeletion(s.store, anchor, ctx(), { binding, handle: "dc_whole" });
-  return (await anchor.read(TENANT as never)).deletions.find(
-    (e) => e.deletion === r.deletion.id,
-  ) as DeletionEntry;
+const rows = <R = Any>(store: TenantStore, sql: string, params: unknown[] = []) =>
+  store.read(async (tx) => (await tx.query<R>(sql, params as never)).rows);
+const slotId = async (name: string, store = live.store) =>
+  (await rows<{ id: string }>(store, "SELECT id FROM slots WHERE name = $1", [name]))[0]
+    ?.id as string;
+/** A row of `slot.table` written, `said` its evidence. */
+const note = (at: string, what: string, said?: string) =>
+  write(live.store, ctx(), {
+    sv: 1,
+    ...(said !== undefined ? { evidence: [{ kind: "user_message", text: said }] } : {}),
+    ops: [{ intent: "insert", table: at, set: { what } }],
+  });
+const sourceId = async (text: string) =>
+  (
+    await rows<{ source_id: string }>(
+      live.store,
+      `SELECT s.source_id FROM sources s JOIN log_content c ON c.seq = s.seq
+       WHERE c.path = 'text' AND c.body LIKE $1`,
+      [`%${text}%`],
+    )
+  )[0]?.source_id as string;
+/** A privacy deletion of the source said as `text`, confirmed: its ID. */
+const privacy = async (text: string): Promise<string> => {
+  const { binding } = await previewDeletion(live.store, { sources: [await sourceId(text)] });
+  return (await confirmDeletion(live.store, anchor, ctx(), { binding, handle: `dc_${text}` }))
+    .deletion.id;
 };
-const thrown = async (f: () => Promise<unknown>): Promise<Any> => {
-  try {
-    await f();
-  } catch (e) {
-    const x = e as { code?: string; detail?: Record<string, unknown> };
-    if (x.code === undefined) throw e;
-    return { code: x.code, ...(x.detail ?? {}) };
+/** The whole slot `name` confirmed for deletion: its ID. */
+const whole = async (name: string): Promise<string> => {
+  const { binding } = await previewSlotDeletion(live.store, ctx(), {
+    slot_id: await slotId(name),
+  });
+  return (await confirmSlotDeletion(live.store, anchor, ctx(), { binding, handle: `dc_${name}` }))
+    .deletion.id;
+};
+const withdrawWhole = (id: string) =>
+  cancelSlotDeletion(live.store, anchor, ctx(), { deletion: id });
+const carryOutWhole = (id: string) =>
+  executeSlotDeletion(live.store, anchor, { tenant: TENANT as never, id, now: now() });
+const carryOut = (id: string) =>
+  executeDeletion(live.store, anchor, { tenant: TENANT as never, id, now: now() });
+const entryOf = async (id: string) =>
+  (await anchor.read(TENANT as never)).deletions.find((e) => e.deletion === id) as DeletionEntry;
+const openItems = async (store: TenantStore, slot: string) =>
+  (
+    await rows<{ id: string }>(
+      store,
+      "SELECT id FROM pending_items WHERE slot_id = $1 AND state = 'open' AND type <> 'deletion' ORDER BY id",
+      [slot],
+    )
+  ).map((x) => x.id);
+
+/** The live log as backups took it, by where each ends. */
+const backups = new Map<
+  number,
+  { events: readonly Record<string, unknown>[]; content: readonly Record<string, unknown>[] }
+>();
+const liveEnd = async () => (await live.store.read((tx) => readTail(tx)))?.seq ?? 0;
+/** A backup taken now: where it ends. */
+async function backup(): Promise<number> {
+  const upto = await liveEnd();
+  backups.set(
+    upto,
+    await live.store.read(async (tx) => ({
+      events: (await tx.query("SELECT * FROM log_events WHERE seq <= $1 ORDER BY seq", [upto]))
+        .rows,
+      content: (
+        await tx.query("SELECT * FROM log_content WHERE seq <= $1 ORDER BY seq, path", [upto])
+      ).rows,
+    })),
+  );
+  return upto;
+}
+/**
+ * The tenant's database put back from the backup that ended at `upto`, replayed as a replay is (the
+ * slots a tombstone in it deleted whole not applied but their tombstones); the high water mark the
+ * live tenant's end.
+ */
+async function putBack(upto: number): Promise<TenantStore> {
+  await put.reset();
+  const taken = backups.get(upto);
+  if (taken === undefined) throw new Error(`no backup ends at ${upto}`);
+  await put.store.write(async (tx) => {
+    await insertRows(tx, "log_events", taken.events);
+    await insertRows(tx, "log_content", taken.content);
+    await applyEvents(tx, await readEvents(tx, 1, upto), {
+      deletedSlots: await wholeSlotTombstones(tx),
+    });
+  });
+  await anchor.advanceHighWater(TENANT as never, await liveEnd());
+  return put.store;
+}
+const restore = (store: TenantStore, over: AnchorStore = anchor, at = LATER) =>
+  restoreTenant({ store, anchor: over, tenant: TENANT as never, now: at as never });
+
+/** The events after `from` in `store`'s log, but the restore's own: what the test looks at. */
+async function appended(store: TenantStore, from: number) {
+  const tail = (await store.read((tx) => readTail(tx)))?.seq ?? 0;
+  const events = await store.read((tx) => readEvents(tx, from + 1, tail));
+  return events
+    .filter((e) => e.header["type"] !== "tenant.restored")
+    .map((e) => ({
+      seq: e.seq,
+      type: e.header["type"],
+      v: e.header["v"],
+      actor: e.header["actor"],
+      trigger: e.header["trigger"],
+      slot: e.header["slot"],
+      blocks: Object.fromEntries(
+        [...e.blocks].flatMap(([path, b]) => (b.state === "present" ? [[path, b.value]] : [])),
+      ) as Any,
+    }));
+}
+/** The metadata and data blocks of event `seq` of `store` as they are. */
+const blocksOf = async (store: TenantStore, seq: number): Promise<Any> => {
+  const [e] = await store.read((tx) => readEvents(tx, seq, seq));
+  return Object.fromEntries(
+    [...(e?.blocks ?? [])].flatMap(([path, b]) => (b.state === "present" ? [[path, b.value]] : [])),
+  );
+};
+/** The live events of `type` naming deletion `id` in their `target`. */
+const liveEvent = async (type: string, id: string) => {
+  const r = await rows<{ seq: unknown }>(
+    live.store,
+    "SELECT seq FROM log_events WHERE type = $1 ORDER BY seq",
+    [type],
+  );
+  for (const x of r) {
+    const b = await blocksOf(live.store, Number(x.seq));
+    if (b.target?.deletion === id) return { seq: Number(x.seq), blocks: b };
   }
-  return undefined;
+  throw new Error(`no ${type} of ${id}`);
 };
+/** Whether a data block of `slot` up to `upto` holds a body. */
+const slotBlocksHeld = async (store: TenantStore, slot: string, upto: number) =>
+  (
+    await rows<{ type: string; path: string }>(
+      store,
+      `SELECT e.type, c.path FROM log_events e JOIN log_content c ON c.seq = e.seq
+       WHERE e.slot = $1 AND e.seq <= $2 AND c.body IS NOT NULL`,
+      [slot, upto],
+    )
+  ).filter((x) => !isMetaBlock(x.type, x.path)).length;
+
+/** The next opening of the restored tenant reconciles quietly: nothing corrected, no restore. */
+async function quietOpen(store: TenantStore) {
+  const before = await anchor.read(TENANT as never);
+  expect(await reconcileDeletionRegistry({ store, anchor, tenant: TENANT as never })).toEqual({
+    kind: "agrees",
+    corrected: [],
+    connections: [],
+  });
+  expect(await anchor.read(TENANT as never)).toEqual(before);
+}
+/** The restored log replayed from empty gives the same tables (K12). */
+async function replaysTheSame(store: TenantStore) {
+  await scratch.reset();
+  expect((await reconcileLog({ live: store, scratch: scratch.store })).mismatches).toEqual([]);
+}
+const nothingElse = { confirmed: [], executed: [], cancelled: [], marked: [], corrected: [] };
+const inSevenDays = new Date(Date.parse(LATER) + 7 * DAY).toISOString();
 
 describe("the restore table for a whole slot's deletion, as designed", () => {
   it("every row, by the registry, the restored log and whether the slot is in it", () => {
@@ -147,14 +312,6 @@ describe("the restore table for a whole slot's deletion, as designed", () => {
       origin: "restored_unconfirmed",
     });
     expect(slotRestoreStep("executed", "none", true)).toEqual({ kind: "erase", slotInLog: true });
-    expect(slotRestoreStep("absent", "cancelled", true)).toEqual({
-      kind: "add",
-      state: "cancelled",
-    });
-    expect(slotRestoreStep("intent", "pending", true)).toEqual({
-      kind: "set_state",
-      to: "pending",
-    });
   });
 
   it("the restored log without the slot: confirmation and tombstone at once, a cancelled entry marked", () => {
@@ -165,7 +322,6 @@ describe("the restore table for a whole slot's deletion, as designed", () => {
       kind: "mark",
       state: "cancelled",
     });
-    // The rows where the log has the deletion do not depend on the slot being there.
     for (const registry of ["absent", "executed", "pending", "intent", "cancelled"] as const) {
       for (const log of ["pending", "cancelled", "executed"] as const) {
         expect(slotRestoreStep(registry, log, false)).toEqual(slotRestoreStep(registry, log, true));
@@ -173,7 +329,7 @@ describe("the restore table for a whole slot's deletion, as designed", () => {
     }
   });
 
-  it("the restore's own table still refuses every whole slot's row that writes an event", () => {
+  it("the table for when the anchor stores refuse a whole slot's entries refuses every row that writes an event", () => {
     const writes = new Set(["confirm", "cancel", "tombstone", "erase"]);
     for (const registry of ["executed", "pending", "intent", "cancelled"] as const) {
       for (const log of LOG_DELETION_STATES) {
@@ -192,127 +348,714 @@ describe("whether the restored log has a slot", () => {
   it(
     "a slot some event header names is there; one none names is not",
     async () => {
-      const diary = await slotId();
-      expect(await s.store.read((tx) => slotInRestoredLog(tx, diary))).toBe(true);
-      expect(await s.store.read((tx) => slotInRestoredLog(tx, `sl_${"5".repeat(26)}`))).toBe(false);
+      const diary = await slotId("diary");
+      expect(await live.store.read((tx) => slotInRestoredLog(tx, diary))).toBe(true);
+      expect(await live.store.read((tx) => slotInRestoredLog(tx, `sl_${"5".repeat(26)}`))).toBe(
+        false,
+      );
     },
     T,
   );
 });
 
-describe("the stubs", () => {
-  it(
-    "making a whole slot's deletion up at a restore is not in this version",
-    async () => {
-      const entry = await confirmedWhole();
+describe("each row of the table, restored from a backup", () => {
+  /** Two notes with the same `what` (an open item), and one said: the diary as backed up. */
+  const written = async () => {
+    await note("diary.notes", "tea", "tea at the station");
+    await note("diary.notes", "tea", "tea again with a friend");
+    await note("diary.notes", "walk", "a long walk by the river");
+    await note("home.lunches", "soup", "soup at noon");
+  };
+
+  it.each([
+    ["intent", "restored_unconfirmed"],
+    ["pending", "restored_pending"],
+  ] as const)(
+    "%s × none, the slot in the backup: the confirmation made up (%s), of a live one's shape, the entry pending",
+    async (state, origin) => {
+      await written();
+      const diary = await slotId("diary");
+      const items = await openItems(live.store, diary);
+      expect(items).toHaveLength(1);
+      const b = await backup();
+      const w = await whole("diary");
+      const entry = await entryOf(w);
+      if (state === "intent") await anchor.putDeletion(TENANT as never, { ...entry, state });
+      const first = await liveEvent("deletion.confirmed", w);
+      const store = await putBack(b);
+      const r = await restore(store);
+      const due = state === "intent" ? inSevenDays : entry.dueAt;
+      const [made, ...rest] = await appended(store, b);
+      expect(made).toMatchObject({
+        type: "deletion.confirmed",
+        v: 2,
+        actor: "system",
+        trigger: "restore",
+        slot: diary,
+      });
+      const seq = made?.seq as number;
+      // The confirmation and one item.superseded for each open item: the same shape as live.
+      expect(rest.map((e) => [e.type, e.blocks.target])).toEqual(
+        items.map((item) => ["item.superseded", { item, reason: "deleted", by_event: seq }]),
+      );
+      expect(Object.keys(made?.blocks).sort()).toEqual(Object.keys(first.blocks).sort());
+      expect(made?.blocks).toMatchObject({
+        target: {
+          deletion: w,
+          kind: "slot",
+          due_at: due,
+          sources: [],
+          origin,
+          upto: seq + items.length,
+        },
+        positions: [],
+        superseded_items: first.blocks.superseded_items,
+        max_ids: first.blocks.max_ids,
+        deletions: first.blocks.deletions,
+      });
+      // Its summary, a data block of the slot (pending deletion now, as live): a hash, as live.
       expect(
-        await thrown(() =>
-          reapplySlotDeletion(
-            {
-              store: s.store,
-              anchor,
-              tenant: TENANT as never,
-              now: now() as never,
-              restoreCount: 1,
-            },
-            { ...entry, state: "executed" },
-            { kind: "tombstone" },
-          ),
-        ),
-      ).toEqual({ code: "not_in_this_version", reason: "operation", operation: "restore" });
+        (
+          await rows<{ body: string }>(
+            store,
+            "SELECT body FROM log_content WHERE seq = $1 AND path = 'summary'",
+            [seq],
+          )
+        ).map((x) => Object.keys(JSON.parse(x.body))),
+      ).toEqual([["hash"]]);
+      expect(r.deletions).toEqual({
+        ...nothingElse,
+        confirmed: [w],
+        slots: [{ deletion: w, slotId: diary, did: "confirmed", slotInLog: true, dueAt: due }],
+      });
+      expect(await entryOf(w)).toEqual({
+        ...entry,
+        state: "pending",
+        dueAt: due,
+        confirmedSeq: seq,
+      });
+      expect(await rows(store, "SELECT frozen_by FROM slots WHERE id = $1", [diary])).toEqual([
+        { frozen_by: w },
+      ]);
+      expect(await openItems(store, diary)).toEqual([]);
+      await quietOpen(store);
+      await replaysTheSame(store);
     },
     T,
   );
 
   it(
-    "the import tombstone of a whole slot's deletion is not in this version, and appends nothing",
+    "executed × confirmed only: the tombstone (restore_backfill), its upto the confirmation's in the log, listing the slot's privacy deletion as the register has it",
     async () => {
-      const entry = await confirmedWhole();
-      const end = async () =>
-        s.store.read(
-          async (tx) =>
-            (await tx.query<{ n: unknown }>("SELECT max(seq) AS n FROM log_events")).rows[0]?.n,
-        );
-      const before = await end();
-      expect(
-        await thrown(() =>
-          s.store.write((tx) =>
-            appendSlotPlaceholderTombstone(tx, {
-              confirmed: entry.confirmedSeq,
-              now: now() as never,
-            }),
-          ),
-        ),
-      ).toEqual({ code: "not_in_this_version", reason: "operation", operation: "import" });
-      expect(await end()).toEqual(before);
+      await written();
+      const diary = await slotId("diary");
+      const p = await privacy("a long walk by the river");
+      const w = await whole("diary");
+      const confirmation = await liveEvent("deletion.confirmed", w);
+      // An open item closed: `upto` is past the confirmation's own `seq`.
+      expect(confirmation.blocks.target.upto).toBeGreaterThan(confirmation.seq);
+      const b = await backup();
+      expect((await carryOutWhole(w))?.execution).toBe("executed");
+      const tombstone = await liveEvent("deletion.executed", w);
+      const store = await putBack(b);
+      const r = await restore(store);
+      const made = await appended(store, b);
+      expect(made.map((e) => [e.type, e.v, e.actor, e.trigger])).toEqual([
+        ["deletion.executed", 2, "system", "restore_backfill"],
+      ]);
+      expect(made[0]?.blocks).toEqual({
+        ...tombstone.blocks,
+        target: { deletion: w, reason: "restore_backfill", upto: confirmation.blocks.target.upto },
+      });
+      expect(made[0]?.blocks["deletions/0"]).toMatchObject({ deletion: p, state: "executed" });
+      expect(r.deletions).toEqual({
+        ...nothingElse,
+        executed: [w, p],
+        slots: [
+          { deletion: w, slotId: diary, did: "executed", slotInLog: true, alsoExecuted: [p] },
+        ],
+      });
+      expect(await rows(store, "SELECT 1 FROM slots WHERE id = $1", [diary])).toEqual([]);
+      expect(await slotBlocksHeld(store, diary, confirmation.blocks.target.upto)).toBe(0);
+      expect((await entryOf(w)).state).toBe("executed");
+      expect(await entryOf(p)).toMatchObject({ state: "executed" });
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    T,
+  );
+
+  it(
+    "executed × none, the slot in the backup: the confirmation made up (restored_executed, max_ids from the restored log) and its tombstone at once; the privacy deletion it lists gets no event",
+    async () => {
+      await written();
+      const diary = await slotId("diary");
+      const b = await backup();
+      const p = await privacy("a long walk by the river");
+      const w = await whole("diary");
+      const live1 = await liveEvent("deletion.confirmed", w);
+      await carryOutWhole(w);
+      const floor = await rows(live.store, "SELECT * FROM deleted_slot_ids");
+      const store = await putBack(b);
+      const r = await restore(store, anchor);
+      const made = await appended(store, b);
+      const confirmed = made[0]?.seq as number;
+      const upto = made.at(-2)?.seq as number;
+      expect(made.map((e) => [e.type, e.trigger, e.blocks.target?.deletion ?? null])).toEqual([
+        ["deletion.confirmed", "restore", w],
+        ...live1.blocks.superseded_items.map(() => ["item.superseded", undefined, null]),
+        ["deletion.executed", "restore_backfill", w],
+      ]);
+      expect(made[0]?.blocks).toMatchObject({
+        target: { deletion: w, due_at: LATER, origin: "restored_executed", upto },
+        max_ids: live1.blocks.max_ids,
+        deletions: [{ deletion: p, kind: "privacy" }],
+      });
+      expect(made.at(-1)?.blocks).toMatchObject({
+        target: { deletion: w, reason: "restore_backfill", upto },
+        confirmed: { seq: confirmed, due_at: LATER },
+        max_ids: live1.blocks.max_ids,
+        "deletions/0": {
+          deletion: p,
+          kind: "privacy",
+          seq: (await entryOf(p)).confirmedSeq,
+          state: "executed",
+        },
+      });
+      expect(r.deletions).toEqual({
+        ...nothingElse,
+        executed: [w, p],
+        slots: [
+          { deletion: w, slotId: diary, did: "executed", slotInLog: true, alsoExecuted: [p] },
+        ],
+      });
+      // The numbers the slot used are the floor, as live.
+      expect(await rows(store, "SELECT * FROM deleted_slot_ids")).toEqual(floor);
+      expect(await slotBlocksHeld(store, diary, upto)).toBe(0);
+      expect(await entryOf(w)).toMatchObject({ state: "executed", confirmedSeq: confirmed });
+      expect(await entryOf(p)).toMatchObject({ state: "executed" });
+      expect((await entryOf(p)).absentAtRestore).toBeUndefined();
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    T,
+  );
+
+  it.each(["executed", "pending", "intent"] as const)(
+    "%s × none, the slot not in the backup at all: its confirmation (upto its own seq, max_ids empty) and its tombstone at once, then the entry executed; the listed privacy deletion executed with no mark",
+    async (state) => {
+      const b = await backup();
+      await slotOf("attic", table("boxes"));
+      const attic = await slotId("attic");
+      await note("attic.boxes", "lamp", "an old lamp in the attic");
+      const p = await privacy("an old lamp in the attic");
+      const w = await whole("attic");
+      if (state === "executed") await carryOutWhole(w);
+      if (state === "intent")
+        await anchor.putDeletion(TENANT as never, { ...(await entryOf(w)), state });
+      const store = await putBack(b);
+      const r = await restore(store);
+      const made = await appended(store, b);
+      const seq = made[0]?.seq as number;
+      expect(made.map((e) => [e.type, e.v, e.trigger])).toEqual([
+        ["deletion.confirmed", 2, "restore"],
+        ["deletion.executed", 2, "restore_backfill"],
+      ]);
+      expect(made[0]?.blocks).toMatchObject({
+        target: { deletion: w, origin: "restored_executed", due_at: LATER, upto: seq },
+        max_ids: { table: null, rule: null },
+        deletions: [{ deletion: p, kind: "privacy" }],
+      });
+      expect(made[0]?.blocks.superseded_items).toBeUndefined();
+      expect(made[1]?.blocks).toMatchObject({
+        target: { deletion: w, reason: "restore_backfill", upto: seq },
+        confirmed: { seq, due_at: LATER },
+        "deletions/0": { deletion: p, state: "executed" },
+      });
+      expect(r.deletions).toEqual({
+        ...nothingElse,
+        executed: [w, p],
+        slots: [
+          { deletion: w, slotId: attic, did: "executed", slotInLog: false, alsoExecuted: [p] },
+        ],
+      });
+      expect(await entryOf(w)).toMatchObject({ state: "executed", confirmedSeq: seq });
+      expect((await entryOf(w)).absentAtRestore).toBeUndefined();
+      expect((await entryOf(p)).state).toBe("executed");
+      expect((await entryOf(p)).absentAtRestore).toBeUndefined();
+      expect(await rows(store, "SELECT slot_id, max_table FROM deleted_slot_ids")).toEqual([
+        { slot_id: attic, max_table: null },
+      ]);
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    T,
+  );
+
+  it(
+    "cancelled × none, the slot in the backup: no event, the entry marked",
+    async () => {
+      await written();
+      const b = await backup();
+      const w = await whole("diary");
+      await withdrawWhole(w);
+      const store = await putBack(b);
+      const r = await restore(store);
+      expect(await appended(store, b)).toEqual([]);
+      expect(r.deletions).toEqual({
+        ...nothingElse,
+        marked: [w],
+        slots: [{ deletion: w, slotId: await slotId("diary"), did: "marked", slotInLog: true }],
+      });
+      expect(await entryOf(w)).toMatchObject({ state: "cancelled", absentAtRestore: 1 });
+      await quietOpen(store);
+    },
+    T,
+  );
+
+  it(
+    "cancelled × none, the slot not in the backup: no event, the entry marked",
+    async () => {
+      const b = await backup();
+      await slotOf("attic", table("boxes"));
+      await note("attic.boxes", "lamp");
+      const w = await whole("attic");
+      await withdrawWhole(w);
+      const store = await putBack(b);
+      const r = await restore(store);
+      expect(await appended(store, b)).toEqual([]);
+      expect(r.deletions.slots).toEqual([
+        { deletion: w, slotId: await slotId("attic"), did: "marked", slotInLog: false },
+      ]);
+      expect(await entryOf(w)).toMatchObject({ state: "cancelled", absentAtRestore: 1 });
+      await quietOpen(store);
+    },
+    T,
+  );
+
+  it(
+    "cancelled × pending: the withdrawal appended (restore_cancel), the slot open again with its items",
+    async () => {
+      await written();
+      const diary = await slotId("diary");
+      const items = await openItems(live.store, diary);
+      const w = await whole("diary");
+      const b = await backup();
+      await withdrawWhole(w);
+      const store = await putBack(b);
+      expect(await openItems(store, diary)).toEqual([]);
+      const r = await restore(store);
+      const made = await appended(store, b);
+      expect(made.map((e) => [e.type, e.actor, e.trigger, e.blocks.target])).toEqual([
+        ["deletion.cancelled", "system", "restore", { deletion: w, origin: "restore_cancel" }],
+      ]);
+      expect(made[0]?.blocks.restored_items).toEqual(items);
+      expect(r.deletions).toEqual({
+        ...nothingElse,
+        cancelled: [w],
+        slots: [{ deletion: w, slotId: diary, did: "cancelled", slotInLog: true }],
+      });
+      expect(await rows(store, "SELECT frozen_by FROM slots WHERE id = $1", [diary])).toEqual([
+        { frozen_by: null },
+      ]);
+      expect(await openItems(store, diary)).toEqual(items);
+      await quietOpen(store);
+      await replaysTheSame(store);
     },
     T,
   );
 });
 
-describe("what the outer layer reads", () => {
+describe("the order of the backfill in a slot", () => {
+  /** The privacy deletions of the diary, one pending and one carried out, then its whole-slot deletion. */
+  const history = async () => {
+    await note("diary.notes", "walk", "a long walk by the river");
+    await note("diary.notes", "swim", "a swim in the cold lake");
+    await note("diary.notes", "tea", "tea at the station");
+    const b = await backup();
+    const p1 = await privacy("a long walk by the river");
+    const p2 = await privacy("a swim in the cold lake");
+    await carryOut(p2);
+    const w = await whole("diary");
+    return { b, p1, p2, w };
+  };
+  /** Each deletion's events in the order appended, by name. */
+  const order = (made: Awaited<ReturnType<typeof appended>>, names: Record<string, string>) =>
+    made
+      .filter((e) => String(e.type).startsWith("deletion."))
+      .map((e) => `${e.type} ${names[e.blocks.target.deletion]}`);
+
+  it.each([false, true])(
+    "the slot's privacy deletions made up first, the whole slot's confirmation last, its upto past theirs (its entry first in the registry: %s)",
+    async (wholeFirst) => {
+      const { b, p1, p2, w } = await history();
+      if (wholeFirst) {
+        for (const id of [p1, p2]) {
+          const e = await entryOf(id);
+          await anchor.removeDeletion(TENANT as never, e.deletion);
+          await anchor.putDeletion(TENANT as never, e);
+        }
+        expect((await anchor.read(TENANT as never)).deletions.map((e) => e.deletion)).toEqual([
+          w,
+          p1,
+          p2,
+        ]);
+      }
+      const store = await putBack(b);
+      const r = await restore(store);
+      const made = await appended(store, b);
+      expect(order(made, { [p1]: "p1", [p2]: "p2", [w]: "w" })).toEqual([
+        "deletion.confirmed p1",
+        "deletion.confirmed p2",
+        "deletion.executed p2",
+        "deletion.confirmed w",
+      ]);
+      const confirmation = made.find(
+        (e) => e.type === "deletion.confirmed" && e.blocks.target.deletion === w,
+      );
+      expect(confirmation?.blocks.target.upto).toBe(made.at(-1)?.seq);
+      expect(confirmation?.blocks.deletions).toEqual([
+        { deletion: p1, kind: "privacy" },
+        { deletion: p2, kind: "privacy" },
+      ]);
+      // In the order made.
+      expect(r.deletions.confirmed).toEqual([p1, w]);
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    T,
+  );
+
+  it.each([false, true])(
+    "an earlier whole-slot deletion withdrawn after the backup: its withdrawal before the later one's confirmation (the later one's entry first in the registry: %s)",
+    async (laterFirst) => {
+      await note("diary.notes", "tea", "tea at the station");
+      const w1 = await whole("diary");
+      const b = await backup();
+      await withdrawWhole(w1);
+      await note("diary.notes", "walk", "a walk after it was withdrawn");
+      const w2 = await whole("diary");
+      expect((await entryOf(w2)).deletions).toEqual([{ deletion: w1, kind: "slot" }]);
+      if (laterFirst) {
+        const e = await entryOf(w1);
+        await anchor.removeDeletion(TENANT as never, w1 as never);
+        await anchor.putDeletion(TENANT as never, e);
+      }
+      const store = await putBack(b);
+      const r = await restore(store);
+      const made = await appended(store, b);
+      expect(order(made, { [w1]: "w1", [w2]: "w2" })).toEqual([
+        "deletion.cancelled w1",
+        "deletion.confirmed w2",
+      ]);
+      expect(r.deletions).toMatchObject({ cancelled: [w1], confirmed: [w2] });
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    T,
+  );
+
   it(
-    "a restore over a log without the whole slot's deletion is refused as before, nothing changed",
+    "the slot not in the backup, an earlier whole-slot deletion withdrawn before a later one: the later one's tombstone lists it cancelled, its entry not marked (seed 4057)",
     async () => {
-      const entry = await confirmedWhole();
-      // A backup from before the diary was made: the register has the deletion, the log nothing.
-      await s.reset();
-      minute = 0;
-      await createTenant(s.store, ctx());
+      const b = await backup();
+      await slotOf("attic", table("boxes"));
+      const w1 = await whole("attic");
+      await withdrawWhole(w1);
+      await note("attic.boxes", "lamp");
+      const w2 = await whole("attic");
+      const store = await putBack(b);
+      const r = await restore(store);
+      const made = await appended(store, b);
+      expect(made.map((e) => [e.type, e.blocks.target.deletion])).toEqual([
+        ["deletion.confirmed", w2],
+        ["deletion.executed", w2],
+      ]);
+      expect(made[1]?.blocks["deletions/0"]).toMatchObject({
+        deletion: w1,
+        kind: "slot",
+        state: "cancelled",
+      });
+      expect(r.deletions).toMatchObject({ executed: [w2], marked: [] });
+      expect(await entryOf(w1)).toMatchObject({ state: "cancelled" });
+      expect((await entryOf(w1)).absentAtRestore).toBeUndefined();
+      expect(await rows(store, "SELECT state FROM deletions WHERE id = $1", [w1])).toEqual([
+        { state: "cancelled" },
+      ]);
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    T,
+  );
+
+  it(
+    "a privacy deletion to make up in a slot whose whole-slot confirmation the restored log has and keeps: refused before anything is written (registry_log_impossible, block_past_upto)",
+    async () => {
+      await note("diary.notes", "walk", "a long walk by the river");
+      const source = Number(
+        (
+          await rows<{ seq: unknown }>(live.store, "SELECT seq FROM sources WHERE source_id = $1", [
+            await sourceId("a long walk by the river"),
+          ])
+        )[0]?.seq,
+      );
+      const w = await whole("diary");
+      const b = await backup();
+      // A register no timeline leaves: a privacy deletion of the frozen slot's source, unknown to
+      // the log, confirmed after the whole slot's.
+      const ghost = `pi_${"G".repeat(16)}`;
+      await anchor.putDeletion(TENANT as never, {
+        deletion: ghost as never,
+        kind: "privacy",
+        state: "intent",
+        dueAt: "2026-12-05T00:00:00.000Z" as never,
+        confirmedSeq: (b + 1) as never,
+        sources: [source as never],
+        positions: [],
+      });
+      const store = await putBack(b);
       const before = await anchor.read(TENANT as never);
-      const e = await restoreTenant({
-        store: s.store,
-        anchor,
-        tenant: TENANT as never,
-        now: now() as never,
-      }).catch((x: unknown) => x);
+      const e = await restore(store).catch((x: unknown) => x);
       expect(e).toBeInstanceOf(RestoreError);
       expect(e).toMatchObject({
-        code: "deletion_backfill_not_implemented",
-        deletions: [entry.deletion],
+        code: "registry_log_impossible",
+        kind: "block_past_upto",
+        deletions: [ghost],
+        beforeWriting: true,
+      });
+      expect(await anchor.read(TENANT as never)).toEqual(before);
+      expect(await appended(store, b)).toEqual([]);
+      expect(w).toBeDefined();
+    },
+    T,
+  );
+});
+
+describe("the check that nothing executed holds content (03-deletion, after re-applying deletions)", () => {
+  it(
+    "a whole slot executed in both, a data block of its slot up to its upto holding content in the restored log: refused before anything is written",
+    async () => {
+      await note("diary.notes", "walk", "a long walk by the river");
+      const diary = await slotId("diary");
+      const w = await whole("diary");
+      await carryOutWhole(w);
+      const b = await backup();
+      const store = await putBack(b);
+      const { upto } = (await liveEvent("deletion.confirmed", w)).blocks.target;
+      // A block the tombstone cleared, back in the database put back (a bad backup).
+      const [block] = await rows<{ seq: unknown; path: string }>(
+        store,
+        `SELECT c.seq, c.path FROM log_content c JOIN log_events e ON e.seq = c.seq
+         WHERE e.slot = $1 AND e.seq <= $2 AND e.type = 'source.recorded' AND c.path = 'text'`,
+        [diary, upto],
+      );
+      await store.write((tx) =>
+        tx.query(
+          "UPDATE log_content SET body = $3, checksum_text = 'x', removed_by = NULL WHERE seq = $1 AND path = $2",
+          [Number(block?.seq), block?.path as string, JSON.stringify("a long walk by the river")],
+        ),
+      );
+      const before = await anchor.read(TENANT as never);
+      const e = await restore(store).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(RestoreError);
+      expect(e).toMatchObject({
+        code: "positions_not_cleared",
+        deletions: [w],
         beforeWriting: true,
       });
       expect(await anchor.read(TENANT as never)).toEqual(before);
     },
     T,
   );
+});
 
-  it(
-    "a registry the log cannot have reached names a whole slot's deletion by its kind and slot",
-    async () => {
-      const entry = await confirmedWhole();
-      const diary = await slotId();
-      await s.reset();
-      minute = 0;
-      await createTenant(s.store, ctx());
-      expect(
-        await reconcileDeletionRegistry({ store: s.store, anchor, tenant: TENANT as never }),
-      ).toEqual({
-        kind: "log_behind_registry",
-        mismatches: [
-          {
-            deletion: entry.deletion,
-            registry: "pending",
-            log: "none",
-            kind: "slot",
-            slotId: diary,
-          },
-        ],
+describe("re-entry: stopped after each write, taken up again, the result of a run not stopped", () => {
+  const path = () => join(dir, "anchor.json");
+  const keep = () => (existsSync(path()) ? readFileSync(path()) : undefined);
+  const setBack = (kept: Buffer | undefined) => {
+    if (kept !== undefined) writeFileSync(path(), kept);
+    else rmSync(path(), { force: true });
+    anchor = openFileAnchorStore(path());
+  };
+  /** What a run left: the events it appended, the register, the slots and deletions of the store. */
+  const outcome = async (store: TenantStore, b: number) => ({
+    events: (await appended(store, b)).map((e) => ({ ...e, blocks: undefined })),
+    anchor: await anchor.read(TENANT as never),
+    slots: await rows(store, "SELECT id, frozen_by FROM slots ORDER BY id"),
+    deletions: await rows(store, "SELECT id, state FROM deletions ORDER BY id"),
+  });
+  /** The restore stopped after the `k`-th write (to the store or the register) once it began. */
+  const stopped = async (b: number, k: number) => {
+    const store = await putBack(b);
+    let begun = false;
+    let writes = 0;
+    const STOP = "stopped after a write";
+    const tick = () => {
+      if (begun && ++writes === k) throw new Error(STOP);
+    };
+    const a = new Proxy(anchor, {
+      get(target, key) {
+        const v = Reflect.get(target, key) as unknown;
+        if (key === "beginRestore")
+          return async (...x: Parameters<AnchorStore["beginRestore"]>) => {
+            const r = await target.beginRestore(...x);
+            begun = true;
+            return r;
+          };
+        if (key === "putDeletion")
+          return async (...x: Parameters<AnchorStore["putDeletion"]>) => {
+            await target.putDeletion(...x);
+            tick();
+          };
+        return typeof v === "function" ? (v as (...y: unknown[]) => unknown).bind(target) : v;
+      },
+    });
+    const s = new Proxy(store, {
+      get(target, key) {
+        const v = Reflect.get(target, key) as unknown;
+        if (key === "write")
+          return async (...x: Parameters<TenantStore["write"]>) => {
+            const r = await target.write(...x);
+            tick();
+            return r;
+          };
+        return typeof v === "function" ? (v as (...y: unknown[]) => unknown).bind(target) : v;
+      },
+    });
+    let stop = false;
+    try {
+      await restore(s, a);
+    } catch (e) {
+      if (!(e instanceof Error && e.message === STOP)) throw e;
+      stop = true;
+    }
+    if (stop) {
+      expect((await anchor.read(TENANT as never)).restoreInProgress).toBeDefined();
+      expect((await restore(store)).resumed).toBe(true);
+    }
+    return { stop, store };
+  };
+
+  const histories = {
+    "the slot's privacy deletions, then its confirmation": async () => {
+      await note("diary.notes", "walk", "a long walk by the river");
+      await note("diary.notes", "swim", "a swim in the cold lake");
+      const b = await backup();
+      await privacy("a long walk by the river");
+      await carryOut(await privacy("a swim in the cold lake"));
+      await anchor.putDeletion(TENANT as never, {
+        ...(await entryOf(await whole("diary"))),
+        state: "intent",
       });
+      return b;
+    },
+    "an erasure with the privacy deletion it lists": async () => {
+      await note("diary.notes", "walk", "a long walk by the river");
+      await note("diary.notes", "tea", "tea");
+      await note("diary.notes", "tea", "tea again");
+      const b = await backup();
+      await privacy("a long walk by the river");
+      await carryOutWhole(await whole("diary"));
+      return b;
+    },
+    "a slot not in the backup, pending": async () => {
+      const b = await backup();
+      await slotOf("attic", table("boxes"));
+      await note("attic.boxes", "lamp", "an old lamp");
+      await privacy("an old lamp");
+      await whole("attic");
+      return b;
+    },
+    "an earlier whole-slot deletion withdrawn, a later one carried out": async () => {
+      await note("diary.notes", "tea", "tea");
+      const w1 = await whole("diary");
+      const b = await backup();
+      await withdrawWhole(w1);
+      await carryOutWhole(await whole("diary"));
+      return b;
+    },
+  };
+
+  it.each(Object.keys(histories))(
+    "%s",
+    async (name) => {
+      const b = await histories[name as keyof typeof histories]();
+      const kept = keep();
+      const store = await putBack(b);
+      await restore(store);
+      const want = await outcome(store, b);
+      let stops = 0;
+      for (let k = 1; k < 50; k++) {
+        setBack(kept);
+        const r = await stopped(b, k);
+        expect({ k, ...(await outcome(r.store, b)) }).toEqual({ k, ...want });
+        if (!r.stop) break;
+        stops++;
+      }
+      expect(stops).toBeGreaterThan(2);
+      await quietOpen(put.store);
+      await replaysTheSame(put.store);
     },
     T,
   );
+});
 
+describe("the order search, left as it was (#1273)", () => {
   it(
-    "a restore with nothing of a whole slot to make up gives no slots",
+    "a whole slot's history restored with the search off and on appends the same events",
     async () => {
-      const r = await restoreTenant({
-        store: s.store,
-        anchor,
-        tenant: TENANT as never,
-        now: now() as never,
-      });
-      expect(r.deletions.slots).toEqual([]);
+      await note("diary.notes", "walk", "a long walk by the river");
+      await note("diary.notes", "tea", "tea");
+      const w1 = await whole("diary");
+      const b = await backup();
+      await withdrawWhole(w1);
+      await privacy("a long walk by the river");
+      await carryOutWhole(await whole("diary"));
+      const path = join(dir, "anchor.json");
+      const kept = readFileSync(path);
+      restoreOrderSearchForTests(false);
+      let off: unknown;
+      try {
+        const store = await putBack(b);
+        await restore(store);
+        off = (await appended(store, b)).map((e) => ({ ...e, blocks: undefined }));
+      } finally {
+        restoreOrderSearchForTests(true);
+      }
+      writeFileSync(path, kept);
+      anchor = openFileAnchorStore(path);
+      const store = await putBack(b);
+      await restore(store);
+      expect((await appended(store, b)).map((e) => ({ ...e, blocks: undefined }))).toEqual(off);
+    },
+    T,
+  );
+});
+
+describe("while the anchor stores refuse a whole slot's entries", () => {
+  it(
+    "a whole slot's deletion only the restored log has is refused before anything changes, as before",
+    async () => {
+      await note("diary.notes", "tea", "tea");
+      await whole("diary");
+      const b = await backup();
+      const store = await putBack(b);
+      // A register that never held it: the anchor of another installation.
+      const other = openFileAnchorStore(join(dir, "other.json"));
+      await other.advanceHighWater(TENANT as never, b);
+      const was = slotDeletionEntriesForTests(false);
+      try {
+        const e = await restore(store, other).catch((x: unknown) => x);
+        expect(e).toBeInstanceOf(RestoreError);
+        expect(e).toMatchObject({
+          code: "deletion_backfill_not_implemented",
+          beforeWriting: true,
+        });
+      } finally {
+        slotDeletionEntriesForTests(was);
+      }
+      expect(await appended(store, b)).toEqual([]);
+      expect((await other.read(TENANT as never)).restoreCount).toBe(0);
     },
     T,
   );
