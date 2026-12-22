@@ -742,7 +742,10 @@ describe("the order of the backfill in a slot", () => {
         await anchor.putDeletion(TENANT as never, e);
       }
       const store = await putBack(b);
-      const r = await restore(store);
+      // The rows' own order is right: the first try, the registry's order (the search off),
+      // takes it.
+      restoreOrderSearchForTests(false);
+      const r = await restore(store).finally(() => restoreOrderSearchForTests(true));
       const made = await appended(store, b);
       expect(order(made, { [w1]: "w1", [w2]: "w2" })).toEqual([
         "deletion.cancelled w1",
