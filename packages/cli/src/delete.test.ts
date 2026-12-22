@@ -96,12 +96,22 @@ describe("the preview's text (06 §5.3)", () => {
           result: "resegmented",
           after: {
             spans: [
-              { to: "2026-11-05", values: { kg: "70" } },
-              { from: "2026-11-05", values: null },
+              {
+                valid_from: null,
+                valid_to: "2026-11-05",
+                valid_to_inclusive: "2026-11-04",
+                values: { kg: "70" },
+              },
+              { valid_from: "2026-11-05", valid_to: null, values: null },
             ],
           },
           basis: { kg: [21, 25] },
-          gaps_opened: [{ valid: { from: "2026-11-05" }, cause: "required_field_removed" }],
+          gaps_opened: [
+            {
+              valid: { valid_from: "2026-11-05", valid_to: null },
+              cause: "required_field_removed",
+            },
+          ],
         },
       ],
       now_effective: [
@@ -129,7 +139,8 @@ describe("the preview's text (06 §5.3)", () => {
     });
     const text = render(deletionPreview(p as never, { handle: true }), terminal);
     expect(text).toContain(`health.weight ${ENTITY} kept, its periods change\n`);
-    expect(text).toContain("  after, until 「2026-11-05」: kg 「70」\n");
+    // A date table's stretch with an end, by its last day (valid_to_inclusive).
+    expect(text).toContain("  after, through 「2026-11-04」 (inclusive): kg 「70」\n");
     expect(text).toContain("  after, from 「2026-11-05」: no value\n");
     expect(text).toContain("  still given by: kg #21, #25\n");
     expect(text).toContain(

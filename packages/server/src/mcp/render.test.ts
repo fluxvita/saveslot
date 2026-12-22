@@ -163,12 +163,28 @@ const DEL = (() => {
         result: "resegmented",
         after: {
           spans: [
-            { from: "2026-11-01", to: "2026-11-10", values: null },
-            { from: "2026-11-10", values: { amount: { value: "3000", unit: "CNY" } } },
+            {
+              valid_from: "2026-11-01",
+              valid_to: "2026-11-10",
+              valid_to_inclusive: "2026-11-09",
+              values: null,
+            },
+            {
+              valid_from: "2026-11-10",
+              valid_to: null,
+              values: { amount: { value: "3000", unit: "CNY" } },
+            },
           ],
         },
         gaps_opened: [
-          { valid: { from: "2026-11-01", to: "2026-11-10" }, cause: "required_field_removed" },
+          {
+            valid: {
+              valid_from: "2026-11-01",
+              valid_to: "2026-11-10",
+              valid_to_inclusive: "2026-11-09",
+            },
+            cause: "required_field_removed",
+          },
         ],
         external_key_frozen: { also_by: [PI("F")] },
         basis: { amount: [30] },
@@ -190,7 +206,7 @@ const DEL = (() => {
         seq: 24,
         target: { table: "budgets", entity: ENT },
         fields: { amount: { value: "2500", unit: "CNY" } },
-        valid: { from: "2026-11-15" },
+        valid: { valid_from: "2026-11-15", valid_to: null },
         from_item: PI("B"),
         impact: {},
       },
@@ -2617,8 +2633,10 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
     );
     expect(text).toContain("This row will lose its source key");
     expect(text).toContain(`budgets ${ENT} kept, its periods change`);
+    // A date table's stretch with an end, by its last day (valid_to_inclusive).
+    expect(text).toContain("  2026-11-01 to 2026-11-09 (inclusive): no value\n");
     expect(text).toContain(
-      "2026-11-01 until 2026-11-10 will have no value: a required field has no remaining source there",
+      "  2026-11-01 to 2026-11-09 (inclusive) will have no value: a required field has no remaining source there",
     );
     expect(text).toContain(`It is also frozen by ${PI("F")}`);
     expect(text).toContain("The following writes that were not in effect will take effect:");
