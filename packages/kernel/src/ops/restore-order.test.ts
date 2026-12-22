@@ -16,6 +16,7 @@ import {
   type RestoreRow,
   type RestoreStep,
   searchOrder,
+  stepsOf as splitErasures,
 } from "./restore-deletions.ts";
 
 type Kind = "confirm" | "erase" | "cancel" | "tombstone";
@@ -38,6 +39,52 @@ function stepsOf(xs: Steps) {
     ]),
   );
   return { steps, entries, name: (o: readonly number[]) => o.map((i) => xs[i]?.[0]).join(" ") };
+}
+
+/** A step's name: an erasure's two steps `c:D` and `t:D`, a tombstone `t:D`. */
+const nameOf = (r: RestoreRow) =>
+  r.part === "confirmation"
+    ? `c:${r.deletion}`
+    : r.part === "tombstone" || r.step.kind === "tombstone"
+      ? `t:${r.deletion}`
+      : r.deletion;
+
+/**
+ * The steps of rows in the registry's order (`stepsOf`): `erased` deletions to carry out again (an
+ * erasure, two steps each), then `more`; `tails`, erasures whose confirmation is made already (a
+ * tombstone row, as a re-entry finds them), in their places. Each deletes source data of its own.
+ */
+function erasures(erased: readonly string[], more: Steps = [], tails: readonly string[] = []) {
+  const rows: RestoreRow[] = [
+    ...erased.map(
+      (d) =>
+        ({
+          deletion: d as DeletionId,
+          registry: "executed",
+          log: tails.includes(d) ? "pending" : "none",
+          step: { kind: tails.includes(d) ? "tombstone" : "erase" },
+          ...(tails.includes(d) ? { part: "tombstone" } : {}),
+        }) as RestoreRow,
+    ),
+    ...stepsOf(more).steps,
+  ];
+  const steps = splitErasures(rows);
+  const entries = new Map([
+    ...erased.map(
+      (d, i) =>
+        [
+          d,
+          { deletion: d, sources: [100 + i] as readonly Seq[] } as unknown as DeletionEntry,
+        ] as const,
+    ),
+    ...stepsOf(more).entries,
+  ]);
+  return {
+    steps,
+    entries,
+    names: steps.map(nameOf),
+    name: (o: readonly number[]) => o.map((i) => nameOf(steps[i] as RestoreRow)).join(" "),
+  };
 }
 
 /**
@@ -144,18 +191,62 @@ describe("the orders a restore tries", () => {
     expect(r).toEqual({ refused: { at: 0 }, tried: 1, bound: false });
   });
 
-  it("an erasure keeps the registry's order among the confirmations, as a confirmation does", async () => {
-    const two = stepsOf([
-      ["D1", "erase", [1]],
-      ["D2", "erase", [2]],
-    ]);
+  it("an erasure is two steps: its confirmation keeps the registry's order among the confirmations, its tombstone comes after them", async () => {
+    const two = erasures(["D1", "D2"]);
     const tried: string[] = [];
+    // Every order refused at D2's confirmation: D1's is never tried after it.
     const r = await searchOrder(two.steps, two.entries, oneGroup(two.steps), async (o) => {
       tried.push(two.name(o));
-      return { at: 1 };
+      return { at: o.indexOf(2) };
     });
-    expect(tried).toEqual(["D1 D2"]);
-    expect(r).toEqual({ refused: { at: 1 }, tried: 0, bound: false });
+    expect(tried).toEqual(["c:D1 t:D1 c:D2 t:D2", "c:D1 c:D2 t:D1 t:D2"]);
+    expect(r).toEqual({ refused: { at: 2 }, tried: 1, bound: false });
+  });
+
+  it("two erasures of one row (#1329): the registry's order first, its tombstones then after both confirmations", async () => {
+    const two = erasures(["D1", "D2"]);
+    const tried: string[] = [];
+    // D2's confirmation refused once D1's tombstone is made, as on a row a deletion was carried
+    // out on.
+    const r = await searchOrder(two.steps, two.entries, oneGroup(two.steps), async (o) => {
+      tried.push(two.name(o));
+      return o.indexOf(1) < o.indexOf(2) ? { at: o.indexOf(2) } : undefined;
+    });
+    expect(tried).toEqual(["c:D1 t:D1 c:D2 t:D2", "c:D1 c:D2 t:D1 t:D2"]);
+    expect(r).toEqual({ order: [0, 2, 1, 3], tried: 1, bound: false });
+  });
+
+  it("a tombstone the restored log lacks first in the registry, an erasure after it: its tombstone tried right after its confirmation first, as when they were one step", async () => {
+    const xs = erasures(["D"]);
+    const steps = [
+      {
+        deletion: "T" as DeletionId,
+        registry: "executed",
+        log: "pending",
+        step: { kind: "tombstone" },
+      } as RestoreRow,
+      ...xs.steps,
+    ];
+    const names = steps.map(nameOf);
+    const tried: string[] = [];
+    // D's confirmation refused after T's tombstone; T's after D's, accepted.
+    const r = await searchOrder(steps, xs.entries, oneGroup(steps), async (o) => {
+      tried.push(o.map((i) => names[i]).join(" "));
+      return o.indexOf(0) < o.indexOf(1) ? { at: o.indexOf(1) } : undefined;
+    });
+    expect(tried).toEqual(["t:T c:D t:D", "c:D t:D t:T"]);
+    expect(r).toEqual({ order: [1, 2, 0], tried: 1, bound: false });
+  });
+
+  it("the registry's order accepted: each erasure's tombstone right after its confirmation, as one step had it", async () => {
+    const xs = erasures(["D1", "D2"], [["A", "cancel", [3]]]);
+    const tried: string[] = [];
+    const r = await searchOrder(xs.steps, xs.entries, oneGroup(xs.steps), async (o) => {
+      tried.push(xs.name(o));
+      return undefined;
+    });
+    expect(tried).toEqual(["c:D1 t:D1 c:D2 t:D2 A"]);
+    expect(r).toEqual({ order: [0, 1, 2, 3, 4], tried: 0, bound: false });
   });
 
   it("the registry's order alone with the search off", async () => {
@@ -273,6 +364,62 @@ describe("taken up again after some steps of the order found, the rest of it", (
     );
     expect(order).toHaveLength(5);
     expect(rests).toEqual(order.slice(1).map((_, k) => order.slice(k + 1)));
+  });
+});
+
+describe("an erasure's two steps, taken up again between them (#1329)", () => {
+  it("one row: T carried out (its confirmation in the backup), D1 erased, A withdrawn, D2 erased; stopped after each step of the order found, the rest of it", async () => {
+    // On the row, a confirmation or a withdrawal is refused once a tombstone was made.
+    const refusing = async (made: readonly string[]) => {
+      const at = made.findIndex(
+        (x, k) => !x.startsWith("t:") && made.slice(0, k).some((y) => y.startsWith("t:")),
+      );
+      return at === -1 ? undefined : { at };
+    };
+    const reg = ["T", "D1", "A", "D2"];
+    const all = erasures(["D1", "D2"], [["A", "cancel", [7]]]);
+    // T first in the registry: a tombstone the restored log lacks alone.
+    const first = {
+      ...all,
+      steps: [
+        {
+          deletion: "T" as DeletionId,
+          registry: "executed",
+          log: "pending",
+          step: { kind: "tombstone" },
+        } as RestoreRow,
+        ...all.steps,
+      ].sort((x, y) => reg.indexOf(x.deletion) - reg.indexOf(y.deletion)),
+    };
+    const names = first.steps.map(nameOf);
+    expect(names).toEqual(["t:T", "c:D1", "t:D1", "A", "c:D2", "t:D2"]);
+    const found = await searchOrder(first.steps, all.entries, oneGroup(first.steps), (o) =>
+      refusing(o.map((i) => names[i] as string)),
+    );
+    const order = (found.order ?? []).map((i) => names[i] as string);
+    expect(order).toEqual(["c:D1", "A", "c:D2", "t:D1", "t:D2", "t:T"]);
+    for (let k = 1; k < order.length; k++) {
+      const made = order.slice(0, k);
+      // The rows a re-entry reads, in the registry's order: an erasure whose confirmation is made
+      // is a tombstone row; those made whole, and the other steps made, are gone.
+      const erased = ["D1", "D2"].filter((d) => !made.includes(`t:${d}`));
+      const tails = erased.filter((d) => made.includes(`c:${d}`));
+      const left = erasures(erased, made.includes("A") ? [] : [["A", "cancel", [7]]], tails);
+      const rows = [
+        ...(made.includes("t:T") ? [] : [first.steps[0] as RestoreRow]),
+        ...left.steps,
+      ].sort((a, b) => reg.indexOf(a.deletion) - reg.indexOf(b.deletion));
+      const leftNames = rows.map(nameOf);
+      const again = await searchOrder(rows, left.entries, oneGroup(rows), (o) =>
+        refusing([...made, ...o.map((i) => leftNames[i] as string)]).then((r) =>
+          r === undefined ? undefined : { at: r.at - k },
+        ),
+      );
+      expect({ k, rest: (again.order ?? []).map((i) => leftNames[i]) }).toEqual({
+        k,
+        rest: order.slice(k),
+      });
+    }
   });
 });
 
