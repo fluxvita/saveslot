@@ -9,12 +9,14 @@ import { join } from "node:path";
 import {
   appendImportEvent,
   confirmDeletion,
+  confirmSlotDeletion,
   createOpsContext,
   createTenant,
   currentRole,
   importIntoStaging,
   issueConnection,
   previewDeletion,
+  previewSlotDeletion,
   type ReadEntry,
   readBufferOf,
   readTail,
@@ -28,7 +30,10 @@ import {
   write,
   writeExport,
 } from "@fluxvita/saveslot-kernel";
-import { startMigrationForTests } from "@fluxvita/saveslot-kernel/testing";
+import {
+  slotDeletionEntriesForTests,
+  startMigrationForTests,
+} from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import { TenantAdmission } from "./admission.ts";
@@ -1962,6 +1967,92 @@ describe("TenantPool.runDue: the deletions that fell due", () => {
       expect(reopened).toEqual([`${a.id} withdrawn`]);
       expect(told).toEqual([`opened ${a.id}`]);
       await p.closeAll();
+    },
+    T,
+  );
+
+  it(
+    "a whole slot's deletion due while the tenant is frozen: not carried out by the scan or by a request's opening; withdrawn, the opening after carries it out",
+    async () => {
+      const accepting = slotDeletionEntriesForTests(true);
+      try {
+        const u = owner();
+        const e = await tenantOf(u);
+        const ctx = () =>
+          createOpsContext({
+            tenant: e.id,
+            actor: u,
+            trigger: null,
+            task: null,
+            visibility: { kind: "all" },
+            idempotency_window: 600_000,
+            idempotency_key_window: 86_400_000,
+            now: NOW,
+            confirmation: null,
+          });
+        const first = pool(60_000);
+        const { deletion, due } = await first.use(e.id, async (t) => {
+          await schemaDraft(t.store, ctx(), {
+            document: {
+              slot: "home",
+              base_version: null,
+              timezone: "UTC",
+              tables: [
+                {
+                  name: "lunches",
+                  kind: "base",
+                  description: "one row per lunch",
+                  time: { type: "none" },
+                  fields: [
+                    { name: "amount", type: "text", required: true, description: "what it cost" },
+                  ],
+                },
+              ],
+            },
+          });
+          const slot = await t.store.read(
+            async (tx) =>
+              (await tx.query<{ id: string }>("SELECT id FROM slots")).rows[0]?.id as string,
+          );
+          const { binding } = await previewSlotDeletion(t.store, ctx(), { slot_id: slot });
+          const r = await confirmSlotDeletion(t.store, t.anchor, ctx(), {
+            binding,
+            handle: "dc_slot",
+          });
+          return { deletion: r.deletion.id, due: r.deletion.expires_at };
+        });
+        await first.closeAll();
+        const freeze = (on: boolean) =>
+          control.write((tx) =>
+            tx.query(
+              on
+                ? `UPDATE tenants SET state = 'deleting', deletion = 'td_${"S".repeat(26)}',
+                     deletion_started_at = $2, deletion_due_at = $2, deletion_prior = 'active'
+                   WHERE id = $1`
+                : `UPDATE tenants SET state = 'active', deletion = NULL, deletion_started_at = NULL,
+                     deletion_due_at = NULL, deletion_prior = NULL WHERE id = $1`,
+              on ? [e.id, NOW] : [e.id],
+            ),
+          );
+        await freeze(true);
+        const deferred: string[] = [];
+        const reopened: string[] = [];
+        const p = pool(60_000, {
+          now: () => due,
+          onDeletionDeferred: (t, _d, r) => deferred.push(`${t} ${r}`),
+          onReopen: (t, why) => reopened.push(`${t} ${why}`),
+        });
+        await p.runDue([e.id], due);
+        expect(deferred).toEqual([`${e.id} tenant_deleting`]);
+        expect(await stateOf(p, e.id, deletion)).toBe("pending");
+        expect(await tombstones(p, e.id)).toBe(0);
+        await freeze(false);
+        expect(await stateOf(p, e.id, deletion)).toBe("executed");
+        expect(reopened).toEqual([`${e.id} withdrawn`]);
+        await p.closeAll();
+      } finally {
+        slotDeletionEntriesForTests(accepting);
+      }
     },
     T,
   );
