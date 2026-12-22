@@ -17,8 +17,9 @@
 // left) has the run reconcile the registry (./deletion-registry.ts), and is reported when that does
 // not settle it: else the server's scan, which reads the registry, would find the tenant at every
 // run and nothing be done or told. A failure is reported and the rest go on: the deletion stays
-// pending, read as overdue, and the next run tries again, every minute, not with back-off
-// (02-architecture «Physical erasure on time»).
+// pending, read as overdue, and the next run tries again: in this version at the next run, every
+// minute, not with the back-off of the design (07-scope-v1 §7; 02-architecture «Physical erasure
+// on time»).
 
 import type { TenantId } from "@fluxvita/saveslot-contract-core";
 import type { AnchorStore } from "../store/anchor.ts";

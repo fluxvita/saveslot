@@ -67,8 +67,8 @@ export type SlotExecutionOutcome =
  * it can be sent again and creates a new slot). When the drop does not get its lock in time, the
  * whole transaction is rolled back with nothing changed and the result is `deferred`
  * (`drop_waited`): the deletion stays pending, overdue, and the next run of the due-time scan tries
- * again (at its next run, every minute, not with back-off; 02-architecture «Physical erasure on
- * time»).
+ * again (in this version at its next run, every minute, not with the back-off of the design;
+ * 07-scope-v1 §7, 02-architecture «Physical erasure on time»).
  *
  * After the commit, the register: this deletion's entry and the entry of each privacy deletion
  * carried out with it become `executed` (03-deletion «The deletion register: restoring a backup does
