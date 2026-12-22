@@ -8,9 +8,10 @@
 // for every caller alike: the tenant's opening (catching up what fell due while nothing ran), the
 // local service's timer, the server's scan. Each is checked again under the write lock (still
 // pending and due), so two callers reaching the same deletion carry it out once. Before it, the
-// registry entry is checked: the registry and the log must both say pending; an entry saying
-// otherwise is a combination reconciliation on opening resolves or stops on, so it is left as it
-// is and reported, once the log, read again, still has the deletion pending (another process may
+// registry entry is checked: the registry and the log must both say pending; an entry still
+// `intent` is a confirmation not yet past its move to pending, left alone unreported; an entry
+// saying otherwise is a combination reconciliation on opening resolves or stops on, so it is left
+// as it is and reported, once the log, read again, still has the deletion pending (another process may
 // have carried it out in between). The other way round, a registry entry pending and due that the log does not have
 // pending (the registry's write after a tombstone failed, left to reconciliation; an entry a restore
 // left) has the run reconcile the registry (./deletion-registry.ts), and is reported when that does
@@ -108,6 +109,12 @@ export async function runDueDeletions(
   const entries = new Map(registry.map((e) => [e.deletion as string, e.state]));
   for (const d of due) {
     const state = entries.get(d.id);
+    // Its confirmation committed, its entry not yet moved to pending by the process that confirmed
+    // it (it writes the move after its commit): an immediate deletion is due at that very instant.
+    // Left alone and not reported (no overdue for what is only in passage): the confirming process
+    // moves it, or normal opening's reconciliation does when that process went down in between,
+    // and a later run carries it out.
+    if (state === "intent") continue;
     if (state !== "pending") {
       // Read again in the log: another process may have carried it out, and written its registry
       // entry, between this run's reading of the log and of the registry. Only a log still saying

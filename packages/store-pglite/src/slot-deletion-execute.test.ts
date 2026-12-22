@@ -29,6 +29,7 @@ import {
   query,
   RESIDUE_PURGED_KERNEL_TABLES,
   readEvents,
+  reconcileDeletionRegistry,
   reconcileLog,
   runDueDeletions,
   type SlotDeletionBinding,
@@ -653,6 +654,45 @@ describe('immediately (03-deletion «Deleting a whole slot», "Immediately")', (
       expect((await run(at(r.deletion.expires_at, 60_000))).executed.map((x) => x.id)).toEqual([
         r.deletion.id,
       ]);
+    },
+    T,
+  );
+
+  it(
+    "its register entry still intent (the confirming process not yet past its commit): another process's due run neither reports it nor carries it out; once pending, it does",
+    async () => {
+      const diary = await slotId("diary");
+      // The confirming process's move to pending after its commit not made (yet): the entry
+      // stays intent, the confirmation committed, due at once; its own execution deferred.
+      const stuck: AnchorStore = new Proxy(anchor, {
+        get(target, k) {
+          if (k === "putDeletion")
+            return async (t: never, e: { state: string }) => {
+              if (e.state === "pending") throw new Error("not yet");
+              return target.putDeletion(t, e as never);
+            };
+          const v = Reflect.get(target, k);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      const { store } = holding();
+      const { binding } = await preview(diary);
+      const r = (await confirmSlotDeletion(store, stuck, ctx(), {
+        binding,
+        handle: "dc_whole",
+        immediate: true,
+      })) as Any;
+      expect(r.execution).toBe("deferred");
+      expect(await registered(r.deletion.id)).toBe("intent");
+      const later = at(r.deletion.expires_at, 60_000);
+      expect(await run(later)).toEqual({ executed: [], failed: [] });
+      expect(await stateOf(r.deletion.id)).toBe("pending");
+      // Normal opening's reconciliation moves it to pending; the next run carries it out.
+      expect(
+        (await reconcileDeletionRegistry({ store: s.store, anchor, tenant: TENANT as never })).kind,
+      ).toBe("agrees");
+      expect(await registered(r.deletion.id)).toBe("pending");
+      expect((await run(later)).executed.map((x) => x.id)).toEqual([r.deletion.id]);
     },
     T,
   );
