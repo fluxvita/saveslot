@@ -42,6 +42,7 @@ import {
   newCallId,
   type Operation,
   operationAllowed,
+  outsideWebSet,
   type Principal,
   type ResolvedCaller,
   releaseWithResponse,
@@ -1105,9 +1106,7 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
       // the request, its idempotency record looked up included (02-sessions §3).
       const allowed = viewer?.operations ?? WEB_OPERATIONS;
       if (web && (r.operation === undefined || !allowed.has(r.operation))) {
-        throw new ContractError("insufficient_scope", "a web session may not call this operation", {
-          required_scope: "user_session",
-        });
+        throw outsideWebSet();
       }
       if (r.name === "import" && ctx.import !== undefined) {
         // Not inside `caller.use`: the import holds the tenant, and waits for every use to end.

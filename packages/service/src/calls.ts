@@ -125,12 +125,14 @@ const invalid = (param: string, reason: ErrorReason<"invalid_argument"> = "malfo
   new ContractError("invalid_argument", `${param} is not accepted here`, { reason, param });
 
 /**
- * The operations a web session may call (13-web-viewer/README.md, the table "What it does"): the user principal
- * narrowed. The Artifacts row and Refreshing with the data (`activity`, read only, its long poll
- * included: 13-web-viewer/02-sessions «Refreshing with the data») are released first; browsing, the
- * steps that need a person and management join in a later release. Checked before the idempotency
- * record is looked up (13-web-viewer/02-sessions §3); one outside it is `insufficient_scope`
- * (`user_session`).
+ * The operations a web session may call (13-web-viewer/README.md, the table "What it does"): the
+ * user principal narrowed. The Artifacts, `activity` (read only, its long poll included), browsing
+ * (the reads of the slots, their data, the pending items, the read audit and the connections) and
+ * the steps that need a person (`resolve`, and a deletion by source data: `deletion_preview`,
+ * `delete`); management and what needs re-verification join in a later release. Checked before the
+ * idempotency record is looked up (13-web-viewer/02-sessions §3); one outside it is
+ * `outsideWebSet()`. Of those in it, two calls are refused as one outside it, by what they carry:
+ * a decision in the item's `user_session_only`, and a whole slot's deletion (operations.ts).
  */
 export const WEB_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "activity",
@@ -141,7 +143,26 @@ export const WEB_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "artifact.restore",
   "artifact.delete",
   "artifact.health",
+  "catalog",
+  "query",
+  "history",
+  "sources",
+  "pending",
+  "reads.list",
+  "connections.list",
+  "resolve",
+  "deletion_preview",
+  "delete",
 ]);
+
+/**
+ * What a web session is answered for an operation outside its set, and for the calls of it refused
+ * as one (13-web-viewer/02-sessions §3): one answer, so that they cannot be told apart.
+ */
+export const outsideWebSet = (): ContractError =>
+  new ContractError("insufficient_scope", "a web session may not call this operation", {
+    required_scope: "user_session",
+  });
 
 /**
  * Whether `principal` may call `operation`: its scope, any of its `anyOf`, or a user session for the

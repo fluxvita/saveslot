@@ -12,7 +12,7 @@
 
 import { type ReadEntry, readBufferOf } from "../audit/index.ts";
 import { type EffectSlot, noteEffect } from "../log/index.ts";
-import { pendingInTx } from "../read/index.ts";
+import { pendingInTx, pendingItemTypeInTx } from "../read/index.ts";
 import { privacyDeletionSeen } from "../read/sources.ts";
 import type { AnchorStore } from "../store/anchor.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
@@ -20,6 +20,7 @@ import {
   itemRow,
   normalizeResolve,
   type ResolveReceipt,
+  resolvedMayBeUsersOnly,
   resolveInTx,
   usersOnlyDecisions,
   WriteError,
@@ -46,6 +47,14 @@ export interface ResolveHooks {
    * (./deletion-cancel.ts). Without it, resolving a `deletion` item is `internal`.
    */
   readonly anchor?: AnchorStore;
+  /**
+   * The caller takes no decision in the item's `user_session_only` (the web viewer's session,
+   * 13-web-viewer/02-sessions §3): one is refused with the error this gives. Judged in the
+   * resolution's transaction, on the state then, before anything else, the request key and the
+   * idempotency record included, so that the same principal's earlier result is never replayed to
+   * it. An item the caller does not see is left to the resolution, which refuses it as not there.
+   */
+  readonly usersOnlyRefused?: () => Error;
 }
 
 /** Resolves the pending item `params` names (a `ResolveParams` as the caller sent it). */
@@ -72,6 +81,18 @@ export async function resolve(
     const result = await store.write(async (tx) => {
       try {
         const named = normalizeResolve(params);
+        if (named.ok && hooks.usersOnlyRefused !== undefined) {
+          const id = named.request.id;
+          if ((await pendingItemTypeInTx(tx, ctx.visibility, id)) !== undefined) {
+            const { only } = await usersOnlyDecisions(tx, id, { caller: ctx.actor, now: ctx.now });
+            if (
+              (only as readonly string[]).includes(named.request.decision) ||
+              // Taken already and answered again: by its key or as a repeat.
+              (await resolvedMayBeUsersOnly(tx, id, named.request.decision))
+            )
+              throw hooks.usersOnlyRefused();
+          }
+        }
         const type = named.ok ? (await itemRow(tx, named.request.id))?.type : undefined;
         const path = type === "schema_change" ? resolveSchemaChangeInTx : resolveInTx;
         return await path(tx, {
@@ -87,6 +108,7 @@ export async function resolve(
           newId: (kind) => `${PREFIX[kind]}${randomCrockford(LENGTH[kind])}`,
           reads,
           effect: slot,
+          ...(ctx.reads_unrecorded === true ? { readsUnrecorded: true as const } : {}),
         });
       } catch (e) {
         if (!(e instanceof WriteError) || e.code !== "confirmation_mismatch") throw e;
@@ -126,7 +148,7 @@ export async function resolve(
     const done = await afterConfirmation(store, ctx, result, hooks);
     return slot.effect !== undefined ? noteEffect(done, slot.effect) : done;
   } catch (e) {
-    if (mismatchRead !== undefined) await keepRead(store, mismatchRead);
+    if (mismatchRead !== undefined) await keepRead(store, ctx, mismatchRead);
     throw e;
   }
 }

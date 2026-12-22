@@ -310,7 +310,10 @@ export async function changesInTx(
     until = position.seq;
   } else {
     if (sinceGiven === "my_last_read") {
-      const found = await lastReadOf(tx, input.reads, input.actor, task, t.id, target.id);
+      const found =
+        input.readsUnrecorded === true
+          ? undefined
+          : await lastReadOf(tx, input.reads, input.actor, task, t.id, target.id);
       if (found === undefined || "other" in found) {
         throw new ReadError("read_first", "read the table first", {
           reason: found === undefined ? "no_read" : "task_mismatch",

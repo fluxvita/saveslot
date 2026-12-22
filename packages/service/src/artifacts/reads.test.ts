@@ -183,7 +183,10 @@ const call = (
           now,
           confirmation: null,
         } as never)
-      : localUserContext(t, { now }),
+      : o.web === true
+        ? // As runOperation gives it the web viewer's session: its reads unrecorded.
+          { ...localUserContext(t, { now }), reads_unrecorded: true as const }
+        : localUserContext(t, { now }),
     principal: connection ? "connection" : "user",
     cursors: keys,
     params,

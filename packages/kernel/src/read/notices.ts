@@ -170,6 +170,11 @@ export interface SchemaUpdatedNotice {
 export interface NoticeCaller {
   readonly actor: PrincipalId;
   readonly task: string | null;
+  /**
+   * The caller's reads are not recorded (the context's `reads_unrecorded`): it read no version of
+   * any slot, nor do the same principal's reads elsewhere count, so it gets no `schema_updated`.
+   */
+  readonly readsUnrecorded?: true;
 }
 
 /**

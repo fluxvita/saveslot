@@ -24,6 +24,7 @@ import {
   type IdentityRequest,
   kernelCall,
   type Operation,
+  outsideWebSet,
   PAGE_HEADERS,
   type Principal,
   runOperation,
@@ -31,6 +32,7 @@ import {
   type ServedTenant,
   serverUserCaller,
   tokenHash,
+  WEB_ISSUER,
 } from "@fluxvita/saveslot-service";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type OAuthTestBed, oauthTestBed } from "../../../service/src/oauth.fixture.ts";
@@ -133,6 +135,9 @@ async function run(
     /** `local`: no issuer, as in local mode; `failing`: an issuer that fails. */
     readonly issuer?: "local" | "failing";
     readonly warn?: (event: string, fields: Readonly<Record<string, string>>) => void;
+    /** As `/web` runs it: the web viewer's session (13-web-viewer/02-sessions §3). */
+    readonly web?: true;
+    readonly idempotencyKey?: string;
   } = {},
   // biome-ignore lint/suspicious/noExplicitAny: results read as JSON
 ): Promise<any> {
@@ -144,13 +149,23 @@ async function run(
     tenant,
     cursors,
     operation,
-    call: kernelCall({ principal, tenant, operation, body, now: clock, windows, cursors }),
+    call: kernelCall({
+      principal,
+      tenant,
+      operation,
+      body,
+      now: clock,
+      windows,
+      cursors,
+      ...(o.idempotencyKey !== undefined ? { idempotencyKey: o.idempotencyKey } : {}),
+    }),
     warn: o.warn ?? (() => {}),
     ...(o.issuer === "local"
       ? {}
       : o.issuer === "failing"
         ? { confirmUrl: failing }
         : { confirmUrl: issuer }),
+    ...(o.web === true ? { web: true as const } : {}),
   });
 }
 
@@ -968,6 +983,158 @@ describe("the page, pending_item: a schema change the slot's policy leaves to th
       } finally {
         await run(user, "policy.set", { slot: "ledger", user_session_only: [] });
       }
+    },
+    T,
+  );
+});
+
+// The web viewer's session (13-web-viewer/02-sessions §3): the user principal, given an item's
+// address as a connection is, the viewer recorded as the issuer; refused a decision of the item's
+// user_session_only as an operation outside its set; its reads recorded nowhere, and nothing falls
+// back on the user session's.
+describe("the web viewer's session and an item only the user may confirm", () => {
+  const user: Principal = {
+    kind: "user",
+    actor: USER,
+    scopes: SCOPES,
+    visibility: { kind: "all" },
+  };
+  const web = { web: true } as const;
+  /** The refusal, whole, or undefined when answered. */
+  const refusalOf = (p: Promise<unknown>) =>
+    p.then(
+      () => undefined,
+      (e: { code: string; message: string; detail: unknown }) => ({
+        code: e.code,
+        message: e.message,
+        detail: e.detail,
+      }),
+    );
+  const outside = () => {
+    const e = outsideWebSet();
+    return { code: e.code, message: e.message, detail: e.detail };
+  };
+  const lastReads = async () =>
+    Number(
+      (
+        await bed.tenant.read((tx) =>
+          tx.query<{ n: number }>("SELECT count(*)::int AS n FROM last_read WHERE actor = $1", [
+            USER,
+          ]),
+        )
+      ).rows[0]?.n,
+    );
+  const issuerOf = async (url: string) =>
+    (
+      await bed.control.read((tx) =>
+        tx.query<{ issuer: string }>("SELECT issuer FROM confirmations WHERE hash = $1", [
+          tokenHash(tokenOf(url)),
+        ]),
+      )
+    ).rows[0]?.issuer;
+
+  it(
+    "server mode: the detail carries confirm_url, issued by the viewer, the same again; its decisions leave out user_session_only; the page says it came from the viewer",
+    async () => {
+      const u = await anItem();
+      const id = u.pending[0].id as string;
+      const reads = await readsRecorded(bed.tenant, TENANT, USER, clock);
+      const last = await lastReads();
+      const d = await run(user, "pending", { id }, web);
+      expect(d.user_session_only).toEqual(["confirm"]);
+      expect(d.decisions).toEqual(["reject"]);
+      expect(d.confirm_url).toMatch(/^https:\/\/saveslot\.example\/confirm\/[A-Za-z0-9_-]{22}$/);
+      expect(d.confirm_url).not.toBe(u.pending[0].confirm_url);
+      expect(await issuerOf(d.confirm_url)).toBe(WEB_ISSUER);
+      expect((await run(user, "pending", { id }, web)).confirm_url).toBe(d.confirm_url);
+      // Its reads of the detail recorded nowhere.
+      expect(await readsRecorded(bed.tenant, TENANT, USER, clock)).toBe(reads);
+      expect(await lastReads()).toBe(last);
+      // The user session's detail lists every decision (it takes them all).
+      expect((await run(user, "pending", { id })).decisions).toContain("confirm");
+      // The confirmation page reads the item as the user: recorded (it is no web session).
+      const beforePage = await readsRecorded(bed.tenant, TENANT, USER, clock);
+      const html = await (await get(`/confirm/${tokenOf(d.confirm_url)}`, "s-0")).text();
+      expect(await readsRecorded(bed.tenant, TENANT, USER, clock)).toBe(beforePage + 1);
+      expect(html).toContain("Opened from the web viewer.");
+      expect(html).not.toContain("Asked by the connection");
+    },
+    T,
+  );
+
+  it(
+    "a user_session_only decision the user session took under a key: the web session's identical request and key refused whole, before the idempotency record, not replayed",
+    async () => {
+      const u = await anItem();
+      const id = u.pending[0].id as string;
+      const d = await run(user, "pending", { id });
+      expect(d.user_session_only).toEqual(["confirm"]);
+      const confirm = { id, decision: "confirm", item_ver: d.item_ver };
+      const key = `confirm-${id}`;
+      const first = await run(user, "resolve", confirm, { idempotencyKey: key });
+      expect(first).toMatchObject({ id, decision: "confirm" });
+      // Sent again by the user session: replayed.
+      expect(await run(user, "resolve", confirm, { idempotencyKey: key })).toMatchObject({
+        replayed: true,
+      });
+      // The same principal through the web session, the same request and key: refused as an
+      // operation outside the set, whole; and so without the key (a repeat on the resolved item).
+      expect(
+        await refusalOf(run(user, "resolve", confirm, { ...web, idempotencyKey: key })),
+      ).toEqual(outside());
+      expect(await refusalOf(run(user, "resolve", confirm, web))).toEqual(outside());
+    },
+    T,
+  );
+
+  it(
+    "local mode: no confirm_url",
+    async () => {
+      const u = await anItem({ issuer: "local" });
+      const d = await run(user, "pending", { id: u.pending[0].id }, { issuer: "local", ...web });
+      expect(d.user_session_only).toEqual(["confirm"]);
+      expect(d).not.toHaveProperty("confirm_url");
+    },
+    T,
+  );
+
+  it(
+    "resolve: a user_session_only decision refused as outside the set, whole; an allowed one taken; without item_ver read_first though the user session read it",
+    async () => {
+      const u = await anItem();
+      const id = u.pending[0].id as string;
+      const d = await run(user, "pending", { id }, web);
+      const confirm = { id, decision: "confirm", item_ver: d.item_ver };
+      expect(await refusalOf(run(user, "resolve", confirm, web))).toEqual(outside());
+      // The user session read the item first (over /v1): the web session's resolve without
+      // item_ver does not fall back on that read.
+      await run(user, "pending", { id });
+      expect(await refusalOf(run(user, "resolve", { id, decision: "reject" }, web))).toEqual({
+        code: "read_first",
+        message: expect.any(String),
+        detail: { reason: "no_read", target: "item", ref: id, param: "item_ver" },
+      });
+      // A stale item_ver: confirmation_mismatch, its current detail as the web session's, and that
+      // detail not recorded as read.
+      const reads = await readsRecorded(bed.tenant, TENANT, USER, clock);
+      const last = await lastReads();
+      const [head, op, rc] = (d.item_ver as string).split(".");
+      const stale = `${head}.${Number(op) - 1}.${rc}`;
+      const mismatch = (await refusalOf(
+        run(user, "resolve", { id, decision: "reject", item_ver: stale }, web),
+      )) as { code: string; detail: { current: { decisions: string[] } } };
+      expect(mismatch.code).toBe("confirmation_mismatch");
+      expect(mismatch.detail.current.decisions).toEqual(["reject"]);
+      expect(await readsRecorded(bed.tenant, TENANT, USER, clock)).toBe(reads);
+      expect(await lastReads()).toBe(last);
+      // The decision it may take, with the detail's item_ver: taken.
+      const done = await run(
+        user,
+        "resolve",
+        { id, decision: "reject", item_ver: d.item_ver },
+        web,
+      );
+      expect(done).toMatchObject({ id, decision: "reject" });
     },
     T,
   );

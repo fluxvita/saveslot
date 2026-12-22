@@ -79,8 +79,9 @@ import {
 } from "./artifacts/writes.ts";
 import type { Principal, PrincipalScope, Scope } from "./auth.ts";
 import type { ServedTenant } from "./callers.ts";
-import { contractResult, type KernelCall, type Operation } from "./calls.ts";
+import { contractResult, type KernelCall, type Operation, outsideWebSet } from "./calls.ts";
 import { channelsList, channelsTables } from "./channels.ts";
+import { WEB_ISSUER } from "./confirmations.ts";
 import {
   ContractError,
   contractError,
@@ -213,7 +214,11 @@ async function withNotices(
     ...(await schemaUpdatedNotices(
       t.store,
       ctx.visibility,
-      { actor: ctx.actor, task: typeof params["task"] === "string" ? params["task"] : ctx.task },
+      {
+        actor: ctx.actor,
+        task: typeof params["task"] === "string" ? params["task"] : ctx.task,
+        ...(ctx.reads_unrecorded === true ? { readsUnrecorded: true as const } : {}),
+      },
       refs,
     )),
     ...(await pendingItemsNotices(t.store, ctx.visibility, refs)),
@@ -379,6 +384,57 @@ export function decisionsFor(scopes: readonly PrincipalScope[], x: unknown): unk
 }
 
 /**
+ * An item's details as the web viewer's session is given them: without the decisions of its
+ * `user_session_only` among its `decisions`, as `resolve` refuses those to it
+ * (13-web-viewer/02-sessions §3); the person takes them at the item's `confirm_url` or on the
+ * command line.
+ */
+function webDecisions(x: unknown): unknown {
+  if (x === null || typeof x !== "object" || Array.isArray(x)) return x;
+  const o = x as Record<string, unknown>;
+  const only = o["user_session_only"];
+  if (!Array.isArray(o["decisions"]) || !Array.isArray(only) || only.length === 0) return x;
+  return { ...o, decisions: (o["decisions"] as unknown[]).filter((d) => !only.includes(d)) };
+}
+
+/**
+ * The binding of a deletion handle this service signed, expired or not; undefined for any other
+ * value, which the operation refuses in its own order. Only to tell a whole slot's handle first.
+ */
+function signedBinding(
+  o: { readonly cursors: CursorKeys; readonly tenant: ServedTenant },
+  ctx: OpsContext,
+  handle: unknown,
+): Readonly<Record<string, unknown>> | undefined {
+  if (handle === undefined) return undefined;
+  try {
+    return o.cursors.verifyConfirm(handle, o.tenant.tenant, ctx.now).binding;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether the request is a whole slot's deletion: `deletion_preview` with `kind: "slot"`, `delete`
+ * with `immediate` (a whole slot's alone), or either with a handle of a whole slot's preview. The
+ * web viewer's session is refused it as an operation outside its set, before anything else of the
+ * request is checked (13-web-viewer/02-sessions §3): the viewer could not cancel it.
+ */
+function wholeSlotAsked(
+  o: { readonly cursors: CursorKeys; readonly tenant: ServedTenant },
+  ctx: OpsContext,
+  operation: "deletion_preview" | "delete",
+  params: Obj,
+): boolean {
+  if (
+    operation === "deletion_preview" ? params["kind"] === "slot" : params["immediate"] !== undefined
+  )
+    return true;
+  const b = signedBinding(o, ctx, params["confirm"]);
+  return b !== undefined && isSlotBinding(b);
+}
+
+/**
  * `resolve`'s scope, by the item's type (04-contract §6): checked before the kernel decides, on the
  * item as the caller sees it. An item it does not see is not checked: the kernel refuses it as not
  * there, so a scope error never tells that it exists. An item's type never changes.
@@ -437,7 +493,7 @@ export type ConfirmUrlOf = (o: {
   readonly tenant: ServedTenant["tenant"];
   readonly item: string;
   readonly itemVer: string;
-  /** The principal shown it. */
+  /** The principal shown it, or `WEB_ISSUER` for the web viewer's session. */
   readonly issuer: string;
   readonly now: string;
 }) => Promise<string>;
@@ -569,11 +625,13 @@ async function deletionPreview(
     readonly warn: (event: string, fields: Readonly<Record<string, string>>) => void;
     readonly call: KernelCall;
     readonly wholeSlotDeletion?: true;
+    readonly web?: true;
   },
   ctx: OpsContext,
   params: Obj,
 ): Promise<unknown> {
   const store = o.tenant.store;
+  if (o.web === true && wholeSlotAsked(o, ctx, "deletion_preview", params)) throw outsideWebSet();
   // A whole slot's deletion is not in this version (07-scope-v1 §7), checked before the rest of
   // the request: by `kind`, or by a handle of one.
   if (params["kind"] === "slot" && o.wholeSlotDeletion !== true) throw wholeSlotNotYet();
@@ -991,7 +1049,20 @@ export const COUNTED_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "schema_draft",
 ]);
 
-export async function runOperation(o: RunOperation): Promise<unknown> {
+export async function runOperation(given: RunOperation): Promise<unknown> {
+  // The web viewer's session: its reads are not in the read record and nothing falls back on them
+  // (13-web-viewer/02-sessions §1). The context says so to the kernel, set here only, for this
+  // credential only: never from the request, and never for a user session or a connection.
+  const o: RunOperation =
+    given.web === true
+      ? {
+          ...given,
+          call: {
+            ...given.call,
+            ctx: createOpsContext({ ...given.call.ctx, reads_unrecorded: true }),
+          },
+        }
+      : given;
   return inCommitCount(async (commits) => {
     try {
       return await operate(o);
@@ -1033,7 +1104,8 @@ async function operate(o: RunOperation): Promise<unknown> {
               tenant: o.tenant.tenant,
               item,
               itemVer,
-              issuer: ctx.actor,
+              // The web viewer as the issuer, with no connection (13-web-viewer/02-sessions §3).
+              issuer: o.web === true ? WEB_ISSUER : ctx.actor,
               now: ctx.now,
             });
           } catch (e) {
@@ -1133,10 +1205,19 @@ async function operate(o: RunOperation): Promise<unknown> {
                 param: "id",
               });
           }
-          return decisionsFor(
-            o.call.scopes,
-            await pending(store, ctx, params, fit, o.tenant.local === true ? { local: true } : {}),
-          );
+          {
+            const r = decisionsFor(
+              o.call.scopes,
+              await pending(
+                store,
+                ctx,
+                params,
+                fit,
+                o.tenant.local === true ? { local: true } : {},
+              ),
+            );
+            return o.web === true ? webDecisions(r) : r;
+          }
         case "artifact.catalog":
           keysOnly(params, ARTIFACT_KEYS[o.operation] ?? []);
           // A task is taken as every operation's is; the catalog records nothing.
@@ -1193,6 +1274,9 @@ async function operate(o: RunOperation): Promise<unknown> {
         case "deletion_preview":
           return await deletionPreview(o, ctx, params);
         case "delete": {
+          // Not the web viewer's session's, by its handle or `immediate`, before the idempotency
+          // record is looked up: a user session's earlier confirmation is never replayed to it.
+          if (o.web === true && wholeSlotAsked(o, ctx, "delete", params)) throw outsideWebSet();
           // A whole slot's deletion is not in this version (07-scope-v1 §7): `immediate` is its
           // alone.
           if (params["immediate"] !== undefined && o.wholeSlotDeletion !== true) {
@@ -1298,6 +1382,9 @@ async function operate(o: RunOperation): Promise<unknown> {
               onMigrationFailed: (migration, detail) =>
                 o.warn("migration_failed", { migration, detail }),
               anchor: o.tenant.anchor,
+              // A decision in the item's user_session_only is refused to the web viewer's session
+              // as an operation outside its set (13-web-viewer/02-sessions §3).
+              ...(o.web === true ? { usersOnlyRefused: outsideWebSet } : {}),
             }),
           );
         case "schema_draft": {
@@ -1544,7 +1631,8 @@ async function operate(o: RunOperation): Promise<unknown> {
     // The item as it is now, with the decisions this credential may take, and its confirmation
     // page's address where the detail gives one.
     if (c.code === "confirmation_mismatch" && c.detail["current"] !== undefined) {
-      const current = decisionsFor(o.call.scopes, c.detail["current"]);
+      const scoped = decisionsFor(o.call.scopes, c.detail["current"]);
+      const current = o.web === true ? webDecisions(scoped) : scoped;
       throw new ContractError(c.code, c.message, {
         ...c.detail,
         current: issueUrl === undefined ? current : await confirmUrls("pending", current, issueUrl),

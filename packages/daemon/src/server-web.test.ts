@@ -1,8 +1,8 @@
 // The web viewer's routes in server mode, end to end through `runServer` (13-web-viewer/02-sessions
 // §2, §3, §5): the login entry on the service origin, the redemption, the session's cookie and
 // CSRF token, `/web/…` run as its `/v1` route with only the web session's operations, and the
-// sign-out. The operations let through are the real set's and `catalog` (`testing.webOperations`),
-// so that a read with no Artifact is let through too. Fictional names.
+// sign-out. The operations let through are the real set's (`testing.webOperations`). Fictional
+// names.
 
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
@@ -45,17 +45,22 @@ afterAll(() => useScryptForTests(undefined));
 
 function tenants() {
   const dir = join(root, `tenants${n++}`);
+  /** The tenant stores opened, latest last: a test reads the read record there. */
+  const opened: Store[] = [];
   return {
+    opened,
     backend: {
       open: async (ref: { kind: string; cell?: string; database?: string }, opts: unknown) => {
         if (ref.kind !== "postgres") throw new Error("a server tenant's storage is a database");
-        return tmp.track(
+        const t = tmp.track(
           `the tenant database ${ref.database}`,
           await testBackend().open(
             { kind: "pglite", dir: join(dir, ref.cell as string, ref.database as string) },
             opts as never,
           ),
         );
+        opened.push(t);
+        return t;
       },
     },
   };
@@ -195,6 +200,7 @@ describe("the web viewer's routes, server mode", () => {
   let store: Store;
   let user: UserId;
   let session = "";
+  let tenantStores: Store[] = [];
   const records: Record<string, unknown>[] = [];
   /** The server's waiting long polls, watched: a test acts once one waits. */
   const waits = new WatchedWaits(WAIT_LIMITS);
@@ -247,6 +253,7 @@ describe("the web viewer's routes, server mode", () => {
     const accounts = await initLocalAccounts(store);
     await initWebTables(store);
     const t = tenants();
+    tenantStores = t.opened;
     const cfg = config({
       web: {
         origin: VIEWER,
@@ -288,7 +295,7 @@ describe("the web viewer's routes, server mode", () => {
         callRecordSink: async (line) => {
           records.push(JSON.parse(line));
         },
-        testing: { webOperations: new Set(["catalog", ...WEB_OPERATIONS]), activityWaits: waits },
+        testing: { webOperations: new Set(WEB_OPERATIONS), activityWaits: waits },
       }),
     );
   }, T);
@@ -1166,6 +1173,351 @@ describe("the web viewer's routes, server mode", () => {
       expect(
         (await send(s, { path: "/web/session", headers: { cookie: cookieOf(r) } })).status,
       ).toBe(200);
+    },
+    T,
+  );
+
+  it(
+    "browsing through /web leaves no read record and no last_read; the same reads by the user session are recorded; nothing over /v1 turns that off",
+    async () => {
+      const w = await signedIn();
+      const v1 = (method: string, path: string, body?: unknown, token = session) =>
+        send(s, {
+          method,
+          path,
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        });
+      const web = (method: string, path: string, body?: unknown) =>
+        send(s, {
+          method,
+          path,
+          headers: {
+            cookie: w.cookie,
+            ...(method === "GET" ? {} : { origin: VIEWER, "x-csrf-token": w.csrf }),
+            "content-type": "application/json",
+          },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        });
+      const tenantStore = () => tenantStores[tenantStores.length - 1] as Store;
+      /**
+       * The read record of `actor`: its read_log rows and its last_read rows, the reads buffered
+       * written first (the read audit writes them, and records nothing itself).
+       */
+      const recorded = async (actor: string = user) => {
+        expect((await v1("GET", "/v1/reads?limit=1")).status).toBe(200);
+        return tenantStore().read(async (tx) => {
+          const n = async (table: string) =>
+            Number(
+              (
+                await tx.query<{ n: number }>(
+                  `SELECT count(*)::int AS n FROM ${table} WHERE actor = $1`,
+                  [actor],
+                )
+              ).rows[0]?.n,
+            );
+          return { read_log: await n("read_log"), last_read: await n("last_read") };
+        });
+      };
+      const drafted = await v1("POST", "/v1/drafts", {
+        document: {
+          slot: "orchard",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            {
+              name: "trees",
+              kind: "base",
+              description: "one row per tree",
+              time: { type: "none" },
+              fields: [{ name: "kind", type: "text", description: "the species" }],
+            },
+          ],
+        },
+      });
+      expect(drafted.status).toBe(200);
+      const wrote = await v1("POST", "/v1/writes", {
+        sv: 1,
+        ops: [{ intent: "insert", table: "orchard.trees", set: { kind: "pear" } }],
+      });
+      expect(wrote.status).toBe(200);
+      const row = json(wrote).ops[0].target.row as string;
+      const source = json(await v1("GET", "/v1/sources?slot=orchard")).sources[0].id as string;
+      // The reads of browsing (05-browsing §1), each as /web runs it and as /v1 does.
+      const reads: [string, string, unknown?][] = [
+        ["GET", "/slots"],
+        ["GET", "/slots/orchard/tables/trees"],
+        ["POST", "/query", { table: "orchard.trees" }],
+        ["POST", "/history", { table: "orchard.trees", row }],
+        ["GET", "/sources?slot=orchard"],
+        ["GET", `/sources/${source}`],
+        ["GET", "/pending"],
+        ["GET", "/reads"],
+        ["GET", "/connections"],
+      ];
+      for (const [method, path, body] of reads) {
+        const before = await recorded();
+        const r = await web(method, `/web${path}`, body);
+        expect([path, r.status]).toEqual([path, 200]);
+        expect([path, await recorded()]).toEqual([path, before]);
+      }
+      // The user session's reads of the same: recorded, with their last_read.
+      for (const [method, path, body] of reads.slice(0, 7)) {
+        const before = await recorded();
+        const r = await v1(method, `/v1${path}`, body);
+        expect([path, r.status]).toEqual([path, 200]);
+        const after = await recorded();
+        expect([path, after.read_log]).toEqual([path, before.read_log + 1]);
+      }
+      // Nothing a /v1 request carries makes its reads unrecorded: not a body member, not a query
+      // parameter, not a header; a connection's reads are recorded as well.
+      const sneaky = { "x-reads-unrecorded": "true", "x-web": "1", cookie: w.cookie };
+      for (const attempt of [
+        () => v1("POST", "/v1/query", { table: "orchard.trees", reads_unrecorded: true }),
+        () => v1("GET", "/v1/slots?reads_unrecorded=true"),
+        () =>
+          send(s, {
+            method: "POST",
+            path: "/v1/query",
+            headers: {
+              authorization: `Bearer ${session}`,
+              "content-type": "application/json",
+              ...sneaky,
+            },
+            body: JSON.stringify({ table: "orchard.trees" }),
+          }),
+      ]) {
+        const before = await recorded();
+        const r = await attempt();
+        // Refused for the member it does not take, or answered and recorded.
+        if (r.status === 200) expect((await recorded()).read_log).toBe(before.read_log + 1);
+        else expect(await recorded()).toEqual(before);
+      }
+      const issued = await v1("POST", "/v1/connections", {
+        name: "orchard reader",
+        scopes: ["saveslot.read"],
+      });
+      const conn = json(issued) as { id: string; token: string };
+      const connBefore = await recorded(conn.id);
+      expect((await v1("POST", "/v1/query", { table: "orchard.trees" }, conn.token)).status).toBe(
+        200,
+      );
+      expect((await recorded(conn.id)).read_log).toBe(connBefore.read_log + 1);
+    },
+    T,
+  );
+
+  it(
+    "nothing on /web falls back on the user session's reads: my_last_read and resolve without item_ver answer read_first; schema_updated is not the web session's",
+    async () => {
+      const w = await signedIn();
+      const v1 = (method: string, path: string, body?: unknown) =>
+        send(s, {
+          method,
+          path,
+          headers: { authorization: `Bearer ${session}`, "content-type": "application/json" },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        });
+      const web = (method: string, path: string, body?: unknown) =>
+        send(s, {
+          method,
+          path,
+          headers: {
+            cookie: w.cookie,
+            ...(method === "GET" ? {} : { origin: VIEWER, "x-csrf-token": w.csrf }),
+            "content-type": "application/json",
+          },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        });
+      const table = {
+        name: "bees",
+        kind: "base",
+        description: "one row per hive",
+        time: { type: "none" },
+        fields: [{ name: "kind", type: "text", description: "the breed" }],
+      };
+      const doc = { slot: "apiary", base_version: null, timezone: "UTC", tables: [table] };
+      expect((await v1("POST", "/v1/drafts", { document: doc })).status).toBe(200);
+      expect(
+        (
+          await v1("POST", "/v1/writes", {
+            sv: 1,
+            ops: [{ intent: "insert", table: "apiary.bees", set: { kind: "carniolan" } }],
+          })
+        ).status,
+      ).toBe(200);
+      // The user session (the CLI) reads the table first.
+      expect((await v1("POST", "/v1/query", { table: "apiary.bees" })).status).toBe(200);
+      const changes = { table: "apiary.bees", mode: "changes", since: "my_last_read" };
+      expect((await v1("POST", "/v1/history", changes)).status).toBe(200);
+      const viaWeb = await web("POST", "/web/history", changes);
+      expect([viaWeb.status, json(viaWeb).error]).toEqual([
+        409,
+        {
+          code: "read_first",
+          message: expect.any(String),
+          reason: "no_read",
+          target: "table",
+          ref: { table: "apiary.bees" },
+          param: "since",
+        },
+      ]);
+      // A version an agent switched to since the user session read: the user session's notice,
+      // and not the web session's.
+      const agent = json(
+        await v1("POST", "/v1/connections", {
+          name: "apiary keeper",
+          scopes: ["saveslot.read", "saveslot.schema"],
+        }),
+      ) as { token: string };
+      const asAgent = (method: string, path: string, body?: unknown) =>
+        send(s, {
+          method,
+          path,
+          headers: { authorization: `Bearer ${agent.token}`, "content-type": "application/json" },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        });
+      const now = json(await asAgent("GET", "/v1/slots/apiary/schema")).document;
+      const switched = await asAgent("POST", "/v1/drafts", {
+        document: {
+          ...now,
+          tables: now.tables.map((t: { name: string; fields: unknown[] }) => ({
+            ...t,
+            fields: [...t.fields, { name: "note", type: "text", description: "a note" }],
+          })),
+        },
+      });
+      expect([switched.status, json(switched).outcome]).toEqual([200, "pending"]);
+      const item = json(switched).item.id as string;
+      // The user session (the CLI) reads the item first; the web session's decision without
+      // item_ver does not fall back on that read.
+      expect((await v1("GET", `/v1/pending/${item}`)).status).toBe(200);
+      const bare = await web("POST", `/web/pending/${item}/resolution`, { decision: "confirm" });
+      expect([bare.status, json(bare).error]).toEqual([
+        409,
+        {
+          code: "read_first",
+          message: expect.any(String),
+          reason: "no_read",
+          target: "item",
+          ref: item,
+          param: "item_ver",
+        },
+      ]);
+      // With the item_ver of the details it was shown: confirmed, the slot at its version 2.
+      const shown = json(await web("GET", `/web/pending/${item}`));
+      const done = await web("POST", `/web/pending/${item}/resolution`, {
+        decision: "confirm",
+        item_ver: shown.item_ver,
+      });
+      expect([done.status, json(done).decision]).toEqual([200, "confirm"]);
+      const noticesOf = (r: Reply) =>
+        ((json(r).notices ?? []) as { code: string }[]).filter((x) => x.code === "schema_updated");
+      // The user session read the slot at version 1, and the web session reads it at 2 and again:
+      // never told of a switch since a read of the user session's, which it did not make.
+      for (let i = 0; i < 2; i++)
+        expect(noticesOf(await web("POST", "/web/query", { table: "apiary.bees" }))).toEqual([]);
+    },
+    T,
+  );
+
+  it(
+    "a whole slot's deletion through /web: refused as an operation outside the set, the same answer whole; a deletion by source data is the web session's",
+    async () => {
+      const w = await signedIn();
+      const web = (method: string, path: string, body?: unknown) =>
+        send(s, {
+          method,
+          path,
+          headers: {
+            cookie: w.cookie,
+            ...(method === "GET" ? {} : { origin: VIEWER, "x-csrf-token": w.csrf }),
+            "content-type": "application/json",
+          },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        });
+      const outside = await web("GET", "/web/log/end");
+      expect([outside.status, json(outside)]).toEqual([
+        403,
+        {
+          error: {
+            code: "insufficient_scope",
+            message: "a web session may not call this operation",
+            required_scope: "user_session",
+          },
+        },
+      ]);
+      const slotId = (await (tenantStores[tenantStores.length - 1] as Store).read(
+        async (tx) =>
+          (
+            await tx.query<{ id: string }>("SELECT id FROM slots ORDER BY id LIMIT 1")
+          ).rows[0]?.id,
+      )) as string;
+      for (const [path, body] of [
+        ["/web/deletions/preview", { kind: "slot", slot_id: slotId }],
+        ["/web/deletions", { confirm: "dc_x", immediate: true }],
+      ] as const) {
+        const r = await web("POST", path, body);
+        expect([path, r.status, json(r)]).toEqual([path, 403, json(outside)]);
+        expect(r.headers["www-authenticate"]).toBeUndefined();
+      }
+      // A slot of its own, written by the user session, its write's source deleted by source data.
+      const v1 = (path: string, body: unknown) =>
+        send(s, {
+          method: "POST",
+          path,
+          headers: { authorization: `Bearer ${session}`, "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      const drafted = await v1("/v1/drafts", {
+        document: {
+          slot: "cellar",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            {
+              name: "bottles",
+              kind: "base",
+              description: "one row per bottle",
+              time: { type: "none" },
+              fields: [{ name: "label", type: "text", description: "its label" }],
+            },
+          ],
+        },
+      });
+      expect(drafted.status).toBe(200);
+      const wrote = await v1("/v1/writes", {
+        sv: 1,
+        ops: [{ intent: "insert", table: "cellar.bottles", set: { label: "cider" } }],
+      });
+      expect(wrote.status).toBe(200);
+      const sources = json(await web("GET", "/web/sources?slot=cellar"));
+      const preview = await web("POST", "/web/deletions/preview", {
+        kind: "privacy",
+        sources: [sources.sources[0].id],
+      });
+      expect([preview.status, json(preview).error]).toEqual([200, undefined]);
+      expect(json(preview).confirm).toMatch(/^dc_/);
+    },
+    T,
+  );
+
+  it(
+    "activity through /web still notes the moment the user last called it (activity_last_seen)",
+    async () => {
+      const w = await signedIn();
+      const r = await send(s, { path: "/web/activity?after=end", headers: { cookie: w.cookie } });
+      expect(r.status).toBe(200);
+      const seen = async () =>
+        (
+          await (tenantStores[tenantStores.length - 1] as Store).read((tx) =>
+            tx.query<{ at: string }>("SELECT at FROM activity_last_seen WHERE actor = $1", [user]),
+          )
+        ).rows[0]?.at;
+      // Noted once answered, without holding the answer for it.
+      for (let i = 0; i < 50 && (await seen()) === undefined; i++)
+        await new Promise((x) => setTimeout(x, 20));
+      expect(await seen()).toBe(NOW);
     },
     T,
   );

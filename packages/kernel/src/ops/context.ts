@@ -83,6 +83,19 @@ export interface OpsContext {
    * text value the caller was shown only in part»).
    */
   readonly shown_chars?: number;
+  /**
+   * The caller's reads are not in the read record, and its past reads are not taken as seen: set
+   * by the service from the resolved credential, for the web viewer's session only
+   * (13-web-viewer/02-sessions §1), never from a request; the kernel never sees the credential's
+   * kind, only this. Two things follow. No read it makes writes `read_log` or `last_read`
+   * (`keepRead` skips it). And nothing is looked up by its principal's past reads or receipts: a
+   * version it leaves out (`ver`, `sv`, `item_ver`) and `since: "my_last_read"` answer `read_first`
+   * (`no_read`, never `task_mismatch`), a write meeting another item counts as not having read it
+   * (`writer_had_read` false), and it gets no `schema_updated`. What a request names on purpose
+   * (the read audit, `as_of: {read}` and `as_of: {task}`, a timeline's readers) is answered as for
+   * any caller.
+   */
+  readonly reads_unrecorded?: true;
 }
 
 /**
@@ -223,7 +236,7 @@ function deepFreeze<T>(v: T): T {
  * {@link OpsContextError}.
  */
 export function createOpsContext(input: Json): OpsContext {
-  const o = exactKeys(input, "context", KEYS, ["shown_chars"]);
+  const o = exactKeys(input, "context", KEYS, ["shown_chars", "reads_unrecorded"]);
   const tenant = o["tenant"];
   if (!str(tenant) || !isId("tenant", tenant)) fail("tenant is not a tenant ID");
   const actor = o["actor"];
@@ -244,6 +257,8 @@ export function createOpsContext(input: Json): OpsContext {
   const shown = o["shown_chars"];
   if (shown !== undefined && (!isEventInteger(shown) || shown < 1))
     fail("shown_chars is not a positive integer");
+  const unrecorded = o["reads_unrecorded"];
+  if (unrecorded !== undefined && unrecorded !== true) fail("reads_unrecorded is not true");
   return deepFreeze({
     tenant: tenant as TenantId,
     actor: actor as PrincipalId,
@@ -255,6 +270,7 @@ export function createOpsContext(input: Json): OpsContext {
     now: now as Instant,
     confirmation: confirmation(o["confirmation"]),
     ...(shown !== undefined ? { shown_chars: shown } : {}),
+    ...(unrecorded === true ? { reads_unrecorded: true as const } : {}),
   });
 }
 

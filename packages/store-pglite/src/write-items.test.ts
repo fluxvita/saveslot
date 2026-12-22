@@ -160,11 +160,19 @@ const newId = (kind: "row" | "entity" | "source" | "item" | "partition") => {
 /** Sends `params` through the pipeline as `actor`; the error, if refused. */
 async function send(
   params: unknown,
-  o: { actor?: string; task?: string | null; window?: number; keyWindow?: number } = {},
+  o: {
+    actor?: string;
+    task?: string | null;
+    window?: number;
+    keyWindow?: number;
+    /** The context's `reads_unrecorded` (the web viewer's session): no read of its own counts. */
+    unrecorded?: true;
+  } = {},
 ) {
   try {
     return await s.store.write((tx) =>
       writeInTx(tx, {
+        ...(o.unrecorded === true ? { readsUnrecorded: true as const } : {}),
         actor: (o.actor ?? USER) as never,
         task: o.task ?? null,
         now: now(),
@@ -355,6 +363,32 @@ describe("a write reaching an open item", () => {
       expect((await ofType(w2.seq, "item.superseded")).map((e) => e.blocks)).toEqual([
         { target: { item, reason: "overwritten", by_event: base?.seq, writer_had_read: true } },
       ]);
+    },
+    T,
+  );
+
+  it(
+    "a writer whose reads are not recorded (the web viewer's session) had read nothing: refreshed and open, though its own receipt gave it whole and it read the item",
+    async () => {
+      const { b, c, row, item } = await disputed();
+      // The same principal's read of the current version, as the user session on the command line
+      // would leave it.
+      readBufferOf(s.store).record({
+        read: `rd_${"7".repeat(16)}` as never,
+        actor: USER as never,
+        task: null,
+        at: now() as never,
+        pos: 1 as never,
+        operation: "pending",
+        rows: [],
+        coarse: [],
+        lastRead: [{ kind: "item", target: item, op: c.seq, restoreCount: 0 }],
+      });
+      const w = await update(row, { b: "12" }, verAt(b), { unrecorded: true });
+      const [refreshed] = await ofType(w.seq, "item.refreshed");
+      expect(refreshed?.blocks["target"]).toMatchObject({ item, writer_had_read: false });
+      expect(await ofType(w.seq, "item.superseded")).toEqual([]);
+      expect((await itemRow(item))?.state).toBe("open");
     },
     T,
   );
@@ -2988,6 +3022,112 @@ describe("a revert proposal awaiting confirmation: what it shows is what confirm
       return { refused: x.code, ...(x.detail ?? {}) };
     }
   };
+  /**
+   * pi_A, a revert proposal (b2 over [11-01, 11-20) awaiting: it takes away b1's change points), and
+   * pi_B, a conflict over [11-06, 11-08) (a stale write of b3 meeting b1), on one entity:
+   * confirming pi_A writes over pi_B's target. USER read pi_B's details.
+   */
+  const piApiB = async () => {
+    const a = await put({
+      intent: "insert",
+      valid_from: "2026-11-01",
+      valid_to: "2026-11-20",
+      set: { b: "b0" },
+    });
+    const e = a.ops[0]?.target.entity as string;
+    const b1 = await put({
+      entity: e,
+      intent: "update",
+      ver: verAt(a),
+      valid_from: "2026-11-05",
+      valid_to: "2026-11-10",
+      set: { b: "b1" },
+    });
+    const stale = await put(
+      {
+        entity: e,
+        intent: "update",
+        ver: verAt(a),
+        valid_from: "2026-11-06",
+        valid_to: "2026-11-08",
+        set: { b: "b3" },
+      },
+      FOURTH,
+    );
+    const piB = stale.pending?.[0]?.id as string;
+    expect(stale.pending?.[0]?.type).toBe("conflict");
+    const p = await put(
+      {
+        entity: e,
+        intent: "update",
+        ver: verAt(b1),
+        valid_from: "2026-11-01",
+        valid_to: "2026-11-20",
+        set: { b: "b2" },
+      },
+      FOURTH,
+    );
+    const piA = p.pending?.find((x) => x.type === "awaiting_confirmation")?.id as string;
+    expect(piA).toMatch(/^pi_/);
+    // USER (the user session on the command line) reads pi_B's details: its read recorded.
+    await pending$(s.store, ctxOf(USER), { id: piB });
+    const shown = (await pending$(s.store, ctxOf(THIRD), { id: piA })) as unknown as Detail;
+    return { piA, piB, itemVer: shown.item_ver };
+  };
+  /** Confirms pi_A as USER; the operation number of the confirmation. */
+  const confirmAs = async (piA: string, itemVer: string, unrecorded: boolean) => {
+    await s.store.write((tx) =>
+      resolveInTx(tx, {
+        actor: USER as never,
+        task: null,
+        now: now(),
+        windows: { requestKey: 600_000, idempotencyKey: 86_400_000 },
+        visibility: { kind: "all" },
+        params: { id: piA, decision: "confirm", item_ver: itemVer },
+        newId,
+        reads: readBufferOf(s.store),
+        ...(unrecorded ? { readsUnrecorded: true as const } : {}),
+      }),
+    );
+    const r = await s.store.read((tx) =>
+      tx.query<{ op: unknown }>("SELECT max(op) AS op FROM log_events"),
+    );
+    return { seq: Number(r.rows[0]?.op) };
+  };
+
+  it(
+    "pi_A confirmed by a resolver whose reads are not recorded (the web viewer's session) meets pi_B: pi_B refreshed and open, though the same principal read it",
+    async () => {
+      const { piA, piB, itemVer } = await piApiB();
+      const r = await confirmAs(piA, itemVer, true);
+      const refreshed = (await ofType(r.seq, "item.refreshed")).map(
+        (e) => e.blocks["target"] as { item: string; writer_had_read: boolean },
+      );
+      expect(refreshed.filter((x) => x.item === piB)).toEqual([
+        expect.objectContaining({ item: piB, writer_had_read: false }),
+      ]);
+      expect(await ofType(r.seq, "item.superseded")).toEqual([]);
+      expect((await detail(piB)).status).toBe("open");
+    },
+    T,
+  );
+
+  it(
+    "the same confirmed by the user session, which read pi_B: pi_B superseded (overwritten, writer_had_read)",
+    async () => {
+      const { piA, piB, itemVer } = await piApiB();
+      const r = await confirmAs(piA, itemVer, false);
+      const superseded = (await ofType(r.seq, "item.superseded")).map(
+        (e) => e.blocks["target"] as { item: string; reason: string; writer_had_read: boolean },
+      );
+      expect(superseded).toEqual([
+        expect.objectContaining({ item: piB, reason: "overwritten", writer_had_read: true }),
+      ]);
+      expect((await detail(piB)).status).toBe("superseded");
+    },
+    T,
+  );
+
   /** The parts of `*` (or a field) the confirmation's write gave, as intervals. */
   const written = (r: Record<string, unknown>, field = "*") =>
     (

@@ -435,7 +435,7 @@ async function readResolution(
  */
 export async function boundItemVer(
   tx: ReadTx,
-  input: Pick<WriteInput, "actor" | "reads">,
+  input: Pick<WriteInput, "actor" | "reads" | "readsUnrecorded">,
   item: ItemRow,
   given: { op: OpNumber; restoreCount: number } | undefined,
   task: string | null,
@@ -445,6 +445,9 @@ export async function boundItemVer(
   const current = { op: item.versionOp, restoreCount: restore };
   const warnings: ResolveWarning[] = [];
   let seen = given;
+  // A caller whose reads are not recorded falls back on nothing (WriteInput `readsUnrecorded`).
+  if (seen === undefined && input.readsUnrecorded === true)
+    throw readFirst({ reason: "no_read" }, { target: "item", ref: item.id }, task, "item_ver");
   if (seen === undefined) {
     const read = await lastRead(tx, input.reads, { actor, task, kind: "item", target: item.id });
     const own = await itemVerFromOwn(tx, item.id, actor, task);
@@ -1109,6 +1112,45 @@ async function takesOthers(
   o: { decision: string; existence: boolean; caller: string; op: OpNumber },
 ): Promise<boolean> {
   return [...(await writersRemoved(tx, before, after, o))].some((w) => w !== o.caller);
+}
+
+/**
+ * Whether the item `id`'s resolution, answered again to a request for `decision` (its request key
+ * or explicit idempotency key hit, or the same decision on a resolved item, a repeat), may have been
+ * a decision of its `user_session_only` when it was taken. The log does not record which decisions
+ * were reserved then; so, conservatively: the item is resolved with `decision`, by a user principal
+ * (a connection is never given one), and the slot's policy reserves decisions of that kind (now,
+ * or for an awaiting item, ever). For a caller that takes none of them (the web viewer's session,
+ * ../ops/resolve.ts `usersOnlyRefused`): refused, never replayed to it, though its own retry of a
+ * decision it could take in such a slot is refused too. Read only.
+ */
+export async function resolvedMayBeUsersOnly(
+  tx: ReadTx,
+  id: string,
+  decision: string,
+): Promise<boolean> {
+  const item = await itemRow(tx, id);
+  if (item === undefined || item.state !== "resolved") return false;
+  const done = await itemEvent(tx, id, "item.resolved");
+  if (done === undefined || (done.target as { decision?: unknown }).decision !== decision)
+    return false;
+  if (isId("connection", done.actor)) return false;
+  const slot = (await readSlots(tx)).find((x) => x.slot === item.slot);
+  if (slot === undefined) return false;
+  switch (item.type) {
+    case "schema_change":
+      return decision === "confirm" && slot.schemaConfirmsByUser === true;
+    case "awaiting_confirmation":
+      return (
+        decision === "confirm" && (slot.confirmsOthers || (await everConfirmsOthers(tx, slot.slot)))
+      );
+    case "conflict":
+      return (decision === "take_candidate" || decision === "take_previous") && slot.confirmsOthers;
+    case "flagged":
+      return decision === "revoke" && slot.confirmsOthers;
+    default:
+      return false;
+  }
 }
 
 /** The decisions on an open item reserved for a user session, and those `caller` may not take. */

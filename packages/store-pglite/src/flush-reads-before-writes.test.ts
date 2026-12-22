@@ -718,7 +718,7 @@ describe("the read buffer at its bound", () => {
         const before = await recorded();
         const reads = await copies(READ_BUFFER_MAX + 5);
         // No flush between them but the one the bound asks for.
-        for (const e of reads) await keepRead(s.store, e);
+        for (const e of reads) await keepRead(s.store, ctx(), e);
         expect(readBufferOf(s.store).size).toBe(5);
         expect(await recorded()).toBe(before + READ_BUFFER_MAX);
         await flushReads(
@@ -744,7 +744,7 @@ describe("the read buffer at its bound", () => {
         const buffer = readBufferOf(s.store);
         for (const e of reads.slice(0, READ_BUFFER_MAX - 1)) buffer.record(e);
         writes.mockClear();
-        await Promise.all(reads.slice(READ_BUFFER_MAX - 1).map((e) => keepRead(s.store, e)));
+        await Promise.all(reads.slice(READ_BUFFER_MAX - 1).map((e) => keepRead(s.store, ctx(), e)));
         expect(writes).toHaveBeenCalledTimes(1);
         expect(buffer.size).toBe(0);
         expect(await recorded()).toBe(before + READ_BUFFER_MAX + 2);

@@ -355,7 +355,7 @@ async function queryDerivedOverLinked(
     (r) => r.rows.length,
     fit,
   );
-  await keepRead(store, entry);
+  await keepRead(store, ctx, entry);
   // One fetch a call: no later page (04-contract «Reading linked tables»).
   const { next_position: _, ...whole } = result as QueryReadResult & { next_position?: string };
   return whole as QueryReadResult;
@@ -445,7 +445,7 @@ export async function query(
         (r) => r.rows.length,
         fit,
       );
-      await keepRead(store, entry);
+      await keepRead(store, ctx, entry);
       return result;
     } catch (e) {
       // A row the provider gave that does not fit the compiled types: the provider's defect.
@@ -491,7 +491,7 @@ export async function query(
     (r) => r.rows.length,
     fit,
   );
-  await keepRead(store, entry);
+  await keepRead(store, ctx, entry);
   return result;
 }
 
@@ -515,6 +515,7 @@ export async function history(
         params: p,
         read: newReadId(),
         reads,
+        ...(ctx.reads_unrecorded === true ? { readsUnrecorded: true as const } : {}),
       }),
     (r) =>
       "entries" in r
@@ -524,7 +525,7 @@ export async function history(
           : length((r as { rows?: unknown }).rows),
     fit,
   );
-  await keepRead(store, entry);
+  await keepRead(store, ctx, entry);
   return result;
 }
 
@@ -613,7 +614,7 @@ export async function catalog(
         : undefined,
     fit,
   );
-  await keepRead(store, entry);
+  await keepRead(store, ctx, entry);
   return result.level === "table" ? withLinkedFacts(store, ctx, result, opts) : result;
 }
 
@@ -734,7 +735,7 @@ export async function sources(
     (r) => (r.mode === "get" ? undefined : r.sources.length),
     fit,
   );
-  await keepRead(store, entry);
+  await keepRead(store, ctx, entry);
   return result;
 }
 
@@ -799,7 +800,7 @@ export async function pending(
     (r) => ("items" in r ? length(r["items"]) : undefined),
     fit,
   );
-  await keepRead(store, entry);
+  await keepRead(store, ctx, entry);
   return result;
 }
 
@@ -870,7 +871,7 @@ export async function sql(
   );
   const { entry, tables } = kept;
   if (options.deferKeep !== undefined) options.deferKeep(entry);
-  else await keepRead(store, entry);
+  else await keepRead(store, ctx, entry);
   options.onTables?.(tables);
   return result;
 }
@@ -1061,7 +1062,7 @@ export async function lookup(
     options.fit,
     "rows",
   );
-  await keepReads(store, entry);
+  await keepReads(store, ctx, entry);
   return result;
 }
 
