@@ -49,12 +49,16 @@ const WRITES: readonly [string, RegExp][] = [
  * definitions (`flushBuffer` calls `writeReads`). ops/flush-reads.ts: `keepReads` (the buffer or
  * `recordReads`) and `flushReads` (the buffer written out). audit/activity-seen.ts: its
  * `recordReads` writes `activity_last_seen` only, the moment a principal last called `activity`,
- * which is not a read record (K10).
+ * which is not a read record (K10). ops/flush-reads.ts's second `flushBuffer`: the flush at the
+ * buffer's bound (`flushAtBound`), the same flush. apply/apply.ts: a whole slot's deletion carried
+ * out rewrites the shape of the reads it keeps (`purgeReads`), records that exist already, of every
+ * caller; no read is recorded there, so the web session's flag has no part in it.
  */
 const ALLOWED: Record<string, Record<string, number>> = {
   "audit/reads.ts": { "INSERT read record": 3, writeReads: 2, flushBuffer: 1 },
-  "ops/flush-reads.ts": { writeReads: 1, flushBuffer: 1, "buffer.record": 1, recordReads: 1 },
+  "ops/flush-reads.ts": { writeReads: 1, flushBuffer: 2, "buffer.record": 1, recordReads: 1 },
   "audit/activity-seen.ts": { recordReads: 1 },
+  "apply/apply.ts": { "UPDATE read record": 1 },
 };
 
 describe("K10: the read record is written through keepRead and the flush alone", () => {
