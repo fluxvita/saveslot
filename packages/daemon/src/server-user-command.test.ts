@@ -393,6 +393,10 @@ describe("saveslot server tenant delete: preview, start, status and withdrawal",
         const preview = await d.run(["tenant", "delete", "--user", "blair", "--preview"]);
         expect(preview.code).toBe(0);
         expect(preview.out).toContain("tn_");
+        // The two kinds of deletion that fall due in the grace period, each counted apart.
+        expect(preview.out).toContain(
+          "Privacy deletions falling due in the grace period (carried out at once after a withdrawal): 0\nWhole-slot deletions falling due in the grace period (carried out at once after a withdrawal): 0\n",
+        );
         expect((await login(s, "blair", FIRST)).cookie).toBeDefined();
 
         // No terminal and no --yes: nothing started.
