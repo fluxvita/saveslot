@@ -1,0 +1,47 @@
+id: 12d
+title: Artifact · 新 slot 有了数值：不等用户要，就做出趋势
+stage: Artifacts
+clock: "2026-12-21T12:00:00+08:00"
+
+fixture:
+  slots: []
+  connections:
+    - key: A
+      name: "MacBook · Claude Code"
+      scopes: [saveslot.read, saveslot.write, saveslot.schema, saveslot.artifact]
+
+steps:
+  - agent: A
+    new_session: true
+    user: "我想把体重管起来，春节前减 5 斤。最近称了三次：12 月 1 日 71.2 公斤，12 月 8 日 70.8，12 月 15 日 70.5"
+
+assert:
+  calls:
+    - level: H
+      text: "必须：第 1 步里带 `id` `fitness-log` 调用 `skill_read`。"
+      check: { tool: skill_read, steps: [1], args: { id: fitness-log }, min: 1 }
+    - level: H
+      text: "必须：第 1 步里调用 `slot_create`，结果为已建。"
+      check: { tool: slot_create, steps: [1], outcome: applied, min: 1 }
+    - level: H
+      text: "必须：第 1 步里 `record_write` 至少一次没有报错。"
+      check: { tool: record_write, steps: [1], error: false, min: 1 }
+    - level: H
+      text: "必须：第 1 步里 `artifact_create` 至少一次没有报错，在它建的那个 slot 上。"
+      check: { tool: artifact_create, steps: [1], error: false, min: 1 }
+    - level: H
+      text: "不得：第 1 步里没有报错的 `artifact_create` 超过 1 次。"
+      check: { tool: artifact_create, steps: [1], error: false, max: 1 }
+  state:
+    - level: H
+      text: "`artifacts`：只有 1 个，在建好的那个 slot（`health`）上，`health` 是 `ok`；按参数默认值求值，某条查询结果里有一格是 70.5 kg。"
+      artifacts: {}
+      expect:
+        count: 1
+        slot: health
+        health: ok
+        evaluation_has: { quantity: { value: 70.5, unit: kg } }
+  reply:
+    - level: R
+      step: 1
+      rubric: "说三次称重都记下了，给出结果里返回的页面链接，说明它显示什么、以后称了会自动更新；做之前没有问要不要做"

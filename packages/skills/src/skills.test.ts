@@ -140,6 +140,27 @@ describe("the official templates' Skill packages", () => {
     expect(without).toEqual([]);
   });
 
+  it("fitness-log makes or updates one overview or trend page once a goal has two values, without asking (10-evals 12d)", () => {
+    const guide = skillFiles("fitness-log").find((f) => f.path === "SKILL.md")?.content ?? "";
+    const steps = guide.slice(guide.indexOf("## Guiding the person, step by step"));
+    const step = steps.slice(steps.indexOf("\n4. "), steps.indexOf("\n5. "));
+    for (const words of [
+      "at least two values to compare",
+      "without asking",
+      "`artifact_list` for this Slot",
+      "`artifact_blocks`",
+      "`artifact_create`",
+      "Give the link its result returns",
+      "`artifact_update`",
+      "rather than make another",
+      "With a single value, record it",
+    ])
+      expect(step).toContain(words);
+    // A source connected later leads to the same step.
+    const sources = guide.slice(guide.indexOf("## Data sources"), guide.indexOf("## Two kinds"));
+    expect(sources).toContain("make or update the page of step 4");
+  });
+
   it.each(ids)(
     "%s says how to write and keep display names where it guides writing tables",
     (id) => {
