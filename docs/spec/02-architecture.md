@@ -1044,7 +1044,7 @@ An action on the deployer's side, not an operation of the contract: neither a co
 
 | Step | What is done |
 |---|---|
-| Preview | Changes nothing. Gives: how many slots the tenant has, how large its storage is, how many connections it has; when the grace period ends; a reminder to export first (exporting is a user session's operation, which the preview does not do for it); how many item-by-item privacy deletions fall due in the grace period and will be executed right after a withdrawal; that copies outside saveslot are not deleted; that copies in backups go when the backups' retention period ends |
+| Preview | Changes nothing. Gives: how many slots the tenant has, how large its storage is, how many connections it has; when the grace period ends; a reminder to export first (exporting is a user session's operation, which the preview does not do for it); how many item-by-item privacy deletions, and apart from them how many whole-slot deletions, fall due in the grace period and will be executed right after a withdrawal; that copies outside saveslot are not deleted; that copies in backups go when the backups' retention period ends |
 | Start | Records the instants it was started and falls due, and returns a deletion number; from this moment the tenant is **frozen**. The freeze is recorded in two places: the directory row and the tenant database's `meta` ("Two records of the freeze" below) |
 | Grace period | Frozen; it can be withdrawn, and after a withdrawal everything is as before the start |
 | Execution | Done by the server itself once due ("Execution: steps that can be re-entered" below); with a grace period of 0, done right after the start |

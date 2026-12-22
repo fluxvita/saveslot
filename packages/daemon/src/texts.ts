@@ -566,6 +566,7 @@ export const TEXTS = {
             ? "Its database is not there: the slots and the storage cannot be given."
             : "Its database cannot be reached now: the slots and the storage cannot be given.",
         `Privacy deletions falling due in the grace period (carried out at once after a withdrawal): ${p.privacyDeletions}`,
+        `Whole-slot deletions falling due in the grace period (carried out at once after a withdrawal): ${p.slotDeletions}`,
         "Export first if the data is wanted: it cannot be exported in the grace period.",
         "Not deleted: copies outside saveslot (files the user exported, connectors and other systems, the account system's own records, your backups). Copies in backups go when the backups' retention period ends.",
       ].join("\n"),

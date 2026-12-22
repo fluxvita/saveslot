@@ -210,8 +210,12 @@ export type DeletionPreview =
       readonly bytes?: number;
       readonly connections?: number;
       readonly database: "present" | "missing" | "unreachable";
-      /** Privacy deletions falling due in the grace period: carried out at once after a withdrawal. */
+      /**
+       * Deletions falling due in the grace period, carried out at once after a withdrawal: the
+       * privacy deletions, and apart from them the whole slots' (a register entry of kind `slot`).
+       */
       readonly privacyDeletions: number;
+      readonly slotDeletions: number;
     };
 
 /** The step of a deletion's carrying out (or of a withdrawal's finishing) an error stopped. */
@@ -460,19 +464,25 @@ export class TenantDeletions {
         entry.id,
       ]),
     );
-    const privacyDeletions = anchors.rows.filter((a) => {
+    let privacyDeletions = 0;
+    let slotDeletions = 0;
+    for (const a of anchors.rows) {
+      let e: { kind?: unknown; state?: unknown; dueAt?: unknown };
       try {
-        const e = JSON.parse(a.entry) as { state?: unknown; dueAt?: unknown };
-        return e.state === "pending" && typeof e.dueAt === "string" && e.dueAt <= dueAt;
+        e = JSON.parse(a.entry) as typeof e;
       } catch {
-        return false;
+        continue;
       }
-    }).length;
+      if (e.state !== "pending" || typeof e.dueAt !== "string" || e.dueAt > dueAt) continue;
+      if (e.kind === "slot") slotDeletions++;
+      else privacyDeletions++;
+    }
     const base = {
       kind: "tenant" as const,
       tenant: entry.id,
       dueAt,
       privacyDeletions,
+      slotDeletions,
       ...(inProgress === undefined ? {} : { inProgress }),
     };
     return this.#withProbe(entry, async (p) => {

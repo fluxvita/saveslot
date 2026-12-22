@@ -14,6 +14,7 @@ import {
   type TenantRef,
   type TenantStore,
 } from "@fluxvita/saveslot-kernel";
+import { slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import { isFrozen, type TenantEntry, type TenantId } from "./control-plane.ts";
@@ -218,6 +219,52 @@ describe("starting and withdrawing", () => {
         dueAt: s.dueAt,
       });
       expect(await d.status(s.deletion)).toMatchObject({ state: "deleting", overdue: false });
+    },
+    T,
+  );
+
+  it(
+    "previews the deletions falling due in the grace period, the whole slots' apart from the privacy deletions",
+    async () => {
+      const a = await account();
+      const d = deletions();
+      const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+      const entry = (n: number, dueAt: string) => ({
+        deletion: `pi_${String(n).padStart(16, "0")}`,
+        kind: "privacy" as const,
+        state: "pending" as const,
+        dueAt,
+        confirmedSeq: n,
+        sources: [],
+        positions: [],
+      });
+      const slotEntry = (n: number, dueAt: string) => ({
+        ...entry(n, dueAt),
+        kind: "slot" as const,
+        slotId: `sl_${String(n).padStart(16, "0")}`,
+        deletions: [],
+      });
+      const accepting = slotDeletionEntriesForTests(true);
+      try {
+        // Within the hour's grace: two privacy deletions and one whole slot's; past it, one of
+        // each, not counted; carried out already, not counted.
+        for (const e of [
+          entry(1, at(60_000)),
+          entry(2, at(120_000)),
+          slotEntry(3, at(60_000)),
+          entry(4, at(2 * 3_600_000)),
+          slotEntry(5, at(2 * 3_600_000)),
+          { ...slotEntry(6, at(60_000)), state: "executed" as const },
+        ])
+          await cp.anchors.putDeletion(a.tenant, e as never);
+        expect(await d.preview({ user: a.name }, { graceS: 3600 })).toMatchObject({
+          kind: "tenant",
+          privacyDeletions: 2,
+          slotDeletions: 1,
+        });
+      } finally {
+        slotDeletionEntriesForTests(accepting);
+      }
     },
     T,
   );
