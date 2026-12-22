@@ -51,12 +51,11 @@ the table, nothing is copied, and nobody writes to them.
 
 - Use the available SaveSlot tools to list connected sources during setup and whenever the
   person says they connected one. For each suitable source, use its channel identifier to look up
-  the tables it provides. Get each table's link or target from that lookup.
+  the tables it provides. Get each table's link from that lookup.
 - Add all suitable tables as linked tables in one draft when creating or updating the Slot.
   Give each table a name, description and display name (`label`, below), and leave the fields
   and time settings to the source: a linked table's fields take no display name.
-  Use the link returned for the table when available. If the lookup returns only a target, copy
-  that target exactly and use `channels` as the provider.
+  Use the link returned for the table.
 - A linked table holds nothing of theirs and dropping it loses nothing, so, like making the Slot,
   it needs no go-ahead: add it. Then read each table you added before you tell the person what is
   in the Slot: say which sources you can read, and for any that gives no values, why (below).
