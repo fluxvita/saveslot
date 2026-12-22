@@ -276,15 +276,27 @@ class DataDirOpen extends Error {}
 
 /**
  * A tenant that does not open for its deletion registry (`log_behind_deletion_registry`): each
- * deletion with the registry's state and the log's, as `pi_…:registry/log`, comma-separated. IDs
- * and states only.
+ * deletion with the registry's state and the log's and its kind, as `pi_…:registry/log:privacy`, or
+ * `pi_…:registry/log:slot:sl_…` for a whole slot's deletion, comma-separated. IDs, states and kinds
+ * only: no slot name.
  */
-function mismatchesOf(r: {
-  readonly mismatches?: readonly { deletion: string; registry: string; log: string }[];
+export function mismatchesOf(r: {
+  readonly mismatches?: readonly {
+    deletion: string;
+    registry: string;
+    log: string;
+    kind: string;
+    slotId?: string;
+  }[];
 }): Record<string, string> {
   if (r.mismatches === undefined || r.mismatches.length === 0) return {};
   return {
-    deletions: r.mismatches.map((m) => `${m.deletion}:${m.registry}/${m.log}`).join(","),
+    deletions: r.mismatches
+      .map(
+        (m) =>
+          `${m.deletion}:${m.registry}/${m.log}:${m.kind}${m.slotId !== undefined ? `:${m.slotId}` : ""}`,
+      )
+      .join(","),
   };
 }
 

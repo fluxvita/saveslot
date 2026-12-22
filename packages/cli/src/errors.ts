@@ -363,6 +363,20 @@ export function describeError(
  * and something not found by its reason.
  */
 function nextStepOf(e: ContractCallError, reason: unknown) {
+  // An import refused for a deletion's placeholders, or for a whole slot's deletion (03-deletion
+  // «Import into an empty tenant»): what to do, with the confirmation's `seq` the refusal carries.
+  const seq =
+    typeof e.body["seq"] === "number" && Number.isSafeInteger(e.body["seq"]) && e.body["seq"] > 0
+      ? (e.body["seq"] as number)
+      : undefined;
+  if (
+    e.code === "import_rejected" &&
+    reason === "replay_failed" &&
+    e.body["kind"] === "pending_deletion_placeholder"
+  )
+    return TEXTS.importPlaceholders(seq);
+  if (e.code === "not_in_this_version" && reason === "not_implemented" && seq !== undefined)
+    return TEXTS.importSlotNotYet(seq);
   if (e.code === "not_found") {
     if (reason === SLOT) return TEXTS.notFoundSlot;
     if (reason === SKILL) return TEXTS.notFoundSkill;

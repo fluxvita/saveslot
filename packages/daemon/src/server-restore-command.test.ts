@@ -338,6 +338,83 @@ describe("saveslot server restore", () => {
     expect(told([])).not.toContain("carried out again");
   });
 
+  it("a whole slot's deletion made up: its slot, when due again and how to cancel, a backup older than the slot, the privacy deletions carried out with it", () => {
+    const tenant = "tn_00000000000000000000000001";
+    const W1 = "pi_0000000000000011";
+    const W2 = "pi_0000000000000012";
+    const W3 = "pi_0000000000000013";
+    const W4 = "pi_0000000000000014";
+    const W5 = "pi_0000000000000015";
+    const W6 = "pi_0000000000000016";
+    const P = "pi_0000000000000001";
+    const lines = TEXTS.server
+      .restored(tenant, {
+        restoreCount: 1,
+        logEnd: 12,
+        resumed: false,
+        reapplied: { revoked: [], ranges: [] },
+        deletions: {
+          confirmed: [W1, W4],
+          executed: [P, W2, W3],
+          cancelled: [W5],
+          marked: [W6],
+          corrected: [],
+          slots: [
+            {
+              deletion: W1,
+              slotId: "sl_AAAAAAAAAAAAAAAA",
+              did: "confirmed",
+              slotInLog: true,
+              dueAt: "2026-12-29T09:00:00.000Z",
+            },
+            {
+              deletion: W2,
+              slotId: "sl_BBBBBBBBBBBBBBBB",
+              did: "executed",
+              slotInLog: true,
+              alsoExecuted: [P],
+            },
+            { deletion: W3, slotId: "sl_CCCCCCCCCCCCCCCC", did: "executed", slotInLog: false },
+            {
+              deletion: W4,
+              slotId: "sl_DDDDDDDDDDDDDDDD",
+              did: "confirmed",
+              slotInLog: false,
+              dueAt: "2026-12-29T09:00:00.000Z",
+            },
+            { deletion: W5, slotId: "sl_EEEEEEEEEEEEEEEE", did: "cancelled", slotInLog: true },
+            { deletion: W6, slotId: "sl_FFFFFFFFFFFFFFFF", did: "marked", slotInLog: false },
+          ],
+        },
+      })
+      .split("\n");
+    const under = (heading: string, n: number) => {
+      const at = lines.indexOf(heading);
+      expect(at).toBeGreaterThan(-1);
+      return lines.slice(at + 1, at + 1 + n);
+    };
+    expect(under("Deletions confirmed again (confirmed after the backup was taken):", 2)).toEqual([
+      `  ${W1} (whole slot sl_AAAAAAAAAAAAAAAA): due 2026-12-29T09:00:00.000Z; cancel with saveslot deletion cancel ${W1}`,
+      `  ${W4} (whole slot sl_DDDDDDDDDDDDDDDD): due 2026-12-29T09:00:00.000Z; cancel with saveslot deletion cancel ${W4}; the backup is older than the slot`,
+    ]);
+    expect(under("Deletions withdrawn again (withdrawn after the backup was taken):", 1)).toEqual([
+      `  ${W5} (whole slot sl_EEEEEEEEEEEEEEEE)`,
+    ]);
+    expect(
+      under(
+        "Deletions with nothing of theirs in the restored database (recorded as absent at this restore):",
+        1,
+      ),
+    ).toEqual([`  ${W6} (whole slot sl_FFFFFFFFFFFFFFFF): the backup is older than the slot`]);
+    expect(
+      under("Deletions carried out again (carried out after the backup was taken):", 3),
+    ).toEqual([
+      `  ${P}`,
+      `  ${W2} (whole slot sl_BBBBBBBBBBBBBBBB): carried out with it: ${P}`,
+      `  ${W3} (whole slot sl_CCCCCCCCCCCCCCCC): the backup is older than the slot`,
+    ]);
+  });
+
   it(
     "a tenant the directory does not have: 4",
     async () => {

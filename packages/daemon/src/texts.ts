@@ -110,6 +110,39 @@ export function residueLine(r: NonNullable<HealthBody["residue"]>): string {
     .join("; ");
 }
 
+/**
+ * A deletion the restore made up, as `server restore` lists it (06-cli `saveslot server restore`):
+ * its ID, and for a whole slot's deletion its slot, with, as they apply, when it is due again and how
+ * it is cancelled, that the backup is older than the slot, and the privacy deletions carried out
+ * with it. IDs, times and the command only: no slot name.
+ */
+export function madeUp(
+  id: string,
+  slots:
+    | readonly {
+        readonly deletion: string;
+        readonly slotId: string;
+        readonly did: string;
+        readonly slotInLog: boolean;
+        readonly dueAt?: string;
+        readonly alsoExecuted?: readonly string[];
+      }[]
+    | undefined,
+): string {
+  const w = slots?.find((x) => x.deletion === id);
+  if (w === undefined) return id;
+  const more = [
+    ...(w.did === "confirmed" && w.dueAt !== undefined
+      ? [`due ${w.dueAt}; cancel with saveslot deletion cancel ${id}`]
+      : []),
+    ...(w.slotInLog ? [] : ["the backup is older than the slot"]),
+    ...(w.did === "executed" && w.alsoExecuted !== undefined && w.alsoExecuted.length > 0
+      ? [`carried out with it: ${w.alsoExecuted.join(", ")}`]
+      : []),
+  ];
+  return `${id} (whole slot ${w.slotId})${more.length > 0 ? `: ${more.join("; ")}` : ""}`;
+}
+
 export const TEXTS = {
   initDone: (home: string) =>
     [
@@ -630,6 +663,15 @@ export const TEXTS = {
           readonly cancelled: readonly string[];
           readonly marked: readonly string[];
           readonly corrected: readonly string[];
+          /** The whole slots' deletions among them, with what was made up of each (kernel's `SlotReapplied`). */
+          readonly slots?: readonly {
+            readonly deletion: string;
+            readonly slotId: string;
+            readonly did: string;
+            readonly slotInLog: boolean;
+            readonly dueAt?: string;
+            readonly alsoExecuted?: readonly string[];
+          }[];
         };
         /** The Artifacts that came back, by ID and revision; absent before the restore knew any. */
         readonly artifacts?: {
@@ -659,25 +701,25 @@ export const TEXTS = {
           ? []
           : [
               "Deletions confirmed again (confirmed after the backup was taken):",
-              ...r.deletions.confirmed.map((d) => `  ${d}`),
+              ...r.deletions.confirmed.map((d) => `  ${madeUp(d, r.deletions.slots)}`),
             ]),
         ...(r.deletions.executed.length === 0
           ? []
           : [
               "Deletions carried out again (carried out after the backup was taken):",
-              ...r.deletions.executed.map((d) => `  ${d}`),
+              ...r.deletions.executed.map((d) => `  ${madeUp(d, r.deletions.slots)}`),
             ]),
         ...(r.deletions.cancelled.length === 0
           ? []
           : [
               "Deletions withdrawn again (withdrawn after the backup was taken):",
-              ...r.deletions.cancelled.map((d) => `  ${d}`),
+              ...r.deletions.cancelled.map((d) => `  ${madeUp(d, r.deletions.slots)}`),
             ]),
         ...(r.deletions.marked.length === 0
           ? []
           : [
               "Deletions with nothing of theirs in the restored database (recorded as absent at this restore):",
-              ...r.deletions.marked.map((d) => `  ${d}`),
+              ...r.deletions.marked.map((d) => `  ${madeUp(d, r.deletions.slots)}`),
             ]),
         ...(r.deletions.corrected.length === 0
           ? []
