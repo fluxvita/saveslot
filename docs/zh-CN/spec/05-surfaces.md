@@ -831,7 +831,7 @@ Returns: <要点>
 
 **两道闸要保持比别的句子重**：新建 slot、自动生效的改动与删除，生效之后没有确认这一步，或撤不回。`instructions` 的 R3 是收到 `instructions` 的宿主上的闸；这三个工具描述里的 `Precondition:` 是不交出 `instructions` 的宿主上的闸（对照配置下 5c、5e 把它换成只写事实时多数运行提前提交，保留行为要求时没有，10-evals 第 15.2 节）。改措辞时两处都不能删、不能弱化；`Precondition:` 不换成只陈述事实。对新建 slot 与改 slot，它们要求的是用户提出了要求（4.3「例外」）：用户意图明确要的直接做、事后告诉他，两处闸都不再另问；它们防的是因为顺口提到、提问或假设就动手（10-evals 5l、5m）与 Agent 自作主张的改动，并把删有记录的表留给用户同意（10-evals 5n）。只加外部只读表的草稿两处闸都不问就过，事后告诉用户（4.3「例外」，10-evals 5p）：它不存数据，删掉也不丢数据，没有用户的决定会被它拿走。
 
-**已知的限制**：每个租户至多 100 个 slot（open-questions「接口的数值与细则」）；一个被注入的默认连接可以不经确认把名额建满。空的 slot 用户可以移除（`saveslot slot remove`，契约 `slots.remove`，不进 MCP），腾出名额；连接建了 slot 又写进了记录的，`slot remove` 移除不了；用户用 `saveslot slot delete` 连同记录整个删除（宽限期默认 7 天，期间仍占名额），MCP 只有它的预览。连接建的 slot 在日志里有写入者，可以据此吊销那个连接。默认策略下，带 `saveslot.schema` 的连接改一个 slot 的说明也当场生效，而工具描述让 Agent 靠它决定写进哪个 slot；与表的说明性质相同，放在同一道不可信边界里，不进 `instructions`。
+**已知的限制**：每个租户至多 100 个 slot（open-questions「接口的数值与细则」）；一个被注入的默认连接可以不经确认把名额建满。空的 slot 用户可以移除（`saveslot slot remove`，契约 `slots.remove`，不进 MCP），腾出名额；连接建了 slot 又写进了记录的，`slot remove` 移除不了；用户用 `saveslot slot delete` 连同记录整个删除（宽限期 7 天，期间仍占名额），MCP 只有它的预览。连接建的 slot 在日志里有写入者，可以据此吊销那个连接。默认策略下，带 `saveslot.schema` 的连接改一个 slot 的说明也当场生效，而工具描述让 Agent 靠它决定写进哪个 slot；与表的说明性质相同，放在同一道不可信边界里，不进 `instructions`。
 
 **后续**：`extraction_claim` 领取一批抽取工作（schema 变更需要重新抽取时：每项是一行上的若干条原写入及其原文，按目标 schema 翻译成新字段的值），领取后用 `extraction_submit` 交回，租约 15 分钟；`extraction_submit` 交回抽取结果（每条写入给出全部新字段的值，没有就给 null，判断不了与原文没有内容各有一种跳过）。
 
