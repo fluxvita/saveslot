@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  type AnchorStore,
   confirmDeletion,
   createOpsContext,
   issueConnection,
@@ -35,7 +36,11 @@ import {
 } from "./app-storage.ts";
 import type { TenantId } from "./control-plane.ts";
 import { initControlPlane, type ServerControlPlane } from "./server-control-plane.ts";
-import { restoreTenantFromBackup, ServerRestoreError } from "./server-restore.ts";
+import {
+  clearingFreezeAtEnd,
+  restoreTenantFromBackup,
+  ServerRestoreError,
+} from "./server-restore.ts";
 import { createServerTenant } from "./server-tenant.ts";
 import { TenantPool } from "./tenant-pool.ts";
 
@@ -734,6 +739,74 @@ describe("the Artifact deletion register at a restore and at the next opening (1
       await cp.artifactRegister.put(id, { artifact: X, at: NOW, attempt: "a1", state: "deleted" });
       expect(await openedForServing(id)).toEqual([X]);
       expect(await artifactsIn(id)).toEqual([]);
+    },
+    T,
+  );
+});
+
+describe("the anchor store the restore flow is given", () => {
+  it(
+    "is the control plane's for every member of the port, a class instance's included; endRestore clears the freeze first",
+    async () => {
+      const calls: string[] = [];
+      // As the control plane's store is: a class, its methods on the prototype, a private field.
+      class Recording implements AnchorStore {
+        readonly #calls = calls;
+        async read(): ReturnType<AnchorStore["read"]> {
+          this.#calls.push("read");
+          return { deletions: [], principals: [], highWater: 0, restoreCount: 0 };
+        }
+        async putDeletion() {
+          this.#calls.push("putDeletion");
+        }
+        async putPrincipal() {
+          this.#calls.push("putPrincipal");
+        }
+        async removeDeletion() {
+          this.#calls.push("removeDeletion");
+        }
+        async advanceHighWater() {
+          this.#calls.push("advanceHighWater");
+        }
+        async beginRestore(): ReturnType<AnchorStore["beginRestore"]> {
+          this.#calls.push("beginRestore");
+          return { deletions: [], principals: [], highWater: 0, restoreCount: 1 };
+        }
+        async endRestore() {
+          this.#calls.push("endRestore");
+        }
+        async beginImport() {
+          this.#calls.push("beginImport");
+        }
+        async endImport() {
+          this.#calls.push("endImport");
+        }
+        async abortImport() {
+          this.#calls.push("abortImport");
+        }
+      }
+      const anchor = clearingFreezeAtEnd(new Recording(), async () => {
+        calls.push("clear");
+      });
+      // Every member of the port, by name: one the port gains fails the type check here (and in
+      // Recording) until it is named, and is then checked to reach the store as it is.
+      const members: Record<keyof AnchorStore, true> = {
+        read: true,
+        putDeletion: true,
+        putPrincipal: true,
+        removeDeletion: true,
+        advanceHighWater: true,
+        beginRestore: true,
+        endRestore: true,
+        beginImport: true,
+        endImport: true,
+        abortImport: true,
+      };
+      for (const m of Object.keys(members) as (keyof AnchorStore)[]) {
+        calls.length = 0;
+        await (anchor[m] as (...a: unknown[]) => Promise<unknown>)();
+        expect(calls).toEqual(m === "endRestore" ? ["clear", "endRestore"] : [m]);
+      }
     },
     T,
   );
