@@ -26,7 +26,7 @@
 //   the restored log has no such slot at all, its confirmation and tombstone at once.
 //
 // While the anchor stores refuse a whole slot's entries (../store/anchor-slot-entries.ts), a
-// whole slot's deletion only the restored log has is refused before the flow changes anything
+// whole slot's deletion in the restored log or in the register is refused before the flow changes anything
 // (`deletion_backfill_not_implemented`, `restoreRowsOf`). A `pending` deletion whose due time has
 // passed is left pending here, for the run of due deletions to carry out.
 //
@@ -782,7 +782,7 @@ export class RestoreDeletionsError extends Error {
       code === "registry_log_impossible"
         ? "the deletion registry and the restored log have a combination no timeline leaves"
         : code === "deletion_backfill_not_implemented"
-          ? "the restored log has deletions of a whole slot the deletion registry lacks, and this version's registry does not accept a whole slot's entry"
+          ? "a whole slot's deletion is in the restored log or in the deletion registry, and this version's registry does not take whole-slot entries"
           : "an executed deletion's content is still in the log after the restore",
     );
     this.code = code;

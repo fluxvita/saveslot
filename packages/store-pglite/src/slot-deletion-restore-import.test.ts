@@ -1239,6 +1239,26 @@ describe("the order search, left as it was (#1273)", () => {
 
 describe("while the anchor stores refuse a whole slot's entries", () => {
   it(
+    "an anchor holding a whole slot's entry (a newer release's, the version downgraded) is refused when read, before the restore changes anything",
+    async () => {
+      await note("diary.notes", "tea", "tea");
+      const b = await backup();
+      await whole("diary");
+      const store = await putBack(b);
+      const was = slotDeletionEntriesForTests(false);
+      try {
+        const e = await restore(store).catch((x: unknown) => x);
+        expect(e).toMatchObject({ code: "too_new" });
+      } finally {
+        slotDeletionEntriesForTests(was);
+      }
+      expect(await appended(store, b)).toEqual([]);
+      expect((await anchor.read(TENANT as never)).restoreInProgress).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
     "a whole slot's deletion only the restored log has is refused before anything changes, as before",
     async () => {
       await note("diary.notes", "tea", "tea");

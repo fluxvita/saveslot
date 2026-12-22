@@ -21,8 +21,9 @@
 //
 // A combination no timeline leaves is refused before anything is changed
 // (`registry_log_impossible`), never restored over: a restore that skipped it would let a deleted
-// thing come back. So is a whole slot's deletion only the restored log has while the anchor stores
-// refuse its entry (`deletion_backfill_not_implemented`): the register could not take it.
+// thing come back. So is a whole slot's deletion in the restored log or in the register while the
+// anchor stores refuse whole-slot entries (`deletion_backfill_not_implemented`): the register could
+// not take it.
 
 import type { Instant, NodeId, Seq, TenantId } from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf } from "../apply/index.ts";
@@ -51,8 +52,10 @@ import {
 
 export type RestoreErrorCode =
   /**
-   * The restored log has a whole slot's deletion the registry has no entry for, while the anchor
-   * stores refuse such an entry (../store/anchor-slot-entries.ts): its entry could not be added.
+   * A whole slot's deletion is in the restored log or in the registry (an entry the log has as a
+   * whole slot's), while the anchor stores refuse whole-slot entries
+   * (../store/anchor-slot-entries.ts; an anchor holding one is refused as a newer release's when
+   * read, `too_new`): the registry could not hold it.
    */
   | "deletion_backfill_not_implemented"
   /**
@@ -212,7 +215,7 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
         ? stop.kind === "block_past_upto"
           ? "a deletion to make up in the restored log would write a block of a slot past the upto of its whole-slot confirmation, which the restored log has"
           : "the deletion registry and the restored log have a combination no timeline leaves"
-        : "the restored log has deletions of a whole slot the deletion registry lacks, and this version's registry does not accept a whole slot's entry",
+        : "a whole slot's deletion is in the restored log or in the deletion registry, and this version's registry does not take whole-slot entries",
       stop.deletions,
       stop.kind,
     );
