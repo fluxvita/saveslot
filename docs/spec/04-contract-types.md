@@ -920,8 +920,8 @@ interface SourcesGetResult extends CommonResult {
   text?: UntrustedText;
   file?: { name: UntrustedText; mime: string; size: number; sha256: string; origin?: UntrustedText; excerpt?: UntrustedText };
   /** What data it produced. role: value means it is the value source of these items (when it is also the operation source or the interval source of the same item, only this one is listed); operation means it is the operation source of this operation; interval means it is the source of the interval parameters of these items (valid_sources of writes with an interval and of revokes on state tables), listed only when it serves only as an interval source. */
-  produced?: Array<{ target: TargetRef; seq: Seq; fields: FieldName[]; role: "value" | "operation" | "interval" }>;   // at most 50
-  produced_total?: number;            // how many entries produced has in all, given with produced
+  produced?: Array<{ target: TargetRef; seq: Seq; fields: FieldName[]; role: "value" | "operation" | "interval" }>;   // at most 50 entries (one entry is one merged group), the earliest 50 in this order: by operation number ascending; no paging
+  produced_total?: number;            // how many entries produced has in all, counting only the tables the caller can see; given whenever produced is given
   deletion?: SourceDeletion;          // when it is given, text / file / produced are not given
 }
 
@@ -972,7 +972,8 @@ type DeletionPreviewParams =
 interface DeletionPreviewResult extends CommonResult, PageResult {   // paging applies to rows[] only; total is the total number of rows
   confirm: DeleteConfirm;
   confirm_expires_at: Instant;
-  /** When the grace period would end if confirmed now (the confirmation instant plus the grace period), as for a whole slot's preview; at confirmation DeleteResult.deletion.expires_at gives the instant it ends. */
+  /** When the grace period would end if confirmed now (the confirmation instant plus the grace period), as for a whole slot's preview; at confirmation DeleteResult.deletion.expires_at gives the instant it ends.
+   *  Worked out at the moment the preview is produced, also when it is produced again by {confirm}; it is not part of the impact summary the dc_ is bound to. */
   grace_until: Instant;
   slot: SlotName;
   kind: "privacy" | "evidence" /* @later */;
@@ -1151,8 +1152,9 @@ interface PendingListResult extends CommonResult, PageResult {
     opened_at: Instant; opened_by: Actor;
     overdue?: true;              // deletion: past its expiry but not yet physically erased
     blocked?: true;              // the target is affected by a deletion that is still waiting to be executed, so the item cannot be handled now; the cause and the expiry time are in blocked in the details
-    /** Given only with summary: true. A one-line summary without field values: values are only in the details, and only reading the details counts as reading them (ItemBase.item_ver).
-     *  fields: the fields involved in awaiting_confirmation, flagged, conflict (an empty array when a whole row is revoked); changes: the number of changes of a schema_change;
+    /** Given only with summary: true, also for closed items. A one-line summary without field values: values are only in the details, and only reading the details counts as reading them (ItemBase.item_ver).
+     *  fields: by their names in the item's sv, in the order of the table's fields: of awaiting_confirmation, the fields of its proposal; of conflict, the fields of its conflict unit; of flagged, the fields of the duplicate_keys set that matched
+     *  (an empty array when a whole row is revoked); changes: the number of changes of a schema_change, all of them (a receipt's truncation does not change it);
      *  totals: the size of a deletion, as DeletionDetail.totals. */
     summary?: { fields?: FieldName[]; changes?: number; totals?: { sources: number; rows: number; derived: number } };
   }>;
@@ -1330,7 +1332,8 @@ interface DeletionDetail extends ItemBase {
   /** derived is the number of derived writes of the confirmation (one for each derived partition), as in the receipt of a resent confirmation; not the number of
    *  derived values changed that the first receipt gives, and the two are not directly comparable (the log does not record derived values before and after; data-model "Deletion · What the preview and the receipt must state", the totals). */
   totals: { sources: number; rows: number; derived: number };
-  /** What is deleted: the sources and the affected rows, at most 50 of each, the total in totals. Only IDs, without the deleted content. */
+  /** What is deleted: the sources and the affected rows, at most 50 of each, the total in totals. Only IDs, without the deleted content. Given in the details only, also once the deletion is executed or cancelled.
+   *  sources: in the order of the confirmation event's target; rows: in the order of results/<k> in the confirmation event, k ascending as a number, sources_changed rows included (the same rows as totals.rows). */
   sources: SourceId[];
   rows: TargetRef[];
   states: DeletionState[];
@@ -2087,7 +2090,8 @@ interface SchemaDraftResult extends CommonResult {
 interface SchemaChange {
   /** The name after the change: a renamed slot, table or field gives the new name (the name of rename_slot is the slot name after the change, the same convention as rename_table / rename_field). */
   target: { slot: true; name: SlotName } | { table: TableName; field?: FieldName; rule?: true };
-  /** rename_slot, rename_table, rename_field only: the name before the change. Filled by the service from the schema before the switch; not recorded in the event. */
+  /** rename_slot, rename_table, rename_field only: the name before the change (for a field, its name only). Filled by the service from the schema before the switch (the version the draft was written on); not recorded in the event.
+   *  Not given when that version does not have the name; never an ID. */
   from?: string;
   /** Which kind of change this is (see the table below). */
   change: SchemaChangeCode;
