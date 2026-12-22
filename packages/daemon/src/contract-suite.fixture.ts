@@ -940,10 +940,20 @@ export function contractSuite(
     const handle = preview["confirm"] as string;
     expect(handle).toMatch(/^dc_/);
     // Given again by the handle: the same preview, the same handle, whoever gives it (the handle
-    // binds no caller, 04-contract §15).
+    // binds no caller, 04-contract §15); only when the grace period would end is worked out anew,
+    // at that moment (04-contract-types `DeletionPreviewResult.grace_until`).
+    const graceless = (x: Record<string, unknown>) => {
+      const { grace_until, ...rest } = x;
+      expect(Date.parse(String(grace_until))).toBeGreaterThanOrEqual(
+        Date.parse(String(preview["grace_until"])),
+      );
+      return rest;
+    };
     const again = result(await driver(reads, "deletion_preview", { confirm: handle }));
-    expect(again).toEqual(preview);
-    expect(result(await driver(writer, "deletion_preview", { confirm: handle }))).toEqual(preview);
+    expect(graceless(again)).toEqual(graceless(preview));
+    expect(
+      graceless(result(await driver(writer, "deletion_preview", { confirm: handle }))),
+    ).toEqual(graceless(preview));
     // Confirming needs saveslot.delete.
     expect(await driver(reads, "delete", { confirm: handle })).toEqual({
       error: expect.objectContaining({ code: "insufficient_scope" }),

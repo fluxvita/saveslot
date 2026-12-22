@@ -473,6 +473,12 @@ const TAKEN: Record<string, Sample> = (() => {
     pick(reads, "query-notices"),
     pick(reads, "sources-list"),
     pick(reads, "sources-get"),
+    // More produced than the 50 listed: the rest counted, not listed (04-contract-types
+    // `SourcesGetResult.produced_total`).
+    ((): [string, Sample] => {
+      const [, s] = pick(reads, "sources-get");
+      return ["sources-get-more", { ...s, result: { ...s.result, produced_total: 61 } }];
+    })(),
     pick(reads, "query-premise-hidden"),
     pick(reads, "history-changes-event"),
     pick(reads, "history-changes-state"),
@@ -3837,5 +3843,17 @@ describe("source_find's first line (05 §4)", () => {
     function r0(): R {
       return JSON.parse(JSON.stringify(SOURCES.result)) as R;
     }
+  });
+});
+
+describe("source_get: produced past the 50 listed", () => {
+  // 04-contract-types `SourcesGetResult`: at most 50 in `produced`, `produced_total` all of them.
+  const s = ALL["sources-get"] as Sample;
+  it("says how many more were not listed", () => {
+    const x = renderStrict(s.tool, { ...s.result, produced_total: 61 });
+    expect(x).toContain("58 more not listed");
+  });
+  it("says nothing more when all are listed", () => {
+    expect(renderStrict(s.tool, s.result)).not.toContain("more not listed");
   });
 });

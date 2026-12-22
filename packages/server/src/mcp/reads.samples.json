@@ -1778,7 +1778,8 @@
           "target": {
             "table": "meals",
             "field": "dish"
-          }
+          },
+          "from": "food"
         }
       ],
       "impact": {
@@ -1815,7 +1816,8 @@
           "target": {
             "slot": true,
             "name": "food"
-          }
+          },
+          "from": "diet"
         }
       ],
       "impact": {
@@ -1867,7 +1869,8 @@
           "target": {
             "table": "meals",
             "field": "food"
-          }
+          },
+          "from": "dish"
         }
       ],
       "impact": {
@@ -2187,7 +2190,8 @@
           "target": {
             "table": "meals",
             "field": "dish"
-          }
+          },
+          "from": "food"
         }
       ],
       "impact": {
@@ -2350,7 +2354,8 @@
           "fields": [],
           "role": "interval"
         }
-      ]
+      ],
+      "produced_total": 3
     }
   },
   "pending-list-blocked": {

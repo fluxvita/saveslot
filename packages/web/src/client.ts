@@ -19,13 +19,13 @@ import type {
   ItemStatus,
   ItemType,
   ParamValue,
+  PendingListResult,
 } from "@fluxvita/saveslot-contract";
 import type {
   BrowsingCatalogList,
   BrowsingCatalogSlot,
   BrowsingCatalogSlotTable,
   BrowsingCatalogTables,
-  BrowsingPendingListResult,
 } from "./browsing-contract.ts";
 import type { WebErrorBody, WebSession } from "./session.ts";
 
@@ -371,7 +371,7 @@ export class WebClient {
     } = {},
   ) {
     const { signal, ...rest } = q;
-    return this.#call<BrowsingPendingListResult>(
+    return this.#call<PendingListResult>(
       "GET",
       `/web/pending${queryOf(rest)}`,
       signal !== undefined ? { signal } : {},

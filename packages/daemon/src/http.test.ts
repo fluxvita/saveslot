@@ -592,6 +592,58 @@ describe("HTTP's own", () => {
     ]);
   });
 
+  it("GET /v1/pending?summary=true: each item with its summary, no value; false or absent, none; another value malformed", async () => {
+    // biome-ignore lint/suspicious/noExplicitAny: results as the contract gives them
+    type Any = any;
+    const ok = async (p: ReturnType<typeof driver>): Promise<Any> => {
+      const o = await p;
+      if (!("result" in o)) throw new Error(JSON.stringify(o.error));
+      return o.result;
+    };
+    const op = (more: Record<string, unknown>) => ({
+      sv: 1,
+      ops: [{ table: "ledger.expenses", ...more }],
+    });
+    const other = String(
+      (await ok(driver(session, "connections.issue", { name: "pending-summary" }))).token,
+    );
+    // A conflict item on `note`, whose values are not to be given.
+    const e = await ok(
+      driver(
+        session,
+        "write",
+        op({ intent: "insert", set: { date: "2026-11-15", note: "Okapi-1" } }),
+      ),
+    );
+    const row = e.ops[0].target.row as string;
+    const ver = e.ops[0].ver as string;
+    await ok(
+      driver(session, "write", op({ row, intent: "update", ver, set: { note: "Okapi-2" } })),
+    );
+    const c = await ok(
+      driver(other, "write", op({ row, intent: "update", ver, set: { note: "Okapi-3" } })),
+    );
+    const id = (c.pending as Any[]).find((x) => x.type === "conflict").id as string;
+    const get = (q: string) => http({ method: "GET", path: `/v1/pending${q}`, token: session });
+    const r = await get("?summary=true");
+    expect(r.status).toBe(200);
+    const items = JSON.parse(r.body).items as Any[];
+    expect(items.find((x) => x.id === id)?.summary).toEqual({ fields: ["note"] });
+    expect(r.body).not.toContain("Okapi");
+    for (const q of ["?summary=false", ""]) {
+      const plain = await get(q);
+      expect(plain.status).toBe(200);
+      for (const x of JSON.parse(plain.body).items as Any[])
+        expect(x).not.toHaveProperty("summary");
+    }
+    const bad = await get("?summary=yes");
+    expect([bad.status, err(bad)["reason"], err(bad)["param"]]).toEqual([
+      400,
+      "malformed",
+      "summary",
+    ]);
+  });
+
   it("a slot's tables with none named: tables is missing, not malformed (04-contract-types §9)", async () => {
     const none = await http({ method: "GET", path: "/v1/slots/ledger/tables", token: session });
     expect([none.status, err(none)["code"], err(none)["reason"], err(none)["param"]]).toEqual([

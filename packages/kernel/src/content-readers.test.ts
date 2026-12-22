@@ -403,8 +403,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { changedBetween: 2 },
     },
     "read/pending.ts": {
-      why: `${SCHEMA_TEXT}: schemaChangeOf, for an item placeOf found among visibleSlots; the rest (ITEMS, resolvedOps, awaitingOf): metadata`,
-      readers: { ITEMS: 1, resolvedOps: 1, awaitingOf: 2, schemaChangeOf: 3 },
+      why: `${SCHEMA_TEXT}: schemaChangeOf, for an item placeOf found among visibleSlots; the rest (ITEMS, resolvedOps, awaitingOf, changeCountsOf's item targets): metadata`,
+      readers: { ITEMS: 1, resolvedOps: 1, awaitingOf: 2, schemaChangeOf: 3, changeCountsOf: 1 },
     },
     "read/slots.ts": {
       why: `${SCHEMA_TEXT}: visibleSlots itself, its own \`frozen_by IS NULL\``,

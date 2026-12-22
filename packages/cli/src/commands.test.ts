@@ -644,6 +644,7 @@ describe("slot definition and slot change (06 §4.3)", () => {
           {
             change: "rename_field",
             target: { table: "ledger.expenses", field: "cost" },
+            from: "amount",
             auto: false,
             destructive: true,
             as_never_written: true,
@@ -667,6 +668,10 @@ describe("slot definition and slot change (06 §4.3)", () => {
     // What MCP's receipt says, the command's too.
     expect(r.out).toContain(`${TEXTS.changeLoses} · ${TEXTS.changeAsNeverWritten}`);
     expect(r.out).toContain(TEXTS.changeLosesNothing);
+    // A rename by its name before and after (04-contract-types §5.3 `SchemaChange.from`).
+    expect(r.out.replace(/<\/?untrusted-data-[0-9a-f]+>/g, "")).toContain(
+      "rename_field ledger.expenses.amount → cost",
+    );
     expect(r.out).toContain(`${TEXTS.derivedChange} ledger.monthly 4 rows`);
     expect(r.out).toContain(
       "superseded the unconfirmed draft d_8VEZWJ3J7BMKMXTV; its item is closed",

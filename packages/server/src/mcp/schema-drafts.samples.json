@@ -806,7 +806,8 @@
           "target": {
             "table": "meals",
             "field": "food"
-          }
+          },
+          "from": "dish"
         }
       ],
       "impact": {

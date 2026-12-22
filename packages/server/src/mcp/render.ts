@@ -1367,6 +1367,10 @@ function sources(r: R, now: Date, who?: RenderFor): Line[] {
           t`    ${targetOf(e["target"])} in ${op(e["seq"])}: ${fields.length > 0 ? join(fields.map(fieldOf), t`, `) : t`the row`}, ${roleOf(e["role"])}`,
         );
       }
+      // At most 50 listed, the earliest; no paging (04-contract-types `SourcesGetResult`).
+      const total = r["produced_total"];
+      if (typeof total === "number" && total > produced.length)
+        out.push(t`    ${num(total - produced.length)} more not listed`);
     }
     return [...out, ...remindersOf(r, now)];
   }
@@ -3147,15 +3151,24 @@ const CHANGE_CODES: ReadonlySet<string> = new Set<string>(SCHEMA_CHANGE_CODES);
 const CLASSES: ReadonlySet<string> = new Set<string>(CHANGE_CLASSES);
 
 /** What a change is to (04-contract-types §5.3 `SchemaChange.target`): the slot, a table, a field. */
-function changeTarget(x: unknown): Part[] {
+function changeTarget(x: unknown, from?: unknown): Part[] {
   const g = obj(x);
+  // A rename's name before (04-contract-types §5.3 `SchemaChange.from`): "old → new".
+  const was = typeof from === "string" ? from : undefined;
   // The slot by its name after the change: renamed, its new name.
-  if (g["slot"] === true)
-    return g["name"] === undefined ? t`the slot` : t`slot ${tableOf(g["name"])}`;
+  if (g["slot"] === true) {
+    if (g["name"] === undefined) return t`the slot`;
+    return was !== undefined
+      ? t`slot ${tableOf(was)} → ${tableOf(g["name"])}`
+      : t`slot ${tableOf(g["name"])}`;
+  }
   const table = tableOf(g["table"]);
-  if (g["field"] !== undefined) return t`${table}.${fieldOf(g["field"])}`;
+  if (g["field"] !== undefined)
+    return was !== undefined
+      ? t`${table}.${fieldOf(was)} → ${fieldOf(g["field"])}`
+      : t`${table}.${fieldOf(g["field"])}`;
   if (g["rule"] === true) return t`${table} rule`;
-  return table;
+  return was !== undefined ? t`${tableOf(was)} → ${table}` : table;
 }
 
 /**
@@ -3178,7 +3191,7 @@ function changeLines(changes: unknown, waiting: boolean, pad: "  " | "    "): Li
       c["as_never_written"] === true
         ? t` · taken as on a table never written to: a write to it before confirming outdates the draft`
         : [];
-    return t`${padded(pad)}${changeTarget(c["target"])}: ${codeIn(c["change"], CHANGE_CODES)} (${codeIn(c["class"], CLASSES)}) · ${old} · ${loses}${waits}${never}`;
+    return t`${padded(pad)}${changeTarget(c["target"], c["from"])}: ${codeIn(c["change"], CHANGE_CODES)} (${codeIn(c["class"], CLASSES)}) · ${old} · ${loses}${waits}${never}`;
   });
 }
 

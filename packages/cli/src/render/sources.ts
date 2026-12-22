@@ -94,6 +94,10 @@ export function sourceDetail(r: SourcesGetResult): Line[] {
         t`    ${targetOf(e["target"])} ${op(e["seq"])} ${fields.length > 0 ? join(fields, t`, `) : t`(the row)`} as ${code(String(e["role"] ?? ""), ROLES)} source`,
       );
     }
+    // At most 50 listed, the earliest; no paging (04-contract-types `SourcesGetResult`).
+    const total = s["produced_total"];
+    if (typeof total === "number" && total > produced.length)
+      out.push(t`    ${num(total - produced.length)} more not listed`);
   }
   return out;
 }

@@ -182,7 +182,7 @@ const DERIVED: Readonly<Record<string, Derived & { cli: (r: never) => Line[] }>>
   // One source, removed by a deletion: its state, no content.
   source_removed: (() => {
     const s = structuredClone(READS["sources-get"]) as Derived;
-    const { text: _, produced: __, ...rest } = s.result;
+    const { text: _, produced: __, produced_total: ___, ...rest } = s.result;
     return {
       tool: "source_get",
       result: {
@@ -254,5 +254,16 @@ describe("MCP and the command line say the same facts of a result (06-cli §1–
     const cli = render(describeError(new ContractCallError(400, body)).lines, terminal);
     const mcp = renderError(structuredClone(body) as never, NOW);
     expect(gapsOf(mcp, cli)).toEqual(GAPS[`error ${k}`] ?? []);
+  });
+});
+
+describe("a source that produced more than the 50 listed (04-contract-types `SourcesGetResult`)", () => {
+  it("both say how many more were not listed", () => {
+    const s = structuredClone(READS["sources-get"]) as Derived;
+    const result = { ...s.result, produced_total: 61 };
+    const cli = render(sourceDetail(structuredClone(result) as never), terminal);
+    const mcp = renderStrict(s.tool, structuredClone(result) as never, NOW);
+    expect(cli).toContain("58 more not listed");
+    expect(mcp).toContain("58 more not listed");
   });
 });

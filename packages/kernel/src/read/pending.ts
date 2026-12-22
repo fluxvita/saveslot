@@ -2,7 +2,9 @@
 // items within the visible range — a list, or one item's detail.
 // - The list: by `slot`, `type`, `status` (open by default), the longest pending first (opened
 //   earliest, then by ID), paged; a later page lists the items opened up to the first page's
-//   operation, in their state now. Listing items does not count as reading them.
+//   operation, in their state now. Listing items does not count as reading them, with `summary`
+//   (a line of each without a value: its fields, a schema change's number of changes, a
+//   deletion's totals) neither.
 // - The detail (`id`): the item's contents from its latest entries (../pending/detail.ts), its
 //   version, the decisions open to it, and how it closed. Reading an open item's detail counts as
 //   reading its version (04-contract §2 «What counts as having read item_ver»); a closed one's is given, not counted.
@@ -63,7 +65,7 @@ import {
 } from "../schema/index.ts";
 import { erasedStretches, inErasedStretch } from "../store/erased.ts";
 import type { ReadTx } from "../store/ports.ts";
-import { READABLE_CONTENT } from "../store/readable-content.ts";
+import { READABLE_CONTENT, readableContentOf } from "../store/readable-content.ts";
 import { type ValueOut, valueOut, valuesOut } from "../time/index.ts";
 import { type DeletionItemOut, type DeletionStates, deletionItemOf } from "./deletion-item.ts";
 import { taskOf } from "./history.ts";
@@ -111,7 +113,7 @@ const TYPES = new Set([
   "migration_diff",
 ]);
 const STATUSES = new Set(["open", "resolved", "superseded", "all"]);
-const LIST_KEYS = new Set(["slot", "type", "status", "limit", "position", "task"]);
+const LIST_KEYS = new Set(["slot", "type", "status", "summary", "limit", "position", "task"]);
 const DETAIL_KEYS = new Set(["id", "task"]);
 const ITEM_ID = /^pi_[0-9A-HJKMNP-TV-Z]{16}$/;
 const JOB_ID = /^jb_/;
@@ -452,6 +454,12 @@ async function listOf(
     if (typeof v !== "string" || !STATUSES.has(v)) throw invalid("malformed", "status");
     status = v;
   }
+  let summary = false;
+  if (has(params, "summary")) {
+    const v = get(params, "summary");
+    if (typeof v !== "boolean") throw invalid("malformed", "summary");
+    summary = v;
+  }
   const limit = limitOf(params);
   const identity = digest({ slot: only?.slot ?? null, type: type ?? null, status });
   const specs: KeySpec[] = [
@@ -548,6 +556,22 @@ async function listOf(
       });
     deletions.set(p.deletion, d.out);
   }
+  // The summaries (04-contract «pending»): read only when asked for, never a value.
+  const keysOf = summary
+    ? await duplicateKeysOf(
+        tx,
+        page.flatMap((p) => {
+          const o = p.x.type === "flagged" ? entries.get(p.x.id)?.originEvent : undefined;
+          return o !== undefined ? [o] : [];
+        }),
+      )
+    : new Map<number, readonly string[]>();
+  const changeCounts = summary
+    ? await changeCountsOf(
+        tx,
+        page.flatMap((p) => (p.x.type === "schema_change" ? [p.x.id] : [])),
+      )
+    : new Map<string, number>();
   const items = listed.map((p) => {
     if (!("x" in p)) {
       const d = deletions.get(p.deletion) as DeletionItemOut;
@@ -561,6 +585,7 @@ async function listOf(
         opened_at: d.opened_at,
         opened_by: d.opened_by,
         ...(d.overdue !== undefined ? { overdue: d.overdue } : {}),
+        ...(summary ? { summary: { totals: d.totals } } : {}),
       };
     }
     const x = p.x;
@@ -586,6 +611,7 @@ async function listOf(
       opened_at: x.opened_at,
       opened_by: n.actor(x.opened_by),
       ...(blocked ? { blocked: true as const } : {}),
+      ...(summary ? { summary: summaryOf(x, e, place.table, n, keysOf, changeCounts) } : {}),
     };
   });
   // The slot it covered when one only, asked for or the caller's whole range (03-data-model «Read
@@ -606,6 +632,84 @@ async function listOf(
     result: { total: kept.length, ...(next !== undefined ? { next_position: next } : {}), items },
     entry,
   };
+}
+
+/**
+ * A listed item's summary (04-contract-types §4.8 `PendingListResult`): never a value. The fields
+ * by their names in the item's version, in its table's order: an awaiting item's its proposal's, a
+ * conflict item's its conflict unit's, none when the unit is existence (a whole row revoked); a
+ * flagged item's the `duplicate_keys` group that matched. A schema change's number of changes, all of them, as the log records them.
+ */
+function summaryOf(
+  x: ItemRow,
+  e: ItemEntries | undefined,
+  table: VisibleSlot["tables"][number] | undefined,
+  n: N,
+  keys: ReadonlyMap<number, readonly string[]>,
+  changes: ReadonlyMap<string, number>,
+): { fields?: string[]; changes?: number } {
+  if (x.type === "schema_change") {
+    const count = changes.get(x.id);
+    if (count === undefined)
+      throw new ReadError("internal", `the draft of item ${x.id} is not in the log as written`);
+    return { changes: count };
+  }
+  const order = (ids: readonly string[]) => {
+    const fields = table?.kind === "base" ? table.fields : [];
+    const at = (id: string) => fields.findIndex((f) => f.id === id);
+    return [...ids].sort((a, b) => at(a) - at(b)).map((id) => n.field(id));
+  };
+  const unit = e?.unit ?? [];
+  // A whole row revoked: no field, whatever the type.
+  if (unit.includes("existence")) return { fields: [] };
+  if (x.type === "flagged")
+    return { fields: order(e?.originEvent !== undefined ? (keys.get(e.originEvent) ?? []) : []) };
+  return { fields: order(unit) };
+}
+
+/**
+ * The `duplicate_keys` group each flagged item's write matched, by the write's event (its
+ * `duplicate` block): field IDs. None once a deletion cleared the block.
+ */
+async function duplicateKeysOf(
+  tx: ReadTx,
+  events: readonly number[],
+): Promise<Map<number, readonly string[]>> {
+  if (events.length === 0) return new Map();
+  const r = await tx.query<{ seq: unknown; body: string | null }>(
+    `SELECT seq, body FROM ${readableContentOf("$1", "x.path = 'duplicate'")} c`,
+    [[...new Set(events)]] as never,
+  );
+  return new Map(
+    r.rows.flatMap((x) =>
+      typeof x.body === "string"
+        ? [[Number(x.seq), (JSON.parse(x.body) as { keys: string[] }).keys] as const]
+        : [],
+    ),
+  );
+}
+
+/**
+ * The number of changes of each `schema_change` item's draft: the `changes` its `schema.compiled`
+ * recorded, every one of them.
+ */
+async function changeCountsOf(tx: ReadTx, items: readonly string[]): Promise<Map<string, number>> {
+  if (items.length === 0) return new Map();
+  const r = await tx.query<{ item: string; body: string | null }>(
+    `SELECT t.body::jsonb ->> 'item' AS item, c.body FROM log_events i
+     JOIN log_content t ON t.seq = i.seq AND t.path = 'target'
+     JOIN log_events e ON e.op = i.op AND e.type = 'schema.compiled'
+     JOIN ${READABLE_CONTENT} c ON c.seq = e.seq AND c.path = 'changes'
+     WHERE i.type = 'item.created' AND (t.body::jsonb ->> 'item') = ANY($1)`,
+    [[...items]] as never,
+  );
+  const out = new Map<string, number>();
+  for (const x of r.rows) {
+    if (x.body == null)
+      throw new ReadError("internal", `the draft of item ${x.item} is not in the log as written`);
+    out.set(x.item, (JSON.parse(x.body) as unknown[]).length);
+  }
+  return out;
 }
 
 async function detailOf(
@@ -634,6 +738,7 @@ async function detailOf(
       slots,
       restore,
       now: input.now,
+      extent: true,
       states:
         input.deletionStates ??
         (() => {

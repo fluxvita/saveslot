@@ -19,6 +19,7 @@ import {
   effectOf,
   exportLog,
   type Fit,
+  GRACE_MS,
   history,
   inCommitCount,
   isSlotBinding,
@@ -590,6 +591,7 @@ async function deletionPreview(
     return {
       confirm: handle,
       confirm_expires_at: expiresAt,
+      grace_until: graceUntil(ctx.now),
       slot,
       ...rest,
       ...(affected.length > 0 ? { affected_artifacts: affected } : {}),
@@ -672,6 +674,13 @@ async function deletionPreview(
   );
   return shown(out.preview, out.binding, signed.handle, signed.expiresAt);
 }
+
+/**
+ * When a privacy deletion's grace period would end if confirmed at `now` (04-contract-types
+ * `DeletionPreviewResult.grace_until`): on the clock a confirmation's expiry is set by. Worked out
+ * whenever a preview is given, by its handle too; never part of what the handle binds.
+ */
+const graceUntil = (now: string): string => new Date(Date.parse(now) + GRACE_MS).toISOString();
 
 /**
  * The operations on a whole slot's deletion, refused as not in this version (07-scope-v1 §7):
@@ -880,16 +889,25 @@ async function outdatedSigned<T>(
       o.tenant.tenant,
       ctx.now,
     );
-    // The new preview is a preview: with the Artifacts that reference the slot, as `shown` gives.
+    // The new preview is a preview: with the Artifacts that reference the slot, as `shown` gives,
+    // and a privacy deletion's with when its grace period would end (a whole slot's has its own).
     const preview = rest["preview"];
-    const affected =
-      preview !== null && typeof preview === "object"
-        ? await deletionArtifacts(o.tenant, (binding as DeletionBinding).slot, operation, o.warn)
-        : [];
+    const given = preview !== null && typeof preview === "object";
+    const affected = given
+      ? await deletionArtifacts(o.tenant, (binding as DeletionBinding).slot, operation, o.warn)
+      : [];
+    const grace =
+      given && !isSlotBinding(binding as never) ? { grace_until: graceUntil(ctx.now) } : {};
     throw new ContractError("preview_outdated", (e as Error).message, {
       ...rest,
-      ...(affected.length > 0
-        ? { preview: { ...(preview as Record<string, unknown>), affected_artifacts: affected } }
+      ...(given && (affected.length > 0 || "grace_until" in grace)
+        ? {
+            preview: {
+              ...(preview as Record<string, unknown>),
+              ...grace,
+              ...(affected.length > 0 ? { affected_artifacts: affected } : {}),
+            },
+          }
         : {}),
       confirm: signed.handle,
       confirm_expires_at: signed.expiresAt,

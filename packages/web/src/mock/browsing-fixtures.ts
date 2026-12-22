@@ -1,12 +1,8 @@
 // Fictional browsing fixtures for the 0.6.0 web viewer dev mock and unit tests (#639).
 // Uses type-only workspace imports so `vite.config.ts` can load the mock without built packages.
 
-import type { Actor, DateStr, SlotId } from "@fluxvita/saveslot-contract";
-import type {
-  BrowsingCatalogSlot,
-  BrowsingCatalogTable,
-  BrowsingPendingListItem,
-} from "../browsing-contract.ts";
+import type { Actor, DateStr, PendingListItem, SlotId } from "@fluxvita/saveslot-contract";
+import type { BrowsingCatalogSlot, BrowsingCatalogTable } from "../browsing-contract.ts";
 import { USER } from "./fixtures.ts";
 
 const DESKTOP_AGENT: Actor = {
@@ -460,7 +456,7 @@ export const MOCK_SLOTS: readonly MockSlotFixture[] = [
   ),
 ];
 
-export const MOCK_PENDING_ITEMS: readonly BrowsingPendingListItem[] = [
+export const MOCK_PENDING_ITEMS: readonly PendingListItem[] = [
   {
     id: `pi_${"1".repeat(16)}`,
     type: "conflict",

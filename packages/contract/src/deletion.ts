@@ -129,6 +129,12 @@ export interface NowRemovesOthers {
 export interface DeletionPreviewResult extends CommonResult, PageResult {
   confirm: DeleteConfirm;
   confirm_expires_at: Instant;
+  /**
+   * When the grace period would end if confirmed now (the preview's instant plus the grace period;
+   * worked out again each time the preview is given by `{confirm}`). Not part of what `confirm`
+   * binds.
+   */
+  grace_until: Instant;
   slot: SlotName;
   kind: "privacy";
   totals: { sources: number; rows: number; derived: number };

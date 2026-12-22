@@ -823,6 +823,8 @@ export interface SourcesGetResult extends CommonResult {
      */
     role: "value" | "operation" | "interval";
   }>;
+  /** At most 50 in `produced`, the earliest by operation; this is how many there are in all. */
+  produced_total?: number;
   /** With it, no `text`, `file` or `produced`. */
   deletion?: SourceDeletion;
 }
