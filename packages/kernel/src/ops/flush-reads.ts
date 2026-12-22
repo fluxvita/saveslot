@@ -223,7 +223,7 @@ export class ReadNotRecorded extends Error {
  */
 export async function keepRead(
   store: TenantStore,
-  ctx: Pick<OpsContext, "reads_unrecorded">,
+  ctx: OpsContext,
   entry: ReadEntry,
 ): Promise<void> {
   await keepReads(store, ctx, [entry]);
@@ -239,7 +239,7 @@ export async function keepRead(
  */
 export async function keepReads(
   store: TenantStore,
-  ctx: Pick<OpsContext, "reads_unrecorded">,
+  ctx: OpsContext,
   entries: readonly ReadEntry[],
 ): Promise<void> {
   if (ctx.reads_unrecorded === true) return;

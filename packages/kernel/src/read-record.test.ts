@@ -11,6 +11,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type ReadEntry, readBufferOf } from "./audit/index.ts";
+import { createOpsContext, type OpsContext } from "./ops/context.ts";
 import { keepRead, keepReads } from "./ops/flush-reads.ts";
 import type { TenantStore } from "./store/ports.ts";
 
@@ -137,6 +138,21 @@ describe("keepRead and a caller whose reads are not recorded", () => {
     coarse: [],
   } as never as ReadEntry;
 
+  /** A whole context, as every caller of keepRead gives one: a user's, the flag set or not. */
+  const ctxOf = (unrecorded: boolean): OpsContext =>
+    createOpsContext({
+      tenant: `tn_${"1".repeat(26)}`,
+      actor: `u_${"2".repeat(26)}`,
+      trigger: null,
+      task: null,
+      visibility: { kind: "all" },
+      idempotency_window: 0,
+      idempotency_key_window: 0,
+      now: "2026-12-22T00:00:00.000Z",
+      confirmation: null,
+      ...(unrecorded ? { reads_unrecorded: true as const } : {}),
+    });
+
   it("a store with recordReads: written for a caller, not for reads_unrecorded", async () => {
     let written = 0;
     const store = {
@@ -144,19 +160,19 @@ describe("keepRead and a caller whose reads are not recorded", () => {
         written++;
       },
     } as never as TenantStore;
-    await keepRead(store, { reads_unrecorded: true }, entry);
-    await keepReads(store, { reads_unrecorded: true }, [entry, entry]);
+    await keepRead(store, ctxOf(true), entry);
+    await keepReads(store, ctxOf(true), [entry, entry]);
     expect(written).toBe(0);
-    await keepRead(store, {}, entry);
+    await keepRead(store, ctxOf(false), entry);
     expect(written).toBe(1);
   });
 
   it("a store without: buffered for a caller, not for reads_unrecorded", async () => {
     const store = {} as never as TenantStore;
-    await keepRead(store, { reads_unrecorded: true }, entry);
-    await keepReads(store, { reads_unrecorded: true }, [entry]);
+    await keepRead(store, ctxOf(true), entry);
+    await keepReads(store, ctxOf(true), [entry]);
     expect(readBufferOf(store).size).toBe(0);
-    await keepRead(store, {}, entry);
+    await keepRead(store, ctxOf(false), entry);
     expect(readBufferOf(store).size).toBe(1);
   });
 });

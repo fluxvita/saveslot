@@ -477,6 +477,56 @@ describe("the one-time code and the short-lived token (03-local-access §2)", ()
   });
 
   it(
+    "the read audit on the short-lived token writes the reads another session has just buffered, and lists them",
+    async () => {
+      const { port, code } = await open();
+      const token = body(await redeem(port, code))["token"] as string;
+      secrets.push(token);
+      const v1 = (method: string, path: string, b?: unknown) =>
+        http({
+          method,
+          path,
+          token: session,
+          ...(b !== undefined ? { body: JSON.stringify(b) } : {}),
+        });
+      // The read audit as the web session lists it: not a read of its own, but the flush it asks
+      // for is everyone's, so a read buffered a moment ago is in it.
+      const listed = async () => {
+        const r = await loop(port, {
+          method: "GET",
+          path: "/web/reads?limit=200",
+          headers: { "x-web-session": token },
+        });
+        expect(r.status).toBe(200);
+        return (body(r)["reads"] as unknown[]).length;
+      };
+      const drafted = await v1("POST", "/v1/drafts", {
+        document: {
+          slot: "larder",
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            {
+              name: "shelves",
+              kind: "base",
+              description: "one row per shelf",
+              time: { type: "none" },
+              fields: [{ name: "label", type: "text", description: "its label" }],
+            },
+          ],
+        },
+      });
+      expect(drafted.status).toBe(200);
+      const before = await listed();
+      // The user session's read: kept in the buffer, not yet written.
+      const read = await v1("POST", "/v1/query", { table: "larder.shelves" });
+      expect(read.status).toBe(200);
+      expect(await listed()).toBe(before + 1);
+    },
+    T,
+  );
+
+  it(
     "browsing on the short-lived token leaves no read record; my_last_read answers read_first though the user session read the table (02-sessions §1)",
     async () => {
       const { port, code } = await open();
