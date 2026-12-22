@@ -216,6 +216,14 @@ export function hostileArtifact(): { spec: Obj; evaluation: Obj } {
             premise_changed: 0,
             items: [marked("pi_1")],
           },
+          linked: [
+            {
+              table: "watch.steps",
+              default_window_hours: 720,
+              range: { from: "2026-11-18T06:00:00.000Z", to: "2026-12-18T06:00:00.000Z" },
+              filtered: [{ reason: "provider-only reason" }],
+            },
+          ],
         },
       ]),
     ),

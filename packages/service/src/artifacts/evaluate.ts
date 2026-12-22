@@ -170,6 +170,9 @@ export async function evaluateQueries(o: EvaluationInput): Promise<Evaluated> {
         columns,
         rows,
         ...(r.next_position !== undefined || r.truncated !== undefined ? { truncated: true } : {}),
+        ...(r.linked !== undefined
+          ? { linked: r.linked as (QueryOutcome & { status: "ok" })["linked"] }
+          : {}),
         ...(r.marks_summary !== undefined
           ? {
               marks_summary: r.marks_summary as NonNullable<
@@ -215,11 +218,25 @@ export function cutToSize(
   for (const name of Object.keys(queries).reverse()) {
     const q = out[name];
     if (q?.status !== "ok") continue;
+    if (!q.rows.length) continue;
     const rows = [...q.rows];
-    while (rows.length > 0 && total > max) total -= bytes(rows.pop()) + 1;
-    if (rows.length < q.rows.length)
-      out[name] = { ...q, rows, truncated: true, truncated_by: "response_size" };
+    const cut = { ...q, rows, truncated: true, truncated_by: "response_size" } as const;
+    total += bytes(cut) - bytes(q);
+    while (rows.length > 0 && total > max) total -= bytes(rows.pop()) + (rows.length ? 1 : 0);
+    out[name] = cut;
     if (total <= max) break;
+  }
+  // A provider can report enough separate omissions to fill the budget even with no rows.
+  if (total > max) {
+    for (const name of Object.keys(out).reverse()) {
+      const q = out[name];
+      if (q?.status !== "ok" || !q.linked?.length) continue;
+      const { linked: _, ...rest } = q;
+      const cut = { ...rest, truncated: true, truncated_by: "response_size" } as const;
+      total += bytes(cut) - bytes(q);
+      out[name] = cut;
+      if (total <= max) break;
+    }
   }
   return out;
 }

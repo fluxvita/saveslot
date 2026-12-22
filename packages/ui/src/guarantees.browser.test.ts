@@ -501,6 +501,32 @@ describe("the Artifact components in a browser, under a strict policy", () => {
   );
 
   it(
+    "linked coverage stays visible on narrow screens in each theme, without provider prose",
+    async (ctx) => {
+      if (skip) return ctx.skip();
+      const { page } = await load();
+      await page.setViewportSize({ width: 375, height: 812 });
+      const views = page.locator(".ss-artifact-view");
+      expect(await views.count()).toBeGreaterThanOrEqual(2);
+      for (const view of await views.all()) {
+        const notice = view.locator(".ss-marks-row").filter({ hasText: "watch.steps" }).first();
+        expect(await notice.isVisible()).toBe(true);
+        expect(await notice.textContent()).toContain("2026-11-18");
+        expect(await notice.textContent()).toContain("2026-12-18");
+        expect(
+          await notice.evaluate((el) => {
+            const e = el as unknown as { scrollWidth: number; clientWidth: number };
+            return e.scrollWidth <= e.clientWidth;
+          }),
+        ).toBe(true);
+        expect(await view.textContent()).not.toContain("provider-only reason");
+      }
+      await page.close();
+    },
+    T,
+  );
+
+  it(
     "no violation of the policy (Trusted Types included) and no error",
     async (ctx) => {
       if (skip) return ctx.skip();

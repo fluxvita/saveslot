@@ -1348,3 +1348,45 @@ describe("the owner's etag, pinned", () => {
     T,
   );
 });
+
+it(
+  "preserves the actual window and omissions on a linked read",
+  async () => {
+    const { sql } = await import("@fluxvita/saveslot-kernel");
+    const provider: LinkedProvider = {
+      ...watch,
+      read: async () => ({
+        outcome: "rows",
+        rows: [{ day: "2026-12-12", steps: "8000" }],
+        filtered: [
+          { from: "2026-12-08T00:00:00Z", to: "2026-12-09T00:00:00Z", reason: "Missing sample" },
+        ],
+      }),
+    };
+    const linked = linkedProviders({ channels: provider });
+    const id = "ar_9W9W9W9W9W9W9W9W";
+    const slot = await t.store.read(
+      async (tx) =>
+        (await tx.query<{ id: string }>("SELECT id FROM slots WHERE name='watch'")).rows[0]?.id,
+    );
+    if (!slot) throw new Error("missing watch fixture");
+    const query = "SELECT day,steps FROM watch.steps WHERE day >= '2026-09-15' ORDER BY day";
+    await put(id, slot, {
+      spec_version: 1,
+      title: "Steps",
+      queries: { steps: { sql: query } },
+      blocks: [{ id: "l", type: "list", query: "steps", column: "steps" }],
+    });
+    const raw = await sql(t.store, call({}).ctx, { sql: query }, { linked });
+    expect(raw.linked?.[0]).toMatchObject({
+      default_window_hours: 720,
+      filtered: [{ from: "2026-12-08T00:00:00.000Z" }],
+    });
+    const page = (await artifactEvaluate(
+      call({ artifact: id }, { tenant: { ...served(), linked } }),
+    )) as Loose;
+    expect(page.queries.steps.status).toBe("ok");
+    expect(page.queries.steps.linked).toEqual(raw.linked);
+  },
+  T,
+);

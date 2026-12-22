@@ -14,6 +14,24 @@ const ok = (rows: number, width: number): QueryOutcome => ({
 });
 
 describe("cutToSize", () => {
+  it("marks an empty result truncated when linked metadata alone exceeds the budget", () => {
+    const a: QueryOutcome = {
+      status: "ok",
+      rows: [],
+      columns: [],
+      linked: [
+        {
+          table: "watch.steps",
+          filtered: Array.from({ length: 20 }, () => ({ reason: "🌙".repeat(32) })),
+        },
+      ],
+    };
+    const out = cutToSize({ a }, 64 * 1024 + 512);
+    expect(Buffer.byteLength(JSON.stringify(out))).toBeLessThanOrEqual(512);
+    expect(out["a"]).toMatchObject({ rows: [], truncated: true, truncated_by: "response_size" });
+    expect(a.linked?.[0]?.filtered).toHaveLength(20);
+  });
+
   it("under the limit: as it is", () => {
     const q = { a: ok(3, 10), b: ok(3, 10) };
     expect(cutToSize(q, 1_000_000)).toBe(q);

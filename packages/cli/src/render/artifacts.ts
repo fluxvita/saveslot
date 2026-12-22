@@ -18,7 +18,7 @@ import {
   SQL_REASONS,
   VALIDATION_DETAIL_CODES,
 } from "@fluxvita/saveslot-client";
-import { pageOf, rowsTable } from "./reads.ts";
+import { linkedOf, pageOf, rowsTable } from "./reads.ts";
 import { warningsAndNotices } from "./results.ts";
 import {
   code,
@@ -136,6 +136,7 @@ function evaluationLines(x: unknown): Line[] {
     if (status === "ok") {
       const rows = arr(o["rows"]);
       out.push(t`${num(rows.length)} rows${o["truncated"] === true ? t` (truncated)` : []}`);
+      out.push(...arr(o["linked"]).flatMap((l) => linkedOf(l, "sql")));
       out.push(...rowsTable(o["columns"], o["rows"], o["marks_summary"]));
     } else if (status === "failed") {
       const err = obj(o["error"]);

@@ -151,6 +151,7 @@ It lists, searches and reads source data, answering "how did I put it last time"
 
 ## 7. What a read result carries
 
+- **Check the range fetched from a linked table.** A page can select 90 days while a provider defaults to 30 days. Check `range`, `default_window_hours` and `filtered` in each Artifact query's `linked` entries. Leave days outside the range or withheld by the provider blank.
 - **Every value carries a unit, and the result carries the schema version.** Not just a bare number. This way outdated assumptions in the agent's memory ("the distance is in kilometers") can be discovered.
 - **Flags come with the result.** Disputed, has a proposal not yet in effect, flagged, has been corrected, and so on. This is part of the correctness of the data. The flags for disputed and awaiting confirmation name the item and the field.
 - **A derived value brings out the flags on its inputs.** Flags are placed on base rows. When reading the monthly total, saveslot summarizes the flags of the base rows it used, and states "1 row among the inputs of this value is disputed". Otherwise an agent reading the summary number cannot see that one entry in it is in doubt.

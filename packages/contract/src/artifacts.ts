@@ -283,6 +283,8 @@ export type QueryOutcome =
       truncated?: true;
       truncated_by?: "response_size";
       marks_summary?: SqlResult["marks_summary"];
+      /** The actual provider ranges and omissions for this query, as in a direct SQL read. */
+      linked?: SqlResult["linked"];
     }
   | { status: "failed"; error: { code: ErrorCode; reason?: string } }
   | { status: "skipped" }
