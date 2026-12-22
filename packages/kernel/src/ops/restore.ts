@@ -10,8 +10,9 @@
 //      lacks are appended, in one transaction (`reapplyConnectionState`; 03-deletion «Connection state»),
 //      then the host's clean-up of revoked connections runs (`revokedCleanup`);
 //   4. the deletion registry is made up in the log: confirmations, withdrawals and tombstones the
-//      restored log lacks are appended, entries with nothing of theirs in it marked (`reapplyDeletions`,
-//      ./restore-deletions.ts; 03-deletion «In the restore procedure the register is authoritative and fills in the log»);
+//      restored log lacks are appended, in the order its trial run found (`trialDeletions`), entries
+//      with nothing of theirs in it marked (`reapplyDeletions`, ./restore-deletions.ts; 03-deletion
+//      «In the restore procedure the register is authoritative and fills in the log»);
 //   5. the marker is cleared and the high water mark advanced to the log's end (`endRestore`).
 //
 // The anchor store and the tenant storage share no transaction, so the flow re-enters on the
@@ -41,6 +42,7 @@ import { newNodeId, randomCrockford } from "./ids.ts";
 import {
   type DeletionsReapplied,
   heldBeforehand,
+  ORDERS_TRIED,
   RestoreDeletionsError,
   reapplyDeletions,
   restoreRowsOf,
@@ -84,12 +86,24 @@ export class RestoreError extends Error {
    * step 4 stopped the flow after `tenant.restored` was appended; the marker stays then.
    */
   readonly beforeWriting: boolean;
+  /**
+   * For a refusal of step 4's trial run: how many orders the group of the deletion named tried past
+   * its own registry's order, whether it stopped at its bound before trying every order it allows,
+   * and the bound (`ORDERS_TRIED`, for one group of steps). The refusal given (`deletions`, `kind`)
+   * is that group's first, ordered alone; or the registry's order's, with the search off; or that
+   * of the order merged from the groups' (`searchOrder`). For the merged order refused, `tried` is
+   * the sum of every group's tries, which may exceed `limit` while `bound` is false.
+   */
+  readonly search:
+    | { readonly tried: number; readonly bound: boolean; readonly limit: number }
+    | undefined;
   constructor(
     code: RestoreErrorCode,
     message: string,
     deletions: readonly string[] = [],
     kind?: string,
     beforeWriting = true,
+    search?: { readonly tried: number; readonly bound: boolean; readonly limit: number },
   ) {
     super(message);
     this.name = "RestoreError";
@@ -97,6 +111,7 @@ export class RestoreError extends Error {
     this.deletions = deletions;
     this.kind = kind;
     this.beforeWriting = beforeWriting;
+    this.search = search;
   }
 }
 
@@ -208,27 +223,39 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
       held,
     );
   }
-  // Step 4 tried on the restored log and rolled back: a confirmation or withdrawal this version
-  // refuses stops the restore here, before anything is written, not halfway through it.
-  const refused = await trialDeletions(o);
-  if (refused !== undefined) {
+  // Step 4 tried on the restored log and rolled back, in the registry's order and, where that is
+  // refused, in other orders live could have had: a confirmation or withdrawal this version refuses
+  // in every order tried stops the restore here, before anything is written, not halfway through
+  // it. Step 4 then appends in the order found.
+  const trial = await trialDeletions(o);
+  if (!trial.accepted) {
+    const refused = trial.refused;
+    const search = { tried: trial.tried, bound: trial.bound, limit: ORDERS_TRIED };
     throw refused.kind === "registry_log_impossible"
       ? new RestoreError(
           "registry_log_impossible",
           "the deletion registry and the restored log have a combination no timeline leaves",
           [refused.deletion],
+          undefined,
+          true,
+          search,
         )
       : refused.kind === "positions_not_cleared"
         ? new RestoreError(
             "positions_not_cleared",
             "an executed deletion's content is in the restored log",
             [refused.deletion],
+            undefined,
+            true,
+            search,
           )
         : new RestoreError(
             "deletion_again_not_implemented",
-            `confirming, withdrawing or carrying out a deletion again on the restored log is not implemented for this shape (${refused.kind})`,
+            `confirming, withdrawing or carrying out a deletion again on the restored log is not implemented for this shape (${refused.kind}), in the registry's order or in any of the ${search.tried} other orders tried${search.bound ? `, the most this version tries for a group of steps (${search.limit})` : ""}`,
             [refused.deletion],
             refused.kind,
+            true,
+            search,
           );
   }
 
@@ -304,6 +331,7 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
     tenant: o.tenant,
     now: o.now,
     restoreCount: event.restoreCount,
+    order: trial.order,
   }).catch((e: unknown) => {
     // The marker stays: the tenant does not serve, and running the flow again re-enters here.
     if (e instanceof RestoreDeletionsError) {

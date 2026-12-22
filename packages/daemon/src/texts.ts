@@ -548,14 +548,18 @@ export const TEXTS = {
         : code === "tenant_not_active"
           ? "error: the tenant's creation has not finished: there is nothing to restore; nothing was done"
           : `error: the tenant's database ${database ?? ""} is not UTF8 with the builtin locale ${BUILTIN_LOCALE}, which saveslot makes a tenant's database with; nothing was done. Drop it, make it again as saveslot does and put the backup back into it: CREATE DATABASE "${database ?? "<database>"}" TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE '${BUILTIN_LOCALE}' LOCALE 'C' OWNER "${owner ?? "<role>"}"; or let pg_restore --create make it as the backup has it. Then run this command again`,
-    restoreFlowRefused: (
+    restoreFlowRefusedBase: (
       code: RestoreErrorCode,
       deletions: readonly string[],
       kind: string | undefined,
       beforeWriting: boolean,
+      search?: { readonly tried: number; readonly bound: boolean; readonly limit: number },
     ) =>
       ({
-        deletion_again_not_implemented: `error: deleting again, withdrawing again, or carrying out again what the deletion registry has for ${deletions.join(", ")} is a case this saveslot cannot carry out on the restored database yet (${kind ?? "not implemented"}). Nothing was done. Put back a newer backup of this tenant and run this command again, or put back the database it had before the restore`,
+        deletion_again_not_implemented:
+          search?.bound === true
+            ? `error: putting back what the deletion registry has for ${deletions.join(", ")}, the restore reached its bound on the orders it tries: it tried ${search.tried} orders besides the registry's (bound: ${search.limit} for a group of steps) and found none it can carry out on the restored database (refused as ${kind ?? "not implemented"}). Nothing was done. Put back a newer backup of this tenant and run this command again, or put back the database it had before the restore`
+            : `error: deleting again, withdrawing again, or carrying out again what the deletion registry has for ${deletions.join(", ")} is a case this saveslot cannot carry out on the restored database yet (${kind ?? "not implemented"}). Nothing was done. Put back a newer backup of this tenant and run this command again, or put back the database it had before the restore`,
         deletion_backfill_not_implemented: `error: the deletion registry has deletions of a whole slot this tenant had already carried out that the restored database has not: ${deletions.join(", ")}. This saveslot cannot yet carry those out again; nothing was done`,
         registry_log_impossible: `error: the deletion registry and the restored database disagree on these deletions in a way normal running cannot leave: ${deletions.join(", ")}. ${beforeWriting ? "Nothing was changed" : "The restore stopped there"} and the tenant does not serve; report it`,
         positions_not_cleared: `error: content of these deletions, which the deletion registry has as carried out, is in the restored database: ${deletions.join(", ")}. ${beforeWriting ? "Nothing was changed" : "The restore did not go on"} and the tenant does not serve; report it`,
@@ -564,6 +568,22 @@ export const TEXTS = {
         log_empty:
           "error: the tenant's database has no log: put back the backup first. Nothing was done",
       })[code],
+    /**
+     * `restoreFlowRefusedBase`, and where the search on orders stopped at its bound with another
+     * refusal than `deletion_again_not_implemented` (whose text says so itself), a sentence saying
+     * so, with the orders tried and the bound.
+     */
+    restoreFlowRefused: (
+      code: RestoreErrorCode,
+      deletions: readonly string[],
+      kind: string | undefined,
+      beforeWriting: boolean,
+      search?: { readonly tried: number; readonly bound: boolean; readonly limit: number },
+    ): string =>
+      TEXTS.server.restoreFlowRefusedBase(code, deletions, kind, beforeWriting, search) +
+      (search?.bound === true && code !== "deletion_again_not_implemented"
+        ? ` The restore's search on the order of the deletions' steps reached its bound: it tried ${search.tried} orders besides the registry's (bound: ${search.limit} for a group of steps).`
+        : ""),
     restoreConnectionStateImpossible: (connections: readonly string[]) =>
       `error: the control database has these connections disabled while the restored database has them active, which normal running cannot leave: ${connections.join(", ")}. Nothing was changed. Check that the database put back is a backup of this tenant, and that the control database is the one this tenant was served from; then run this command again`,
     restored: (
