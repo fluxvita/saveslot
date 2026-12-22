@@ -17,8 +17,10 @@ import { testBackend } from "../../store-pglite/src/testing/test-backend.fixture
 import { serviceCommand } from "./commands.ts";
 import { homeTemplate } from "./home-copy.fixture.ts";
 import { httpDriver } from "./http-driver.fixture.ts";
+import { localRequest } from "./local-request.ts";
 import { mcpClient } from "./mcp-driver.fixture.ts";
-import { type EvalLinked, evalMarkFile, runService } from "./service.ts";
+import { LINKED_PROVIDER_NAME } from "./server-linked-provider.ts";
+import { type EvalLinked, evalMarkFile, runService, socketFile } from "./service.ts";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -186,5 +188,106 @@ describe("an evaluation run's provider of linked tables", () => {
       expect(err.join("\n")).toContain(says);
     }
     expect(existsSync(evalMarkFile(home))).toBe(false);
+  });
+});
+
+// `POST /v1/query` with `valid_at` on a linked event table (04-contract «Time parameters»; 05-surfaces
+// §14): refused as on a base event table, before the provider is asked, with the day holding the
+// moment in the slot's time zone as `valid_during`.
+describe("valid_at on a linked event table, over HTTP", () => {
+  it("400 invalid_argument (event_table_valid_at), the example the day's valid_during; the provider not asked to read", async () => {
+    // A provider that resolves one event table, sleep, and counts what it is asked to read.
+    const reads: string[] = [];
+    const sleepy = createServer((req, res) => {
+      const send = (status: number, body?: unknown) => {
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(body === undefined ? undefined : JSON.stringify(body));
+      };
+      req.resume();
+      req.on("end", () => {
+        if (req.headers.authorization !== `Bearer ${KEY}`) return send(401);
+        if (req.method === "GET" && req.url === "/capabilities")
+          return send(200, { interface_versions: [1], calls: ["resolve", "read", "channels"] });
+        if (req.method === "POST" && req.url === "/resolve")
+          return send(200, {
+            outcome: "resolved",
+            resolution: {
+              fields: [
+                { name: "start_at", type: "zoned_datetime", description: "when the night began" },
+                { name: "minutes", type: "integer", description: "how long it lasted" },
+              ],
+              time: { type: "event", field: "start_at" },
+              structure_version: "1",
+              default_window_hours: 336,
+            },
+          });
+        if (req.method === "POST" && req.url === "/read") {
+          reads.push("read");
+          return send(200, { outcome: "rows", rows: [] });
+        }
+        return send(404);
+      });
+    });
+    await new Promise<void>((r) => sleepy.listen(0, "127.0.0.1", () => r()));
+    const fake = {
+      url: `http://127.0.0.1:${(sleepy.address() as AddressInfo).port}`,
+      close: () => new Promise<void>((r) => sleepy.close(() => r())),
+    };
+    const { home, session } = await newHome();
+    const s = await run(home, {
+      evalClock: "2026-12-07T11:00:00+08:00",
+      evalLinked: { url: fake.url, keyFile: keyFile() },
+    });
+    try {
+      expect(s.state).toBe("ready");
+      const call = httpDriver(() => home);
+      const drafted = (await call(
+        session,
+        "schema_draft" as never,
+        {
+          document: {
+            slot: "health",
+            base_version: null,
+            timezone: "Asia/Shanghai",
+            tables: [
+              {
+                name: "sleep",
+                kind: "linked",
+                description: "nights from the watch",
+                link: { provider: LINKED_PROVIDER_NAME, target: "watch/sleep" },
+              },
+            ],
+          },
+        } as never,
+      )) as { result?: unknown; error?: unknown };
+      expect(drafted.error).toBeUndefined();
+      const a = await localRequest({
+        socketPath: socketFile(home),
+        method: "POST",
+        path: "/v1/query",
+        headers: {
+          authorization: `Bearer ${session}`,
+          accept: "application/json",
+          "content-type": "application/json",
+        },
+        body: Buffer.from(
+          JSON.stringify({ table: "health.sleep", valid_at: "2026-06-05T16:00:00Z" }),
+        ),
+        timeoutMs: 10_000,
+      });
+      const body = JSON.parse(a.body.toString("utf8")) as { error: Record<string, unknown> };
+      expect([a.status, body.error["code"], body.error["reason"], body.error["param"]]).toEqual([
+        400,
+        "invalid_argument",
+        "event_table_valid_at",
+        "valid_at",
+      ]);
+      // The day holding the moment in the slot's zone (the 6th in Asia/Shanghai), not in UTC.
+      expect(body.error["example"]).toEqual({ valid_during: ["2026-06-06", "2026-06-07"] });
+      expect(reads).toEqual([]);
+    } finally {
+      await s.stop();
+      await fake.close();
+    }
   });
 });
