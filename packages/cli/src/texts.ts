@@ -331,6 +331,24 @@ export const TEXTS = {
           : s(
               "error: the saveslot service gave an answer saveslot cannot read. See saveslot status.",
             ),
+  /**
+   * An import refused for placeholders whose content the file does not hold (`import_rejected`,
+   * `replay_failed`, `kind` `pending_deletion_placeholder`): a whole slot's deletion in its grace
+   * period, or a privacy deletion the file later cancels, alike to the CLI; its confirmation's `seq`
+   * when given.
+   */
+  importPlaceholders: (seq: number | undefined): Static =>
+    s(
+      `the file holds placeholders of a deletion${seq !== undefined ? ` (confirmed at #${seq})` : ""} without the content they stand for: export again with --include-pending-deletion, and import that file`,
+    ),
+  /**
+   * An import refused for a whole slot's deletion this version cannot take (`not_in_this_version`,
+   * `not_implemented`, with its confirmation's `seq`).
+   */
+  importSlotNotYet: (seq: number | undefined): Static =>
+    s(
+      `the file holds a whole slot's deletion${seq !== undefined ? ` (confirmed at #${seq})` : ""}, which this version of saveslot cannot import: import the file with a later version`,
+    ),
   /** Busy or limiting requests (a status that says so, or OAuth's `temporarily_unavailable`). */
   busy: (remote: boolean): Static =>
     remote

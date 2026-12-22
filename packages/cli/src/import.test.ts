@@ -400,6 +400,10 @@ describe("import: a refusal that says what to do instead", () => {
     expect(r.err).toContain("placeholders of a deletion it later cancels");
     expect(r.err).toContain("export again from before this deletion was confirmed");
     expect(r.err).toContain("--include-pending-deletion");
+    // The next step, true of this refusal too: not a whole slot's, not "once it has been carried out".
+    expect(r.err.trimEnd().split("\n").at(-1)).toBe(
+      "  the file holds placeholders of a deletion (confirmed at #4) without the content they stand for: export again with --include-pending-deletion, and import that file",
+    );
   });
 });
 

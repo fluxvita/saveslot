@@ -1483,9 +1483,7 @@ export class TenantPool {
         return undefined;
       });
       if (registry?.kind === "log_behind_registry") {
-        const what = registry.mismatches
-          .map((m) => `${m.deletion} (registry ${m.registry}, log ${m.log})`)
-          .join(", ");
+        const what = mismatchesText(registry.mismatches);
         throw new TenantPoolError(
           "log_behind_deletion_registry",
           `the tenant does not serve: its deletion registry has what its log cannot have reached: ${what}`,
@@ -1771,4 +1769,26 @@ export async function takeUpImport(o: {
 /** The end of the tenant's log: the `seq` of its last event, 0 when it has none. */
 async function logEndOf(store: TenantStore): Promise<number> {
   return (await store.read((tx) => readTail(tx)))?.seq ?? 0;
+}
+
+/**
+ * The deletions a tenant does not serve for (`log_behind_deletion_registry`), as the refusal names
+ * them: each its ID, for a whole slot's deletion its slot, and the registry's state and the log's.
+ * IDs and states only: no slot name.
+ */
+export function mismatchesText(
+  ms: readonly {
+    readonly deletion: string;
+    readonly registry: string;
+    readonly log: string;
+    readonly kind: string;
+    readonly slotId?: string;
+  }[],
+): string {
+  return ms
+    .map(
+      (m) =>
+        `${m.deletion} (${m.kind === "slot" ? `whole slot ${m.slotId ?? "?"}, ` : ""}registry ${m.registry}, log ${m.log})`,
+    )
+    .join(", ");
 }

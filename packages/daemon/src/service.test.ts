@@ -40,7 +40,14 @@ import { serviceCommand } from "./commands.ts";
 import { LEDGER } from "./contract-suite.fixture.ts";
 import { httpDriver, httpRequest } from "./http-driver.fixture.ts";
 import { daemonVersion, main } from "./main.ts";
-import { lastFailureFile, lockDir, pidFile, runService, socketFile } from "./service.ts";
+import {
+  lastFailureFile,
+  lockDir,
+  mismatchesOf,
+  pidFile,
+  runService,
+  socketFile,
+} from "./service.ts";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -386,7 +393,7 @@ describe("the service in process", () => {
     expect([s.state, s.reason]).toEqual(["failed", "log_behind_deletion_registry"]);
     expect(s.served).toBe(false);
     expect(lines.find((l) => l.includes(" failed "))).toContain(
-      `reason=log_behind_deletion_registry deletions=${lost}:cancelled/none`,
+      `reason=log_behind_deletion_registry deletions=${lost}:cancelled/none:privacy`,
     );
     await s.stop();
   });
@@ -799,5 +806,28 @@ describe("the service in process", () => {
     } finally {
       write.mockRestore();
     }
+  });
+});
+
+describe("the service log's deletions of a registry the log is behind", () => {
+  it("each its states and its kind; a whole slot's its slot by ID", () => {
+    expect(
+      mismatchesOf({
+        mismatches: [
+          { deletion: "pi_0000000000000001", registry: "cancelled", log: "none", kind: "privacy" },
+          {
+            deletion: "pi_0000000000000002",
+            registry: "executed",
+            log: "pending",
+            kind: "slot",
+            slotId: "sl_AAAAAAAAAAAAAAAA",
+          },
+        ],
+      }),
+    ).toEqual({
+      deletions:
+        "pi_0000000000000001:cancelled/none:privacy,pi_0000000000000002:executed/pending:slot:sl_AAAAAAAAAAAAAAAA",
+    });
+    expect(mismatchesOf({ mismatches: [] })).toEqual({});
   });
 });
