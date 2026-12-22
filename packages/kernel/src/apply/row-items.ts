@@ -60,6 +60,7 @@ export async function rowItems(
     source_kind: string;
     schema_const_sv: number | null;
     type: string;
+    slot: string | null;
   }>(
     // The restating block is read by a scalar subquery, not a second join of `log_content`: it is at
     // most one row (the key of `log_content`), null when `given_seq` is, and as a join it made the
@@ -68,16 +69,19 @@ export async function rowItems(
        CASE WHEN b.given_seq IS NULL THEN NULL ELSE
          (SELECT g.body FROM log_content g WHERE g.seq = b.given_seq AND g.path = b.given_path) END
          AS given,
-       b.given_seq, b.source_kind, b.schema_const_sv, e.type
+       b.given_seq, b.source_kind, b.schema_const_sv, e.type, e.slot
      FROM base_sources b JOIN log_events e ON e.seq = b.event_seq
      LEFT JOIN log_content c ON c.seq = b.event_seq AND c.path =
        CASE WHEN b.field_id = 'existence' THEN 'existence/' || b.k ELSE 'fields/' || b.field_id || '/' || b.k END
      WHERE b.row_id = $1 AND b.n = 0 ORDER BY b.event_seq, b.field_id COLLATE "C", b.k`,
     [rowId],
   );
+  const existence = stored.rows.filter((r) => r.field_id === "existence");
   const restatedExistence = await lastExistenceRestated(
     tx,
-    stored.rows.filter((r) => r.field_id === "existence").map((r) => Number(r.event_seq)),
+    // The row's slot: a deletion restates only items of its own slot's events.
+    existence.find((r) => r.slot !== null)?.slot ?? null,
+    existence.map((r) => Number(r.event_seq)),
     before,
   );
   const items: RowItem[] = [];
@@ -138,28 +142,36 @@ export async function rowItems(
 }
 
 /**
- * The latest restatement of each existence item of events `events` (`<event>/<k>`), of the deletion
- * confirmations not cancelled and the cancellations before `before` (all, when absent). A
- * restatement of existence gives no content block (`given_seq` stays null), so the source table
- * does not say where it is.
+ * The latest restatement of each existence item of events `events` (`<event>/<k>`) of slot `slot`,
+ * of the deletion confirmations not cancelled and the cancellations before `before` (all, when
+ * absent). A restatement of existence gives no content block (`given_seq` stays null), so the source
+ * table does not say where it is.
+ *
+ * Read by the slot's deletion events (the index `log_events_slot`, as apply.ts reads a deletion's
+ * own): a row of a slot no deletion was confirmed or cancelled in costs one empty index probe; one
+ * of a slot with deletions reads the `restated/*` blocks of that slot's deletions before `before`,
+ * not the tenant's. A deletion restates only items of its slot's events, so no other is missed.
  */
 async function lastExistenceRestated(
   tx: ReadTx,
+  slot: string | null,
   events: readonly number[],
   before: Seq | undefined,
 ): Promise<Map<string, Obj>> {
   const out = new Map<string, Obj>();
-  if (events.length === 0) return out;
+  if (events.length === 0 || slot === null) return out;
   const r = await tx.query<{ body: string }>(
     `SELECT c.body FROM log_events e JOIN log_content c ON c.seq = e.seq
-     WHERE e.type IN ('deletion.confirmed', 'deletion.cancelled')
+     WHERE e.slot = $1 AND e.type IN ('deletion.confirmed', 'deletion.cancelled')
        AND c.path LIKE 'restated/%' AND c.body IS NOT NULL
-       AND (c.body::jsonb ->> 'event')::bigint = ANY($1)
-       ${before === undefined ? "" : "AND e.seq < $2"}
+       AND (c.body::jsonb ->> 'event')::bigint = ANY($2)
+       ${before === undefined ? "" : "AND e.seq < $3"}
        AND NOT (e.type = 'deletion.confirmed'
          AND e.seq IN (SELECT confirmed_seq FROM deletions WHERE state = 'cancelled'))
      ORDER BY e.seq, c.path`,
-    (before === undefined ? [[...new Set(events)]] : [[...new Set(events)], before]) as never,
+    (before === undefined
+      ? [slot, [...new Set(events)]]
+      : [slot, [...new Set(events)], before]) as never,
   );
   for (const x of r.rows) {
     const b = JSON.parse(x.body) as Obj;
