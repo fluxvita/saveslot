@@ -107,3 +107,5 @@ add an expense: 3 requests, 2.1 KB answered, exit 0
 用 `saveslot artifact create training dashboard.json --additional-slots nutrition` 将训练与饮食放在一起。查询使用 `training.sessions` 和 `nutrition.meals` 这样的完整表名。日期参数按主来源 training 的时区计算。连接必须能读取两个来源。来源集合固定，修改版式时保持查询不变。
 
 核对多来源页的结构时，看 `query_versions`。页面缺少 `source_versions` 时，检查有没有查询失败、跳过或在查询之间切换了结构版本。总计和明细必须一致时，在同一条查询中计算。
+
+所有者刷新只依赖已存数据的页面时，所有来源都没有变化就可以跳过重复查询。只要有一条查询依赖当前时间或外部只读表，就会重新执行。连接每次都会重新执行。

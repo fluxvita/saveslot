@@ -1443,6 +1443,134 @@ describe("pages across slots", () => {
       ops: [{ table: "exercise.sessions", intent: "insert", set: { day: "2026-12-10" } }],
     } as never);
   }, T);
+  function tracedReads() {
+    const counts = { statements: 0, evaluations: 0 };
+    const store = new Proxy(t.store, {
+      get(target, prop) {
+        if (prop === "read")
+          return async (f: Parameters<typeof t.store.read>[0]) => {
+            const result = (await target.read((tx) =>
+              f(
+                new Proxy(tx, {
+                  get(raw, key) {
+                    if (key === "query")
+                      return (...args: Parameters<typeof raw.query>) => {
+                        counts.statements++;
+                        return raw.query(...args);
+                      };
+                    return Reflect.get(raw, key, raw);
+                  },
+                }),
+              ),
+            )) as Loose;
+            if (result?.result?.sv && result.result.rows) counts.evaluations++;
+            return result;
+          };
+        const v = Reflect.get(target, prop, target);
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    });
+    return { counts, tenant: served({ store }) };
+  }
+
+  it(
+    "checks receipt visibility in a fixed number of statements across twenty pages",
+    async () => {
+      const { deletionArtifacts } = await import("./affected.ts");
+      const pages: Loose[] = [];
+      const ctx = { ...make().ctx, actor: "c_full" as const };
+      const measure = async (n: number) => {
+        while (pages.length < n) pages.push(((await artifactCreate(make())) as Loose).artifact);
+        const { counts, tenant } = tracedReads();
+        const items = await deletionArtifacts(
+          tenant,
+          second,
+          "deletion_preview",
+          () => {},
+          ctx as never,
+        );
+        expect(items).toEqual(
+          pages
+            .map(({ id }) => ({ id, title: board.title }))
+            .sort((a, b) => (a.id < b.id ? -1 : 1)),
+        );
+        return counts.statements;
+      };
+      try {
+        const one = await measure(1);
+        const twenty = await measure(20);
+        expect(twenty).toBe(one);
+      } finally {
+        for (const { id, rev_token } of pages)
+          await artifactDelete(call({ artifact: id, base_rev: rev_token }));
+      }
+    },
+    T,
+  );
+
+  it(
+    "skips unchanged owner results across slots and still evaluates for connections",
+    async () => {
+      const { artifactEvaluate } = await import("./reads.ts");
+      const { id, rev_token } = ((await artifactCreate(make())) as Loose).artifact;
+      try {
+        const read = { artifact: id };
+        const first = (await artifactEvaluate(call(read))) as Loose;
+        const { counts, tenant } = tracedReads();
+        const result = await artifactEvaluate(
+          call({ ...read, if_none_match: first.etag }, { tenant }),
+        );
+        expect(result).toMatchObject({ not_modified: true });
+        expect(counts.evaluations).toBe(0);
+        const connection = call({ ...read, if_none_match: first.etag });
+        await artifactEvaluate({
+          ...connection,
+          tenant: served({ store: tenant.store }),
+          principal: "connection",
+        });
+        expect(counts.evaluations).toBe(1);
+        await write(t.store, localUserContext(t, { now: NOW }), {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: "another day" }],
+          ops: [{ table: "exercise.sessions", intent: "insert", set: { day: "2026-12-11" } }],
+        } as never);
+        const after = await artifactEvaluate(
+          call({ ...read, if_none_match: first.etag }, { tenant: served({ store: tenant.store }) }),
+        );
+        expect(after).toHaveProperty("query_versions");
+        expect(counts.evaluations).toBe(2);
+      } finally {
+        await artifactDelete(call({ artifact: id, base_rev: rev_token }));
+      }
+    },
+    T,
+  );
+
+  it(
+    "evaluates an owner query that reads the clock even when both slots are unchanged",
+    async () => {
+      const spec = {
+        ...board,
+        queries: {
+          total: {
+            sql: "SELECT now() AS at_time, sum(a.amount) AS total FROM money.spend a JOIN exercise.sessions b ON a.day=b.day",
+          },
+        },
+      };
+      const { id, rev_token } = ((await artifactCreate(call({ ...make().params, spec }))) as Loose)
+        .artifact;
+      try {
+        const { artifactEvaluate } = await import("./reads.ts");
+        const first = (await artifactEvaluate(call({ artifact: id }))) as Loose;
+        const { counts, tenant } = tracedReads();
+        await artifactEvaluate(call({ artifact: id, if_none_match: first.etag }, { tenant }));
+        expect(counts.evaluations).toBe(1);
+      } finally {
+        await artifactDelete(call({ artifact: id, base_rev: rev_token }));
+      }
+    },
+    T,
+  );
   it(
     "keeps both sources, executes the join, checks every source on list, read, replay and restore",
     async () => {
@@ -1693,7 +1821,8 @@ describe("pages across slots", () => {
         },
       });
       const result = (await artifactEvaluate({
-        ...call({ ...input, if_none_match: first.etag }, { tenant: served({ store }) }),
+        // Force an evaluation so a schema switch can occur between the two queries.
+        ...call(input, { tenant: served({ store }) }),
         web: true,
       })) as Loose;
       expect(switched).toBe(true);
@@ -1705,7 +1834,9 @@ describe("pages across slots", () => {
         total: { [money]: 1, [second]: 1 },
         second: { [money]: 1, [second]: 2 },
       });
-      const next = (await artifactEvaluate(call(input))) as Loose;
+      const next = (await artifactEvaluate(
+        call({ ...input, if_none_match: result.etag }),
+      )) as Loose;
       expect(next.source_versions).toEqual({ [money]: 1, [second]: 2 });
       expect(next.etag).not.toEqual(result.etag);
     },

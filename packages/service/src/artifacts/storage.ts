@@ -74,7 +74,7 @@ interface ArtifactRow {
   query_bindings: Bindings | null;
 }
 
-const artifactOf = (r: ArtifactRow): StoredArtifact => {
+const sourcesOf = (r: Pick<ArtifactRow, "slot_id" | "extras" | "query_bindings">) => {
   const sources = [r.slot_id, ...r.extras];
   if (r.extras.length || r.query_bindings !== null) {
     const bound = new Set(
@@ -85,10 +85,14 @@ const artifactOf = (r: ArtifactRow): StoredArtifact => {
     if (!r.extras.length || bound.size !== sources.length || !sources.every((id) => bound.has(id)))
       throw new Error("inconsistent Artifact source bindings");
   }
+  return sources;
+};
+
+const artifactOf = (r: ArtifactRow): StoredArtifact => {
   return {
     id: r.id,
     slot: r.slot_id,
-    sources,
+    sources: sourcesOf(r),
     rev: Number(r.rev),
     createdBy: r.created_by,
     createdAt: r.created_at,
@@ -252,14 +256,16 @@ export async function writeHealth(
 export async function artifactsOfSlot(
   a: AppTx,
   slot: string,
-): Promise<{ id: string; title: string }[]> {
-  const r = await a.query<{ id: string; spec: string }>(
-    `SELECT a.id, r.spec FROM ${S}.artifacts a
+): Promise<{ id: string; title: string; sources: string[] }[]> {
+  const r = await a.query<
+    Pick<ArtifactRow, "id" | "spec" | "slot_id" | "query_bindings" | "extras">
+  >(
+    `SELECT a.id, r.spec, a.slot_id, r.query_bindings, ${EXTRA} AS extras FROM ${S}.artifacts a
        JOIN ${S}.artifact_revisions r ON r.artifact_id = a.id AND r.rev = a.rev
       WHERE ${REFERENCES_SLOT} ORDER BY a.id`,
     [slot],
   );
-  return r.rows.map((x) => ({ id: x.id, title: titleOf(x.spec) }));
+  return r.rows.map((x) => ({ id: x.id, title: titleOf(x.spec), sources: sourcesOf(x) }));
 }
 
 /**
@@ -270,7 +276,7 @@ export async function artifactsOfSlot(
 export async function markSourceRemoved(
   a: AppTx,
   slot: string,
-): Promise<{ id: string; title: string }[]> {
+): Promise<{ id: string; title: string; sources: string[] }[]> {
   await a.query(
     `UPDATE ${S}.artifacts a SET health = 'source_removed' WHERE ${REFERENCES_SLOT} AND health <> 'source_removed'`,
     [slot],

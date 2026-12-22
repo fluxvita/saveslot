@@ -171,13 +171,42 @@ export function narrowed(ctx: OpsContext, sources: readonly string[]): OpsContex
   return { kind: "scoped", slots: ctx.visibility.slots.filter((x) => sources.includes(x.slot)) };
 }
 
+/** Read each source once, outside the application role. A missing or frozen source has no entry. */
+export async function liveSourceMap(
+  tx: Parameters<typeof slotState>[0],
+  sources: readonly string[],
+): Promise<Map<string, SlotState>> {
+  if (sources.length === 0) return new Map();
+  const r = await tx.query<{ id: SlotId; name: string; timezone: string; current_sv: unknown }>(
+    "SELECT id, name, timezone, current_sv FROM slots WHERE frozen_by IS NULL AND id = ANY($1)",
+    [[...new Set(sources)]] as never,
+  );
+  return new Map(
+    r.rows.map((row) => [
+      row.id,
+      {
+        slot: row.id,
+        name: row.name,
+        timezone: row.timezone,
+        sv: Number(row.current_sv),
+        frozen: false,
+      },
+    ]),
+  );
+}
+
 export async function liveSources(
   tx: Parameters<typeof slotState>[0],
   sources: readonly string[],
 ): Promise<SlotState[]> {
+  if (sources.length === 1) {
+    const one = await liveSlot(tx, sources[0] as string);
+    return one ? [one] : [];
+  }
+  const byId = await liveSourceMap(tx, sources);
   const states: SlotState[] = [];
   for (const id of sources) {
-    const state = await liveSlot(tx, id);
+    const state = byId.get(id);
     if (!state) return [];
     states.push(state);
   }
@@ -330,13 +359,14 @@ export async function artifactList(c: ArtifactCall): Promise<unknown> {
   const rows = await c.tenant.store.read(async (tx) => {
     // The slots whose Artifacts the caller lists: a connection those it sees (not removed).
     let member: string | undefined;
-    const slots: string[] | undefined =
-      c.principal === "connection"
-        ? (await visibleSlots(tx, c.ctx.visibility)).map((v) => v.slot)
-        : undefined;
+    const visible =
+      c.principal === "connection" || c.params["slot"] !== undefined
+        ? await visibleSlots(tx, c.ctx.visibility)
+        : [];
+    const slots = c.principal === "connection" ? visible.map((v) => v.slot) : undefined;
     if (c.params["slot"] !== undefined) {
       const want = slotGiven(c.params["slot"]);
-      const hit = slotNamed(await visibleSlots(tx, c.ctx.visibility), want);
+      const hit = slotNamed(visible, want);
       // A user session may name a removed slot by ID: its Artifacts are still listed.
       const id = hit?.slot ?? (c.principal === "user" && want.startsWith("sl_") ? want : undefined);
       if (id === undefined) throw notFound("slot");
@@ -351,11 +381,11 @@ export async function artifactList(c: ArtifactCall): Promise<unknown> {
       }),
       total: await countArtifacts(a, filter),
     }));
-    const names = new Map<string, string>();
-    for (const id of new Set(list.flatMap((x) => x.sources))) {
-      const state = await liveSlot(tx, id);
-      if (state !== undefined) names.set(id, state.name);
-    }
+    const states = await liveSourceMap(
+      tx,
+      list.flatMap((x) => x.sources),
+    );
+    const names = new Map([...states].map(([id, state]) => [id, state.name]));
     return {
       list,
       total,
@@ -577,26 +607,30 @@ export function readsOnlyTheLog(
  * refuses; nor when a statement does not bind (its failure is the result's).
  */
 async function followsTheLog(c: ArtifactCall, found: Seen, spec: ArtifactSpec): Promise<boolean> {
-  const slot = found.slot;
-  if (slot === undefined) return false;
+  if (found.slot === undefined) return false;
   const ctx = { ...c.ctx, visibility: narrowed(c.ctx, found.artifact.sources) };
-  const tables = await c.tenant.store.read(
-    async (tx) => (await visibleSlots(tx, ctx.visibility))[0]?.compiled.tables ?? [],
-  );
+  const visible = await c.tenant.store.read((tx) => visibleSlots(tx, ctx.visibility));
+  const schemas = new Map(visible.map((v) => [v.slot, v]));
+  if (!found.states.every((state) => schemas.get(state.slot)?.sv === state.sv)) return false;
   for (const q of Object.values(spec.queries) as { sql: string; args?: unknown[] }[]) {
     try {
       const names = await analyzeSql(c.tenant.store, ctx, {
         sql: q.sql,
         paramCount: q.args?.length ?? 0,
       });
-      if (
-        names.usesNow ||
-        !readsOnlyTheLog(
-          tables,
-          names.tables.map((x) => x.table),
+      if (names.usesNow) return false;
+      // Different slots can use the same table ID.
+      for (const [id, refs] of Map.groupBy(names.tables, (x) => x.slot)) {
+        const schema = schemas.get(id);
+        if (
+          !schema ||
+          !readsOnlyTheLog(
+            schema.compiled.tables,
+            refs.map((x) => x.table),
+          )
         )
-      )
-        return false;
+          return false;
+      }
     } catch {
       return false;
     }
@@ -610,8 +644,8 @@ const logEndOf = (c: ArtifactCall): Promise<number> =>
 
 /**
  * What the owner's etag from the write position covers (12-artifacts/03-evaluation §7): the
- * revision, the parameters, the log's end, the restores, the day, and the referenced slot's
- * schema version. A change of schema alone (a display name, say) changes a query's column
+ * revision, the parameters, the log's end, the restores and each source's
+ * identity, time zone, local day and schema version. A change of schema alone (a display name, say) changes a query's column
  * definitions and not its rows: the version keeps "not modified" from being answered then, the
  * log's end aside.
  */
@@ -630,8 +664,7 @@ export function positionEtagValue(
     canonical(params),
     end,
     restores,
-    localDay(now, found.slot?.timezone ?? "UTC"),
-    found.slot?.sv ?? null,
+    found.states.map(({ slot, timezone, sv }) => [slot, timezone, localDay(now, timezone), sv]),
   ];
 }
 
@@ -659,7 +692,6 @@ const canonical = (params: Record<string, ResolvedParam>): [string, ResolvedPara
 /** For the owner, before any query runs: whether the etag follows the log, and the log's end. */
 type Position = { readonly follows: boolean; readonly end: number };
 async function positionOf(c: ArtifactCall, found: Seen, spec: ArtifactSpec): Promise<Position> {
-  if (found.artifact.sources.length > 1) return { follows: false, end: 0 };
   const end = await logEndOf(c);
   return { follows: await followsTheLog(c, found, spec), end };
 }
@@ -757,11 +789,23 @@ async function evaluation(
 ): Promise<{ result: ArtifactEvaluation; health?: StoredHealth }> {
   const { spec } = specOf(revision.spec);
   // The owner's position, before the first query (a write after it moves the etag).
-  const position =
+  const start =
     c.principal === "user" && found.slot !== undefined
       ? (pre ?? (await positionOf(c, found, spec)))
       : undefined;
   const r = await evaluateAs(c, s, found, revision.rev, spec, given, revision.bindings);
+  // Only a complete read on the versions used to check dependencies can earn a position tag.
+  const summary =
+    found.states.length > 1 && r.evaluated
+      ? commonVersions(found.artifact.sources, r.evaluated.versions)
+      : undefined;
+  const position =
+    found.states.length <= 1 ||
+    (r.evaluated &&
+      Object.values(r.evaluated.queries).every((q) => q.status === "ok") &&
+      found.states.every(({ slot, sv }) => summary?.source_versions?.[slot] === sv))
+      ? start
+      : undefined;
   const defaults = atDefaults(spec, r.params);
   const queries: Record<string, QueryOutcome> =
     r.evaluated?.queries ??
@@ -806,7 +850,7 @@ async function evaluation(
     ...(found.slot && found.states.length > 1 && r.evaluated
       ? {
           query_versions: r.evaluated.versions,
-          ...commonVersions(found.artifact.sources, r.evaluated.versions),
+          ...summary,
           query_sources: Object.fromEntries(
             Object.entries(r.evaluated.bindings).map(([name, refs]) => [
               name,

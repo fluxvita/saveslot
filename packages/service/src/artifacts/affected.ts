@@ -16,16 +16,9 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { APP_SCHEMA, AppStorageUnavailable, withAppStorage } from "../app-storage.ts";
 import type { ServedTenant } from "../callers.ts";
-import { inRange, liveSources, narrowed } from "./reads.ts";
+import { inRange, liveSourceMap, narrowed } from "./reads.ts";
 import type { ArtifactSetting } from "./setting.ts";
-import {
-  artifactsOfSlot,
-  EXTRA,
-  markSourceRemoved,
-  REFERENCES_SLOT,
-  readArtifact,
-  titleOf,
-} from "./storage.ts";
+import { artifactsOfSlot, EXTRA, markSourceRemoved, REFERENCES_SLOT, titleOf } from "./storage.ts";
 
 type SlotId = `sl_${string}`;
 
@@ -76,30 +69,36 @@ async function listed(
   }
 }
 
+/** Check the distinct sources once, keeping single-source removal receipts visible. */
+async function visiblePages<T extends { sources: readonly string[] }>(
+  t: ServedTenant,
+  ctx: OpsContext,
+  items: readonly T[],
+): Promise<readonly T[]> {
+  const allowed = items.filter((item) => item.sources.every((id) => inRange(ctx, id)));
+  const sources = allowed.flatMap((item) => (item.sources.length > 1 ? item.sources : []));
+  if (!sources.length) return allowed;
+  const live = await t.store.read((tx) => liveSourceMap(tx, sources));
+  return allowed.filter(
+    (item) => item.sources.length === 1 || item.sources.every((id) => live.has(id)),
+  );
+}
+
+async function visibleReceipts(
+  t: ServedTenant,
+  ctx: OpsContext | undefined,
+  items: readonly (AffectedArtifact & { sources: readonly string[] })[],
+): Promise<AffectedArtifact[]> {
+  const visible = !ctx || ctx.actor.startsWith("u_") ? items : await visiblePages(t, ctx, items);
+  return visible.map(({ id, title }) => ({ id, title }));
+}
+
 /**
  * The Artifacts that reference the slot of a privacy deletion (12-artifacts/04-lifecycle §4), for
  * its preview and its receipt: their Specs are not in the cascade, and old revisions keep the
  * original text. Read only; at the receipt, read after the confirmation commits, and again when it
  * is sent again.
  */
-async function visibleReceipts(
-  t: ServedTenant,
-  s: ArtifactSetting,
-  ctx: OpsContext | undefined,
-  items: readonly AffectedArtifact[],
-) {
-  if (!ctx || ctx.actor.startsWith("u_")) return items;
-  return t.store.read(async (tx) => {
-    const result: AffectedArtifact[] = [];
-    for (const item of items) {
-      const page = await withAppStorage(tx, s.role, (a) => readArtifact(a, item.id));
-      if (!page?.sources.every((id) => inRange(ctx, id))) continue;
-      if (page.sources.length > 1 && !(await liveSources(tx, page.sources)).length) continue;
-      result.push(item);
-    }
-    return result;
-  });
-}
 export function deletionArtifacts(
   t: ServedTenant,
   slot: string,
@@ -110,7 +109,6 @@ export function deletionArtifacts(
   return listed(t, operation, warn, async (s) =>
     visibleReceipts(
       t,
-      s,
       ctx,
       await t.store.read((tx) => withAppStorage(tx, s.role, (a) => artifactsOfSlot(a, slot))),
     ),
@@ -132,7 +130,6 @@ export function slotRemovedArtifacts(
   return listed(t, "slots.remove", warn, async (s) =>
     visibleReceipts(
       t,
-      s,
       ctx,
       await t.store.write((tx) => withAppStorage(tx, s.role, (a) => markSourceRemoved(a, slot))),
     ),
@@ -153,7 +150,6 @@ export function slotDeletedArtifacts(
   return listed(t, "delete", warn, async (s) =>
     visibleReceipts(
       t,
-      s,
       ctx,
       await t.store.write((tx) => withAppStorage(tx, s.role, (a) => markSourceRemoved(a, slot))),
     ),
@@ -238,13 +234,7 @@ export async function draftAffectedArtifacts(
       n.fields.some((x) => x.slot === slot && fields.has(`${x.table}\u0000${x.field}`)) ||
       (changed.slotRenamed && n.qualifiedSlots.includes(slot));
     const out: AffectedArtifact[] = [];
-    for (const x of referencing) {
-      if (!x.sources.every((id) => inRange(ctx, id))) continue;
-      if (
-        x.sources.length > 1 &&
-        !(await t.store.read(async (tx) => (await liveSources(tx, x.sources)).length))
-      )
-        continue;
+    for (const x of await visiblePages(t, ctx, referencing)) {
       const within: OpsContext = {
         ...ctx,
         visibility: narrowed(ctx, x.sources),
