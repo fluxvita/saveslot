@@ -558,7 +558,7 @@ describe("carrying it out", () => {
   );
 
   it(
-    "deletes every row of the tenant in the control database, a revoked connection's state among them",
+    "deletes every row of the tenant in the control database, a revoked connection's state and a whole slot's register entry among them",
     async () => {
       const a = await account();
       const o = a.entry.owner;
@@ -569,6 +569,30 @@ describe("carrying it out", () => {
         state: "revoked",
         scopes: ["saveslot.read"],
       });
+      // The deletion register's entries, of both kinds: a privacy deletion's and a whole slot's.
+      const accepting = slotDeletionEntriesForTests(true);
+      try {
+        const entry = {
+          deletion: `pi_${"1".repeat(16)}`,
+          kind: "privacy",
+          state: "pending",
+          dueAt: NOW,
+          confirmedSeq: 2,
+          sources: [],
+          positions: [],
+        } as const;
+        await cp.anchors.putDeletion(a.tenant, entry as never);
+        await cp.anchors.putDeletion(a.tenant, {
+          ...entry,
+          deletion: `pi_${"2".repeat(16)}`,
+          kind: "slot",
+          confirmedSeq: 3,
+          slotId: `sl_${"3".repeat(16)}`,
+          deletions: [],
+        } as never);
+      } finally {
+        slotDeletionEntriesForTests(accepting);
+      }
       await control.write(async (tx) => {
         await tx.query("INSERT INTO anchor_artifacts (tenant, redeleted_up_to) VALUES ($1, 0)", [
           a.tenant,
