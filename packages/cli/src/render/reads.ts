@@ -791,6 +791,10 @@ export function lookupResult(r: LookupResult): Line[] {
   else out.push(lookupSummaryOf(summary, state));
   const groups = arr(x["groups"]).map(obj);
   if (groups.length > 0) {
+    if (x["groups_truncated"] === true)
+      out.push(
+        t`Only the first ${num(groups.length)} groups are shown. Use a shorter period to see later groups.`,
+      );
     out.push(t`by period:`);
     for (const g of groups)
       out.push(t`  ${bizTime(String(g["from"] ?? ""))}: ${lookupSummaryOf(g, false)}`);

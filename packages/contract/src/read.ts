@@ -513,6 +513,8 @@ export interface LookupAnswered extends CommonResult {
   period?: { from: DateStr; to: DateStr; timezone: string; applied: boolean };
   /** On a state table, `count` is of segments and there are no `fields`. */
   summary: { count: number; fields?: LookupFieldSummary[] };
+  /** More groups follow this page. The summary still covers the entire requested range. */
+  groups_truncated?: true;
   groups?: Array<{ from: DateStr; count: number; fields?: LookupFieldSummary[] }>;
   /** Untrusted as a whole. Absent when `rows` is 0. */
   rows?: { columns: SqlResult["columns"]; rows: SqlResult["rows"] };
