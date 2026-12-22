@@ -844,6 +844,7 @@ export const TEXTS = {
   activityMore: s("more: read on from that position"),
   activityNoChange: s("no table changed after this position"),
   activityEndSeen: s("end seen:"),
+  lastUsed: s("last used"),
   lastActivity: s("last activity"),
   changesArgs: s(
     "give the table, and if wanted a row (r_…) or an entity (e_…), or a state table's --key field=value instead: saveslot history changes <table> --since <point>",
