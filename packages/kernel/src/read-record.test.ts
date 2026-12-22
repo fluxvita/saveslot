@@ -42,21 +42,43 @@ const WRITES: readonly [string, RegExp][] = [
   ["flushBuffer", /\bflushBuffer\s*\(/g],
   ["buffer.record", /\.\s*record\s*\(/g],
   ["recordReads", /\.\s*recordReads\s*\(/g],
+  ["writeKeptReads", /\bwriteKeptReads\s*\(/g],
+  ["buffer.restore", /\.\s*restore\s*\(/g],
 ];
 
 /**
- * Where each may be, by label, counted. audit/reads.ts: the statements, and the functions' own
- * definitions (`flushBuffer` calls `writeReads`). ops/flush-reads.ts: `keepReads` (the buffer or
- * `recordReads`) and `flushReads` (the buffer written out). audit/activity-seen.ts: its
- * `recordReads` writes `activity_last_seen` only, the moment a principal last called `activity`,
- * which is not a read record (K10). ops/flush-reads.ts's second `flushBuffer`: the flush at the
- * buffer's bound (`flushAtBound`), the same flush. apply/apply.ts: a whole slot's deletion carried
- * out rewrites the shape of the reads it keeps (`purgeReads`), records that exist already, of every
- * caller; no read is recorded there, so the web session's flag has no part in it.
+ * Where each may be, by label, counted, and why.
+ * - audit/reads.ts: the statements, and the functions' own definitions; `flushBuffer` takes the
+ *   buffer's entries, writes them with `writeKeptReads` and, when that fails, puts them back
+ *   (`restore`).
+ * - ops/flush-reads.ts: `keepReads` (the buffer's `record`, or the store's `recordReads`);
+ *   `writeBufferedReads`, the buffer written before a write (`flushBuffer`, and `restore` when it
+ *   fails); `writeEachApart`, the buffer written one entry at a time (`writeKeptReads`, and the rest
+ *   put back with `restore` when one fails); and `flushRequest`, which both `flushReads` and the
+ *   flush at the buffer's bound (`flushAtBound`) run (`flushBuffer`, and `restore` when it fails).
+ *   Each of these writes entries `keepReads` kept, never a read of its own.
+ * - audit/activity-seen.ts: its `recordReads` writes `activity_last_seen` only, the moment a
+ *   principal last called `activity`, which is not a read record (K10).
+ * - apply/apply.ts: a whole slot's deletion carried out rewrites the shape of the reads it keeps
+ *   (`purgeReads`), records that exist already, of every caller; no read is recorded there, so the
+ *   web session's flag has no part in it.
  */
 const ALLOWED: Record<string, Record<string, number>> = {
-  "audit/reads.ts": { "INSERT read record": 3, writeReads: 2, flushBuffer: 1 },
-  "ops/flush-reads.ts": { writeReads: 1, flushBuffer: 2, "buffer.record": 1, recordReads: 1 },
+  "audit/reads.ts": {
+    "INSERT read record": 3,
+    writeReads: 2,
+    flushBuffer: 1,
+    writeKeptReads: 2,
+    "buffer.restore": 1,
+  },
+  "ops/flush-reads.ts": {
+    writeReads: 1,
+    flushBuffer: 2,
+    "buffer.record": 1,
+    recordReads: 1,
+    writeKeptReads: 1,
+    "buffer.restore": 3,
+  },
   "audit/activity-seen.ts": { recordReads: 1 },
   "apply/apply.ts": { "UPDATE read record": 1 },
 };
