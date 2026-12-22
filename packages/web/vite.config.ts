@@ -27,11 +27,17 @@ function mockWeb(): Plugin {
           const headers: Record<string, string> = {};
           for (const [k, v] of Object.entries(req.headers))
             if (typeof v === "string") headers[k.toLowerCase()] = v;
+          // A long poll of `activity` ends when the page goes away.
+          const gone = new AbortController();
+          res.on("close", () => {
+            if (!res.writableEnded) gone.abort();
+          });
           const request: MockRequest = {
             method: req.method ?? "GET",
             url,
             headers,
             body: Buffer.concat(chunks).toString("utf8"),
+            signal: gone.signal,
           };
           const answer = await handleMock(scenario, request);
           const send = () => {

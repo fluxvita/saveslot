@@ -1,6 +1,8 @@
 // Artifact detail page (`/artifacts/{id}`):
-// - Calm editorial header with quiet Customize button + overflow `···` menu (Revisions, Health, Auto-refresh, Delete)
+// - Calm editorial header with quiet Customize button + overflow `···` menu (Revisions, Health, Delete)
 // - Custom-styled parameter controls + subtle freshness indicator with one-click Refresh
+// - Refreshes with the data: the browser's one long poll of `activity` (../activity-hub.ts) and
+//   the rules of when to evaluate again (../artifact-refresh.ts), 13-web-viewer/02-sessions §3.1
 // - Full Spec block rendering via ArtifactBlocks (supports Editorial and Copilot visual systems)
 
 import type {
@@ -18,18 +20,13 @@ import {
   type ThemeMode,
 } from "@fluxvita/saveslot-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { activityHubFor } from "../activity-hub.ts";
+import { type RefreshOutcome, RefreshScheduler } from "../artifact-refresh.ts";
 import { type WebClient, WebError } from "../client.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
 import { DeleteConfirmModal } from "./DeleteConfirmModal.tsx";
 import { HealthDrawer } from "./HealthDrawer.tsx";
-import {
-  ActivityIcon,
-  ChevronDownIcon,
-  HistoryIcon,
-  LayoutIcon,
-  MoreIcon,
-  TrashIcon,
-} from "./Icons.tsx";
+import { ActivityIcon, HistoryIcon, LayoutIcon, MoreIcon, TrashIcon } from "./Icons.tsx";
 import { LayoutEditorDrawer } from "./LayoutEditorDrawer.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
 import { RevisionsDrawer } from "./RevisionsDrawer.tsx";
@@ -118,7 +115,6 @@ export function ArtifactDetailTitleBlock({
 export function ArtifactDetailPage({
   client,
   artifactId,
-  sessionMode,
   serviceVersion,
   theme,
   locale,
@@ -128,7 +124,6 @@ export function ArtifactDetailPage({
 }: {
   readonly client: WebClient;
   readonly artifactId: string;
-  readonly sessionMode: "local" | "server";
   /** The service's version, from the session: the layout editor edits only at its minor version. */
   readonly serviceVersion: string;
   readonly theme: ThemeMode;
@@ -158,15 +153,17 @@ export function ArtifactDetailPage({
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  // Default check interval: 5 min in local mode (03-local-access §3), 1 min in server mode.
-  const [refreshSeconds, setRefreshSeconds] = useState<number>(sessionMode === "local" ? 300 : 60);
-
   const activeParamsRef = useRef(activeParams);
   activeParamsRef.current = activeParams;
   const etagRef = useRef<string | undefined>(evaluation?.etag);
   etagRef.current = evaluation?.etag;
   /** Earliest timestamp (ms) at which another `If-None-Match` check may be sent after a 429 `min_interval`. */
   const nextAllowedCheckAtRef = useRef<number>(0);
+  const hub = useMemo(() => activityHubFor(client), [client]);
+  /** When to evaluate again for `activity` entries; one per Artifact opened. */
+  const schedulerRef = useRef<RefreshScheduler | null>(null);
+  const onUnauthorizedRef = useRef(onUnauthorized);
+  onUnauthorizedRef.current = onUnauthorized;
 
   // Close overflow menu on outside click or Escape.
   useEffect(() => {
@@ -192,6 +189,7 @@ export function ArtifactDetailPage({
       setLoading(true);
       setError(null);
       setNotFound(false);
+      const startedAt = Date.now();
       try {
         const retained = preserveParams ? activeParamsRef.current : undefined;
         const hash = window.location.hash;
@@ -201,21 +199,31 @@ export function ArtifactDetailPage({
           retained || hasChoices ? {} : { evaluate: true },
         );
         setData(res);
+        let tables: readonly string[] | undefined;
         const selected = retained ?? (hasChoices ? linkedParams(res.spec, hash) : undefined);
         if (selected) {
           setActiveParams(selected);
           const ev = await client.evaluateArtifact(artifactId, { params: selected });
-          if (!("not_modified" in ev)) setEvaluation(ev);
+          if (!("not_modified" in ev)) {
+            setEvaluation(ev);
+            tables = ev.tables;
+          }
         } else {
           setActiveParams(undefined);
           setParamsEpoch((n) => n + 1);
           if (res.evaluation !== undefined) {
             setEvaluation(res.evaluation);
+            tables = res.evaluation.tables;
           } else {
             const ev = await client.evaluateArtifact(artifactId);
-            if (!("not_modified" in ev)) setEvaluation(ev);
+            if (!("not_modified" in ev)) {
+              setEvaluation(ev);
+              tables = ev.tables;
+            }
           }
         }
+        schedulerRef.current?.setTarget(res.artifact.slot, tables);
+        schedulerRef.current?.evaluated(startedAt);
         nextAllowedCheckAtRef.current = 0;
         setLastCheckedAt(new Date());
         setWasUnchanged(false);
@@ -236,14 +244,32 @@ export function ArtifactDetailPage({
     [client, artifactId, onUnauthorized],
   );
 
+  // Opening: the position first, then the evaluation, then the entries after that position
+  // (02-sessions «Position and the start»).
   useEffect(() => {
     setActiveParams(undefined);
     setParamsEpoch((n) => n + 1);
     setDrawer("none");
     setMenuOpen(false);
     setToast(null);
-    void loadArtifact(false);
-  }, [loadArtifact]);
+    const scheduler = new RefreshScheduler({ evaluate: () => evaluateRef.current() });
+    schedulerRef.current = scheduler;
+    let open = true;
+    const subscription = hub.subscribe({
+      entries: (entries) => scheduler.offer(entries),
+      resync: () => scheduler.resync(),
+      unauthorized: (login, reason) => onUnauthorizedRef.current(login, reason),
+    });
+    void subscription.start.then(() => {
+      if (open) void loadArtifact(false);
+    });
+    return () => {
+      open = false;
+      subscription.unsubscribe();
+      scheduler.dispose();
+      if (schedulerRef.current === scheduler) schedulerRef.current = null;
+    };
+  }, [loadArtifact, hub]);
 
   const specTitle = useMemo(() => {
     if (data === null) return undefined;
@@ -253,12 +279,18 @@ export function ArtifactDetailPage({
   }, [data]);
 
   const evaluateNow = useCallback(
-    async (overrideParams?: Record<string, ParamValue>, useEtag = true) => {
+    async (
+      overrideParams?: Record<string, ParamValue>,
+      useEtag = true,
+    ): Promise<RefreshOutcome> => {
       if (useEtag && Date.now() < nextAllowedCheckAtRef.current) {
         setLastCheckedAt(new Date());
         setWasUnchanged(true);
         setError(null);
-        return;
+        return {
+          kind: "limited",
+          retryAfter: Math.ceil((nextAllowedCheckAtRef.current - Date.now()) / 1000),
+        };
       }
       setRefreshing(true);
       setError(null);
@@ -276,16 +308,18 @@ export function ArtifactDetailPage({
         } else {
           setEvaluation(res);
           setWasUnchanged(false);
+          if (data !== null) schedulerRef.current?.setTarget(data.artifact.slot, res.tables);
         }
+        return { kind: "done" };
       } catch (err) {
         if (err instanceof WebError && err.status === 401) {
           onUnauthorized(err.login, err.reason);
-          return;
+          return { kind: "stop" };
         }
         if (err instanceof WebError && err.status === 404) {
           setNotFound(true);
           setError(null);
-          return;
+          return { kind: "stop" };
         }
         if (
           err instanceof WebError &&
@@ -297,33 +331,55 @@ export function ArtifactDetailPage({
           setLastCheckedAt(new Date());
           setWasUnchanged(true);
           setError(null);
-          return;
+          return { kind: "limited", retryAfter: waitSec };
         }
         setError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
+        return { kind: "failed" };
       } finally {
         setRefreshing(false);
       }
     },
-    [client, artifactId, onUnauthorized],
+    [client, artifactId, onUnauthorized, data],
   );
 
-  // Automatic refresh timer: pauses while tab is hidden, a drawer/modal is open, or within `retry_after`.
+  /** The scheduler's evaluation: with the `etag`, as any check (02-sessions «Joining entries»). */
+  const evaluateRef = useRef<() => Promise<RefreshOutcome>>(async () => ({ kind: "failed" }));
+  evaluateRef.current = () => evaluateNow(undefined, true);
+
+  /** The page's own evaluation (the refresh button, a parameter): the scheduler counts it too. */
+  const evaluateByHand = useCallback(
+    async (overrideParams?: Record<string, ParamValue>, useEtag = true) => {
+      const startedAt = Date.now();
+      const outcome = await evaluateNow(overrideParams, useEtag);
+      if (outcome.kind === "done") schedulerRef.current?.evaluated(startedAt);
+      else if (outcome.kind === "limited")
+        schedulerRef.current?.limited(Date.now() + outcome.retryAfter * 1000);
+    },
+    [evaluateNow],
+  );
+
+  // Evaluations for entries only in the foreground, with no drawer or dialog over the page: what
+  // arrives meanwhile waits (02-sessions «In the background»).
   useEffect(() => {
-    if (refreshSeconds <= 0 || data === null) return;
-    const id = window.setInterval(() => {
-      if (document.visibilityState === "hidden" || drawer !== "none") return;
-      if (Date.now() < nextAllowedCheckAtRef.current) return;
-      void evaluateNow(undefined, true);
-    }, refreshSeconds * 1000);
-    return () => window.clearInterval(id);
-  }, [refreshSeconds, data, drawer, evaluateNow]);
+    if (data === null) return;
+    const scheduler = schedulerRef.current;
+    if (scheduler === null) return;
+    const update = () =>
+      scheduler.setActive(document.visibilityState !== "hidden" && drawer === "none");
+    update();
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      document.removeEventListener("visibilitychange", update);
+      scheduler.setActive(false);
+    };
+  }, [data, drawer]);
 
   const hasParams = useMemo(() => data !== null && paramsDeclared(data.spec).length > 0, [data]);
 
   const handleParamsChange = (next: Record<string, ParamValue>) => {
     nextAllowedCheckAtRef.current = 0;
     setActiveParams(next);
-    void evaluateNow(next, false);
+    void evaluateByHand(next, false);
   };
 
   const rawBlocks = useMemo(
@@ -388,7 +444,7 @@ export function ArtifactDetailPage({
       {...(wasUnchanged && lastCheckedAt !== null ? { unchangedAt: lastCheckedAt } : {})}
       refreshing={refreshing}
       locale={locale}
-      onRefresh={() => void evaluateNow(undefined, true)}
+      onRefresh={() => void evaluateByHand(undefined, true)}
     />
   );
 
@@ -470,29 +526,6 @@ export function ArtifactDetailPage({
 
                 <div className="wv-menu-sep" />
 
-                <div className="wv-menu-refresh-row">
-                  <label htmlFor="wv-auto-refresh" className="wv-menu-refresh-lbl">
-                    {s.autoRefreshLabel}
-                  </label>
-                  <div className="wv-select-wrap">
-                    <select
-                      id="wv-auto-refresh"
-                      className="wv-menu-select"
-                      value={refreshSeconds}
-                      onChange={(e) => setRefreshSeconds(Number(e.target.value))}
-                    >
-                      <option value={0}>{s.autoRefreshOff}</option>
-                      <option value={30}>{s.autoRefreshSeconds(30)}</option>
-                      <option value={60}>{s.autoRefreshMinutes(1)}</option>
-                      <option value={300}>{s.autoRefreshMinutes(5)}</option>
-                      <option value={900}>{s.autoRefreshMinutes(15)}</option>
-                    </select>
-                    <ChevronDownIcon className="wv-select-chevron" />
-                  </div>
-                </div>
-
-                <div className="wv-menu-sep" />
-
                 <button
                   type="button"
                   className="wv-menu-item is-danger"
@@ -526,7 +559,7 @@ export function ArtifactDetailPage({
           <button
             type="button"
             className="wv-btn wv-btn-sm"
-            onClick={() => void evaluateNow(undefined, false)}
+            onClick={() => void evaluateByHand(undefined, false)}
           >
             {s.retry}
           </button>

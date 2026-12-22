@@ -379,7 +379,6 @@ export function App({
             key={route.id}
             client={client}
             artifactId={route.id}
-            sessionMode={state.session.mode}
             serviceVersion={state.session.version}
             theme={theme}
             locale={locale}
