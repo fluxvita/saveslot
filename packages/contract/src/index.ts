@@ -28,5 +28,6 @@ export * from "./schema.ts";
 export * from "./slot-document.ts";
 export * from "./tool-descriptions.ts";
 export * from "./validation.ts";
+export * from "./viewer-link.ts";
 export * from "./write.ts";
 export * from "./write-tools.ts";

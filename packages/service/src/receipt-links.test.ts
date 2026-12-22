@@ -43,12 +43,14 @@ const table = (name: string) => ({
   fields: [{ name: "text", type: "text", description: `what is on it, as at ${EVIL}` }],
 });
 
-const served = (viewer?: (path: string) => string): ServedTenant => ({
+/** Server mode with a base (a function), local mode, or server mode without one. */
+type Mode = ((path: string) => string) | "local" | undefined;
+const served = (mode: Mode): ServedTenant => ({
   tenant: t.tenant,
   store: t.store,
   anchor: t.anchor,
   connections: {} as never,
-  ...(viewer !== undefined ? { viewer } : {}),
+  ...(mode === "local" ? { local: true as const } : mode !== undefined ? { viewer: mode } : {}),
 });
 const server = (path: string) => `${BASE}${path}`;
 
@@ -56,11 +58,11 @@ let tasks = 0;
 const op = (
   operation: string,
   params: Record<string, unknown>,
-  viewer?: (path: string) => string,
+  mode?: Mode,
   task = `task-${++tasks}`,
 ): Promise<Loose> =>
   runOperation({
-    tenant: served(viewer),
+    tenant: served(mode),
     cursors: keys,
     operation: operation as never,
     call: { ctx: { ...localUserContext(t, { now: NOW }), task }, params, scopes: [] },
@@ -139,10 +141,24 @@ describe("a receipt's link", () => {
   );
 
   it(
-    "local mode: the page's address alone",
+    "local mode: no link, the page's address alone as path",
     async () => {
-      const r = await op("write", write([insert("tags", "e")]), (path) => path);
-      expect(r.link).toMatch(new RegExp(`^/slots/${slotId}/tables/t[0-9]+/rows/${ROW}$`));
+      const r = await op("write", write([insert("tags", "e")]), "local");
+      expect(r.link).toBeUndefined();
+      expect(r.path).toMatch(new RegExp(`^/slots/${slotId}/tables/t[0-9]+/rows/${ROW}$`));
+      const d = await op(
+        "schema_draft",
+        {
+          document: {
+            slot: "local_notes",
+            base_version: null,
+            timezone: "UTC",
+            tables: [table("pages")],
+          },
+        },
+        "local",
+      );
+      expect([d.link, d.path]).toEqual([undefined, `/slots/${d.slot_id}`]);
     },
     T,
   );
@@ -151,7 +167,7 @@ describe("a receipt's link", () => {
     "no address configured: no link",
     async () => {
       const r = await op("write", write([insert("tags", "f")]));
-      expect(r.link).toBeUndefined();
+      expect([r.link, r.path]).toEqual([undefined, undefined]);
     },
     T,
   );

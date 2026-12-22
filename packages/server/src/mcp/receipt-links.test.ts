@@ -47,16 +47,23 @@ describe("the link in a receipt (05 §6)", () => {
     expect(outside(renderStrict("record_write", write(link), NOW))).toContain(`View: ${link}`);
   });
 
-  it("local mode: the page's address alone, written as saveslot open", () => {
-    expect(second("record_write", write(`/slots/${SLOT}/tables/t2`))).toBe(
-      `View: saveslot open /slots/${SLOT}/tables/t2`,
-    );
+  it("local mode: the page's address as path, written as saveslot open", () => {
+    const r = { ...write(), path: `/slots/${SLOT}/tables/t2` };
+    expect(second("record_write", r)).toBe(`View: saveslot open /slots/${SLOT}/tables/t2`);
   });
 
-  it("no link, or one not of a link's shape: no line", () => {
-    for (const link of [undefined, EVIL, `${EVIL}?/slots/${SLOT}`, `${BASE}/slots/notes`]) {
+  it("no link, or one not of a link's shape, and a path given as a link: no line", () => {
+    const links = [
+      undefined,
+      EVIL,
+      `${EVIL}?/slots/${SLOT}`,
+      `${BASE}/slots/notes`,
+      `/slots/${SLOT}`,
+    ];
+    for (const link of links) {
       expect(renderStrict("record_write", write(link), NOW)).not.toContain("View:");
     }
+    expect(renderStrict("record_write", { ...write(), path: EVIL }, NOW)).not.toContain("View:");
   });
 
   it("an address in stored text stays inside the boundary; the link line is the same", () => {

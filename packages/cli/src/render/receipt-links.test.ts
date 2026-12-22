@@ -8,7 +8,7 @@ import { render } from "./text.ts";
 import { writeReceipt } from "./writes.ts";
 
 const SLOT = "sl_0123456789ABCDEF";
-const receipt = (link?: string) =>
+const receipt = (link?: string, path?: string) =>
   ({
     status: "saved",
     sv: 1,
@@ -19,9 +19,10 @@ const receipt = (link?: string) =>
     pending: [],
     superseded: [],
     ...(link !== undefined ? { link } : {}),
+    ...(path !== undefined ? { path } : {}),
   }) as unknown as WriteResult;
-const lines = (link?: string) =>
-  render(writeReceipt(receipt(link)), { kind: "tagged" }).split("\n");
+const lines = (link?: string, path?: string) =>
+  render(writeReceipt(receipt(link, path)), { kind: "tagged" }).split("\n");
 
 describe("the link in a CLI receipt", () => {
   it("is the line after the first, outside the boundary", () => {
@@ -29,12 +30,12 @@ describe("the link in a CLI receipt", () => {
     expect(lines(link)[1]).toBe(`View: ${link}`);
   });
 
-  it("in local mode is saveslot open with the page's address", () => {
-    expect(lines(`/slots/${SLOT}`)[1]).toBe(`View: saveslot open /slots/${SLOT}`);
+  it("in local mode is saveslot open with the page's address, from path", () => {
+    expect(lines(undefined, `/slots/${SLOT}`)[1]).toBe(`View: saveslot open /slots/${SLOT}`);
   });
 
   it("is not written for a value not of a link's shape", () => {
-    for (const link of [undefined, "https://attacker.example/x", `/slots/${SLOT}/notes`]) {
+    for (const link of [undefined, "https://attacker.example/x", `/slots/${SLOT}`]) {
       expect(lines(link).join("\n")).not.toContain("View:");
     }
   });

@@ -68,7 +68,7 @@ export function writeReceipt(r: WriteResult): Line[] {
         : x["status"] === "pending"
           ? t`Recorded as ${op(x["seq"])}, part of it waiting for the user's decision (${num(ops.length)} ops, schema v${count(x["sv"])})`
           : t`Saved as ${op(x["seq"])} (${num(ops.length)} ops, schema v${count(x["sv"])})`,
-    ...viewLine(x["link"]),
+    ...viewLine(x),
   ];
   ops.forEach((o, i) => {
     out.push(...opLines(o, i));

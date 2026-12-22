@@ -135,6 +135,16 @@ describe("the server mode's configuration", () => {
     ["SAVESLOT_VIEWER_URL", "https://app.example.com/view/", "ends with /"],
     [
       "SAVESLOT_VIEWER_URL",
+      "https://app.example.com/view?tenant=a",
+      "is not a plain base: protocol, host, port and path segments of letters, digits, . _ ~ - only; no query, fragment, user or percent escape",
+    ],
+    [
+      "SAVESLOT_VIEWER_URL",
+      "https://app.example.com/my%20view",
+      "is not a plain base: protocol, host, port and path segments of letters, digits, . _ ~ - only; no query, fragment, user or percent escape",
+    ],
+    [
+      "SAVESLOT_VIEWER_URL",
       "http://app.example.com/view",
       "http:// is taken on a loopback host only; give https://",
     ],

@@ -1,5 +1,7 @@
 // HTTP and MCP adapters for saveslot (docs/zh-CN/spec/02-architecture.md §11).
 
+// The base a receipt's link takes, for the daemon's check of SAVESLOT_VIEWER_URL at start.
+export { VIEWER_BASE } from "@fluxvita/saveslot-contract";
 export * from "./api.ts";
 export * from "./local.ts";
 export * from "./local-web.ts";

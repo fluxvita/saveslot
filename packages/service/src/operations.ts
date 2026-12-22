@@ -1063,24 +1063,38 @@ function pageAddress(p: WritePlace): string {
 }
 
 /**
- * A write's receipt with its `link` (04-contract-types `WriteResult.link`): none when the
+ * Where a receipt says its page is (13-web-viewer/01-origins §2): in local mode the address alone
+ * (`path`); in server mode its URL (`link`) when the deployment has a base for it; else nothing.
+ */
+function pageOf(
+  t: ServedTenant,
+): ((p: WritePlace) => { link: string } | { path: string }) | undefined {
+  if (t.local === true) return (p) => ({ path: pageAddress(p) });
+  const viewer = t.viewer;
+  return viewer === undefined ? undefined : (p) => ({ link: viewer(pageAddress(p)) });
+}
+
+/**
+ * A write's receipt with its page (04-contract-types `WriteResult.link`, `path`): none when the
  * deployment has no address for it, nothing was recorded, or the original write was deleted. Read
  * after the write, as a replay is answered: from the configuration as it is now.
  */
 async function withWriteLink<T>(t: ServedTenant, receipt: T): Promise<T> {
   const r = receipt as { readonly seq?: unknown; readonly original_deleted?: unknown };
-  if (t.viewer === undefined || typeof r.seq !== "number" || r.original_deleted !== undefined)
+  const page = pageOf(t);
+  if (page === undefined || typeof r.seq !== "number" || r.original_deleted !== undefined)
     return receipt;
   const place = await writePlace(t.store, r.seq);
-  return place === undefined ? receipt : { ...receipt, link: t.viewer(pageAddress(place)) };
+  return place === undefined ? receipt : { ...receipt, ...page(place) };
 }
 
-/** A schema draft's receipt with its `link` to its slot (04-contract-types `SchemaDraftResult.link`). */
+/** A schema draft's receipt with its slot's page (04-contract-types `SchemaDraftResult.link`, `path`). */
 function withDraftLink<T>(t: ServedTenant, receipt: T): T {
   const slot = (receipt as { readonly slot_id?: unknown }).slot_id;
-  return t.viewer === undefined || typeof slot !== "string"
+  const page = pageOf(t);
+  return page === undefined || typeof slot !== "string"
     ? receipt
-    : { ...receipt, link: t.viewer(pageAddress({ slot })) };
+    : { ...receipt, ...page({ slot }) };
 }
 
 export async function runOperation(given: RunOperation): Promise<unknown> {

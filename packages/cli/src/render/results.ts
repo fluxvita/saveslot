@@ -329,7 +329,7 @@ export function slotCreated(r: SchemaDraftResult, chosenTimezone: string | undef
       tables.map((p) => [p]),
       t`, `,
     )})`,
-    ...viewLine(r.link),
+    ...viewLine(r),
   ];
   if (chosenTimezone !== undefined) {
     out.push(t`${words(TEXTS.timezoneChosen)} ${untrusted(chosenTimezone)}`);
@@ -360,7 +360,7 @@ export function slotChanged(r: SchemaDraftResult): Line[] {
     r.outcome === "applied"
       ? t`${words(TEXTS.changedSlot)} ${name(r.slot)} · ${words(TEXTS.schemaVersion)}${num(r.sv ?? r.target_sv)}`
       : t`${words(TEXTS.changeSubmitted)} ${name(r.slot)} · ${words(TEXTS.schemaVersion)}${num(r.target_sv)}`,
-    ...viewLine(r.link),
+    ...viewLine(r),
   ];
   for (const c of r.changes ?? []) {
     const x = c as unknown as Record<string, unknown>;

@@ -181,6 +181,8 @@ export interface SchemaDraftResult extends CommonResult {
   superseded_draft?: DraftId;
   /** The viewer's page of the slot (13-web-viewer/01-origins §2), as `WriteResult.link`. */
   link?: string;
+  /** Local mode: the slot's page address alone, in place of `link`. */
+  path?: string;
   /**
    * The Artifacts whose current revision's queries refer to what this draft drops or renames
    * (12-artifacts/04-lifecycle §5). `id` is an `ArtifactId` (./artifacts.ts, a string), not

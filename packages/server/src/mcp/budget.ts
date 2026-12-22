@@ -152,6 +152,7 @@ function shortenWrite(w: R, fitsAs: (w: R) => boolean): R {
       ...(out["seq"] !== undefined ? { seq: out["seq"] } : {}),
       // Its link is never left out (05 §6 «The link in a receipt»).
       ...(out["link"] !== undefined ? { link: out["link"] } : {}),
+      ...(out["path"] !== undefined ? { path: out["path"] } : {}),
       ...(out["replayed"] !== undefined ? { replayed: out["replayed"] } : {}),
       ...(out["original_deleted"] !== undefined
         ? { original_deleted: out["original_deleted"] }

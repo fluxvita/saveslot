@@ -31,6 +31,8 @@ import {
   inEscapedSet,
   lessThanEscaped,
   SHOWN_CHARS,
+  VIEWER_LINK,
+  VIEWER_PATH,
   writeJson,
 } from "@fluxvita/saveslot-contract";
 import { MAX_CONFIRM } from "@fluxvita/saveslot-service";
@@ -199,11 +201,10 @@ const SHAPES = {
   // person»).
   confirmUrl:
     /^https?:\/\/[A-Za-z0-9.:[\]-]{1,255}(?:\/[A-Za-z0-9._~-]{1,255}){0,16}\/confirm\/[A-Za-z0-9_-]{22}$/,
-  // A receipt's link (13-web-viewer/01-origins §2): the configured base (scheme, host, port, path),
-  // or none in local mode, then a page's address of 13-web-viewer/05-browsing §8 made of IDs only.
-  viewerLink: new RegExp(
-    `^(?:https?://[A-Za-z0-9.:[\\]-]{1,255}(?:/[A-Za-z0-9._~-]{1,255}){0,16})?/slots/sl_${CROCKFORD}{16}(?:/tables/t[1-9][0-9]{0,8}(?:/rows/[re]_${CROCKFORD}{26})?)?$`,
-  ),
+  // A receipt's link and, in local mode, its path (13-web-viewer/01-origins §2): the same rule the
+  // server checks SAVESLOT_VIEWER_URL by at start (contract `viewer-link.ts`).
+  viewerLink: VIEWER_LINK,
+  viewerPath: VIEWER_PATH,
 } as const;
 
 /** The time zones a moment may name: the runtime's, and UTC. */
@@ -244,6 +245,7 @@ const isShaped = (v: string) =>
   SHAPES.code.test(v) ||
   SHAPES.confirmUrl.test(v) ||
   SHAPES.viewerLink.test(v) ||
+  SHAPES.viewerPath.test(v) ||
   isTime(v) ||
   isLocal(v);
 
@@ -270,6 +272,10 @@ export const confirmUrl = (v: string): Part =>
  */
 export const viewerLink = (v: unknown): Part | undefined =>
   typeof v === "string" && SHAPES.viewerLink.test(v) ? make("value", v) : undefined;
+
+/** A receipt's page address in local mode (`path`), as the service built it; undefined otherwise. */
+export const viewerPath = (v: unknown): Part | undefined =>
+  typeof v === "string" && SHAPES.viewerPath.test(v) ? make("value", v) : undefined;
 
 /** An ID or a version token, as the service writes it; never one a caller sent. */
 export const id = (v: string): Part => shaped(SHAPES.id.test(mustString(v)), "an ID", v);

@@ -80,6 +80,7 @@ import {
   time,
   untrusted,
   viewerLink,
+  viewerPath,
 } from "./text.ts";
 import { WITHHELD_WHY } from "./tools.ts";
 
@@ -3003,13 +3004,14 @@ function slotOf(r: R): Part[] {
 
 /**
  * A receipt's link to the viewer's page of what it touched (05 §6 «The link in a receipt»), outside
- * the boundary: `View: <link>`; in local mode, where the link is the page's address alone, `View:
- * saveslot open <address>`. None when there is no link, or one not of that shape.
+ * the boundary: `View: <link>`; in local mode, from its `path`, `View: saveslot open <path>`. None
+ * when it has neither, or one not of its shape.
  */
 function viewLine(r: R): Line[] {
   const link = viewerLink(r["link"]);
-  if (link === undefined) return [];
-  return [String(r["link"]).startsWith("/") ? t`View: saveslot open ${link}` : t`View: ${link}`];
+  if (link !== undefined) return [t`View: ${link}`];
+  const path = viewerPath(r["path"]);
+  return path !== undefined ? [t`View: saveslot open ${path}`] : [];
 }
 
 function write(r: R, now: Date, _who?: RenderFor, tool?: ToolName): Line[] {

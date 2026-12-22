@@ -8,6 +8,7 @@
 
 import { isIP } from "node:net";
 import { isAbsolute } from "node:path";
+import { VIEWER_BASE } from "@fluxvita/saveslot-server";
 import {
   ACTIVITY_WAIT_DEFAULTS,
   type ActivityWaitLimits,
@@ -339,10 +340,19 @@ function artifactUrl(text: string): string {
   return text;
 }
 
-/** The base of the viewer's page addresses (06-cli §4.1): a page's address, no trailing `/`. */
+/**
+ * The base of the viewer's page addresses (06-cli §4.1): a page's address, of the shape MCP and the
+ * CLI take before they write a receipt's link line (`VIEWER_BASE`), so that a base taken here
+ * always gives the line.
+ */
 function viewerUrl(text: string): string {
   if (text.endsWith("/")) throw new Bad("ends with /");
   pageUrl(text);
+  if (!VIEWER_BASE.test(text)) {
+    throw new Bad(
+      "is not a plain base: protocol, host, port and path segments of letters, digits, . _ ~ - only; no query, fragment, user or percent escape",
+    );
+  }
   return text;
 }
 

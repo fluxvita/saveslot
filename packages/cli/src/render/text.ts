@@ -16,6 +16,7 @@
 // writes it, ` | ` between them, and a line of column names that only the tagged output has;
 // otherwise the fields and their values as every other value is written.
 
+import { VIEWER_LINK, VIEWER_PATH } from "@fluxvita/saveslot-client";
 import type { Static } from "../texts.ts";
 import {
   cutCodePoints,
@@ -112,11 +113,6 @@ const SHAPES = {
   table: /^[A-Za-z][A-Za-z0-9_]{0,62}(?:\.[A-Za-z][A-Za-z0-9_]{0,62})?$/,
   // Canonical decimal text.
   number: /^-?(?:0|[1-9][0-9]{0,30})(?:\.[0-9]{0,29}[1-9])?$/,
-  // A receipt's link (13-web-viewer/01-origins §2): the configured base, or none in local mode,
-  // then a page's address of 13-web-viewer/05-browsing §8 made of IDs only.
-  viewerLink: new RegExp(
-    `^(?:https?://[A-Za-z0-9.:[\\]-]{1,255}(?:/[A-Za-z0-9._~-]{1,255}){0,16})?/slots/sl_${CROCKFORD}{16}(?:/tables/t[1-9][0-9]{0,8}(?:/rows/[re]_${CROCKFORD}{26})?)?$`,
-  ),
   // A UTC moment as the service records it.
   time: /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?Z$/,
 } as const;
@@ -130,13 +126,16 @@ export const id = (v: string): Part => shaped(SHAPES.id.test(v), v);
 
 /**
  * A receipt's link to the viewer's page of what it touched (05-surfaces §6 «The link in a
- * receipt»): `View: <link>`, or `View: saveslot open <address>` in local mode, where the link is
- * the address alone. None when there is no link, or one not of that shape.
+ * receipt»): `View: <link>`, or in local mode, from its `path`, `View: saveslot open <path>`. None
+ * when it has neither, or one not of its shape (the rule the server checks its base by at start).
  */
-export function viewLine(link: unknown): Line[] {
-  if (typeof link !== "string" || !SHAPES.viewerLink.test(link)) return [];
-  return [link.startsWith("/") ? t`View: saveslot open ${own(link)}` : t`View: ${own(link)}`];
+export function viewLine(r: { readonly link?: unknown; readonly path?: unknown }): Line[] {
+  if (typeof r.link === "string" && VIEWER_LINK.test(r.link)) return [t`View: ${own(r.link)}`];
+  if (typeof r.path === "string" && VIEWER_PATH.test(r.path))
+    return [t`View: saveslot open ${own(r.path)}`];
+  return [];
 }
+
 export const handle = (v: string): Part => shaped(SHAPES.handle.test(v), v);
 export const confirmHandle = (v: string): Part => shaped(SHAPES.confirm.test(v), v);
 export const name = (v: string): Part => shaped(SHAPES.name.test(v), v);

@@ -338,10 +338,12 @@ export interface WriteResult extends CommonResult {
   omitted?: WriteOmitted[];
   /**
    * The viewer's page of what the write touched (13-web-viewer/01-origins §2): the record, else the
-   * table, else the slot. Built from the configuration and IDs only; in local mode the page's
-   * address alone. Never truncated.
+   * table, else the slot. A URL built from the configuration and IDs only; none in local mode.
+   * Never truncated.
    */
   link?: string;
+  /** Local mode: the same page's address alone (`/slots/…`), in place of `link`. */
+  path?: string;
   original_deleted?: { deletion: ItemId };
 }
 
