@@ -1,6 +1,7 @@
 // `saveslot record read` and `saveslot history` against a real service (06-cli §4.7): a slot made from a
 // file with a quantity and a zoned_datetime field, rows written, then read through the command
-// line: --where by the fields' types, the timeline of a row, the row as of an operation.
+// line: --where by the fields' types, the timeline of a row, the row as of an operation; a refusal
+// with the service's example.
 
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -177,6 +178,17 @@ describe("saveslot record read", () => {
       "detailed",
     );
     expect(h.code).toBe(0);
+  });
+
+  it("--valid-at on an event table: refused (5), with the service's example as JSON, as MCP gives it", async () => {
+    const r = await saveslot("record", "read", "food.meals", "--valid-at", "2026-11-10T04:00:00Z");
+    expect(r.code).toBe(5);
+    const lines = r.err.trim().split("\n");
+    expect(lines[0]).toMatch(/^error invalid_argument \(event_table_valid_at\)/);
+    // The rewriting the service gives for a moment on a table whose time field is a moment.
+    expect(lines).toContain(
+      '  example: 「{"where":[{"field":"at","op":"=","value":"2026-11-10T04:00:00Z"}]}」',
+    );
   });
 
   it("a quantity --where with no unit: a usage error before any query", async () => {

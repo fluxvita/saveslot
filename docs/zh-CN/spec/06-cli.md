@@ -892,7 +892,7 @@ error confirmation_mismatch (「changed」): 「the item changed since it was re
   the item's version now: iv_7e…
 ```
 
-校验类错误的 `details` 逐条一行：明细的 `code`（带 `max` / `min` 的在码后写"至多 N""至少 N"，与 MCP 的文本一致），再写它在哪里——`op`、`path`、`table`、`field`、`line` 中给了的那些（键是 CLI 自己的字样，值放在不可信边界内），带 `valid` 的（判定时发现的 `required_in_gap`）再写那一段区间，写法同读结果里的区间（起点开口、整段时间都照那里写）。slot 数已到上限（`path` 为 `slot` 的 `out_of_bounds`）时另起一行，指向移除空 slot 的命令（`saveslot slot remove`）。例如：
+校验类错误的 `details` 逐条一行：明细的 `code`（带 `max` / `min` 的在码后写"至多 N""至少 N"，与 MCP 的文本一致），再写它在哪里——`op`、`path`、`table`、`field`、`line` 中给了的那些（键是 CLI 自己的字样，值放在不可信边界内），带 `valid` 的（判定时发现的 `required_in_gap`）再写那一段区间，写法同读结果里的区间（起点开口、整段时间都照那里写）。slot 数已到上限（`path` 为 `slot` 的 `out_of_bounds`）时另起一行，指向移除空 slot 的命令（`saveslot slot remove`）。错误给了完整的正确示例（`example`）时另起一行，以 `example:` 开头，照服务给的原样写成 JSON，与 MCP 的文本一致：键是契约的参数名，不是命令的选项，整段放在不可信边界内。例如：
 
 ```
 error validation_failed (「write」): 「the write falls where the entity has no value」

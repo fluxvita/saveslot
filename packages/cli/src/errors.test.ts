@@ -117,6 +117,43 @@ describe("an error's text (06 §6.3)", () => {
     expect(text(blocks).split("\n")).toContain("  it takes: stats / chart / table");
   });
 
+  it("a refusal's example: as JSON, as MCP gives it, inside the boundary (05 §7 invalid_argument)", () => {
+    // As the service gives it for `saveslot record read sleep --valid-at <moment>` on an event table.
+    const e = new ContractCallError(400, {
+      code: "invalid_argument",
+      message: "valid_at: event_table_valid_at",
+      reason: "event_table_valid_at",
+      param: "valid_at",
+      example: { valid_during: ["2026-06-06", "2026-06-07"] },
+    });
+    expect(describeError(e).exit).toBe(5);
+    expect(text(e).split("\n")).toEqual([
+      "error invalid_argument (event_table_valid_at): 「valid_at: event_table_valid_at」",
+      '  example: 「{"valid_during":["2026-06-06","2026-06-07"]}」',
+    ]);
+    // The caller's names in it stay inside the boundary; a control character never reaches the
+    // terminal (JSON writes it as an escape, whose backslash the boundary doubles as any other).
+    const named = new ContractCallError(400, {
+      code: "invalid_argument",
+      reason: "malformed",
+      param: "table",
+      example: { table: "plan.budgets\u001b[2J" },
+    });
+    expect(text(named).split("\n")).toContain(
+      '  example: 「{"table":"plan.budgets\\\\u001b[2J"}」',
+    );
+    expect(text(named)).not.toContain("\u001b");
+    // Not an object: nothing written for it.
+    for (const example of ["{}", ["valid_during"], null]) {
+      const x = new ContractCallError(400, {
+        code: "invalid_argument",
+        reason: "malformed",
+        example,
+      });
+      expect(text(x)).not.toContain("example:");
+    }
+  });
+
   it("an unknown name that is an alias: the word the caller wrote stays inside, no alias text beside it", () => {
     const e = new ContractCallError(404, {
       code: "unknown_field",

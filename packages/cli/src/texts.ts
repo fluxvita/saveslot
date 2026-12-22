@@ -792,6 +792,8 @@ export const TEXTS = {
   validDuringBad: s("--valid-during takes <from>,<to>; leave <to> out for an open end"),
   detailBad: s("--detail takes concise or detailed"),
   allowedValues: s("it takes:"),
+  /** A refusal's complete correct example (04-contract-types §9 `example`). */
+  example: s("example:"),
   detailedNotYet: s(
     "--detail detailed is not for a derived table: its rows have no sources of their own; leave it out",
   ),
