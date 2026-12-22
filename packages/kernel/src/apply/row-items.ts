@@ -147,10 +147,12 @@ export async function rowItems(
  * absent). A restatement of existence gives no content block (`given_seq` stays null), so the source
  * table does not say where it is.
  *
- * Read by the slot's deletion events (the index `log_events_slot`, as apply.ts reads a deletion's
- * own): a row of a slot no deletion was confirmed or cancelled in costs one empty index probe; one
- * of a slot with deletions reads the `restated/*` blocks of that slot's deletions before `before`,
- * not the tenant's. A deletion restates only items of its slot's events, so no other is missed.
+ * Read by the row's slot, as apply.ts reads a deletion's own restatements: the index
+ * `log_events_slot (slot, seq)` does not hold the event type, so the read walks the slot's events
+ * before `before` (all of them, when absent) and keeps its deletion confirmations and cancellations,
+ * whose `restated/*` blocks it then reads and parses. Its cost grows with the slot's events and its
+ * deletions' restatements, not with the other slots'. A deletion restates only items of its own
+ * slot's events, so no other is missed.
  */
 async function lastExistenceRestated(
   tx: ReadTx,
