@@ -1,5 +1,11 @@
 # @fluxvita/saveslot-cli
 
+## 0.5.3
+
+### Patch Changes
+
+- @fluxvita/saveslot-client@0.5.3
+
 ## 0.5.2
 
 ### Patch Changes
