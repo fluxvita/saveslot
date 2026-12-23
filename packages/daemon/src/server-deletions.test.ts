@@ -844,6 +844,37 @@ describe.skipIf(cell === undefined || second === undefined)(
     );
 
     it(
+      "declared with the command still on the former server's address, that one up: nothing dropped or completed, and said so; then the servers go by theirs, the new one or the former put back",
+      async () => {
+        for (const back of [false, true]) {
+          const { first, other, run, serve, robin, deletion, exists, status } = await waiting();
+          await moveAlong(robin, deletion);
+          const said = await run(first, [
+            "tenant",
+            "delete",
+            "--tenant",
+            robin,
+            "--yes",
+            "--database-missing",
+          ]);
+          expect(said.code).toBe(0);
+          expect(said.out).toContain("leads to another database server than the one the servers");
+          expect(await status()).toContain("you declared that one gone");
+          expect([await exists(), await isThere(robin)]).toEqual([true, true]);
+          const b = await serve(back ? first : other);
+          try {
+            const { fields } = await b.told("tenant_deleted", deletion);
+            expect(fields["declared"]).toBe(back ? undefined : "moved");
+          } finally {
+            await b.s.close();
+          }
+          expect([await exists(), await isThere(robin)]).toEqual([!back, back]);
+        }
+      },
+      8 * T,
+    );
+
+    it(
       "a database of its name there without this deletion's freeze: kept, saying why; dropped by hand, it ends",
       async () => {
         for (const freeze of [undefined, "td_another"]) {

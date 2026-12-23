@@ -93,8 +93,18 @@ export function cellDeletions(o: {
       const on = compare(recorded, now);
       return on === "same" ? { server: recorded } : on;
     },
-    dropDatabases: async (entry, server) =>
-      dropTenantDatabases(config.cell, dropOf(entry), is(server)),
+    dropDatabases: async (entry, server, inUse) => {
+      const recorded = inUse ? await recordedCellItem(o.db) : undefined;
+      let elsewhere = false;
+      const r = await dropTenantDatabases(config.cell, dropOf(entry), (now) => {
+        const on = is(server)(now);
+        if (on !== "same" || !inUse) return on;
+        const deployed = is(recorded)(now);
+        elsewhere = deployed === "other_server";
+        return deployed;
+      });
+      return elsewhere ? "not_in_use" : r;
+    },
     databasesHere: async (entry, server) => {
       const here = await tenantDatabasesOn(config.cell, dropOf(entry), is(server));
       if (typeof here === "string") return here;

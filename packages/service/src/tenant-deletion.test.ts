@@ -142,6 +142,8 @@ interface Cell {
   /** What is on the server in use, once the former one is declared gone; none when left out. */
   here?: "same" | "not_in_use" | DeletionWaiting | Error | { names?: string[]; beyond?: string[] };
   onDrop?: () => Promise<unknown>;
+  /** The former server, declared gone, is where the cell is, and not the deployment's. */
+  notInUse?: boolean;
   /** During that look. */
   onLook?: () => Promise<unknown>;
   /** How the tenant's own connection there compares with it. */
@@ -172,7 +174,8 @@ function deletions(
       if (cell.unknown !== undefined) return cell.unknown;
       return c === CELL || c === "cell_b" ? { server: SERVER } : undefined;
     },
-    dropDatabases: async (e, server) => {
+    dropDatabases: async (e, server, inUse) => {
+      if (inUse && cell.notInUse === true) return "not_in_use";
       cell.asked?.push(server);
       await cell.onDrop?.();
       if (cell.dropFails !== undefined) throw cell.dropFails;
@@ -882,6 +885,12 @@ describe("a deletion past ① whose cell is on another server", () => {
     async () => {
       const { a, cell, d, deletion, reachable } = await waiting(true);
       cell.elsewhere = "residue";
+      // Only where the deployment is: else the word stands, and nothing is done.
+      cell.notInUse = true;
+      expect(await d.carryOut(a.tenant)).toBe("not_in_use");
+      expect(await d.status(deletion)).toMatchObject({ waiting: "other_server", declared: "gone" });
+      expect(cell).toMatchObject({ dropped: [], residues: 0 });
+      cell.notInUse = false;
       expect(await d.carryOut(a.tenant)).toBe("retry");
       const s = await d.status(deletion);
       expect(s).toMatchObject({ state: "purging", waiting: "other_server" });

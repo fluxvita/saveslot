@@ -146,11 +146,14 @@ export interface TenantDeletionDeps {
    * Step ③: drops the tenant's databases (its own, staging, scratch), each not there as dropped.
    * A reason: the connection it would drop on is not, or not surely, to `server`, the one ①
    * recorded on the directory row, where a database not there is none dropped: nothing was done.
+   * With `inUse` (the former server declared gone), it must be the one the deployment records too,
+   * else `not_in_use`: the former one may still be up, and the databases on the one in use.
    */
   readonly dropDatabases: (
     entry: TenantEntry,
     server: string | undefined,
-  ) => Promise<"dropped" | DeletionWaiting>;
+    inUse: boolean,
+  ) => Promise<"dropped" | "not_in_use" | DeletionWaiting>;
   /**
    * Step ③'s instance step of the residue clean-up on the cell; or what it is missing; or why it
    * waits, as for `dropDatabases`.
@@ -1168,7 +1171,7 @@ export class TenantDeletions {
         return s === "55006";
       };
       const dropOn = (on: string | undefined) =>
-        step("drop", deletion, () => this.#d.dropDatabases(entry, on), inUse);
+        step("drop", deletion, () => this.#d.dropDatabases(entry, on, declared === "gone"), inUse);
       const finish = (residue: DeletionResidue) =>
         step(
           "catalog",
@@ -1196,6 +1199,7 @@ export class TenantDeletions {
           drop = await dropOn(server);
         } else drop = here;
       }
+      if (drop === "not_in_use") return drop;
       if (drop === "dropped") reached = true;
       // On the server ① recorded: what was said while it could not be found no longer holds.
       if (reached && waiting !== undefined)
