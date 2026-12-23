@@ -22,6 +22,7 @@ import type {
   TenantId,
 } from "../store/anchor.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
+import { readMetaBlocks } from "../log/log.ts";
 import { rawContentOf } from "../store/readable-content.ts";
 import { correctConnectionState } from "./connection-state.ts";
 import {
@@ -106,9 +107,10 @@ async function restoreCountsInLog(tx: ReadTx): Promise<Set<number>> {
 /**
  * A registry entry made from the log, for a deletion the registry lacks (here, and at an import's
  * step ⑥): its sources and positions from its `deletion.confirmed` event (09 §5.9 `target`,
- * `positions`: metadata, never removed). A whole slot's entry takes its slot from the event's
- * header and its list from the event's `deletions`, copied, not worked out again (03-deletion
- * «Where the list comes from»).
+ * `positions`: metadata, never removed). A whole slot's entry takes its slot from the log too, and
+ * its list copied, not worked out again (03-deletion «Where the list comes from»): from the
+ * confirmation's `deletions`, or, once executed, from what the tombstone lists, which is more than
+ * the confirmation's where a restore made that tombstone up from the register.
  */
 export async function entryFromLog(
   tx: ReadTx,
@@ -135,19 +137,44 @@ export async function entryFromLog(
     positions: positions.map((p) => ({ seq: p.seq, path: p.path })),
   };
   if (d.kind !== "slot") return entry;
-  const slot = await tx.query<{ slot: string | null }>(
-    "SELECT slot FROM log_events WHERE seq = $1",
-    [d.confirmedSeq],
-  );
-  const list = (block("deletions") ?? []) as { deletion: string; kind: string }[];
+  // The deletions table has the slot of each: a whole slot's withdrawn and only listed by a later
+  // one's tombstone may have no confirmation of its own in the log.
+  const slot = (await wholeSlotsInLog(tx)).get(d.id) as string;
+  const list =
+    (state === "executed" ? await listOfTombstone(tx, slot, d.id) : undefined) ??
+    ((block("deletions") ?? []) as { deletion: string; kind: string }[]);
   return {
     ...entry,
-    slotId: slot.rows[0]?.slot as string,
+    slotId: slot,
     deletions: list.map((x) => ({
       deletion: x.deletion as DeletionId,
       kind: x.kind as DeletionEntry["kind"],
     })),
   };
+}
+
+/** The deletions the tombstone of whole slot deletion `id` of `slot` lists, in its order. */
+async function listOfTombstone(
+  tx: ReadTx,
+  slot: string,
+  id: string,
+): Promise<{ deletion: string; kind: string }[] | undefined> {
+  const r = await tx.query<{ seq: unknown }>(
+    "SELECT seq FROM log_events WHERE type = 'deletion.executed' AND slot = $1",
+    [slot],
+  );
+  const metas = await readMetaBlocks(
+    tx,
+    r.rows.map((x) => Number(x.seq) as Seq),
+  );
+  for (const m of metas.values()) {
+    if ((m.get("target") as { deletion?: unknown } | undefined)?.deletion !== id) continue;
+    return [...m.keys()]
+      .filter((p) => /^deletions\/\d+$/.test(p))
+      .sort((a, b) => Number(a.slice(10)) - Number(b.slice(10)))
+      .map((p) => m.get(p) as { deletion: string; kind: string });
+  }
+  return undefined;
 }
 
 /** The log's whole slots' deletions, by ID: their slots. */

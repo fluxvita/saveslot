@@ -421,8 +421,29 @@ export async function reapplySlotDeletion(
 }
 
 /**
- * A whole slot's confirmation made up in `tx` (`appendRestoredSlotConfirmation`), its list the
- * register entry's.
+ * The list of a whole slot's confirmation made up in `tx` (03-deletion «Where the list comes
+ * from»): of the deletions the register entry lists, in its order, those the log side has now, the
+ * ones this restore made up before it among them. One the restored log lacks (marked "absent at
+ * restore") is left out: the due execution and an import's tombstone go by the event's list, and
+ * find each deletion it lists in the log. The entry keeps its whole list: a later restore, from a
+ * backup whose log has the one left out, lists it again.
+ */
+async function listInLog(
+  tx: ReadTx,
+  entry: DeletionEntry,
+): Promise<NonNullable<DeletionEntry["deletions"]>> {
+  const list = entry.deletions ?? [];
+  if (list.length === 0) return list;
+  const r = await tx.query<{ id: string }>("SELECT id FROM deletions WHERE id = ANY($1)", [
+    list.map((d) => d.deletion),
+  ] as never);
+  const has = new Set(r.rows.map((x) => x.id));
+  return list.filter((d) => has.has(d.deletion));
+}
+
+/**
+ * A whole slot's confirmation made up in `tx` (`appendRestoredSlotConfirmation`), its list from the
+ * register entry's (`listInLog`).
  */
 async function confirmSlotAgain(
   tx: Tx,
@@ -436,7 +457,7 @@ async function confirmSlotAgain(
     slot: entry.slotId as string,
     dueAt,
     origin,
-    list: entry.deletions ?? [],
+    list: await listInLog(tx, entry),
     now,
   });
   return r.seq;
