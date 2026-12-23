@@ -870,14 +870,15 @@ describe("a whole slot's deletion held as placeholders, its entries accepted (as
 });
 
 describe("an import holding a whole slot's deletion, into an empty tenant", () => {
-  it.each([false, true])(
-    "pending, its content included (entries accepted: %s): refused at the import's event, not_in_this_version, nothing appended",
-    async (on) => {
+  // Accepted, it imports pending (slot-deletion-import-pending.test.ts).
+  it(
+    "pending, its content included, a whole slot's entry not accepted (this version): refused at the import's event, not_in_this_version, nothing appended",
+    async () => {
       const c = await confirmDiary();
       const staged = await imported(await exported({ included: true }));
       const end = async () => (await staging.store.read((tx) => readTail(tx)))?.seq;
       const before = await end();
-      const e = await accepting(on, () =>
+      const e = await accepting(false, () =>
         appendImportEvent(staging.store, {
           user: USER as never,
           tenant: TARGET as never,
