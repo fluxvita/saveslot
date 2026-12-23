@@ -1095,6 +1095,6 @@ export const MOCK_ACTIVITY_ENTRIES: readonly ActivityEntry[] = [
     },
     kind: "write",
     event_type: "record.corrected",
-    tables: [{ table_id: MOCK_TABLE_EXPENSES_ID, name: "ledger.expenses" }],
+    tables: [{ table_id: MOCK_TABLE_EXPENSES_ID, name: "expenses" }],
   },
 ];
