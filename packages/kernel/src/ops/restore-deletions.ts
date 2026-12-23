@@ -1257,7 +1257,7 @@ export type TrialOfDeletions =
       readonly refused: RefusedAgain;
       readonly tried: number;
       readonly bound: boolean;
-      /** The most orders it tries for the group named (`ORDERS_TRIED`; twice, `groupOrder`). */
+      /** The most orders it tries for the group named (`ORDERS_TRIED`; more, `groupOrder`). */
       readonly limit: number;
     };
 
@@ -1684,7 +1684,7 @@ function restOf(steps: readonly RestoreRow[], left: readonly number[]): number[]
  * steps together, and tries at most `ORDERS_TRIED` past its first: a function of `p` and the
  * answers alone, since it counts its own orders, those answered before included. `find(p)` is
  * `together(p)`, and where that finds none, `find` of `p` and each step that may come next, the two
- * steps of an erasure apart. `find` of the empty beginning is the search; past its first
+ * steps of an erasure apart, its tombstone after the others. `find` of the empty beginning is the search; past its first
  * `together` it makes at most `ORDERS_TRIED` tries more, then refuses. So every order found with an
  * erasure as one step is found, the same one, whatever the orders that take it apart cost.
  *
@@ -1716,7 +1716,7 @@ async function groupOrder<R extends { readonly at: number }>(
   readonly refused?: R;
   readonly tried: number;
   readonly bound: boolean;
-  /** The most orders it could try: twice `ORDERS_TRIED` once it took an erasure's steps apart. */
+  /** The most orders it could try, where it tried any that takes an erasure's steps apart. */
   readonly limit?: number;
 }> {
   const kind = (i: number) => {
@@ -1895,7 +1895,9 @@ async function groupOrder<R extends { readonly at: number }>(
       apart = true;
       most = tried + ORDERS_TRIED;
     }
-    for (const i of [...tails, ...next(placed)]) {
+    // The tombstones whose confirmation is made last: "tombstones last" is what live always could
+    // have had, and each one put before a confirmation or a withdrawal of its row costs a try.
+    for (const i of [...next(placed), ...tails]) {
       const x = await find([...prefix, i]);
       if (typeof x !== "number") return x;
       if (over) return -1;
@@ -1909,7 +1911,8 @@ async function groupOrder<R extends { readonly at: number }>(
     ...(first !== undefined ? { refused: first } : {}),
     tried,
     bound,
-    ...(apart ? { limit: 2 * ORDERS_TRIED } : {}),
+    // The first round's tries and its own bound, where the second made any.
+    ...(apart && tried > most - ORDERS_TRIED ? { limit: most } : {}),
   };
 }
 

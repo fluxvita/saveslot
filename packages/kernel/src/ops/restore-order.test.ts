@@ -200,7 +200,7 @@ describe("the orders a restore tries", () => {
       return { at: o.indexOf(2) };
     });
     expect(tried).toEqual(["c:D1 t:D1 c:D2 t:D2", "c:D1 c:D2 t:D1 t:D2"]);
-    expect(r).toEqual({ refused: { at: 2 }, tried: 1, bound: false, limit: 2 * ORDERS_TRIED });
+    expect(r).toEqual({ refused: { at: 2 }, tried: 1, bound: false, limit: ORDERS_TRIED });
   });
 
   it("two erasures of one row (#1329): the registry's order first, its tombstones then after both confirmations", async () => {
@@ -492,6 +492,41 @@ describe("an erasure's two steps apart only where no order keeps them together",
     });
   });
 
+  it.each([
+    [2, 1],
+    [3, 2],
+    [4, 3],
+    [9, 8],
+  ])(
+    "%i deletions of one row, all carried out: every confirmation, then every tombstone, found in %i tries",
+    async (n, tried) => {
+      const names = Array.from({ length: n }, (_, i) => `D${i}`);
+      // Live's rule: nothing is confirmed on a row a deletion of which was carried out.
+      const refuse: Refuse = (made) => {
+        const first = made.findIndex((x) => x.startsWith("t:"));
+        const at = made.findIndex((x, k) => k > first && x.startsWith("c:"));
+        return first === -1 || at === -1 ? undefined : at;
+      };
+      const xs = names.map((d): Row => [d, "erase"]);
+      expect((await search(xs, refuse, true)).made).toBeUndefined();
+      expect(await search(xs, refuse, false)).toMatchObject({
+        made: [...names.map((d) => `c:${d}`), ...names.map((d) => `t:${d}`)],
+        tried,
+        bound: false,
+      });
+    },
+  );
+
+  it("a refusal's bound is what it could try: no more than the first round's where none took the steps apart", async () => {
+    const xs: Row[] = [
+      ["D1", "erase"],
+      ["D2", "erase"],
+    ];
+    const r = await search(xs, () => 0, false);
+    expect(r).toMatchObject({ tried: 0, bound: false });
+    expect(r.limit).toBeUndefined();
+  });
+
   it("a whole slot's erasure stays one step, its two events committed together", () => {
     const [w] = rowsOf([["W", "erase"]]) as [RestoreRow];
     expect(splitErasures([{ ...w, slotId: "S" }])).toEqual([{ ...w, slotId: "S" }]);
@@ -521,6 +556,25 @@ describe("an erasure's two steps apart only where no order keeps them together",
       },
     );
     expect(tried).toEqual(["c:D t:D W"]);
+    // Taken up again between the two: the tombstone first, and no order with it after.
+    const again = [
+      { ...(steps[1] as RestoreRow), log: "pending", step: { kind: "tombstone" } } as RestoreRow,
+      steps[2] as RestoreRow,
+    ];
+    const second: string[] = [];
+    await searchOrder(
+      again,
+      entriesOf([
+        ["D", "erase"],
+        ["W", "confirm"],
+      ]),
+      oneGroup(again),
+      async (o) => {
+        second.push(o.map((i) => nameOf(again[i] as RestoreRow)).join(" "));
+        return { at: o.length - 1 };
+      },
+    );
+    expect(second).toEqual(["t:D W"]);
   });
 
   /** Random rows and refusals: whether a step is refused is drawn from the steps made up to it. */
@@ -533,7 +587,7 @@ describe("an erasure's two steps apart only where no order keeps them together",
     };
     const kinds = ["erase", "erase", "confirm", "cancel", "tombstone"] as const;
     const xs = Array.from(
-      { length: 2 + Math.floor(hash("n") * 4) },
+      { length: 2 + Math.floor(hash("n") * 6) },
       (_, i): Row => [`D${i}`, kinds[Math.floor(hash(`k${i}`) * kinds.length)] as Row[1]],
     );
     const odds = hash("odds") * 0.6;
@@ -544,14 +598,18 @@ describe("an erasure's two steps apart only where no order keeps them together",
     return { xs, refuse };
   }
 
-  it("every order found with each erasure one step is found, the same one; and taken up again after each step, the rest of the order found", async () => {
+  it("every order found with each erasure one step is found, the same one in as many tries; and taken up again after each step, the rest of the order found", async () => {
     const seen = { asOne: 0, apart: 0, resumed: 0 };
     for (let seed = 0; seed < 4000; seed++) {
       const { xs, refuse } = drawn(seed);
       const one = await search(xs, refuse, true);
       const two = await search(xs, refuse, false);
       if (one.made !== undefined) {
-        expect({ seed, made: two.made }).toEqual({ seed, made: one.made });
+        expect({ seed, made: two.made, tried: two.tried }).toEqual({
+          seed,
+          made: one.made,
+          tried: one.tried,
+        });
         seen.asOne++;
       } else if (two.made !== undefined) seen.apart++;
       const made = two.made ?? [];
