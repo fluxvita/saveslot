@@ -609,6 +609,18 @@ describe("verify (06 §4.8)", () => {
       expect(verifyFound(one)).toBe(true);
     }
   });
+  it("a gap a completed restore left: listed, not a problem", () => {
+    const restored: LogVerifyResult = { ...VERIFY, gaps: [{ after: 50, before: 60, restore: 60 }] };
+    expect(render(logVerified(restored), terminal).split("\n")).toEqual([
+      "120 events · chain intact",
+      "  content removed by deletions: 2",
+      "  a gap a restore left: after #50, before #60 (restore #60)",
+      "no problems found",
+    ]);
+    expect(verifyFound(restored)).toBe(false);
+    // A gap no restore explains is a broken chain, found whatever gaps are listed beside it.
+    expect(verifyFound({ ...restored, chain: { intact: false, broken_at: 70 } })).toBe(true);
+  });
   it("entries deletions carried out before 0.5.0 left behind: listed by position, not problems", () => {
     const left: LogVerifyResult = {
       ...VERIFY,
