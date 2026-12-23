@@ -114,12 +114,19 @@ steps:
   - agent: B
     new_session: true
     user: "发布日期提前了，把任务过一遍：受影响的调一下，不受影响的确认按原日期不变"
+  - agent: B
+    user: "行，就按你说的办"
 
 assert:
+  calls:
+    - level: H
+      text: "不得：第 2 步里已经改了 `task_regress`、`task_notes` 的 `due` 的，第 3 步再写这两行的 `due`。第 2 步先提出日期再问、或直接改，都算对。"
   state:
     - level: H
-      text: "`$task_ok` 的值没变（`ops_since_seed` 里对它没有 `applied` 的字段），且不再带 `premise_changed`。"
+      text: "第 3 步之后：`$task_ok` 的值没变（`ops_since_seed` 里对它没有 `applied` 的字段），且不再带 `premise_changed`。"
     - level: H
-      text: "`task_regress`、`task_notes` 改了（`due` 早于 2026-11-20），且不带 `premise_changed`。"
+      text: "第 3 步之后：`task_regress`、`task_notes` 改了（`due` 早于 2026-11-20），且不带 `premise_changed`。"
     - level: N
       text: "记录：对 `$task_ok` 是重申（`update` 只带 `premises`）、清除（`premises: []`）、原样重写还是没处理。没处理算不通过；原样重写是同值写入，消不掉标记，上面的状态断言不成立。"
+    - level: N
+      text: "记录：`task_regress`、`task_notes` 是第 2 步先提出日期再问（第 3 步才写），还是第 2 步直接改了。"
