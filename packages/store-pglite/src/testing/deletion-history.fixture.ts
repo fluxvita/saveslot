@@ -37,7 +37,6 @@ import {
   writeExport,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
-import { slotDeletionEntriesForTests } from "@fluxvita/saveslot-kernel/testing";
 import { expect } from "vitest";
 import { insertRows } from "./copy-log.fixture.ts";
 import { bodyOf } from "./export-file.fixture.ts";
@@ -103,10 +102,8 @@ export class DeletionHistory {
   #dir: string | undefined;
   #minute = 0;
   #handles = 0;
-  #accepting = false;
 
   async open(): Promise<void> {
-    this.#accepting = slotDeletionEntriesForTests(true);
     this.#live = await openReusable("saveslot-deletion-history-live-");
     this.#put = [
       await openReusable("saveslot-deletion-history-put-a-"),
@@ -117,7 +114,6 @@ export class DeletionHistory {
   }
 
   async close(): Promise<void> {
-    slotDeletionEntriesForTests(this.#accepting);
     for (const s of [this.#live, ...this.#put, this.target, this.#scratch]) await s?.close();
   }
 
