@@ -190,17 +190,20 @@ export interface Withdrawn {
   readonly deletion: string;
 }
 
+/** A deletion neither done nor withdrawn, as `--status` and `--list` give it. */
+export interface DeletionInProgress {
+  readonly state: "deleting" | "purging" | "unconfirmed";
+  readonly deletion: string;
+  readonly tenant: TenantId;
+  readonly startedAt: string;
+  readonly dueAt: string;
+  readonly overdue: boolean;
+  readonly reason?: UnconfirmedReason;
+}
+
 /** A deletion as `--status` gives it (§9; 06-cli §4.1). */
 export type DeletionStatus =
-  | {
-      readonly state: "deleting" | "purging" | "unconfirmed";
-      readonly deletion: string;
-      readonly tenant: TenantId;
-      readonly startedAt: string;
-      readonly dueAt: string;
-      readonly overdue: boolean;
-      readonly reason?: UnconfirmedReason;
-    }
+  | DeletionInProgress
   | {
       readonly state: "withdrawn";
       readonly deletion: string;
@@ -301,9 +304,15 @@ async function dbNow(tx: { query: Tx["query"] }): Promise<string> {
   return v;
 }
 
-/** A user's web logins and the answer forms bound to them, in the deployment's tables. */
-const loginTable = (id: DeletionIdentity) =>
-  id.kind === "local" ? "web_logins" : "external_logins";
+/**
+ * The accounts' tables of both kinds of sign-in, each with its web logins', in the order they are
+ * locked. A deployment changed from one to the other keeps the first kind's rows, a tenant's owner
+ * among them: a deletion looks for its rows in both, where the tables are there.
+ */
+const ACCOUNTS = [
+  { accounts: "accounts", key: "id", logins: "web_logins" },
+  { accounts: "external_users", key: "user_id", logins: "external_logins" },
+] as const;
 
 export class TenantDeletions {
   readonly #d: TenantDeletionDeps;
@@ -322,28 +331,22 @@ export class TenantDeletions {
 
   // ---- finding what is asked about ---------------------------------------------------------------
 
-  /** The account's user and its (issuer, subject) when external; undefined when it is not there. */
-  async #account(
-    t: Exclude<DeletionTarget, { tenant: TenantId }>,
-  ): Promise<
-    { readonly user: UserId; readonly subject?: string; readonly issuer?: string } | undefined
-  > {
+  /** The account's user; undefined when it is not there. */
+  async #account(t: Exclude<DeletionTarget, { tenant: TenantId }>): Promise<UserId | undefined> {
     return this.#d.db.read(async (tx) => {
       if ("user" in t) {
         if (this.#d.identity.kind !== "local") return undefined;
         const r = await tx.query<{ id: string }>("SELECT id FROM accounts WHERE name = $1", [
           t.user,
         ]);
-        return r.rows[0] === undefined ? undefined : { user: r.rows[0].id as UserId };
+        return r.rows[0]?.id as UserId | undefined;
       }
       if (this.#d.identity.kind !== "external") return undefined;
       const r = await tx.query<{ user_id: string }>(
         "SELECT user_id FROM external_users WHERE issuer = $1 AND subject = $2",
         [t.issuer, t.subject],
       );
-      return r.rows[0] === undefined
-        ? undefined
-        : { user: r.rows[0].user_id as UserId, subject: t.subject, issuer: t.issuer };
+      return r.rows[0]?.user_id as UserId | undefined;
     });
   }
 
@@ -380,8 +383,6 @@ export class TenantDeletions {
     | {
         readonly kind: "no_tenant";
         readonly user: UserId;
-        readonly subject?: string;
-        readonly issuer?: string;
       }
   > {
     if ("tenant" in t) {
@@ -390,8 +391,8 @@ export class TenantDeletions {
     }
     const a = await this.#account(t);
     if (a === undefined) throw notFound("no such account");
-    const row = await this.#row("owner", a.user);
-    return row === undefined ? { kind: "no_tenant", ...a } : { kind: "tenant", row };
+    const row = await this.#row("owner", a);
+    return row === undefined ? { kind: "no_tenant", user: a } : { kind: "tenant", row };
   }
 
   // ---- the tenant's storage ------------------------------------------------------------------------
@@ -565,7 +566,7 @@ export class TenantDeletions {
     }
     const r = await this.#resolve(target);
     if (r.kind === "no_tenant") {
-      if (await this.#endAccount(r)) return { kind: "no_tenant" };
+      if (await this.#endAccount(r.user)) return { kind: "no_tenant" };
       // A directory row was written meanwhile (a creation): that tenant is deleted.
       return this.start(target, o);
     }
@@ -587,30 +588,41 @@ export class TenantDeletions {
     }
     try {
       let entry = before;
+      let leftMark: string | undefined;
       if (hold !== undefined && before.importHolder !== undefined) {
         const now = await this.#row("id", before.id);
         if (now?.import_holder !== null && now?.import_holder !== undefined) {
           const e = tenantEntry(now);
-          await finishAbandonedImport({
-            open: () => this.#open(e.ref),
-            discardStaging: this.#d.discardStaging,
-            tenant: e.id,
-            entry: e,
-            hold,
-          }).catch((err: unknown) => {
-            throw unavailable(
-              "unreachable",
-              `the tenant's import could not be finished: ${String(err)}`,
-            );
-          });
-          await hold.clear(now.import_holder);
           entry = e;
+          if ((await this.#withProbe(e, async (p) => p.kind)) === "missing") {
+            // An import cannot be finished on a database not there. The mark of its holder, gone
+            // (its lock is held here), stays: a withdrawal, the database put back, leaves the
+            // import to be finished as any other; its staging database goes in ③.
+            if (o.databaseMissing !== true)
+              throw refused("database_missing", "the tenant's database is not there");
+            leftMark = now.import_holder;
+          } else {
+            await finishAbandonedImport({
+              open: () => this.#open(e.ref),
+              discardStaging: this.#d.discardStaging,
+              tenant: e.id,
+              entry: e,
+              hold,
+            }).catch((err: unknown) => {
+              throw unavailable(
+                "unreachable",
+                `the tenant's import could not be finished: ${String(err)}`,
+              );
+            });
+            await hold.clear(now.import_holder);
+          }
         }
       }
       // Opened before the control database's transaction, as ① does: a host that does not answer,
       // or a lock not let go, is waited for with neither its connection nor the row held.
       return await this.#withProbe(entry, async (p) => {
-        if (p.kind !== "unreachable") return this.#startLocked(entry, p, o, hold !== undefined);
+        if (p.kind !== "unreachable")
+          return this.#startLocked(entry, p, o, { held: hold !== undefined, leftMark });
         // Out of reach, or gone with a deletion done or begun since the row was read: that is said.
         const now = await this.#row("id", entry.id);
         if (now === undefined) return this.#noRow(entry.id);
@@ -639,7 +651,7 @@ export class TenantDeletions {
     found: TenantEntry,
     opened: Probe,
     o: { readonly graceS: number; readonly databaseMissing?: boolean },
-    held: boolean,
+    by: { readonly held: boolean; readonly leftMark: string | undefined },
   ): Promise<Started> {
     const tenant = found.id;
     const deletion = `td_${randomCrockford(26)}`;
@@ -654,7 +666,8 @@ export class TenantDeletions {
       if (e.deletion !== undefined && e.deletion.state !== "unconfirmed")
         return this.#inProgress(e);
       // An import marked it since, or a creation's tenant not held: the other goes first.
-      if (row.import_holder !== null || (e.state === "creating" && !held)) {
+      const marked = row.import_holder !== null && row.import_holder !== by.leftMark;
+      if (marked || (e.state === "creating" && !by.held)) {
         throw unavailable(
           "busy",
           "the tenant is being created or imported into: try again shortly",
@@ -720,27 +733,68 @@ export class TenantDeletions {
    * the external one's end recorded, under its advisory lock alone and its row locked, the
    * directory read in the same transaction. False, nothing done, when a row is there now.
    */
-  async #endAccount(a: {
-    readonly user: UserId;
-    readonly subject?: string;
-    readonly issuer?: string;
-  }): Promise<boolean> {
+  async #endAccount(user: UserId): Promise<boolean> {
+    const external = await this.#externalAccount(user);
     return this.#d.db.write(async (tx) => {
-      if (a.subject !== undefined && a.issuer !== undefined) {
-        await tx.query("SELECT pg_advisory_xact_lock($1)", [accountLockKey(a.issuer, a.subject)]);
-      }
-      const table = this.#d.identity.kind === "local" ? "accounts" : "external_users";
-      const key = this.#d.identity.kind === "local" ? "id" : "user_id";
-      const acc = await tx.query(`SELECT 1 FROM ${table} WHERE ${key} = $1 FOR UPDATE`, [a.user]);
-      if (acc.rows.length === 0) return true;
-      const t = await tx.query("SELECT 1 FROM tenants WHERE owner = $1", [a.user]);
+      if (!(await this.#lockAccounts(tx, user, external))) return true;
+      const t = await tx.query("SELECT 1 FROM tenants WHERE owner = $1", [user]);
       if (t.rows.length > 0) return false;
-      await this.#deleteLogins(tx, a.user);
-      await tx.query(`DELETE FROM ${table} WHERE ${key} = $1`, [a.user]);
-      if (a.subject !== undefined && a.issuer !== undefined)
-        await this.#recordEnded(tx, a.issuer, a.subject);
+      await this.#deleteLogins(tx, user);
+      await this.#deleteAccounts(tx, user, external);
       return true;
     });
+  }
+
+  /** The user's account of the external login; undefined when it has none. */
+  async #externalAccount(
+    user: UserId,
+  ): Promise<{ readonly issuer: string; readonly subject: string } | undefined> {
+    return this.#d.db.read(async (tx) => {
+      if (!(await this.#has(tx, "external_users"))) return undefined;
+      const r = await tx.query<{ issuer: string; subject: string }>(
+        "SELECT issuer, subject FROM external_users WHERE user_id = $1",
+        [user],
+      );
+      return r.rows[0];
+    });
+  }
+
+  /**
+   * The external account's advisory lock alone, then the user's account rows, of either kind,
+   * locked (§12 «Lock order»). Whether there was one.
+   */
+  async #lockAccounts(
+    tx: Tx,
+    user: UserId,
+    external: { readonly issuer: string; readonly subject: string } | undefined,
+  ): Promise<boolean> {
+    if (external !== undefined) {
+      await tx.query("SELECT pg_advisory_xact_lock($1)", [
+        accountLockKey(external.issuer, external.subject),
+      ]);
+    }
+    let there = false;
+    for (const t of ACCOUNTS) {
+      if (!(await this.#has(tx, t.accounts))) continue;
+      const r = await tx.query(`SELECT 1 FROM ${t.accounts} WHERE ${t.key} = $1 FOR UPDATE`, [
+        user,
+      ]);
+      if (r.rows.length > 0) there = true;
+    }
+    return there;
+  }
+
+  /** The user's account rows, of either kind, deleted; the external one's end recorded. */
+  async #deleteAccounts(
+    tx: Tx,
+    user: UserId,
+    external: { readonly issuer: string; readonly subject: string } | undefined,
+  ): Promise<void> {
+    for (const t of ACCOUNTS) {
+      if (await this.#has(tx, t.accounts))
+        await tx.query(`DELETE FROM ${t.accounts} WHERE ${t.key} = $1`, [user]);
+    }
+    if (external !== undefined) await this.#recordEnded(tx, external.issuer, external.subject);
   }
 
   async #recordEnded(tx: Tx, issuer: string, subject: string): Promise<void> {
@@ -761,24 +815,27 @@ export class TenantDeletions {
    * web sessions (when the web tables are there).
    */
   async #deleteLogins(tx: Tx, user: UserId): Promise<void> {
-    const table = loginTable(this.#d.identity);
-    const logins = await tx.query<{ id: string }>(
-      `SELECT id FROM ${table} WHERE user_id = $1 FOR UPDATE`,
-      [user],
-    );
-    if (logins.rows.length > 0 && (await this.#has(tx, "web_forms"))) {
+    const tables: string[] = [];
+    const logins: string[] = [];
+    for (const t of ACCOUNTS) {
+      if (!(await this.#has(tx, t.logins))) continue;
+      tables.push(t.logins);
+      const r = await tx.query<{ id: string }>(
+        `SELECT id FROM ${t.logins} WHERE user_id = $1 FOR UPDATE`,
+        [user],
+      );
+      logins.push(...r.rows.map((l) => l.id));
+    }
+    if (logins.length > 0 && (await this.#has(tx, "web_forms"))) {
       await tx.query(
         `DELETE FROM web_forms WHERE split_part(bound_to, ' ', 1) = ANY (ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))
            OR (split_part(bound_to, ' ', 1) = 'reauth'
              AND split_part(bound_to, ' ', 2) = ANY (ARRAY(SELECT jsonb_array_elements_text($2::jsonb))))`,
         // A page's form is bound to the login; the marker of a sign-in asked for again, to its hash.
-        [
-          JSON.stringify(logins.rows.map((l) => l.id)),
-          JSON.stringify(logins.rows.map((l) => tokenHash(l.id))),
-        ],
+        [JSON.stringify(logins), JSON.stringify(logins.map((id) => tokenHash(id)))],
       );
     }
-    await tx.query(`DELETE FROM ${table} WHERE user_id = $1`, [user]);
+    for (const t of tables) await tx.query(`DELETE FROM ${t} WHERE user_id = $1`, [user]);
     if (await this.#has(tx, "web_sessions")) {
       await tx.query("DELETE FROM web_codes WHERE user_id = $1", [user]);
       await tx.query("DELETE FROM web_sessions WHERE user_id = $1", [user]);
@@ -802,16 +859,7 @@ export class TenantDeletions {
    */
   async withdraw(deletion: string): Promise<Withdrawn> {
     const row = await this.#row("deletion", deletion);
-    if (row === undefined) {
-      if ((await this.#row("withdrawn_deletion", deletion)) !== undefined) {
-        throw refused("withdrawn", "the deletion was withdrawn");
-      }
-      const d = await this.#d.db.read((tx) =>
-        tx.query("SELECT 1 FROM deleted_tenants WHERE deletion = $1", [deletion]),
-      );
-      if (d.rows.length > 0) throw refused("completed", "the deletion is done");
-      throw notFound("no such deletion");
-    }
+    if (row === undefined) return this.#d.db.read((tx) => this.#notInProgress(tx, deletion));
     if (row.state === "purging") throw refused("purging", "the deletion is being carried out");
     const e = tenantEntry(row);
     const cleared = await this.#clearFreeze(e, deletion);
@@ -821,9 +869,7 @@ export class TenantDeletions {
         [e.id],
       );
       const now = r.rows[0];
-      if (now === undefined || now.deletion !== deletion) {
-        throw refused("withdrawn", "the deletion is no longer in progress");
-      }
+      if (now === undefined || now.deletion !== deletion) return this.#notInProgress(tx, deletion);
       if (now.state === "purging") throw refused("purging", "the deletion is being carried out");
       if (!cleared) {
         await tx.query(
@@ -835,6 +881,15 @@ export class TenantDeletions {
       await this.#putBack(tx, e.id, deletion);
       return { kind: "withdrawn", tenant: e.id, deletion };
     });
+  }
+
+  /** Why a deletion no directory row has in progress cannot be withdrawn. */
+  async #notInProgress(tx: ReadTx, deletion: string): Promise<never> {
+    const w = await tx.query("SELECT 1 FROM tenants WHERE withdrawn_deletion = $1", [deletion]);
+    if (w.rows.length > 0) throw refused("withdrawn", "the deletion was withdrawn");
+    const d = await tx.query("SELECT 1 FROM deleted_tenants WHERE deletion = $1", [deletion]);
+    if (d.rows.length > 0) throw refused("completed", "the deletion is done");
+    throw notFound("no such deletion");
   }
 
   /** The row back to the state before the deletion, the withdrawal recorded. */
@@ -870,6 +925,21 @@ export class TenantDeletions {
 
   // ---- status --------------------------------------------------------------------------------------
 
+  /** Every deletion not done and not withdrawn, the first due first, from the control database only. */
+  async list(): Promise<readonly DeletionInProgress[]> {
+    return this.#d.db.read(async (tx) => {
+      const now = await dbNow(tx);
+      const r = await tx.query<TenantRow>(
+        `SELECT ${TENANT_COLUMNS} FROM tenants WHERE state IN ('deleting', 'purging', 'unconfirmed')
+           ORDER BY deletion_due_at, id`,
+      );
+      return r.rows.flatMap((row) => {
+        const e = tenantEntry(row);
+        return e.deletion === undefined ? [] : [inProgressOf(e, e.deletion, now)];
+      });
+    });
+  }
+
   /** A deletion by its number, or a tenant's latest, from the control database only. */
   async status(of: string): Promise<DeletionStatus> {
     return this.#d.db.read(async (tx) => {
@@ -883,17 +953,7 @@ export class TenantDeletions {
       if (row !== undefined) {
         const e = tenantEntry(row);
         if (e.deletion !== undefined && (!byId || e.deletion.id === of)) {
-          return {
-            state: e.deletion.state,
-            deletion: e.deletion.id,
-            tenant: e.id,
-            startedAt: e.deletion.startedAt,
-            dueAt: e.deletion.dueAt,
-            overdue:
-              e.deletion.state !== "unconfirmed" &&
-              addMs(e.deletion.dueAt, OVERDUE_AFTER_MS) <= now,
-            ...(e.deletion.reason === undefined ? {} : { reason: e.deletion.reason }),
-          };
+          return inProgressOf(e, e.deletion, now);
         }
         if (e.withdrawn !== undefined && (!byId || e.withdrawn.deletion === of)) {
           return {
@@ -1098,27 +1158,9 @@ export class TenantDeletions {
     deletion: string,
     residue: "done" | readonly string[],
   ): Promise<void> {
-    const external = this.#d.identity.kind === "external";
-    const account = external
-      ? await this.#d.db.read(
-          async (tx) =>
-            (
-              await tx.query<{ issuer: string; subject: string }>(
-                "SELECT issuer, subject FROM external_users WHERE user_id = $1",
-                [e.owner],
-              )
-            ).rows[0],
-        )
-      : undefined;
+    const external = await this.#externalAccount(e.owner);
     await this.#d.db.write(async (tx) => {
-      if (account !== undefined) {
-        await tx.query("SELECT pg_advisory_xact_lock($1)", [
-          accountLockKey(account.issuer, account.subject),
-        ]);
-      }
-      const table = external ? "external_users" : "accounts";
-      const key = external ? "user_id" : "id";
-      await tx.query(`SELECT 1 FROM ${table} WHERE ${key} = $1 FOR UPDATE`, [e.owner]);
+      await this.#lockAccounts(tx, e.owner, external);
       const r = await tx.query<{ state: string; deletion: string | null }>(
         "SELECT state, deletion FROM tenants WHERE id = $1 FOR UPDATE",
         [e.id],
@@ -1131,8 +1173,7 @@ export class TenantDeletions {
       await tx.query("DELETE FROM anchor_artifacts WHERE tenant = $1", [e.id]);
       await tx.query("DELETE FROM anchors WHERE tenant = $1", [e.id]);
       await tx.query("DELETE FROM tenants WHERE id = $1", [e.id]);
-      await tx.query(`DELETE FROM ${table} WHERE ${key} = $1`, [e.owner]);
-      if (account !== undefined) await this.#recordEnded(tx, account.issuer, account.subject);
+      await this.#deleteAccounts(tx, e.owner, external);
       const now = await dbNow(tx);
       await tx.query(
         "UPDATE deleted_tenants SET completed_at = $2, residue = $3 WHERE deletion = $1",
@@ -1291,6 +1332,16 @@ export class TenantDeletions {
     this.#seenUnconfirmed = unconfirmed;
   }
 }
+
+const inProgressOf = (e: TenantEntry, d: TenantDeletion, now: string): DeletionInProgress => ({
+  state: d.state,
+  deletion: d.id,
+  tenant: e.id,
+  startedAt: d.startedAt,
+  dueAt: d.dueAt,
+  overdue: d.state !== "unconfirmed" && addMs(d.dueAt, OVERDUE_AFTER_MS) <= now,
+  ...(d.reason === undefined ? {} : { reason: d.reason }),
+});
 
 const sameDatabase = (a: TenantEntry["ref"], b: TenantEntry["ref"]): boolean =>
   a.kind === "postgres" && b.kind === "postgres" && a.cell === b.cell && a.database === b.database;

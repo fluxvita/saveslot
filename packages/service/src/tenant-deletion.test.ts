@@ -20,6 +20,7 @@ import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import { oneTransaction } from "../../test-backend/src/one-transaction.fixture.ts";
 import { recordedCellItem } from "./config-fingerprint.ts";
 import { isFrozen, type TenantEntry, type TenantId } from "./control-plane.ts";
+import { initExternalLogin } from "./external-identity.ts";
 import type { ImportHold, ImportHolders } from "./import-holders.ts";
 import { addLocalUser, initLocalAccounts, type LocalAccounts } from "./local-accounts.ts";
 import { useScryptForTests } from "./local-passwords.ts";
@@ -101,6 +102,7 @@ beforeAll(async () => {
   accounts = await initLocalAccounts(control);
   await initOAuthTables(control);
   await initWebTables(control);
+  await initExternalLogin(control);
 }, T);
 afterAll(async () => {
   await control?.close();
@@ -120,12 +122,13 @@ interface Cell {
 function deletions(
   cell: Cell = { dropped: [], residues: 0 },
   db: ControlDb = oneTransaction(control),
+  identity: TenantDeletionDeps["identity"] = { kind: "local" },
 ): TenantDeletions {
   const deps: TenantDeletionDeps = {
     db,
     holders,
     backend,
-    identity: { kind: "local" },
+    identity,
     // Reads what is recorded, as the server does; a read it may not make here fails, and says no.
     sameServer: async (c, tx) => {
       await recordedCellItem(db, tx);
@@ -467,6 +470,97 @@ describe("starting and withdrawing", () => {
   );
 });
 
+describe("a tenant whose database is gone, marked by an import whose process ended", () => {
+  it(
+    "is refused as missing, then started with the operator's word, the mark kept for after a withdrawal; a holder alive: busy",
+    async () => {
+      const a = await account();
+      const d = deletions();
+      const mark = () =>
+        control
+          .read((tx) =>
+            tx.query<{ import_holder: string | null }>(
+              "SELECT import_holder FROM tenants WHERE id = $1",
+              [a.tenant],
+            ),
+          )
+          .then((r) => r.rows[0]?.import_holder);
+      await control.write((tx) =>
+        tx.query("UPDATE tenants SET import_holder = 'im_gone' WHERE id = $1", [a.tenant]),
+      );
+      missing.add(dbOf(a.entry));
+      try {
+        await expect(d.start({ tenant: a.tenant }, { graceS: 3600 })).rejects.toMatchObject({
+          code: "refused",
+          why: "database_missing",
+        });
+        heldNow.add(a.tenant);
+        await expect(
+          d.start({ tenant: a.tenant }, { graceS: 3600, databaseMissing: true }),
+        ).rejects.toMatchObject({ code: "unavailable", why: "busy" });
+        heldNow.delete(a.tenant);
+        const s = await d.start({ tenant: a.tenant }, { graceS: 3600, databaseMissing: true });
+        if (s.kind === "no_tenant") throw new Error("a tenant");
+        expect(await rowOf(a.tenant)).toMatchObject({ state: "deleting" });
+        expect(await mark()).toBe("im_gone");
+        await d.withdraw(s.deletion);
+        expect(await rowOf(a.tenant)).toMatchObject({ state: "active" });
+        expect(await mark()).toBe("im_gone");
+        const again = await d.start({ tenant: a.tenant }, { graceS: 0, databaseMissing: true });
+        if (again.kind === "no_tenant") throw new Error("a tenant");
+        expect(await d.carryOut(a.tenant)).toMatchObject({ deletion: again.deletion });
+      } finally {
+        heldNow.delete(a.tenant);
+        missing.delete(dbOf(a.entry));
+      }
+    },
+    T,
+  );
+});
+
+describe("the list of deletions", () => {
+  it(
+    "has every one in its grace period, being carried out or unconfirmed, with its reason; none withdrawn or done",
+    async () => {
+      const cell: Cell = { dropped: [], residues: 0 };
+      const d = deletions(cell);
+      const begin = async (graceS: number) => {
+        const a = await account();
+        const s = await d.start({ tenant: a.tenant }, { graceS });
+        if (s.kind === "no_tenant") throw new Error("a tenant");
+        return { a, s };
+      };
+      const waiting = await begin(3600);
+      const withdrawn = await begin(3600);
+      await d.withdraw(withdrawn.s.deletion);
+      const done = await begin(0);
+      await d.carryOut(done.a.tenant);
+      cell.elsewhere = "drop";
+      const purging = await begin(0);
+      await d.carryOut(purging.a.tenant);
+      const lost = await begin(0);
+      await setFreeze(lost.a.entry, undefined);
+      await d.carryOut(lost.a.tenant);
+      const mine = [waiting, withdrawn, done, purging, lost].map((x) => x.a.tenant);
+      const listed = (await d.list()).filter((x) => mine.includes(x.tenant));
+      const as = (x: typeof waiting, state: string) => ({
+        state,
+        deletion: x.s.deletion,
+        tenant: x.a.tenant,
+        startedAt: expect.any(String),
+        dueAt: x.s.dueAt,
+        overdue: false,
+      });
+      expect(listed).toEqual([
+        as(purging, "purging"),
+        { ...as(lost, "unconfirmed"), reason: "freeze_missing" },
+        as(waiting, "deleting"),
+      ]);
+    },
+    T,
+  );
+});
+
 describe("the storage a start freezes", () => {
   it(
     "is opened with no transaction of the control database open",
@@ -730,6 +824,91 @@ describe("carrying it out", () => {
   );
 
   it(
+    "a withdrawal that read the row before the deletion was done says so, not that it was withdrawn",
+    async () => {
+      const a = await account();
+      const other = deletions();
+      const s = await other.start({ tenant: a.tenant }, { graceS: 0 });
+      if (s.kind === "no_tenant") throw new Error("a tenant");
+      const db = oneTransaction(control);
+      let between = 0;
+      const withdrawing = deletions(undefined, {
+        read: async (fn) => {
+          const r = await db.read(fn);
+          if (between++ === 0)
+            expect(await other.carryOut(a.tenant)).toMatchObject({ residue: "done" });
+          return r;
+        },
+        write: db.write,
+      });
+      await expect(withdrawing.withdraw(s.deletion)).rejects.toMatchObject({
+        code: "refused",
+        why: "completed",
+      });
+    },
+    T,
+  );
+
+  it(
+    "deletes the owner's account and web logins of either kind of sign-in, whichever the deployment has now; an external account's end recorded",
+    async () => {
+      const ISSUER = "https://platform.example";
+      const rows = (table: string, column: string, v: string) =>
+        control
+          .read((tx) => tx.query(`SELECT 1 FROM ${table} WHERE ${column} = $1`, [v]))
+          .then((r) => r.rows.length);
+      for (const now of ["local", "external"] as const) {
+        for (const owner of ["local", "external"] as const) {
+          const what = `${owner} account, ${now} sign-in`;
+          const a = await account();
+          const o = a.entry.owner;
+          const subject = `acct_${a.name}`;
+          await control.write(async (tx) => {
+            if (owner === "local") {
+              await tx.query(
+                "INSERT INTO web_logins (id, cookie_hash, user_id, expires_at) VALUES ($1, $1, $2, $3)",
+                [`l_${o}`, o, NOW],
+              );
+            } else {
+              await tx.query("DELETE FROM accounts WHERE id = $1", [o]);
+              await tx.query(
+                "INSERT INTO external_users (issuer, subject, user_id, state) VALUES ($1, $2, $3, 'active')",
+                [ISSUER, subject, o],
+              );
+              await tx.query(
+                "INSERT INTO external_logins (id, cookie_hash, user_id, sid, expires_at) VALUES ($1, $1, $2, 'sid', $3)",
+                [`l_${o}`, o, NOW],
+              );
+            }
+            await tx.query(
+              "INSERT INTO web_forms (hash, bound_to, expires_at) VALUES ($1, $2, $3)",
+              [`f_${o}`, `l_${o} q`, NOW],
+            );
+          });
+          const d = deletions(undefined, undefined, { kind: now });
+          const s = await d.start(
+            now === "external" && owner === "external"
+              ? { subject, issuer: ISSUER }
+              : { tenant: a.tenant },
+            { graceS: 0 },
+          );
+          if (s.kind === "no_tenant") throw new Error("a tenant");
+          expect(await d.carryOut(a.tenant), what).toMatchObject({ deletion: s.deletion });
+          expect(await rows("accounts", "id", o), what).toBe(0);
+          expect(await rows("web_logins", "user_id", o), what).toBe(0);
+          expect(await rows("external_users", "user_id", o), what).toBe(0);
+          expect(await rows("external_logins", "user_id", o), what).toBe(0);
+          expect(await rows("web_forms", "hash", `f_${o}`), what).toBe(0);
+          expect(await rows("external_ended", "value", subject), what).toBe(
+            owner === "external" ? 1 : 0,
+          );
+        }
+      }
+    },
+    T,
+  );
+
+  it(
     "a withdrawal that read the row before ① committed is refused under the row's lock, and the deletion goes on",
     async () => {
       const a = await account();
@@ -940,6 +1119,8 @@ describe("carrying it out", () => {
           ["oauth_codes", "tenant", a.tenant],
           ["oauth_device_codes", "tenant", a.tenant],
           ["accounts", "id", o],
+          ["external_users", "user_id", o],
+          ["external_logins", "user_id", o],
           ["tenants", "id", a.tenant],
         ] as const) {
           const r = await tx.query(`SELECT 1 FROM ${table} WHERE ${col} = $1`, [v]);
