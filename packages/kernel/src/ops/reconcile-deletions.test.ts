@@ -136,6 +136,24 @@ describe("reconcileDeletions", () => {
     expect(p).toEqual({ actions: [], needsRestore: false });
   });
 
+  it("a whole slot's entry marked executed, its tombstone not in the log: restore, though the log has the restore", () => {
+    const whole = (state: DeletionEntryState): DeletionEntry => ({
+      ...marked(1, state, 2),
+      kind: "slot",
+      slotId: `sl_${"1".repeat(26)}`,
+      deletions: [],
+    });
+    const plan = (e: DeletionEntry, log: "executed" | undefined) =>
+      reconcileDeletions(
+        [e],
+        log === undefined ? [] : [{ deletion: id(1), state: log }],
+        new Set([1, 2]),
+      );
+    expect(plan(whole("executed"), undefined)).toEqual({ actions: [], needsRestore: true });
+    expect(plan(whole("executed"), "executed")).toEqual({ actions: [], needsRestore: false });
+    expect(plan(whole("cancelled"), undefined)).toEqual({ actions: [], needsRestore: false });
+  });
+
   it("marked at a restore the log does not have (it went back to before it): restore", () => {
     for (const state of ["executed", "cancelled"] as const) {
       expect(reconcileDeletions([marked(1, state, 2)], [], new Set([1]))).toEqual({

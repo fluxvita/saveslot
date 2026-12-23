@@ -539,7 +539,7 @@ describe("each row of the table, restored from a backup", () => {
   );
 
   it.each(["executed", "pending", "intent"] as const)(
-    "%s × none, the slot not in the backup at all: its confirmation (upto its own seq, max_ids empty) and its tombstone at once, then the entry executed; the listed privacy deletion executed with no mark",
+    "%s × none, the slot not in the backup at all: its confirmation (upto its own seq, max_ids empty) and its tombstone at once, then the entry executed; it and the listed privacy deletion marked with their due times kept, but where really carried out",
     async (state) => {
       const b = await backup();
       await slotOf("attic", table("boxes"));
@@ -550,6 +550,7 @@ describe("each row of the table, restored from a backup", () => {
       if (state === "executed") await carryOutWhole(w);
       if (state === "intent")
         await anchor.putDeletion(TENANT as never, { ...(await entryOf(w)), state });
+      const due = { w: (await entryOf(w)).dueAt, p: (await entryOf(p)).dueAt };
       const store = await putBack(b);
       const r = await restore(store);
       const made = await appended(store, b);
@@ -577,10 +578,15 @@ describe("each row of the table, restored from a backup", () => {
           { deletion: w, slotId: attic, did: "executed", slotInLog: false, alsoExecuted: [p] },
         ],
       });
-      expect(await entryOf(w)).toMatchObject({ state: "executed", confirmedSeq: seq });
-      expect((await entryOf(w)).absentAtRestore).toBeUndefined();
-      expect((await entryOf(p)).state).toBe("executed");
-      expect((await entryOf(p)).absentAtRestore).toBeUndefined();
+      expect(await entryOf(w)).toMatchObject({
+        state: "executed",
+        confirmedSeq: seq,
+        dueAt: due.w,
+      });
+      expect(await entryOf(p)).toMatchObject({ state: "executed", dueAt: due.p });
+      const mark = state === "executed" ? undefined : r.restoreCount;
+      expect((await entryOf(w)).absentAtRestore).toBe(mark);
+      expect((await entryOf(p)).absentAtRestore).toBe(mark);
       expect(await rows(store, "SELECT slot_id, max_table FROM deleted_slot_ids")).toEqual([
         { slot_id: attic, max_table: null },
       ]);

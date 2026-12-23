@@ -152,14 +152,18 @@ export function anchorStoreConformance(
           TENANT,
           deletionEntry(2, { state: "cancelled", absentAtRestore: 1 }),
         );
+        const whole = slotDeletionEntry(3, { state: "executed", absentAtRestore: 3 });
+        await store.putDeletion(TENANT, whole);
         expect((await store.read(TENANT)).deletions).toEqual([
           marked,
           deletionEntry(2, { state: "cancelled", absentAtRestore: 1 }),
+          whole,
         ]);
         // A reopen closes the store it replaces: the writes below go to the reopened one.
         if (subject.reopen !== undefined) {
           store = await subject.reopen();
           expect((await store.read(TENANT)).deletions[0]).toEqual(marked);
+          expect((await store.read(TENANT)).deletions[2]).toEqual(whole);
         }
         await store.putDeletion(TENANT, deletionEntry(1, { state: "executed" }));
         const [first] = (await store.read(TENANT)).deletions;

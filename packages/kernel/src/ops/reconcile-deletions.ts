@@ -84,14 +84,19 @@ export interface ReconcilePlan {
 }
 
 /**
- * Whether `entry` has the "absent at restore" mark and the log still has the restore it names.
+ * Whether `entry` has the "absent at restore" mark and the log still has the restore it names. Not for
+ * a whole slot's `executed` entry: the restore that marked it left its tombstone in the log, so a log
+ * without one went back.
  * `restoreCounts`: the restore counts of the log's `tenant.restored` events (an import's count is
  * not one of them).
  */
 export const checkedAtRestore = (
   entry: DeletionEntry | undefined,
   restoreCounts: ReadonlySet<number>,
-): boolean => entry?.absentAtRestore !== undefined && restoreCounts.has(entry.absentAtRestore);
+): boolean =>
+  entry?.absentAtRestore !== undefined &&
+  !(entry.slotId !== undefined && entry.state === "executed") &&
+  restoreCounts.has(entry.absentAtRestore);
 
 /**
  * The plan for the whole registry: every entry against the log, and every deletion the log has

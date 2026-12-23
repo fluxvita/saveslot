@@ -293,7 +293,8 @@ export interface SlotReapplied {
  * none: the new due time and this restore's count, then the event; the entry `pending` after the
  * commit) and after the log for a tombstone; with `erase` and the slot absent from the restored
  * log, the confirmation and tombstone commit together and the entry, then the listed privacy
- * deletions not `cancelled`, become `executed` after, with no "absent at restore" mark. `mark` writes
+ * deletions not `cancelled`, become `executed` after, each that was not really carried out with the
+ * "absent at restore" mark and its due time as it was. `mark` writes
  * the entry `cancelled` with this restore's count as its mark, no event.
  *
  * Order, which the caller keeps (03-deletion "Other deletions in the same slot, and the order of the
@@ -378,19 +379,25 @@ export async function reapplySlotDeletion(
       const all = (await o.anchor.read(o.tenant)).deletions;
       const done = await o.store.write((tx) => tombstoneSlotAgain(tx, entry, all, o.now));
       if (done === undefined) return undefined;
-      await listedExecuted(o, done.alsoExecuted);
+      await listedExecuted(o, done.alsoExecuted, false);
       return made({ did: "executed", slotInLog: true, alsoExecuted: done.alsoExecuted });
     }
     case "erase": {
       const all = (await o.anchor.read(o.tenant)).deletions;
+      // Nothing of it to carry out here, and not carried out before: marked, its due time kept, for a
+      // later restore from a backup that has the slot (03-deletion «Absent at restore»).
+      const absent = !step.slotInLog && notCarriedOut(entry);
       const done = await o.store.write(async (tx) => {
         if ((await deletionRow(tx, id)) !== undefined) return undefined;
         await readyToFreeze(tx, slotId, id, o.now);
-        // The entry keeps its state and due time; it records the confirmation made now (02 §8, as
-        // a privacy deletion's erasure), written before the events commit.
+        // The entry keeps its state and due time (one marked by an earlier restore is `pending`
+        // until the mark is written again, so that a stop here does not leave it as carried out); it
+        // records the confirmation made now (02 §8, as a privacy deletion's erasure), written before
+        // the events commit.
         const whole = await withListOfLog(tx, entry);
         await o.anchor.putDeletion(o.tenant, {
           ...unmarked(whole),
+          ...(absent && whole.state === "executed" ? { state: "pending" as const } : {}),
           confirmedSeq: (((await readTail(tx))?.seq ?? 0) + 1) as Seq,
         });
         await confirmSlotAgain(tx, whole, "restored_executed", o.now, o.now);
@@ -403,8 +410,12 @@ export async function reapplySlotDeletion(
       // re-entry: `pending` × executed is corrected by the table.
       const now = (await o.anchor.read(o.tenant)).deletions.find((e) => e.deletion === id);
       if (now !== undefined && now.state !== "executed")
-        await o.anchor.putDeletion(o.tenant, { ...unmarked(now), state: "executed" });
-      await listedExecuted(o, done.alsoExecuted);
+        await o.anchor.putDeletion(o.tenant, {
+          ...unmarked(now),
+          state: "executed",
+          ...(absent ? { absentAtRestore: o.restoreCount } : {}),
+        });
+      await listedExecuted(o, done.alsoExecuted, absent);
       return made({ did: "executed", slotInLog: step.slotInLog, alsoExecuted: done.alsoExecuted });
     }
   }
@@ -566,19 +577,30 @@ async function tombstoneSlotAgain(
 
 /**
  * After a whole slot's tombstone committed: the privacy deletions it lists `executed` have their
- * entries `executed`, with no "absent at restore" mark (03-deletion «The restored log has no such
- * slot at all», "Only when the whole-slot entry is `executed`").
+ * entries `executed` (03-deletion "Only when the whole-slot entry is `executed`"), with no "absent at
+ * restore" mark; but where the slot was `absent` from the restored log and not carried out, those not
+ * carried out before it get the mark, as the slot's entry («The restored log has no such slot at
+ * all»).
  */
 async function listedExecuted(
-  o: { readonly anchor: AnchorStore; readonly tenant: TenantId },
+  o: {
+    readonly anchor: AnchorStore;
+    readonly tenant: TenantId;
+    readonly restoreCount: number;
+  },
   ids: readonly DeletionId[],
+  absent: boolean,
 ): Promise<void> {
   if (ids.length === 0) return;
   const entries = (await o.anchor.read(o.tenant)).deletions;
   for (const id of ids) {
     const e = entries.find((x) => x.deletion === id);
-    if (e !== undefined && (e.state !== "executed" || e.absentAtRestore !== undefined))
-      await o.anchor.putDeletion(o.tenant, { ...unmarked(e), state: "executed" });
+    if (e !== undefined && notCarriedOut(e))
+      await o.anchor.putDeletion(o.tenant, {
+        ...unmarked(e),
+        state: "executed",
+        ...(absent ? { absentAtRestore: o.restoreCount } : {}),
+      });
   }
 }
 
@@ -616,6 +638,11 @@ export interface RestoreRow {
    * (`restoreRowsOf`). Absent otherwise.
    */
   readonly part?: "confirmation" | "tombstone";
+  /**
+   * The restored log has it `executed` only as made up in a log without its slot
+   * (`madeUpAbsent`): its entry keeps the "absent at restore" mark, or gets it.
+   */
+  readonly madeUpAbsent?: true;
 }
 
 /**
@@ -705,11 +732,58 @@ async function restoreEntries(
   return entries.map((e) =>
     e.state === "executed" &&
     e.absentAtRestore !== undefined &&
+    e.slotId === undefined &&
     (Date.parse(e.dueAt) > Date.parse(asOf) || withdrawn.has(e.deletion)) &&
     !withSlot.has(e.deletion)
       ? { ...e, state: "pending" }
       : e,
   );
+}
+
+/**
+ * Whether entry `e` was not really carried out, as far as the register knows: not `executed` yet, or
+ * `executed` by a restore alone (its "absent at restore" mark).
+ */
+const notCarriedOut = (e: DeletionEntry): boolean =>
+  e.state !== "executed" || e.absentAtRestore !== undefined;
+
+/**
+ * The deletions the restored log has `executed` though they were not carried out: a whole slot's
+ * that an earlier run or restore made up in a log without the slot (`erase`, `slotInLog` false: the
+ * log has no event of the slot but those of deletions), and the deletions it lists that were not
+ * carried out before it. Their entries are `executed` with the mark (03-deletion «The restored log
+ * has no such slot at all»).
+ */
+async function madeUpAbsent(
+  tx: ReadTx,
+  entries: readonly DeletionEntry[],
+  logged: ReadonlyMap<string, LogDeletionState>,
+): Promise<Set<string>> {
+  const whole = entries.filter(
+    (e) => e.slotId !== undefined && notCarriedOut(e) && logged.get(e.deletion) === "executed",
+  );
+  if (whole.length === 0) return new Set();
+  const there = new Set(
+    (
+      await tx.query<{ slot: string }>(
+        `SELECT DISTINCT slot FROM log_events WHERE slot = ANY($1)
+         AND type NOT IN ('deletion.confirmed', 'deletion.cancelled', 'deletion.executed')`,
+        [whole.map((e) => e.slotId)] as never,
+      )
+    ).rows.map((x) => x.slot),
+  );
+  const byId = new Map(entries.map((e) => [e.deletion as string, e]));
+  const out = new Set<string>();
+  for (const w of whole) {
+    if (there.has(w.slotId as string)) continue;
+    out.add(w.deletion);
+    for (const d of w.deletions ?? []) {
+      const e = byId.get(d.deletion);
+      if (e !== undefined && notCarriedOut(e) && logged.get(d.deletion) === "executed")
+        out.add(d.deletion);
+    }
+  }
+  return out;
 }
 
 /**
@@ -740,7 +814,8 @@ export async function restoreRowsOf(
     const all = await loggedDeletions(tx);
     const withdrawnInLog = new Set(all.filter((d) => d.state === "cancelled").map((d) => d.id));
     const entries = await restoreEntries(anchor, tenant, asOf, withdrawnInLog);
-    const logged = new Map(all.map((d) => [d.id, d.state]));
+    const logged = new Map<string, LogDeletionState>(all.map((d) => [d.id, d.state]));
+    const absent = await madeUpAbsent(tx, entries, logged);
     const slotWide = new Set(all.filter((d) => d.kind === "slot").map((d) => d.id));
     const slotOfLog = await wholeSlotsOf(tx);
     const confirmedAt = new Map(all.map((d) => [d.id, d.confirmedSeq]));
@@ -759,6 +834,7 @@ export async function restoreRowsOf(
               ? { kind: "impossible" }
               : slotRestoreStep(e.state, log, await slotInRestoredLog(tx, slotId)),
           ...(slotId !== undefined ? { slotId } : {}),
+          ...(absent.has(e.deletion) ? { madeUpAbsent: true as const } : {}),
         });
         continue;
       }
@@ -774,6 +850,7 @@ export async function restoreRowsOf(
         log,
         step,
         ...(second ? { part: "tombstone" as const } : {}),
+        ...(absent.has(e.deletion) ? { madeUpAbsent: true as const } : {}),
       });
     }
     const listed = new Set<string>(entries.map((e) => e.deletion));
@@ -999,13 +1076,14 @@ export async function reapplyDeletions(o: {
     switch (step.kind) {
       case "none":
         // A mark from an earlier restore holds only while its row is one that writes it.
-        if (entry?.absentAtRestore !== undefined)
+        if (entry?.absentAtRestore !== undefined && row.madeUpAbsent === undefined)
           await o.anchor.putDeletion(o.tenant, unmarked(entry));
         break;
       case "set_state":
         await o.anchor.putDeletion(o.tenant, {
           ...unmarked(entry as DeletionEntry),
           state: step.to,
+          ...(row.madeUpAbsent !== undefined ? { absentAtRestore: o.restoreCount } : {}),
         });
         out.corrected.push(row.deletion);
         break;
