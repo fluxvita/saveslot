@@ -24,6 +24,8 @@ import {
 import { useScryptForTests } from "@fluxvita/saveslot-service/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
+import { WebClient, type WebError } from "../../web/src/client.ts";
+import { qualifiedTableName } from "../../web/src/labels.ts";
 import { type RunningServer, runServer as startServer } from "./run-server.ts";
 import type { ServerConfig } from "./server-config.ts";
 import { testRoot } from "./test-root.fixture.ts";
@@ -1513,6 +1515,213 @@ describe("the web viewer's routes, server mode", () => {
       });
       expect([preview.status, json(preview).error]).toEqual([200, undefined]);
       expect(json(preview).confirm).toMatch(/^dc_/);
+    },
+    T,
+  );
+
+  /**
+   * The viewer's own client signed in, on this server as a browser is: the cookie kept, the origin
+   * named. `web` sends what the client has no method for, with the same session.
+   */
+  const viewerClient = async () => {
+    let cookie = "";
+    const browser = async (input: string | URL | Request, init: RequestInit = {}) => {
+      const method = init.method ?? "GET";
+      const r = await send(s, {
+        method,
+        path: String(input),
+        headers: {
+          ...(init.headers as Record<string, string>),
+          ...(cookie !== "" ? { cookie } : {}),
+          ...(method === "GET" ? {} : { origin: VIEWER }),
+        },
+        ...(init.body != null ? { body: init.body as string } : {}),
+      });
+      if (r.headers["set-cookie"] !== undefined) cookie = cookieOf(r);
+      return new Response(r.body, { status: r.status });
+    };
+    const client = new WebClient({ fetch: browser });
+    const { code, verifier } = await codeFor(await login());
+    const { csrf } = await client.redeem(code, verifier);
+    const web = async (method: string, path: string, body?: unknown) => {
+      const r = await browser(path, {
+        method,
+        headers: { "content-type": "application/json", "x-csrf-token": csrf },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+      return { status: r.status, body: JSON.parse(await r.text()) };
+    };
+    return { client, web };
+  };
+
+  /** Two slots with a table of the same name, a row in each, the first slot's corrected once. */
+  type Row = `r_${string}`;
+  const twoSlotsOfJars = async (first: string, second: string) => {
+    const v1 = async (path: string, body: unknown) => {
+      const r = await send(s, {
+        method: "POST",
+        path,
+        headers: { authorization: `Bearer ${session}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      expect(r.status, r.body).toBe(200);
+      return json(r);
+    };
+    const write = (slot: string, op: Record<string, unknown>) =>
+      v1("/v1/writes", { sv: 1, ops: [{ table: `${slot}.jars`, ...op }] });
+    const rows: Row[] = [];
+    for (const [slot, content] of [
+      [first, "plum jam"],
+      [second, "honey"],
+    ] as const) {
+      await v1("/v1/drafts", {
+        document: {
+          slot,
+          base_version: null,
+          timezone: "UTC",
+          tables: [
+            {
+              name: "jars",
+              kind: "base",
+              description: "one row per jar",
+              time: { type: "none" },
+              fields: [
+                { name: "content", type: "text", description: "what is in it" },
+                { name: "grams", type: "integer", description: "its weight" },
+              ],
+            },
+          ],
+        },
+      });
+      const wrote = await write(slot, { intent: "insert", set: { content, grams: 300 } });
+      rows.push(wrote.ops[0].target.row);
+    }
+    const row = rows[0] as Row;
+    const correct = async (grams: number) => {
+      const read = await v1("/v1/query", { table: `${first}.jars`, row });
+      return write(first, { intent: "correct", row, ver: read.rows[0].ver, set: { grams } });
+    };
+    await correct(320);
+    return { row, correct };
+  };
+
+  it(
+    "the viewer's client opens a slot, its table, a record, its history and its sources by the IDs of an address, another slot having a table of the same name",
+    async () => {
+      const { row } = await twoSlotsOfJars("pantry", "cabin");
+      const { client } = await viewerClient();
+      const slot = (await client.listSlots()).slots.find((x) => x.slot === "pantry");
+      const slotId = slot?.slot_id as string;
+      expect((await client.listSlots({ slot: slotId })).slots.map((x) => x.slot)).toEqual([
+        "pantry",
+      ]);
+      const opened = await client.getTableById(slotId, slot?.tables[0]?.table_id as string);
+      if (opened === undefined) throw new Error("the table is not found by its ID");
+      expect([opened.table.slot, opened.table.table, opened.table.fields.length]).toEqual([
+        "pantry",
+        "jars",
+        2,
+      ]);
+      const table = qualifiedTableName(opened.table);
+      const contents = async (where: { field: string; op: "=" | ">"; value: string | number }[]) =>
+        (await client.queryTable({ table, where })).rows.map((r) => r.values["content"]);
+      expect(await contents([])).toEqual(["plum jam"]);
+      expect(await contents([{ field: "grams", op: ">", value: 310 }])).toEqual(["plum jam"]);
+      expect(await contents([{ field: "content", op: "=", value: "honey" }])).toEqual([]);
+      const record = await client.queryTable({ table, row, detail: "detailed" });
+      expect(record.rows.map((r) => r.values["grams"])).toEqual(["320"]);
+      const timeline = await client.history({
+        mode: "timeline",
+        table,
+        row,
+        expand_sources: true,
+      });
+      expect(timeline.entries).toHaveLength(2);
+      const before = await client.history({
+        mode: "as_of",
+        table,
+        row,
+        as_of: Math.min(...timeline.entries.map((e) => e.seq)),
+      });
+      expect(before.rows.map((r) => r.values["grams"])).toEqual(["300"]);
+      const sources = JSON.stringify(timeline.entries).match(/s_[0-9A-Z]{16}/g) ?? [];
+      const source = await client.getSource(sources[0] as string);
+      expect(source.produced?.map((p) => p.target.table)).toEqual([table]);
+
+      // What the pages must not send, and the answers the mock gives as they are here.
+      const refusal = (p: Promise<unknown>) =>
+        p.then(
+          () => "answered",
+          (e: WebError) => [e.status, e.code, e.reason, e.body?.error],
+        );
+      expect(await refusal(client.getTable(slotId, "jars"))).toEqual([
+        404,
+        "unknown_table",
+        undefined,
+        expect.objectContaining({ param: "tables/0", name: `${slotId}.jars` }),
+      ]);
+      expect(await refusal(client.queryTable({ table: "jars" as never }))).toEqual([
+        400,
+        "invalid_argument",
+        "ambiguous_table",
+        expect.objectContaining({
+          param: "table",
+          candidates: expect.arrayContaining(["pantry.jars", "cabin.jars"]),
+        }),
+      ]);
+    },
+    T,
+  );
+
+  it(
+    "a privacy deletion through /web: previewed, confirmed and cancelled; a preview outdated by a write is refused with the new one, its confirm beside the preview",
+    async () => {
+      const { row, correct } = await twoSlotsOfJars("larder", "shed");
+      const { client, web } = await viewerClient();
+      const timeline = await client.history({
+        mode: "timeline",
+        table: "larder.jars",
+        row,
+        expand_sources: true,
+      });
+      const first = timeline.entries.reduce((a, b) => (a.seq < b.seq ? a : b));
+      const source = JSON.stringify(first).match(/s_[0-9A-Z]{16}/)?.[0];
+      const asked = { kind: "privacy", sources: [source] };
+      const shown = await web("POST", "/web/deletions/preview", asked);
+      expect([shown.status, shown.body.confirm]).toEqual([200, expect.stringMatching(/^dc_/)]);
+      // This version pages no preview: `limit` is refused.
+      const paged = await web("POST", "/web/deletions/preview", { ...asked, limit: 50 });
+      expect([paged.status, paged.body.error]).toMatchObject([
+        501,
+        { code: "not_in_this_version", param: "limit" },
+      ]);
+
+      await correct(340);
+      const outdated = await web("POST", "/web/deletions", { confirm: shown.body.confirm });
+      expect([outdated.status, outdated.body.error]).toMatchObject([
+        409,
+        {
+          code: "preview_outdated",
+          preview: { kind: "privacy", rows: [{ after: { values: { grams: "340" } } }] },
+          confirm: expect.stringMatching(/^dc_/),
+          confirm_expires_at: expect.any(String),
+        },
+      ]);
+      expect(outdated.body.error.preview).not.toHaveProperty("confirm");
+      expect(outdated.body.error.confirm).not.toBe(shown.body.confirm);
+      const done = await web("POST", "/web/deletions", { confirm: outdated.body.error.confirm });
+      expect([done.status, done.body.deletion]).toMatchObject([
+        202,
+        { id: expect.stringMatching(/^pi_/), item_ver: expect.stringMatching(/^iv_/) },
+      ]);
+      const { id, item_ver } = done.body.deletion;
+      const cancelled = await web("POST", `/web/pending/${id}/resolution`, {
+        decision: "cancel",
+        item_ver,
+      });
+      expect([cancelled.status, cancelled.body.error]).toEqual([200, undefined]);
+      const kept = await client.queryTable({ table: "larder.jars", row });
+      expect(kept.rows.map((r) => r.values["grams"])).toEqual(["340"]);
     },
     T,
   );

@@ -604,7 +604,7 @@ describe("Viewer React rendering contracts", () => {
 
   it("omits valid_from and valid_to from TableRecordsTab filter options on state tables", () => {
     const stateTable = MOCK_SLOTS.flatMap((slot) => slot.tables).find(
-      (t) => t.table === "ledger.monthly_budgets",
+      (t) => t.table === "monthly_budgets",
     );
     expect(stateTable?.time?.type).toBe("state");
     if (stateTable === undefined) return;

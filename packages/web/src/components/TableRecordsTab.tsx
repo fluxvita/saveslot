@@ -12,7 +12,7 @@ import { type MouseEvent, useEffect, useMemo, useState } from "react";
 import type { BrowsingCatalogSlot, BrowsingCatalogTable } from "../browsing-contract.ts";
 import { type WebClient, WebError } from "../client.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
-import { pickDisplayName } from "../labels.ts";
+import { pickDisplayName, qualifiedTableName } from "../labels.ts";
 import {
   type AppliedFilterClause,
   formatRecordValue,
@@ -94,6 +94,7 @@ export function TableRecordsTab({
 }) {
   const s = getStrings(locale);
   const isState = table.time?.type === "state";
+  const tableName = qualifiedTableName(table);
 
   const filterableFields = useMemo<readonly FilterableField[]>(
     () => filterableFieldsForTable(table, locale),
@@ -151,7 +152,7 @@ export function TableRecordsTab({
       try {
         const res = await client.queryTable(
           {
-            table: table.table,
+            table: tableName,
             limit: pageSize,
             ...(pageState.cursor !== undefined ? { cursor: pageState.cursor } : {}),
             ...(appliedFilters.length > 0
@@ -199,7 +200,7 @@ export function TableRecordsTab({
     pageState.nonce,
     pageState.stack.length,
     sort,
-    table.table,
+    tableName,
   ]);
 
   const clearInvalidDraft = (id: number) => {

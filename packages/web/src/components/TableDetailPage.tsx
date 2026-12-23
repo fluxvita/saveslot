@@ -9,7 +9,7 @@ import type { WebClient } from "../client.ts";
 import { runTableDetailLoad } from "../detail-loaders.ts";
 import { useActivityPoll } from "../hooks/useActivityPoll.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
-import { pickDisplayName, shortTableName } from "../labels.ts";
+import { pickDisplayName, qualifiedTableName, shortTableName } from "../labels.ts";
 import { RequestGate } from "../request-gate.ts";
 import { ActivityBanner } from "./ActivityBanner.tsx";
 import { RefreshIcon } from "./Icons.tsx";
@@ -198,7 +198,7 @@ export function TableDetailPage({
       />
 
       <div className="wv-slot-meta-row wv-slot-meta-bar">
-        <span className="wv-mono-id">{table.table}</span>
+        <span className="wv-mono-id">{qualifiedTableName(table)}</span>
         {timeText !== undefined && <span className="wv-meta-chip">{timeText}</span>}
         {rowCount !== undefined && (
           <span className="wv-meta-chip num">{s.slotRowsCount(rowCount)}</span>

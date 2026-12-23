@@ -62,6 +62,8 @@ const TEST_DEPS = {
   // The skills' tests compile every table they define with the kernel, derived tables too, and
   // hold the tools a skill names to the server's MCP tool list.
   skills: ["kernel", "server"],
+  // The daemon's tests drive the web viewer's client against the real `/web` routes (13-web-viewer).
+  daemon: ["web"],
   // The command line's tests render MCP's result samples with both renderers and hold them to
   // the same facts (06-cli §1–2).
   cli: ["server"],

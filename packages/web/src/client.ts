@@ -36,8 +36,10 @@ import type {
 import type {
   BrowsingCatalogList,
   BrowsingCatalogSlot,
+  BrowsingCatalogTable,
   BrowsingCatalogTables,
 } from "./browsing-contract.ts";
+import type { QualifiedTableName } from "./labels.ts";
 import type { WebErrorBody, WebSession } from "./session.ts";
 
 /**
@@ -110,6 +112,9 @@ export interface WebClientOptions {
   /** Prefixed to every path; empty (the viewer's own origin) by default. */
   readonly base?: string;
 }
+
+/** A read of one table, its slot named too: another slot may have a table of the same name. */
+export type OfOneTable<P> = P & { readonly table: QualifiedTableName };
 
 type Query = Record<string, string | number | boolean | undefined>;
 
@@ -318,7 +323,10 @@ export class WebClient {
     );
   }
 
-  /** `GET /web/slots/{slot}/tables/{table}` (`catalog` at the `table` level for one table). */
+  /**
+   * `GET /web/slots/{slot}/tables/{table}` (`catalog` at the `table` level for one table), by the
+   * slot's name and the table's name without it.
+   */
   getTable(slot: string, table: string, signal?: AbortSignal) {
     return this.#call<BrowsingCatalogTables>(
       "GET",
@@ -374,6 +382,23 @@ export class WebClient {
     return undefined;
   }
 
+  /**
+   * A table by its IDs, as an address has them, with its slot and its whole definition. The service
+   * reads a table by names: `GET /web/slots/{slot}/tables/{table}` takes the slot's name, not its ID.
+   */
+  async getTableById(
+    slotId: string,
+    tableId: string,
+    signal?: AbortSignal,
+  ): Promise<
+    { readonly slot: BrowsingCatalogSlot; readonly table: BrowsingCatalogTable } | undefined
+  > {
+    const named = await this.resolveTableById(slotId, tableId, signal);
+    if (named === undefined) return undefined;
+    const { tables } = await this.getTable(named.slot.slot, named.table.table, signal);
+    return tables[0] === undefined ? undefined : { slot: named.slot, table: tables[0] };
+  }
+
   /** `GET /web/pending` (`pending` list, optionally with `summary: true` carrying no values). */
   listPending(
     q: {
@@ -395,17 +420,16 @@ export class WebClient {
   }
 
   /** `POST /web/query` (`query` table rows or a single `row`/`entity`). */
-  queryTable(params: QueryParams, signal?: AbortSignal) {
+  queryTable(params: OfOneTable<QueryParams>, signal?: AbortSignal) {
     return this.#call<QueryResult>("POST", "/web/query", {
       body: params,
       ...(signal !== undefined ? { signal } : {}),
     });
   }
 
-  /** `POST /web/history` (`timeline`, `as_of`, or `changes`). */
-  history(params: TimelineParams, signal?: AbortSignal): Promise<TimelineResult>;
-  history(params: AsOfParams, signal?: AbortSignal): Promise<AsOfResult>;
-  history(params: HistoryParams, signal?: AbortSignal): Promise<HistoryResult>;
+  /** `POST /web/history` (`timeline` or `as_of`). */
+  history(params: OfOneTable<TimelineParams>, signal?: AbortSignal): Promise<TimelineResult>;
+  history(params: OfOneTable<AsOfParams>, signal?: AbortSignal): Promise<AsOfResult>;
   history(params: HistoryParams, signal?: AbortSignal) {
     return this.#call<HistoryResult>("POST", "/web/history", {
       body: params,

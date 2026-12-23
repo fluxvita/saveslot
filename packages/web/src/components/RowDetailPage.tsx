@@ -16,10 +16,10 @@ import type {
 } from "@fluxvita/saveslot-contract";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BrowsingCatalogSlot, BrowsingCatalogTable } from "../browsing-contract.ts";
-import { type WebClient, WebError } from "../client.ts";
+import { type OfOneTable, type WebClient, WebError } from "../client.ts";
 import { useActivityPoll } from "../hooks/useActivityPoll.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
-import { pickDisplayName, shortTableName } from "../labels.ts";
+import { pickDisplayName, qualifiedTableName, shortTableName } from "../labels.ts";
 import { dispatchRecordTarget, formatRecordValue } from "../record-format.ts";
 import { RequestGate } from "../request-gate.ts";
 import { ActivityBanner } from "./ActivityBanner.tsx";
@@ -319,7 +319,7 @@ export function RowDetailPage({
     setNotFound(false);
     setError(null);
     try {
-      const resolved = await client.resolveTableById(slotId, tableId, req.signal);
+      const resolved = await client.getTableById(slotId, tableId, req.signal);
       if (!req.isCurrent() || activeKeyRef.current !== reqKey) return;
       if (resolved === undefined) {
         setSlot(null);
@@ -328,20 +328,7 @@ export function RowDetailPage({
         setNotFound(true);
         return;
       }
-      const detailRes = await client.getTable(
-        resolved.slot.slot_id,
-        resolved.table.table,
-        req.signal,
-      );
-      if (!req.isCurrent() || activeKeyRef.current !== reqKey) return;
-      const detail = detailRes.tables[0];
-      if (detail === undefined) {
-        setSlot(null);
-        setTable(null);
-        setRows([]);
-        setNotFound(true);
-        return;
-      }
+      const detail = resolved.table;
       const target = dispatchRecordTarget(detail.kind, detail.time?.type, rowId);
       if (target === undefined) {
         setSlot(null);
@@ -352,7 +339,7 @@ export function RowDetailPage({
       }
       const queryRes = await client.queryTable(
         {
-          table: detail.table,
+          table: qualifiedTableName(detail),
           detail: "detailed",
           ...(target.kind === "row" ? { row: target.row } : { entity: target.entity }),
         },
@@ -433,9 +420,9 @@ export function RowDetailPage({
       setTimelineLoading(true);
       setTimelineError(null);
       try {
-        const params: TimelineParams = {
+        const params: OfOneTable<TimelineParams> = {
           mode: "timeline",
-          table: table.table,
+          table: qualifiedTableName(table),
           expand_sources: true,
           limit: 20,
           ...(cursor !== undefined ? { cursor } : {}),
@@ -495,9 +482,9 @@ export function RowDetailPage({
     setAsOfLoading(true);
     setAsOfError(null);
     try {
-      const params: AsOfParams = {
+      const params: OfOneTable<AsOfParams> = {
         mode: "as_of",
-        table: table.table,
+        table: qualifiedTableName(table),
         as_of: point,
         detail: "detailed",
         ...(asOfValidAt.trim() !== "" ? { valid_at: asOfValidAt.trim() } : {}),
@@ -718,7 +705,7 @@ export function RowDetailPage({
             )}
           </div>
           <p className="wv-browsing-desc">
-            {tableDisplayName} · {table.table}
+            {tableDisplayName} · {qualifiedTableName(table)}
           </p>
         </div>
         <div className="wv-detail-actions">
