@@ -2,7 +2,7 @@
 // upgrade (02-architecture §8 «The control database's upgrade»): what the later formats added
 // taken out again.
 
-/** What format 6 added: a whole tenant's deletion (§9). */
+/** What format 6 added: a whole tenant's deletion (§9), and the entries `intent` in the due-time index. */
 const FORMAT_6 = [
   `ALTER TABLE tenants ${[
     "deletion",
@@ -20,6 +20,8 @@ const FORMAT_6 = [
   "ALTER TABLE tenants ADD CONSTRAINT tenants_state_check CHECK (state IN ('creating', 'active'))",
   "DROP TABLE deleted_tenants",
   "DROP TABLE tenant_deletion_keys",
+  "DROP INDEX anchor_deletions_due",
+  "CREATE INDEX anchor_deletions_due ON anchor_deletions (((entry::jsonb ->> 'dueAt'))) WHERE entry::jsonb ->> 'state' = 'pending'",
 ];
 
 /** What format 5 added: the Artifact deletion register. */

@@ -79,7 +79,8 @@ export interface ControlDb {
  * `anchor_artifacts` and `anchor_artifact_deletions`, the Artifact deletion register
  * (12-artifacts/04-lifecycle §2), both empty: it only adds. 6 adds what a whole tenant's deletion
  * keeps (02-architecture §9 «Deleting a whole tenant (server mode)»): `tenants`' deletion columns and its three
- * deletion states, `deleted_tenants`, `tenant_deletion_keys`. Format 6 is not released yet: what
+ * deletion states, `deleted_tenants`, `tenant_deletion_keys`; and the due-time index covers the
+ * entries `intent` too. Format 6 is not released yet: what
  * this version adds to the control tables goes into its step, as only a released format keeps a
  * sample to upgrade from (02-architecture §8 «The control database's upgrade»).
  */
@@ -135,12 +136,20 @@ const CREDENTIALS_GRANT_INDEX = "CREATE INDEX credentials_grant ON credentials (
 
 /**
  * The index format 4 adds too: the registry entries still pending, by their due time, for the scan
- * that carries out the deletions that fall due across tenants. The due time is a canonical instant
+ * that carries out the deletions that fall due across tenants (format 6 makes it again, wider:
+ * `ANCHOR_DELETIONS_DUE_INDEX`). The due time is a canonical instant
  * (the kernel writes `toISOString()`), so ordering it as text orders the instants. Both functions in
  * the expression are immutable (`jsonb_in`, `jsonb_object_field_text`).
  */
-const ANCHOR_DELETIONS_DUE_INDEX =
+const ANCHOR_DELETIONS_DUE_INDEX_4 =
   "CREATE INDEX anchor_deletions_due ON anchor_deletions (((entry::jsonb ->> 'dueAt'))) WHERE entry::jsonb ->> 'state' = 'pending'";
+/**
+ * As format 6 has it: the entries `intent` too, whose confirmation's process can be gone since its
+ * commit, and which the scan is to find as well (03-deletion «The deletion register: restoring a
+ * backup does not bring deletions back»). The same name, so that there is one.
+ */
+const ANCHOR_DELETIONS_DUE_INDEX =
+  "CREATE INDEX anchor_deletions_due ON anchor_deletions (((entry::jsonb ->> 'dueAt'))) WHERE entry::jsonb ->> 'state' IN ('pending', 'intent')";
 
 /** The table format 4 also adds: the same statement where the tables are made and where they upgrade. */
 const ANCHOR_PRINCIPALS_TABLE = `CREATE TABLE anchor_principals (
@@ -185,12 +194,13 @@ export const CONTROL_UPGRADE_STEPS: readonly UpgradeStep[] = [
   // The connection state table is new and empty: each tenant's opening makes it from its log.
   {
     from: 3,
-    run: `${SERVER_GENERATION_ROW}; ${ANCHOR_DELETIONS_DUE_INDEX}; ${ANCHOR_PRINCIPALS_TABLE}`,
+    run: `${SERVER_GENERATION_ROW}; ${ANCHOR_DELETIONS_DUE_INDEX_4}; ${ANCHOR_PRINCIPALS_TABLE}`,
   },
   // The Artifact deletion register: two new tables, empty (no Artifact was deleted before them).
   { from: 4, run: ANCHOR_ARTIFACTS_TABLES },
   // A whole tenant's deletion: nullable columns with no default (no table rewritten), the wider
-  // states' CHECK swapped in for the narrower one, and two new tables, empty.
+  // states' CHECK swapped in for the narrower one, and two new tables, empty. And the due-time index
+  // made again, over the entries `intent` as well.
   {
     from: 5,
     run: async (tx) => {
@@ -198,7 +208,9 @@ export const CONTROL_UPGRADE_STEPS: readonly UpgradeStep[] = [
         `ALTER TABLE tenants ${DELETION_COLUMNS.map((c) => `ADD COLUMN ${c}`).join(", ")};
          ${TENANT_STATES};
          ALTER TABLE tenants DROP CONSTRAINT tenants_state_check;
-         ${DELETION_TABLES}`,
+         ${DELETION_TABLES}
+         DROP INDEX anchor_deletions_due;
+         ${ANCHOR_DELETIONS_DUE_INDEX};`,
       );
     },
   },

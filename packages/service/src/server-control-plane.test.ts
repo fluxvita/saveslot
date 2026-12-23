@@ -21,7 +21,11 @@ import {
   testBackend,
 } from "../../test-backend/src/index.fixture.ts";
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
-import { AS_CONTROL_FORMAT_1, AS_CONTROL_FORMAT_3 } from "./control-format.fixture.ts";
+import {
+  AS_CONTROL_FORMAT_1,
+  AS_CONTROL_FORMAT_3,
+  AS_CONTROL_FORMAT_5,
+} from "./control-format.fixture.ts";
 import {
   type ControlUpgradeEvent,
   TableFormatError,
@@ -1063,6 +1067,46 @@ describe("tenantsWithDueDeletions", () => {
           tx.query("UPDATE tenants SET state = $2 WHERE id = $1", [TENANT, state]),
         );
         expect(await cp.tenantsWithDueDeletions(at)).toEqual([TENANT]);
+      }
+    },
+    T,
+  );
+});
+
+describe("the control database's format 6: the due-time index over `intent` entries too", () => {
+  const indexIn = async (db: TenantStore) =>
+    (
+      await db.read((tx) =>
+        tx.query<{ indexdef: string }>(
+          "SELECT indexdef FROM pg_indexes WHERE indexname = 'anchor_deletions_due'",
+        ),
+      )
+    ).rows.map((x) => x.indexdef);
+
+  it(
+    "upgraded from format 5, the index is the one a new control database has, and serves the scan of either state",
+    async () => {
+      const { db } = await database();
+      const cp = await initControlPlane(db);
+      const made = await indexIn(db);
+      expect(made).toHaveLength(1);
+      expect(made[0]).toMatch(/intent/);
+      await cp.anchors.putDeletion(TENANT, deletionEntry(1));
+      await db.write((tx) => tx.exec(AS_CONTROL_FORMAT_5));
+      expect((await indexIn(db))[0]).not.toMatch(/intent/);
+      await upgradeTables(db, [CONTROL_TABLES]);
+      expect(await formatIn(db)).toBe(String(CONTROL_FORMAT));
+      expect(await indexIn(db)).toEqual(made);
+      expect((await cp.anchors.read(TENANT)).deletions).toEqual([deletionEntry(1)]);
+      for (const state of ["pending", "intent"]) {
+        const plan = await db.write(async (tx) => {
+          await tx.exec("SET LOCAL enable_seqscan = off");
+          return tx.query<{ "QUERY PLAN": string }>(
+            `EXPLAIN SELECT tenant FROM anchor_deletions
+             WHERE entry::jsonb ->> 'state' = '${state}' AND (entry::jsonb ->> 'dueAt') <= '2026-11-11'`,
+          );
+        });
+        expect(plan.rows.map((r) => r["QUERY PLAN"]).join("\n")).toMatch(/anchor_deletions_due/);
       }
     },
     T,
