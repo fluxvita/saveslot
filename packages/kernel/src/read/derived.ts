@@ -195,6 +195,16 @@ async function meeting(
   return new Set(r.rows.map((x) => Number(x.i)));
 }
 
+/**
+ * `row` / `entity` on a derived table: `derived_table`, as the business time is; its rows are named
+ * by their group key, not a row or an entity ID. Judged before the linked tables its rule reads
+ * are fetched.
+ */
+export function refuseOneTarget(params: Obj): void {
+  const one = oneTargetParam(params);
+  if (one !== undefined) throw invalid("derived_table", one);
+}
+
 export async function queryDerived(
   tx: ReadTx,
   input: QueryInput,
@@ -225,10 +235,7 @@ export async function queryDerived(
   }
   for (const k of ["valid_at", "valid_during"])
     if (has(params, k)) throw invalid("derived_table", k);
-  // A derived row is named by its group key, not a row or an entity ID: `row` / `entity` are
-  // `derived_table`, as the business time is.
-  const one = oneTargetParam(params);
-  if (one !== undefined) throw invalid("derived_table", one);
+  refuseOneTarget(params);
   for (const k of ["clip", "coalesce"]) if (has(params, k)) throw invalid("not_state_table", k);
   bool(params, "include_revoked", false);
 

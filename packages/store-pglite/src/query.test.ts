@@ -1116,6 +1116,32 @@ describe("order and pages", () => {
     expect(now.rows[0]?.values["note"]).toBe("newer");
   });
 
+  it("binds row and entity in the position: another, none, or one added is refused", async () => {
+    const during = {
+      table: "budgets",
+      valid_during: ["2026-10-01", null],
+      coalesce: false,
+      limit: 1,
+    };
+    const refusal = { code: "invalid_argument", reason: "malformed", param: "position" };
+    const one = await q({ ...during, entity: entityA });
+    expect(one.next_position).toEqual(expect.any(String));
+    const position = one.next_position;
+    // The same entity: the next page.
+    expect((await q({ ...during, entity: entityA, position })).rows[0]?.entity).toBe(entityA);
+    expect(await refused({ ...during, entity: entityB, position })).toEqual(refusal);
+    expect(await refused({ ...during, position })).toEqual(refusal);
+    const all = await q(during);
+    expect(all.next_position).toEqual(expect.any(String));
+    expect(await refused({ ...during, entity: entityA, position: all.next_position })).toEqual(
+      refusal,
+    );
+    const spend = await q({ table: "spend", limit: 1 });
+    expect(
+      await refused({ table: "spend", limit: 1, row: r2, position: spend.next_position }),
+    ).toEqual(refusal);
+  });
+
   it("refuses a position of another query, one not made here, one from before a restore", async () => {
     const p = await q({ table: "spend", limit: 1 });
     expect(p.next_position).toEqual(expect.any(String));
@@ -1565,6 +1591,16 @@ describe("the read recorded", () => {
       ],
     });
     expect(entry?.shape).not.toContain("food");
+    // One row or one entity read: which of the two is in the shape, not its ID.
+    for (const [params, one] of [
+      [{ table: "spend", row: r2 }, "row"],
+      [{ table: "budgets", entity: entityA }, "entity"],
+    ] as const) {
+      await q(params);
+      const shape = readBufferOf(s.store).take()[0]?.shape as string;
+      expect(JSON.parse(shape)).toMatchObject({ one });
+      expect(shape).not.toContain(one === "row" ? r2 : entityA);
+    }
     // A default read of a state table records "now" as its day.
     await q({ table: "budgets" });
     expect(readBufferOf(s.store).take()[0]?.valid).toEqual({ at: "2026-11-05" });

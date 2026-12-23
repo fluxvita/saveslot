@@ -263,6 +263,15 @@ describe("counts (04-contract-types §4.2 `CatalogList`)", () => {
     expect(p2.slots[0]?.counts).toEqual(p1.slots[0]?.counts);
   });
 
+  it("with include_profiles: the same counts, the tables off the page counted too", async () => {
+    const counts = (await list({ counts: true })).slots[0]?.counts;
+    for (const limit of [1, 4])
+      expect(
+        (await list({ counts: true, include_profiles: true, limit })).slots[0]?.counts,
+        `limit ${limit}`,
+      ).toEqual(counts);
+  });
+
   it("counts not a boolean: malformed; not taken at the table level", async () => {
     expect(await refused(() => catalog(s.store, ctx(), { counts: "yes" }))).toEqual({
       code: "invalid_argument",

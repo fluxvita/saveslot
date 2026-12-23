@@ -57,6 +57,7 @@ import {
   ReadError,
   type ReadsListResult,
   readsListInTx,
+  refuseOneTarget,
   resolveTableAt,
   type SlotPolicy,
   type SourcesResult,
@@ -315,6 +316,7 @@ async function queryDerivedOverLinked(
   was: NamedTable & { table: CompiledDerivedTable },
   reads: readonly CompiledLinkedTable[],
 ): Promise<QueryReadResult> {
+  refuseOneTarget(params);
   if (Object.hasOwn(params, "position"))
     throw new ReadError("invalid_argument", "malformed", {
       reason: "malformed",

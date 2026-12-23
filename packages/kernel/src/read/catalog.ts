@@ -337,11 +337,13 @@ function tableOf(slot: VisibleSlot, t: CompiledTable, sql: string | undefined): 
  * of its base tables the caller sees, counted by the table level's own count (./profile.ts; derived
  * and linked tables not counted); `pending`, the open items the caller sees, as `pending`'s default
  * list counts them (./pending.ts). Over all of the slot's visible tables, on every page it is on.
+ * A table whose profile the page has worked out (`profiles`) is not counted again.
  */
 async function slotCounts(
   tx: ReadTx,
   slots: readonly VisibleSlot[],
   bounds: ScaleBounds,
+  profiles: ReadonlyMap<string, TableProfile>,
 ): Promise<Map<VisibleSlot, { rows: number; pending: number }>> {
   const pending = await openItemCounts(tx, slots);
   const out = new Map<VisibleSlot, { rows: number; pending: number }>();
@@ -349,7 +351,7 @@ async function slotCounts(
     let rows = 0;
     for (const t of s.tables) {
       if (t.kind !== "base") continue;
-      rows += (await profileOf(tx, t, bounds))?.rows ?? 0;
+      rows += (profiles.get(t.id) ?? (await profileOf(tx, t, bounds)))?.rows ?? 0;
     }
     out.set(s, { rows, pending: pending.get(s.slot) ?? 0 });
   }
@@ -489,7 +491,7 @@ export async function catalogInTx(
     const withCounts = has(params, "counts") ? get(params, "counts") : false;
     if (typeof withCounts !== "boolean") throw invalid("malformed", "counts");
     const counts = withCounts
-      ? await slotCounts(tx, shown, input.scaleBounds ?? SCALE_BOUNDS)
+      ? await slotCounts(tx, shown, input.scaleBounds ?? SCALE_BOUNDS, profiles)
       : new Map<VisibleSlot, { rows: number; pending: number }>();
     // Hints (04-contract §10 `catalog` «Hints at the list level»): over all of a slot's visible base tables,
     // on the first page where it appears (its first table is on it), slot by slot in the page's
