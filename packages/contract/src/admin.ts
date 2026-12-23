@@ -56,7 +56,9 @@ export interface Connection {
    * The most recent use: the later of the recorded instant of its last operation in the log and
    * the instant of its last read record (an Artifact's evaluation and trial run included; reads
    * still in the local mode's buffer not yet). `activity` does not count; see `last_activity_at`.
-   * Not given when never used. Given by `connections.list`, revoked and disabled ones included.
+   * Nor do the self-check of `saveslot connect` and the connection's own revocation. Only read
+   * records still kept count: not given when there is no such operation and no such record, which
+   * does not mean never used. Given by `connections.list`, revoked and disabled ones included.
    */
   last_used_at?: Instant;
   /** The moment it last called `activity`; not given when it never has. Given by `connections.list`. */

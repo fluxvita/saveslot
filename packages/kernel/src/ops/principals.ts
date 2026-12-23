@@ -79,7 +79,8 @@ export interface ConnectionRecord {
   readonly revoked_at?: string;
   /**
    * Given by `listConnections` only, when it has been used: the later of the recorded instant of
-   * its last operation in the log and the instant of its last read record kept in `read_log`.
+   * its last operation in the log (not its own revocation) and the instant of its last read record
+   * kept in `read_log` (not a self-check).
    */
   readonly last_used_at?: string;
 }
@@ -569,15 +570,24 @@ export async function listConnections(
   });
 }
 
+/** Past every `seq` and every `n`: BIGINT's largest value. */
+const LAST = "9223372036854775807";
+
 /**
  * When each of `ids` was last used (04-contract «Administrative operations», `last_used_at`), in
  * one statement, reading only the log and the read records: the recorded instant of its latest
- * operation, a head event by `log_events_head_actor` (an operation's events share their head's
- * actor and instant, and the instants of the log do not go back in order of `seq`: 02-architecture
- * «The recorded instant»), and the latest instant among its read records kept in `read_log` (by
- * `read_log_actor`; reads still in the local mode's buffer are not there yet: 02-architecture
- * «Durability of read_log»); the later of the two. Both are instants in the event format's fixed
- * form, which under "C" sort as they are compared in time. Not in the map: never used.
+ * operation, its own revocation left out (an operation's events share their head's actor and
+ * instant, and the instants of the log do not go back in order of `seq`: 02-architecture «The
+ * recorded instant»), and the instant of the read recorded last among those kept in `read_log`,
+ * the self-check of `saveslot connect` left out (reads still in the local mode's buffer are not
+ * there yet: 02-architecture «Durability of read_log»); the later of the two. Both are instants in
+ * the event format's fixed form, which under "C" sort as they are compared in time. Not in the
+ * map: no operation, and no read record kept.
+ *
+ * Each half takes one step down its index, `log_events_head_actor` and `read_log_actor`, from the
+ * connection's last possible entry, and is used only when the entry found is the connection's. By
+ * the index's own order and not `actor = p.id`: with that the planner may walk another index
+ * (`read_log_at`, `read_log_n_key`), all of it for a connection that has no read.
  */
 async function lastUsedOf(
   tx: ReadTx,
@@ -586,9 +596,15 @@ async function lastUsedOf(
   if (ids.length === 0) return new Map();
   const r = await tx.query<{ id: string; at: string | null }>(
     `SELECT p.id, GREATEST(
-              (SELECT e.at FROM log_events e WHERE e.actor = p.id AND e.seq = e.op
-                ORDER BY e.seq DESC LIMIT 1),
-              (SELECT max(r.at) FROM read_log r WHERE r.actor = p.id)) AS at
+              (SELECT CASE WHEN x.actor = p.id THEN x.at END FROM (
+                SELECT e.actor, e.at FROM log_events e
+                 WHERE (e.actor, e.seq) <= (p.id, ${LAST}) AND e.seq = e.op
+                   AND e.type <> 'principal.revoked'
+                 ORDER BY e.actor DESC, e.seq DESC LIMIT 1) x),
+              (SELECT CASE WHEN x.actor = p.id THEN x.at END FROM (
+                SELECT r.actor, r.at FROM read_log r
+                 WHERE (r.actor, r.n) <= (p.id, ${LAST}) AND NOT r.selfcheck
+                 ORDER BY r.actor DESC, r.n DESC LIMIT 1) x)) AS at
        FROM principals p WHERE p.id = ANY($1)`,
     [[...ids]] as never,
   );

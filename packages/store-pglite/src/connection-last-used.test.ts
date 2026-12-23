@@ -53,7 +53,7 @@ const root = mkdtempSync(join(tmpdir(), "saveslot-last-used-"));
 let store: TenantStore;
 
 /** A read of `actor` at minute `m`, put in the read buffer (not yet in `read_log`). */
-function bufferRead(actor: string, m: number, origin?: ReadOrigin): void {
+function bufferRead(actor: string, m: number, origin?: ReadOrigin, selfcheck = false): void {
   readBufferOf(store).record({
     read: newReadId(),
     actor,
@@ -62,6 +62,7 @@ function bufferRead(actor: string, m: number, origin?: ReadOrigin): void {
     pos: 1,
     operation: "catalog",
     ...(origin !== undefined ? { origin } : {}),
+    ...(selfcheck ? { selfcheck: true } : {}),
     rows: [],
     coarse: [],
     lastRead: [],
@@ -157,7 +158,7 @@ afterAll(async () => {
 }, T);
 
 describe("last_used_at in connections.list", () => {
-  it("the later of the last operation in the log and the last read record; none when never used", async () => {
+  it("the later of the last operation in the log and the last read record; none when there is neither", async () => {
     const used = await lastUsed();
     expect(used[logLater]).toBe(at(10));
     expect(used[readLater]).toBe(at(12));
@@ -205,6 +206,30 @@ describe("last_used_at in connections.list", () => {
     });
   });
 
+  it("the self-check of `saveslot connect` does not count, alone or after a read", async () => {
+    const checked = await issue("Tablet · connected", 46);
+    bufferRead(checked, 47, undefined, true);
+    await flush(47);
+    expect((await lastUsed())[checked]).toBeUndefined();
+    bufferRead(checked, 48);
+    bufferRead(checked, 49, undefined, true);
+    await flush(49);
+    expect((await lastUsed())[checked]).toBe(at(48));
+  });
+
+  it("a connection's revocation of itself does not count: none when never used, its last use before it", async () => {
+    const idle = await issue("Old laptop · idle", 50);
+    const wrote = await issue("Old phone · writer", 50);
+    await insert(wrote, 51);
+    for (const id of [idle, wrote])
+      await revokeConnection(store, scratchAnchorStore(), ctx(id, 52), { id: id as never });
+    const r = await listConnections(store, ctx(USER, 59), { include_revoked: true });
+    const listed = (id: string) => r.connections.find((c) => c.id === id);
+    expect(listed(idle)).toMatchObject({ state: "revoked", revoked_at: at(52) });
+    expect(listed(idle)).not.toHaveProperty("last_used_at");
+    expect(listed(wrote)).toMatchObject({ revoked_at: at(52), last_used_at: at(51) });
+  });
+
   it("the index it reads the log by is in the store", async () => {
     const r = await store.read((tx) =>
       tx.query<{ def: string }>(
@@ -215,5 +240,60 @@ describe("last_used_at in connections.list", () => {
     expect(r.rows.map((x) => x.def)).toEqual([
       "CREATE INDEX log_events_head_actor ON public.log_events USING btree (actor, seq) WHERE (seq = op)",
     ]);
+  });
+
+  it("each half is one step down its actor index, with statistics and without, however long both are", async () => {
+    await store.write((tx) =>
+      tx.query(
+        `INSERT INTO read_log (read_id, actor, at, pos, operation)
+           SELECT 'rd_many' || i, $1, $2, 1, 'catalog' FROM generate_series(1, 5000) i`,
+        [readLater, at(57)],
+      ),
+    );
+    // Operations of the user's as many, so that no scan of the whole log is the cheaper one. Rows
+    // of the index columns only: the last case, as the log is not one a write could follow.
+    await store.write((tx) =>
+      tx.query(
+        `INSERT INTO log_events (seq, header, header_hash, type, actor, at, op)
+           SELECT t.seq + i, '{}', decode(repeat('00', 32), 'hex'), 'record.written', $1, $2, t.seq + i
+             FROM (SELECT max(seq) AS seq FROM log_events) t, generate_series(1, 5000) i`,
+        [USER, at(57)],
+      ),
+    );
+    // The statement `listConnections` runs, explained with its own parameters.
+    let sent: [string, unknown] | undefined;
+    const watching = {
+      read: (f: (tx: unknown) => Promise<unknown>) =>
+        store.read((tx) =>
+          f({
+            query: (sql: string, params: unknown) => {
+              if (sql.includes("read_log")) sent = [sql, params];
+              return tx.query(sql, params as never);
+            },
+          }),
+        ),
+    } as unknown as TenantStore;
+    await listConnections(watching, ctx(USER, 59));
+    const [sql, params] = sent ?? ["", undefined];
+    for (const analyzed of [false, true]) {
+      if (analyzed)
+        await store.write(async (tx) => {
+          for (const t of ["read_log", "log_events", "principals"]) await tx.query(`ANALYZE ${t}`);
+        });
+      const plan = await store.read((tx) =>
+        tx.query<Record<string, string>>(`EXPLAIN ${sql}`, params as never),
+      );
+      const scans = plan.rows
+        .map((x) => Object.values(x)[0] as string)
+        .filter((l) => /on (read_log|log_events)\b/.test(l))
+        .map(
+          (l) =>
+            /(Index Scan|Index Only Scan|Seq Scan|Bitmap)( Backward)?( using \w+)?/.exec(l)?.[0],
+        );
+      expect(scans, `analyzed: ${analyzed}`).toEqual([
+        "Index Scan Backward using log_events_head_actor",
+        "Index Scan Backward using read_log_actor",
+      ]);
+    }
   });
 });

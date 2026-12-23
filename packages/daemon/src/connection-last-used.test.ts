@@ -34,8 +34,13 @@ const tenant = (): LocalTenant => {
 };
 
 /** The result of `operation`, or a throw with its error. */
-async function ok(token: string, operation: string, params: Record<string, unknown> = {}) {
-  const r = await driver(token, operation as never, params);
+async function ok(
+  token: string,
+  operation: string,
+  params: Record<string, unknown> = {},
+  o: { task?: string } = {},
+) {
+  const r = await driver(token, operation as never, params, o);
   if (!("result" in r)) throw new Error(JSON.stringify(r.error));
   return r.result;
 }
@@ -188,6 +193,41 @@ describe("last_used_at through the service", () => {
       const moved = await lastUsed();
       expect(String(moved[writer.id]) > String(used[writer.id])).toBe(true);
       expect(moved[reader.id]).toBeUndefined();
+    },
+    T,
+  );
+
+  it(
+    "a read moves it; the self-check of `saveslot connect` does not",
+    async () => {
+      const selfcheck = { task: "saveslot-connect-selfcheck" };
+      // As `saveslot connect` calls it, with a connection that has done nothing else.
+      const c = await ok(session, "connections.issue", { name: "Tablet · connected" });
+      await ok(String(c["token"]), "catalog", {}, selfcheck);
+      const used = await lastUsed();
+      expect(used[String(c["id"])]).toBeUndefined();
+      await after(used[writer.id]);
+      await ok(writer.token, "query", { table: "garden.plants" });
+      const moved = await lastUsed();
+      expect(String(moved[writer.id]) > String(used[writer.id])).toBe(true);
+      await after(moved[writer.id]);
+      await ok(writer.token, "catalog", {}, selfcheck);
+      expect(await lastUsed()).toEqual(moved);
+    },
+    T,
+  );
+
+  it(
+    "only the list gives it: not the receipts of issue, update and revoke",
+    async () => {
+      const issued = await ok(session, "connections.issue", { name: "Kiosk" });
+      const id = String(issued["id"]);
+      await ok(String(issued["token"]), "query", { table: "garden.plants" });
+      expect((await lastUsed())[id]).toEqual(expect.any(String));
+      const updated = await ok(session, "connections.update", { id, name: "Kiosk · hall" });
+      const revoked = await ok(session, "connections.revoke", { id });
+      for (const receipt of [issued, updated, revoked])
+        expect(JSON.stringify(receipt)).not.toContain("last_used_at");
     },
     T,
   );
