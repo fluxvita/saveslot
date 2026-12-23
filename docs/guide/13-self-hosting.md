@@ -253,3 +253,45 @@ Specification: [`../spec/02-architecture.md`](../spec/02-architecture.md) §8 "F
 - **An export is a way back to 0.4 only for a tenant that never issued a connection with `saveslot.artifact`, never had a linked table whose provider gives its fields aliases, and never set a slot's `user_session_only`.** Any one of the three takes the tenant's export to event format 3, which 0.4 refuses at import (`unsupported_format`): the connection itself, the linked table's definition (`schema.compiled` at `v` = 4), or the slot policy (`slot.policy_set` at `v` = 4). Clearing `user_session_only` later does not undo it, as the events already written stay in the log. While a deletion is in its grace period, export with `--include-pending-deletion` for 0.4 to import the file.
 
 Specification: [`../spec/02-architecture.md`](../spec/02-architecture.md) §8 "Format versions, export, import and restore", "The upgrade mechanism".
+
+## 11. Upgrading to 0.6.0
+
+0.6.0 changes the control database's format from 5 to 6, so do as section 2's "Upgrading to a version that changes the control database's format stops every process" says. It also takes the tenant databases' storage format from 7 to 8. There is no way back in place: afterwards 0.5 opens neither, and going back is only by the snapshots taken before.
+
+**Before you stop**
+
+- **Check the connections**: each process now uses 9 connections the limit does not count, where 0.5 used 6 (section 2, "Make sure the database has enough connections").
+- **Check who takes the snapshots**: where tenants have the second layer, dump as a role that can read `saveslot_app` too (section 5).
+- Settings that are new and must be the same in every process: `SAVESLOT_TENANT_DELETION_GRACE`, `SAVESLOT_VIEWER_URL`, `SAVESLOT_WEB_HOME_URL`. All three may be left out.
+
+**The upgrade, in this order**
+
+1. Stop every process, and wait until each has exited. A 0.6.0 process started while a 0.5 one still runs refuses to start (exit code 5) and changes nothing.
+2. With everything stopped, take a snapshot of the control database and of every tenant database (or use the database's own dump). They go back together, so they have to be of the same moment. In server mode saveslot makes no backup of its own.
+3. Start one process of 0.6.0, or run `saveslot server init` first. It upgrades the control database before it serves.
+4. When its `/ready` answers 200, start the others.
+
+Each tenant is upgraded the first time it is opened, under the tenant's lock. The step reads the tenant's log once, only adds tables, a column and indexes, and rewrites nothing, so it is quick: a log of 200,000 events took about 2.5 seconds on a laptop, in local mode. The tenant's requests wait meanwhile. When a tenant's upgrade fails, it stays at format 7 with its data unaffected, and is tried again as section 9 describes.
+
+**Checking that it worked**
+
+- The service log has `control_upgraded` with `tables` `control`, `from` 5 and `to` 6, once.
+- For each tenant opened since, it has `upgraded` with `from` 7 and `to` 8, and no `upgrade_failed`.
+- To see it in the databases: `SELECT value FROM control_meta WHERE key = 'format'` in the control database gives 6, and `SELECT value FROM meta WHERE key = 'storage_format'` in a tenant's database gives 8. A tenant nobody has used since still says 7; that is not a fault.
+- Sign in with one account, read something you know, and run `saveslot verify`. Sign-ins and connections from before keep working.
+
+Keep the snapshots until you are sure you will not go back, then delete them: what users delete after the upgrade is still in them.
+
+**Going back to 0.5.4**
+
+1. Stop every process.
+2. Put back the control database and every tenant database from the snapshots of step 2, all of them. A tenant database is made with the encoding and locale section 5 gives.
+3. Start 0.5.4. As the control database and the tenant databases are of the same moment, `server restore` is not needed.
+
+Everything written after the upgrade is lost. That includes deletions: **content deleted since is back**, and has to be deleted again. Connections revoked or narrowed since are as they were before, and have to be revoked or narrowed again. The database of an account made after the upgrade stays on the instance with no account to it: drop it yourself.
+
+Putting back only some of the databases does not work: 0.5.4 refuses to start on a control database of format 6 (exit code 5), and refuses a tenant database of format 8 (`format_too_new`), changing nothing.
+
+**An export is a way back for a single tenant only** when none of its tables or fields ever had a display name (`label`) and no whole slot was ever deleted in it, cancelled deletions included. Otherwise the export says event format 4, which 0.5 refuses at import (`unsupported_format`), changing nothing. A deletion by source data still in its grace period does not stand in the way: exported as usual, it is final once imported; exported with `--include-pending-deletion`, it can still be cancelled until it is due.
+
+Specification: [`../spec/02-architecture.md`](../spec/02-architecture.md) §8 "Format versions, export, import and restore", "The upgrade mechanism".
