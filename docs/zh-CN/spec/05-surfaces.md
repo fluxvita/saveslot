@@ -995,18 +995,26 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
   | `Authorization: Bearer <令牌>` | 凭证 | 连接实例令牌或用户会话 |
   | `X-Task-Id` | 契约的 `task` | 除管理类端点外都可用 |
   | `Idempotency-Key` | 契约的 `idempotency_key` | 只对写端点；窗口 24 小时 |
+  | `Saveslot-Tenant` | 哪个租户 | 租户 ID（`tn_…`），服务器模式。见下 |
   | `Prefer: respond-async`（后续） | `mode: "job"` | |
 
   **`task` 与 `idempotency_key` 在 HTTP 上只经请求头传**：请求体里出现这两个键报 `invalid_argument`。
 
   **这两个头的值是 UTF-8 字节，不做百分号编码**：`task` 可以是任意良构的 Unicode（如"整理账单"），客户端把它按 UTF-8 编码后原样作为头的值发送。服务端按 UTF-8 解码，字节不是良构的 UTF-8 时报 `invalid_argument`（`malformed`）；长度、控制字符等契约的校验作用在解码后的文本上，幂等键也按解码后的文本比较。客户端不得发送首尾带空白的值：HTTP 会去掉首尾空白，值在路上就变了，而服务端看不到被去掉的部分。
+- **指明租户**（服务器模式）：用户会话与网页会话用请求头 `Saveslot-Tenant` 指明这次请求针对哪个租户，不给就是这个用户自己的租户。
+  - 写法不对报 `invalid_argument`（`malformed`，`param: "tenant"`）；写法对，但没有这个租户、或这个用户不是它的属主也不是它的成员，一律 404 `not_found`（`tenant`），应答相同。
+  - 连接实例的令牌只对应一个租户，不用给；给了而与它的租户不同，同样是 `not_found`（`tenant`）。MCP 只收连接实例，所以不涉及。
+  - **带不了请求头的 `GET`**（页面直接打开的下载、`EventSource` 这类事件流）：只在 `/web` 上，可以改用查询参数 `tenant=tn_…`，规则相同；头与参数都给而不同，报 `invalid_argument`（`mutually_exclusive`）。别的方法只认请求头。`/v1` 的调用方是程序，总能带头，不收这个参数。
+  - **查看界面的页面地址**由查看界面自己记着看的是哪个租户，它发出的每个请求照样带头；页面跳转到服务来源的登录入口时不带租户：网页会话属于用户，不属于某个租户，切换租户不用重新登录。
+  - **授权页与设备码验证页**不看这个头：选哪个租户是页面上的一项，随授权码记下。
+  - 本机模式只有一个租户：不给，或给的就是它，照常；给了别的，`not_found`（`tenant`）。
 - **GET 端点的参数走查询字符串**，名字与契约参数相同；数组用逗号分隔（`tables=a,b`）；时间按 RFC 3339，`+` 要百分号编码。结构复杂的读操作（`query`、`sql`、`history`、删除预览）用 POST 传请求体。
 - **`GET /v1/artifacts/{id}` 里 Artifact 的参数**每个写成一个查询参数 `p.<名字>=<值>`；值先做百分号解码，再按 Spec 里这个参数的种类解释：choice 是选项的值（和选项比较前按 NFC 规范化，与 `artifact.evaluate` 一样），date_range 是预设名，或写成两端都是日期的 `<from>..<to>`。只在带 `evaluate=true` 时才能给，含义等同 `artifact.evaluate` 请求体里的 `params`：检查一样、拒绝也一样，`invalid_argument` 用 `p.<名字>` 指明是哪个参数（Spec 没声明的名字、没提供的值或预设、只写了一端或 `from` 晚于 `to` 的区间、超过 `max_days` 的天数）；同一个参数给两次，与任何参数给两次一样被拒。服务的日志从不记查询字符串，但服务前面的代理或负载均衡可能记下被请求的地址，参数也在里面。
 - 表名在路径里拆成两段：`/v1/slots/{slot}/tables/{table}`；在凭证的可见范围内不重名时可用 `/v1/tables/{table}`。单段路由收到带 slot 的名字（`slot.table`）时报 `invalid_argument`（`malformed`，`param: "table"`），两段都合名字的写法时 `example` 给出两段路径（`{"path": "/v1/slots/<slot>/tables/<table>"}`）。`/v1/slots/{slot}/tables/{table}` 与 `/v1/slots/{slot}/tables` 里的 `{slot}` 是 slot 的名字，即表名（`slot.table`）的前一段，不收 ID：表名里只有 slot 的名字，不同于按名字或 ID 指定 slot 的参数（04-contract「slot」），如 `GET /v1/slots/{slot}` 与 `GET /v1/slots/{slot}/schema`；在这里给 ID 报 `unknown_table`。路径参数按 RFC 3986 百分号编码。
 - 不按结果预算截断，只按 `limit` 分页；`sql` 支持 `cursor`。第 2 节表里 MCP 收窄的字段在 HTTP 全部开放。
 - **脚本必须看回执的 `status`**：`pending` 是成功的状态码，但含义不是"已生效"。
 - **调用 ID（服务器模式）**：通过了认证、并且路径是一条已有路由的 `/v1` 与 `/web` 应答都带应答头 `Saveslot-Call`，值是这次调用的 ID（`call_` 加 32 位十六进制），与部署方开启的调用记录里那一条的 `call` 相同（[`02-architecture.md`](02-architecture.md) §9「调用记录」）；不论调用记录开没开都带，被拒的（权限不够、被限流、契约错误）也带。没通过认证的应答、服务还没就绪时的 503、不存在的路径不带。导出这种流式应答，头在流开始之前发出。`/mcp` 上不给。本机模式不带。
-- **浏览器里的跨源调用（服务器模式）**：部署方在 `SAVESLOT_ALLOWED_ORIGINS`（[`06-cli.md`](06-cli.md) §4.1「服务器模式的配置」）里列出的来源，它的页面可以在浏览器里直接调用 `/v1/*`、`/oauth/token` 与 `/oauth/revoke`（例如托管的网页控制台）。列出的来源与请求的 `Origin` 原样比较，不支持通配。请求恰好带一个 `Origin` 且它在列表里时：响应带 `Access-Control-Allow-Origin: <这个来源>`、`Vary: Origin` 与 `Access-Control-Expose-Headers: Retry-After, WWW-Authenticate, Saveslot-Call`（页面据此在限流后退避、处理会话过期与 scope 不足，并读到这次调用的 ID）；这几个路径上的预检（`OPTIONS`）以 204 回答，允许的方法是 `GET`、`POST`、`PATCH`、`DELETE`，允许的请求头是 HTTP 面定义的请求头，目前是 `Authorization`、`Content-Type`、`Idempotency-Key`、`X-Task-Id`。列表不空时，这几个路径上的每个响应都带 `Vary: Origin`，不论请求带不带 `Origin`、带的在不在列表里：响应随 `Origin` 而不同，缓存不能把不带上述头的响应交给列出的来源。**任何响应都不带 `Access-Control-Allow-Credentials`**：令牌放在 `Authorization` 里，不靠 cookie。不在列表里的来源照常处理，只是响应不带这些头，浏览器拦下响应（`/v1` 上它按第 14 节报 403）。`/mcp` 不在此列：带了不是对外地址的 `Origin` 一律 403，列出的来源也一样。列表缺省为空：不允许任何浏览器跨源调用。自带的网页查看界面不走这一条：它只调用它自己来源上的 `/web/…`，凭网页会话，不跨源（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md) §3）。
+- **浏览器里的跨源调用（服务器模式）**：部署方在 `SAVESLOT_ALLOWED_ORIGINS`（[`06-cli.md`](06-cli.md) §4.1「服务器模式的配置」）里列出的来源，它的页面可以在浏览器里直接调用 `/v1/*`、`/oauth/token` 与 `/oauth/revoke`（例如托管的网页控制台）。列出的来源与请求的 `Origin` 原样比较，不支持通配。请求恰好带一个 `Origin` 且它在列表里时：响应带 `Access-Control-Allow-Origin: <这个来源>`、`Vary: Origin` 与 `Access-Control-Expose-Headers: Retry-After, WWW-Authenticate, Saveslot-Call`（页面据此在限流后退避、处理会话过期与 scope 不足，并读到这次调用的 ID）；这几个路径上的预检（`OPTIONS`）以 204 回答，允许的方法是 `GET`、`POST`、`PATCH`、`DELETE`，允许的请求头是 HTTP 面定义的请求头，目前是 `Authorization`、`Content-Type`、`Idempotency-Key`、`Saveslot-Tenant`、`X-Task-Id`。列表不空时，这几个路径上的每个响应都带 `Vary: Origin`，不论请求带不带 `Origin`、带的在不在列表里：响应随 `Origin` 而不同，缓存不能把不带上述头的响应交给列出的来源。**任何响应都不带 `Access-Control-Allow-Credentials`**：令牌放在 `Authorization` 里，不靠 cookie。不在列表里的来源照常处理，只是响应不带这些头，浏览器拦下响应（`/v1` 上它按第 14 节报 403）。`/mcp` 不在此列：带了不是对外地址的 `Origin` 一律 403，列出的来源也一样。列表缺省为空：不允许任何浏览器跨源调用。自带的网页查看界面不走这一条：它只调用它自己来源上的 `/web/…`，凭网页会话，不跨源（[`13-web-viewer/02-sessions.md`](13-web-viewer/02-sessions.md) §3）。
 
 ## 14. 端点
 
@@ -1079,7 +1087,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
   - 等着的时候不持锁，不计入一个租户在途的使用（`SAVESLOT_TENANT_REQUESTS_MAX`，architecture §5「限流与配额」）；每次读（头一次与每次唤醒后的）在运行期间照常算一次使用，所以两道上限之间不需要什么关系。对每个租户的限流，一次调用只算一次，不按读的次数算。唤醒后的读碰上在途的使用已到上限，就不读，接着等下一次唤醒或复查，不回 `busy`。到了超时、最后一次读也拿不到使用时，应答空页，`head_seq` 与 `next_position` 取最后一次做成的读的，不占新的使用；其间发生的吊销在下一次调用时才答出。
   - 每次唤醒后的读与超时时的读，都按新请求那样做：先鉴权，用主体当下的状态，再用它当下的 slot 范围与恢复次数。等待期间被吊销或停用的连接实例得到 `unauthenticated`；导入会停用导入之前登记的每个连接实例，所以跨过导入等着的连接实例也得到 `unauthenticated`，只有发起导入的用户会话得到 410 `handle_expired`（`restored`），带 `current`。等待期间收窄的范围对这次读生效。这样的读出了别的错（`unavailable` 的 `restoring`、`importing`、`outdated` 等），等待就以那个错结束。
   - 客户端断开或超时时，等待当场结束。服务开始停止时，每个等着的调用当场用它最后一次做成的读应答（没有条目，带 `next_position`），不再读，此后 `wait_ms` 一律当 0，等待不拖慢停止。
-  - **上限**按进程计，在调用头一次读什么也没读到、开始等待时计数（不等就应答的不算）：每个连接实例至多 `SAVESLOT_ACTIVITY_WAITERS_PER_CONNECTION` 个（缺省 2），用户的各个会话合起来至多 `SAVESLOT_ACTIVITY_WAITERS_PER_USER` 个（缺省 4），每个租户至多 `SAVESLOT_ACTIVITY_WAITERS_MAX` 个（缺省 8）。连接实例合起来至多占 `SAVESLOT_ACTIVITY_WAITERS_MAX` 减去 `SAVESLOT_ACTIVITY_WAITERS_PER_USER` 个（缺省 4），所以用户自己的网页与 `--follow` 总有位置。满了的当场回 429 `rate_limited`（`busy`），`retry_after` 1，带 `Retry-After: 1`。本机模式固定为 2、4 与 8；用户在那里开第五个跟读会被拒，`--follow` 于是每秒重试一次。服务器模式下违反这些关系的组合在启动时拒绝（06-cli §4.1）。
+  - **上限**按进程计，在调用头一次读什么也没读到、开始等待时计数（不等就应答的不算）：每个连接实例至多 `SAVESLOT_ACTIVITY_WAITERS_PER_CONNECTION` 个（缺省 2），用户的各个会话合起来至多 `SAVESLOT_ACTIVITY_WAITERS_PER_USER` 个（缺省 4），每个租户至多 `SAVESLOT_ACTIVITY_WAITERS_MAX` 个（缺省 8）。连接实例合起来至多占 `SAVESLOT_ACTIVITY_WAITERS_MAX` 减去 `SAVESLOT_ACTIVITY_WAITERS_PER_USER` 个（缺省 4），所以用户自己的网页与 `--follow` 总有位置。满了的当场回 429 `rate_limited`（`busy`），`retry_after` 1，带 `Retry-After: 1`。本机模式固定为 2、4 与 8；用户在那里开第五个跟读会被拒，`--follow` 于是每秒重试一次。服务器模式下违反这些关系的组合在启动时拒绝（06-cli §4.1）。成员：一个成员的会话与他签发的连接实例合起来至多 `SAVESLOT_ACTIVITY_WAITERS_PER_CONNECTION` 个，全部成员的都计入上面「连接实例合起来」那一份，不占给属主的会话留的位置。
   - 接受的透露：连接实例因为连接合起来的份额满了被拒，会知道有别的连接实例在等；每秒重试的话，也能大致知道那些等待何时结束。
   - 别的进程里的提交唤醒不了本进程的等待，进程也无从知道有没有别的进程。所以服务器模式下每个等待每 `SAVESLOT_ACTIVITY_RECHECK_SECONDS` 秒（缺省 2）复查一次，直到超时：每个等待者每个间隔至多一次短读，缺省上限下每个租户每个进程每秒至多 4 次。只跑一个进程的部署可以设为 0，关掉复查。本机模式没有这种复查，执行又只唤醒用户会话，所以带 `slot` 等着一个冻结 slot 的连接实例，那个 slot 随后被删除时，到超时才得到 `not_found`（`slot`）。
 - **`X-Request-Id`**（服务器模式）：每个应答都带这次请求的 ID；请求来自可信代理、自带一个合规的 `X-Request-Id` 时就是它，否则由服务生成；代理原样转发客户端带来的这个头时，它是客户端填的值，只能当参考。只用于对日志（[`02-architecture.md`](02-architecture.md) §9「服务日志」），不用于幂等。
@@ -1092,6 +1100,7 @@ MCP 端点（Streamable HTTP）挂在 `/mcp`，适配器只有这一份实现；
 | 端点 | 操作 | 查询参数 / 请求体 | 凭证 |
 |---|---|---|---|
 | `POST /v1/connections` | `connections.issue` | 请求体 `{name, scopes?, slots?}`（`slots` 不给 = 全部 slot，含以后新建的） | 用户会话 |
+| `GET /v1/tenants` | `tenants.list` | — | 用户会话 |
 | `GET /v1/connections` | `connections.list`（每项带 slot 范围） | `include_revoked`（`true` 时已吊销与已停用的都列出）、`limit`、`cursor` | 用户会话 |
 | `PATCH /v1/connections/{id}` | `connections.update` | 请求体 `{name}`（改名）或 `{slots}`（改 slot 范围：slot 名或 `slot_id` 的数组，或 `"all"`），一次只给一项 | 用户会话 |
 | `DELETE /v1/connections/{id}` | `connections.revoke` | — | 用户会话 |
