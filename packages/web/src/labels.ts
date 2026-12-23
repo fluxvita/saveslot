@@ -16,6 +16,17 @@ export function pickDisplayName(
   return pickLabel(label, locale) ?? fallback;
 }
 
+/** A table's name with its slot, `slot.table`, as a read outside the slot's own path names it. */
+export type QualifiedTableName = `${string}.${string}`;
+
+/** The catalog gives a table's name without its slot, and the slot beside it. */
+export function qualifiedTableName(t: {
+  readonly slot: string;
+  readonly table: string;
+}): QualifiedTableName {
+  return `${t.slot}.${t.table}`;
+}
+
 /** Strips the `"<slot>."` qualifier prefix from a table name for compact display inside a slot. */
 export function shortTableName(tableName: string, slotName?: string): string {
   if (slotName !== undefined && tableName.startsWith(`${slotName}.`)) {

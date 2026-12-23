@@ -579,22 +579,33 @@ function evaluateWithParams(base: ArtifactEvaluation, rawBody: string): Artifact
   return scaled;
 }
 
-function findMockTable(tableRef: string):
-  | {
-      readonly slot: (typeof MOCK_SLOTS)[number];
-      readonly table: BrowsingCatalogTable;
-    }
-  | undefined {
-  for (const slot of MOCK_SLOTS) {
-    const hit = slot.tables.find(
-      (t) =>
-        t.table === tableRef ||
-        t.table === `${slot.summary.slot}.${tableRef}` ||
-        t.table_id === tableRef,
-    );
-    if (hit !== undefined) return { slot, table: hit };
+/**
+ * The table a read names, resolved as the service does: `slot.table` or, when one slot only has a
+ * table of that name, `table`. The slot is its name here, never its ID.
+ */
+function findMockTable(
+  name: string,
+  param: string,
+):
+  | { readonly slot: (typeof MOCK_SLOTS)[number]; readonly table: BrowsingCatalogTable }
+  | MockAnswer {
+  const dot = name.indexOf(".");
+  const [slotName, tableName] =
+    dot < 0 ? [undefined, name] : [name.slice(0, dot), name.slice(dot + 1)];
+  const hits = MOCK_SLOTS.filter(
+    (s) => slotName === undefined || s.summary.slot === slotName,
+  ).flatMap((slot) =>
+    slot.tables.filter((t) => t.table === tableName).map((table) => ({ slot, table })),
+  );
+  if (hits[0] === undefined) return error(404, "unknown_table", { param, name });
+  if (hits.length > 1) {
+    return error(400, "invalid_argument", {
+      reason: "ambiguous_table",
+      param,
+      candidates: hits.map((h) => `${h.slot.summary.slot}.${h.table.table}`),
+    });
   }
-  return undefined;
+  return hits[0];
 }
 
 function rawRowFieldValue(row: Row, field: string): unknown {
@@ -849,20 +860,11 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
   if (slotTableMatch !== null && method === "GET") {
     const slotKey = decodeURIComponent(slotTableMatch[1] ?? "");
     const tableKey = decodeURIComponent(slotTableMatch[2] ?? "");
-    const slotMatch = MOCK_SLOTS.find(
-      (s) => s.summary.slot_id === slotKey || s.summary.slot === slotKey,
-    );
-    if (slotMatch === undefined) return error(404, "not_found", { reason: "slot" });
-    const tableMatch = slotMatch.tables.find(
-      (t) =>
-        t.table === tableKey ||
-        t.table === `${slotMatch.summary.slot}.${tableKey}` ||
-        t.table_id === tableKey,
-    );
-    if (tableMatch === undefined) return error(404, "not_found", { reason: "table" });
+    const found = findMockTable(`${slotKey}.${tableKey}`, "tables/0");
+    if ("status" in found) return found;
     const body: BrowsingCatalogTables = {
       level: "table",
-      tables: [tableMatch],
+      tables: [found.table],
     };
     return { status: 200, body };
   }
@@ -870,22 +872,17 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
   const slotTablesMatch = /^\/web\/slots\/([^/]+)\/tables$/.exec(path);
   if (slotTablesMatch !== null && method === "GET") {
     const slotKey = decodeURIComponent(slotTablesMatch[1] ?? "");
-    const slotMatch = MOCK_SLOTS.find(
-      (s) => s.summary.slot_id === slotKey || s.summary.slot === slotKey,
-    );
-    if (slotMatch === undefined) return error(404, "not_found", { reason: "slot" });
     const rawNames = (url.searchParams.get("tables") ?? "")
       .split(",")
       .map((t) => t.trim())
       .filter((t) => t !== "");
     if (rawNames.length === 0) return error(400, "invalid_argument", { param: "tables" });
-    const tables = rawNames.flatMap((name) => {
-      const hit = slotMatch.tables.find(
-        (t) => t.table === name || t.table === `${slotMatch.summary.slot}.${name}`,
-      );
-      return hit !== undefined ? [hit] : [];
-    });
-    if (tables.length !== rawNames.length) return error(404, "not_found", { reason: "table" });
+    const tables: BrowsingCatalogTable[] = [];
+    for (const [i, name] of rawNames.entries()) {
+      const found = findMockTable(`${slotKey}.${name}`, `tables/${i}`);
+      if ("status" in found) return found;
+      tables.push(found.table);
+    }
     const body: BrowsingCatalogTables = { level: "table", tables };
     return { status: 200, body };
   }
@@ -944,12 +941,13 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
   if (path === "/web/query" && method === "POST") {
     const body = parseJsonBody(req.body);
     const tableRef = typeof body["table"] === "string" ? body["table"] : "";
-    const resolved = findMockTable(tableRef);
-    if (resolved === undefined) return error(404, "not_found", { reason: "table" });
+    const resolved = findMockTable(tableRef, "table");
+    if ("status" in resolved) return resolved;
+    const tableName = `${resolved.slot.summary.slot}.${resolved.table.table}`;
 
     const fieldTypes = new Map(resolved.table.fields.map((f) => [f.name, f.type]));
     const includeRevoked = body["include_revoked"] === true;
-    const allRows = [...(MOCK_TABLE_ROWS[resolved.table.table] ?? [])].filter(
+    const allRows = [...(MOCK_TABLE_ROWS[tableName] ?? [])].filter(
       (r) => includeRevoked || r.marks?.revoked === undefined,
     );
 
@@ -1076,7 +1074,7 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
     });
     const nextOffset = offset + pageRows.length;
     const result: QueryResult = {
-      table: resolved.table.table,
+      table: tableName,
       slot: resolved.slot.summary.slot,
       sv: resolved.table.sv,
       total: filtered.length,
@@ -1085,7 +1083,7 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
       ...(resolved.table.kind === "linked"
         ? {
             linked: {
-              table: resolved.table.table,
+              table: tableName,
               default_window_hours: 168,
             },
           }
@@ -1098,12 +1096,13 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
     const body = parseJsonBody(req.body);
     const mode = body["mode"] === "as_of" ? "as_of" : "timeline";
     const tableRef = typeof body["table"] === "string" ? body["table"] : "";
-    const resolved = findMockTable(tableRef);
-    if (resolved === undefined) return error(404, "not_found", { reason: "table" });
+    const resolved = findMockTable(tableRef, "table");
+    if ("status" in resolved) return resolved;
+    const tableName = `${resolved.slot.summary.slot}.${resolved.table.table}`;
     if (resolved.table.kind === "linked") {
       return error(400, "invalid_argument", { reason: "linked_table" });
     }
-    const allRows = MOCK_TABLE_ROWS[resolved.table.table] ?? [];
+    const allRows = MOCK_TABLE_ROWS[tableName] ?? [];
     const targetRow =
       typeof body["row"] === "string"
         ? allRows.find((r) => r.row === body["row"])
@@ -1117,9 +1116,9 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
       if (typeof asOf !== "number" && typeof asOf !== "string") {
         return error(400, "invalid_argument", { param: "as_of" });
       }
-      return { status: 200, body: mockAsOfFor(resolved.table.table, targetRow, asOf) };
+      return { status: 200, body: mockAsOfFor(tableName, targetRow, asOf) };
     }
-    return { status: 200, body: mockTimelineFor(resolved.table.table, targetRow) };
+    return { status: 200, body: mockTimelineFor(tableName, targetRow) };
   }
 
   const sourceMatch = /^\/web\/sources\/([^/]+)$/.exec(path);

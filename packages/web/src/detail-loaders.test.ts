@@ -46,13 +46,13 @@ function makeSlot(slotId: SlotId, slot: string, tableId: `t${number}`): Browsing
     slot_id: slotId,
     sv: 1,
     timezone: "UTC",
-    tables: [{ table: `${slot}.items`, table_id: tableId, kind: "base", description: "" }],
+    tables: [{ table: "items", table_id: tableId, kind: "base", description: "" }],
   };
 }
 
 function makeTable(slot: string, tableId: `t${number}`): BrowsingCatalogTable {
   return {
-    table: `${slot}.items`,
+    table: "items",
     table_id: tableId,
     slot,
     sv: 1,

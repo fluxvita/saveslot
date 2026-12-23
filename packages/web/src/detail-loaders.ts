@@ -155,24 +155,13 @@ export async function runTableDetailLoad(
   const req = gate.start(scope);
   handlers.onStart();
   try {
-    const resolved = await client.resolveTableById(slotId, tableId, req.signal);
+    const resolved = await client.getTableById(slotId, tableId, req.signal);
     if (!req.isCurrent()) return;
     if (resolved === undefined) {
       handlers.onNotFound();
       return;
     }
-    const detailRes = await client.getTable(
-      resolved.slot.slot_id,
-      resolved.table.table,
-      req.signal,
-    );
-    if (!req.isCurrent()) return;
-    const detail = detailRes.tables[0];
-    if (detail === undefined) {
-      handlers.onNotFound();
-      return;
-    }
-    handlers.onSuccess({ slot: resolved.slot, table: detail });
+    handlers.onSuccess(resolved);
   } catch (err) {
     if (!req.isCurrent()) return;
     if (err instanceof WebError && err.status === 401) {

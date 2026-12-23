@@ -331,9 +331,9 @@ describe("the 0.6.0 browsing operations through the client and the mock", () => 
     expect(ledger?.tables.some((t) => t.table_id === MOCK_TABLE_EXPENSES_ID)).toBe(true);
 
     const resolved = await c.resolveTableById(MOCK_LEDGER_SLOT_ID, MOCK_TABLE_EXPENSES_ID);
-    expect(resolved?.table.table).toBe("ledger.expenses");
+    expect(resolved?.table.table).toBe("expenses");
 
-    const tableRes = await c.getTable(MOCK_LEDGER_SLOT_ID, "ledger.expenses");
+    const tableRes = await c.getTable("ledger", "expenses");
     expect(tableRes.tables[0]?.table_id).toBe(MOCK_TABLE_EXPENSES_ID);
     expect(tableRes.tables[0]?.fields.length).toBeGreaterThan(0);
 
@@ -377,7 +377,7 @@ describe("the 0.6.0 browsing operations through the client and the mock", () => 
                     timezone: "UTC",
                     tables: [
                       {
-                        table: "ledger.first",
+                        table: "first",
                         table_id: "t_first",
                         kind: "base",
                         description: "",
@@ -397,7 +397,7 @@ describe("the 0.6.0 browsing operations through the client and the mock", () => 
                     timezone: "UTC",
                     tables: [
                       {
-                        table: "ledger.second",
+                        table: "second",
                         table_id: "t_second",
                         kind: "base",
                         description: "",
@@ -416,7 +416,7 @@ describe("the 0.6.0 browsing operations through the client and the mock", () => 
 
     const hit = await c.resolveTableById(MOCK_LEDGER_SLOT_ID, "t_second");
     expect(calls).toBe(2);
-    expect(hit?.table.table).toBe("ledger.second");
+    expect(hit?.table.table).toBe("second");
     for (const seenUrl of seenUrls) {
       expect(seenUrl).not.toContain("counts=");
       expect(seenUrl).not.toContain("include_profiles=");

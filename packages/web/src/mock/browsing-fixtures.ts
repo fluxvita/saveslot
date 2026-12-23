@@ -54,7 +54,7 @@ export interface MockSlotFixture {
 
 const ledgerTables: readonly BrowsingCatalogTable[] = [
   {
-    table: "ledger.expenses",
+    table: "expenses",
     table_id: MOCK_TABLE_EXPENSES_ID,
     slot: "ledger",
     sv: 4,
@@ -131,7 +131,7 @@ const ledgerTables: readonly BrowsingCatalogTable[] = [
     described_by: { actor: DESKTOP_AGENT, sv: 4 },
   },
   {
-    table: "ledger.monthly_budgets",
+    table: "monthly_budgets",
     table_id: MOCK_TABLE_BUDGETS_ID,
     slot: "ledger",
     sv: 4,
@@ -174,7 +174,7 @@ const ledgerTables: readonly BrowsingCatalogTable[] = [
     described_by: { actor: USER, sv: 3 },
   },
   {
-    table: "ledger.monthly_summary",
+    table: "monthly_summary",
     table_id: MOCK_TABLE_MONTHLY_SUMMARY_ID,
     slot: "ledger",
     sv: 4,
@@ -223,7 +223,7 @@ const ledgerTables: readonly BrowsingCatalogTable[] = [
 
 const healthTables: readonly BrowsingCatalogTable[] = [
   {
-    table: "health.workouts",
+    table: "workouts",
     table_id: MOCK_TABLE_WORKOUTS_ID,
     slot: "health",
     sv: 2,
@@ -275,7 +275,7 @@ const healthTables: readonly BrowsingCatalogTable[] = [
     described_by: { actor: SYNC_AGENT, sv: 2 },
   },
   {
-    table: "health.body_metrics",
+    table: "body_metrics",
     table_id: MOCK_TABLE_WEIGHT_ID,
     slot: "health",
     sv: 2,
@@ -317,7 +317,7 @@ const healthTables: readonly BrowsingCatalogTable[] = [
     described_by: { actor: DESKTOP_AGENT, sv: 2 },
   },
   {
-    table: "health.wearable_sleep",
+    table: "wearable_sleep",
     table_id: MOCK_TABLE_WEARABLE_SLEEP_ID,
     slot: "health",
     sv: 2,
@@ -363,7 +363,7 @@ const healthTables: readonly BrowsingCatalogTable[] = [
 
 const readingTables: readonly BrowsingCatalogTable[] = [
   {
-    table: "reading.books",
+    table: "books",
     table_id: MOCK_TABLE_BOOKS_ID,
     slot: "reading",
     sv: 1,
