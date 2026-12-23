@@ -390,7 +390,8 @@ export function upsertOf(args: Args): WriteToolCall {
       throw invalid("a record's key is required", { reason: "missing", param: `records/${i}/key` });
     }
     // An op by source key takes update or correct (05 §2); the operation would name the key.
-    if (intent !== undefined && intent !== "update" && intent !== "correct") {
+    // null is not given, as the operation takes an op's intent.
+    if (intent != null && intent !== "update" && intent !== "correct") {
       throw invalid("a record's intent is update or correct", {
         reason: "malformed",
         param: `records/${i}/intent`,

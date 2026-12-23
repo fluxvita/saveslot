@@ -609,6 +609,13 @@ group("each tool's arguments as its operation takes them (05 §2)", () => {
     }
   });
 
+  it("record_upsert: a record's intent given as null is not given, an update", () => {
+    const key = { source_id: "w-1" };
+    expect(to("record_upsert", { table: "t", records: [{ key, intent: null }] })?.params).toEqual({
+      ops: [{ intent: "update", table: "t", external_key: key }],
+    });
+  });
+
   it("deletion_preview: privacy deletion of the sources given", () => {
     expect(to("deletion_preview", { sources: ["s_1"], task: "x" })?.params).toEqual({
       sources: ["s_1"],
