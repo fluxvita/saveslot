@@ -45,7 +45,7 @@ export const MAX_DELETION_GRACE_S = 21 * 24 * 60 * 60;
 export const DEFAULT_DELETION_GRACE_S = 7 * 24 * 60 * 60;
 /** How long past its due a deletion not completed is overdue, and how often that is logged again. */
 export const OVERDUE_AFTER_MS = 24 * 60 * 60 * 1000;
-/** How long the freeze's write in the tenant's storage waits for the tenant's lock (§9: seconds). */
+/** How long opening the tenant's storage, and the freeze's write, wait for the tenant's lock (§9: seconds). */
 export const FREEZE_LOCK_WAIT_MS = 5_000;
 /** How long an external account's end is kept (§12 «Assertions that arrive after a sign-out»): 150 seconds. */
 const ENDED_KEPT_MS = 150_000;
@@ -135,12 +135,23 @@ export interface TenantDeletionDeps {
    * for this one for good.
    */
   readonly sameServer: (cell: string, tx?: ReadTx) => Promise<boolean>;
-  /** Step ③: drops the tenant's databases (its own, staging, scratch), each not there as dropped. */
-  readonly dropDatabases: (entry: TenantEntry) => Promise<void>;
-  /** Step ③'s instance step of the residue clean-up on the cell; or what it is missing. */
+  /**
+   * Step ③: drops the tenant's databases (its own, staging, scratch), each not there as dropped.
+   * `other_server`: the connection it would drop on is not surely to the server the deployment
+   * records (as `sameServer`), where a database not there is none dropped: nothing was done.
+   */
+  readonly dropDatabases: (entry: TenantEntry) => Promise<"dropped" | "other_server">;
+  /**
+   * Step ③'s instance step of the residue clean-up on the cell; or what it is missing; or
+   * `otherServer`, as for `dropDatabases`.
+   */
   readonly instanceResidue: (
     cell: string,
-  ) => Promise<{ readonly done: true } | { readonly missing: readonly string[] }>;
+  ) => Promise<
+    | { readonly done: true }
+    | { readonly missing: readonly string[] }
+    | { readonly otherServer: true }
+  >;
   /** Drops a staging database an import left (finishing an import whose holder ended). */
   readonly discardStaging: (tenant: TenantId, database: string) => Promise<void>;
   /**
@@ -153,7 +164,7 @@ export interface TenantDeletionDeps {
    * refused, which says it is there): the scan then leaves the cell's other tenants to its next round.
    */
   readonly noAnswer: (e: unknown) => boolean;
-  /** Tests only: the freeze's wait for the tenant's lock. */
+  /** Tests only: the waits for the tenant's lock. */
   readonly freezeLockWaitMs?: number;
 }
 
@@ -353,6 +364,12 @@ export class TenantDeletions {
     return r.rows.length > 0;
   }
 
+  /** A tenant with no directory row: deleted, or never there. */
+  async #noRow(tenant: string, tx?: ReadTx): Promise<never> {
+    if (await this.#wasDeleted(tenant, tx)) throw refused("deleted", "the tenant was deleted");
+    throw notFound("no such tenant");
+  }
+
   /**
    * The tenant a target names; an account with no directory row is `no_tenant`. A tenant ID in
    * neither the directory nor `deleted_tenants`, or an account not there, is `not_found`; a deleted
@@ -369,9 +386,7 @@ export class TenantDeletions {
   > {
     if ("tenant" in t) {
       const row = await this.#row("id", t.tenant);
-      if (row !== undefined) return { kind: "tenant", row };
-      if (await this.#wasDeleted(t.tenant)) throw refused("deleted", "the tenant was deleted");
-      throw notFound("no such tenant");
+      return row !== undefined ? { kind: "tenant", row } : this.#noRow(t.tenant);
     }
     const a = await this.#account(t);
     if (a === undefined) throw notFound("no such account");
@@ -381,11 +396,18 @@ export class TenantDeletions {
 
   // ---- the tenant's storage ------------------------------------------------------------------------
 
+  /** Opens the tenant's storage, its lock waited for a few seconds at most. */
+  #open(ref: TenantEntry["ref"]): Promise<TenantStore> {
+    return this.#d.backend.open(ref, {
+      lockWaitMs: this.#d.freezeLockWaitMs ?? FREEZE_LOCK_WAIT_MS,
+    });
+  }
+
   /** Opens the tenant's storage, as §9 «A tenant database that cannot be reached and one that is not there» tells its outcomes apart. */
   async #probe(entry: TenantEntry, tx?: ReadTx): Promise<Probe> {
     let store: TenantStore;
     try {
-      store = await this.#d.backend.open(entry.ref, {});
+      store = await this.#open(entry.ref);
     } catch (e) {
       const code = (e as { code?: unknown } | null)?.code;
       if (code === "store_not_found") {
@@ -564,12 +586,13 @@ export class TenantDeletions {
       }
     }
     try {
+      let entry = before;
       if (hold !== undefined && before.importHolder !== undefined) {
         const now = await this.#row("id", before.id);
         if (now?.import_holder !== null && now?.import_holder !== undefined) {
           const e = tenantEntry(now);
           await finishAbandonedImport({
-            open: () => this.#d.backend.open(e.ref, {}),
+            open: () => this.#open(e.ref),
             discardStaging: this.#d.discardStaging,
             tenant: e.id,
             entry: e,
@@ -581,9 +604,21 @@ export class TenantDeletions {
             );
           });
           await hold.clear(now.import_holder);
+          entry = e;
         }
       }
-      return await this.#startLocked(before.id, o, hold !== undefined);
+      // Opened before the control database's transaction, as ① does: a host that does not answer,
+      // or a lock not let go, is waited for with neither its connection nor the row held.
+      return await this.#withProbe(entry, async (p) => {
+        if (p.kind !== "unreachable") return this.#startLocked(entry, p, o, hold !== undefined);
+        // Out of reach, or gone with a deletion done or begun since the row was read: that is said.
+        const now = await this.#row("id", entry.id);
+        if (now === undefined) return this.#noRow(entry.id);
+        const e = tenantEntry(now);
+        if (e.deletion !== undefined && e.deletion.state !== "unconfirmed")
+          return this.#inProgress(e);
+        throw unavailable("unreachable", "the tenant's database is out of reach");
+      });
     } finally {
       await hold?.release();
     }
@@ -595,11 +630,18 @@ export class TenantDeletions {
     return { kind: "in_progress", tenant: e.id, deletion: d.id, dueAt: d.dueAt };
   }
 
+  /**
+   * The start under the directory row's lock. `opened`, the storage `found` names, as found before
+   * it: open, the freeze is written through it, unless the row names another database by now (an
+   * import's swap); not open, that is judged again under the lock.
+   */
   async #startLocked(
-    tenant: TenantId,
+    found: TenantEntry,
+    opened: Probe,
     o: { readonly graceS: number; readonly databaseMissing?: boolean },
     held: boolean,
   ): Promise<Started> {
+    const tenant = found.id;
     const deletion = `td_${randomCrockford(26)}`;
     return this.#d.db.write(async (tx) => {
       const r = await tx.query<TenantRow>(
@@ -607,10 +649,7 @@ export class TenantDeletions {
         [tenant],
       );
       const row = r.rows[0];
-      if (row === undefined) {
-        if (await this.#wasDeleted(tenant, tx)) throw refused("deleted", "the tenant was deleted");
-        throw notFound("no such tenant");
-      }
+      if (row === undefined) return this.#noRow(tenant, tx);
       const e = tenantEntry(row);
       if (e.deletion !== undefined && e.deletion.state !== "unconfirmed")
         return this.#inProgress(e);
@@ -623,35 +662,33 @@ export class TenantDeletions {
       }
       const now = await dbNow(tx);
       const dueAt = addMs(now, o.graceS * 1000);
-      const noMeta = await this.#withProbe(
-        e,
-        async (p) => {
-          if (o.databaseMissing === true) {
-            if (p.kind === "missing") return true;
-            if (p.kind === "unreachable")
-              throw unavailable("unreachable", "the tenant's database is out of reach");
-            throw refused("database_present", "the tenant's database is there");
-          }
-          if (p.kind === "unreachable")
-            throw unavailable("unreachable", "the tenant's database is out of reach");
-          if (p.kind === "missing") {
-            if (e.state === "creating") return true;
-            throw refused("database_missing", "the tenant's database is not there");
-          }
-          if (p.kind === "no_meta") {
-            if (e.state === "creating") return true;
-            throw unavailable("unreachable", "the tenant's database holds no storage");
-          }
-          await this.#writeMeta(
-            p.store,
-            "INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
-            [META_KEYS.deletionFreeze, deletion],
-            true,
-          );
-          return false;
-        },
-        tx,
-      );
+      const freeze = async (p: Probe): Promise<boolean> => {
+        if (p.kind === "unreachable")
+          throw unavailable("unreachable", "the tenant's database is out of reach");
+        if (o.databaseMissing === true) {
+          if (p.kind === "missing") return true;
+          throw refused("database_present", "the tenant's database is there");
+        }
+        if (p.kind === "missing") {
+          if (e.state === "creating") return true;
+          throw refused("database_missing", "the tenant's database is not there");
+        }
+        if (p.kind === "no_meta") {
+          if (e.state === "creating") return true;
+          throw unavailable("unreachable", "the tenant's database holds no storage");
+        }
+        await this.#writeMeta(
+          p.store,
+          "INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+          [META_KEYS.deletionFreeze, deletion],
+          true,
+        );
+        return false;
+      };
+      const noMeta =
+        opened.kind === "open" && sameDatabase(e.ref, found.ref)
+          ? await freeze(opened)
+          : await this.#withProbe(e, freeze, tx);
       const replaced = e.deletion?.state === "unconfirmed" ? e.deletion.id : undefined;
       await tx.query(
         `UPDATE tenants SET state = 'deleting', deletion = $2, deletion_started_at = $3,
@@ -954,11 +991,12 @@ export class TenantDeletions {
       if (two === "retry") return two;
       // ③: the databases, then the instance's step, whether or not this pass dropped anything.
       const inUse = (s: string | undefined) => s === "55006";
-      if ((await step("drop", deletion, () => this.#d.dropDatabases(entry), inUse)) === "retry")
-        return "retry";
+      // On another server than the one recorded, nothing says the tenant's are gone: the row stays.
+      const drop = await step("drop", deletion, () => this.#d.dropDatabases(entry), inUse);
+      if (drop !== "dropped") return "retry";
       const cell = entry.ref.kind === "postgres" ? entry.ref.cell : "";
       const r = await step("drop", deletion, () => this.#d.instanceResidue(cell));
-      if (r === "retry") return r;
+      if (r === "retry" || "otherServer" in r) return "retry";
       const residue: "done" | readonly string[] = "done" in r ? "done" : r.missing;
       const four = await step(
         "catalog",
@@ -1253,6 +1291,9 @@ export class TenantDeletions {
     this.#seenUnconfirmed = unconfirmed;
   }
 }
+
+const sameDatabase = (a: TenantEntry["ref"], b: TenantEntry["ref"]): boolean =>
+  a.kind === "postgres" && b.kind === "postgres" && a.cell === b.cell && a.database === b.database;
 
 class RetryLater extends Error {}
 

@@ -3,6 +3,7 @@
 // and what it lacks, and which errors are the server out of reach.
 
 import { describe, expect, it } from "vitest";
+import { type ClusterIdentity, PostgresBackend } from "./backend.ts";
 import { Connection, Gone, Refused } from "./connection.ts";
 import { PostgresStoreError } from "./errors.ts";
 import {
@@ -90,11 +91,11 @@ describe.skipIf(cell === undefined)("against a server", () => {
     // in order dropped, the rest left for the next round.
     const held = await Connection.connect(pg.cell, tenant);
     try {
-      const e = await dropTenantDatabases(pg.cell, {
-        tenantDatabase: tenant,
-        database: tenant,
-        staging,
-      }).catch((x: unknown) => x);
+      const e = await dropTenantDatabases(
+        pg.cell,
+        { tenantDatabase: tenant, database: tenant, staging },
+        () => true,
+      ).catch((x: unknown) => x);
       expect((e as { sqlState?: unknown }).sqlState).toBe("55006");
       expect(outOfReach(e)).toBe(false);
       expect([
@@ -105,14 +106,27 @@ describe.skipIf(cell === undefined)("against a server", () => {
     } finally {
       await held.end();
     }
-    await dropTenantDatabases(pg.cell, { tenantDatabase: tenant, database: tenant, staging });
+    const all = { tenantDatabase: tenant, database: tenant, staging };
+    // On a server that is not the one asked for, none is dropped.
+    const asked: ClusterIdentity[] = [];
+    expect(
+      await dropTenantDatabases(pg.cell, all, (server) => {
+        asked.push(server);
+        return false;
+      }),
+    ).toBe("other_server");
+    expect(asked).toEqual([
+      await new PostgresBackend({ cells: { main: pg.cell } }).clusterIdentity("main"),
+    ]);
+    expect(await exists(tenant)).toBe(true);
+    expect(await dropTenantDatabases(pg.cell, all, () => true)).toBe("dropped");
     expect([
       await exists(staging),
       await exists(tenant),
       await exists(`${tenant}_reconcile`),
     ]).toEqual([false, false, false]);
     // Again, all gone: nothing to do.
-    await dropTenantDatabases(pg.cell, { tenantDatabase: tenant, database: tenant, staging });
+    expect(await dropTenantDatabases(pg.cell, all, () => true)).toBe("dropped");
   }, 300_000);
 
   it("runs the instance's step, or says what it lacks", async () => {
@@ -123,7 +137,10 @@ describe.skipIf(cell === undefined)("against a server", () => {
         }
       ).f;
     const before = await segment();
-    const r = await instanceResidue(pg.cell);
+    // On a server that is not the one asked for, nothing is run.
+    expect(await instanceResidue(pg.cell, () => false)).toEqual({ otherServer: true });
+    expect(await segment()).toBe(before);
+    const r = await instanceResidue(pg.cell, () => true);
     const after = await segment();
     const wal = (await pg.admin("SELECT current_setting('wal_recycle') AS v")).rows[0] as {
       v: string;

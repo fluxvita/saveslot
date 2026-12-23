@@ -50,6 +50,8 @@ afterAll(() => rmSync(root, { recursive: true, force: true }), T);
 /** Databases the test has made unreachable, or not there (3D000), by name. */
 const unreachable = new Set<string>();
 const missing = new Set<string>();
+/** A database's name answered by another's storage. */
+const redirect = new Map<string, string>();
 /** Told of each opening, by the database's name. */
 let onOpen: (database: string) => void = () => {};
 const backend: StorageBackend = {
@@ -62,7 +64,10 @@ const backend: StorageBackend = {
     if (missing.has(ref.database)) {
       throw Object.assign(new Error("no database"), { code: "store_not_found", sqlState: "3D000" });
     }
-    return testBackend().open({ kind: "pglite", dir: join(root, ref.cell, ref.database) }, opts);
+    return testBackend().open(
+      { kind: "pglite", dir: join(root, ref.cell, redirect.get(ref.database) ?? ref.database) },
+      opts,
+    );
   },
 };
 
@@ -107,6 +112,8 @@ interface Cell {
   residues: number;
   dropFails?: unknown;
   residue?: { done: true } | { missing: readonly string[] };
+  /** The step that finds itself on a server that is not the recorded one. */
+  elsewhere?: "drop" | "residue";
 }
 
 /** The deletions over the control database, one transaction at a time as the server's runs them. */
@@ -126,9 +133,12 @@ function deletions(
     },
     dropDatabases: async (e) => {
       if (cell.dropFails !== undefined) throw cell.dropFails;
+      if (cell.elsewhere === "drop") return "other_server";
       if (e.ref.kind === "postgres") cell.dropped.push(e.ref.database);
+      return "dropped";
     },
     instanceResidue: async () => {
+      if (cell.elsewhere === "residue") return { otherServer: true };
       cell.residues++;
       return cell.residue ?? { done: true };
     },
@@ -354,28 +364,37 @@ describe("starting and withdrawing", () => {
   );
 
   it(
-    "refuses, as deleted, a start whose tenant's deletion was completed between its look and its lock",
+    "refuses, as deleted, a start whose tenant's deletion was completed between its look and its lock, its storage still there or not",
     async () => {
-      const a = await account();
-      const other = deletions();
-      const db = oneTransaction(control);
-      let done = false;
-      const d = deletions(undefined, {
-        read: db.read,
-        write: async (fn) => {
-          if (!done) {
-            done = true;
-            await other.start({ tenant: a.tenant }, { graceS: 0 });
-            await other.carryOut(a.tenant);
-          }
-          return db.write(fn);
-        },
-      });
-      await expect(d.start({ tenant: a.tenant }, { graceS: 60 })).rejects.toMatchObject({
-        code: "refused",
-        why: "deleted",
-      });
-      expect(done).toBe(true);
+      for (const gone of [false, true]) {
+        const a = await account();
+        const other = deletions();
+        const db = oneTransaction(control);
+        let done = false;
+        const d = deletions(undefined, {
+          // Right after the start's first read of the row.
+          read: async (fn) => {
+            const r = await db.read(fn);
+            if (!done) {
+              done = true;
+              await other.start({ tenant: a.tenant }, { graceS: 0 });
+              expect(await other.carryOut(a.tenant)).toMatchObject({ residue: "done" });
+              if (gone) unreachable.add(dbOf(a.entry));
+            }
+            return r;
+          },
+          write: db.write,
+        });
+        try {
+          await expect(d.start({ tenant: a.tenant }, { graceS: 60 })).rejects.toMatchObject({
+            code: "refused",
+            why: "deleted",
+          });
+        } finally {
+          unreachable.delete(dbOf(a.entry));
+        }
+        expect(done).toBe(true);
+      }
     },
     T,
   );
@@ -443,6 +462,64 @@ describe("starting and withdrawing", () => {
       await expect(d.start({ tenant: a.tenant }, { graceS: 1814401 })).rejects.toBeInstanceOf(
         RangeError,
       );
+    },
+    T,
+  );
+});
+
+describe("the storage a start freezes", () => {
+  it(
+    "is opened with no transaction of the control database open",
+    async () => {
+      const a = await account();
+      const db = oneTransaction(control);
+      const during: number[] = [];
+      onOpen = (name) => {
+        if (name === dbOf(a.entry)) during.push(db.open());
+      };
+      try {
+        expect(
+          await deletions(undefined, db).start({ tenant: a.tenant }, { graceS: 3600 }),
+        ).toMatchObject({ kind: "started" });
+      } finally {
+        onOpen = () => {};
+      }
+      expect(during).toEqual([0]);
+    },
+    T,
+  );
+
+  it(
+    "is the one the row names under its lock, when an import's swap named another meanwhile",
+    async () => {
+      const a = await account();
+      const b = await account();
+      const db = oneTransaction(control);
+      let swapped = false;
+      onOpen = () => {
+        swapped = true;
+      };
+      const before = dbOf(a.entry);
+      try {
+        const s = await deletions(undefined, {
+          read: (fn) => db.read(fn),
+          // The storage opened, the row not yet locked: the directory names another database.
+          write: async (fn) => {
+            expect(swapped).toBe(true);
+            await control.write((tx) =>
+              tx.query("UPDATE tenants SET database = $2 WHERE id = $1", [a.tenant, `${before}_x`]),
+            );
+            redirect.set(`${before}_x`, dbOf(b.entry));
+            return db.write(fn);
+          },
+        }).start({ tenant: a.tenant }, { graceS: 3600 });
+        if (s.kind === "no_tenant") throw new Error("a tenant");
+        expect(await freezeOf(a.entry)).toBeUndefined();
+        expect(await freezeOf(b.entry)).toBe(s.deletion);
+      } finally {
+        onOpen = () => {};
+        redirect.clear();
+      }
     },
     T,
   );
@@ -572,6 +649,27 @@ describe("carrying it out", () => {
       } finally {
         onOpen = () => {};
         missing.delete(database);
+      }
+    },
+    T,
+  );
+
+  it(
+    "on another server than the one recorded, at the drop or at the instance's step, stays at ③; goes on when it is the recorded one again",
+    async () => {
+      for (const at of ["drop", "residue"] as const) {
+        const a = await account();
+        const cell: Cell = { dropped: [], residues: 0, elsewhere: at };
+        const d = deletions(cell);
+        const s = await d.start({ tenant: a.tenant }, { graceS: 0 });
+        if (s.kind === "no_tenant") throw new Error("a tenant");
+        expect(await d.carryOut(a.tenant), at).toBe("retry");
+        expect(await rowOf(a.tenant), at).toMatchObject({ state: "purging", deletion: s.deletion });
+        expect(cell.residues, at).toBe(0);
+        expect(await d.status(s.deletion), at).toMatchObject({ state: "purging" });
+        delete cell.elsewhere;
+        expect(await d.carryOut(a.tenant), at).toMatchObject({ residue: "done" });
+        expect(await d.status(s.deletion), at).toMatchObject({ state: "completed" });
       }
     },
     T,

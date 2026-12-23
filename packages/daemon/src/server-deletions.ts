@@ -44,6 +44,11 @@ export function cellDeletions(o: {
     if (cell !== config.cellName)
       throw new Error("the tenant's database is not in this server's cell");
   };
+  // The server the deployment records, for the connection ③ acts on. None recorded: no server is it.
+  const recordedServer = async () => {
+    const recorded = await recordedCellItem(o.db);
+    return (server: CellIdentity) => recorded !== undefined && recorded === cellItem(server);
+  };
   return new TenantDeletions({
     db: o.db,
     holders: o.holders,
@@ -59,15 +64,19 @@ export function cellDeletions(o: {
     dropDatabases: async (entry) => {
       if (entry.ref.kind !== "postgres") throw new Error("a server tenant's storage is a database");
       inCell(entry.ref.cell);
-      await dropTenantDatabases(config.cell, {
-        tenantDatabase: databaseOf(entry.id),
-        database: entry.ref.database,
-        ...(entry.staging === undefined ? {} : { staging: entry.staging }),
-      });
+      return dropTenantDatabases(
+        config.cell,
+        {
+          tenantDatabase: databaseOf(entry.id),
+          database: entry.ref.database,
+          ...(entry.staging === undefined ? {} : { staging: entry.staging }),
+        },
+        await recordedServer(),
+      );
     },
     instanceResidue: async (cell) => {
       inCell(cell);
-      return instanceResidue(config.cell);
+      return instanceResidue(config.cell, await recordedServer());
     },
     discardStaging: stagingDiscarder({
       control: ServerControlPlane.over(o.db),

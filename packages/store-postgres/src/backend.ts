@@ -191,6 +191,29 @@ function storeError(
  */
 const NO_SYSTEM_IDENTIFIER: ReadonlySet<string | undefined> = new Set(["42501", "42883", "0A000"]);
 
+/** A cell's cluster, and what it was told apart by (`PostgresBackend.clusterIdentity`). */
+export interface ClusterIdentity {
+  readonly by: "system_identifier" | "url";
+  readonly value: string;
+}
+
+/** The cluster `conn`, a connection to the cell's maintenance database, is on. */
+export async function clusterIdentityOn(
+  conn: Connection,
+  cell: PostgresCell,
+): Promise<ClusterIdentity> {
+  try {
+    const r = await conn.run("SELECT system_identifier::text AS id FROM pg_control_system()");
+    const id = (r.rows[0] as { id?: unknown } | undefined)?.id;
+    if (typeof id !== "string" || id === "") throw new Error("no system identifier");
+    return { by: "system_identifier", value: id };
+  } catch (e) {
+    if (!(e instanceof Refused) || !NO_SYSTEM_IDENTIFIER.has(e.sqlState)) throw e;
+    const maintenance = cell.maintenanceDatabase ?? "postgres";
+    return { by: "url", value: `${cell.host}:${cell.port ?? 5432}/${maintenance}` };
+  }
+}
+
 /**
  * A transaction's kind: a read, a write (the tenant's lock; refused while sealed), a read's record
  * (no lock, no seal), or the seal's own (the lock, the seal not refused: it writes or lifts it).
@@ -301,30 +324,20 @@ export class PostgresBackend implements StorageBackend {
    * database of its own, closed before it answers. A cell that cannot be reached fails as opening
    * would (`connection_failed`).
    */
-  async clusterIdentity(
-    cellName: string,
-  ): Promise<{ readonly by: "system_identifier" | "url"; readonly value: string }> {
+  async clusterIdentity(cellName: string): Promise<ClusterIdentity> {
     const cell = Object.hasOwn(this.#cells, cellName) ? this.#cells[cellName] : undefined;
     if (cell === undefined) {
       throw new PostgresStoreError("unknown_cell", "no cell of that name in this backend");
     }
-    const maintenance = cell.maintenanceDatabase ?? "postgres";
-    const url = `${cell.host}:${cell.port ?? 5432}/${maintenance}`;
     let conn: Connection;
     try {
-      conn = await Connection.connect(cell, maintenance, this.#make);
+      conn = await Connection.connect(cell, cell.maintenanceDatabase ?? "postgres", this.#make);
     } catch (e) {
       throw storeError(e, "connection_failed");
     }
     try {
-      const r = await conn.run("SELECT system_identifier::text AS id FROM pg_control_system()");
-      const id = (r.rows[0] as { id?: unknown } | undefined)?.id;
-      if (typeof id !== "string" || id === "") throw new Error("no system identifier");
-      return { by: "system_identifier", value: id };
+      return await clusterIdentityOn(conn, cell);
     } catch (e) {
-      if (e instanceof Refused && NO_SYSTEM_IDENTIFIER.has(e.sqlState)) {
-        return { by: "url", value: url };
-      }
       throw storeError(e, "connection_lost");
     } finally {
       await conn.end().catch(() => {});
@@ -333,7 +346,7 @@ export class PostgresBackend implements StorageBackend {
 
   async open(
     tenant: TenantRef,
-    opts: { readonly create?: boolean } = {},
+    opts: { readonly create?: boolean; readonly lockWaitMs?: number } = {},
   ): Promise<PostgresTenantStore> {
     if (tenant.kind !== "postgres") {
       throw new TypeError(`PostgresBackend cannot open a ${tenant.kind} tenant`);
@@ -374,6 +387,10 @@ export class PostgresBackend implements StorageBackend {
     try {
       await checkVersion(conn);
       for (const s of [...OWN_SETTINGS, ...SESSION_SETTINGS]) await conn.run(s);
+      // The opening's own waits for locks, the tenant's among them; put back before it is handed on.
+      if (opts.lockWaitMs !== undefined) {
+        await conn.run(`SET lock_timeout = '${Math.trunc(opts.lockWaitMs)}ms'`);
+      }
       await checkDatabase(conn, where);
       if (!(await hasMeta(conn))) {
         if (!(await isEmpty(conn))) {
@@ -435,6 +452,7 @@ export class PostgresBackend implements StorageBackend {
         await conn.end();
         return this.open(tenant, opts);
       }
+      if (opts.lockWaitMs !== undefined) await conn.run("RESET lock_timeout");
       return new PostgresTenantStore({
         conn,
         formatVersion,

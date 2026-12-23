@@ -74,6 +74,10 @@ const record = (db: ControlDb, cell: CellIdentity) =>
     { exclusive: true },
   );
 
+/** Forgets which server the cell is on. */
+const forget = (db: ControlDb) =>
+  db.write((tx) => tx.query("DELETE FROM control_meta WHERE key = 'config_fingerprint'"));
+
 const deletionsOf = (
   config: ServerConfig,
   db: ControlDb,
@@ -193,33 +197,66 @@ describe.skipIf(cell === undefined)("the same on PostgreSQL, the database droppe
     for (const name of made) await pg.admin(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
   }, T);
 
+  async function deployment() {
+    const control = pg.name();
+    const db = await openControlDatabase(pg.cell, control, { create: true });
+    const cp = await initControlPlane(db);
+    const accounts = await initLocalAccounts(db);
+    const config = configOf(pg.cell, control);
+    const backend = cellBackend(config, () => {});
+    const identity = () => cellIdentityOf(backend, config);
+    await record(db, await identity());
+    const user = async (name: string) => {
+      const { tenant } = await addLocalUser(accounts, {
+        control: cp,
+        backend,
+        name,
+        password: "correct horse battery",
+        cell: CELL,
+        cells: new Set([CELL]),
+        now: new Date().toISOString(),
+        holders,
+      });
+      made.push(databaseOf(tenant));
+      return tenant;
+    };
+    const exists = async (t: TenantId) =>
+      (await pg.admin("SELECT 1 FROM pg_database WHERE datname = $1", [databaseOf(t)])).rows
+        .length === 1;
+    const open = (t: TenantId, o: { lockWaitMs?: number } = {}) =>
+      backend.open({ kind: "postgres", cell: CELL, database: databaseOf(t) }, o);
+    /** Another connection's transaction holding the tenant's lock; gives what lets it go. */
+    const lockHeld = async (t: TenantId) => {
+      const store = await open(t);
+      let go = () => {};
+      let taken = () => {};
+      const has = new Promise<void>((r) => {
+        taken = r;
+      });
+      const held = new Promise<void>((r) => {
+        go = r;
+      });
+      const w = store.write(async (tx) => {
+        await tx.query("SELECT 1");
+        taken();
+        await held;
+      });
+      await has;
+      return async () => {
+        go();
+        await w;
+        await store.close();
+      };
+    };
+    const d = deletionsOf(config, db, backend, identity);
+    return { db, user, exists, open, lockHeld, identity, d };
+  }
+
   it(
     "a start is refused as missing and taken with the operator's word; one due is left unconfirmed",
     async () => {
-      const control = pg.name();
-      const db = await openControlDatabase(pg.cell, control, { create: true });
+      const { db, user, d } = await deployment();
       try {
-        const cp = await initControlPlane(db);
-        const accounts = await initLocalAccounts(db);
-        const config = configOf(pg.cell, control);
-        const backend = cellBackend(config, () => {});
-        const identity = () => cellIdentityOf(backend, config);
-        await record(db, await identity());
-        const d = deletionsOf(config, db, backend, identity);
-        const user = async (name: string) => {
-          const { tenant } = await addLocalUser(accounts, {
-            control: cp,
-            backend,
-            name,
-            password: "correct horse battery",
-            cell: CELL,
-            cells: new Set([CELL]),
-            now: new Date().toISOString(),
-            holders,
-          });
-          made.push(databaseOf(tenant));
-          return tenant;
-        };
         const robin = await user("robin");
         const sam = await user("sam");
         expect(await d.start({ tenant: sam }, { graceS: 0 })).toMatchObject({ kind: "started" });
@@ -240,5 +277,122 @@ describe.skipIf(cell === undefined)("the same on PostgreSQL, the database droppe
       }
     },
     T,
+  );
+
+  it(
+    "the cell on another server than the one recorded, once past the point of no return: nothing dropped, still at ③; the recorded one again: done",
+    async () => {
+      const { db, user, exists, open, identity, d } = await deployment();
+      try {
+        const robin = await user("robin");
+        const s = await d.start({ tenant: robin }, { graceS: 0 });
+        if (s.kind === "no_tenant") throw new Error("a tenant");
+        // Past ①, stopped at ③ by a connection still open.
+        const other = await open(robin);
+        expect(await d.carryOut(robin)).toBe("retry");
+        await other.close();
+        expect(await stateOf(db, robin)).toMatchObject({ state: "purging" });
+
+        await forget(db);
+        // None recorded: which server it is cannot be told.
+        expect(await d.carryOut(robin)).toBe("retry");
+        await record(db, { by: "system_identifier", value: "7002" });
+        expect(await d.carryOut(robin)).toBe("retry");
+        expect(await exists(robin)).toBe(true);
+        expect(await stateOf(db, robin)).toMatchObject({ state: "purging" });
+        expect(await d.status(s.deletion)).toMatchObject({ state: "purging" });
+
+        await forget(db);
+        await record(db, await identity());
+        expect(await d.carryOut(robin)).toMatchObject({ deletion: s.deletion });
+        expect(await exists(robin)).toBe(false);
+      } finally {
+        await db.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "a tenant's lock never let go: a start and a withdrawal answer in seconds, a scan goes on to the next tenant, and the control database is free meanwhile",
+    async () => {
+      const { db, user, exists, open, lockHeld, d } = await deployment();
+      const letGo: (() => Promise<void>)[] = [];
+      // Far past the wait of a few seconds, far short of a lock never let go.
+      const soon = async <R>(p: Promise<R>): Promise<R> => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<never>((_, no) => {
+          timer = setTimeout(() => no(new Error("still waiting for the lock")), 20_000);
+        });
+        try {
+          return await Promise.race([p, late]);
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+      try {
+        const [robin, sam, alex, quinn] = [
+          await user("robin"),
+          await user("sam"),
+          await user("alex"),
+          await user("quinn"),
+        ];
+        // Sam's falls due first, so the scan meets it before Alex's.
+        await d.start({ tenant: sam }, { graceS: 0 });
+        await d.start({ tenant: alex }, { graceS: 0 });
+        const q = await d.start({ tenant: quinn }, { graceS: 3600 });
+        if (q.kind === "no_tenant") throw new Error("a tenant");
+        // The bound is the opening's only: the storage handed on waits as any other.
+        const bounded = await open(robin, { lockWaitMs: 1_234 });
+        const wait = await bounded.read((tx) =>
+          tx.query<{ v: string }>("SELECT current_setting('lock_timeout') AS v"),
+        );
+        await bounded.close();
+        expect(wait.rows).toEqual([{ v: "0" }]);
+
+        for (const t of [robin, sam, quinn]) letGo.push(await lockHeld(t));
+
+        const starting = soon(d.start({ tenant: robin }, { graceS: 60 })).catch((e: unknown) => e);
+        // Its row neither locked nor the one control connection taken while it waits.
+        await new Promise((r) => setTimeout(r, 1_000));
+        const asked = performance.now();
+        await db.write((tx) =>
+          tx.query("SELECT 1 FROM tenants WHERE id = $1 FOR UPDATE NOWAIT", [robin]),
+        );
+        expect(performance.now() - asked).toBeLessThan(2_000);
+        expect(await starting).toMatchObject({ code: "unavailable", why: "unreachable" });
+        expect(await stateOf(db, robin)).toMatchObject({ state: "active" });
+
+        const failed: unknown[] = [];
+        await soon(
+          d.scan(
+            () => {},
+            (_, f) => failed.push(f),
+          ),
+        );
+        expect(failed).toEqual([]);
+        expect(await stateOf(db, sam)).toMatchObject({ state: "deleting" });
+        expect(await stateOf(db, alex)).toBeUndefined();
+        expect(await exists(alex)).toBe(false);
+
+        expect(await soon(d.withdraw(q.deletion))).toMatchObject({ kind: "withdrawal_pending" });
+
+        // Let go: each is finished.
+        for (const f of letGo.splice(0)) await f();
+        await d.scan(
+          () => {},
+          (_, f) => failed.push(f),
+        );
+        expect(failed).toEqual([]);
+        expect(await stateOf(db, sam)).toBeUndefined();
+        expect(await stateOf(db, quinn)).toMatchObject({ state: "active" });
+        // The opening's own bound is not left on the storage's connection.
+        expect(await d.start({ tenant: robin }, { graceS: 60 })).toMatchObject({ kind: "started" });
+      } finally {
+        for (const f of letGo) await f();
+        await db.close();
+      }
+    },
+    3 * T,
   );
 });

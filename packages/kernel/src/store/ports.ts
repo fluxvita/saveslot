@@ -168,8 +168,14 @@ export interface StorageBackend {
    * Opens a tenant's storage: checks the storage format version (a higher version than the kernel
    * supports is refused; a lower one upgraded). PGlite also takes the single-writer lock and
    * increments the ownership epoch; PostgreSQL takes no ownership (02-architecture §7).
+   * `lockWaitMs`: how long the opening waits for a lock another connection holds, the tenant's
+   * above all, before it fails; without it, as long as the lock is held. PGlite has no other
+   * connection to wait for.
    */
-  open(tenant: TenantRef, opts: { readonly create?: boolean }): Promise<TenantStore>;
+  open(
+    tenant: TenantRef,
+    opts: { readonly create?: boolean; readonly lockWaitMs?: number },
+  ): Promise<TenantStore>;
 }
 
 export interface TenantStore {

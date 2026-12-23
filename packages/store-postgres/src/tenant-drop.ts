@@ -9,7 +9,12 @@
 // process still has a connection to is left, and the deletion tries again at its next round (that
 // process closes it at its next use, the directory row then `purging`).
 
-import { DATABASE_NAME, SERVER_DATABASES } from "./backend.ts";
+import {
+  type ClusterIdentity,
+  clusterIdentityOn,
+  DATABASE_NAME,
+  SERVER_DATABASES,
+} from "./backend.ts";
 import { Connection, Gone, type PostgresCell, Refused } from "./connection.ts";
 import { stagingDatabaseShape } from "./discard.ts";
 import { PostgresStoreError } from "./errors.ts";
@@ -55,17 +60,30 @@ export function tenantDatabases(o: TenantDrop): readonly string[] {
 }
 
 /**
- * Drops the tenant's databases on `cell` (`tenantDatabases`), each not there taken as dropped.
- * One still connected to (55006) or the cell out of reach fails, the ones before it dropped: the
+ * Whether a server is the one the deployment records: asked of the very connection a step is about
+ * to act on. The cell's address can come to lead to another server (a name resolved anew, an
+ * instance made again empty), where a database not there says nothing of the tenant's.
+ */
+export type SameServer = (server: ClusterIdentity) => boolean;
+
+/**
+ * Drops the tenant's databases on `cell` (`tenantDatabases`), each not there taken as dropped; on a
+ * server that is not `same`, none (`other_server`). One still connected to (55006) or the cell out of reach fails, the ones before it dropped: the
  * caller stays at this step and tries again.
  */
-export async function dropTenantDatabases(cell: PostgresCell, o: TenantDrop): Promise<void> {
+export async function dropTenantDatabases(
+  cell: PostgresCell,
+  o: TenantDrop,
+  same: SameServer,
+): Promise<"dropped" | "other_server"> {
   const names = tenantDatabases(o);
   // The process's one connection for drops to the maintenance database (./maintenance.ts).
-  await withDropTurn(async () => {
+  return withDropTurn(async () => {
     const c = await Connection.connect(cell, cell.maintenanceDatabase ?? "postgres");
     try {
+      if (!same(await clusterIdentityOn(c, cell))) return "other_server";
       for (const n of names) await c.run(`DROP DATABASE IF EXISTS "${n}"`);
+      return "dropped";
     } finally {
       await c.end().catch(() => {});
     }
@@ -80,14 +98,21 @@ export type InstanceResidueGrant = "pg_checkpoint" | "pg_switch_wal" | "wal_recy
  * (02-architecture §7 «How residue is cleaned up», step 5, the instance running as step 6 says): `CHECKPOINT`,
  * `pg_switch_wal()`, two more `CHECKPOINT`s, on the cell's maintenance database. Only the two grants
  * it uses and `wal_recycle` are looked at; missing any, nothing is run and what is missing is
- * given (`missing`), not retried. A statement that fails otherwise throws: the caller tries again.
+ * given (`missing`), not retried. On a server that is not `same`, nothing is run either. A
+ * statement that fails otherwise throws: the caller tries again.
  */
 export async function instanceResidue(
   cell: PostgresCell,
-): Promise<{ readonly done: true } | { readonly missing: readonly InstanceResidueGrant[] }> {
+  same: SameServer,
+): Promise<
+  | { readonly done: true }
+  | { readonly missing: readonly InstanceResidueGrant[] }
+  | { readonly otherServer: true }
+> {
   return withDropTurn(async () => {
     const c = await Connection.connect(cell, cell.maintenanceDatabase ?? "postgres");
     try {
+      if (!same(await clusterIdentityOn(c, cell))) return { otherServer: true };
       const r = (
         await c.run(
           `SELECT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
