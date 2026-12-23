@@ -16,6 +16,7 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { APP_SCHEMA, AppStorageUnavailable, withAppStorage } from "../app-storage.ts";
 import type { ServedTenant } from "../callers.ts";
+import { liveSlot } from "./reads.ts";
 import type { ArtifactSetting } from "./setting.ts";
 import { artifactsOfSlot, markSourceRemoved, titleOf } from "./storage.ts";
 
@@ -104,7 +105,8 @@ export function slotRemovedArtifacts(
 /**
  * The Artifacts that reference the slot `slot` a whole slot's deletion confirmed, their health
  * made `source_removed`: answered as for a removed slot from the confirmation on (04-lifecycle §2,
- * §3). Run after the confirmation commits; a cancellation later leaves the health stored as it is.
+ * §3). Run after the confirmation commits; a cancellation later leaves the health stored as it is,
+ * and one committed before this runs leaves nothing to mark: the slot is live, they are only listed.
  */
 export function slotDeletedArtifacts(
   t: ServedTenant,
@@ -112,7 +114,12 @@ export function slotDeletedArtifacts(
   warn: Warn,
 ): Promise<readonly AffectedArtifact[]> {
   return listed(t, "delete", warn, (s) =>
-    t.store.write((tx) => withAppStorage(tx, s.role, (a) => markSourceRemoved(a, slot))),
+    t.store.write(async (tx) => {
+      const live = (await liveSlot(tx, slot)) !== undefined;
+      return withAppStorage(tx, s.role, (a) =>
+        live ? artifactsOfSlot(a, slot) : markSourceRemoved(a, slot),
+      );
+    }),
   );
 }
 
