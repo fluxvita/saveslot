@@ -1059,7 +1059,7 @@ describe("a slot frozen and its deletion cancelled while the call is under way: 
   /**
    * The store, the slot frozen before the call's read number `at` and the deletion cancelled before
    * the call's `end`: its first write (the health's), or its read number `end`. Each once; `done`
-   * says both happened, and `failed` queries ran on the frozen slot are what the call then holds.
+   * says both happened.
    */
   const across = (slot: string, at: number, end: "write" | number, failWrite = false) => {
     let reads = 0;
@@ -1093,6 +1093,15 @@ describe("a slot frozen and its deletion cancelled while the call is under way: 
     return { store, done: () => cancelled };
   };
 
+  /**
+   * The answer of `f` called first after the cancellation: the health stored is still what the
+   * freezing wrote, which a get's summary, read before its evaluation, gives.
+   */
+  const afterCancelling = async (id: string, f: () => Promise<unknown>) => {
+    await setStoredHealth(id, "source_removed");
+    return answer(f());
+  };
+
   const CALLS = [
     ["artifact.health", artifactHealth, {}],
     ["artifact.evaluate", artifactEvaluate, {}],
@@ -1116,7 +1125,7 @@ describe("a slot frozen and its deletion cancelled while the call is under way: 
           const r = await answer(f(call(p, { as, store: x.store })));
           expect(x.done()).toBe(true);
           expect(await storedHealth(id)).toBe("ok");
-          expect(r).toEqual(await answer(f(call(p, { as }))));
+          expect(r).toEqual(await afterCancelling(id, () => f(call(p, { as }))));
         },
         T,
       );
@@ -1139,7 +1148,7 @@ describe("a slot frozen and its deletion cancelled while the call is under way: 
           f(call(p, { store: beforeWrite(async () => void (await cancel(deletion))) })),
         );
         expect(await storedHealth(id)).toBe("ok");
-        expect(r).toEqual(await answer(f(call(p))));
+        expect(r).toEqual(await afterCancelling(id, () => f(call(p))));
       }
     },
     T,

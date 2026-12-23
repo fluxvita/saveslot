@@ -49,6 +49,12 @@ export interface SlotState {
   readonly sv: number;
   /** A deletion of the whole slot holds it: its tables are not read meanwhile. */
   readonly frozen: boolean;
+  /**
+   * The confirmation (`seq`) of the latest deletion of the whole slot, cancelled or not; undefined
+   * when none was ever confirmed. The same at two reads that both find the slot not frozen: it was
+   * not frozen in between.
+   */
+  readonly lastFreeze: number | undefined;
 }
 
 /**
@@ -61,8 +67,12 @@ export async function slotState(tx: ReadTx, id: string): Promise<SlotState | und
     timezone: string;
     current_sv: unknown;
     frozen: boolean;
+    last_freeze: unknown;
   }>(
-    "SELECT name, timezone, current_sv, frozen_by IS NOT NULL AS frozen FROM slots WHERE id = $1",
+    `SELECT name, timezone, current_sv, frozen_by IS NOT NULL AS frozen,
+            (SELECT max(d.confirmed_seq) FROM deletions d
+              WHERE d.kind = 'slot' AND d.slot_id = slots.id) AS last_freeze
+       FROM slots WHERE id = $1`,
     [id],
   );
   const row = r.rows[0];
@@ -74,6 +84,7 @@ export async function slotState(tx: ReadTx, id: string): Promise<SlotState | und
         timezone: row.timezone,
         sv: Number(row.current_sv),
         frozen: row.frozen,
+        lastFreeze: row.last_freeze === null ? undefined : Number(row.last_freeze),
       };
 }
 

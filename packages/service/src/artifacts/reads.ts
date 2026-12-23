@@ -633,25 +633,60 @@ const resultEtag = (
 ) => keyedHash(c.cursors.derive(ETAG_PURPOSE), ["result", id, rev, queries]);
 
 /**
+ * How the slot stands once an evaluation of `found` ran, against how `found` read it before:
+ * - `same`: as it was, live throughout, or gone (frozen or removed) at both;
+ * - `went`: gone since;
+ * - `back`: live now, but frozen at some point since `found` was read, the deletion cancelled
+ *   (04-lifecycle §2): what the evaluation concluded may be of the frozen slot.
+ */
+type Standing = "same" | "went" | "back";
+function standing(found: Seen, now: SlotState | undefined): Standing {
+  if (now === undefined) return found.slot === undefined ? "same" : "went";
+  return found.slot !== undefined && found.slot.lastFreeze === now.lastFreeze ? "same" : "back";
+}
+
+/** Thrown out of an evaluation whose slot came `back`: the call starts again (`onSlotAsItIs`). */
+class SlotBack extends Error {}
+
+/**
+ * Runs `f`, a call from its first read on, again when the slot was frozen and its deletion
+ * cancelled during it, so that the answer and the health stored are of the slot as it is, as a call
+ * made a moment later would get them. Each run again takes a deletion confirmed or cancelled anew.
+ */
+async function onSlotAsItIs<T>(f: (again: boolean) => Promise<T>): Promise<T> {
+  for (let again = false; ; again = true) {
+    try {
+      return await f(again);
+    } catch (e) {
+      if (!(e instanceof SlotBack)) throw e;
+    }
+  }
+}
+
+/**
  * Writes the health of revision `rev` when it is still the current one; a failure only logged. The
  * slot is looked at again in the same transaction: frozen or removed since the evaluation read it,
  * the health is `source_removed`, as its freezing or removal wrote (12-artifacts/04-lifecycle §2,
- * §3), not what queries failing on a slot gone concluded. Whether the slot is gone, as that
- * transaction saw it; undefined when the write failed (nothing seen).
+ * §3), not what queries failing on a slot gone concluded; frozen and live again since, nothing is
+ * written. How the slot stands, as that transaction saw it; undefined when the write failed
+ * (nothing seen).
  */
 async function saveHealth(
   c: ArtifactCall,
   s: ArtifactSetting,
-  a: StoredArtifact,
+  found: Seen,
   health: StoredHealth,
-): Promise<boolean | undefined> {
+): Promise<Standing | undefined> {
+  const a = found.artifact;
   try {
     return await c.tenant.store.write(async (tx) => {
-      const gone = (await liveSlot(tx, a.slot)) === undefined;
-      await withAppStorage(tx, s.role, (x: AppTx) =>
-        writeHealth(x, a.id, a.rev, gone ? "source_removed" : health),
-      );
-      return gone;
+      const now = await liveSlot(tx, a.slot);
+      const stands = standing(found, now);
+      if (stands !== "back")
+        await withAppStorage(tx, s.role, (x: AppTx) =>
+          writeHealth(x, a.id, a.rev, now === undefined ? "source_removed" : health),
+        );
+      return stands;
     });
   } catch (e) {
     c.warn?.("artifact_health_not_written", {
@@ -666,7 +701,8 @@ async function saveHealth(
  * health written when the evaluation gives one (`saveHealth`), the slot seen in its transaction;
  * otherwise (an evaluation that writes none: parameters other than the defaults, an older revision)
  * or when that write failed, the slot read once more after the queries. A slot gone before the call
- * began (`found.slot` undefined) was evaluated as gone already: false, nothing went during it.
+ * began (`found.slot` undefined) and still gone was evaluated as gone already: false, nothing went
+ * during it. Frozen and live again since `found` was read, the call starts again (`SlotBack`).
  */
 async function slotWent(
   c: ArtifactCall,
@@ -674,11 +710,11 @@ async function slotWent(
   found: Seen,
   health: StoredHealth | undefined,
 ): Promise<boolean> {
-  const seenGone =
-    health !== undefined ? await saveHealth(c, s, found.artifact, health) : undefined;
-  if (found.slot === undefined) return false;
-  if (seenGone !== undefined) return seenGone;
-  return (await c.tenant.store.read((tx) => liveSlot(tx, found.artifact.slot))) === undefined;
+  const stands =
+    (health !== undefined ? await saveHealth(c, s, found, health) : undefined) ??
+    standing(found, await c.tenant.store.read((tx) => liveSlot(tx, found.artifact.slot)));
+  if (stands === "back") throw new SlotBack();
+  return stands === "went";
 }
 
 /** An evaluation of the current revision or `rev`, as `ArtifactEvaluation`, with what it found. */
@@ -735,7 +771,11 @@ async function evaluation(
 
 // --- artifact.evaluate -------------------------------------------------------------------------
 
-export async function artifactEvaluate(c: ArtifactCall): Promise<unknown> {
+export const artifactEvaluate = (c: ArtifactCall): Promise<unknown> =>
+  onSlotAsItIs((again) => evaluateOnce(c, again));
+
+/** `again`: the same call run again (`onSlotAsItIs`), its check interval taken already. */
+async function evaluateOnce(c: ArtifactCall, again: boolean): Promise<unknown> {
   const s = settingOf(c.tenant);
   const found = await seen(c, s, c.params["artifact"]);
   const restores = await restoresOf(c);
@@ -760,7 +800,9 @@ export async function artifactEvaluate(c: ArtifactCall): Promise<unknown> {
       found.artifact.id,
       canonical(p.params),
     ]);
-    const wait = s.intervals.take(key, (c.clock ?? (() => performance.now()))());
+    const wait = again
+      ? undefined
+      : s.intervals.take(key, (c.clock ?? (() => performance.now()))());
     if (wait !== undefined)
       throw new ContractError("rate_limited", "checked too soon", {
         reason: "min_interval",
@@ -822,7 +864,7 @@ function slotGoneHealth(c: ArtifactCall): { health: StoredHealth } {
 
 export async function artifactHealth(c: ArtifactCall): Promise<unknown> {
   const s = settingOf(c.tenant);
-  return check(c, s, await seen(c, s, c.params["artifact"]));
+  return onSlotAsItIs(async () => check(c, s, await seen(c, s, c.params["artifact"])));
 }
 
 // --- artifact.get ------------------------------------------------------------------------------
@@ -875,7 +917,9 @@ async function asQueryParams<T>(c: ArtifactCall, f: () => Promise<T>): Promise<T
   }
 }
 
-export async function artifactGet(c: ArtifactCall): Promise<unknown> {
+export const artifactGet = (c: ArtifactCall): Promise<unknown> => onSlotAsItIs(() => getOnce(c));
+
+async function getOnce(c: ArtifactCall): Promise<unknown> {
   const s = settingOf(c.tenant);
   for (const k of ["evaluate", "check"])
     if (c.params[k] !== undefined && typeof c.params[k] !== "boolean") throw invalid(k);
