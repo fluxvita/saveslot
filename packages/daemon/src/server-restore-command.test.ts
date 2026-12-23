@@ -344,10 +344,15 @@ describe("saveslot server restore", () => {
       // What to do next, in both.
       expect(told(code, false)).toMatch(/run this command again|report it/);
     });
-    it("where another backup is the way on, the restore begun is carried on by the same command", () => {
-      expect(told("deletion_again_not_implemented", false)).toContain(
-        "Put back a newer backup of this tenant, or the database it had before the restore, and run this command again",
-      );
+    it("a restore begun is not sent to another database: the same one again, then a report", () => {
+      const other = /newer backup|the database it had before/;
+      expect(told("deletion_again_not_implemented", true)).toMatch(other);
+      for (const code of all) expect(told(code, false)).not.toMatch(other);
+      for (const code of all.filter((c) => c !== "log_empty")) {
+        expect(told(code, false)).toContain("run this command again on the same one");
+        expect(told(code, false)).toContain("if it is refused again, report it");
+      }
+      expect(told("log_empty", false)).toContain("the same backup the restore began on");
     });
   });
 

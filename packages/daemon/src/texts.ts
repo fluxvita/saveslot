@@ -151,11 +151,18 @@ export function madeUp(
 const RESTORE_BEGUN =
   "This restore has begun and is not finished: what it wrote so far stays, and the tenant does not serve until it is finished";
 
+/**
+ * The way on from there: another database put in place while the restore is in progress may have a
+ * deletion still in its grace period carried out, or the restore refused halfway (06 §4.1).
+ */
+const RESTORE_AGAIN =
+  "Do not put another database in this one's place: run this command again on the same one, and if it is refused again, report it";
+
 /** The way on where the restored database is one this saveslot cannot make the deletions up on. */
 const restoreOtherBackup = (beforeWriting: boolean): string =>
   beforeWriting
     ? "Nothing was done. Put back a newer backup of this tenant and run this command again, or put back the database it had before the restore"
-    : `${RESTORE_BEGUN}. Put back a newer backup of this tenant, or the database it had before the restore, and run this command again: it carries the restore on to the end`;
+    : `${RESTORE_BEGUN}. ${RESTORE_AGAIN}`;
 
 export const TEXTS = {
   initDone: (home: string) =>
@@ -635,12 +642,12 @@ export const TEXTS = {
           search?.bound === true
             ? `error: putting back what the deletion registry has for ${deletions.join(", ")}, the restore reached its bound on the orders it tries: it tried ${search.tried} orders besides the registry's (bound: ${search.limit} for a group of steps) and found none it can carry out on the restored database (refused as ${kind ?? "not implemented"}). ${restoreOtherBackup(beforeWriting)}`
             : `error: deleting again, withdrawing again, or carrying out again what the deletion registry has for ${deletions.join(", ")} is a case this saveslot cannot carry out on the restored database yet (${kind ?? "not implemented"}). ${restoreOtherBackup(beforeWriting)}`,
-        deletion_backfill_not_implemented: `error: a whole slot's deletion is in the restored database or in the deletion registry: ${deletions.join(", ")}. This saveslot's deletion registry does not take a whole slot's deletion yet. ${beforeWriting ? "Nothing was done" : `${RESTORE_BEGUN}; report it`}`,
-        registry_log_impossible: `error: the deletion registry and the restored database disagree on these deletions in a way normal running cannot leave: ${deletions.join(", ")}. ${beforeWriting ? "Nothing was changed and the tenant does not serve" : RESTORE_BEGUN}; report it`,
-        positions_not_cleared: `error: content of these deletions, which the deletion registry has as carried out, is in the restored database: ${deletions.join(", ")}. ${beforeWriting ? "Nothing was changed and the tenant does not serve" : RESTORE_BEGUN}; report it`,
+        deletion_backfill_not_implemented: `error: a whole slot's deletion is in the restored database or in the deletion registry: ${deletions.join(", ")}. This saveslot's deletion registry does not take a whole slot's deletion yet. ${beforeWriting ? "Nothing was done" : `${RESTORE_BEGUN}. ${RESTORE_AGAIN}`}`,
+        registry_log_impossible: `error: the deletion registry and the restored database disagree on these deletions in a way normal running cannot leave: ${deletions.join(", ")}. ${beforeWriting ? "Nothing was changed and the tenant does not serve; report it" : `${RESTORE_BEGUN}. ${RESTORE_AGAIN}`}`,
+        positions_not_cleared: `error: content of these deletions, which the deletion registry has as carried out, is in the restored database: ${deletions.join(", ")}. ${beforeWriting ? "Nothing was changed and the tenant does not serve; report it" : `${RESTORE_BEGUN}. ${RESTORE_AGAIN}`}`,
         import_in_progress:
           "error: an import into this tenant is in progress; it must finish first. Nothing was done",
-        log_empty: `error: the tenant's database has no log: put back the backup first. ${beforeWriting ? "Nothing was done" : `${RESTORE_BEGUN}. With the backup put back, run this command again: it carries the restore on to the end`}`,
+        log_empty: `error: the tenant's database has no log: put back the backup first. ${beforeWriting ? "Nothing was done" : `${RESTORE_BEGUN}. Put back the same backup the restore began on, then run this command again`}`,
       })[code],
     /**
      * `restoreFlowRefusedBase`, and where the search on orders stopped at its bound with another
