@@ -315,7 +315,6 @@ describe("saveslot server restore", () => {
   describe("whether anything was written, told by every refusal of the flow", () => {
     const codes: Record<RestoreErrorCode, true> = {
       deletion_again_not_implemented: true,
-      deletion_backfill_not_implemented: true,
       registry_log_impossible: true,
       positions_not_cleared: true,
       log_empty: true,

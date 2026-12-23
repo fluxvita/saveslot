@@ -359,7 +359,7 @@ describe("restoreTenant", () => {
       await store.write(async (tx) => {
         await tx.query(
           `INSERT INTO deletions (id, kind, state, due_at, confirmed_seq, slot_id)
-           VALUES ($1, 'slot', 'pending', $2, 9, $3)`,
+           VALUES ($1, 'privacy', 'cancelled', $2, 9, $3)`,
           [entry.deletion, entry.dueAt, SLOT],
         );
       });
@@ -368,7 +368,7 @@ describe("restoreTenant", () => {
       const e = await restoreTenant(input({ ids: {} })).catch((x: unknown) => x);
       expect(e).toBeInstanceOf(RestoreError);
       expect(e).toMatchObject({
-        code: "deletion_backfill_not_implemented",
+        code: "registry_log_impossible",
         beforeWriting: false,
       });
       // This run changed nothing; the earlier run's writes are still there.

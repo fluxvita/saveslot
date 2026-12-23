@@ -209,6 +209,21 @@ async function putBack(upto: number): Promise<TenantStore> {
 const restore = (store: TenantStore, over: AnchorStore = anchor, at = LATER) =>
   restoreTenant({ store, anchor: over, tenant: TENANT as never, now: at as never });
 
+/**
+ * The same refusal once a restore is in progress (an earlier run stopped partway): not said to be
+ * before anything was written, and this run changes nothing.
+ */
+async function refusedOnceBegun(store: TenantStore, refusal: Record<string, unknown>) {
+  const begun = `rs_${"A".repeat(16)}`;
+  await anchor.beginRestore(TENANT as never, begun as never);
+  const before = await anchor.read(TENANT as never);
+  const e = await restore(store).catch((x: unknown) => x);
+  expect(e).toBeInstanceOf(RestoreError);
+  expect(e).toMatchObject({ ...refusal, beforeWriting: false });
+  expect(await anchor.read(TENANT as never)).toEqual(before);
+  expect(before.restoreInProgress).toBe(begun);
+}
+
 /** The events after `from` in `store`'s log, but the restore's own: what the test looks at. */
 async function appended(store: TenantStore, from: number) {
   const tail = (await store.read((tx) => readTail(tx)))?.seq ?? 0;
@@ -811,6 +826,58 @@ describe("the order of the backfill in a slot", () => {
       expect(await anchor.read(TENANT as never)).toEqual(before);
       expect(await appended(store, b)).toEqual([]);
       expect(w).toBeDefined();
+      await refusedOnceBegun(store, { code: "registry_log_impossible", kind: "block_past_upto" });
+    },
+    T,
+  );
+});
+
+/** A history restored below, stopped at each write too: its backup's end, and its deletions. */
+async function twoOfOneRowBesideWholeSlots() {
+  await note("diary.notes", "walk", "a long walk by the river");
+  const [row] = await rows<{ row_id: string }>(live.store, "SELECT row_id FROM row_origins");
+  await write(live.store, ctx(), {
+    sv: 1,
+    evidence: [{ kind: "user_message", text: "it was a run along the canal" }],
+    ops: [{ intent: "correct", table: "diary.notes", row: row?.row_id, set: { what: "run" } }],
+  } as never);
+  await note("home.lunches", "soup", "soup at noon");
+  const b = await backup();
+  const d1 = await privacy("it was a run along the canal");
+  const d2 = await privacy("a long walk by the river");
+  await carryOut(d1);
+  await carryOut(d2);
+  const home = await whole("home");
+  await carryOutWhole(home);
+  return { b, d1, d2, home, diary: await whole("diary") };
+}
+
+describe("privacy deletions carried out, made up in two steps, beside whole slots' deletions", () => {
+  it(
+    "two of one row carried out, their slot confirmed whole after them, another slot carried out whole: both confirmations before both tombstones, the slot's confirmation last, the other slot's two events together",
+    async () => {
+      const { b, d1, d2, home, diary } = await twoOfOneRowBesideWholeSlots();
+      const store = await putBack(b);
+      const r = await restore(store);
+      expect(r.deletions.executed.toSorted()).toEqual([d1, d2, home].toSorted());
+      const made = (await appended(store, b))
+        .filter((e) => String(e.type).startsWith("deletion."))
+        .map((e) => [e.type, e.blocks.target.deletion]);
+      expect(made.filter(([, id]) => id !== home)).toEqual([
+        ["deletion.confirmed", d1],
+        ["deletion.confirmed", d2],
+        ["deletion.executed", d1],
+        ["deletion.executed", d2],
+        ["deletion.confirmed", diary],
+      ]);
+      const at = made.findIndex(([, id]) => id === home);
+      expect(made.slice(at, at + 2)).toEqual([
+        ["deletion.confirmed", home],
+        ["deletion.executed", home],
+      ]);
+      expect((await entryOf(diary)).state).toBe("pending");
+      await quietOpen(store);
+      await replaysTheSame(store);
     },
     T,
   );
@@ -1048,6 +1115,7 @@ describe("the check that nothing executed holds content (03-deletion, after re-a
         beforeWriting: true,
       });
       expect(await anchor.read(TENANT as never)).toEqual(before);
+      await refusedOnceBegun(store, { code: "positions_not_cleared", deletions: [w] });
     },
     T,
   );
@@ -1150,6 +1218,8 @@ describe("re-entry: stopped after each write, taken up again, the result of a ru
       await whole("attic");
       return b;
     },
+    "two privacy deletions of one row carried out, their slot confirmed whole, another carried out whole":
+      async () => (await twoOfOneRowBesideWholeSlots()).b,
     "an earlier whole-slot deletion withdrawn, a later one carried out": async () => {
       await note("diary.notes", "tea", "tea");
       const w1 = await whole("diary");

@@ -207,16 +207,14 @@ async function runFlow(
   // registry's refusals are.
   const impossible = await o.store.read((tx) => impossibleConnections(tx, before.principals));
   if (impossible.length > 0) throw new ConnectionStateError(impossible);
-  // Step 4's rows no timeline leaves, or this version cannot do, refused before anything changes.
+  // Step 4's rows no timeline leaves, refused before anything changes.
   const stop = refusedRows(await restoreRowsOf(o.store, o.anchor, o.tenant));
   if (stop !== undefined) {
     throw new RestoreError(
       stop.code,
-      stop.code === "registry_log_impossible"
-        ? stop.kind === "block_past_upto"
-          ? "a deletion to make up in the restored log would write a block of a slot past the upto of its whole-slot confirmation, which the restored log has"
-          : "the deletion registry and the restored log have a combination no timeline leaves"
-        : "a whole slot's deletion is in the restored log or in the deletion registry, and this version's registry does not take whole-slot entries",
+      stop.kind === "block_past_upto"
+        ? "a deletion to make up in the restored log would write a block of a slot past the upto of its whole-slot confirmation, which the restored log has"
+        : "the deletion registry and the restored log have a combination no timeline leaves",
       stop.deletions,
       stop.kind,
     );
