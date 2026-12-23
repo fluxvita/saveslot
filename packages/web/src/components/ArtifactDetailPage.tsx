@@ -1,6 +1,9 @@
 // Artifact detail page (`/artifacts/{id}`):
-// - Calm editorial header with quiet Customize button + overflow `···` menu (Revisions, Health, Auto-refresh, Delete)
+// - Calm editorial header with quiet Customize button + overflow `···` menu (Revisions, Health, Delete)
 // - Custom-styled parameter controls + subtle freshness indicator with one-click Refresh
+// - Refreshes with the data: the browser's one long poll of `activity` (../activity-hub.ts) and
+//   the rules of when to evaluate again (../artifact-refresh.ts), 13-web-viewer/02-sessions §3.1;
+//   pages showing the same Artifact and parameters share each evaluation (../evaluation-share.ts)
 // - Full Spec block rendering via ArtifactBlocks (supports Editorial and Copilot visual systems)
 
 import type {
@@ -18,18 +21,14 @@ import {
   type ThemeMode,
 } from "@fluxvita/saveslot-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { activityHubFor, browserSharing } from "../activity-hub.ts";
+import { type RefreshOutcome, RefreshScheduler } from "../artifact-refresh.ts";
 import { type WebClient, WebError } from "../client.ts";
+import { EvaluationShare, paramsKey, type SharedEvaluation } from "../evaluation-share.ts";
 import { getStrings, type ViewerLocale } from "../i18n.ts";
 import { DeleteConfirmModal } from "./DeleteConfirmModal.tsx";
 import { HealthDrawer } from "./HealthDrawer.tsx";
-import {
-  ActivityIcon,
-  ChevronDownIcon,
-  HistoryIcon,
-  LayoutIcon,
-  MoreIcon,
-  TrashIcon,
-} from "./Icons.tsx";
+import { ActivityIcon, HistoryIcon, LayoutIcon, MoreIcon, TrashIcon } from "./Icons.tsx";
 import { LayoutEditorDrawer } from "./LayoutEditorDrawer.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
 import { RevisionsDrawer } from "./RevisionsDrawer.tsx";
@@ -50,6 +49,30 @@ export function linkedParams(spec: Record<string, unknown>, hash: string) {
   return Object.keys(result).length ? result : undefined;
 }
 
+/**
+ * Of the parameters chosen, those a Spec still takes: a newer revision may have dropped a
+ * parameter, an option or a preset, and the service refuses an evaluation that names one.
+ */
+export function acceptedParams(
+  spec: Record<string, unknown>,
+  chosen: Record<string, ParamValue>,
+): Record<string, ParamValue> | undefined {
+  const result: Record<string, ParamValue> = Object.create(null);
+  for (const [name, decl] of paramsShown(spec)) {
+    const v = Object.hasOwn(chosen, name) ? chosen[name] : undefined;
+    if (v === undefined) continue;
+    const accepted =
+      decl.kind === "choice"
+        ? typeof v === "string" && decl.options.some((option) => option.value === v)
+        : typeof v === "object" &&
+          ("preset" in v
+            ? [decl.default, ...(decl.presets ?? [])].includes(v.preset)
+            : decl.custom === true);
+    if (accepted) result[name] = v;
+  }
+  return Object.keys(result).length ? result : undefined;
+}
+
 export function externalArtifactLink(link: string | undefined, origin: string) {
   if (!link || !URL.canParse(link)) return undefined;
   const url = new URL(link);
@@ -62,6 +85,13 @@ export function externalArtifactLink(link: string | undefined, origin: string) {
     return undefined;
   return url.href;
 }
+
+/** While another page evaluates: how soon to look again, should its result not come. */
+const ELSEWHERE_RETRY_S = 1;
+/** A reading or an evaluation not answered by then has failed; other pages may wait for it. */
+const TIMEOUT_MS = 60_000;
+/** Readings of the Artifact in a row, when each time it changed before its evaluation. */
+const READ_TRIES = 3;
 
 type DrawerKind = "none" | "layout" | "revisions" | "health" | "delete";
 
@@ -118,7 +148,7 @@ export function ArtifactDetailTitleBlock({
 export function ArtifactDetailPage({
   client,
   artifactId,
-  sessionMode,
+  userId,
   serviceVersion,
   theme,
   locale,
@@ -128,7 +158,8 @@ export function ArtifactDetailPage({
 }: {
   readonly client: WebClient;
   readonly artifactId: string;
-  readonly sessionMode: "local" | "server";
+  /** The signed-in user: pages of one user share the long poll and evaluations. */
+  readonly userId: string;
   /** The service's version, from the session: the layout editor edits only at its minor version. */
   readonly serviceVersion: string;
   readonly theme: ThemeMode;
@@ -155,18 +186,47 @@ export function ArtifactDetailPage({
   // Bumped to drop the custom date ranges being typed in the parameter bar.
   const [paramsEpoch, setParamsEpoch] = useState(0);
   const [drawer, setDrawer] = useState<DrawerKind>("none");
+  /**
+   * The Artifact as it was when the drawer opened: what the person changes is based on it, though
+   * the page behind may read a newer revision meanwhile (the change is then refused as outdated).
+   */
+  const [drawerData, setDrawerData] = useState<ArtifactGetResult | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  // Default check interval: 5 min in local mode (03-local-access §3), 1 min in server mode.
-  const [refreshSeconds, setRefreshSeconds] = useState<number>(sessionMode === "local" ? 300 : 60);
-
   const activeParamsRef = useRef(activeParams);
   activeParamsRef.current = activeParams;
-  const etagRef = useRef<string | undefined>(evaluation?.etag);
-  etagRef.current = evaluation?.etag;
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  const evaluationRef = useRef(evaluation);
+  evaluationRef.current = evaluation;
+  const drawerRef = useRef(drawer);
+  drawerRef.current = drawer;
+  /** When the evaluation shown was sent: one sent earlier does not replace it. */
+  const shownStartedAtRef = useRef(0);
+  /**
+   * The last evaluation that waits to be shown: the Artifact is being read, a drawer or dialog is
+   * over the page, or it asks to read the Artifact again and the page is in the background.
+   */
+  const heldRef = useRef<Extract<SharedEvaluation, { evaluation: unknown }> | null>(null);
+  /** Readings of the Artifact under way: what arrives meanwhile is judged by what they give. */
+  const readingRef = useRef(0);
+  /** The parameters of the evaluation shown (`paramsKey`). */
+  const shownParamsRef = useRef<string | undefined>(undefined);
+  /**
+   * Restores and imports heard of, and how many of them the reading shown came after: when it
+   * misses one, the Artifact is read again even at the same revision number.
+   */
+  const restoresRef = useRef(0);
+  const readAfterRef = useRef(0);
+  const shareRef = useRef<EvaluationShare | null>(null);
   /** Earliest timestamp (ms) at which another `If-None-Match` check may be sent after a 429 `min_interval`. */
   const nextAllowedCheckAtRef = useRef<number>(0);
+  const hub = useMemo(() => activityHubFor(client, userId), [client, userId]);
+  /** When to evaluate again for `activity` entries; one per Artifact opened. */
+  const schedulerRef = useRef<RefreshScheduler | null>(null);
+  const onUnauthorizedRef = useRef(onUnauthorized);
+  onUnauthorizedRef.current = onUnauthorized;
 
   // Close overflow menu on outside click or Escape.
   useEffect(() => {
@@ -187,35 +247,82 @@ export function ArtifactDetailPage({
     };
   }, [menuOpen]);
 
-  const loadArtifact = useCallback(
-    async (preserveParams = false) => {
+  const chooseParams = useCallback((next: Record<string, ParamValue> | undefined) => {
+    activeParamsRef.current = next;
+    setActiveParams(next);
+  }, []);
+
+  /** One reading of the Artifact with its evaluation, shown together. */
+  const readArtifact = useCallback(
+    async (preserveParams: boolean, tries = READ_TRIES): Promise<void> => {
       setLoading(true);
       setError(null);
       setNotFound(false);
+      const startedAt = Date.now();
+      const restores = restoresRef.current;
       try {
-        const retained = preserveParams ? activeParamsRef.current : undefined;
+        const chosen = activeParamsRef.current;
+        const retained = preserveParams ? chosen : undefined;
         const hash = window.location.hash;
         const hasChoices = /(?:^#|&)p\./.test(hash);
-        const res = await client.getArtifact(
-          artifactId,
-          retained || hasChoices ? {} : { evaluate: true },
-        );
-        setData(res);
-        const selected = retained ?? (hasChoices ? linkedParams(res.spec, hash) : undefined);
-        if (selected) {
-          setActiveParams(selected);
-          const ev = await client.evaluateArtifact(artifactId, { params: selected });
-          if (!("not_modified" in ev)) setEvaluation(ev);
-        } else {
-          setActiveParams(undefined);
-          setParamsEpoch((n) => n + 1);
-          if (res.evaluation !== undefined) {
-            setEvaluation(res.evaluation);
-          } else {
-            const ev = await client.evaluateArtifact(artifactId);
-            if (!("not_modified" in ev)) setEvaluation(ev);
+        const res = await client.getArtifact(artifactId, {
+          ...(retained || hasChoices ? {} : { evaluate: true }),
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+        });
+        let selected = retained
+          ? acceptedParams(res.spec, retained)
+          : hasChoices
+            ? linkedParams(res.spec, hash)
+            : undefined;
+        // The link's parameters are the page's from here on, before their evaluation is back.
+        if (!preserveParams) chooseParams(selected);
+        const expected = preserveParams ? chosen : selected;
+        if (dataRef.current?.artifact.id !== artifactId) {
+          // The first reading: its name is shown while it is evaluated, and entries count from now.
+          dataRef.current = res;
+          setData(res);
+          schedulerRef.current?.setTarget(res.artifact.slot, undefined);
+        }
+        let made = selected === undefined ? res.evaluation : undefined;
+        if (made === undefined) {
+          const evaluate = async (params: Record<string, ParamValue> | undefined) => {
+            const ev = await client.evaluateArtifact(artifactId, {
+              ...(params !== undefined ? { params } : {}),
+              signal: AbortSignal.timeout(TIMEOUT_MS),
+            });
+            return "not_modified" in ev ? undefined : ev;
+          };
+          try {
+            made = await evaluate(selected);
+          } catch (err) {
+            if (!(err instanceof WebError) || err.code !== "invalid_argument" || !selected)
+              throw err;
+            selected = undefined;
+            made = await evaluate(undefined);
           }
         }
+        // A parameter chosen meanwhile, or a revision saved between the two answers: once more.
+        if (activeParamsRef.current !== expected) return await readArtifact(true, tries);
+        if (made !== undefined && made.rev !== res.artifact.rev && tries > 1)
+          return await readArtifact(preserveParams, tries - 1);
+        // A reading begun after this one is shown already (no evaluation alone is shown meanwhile).
+        if (startedAt < shownStartedAtRef.current) return;
+        dataRef.current = res;
+        setData(res);
+        readAfterRef.current = restores;
+        if (selected !== expected) chooseParams(selected);
+        if (selected === undefined && (!preserveParams || chosen !== undefined))
+          setParamsEpoch((n) => n + 1);
+        if (made !== undefined) {
+          const params = paramsKey(res.spec, selected);
+          evaluationRef.current = made;
+          setEvaluation(made);
+          shownStartedAtRef.current = startedAt;
+          shownParamsRef.current = params;
+          shareRef.current?.publish({ artifact: artifactId, params, startedAt, evaluation: made });
+        }
+        schedulerRef.current?.setTarget(res.artifact.slot, made?.tables);
+        schedulerRef.current?.evaluated(startedAt);
         nextAllowedCheckAtRef.current = 0;
         setLastCheckedAt(new Date());
         setWasUnchanged(false);
@@ -228,22 +335,125 @@ export function ArtifactDetailPage({
           setNotFound(true);
           return;
         }
+        // Tried again as an evaluation is, once the page has the Artifact.
+        schedulerRef.current?.failed(startedAt);
         setError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
       } finally {
         setLoading(false);
       }
     },
-    [client, artifactId, onUnauthorized],
+    [client, artifactId, onUnauthorized, chooseParams],
   );
 
+  const takeRef = useRef<(m: SharedEvaluation) => void>(() => {});
+  /** Judges again an evaluation that waited: shown, or it waits on. */
+  const takeHeld = useCallback(() => {
+    const held = heldRef.current;
+    heldRef.current = null;
+    if (held !== null) takeRef.current(held);
+  }, []);
+
+  /** Reads the Artifact and evaluates it; the evaluations that arrive meanwhile are taken after. */
+  const loadArtifact = useCallback(
+    async (preserveParams = false): Promise<void> => {
+      readingRef.current += 1;
+      try {
+        await readArtifact(preserveParams);
+      } finally {
+        readingRef.current -= 1;
+        if (readingRef.current === 0) takeHeld();
+      }
+    },
+    [readArtifact, takeHeld],
+  );
+
+  /**
+   * An evaluation of this Artifact, made by this page or another of the browser: shown when it has
+   * this page's parameters and is not older than the one shown. One of another revision (a newer
+   * one, or an older one after a restore) makes the page read the Artifact again: its blocks are
+   * the other Spec's.
+   */
+  const take = (m: SharedEvaluation) => {
+    const shown = dataRef.current;
+    if (shown === null || shown.artifact.id !== artifactId || m.artifact !== artifactId) return;
+    if (m.params !== paramsKey(shown.spec, activeParamsRef.current)) return;
+    if ("limitedUntil" in m) {
+      nextAllowedCheckAtRef.current = m.limitedUntil;
+      schedulerRef.current?.limited(m.limitedUntil);
+      return;
+    }
+    if (m.startedAt < shownStartedAtRef.current) return;
+    const rereads =
+      readAfterRef.current < restoresRef.current || m.evaluation.rev !== shown.artifact.rev;
+    if (
+      readingRef.current > 0 ||
+      drawerRef.current !== "none" ||
+      (rereads && document.visibilityState === "hidden")
+    ) {
+      const held = heldRef.current;
+      const newer = held !== null && held.params === m.params && held.startedAt > m.startedAt;
+      if (!newer) heldRef.current = m;
+      return;
+    }
+    if (rereads) {
+      void loadArtifact(true);
+      return;
+    }
+    shownStartedAtRef.current = m.startedAt;
+    nextAllowedCheckAtRef.current = 0;
+    setError(null);
+    setLastCheckedAt(new Date());
+    // An `etag` made from the result alone may be the same for other parameters.
+    const unchanged =
+      m.evaluation.etag === evaluationRef.current?.etag && m.params === shownParamsRef.current;
+    setWasUnchanged(unchanged);
+    if (!unchanged) {
+      evaluationRef.current = m.evaluation;
+      shownParamsRef.current = m.params;
+      setEvaluation(m.evaluation);
+    }
+    schedulerRef.current?.setTarget(shown.artifact.slot, m.evaluation.tables);
+    schedulerRef.current?.evaluated(m.startedAt);
+  };
+  takeRef.current = take;
+
+  // Opening: the position first, then the evaluation, then the entries after that position
+  // (02-sessions «Position and the start»).
   useEffect(() => {
-    setActiveParams(undefined);
+    chooseParams(undefined);
     setParamsEpoch((n) => n + 1);
     setDrawer("none");
     setMenuOpen(false);
     setToast(null);
-    void loadArtifact(false);
-  }, [loadArtifact]);
+    const scheduler = new RefreshScheduler({ evaluate: () => evaluateRef.current() });
+    schedulerRef.current = scheduler;
+    heldRef.current = null;
+    const share = new EvaluationShare({ identity: userId, ...browserSharing() }, (m) =>
+      takeRef.current(m),
+    );
+    shareRef.current = share;
+    let open = true;
+    const subscription = hub.subscribe({
+      entries: (entries) => scheduler.offer(entries),
+      resync: () => {
+        restoresRef.current += 1;
+        scheduler.resync();
+      },
+      unauthorized: (login, reason) => onUnauthorizedRef.current(login, reason),
+    });
+    void subscription.start.then(() => {
+      if (open) void loadArtifact(false);
+    });
+    return () => {
+      open = false;
+      heldRef.current = null;
+      subscription.unsubscribe();
+      scheduler.dispose();
+      share.close();
+      if (shareRef.current === share) shareRef.current = null;
+      if (schedulerRef.current === scheduler) schedulerRef.current = null;
+    };
+  }, [loadArtifact, hub, userId, chooseParams]);
 
   const specTitle = useMemo(() => {
     if (data === null) return undefined;
@@ -253,39 +463,51 @@ export function ArtifactDetailPage({
   }, [data]);
 
   const evaluateNow = useCallback(
-    async (overrideParams?: Record<string, ParamValue>, useEtag = true) => {
-      if (useEtag && Date.now() < nextAllowedCheckAtRef.current) {
-        setLastCheckedAt(new Date());
-        setWasUnchanged(true);
+    async (
+      overrideParams?: Record<string, ParamValue>,
+      useEtag = true,
+    ): Promise<RefreshOutcome> => {
+      const startedAt = Date.now();
+      const paramsToSend = overrideParams ?? activeParamsRef.current;
+      const of = {
+        artifact: artifactId,
+        params: paramsKey(dataRef.current?.spec ?? {}, paramsToSend),
+      };
+      // The `etag` is of the evaluation shown: not sent for parameters it was not made with.
+      const before = useEtag && shownParamsRef.current === of.params ? evaluationRef.current : null;
+      const etagToSend = before?.etag;
+      if (etagToSend !== undefined && startedAt < nextAllowedCheckAtRef.current) {
         setError(null);
-        return;
+        return {
+          kind: "limited",
+          retryAfter: Math.ceil((nextAllowedCheckAtRef.current - startedAt) / 1000),
+        };
       }
       setRefreshing(true);
       setError(null);
       try {
-        const paramsToSend = overrideParams ?? activeParamsRef.current;
-        const etagToSend = useEtag ? etagRef.current : undefined;
         const res = await client.evaluateArtifact(artifactId, {
           ...(paramsToSend !== undefined ? { params: paramsToSend } : {}),
           ...(etagToSend !== undefined ? { etag: etagToSend } : {}),
+          signal: AbortSignal.timeout(TIMEOUT_MS),
         });
-        nextAllowedCheckAtRef.current = 0;
-        setLastCheckedAt(new Date());
-        if ("not_modified" in res) {
-          setWasUnchanged(true);
-        } else {
-          setEvaluation(res);
-          setWasUnchanged(false);
+        // "Not modified": the evaluation the `etag` came with, which another page may not have.
+        const evaluation = "not_modified" in res ? before : res;
+        if (evaluation !== null) {
+          const made = { ...of, startedAt, evaluation };
+          takeRef.current(made);
+          shareRef.current?.publish(made);
         }
+        return { kind: "done" };
       } catch (err) {
         if (err instanceof WebError && err.status === 401) {
           onUnauthorized(err.login, err.reason);
-          return;
+          return { kind: "stop" };
         }
         if (err instanceof WebError && err.status === 404) {
           setNotFound(true);
           setError(null);
-          return;
+          return { kind: "stop" };
         }
         if (
           err instanceof WebError &&
@@ -293,37 +515,93 @@ export function ArtifactDetailPage({
           (err.reason === "min_interval" || useEtag)
         ) {
           const waitSec = err.retryAfter ?? 30;
-          nextAllowedCheckAtRef.current = Date.now() + waitSec * 1000;
-          setLastCheckedAt(new Date());
-          setWasUnchanged(true);
+          const limitedUntil = Date.now() + waitSec * 1000;
+          nextAllowedCheckAtRef.current = limitedUntil;
+          shareRef.current?.publish({ ...of, limitedUntil });
           setError(null);
-          return;
+          return { kind: "limited", retryAfter: waitSec };
+        }
+        if (
+          err instanceof WebError &&
+          err.code === "invalid_argument" &&
+          paramsToSend !== undefined &&
+          activeParamsRef.current === paramsToSend
+        ) {
+          // A newer revision may not take these parameters: read it, and keep those it takes.
+          await loadArtifact(true);
+          return { kind: "done" };
         }
         setError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
+        return { kind: "failed" };
       } finally {
         setRefreshing(false);
       }
     },
-    [client, artifactId, onUnauthorized],
+    [client, artifactId, onUnauthorized, loadArtifact],
   );
 
-  // Automatic refresh timer: pauses while tab is hidden, a drawer/modal is open, or within `retry_after`.
+  /**
+   * The scheduler's evaluation: with the `etag`, as any check (02-sessions «Joining entries»), by
+   * one page of those showing the same; the others look again shortly, should its result not come.
+   */
+  const evaluateRef = useRef<() => Promise<RefreshOutcome>>(async () => ({ kind: "failed" }));
+  evaluateRef.current = async () => {
+    const run = () => evaluateNow(undefined, true);
+    const share = shareRef.current;
+    if (share === null) return run();
+    const params = paramsKey(dataRef.current?.spec ?? {}, activeParamsRef.current);
+    return (
+      (await share.exclusive(artifactId, params, run)) ?? {
+        kind: "limited",
+        retryAfter: ELSEWHERE_RETRY_S,
+      }
+    );
+  };
+
+  /** The page's own evaluation (the refresh button, a parameter): the scheduler counts it too. */
+  const evaluateByHand = useCallback(
+    async (overrideParams?: Record<string, ParamValue>, useEtag = true) => {
+      const startedAt = Date.now();
+      const outcome = await evaluateNow(overrideParams, useEtag);
+      if (outcome.kind === "done") schedulerRef.current?.evaluated(startedAt);
+      else if (outcome.kind === "limited") {
+        schedulerRef.current?.limited(Date.now() + outcome.retryAfter * 1000);
+        // Checked less than 30 seconds ago: up to date, unless entries have arrived since.
+        const scheduler = schedulerRef.current;
+        if (scheduler !== null && !scheduler.pending && !scheduler.evaluating) {
+          setLastCheckedAt(new Date());
+          setWasUnchanged(true);
+        }
+      }
+    },
+    [evaluateNow],
+  );
+
+  // Evaluations for entries only in the foreground, with no drawer or dialog over the page: what
+  // arrives meanwhile waits (02-sessions «In the background»).
   useEffect(() => {
-    if (refreshSeconds <= 0 || data === null) return;
-    const id = window.setInterval(() => {
-      if (document.visibilityState === "hidden" || drawer !== "none") return;
-      if (Date.now() < nextAllowedCheckAtRef.current) return;
-      void evaluateNow(undefined, true);
-    }, refreshSeconds * 1000);
-    return () => window.clearInterval(id);
-  }, [refreshSeconds, data, drawer, evaluateNow]);
+    if (data === null) return;
+    const scheduler = schedulerRef.current;
+    if (scheduler === null) return;
+    const update = () => {
+      const active = document.visibilityState !== "hidden" && drawer === "none";
+      scheduler.setActive(active);
+      if (active) takeHeld();
+    };
+    update();
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      document.removeEventListener("visibilitychange", update);
+      scheduler.setActive(false);
+    };
+  }, [data, drawer, takeHeld]);
 
   const hasParams = useMemo(() => data !== null && paramsDeclared(data.spec).length > 0, [data]);
 
   const handleParamsChange = (next: Record<string, ParamValue>) => {
     nextAllowedCheckAtRef.current = 0;
-    setActiveParams(next);
-    void evaluateNow(next, false);
+    chooseParams(next);
+    void evaluateByHand(next, false);
   };
 
   const rawBlocks = useMemo(
@@ -379,6 +657,7 @@ export function ArtifactDetailPage({
 
   const openDrawer = (kind: DrawerKind) => {
     setMenuOpen(false);
+    setDrawerData(data);
     setDrawer(kind);
   };
 
@@ -388,7 +667,7 @@ export function ArtifactDetailPage({
       {...(wasUnchanged && lastCheckedAt !== null ? { unchangedAt: lastCheckedAt } : {})}
       refreshing={refreshing}
       locale={locale}
-      onRefresh={() => void evaluateNow(undefined, true)}
+      onRefresh={() => void evaluateByHand(undefined, true)}
     />
   );
 
@@ -470,29 +749,6 @@ export function ArtifactDetailPage({
 
                 <div className="wv-menu-sep" />
 
-                <div className="wv-menu-refresh-row">
-                  <label htmlFor="wv-auto-refresh" className="wv-menu-refresh-lbl">
-                    {s.autoRefreshLabel}
-                  </label>
-                  <div className="wv-select-wrap">
-                    <select
-                      id="wv-auto-refresh"
-                      className="wv-menu-select"
-                      value={refreshSeconds}
-                      onChange={(e) => setRefreshSeconds(Number(e.target.value))}
-                    >
-                      <option value={0}>{s.autoRefreshOff}</option>
-                      <option value={30}>{s.autoRefreshSeconds(30)}</option>
-                      <option value={60}>{s.autoRefreshMinutes(1)}</option>
-                      <option value={300}>{s.autoRefreshMinutes(5)}</option>
-                      <option value={900}>{s.autoRefreshMinutes(15)}</option>
-                    </select>
-                    <ChevronDownIcon className="wv-select-chevron" />
-                  </div>
-                </div>
-
-                <div className="wv-menu-sep" />
-
                 <button
                   type="button"
                   className="wv-menu-item is-danger"
@@ -526,7 +782,7 @@ export function ArtifactDetailPage({
           <button
             type="button"
             className="wv-btn wv-btn-sm"
-            onClick={() => void evaluateNow(undefined, false)}
+            onClick={() => void evaluateByHand(undefined, false)}
           >
             {s.retry}
           </button>
@@ -569,12 +825,12 @@ export function ArtifactDetailPage({
         <div className="ss-empty-compact">{s.loading}</div>
       )}
 
-      {drawer === "layout" && (
+      {drawer === "layout" && drawerData !== null && (
         <LayoutEditorDrawer
           client={client}
           artifactId={artifactId}
-          baseRev={data.artifact.rev_token}
-          rawSpec={data.spec}
+          baseRev={drawerData.artifact.rev_token}
+          rawSpec={drawerData.spec}
           serviceVersion={serviceVersion}
           locale={locale}
           onClose={() => setDrawer("none")}
@@ -591,14 +847,14 @@ export function ArtifactDetailPage({
         />
       )}
 
-      {drawer === "revisions" && (
+      {drawer === "revisions" && drawerData !== null && (
         <RevisionsDrawer
           client={client}
           artifactId={artifactId}
-          currentRev={data.artifact.rev}
-          baseRev={data.artifact.rev_token}
-          initialRevisions={data.revisions}
-          initialNextCursor={data.next_cursor}
+          currentRev={drawerData.artifact.rev}
+          baseRev={drawerData.artifact.rev_token}
+          initialRevisions={drawerData.revisions}
+          initialNextCursor={drawerData.next_cursor}
           locale={locale}
           onClose={() => setDrawer("none")}
           onRestored={(newRev) => {
@@ -624,13 +880,13 @@ export function ArtifactDetailPage({
         />
       )}
 
-      {drawer === "delete" && (
+      {drawer === "delete" && drawerData !== null && (
         <DeleteConfirmModal
           client={client}
           artifactId={artifactId}
           title={displayTitle}
-          baseRev={data.artifact.rev_token}
-          revCount={data.total ?? data.revisions.length}
+          baseRev={drawerData.artifact.rev_token}
+          revCount={drawerData.total ?? drawerData.revisions.length}
           locale={locale}
           onClose={() => setDrawer("none")}
           onDeleted={() => {

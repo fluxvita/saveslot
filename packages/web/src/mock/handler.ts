@@ -3,11 +3,16 @@
 // (dev server), mutations update an in-memory copy so layout editing, restore, delete, logout,
 // and parameter switching can be exercised interactively end-to-end.
 //
+// `activity` is played as a long poll the caller controls: `appendMockActivity` (or, on the dev
+// server, `POST /web/__mock/activity`) adds an operation and wakes the waiting polls, and
+// `restoreMockActivity` plays a restore (README.md, "Run it").
+//
 // Imported directly by `vite.config.ts`, so this module must keep workspace imports type-only
 // (`import type`) and avoid runtime imports from unbuilt workspace packages; a workspace package's
 // package.json, which needs no build, is read as JSON.
 
 import type {
+  ActivityEntry,
   ActivityFeedResult,
   ActivityPosition,
   ActivityTablesResult,
@@ -63,6 +68,152 @@ interface MutableMockArtifact {
 export interface MockStore {
   artifacts: MutableMockArtifact[];
   signedOut: boolean;
+  activity: MockActivity;
+}
+
+/** The log as `activity` reads it, and the long polls waiting on it. */
+export interface MockActivity {
+  restoreCount: number;
+  /** The end of the log: the last operation's `seq`. */
+  end: number;
+  entries: ActivityEntry[];
+  /** The long polls waiting now (at most `MOCK_ACTIVITY_WAITERS`, as for the user's sessions). */
+  waiting: number;
+  /** Every call of `GET /web/activity`, with its query, for tests. */
+  readonly calls: string[];
+  readonly wake: Set<() => void>;
+}
+
+/** The bound on the user's waiting long polls (05-surfaces section 14, "Bounds": 4 by default). */
+export const MOCK_ACTIVITY_WAITERS = 4;
+
+const newActivity = (): MockActivity => ({
+  restoreCount: 0,
+  end: MOCK_ACTIVITY_HEAD_SEQ,
+  entries: [...MOCK_ACTIVITY_ENTRIES],
+  waiting: 0,
+  calls: [],
+  wake: new Set(),
+});
+
+/**
+ * Adds an operation to the mock's log and wakes the waiting long polls. A `write`, `resolve` or
+ * `schema_change` in an Artifact's slot also changes that Artifact's `etag`, so its next
+ * evaluation is not "not modified".
+ */
+export function appendMockActivity(
+  store: MockStore,
+  op: Partial<Omit<ActivityEntry, "seq">> & Pick<ActivityEntry, "slot_id">,
+): ActivityEntry {
+  const a = store.activity;
+  a.end += 1;
+  const entry: ActivityEntry = {
+    at: new Date().toISOString(),
+    actor: { id: "c_mockagent000001" as ActivityEntry["actor"]["id"], kind: "connection" },
+    kind: "write",
+    event_type: "write.head",
+    tables: [],
+    ...op,
+    seq: a.end,
+  };
+  a.entries.push(entry);
+  if (["write", "resolve", "schema_change"].includes(entry.kind))
+    for (const art of store.artifacts)
+      if (art.summary.slot === entry.slot_id && art.evaluation !== undefined) {
+        art.evaluation.etag = `${art.evaluation.etag.replace(/~\d+$/, "")}~${entry.seq}`;
+        art.evaluation.at = entry.at;
+      }
+  for (const w of [...a.wake]) w();
+  return entry;
+}
+
+/** A restore: the restore count goes up, every stored position expires (410). */
+export function restoreMockActivity(store: MockStore): void {
+  store.activity.restoreCount += 1;
+  for (const w of [...store.activity.wake]) w();
+}
+
+const ACTIVITY_POSITION = /^(0|[1-9][0-9]{0,15}):(0|[1-9][0-9]{0,8})$/;
+
+/** `GET /web/activity`: one read, and the wait when it finds nothing (05-surfaces section 14). */
+async function mockActivity(
+  store: MockStore | undefined,
+  req: MockRequest,
+  url: URL,
+): Promise<MockAnswer> {
+  const a = store?.activity ?? newActivity();
+  a.calls.push(url.search);
+  const afterText = url.searchParams.get("after") ?? "0:0";
+  const m = ACTIVITY_POSITION.exec(afterText);
+  if (afterText !== "end" && m === null)
+    return error(400, "invalid_argument", { reason: "malformed", param: "after" });
+  const waitText = url.searchParams.get("wait_ms") ?? "0";
+  const waitMs = /^\d+$/.test(waitText) ? Number(waitText) : Number.NaN;
+  if (!(waitMs >= 0 && waitMs <= 30_000))
+    return error(400, "invalid_argument", { reason: "malformed", param: "wait_ms" });
+  const limit = Number(url.searchParams.get("limit") ?? "50");
+  const slotId = url.searchParams.get("slot") ?? undefined;
+  const from = m === null ? a.end : Number(m[1]);
+  const restore = m === null ? a.restoreCount : Number(m[2]);
+  const read = (): MockAnswer => {
+    if (restore !== a.restoreCount)
+      return error(410, "handle_expired", {
+        reason: "restored",
+        current: { seq: a.end, restore_count: a.restoreCount },
+      });
+    if (from > a.end)
+      return error(400, "invalid_argument", { reason: "malformed", param: "after" });
+    const after = a.entries.filter(
+      (e) => e.seq > from && (slotId === undefined || e.slot_id === slotId || e.slot === slotId),
+    );
+    const entries = after.slice(0, limit);
+    const hasMore = after.length > entries.length;
+    const last = entries.at(-1);
+    const body: ActivityFeedResult = {
+      mode: "feed",
+      restore_count: a.restoreCount,
+      head_seq: a.end,
+      entries,
+      next_position: {
+        seq: hasMore && last !== undefined ? last.seq : a.end,
+        restore_count: a.restoreCount,
+      },
+      has_more: hasMore,
+    };
+    return { status: 200, body };
+  };
+  const first = read();
+  const page = first.body as Partial<ActivityFeedResult> | undefined;
+  if (
+    first.status !== 200 ||
+    waitMs === 0 ||
+    store === undefined ||
+    (page?.entries?.length ?? 0) > 0 ||
+    page?.has_more
+  )
+    return first;
+  if (a.waiting >= MOCK_ACTIVITY_WAITERS)
+    return {
+      ...error(429, "rate_limited", { reason: "busy", retry_after: 1 }),
+      headers: { "retry-after": "1" },
+    };
+  a.waiting += 1;
+  try {
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        a.wake.delete(done);
+        req.signal?.removeEventListener("abort", done);
+        resolve();
+      };
+      const timer = setTimeout(done, waitMs);
+      a.wake.add(done);
+      req.signal?.addEventListener("abort", done);
+    });
+  } finally {
+    a.waiting -= 1;
+  }
+  return read();
 }
 
 /**
@@ -75,6 +226,8 @@ export interface MockStore {
 export interface MockScenario {
   readonly mode: "local" | "server";
   readonly state: "ok" | "unauthenticated" | "csrf_once" | "code_used";
+  /** Whose service state this is, with a token and a CSRF token of their own; by default alex's. */
+  readonly user?: { readonly id: string; readonly name: string };
   /** For `csrf_once`: whether the mismatch was answered already. */
   csrfAnswered?: boolean;
   /** Server mode: the codes the login entry issued, each with its `code_challenge`, and used ones. */
@@ -90,6 +243,7 @@ const STATES = ["ok", "unauthenticated", "csrf_once", "code_used"] as const;
 export function createMockStore(): MockStore {
   return {
     signedOut: false,
+    activity: newActivity(),
     artifacts: ARTIFACTS.map((a) => ({
       summary: structuredClone(a.summary),
       spec: structuredClone(a.spec),
@@ -131,6 +285,8 @@ export interface MockRequest {
   /** Lower-case names. */
   readonly headers: Readonly<Record<string, string>>;
   readonly body: string;
+  /** Aborted when the client goes away: a waiting long poll ends. */
+  readonly signal?: AbortSignal;
 }
 
 export interface MockAnswer {
@@ -145,11 +301,15 @@ const EXPIRES = "2026-12-14T20:00:00.000Z";
 /** The service's version the mock gives: the components' own, so its layout editor edits. */
 export const MOCK_SERVICE_VERSION: string = uiPackage.version;
 
-const session = (mode: MockScenario["mode"]): WebSession => ({
-  user: { id: USER.id, name: USER.name },
-  mode,
+/** A credential of the scenario's user. */
+const own = (secret: string, { user }: MockScenario) =>
+  user === undefined ? secret : `${secret}-${user.id}`;
+
+const session = (scenario: MockScenario): WebSession => ({
+  user: scenario.user ?? { id: USER.id, name: USER.name },
+  mode: scenario.mode,
   expires_at: EXPIRES,
-  ...(mode === "server" ? { csrf: CSRF } : {}),
+  ...(scenario.mode === "server" ? { csrf: own(CSRF, scenario) } : {}),
   features: [],
   version: MOCK_SERVICE_VERSION,
 });
@@ -182,7 +342,7 @@ async function redeem(scenario: MockScenario, req: MockRequest): Promise<MockAns
   } catch {
     return error(400, "invalid_argument", { reason: "malformed", param: "" });
   }
-  const s = session(scenario.mode);
+  const s = session(scenario);
   if (scenario.mode === "server") {
     const issued = typeof given.code === "string" ? scenario.codes?.get(given.code) : undefined;
     if (issued === undefined) return error(400, "code_invalid", { reason: "unknown" });
@@ -200,7 +360,7 @@ async function redeem(scenario: MockScenario, req: MockRequest): Promise<MockAns
   // `{session, token?}`, the token in local mode only (README.md, "Settled, and what may change").
   scenario.signedIn = true;
   if (scenario.store !== undefined) scenario.store.signedOut = false;
-  return { status: 200, body: { session: s, token: TOKEN } };
+  return { status: 200, body: { session: s, token: own(TOKEN, scenario) } };
 }
 
 function deepJsonEqual(a: unknown, b: unknown): boolean {
@@ -786,6 +946,28 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
     return { status: 302, headers: { location: `/#code=${code}` } };
   }
   if (path === "/web/session" && method === "POST") return redeem(scenario, req);
+  // The dev server's control of the mock's log: an operation as `appendMockActivity` takes it, or
+  // `{"restore": true}`. Not a route of the service.
+  if (path === "/web/__mock/activity" && method === "POST" && scenario.store !== undefined) {
+    let op: Record<string, unknown> = {};
+    try {
+      op = req.body.trim() === "" ? {} : (JSON.parse(req.body) as Record<string, unknown>);
+    } catch {
+      return error(400, "invalid_argument", { reason: "malformed", param: "" });
+    }
+    if (op["restore"] === true) {
+      restoreMockActivity(scenario.store);
+      return { status: 200, body: {} };
+    }
+    const slotId = typeof op["slot_id"] === "string" ? op["slot_id"] : null;
+    return {
+      status: 200,
+      body: appendMockActivity(scenario.store, {
+        ...(op as Partial<ActivityEntry>),
+        slot_id: slotId as ActivityEntry["slot_id"],
+      }),
+    };
+  }
   if (
     (scenario.state === "unauthenticated" && scenario.signedIn !== true) ||
     scenario.store?.signedOut === true
@@ -794,22 +976,29 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
   }
   // Local mode: only the short-lived token a redemption gave, kept in the page's memory; a page
   // reloaded has none, and must be opened again with `saveslot open` (03-local-access §2 step 3).
-  if (scenario.mode === "local" && req.headers["x-web-session"] !== TOKEN)
+  if (scenario.mode === "local" && req.headers["x-web-session"] !== own(TOKEN, scenario))
     return unauthenticated(scenario.mode);
   // A request with Authorization is refused on /web, always (02-sessions §3).
   if (req.headers["authorization"] !== undefined) return unauthenticated(scenario.mode);
+  // A GET is checked when it carries the token (02-sessions §2.2).
+  const csrf = req.headers["x-csrf-token"];
+  if (
+    scenario.mode === "server" &&
+    (method !== "GET" || csrf !== undefined) &&
+    csrf !== own(CSRF, scenario)
+  )
+    return error(403, "csrf_mismatch");
   if (path === "/web/session" && method === "GET") {
-    return { status: 200, body: session(scenario.mode) };
+    return { status: 200, body: session(scenario) };
   }
 
   if (method !== "GET") {
-    if (scenario.mode === "server" && req.headers["x-csrf-token"] !== CSRF)
-      return error(403, "csrf_mismatch");
     if (scenario.state === "csrf_once" && scenario.csrfAnswered !== true) {
       scenario.csrfAnswered = true;
       return error(403, "csrf_mismatch");
     }
   }
+  if (path === "/web/activity" && method === "GET") return mockActivity(scenario.store, req, url);
   if (path === "/web/logout" && method === "POST") {
     scenario.signedIn = false;
     if (scenario.store !== undefined) scenario.store.signedOut = true;
@@ -1127,47 +1316,6 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
     const source = MOCK_SOURCES[sourceId];
     if (source === undefined) return error(404, "not_found", { reason: "source" });
     return { status: 200, body: source };
-  }
-
-  if (path === "/web/activity" && method === "GET") {
-    const afterParsed = parseActivityPositionParam(url.searchParams.get("after"));
-    if (!afterParsed.ok)
-      return error(400, "invalid_argument", { reason: "malformed", param: "after" });
-    const beforeParsed = parseActivityPositionParam(url.searchParams.get("before"));
-    if (!beforeParsed.ok || beforeParsed.value === "end") {
-      return error(400, "invalid_argument", { reason: "malformed", param: "before" });
-    }
-    if (
-      afterParsed.value !== undefined &&
-      afterParsed.value !== "end" &&
-      afterParsed.value.restore_count !== 0
-    ) {
-      return error(410, "handle_expired", {
-        reason: "restored",
-        current: { seq: MOCK_ACTIVITY_HEAD_SEQ, restore_count: 0 },
-      });
-    }
-    const slotFilter = url.searchParams.get("slot");
-    const matchedSlot =
-      slotFilter !== null
-        ? MOCK_SLOTS.find((s) => s.summary.slot_id === slotFilter || s.summary.slot === slotFilter)
-        : undefined;
-    const afterSeq =
-      afterParsed.value === "end" ? MOCK_ACTIVITY_HEAD_SEQ : (afterParsed.value?.seq ?? 0);
-    const entries = MOCK_ACTIVITY_ENTRIES.filter((e) => {
-      if (e.seq <= afterSeq) return false;
-      if (matchedSlot !== undefined && e.slot_id !== matchedSlot.summary.slot_id) return false;
-      return true;
-    });
-    const body: ActivityFeedResult = {
-      mode: "feed",
-      restore_count: 0,
-      head_seq: MOCK_ACTIVITY_HEAD_SEQ,
-      entries,
-      next_position: { seq: MOCK_ACTIVITY_HEAD_SEQ, restore_count: 0 },
-      has_more: false,
-    };
-    return { status: 200, body };
   }
 
   const activityTablesMatch = /^\/web\/slots\/([^/]+)\/activity\/tables$/.exec(path);

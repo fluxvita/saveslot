@@ -27,41 +27,25 @@ function mockWeb(): Plugin {
           const headers: Record<string, string> = {};
           for (const [k, v] of Object.entries(req.headers))
             if (typeof v === "string") headers[k.toLowerCase()] = v;
+          // A long poll of `activity` ends when the page goes away.
+          const gone = new AbortController();
+          res.on("close", () => {
+            if (!res.writableEnded) gone.abort();
+          });
           const request: MockRequest = {
             method: req.method ?? "GET",
             url,
             headers,
             body: Buffer.concat(chunks).toString("utf8"),
+            signal: gone.signal,
           };
           const answer = await handleMock(scenario, request);
-          const send = () => {
-            if (res.writableEnded || res.destroyed) return;
-            res.statusCode = answer.status;
-            res.setHeader("content-type", "application/json");
-            res.setHeader("cache-control", "no-store");
-            for (const [k, v] of Object.entries(answer.headers ?? {})) res.setHeader(k, v);
-            res.end(answer.body === undefined ? "" : JSON.stringify(answer.body));
-          };
-          // Emulate long-poll pause on empty /web/activity responses in dev mode so browsers do not spin.
-          if (
-            url.startsWith("/web/activity?") &&
-            answer.status === 200 &&
-            typeof answer.body === "object" &&
-            answer.body !== null &&
-            "entries" in answer.body &&
-            Array.isArray((answer.body as { entries: unknown[] }).entries) &&
-            (answer.body as { entries: unknown[] }).entries.length === 0
-          ) {
-            const parsedUrl = new URL(url, "http://viewer.invalid");
-            const waitMs = Number(parsedUrl.searchParams.get("wait_ms") ?? "0");
-            if (Number.isFinite(waitMs) && waitMs > 0) {
-              const delay = Math.min(Math.floor(waitMs), 5_000);
-              const timer = setTimeout(send, delay);
-              req.on("close", () => clearTimeout(timer));
-              return;
-            }
-          }
-          send();
+          if (res.writableEnded || res.destroyed) return;
+          res.statusCode = answer.status;
+          res.setHeader("content-type", "application/json");
+          res.setHeader("cache-control", "no-store");
+          for (const [k, v] of Object.entries(answer.headers ?? {})) res.setHeader(k, v);
+          res.end(answer.body === undefined ? "" : JSON.stringify(answer.body));
         });
       });
     },

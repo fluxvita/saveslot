@@ -41,6 +41,8 @@
 
 **写请求**：一切非 GET 请求（含 Artifact 求值的 `POST`）校验 `Origin` 等于查看界面的来源，并在 `X-CSRF-Token` 请求头里带 CSRF 令牌（`GET /web/session` 取得，§5）。**CSRF 令牌不存**：它是网页会话令牌的 HMAC-SHA256，密钥由句柄签名密钥按「网页 CSRF」这一用途派生（[`../02-architecture.md`](../02-architecture.md) §5，与 05-surfaces 表单令牌的做法相同）；页面刷新之后只剩 Cookie，`GET /web/session` 从 Cookie 里的会话令牌重算出它交给页面，请求带来时同样重算比较。例外是 `POST /web/session`：兑换时还没有会话，它只核 `Origin`，安全靠 `code_verifier`；已有会话 Cookie 时，换出的新会话替换旧的，旧的作废。
 
+**带了令牌的 GET**：GET 可以不带 `X-CSRF-Token`；带了的同样要核，在读任何数据之前核，令牌不是 Cookie 里那个会话的就以 `csrf_mismatch` 拒绝。令牌认得出会话，所以 Cookie 被另一个标签页替换之后，原来的页面拿不到后来登录的用户的数据。查看界面的页面对 `/web/…` 的每个请求都带它，只有 `GET /web/session` 与 `POST /web/session` 除外，令牌正是从这两个取得的。只有脚本发出的请求带得了这个头：在浏览器里打开的地址（跳转、重定向、下载链接）、图片与表单都带不了，按没带的 GET 应答。查看界面的页面不以这些方式访问 `/web/…`；登录入口（§2.1）与查看界面自己的文件不在 `/web/…` 下。核对在请求到达时做，与非 GET 请求一样，应答之前不再核：长轮询一直用它到达时的那个会话，每次唤醒后的读重新认证它（§3），不管 Cookie 后来变成什么，所以答的是那个会话的数据，或者 401。本机模式没有 CSRF 令牌，不看这个头。
+
 ### 2.3 时长与作废
 
 **时长**：12 小时，从兑换时算；不随派生它的那次登录过期而失效（外部登录的登录态只有 10 分钟，跟着它会每 10 分钟掉线）；不续期，到期后重新登录。
@@ -70,10 +72,10 @@
 | `Idempotency-Key`、`X-Task-Id` | 收，同 `/v1` |
 | 读取记录、兜底与提示 | 不写；不拿调用方本人过去的读当作看过（§1）：`ver` / `item_ver` / `sv` 不兜底（`read_first`，`no_read`），`since: "my_last_read"` 答 `read_first`，不给 `schema_updated`、`possibly_affected` |
 | `confirm_url` | 服务器模式：网页会话读到的事项详情，在 `user_session_only` 不为空时带 `confirm_url`，和连接实例一样（[`../05-surfaces.md`](../05-surfaces.md) 第 15 节「本人确认页」）。`confirmations` 那一行把签发者记为查看界面，不带连接实例；「一个签发者对一个对象至多一个有效令牌」对查看界面同样成立，所以再读一次详情给回同一个地址；确认页写明它是从查看界面签发的。签发它写一行 `confirmations`，它不是读取记录。本机模式：没有地址，页面给命令 |
-| `activity` 与它的长轮询 | `GET /web/activity` 与 `GET /web/slots/{slot}/activity/tables`，同 `/v1`（[`../05-surfaces.md`](../05-surfaces.md) 第 14 节「`activity` 的位置与长轮询」）：`wait_ms` 至多 30000；是 `GET`，不要 CSRF 令牌；每次唤醒后的读重新认证网页会话，会话过期或作废时以 401 结束等待。等待计入「用户的各会话合计」那一档上限，与命令行的 `--follow` 共用。本机模式相同，用 `X-Web-Session`（[`03-local-access.md`](03-local-access.md)） |
+| `activity` 与它的长轮询 | `GET /web/activity` 与 `GET /web/slots/{slot}/activity/tables`，同 `/v1`（[`../05-surfaces.md`](../05-surfaces.md) 第 14 节「`activity` 的位置与长轮询」）：`wait_ms` 至多 30000；是 `GET`，可以不带 CSRF 令牌（§2.2）；每次唤醒后的读重新认证网页会话，会话过期或作废时以 401 结束等待。等待计入「用户的各会话合计」那一档上限，与命令行的 `--follow` 共用。本机模式相同，用 `X-Web-Session`（[`03-local-access.md`](03-local-access.md)） |
 | 限流 | 与 `/v1` 同样计入租户的限流，一个请求计一个 |
 | `Saveslot-Call` 应答头 | 给，同 `/v1` |
-| 跨源与 CSRF | 不进 `SAVESLOT_ALLOWED_ORIGINS`；一切非 GET 请求要求 `Origin` 等于查看界面的来源，并带 CSRF 令牌（`POST /web/session` 除外，§2.2） |
+| 跨源与 CSRF | 不进 `SAVESLOT_ALLOWED_ORIGINS`；一切非 GET 请求要求 `Origin` 等于查看界面的来源，并带 CSRF 令牌（`POST /web/session` 除外，§2.2）；带了 CSRF 令牌的 GET 也按它核 |
 | 调用记录 | 一个请求一条，`via` 为 `session`，`route` 是 `/web` 的路由名，即 `web.` 加上它所对应 `/v1` 路由的名字（`web.artifact`）；会话端点的分别是 `web.session` 与 `web.logout`。兑换发生在还没有会话的时候，因 `Origin` 或 CSRF 令牌被拒的请求也还没有落到哪个租户的调用方：它们同未认证的请求一样，只写服务日志那一行（`web.session.redeem`、`web`），不写调用记录；调用记录的格式不改（[`../02-architecture.md`](../02-architecture.md) §9） |
 | Artifact 求值的 `304` | 网页会话算所有者（[`../12-artifacts/03-evaluation.md`](../12-artifacts/03-evaluation.md) §7） |
 
@@ -81,13 +83,19 @@
 
 ### 3.1 随数据刷新
 
-开着的页面靠 `activity` 的长轮询知道数据变了，再决定要不要重新读，不按固定间隔重查（README「做什么」）。`activity` 不留读取记录（[`../04-contract.md`](../04-contract.md) 第 10 节 `activity`），没有相关的变化时页面什么也不读。这一版后续的改动：页面一侧照本节做之前，Artifact 页按 1 分钟的间隔带 `etag` 检查，页面不可见时暂停。
+开着的页面靠 `activity` 的长轮询知道数据变了，再决定要不要重新读，不按固定间隔重查（README「做什么」）。`activity` 不留读取记录（[`../04-contract.md`](../04-contract.md) 第 10 节 `activity`），没有相关的变化时页面什么也不读。
 
-- **一个浏览器一条长轮询**：同一个浏览器里开着的查看界面页面共用一条 `GET /web/activity` 的长轮询（规则见上表 `activity` 那一行），由其中一个页面发起，其余页面经浏览器的页面间消息收到它读到的条目；发起的页面关掉后由另一个接手。多开几个页面也只占一个等待者。满了上限得到 429 `rate_limited`（`busy`）时，按 `retry_after` 再试。
-- **位置**：页面先读一次要显示的内容，再从 `after=end` 开始跟读，之后每次接着上一次应答的 `next_position`。
-- **恢复与导入**：410 `handle_expired`（`restored`）时，开着的页面都重新读，位置换成明细里的 `current`。
-- **Artifact 页什么时候重新求值**：条目的 `slot_id` 是这个 Artifact 引用的 slot，而且 `write`、`resolve` 类的条目它的 `tables` 与上一次求值的 `tables`（[`../12-artifacts/03-evaluation.md`](../12-artifacts/03-evaluation.md) §5）有交集，按表 ID 比；这个 slot 的 `schema_change`、`slot`、`deletion` 类条目一律重新求值。其余条目不求值。重新求值同样不留读取记录（§1）；在后台不求值与合并条目，是为了省下求值的开销。在后台的页面不求值，回到前台时把其间收到的条目一并处理；收到第一条之后等 2 秒，把这段时间里收到的条目合成一次求值，一个 Agent 连着做的几次写入只引起一次求值。
-- **看不到的变化**：`activity` 只列进了日志的操作（[`../04-contract.md`](../04-contract.md) 第 10 节 `activity`「它看不到的」）。外部只读表的行不在日志里，Artifact 读外部只读表时，它们的变化不会让页面刷新。Artifact 存在应用存储里、不进日志，`activity` 里也没有它的条目：只改了 Spec 而数据没变时，页面不会自己刷新；重新求值的结果带修订号，所以数据一变，Spec 改了没有也一并看出来。
+- **一个浏览器一条长轮询**：同一个浏览器里开着的查看界面页面共用一条 `GET /web/activity` 的长轮询（规则见上表 `activity` 那一行），由其中一个页面发起，靠浏览器在页面之间持有的锁选出；它经浏览器的页面间消息把读到的条目和自己的位置发给其余页面，一个浏览器里的几个 Artifact 页都由这一条长轮询供给。发起的页面关掉后，它的锁随之释放，由另一个页面从它最后发出的位置接手。多开几个页面也只占一个等待者。发起长轮询的页面在后台时照常发起。浏览器没有这种锁或页面间消息时，每个页面各自轮询。
+- **只在同一个用户的页面之间共用**：这一节的锁与页面间消息都以登录的用户（`WebSession.user.id`）命名，所以同一个浏览器里两个用户的页面不共用长轮询、位置、条目与结果。服务器模式下会话是浏览器的 cookie，一个标签页换了用户登录之后，还开着的标签页发出的请求都以 `csrf_mismatch` 拒绝（§2.2），所以哪个页面都不会把新用户的数据当作原来那个用户的显示出来。被这样拒绝的页面重新读取自己的会话：还是同一个用户的（重新登录过），就用新令牌接着做；是另一个用户的，就不重发原来的请求，变成新用户的页面，原来那个用户的东西一样不留，并退出那个用户的共用。应答期间会话被换掉、得到 401 的请求（例如长轮询）也这样做。为了让页面不必等到发请求才知道，每个页面打开时说明自己是谁的，别的用户的页面听到后重新读取自己的会话；浏览器从往返缓存里恢复的页面也重新读取。会话没读到（没有应答，或 5xx）时，过 5 秒再读。
+- **长轮询的应答**：每次最多等 25 秒（`wait_ms` 25000），接着上一次应答的 `next_position`。`has_more` 为 true 时立刻再读、不等待，这一页是空的也一样。满了上限得到 429 `rate_limited`（`busy`）时，按 `retry_after` 再试；网络出错或 5xx 时，隔 1、2、4……秒再试，最多 30 秒。服务拒绝 `after`（400）时，丢掉这个位置，重新从末端取，各页都重新求值。401（会话过期或作废）只结束得到它的那个页面的长轮询：它像别的 401 一样显示登录，并释放锁；接手的页面用自己的会话请求（本地模式下每个页面各有自己的令牌，[`03-local-access.md`](03-local-access.md) §2）。过了等待时间很久还没有应答的一次轮询，放弃后重新发起。
+- **位置与开始**：第一个 Artifact 页先取末端（`after=end`、`wait_ms` 0），再求值，再从这个位置跟读。另一个页面已在发起长轮询时打开的页面，向它要当前位置，求值，再跟着它发来的条目；求值期间发来的条目可能多引起一次求值。
+- **恢复与导入**：410 `handle_expired`（`restored`）时，位置换成明细里的 `current`，开着的 Artifact 页都重新求值，并重新读取自己的 Artifact，因为恢复可能改了它。
+- **Artifact 页什么时候重新求值**：条目的 `slot_id` 是这个 Artifact 引用的 slot，而且 `write`、`resolve` 类的条目它的 `tables` 与上一次求值的 `tables`（[`../12-artifacts/03-evaluation.md`](../12-artifacts/03-evaluation.md) §5）有交集，按表 ID 比；这个 slot 的 `schema_change`、`slot`、`deletion` 类条目一律重新求值。上一次求值没有 `tables`（不给或为空）时，这个 slot 的每条 `write`、`resolve` 都重新求值。其余条目不求值。重新求值同样不留读取记录（§1）；在后台不求值与合并条目，是为了省下求值的开销。
+- **合并条目**：收到第一条与它相关的条目之后，页面等 2 秒，把这段时间里收到的条目合成一次求值，一个 Agent 连着做的几次写入只引起一次求值。这次求值和别的检查一样带 `etag`，守检查之间 30 秒的间隔（[`../12-artifacts/03-evaluation.md`](../12-artifacts/03-evaluation.md) §7）：离页面上一次求值不到 30 秒时，到满 30 秒那一刻再求值；得到 `rate_limited`（`min_interval`）时，过 `retry_after` 再求值。其间到达的条目都并进这一次，一条也不丢，只有新的求值才读到的表的条目也不丢；求值失败时，隔 30 秒带着它们再做一次。所以服务正常应答时，与前台页面相关的变化，写入后最多约 30 秒显示出来。
+- **显示同样内容的页面只求值一次**：同一个浏览器里显示同一个 Artifact、同样参数的页面（给出默认值与不给算同样），合起来只做一次求值，因为检查的间隔也把它们算成一组（[`../12-artifacts/03-evaluation.md`](../12-artifacts/03-evaluation.md) §7）。最先到时间的页面拿到以这个 Artifact 与参数命名的锁，由它求值，其间其余页面不求值。它经浏览器的页面间消息把结果发给其余页面，各页当作自己的求值：显示它，在它发出之前到达的条目算在里面，30 秒与一小时都从它算起。页面自己做的求值（打开、选参数、手动刷新）也一样发给其余页面；被拒时的 `retry_after` 对它们都算数。在后台的页面也显示发来的结果。求值的页面关掉或求值失败时，由其中另一个来做。浏览器没有这种锁或页面间消息时，每个页面各自求值，最后一个显示变化可以晚于 30 秒。
+- **修订不同**：结果的修订与页面显示的 Spec 不是同一个（更新的，或恢复之后更旧的）时，页面在前台重新读取这个 Artifact；读取失败时，像求值一样再做。用户选的参数保留，除非这个修订不再接受它。求值因为参数被拒（`invalid_argument`）时也这样做。用户在抽屉或对话框里改的内容，始终以打开它时的修订为准，所以保存时若已有更新的修订，会以过期被拒（`artifact_outdated`）。
+- **在后台**：在后台的页面，以及上面开着抽屉或对话框的页面，不求值；回到前台或关上抽屉时，其间收到过与它相关的条目，就按上面的规则为它们一并求值一次，没有收到就不求值。每小时一次的检查（[`../12-artifacts/03-evaluation.md`](../12-artifacts/03-evaluation.md) §7）在后台也不做；回到前台时，上一次检查已过一小时以上的页面做一次。
+- **看不到的变化**：`activity` 只列进了日志的操作（[`../04-contract.md`](../04-contract.md) 第 10 节 `activity`「它看不到的」）。外部只读表的行不在日志里，Artifact 读外部只读表时，它们的变化不会让页面刷新。Artifact 存在应用存储里、不进日志，`activity` 里也没有它的条目：只改了 Spec 而数据没变时，页面不会自己刷新，除非这个浏览器里显示同样内容的另一个页面其后求过值；重新求值的结果带修订号，所以数据一变，Spec 改了没有也一并看出来。
 - 查看界面不用 `include_principals` 与 `exclude_actor`。
 - `activity` 只给网页会话这一种属于用户本人的查看方式：以后的共享视图与公开链接拿不到它，它们不该知道写入的时刻与频率（决定记录 [`../../process/decisions/viewer-and-artifacts.md`](../../process/decisions/viewer-and-artifacts.md) §3）。
 
@@ -117,7 +125,7 @@
 | 情形 | 状态码 | `error.code` | `reason` | 页面怎么做 |
 |---|---|---|---|---|
 | 非 GET 请求没有 `Origin`，或不是查看界面的来源（两种模式） | 403 | `origin_mismatch` | — | 不该在正常使用里出现；显示错误 |
-| `X-CSRF-Token` 缺失或与会话对不上 | 403 | `csrf_mismatch` | — | 重新读 `GET /web/session` 拿当前的令牌，再重发一次；常见于另一个标签页换出了新会话、替换了 Cookie |
+| 非 GET 请求缺 `X-CSRF-Token`，或任何请求带的与会话对不上 | 403 | `csrf_mismatch` | — | 重新读 `GET /web/session` 拿当前的令牌，会话仍是同一个用户的就再重发一次，是别的用户的就不重发（§3.1）；常见于另一个标签页换出了新会话、替换了 Cookie |
 | `POST /web/session`：码不存在或已过期 | 400 | `code_invalid` | `unknown`、`expired` | 丢掉码，从 §2.1 第 1 步重来 |
 | `POST /web/session`：`code_verifier` 对不上 | 400 | `code_invalid` | `verifier_mismatch` | 同上 |
 | `POST /web/session`：码对应的那次登录已结束 | 400 | `code_invalid` | `login_ended` | 同上 |

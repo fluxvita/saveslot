@@ -12,6 +12,7 @@
 
 import type { ThemeMode } from "@fluxvita/saveslot-ui";
 import { useCallback, useEffect, useState } from "react";
+import { browserSharing } from "./activity-hub.ts";
 import { type BootState, boot, viewerPath } from "./boot.ts";
 import { type WebClient, WebError } from "./client.ts";
 import { ArtifactDetailPage } from "./components/ArtifactDetailPage.tsx";
@@ -26,6 +27,7 @@ import { SlotsListPage } from "./components/SlotsListPage.tsx";
 import { TableDetailPage } from "./components/TableDetailPage.tsx";
 import { TopBar } from "./components/TopBar.tsx";
 import { getStrings, normalizeLocale, type ViewerLocale } from "./i18n.ts";
+import { announceUser } from "./identity.ts";
 import {
   artifactPath,
   artifactsPath,
@@ -38,6 +40,7 @@ import {
   slotsPath,
   tablePath,
 } from "./routes.ts";
+import type { WebSession } from "./session.ts";
 
 const THEME_STORAGE_KEY = "saveslot.web.theme.v1";
 const LOCALE_STORAGE_KEY = "saveslot.web.locale.v1";
@@ -98,8 +101,11 @@ function browserBootPlace() {
   };
 }
 
+/** How soon to read the session again when reading it failed (no answer, a 5xx). */
+const SESSION_RETRY_MS = 5_000;
+
 export function App({
-  client,
+  client: first,
   started,
 }: {
   readonly client: WebClient;
@@ -109,7 +115,10 @@ export function App({
   const [pathname, setPathname] = useState<string>(() => window.location.pathname);
   const [theme, setTheme] = useState<ThemeMode>(loadInitialTheme);
   const [locale, setLocale] = useState<ViewerLocale>(loadInitialLocale);
-  const [pendingCount, setPendingCount] = useState<number>(0);
+  /** One user's: another user's pages, and a session begun again, have another. */
+  const [client, setClient] = useState(first);
+  /** The open items' count, and the client it was read with: another's is not shown. */
+  const [pending, setPending] = useState<{ of: WebClient; total: number } | undefined>(undefined);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
 
@@ -155,15 +164,12 @@ export function App({
 
   // Fetch open pending count once when a session becomes ready for the subtle nav badge.
   useEffect(() => {
-    if (state?.kind !== "ready") {
-      setPendingCount(0);
-      return;
-    }
+    if (state?.kind !== "ready") return;
     let cancelled = false;
     void client
       .listPending({ status: "open", limit: 1 })
       .then((res) => {
-        if (!cancelled) setPendingCount(res.total);
+        if (!cancelled) setPending({ of: client, total: res.total });
       })
       .catch(() => {
         // Non-fatal: browsing works even before the pending endpoint is enabled.
@@ -175,13 +181,58 @@ export function App({
 
   const reloadSession = useCallback(() => {
     setState(undefined);
-    void boot(client, browserBootPlace()).then((outcome) => {
+    const next = client.fresh();
+    setClient(next);
+    void boot(next, browserBootPlace()).then((outcome) => {
       setState(outcome);
       if (outcome.kind === "ready") {
         setPathname(window.location.pathname);
       }
     });
   }, [client]);
+
+  // Another tab signed in as another user: this page's requests are refused from then on, and it
+  // becomes that user's page, with a client of its own (02-sessions §3.1).
+  const userId = state?.kind === "ready" ? state.session.user.id : undefined;
+  const cookieSession = state?.kind === "ready" && state.session.mode === "server";
+  useEffect(() => {
+    if (userId === undefined || !cookieSession) return;
+    let gone = false;
+    let again: ReturnType<typeof setTimeout> | undefined;
+    client.onUserChange = (session: WebSession) => {
+      if (gone) return;
+      setClient(client.fresh(session));
+      setState({ kind: "ready", session });
+    };
+    const later = () => {
+      clearTimeout(again);
+      if (!gone) again = setTimeout(check, SESSION_RETRY_MS);
+    };
+    const check = () => {
+      clearTimeout(again);
+      client.readSession().catch((e: unknown) => {
+        if (gone) return;
+        if (e instanceof WebError && e.status === 401)
+          setState({ kind: "signed_out", login: e.login });
+        else later();
+      });
+    };
+    client.onSessionUnread = later;
+    const stop = announceUser(browserSharing().channel, userId, check);
+    // Restored by the browser as it was left (its back/forward cache): it heard nothing meanwhile.
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) check();
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      gone = true;
+      clearTimeout(again);
+      window.removeEventListener("pageshow", onPageShow);
+      stop();
+      client.onUserChange = undefined;
+      client.onSessionUnread = undefined;
+    };
+  }, [client, userId, cookieSession]);
 
   const navigate = useCallback((nextPath: string) => {
     if (window.location.pathname !== nextPath) {
@@ -231,7 +282,7 @@ export function App({
         theme={theme}
         locale={locale}
         activeSection={routeSection(route)}
-        pendingCount={pendingCount}
+        pendingCount={state?.kind === "ready" && pending?.of === client ? pending.total : 0}
         signingOut={signingOut}
         onNavigate={navigate}
         onThemeChange={setTheme}
@@ -239,7 +290,7 @@ export function App({
         onSignOut={() => void handleSignOut()}
       />
 
-      <main className="wv-main">
+      <main className="wv-main" key={userId ?? ""}>
         <span className="wv-eng-tk is-tl" aria-hidden="true" />
         <span className="wv-eng-tk is-tr" aria-hidden="true" />
         {signOutError !== null && (
@@ -379,7 +430,7 @@ export function App({
             key={route.id}
             client={client}
             artifactId={route.id}
-            sessionMode={state.session.mode}
+            userId={state.session.user.id}
             serviceVersion={state.session.version}
             theme={theme}
             locale={locale}

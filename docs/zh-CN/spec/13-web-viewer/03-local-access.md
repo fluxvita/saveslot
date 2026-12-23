@@ -41,4 +41,4 @@
 - 没有 `Saveslot-Call` 应答头（本机模式不带，[`../05-surfaces.md`](../05-surfaces.md) 第 13 节）。
 - 没有登录页：用户会话本来就在本机。
 - 没有对外地址：Artifact 的共享给别的账户、公开链接都不提供。
-- 本机的求值与写入排同一条队，Artifact 默认检查间隔 5 分钟（[`../12-artifacts/03-evaluation.md`](../12-artifacts/03-evaluation.md) §7）。
+- 本机的求值与写入排同一条队；Artifact 页和服务器模式一样随数据刷新（[`02-sessions.md`](02-sessions.md) §3.1），除了每小时一次的检查（[`../12-artifacts/03-evaluation.md`](../12-artifacts/03-evaluation.md) §7），不按固定间隔检查。

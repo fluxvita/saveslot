@@ -41,4 +41,4 @@ Local mode **uses no cookie**: web pages on different ports of 127.0.0.1 are the
 - There is no `Saveslot-Call` response header (local mode does not carry it, [`../05-surfaces.md`](../05-surfaces.md) section 13).
 - There is no login page: the user session is already on this machine.
 - There is no public address: sharing an Artifact with other accounts and public links are not provided.
-- Local evaluations queue in the same line as writes, and an Artifact's default check interval is 5 minutes ([`../12-artifacts/03-evaluation.md`](../12-artifacts/03-evaluation.md) §7).
+- Local evaluations queue in the same line as writes; an Artifact page refreshes with the data as in server mode ([`02-sessions.md`](02-sessions.md) §3.1), and checks at no fixed interval but the hourly one ([`../12-artifacts/03-evaluation.md`](../12-artifacts/03-evaluation.md) §7).

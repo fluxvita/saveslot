@@ -152,7 +152,7 @@ describe("WebClient, server mode", () => {
     expect(sent).toBe(1);
   });
 
-  it("sends the session's CSRF token with every non-GET request and none with a GET", async () => {
+  it("sends the session's CSRF token with every request, but the reading of the session", async () => {
     const m = mockFetch(scenarioFrom("server"));
     const c = new WebClient({ fetch: m.fetch });
     await c.readSession();
@@ -160,7 +160,7 @@ describe("WebClient, server mode", () => {
     await c.evaluateArtifact(SPENDING);
     expect(m.seen.map((r) => [r.method, r.headers["x-csrf-token"]])).toEqual([
       ["GET", undefined],
-      ["GET", undefined],
+      ["GET", "mock-csrf-token"],
       ["POST", "mock-csrf-token"],
     ]);
   });
@@ -332,6 +332,13 @@ describe("the 0.6.0 browsing operations through the client and the mock", () => 
 
     const resolved = await c.resolveTableById(MOCK_LEDGER_SLOT_ID, MOCK_TABLE_EXPENSES_ID);
     expect(resolved?.table.table).toBe("expenses");
+
+    // By the IDs of an address: the client asks by names, a slot's ID there being unknown_table.
+    const opened = await c.getTableById(MOCK_LEDGER_SLOT_ID, MOCK_TABLE_EXPENSES_ID);
+    expect([opened?.slot.slot, opened?.table.table]).toEqual(["ledger", "expenses"]);
+    expect(await c.getTable(MOCK_LEDGER_SLOT_ID, "expenses").catch((e) => e.code)).toBe(
+      "unknown_table",
+    );
 
     const tableRes = await c.getTable("ledger", "expenses");
     expect(tableRes.tables[0]?.table_id).toBe(MOCK_TABLE_EXPENSES_ID);

@@ -253,10 +253,6 @@ export interface ViewerStrings extends UiStrings {
   slotShort: (index: number, tail: string) => string;
   lastChecked: (time: string) => string;
   refreshing: string;
-  autoRefreshLabel: string;
-  autoRefreshOff: string;
-  autoRefreshSeconds: (sec: number) => string;
-  autoRefreshMinutes: (min: number) => string;
   editLayout: string;
   revisions: string;
   healthCheck: string;
@@ -572,10 +568,6 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     slotShort: (index, tail) => `空间 ${index} (···${tail})`,
     lastChecked: (time) => `刚检查于 ${time}`,
     refreshing: "刷新中…",
-    autoRefreshLabel: "自动刷新",
-    autoRefreshOff: "关闭",
-    autoRefreshSeconds: (sec) => `每 ${sec} 秒`,
-    autoRefreshMinutes: (min) => `每 ${min} 分钟`,
     editLayout: "调整版式",
     revisions: "历史版本",
     healthCheck: "健康检查",
@@ -904,10 +896,6 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     slotShort: (index, tail) => `Slot ${index} (···${tail})`,
     lastChecked: (time) => `Checked ${time}`,
     refreshing: "Refreshing…",
-    autoRefreshLabel: "Auto-refresh",
-    autoRefreshOff: "Off",
-    autoRefreshSeconds: (sec) => `Every ${sec}s`,
-    autoRefreshMinutes: (min) => `Every ${min}m`,
     editLayout: "Edit layout",
     revisions: "Revisions",
     healthCheck: "Health",
