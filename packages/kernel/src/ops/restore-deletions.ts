@@ -58,6 +58,7 @@ import { appendTombstone, type ExecutionReason } from "./deletion-execute.ts";
 import { type DeletionPlan, planDeletionOf } from "./deletion-plan.ts";
 import { entryFromLog, loggedDeletions } from "./deletion-registry.ts";
 import { randomCrockford } from "./ids.ts";
+import { failMigrationsOf } from "./migration-build.ts";
 import type { LogDeletionState, RegistryState, SettledState } from "./reconcile-deletions.ts";
 import { appendRestoredSlotConfirmation, deletionsOf, SLOT_GRACE_MS } from "./slot-deletion.ts";
 import { appendRestoredSlotCancellation } from "./slot-deletion-cancel.ts";
@@ -369,7 +370,7 @@ export async function reapplySlotDeletion(
       const dueAt = dueAtOf(entry, step.origin, o.now, o.restoreCount, SLOT_GRACE_MS);
       const written = await o.store.write(async (tx) => {
         if ((await deletionRow(tx, id)) !== undefined) return undefined;
-        await notFrozenByAnother(tx, slotId, id);
+        await readyToFreeze(tx, slotId, id, o.now);
         // The register first, with the seq the event gets (under this lock, the tail's next).
         const next: DeletionEntry = {
           ...unmarked(await withListOfLog(tx, entry)),
@@ -402,7 +403,7 @@ export async function reapplySlotDeletion(
       const all = (await o.anchor.read(o.tenant)).deletions;
       const done = await o.store.write(async (tx) => {
         if ((await deletionRow(tx, id)) !== undefined) return undefined;
-        await notFrozenByAnother(tx, slotId, id);
+        await readyToFreeze(tx, slotId, id, o.now);
         // The entry keeps its state and due time; it records the confirmation made now (02 §8, as
         // a privacy deletion's erasure), written before the events commit.
         const whole = await withListOfLog(tx, entry);
@@ -484,6 +485,19 @@ async function notFrozenByAnother(tx: ReadTx, slot: string, id: string): Promise
   const by = r.rows[0]?.frozen_by;
   if (by !== undefined && by !== null && by !== id)
     throw new RestoreDeletionsError("registry_log_impossible", [id as DeletionId]);
+}
+
+/**
+ * What comes before a whole slot's confirmation made up in `tx`, with or without its tombstone: the
+ * slot is not frozen by another (`notFrozenByAnother`), and a migration of it the restored log has
+ * started ends as failed (`failMigrationsOf`; 03-deletion «An entry for a whole-slot deletion»). A
+ * live confirmation is refused while a migration is in progress; here there is no one to wait for,
+ * and left started it would be built at the next opening, in the frozen slot, its blocks past the
+ * confirmation's `upto`. Before the `seq` of the confirmation is worked out.
+ */
+async function readyToFreeze(tx: Tx, slot: string, id: string, now: Instant): Promise<void> {
+  await notFrozenByAnother(tx, slot, id);
+  await failMigrationsOf(tx, slot, now);
 }
 
 /**
@@ -1776,7 +1790,7 @@ class TrialRun {
     }
     if (step.kind !== "confirm" && step.kind !== "erase") return undefined;
     if ((await deletionRow(tx, row.deletion)) !== undefined) return undefined;
-    await notFrozenByAnother(tx, slot, row.deletion);
+    await readyToFreeze(tx, slot, row.deletion, this.now);
     const whole = await withListOfLog(tx, entry);
     if (step.kind === "confirm") {
       const dueAt = dueAtOf(entry, step.origin, this.now, undefined, SLOT_GRACE_MS);
