@@ -1,6 +1,6 @@
 // The measure of a schema document and when a draft is refused (04-contract `schema_draft`
-// «too_large», `schema_document`): the measure is the document's alone; a draft is refused only past
-// the budget and larger than now, so a slot already past it can be trimmed.
+// «too_large», `schema_document`): the measure is the document's alone; a draft is refused only
+// when it takes the document past the budget; a slot already past it is not held to it.
 
 import { describe, expect, it } from "vitest";
 import {
@@ -27,8 +27,12 @@ describe("when a draft is refused", () => {
   it("past it, for a new slot: always", () => {
     expect(documentTooLarge(over, undefined)).toBe(true);
   });
-  it("past it, for a slot already past it: only when it grows; trimmed or the same is taken", () => {
-    expect(documentTooLarge(over + 10, over)).toBe(true);
+  it("past it, for a slot now within it: always", () => {
+    expect(documentTooLarge(over, RESULT_BUDGET)).toBe(true);
+    expect(documentTooLarge(over, 1)).toBe(true);
+  });
+  it("past it, for a slot already past it: never, larger, the same or trimmed", () => {
+    expect(documentTooLarge(over + 10, over)).toBe(false);
     expect(documentTooLarge(over, over)).toBe(false);
     expect(documentTooLarge(over, over + 10)).toBe(false);
   });

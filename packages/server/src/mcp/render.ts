@@ -5215,7 +5215,7 @@ function ownNext(error: R): Part[] | undefined {
     return t`At most ${count(error["limit_bytes"])} bytes in ${what} (this has ${count(error["actual_bytes"])}): give a long text as a file_ref with the part that matters as its excerpt.`;
   }
   // 05 §7 too_large (schema_document): the document the draft would make would not fit slot_definition's
-  // result, and is larger than now: what it would measure, the most, and how to make it smaller.
+  // result, where the slot's now does: what it would measure, the most, and how to make it smaller.
   if (
     c === "too_large" &&
     reason === "schema_document" &&

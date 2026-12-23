@@ -1,8 +1,7 @@
 // A draft whose schema document would not fit slot_definition's result over MCP is refused
 // (04-contract `schema_draft` «too_large», `schema_document`), from the op every entry calls: a
-// new slot past it, a change that takes a slot past it; and a slot already past it (here by its
-// policy's setter's new, long name) can still be trimmed, while a draft that grows it is refused.
-// Nothing is logged by a refusal. Fictional names.
+// new slot past it, a change that takes a slot past it; and a slot already past it, as one made
+// before the rule, is not held to it. Nothing is logged by a refusal. Fictional names.
 
 import {
   catalog,
@@ -13,8 +12,22 @@ import {
   renameConnection,
   schemaDraft,
 } from "@fluxvita/saveslot-kernel";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+/** The rule off, to make a slot past the budget as a version without it did. */
+const rule = vi.hoisted(() => ({ off: false }));
+vi.mock("../../kernel/src/ops/schema-document-budget.ts", async (original) => {
+  const real = await original<typeof import("../../kernel/src/ops/schema-document-budget.ts")>();
+  return {
+    ...real,
+    refuseTooLargeDocument: async (
+      ...a: Parameters<typeof real.refuseTooLargeDocument>
+    ): Promise<void> => {
+      if (!rule.off) await real.refuseTooLargeDocument(...a);
+    },
+  };
+});
 
 const T = 120_000;
 const TENANT = `tn_${"8".repeat(26)}`;
@@ -142,4 +155,51 @@ describe("a schema document over slot_definition's result (too_large, schema_doc
     },
     T,
   );
+
+  describe("a slot already past it", () => {
+    const now = async () =>
+      ((await catalog(s.store, ctx(), { level: "schema", slot: "big" })) as Any).document;
+    const draft = async (document: Any) => (await schemaDraft(s.store, ctx(), { document })) as Any;
+    beforeEach(async () => {
+      rule.off = true;
+      try {
+        await draft(doc(40));
+      } finally {
+        rule.off = false;
+      }
+      expect(JSON.stringify(await now()).length).toBeGreaterThan(RESULT_BUDGET);
+    }, T);
+
+    it(
+      "takes a new table, and a trim that leaves it past the budget",
+      async () => {
+        const d = await now();
+        const grown = await draft({ ...d, tables: [...d.tables, table(99)] });
+        expect(grown.changes.map((x: Any) => x.change)).toEqual(["add_table"]);
+        const wide = await now();
+        expect(wide.tables).toHaveLength(41);
+        wide.tables[0].description = "table 0";
+        const trimmed = await draft(wide);
+        expect(trimmed.changes.map((x: Any) => x.change)).toEqual(["change_description"]);
+        const after = await now();
+        expect(after.tables[0].description).toBe("table 0");
+        expect(JSON.stringify(after).length).toBeGreaterThan(RESULT_BUDGET);
+      },
+      T,
+    );
+
+    it(
+      "takes a draft of the same size when its version gains a digit",
+      async () => {
+        for (let v = 1; v < 10; v++) {
+          const d = await now();
+          expect(d.base_version).toBe(v);
+          d.tables[0].description = `${d.tables[0].description.slice(0, -1)}${v}`;
+          await draft(d);
+        }
+        expect((await now()).base_version).toBe(10);
+      },
+      T,
+    );
+  });
 });
