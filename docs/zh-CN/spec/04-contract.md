@@ -469,6 +469,7 @@
   - 同一条规则也给 `lookup` 对词用，用的是同样留着的结果：它拿计入字段在同样这些行里的全部不同取值，不只这里显示的 8 个（`lookup` 一条）。
   - 不进 `instructions`，不进任何工具描述（surfaces 第 9 节「slot 清单」第 2 条）。
 - **`list` 档带概况**：给 `include_profiles: true` 时，`list` 档本页的每张表也带 `profile`，与 `table` 档同一口径、同一可见范围（行数、业务时间范围与规模提示；外部只读表与读时计算的派生表不带），一次调用取回各 slot 的表与行数，不必逐个 slot 再调 `table` 档；读取记录与不带时一样。不给时 `list` 档的答复不变。
+- **`list` 档带计数**：给 `counts: true` 时，每个 slot 带 `counts`，即它的行数与待处理的待确认项数（04-contract-types.md 4.2）。它们覆盖这个 slot 的全部可见表，不只是本页的表：一个 slot 的表分在几页时，每页带的计数相同。读取记录与不带时一样。不给时 `list` 档的答复不变。
 - **规模提示**：`table` 档的概况在行数过界时带 `scale`：超过舒适线（`comfortable_rows`）、不超过实测线（`tested_rows`）是 `large`，超过实测线是 `beyond_tested`；两条线的数值随内核版本发布（architecture「容量边界与实测数值」）。按这张表当前的 `profile.rows` 读时算出，不进事件，不是数据标记；不超过舒适线时不带。`list` 档只在 `include_profiles` 时带（见上一条）。
 
 ### `query`
