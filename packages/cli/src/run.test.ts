@@ -1100,6 +1100,21 @@ describe("pending, reads, verify", () => {
     expect(bad.out).toContain("problems found");
   });
 
+  it("verify after a restore: its gap listed with 0; with a break beside it, 9 and the gap listed still", async () => {
+    const gaps = [{ after: 1, before: 5, restore: 5 }];
+    const listed = "a gap a restore left: after #1, before #5 (restore #5)";
+    answering({ ...VERIFY, gaps });
+    const restored = await cli(["verify"], { env: {} });
+    expect(restored.code).toBe(0);
+    expect(restored.out).toContain(listed);
+    expect(restored.out).toContain("no problems found");
+    answering({ ...VERIFY, gaps, chain: { intact: false, broken_at: 7 } });
+    const broken = await cli(["verify"], { env: {} });
+    expect(broken.code).toBe(9);
+    expect(broken.out).toContain(listed);
+    expect(broken.out).not.toContain("no problems found");
+  });
+
   it.each([
     [["pending", "list", "extra"], TEXTS.pendingListArgs],
     [["pending", "--type", "nope"], TEXTS.pendingTypeBad],

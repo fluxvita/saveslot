@@ -74,14 +74,12 @@ export function readsList(r: ReadsListResult): Line[] {
   return out;
 }
 
-/** Whether `saveslot verify` found anything: exit 9 then (06 §6.2). */
+/**
+ * Whether `saveslot verify` found anything: exit 9 then (06 §6.2). The gaps are not counted: the
+ * restore event explains each one listed, and a gap none explains is a broken chain (06 §4.8).
+ */
 export function verifyFound(r: LogVerifyResult): boolean {
-  return (
-    !r.chain.intact ||
-    r.checksum_mismatch.length > 0 ||
-    r.index_mismatch.length > 0 ||
-    r.gaps.length > 0
-  );
+  return !r.chain.intact || r.checksum_mismatch.length > 0 || r.index_mismatch.length > 0;
 }
 
 /** `saveslot verify` (06 §4.8): events, the chain, each mismatch, removed content, gaps. */
