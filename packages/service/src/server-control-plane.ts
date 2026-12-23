@@ -506,13 +506,19 @@ export class ServerControlPlane implements ServerControl {
 
   /**
    * The tenants with a deletion due by `now` in their registry (02-architecture «Background tasks»: the
-   * server's scan opens them to carry it out), by the index of pending entries' due times.
+   * server's scan opens them to carry it out), by the index of pending entries' due times. One left
+   * `intent` counts too: the process that confirmed it can be gone since its commit, and the scan is
+   * what corrects the entry then (03-deletion "Before an expiry scan"). Those are few at any moment,
+   * and no index is kept for them.
    */
   async tenantsWithDueDeletions(now: string): Promise<TenantId[]> {
     const r = await this.#db.read((tx) =>
       tx.query<{ tenant: string }>(
         `SELECT DISTINCT tenant FROM anchor_deletions
          WHERE entry::jsonb ->> 'state' = 'pending' AND (entry::jsonb ->> 'dueAt') <= $1
+         UNION
+         SELECT tenant FROM anchor_deletions
+         WHERE entry::jsonb ->> 'state' = 'intent' AND (entry::jsonb ->> 'dueAt') <= $1
          ORDER BY tenant`,
         [now],
       ),

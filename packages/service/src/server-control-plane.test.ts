@@ -1022,6 +1022,16 @@ describe("tenantsWithDueDeletions", () => {
       expect(await cp.tenantsWithDueDeletions("2026-11-11T06:00:00.000Z")).toEqual(
         [TENANT, OTHER].sort(),
       );
+      // One left `intent`, its confirmation's process gone before the move to `pending`: the scan
+      // opens the tenant, and corrects the entry or removes it (03-deletion).
+      await cp.anchors.putDeletion(
+        LATER,
+        deletionEntry(6, { state: "intent", dueAt: "2026-11-11T04:30:00.000Z" }),
+      );
+      expect(await cp.tenantsWithDueDeletions("2026-11-11T04:29:59.999Z")).toEqual([TENANT]);
+      expect(await cp.tenantsWithDueDeletions("2026-11-11T04:30:00.000Z")).toEqual(
+        [TENANT, LATER].sort(),
+      );
       // The index is there, on the pending entries' due time.
       const ix = await db.read((tx) =>
         tx.query<{ indexdef: string }>(
