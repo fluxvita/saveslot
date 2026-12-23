@@ -132,7 +132,8 @@ const invalid = (param: string, reason: ErrorReason<"invalid_argument"> = "malfo
  * `delete`); management and what needs re-verification join in a later release. Checked before the
  * idempotency record is looked up (13-web-viewer/02-sessions §3); one outside it is
  * `outsideWebSet()`. Of those in it, two calls are refused as one outside it, by what they carry:
- * a decision in the item's `user_session_only`, and a whole slot's deletion (operations.ts).
+ * a decision in the item's `user_session_only`, and a whole slot's deletion: its preview, its
+ * confirmation, and its status by its ID (operations.ts).
  */
 export const WEB_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>([
   "activity",

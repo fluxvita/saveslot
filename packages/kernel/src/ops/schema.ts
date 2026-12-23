@@ -17,7 +17,7 @@ import {
   restoresAt,
   restoresOf,
 } from "../log/index.ts";
-import { visibleSlots } from "../read/index.ts";
+import { visibleSlots, wholeSlot } from "../read/index.ts";
 import { evaluationRefusal, loadRsql, RULESET_VERSION } from "../rules/index.ts";
 import {
   changesByName,
@@ -147,6 +147,19 @@ async function opSlotFrozen(
   return r.rows[0];
 }
 
+/**
+ * Whether the caller sees, whole, the slot of a draft's operation (its events' `slot`): not one out
+ * of its range, removed, or frozen by a whole-slot deletion.
+ */
+async function opSlotSeen(tx: ReadTx, op: number, visibility: Visibility): Promise<boolean> {
+  const r = await tx.query<{ slot: string }>(
+    "SELECT slot FROM log_events WHERE op = $1 AND type = 'schema.draft_submitted'",
+    [op],
+  );
+  const slot = (await visibleSlots(tx, visibility)).find((s) => s.slot === r.rows[0]?.slot);
+  return slot !== undefined && wholeSlot(slot);
+}
+
 /** A draft's write transaction asking to be run again with its linked tables resolved. */
 const AGAIN: unique symbol = Symbol("again");
 
@@ -249,6 +262,17 @@ export async function schemaDraft(
       // Sent again: the first submission's result, a replay of its operation; unless a whole-slot
       // deletion has frozen its slot since, whose receipt would hand over the frozen slot's
       // document (04-contract §14). A cancelled deletion unfreezes it: replayed again.
+      // One that changed the slot: only while the caller sees the slot (04-contract §12), as its
+      // receipt holds the slot's document; out of range since, removed or frozen: as any slot
+      // outside the range. One that created it is sent by a caller whose range is every slot, and
+      // is replayed also once the slot is removed (09 §5.4 `slot.removed`): a late resend does not
+      // make it again.
+      if (created === false && !(await opSlotSeen(tx, Number(hit.op), ctx.visibility)))
+        throw new SchemaDraftError(
+          "not_found",
+          `no slot ${isObject(document) ? String(document["slot"]) : ""}`,
+          { reason: "slot", param: "slot" },
+        );
       const frozen = await opSlotFrozen(tx, Number(hit.op));
       if (frozen === undefined)
         return noteEffect(
@@ -260,13 +284,6 @@ export async function schemaDraft(
             seq: Number(hit.op),
             restores: await restoresAt(tx, Number(hit.op)),
           },
-        );
-      // One that changed the slot: as for a slot outside the range.
-      if (created === false)
-        throw new SchemaDraftError(
-          "not_found",
-          `no slot ${isObject(document) ? String(document["slot"]) : ""}`,
-          { reason: "slot", param: "slot" },
         );
       // One that created it, the slot renamed since: the name it asks for is no longer the frozen
       // slot's, and judged as new it would create another slot under the same request key. As for
