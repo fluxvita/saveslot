@@ -14,8 +14,10 @@
 // - An `executed` entry the restored log has confirmed and not executed: its tombstone is appended as
 //   `system` (`restore_backfill`), without working the confirmation out again.
 // - An `executed` entry the restored log has not even confirmed, some of its sources in it: the
-//   confirmation is worked out again on the log (`restored_executed`, due at the event's time), and
-//   its tombstone follows in the same transaction; the entry is written first (02 §8).
+//   confirmation is worked out again on the log (`restored_executed`, due at the event's time), the
+//   entry written first (02 §8), and its tombstone appended as a step of its own (`stepsOf`): right
+//   after it, or after confirmations and withdrawals of its group that cannot come later
+//   (`groupOrder`).
 // - None of the deleted source data in the restored log: nothing to delete, no event; the entry is
 //   left `executed` (or stays `cancelled`) with the "absent at restore" mark of this restore.
 // - Where the registry is one step behind, the log is the truth, as when a tenant opens.
@@ -34,8 +36,12 @@
 // (the log has the confirmation or withdrawal now; the entry has the state and mark) or done again
 // with the same result: the confirmation worked out again is a function of the log and the
 // deleted sources (03-deletion «An event regenerated on re-entry is the same as the first time»). An erasure's confirmation and
-// tombstone commit together: a re-entry finds the deletion executed in the log, or not at all; so do
-// a whole slot's.
+// tombstone are two steps: stopped between them, a re-entry finds the entry `executed` and the
+// deletion pending in the log, a row the table answers with the tombstone (`stepsOf`); the
+// "restore in progress" marker keeps the tenant from serving, and from its run of due deletions,
+// meanwhile.
+// A whole slot's confirmation and tombstone commit together: a re-entry finds it executed, or not at
+// all.
 
 import type { Instant, Seq } from "@fluxvita/saveslot-contract-core";
 import { readMetaBlocks, readTail } from "../log/log.ts";
@@ -86,8 +92,9 @@ export type RestoreStep =
   /** The tombstone is appended (`restore_backfill`), the confirmation as the log has it. */
   | { readonly kind: "tombstone" }
   /**
-   * The confirmation is worked out again (`restored_executed`) and its tombstone appended. A whole
-   * slot's (`SlotRestoreStep`) says whether the restored log has the slot at all.
+   * The confirmation is worked out again (`restored_executed`) and its tombstone appended: two
+   * steps, made apart (`stepsOf`). A whole slot's (`SlotRestoreStep`), which commit together, says
+   * whether the restored log has the slot at all.
    */
   | { readonly kind: "erase"; readonly slotInLog?: boolean }
   /**
@@ -623,9 +630,52 @@ export interface RestoreRow {
    * A privacy deletion's confirmation, erasure or withdrawal, where the registry or the log has a
    * whole slot's deletion: the slot its step writes in (its sources' in the restored log, or its
    * confirmation's). Its step comes after the withdrawal of a whole-slot deletion that freezes that
-   * slot (`restoreRowsOf`, `groupOrder`).
+   * slot (`restoreRowsOf`, `groupOrder`). Also an erasure's tombstone left by a restore stopped
+   * between its two steps (`part`), as its first run had it.
    */
   readonly inSlot?: string;
+  /**
+   * Of an `erase` row's two steps (`stepsOf`), which this is: the confirmation worked out again, or
+   * its tombstone. On a `tombstone` row, `tombstone` when the log's confirmation is one an erasure
+   * made (`restored_executed`), its tombstone not yet appended: a restore stopped between the two
+   * (`restoreRowsOf`). Absent otherwise.
+   */
+  readonly part?: "confirmation" | "tombstone";
+}
+
+/**
+ * The steps of `rows`, in their order: each row one step, but a privacy deletion's `erase` row two,
+ * its confirmation worked out again, then its tombstone. Live never confirms or withdraws a deletion
+ * on a row once a deletion of it was carried out, so every confirmation and withdrawal of a row comes
+ * before its tombstones; made in one step, the confirmation of a second deletion carried out on the
+ * same row would always come after the first one's tombstone, and be refused. As two steps the
+ * search may put the tombstone after the group's other confirmations and withdrawals, as it does a
+ * tombstone the restored log lacks alone (`groupOrder`), once the orders that keep the two together
+ * are refused. A whole slot's erasure stays one step: its two events commit together
+ * (`reapplySlotDeletion`).
+ *
+ * Stopped between the two, a re-entry finds the entry `executed` and the deletion pending in the
+ * log, its confirmation `restored_executed`: its row is then a `tombstone` marked as an erasure's
+ * second step (`restoreRowsOf`), in the same place among the steps, with its confirmation made, as
+ * in the try the first run made at that point.
+ *
+ * Not covered: the confirmations, worked out again or not, keep the registry's order among
+ * themselves. Where the registry lists a deletion before one of the same row live confirmed before
+ * it (as an entry the opening of a tenant added back), the later one's confirmation is worked out
+ * with the other pending, which live never did, whether or not the two were carried out: the items
+ * it opens and closes may differ from live's; where it falls in a shape this version refuses, the
+ * restore is refused as a whole, changing nothing. The search does not put confirmations in
+ * another order.
+ */
+export function stepsOf(rows: readonly RestoreRow[]): RestoreRow[] {
+  return rows.flatMap((r) =>
+    r.step.kind === "erase" && r.slotId === undefined
+      ? [
+          { ...r, part: "confirmation" as const },
+          { ...r, part: "tombstone" as const },
+        ]
+      : [r],
+  );
 }
 
 /** The entry's deleted sources the log has (`sources` keeps them by their `source.recorded` seq). */
@@ -643,6 +693,18 @@ async function sourcesInLog(
     slot: x.slot_id,
     state: x.deletion_state,
   }));
+}
+
+/** Why the confirmation at `seq` was appended (09 §5.9 `target.origin`). */
+async function originOf(tx: ReadTx, seq: Seq): Promise<unknown> {
+  const r = await tx.query<{ body: string | null }>(
+    "SELECT body FROM log_content WHERE seq = $1 AND path = 'target'",
+    [seq],
+  );
+  const body = r.rows[0]?.body;
+  return body === null || body === undefined
+    ? undefined
+    : (JSON.parse(body) as { origin?: unknown }).origin;
 }
 
 /**
@@ -676,6 +738,7 @@ export async function restoreRowsOf(
     const logged = new Map(all.map((d) => [d.id, d.state]));
     const slotWide = new Set(all.filter((d) => d.kind === "slot").map((d) => d.id));
     const slotOfLog = await wholeSlotsOf(tx);
+    const confirmedAt = new Map(all.map((d) => [d.id, d.confirmedSeq]));
     let rows: RestoreRow[] = [];
     for (const e of entries) {
       const log = logged.get(e.deletion) ?? "none";
@@ -695,11 +758,17 @@ export async function restoreRowsOf(
         continue;
       }
       const sources = (await sourcesInLog(tx, e.sources)).length > 0 ? "some" : "none";
+      const step = restoreStep(e.state, log, sources, wholeSlot);
+      // An erasure stopped between its two steps (`stepsOf`): the tombstone left is its second.
+      const second =
+        step.kind === "tombstone" &&
+        (await originOf(tx, confirmedAt.get(e.deletion) as Seq)) === "restored_executed";
       rows.push({
         deletion: e.deletion,
         registry: e.state,
         log,
-        step: restoreStep(e.state, log, sources, wholeSlot),
+        step,
+        ...(second ? { part: "tombstone" as const } : {}),
       });
     }
     const listed = new Set<string>(entries.map((e) => e.deletion));
@@ -751,15 +820,19 @@ export async function restoreRowsOf(
       const next: RestoreRow[] = [];
       for (const r of rows) {
         const k = r.step.kind;
-        if (r.slotId !== undefined || (k !== "confirm" && k !== "erase" && k !== "cancel")) {
+        const second = r.part === "tombstone";
+        if (
+          r.slotId !== undefined ||
+          (k !== "confirm" && k !== "erase" && k !== "cancel" && !second)
+        ) {
           next.push(r);
           continue;
         }
         const slot =
-          k === "cancel"
+          k === "cancel" || second
             ? (await deletionRow(tx, r.deletion))?.slot
             : (await sourcesInLog(tx, byId.get(r.deletion)?.sources ?? []))[0]?.slot;
-        if (slot !== undefined && frozen.has(slot)) {
+        if (slot !== undefined && frozen.has(slot) && !second) {
           next.push({ ...r, step: { kind: "impossible", why: "block_past_upto" } });
         } else next.push(slot === undefined ? r : { ...r, inSlot: slot });
       }
@@ -893,7 +966,7 @@ export async function reapplyDeletions(o: {
   // Carrying out a deletion again, or replaying, refreshes derived tables: their rules are
   // evaluated, and a host calls this without having opened the tenant to serve.
   await loadRsql();
-  const rows = inOrder(await restoreRowsOf(o.store, o.anchor, o.tenant), o.order);
+  const rows = inOrder(stepsOf(await restoreRowsOf(o.store, o.anchor, o.tenant)), o.order);
   const refused = refusedRows(rows);
   if (refused !== undefined) throw refused;
   const out = {
@@ -972,7 +1045,16 @@ export async function reapplyDeletions(o: {
         out.executed.push(row.deletion);
         break;
       case "erase":
-        await eraseAgain(o, entry as DeletionEntry);
+        if (row.part === "confirmation") {
+          await confirmExecutedAgain(o, entry as DeletionEntry);
+          break;
+        }
+        // Its tombstone, a step of its own (`stepsOf`): as for a tombstone the restored log lacks.
+        await o.store.write(async (tx) => {
+          const d = await deletionRow(tx, row.deletion);
+          if (d === undefined || d.state !== "pending") return;
+          await appendTombstone(tx, { id: row.deletion, now: o.now, why: RESTORE_BACKFILL });
+        });
         out.executed.push(row.deletion);
         break;
       case "impossible":
@@ -1105,15 +1187,16 @@ async function confirmAgain(
 }
 
 /**
- * An `executed` entry the restored log has not confirmed, carried out again (03-deletion «恢复流程里以登记
- * 为准，补日志»: worked out by the definition and erased at once, with no grace period): the
+ * An `executed` entry the restored log has not confirmed, carried out again (03-deletion «In the
+ * restore procedure the register is authoritative and fills in the log»: worked out by the
+ * definition and erased at once, with no grace period), its first step (`stepsOf`): the
  * confirmation worked out again (`planAgain`) and appended as `system` (`restored_executed`, due at
- * its own time), then its tombstone (`restore_backfill`), in one transaction under the tenant's
- * write lock; the entry, still `executed` and keeping its due time (when it was carried out), written
- * first with the confirmation's seq and positions (02 §8). A re-entry finds the deletion executed
- * in the log, or not there at all and does the same.
+ * its own time), under the tenant's write lock; the entry, still `executed` and keeping its due time
+ * (when it was carried out), written first with the confirmation's seq and positions (02 §8). Its
+ * tombstone is the next step. A re-entry finds the deletion confirmed in the log, the row then a
+ * `tombstone`, or not there at all and does the same.
  */
-async function eraseAgain(
+async function confirmExecutedAgain(
   o: {
     readonly store: TenantStore;
     readonly anchor: AnchorStore;
@@ -1130,12 +1213,12 @@ async function eraseAgain(
       confirmedSeq: plan.self,
       positions: plan.positions.map((p) => ({ seq: p.seq, path: p.path })) as never,
     });
-    await appendErasure(tx, entry.deletion, plan, o.now);
+    await appendExecutedAgain(tx, entry.deletion, plan, o.now);
   });
 }
 
-/** The confirmation of `plan` (`restored_executed`, due at once) and its tombstone, in `tx`. */
-async function appendErasure(
+/** The confirmation of `plan` an `executed` entry gets again (`restored_executed`, due at once), in `tx`. */
+async function appendExecutedAgain(
   tx: Tx,
   id: DeletionId,
   plan: DeletionPlan,
@@ -1148,11 +1231,6 @@ async function appendErasure(
     now,
     origin: "restored_executed",
     newId: () => `pi_${randomCrockford(16)}`,
-  });
-  await appendTombstone(tx, {
-    id,
-    now,
-    why: RESTORE_BACKFILL,
   });
 }
 
@@ -1179,6 +1257,8 @@ export type TrialOfDeletions =
       readonly refused: RefusedAgain;
       readonly tried: number;
       readonly bound: boolean;
+      /** The most orders it tries for the group named (`ORDERS_TRIED`; more, `groupOrder`). */
+      readonly limit: number;
     };
 
 /** The steps of step 4 that append: tried by the trial run, made in the order it found. */
@@ -1191,7 +1271,8 @@ const APPENDS: ReadonlySet<RestoreStep["kind"]> = new Set([
 
 /**
  * The most orders, past the registry's, the trial run tries for one group of steps
- * (`searchOrder`) before the restore is refused. Each try is step 4 worked out again, rolled back,
+ * (`searchOrder`) before the restore is refused; for a group with a deletion to carry out again,
+ * its confirmation and tombstone kept together, and as many more with them apart (`groupOrder`). Each try is step 4 worked out again, rolled back,
  * from the longest beginning it shares with the try before it.
  */
 export const ORDERS_TRIED = 8;
@@ -1205,16 +1286,18 @@ export function restoreOrderSearchForTests(on: boolean): void {
   searchOrders = on;
 }
 
-/** `rows` with their steps that append in `order` (the deletions'), the others where they are. */
+/**
+ * `rows` with their steps that append in `order` (the deletions'), the others where they are. An
+ * erasure's two steps (`stepsOf`) are its deletion's first and second places in `order`: the search
+ * never puts its tombstone first (`groupOrder`).
+ */
 function inOrder(rows: readonly RestoreRow[], order?: readonly DeletionId[]): RestoreRow[] {
   if (order === undefined) return [...rows];
   const appends = rows.filter((r) => APPENDS.has(r.step.kind));
-  const by = new Map(appends.map((r) => [r.deletion as string, r]));
-  const listed = new Set<string>(order);
-  const next = [
-    ...order.flatMap((id) => by.get(id) ?? []),
-    ...appends.filter((r) => !listed.has(r.deletion)),
-  ];
+  const by = new Map<string, RestoreRow[]>();
+  for (const r of appends) by.set(r.deletion, [...(by.get(r.deletion) ?? []), r]);
+  const next = order.flatMap((id) => by.get(id)?.shift() ?? []);
+  next.push(...appends.filter((r) => by.get(r.deletion)?.includes(r)));
   let i = 0;
   return rows.map((r) => (APPENDS.has(r.step.kind) ? (next[i++] as RestoreRow) : r));
 }
@@ -1252,7 +1335,7 @@ export async function trialDeletions(o: {
   // Carrying out a deletion again, or replaying, refreshes derived tables: their rules are
   // evaluated, and a host calls this without having opened the tenant to serve.
   await loadRsql();
-  const steps = (await restoreRowsOf(o.store, o.anchor, o.tenant)).filter((r) =>
+  const steps = stepsOf(await restoreRowsOf(o.store, o.anchor, o.tenant)).filter((r) =>
     APPENDS.has(r.step.kind),
   );
   if (steps.length === 0) return { accepted: true, order: [] };
@@ -1275,14 +1358,17 @@ export async function trialDeletions(o: {
       await tx.query("RELEASE SAVEPOINT restore_deletions_trial");
     }
   });
-  // Tests only: as before the search, the real run then takes the registry's order on its own.
-  if (!searchOrders && found.order !== undefined) return { accepted: true, order: undefined };
+  // Tests only: as before the search, the real run then takes the registry's order on its own
+  // (but on a re-entry stopped between an erasure's two steps, `restOf`).
+  if (!searchOrders && found.order?.every((x, i) => x === i))
+    return { accepted: true, order: undefined };
   if (found.order !== undefined) return { accepted: true, order: orderOf(found.order) };
   return {
     accepted: false,
     refused: (found.refused as { readonly refused: RefusedAgain }).refused,
     tried: found.tried,
     bound: found.bound,
+    limit: found.limit ?? ORDERS_TRIED,
   };
 }
 
@@ -1469,12 +1555,28 @@ export async function searchOrder<R extends { readonly at: number }>(
   /** The orders the group named tried past its own registry's order; with an order, all groups'. */
   readonly tried: number;
   readonly bound: boolean;
+  /** The bound of the group named, where it is not `ORDERS_TRIED` (`groupOrder`). */
+  readonly limit?: number;
 }> {
   const all = steps.map((_, i) => i);
-  const root = await trial(all);
-  if (root === undefined) return { order: all, tried: 0, bound: false };
-  if (!search) return { refused: root, tried: 0, bound: false };
   const ids = [...new Set(all.map((i) => groups[i] as number))];
+  // The registry's order, but an erasure's tombstone whose confirmation is made already first in
+  // its group (`restOf`): only on a re-entry stopped between the two.
+  const first = mergeOf(
+    ids,
+    new Map(
+      ids.map((g) => [
+        g,
+        restOf(
+          steps,
+          all.filter((i) => groups[i] === g),
+        ),
+      ]),
+    ),
+  );
+  const root = await trial(first);
+  if (root === undefined) return { order: first, tried: 0, bound: false };
+  if (!search) return { refused: root, tried: 0, bound: false };
   const found = new Map<number, readonly number[]>();
   let total = 0;
   for (const g of ids) {
@@ -1493,6 +1595,7 @@ export async function searchOrder<R extends { readonly at: number }>(
         ...(r.refused !== undefined ? { refused: r.refused } : {}),
         tried: r.tried,
         bound: r.bound,
+        ...(r.limit !== undefined ? { limit: r.limit } : {}),
       };
     }
     found.set(g, r.order);
@@ -1500,53 +1603,106 @@ export async function searchOrder<R extends { readonly at: number }>(
   // One group: its order was tried with every step.
   if (ids.length === 1)
     return { order: found.get(ids[0] as number) as number[], tried: total, bound: false };
-  const next = new Map(ids.map((g) => [g, 0]));
-  const merged: number[] = [];
-  while (merged.length < all.length) {
-    let pick: number | undefined;
-    for (const g of ids) {
-      const o = found.get(g) as readonly number[];
-      const k = next.get(g) as number;
-      if (k < o.length && (pick === undefined || (o[k] as number) < (pick as number))) pick = o[k];
-    }
-    const g = groups[pick as number] as number;
-    next.set(g, (next.get(g) as number) + 1);
-    merged.push(pick as number);
-  }
+  const merged = mergeOf(ids, found);
   const whole = await trial(merged);
   if (whole === undefined) return { order: merged, tried: total, bound: false };
   return { refused: whole, tried: total, bound: false };
 }
 
 /**
+ * The groups' orders (`found`, by group, `ids` in the order of their first steps) merged: each next
+ * step the one, among the groups' next steps, that comes first in the registry (the least index).
+ */
+function mergeOf(ids: readonly number[], found: ReadonlyMap<number, readonly number[]>): number[] {
+  const next = new Map(ids.map((g) => [g, 0]));
+  const merged: number[] = [];
+  for (;;) {
+    let pick: number | undefined;
+    let from: number | undefined;
+    for (const g of ids) {
+      const o = found.get(g) as readonly number[];
+      const k = next.get(g) as number;
+      if (k < o.length && (pick === undefined || (o[k] as number) < pick)) {
+        pick = o[k];
+        from = g;
+      }
+    }
+    if (pick === undefined) return merged;
+    next.set(from as number, (next.get(from as number) as number) + 1);
+    merged.push(pick);
+  }
+}
+
+/**
+ * Of `left` (steps by index, in the registry's order), the erasures' tombstones whose confirmation
+ * is not among them (`stepsOf`): made already, in this try or, on a re-entry, in the log.
+ */
+function dangling(steps: readonly RestoreRow[], left: readonly number[]): number[] {
+  const confirming = new Set(
+    left.flatMap((i) => {
+      const r = steps[i] as RestoreRow;
+      return r.part === "confirmation" ? [r.deletion as string] : [];
+    }),
+  );
+  return left.filter((i) => {
+    const r = steps[i] as RestoreRow;
+    return r.part === "tombstone" && !confirming.has(r.deletion);
+  });
+}
+
+/**
+ * The order in which `left` is tried after a beginning: the registry's, but the erasures' tombstones
+ * whose confirmation is made first (`dangling`), so that each comes right after its confirmation, as
+ * when the two were one step.
+ */
+function restOf(steps: readonly RestoreRow[], left: readonly number[]): number[] {
+  const first = dangling(steps, left);
+  return [...first, ...left.filter((i) => !first.includes(i))];
+}
+
+/**
  * One group's order (`own`: its steps by index, in the registry's order), its steps alone, depth
  * first over the orders' beginnings. At each beginning (none at first), the registry's order of
- * the group's steps left after it is tried first. Where that is refused at a step past the
+ * the group's steps left after it (`restOf`) is tried first. Where that is refused at a step past the
  * beginning, the steps that may come next are tried after it in turn, in the registry's order, and
  * so on: those live could have had there,
  *
- * - the confirmations (an erasure's included) keep the registry's order among themselves;
+ * - the confirmations (an erasure's included, its first step, `stepsOf`) keep the registry's order
+ *   among themselves;
  * - a withdrawal of a deletion comes before the confirmation of a later one (in the registry) of
  *   any of the same source data: one pending deletion holds a source at a time; and before a whole
  *   slot's confirmation (its erasure's too) when it is another whole-slot deletion of that slot, or
  *   one it lists (03-deletion "Within a slot"); the privacy deletions it lists come before it in
  *   the registry's order (`restoreRowsOf`), which the confirmations keep;
  * - tombstones come after every confirmation and withdrawal: live refuses a confirmation or a
- *   withdrawal on a row once a deletion of it was carried out.
+ *   withdrawal on a row once a deletion of it was carried out;
+ * - an erasure's tombstone comes right after its confirmation, the two placed as one step, or,
+ *   where those orders are refused, with other steps between them (below), but never with its
+ *   slot's whole-slot confirmation between them.
+ *
+ * Two rounds. `together(p)` goes through the orders that begin with `p` and keep each erasure's two
+ * steps together, and tries at most `ORDERS_TRIED` past its first: a function of `p` and the
+ * answers alone, since it counts its own orders, those answered before included. `find(p)` is
+ * `together(p)`, and where that finds none, `find` of `p` and each step that may come next, the two
+ * steps of an erasure apart, its tombstone after the others. `find` of the empty beginning is the search; past its first
+ * `together` it makes at most `ORDERS_TRIED` tries more, then refuses. So every order found with an
+ * erasure as one step is found, the same one, whatever the orders that take it apart cost.
  *
  * A refused step (`at`) rules out every order with the same steps up to it. Each order tried past
- * the group's registry's order counts, an order tried once only once; at most `ORDERS_TRIED`.
+ * the group's registry's order counts, an order made in the log only once.
  *
- * Re-entry. Stopped after the group's first j steps of the order found, the restore runs this on
- * the group's steps left. Its first try, the registry's order of those, is the one this made at
- * the beginning of those j steps, on the same log as far as the group is concerned (a trial
+ * Re-entry. Stopped after the group's first j steps `p` of the order found, the restore runs
+ * `find(p)` on the group's steps left, on the same log as far as the group is concerned (a trial
  * appends what step 4 appends, step 4's own events are not read, and other groups' steps do not
- * change its answers); or, past the last beginning this went through, the rest of the order found,
- * which is in the registry's order and was accepted. From there it goes through the same tries in
- * the same order, each giving the same answer: the steps that may come next depend only on the
- * steps left and the answer at that beginning. Every beginning tried before the found order's
- * first j+1 steps was refused, so the re-entry finds the rest of the same order, within its bound,
- * its count starting anew.
+ * change its answers). The order found is `together(q)`'s for one beginning `q` of it.
+ *
+ * - `p` before `q`: the first run went through `find(p)`, and found the order there.
+ * - `p` past `q`: `together(q)` went through `p`, or accepted, before it came to `p`, the order that
+ *   is the registry's after it; `together(p)` goes through the same tries from there, and finds the
+ *   rest of the same order. Between an erasure's two steps, its tombstone, whose confirmation is made
+ *   (`dangling`, `restoreRowsOf`), comes first, which is where `together(q)` had it.
+ *
+ * Its counts start anew and stay within what the first run counted.
  */
 async function groupOrder<R extends { readonly at: number }>(
   steps: readonly RestoreRow[],
@@ -1560,10 +1716,17 @@ async function groupOrder<R extends { readonly at: number }>(
   readonly refused?: R;
   readonly tried: number;
   readonly bound: boolean;
+  /** The most orders it could try, where it tried any that takes an erasure's steps apart. */
+  readonly limit?: number;
 }> {
   const kind = (i: number) => {
-    const k = (steps[i] as RestoreRow).step.kind;
-    return k === "cancel" ? "cancel" : k === "tombstone" ? "tombstone" : "confirm";
+    const row = steps[i] as RestoreRow;
+    const k = row.step.kind;
+    return k === "cancel"
+      ? "cancel"
+      : k === "tombstone" || row.part === "tombstone"
+        ? "tombstone"
+        : "confirm";
   };
   const sources = (i: number) =>
     new Set<number>(entries.get((steps[i] as RestoreRow).deletion)?.sources ?? []);
@@ -1602,32 +1765,75 @@ async function groupOrder<R extends { readonly at: number }>(
           ),
     ]),
   );
+  // The tombstone of each erasure whose two steps are the group's, by its confirmation.
+  const tombstoneOf = new Map<number, number>();
+  for (const i of own) {
+    const r = steps[i] as RestoreRow;
+    if (r.part !== "confirmation") continue;
+    const t = own.find((j) => {
+      const x = steps[j] as RestoreRow;
+      return x.part === "tombstone" && x.deletion === r.deletion;
+    });
+    if (t !== undefined) tombstoneOf.set(i, t);
+  }
+  /** The steps that may come next after `placed`, but the tombstones whose confirmation is made. */
   const next = (placed: ReadonlySet<number>): number[] => {
     const left = own.filter((i) => !placed.has(i));
+    const tails = dangling(steps, left);
     const confirm = left.find((i) => kind(i) === "confirm");
     const out = left.filter(
       (i) => kind(i) === "cancel" && (after.get(i) as number[]).every((x) => placed.has(x)),
     );
-    if (confirm !== undefined && (after.get(confirm) as number[]).every((i) => placed.has(i)))
+    if (
+      confirm !== undefined &&
+      (after.get(confirm) as number[]).every((i) => placed.has(i)) &&
+      // No block of a slot's privacy deletion goes past its whole-slot confirmation.
+      !tails.some((t) => slotOf(confirm) !== undefined && inSlotOf(t) === slotOf(confirm))
+    )
       out.push(confirm);
-    if (out.length === 0) {
+    if (out.length === 0 && tails.length === 0) {
       const tombstone = left.find((i) => kind(i) === "tombstone");
       if (tombstone !== undefined) out.push(tombstone);
     }
     return out.sort((a, b) => a - b);
   };
+  const orderAfter = (prefix: readonly number[]): number[] => {
+    const placed = new Set(prefix);
+    return [
+      ...prefix,
+      ...restOf(
+        steps,
+        own.filter((i) => !placed.has(i)),
+      ),
+    ];
+  };
   const answers = new Map<string, R | undefined>(
-    known === undefined ? [] : [[own.join(","), known]],
+    known === undefined ? [] : [[orderAfter([]).join(","), known]],
   );
   let tried = 0;
+  /** The most `tried` may reach: raised once, when the erasures' steps are taken apart. */
+  let most = Number.POSITIVE_INFINITY;
+  let apart = false;
   let bound = false;
+  /** The second round's tries are used up: the search is over. */
+  let over = false;
   let first: R | undefined = known;
   /** `order` tried, or its answer when tried already; "bound" past the bound. */
-  const attempt = async (order: readonly number[]): Promise<R | undefined | "bound"> => {
+  const attempt = async (
+    order: readonly number[],
+    seen: Set<string>,
+  ): Promise<R | undefined | "bound"> => {
     const key = order.join(",");
+    if (!seen.has(key)) {
+      if (seen.size > ORDERS_TRIED) return "bound";
+      seen.add(key);
+    }
     if (answers.has(key)) return answers.get(key);
     if (answers.size > 0) {
-      if (tried >= ORDERS_TRIED) return "bound";
+      if (tried >= most) {
+        over = true;
+        return "bound";
+      }
       tried++;
     }
     const r = await trial(order);
@@ -1635,28 +1841,79 @@ async function groupOrder<R extends { readonly at: number }>(
     if (r !== undefined && first === undefined) first = r;
     return r;
   };
-  // An order accepted; or the last index of the steps every order beginning with which is
-  // refused (-1: none is accepted, or the bound is reached).
-  const visit = async (prefix: readonly number[]): Promise<readonly number[] | number> => {
+  // An order accepted that begins with `from`; or the index, in `from`, of the step refused; or
+  // `from.length`: none found, all refused past `from` or the bound reached.
+  const together = async (from: readonly number[]): Promise<readonly number[] | number> => {
+    const seen = new Set<string>();
+    let stopped = false;
+    let inFrom: number | undefined;
+    // An order accepted; or the last index of the steps every order beginning with which is
+    // refused (-1: past the bound).
+    const visit = async (prefix: readonly number[]): Promise<readonly number[] | number> => {
+      const order = orderAfter(prefix);
+      const r = await attempt(order, seen);
+      if (r === "bound") {
+        bound = true;
+        stopped = true;
+        return -1;
+      }
+      if (r === undefined) return order;
+      if (r.at < from.length) inFrom = r.at;
+      if (r.at < prefix.length) return r.at;
+      for (const i of next(new Set(prefix))) {
+        const tombstone = tombstoneOf.get(i);
+        const x = await visit([...prefix, i, ...(tombstone === undefined ? [] : [tombstone])]);
+        if (typeof x !== "number") return x;
+        if (stopped) return -1;
+        if (x < prefix.length) return x;
+      }
+      return prefix.length - 1;
+    };
+    const placed = new Set(from);
+    const x = await visit([
+      ...from,
+      ...dangling(
+        steps,
+        own.filter((i) => !placed.has(i)),
+      ),
+    ]);
+    return typeof x === "number" ? (inFrom ?? from.length) : x;
+  };
+  // As `together`, the erasures' two steps apart where it finds none; the last index of the steps
+  // every order beginning with which is refused (-1: the search is over).
+  const find = async (prefix: readonly number[]): Promise<readonly number[] | number> => {
+    const r = await together(prefix);
+    if (typeof r !== "number") return r;
+    if (over) return -1;
+    if (r < prefix.length) return r;
     const placed = new Set(prefix);
-    const order = [...prefix, ...own.filter((i) => !placed.has(i))];
-    const r = await attempt(order);
-    if (r === "bound") {
-      bound = true;
-      return -1;
+    const left = own.filter((i) => !placed.has(i));
+    const tails = dangling(steps, left);
+    // No erasure left to take apart: `together` went through every order after `prefix`.
+    if (tails.length === 0 && !left.some((i) => tombstoneOf.has(i))) return prefix.length - 1;
+    if (!apart) {
+      apart = true;
+      most = tried + ORDERS_TRIED;
     }
-    if (r === undefined) return order;
-    if (r.at < prefix.length) return r.at;
-    for (const i of next(placed)) {
-      const x = await visit([...prefix, i]);
+    // The tombstones whose confirmation is made last: "tombstones last" is what live always could
+    // have had, and each one put before a confirmation or a withdrawal of its row costs a try.
+    for (const i of [...next(placed), ...tails]) {
+      const x = await find([...prefix, i]);
       if (typeof x !== "number") return x;
+      if (over) return -1;
       if (x < prefix.length) return x;
     }
     return prefix.length - 1;
   };
-  const r = await visit([]);
+  const r = await find([]);
   if (typeof r !== "number") return { order: r, tried, bound: false };
-  return { ...(first !== undefined ? { refused: first } : {}), tried, bound };
+  return {
+    ...(first !== undefined ? { refused: first } : {}),
+    tried,
+    bound,
+    // The first round's tries and its own bound, where the second made any.
+    ...(apart && tried > most - ORDERS_TRIED ? { limit: most } : {}),
+  };
 }
 
 /**
@@ -1746,15 +2003,23 @@ class TrialRun {
       });
       return undefined;
     }
-    if (row.step.kind === "erase") {
+    if (row.step.kind === "erase" && row.part === "confirmation") {
       const entry = this.entries.get(row.deletion) as DeletionEntry;
       const plan = await planAgain(tx, entry);
       if (plan === undefined) return undefined;
-      await appendErasure(tx, entry.deletion, plan, this.now);
+      await appendExecutedAgain(tx, entry.deletion, plan, this.now);
+      // Checked once every step is made, its tombstone among them, as the entry will list them.
       return {
         ...entry,
         positions: plan.positions.map((p) => ({ seq: p.seq, path: p.path })) as never,
       };
+    }
+    if (row.step.kind === "erase") {
+      // Its tombstone: the positions to check are those of its confirmation's step.
+      const d = await deletionRow(tx, row.deletion);
+      if (d === undefined || d.state !== "pending") return undefined;
+      await appendTombstone(tx, { id: row.deletion, now: this.now, why: RESTORE_BACKFILL });
+      return undefined;
     }
     if (row.step.kind === "tombstone") {
       const d = await deletionRow(tx, row.deletion);
@@ -1847,7 +2112,7 @@ async function checkCleared(o: {
 
 /**
  * The check above made before the restore writes anything: the entries `executed` now, and those
- * step 4 will mark `executed`, less those step 4 carries out again (a tombstone, an erasure:
+ * step 4 will mark `executed`, less those step 4 carries out again (a tombstone, an erasure's two steps:
  * `trialDeletions` checks those on the log it leaves). The rest step 4 does not erase, so what it
  * would find held after is held now; refused here, the restore does not stop halfway. The
  * deletions whose positions hold content, in the registry's order.

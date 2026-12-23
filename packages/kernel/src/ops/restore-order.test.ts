@@ -16,6 +16,7 @@ import {
   type RestoreRow,
   type RestoreStep,
   searchOrder,
+  stepsOf as splitErasures,
 } from "./restore-deletions.ts";
 
 type Kind = "confirm" | "erase" | "cancel" | "tombstone";
@@ -38,6 +39,52 @@ function stepsOf(xs: Steps) {
     ]),
   );
   return { steps, entries, name: (o: readonly number[]) => o.map((i) => xs[i]?.[0]).join(" ") };
+}
+
+/** A step's name: an erasure's two steps `c:D` and `t:D`, a tombstone `t:D`. */
+const nameOf = (r: RestoreRow) =>
+  r.part === "confirmation"
+    ? `c:${r.deletion}`
+    : r.part === "tombstone" || r.step.kind === "tombstone"
+      ? `t:${r.deletion}`
+      : r.deletion;
+
+/**
+ * The steps of rows in the registry's order (`stepsOf`): `erased` deletions to carry out again (an
+ * erasure, two steps each), then `more`; `tails`, erasures whose confirmation is made already (a
+ * tombstone row, as a re-entry finds them), in their places. Each deletes source data of its own.
+ */
+function erasures(erased: readonly string[], more: Steps = [], tails: readonly string[] = []) {
+  const rows: RestoreRow[] = [
+    ...erased.map(
+      (d) =>
+        ({
+          deletion: d as DeletionId,
+          registry: "executed",
+          log: tails.includes(d) ? "pending" : "none",
+          step: { kind: tails.includes(d) ? "tombstone" : "erase" },
+          ...(tails.includes(d) ? { part: "tombstone" } : {}),
+        }) as RestoreRow,
+    ),
+    ...stepsOf(more).steps,
+  ];
+  const steps = splitErasures(rows);
+  const entries = new Map([
+    ...erased.map(
+      (d, i) =>
+        [
+          d,
+          { deletion: d, sources: [100 + i] as readonly Seq[] } as unknown as DeletionEntry,
+        ] as const,
+    ),
+    ...stepsOf(more).entries,
+  ]);
+  return {
+    steps,
+    entries,
+    names: steps.map(nameOf),
+    name: (o: readonly number[]) => o.map((i) => nameOf(steps[i] as RestoreRow)).join(" "),
+  };
 }
 
 /**
@@ -144,18 +191,62 @@ describe("the orders a restore tries", () => {
     expect(r).toEqual({ refused: { at: 0 }, tried: 1, bound: false });
   });
 
-  it("an erasure keeps the registry's order among the confirmations, as a confirmation does", async () => {
-    const two = stepsOf([
-      ["D1", "erase", [1]],
-      ["D2", "erase", [2]],
-    ]);
+  it("an erasure is two steps: its confirmation keeps the registry's order among the confirmations, its tombstone comes after them", async () => {
+    const two = erasures(["D1", "D2"]);
     const tried: string[] = [];
+    // Every order refused at D2's confirmation: D1's is never tried after it.
     const r = await searchOrder(two.steps, two.entries, oneGroup(two.steps), async (o) => {
       tried.push(two.name(o));
-      return { at: 1 };
+      return { at: o.indexOf(2) };
     });
-    expect(tried).toEqual(["D1 D2"]);
-    expect(r).toEqual({ refused: { at: 1 }, tried: 0, bound: false });
+    expect(tried).toEqual(["c:D1 t:D1 c:D2 t:D2", "c:D1 c:D2 t:D1 t:D2"]);
+    expect(r).toEqual({ refused: { at: 2 }, tried: 1, bound: false, limit: ORDERS_TRIED });
+  });
+
+  it("two erasures of one row (#1329): the registry's order first, its tombstones then after both confirmations", async () => {
+    const two = erasures(["D1", "D2"]);
+    const tried: string[] = [];
+    // D2's confirmation refused once D1's tombstone is made, as on a row a deletion was carried
+    // out on.
+    const r = await searchOrder(two.steps, two.entries, oneGroup(two.steps), async (o) => {
+      tried.push(two.name(o));
+      return o.indexOf(1) < o.indexOf(2) ? { at: o.indexOf(2) } : undefined;
+    });
+    expect(tried).toEqual(["c:D1 t:D1 c:D2 t:D2", "c:D1 c:D2 t:D1 t:D2"]);
+    expect(r).toEqual({ order: [0, 2, 1, 3], tried: 1, bound: false });
+  });
+
+  it("a tombstone the restored log lacks first in the registry, an erasure after it: its tombstone tried right after its confirmation first, as when they were one step", async () => {
+    const xs = erasures(["D"]);
+    const steps = [
+      {
+        deletion: "T" as DeletionId,
+        registry: "executed",
+        log: "pending",
+        step: { kind: "tombstone" },
+      } as RestoreRow,
+      ...xs.steps,
+    ];
+    const names = steps.map(nameOf);
+    const tried: string[] = [];
+    // D's confirmation refused after T's tombstone; T's after D's, accepted.
+    const r = await searchOrder(steps, xs.entries, oneGroup(steps), async (o) => {
+      tried.push(o.map((i) => names[i]).join(" "));
+      return o.indexOf(0) < o.indexOf(1) ? { at: o.indexOf(1) } : undefined;
+    });
+    expect(tried).toEqual(["t:T c:D t:D", "c:D t:D t:T"]);
+    expect(r).toEqual({ order: [1, 2, 0], tried: 1, bound: false });
+  });
+
+  it("the registry's order accepted: each erasure's tombstone right after its confirmation, as one step had it", async () => {
+    const xs = erasures(["D1", "D2"], [["A", "cancel", [3]]]);
+    const tried: string[] = [];
+    const r = await searchOrder(xs.steps, xs.entries, oneGroup(xs.steps), async (o) => {
+      tried.push(xs.name(o));
+      return undefined;
+    });
+    expect(tried).toEqual(["c:D1 t:D1 c:D2 t:D2 A"]);
+    expect(r).toEqual({ order: [0, 1, 2, 3, 4], tried: 0, bound: false });
   });
 
   it("the registry's order alone with the search off", async () => {
@@ -273,6 +364,282 @@ describe("taken up again after some steps of the order found, the rest of it", (
     );
     expect(order).toHaveLength(5);
     expect(rests).toEqual(order.slice(1).map((_, k) => order.slice(k + 1)));
+  });
+});
+
+describe("an erasure's two steps, taken up again between them (#1329)", () => {
+  it("one row: T carried out (its confirmation in the backup), D1 erased, A withdrawn, D2 erased; stopped after each step of the order found, the rest of it", async () => {
+    // On the row, a confirmation or a withdrawal is refused once a tombstone was made.
+    const refusing = async (made: readonly string[]) => {
+      const at = made.findIndex(
+        (x, k) => !x.startsWith("t:") && made.slice(0, k).some((y) => y.startsWith("t:")),
+      );
+      return at === -1 ? undefined : { at };
+    };
+    const reg = ["T", "D1", "A", "D2"];
+    const all = erasures(["D1", "D2"], [["A", "cancel", [7]]]);
+    // T first in the registry: a tombstone the restored log lacks alone.
+    const first = {
+      ...all,
+      steps: [
+        {
+          deletion: "T" as DeletionId,
+          registry: "executed",
+          log: "pending",
+          step: { kind: "tombstone" },
+        } as RestoreRow,
+        ...all.steps,
+      ].sort((x, y) => reg.indexOf(x.deletion) - reg.indexOf(y.deletion)),
+    };
+    const names = first.steps.map(nameOf);
+    expect(names).toEqual(["t:T", "c:D1", "t:D1", "A", "c:D2", "t:D2"]);
+    const found = await searchOrder(first.steps, all.entries, oneGroup(first.steps), (o) =>
+      refusing(o.map((i) => names[i] as string)),
+    );
+    const order = (found.order ?? []).map((i) => names[i] as string);
+    expect(order).toEqual(["c:D1", "A", "c:D2", "t:D1", "t:D2", "t:T"]);
+    for (let k = 1; k < order.length; k++) {
+      const made = order.slice(0, k);
+      // The rows a re-entry reads, in the registry's order: an erasure whose confirmation is made
+      // is a tombstone row; those made whole, and the other steps made, are gone.
+      const erased = ["D1", "D2"].filter((d) => !made.includes(`t:${d}`));
+      const tails = erased.filter((d) => made.includes(`c:${d}`));
+      const left = erasures(erased, made.includes("A") ? [] : [["A", "cancel", [7]]], tails);
+      const rows = [
+        ...(made.includes("t:T") ? [] : [first.steps[0] as RestoreRow]),
+        ...left.steps,
+      ].sort((a, b) => reg.indexOf(a.deletion) - reg.indexOf(b.deletion));
+      const leftNames = rows.map(nameOf);
+      const again = await searchOrder(rows, left.entries, oneGroup(rows), (o) =>
+        refusing([...made, ...o.map((i) => leftNames[i] as string)]).then((r) =>
+          r === undefined ? undefined : { at: r.at - k },
+        ),
+      );
+      expect({ k, rest: (again.order ?? []).map((i) => leftNames[i]) }).toEqual({
+        k,
+        rest: order.slice(k),
+      });
+    }
+  });
+});
+
+describe("an erasure's two steps apart only where no order keeps them together", () => {
+  type Row = readonly [string, "confirm" | "erase" | "cancel" | "tombstone"];
+  const rowsOf = (xs: readonly Row[]): RestoreRow[] =>
+    xs.map(
+      ([d, kind]) =>
+        ({
+          deletion: d as DeletionId,
+          registry: "executed",
+          log: "none",
+          step: kind === "confirm" ? { kind, origin: "restored_pending" } : { kind },
+        }) as RestoreRow,
+    );
+  const entriesOf = (xs: readonly Row[]) =>
+    new Map(xs.map(([d], i) => [d, { deletion: d, sources: [i + 1] } as unknown as DeletionEntry]));
+  /** The index of the first step refused of the steps made, by name; undefined: accepted. */
+  type Refuse = (made: readonly string[]) => number | undefined;
+
+  /**
+   * The search on `xs`: its order by name (an erasure `c:D t:D`). `asOne`: each erasure one step,
+   * refused where either of its two is, as before they were two.
+   */
+  async function search(xs: readonly Row[], refuse: Refuse, asOne: boolean) {
+    const steps = asOne ? rowsOf(xs) : splitErasures(rowsOf(xs));
+    const names = steps.map((r) =>
+      asOne && r.step.kind === "erase" ? [`c:${r.deletion}`, `t:${r.deletion}`] : [nameOf(r)],
+    );
+    const r = await searchOrder(steps, entriesOf(xs), oneGroup(steps), async (o) => {
+      const at = refuse(o.flatMap((i) => names[i] as string[]));
+      if (at === undefined) return undefined;
+      let k = 0;
+      for (let made = 0; ; k++) {
+        made += (names[o[k] as number] as string[]).length;
+        if (at < made) return { at: k };
+      }
+    });
+    return { ...r, made: r.order?.flatMap((i) => names[i] as string[]) };
+  }
+
+  it("D1 erased, Y1 and Y2 confirmed again, K withdrawn, accepted only with K first: found in the tries it took as one step, not lost at the bound", async () => {
+    const xs: Row[] = [
+      ["D1", "erase"],
+      ["Y1", "confirm"],
+      ["Y2", "confirm"],
+      ["K", "cancel"],
+    ];
+    const refuse: Refuse = (made) => (made[0] === "K" ? undefined : made.length - 1);
+    const one = await search(xs, refuse, true);
+    const two = await search(xs, refuse, false);
+    expect(one).toMatchObject({ made: ["K", "c:D1", "t:D1", "Y1", "Y2"], tried: 3, bound: false });
+    expect(two).toMatchObject({ made: one.made, tried: 3, bound: false });
+  });
+
+  it("taken apart, at most as many orders more, and the bound given is of both rounds", async () => {
+    const xs: Row[] = [
+      ["D1", "erase"],
+      ["A", "cancel"],
+      ["B", "cancel"],
+      ["C", "cancel"],
+      ["D", "cancel"],
+    ];
+    const last: Refuse = (made) => made.length - 1;
+    expect(await search(xs, last, true)).toMatchObject({ tried: ORDERS_TRIED, bound: true });
+    expect(await search(xs, last, false)).toMatchObject({
+      tried: 2 * ORDERS_TRIED,
+      bound: true,
+      limit: 2 * ORDERS_TRIED,
+    });
+  });
+
+  it.each([
+    [2, 1],
+    [3, 2],
+    [4, 3],
+    [9, 8],
+  ])(
+    "%i deletions of one row, all carried out: every confirmation, then every tombstone, found in %i tries",
+    async (n, tried) => {
+      const names = Array.from({ length: n }, (_, i) => `D${i}`);
+      // Live's rule: nothing is confirmed on a row a deletion of which was carried out.
+      const refuse: Refuse = (made) => {
+        const first = made.findIndex((x) => x.startsWith("t:"));
+        const at = made.findIndex((x, k) => k > first && x.startsWith("c:"));
+        return first === -1 || at === -1 ? undefined : at;
+      };
+      const xs = names.map((d): Row => [d, "erase"]);
+      expect((await search(xs, refuse, true)).made).toBeUndefined();
+      expect(await search(xs, refuse, false)).toMatchObject({
+        made: [...names.map((d) => `c:${d}`), ...names.map((d) => `t:${d}`)],
+        tried,
+        bound: false,
+      });
+    },
+  );
+
+  it("a refusal's bound is what it could try: no more than the first round's where none took the steps apart", async () => {
+    const xs: Row[] = [
+      ["D1", "erase"],
+      ["D2", "erase"],
+    ];
+    const r = await search(xs, () => 0, false);
+    expect(r).toMatchObject({ tried: 0, bound: false });
+    expect(r.limit).toBeUndefined();
+  });
+
+  it("a whole slot's erasure stays one step, its two events committed together", () => {
+    const [w] = rowsOf([["W", "erase"]]) as [RestoreRow];
+    expect(splitErasures([{ ...w, slotId: "S" }])).toEqual([{ ...w, slotId: "S" }]);
+    expect(splitErasures([w]).map((r) => r.part)).toEqual(["confirmation", "tombstone"]);
+  });
+
+  it("a whole slot's confirmation never between the two steps of an erasure in its slot", async () => {
+    const [d, w] = rowsOf([
+      ["D", "erase"],
+      ["W", "confirm"],
+    ]) as [RestoreRow, RestoreRow];
+    const steps = splitErasures([
+      { ...d, inSlot: "S" },
+      { ...w, slotId: "S" },
+    ]);
+    const tried: string[] = [];
+    await searchOrder(
+      steps,
+      entriesOf([
+        ["D", "erase"],
+        ["W", "confirm"],
+      ]),
+      oneGroup(steps),
+      async (o) => {
+        tried.push(o.map((i) => nameOf(steps[i] as RestoreRow)).join(" "));
+        return { at: o.length - 1 };
+      },
+    );
+    expect(tried).toEqual(["c:D t:D W"]);
+    // Taken up again between the two: the tombstone first, and no order with it after.
+    const again = [
+      { ...(steps[1] as RestoreRow), log: "pending", step: { kind: "tombstone" } } as RestoreRow,
+      steps[2] as RestoreRow,
+    ];
+    const second: string[] = [];
+    await searchOrder(
+      again,
+      entriesOf([
+        ["D", "erase"],
+        ["W", "confirm"],
+      ]),
+      oneGroup(again),
+      async (o) => {
+        second.push(o.map((i) => nameOf(again[i] as RestoreRow)).join(" "));
+        return { at: o.length - 1 };
+      },
+    );
+    expect(second).toEqual(["t:D W"]);
+  });
+
+  /** Random rows and refusals: whether a step is refused is drawn from the steps made up to it. */
+  function drawn(seed: number): { xs: Row[]; refuse: Refuse } {
+    const hash = (text: string) => {
+      let h = 2166136261 ^ seed;
+      for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+      h = Math.imul(h ^ (h >>> 15), 2246822507);
+      return ((h ^ (h >>> 13)) >>> 0) / 2 ** 32;
+    };
+    const kinds = ["erase", "erase", "confirm", "cancel", "tombstone"] as const;
+    const xs = Array.from(
+      { length: 2 + Math.floor(hash("n") * 6) },
+      (_, i): Row => [`D${i}`, kinds[Math.floor(hash(`k${i}`) * kinds.length)] as Row[1]],
+    );
+    const odds = hash("odds") * 0.6;
+    const refuse: Refuse = (made) => {
+      const at = made.findIndex((_, k) => hash(made.slice(0, k + 1).join(" ")) < odds);
+      return at === -1 ? undefined : at;
+    };
+    return { xs, refuse };
+  }
+
+  it("every order found with each erasure one step is found, the same one in as many tries; and taken up again after each step, the rest of the order found", async () => {
+    const seen = { asOne: 0, apart: 0, resumed: 0 };
+    for (let seed = 0; seed < 4000; seed++) {
+      const { xs, refuse } = drawn(seed);
+      const one = await search(xs, refuse, true);
+      const two = await search(xs, refuse, false);
+      if (one.made !== undefined) {
+        expect({ seed, made: two.made, tried: two.tried }).toEqual({
+          seed,
+          made: one.made,
+          tried: one.tried,
+        });
+        seen.asOne++;
+      } else if (two.made !== undefined) seen.apart++;
+      const made = two.made ?? [];
+      for (let k = 1; k < made.length; k++) {
+        // The rows a re-entry reads: an erasure whose confirmation alone is made is a tombstone
+        // row, its second step; what is made whole is gone.
+        const done = made.slice(0, k);
+        const left = splitErasures(rowsOf(xs)).filter((r) => !done.includes(nameOf(r)));
+        const rows = left.map((r) =>
+          r.part === "tombstone" && done.includes(`c:${r.deletion}`)
+            ? ({ ...r, log: "pending", step: { kind: "tombstone" } } as RestoreRow)
+            : r,
+        );
+        const names = rows.map(nameOf);
+        const again = await searchOrder(rows, entriesOf(xs), oneGroup(rows), async (o) => {
+          const at = refuse([...done, ...o.map((i) => names[i] as string)]);
+          return at === undefined ? undefined : { at: at - k };
+        });
+        expect({ seed, k, rest: again.order?.map((i) => names[i]) }).toEqual({
+          seed,
+          k,
+          rest: made.slice(k),
+        });
+        seen.resumed++;
+      }
+    }
+    // Both rounds are reached, by many draws.
+    expect(seen.asOne).toBeGreaterThan(500);
+    expect(seen.apart).toBeGreaterThan(50);
+    expect(seen.resumed).toBeGreaterThan(2000);
   });
 });
 

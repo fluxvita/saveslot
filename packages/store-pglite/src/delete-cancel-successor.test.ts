@@ -898,27 +898,79 @@ describe("a restore puts back what a backup lacks in an order live could have ha
   );
 
   it(
-    'backup; D1 "nine early" and D2 "nine wide" confirmed and both carried out: refused in every order (#1329), the registry\'s order\'s refusal given, nothing changed',
+    'backup; D1 "nine early" and D2 "nine wide" confirmed and both carried out: both confirmations made again, then both tombstones; stopped after each step and taken up again, the same events and state (#1329)',
     async () => {
-      // A confirmation the backup lacks of a deletion carried out is made with its tombstone, in
-      // one transaction (an erasure): whichever comes first, the other is then refused on the row a
-      // deletion was carried out on. Tracked apart (#1329).
-      const { backup } = await play(false, [
+      // A confirmation the backup lacks of a deletion carried out and its tombstone are two steps.
+      // The registry's order puts D1's tombstone right after its confirmation, and D2's
+      // confirmation is then refused on the row a deletion was carried out on; the search puts the
+      // tombstones after both confirmations, as live had them.
+      const { backup, now } = await play(false, [
         BACKUP,
         confirmOf("nine early", "D1"),
         confirmOf("nine wide", "D2"),
         carryOutOf("D1"),
         carryOutOf("D2"),
       ]);
+      const kept = h.anchorBytes();
       const both = await h.restoreBoth(backup);
-      const refused = { code: "deletion_again_not_implemented", kind: "executed_deletion_on_row" };
-      expect(restoreError(both.registry.error)).toMatchObject(refused);
-      expect(restoreError(both.now.error)).toMatchObject(refused);
-      expect((both.now.error as Any).deletions).toEqual((both.registry.error as Any).deletions);
-      // Both erasures, which keep the registry's order as confirmations do: no other order to try.
-      expect((both.now.error as Any).search).toEqual({ tried: 0, bound: false, limit: 8 });
-      expect((both.now.error as Any).beforeWriting).toBe(true);
-      expect(await h.tail(h.put?.store as never)).toBe(backup);
+      expect(restoreError(both.registry.error)).toMatchObject({
+        code: "deletion_again_not_implemented",
+        kind: "executed_deletion_on_row",
+      });
+      expect(restoreError(both.now.error)).toBeUndefined();
+      const put = h.put?.store as never;
+      expect(await h.state(put)).toEqual(now);
+      expect(await h.replaysTheSame(put)).toEqual([]);
+      const made = await h.rowsOf(
+        put,
+        `SELECT e.type, c.body FROM log_events e JOIN log_content c ON c.seq = e.seq AND c.path = 'target'
+         WHERE e.type IN ('deletion.confirmed', 'deletion.executed') AND e.seq > $1 ORDER BY e.seq`,
+        [backup],
+      );
+      expect(made.map((x) => [x.type, h.deletions.get(JSON.parse(x.body).deletion)])).toEqual([
+        ["deletion.confirmed", "D1"],
+        ["deletion.confirmed", "D2"],
+        ["deletion.executed", "D1"],
+        ["deletion.executed", "D2"],
+      ]);
+      expect(await stoppedAtEachStep(backup, kept, both.now.appended, now)).toBe(4);
+    },
+    T,
+  );
+
+  it.each([true, false])(
+    'backup; D1 "three" and D2 "five" confirmed (both carried out: %s), the registry listing D2 first: restored, the rows, writes and open items as live; the items closed differ (not covered: the confirmations keep the registry\'s order)',
+    async (carried) => {
+      // An opening of the tenant adds an entry back at the registry's end, as here. The restore
+      // makes D2's confirmation again first, then D1's with D2 pending, which live never did: what
+      // the confirmations close differs, whether or not the two were carried out.
+      const { ids, backup, now } = await play(false, [
+        BACKUP,
+        confirmOf("three", "D1"),
+        confirmOf("five", "D2"),
+        ...(carried ? [carryOutOf("D1"), carryOutOf("D2")] : []),
+      ]);
+      const d1 = (await h.anchor.read(TENANT as never)).deletions.find(
+        (e) => e.deletion === ids.get("D1"),
+      );
+      await h.anchor.removeDeletion(TENANT as never, d1?.deletion as never);
+      await h.anchor.putDeletion(TENANT as never, d1 as never);
+      expect(
+        (await h.anchor.read(TENANT as never)).deletions.map((e) => h.deletions.get(e.deletion)),
+      ).toEqual(["D2", "D1"]);
+      expect(await h.restoreFrom(backup)).toBeUndefined();
+      const put = h.put?.store as never;
+      const { items, ...rest } = (await h.state(put)) as Any;
+      const { items: liveItems, ...liveRest } = now as Any;
+      expect(rest).toEqual(liveRest);
+      expect({ live: liveItems, restored: items }).toEqual({
+        live: ["conflict of nine wide: superseded"],
+        restored: [
+          "awaiting of nine wide, opened by D2: superseded",
+          "conflict of nine wide: superseded",
+        ],
+      });
+      expect(await h.replaysTheSame(put)).toEqual([]);
     },
     T,
   );
