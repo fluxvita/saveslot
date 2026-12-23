@@ -1212,4 +1212,28 @@ describe("a slot frozen and its deletion cancelled while the call is under way: 
     },
     T,
   );
+
+  it(
+    "a slot frozen and cancelled once before: the later round is told apart from the earlier one",
+    async () => {
+      const name = "thaw_second_round";
+      const slot = await slotWith(name, 1);
+      const made = (await artifactCreate(call(spend(name)))) as Loose;
+      const id = made.artifact.id as string;
+      for (const [f, params] of [
+        [artifactHealth, {}],
+        [artifactGet, { evaluate: true, check: true }],
+      ] as const) {
+        await cancel(await freeze(slot));
+        await setStoredHealth(id, "ok");
+        const p = { artifact: id, ...params };
+        const x = across(slot, 2, "write");
+        const r = await answer(f(call(p, { store: x.store })));
+        expect(x.done()).toBe(true);
+        expect(await storedHealth(id)).toBe("ok");
+        expect(r).toEqual(await afterCancelling(id, () => f(call(p))));
+      }
+    },
+    T,
+  );
 });
