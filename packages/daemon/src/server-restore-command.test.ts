@@ -554,24 +554,25 @@ describe("saveslot server restore: a tenant's database put back without the loca
         const database = (entry.ref as { database: string }).database;
         let out = "";
         let err = "";
-        const run = serverCommand(["restore", "--tenant", tenant], {
-          out: (l) => {
-            out += `${l}\n`;
-          },
-          err: (l) => {
-            err += `${l}\n`;
-          },
-          env,
-          openControl: async () => c.db,
-          // As the PostgreSQL backend opens a database made by hand: refused at its open.
-          backend: {
-            open: async () => {
-              throw new PostgresStoreError(code, "the tenant's database is not as made");
+        const run = () =>
+          serverCommand(["restore", "--tenant", tenant], {
+            out: (l) => {
+              out += `${l}\n`;
             },
-          },
-          now: () => NOW,
-        });
-        await expect(run).resolves.toBe(5);
+            err: (l) => {
+              err += `${l}\n`;
+            },
+            env,
+            openControl: async () => c.db,
+            // As the PostgreSQL backend opens a database made by hand: refused at its open.
+            backend: {
+              open: async () => {
+                throw new PostgresStoreError(code, "the tenant's database is not as made");
+              },
+            },
+            now: () => NOW,
+          });
+        await expect(run()).resolves.toBe(5);
         expect(out).toBe("");
         expect(err).toContain(`the tenant's database ${database} is not UTF8`);
         expect(err).toContain(
@@ -581,6 +582,13 @@ describe("saveslot server restore: a tenant's database put back without the loca
         expect(err).toContain("nothing was done");
         expect(err).not.toMatch(/\n\s+at /);
         expect(await cp.anchors.read(tenant)).toMatchObject({ restoreCount: 0 });
+        // The same with a restore an earlier run began: not said to be untouched.
+        await cp.anchors.beginRestore(tenant, `rs_${"7".repeat(16)}`);
+        err = "";
+        await expect(run()).resolves.toBe(5);
+        expect(err).toContain("This restore has begun and is not finished");
+        expect(err).toContain("Then run this command again");
+        expect(err).not.toMatch(/nothing was/i);
       },
       T,
     );

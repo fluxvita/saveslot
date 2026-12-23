@@ -616,12 +616,13 @@ export const TEXTS = {
       code: "unknown_tenant" | "tenant_not_active" | "database_locale",
       database?: string,
       owner?: string,
+      restoreBegun = false,
     ) =>
       code === "unknown_tenant"
         ? "error: the tenant directory has no such tenant; nothing was done"
         : code === "tenant_not_active"
           ? "error: the tenant's creation has not finished: there is nothing to restore; nothing was done"
-          : `error: the tenant's database ${database ?? ""} is not UTF8 with the builtin locale ${BUILTIN_LOCALE}, which saveslot makes a tenant's database with; nothing was done. Drop it, make it again as saveslot does and put the backup back into it: CREATE DATABASE "${database ?? "<database>"}" TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE '${BUILTIN_LOCALE}' LOCALE 'C' OWNER "${owner ?? "<role>"}"; or let pg_restore --create make it as the backup has it. Then run this command again`,
+          : `error: the tenant's database ${database ?? ""} is not UTF8 with the builtin locale ${BUILTIN_LOCALE}, which saveslot makes a tenant's database with${restoreBegun ? `. ${RESTORE_BEGUN}` : "; nothing was done"}. Drop it, make it again as saveslot does and put the backup back into it: CREATE DATABASE "${database ?? "<database>"}" TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE '${BUILTIN_LOCALE}' LOCALE 'C' OWNER "${owner ?? "<role>"}"; or let pg_restore --create make it as the backup has it. Then run this command again`,
     restoreFlowRefusedBase: (
       code: RestoreErrorCode,
       deletions: readonly string[],
