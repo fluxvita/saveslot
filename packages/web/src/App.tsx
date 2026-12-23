@@ -204,15 +204,20 @@ export function App({
       setClient(client.fresh(session));
       setState({ kind: "ready", session });
     };
+    const later = () => {
+      clearTimeout(again);
+      if (!gone) again = setTimeout(check, SESSION_RETRY_MS);
+    };
     const check = () => {
       clearTimeout(again);
       client.readSession().catch((e: unknown) => {
         if (gone) return;
         if (e instanceof WebError && e.status === 401)
           setState({ kind: "signed_out", login: e.login });
-        else again = setTimeout(check, SESSION_RETRY_MS);
+        else later();
       });
     };
+    client.onSessionUnread = later;
     const stop = announceUser(browserSharing().channel, userId, check);
     // Restored by the browser as it was left (its back/forward cache): it heard nothing meanwhile.
     const onPageShow = (e: PageTransitionEvent) => {
@@ -225,6 +230,7 @@ export function App({
       window.removeEventListener("pageshow", onPageShow);
       stop();
       client.onUserChange = undefined;
+      client.onSessionUnread = undefined;
     };
   }, [client, userId, cookieSession]);
 

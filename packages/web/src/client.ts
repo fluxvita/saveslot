@@ -159,6 +159,9 @@ export class WebClient {
    */
   onUserChange: ((session: WebSession) => void) | undefined;
 
+  /** Called when a request was refused and the session could not be read again: it is to be. */
+  onSessionUnread: (() => void) | undefined;
+
   /** Another client of the same service, holding `session`, or none yet (its own is read then). */
   fresh(session?: WebSession): WebClient {
     const c = new WebClient(this.#options);
@@ -228,10 +231,15 @@ export class WebClient {
       try {
         now = await this.readSession();
       } catch (e) {
-        // No session any more: what the request was answered, or that.
-        throw e instanceof WebError && e.status === 401 ? e : error;
+        // Not known whose the session is now: no sign-out, unless there is none (401).
+        if (!(e instanceof WebError && e.status === 401)) this.onSessionUnread?.();
+        throw e;
       }
-      if (user !== undefined && now.user.id !== user.id) throw error;
+      // Another user's (told by `readSession`): never a 401, which a page takes for a sign-out.
+      if (user !== undefined && now.user.id !== user.id)
+        throw new WebError(403, {
+          error: { code: "csrf_mismatch", message: "the session is another user's" },
+        });
       return this.#call<T>(method, path, { ...o, retried: true });
     }
     throw error;

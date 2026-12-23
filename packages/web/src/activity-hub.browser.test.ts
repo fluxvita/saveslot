@@ -1076,4 +1076,76 @@ describe("the activity hub in a browser", () => {
     },
     T,
   );
+
+  it(
+    "server mode: a long poll answered 401 because another user signed in turns the page into theirs, not signed out",
+    async (ctx) => {
+      if (skip) return ctx.skip();
+      const { page, name, change, end } = await replaced("/artifacts");
+      let release = () => {};
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      let held = 0;
+      await page.route(/\/web\/activity\?.*wait_ms=[1-9]/, async (route) => {
+        if (held++ > 0) return route.continue();
+        await gate;
+        await route.fulfill({
+          status: 401,
+          contentType: "application/json",
+          body: JSON.stringify({ error: { code: "unauthenticated", reason: "invalid" } }),
+        });
+      });
+      // From the list, which makes no poll: the first one is the Artifact page's.
+      await page.goto(`${origin}/artifacts/${ARTIFACT}`);
+      await page.locator(".wv-detail-title").waitFor();
+      await until(
+        "the poll held",
+        () => held,
+        (n) => n === 1,
+      );
+      await change();
+      await page.evaluate(() => {
+        window.__signedOut = false;
+        new window.MutationObserver(() => {
+          if (document.querySelector(".wv-user-pill") === null) window.__signedOut = true;
+        }).observe(document.body, { childList: true, subtree: true });
+      });
+      release();
+      await until("the other user's page", name, (n) => n === "blair");
+      await page.locator(".wv-detail-title").waitFor();
+      expect(await page.evaluate(() => window.__signedOut)).toBe(false);
+      await end();
+    },
+    T,
+  );
+
+  it(
+    "server mode: a request refused while the session cannot be read: it is read again by itself",
+    async (ctx) => {
+      if (skip) return ctx.skip();
+      const { page, name, alex, change, end } = await replaced("/artifacts");
+      const cards = page.locator(".wv-artifact-card-title");
+      await cards.first().waitFor();
+      await change();
+      let read = 0;
+      await page.route(/\/web\/session$/, async (route) => {
+        if (read++ > 0) return route.continue();
+        await route.fulfill({ status: 503, body: "" });
+      });
+      // The list's own refresh button: one request, and no other after it.
+      await page.locator(".wv-list-head .wv-icon-btn").click();
+      await until(
+        "the reading that failed",
+        () => read,
+        (n) => n === 1,
+      );
+      expect(await name()).toBe(alex);
+      await until("the other user's page", name, (n) => n === "blair");
+      await cards.first().waitFor();
+      expect(await cards.first().textContent()).toContain("Of blair");
+      await end();
+    },
+    T,
+  );
 });

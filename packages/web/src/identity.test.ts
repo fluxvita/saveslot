@@ -145,5 +145,15 @@ describe("a session that is another user's after csrf_mismatch", () => {
     await c.activity({ after: "end", wait_ms: 25_000 });
     now = undefined;
     await expect(c.activity({ after: "end" })).rejects.toMatchObject({ status: 401 });
+    // Another user's: told, and not a 401, which a page takes for a sign-out.
+    const told: string[] = [];
+    c.onUserChange = (x) => told.push(x.user.id);
+    now = session("u_2", "c");
+    voided = true;
+    await expect(c.activity({ after: "end" })).rejects.toMatchObject({
+      status: 403,
+      code: "csrf_mismatch",
+    });
+    expect(told).toEqual(["u_2"]);
   });
 });
