@@ -67,6 +67,8 @@ export const TESTED = [
   "packages/service/src/server-connections.test.ts",
   // The server mode's import: its staging databases, the swap in the directory, the drop.
   "packages/service/src/server-import.test.ts",
+  // Deleting a whole tenant: its steps on the control database and the tenant's own databases.
+  "packages/service/src/tenant-deletion.test.ts",
   // The web viewer's sessions: a redemption and a voiding on two connections at once.
   "packages/service/src/web-sessions.test.ts",
   // Two processes' stores of one tenant reaching the same due deletion: carried out once.
@@ -75,6 +77,8 @@ export const TESTED = [
   "packages/service/src/residue-runner.test.ts",
   // `saveslot server init` on the control database.
   "packages/daemon/src/server-commands.test.ts",
+  // `saveslot server user`, and the tenant's holder lock it takes.
+  "packages/daemon/src/server-user-command.test.ts",
   // `saveslot server start`: the process, and the contract tests over it.
   "packages/daemon/src/run-server.test.ts",
   "packages/daemon/src/server-contract.test.ts",
