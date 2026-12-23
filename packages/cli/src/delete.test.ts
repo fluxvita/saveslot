@@ -1106,11 +1106,11 @@ describe("saveslot deletion apply", () => {
 });
 
 describe("saveslot deletion --help", () => {
-  it("its three lines and the options", async () => {
+  it("its five lines and the options", async () => {
     const r = await cli(["deletion", "--help"]);
     expect(r.code).toBe(0);
     const lines = r.out.split("\n");
-    expect(lines.filter((l) => l.startsWith("  deletion "))).toHaveLength(3);
+    expect(lines.filter((l) => l.startsWith("  deletion "))).toHaveLength(5);
   });
 });
 
