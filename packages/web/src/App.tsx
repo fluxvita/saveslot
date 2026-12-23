@@ -20,6 +20,8 @@ import { ArtifactListPage } from "./components/ArtifactListPage.tsx";
 import { AsciiAmbientCanvas } from "./components/AsciiAmbientCanvas.tsx";
 import { CodeFailedView, FatalErrorView, SignedOutView } from "./components/AuthViews.tsx";
 import { NotFoundView } from "./components/NotFoundView.tsx";
+import { PendingDetailPage } from "./components/PendingDetailPage.tsx";
+import { PendingListPage } from "./components/PendingListPage.tsx";
 import { RowDetailPage } from "./components/RowDetailPage.tsx";
 import { SectionPlaceholder } from "./components/SectionPlaceholder.tsx";
 import { SlotDetailPage } from "./components/SlotDetailPage.tsx";
@@ -161,6 +163,24 @@ export function App({
       ignore = true;
     };
   }, [started]);
+
+  // The same function while the client is: the list reads again when it changes.
+  const showPendingCount = useCallback(
+    (total: number) => setPending({ of: client, total }),
+    [client],
+  );
+
+  const refreshPendingCount = useCallback(() => {
+    if (state?.kind !== "ready") return;
+    void client
+      .listPending({ status: "open", limit: 1 })
+      .then((res) => {
+        setPending({ of: client, total: res.total });
+      })
+      .catch(() => {
+        // Non-fatal: nav badge stays at last known count.
+      });
+  }, [client, state?.kind]);
 
   // Fetch open pending count once when a session becomes ready for the subtle nav badge.
   useEffect(() => {
@@ -395,24 +415,32 @@ export function App({
             onOpenSlot={(id) => navigate(slotPath(id))}
             onOpenTable={(sid, tid) => navigate(tablePath(sid, tid))}
             onOpenPendingItem={(itemId) => navigate(pendingItemPath(itemId))}
+            onPendingMutated={refreshPendingCount}
             onUnauthorized={handleUnauthorized}
           />
         )}
 
         {state?.kind === "ready" && route.kind === "pending_list" && (
-          <SectionPlaceholder
-            kind="pending"
+          <PendingListPage
+            client={client}
             locale={locale}
-            onGoSlots={() => navigate(slotsPath())}
+            onOpenItem={(itemId) => navigate(pendingItemPath(itemId))}
+            onPendingCountChange={showPendingCount}
+            onUnauthorized={handleUnauthorized}
           />
         )}
 
         {state?.kind === "ready" && route.kind === "pending_item" && (
-          <SectionPlaceholder
-            kind="pending"
-            locale={locale}
+          <PendingDetailPage
+            key={route.itemId}
+            client={client}
             itemId={route.itemId}
-            onGoSlots={() => navigate(slotsPath())}
+            sessionMode={state.session.mode}
+            locale={locale}
+            onGoPendingList={() => navigate(pendingListPath())}
+            onOpenPendingItem={(itemId) => navigate(pendingItemPath(itemId))}
+            onPendingMutated={refreshPendingCount}
+            onUnauthorized={handleUnauthorized}
           />
         )}
 

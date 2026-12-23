@@ -256,6 +256,7 @@ export function RowDetailPage({
   onOpenSlot,
   onOpenTable,
   onOpenPendingItem,
+  onPendingMutated,
   onUnauthorized,
 }: {
   readonly client: WebClient;
@@ -267,6 +268,7 @@ export function RowDetailPage({
   readonly onOpenSlot: (slotId: string) => void;
   readonly onOpenTable: (slotId: string, tableId: string) => void;
   readonly onOpenPendingItem: (itemId: string) => void;
+  readonly onPendingMutated?: (() => void) | undefined;
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
 }) {
   const s = getStrings(locale);
@@ -953,6 +955,7 @@ export function RowDetailPage({
           locale={locale}
           onClose={() => setOpenSourceId(null)}
           onOpenPendingItem={onOpenPendingItem}
+          onPendingMutated={onPendingMutated}
           onUnauthorized={onUnauthorized}
         />
       )}

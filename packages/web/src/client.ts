@@ -23,14 +23,19 @@ import type {
   ArtifactWriteResult,
   AsOfParams,
   AsOfResult,
+  DeleteConfirm,
+  DeleteResult,
+  DeletionPreviewResult,
   HistoryParams,
   HistoryResult,
   ItemStatus,
   ItemType,
   ParamValue,
+  PendingDetailResult,
   PendingListResult,
   QueryParams,
   QueryResult,
+  ResolveResult,
   SourcesGetResult,
   TimelineParams,
   TimelineResult,
@@ -40,6 +45,8 @@ import type {
   BrowsingCatalogSlot,
   BrowsingCatalogTable,
   BrowsingCatalogTables,
+  WebPrivacyDeletionPreviewParams,
+  WebResolveParams,
 } from "./browsing-contract.ts";
 import type { QualifiedTableName } from "./labels.ts";
 import type { WebErrorBody, WebSession } from "./session.ts";
@@ -473,6 +480,58 @@ export class WebClient {
       `/web/pending${queryOf(rest)}`,
       signal !== undefined ? { signal } : {},
     );
+  }
+
+  /** `GET /web/pending/{id}` (`pending` detail read; yields `item_ver` needed for `resolve`). */
+  getPendingItem(id: string, signal?: AbortSignal) {
+    return this.#call<PendingDetailResult>(
+      "GET",
+      `/web/pending/${encodeURIComponent(id)}`,
+      signal !== undefined ? { signal } : {},
+    );
+  }
+
+  /**
+   * `POST /web/pending/{id}/resolution` (`resolve` a pending item).
+   * `id` is strictly sent in the URL path (never duplicated in the body).
+   */
+  resolvePendingItem(id: string, params: WebResolveParams, signal?: AbortSignal) {
+    const body: Record<string, unknown> = { decision: params.decision };
+    if (params.item_ver !== undefined) body["item_ver"] = params.item_ver;
+    if (params.candidate !== undefined) body["candidate"] = params.candidate;
+    if (params.note !== undefined && params.note.trim() !== "") body["note"] = params.note.trim();
+    return this.#call<ResolveResult>("POST", `/web/pending/${encodeURIComponent(id)}/resolution`, {
+      body,
+      ...(signal !== undefined ? { signal } : {}),
+    });
+  }
+
+  /**
+   * `POST /web/deletions/preview` for source-based privacy deletions only (`kind: "privacy"`).
+   * Whole-slot deletion (`kind: "slot"`) is never called from the web viewer (05-browsing.md §6).
+   */
+  previewPrivacyDeletion(params: WebPrivacyDeletionPreviewParams, signal?: AbortSignal) {
+    const body: Record<string, unknown> =
+      "confirm" in params
+        ? { confirm: params.confirm }
+        : { kind: "privacy", sources: [...params.sources] };
+    if (params.limit !== undefined) body["limit"] = params.limit;
+    if (params.cursor !== undefined) body["cursor"] = params.cursor;
+    return this.#call<DeletionPreviewResult>("POST", "/web/deletions/preview", {
+      body,
+      ...(signal !== undefined ? { signal } : {}),
+    });
+  }
+
+  /**
+   * `POST /web/deletions` confirming a privacy deletion by its `dc_` preview handle.
+   * Never sends `immediate` (whole-slot only, disallowed on `/web`).
+   */
+  confirmPrivacyDeletion(confirm: DeleteConfirm, signal?: AbortSignal) {
+    return this.#call<DeleteResult>("POST", "/web/deletions", {
+      body: { confirm },
+      ...(signal !== undefined ? { signal } : {}),
+    });
   }
 
   /** `POST /web/query` (`query` table rows or a single `row`/`entity`). */

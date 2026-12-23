@@ -11,10 +11,15 @@ import { fileURLToPath } from "node:url";
 import {
   type ArtifactEvaluation,
   type ArtifactHealth,
+  type Decision,
+  type DeletionPreviewResult,
   INPUT_MARK_KEYS,
   type InputMarks,
   MARK_KEYS,
   type Marks,
+  type PendingDetailResult,
+  type PendingListItem,
+  type SourceId,
   type TimelineEntry,
 } from "@fluxvita/saveslot-contract";
 import { buildEChartsTheme, type ThemeMode } from "@fluxvita/saveslot-ui/chart-theme";
@@ -25,7 +30,19 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { viewerPath } from "./boot.ts";
 import type { BrowsingCatalogTable } from "./browsing-contract.ts";
 import type { ViewerLocale } from "./i18n.ts";
-import { MOCK_SLOTS } from "./mock/browsing-fixtures.ts";
+import {
+  buildMockPrivacyDeletionPreview,
+  MOCK_PENDING_1_ID,
+  MOCK_PENDING_2_ID,
+  MOCK_PENDING_3_ID,
+  MOCK_PENDING_4_ID,
+  MOCK_PENDING_5_ID,
+  MOCK_PENDING_7_ID,
+  MOCK_PENDING_DETAILS,
+  MOCK_PENDING_ITEMS,
+  MOCK_SLOTS,
+  MOCK_SOURCE_BULK_ID,
+} from "./mock/browsing-fixtures.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB_ROOT = join(HERE, "..");
@@ -148,6 +165,39 @@ describe("Viewer React rendering contracts", () => {
     table: BrowsingCatalogTable,
     locale: ViewerLocale,
   ) => ReadonlyArray<{ readonly name: string; readonly label: string; readonly type: string }>;
+  let PendingListRow: ComponentType<{
+    readonly item: PendingListItem;
+    readonly locale: ViewerLocale;
+    readonly onOpenItem: (itemId: string) => void;
+  }>;
+  let PendingDetailContent: ComponentType<{
+    readonly detail: PendingDetailResult;
+    readonly sessionMode: "local" | "server";
+    readonly locale: ViewerLocale;
+    readonly nowMs: number;
+    readonly selectedCandidate: number | undefined;
+    readonly note: string;
+    readonly submitting: boolean;
+    readonly copiedCommand: string | null;
+    readonly mismatchNotice?: boolean;
+    readonly reviewAcknowledged?: boolean;
+    readonly rejectedDecisions?: ReadonlySet<string> | undefined;
+    readonly onToggleReviewAck?: ((checked: boolean) => void) | undefined;
+    readonly onSelectCandidate: (index: number) => void;
+    readonly onNoteChange: (value: string) => void;
+    readonly onSubmitDecision: (decision: Decision) => void;
+    readonly onCopyCommand: (cmd: string) => void;
+    readonly onOpenPendingItem: (itemId: string) => void;
+  }>;
+  let PrivacyDeletionPreviewBody: ComponentType<{
+    readonly sources: readonly SourceId[];
+    readonly preview: DeletionPreviewResult;
+    readonly locale: ViewerLocale;
+    readonly nowMs: number;
+    readonly visibleRowLimit?: number;
+    readonly onShowMoreRows?: (() => void) | undefined;
+    readonly onOpenPendingItem?: ((itemId: string) => void) | undefined;
+  }>;
 
   beforeAll(async () => {
     server = await createServer({
@@ -187,6 +237,19 @@ describe("Viewer React rendering contracts", () => {
     const recordsTabMod = (await server.ssrLoadModule("/src/components/TableRecordsTab.tsx")) as {
       filterableFieldsForTable: typeof filterableFieldsForTable;
     };
+    const pendingListMod = (await server.ssrLoadModule("/src/components/PendingListPage.tsx")) as {
+      PendingListRow: typeof PendingListRow;
+    };
+    const pendingDetailMod = (await server.ssrLoadModule(
+      "/src/components/PendingDetailPage.tsx",
+    )) as {
+      PendingDetailContent: typeof PendingDetailContent;
+    };
+    const privacyDelMod = (await server.ssrLoadModule(
+      "/src/components/PrivacyDeletionModal.tsx",
+    )) as {
+      PrivacyDeletionPreviewBody: typeof PrivacyDeletionPreviewBody;
+    };
     AsciiAmbientCanvas = asciiMod.AsciiAmbientCanvas;
     ArtifactDetailTitleBlock = detailMod.ArtifactDetailTitleBlock;
     ArtifactBlocks = blocksMod.ArtifactBlocks;
@@ -197,6 +260,9 @@ describe("Viewer React rendering contracts", () => {
     ActivityBanner = activityMod.ActivityBanner;
     TimelineEntryCard = rowDetailMod.TimelineEntryCard;
     filterableFieldsForTable = recordsTabMod.filterableFieldsForTable;
+    PendingListRow = pendingListMod.PendingListRow;
+    PendingDetailContent = pendingDetailMod.PendingDetailContent;
+    PrivacyDeletionPreviewBody = privacyDelMod.PrivacyDeletionPreviewBody;
   }, 30_000);
 
   afterAll(async () => {
@@ -614,6 +680,262 @@ describe("Viewer React rendering contracts", () => {
     expect(names).toEqual(stateTable.fields.map((f) => f.name));
     expect(names).not.toContain("valid_from");
     expect(names).not.toContain("valid_to");
+  });
+
+  it("renders PendingListRow with value-free summary only, no resolve buttons, and zero inline styles", () => {
+    for (const locale of ["en", "zh-CN"] as const) {
+      for (const item of MOCK_PENDING_ITEMS) {
+        const html = renderToStaticMarkup(
+          createElement(PendingListRow, { item, locale, onOpenItem: () => {} }),
+        );
+        expect(html).toContain(`href="/pending/${item.id}"`);
+        expect(html).not.toContain("<button");
+        expect(html).not.toContain("style=");
+      }
+    }
+    const delItem = MOCK_PENDING_ITEMS.find((i) => i.id === MOCK_PENDING_4_ID);
+    if (delItem === undefined) throw new Error("missing mock deletion list item");
+    const delSummaryHtml = renderToStaticMarkup(
+      createElement(PendingListRow, {
+        item: delItem,
+        locale: "en",
+        onOpenItem: () => {},
+      }),
+    );
+    expect(delSummaryHtml).toContain("1 source(s)");
+    expect(delSummaryHtml).toContain("54 row(s)");
+    expect(delSummaryHtml).not.toContain("18.50");
+  });
+
+  it("renders PendingDetailContent for user_session_only (server vs local), SchemaChange.from, blocked, and deletion grace states with zero inline styles", () => {
+    const baseProps = {
+      nowMs: Date.parse("2026-12-22T08:00:00.000Z"),
+      selectedCandidate: 0,
+      note: "",
+      submitting: false,
+      copiedCommand: null,
+      onSelectCandidate: () => {},
+      onNoteChange: () => {},
+      onSubmitDecision: () => {},
+      onCopyCommand: () => {},
+      onOpenPendingItem: () => {},
+    };
+
+    const mustDetail = (id: string): PendingDetailResult => {
+      const found = MOCK_PENDING_DETAILS[id];
+      if (found === undefined) throw new Error(`missing mock pending detail ${id}`);
+      return found;
+    };
+
+    // user_session_only in server mode: links to confirm_url, never renders a Confirm button.
+    const userOnlyDetail = mustDetail(MOCK_PENDING_2_ID);
+    const serverHtml = renderToStaticMarkup(
+      createElement(PendingDetailContent, {
+        ...baseProps,
+        detail: userOnlyDetail,
+        sessionMode: "server",
+        locale: "en",
+      }),
+    );
+    expect(serverHtml).toContain("https://service.saveslot.example/oauth/confirm/mock_tok_2222");
+    expect(serverHtml).toContain("Open confirmation page");
+    expect(serverHtml).toContain(">Reject<");
+    expect(serverHtml).not.toContain(">Confirm<");
+    expect(serverHtml).not.toContain("style=");
+
+    // user_session_only in local mode: renders exact CLI command, no confirm_url, no Confirm button.
+    const { confirm_url: _omittedConfirmUrl, ...localUserOnlyDetail } = userOnlyDetail;
+    const localHtml = renderToStaticMarkup(
+      createElement(PendingDetailContent, {
+        ...baseProps,
+        detail: localUserOnlyDetail,
+        sessionMode: "local",
+        locale: "zh-CN",
+      }),
+    );
+    expect(localHtml).toContain(`saveslot pending resolve ${MOCK_PENDING_2_ID} confirm`);
+    expect(localHtml).not.toContain("Open confirmation page");
+    expect(localHtml).not.toContain(">确认生效<");
+    expect(localHtml).not.toContain("style=");
+
+    // SchemaChange.from rename rendering (EN + zh-CN).
+    const schemaDetail = mustDetail(MOCK_PENDING_5_ID);
+    const schemaEn = renderToStaticMarkup(
+      createElement(PendingDetailContent, {
+        ...baseProps,
+        detail: schemaDetail,
+        sessionMode: "local",
+        locale: "en",
+      }),
+    );
+    expect(schemaEn).toContain("Renamed from: memo");
+    expect(schemaEn).toContain("Destructive");
+    expect(schemaEn).not.toContain("style=");
+
+    const schemaZh = renderToStaticMarkup(
+      createElement(PendingDetailContent, {
+        ...baseProps,
+        detail: schemaDetail,
+        sessionMode: "local",
+        locale: "zh-CN",
+      }),
+    );
+    expect(schemaZh).toContain("原名称：memo");
+    expect(schemaZh).not.toContain("style=");
+
+    // Conflict with candidates & revert list.
+    const conflictHtml = renderToStaticMarkup(
+      createElement(PendingDetailContent, {
+        ...baseProps,
+        detail: mustDetail(MOCK_PENDING_1_ID),
+        sessionMode: "local",
+        locale: "en",
+      }),
+    );
+    expect(conflictHtml).toContain("Take selected candidate");
+    expect(conflictHtml).toContain("Revert to previous");
+    expect(conflictHtml).not.toContain("style=");
+
+    // Blocked item links to blocking deletion and shows no resolve buttons.
+    const blockedHtml = renderToStaticMarkup(
+      createElement(PendingDetailContent, {
+        ...baseProps,
+        detail: mustDetail(MOCK_PENDING_3_ID),
+        sessionMode: "local",
+        locale: "en",
+      }),
+    );
+    expect(blockedHtml).toContain(`href="/pending/${MOCK_PENDING_4_ID}"`);
+    expect(blockedHtml).toContain("No decisions can be submitted");
+    expect(blockedHtml).not.toContain("style=");
+
+    // Deletion in grace period shows live countdown + 50/54 truncation + Cancel button.
+    const delOpenHtml = renderToStaticMarkup(
+      createElement(PendingDetailContent, {
+        ...baseProps,
+        detail: mustDetail(MOCK_PENDING_4_ID),
+        sessionMode: "local",
+        locale: "en",
+      }),
+    );
+    expect(delOpenHtml).toContain("6d 0h 00m 00s");
+    expect(delOpenHtml).toContain("Showing first 50 of 54");
+    expect(delOpenHtml).toContain(">Cancel deletion<");
+    expect(delOpenHtml).not.toContain("style=");
+
+    // Deletion stays cancellable even when the local computer clock is past expires_at (server decides).
+    const delClockAheadHtml = renderToStaticMarkup(
+      createElement(PendingDetailContent, {
+        ...baseProps,
+        nowMs: Date.parse("2026-12-28T08:00:01.000Z"),
+        detail: mustDetail(MOCK_PENDING_4_ID),
+        sessionMode: "local",
+        locale: "en",
+      }),
+    );
+    expect(delClockAheadHtml).toContain("Grace period ended");
+    expect(delClockAheadHtml).toContain(">Cancel deletion<");
+    expect(delClockAheadHtml).not.toContain("style=");
+
+    // Server-reported overdue deletion shows overdue banner (without internal jargon) and hides Cancel button.
+    const delOverdueHtml = renderToStaticMarkup(
+      createElement(PendingDetailContent, {
+        ...baseProps,
+        detail: mustDetail(MOCK_PENDING_7_ID),
+        sessionMode: "local",
+        locale: "en",
+      }),
+    );
+    expect(delOverdueHtml).toContain("awaiting permanent removal");
+    expect(delOverdueHtml).not.toContain("physical erasure");
+    expect(delOverdueHtml).not.toContain(">Cancel deletion<");
+    expect(delOverdueHtml).not.toContain("style=");
+
+    // After a 409 mismatch, inline notice + acknowledgment checkbox appear beside disabled submit buttons.
+    const mismatchHtml = renderToStaticMarkup(
+      createElement(PendingDetailContent, {
+        ...baseProps,
+        detail: mustDetail(MOCK_PENDING_1_ID),
+        sessionMode: "local",
+        locale: "en",
+        mismatchNotice: true,
+        reviewAcknowledged: false,
+      }),
+    );
+    expect(mismatchHtml).toContain("I have reviewed the updated details");
+    expect(mismatchHtml).toContain('type="checkbox"');
+    expect(mismatchHtml).toMatch(/<button[^>]*disabled=""[^>]*>Keep effective<\/button>/);
+
+    // Unknown decision from a newer service is rendered as plain text with NO clickable button.
+    const unknownDecisionItem: PendingDetailResult = {
+      ...mustDetail(MOCK_PENDING_1_ID),
+      decisions: ["keep_effective", "future_custom_action"] as Decision[],
+    };
+    const unknownHtml = renderToStaticMarkup(
+      createElement(PendingDetailContent, {
+        ...baseProps,
+        detail: unknownDecisionItem,
+        sessionMode: "local",
+        locale: "en",
+      }),
+    );
+    expect(unknownHtml).toContain("future_custom_action");
+    expect(unknownHtml).not.toMatch(/<button[^>]*>future_custom_action<\/button>/);
+    expect(unknownHtml).toContain(">Keep effective<");
+  });
+
+  it("renders PrivacyDeletionPreviewBody with plain-language effects, client-side row cap, Artifacts, and zero inline styles", () => {
+    const preview = buildMockPrivacyDeletionPreview([MOCK_SOURCE_BULK_ID], {
+      confirm: "dc_mock_bulk",
+      mode: "local",
+    });
+    const enHtml = renderToStaticMarkup(
+      createElement(PrivacyDeletionPreviewBody, {
+        sources: [MOCK_SOURCE_BULK_ID],
+        preview,
+        locale: "en",
+        nowMs: Date.parse("2026-12-22T08:00:00.000Z"),
+        visibleRowLimit: 50,
+        onShowMoreRows: () => {},
+      }),
+    );
+    expect(enHtml).toContain("7d 0h 00m 00s");
+    expect(enHtml).toContain("Showing first 50 of 64");
+    expect(enHtml).toContain("Show more rows (14 remaining)");
+    expect(enHtml).toContain("Monthly Spending");
+    expect(enHtml).toContain("Whole-slot deletion is not available");
+    // Plain-language impact sections (`now_removes_others`, `now_effective`, `now_awaiting`, `group_keys_cleared`).
+    expect(enHtml).toContain("Removes data written by other writers");
+    expect(enHtml).toContain("Health sync connector");
+    expect(enHtml).toContain("Pending writes that will now take effect");
+    expect(enHtml).toContain("Writes needing confirmation after deletion");
+    expect(enHtml).toContain("Derived summary groups cleared");
+    expect(enHtml).toContain("ledger.monthly_summary: 3 group(s) cleared");
+    // Reader-friendly row result labels & zero internal jargon.
+    expect(enHtml).toContain("Time ranges adjusted");
+    expect(enHtml).toContain("Row deleted");
+    expect(enHtml).not.toContain(">resegmented<");
+    expect(enHtml).not.toContain("physical erasure");
+    expect(enHtml).not.toContain("confirmation handle");
+    expect(enHtml).not.toContain("now_effective:");
+    expect(enHtml).not.toContain("now_awaiting:");
+    expect(enHtml).not.toContain("style=");
+
+    const zhHtml = renderToStaticMarkup(
+      createElement(PrivacyDeletionPreviewBody, {
+        sources: [MOCK_SOURCE_BULK_ID],
+        preview,
+        locale: "zh-CN",
+        nowMs: Date.parse("2026-12-22T08:00:00.000Z"),
+        visibleRowLimit: 50,
+        onShowMoreRows: () => {},
+      }),
+    );
+    expect(zhHtml).toContain("7天 0小时 00分 00秒");
+    expect(zhHtml).toContain("仅显示前 50 条（共 64 条）");
+    expect(zhHtml).toContain("将移除其他写者写入的数据");
+    expect(zhHtml).toContain("将清空的派生汇总分组");
+    expect(zhHtml).not.toContain("style=");
   });
 });
 
