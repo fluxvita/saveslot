@@ -275,7 +275,7 @@ Each tenant is upgraded the first time it is opened, under the tenant's lock. Th
 
 **Checking that it worked**
 
-- The service log has `control_upgraded` with `tables` `control`, `from` 5 and `to` 6, once.
+- The service log has `control_upgraded` with `tables` `control`, `from` 5 and `to` 6, once. If you ran `server init` first, it is not in the log: `server init` said in the terminal that it upgraded the control plane tables from format 5 to 6.
 - For each tenant opened since, it has `upgraded` with `from` 7 and `to` 8, and no `upgrade_failed`.
 - To see it in the databases: `SELECT value FROM control_meta WHERE key = 'format'` in the control database gives 6, and `SELECT value FROM meta WHERE key = 'storage_format'` in a tenant's database gives 8. A tenant nobody has used since still says 7; that is not a fault.
 - Sign in with one account, read something you know, and run `saveslot verify`. Sign-ins and connections from before keep working.

@@ -274,7 +274,7 @@ $ saveslot server init --user alice
 
 **确认升级成功**
 
-- 服务日志里有一条 `control_upgraded`，`tables` 是 `control`，`from` 是 5，`to` 是 6。
+- 服务日志里有一条 `control_upgraded`，`tables` 是 `control`，`from` 是 5，`to` 是 6。先跑了 `server init` 的，日志里没有这一条：`server init` 当时已在终端里报出控制面的表从格式 5 升到了 6。
 - 升级之后打开过的每个租户，各有一条 `upgraded`，`from` 是 7，`to` 是 8；没有 `upgrade_failed`。
 - 也可以直接查库：控制面库里 `SELECT value FROM control_meta WHERE key = 'format'` 得 6，租户库里 `SELECT value FROM meta WHERE key = 'storage_format'` 得 8。升级之后还没人用过的租户仍是 7，这不是故障。
 - 用一个账户登录，读一条你认得的记录，再跑一次 `saveslot verify`。升级之前的登录和连接照常可用。
