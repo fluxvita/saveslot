@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import {
   LINKED_TOOLS,
   NOT_IN_THIS_VERSION,
+  TOOL_LISTED_WITH,
   TOOL_SCOPES,
   toolsOfScopes,
   WRITE_TOOL_PARAMS,
@@ -19,7 +20,14 @@ import type { Principal } from "@fluxvita/saveslot-service";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { expect, describe as group, it } from "vitest";
 import { boundaryNumber } from "./boundary.ts";
-import { missingScope, namedBack, sdkHeaders, withExample, withSegmentKeys } from "./handler.ts";
+import {
+  createMcpAdapter,
+  missingScope,
+  namedBack,
+  sdkHeaders,
+  withExample,
+  withSegmentKeys,
+} from "./handler.ts";
 import { renderError } from "./render.ts";
 import { compose, EFFECT } from "./texts.ts";
 import {
@@ -342,12 +350,10 @@ group("each tool's parameters are its operation's", () => {
     const all = new Set(TOOLS.map((t) => t.name));
     const withChange = describe(tool("slot_definition"), all);
     expect(withChange.description).toContain("slot_change");
-    // A credential that cannot submit a draft is not told to.
-    const readOnly = describe(
-      tool("slot_definition"),
-      new Set([...all].filter((n) => n !== "slot_change")),
-    );
-    expect(readOnly.description).not.toContain("slot_change");
+    // Listed only where slot_change is (05 §1): the document is for changing a slot; the read
+    // itself is saveslot.read's, as over HTTP.
+    expect(tool("slot_definition").listedWith).toBe(tool("slot_change").scope);
+    expect(tool("slot_definition").scope).toBe("saveslot.read");
     // A draft by its ID: the document with the IDs it was given, not the current version.
     const schema = fromJsonSchema(withChange.inputSchema as unknown as JsonSchemaType);
     const d = `d_${"1".repeat(16)}`;
@@ -1071,11 +1077,38 @@ group("scope", () => {
     params: { name },
   });
 
+  it("served by the SDK past the 403 check, a tool the credential may not call is no tool: Unknown tool", async () => {
+    // serverFor serves only callableBy's tools: should refusedTools ever let a call through, the
+    // tool is still not run. slot_change needs saveslot.schema, which a reader does not have.
+    const adapter = createMcpAdapter({ version: () => "0.0.0" });
+    const who = principal(["saveslot.read"]);
+    const response = await adapter.handler.fetch(
+      new Request("http://local/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify(call("slot_change")),
+      }),
+      {
+        authInfo: {
+          token: "",
+          clientId: who.actor,
+          scopes: [...who.scopes],
+          extra: { caller: { principal: who, ctx: {}, tenant: {}, handshake: false } },
+        },
+      },
+    );
+    const text = await response.text();
+    expect(text).toContain('"error"');
+    expect(text).toContain("Unknown tool");
+  });
+
   it("a tool is listed to a credential with its scope", () => {
     const reads = [
       "slot_list",
       "slot_describe",
-      "slot_definition",
       "record_read",
       "record_sql",
       "history_show",
@@ -1095,9 +1128,11 @@ group("scope", () => {
       "record_upsert",
       "pending_resolve",
     ]);
-    // skill_read with saveslot.schema only, where slot_create is (05 §1).
+    // slot_definition and skill_read with saveslot.schema only, where slot_change and slot_create are (05 §1).
     expect(toolsFor(principal(["saveslot.read", "saveslot.schema"])).map((t) => t.name)).toEqual([
-      ...reads,
+      ...reads.slice(0, 2),
+      "slot_definition",
+      ...reads.slice(2),
       "pending_resolve",
       "slot_create",
       "slot_change",
@@ -1162,6 +1197,12 @@ group("scope", () => {
     expect(missingScope(call("record_read"), principal(["saveslot.write"]))).toBe("saveslot.read");
     expect(missingScope(call("record_read"), principal(["saveslot.read"]))).toBeUndefined();
     expect(missingScope(call("slot_change"), principal(["saveslot.read"]))).toBe("saveslot.schema");
+    // Not listed without saveslot.schema, yet served when called by name: the read needs only
+    // saveslot.read, so no step-up to a scope it does not need (05 §1).
+    expect(missingScope(call("slot_definition"), principal(["saveslot.read"]))).toBeUndefined();
+    expect(toolsFor(principal(["saveslot.read"])).map((t) => t.name)).not.toContain(
+      "slot_definition",
+    );
     // No tool by that name, the old names among them: the protocol's error, not a 403.
     expect(missingScope(call("saveslot_query"), principal([]))).toBeUndefined();
     expect(missingScope(call("saveslot_nothing"), principal([]))).toBeUndefined();
@@ -1463,6 +1504,7 @@ group("the contract's table of the tools' scopes", () => {
         [...(t.anyOf ?? [t.scope])].sort(),
       ]);
       expect([t.name, LINKED_TOOLS.has(t.name)]).toEqual([t.name, t.onlyWhere?.linked === true]);
+      expect([t.name, TOOL_LISTED_WITH[t.name]]).toEqual([t.name, t.listedWith]);
     }
   });
 

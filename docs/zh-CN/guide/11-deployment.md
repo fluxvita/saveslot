@@ -56,7 +56,7 @@ Agent 经 **MCP** 连 saveslot（第 1 章介绍过：Agent 调用外部工具�
 
 | 组 | 工具 | 读 / 写 | 做什么 |
 | --- | --- | --- | --- |
-| `slot` | `slot_list`、`slot_describe`、`slot_definition` | 读 | 看有哪些 slot 与表；看几张表的字段、单位；取一个 slot 的完整定义 |
+| `slot` | `slot_list`、`slot_describe`、`slot_definition` | 读 | 看有哪些 slot 与表；看几张表的字段、单位；取一个 slot 的完整定义（给能改 slot 的连接实例） |
 | `slot` | `slot_create`、`slot_change` | 写 | 新建 slot；改已有 slot 的结构（能当场生效的改动见第 9 章） |
 | `record` | `record_read`、`record_sql` | 读 | 按条件读一张表的行（带每行的 `ver`）；只读 SQL，用于汇总与关联 |
 | `record` | `record_write`、`record_undo`、`record_upsert` | 写 | 新增、变更、纠错、撤销；撤回一次写入；按别的系统的键写入 |
@@ -215,7 +215,7 @@ $ saveslot connect http --name "手环 · 连接器" --slots health
 
 | 权限 | 允许 | 默认 |
 |---|---|---|
-| `saveslot.read` | 全部读操作，含删除预览 | 每个连接实例都必须有 |
+| `saveslot.read` | 全部读操作，含删除预览（MCP 上 `slot_definition` 虽是读，要同时有 `saveslot.schema` 才列出） | 每个连接实例都必须有 |
 | `saveslot.write` | 写入；处理与写入有关的事项 | 给 |
 | `saveslot.schema` | 提交 schema 草稿；处理 schema 变更事项 | 命令行签发时给；OAuth 授权页上应用请求了、或应用没有请求任何 scope 时预先勾选，不想给的自己去掉 |
 | `saveslot.delete` | 执行删除；撤回删除 | 命令行签发时不给，要显式要求；OAuth 授权页上应用请求了、或应用没有请求任何 scope 时预先勾选 |

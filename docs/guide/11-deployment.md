@@ -56,7 +56,7 @@ An agent connects to saveslot through **MCP** (introduced in chapter 1: a genera
 
 | Group | Tools | Read / write | What they do |
 | --- | --- | --- | --- |
-| `slot` | `slot_list`, `slot_describe`, `slot_definition` | Read | See which slots and tables there are; see the fields and units of some tables; get one slot's full definition |
+| `slot` | `slot_list`, `slot_describe`, `slot_definition` | Read | See which slots and tables there are; see the fields and units of some tables; get one slot's full definition (for a connection that can change a slot) |
 | `slot` | `slot_create`, `slot_change` | Write | Create a slot; change an existing slot's structure (which changes take effect at once: chapter 9) |
 | `record` | `record_read`, `record_sql` | Read | Read rows of one table by condition (with each row's `ver`); read-only SQL, for totals and joins |
 | `record` | `record_write`, `record_undo`, `record_upsert` | Write | Add, change, correct, revoke; undo one write; write by another system's key |
@@ -215,7 +215,7 @@ Permissions are chosen when a connection is issued, and come in five kinds by ac
 
 | Permission | Allows | Default |
 |---|---|---|
-| `saveslot.read` | All read operations, including the deletion preview | Every connection must have it |
+| `saveslot.read` | All read operations, including the deletion preview (MCP lists `slot_definition` only with `saveslot.schema` too, though it is a read) | Every connection must have it |
 | `saveslot.write` | Writing; handling items related to writing | Given |
 | `saveslot.schema` | Submitting schema drafts; handling schema-change items | Given when issued on the command line; on the OAuth consent page it is ticked in advance when the app asks for it or asks for no scope at all, and the user unticks it if they will not give it |
 | `saveslot.delete` | Executing deletions; cancelling a deletion | Not given when issued on the command line, must be asked for explicitly; on the OAuth consent page it is ticked in advance when the app asks for it or asks for no scope at all |

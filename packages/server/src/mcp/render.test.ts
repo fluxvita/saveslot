@@ -20,7 +20,7 @@ import { blockCatalog, type ContractError } from "@fluxvita/saveslot-service";
 import { describe, expect, it } from "vitest";
 import { errorBody } from "../api.ts";
 import { budgetFor } from "./budget.ts";
-import { renderError, renderResult, renderStrict } from "./render.ts";
+import { type RenderFor, renderError, renderResult, renderStrict } from "./render.ts";
 import { BUDGET } from "./result-budget.ts";
 import { ERRORS, SAMPLES } from "./samples.fixture.ts";
 import { UNTRUSTED_NOTICE } from "./texts.ts";
@@ -966,15 +966,17 @@ describe("what 05 §6 asks for", () => {
     expect(x.filter((l) => l.includes("source key"))).toHaveLength(1);
   });
 
-  it("catalog table: a table with records says what dropping it does, once; none for none, no profile or linked (05 §6)", () => {
+  it("catalog table: a base table with records says what dropping it does, once, to a credential that may drop tables; none for none, no profile, derived or linked (05 §6)", () => {
     const s = sample("catalog_table");
     const tables = s.result["tables"] as R[];
     const first = tables[0] as R;
-    const rendered = (change: R) =>
-      renderResult(s.tool, {
-        ...s.result,
-        tables: [{ ...first, ...change }, ...tables.slice(1)],
-      });
+    const rendered = (change: R, who?: RenderFor) =>
+      renderResult(
+        s.tool,
+        { ...s.result, tables: [{ ...first, ...change }, ...tables.slice(1)] },
+        undefined,
+        who,
+      );
     const line =
       "  dropping it takes its 3 rows out of current reads; they stay in the history, and it cannot be made a current table again";
     const shown = rendered({ profile: { rows: 3 } });
@@ -985,17 +987,27 @@ describe("what 05 §6 asks for", () => {
     expect(rendered({ profile: { rows: 0 } })).not.toContain("dropping it takes");
     expect(rendered({})).not.toContain("dropping it takes");
     expect(rendered({ kind: "linked", profile: { rows: 3 } })).not.toContain("dropping it takes");
+    expect(rendered({ kind: "derived", profile: { rows: 3 } })).not.toContain("dropping it takes");
+    // Said to a credential with saveslot.schema, and when who is not known; not to one without.
+    expect(rendered({ profile: { rows: 3 } }, { scoped: false, schema: true })).toContain(line);
+    expect(rendered({ profile: { rows: 3 } }, { scoped: false, schema: false })).not.toContain(
+      "dropping it takes",
+    );
   });
 
   it("catalog schema: one fixed note on dropping a table when the document has tables (05 §6)", () => {
     const s = sample("catalog_schema");
     const note =
       "Dropping a table (drop_tables) takes its records out of current reads; they stay in the history, and it cannot be made a current table again. slot_describe gives each table's record count.";
-    expect(renderResult(s.tool, s.result).split("\n")).toContain(note);
+    // Said to a credential that can drop tables (05 §6): slot_definition is listed only to one,
+    // but another may call it by name (05 §1).
+    const who = { scoped: false, schema: true };
+    expect(renderResult(s.tool, s.result, new Date(), who).split("\n")).toContain(note);
+    expect(renderResult(s.tool, s.result)).not.toContain("Dropping a table");
     const doc = s.result["document"] as R;
-    expect(renderResult(s.tool, { ...s.result, document: { ...doc, tables: [] } })).not.toContain(
-      "Dropping a table",
-    );
+    expect(
+      renderResult(s.tool, { ...s.result, document: { ...doc, tables: [] } }, new Date(), who),
+    ).not.toContain("Dropping a table");
   });
 
   it("a new entity with keys written alike: their own line first, why, and how to put it right", () => {
