@@ -8,6 +8,9 @@
 // package.json, which needs no build, is read as JSON.
 
 import type {
+  ActivityFeedResult,
+  ActivityPosition,
+  ActivityTablesResult,
   ArtifactDeleteResult,
   ArtifactEvaluateResult,
   ArtifactEvaluation,
@@ -19,16 +22,29 @@ import type {
   DateRangePreset,
   DateStr,
   PendingListResult,
+  QueryResult,
+  Row,
+  WhereOp,
 } from "@fluxvita/saveslot-contract";
 import uiPackage from "../../../ui/package.json" with { type: "json" };
 import type {
   BrowsingCatalogList,
   BrowsingCatalogSlot,
+  BrowsingCatalogTable,
   BrowsingCatalogTables,
 } from "../browsing-contract.ts";
 import type { WebErrorBody, WebSession } from "../session.ts";
 import { challengeOf } from "../signin.ts";
-import { MOCK_PENDING_ITEMS, MOCK_SLOTS } from "./browsing-fixtures.ts";
+import {
+  MOCK_ACTIVITY_ENTRIES,
+  MOCK_ACTIVITY_HEAD_SEQ,
+  MOCK_PENDING_ITEMS,
+  MOCK_SLOTS,
+  MOCK_SOURCES,
+  MOCK_TABLE_ROWS,
+  mockAsOfFor,
+  mockTimelineFor,
+} from "./browsing-fixtures.ts";
 import { ARTIFACTS, type MockArtifact, REVISION_ACTOR, USER } from "./fixtures.ts";
 
 interface MockRevisionRecord {
@@ -563,6 +579,184 @@ function evaluateWithParams(base: ArtifactEvaluation, rawBody: string): Artifact
   return scaled;
 }
 
+function findMockTable(tableRef: string):
+  | {
+      readonly slot: (typeof MOCK_SLOTS)[number];
+      readonly table: BrowsingCatalogTable;
+    }
+  | undefined {
+  for (const slot of MOCK_SLOTS) {
+    const hit = slot.tables.find(
+      (t) =>
+        t.table === tableRef ||
+        t.table === `${slot.summary.slot}.${tableRef}` ||
+        t.table_id === tableRef,
+    );
+    if (hit !== undefined) return { slot, table: hit };
+  }
+  return undefined;
+}
+
+function rawRowFieldValue(row: Row, field: string): unknown {
+  if (field === "valid_from") return row.valid_from ?? null;
+  if (field === "valid_to") return row.valid_to ?? null;
+  return row.values[field] ?? null;
+}
+
+const MOCK_DECIMAL_RE = /^-?\d+(?:\.\d+)?$/;
+
+function isValidMockQuantity(
+  val: unknown,
+): val is { readonly value: string; readonly unit: string } {
+  if (typeof val !== "object" || val === null || Array.isArray(val)) return false;
+  const obj = val as Record<string, unknown>;
+  return (
+    typeof obj["value"] === "string" &&
+    MOCK_DECIMAL_RE.test(obj["value"].trim()) &&
+    typeof obj["unit"] === "string" &&
+    obj["unit"].trim() !== ""
+  );
+}
+
+function normalizeMockQuantity(q: { readonly value: string; readonly unit: string }): {
+  readonly dimension: string;
+  readonly scaled: number;
+} {
+  const num = Number(q.value);
+  const unit = q.unit.trim();
+  if (unit === "km") return { dimension: "length", scaled: num * 1000 };
+  if (unit === "m") return { dimension: "length", scaled: num };
+  if (unit === "kg") return { dimension: "mass", scaled: num * 1000 };
+  if (unit === "g") return { dimension: "mass", scaled: num };
+  return { dimension: `unit:${unit}`, scaled: num };
+}
+
+function compareQuantityValues(a: unknown, b: unknown): number | undefined {
+  if (!isValidMockQuantity(a) || !isValidMockQuantity(b)) return undefined;
+  const na = normalizeMockQuantity(a);
+  const nb = normalizeMockQuantity(b);
+  if (na.dimension !== nb.dimension) return undefined;
+  return na.scaled - nb.scaled;
+}
+
+function comparableValue(val: unknown): string | number | boolean | null {
+  if (val === null || val === undefined) return null;
+  if (isValidMockQuantity(val)) {
+    return normalizeMockQuantity(val).scaled;
+  }
+  if (typeof val === "object" && "value" in val) {
+    const num = Number((val as { value: unknown }).value);
+    return Number.isFinite(num) ? num : String((val as { value: unknown }).value);
+  }
+  if (typeof val === "number" || typeof val === "boolean") return val;
+  return String(val);
+}
+
+function compareValues(a: unknown, b: unknown, fieldType?: string): number {
+  const ca = comparableValue(a);
+  const cb = comparableValue(b);
+  if (ca === null && cb === null) return 0;
+  if (ca === null) return 1;
+  if (cb === null) return -1;
+  if (fieldType === "integer" || fieldType === "decimal" || fieldType === "quantity") {
+    const na = Number(ca);
+    const nb = Number(cb);
+    if (Number.isFinite(na) && Number.isFinite(nb)) return na - nb;
+  }
+  if (typeof ca === "number" && typeof cb === "number") return ca - cb;
+  if (typeof ca === "boolean" && typeof cb === "boolean") return Number(ca) - Number(cb);
+  return String(ca).localeCompare(String(cb));
+}
+
+function matchesWhereClause(
+  row: Row,
+  clause: { readonly field: string; readonly op: WhereOp; readonly value?: unknown },
+  fieldType?: string,
+): boolean {
+  const actual = rawRowFieldValue(row, clause.field);
+  if (clause.op === "is_null") {
+    const wantNull = clause.value !== false;
+    return wantNull ? actual === null : actual !== null;
+  }
+  if (actual === null) return false;
+  if (fieldType === "quantity") {
+    if (clause.op === "in") {
+      const list = Array.isArray(clause.value) ? clause.value : [];
+      return list.some((candidate) => compareQuantityValues(actual, candidate) === 0);
+    }
+    const cmp = compareQuantityValues(actual, clause.value);
+    if (cmp === undefined) return clause.op === "!=";
+    switch (clause.op) {
+      case "=":
+        return cmp === 0;
+      case "!=":
+        return cmp !== 0;
+      case "<":
+        return cmp < 0;
+      case "<=":
+        return cmp <= 0;
+      case ">":
+        return cmp > 0;
+      case ">=":
+        return cmp >= 0;
+      default:
+        return false;
+    }
+  }
+  if (clause.op === "contains") {
+    return String(actual)
+      .toLowerCase()
+      .includes(String(clause.value ?? "").toLowerCase());
+  }
+  if (clause.op === "in") {
+    const list = Array.isArray(clause.value) ? clause.value : [];
+    return list.some((candidate) => compareValues(actual, candidate, fieldType) === 0);
+  }
+  const cmp = compareValues(actual, clause.value, fieldType);
+  switch (clause.op) {
+    case "=":
+      return cmp === 0;
+    case "!=":
+      return cmp !== 0;
+    case "<":
+      return cmp < 0;
+    case "<=":
+      return cmp <= 0;
+    case ">":
+      return cmp > 0;
+    case ">=":
+      return cmp >= 0;
+  }
+}
+
+function parseActivityPositionParam(
+  raw: string | null,
+):
+  | { readonly ok: true; readonly value: ActivityPosition | "end" | undefined }
+  | { readonly ok: false } {
+  if (raw === null || raw === "") return { ok: true, value: undefined };
+  if (raw === "end") return { ok: true, value: "end" };
+  const m = /^(\d+):(\d+)$/.exec(raw);
+  if (m === null) return { ok: false };
+  const seq = Number(m[1]);
+  const restore_count = Number(m[2]);
+  if (!Number.isSafeInteger(seq) || !Number.isSafeInteger(restore_count)) return { ok: false };
+  return { ok: true, value: { seq, restore_count } };
+}
+
+function parseJsonBody(rawBody: string): Record<string, unknown> {
+  if (rawBody.trim() === "") return {};
+  try {
+    const raw: unknown = JSON.parse(rawBody);
+    if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
+      return raw as Record<string, unknown>;
+    }
+  } catch {
+    // Fall through to empty object.
+  }
+  return {};
+}
+
 /** The answer of the mock to one request. */
 export async function handleMock(scenario: MockScenario, req: MockRequest): Promise<MockAnswer> {
   const url = new URL(req.url, "http://viewer.invalid");
@@ -743,6 +937,274 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
     const body: PendingListResult = {
       items: matched.slice(0, limit),
       total: matched.length,
+    };
+    return { status: 200, body };
+  }
+
+  if (path === "/web/query" && method === "POST") {
+    const body = parseJsonBody(req.body);
+    const tableRef = typeof body["table"] === "string" ? body["table"] : "";
+    const resolved = findMockTable(tableRef);
+    if (resolved === undefined) return error(404, "not_found", { reason: "table" });
+
+    const fieldTypes = new Map(resolved.table.fields.map((f) => [f.name, f.type]));
+    const includeRevoked = body["include_revoked"] === true;
+    const allRows = [...(MOCK_TABLE_ROWS[resolved.table.table] ?? [])].filter(
+      (r) => includeRevoked || r.marks?.revoked === undefined,
+    );
+
+    const hasRowParam = Object.hasOwn(body, "row") && body["row"] !== undefined;
+    const hasEntityParam = Object.hasOwn(body, "entity") && body["entity"] !== undefined;
+    if (hasRowParam && hasEntityParam) {
+      return error(400, "invalid_argument", { reason: "mutually_exclusive", param: "entity" });
+    }
+    if (hasRowParam || hasEntityParam) {
+      const targetParam = hasRowParam ? "row" : "entity";
+      if (resolved.table.kind === "derived") {
+        return error(400, "invalid_argument", { reason: "derived_table", param: targetParam });
+      }
+      if (resolved.table.kind === "linked") {
+        return error(400, "invalid_argument", { reason: "linked_table", param: targetParam });
+      }
+      const isStateTable = resolved.table.time?.type === "state";
+      if (hasRowParam) {
+        if (isStateTable || typeof body["row"] !== "string" || !body["row"].startsWith("r_")) {
+          return error(400, "invalid_argument", { reason: "malformed", param: "row" });
+        }
+      } else {
+        if (!isStateTable) {
+          return error(400, "invalid_argument", { reason: "not_state_table", param: "entity" });
+        }
+        if (typeof body["entity"] !== "string" || !body["entity"].startsWith("e_")) {
+          return error(400, "invalid_argument", { reason: "malformed", param: "entity" });
+        }
+      }
+    }
+
+    const rowFilter = typeof body["row"] === "string" ? body["row"] : undefined;
+    const entityFilter = typeof body["entity"] === "string" ? body["entity"] : undefined;
+    let filtered = allRows;
+    if (rowFilter !== undefined) {
+      filtered = filtered.filter((r) => r.row === rowFilter);
+    } else if (entityFilter !== undefined) {
+      filtered = filtered.filter((r) => r.entity === entityFilter);
+    }
+
+    const validDuring = body["valid_during"];
+    const hasValidDuring =
+      Array.isArray(validDuring) &&
+      validDuring.length === 2 &&
+      typeof validDuring[0] === "string" &&
+      (validDuring[1] === null || typeof validDuring[1] === "string");
+
+    const where = Array.isArray(body["where"]) ? body["where"] : [];
+    for (let i = 0; i < where.length; i++) {
+      const rawClause = where[i];
+      if (typeof rawClause !== "object" || rawClause === null) continue;
+      const clause = rawClause as { field?: unknown; op?: unknown; value?: unknown };
+      if (typeof clause.field !== "string" || typeof clause.op !== "string") continue;
+      const fieldName = clause.field;
+      // Mirror 04-contract §4 (`read/params.ts`): `valid_from` / `valid_to` in `where` are only
+      // allowed on state tables read over an interval (`valid_during`).
+      if (fieldName === "valid_from" || fieldName === "valid_to") {
+        if (resolved.table.time?.type !== "state" || !hasValidDuring) {
+          return error(400, "invalid_argument", {
+            reason: "malformed",
+            param: `where/${i}/field`,
+          });
+        }
+      }
+      const fieldType = fieldTypes.get(fieldName);
+      // Mirror 04-contract `where`: quantity comparison values must carry `{ value, unit }`.
+      if (fieldType === "quantity" && clause.op !== "is_null") {
+        if (clause.op === "in") {
+          if (
+            !Array.isArray(clause.value) ||
+            clause.value.length === 0 ||
+            !clause.value.every(isValidMockQuantity)
+          ) {
+            return error(400, "invalid_argument", { reason: "malformed", param: "where" });
+          }
+        } else if (!isValidMockQuantity(clause.value)) {
+          return error(400, "invalid_argument", { reason: "malformed", param: "where" });
+        }
+      }
+      filtered = filtered.filter((r) =>
+        matchesWhereClause(
+          r,
+          { field: fieldName, op: clause.op as WhereOp, value: clause.value },
+          fieldType,
+        ),
+      );
+    }
+
+    const order = Array.isArray(body["order"]) ? body["order"] : [];
+    if (order.length > 0) {
+      filtered = [...filtered].sort((a, b) => {
+        for (const rawRule of order) {
+          if (typeof rawRule !== "object" || rawRule === null) continue;
+          const rule = rawRule as { field?: unknown; dir?: unknown };
+          if (typeof rule.field !== "string") continue;
+          const cmp = compareValues(
+            rawRowFieldValue(a, rule.field),
+            rawRowFieldValue(b, rule.field),
+            fieldTypes.get(rule.field),
+          );
+          if (cmp !== 0) return rule.dir === "desc" ? -cmp : cmp;
+        }
+        return 0;
+      });
+    }
+
+    const detail = body["detail"] === "detailed";
+    const limitRaw = typeof body["limit"] === "number" ? Math.floor(body["limit"]) : 20;
+    const limit = Math.min(Math.max(limitRaw, 1), 200);
+    const cursorRaw = typeof body["cursor"] === "string" ? body["cursor"] : undefined;
+    let offset = 0;
+    if (cursorRaw !== undefined) {
+      if (cursorRaw === "cur_mock_expired") {
+        return error(410, "handle_expired", { reason: "expired" });
+      }
+      const m = /^cur_mock_(\d+)$/.exec(cursorRaw);
+      if (m === null) return error(400, "invalid_argument", { param: "cursor" });
+      offset = Number(m[1]);
+    }
+    const pageRows = filtered.slice(offset, offset + limit).map((r) => {
+      if (detail) return r;
+      const { detail: _detail, ...rest } = r;
+      return rest;
+    });
+    const nextOffset = offset + pageRows.length;
+    const result: QueryResult = {
+      table: resolved.table.table,
+      slot: resolved.slot.summary.slot,
+      sv: resolved.table.sv,
+      total: filtered.length,
+      rows: pageRows,
+      ...(nextOffset < filtered.length ? { next_cursor: `cur_mock_${nextOffset}` } : {}),
+      ...(resolved.table.kind === "linked"
+        ? {
+            linked: {
+              table: resolved.table.table,
+              default_window_hours: 168,
+            },
+          }
+        : {}),
+    };
+    return { status: 200, body: result };
+  }
+
+  if (path === "/web/history" && method === "POST") {
+    const body = parseJsonBody(req.body);
+    const mode = body["mode"] === "as_of" ? "as_of" : "timeline";
+    const tableRef = typeof body["table"] === "string" ? body["table"] : "";
+    const resolved = findMockTable(tableRef);
+    if (resolved === undefined) return error(404, "not_found", { reason: "table" });
+    if (resolved.table.kind === "linked") {
+      return error(400, "invalid_argument", { reason: "linked_table" });
+    }
+    const allRows = MOCK_TABLE_ROWS[resolved.table.table] ?? [];
+    const targetRow =
+      typeof body["row"] === "string"
+        ? allRows.find((r) => r.row === body["row"])
+        : typeof body["entity"] === "string"
+          ? allRows.find((r) => r.entity === body["entity"])
+          : allRows[0];
+    if (targetRow === undefined) return error(404, "not_found", { reason: "row" });
+
+    if (mode === "as_of") {
+      const asOf = body["as_of"];
+      if (typeof asOf !== "number" && typeof asOf !== "string") {
+        return error(400, "invalid_argument", { param: "as_of" });
+      }
+      return { status: 200, body: mockAsOfFor(resolved.table.table, targetRow, asOf) };
+    }
+    return { status: 200, body: mockTimelineFor(resolved.table.table, targetRow) };
+  }
+
+  const sourceMatch = /^\/web\/sources\/([^/]+)$/.exec(path);
+  if (sourceMatch !== null && method === "GET") {
+    const sourceId = decodeURIComponent(sourceMatch[1] ?? "");
+    const source = MOCK_SOURCES[sourceId];
+    if (source === undefined) return error(404, "not_found", { reason: "source" });
+    return { status: 200, body: source };
+  }
+
+  if (path === "/web/activity" && method === "GET") {
+    const afterParsed = parseActivityPositionParam(url.searchParams.get("after"));
+    if (!afterParsed.ok)
+      return error(400, "invalid_argument", { reason: "malformed", param: "after" });
+    const beforeParsed = parseActivityPositionParam(url.searchParams.get("before"));
+    if (!beforeParsed.ok || beforeParsed.value === "end") {
+      return error(400, "invalid_argument", { reason: "malformed", param: "before" });
+    }
+    if (
+      afterParsed.value !== undefined &&
+      afterParsed.value !== "end" &&
+      afterParsed.value.restore_count !== 0
+    ) {
+      return error(410, "handle_expired", {
+        reason: "restored",
+        current: { seq: MOCK_ACTIVITY_HEAD_SEQ, restore_count: 0 },
+      });
+    }
+    const slotFilter = url.searchParams.get("slot");
+    const matchedSlot =
+      slotFilter !== null
+        ? MOCK_SLOTS.find((s) => s.summary.slot_id === slotFilter || s.summary.slot === slotFilter)
+        : undefined;
+    const afterSeq =
+      afterParsed.value === "end" ? MOCK_ACTIVITY_HEAD_SEQ : (afterParsed.value?.seq ?? 0);
+    const entries = MOCK_ACTIVITY_ENTRIES.filter((e) => {
+      if (e.seq <= afterSeq) return false;
+      if (matchedSlot !== undefined && e.slot_id !== matchedSlot.summary.slot_id) return false;
+      return true;
+    });
+    const body: ActivityFeedResult = {
+      mode: "feed",
+      restore_count: 0,
+      head_seq: MOCK_ACTIVITY_HEAD_SEQ,
+      entries,
+      next_position: { seq: MOCK_ACTIVITY_HEAD_SEQ, restore_count: 0 },
+      has_more: false,
+    };
+    return { status: 200, body };
+  }
+
+  const activityTablesMatch = /^\/web\/slots\/([^/]+)\/activity\/tables$/.exec(path);
+  if (activityTablesMatch !== null && method === "GET") {
+    const slotKey = decodeURIComponent(activityTablesMatch[1] ?? "");
+    const slotMatch = MOCK_SLOTS.find(
+      (s) => s.summary.slot_id === slotKey || s.summary.slot === slotKey,
+    );
+    if (slotMatch === undefined) return error(404, "not_found", { reason: "slot" });
+    const afterParsed = parseActivityPositionParam(url.searchParams.get("after"));
+    if (!afterParsed.ok || afterParsed.value === "end") {
+      return error(400, "invalid_argument", { reason: "malformed", param: "after" });
+    }
+    if (afterParsed.value !== undefined && afterParsed.value.restore_count !== 0) {
+      return error(410, "handle_expired", {
+        reason: "restored",
+        current: { seq: MOCK_ACTIVITY_HEAD_SEQ, restore_count: 0 },
+      });
+    }
+    const body: ActivityTablesResult = {
+      mode: "tables",
+      slot: slotMatch.summary.slot,
+      slot_id: slotMatch.summary.slot_id,
+      restore_count: 0,
+      head_seq: MOCK_ACTIVITY_HEAD_SEQ,
+      sv: slotMatch.summary.sv,
+      tables: slotMatch.tables
+        .filter((t) => t.kind === "base" || t.kind === "derived")
+        .map((t) => ({
+          table_id: t.table_id,
+          table: t.table,
+          kind: t.kind === "derived" ? "derived" : "base",
+          last_op: MOCK_ACTIVITY_HEAD_SEQ,
+          last_at: "2026-12-14T09:15:00.000Z",
+          last_actor: USER.id as ActivityTablesResult["tables"][number]["last_actor"],
+        })),
     };
     return { status: 200, body };
   }

@@ -8,6 +8,9 @@
 // `X-Web-Session`; there is no cookie and no CSRF token.
 
 import type {
+  ActivityFeedResult,
+  ActivityPosition,
+  ActivityTablesResult,
   ArtifactDeleteResult,
   ArtifactEvaluateResult,
   ArtifactGetResult,
@@ -16,10 +19,19 @@ import type {
   ArtifactPatchOp,
   ArtifactSpec,
   ArtifactWriteResult,
+  AsOfParams,
+  AsOfResult,
+  HistoryParams,
+  HistoryResult,
   ItemStatus,
   ItemType,
   ParamValue,
   PendingListResult,
+  QueryParams,
+  QueryResult,
+  SourcesGetResult,
+  TimelineParams,
+  TimelineResult,
 } from "@fluxvita/saveslot-contract";
 import type {
   BrowsingCatalogList,
@@ -107,6 +119,10 @@ const queryOf = (q: Query = {}): string => {
   const text = s.toString();
   return text === "" ? "" : `?${text}`;
 };
+
+function formatActivityPos(pos: ActivityPosition | "end"): string {
+  return pos === "end" ? "end" : `${pos.seq}:${pos.restore_count}`;
+}
 
 /** What `POST /web/session` answers: the session, and in local mode the short-lived token apart. */
 interface RedeemAnswer {
@@ -374,6 +390,75 @@ export class WebClient {
     return this.#call<PendingListResult>(
       "GET",
       `/web/pending${queryOf(rest)}`,
+      signal !== undefined ? { signal } : {},
+    );
+  }
+
+  /** `POST /web/query` (`query` table rows or a single `row`/`entity`). */
+  queryTable(params: QueryParams, signal?: AbortSignal) {
+    return this.#call<QueryResult>("POST", "/web/query", {
+      body: params,
+      ...(signal !== undefined ? { signal } : {}),
+    });
+  }
+
+  /** `POST /web/history` (`timeline`, `as_of`, or `changes`). */
+  history(params: TimelineParams, signal?: AbortSignal): Promise<TimelineResult>;
+  history(params: AsOfParams, signal?: AbortSignal): Promise<AsOfResult>;
+  history(params: HistoryParams, signal?: AbortSignal): Promise<HistoryResult>;
+  history(params: HistoryParams, signal?: AbortSignal) {
+    return this.#call<HistoryResult>("POST", "/web/history", {
+      body: params,
+      ...(signal !== undefined ? { signal } : {}),
+    });
+  }
+
+  /** `GET /web/sources/{id}` (`sources` `get`, with `produced` capped at 50 + `produced_total`). */
+  getSource(sourceId: string, signal?: AbortSignal) {
+    return this.#call<SourcesGetResult>(
+      "GET",
+      `/web/sources/${encodeURIComponent(sourceId)}`,
+      signal !== undefined ? { signal } : {},
+    );
+  }
+
+  /** `GET /web/activity` (`activity` `feed`, with `wait_ms` capped at 30000). */
+  getActivity(
+    q: {
+      slot?: string;
+      order?: "asc" | "desc";
+      after?: ActivityPosition | "end";
+      before?: ActivityPosition;
+      exclude_actor?: string;
+      include_principals?: boolean;
+      limit?: number;
+      wait_ms?: number;
+      signal?: AbortSignal;
+    } = {},
+  ) {
+    const { signal, after, before, wait_ms, ...rest } = q;
+    const clampedWait =
+      wait_ms !== undefined ? Math.min(Math.max(Math.floor(wait_ms), 0), 30_000) : undefined;
+    return this.#call<ActivityFeedResult>(
+      "GET",
+      `/web/activity${queryOf({
+        ...rest,
+        ...(after !== undefined ? { after: formatActivityPos(after) } : {}),
+        ...(before !== undefined ? { before: formatActivityPos(before) } : {}),
+        ...(clampedWait !== undefined ? { wait_ms: clampedWait } : {}),
+      })}`,
+      signal !== undefined ? { signal } : {},
+    );
+  }
+
+  /** `GET /web/slots/{slot}/activity/tables` (`activity` `tables`). */
+  getActivityTables(slot: string, q: { after?: ActivityPosition; signal?: AbortSignal } = {}) {
+    const { signal, after } = q;
+    return this.#call<ActivityTablesResult>(
+      "GET",
+      `/web/slots/${encodeURIComponent(slot)}/activity/tables${queryOf({
+        ...(after !== undefined ? { after: formatActivityPos(after) } : {}),
+      })}`,
       signal !== undefined ? { signal } : {},
     );
   }

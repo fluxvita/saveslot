@@ -19,6 +19,7 @@ import { ArtifactListPage } from "./components/ArtifactListPage.tsx";
 import { AsciiAmbientCanvas } from "./components/AsciiAmbientCanvas.tsx";
 import { CodeFailedView, FatalErrorView, SignedOutView } from "./components/AuthViews.tsx";
 import { NotFoundView } from "./components/NotFoundView.tsx";
+import { RowDetailPage } from "./components/RowDetailPage.tsx";
 import { SectionPlaceholder } from "./components/SectionPlaceholder.tsx";
 import { SlotDetailPage } from "./components/SlotDetailPage.tsx";
 import { SlotsListPage } from "./components/SlotsListPage.tsx";
@@ -29,8 +30,10 @@ import {
   artifactPath,
   artifactsPath,
   parseRoute,
+  pendingItemPath,
   pendingListPath,
   routeSection,
+  rowPath,
   slotPath,
   slotsPath,
   tablePath,
@@ -323,16 +326,25 @@ export function App({
             locale={locale}
             onGoSlots={() => navigate(slotsPath())}
             onOpenSlot={(id) => navigate(slotPath(id))}
+            onOpenRow={(sid, tid, rid) => navigate(rowPath(sid, tid, rid))}
+            onOpenPendingItem={(itemId) => navigate(pendingItemPath(itemId))}
             onUnauthorized={handleUnauthorized}
           />
         )}
 
         {state?.kind === "ready" && route.kind === "row" && (
-          <SectionPlaceholder
-            kind="row"
+          <RowDetailPage
+            key={`${route.slotId}/${route.tableId}/${route.rowId}`}
+            client={client}
+            slotId={route.slotId}
+            tableId={route.tableId}
+            rowId={route.rowId}
             locale={locale}
-            itemId={route.rowId}
             onGoSlots={() => navigate(slotsPath())}
+            onOpenSlot={(id) => navigate(slotPath(id))}
+            onOpenTable={(sid, tid) => navigate(tablePath(sid, tid))}
+            onOpenPendingItem={(itemId) => navigate(pendingItemPath(itemId))}
+            onUnauthorized={handleUnauthorized}
           />
         )}
 

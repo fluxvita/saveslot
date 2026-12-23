@@ -34,11 +34,34 @@ function mockWeb(): Plugin {
             body: Buffer.concat(chunks).toString("utf8"),
           };
           const answer = await handleMock(scenario, request);
-          res.statusCode = answer.status;
-          res.setHeader("content-type", "application/json");
-          res.setHeader("cache-control", "no-store");
-          for (const [k, v] of Object.entries(answer.headers ?? {})) res.setHeader(k, v);
-          res.end(answer.body === undefined ? "" : JSON.stringify(answer.body));
+          const send = () => {
+            if (res.writableEnded || res.destroyed) return;
+            res.statusCode = answer.status;
+            res.setHeader("content-type", "application/json");
+            res.setHeader("cache-control", "no-store");
+            for (const [k, v] of Object.entries(answer.headers ?? {})) res.setHeader(k, v);
+            res.end(answer.body === undefined ? "" : JSON.stringify(answer.body));
+          };
+          // Emulate long-poll pause on empty /web/activity responses in dev mode so browsers do not spin.
+          if (
+            url.startsWith("/web/activity?") &&
+            answer.status === 200 &&
+            typeof answer.body === "object" &&
+            answer.body !== null &&
+            "entries" in answer.body &&
+            Array.isArray((answer.body as { entries: unknown[] }).entries) &&
+            (answer.body as { entries: unknown[] }).entries.length === 0
+          ) {
+            const parsedUrl = new URL(url, "http://viewer.invalid");
+            const waitMs = Number(parsedUrl.searchParams.get("wait_ms") ?? "0");
+            if (Number.isFinite(waitMs) && waitMs > 0) {
+              const delay = Math.min(Math.floor(waitMs), 5_000);
+              const timer = setTimeout(send, delay);
+              req.on("close", () => clearTimeout(timer));
+              return;
+            }
+          }
+          send();
         });
       });
     },
@@ -61,7 +84,7 @@ export default defineConfig({
   // The render tests load the components on the server: the workspace's sources, transformed.
   ssr: {
     resolve: { conditions: ["source"], externalConditions: ["source"] },
-    noExternal: ["@fluxvita/saveslot-ui"],
+    noExternal: [/^@fluxvita\/saveslot-/],
   },
   build: {
     // dist/app, apart from dist/types (tsc's declarations), which emptying dist would take away.

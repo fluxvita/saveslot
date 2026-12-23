@@ -1,17 +1,20 @@
 // Table page (`/slots/{slot_id}/tables/{table_id}`): resolves stable `table_id` via `catalog`
-// (`list`), loads the table's full field schema (`catalog` `table`), and renders localized display
-// names, field constraints, derivation rules, and linked-provider details. Interactive record
-// browsing lands in PR 2 of #639.
+// (`list`), loads the table's full field schema (`catalog` `table`), and renders both the schema
+// view and the read-only Records tab (per-field filtering, sorting, cursor paging, full marks,
+// and manual-refresh activity banner).
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BrowsingCatalogSlot, BrowsingCatalogTable } from "../browsing-contract.ts";
 import type { WebClient } from "../client.ts";
 import { runTableDetailLoad } from "../detail-loaders.ts";
+import { useActivityPoll } from "../hooks/useActivityPoll.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import { pickDisplayName, shortTableName } from "../labels.ts";
 import { RequestGate } from "../request-gate.ts";
+import { ActivityBanner } from "./ActivityBanner.tsx";
 import { RefreshIcon } from "./Icons.tsx";
 import { NotFoundView } from "./NotFoundView.tsx";
+import { TableRecordsTab } from "./TableRecordsTab.tsx";
 
 function tableKindLabel(kind: "base" | "derived" | "linked", locale: ViewerLocale): string {
   const s = getStrings(locale);
@@ -35,6 +38,8 @@ export function TableDetailPage({
   locale,
   onGoSlots,
   onOpenSlot,
+  onOpenRow,
+  onOpenPendingItem,
   onUnauthorized,
 }: {
   readonly client: WebClient;
@@ -43,12 +48,15 @@ export function TableDetailPage({
   readonly locale: ViewerLocale;
   readonly onGoSlots: () => void;
   readonly onOpenSlot: (slotId: string) => void;
+  readonly onOpenRow: (slotId: string, tableId: string, rowId: string) => void;
+  readonly onOpenPendingItem: (itemId: string) => void;
   readonly onUnauthorized: (login: string | undefined, reason: string | undefined) => void;
 }) {
   const s = getStrings(locale);
   const [slot, setSlot] = useState<BrowsingCatalogSlot | null>(null);
   const [table, setTable] = useState<BrowsingCatalogTable | null>(null);
-  const [activeTab, setActiveTab] = useState<"fields" | "records">("fields");
+  const [activeTab, setActiveTab] = useState<"fields" | "records">("records");
+  const [refreshToken, setRefreshToken] = useState(0);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -87,12 +95,27 @@ export function TableDetailPage({
     gate?.setScope(`${slotId}/${tableId}`);
     setSlot(null);
     setTable(null);
-    setActiveTab("fields");
+    setActiveTab("records");
     void loadTable();
     return () => {
       gate?.abort();
     };
   }, [loadTable, slotId, tableId]);
+
+  const activity = useActivityPoll({
+    client,
+    slot: slot?.slot,
+    slotId: slot?.slot_id,
+    tableId: table?.table_id,
+    enabled: slot !== null && table !== null && !notFound,
+    onUnauthorized,
+  });
+
+  const handleManualRefresh = () => {
+    activity.dismissAndAcknowledge();
+    void loadTable();
+    setRefreshToken((n) => n + 1);
+  };
 
   if (loading && table === null) {
     return <div className="ss-empty-compact">{s.loading}</div>;
@@ -159,12 +182,20 @@ export function TableDetailPage({
             aria-label={s.refreshNow}
             title={s.refreshNow}
             disabled={loading}
-            onClick={() => void loadTable()}
+            onClick={handleManualRefresh}
           >
             <RefreshIcon className={loading ? "wv-spin" : undefined} />
           </button>
         </div>
       </header>
+
+      <ActivityBanner
+        hasUpdates={activity.hasUpdates}
+        restored={activity.restored}
+        locale={locale}
+        refreshing={loading}
+        onRefresh={handleManualRefresh}
+      />
 
       <div className="wv-slot-meta-row wv-slot-meta-bar">
         <span className="wv-mono-id">{table.table}</span>
@@ -218,10 +249,16 @@ export function TableDetailPage({
       </div>
 
       {activeTab === "records" ? (
-        <section className="wv-center-stage">
-          <h2>{s.tableRecordsPendingTitle}</h2>
-          <p>{s.tableRecordsPendingDesc}</p>
-        </section>
+        <TableRecordsTab
+          client={client}
+          slot={slot}
+          table={table}
+          locale={locale}
+          refreshToken={refreshToken}
+          onOpenRow={onOpenRow}
+          onOpenPendingItem={onOpenPendingItem}
+          onUnauthorized={onUnauthorized}
+        />
       ) : (
         <div className="wv-schema-stack">
           <div className="wv-schema-meta-grid">
