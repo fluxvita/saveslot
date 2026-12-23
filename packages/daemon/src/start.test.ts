@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   renameSync,
@@ -14,12 +15,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { initLocalHome } from "@fluxvita/saveslot-service";
+import { initLocalHome, upgradeBackupDir } from "@fluxvita/saveslot-service";
 import { osFileLock } from "@fluxvita/saveslot-store-pglite";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { testBackend } from "../../store-pglite/src/testing/test-backend.fixture.ts";
 import { init, start, status, stop } from "./commands.ts";
-import { CURRENT_FORMAT } from "./format-sample-paths.fixture.ts";
+import { unpackLocalSample } from "./format-sample.fixture.ts";
+import { CURRENT_FORMAT, REPO, SAMPLES_DIR } from "./format-sample-paths.fixture.ts";
 import { homeTemplate } from "./home-copy.fixture.ts";
 import { health } from "./local-request.ts";
 import { daemonVersion } from "./main.ts";
@@ -449,6 +451,58 @@ describe("start right after the service was killed", () => {
       } finally {
         await stop(home, capture().io);
       }
+    },
+    T,
+  );
+});
+
+describe("start, on a home of an older format whose backup is not made (06-cli §3 step 3)", () => {
+  /** A home of format 7, as 0.5 left it, in a directory of its own, and where its backup goes. */
+  const oldHome = () => {
+    const root = mkdtempSync(join(tmpdir(), "saveslot-start-"));
+    roots.push(root);
+    const home = used(join(root, "home"));
+    unpackLocalSample(join(REPO, SAMPLES_DIR, "7/local"), home);
+    return { root, home, backup: upgradeBackupDir(home, 7) };
+  };
+  const refused = async (home: string, f: { why: string; dir: string; code?: string }) => {
+    const c = capture();
+    expect(await start(home, c.io)).toBe(5);
+    expect(c.out).toEqual([]);
+    expect(c.err.at(-1)).toBe(TEXTS.startUpgradeBackupFailed(f));
+    const s = capture();
+    expect(await status(home, s.io)).toBe(7);
+    expect(s.out.join("\n")).toContain(
+      "upgrade_failed at step backup of the storage format upgrade",
+    );
+  };
+
+  it(
+    "a backup of other data in its place: 5, said with its path; moved away, the next start upgrades",
+    async () => {
+      const { root, home, backup } = oldHome();
+      mkdirSync(backup);
+      writeFileSync(join(backup, "backup.json"), "{}");
+      await refused(home, { why: "backup_differs", dir: backup });
+      expect(readFileSync(join(backup, "backup.json"), "utf8")).toBe("{}");
+      renameSync(backup, join(root, "kept"));
+      expect(await start(home, capture().io)).toBe(0);
+      expect(existsSync(join(backup, "data"))).toBe(true);
+    },
+    T,
+  );
+
+  it.skipIf(process.getuid?.() === 0)(
+    "no permission to write next to the home: 5, said with the error's code; given, it upgrades",
+    async () => {
+      const { root, home, backup } = oldHome();
+      chmodSync(root, 0o500);
+      try {
+        await refused(home, { why: "copy_failed", dir: backup, code: "EACCES" });
+      } finally {
+        chmodSync(root, 0o700);
+      }
+      expect(await start(home, capture().io)).toBe(0);
     },
     T,
   );

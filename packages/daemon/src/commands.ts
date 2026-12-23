@@ -53,6 +53,7 @@ import {
   readTenantDirectory,
   rotateSession,
   ServiceRunning,
+  upgradeBackupDir,
 } from "@fluxvita/saveslot-service";
 import { checkLockAvailable, osFileLock, PgliteStoreError } from "@fluxvita/saveslot-store-pglite";
 import { installAutostart, type System, stableNode, uninstallAutostart } from "./autostart.ts";
@@ -67,7 +68,7 @@ import {
 } from "./config.ts";
 import { type DoctorOptions, doctor } from "./doctor.ts";
 import { initBackend } from "./init-backend.ts";
-import { health, upgradeOf } from "./local-request.ts";
+import { health, UPGRADE_STEP, upgradeOf } from "./local-request.ts";
 import { nodeOptions } from "./low-memory.ts";
 import { daemonVersion, main } from "./main.ts";
 import { runBridge } from "./mcp-bridge.ts";
@@ -89,7 +90,7 @@ import {
   socketFile,
 } from "./service.ts";
 import { homeProblem } from "./setup-support.ts";
-import { TEXTS } from "./texts.ts";
+import { type BackupFailure, TEXTS } from "./texts.ts";
 
 export { CLOCK_BEHIND_MS, clockBehind, looksSynced };
 
@@ -471,7 +472,7 @@ async function startService(
       child.kill("SIGTERM");
       await Promise.race([gone, sleep(FAILED_EXIT_WAIT_MS)]);
     }
-    const f = failedStart(h);
+    const f = failedStart(h, await backupFailure(home, h));
     io.err(f.text);
     return f.code;
   }
@@ -487,9 +488,13 @@ async function startService(
 /**
  * What `start` says, and its exit code, for a service that answered `failed`. A store of another
  * format, or one whose upgrade failed, is refused until something is done about it (06-cli §6.2:
- * 5); any other failure of a started service may pass on a retry (7).
+ * 5); any other failure of a started service may pass on a retry (7). `backup`: why the backup
+ * before an upgrade was not made, when it is known (`backupFailure`).
  */
-export function failedStart(h: HealthBody): { readonly text: string; readonly code: number } {
+export function failedStart(
+  h: HealthBody,
+  backup?: BackupFailure,
+): { readonly text: string; readonly code: number } {
   switch (h.reason) {
     case "data_dir_permissions":
       return { text: TEXTS.startDataDirOpen, code: 7 };
@@ -503,12 +508,35 @@ export function failedStart(h: HealthBody): { readonly text: string; readonly co
       return {
         text:
           upgradeOf(h)?.step === "backup"
-            ? TEXTS.startUpgradeBackupFailed
+            ? TEXTS.startUpgradeBackupFailed(backup)
             : TEXTS.startUpgradeFailed(upgradeOf(h)?.step),
         code: 5,
       };
     default:
       return { text: TEXTS.startFailed(h.reason ?? "failed"), code: 7 };
+  }
+}
+
+/**
+ * Why the service that answered `h` did not make the backup before an upgrade, as it kept it under
+ * run/ (`lastFailureFile`), and where that backup goes; undefined when it is not that failure, or
+ * the record is not of this start.
+ */
+async function backupFailure(home: string, h: HealthBody): Promise<BackupFailure | undefined> {
+  const u = upgradeOf(h);
+  if (h.reason !== "upgrade_failed" || u?.step !== "backup") return undefined;
+  try {
+    const v = JSON.parse(await readFile(lastFailureFile(home), "utf8")) as Record<string, unknown>;
+    const { at, backup, code } = v;
+    if (typeof at !== "string" || !(Date.parse(at) >= Date.parse(h.since))) return undefined;
+    if (typeof backup !== "string") return undefined;
+    return {
+      why: backup,
+      dir: upgradeBackupDir(home, u.from),
+      ...(typeof code === "string" && /^E[A-Z0-9]{1,30}$/.test(code) ? { code } : {}),
+    };
+  } catch {
+    return undefined;
   }
 }
 
@@ -579,7 +607,7 @@ async function lastFailure(
     if (typeof reason !== "string" || !/^[a-z0-9_]{1,64}$/.test(reason)) return undefined;
     if (typeof at !== "string" || Number.isNaN(Date.parse(at))) return undefined;
     // The step an upgrade failed at, when it is of its form; anything else is left out.
-    const ok = typeof step === "string" && /^[0-9]{1,6}->[0-9]{1,6}$/.test(step);
+    const ok = typeof step === "string" && UPGRADE_STEP.test(step);
     return { reason, at: new Date(Date.parse(at)).toISOString(), ...(ok ? { step } : {}) };
   } catch {
     return undefined;

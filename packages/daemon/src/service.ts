@@ -412,6 +412,7 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
     ) {
       const step = fields["step"];
       const backup = fields["backup"];
+      const code = fields["code"];
       const write = () =>
         writeFile(
           lastFailureFile(o.home),
@@ -419,8 +420,10 @@ export async function runService(o: RunServiceOptions): Promise<RunningService> 
             at,
             reason: String(fields["reason"] ?? "internal"),
             ...(typeof step === "string" ? { step } : {}),
-            // Why the backup before an upgrade was not made (`no_space`, …): doctor reads it.
+            // Why the backup before an upgrade was not made (`no_space`, …), and with `copy_failed`
+            // the file system's error code: `start` and doctor read them.
             ...(typeof backup === "string" ? { backup } : {}),
+            ...(typeof backup === "string" && typeof code === "string" ? { code } : {}),
           })}\n`,
           { mode: 0o600 },
         ).catch(() => {});

@@ -120,7 +120,9 @@ export function localRequest(o: {
   });
 }
 
-/** `GET /health`, or undefined when the service cannot be reached or answers something else. */
+/** A step of an upgrade as the service writes it: `7->8`, or `backup`, the backup before the first. */
+export const UPGRADE_STEP = /^(?:backup|[0-9]{1,6}->[0-9]{1,6})$/;
+
 /**
  * The upgrade a `/health` body reports (HealthBody `upgrade`), when it is of the form this version
  * gives; anything else is taken as none.
@@ -132,7 +134,7 @@ export function upgradeOf(
   if (u === null || typeof u !== "object" || Array.isArray(u)) return undefined;
   const { from, to, step } = u as Record<string, unknown>;
   if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to)) return undefined;
-  if (step !== undefined && (typeof step !== "string" || !/^[0-9]{1,6}->[0-9]{1,6}$/.test(step)))
+  if (step !== undefined && (typeof step !== "string" || !UPGRADE_STEP.test(step)))
     return undefined;
   return {
     from: from as number,
@@ -141,6 +143,7 @@ export function upgradeOf(
   };
 }
 
+/** `GET /health`, or undefined when the service cannot be reached or answers something else. */
 export async function health(
   socketPath: string,
   timeoutMs = 5000,
