@@ -36,10 +36,30 @@ import {
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { queryInTx } from "@fluxvita/saveslot-kernel/testing";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { rowVer, versionOps } from "../../kernel/src/store/version-ops.ts";
 import { insertRows } from "./testing/copy-log.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+/** The moments a restore took its rows as of, in the order it did. */
+const judged = vi.hoisted(() => [] as string[]);
+vi.mock("../../kernel/src/ops/restore-deletions.ts", async (original) => {
+  const real = await original<typeof import("../../kernel/src/ops/restore-deletions.ts")>();
+  type Step = "restoreRowsOf" | "heldBeforehand" | "trialDeletions" | "reapplyDeletions";
+  const noted = <K extends Step>(k: K, asOf: (a: Parameters<(typeof real)[K]>) => string) => ({
+    [k]: (...a: Parameters<(typeof real)[K]>) => {
+      judged.push(asOf(a));
+      return (real[k] as (...x: unknown[]) => unknown)(...a);
+    },
+  });
+  return {
+    ...real,
+    ...noted("restoreRowsOf", (a) => a[3]),
+    ...noted("heldBeforehand", (a) => a[0].asOf),
+    ...noted("trialDeletions", (a) => a[0].asOf),
+    ...noted("reapplyDeletions", (a) => a[0].asOf),
+  };
+});
 
 const T = 60_000;
 const TENANT = `tn_${"5".repeat(26)}` as never;
@@ -1539,6 +1559,66 @@ describe("a deletion marked absent at restore, not due yet, on a later restore",
       expect(now).not.toHaveProperty("absentAtRestore");
       expect((await lunches(store)).sort()).toEqual(["first", "lunch was 45"]);
       expect((await due(store, LATER)).executed).toEqual([]);
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    T,
+  );
+
+  it(
+    "the clock behind the log's end: the checks before writing judge by the time the event gets",
+    async () => {
+      await said("first");
+      const before = await backup();
+      const source = await said("lunch was 45");
+      const entry = await confirmed([source]);
+      // Written past the due time, by a clock ahead of the one the restores run on.
+      await write(
+        live.store,
+        { ...ctx(), now: LATER },
+        {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: "ahead" }],
+          ops: [{ table: "lunches", intent: "insert", set: { amount: "ahead" } }],
+        },
+      );
+      const ahead = await backup();
+      await restore(await putBack(before), anchor, SOON);
+      expect(await entryOf(entry)).toMatchObject({ state: "executed", absentAtRestore: 1 });
+      const store = await putBack(ahead);
+      judged.length = 0;
+      const r = await restore(store, anchor, SOON);
+      expect(judged).toEqual([LATER, LATER, LATER, LATER]);
+      expect(r.deletions).toMatchObject({ executed: [entry.deletion], confirmed: [] });
+      expect((await lunches(store)).sort()).toEqual(["ahead", "first"]);
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    T,
+  );
+
+  it(
+    "withdrawn, the register behind it, carried out on a backup before the withdrawal, marked, then the log with the withdrawal: it stands",
+    async () => {
+      await said("first");
+      const before = await backup();
+      const source = await said("lunch was 45");
+      const entry = await confirmed([source]);
+      const pendingInLog = await backup();
+      await withdrawn(entry);
+      const withdrawal = await backup();
+      await anchor.putDeletion(TENANT, entry);
+      const lost = await putBack(pendingInLog);
+      await restore(lost, anchor, SOON);
+      expect((await due(lost, LATER)).executed.map((x) => x.id)).toEqual([entry.deletion]);
+      await restore(await putBack(before), anchor, LATER);
+      expect(await entryOf(entry)).toMatchObject({ state: "executed", absentAtRestore: 2 });
+
+      const store = await putBack(withdrawal);
+      const r = await restore(store);
+      expect(r.deletions).toMatchObject({ executed: [], corrected: [entry.deletion] });
+      expect(await entryOf(entry)).toMatchObject({ state: "cancelled" });
+      expect((await lunches(store)).sort()).toEqual(["first", "lunch was 45"]);
       await quietOpen(store);
       await replaysTheSame(store);
     },

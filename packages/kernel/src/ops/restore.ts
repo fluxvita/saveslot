@@ -25,7 +25,7 @@
 
 import type { Instant, NodeId, Seq, TenantId } from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf } from "../apply/index.ts";
-import { appendOperation, forgetRestores, readTail } from "../log/index.ts";
+import { appendOperation, forgetRestores, readTail, recordedAt } from "../log/index.ts";
 import { loadRsql } from "../rules/index.ts";
 import type { AnchorStore, RestoreId } from "../store/anchor.ts";
 import type { TenantStore } from "../store/ports.ts";
@@ -200,20 +200,22 @@ async function runFlow(
   if (before.importInProgress !== undefined) {
     throw new RestoreError("import_in_progress", "an import is in progress; it re-enters first");
   }
-  if ((await o.store.read((tx) => readTail(tx))) === undefined) {
+  const tail = await o.store.read((tx) => readTail(tx));
+  if (tail === undefined) {
     throw new RestoreError("log_empty", "the storage has no log to restore into");
   }
   // A connection state normal running cannot leave: refused before anything changes, as the
   // registry's refusals are.
   const impossible = await o.store.read((tx) => impossibleConnections(tx, before.principals));
   if (impossible.length > 0) throw new ConnectionStateError(impossible);
-  // Whether a deletion is due yet is taken as of this restore's beginning, its event's time once the
-  // log has it, so that one taken up later does the same steps (03-deletion «Absent at restore»).
+  // Whether a deletion is due yet is taken as of this restore's beginning, its event's time, or the
+  // time the event will get while the log has none, so that the checks before writing and a restore
+  // taken up later see the same steps (03-deletion «Absent at restore»).
   const begun =
     before.restoreInProgress === undefined
       ? undefined
       : await restoredEventOf(o.store, before.restoreInProgress);
-  const asOf = begun?.at ?? o.now;
+  const asOf = begun?.at ?? recordedAt(o.now, tail);
   // Step 4's rows no timeline leaves, refused before anything changes.
   const stop = refusedRows(await restoreRowsOf(o.store, o.anchor, o.tenant, asOf));
   if (stop !== undefined) {
