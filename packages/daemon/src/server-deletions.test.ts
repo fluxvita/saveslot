@@ -7,12 +7,13 @@
 // Twice: the PostgreSQL backend's answers stood in for, on the test storage; and, given a server
 // (`pnpm test:postgres`), the real control database, cell and databases.
 
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   addLocalUser,
   type CellIdentity,
   type ControlDb,
+  cellItem,
   checkConfigFingerprint,
   databaseOf,
   fingerprintOf,
@@ -24,12 +25,17 @@ import {
   type TenantPoolOptions,
 } from "@fluxvita/saveslot-service";
 import { openControlDatabase, PostgresBackend } from "@fluxvita/saveslot-store-postgres";
-import { afterAll, describe, expect, it } from "vitest";
-import { testCell, testPostgres } from "../../store-postgres/src/testing/test-postgres.fixture.ts";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import {
+  secondCell,
+  testCell,
+  testPostgres,
+} from "../../store-postgres/src/testing/test-postgres.fixture.ts";
 import { testBackend } from "../../test-backend/src/index.fixture.ts";
 import { oneTransaction } from "../../test-backend/src/one-transaction.fixture.ts";
-import { cellBackend, cellIdentityOf } from "./run-server.ts";
-import type { ServerConfig } from "./server-config.ts";
+import { cellBackend, cellIdentityOf, runServer } from "./run-server.ts";
+import { serverCommand } from "./server-commands.ts";
+import { readServerConfig, type ServerConfig } from "./server-config.ts";
 import { cellDeletions } from "./server-deletions.ts";
 import { testRoot } from "./test-root.fixture.ts";
 
@@ -280,30 +286,41 @@ describe.skipIf(cell === undefined)("the same on PostgreSQL, the database droppe
   );
 
   it(
-    "the cell on another server than the one recorded, once past the point of no return: nothing dropped, still at ③; the recorded one again: done",
+    "the cell on another server than the one the row records, or none recorded there: nothing dropped, still at ③; that one again: done, whatever the deployment records by then",
     async () => {
       const { db, user, exists, open, identity, d } = await deployment();
       try {
         const robin = await user("robin");
+        // Before ①, none recorded by the deployment: which server it is cannot be told.
+        await forget(db);
         const s = await d.start({ tenant: robin }, { graceS: 0 });
         if (s.kind === "no_tenant") throw new Error("a tenant");
+        expect(await d.carryOut(robin)).toBe("retry");
+        expect(await stateOf(db, robin)).toMatchObject({ state: "deleting" });
+        await record(db, await identity());
         // Past ①, stopped at ③ by a connection still open.
         const other = await open(robin);
         expect(await d.carryOut(robin)).toBe("retry");
         await other.close();
         expect(await stateOf(db, robin)).toMatchObject({ state: "purging" });
 
+        const server = async (v: string | null) => {
+          await db.write((tx) =>
+            tx.query("UPDATE tenants SET deletion_server = $2 WHERE id = $1", [robin, v]),
+          );
+        };
+        const its = cellItem(await identity());
+        for (const v of [null, cellItem({ by: "system_identifier", value: "7002" })]) {
+          await server(v);
+          expect(await d.carryOut(robin)).toBe("retry");
+          expect(await exists(robin)).toBe(true);
+          expect(await d.status(s.deletion)).toMatchObject({
+            state: "purging",
+            waiting: "other_server",
+          });
+        }
+        await server(its);
         await forget(db);
-        // None recorded: which server it is cannot be told.
-        expect(await d.carryOut(robin)).toBe("retry");
-        await record(db, { by: "system_identifier", value: "7002" });
-        expect(await d.carryOut(robin)).toBe("retry");
-        expect(await exists(robin)).toBe(true);
-        expect(await stateOf(db, robin)).toMatchObject({ state: "purging" });
-        expect(await d.status(s.deletion)).toMatchObject({ state: "purging" });
-
-        await forget(db);
-        await record(db, await identity());
         expect(await d.carryOut(robin)).toMatchObject({ deletion: s.deletion });
         expect(await exists(robin)).toBe(false);
       } finally {
@@ -311,6 +328,48 @@ describe.skipIf(cell === undefined)("the same on PostgreSQL, the database droppe
       }
     },
     T,
+  );
+
+  it(
+    "a dead import to finish first, the tenant's lock never let go: a start answers in seconds",
+    async () => {
+      const { db, user, lockHeld } = await deployment();
+      let letGo: (() => Promise<void>) | undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const robin = await user("robin");
+        // Taken once the storage was looked at, before the import is finished on it.
+        const config = configOf(pg.cell, "unused");
+        const backend = cellBackend(config, () => {});
+        let opened = 0;
+        const between: Backend = Object.assign(Object.create(PostgresBackend.prototype), {
+          open: async (...a: Parameters<Backend["open"]>) => {
+            if (++opened === 2) letGo = await lockHeld(robin);
+            return backend.open(...a);
+          },
+        });
+        await db.write((tx) =>
+          tx.query("UPDATE tenants SET import_holder = 'im_gone' WHERE id = $1", [robin]),
+        );
+        const starting = deletionsOf(config, db, between, () => cellIdentityOf(backend, config))
+          .start({ tenant: robin }, { graceS: 60 })
+          .catch((e: unknown) => e);
+        const late = new Promise((r) => {
+          timer = setTimeout(() => r("still waiting"), 20_000);
+        });
+        expect(await Promise.race([starting, late])).toMatchObject({
+          code: "unavailable",
+          why: "unreachable",
+        });
+        expect(opened).toBe(2);
+        expect(await stateOf(db, robin)).toMatchObject({ state: "active" });
+      } finally {
+        clearTimeout(timer);
+        await letGo?.();
+        await db.close();
+      }
+    },
+    2 * T,
   );
 
   it(
@@ -396,3 +455,230 @@ describe.skipIf(cell === undefined)("the same on PostgreSQL, the database droppe
     3 * T,
   );
 });
+
+const second = secondCell();
+describe.skipIf(cell === undefined || second === undefined)(
+  "the cell's address changed to another PostgreSQL server, the whole server process stopped and started",
+  () => {
+    const pg = testPostgres(cell);
+    const made: string[] = [];
+    afterAll(async () => {
+      for (const name of made) await pg.admin(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+    }, T);
+    const url = (c: NonNullable<typeof cell>, database: string) => {
+      const who = `${encodeURIComponent(c.user)}${typeof c.password !== "string" ? "" : `:${encodeURIComponent(c.password)}`}`;
+      return c.host.startsWith("/")
+        ? `postgres://${who}@/${database}?host=${encodeURIComponent(c.host)}`
+        : `postgres://${who}@${c.host}:${c.port ?? 5432}/${database}`;
+    };
+    let n = 0;
+
+    /** A deployment on the first server, and a tenant of it stopped at ③ by a connection open. */
+    async function stopped() {
+      const control = pg.name();
+      await (await openControlDatabase(pg.cell, control, { create: true })).close();
+      const keys = join(root, `restart-keys${n++}`);
+      mkdirSync(keys, { recursive: true, mode: 0o700 });
+      const on = (c: NonNullable<typeof cell>) => ({
+        SAVESLOT_CONTROL_DATABASE_URL: url(pg.cell, control),
+        SAVESLOT_CELL_DATABASE_URL: url(c, c.maintenanceDatabase ?? "postgres"),
+        SAVESLOT_PUBLIC_URL: "http://127.0.0.1:8080",
+        SAVESLOT_HANDLE_KEY_FILE: join(keys, "handle-key"),
+      });
+      const [first, other] = [on(pg.cell), on(second as NonNullable<typeof cell>)];
+      const run = async (env: Record<string, string>, argv: string[]) => {
+        let out = "";
+        let err = "";
+        const code = await serverCommand(argv, {
+          env,
+          out: (l) => {
+            out += `${l}\n`;
+          },
+          err: (l) => {
+            err += `${l}\n`;
+          },
+          terminal: () => undefined,
+        });
+        return { code, out, err };
+      };
+      /** The server process on `env`, its events kept, scanning often. */
+      const serve = async (env: Record<string, string>) => {
+        const events: { event: string; fields: Record<string, string> }[] = [];
+        const s = await runServer({
+          config: {
+            ...readServerConfig(env),
+            listen: { host: "127.0.0.1", port: 0 },
+            shutdown: { drainSeconds: 0, timeoutSeconds: 30 },
+          },
+          version: "0.0.0-test",
+          warn: (event, fields) => events.push({ event, fields: { ...fields } }),
+          testing: { deletionScanMs: 200 },
+        });
+        const told = (event: string, deletion: string) =>
+          vi.waitFor(
+            () => {
+              const e = events.find((x) => x.event === event && x.fields["deletion"] === deletion);
+              if (e === undefined) throw new Error(`no ${event}: ${JSON.stringify(events)}`);
+              return e;
+            },
+            { timeout: 30_000, interval: 100 },
+          );
+        return { s, events, told };
+      };
+      expect((await run(first, ["init"])).code).toBe(0);
+      const add = async (name: string) => {
+        const file = join(keys, `pw-${name}`);
+        writeFileSync(file, "correct horse battery", { mode: 0o600 });
+        const r = await run(first, ["user", "add", name, "--password-file", file]);
+        expect(r.code, r.err).toBe(0);
+        const tenant = /tenant (tn_\w+)/.exec(r.out)?.[1] as TenantId;
+        made.push(databaseOf(tenant));
+        return tenant;
+      };
+      const robin = await add("robin");
+      // The server started once: which server the cell is on is recorded.
+      await (await serve(first)).s.close();
+      const config = readServerConfig(first);
+      const open = await cellBackend(config, () => {}).open(
+        { kind: "postgres", cell: config.cellName, database: databaseOf(robin) },
+        {},
+      );
+      const started = await run(first, [
+        "tenant",
+        "delete",
+        "--user",
+        "robin",
+        "--grace",
+        "0",
+        "--yes",
+      ]);
+      await open.close();
+      expect(started.out).toContain("the running servers finish what is left");
+      const deletion = /Started deletion (td_\w+)/.exec(started.out)?.[1] as string;
+      const exists = async () =>
+        (await pg.admin("SELECT 1 FROM pg_database WHERE datname = $1", [databaseOf(robin)])).rows
+          .length === 1;
+      return { first, other, run, serve, robin, deletion, exists };
+    }
+
+    it(
+      "not said to be done: it waits and says why, the others served; the address put back, it is dropped",
+      async () => {
+        const { first, other, run, serve, robin, deletion, exists } = await stopped();
+        const b = await serve(other);
+        try {
+          const e = await b.told("tenant_deletion_waiting", deletion);
+          expect(e.fields).toEqual({ tenant: robin, deletion, why: "other_server" });
+          expect(b.events.map((x) => x.event)).not.toContain("tenant_deleted");
+        } finally {
+          await b.s.close();
+        }
+        expect(await exists()).toBe(true);
+        for (const ask of [["--list"], ["--status", deletion]]) {
+          const said = await run(other, ["tenant", "delete", ...ask]);
+          expect(said.out).toContain("being carried out (other_server: ");
+        }
+        const a = await serve(first);
+        try {
+          expect((await a.told("tenant_deleted", deletion)).fields["residue"]).not.toBe(
+            "declared_missing",
+          );
+        } finally {
+          await a.s.close();
+        }
+        expect(await exists()).toBe(false);
+      },
+      3 * T,
+    );
+
+    it(
+      "that server gone for good: --database-missing again ends it, the receipt and the log saying it was declared",
+      async () => {
+        const { other, run, serve, robin, deletion, exists } = await stopped();
+        const b = await serve(other);
+        try {
+          await b.told("tenant_deletion_waiting", deletion);
+        } finally {
+          await b.s.close();
+        }
+        const again = ["tenant", "delete", "--tenant", robin, "--yes"];
+        expect((await run(other, again)).out).toContain("A deletion is in progress already");
+        const declared = await run(other, [...again, "--database-missing"]);
+        expect(declared.code).toBe(0);
+        expect(declared.err).toContain('"tenant_deletion_declared_missing"');
+        expect(declared.out).toContain("declared gone by the operator, not dropped by saveslot");
+        const receipt = await run(other, ["tenant", "delete", "--status", deletion]);
+        expect(receipt.out).toContain("(declared_missing): saveslot did not drop them");
+        // Nothing was done on the server it was on.
+        expect(await exists()).toBe(true);
+      },
+      3 * T,
+    );
+  },
+);
+
+const residueCell = testCell();
+describe.skipIf(residueCell === undefined || second === undefined)(
+  "the cell on another server between the drop and the instance's step",
+  () => {
+    const pg = testPostgres(residueCell);
+    it(
+      "nothing run there: still at ③",
+      async () => {
+        const control = pg.name();
+        const db = await openControlDatabase(pg.cell, control, { create: true });
+        try {
+          const cp = await initControlPlane(db);
+          const accounts = await initLocalAccounts(db);
+          const fixed = configOf(pg.cell, control);
+          const backend = cellBackend(fixed, () => {});
+          const identity = () => cellIdentityOf(backend, fixed);
+          await record(db, await identity());
+          const { tenant } = await addLocalUser(accounts, {
+            control: cp,
+            backend,
+            name: "robin",
+            password: "correct horse battery",
+            cell: CELL,
+            cells: new Set([CELL]),
+            now: new Date().toISOString(),
+            holders,
+          });
+          // ③'s first connection to the first server, its next ones to the second, once ① is past.
+          let past = false;
+          let asked = 0;
+          const config: ServerConfig = {
+            ...fixed,
+            get cell() {
+              return past && asked++ > 0 ? (second as ServerConfig["cell"]) : fixed.cell;
+            },
+          };
+          const watched: ControlDb = {
+            read: (fn) => db.read(fn),
+            write: async (fn) => {
+              const r = await db.write(fn);
+              past = (await stateOf(db, tenant))?.state === "purging";
+              return r;
+            },
+          };
+          const d = deletionsOf(config, watched, backend, identity);
+          const s = await d.start({ tenant }, { graceS: 0 });
+          if (s.kind === "no_tenant") throw new Error("a tenant");
+          expect(await d.carryOut(tenant)).toBe("retry");
+          expect(asked).toBe(2);
+          const left = await pg.admin("SELECT 1 FROM pg_database WHERE datname = $1", [
+            databaseOf(tenant),
+          ]);
+          expect(left.rows).toEqual([]);
+          expect(await d.status(s.deletion)).toMatchObject({
+            state: "purging",
+            waiting: "other_server",
+          });
+        } finally {
+          await db.close();
+        }
+      },
+      T,
+    );
+  },
+);

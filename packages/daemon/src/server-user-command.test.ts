@@ -495,27 +495,24 @@ describe("saveslot server tenant delete: preview, start, status and withdrawal",
     async () => {
       const d = await deployment();
       const blair = await added(d, "blair");
-      const failing: ControlDatabase = {
-        ...d.db,
-        write: (fn) =>
-          d.db.write((tx) =>
-            fn({
-              exec: (sql) => tx.exec(sql),
-              query: async (sql, params) => {
-                if (sql.startsWith("DELETE FROM credentials")) {
-                  throw Object.assign(new Error("no space left on /var/lib/private"), {
-                    code: "query_failed",
-                    sqlState: "53100",
-                  });
-                }
-                return tx.query(sql, params);
-              },
-            }),
-          ),
+      // The tenant's storage opened for the preview, the start, and then the carrying out.
+      let opened = 0;
+      const failing: Deployment["backend"] = {
+        open: async (ref, opts) => {
+          const store = await d.backend.open(ref, opts);
+          if (++opened === 3) {
+            store.read = async () => {
+              throw Object.assign(new Error("no space left on /var/lib/private"), {
+                code: "query_failed",
+                sqlState: "53100",
+              });
+            };
+          }
+          return store;
+        },
       };
-      const r = await del(d, ["--user", "blair", "--grace", "0", "--yes"], {
-        openControl: async () => failing,
-      });
+      const r = await del(d, ["--user", "blair", "--grace", "0", "--yes"], { backend: failing });
+      expect(opened).toBe(3);
       expect(r.code).toBe(0);
       const id = /Started deletion (td_\w+)/.exec(r.out)?.[1];
       expect(r.out).toContain("the running servers finish what is left");
@@ -526,14 +523,13 @@ describe("saveslot server tenant delete: preview, start, status and withdrawal",
           warning: "tenant_deletion_failed",
           tenant: blair,
           deletion: id,
-          step: "credentials",
+          step: "purge",
           error: "query_failed",
           sql_state: "53100",
         },
       ]);
       const status = await del(d, ["--status", id as string]);
-      expect(status.out).toContain("being carried out");
-      expect((await del(d, ["--cancel", id as string])).code).toBe(5);
+      expect(status.out).toContain("in its grace period");
     },
     T,
   );

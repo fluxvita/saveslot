@@ -34,6 +34,7 @@ import type { ArtifactRegister } from "./artifact-register.ts";
 import { serverArtifactRegister } from "./artifact-register-server.ts";
 import type {
   CredentialEntry,
+  DeletionWaiting,
   PrincipalId,
   ServerControl,
   TenantEntry,
@@ -114,6 +115,8 @@ const DELETION_COLUMNS = [
   "deletion_prior text",
   "deletion_no_meta boolean",
   "deletion_unconfirmed text",
+  "deletion_server text",
+  "deletion_waiting text",
   "withdrawn_deletion text",
   "withdrawn_at text",
 ];
@@ -496,7 +499,7 @@ export async function ownerFrozen(tx: Tx, user: string): Promise<boolean> {
 /** The directory row's columns `tenantEntry` reads. */
 export const TENANT_COLUMNS = `id, owner, cell, database, state, staging_database, import_holder,
   deletion, deletion_started_at, deletion_due_at, deletion_prior, deletion_no_meta,
-  deletion_unconfirmed, withdrawn_deletion, withdrawn_at`;
+  deletion_unconfirmed, deletion_server, deletion_waiting, withdrawn_deletion, withdrawn_at`;
 
 export interface TenantRow {
   id: string;
@@ -512,6 +515,8 @@ export interface TenantRow {
   deletion_prior: "creating" | "active" | null;
   deletion_no_meta: boolean | null;
   deletion_unconfirmed: UnconfirmedReason | null;
+  deletion_server: string | null;
+  deletion_waiting: DeletionWaiting | null;
   withdrawn_deletion: string | null;
   withdrawn_at: string | null;
 }
@@ -549,6 +554,12 @@ export const tenantEntry = (r: TenantRow): TenantEntry => {
             noMeta: r.deletion_no_meta === true,
             ...(r.state === "unconfirmed" && r.deletion_unconfirmed !== null
               ? { reason: r.deletion_unconfirmed }
+              : {}),
+            ...(r.state === "purging" && r.deletion_server !== null
+              ? { server: r.deletion_server }
+              : {}),
+            ...(r.state === "purging" && r.deletion_waiting !== null
+              ? { waiting: r.deletion_waiting }
               : {}),
           },
         }

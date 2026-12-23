@@ -11,6 +11,8 @@ const FORMAT_6 = [
     "deletion_prior",
     "deletion_no_meta",
     "deletion_unconfirmed",
+    "deletion_server",
+    "deletion_waiting",
     "withdrawn_deletion",
     "withdrawn_at",
   ]

@@ -8,6 +8,7 @@ import type { HealthBody } from "@fluxvita/saveslot-server";
 import type {
   DeletionInProgress as DeletionInProgressText,
   DeletionPreview as DeletionPreviewText,
+  DeletionResidue as DeletionResidueText,
   DeletionStatus as DeletionStatusText,
   HandleKeyFileError,
   RestoreErrorCode,
@@ -179,7 +180,13 @@ const deletionState = (d: DeletionInProgressText): string => {
     d.state === "deleting"
       ? "in its grace period"
       : d.state === "purging"
-        ? "being carried out"
+        ? `being carried out${
+            d.waiting === "other_server"
+              ? " (other_server: the cell is on another database server than the one this tenant's databases were on, so they are not known to be dropped; put the cell's address back, or, once that server is gone for good, start the deletion again with --database-missing)"
+              : d.waiting === "declared_missing"
+                ? " (declared_missing: the operator declared the database server gone; the servers finish the rest)"
+                : ""
+          }`
         : `waiting to be confirmed (${d.reason ?? "freeze_missing"}: ${
             d.reason === "database_missing"
               ? "the tenant's database is not there; an operator is to see to it"
@@ -548,6 +555,9 @@ export const TEXTS = {
     tenantExportFirst:
       "During the grace period every credential of the tenant is refused, so its data cannot be exported: export it first if it is wanted.",
     tenantAsk: "Start the deletion? [y/N] ",
+    tenantAskMissing: "Is the database server this tenant was on gone for good? [y/N] ",
+    tenantDeclaredMissing: (deletion: string) =>
+      `Recorded for deletion ${deletion}: you declare that the database server the tenant's databases were on is gone. saveslot did not drop them. If that server or a copy of it comes back, drop them there yourself.`,
     tenantNoTenant:
       "Done: the account had no tenant. Its web logins and the account are deleted; there is no deletion number.",
     tenantInProgress: (deletion: string, dueAt: string, graceGiven: boolean) =>
@@ -562,10 +572,12 @@ export const TEXTS = {
             ]),
         "Until it is due, the tenant's credentials and logins are refused; withdraw it with saveslot server tenant delete --cancel <deletion>.",
       ].join("\n"),
-    tenantCarriedOut: (deletion: string, residue: "done" | readonly string[]) =>
+    tenantCarriedOut: (deletion: string, residue: DeletionResidueText) =>
       residue === "done"
         ? `Deletion ${deletion} is done.`
-        : `Deletion ${deletion} is done. The instance's clean-up of its write-ahead log was not done (missing: ${residue.join(", ")}): the tenant stays in the instance's write-ahead log until the server recycles its old segments.`,
+        : residue === "declared_missing"
+          ? `Deletion ${deletion} is done: the tenant's databases were declared gone by the operator, not dropped by saveslot.`
+          : `Deletion ${deletion} is done. The instance's clean-up of its write-ahead log was not done (missing: ${residue.join(", ")}): the tenant stays in the instance's write-ahead log until the server recycles its old segments.`,
     tenantLeftToServers: (deletion: string) =>
       `Deletion ${deletion} is being carried out; the running servers finish what is left (see --status).`,
     tenantWithdrawn: (deletion: string, tenant: string) =>
@@ -601,7 +613,9 @@ export const TEXTS = {
             `Started: ${s.startedAt}; completed: ${s.completedAt}`,
             s.residue === "done"
               ? "saveslot's storage no longer holds the tenant; the instance's clean-up was run (checkpoints and a switch to a new write-ahead log segment). Segments a replication slot, wal_keep_size or archiving keeps still hold the tenant until they let them go."
-              : `saveslot's storage no longer holds the tenant; the instance's write-ahead log was not cleaned up (missing: ${s.residue.join(", ")}) and holds it until the server recycles its old segments.`,
+              : s.residue === "declared_missing"
+                ? "The tenant's databases were declared gone by the operator, with the database server they were on (declared_missing): saveslot did not drop them and ran no clean-up. If that server or a copy of it comes back, they are to be dropped there."
+                : `saveslot's storage no longer holds the tenant; the instance's write-ahead log was not cleaned up (missing: ${s.residue.join(", ")}) and holds it until the server recycles its old segments.`,
             "Rows deleted from the control database stay in its free pages, write-ahead log and backups until those are cleaned up or expire; deleted files stay in the file system's free blocks; backups hold copies until their retention period ends.",
           ].join("\n");
         case "withdrawn":

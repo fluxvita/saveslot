@@ -16,6 +16,7 @@ import {
   type TenantPoolOptions,
 } from "@fluxvita/saveslot-service";
 import {
+  clusterIdentityOfStore,
   dropTenantDatabases,
   instanceResidue,
   noAnswer,
@@ -44,11 +45,8 @@ export function cellDeletions(o: {
     if (cell !== config.cellName)
       throw new Error("the tenant's database is not in this server's cell");
   };
-  // The server the deployment records, for the connection ③ acts on. None recorded: no server is it.
-  const recordedServer = async () => {
-    const recorded = await recordedCellItem(o.db);
-    return (server: CellIdentity) => recorded !== undefined && recorded === cellItem(server);
-  };
+  // Whether the connection ③ acts on is to the server ① recorded. None recorded: no server is it.
+  const is = (server: string | undefined) => (now: CellIdentity) => server === cellItem(now);
   return new TenantDeletions({
     db: o.db,
     holders: o.holders,
@@ -56,12 +54,17 @@ export function cellDeletions(o: {
     identity: { kind: o.external ? "external" : "local" },
     // The server the cell is on, told apart as the configuration fingerprint tells it: only the one
     // the deployment records (06-cli §4.1 «Settings every process shares»).
-    sameServer: async (cell, tx) => {
-      if (cell !== config.cellName || !(o.backend instanceof PostgresBackend)) return false;
+    recordedServer: async (cell, { tx, store } = {}) => {
+      if (cell !== config.cellName || !(o.backend instanceof PostgresBackend)) return undefined;
       const recorded = await recordedCellItem(o.db, tx);
-      return recorded !== undefined && recorded === cellItem(await o.cellIdentity());
+      if (recorded === undefined) return undefined;
+      const now =
+        store === undefined
+          ? await o.cellIdentity()
+          : await clusterIdentityOfStore(store, config.cell);
+      return recorded === cellItem(now) ? recorded : undefined;
     },
-    dropDatabases: async (entry) => {
+    dropDatabases: async (entry, server) => {
       if (entry.ref.kind !== "postgres") throw new Error("a server tenant's storage is a database");
       inCell(entry.ref.cell);
       return dropTenantDatabases(
@@ -71,12 +74,12 @@ export function cellDeletions(o: {
           database: entry.ref.database,
           ...(entry.staging === undefined ? {} : { staging: entry.staging }),
         },
-        await recordedServer(),
+        is(server),
       );
     },
-    instanceResidue: async (cell) => {
+    instanceResidue: async (cell, server) => {
       inCell(cell);
-      return instanceResidue(config.cell, await recordedServer());
+      return instanceResidue(config.cell, is(server));
     },
     discardStaging: stagingDiscarder({
       control: ServerControlPlane.over(o.db),

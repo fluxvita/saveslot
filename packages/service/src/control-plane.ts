@@ -52,6 +52,13 @@ export interface TenantEntry {
 export type UnconfirmedReason = "freeze_missing" | "database_missing" | "withdrawal_pending";
 
 /**
+ * Why a deletion past ① waits at ③ (02-architecture §9 «Deleting a whole tenant (server mode)»):
+ * - `other_server`: the cell is on another server than the one its databases were on;
+ * - `declared_missing`: there too, and the operator declared that server gone (`--database-missing`).
+ */
+export type DeletionWaiting = "other_server" | "declared_missing";
+
+/**
  * A whole tenant's deletion as its directory row records it (02-architecture §5 `tenants`):
  * `deleting` in its grace period, `purging` past the step that cannot be undone (both freeze the
  * tenant), `unconfirmed` when the freeze could not be confirmed and nothing was carried out (no
@@ -67,6 +74,10 @@ export interface TenantDeletion {
   readonly noMeta: boolean;
   /** `unconfirmed` only. */
   readonly reason?: UnconfirmedReason;
+  /** `purging` only: the server its databases were on at ①, told apart as `cellItem`. */
+  readonly server?: string;
+  /** `purging` only: why ③ waits, and not for its next round only. */
+  readonly waiting?: DeletionWaiting;
 }
 
 /** Whether the tenant is frozen by a whole tenant's deletion: `deleting` or `purging`. */

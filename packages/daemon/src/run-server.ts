@@ -1577,7 +1577,13 @@ export async function runServer(o: RunServerOptions): Promise<RunningServer> {
                 tenant: e.tenant,
                 deletion: e.deletion,
                 cell: e.cell,
-                residue: e.residue === "done" ? "done" : e.residue.join(","),
+                residue: typeof e.residue === "string" ? e.residue : e.residue.join(","),
+              });
+            } else if (e.kind === "waiting") {
+              warn("tenant_deletion_waiting", {
+                tenant: e.tenant,
+                deletion: e.deletion,
+                why: e.why,
               });
             } else if (e.kind === "overdue") {
               warn("tenant_deletion_overdue", { tenant: e.tenant, deletion: e.deletion });

@@ -22,6 +22,7 @@ import {
   type Tx,
 } from "@fluxvita/saveslot-kernel";
 import type {
+  DeletionWaiting,
   TenantDeletion,
   TenantEntry,
   TenantId,
@@ -128,25 +129,33 @@ export interface TenantDeletionDeps {
   readonly backend: StorageBackend;
   readonly identity: DeletionIdentity;
   /**
-   * Whether the server the cell is on is the one the deployment records (its configuration
-   * fingerprint's): only then is a database refused as not existing taken for not there. `tx` is the
-   * control database's transaction the probe runs in, when it runs in one: what is recorded is read
-   * through it, since the control database runs one transaction at a time and another would wait
-   * for this one for good.
+   * The server the cell is on (or `store`'s own connection, given one), as `cellItem` tells servers
+   * apart, when it is the one the deployment records (its configuration fingerprint's); undefined
+   * when it is another or none is recorded. Only there is a database refused as not existing taken
+   * for not there. `tx` is the control database's transaction it is asked in, when it is in one:
+   * what is recorded is read through it, since the control database runs one transaction at a time
+   * and another would wait for this one for good.
    */
-  readonly sameServer: (cell: string, tx?: ReadTx) => Promise<boolean>;
+  readonly recordedServer: (
+    cell: string,
+    o?: { readonly tx?: ReadTx | undefined; readonly store?: TenantStore | undefined },
+  ) => Promise<string | undefined>;
   /**
    * Step ③: drops the tenant's databases (its own, staging, scratch), each not there as dropped.
-   * `other_server`: the connection it would drop on is not surely to the server the deployment
-   * records (as `sameServer`), where a database not there is none dropped: nothing was done.
+   * `other_server`: the connection it would drop on is not to `server`, the one ① recorded on the
+   * directory row, where a database not there is none dropped: nothing was done.
    */
-  readonly dropDatabases: (entry: TenantEntry) => Promise<"dropped" | "other_server">;
+  readonly dropDatabases: (
+    entry: TenantEntry,
+    server: string | undefined,
+  ) => Promise<"dropped" | "other_server">;
   /**
    * Step ③'s instance step of the residue clean-up on the cell; or what it is missing; or
    * `otherServer`, as for `dropDatabases`.
    */
   readonly instanceResidue: (
     cell: string,
+    server: string | undefined,
   ) => Promise<
     | { readonly done: true }
     | { readonly missing: readonly string[] }
@@ -168,9 +177,12 @@ export interface TenantDeletionDeps {
   readonly freezeLockWaitMs?: number;
 }
 
-/** A deletion started, or the one in progress returned as it is. */
+/**
+ * A deletion started, or the one in progress returned as it is; or one waiting on another server
+ * (`other_server`), its databases declared gone with theirs by `databaseMissing`.
+ */
 export interface Started {
-  readonly kind: "started" | "in_progress";
+  readonly kind: "started" | "in_progress" | "declared";
   readonly tenant: TenantId;
   readonly deletion: string;
   readonly dueAt: string;
@@ -190,6 +202,13 @@ export interface Withdrawn {
   readonly deletion: string;
 }
 
+/**
+ * What a deletion done says of its last step: the instance's clean-up `done`, or the grants and
+ * settings it lacked; `declared_missing`: neither it nor the drop was done, the operator having
+ * declared the server the databases were on gone.
+ */
+export type DeletionResidue = "done" | "declared_missing" | readonly string[];
+
 /** A deletion neither done nor withdrawn, as `--status` and `--list` give it. */
 export interface DeletionInProgress {
   readonly state: "deleting" | "purging" | "unconfirmed";
@@ -199,6 +218,7 @@ export interface DeletionInProgress {
   readonly dueAt: string;
   readonly overdue: boolean;
   readonly reason?: UnconfirmedReason;
+  readonly waiting?: DeletionWaiting;
 }
 
 /** A deletion as `--status` gives it (§9; 06-cli §4.1). */
@@ -216,8 +236,7 @@ export type DeletionStatus =
       readonly tenant: TenantId;
       readonly startedAt: string;
       readonly completedAt: string;
-      /** `done`, or the grants and settings the instance's step lacked. */
-      readonly residue: "done" | readonly string[];
+      readonly residue: DeletionResidue;
     };
 
 /** What a deletion would do (06-cli §4.1 `--preview`). */
@@ -277,7 +296,13 @@ export type ScanEvent =
       readonly tenant: TenantId;
       readonly deletion: string;
       readonly cell: string;
-      readonly residue: "done" | readonly string[];
+      readonly residue: DeletionResidue;
+    }
+  | {
+      readonly kind: "waiting";
+      readonly tenant: TenantId;
+      readonly deletion: string;
+      readonly why: DeletionWaiting;
     }
   | { readonly kind: "overdue"; readonly tenant: TenantId; readonly deletion: string }
   | {
@@ -415,7 +440,8 @@ export class TenantDeletions {
         if (sqlStateOf(e) !== "3D000") return { kind: "no_meta" };
         if (
           entry.ref.kind === "postgres" &&
-          (await this.#d.sameServer(entry.ref.cell, tx).catch(() => false))
+          (await this.#d.recordedServer(entry.ref.cell, { tx }).catch(() => undefined)) !==
+            undefined
         ) {
           return { kind: "missing" };
         }
@@ -448,7 +474,7 @@ export class TenantDeletions {
     params: readonly string[],
     unmarked: boolean,
   ): Promise<void> {
-    const once = async () => {
+    const within = async (doing: () => Promise<unknown>) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timedOut = new Promise<never>((_, no) => {
         timer = setTimeout(() => {
@@ -457,11 +483,12 @@ export class TenantDeletions {
         }, this.#d.freezeLockWaitMs ?? FREEZE_LOCK_WAIT_MS);
       });
       try {
-        await Promise.race([store.write((tx) => tx.query(sql, [...params])), timedOut]);
+        await Promise.race([doing(), timedOut]);
       } finally {
         clearTimeout(timer);
       }
     };
+    const once = () => within(() => store.write((tx) => tx.query(sql, [...params])));
     try {
       await once();
     } catch (e) {
@@ -470,7 +497,7 @@ export class TenantDeletions {
         tx.query<{ value: string }>("SELECT value FROM meta WHERE key = $1", [META_KEYS.sealed]),
       );
       const id = seal.rows[0]?.value;
-      if (id !== undefined) await store.unseal?.(id);
+      if (id !== undefined) await within(async () => store.unseal?.(id));
       await once();
     }
   }
@@ -572,6 +599,8 @@ export class TenantDeletions {
     }
     const before = tenantEntry(r.row);
     if (before.deletion !== undefined && before.deletion.state !== "unconfirmed") {
+      if (o.databaseMissing === true && before.deletion.waiting === "other_server")
+        return this.#declareMissing(before, before.deletion);
       return this.#inProgress(before);
     }
     // A creation's tenant, or one an import's mark is on: taken from its holder (§9).
@@ -636,6 +665,26 @@ export class TenantDeletions {
     }
   }
 
+  /**
+   * The operator's word that the server a deletion's databases were on is gone (§9 «A tenant database
+   * that cannot be reached and one that is not there»): recorded on the row, while ③ waits there
+   * only. ③ still drops them if it finds itself on that server after all.
+   */
+  async #declareMissing(e: TenantEntry, d: TenantDeletion): Promise<Started> {
+    const r = await this.#d.db.write((tx) =>
+      tx.query(
+        `UPDATE tenants SET deletion_waiting = 'declared_missing'
+           WHERE id = $1 AND deletion = $2 AND state = 'purging' AND deletion_waiting = 'other_server'
+           RETURNING id`,
+        [e.id, d.id],
+      ),
+    );
+    if (r.rows.length > 0)
+      return { kind: "declared", tenant: e.id, deletion: d.id, dueAt: d.dueAt };
+    const now = await this.#row("id", e.id);
+    return now === undefined ? this.#noRow(e.id) : this.#inProgress(tenantEntry(now));
+  }
+
   async #inProgress(e: TenantEntry): Promise<Started> {
     const d = e.deletion;
     if (d === undefined) throw new Error("no deletion");
@@ -695,7 +744,12 @@ export class TenantDeletions {
           "INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
           [META_KEYS.deletionFreeze, deletion],
           true,
-        );
+        ).catch((err: unknown) => {
+          // The tenant's connection lost since it was opened, not the control database's.
+          if (this.#d.outOfReach(err))
+            throw unavailable("unreachable", "the tenant's database went out of reach");
+          throw err;
+        });
         return false;
       };
       const noMeta =
@@ -984,7 +1038,12 @@ export class TenantDeletions {
         tenant: d.tenant as TenantId,
         startedAt: d.started_at,
         completedAt: d.completed_at,
-        residue: d.residue === null || d.residue === "done" ? "done" : d.residue.split(","),
+        residue:
+          d.residue === null || d.residue === "done"
+            ? "done"
+            : d.residue === "declared_missing"
+              ? "declared_missing"
+              : d.residue.split(","),
       };
     });
   }
@@ -1003,7 +1062,7 @@ export class TenantDeletions {
     | "busy"
     | "retry"
     | {
-        readonly residue: "done" | readonly string[];
+        readonly residue: DeletionResidue;
         readonly cell: string;
         readonly deletion: string;
       }
@@ -1050,14 +1109,33 @@ export class TenantDeletions {
       );
       if (two === "retry") return two;
       // ③: the databases, then the instance's step, whether or not this pass dropped anything.
-      const inUse = (s: string | undefined) => s === "55006";
-      // On another server than the one recorded, nothing says the tenant's are gone: the row stays.
-      const drop = await step("drop", deletion, () => this.#d.dropDatabases(entry), inUse);
-      if (drop !== "dropped") return "retry";
       const cell = entry.ref.kind === "postgres" ? entry.ref.cell : "";
-      const r = await step("drop", deletion, () => this.#d.instanceResidue(cell));
-      if (r === "retry" || "otherServer" in r) return "retry";
-      const residue: "done" | readonly string[] = "done" in r ? "done" : r.missing;
+      const { server, waiting } = entry.deletion ?? {};
+      let reached = false;
+      const inUse = (s: string | undefined) => {
+        if (s === "55006") reached = true;
+        return s === "55006";
+      };
+      const drop = await step("drop", deletion, () => this.#d.dropDatabases(entry, server), inUse);
+      if (drop === "dropped") reached = true;
+      // On the server ① recorded: what was said while it could not be found no longer holds.
+      if (reached && waiting !== undefined) await this.#setWaiting(tenant, deletion, null);
+      if (drop === "retry") return drop;
+      const r =
+        drop === "dropped"
+          ? await step("drop", deletion, () => this.#d.instanceResidue(cell, server))
+          : { otherServer: true as const };
+      if (r === "retry") return r;
+      let residue: DeletionResidue;
+      if ("otherServer" in r) {
+        // On another server nothing says the tenant's databases are gone: the row stays, until the
+        // cell is on theirs again, or the operator declares that one gone.
+        if (reached || waiting !== "declared_missing") {
+          await this.#setWaiting(tenant, deletion, "other_server");
+          return "retry";
+        }
+        residue = "declared_missing";
+      } else residue = "done" in r ? "done" : r.missing;
       const four = await step(
         "catalog",
         deletion,
@@ -1071,6 +1149,17 @@ export class TenantDeletions {
     } finally {
       await hold.release();
     }
+  }
+
+  /** Why ③ waits, on the row; `other_server` does not replace what the operator declared meanwhile. */
+  async #setWaiting(tenant: TenantId, deletion: string, why: "other_server" | null): Promise<void> {
+    await this.#d.db.write((tx) =>
+      tx.query(
+        `UPDATE tenants SET deletion_waiting = $3 WHERE id = $1 AND deletion = $2 AND state = 'purging'
+           ${why === null ? "" : "AND deletion_waiting IS NULL"}`,
+        [tenant, deletion, why],
+      ),
+    );
   }
 
   /**
@@ -1097,24 +1186,39 @@ export class TenantDeletions {
         const e = tenantEntry(row);
         const d = e.deletion;
         if (d === undefined) return "not_due";
-        const judge = async (p: Probe): Promise<"ok" | UnconfirmedReason | "retry"> => {
+        const judge = async (
+          p: Probe,
+        ): Promise<{ readonly server: string } | UnconfirmedReason | "retry"> => {
           if (p.kind === "unreachable") return "retry";
-          if (d.noMeta) return p.kind === "open" ? "freeze_missing" : "ok";
-          if (p.kind === "missing") return "database_missing";
-          if (p.kind === "no_meta") return "freeze_missing";
-          return (await this.#freezeOf(p.store)) === d.id ? "ok" : "freeze_missing";
+          if (d.noMeta) {
+            if (p.kind === "open") return "freeze_missing";
+          } else {
+            if (p.kind === "missing") return "database_missing";
+            if (p.kind === "no_meta") return "freeze_missing";
+            if ((await this.#freezeOf(p.store)) !== d.id) return "freeze_missing";
+          }
+          // Passed: the server it was judged on goes on the row, for ③ to know it again by. What
+          // the deployment records is written anew by a start on another address, the row is not.
+          const server = await this.#d.recordedServer(row.cell, {
+            tx,
+            store: p.kind === "open" ? p.store : undefined,
+          });
+          return server === undefined ? "retry" : { server };
         };
         const check =
           opened.kind === "open" ? await judge(opened) : await this.#withProbe(e, judge, tx);
         if (check === "retry") throw new RetryLater();
-        if (check !== "ok") {
+        if (typeof check !== "object") {
           await tx.query(
             "UPDATE tenants SET state = 'unconfirmed', deletion_unconfirmed = $2 WHERE id = $1",
             [tenant, check],
           );
           return "unconfirmed";
         }
-        await tx.query("UPDATE tenants SET state = 'purging' WHERE id = $1", [tenant]);
+        await tx.query("UPDATE tenants SET state = 'purging', deletion_server = $2 WHERE id = $1", [
+          tenant,
+          check.server,
+        ]);
         await tx.query(
           `INSERT INTO deleted_tenants (deletion, tenant, started_at) VALUES ($1, $2, $3)
              ON CONFLICT (deletion) DO NOTHING`,
@@ -1153,11 +1257,7 @@ export class TenantDeletions {
   }
 
   /** ④: the directory row, its anchor and the account gone; the deletion's record completed. */
-  async #stepFour(
-    e: TenantEntry,
-    deletion: string,
-    residue: "done" | readonly string[],
-  ): Promise<void> {
+  async #stepFour(e: TenantEntry, deletion: string, residue: DeletionResidue): Promise<void> {
     const external = await this.#externalAccount(e.owner);
     await this.#d.db.write(async (tx) => {
       await this.#lockAccounts(tx, e.owner, external);
@@ -1177,7 +1277,7 @@ export class TenantDeletions {
       const now = await dbNow(tx);
       await tx.query(
         "UPDATE deleted_tenants SET completed_at = $2, residue = $3 WHERE deletion = $1",
-        [deletion, now, residue === "done" ? "done" : residue.join(",")],
+        [deletion, now, typeof residue === "string" ? residue : residue.join(",")],
       );
     });
   }
@@ -1315,6 +1415,10 @@ export class TenantDeletions {
         return last === undefined || nowMs - last >= OVERDUE_AFTER_MS;
       };
       if (d.state !== "unconfirmed") {
+        if (d.waiting === "other_server" && due(`${d.id}:w`)) {
+          this.#logged.set(`${d.id}:w`, nowMs);
+          report({ kind: "waiting", tenant: e.id, deletion: d.id, why: d.waiting });
+        }
         if (Date.parse(d.dueAt) + OVERDUE_AFTER_MS <= nowMs && due(d.id)) {
           this.#logged.set(d.id, nowMs);
           report({ kind: "overdue", tenant: e.id, deletion: d.id });
@@ -1341,6 +1445,7 @@ const inProgressOf = (e: TenantEntry, d: TenantDeletion, now: string): DeletionI
   dueAt: d.dueAt,
   overdue: d.state !== "unconfirmed" && addMs(d.dueAt, OVERDUE_AFTER_MS) <= now,
   ...(d.reason === undefined ? {} : { reason: d.reason }),
+  ...(d.waiting === undefined ? {} : { waiting: d.waiting }),
 });
 
 const sameDatabase = (a: TenantEntry["ref"], b: TenantEntry["ref"]): boolean =>

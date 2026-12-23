@@ -202,16 +202,32 @@ export async function clusterIdentityOn(
   conn: Connection,
   cell: PostgresCell,
 ): Promise<ClusterIdentity> {
+  return clusterIdentityFrom(async (sql) => (await conn.run(sql)).rows, cell);
+}
+
+async function clusterIdentityFrom(
+  ask: (sql: string) => Promise<readonly unknown[]>,
+  cell: PostgresCell,
+): Promise<ClusterIdentity> {
   try {
-    const r = await conn.run("SELECT system_identifier::text AS id FROM pg_control_system()");
-    const id = (r.rows[0] as { id?: unknown } | undefined)?.id;
+    const rows = await ask("SELECT system_identifier::text AS id FROM pg_control_system()");
+    const id = (rows[0] as { id?: unknown } | undefined)?.id;
     if (typeof id !== "string" || id === "") throw new Error("no system identifier");
     return { by: "system_identifier", value: id };
   } catch (e) {
-    if (!(e instanceof Refused) || !NO_SYSTEM_IDENTIFIER.has(e.sqlState)) throw e;
+    const refused = e instanceof Refused || e instanceof PostgresStoreError;
+    if (!refused || !NO_SYSTEM_IDENTIFIER.has(e.sqlState)) throw e;
     const maintenance = cell.maintenanceDatabase ?? "postgres";
     return { by: "url", value: `${cell.host}:${cell.port ?? 5432}/${maintenance}` };
   }
+}
+
+/** The cluster `store`, a tenant's storage in the cell, is on, asked of its own connection. */
+export async function clusterIdentityOfStore(
+  store: TenantStore,
+  cell: PostgresCell,
+): Promise<ClusterIdentity> {
+  return clusterIdentityFrom(async (sql) => (await store.read((tx) => tx.query(sql))).rows, cell);
 }
 
 /**

@@ -60,7 +60,7 @@ export function tenantDatabases(o: TenantDrop): readonly string[] {
 }
 
 /**
- * Whether a server is the one the deployment records: asked of the very connection a step is about
+ * Whether a server is the one the tenant's databases were on: asked of the very connection a step is about
  * to act on. The cell's address can come to lead to another server (a name resolved anew, an
  * instance made again empty), where a database not there says nothing of the tenant's.
  */
