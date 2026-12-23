@@ -15,7 +15,7 @@ Artifact 的渲染与数据浏览的展示部分是一个发布到 npm 的组件
 
 | 部件 | 内容 |
 |---|---|
-| `ArtifactView` | 一个 Artifact 的标题、说明、参数栏、求值时刻与刷新、区块网格（区块的画法见 [`../12-artifacts/02-blocks.md`](../12-artifacts/02-blocks.md)） |
+| `ArtifactView` | 一个 Artifact 的参数栏、求值时刻与刷新、区块网格（区块的画法见 [`../12-artifacts/02-blocks.md`](../12-artifacts/02-blocks.md)）；Artifact 的标题与说明由宿主页面画在它自己的标题区里 |
 | `LayoutEditor` | 版式编辑器：只改展示部分，产出 `artifact.update` 的补丁，不提交（§3） |
 | 数据浏览的展示组件 | 带数据标记的记录表、行的历史、事项详情；随数据浏览的页面在之后的版本加入 |
 
@@ -25,7 +25,7 @@ Artifact 的渲染与数据浏览的展示部分是一个发布到 npm 的组件
 
 ## 3. 接口
 
-- **输入只有契约里的数据**：Spec 与修订标记（`artifact.get`）、求值结果（`artifact.evaluate`，[`../12-artifacts/03-evaluation.md`](../12-artifacts/03-evaluation.md) §5）、健康检查的结果（`artifact.health`），之后加上记录、历史与事项；另有 `locale`、主题，以及给编辑器的服务版本（§6）。宿主页面用自己的凭证经 `/v1` 取这些数据，交给组件。参数栏里不认识的参数种类不进切换参数的事件（[`../12-artifacts/01-spec-format.md`](../12-artifacts/01-spec-format.md) §7）。
+- **输入只有契约里的数据**：Spec 与修订标记（`artifact.get`）、求值结果（`artifact.evaluate`，[`../12-artifacts/03-evaluation.md`](../12-artifacts/03-evaluation.md) §5），之后加上记录、历史与事项；另有 `locale`、主题，以及给编辑器的服务版本（§6）。宿主页面用自己的凭证经 `/v1` 取这些数据，交给组件。参数栏里不认识的参数种类不进切换参数的事件（[`../12-artifacts/01-spec-format.md`](../12-artifacts/01-spec-format.md) §7）。
 - **输出只有事件**：切换参数（带新的参数值）、刷新、编辑器产出的补丁。组件不发请求；宿主页面收到事件后自己调用 `/v1`（求值、`PATCH /v1/artifacts/{id}`）。
 - **编辑器的补丁**：`artifact.update` 收的 JSON Patch（[`../04-contract.md`](../04-contract.md) §18「写」），按数组下标定位区块，每处改动之前先用 `test` 核对那个区块的 `id`，连同它所基于的修订标记（`base_rev`）一起交出。Artifact 在 `base_rev` 之后改过时，修改被拒（`artifact_outdated`），宿主页面重新读取；每处的 `test` 让下标指错了区块的改动不会落到别的区块上。两种情形都什么都不应用。编辑器从不整份回写 Spec，也不碰查询部分（`queries` 与 `params`）；它只改自己认得的成员（如 `/blocks/<n>/<键>`，以及其中的成员），挪区块用 `move`。它从不写出一个读到时带着它不认识的成员的对象，整块替换与复制都算，所以不会悄悄丢掉更新的版本存下的键。
 - 组件的属性与事件的名字和形状写在组件包的文档与类型里，规格只定上面的边界；它们在 1.0 之前可以随 fixed 组的小版本改（§6）。
@@ -38,7 +38,7 @@ Artifact 的渲染与数据浏览的展示部分是一个发布到 npm 的组件
 |---|---|
 | **不产生 HTML**：不论输入是什么，用户内容只作为文本节点，或经 DOM 接口设进白名单里的属性（如 `title`、`aria-label`；完整的白名单在组件包的文档里）进入页面，从不进 `id`、`name`、`href`、`src`、`style`（也就挡住了借 `id`、`name` 覆盖全局变量的做法）。不拼 HTML 字符串，不设 `innerHTML`，不把文字解释成链接、Markdown 或 URL，图表的提示框不用 HTML | 组件包的源码里不许出现 HTML 的接口（`innerHTML`、`outerHTML`、`insertAdjacentHTML`、`document.write`、`dangerouslySetInnerHTML`）；在真实浏览器里以 Trusted Types `'none'` 渲染全部区块，依赖库里的这类调用也会被抓到；对一组恶意输入（标题、文字、列名、单元格里放 `<script>`、`<img onerror>`、`javascript:` 链接、与全局变量同名的 `id`、超长字符串、控制字符）渲染，DOM 里没有新增的元素与事件属性，用户内容不出现在上面那些属性里 |
 | **在严格的内容安全策略下照常工作**：`script-src 'self'`、`style-src 'self'`、不许 `eval`，不产生违规报告。样式只经 CSSOM 设置，不写 `style` 属性字符串，不写内联 `<style>` | 在真实浏览器里于这样的策略下渲染全部核心区块，监听 `securitypolicyviolation`，一条都没有 |
-| **不出包、不碰存储与别的窗口**：只加载随包打出的文件，不访问别的地址；不读写 Cookie、`localStorage`、`sessionStorage`，不向 `window.parent` 或别的窗口发消息，不导航 | 拦截请求，凡不是包里文件的请求即失败；构建产物里没有绝对地址；加载前注入的探针确认没有存储读写、`postMessage` 与导航 |
+| **不出包、不碰存储与别的窗口**：只加载随包打出的文件，不访问别的地址；不读写 Cookie、`localStorage`、`sessionStorage`，不向 `window.parent` 或别的窗口发消息，不导航 | 拦截请求，凡不是包里文件的请求即失败；构建产物里除了 XML 命名空间与 React 报错文字里指向它文档的链接（都不会被访问），没有别的地址；加载前注入的探针确认没有存储读写、`postMessage` 与导航 |
 | **不合法的 `locale` 不出错**：不合法或不支持时回落到英文，不抛错 | 给不合法的值渲染 |
 | **不认识的内容只显示占位**，其余照常（§6） | 对合成的「未来」输出渲染 |
 
@@ -60,6 +60,6 @@ Artifact 的渲染与数据浏览的展示部分是一个发布到 npm 的组件
   - 组件包比服务旧：服务保存或给出了新的区块类型、可选键、枚举值、参数种类、结果状态时，组件按 [`../12-artifacts/01-spec-format.md`](../12-artifacts/01-spec-format.md) §7 显示占位，其余照常；`spec_version` 比组件包认得的新时，整个 Artifact 只显示「需要更新」。滞后不会在运行时出错，只会多看到占位。
   - 组件包比服务新：新包只多认得一些东西，对旧服务的输出照常显示。
 - **数据形状只加不改**：Spec、求值结果与记录的形状在 0.x 的小版本之间也只做加法；Spec 的不兼容改动照 `spec_version` 的规则升版（[`../12-artifacts/01-spec-format.md`](../12-artifacts/01-spec-format.md) §7），组件包同时认新旧两版；求值结果与记录的形状要做不兼容的改动，按操作契约的规则来，先有决定记录。
-- **编辑不跨版本**：版式编辑器只在组件包与服务是同一个小版本时可用，否则只读，并提示升级。服务器模式下，服务的版本由宿主页面从 `GET /ready` 的 `version` 读到、交给组件（[`../05-surfaces.md`](../05-surfaces.md) 第 13 节）。`/ready` 不带跨源的响应头：宿主页面从自己的服务端读，或在浏览器里经只提供令牌 API 的别名主机读：别名主机也应答 `/ready`（[`01-origins.md`](01-origins.md) §1）。滚动升级期间各进程的版本可以不同：补丁落到更旧的进程上时，至多被拒（`validation_failed`，或 `unavailable`（`outdated`）），不会改错。
+- **编辑不跨版本**：版式编辑器只在组件包与服务是同一个小版本时可用，否则只读，并提示升级。服务器模式下，服务的版本由宿主页面从 `GET /ready` 的 `version` 读到、交给组件（[`../05-surfaces.md`](../05-surfaces.md) 第 13 节）；查看界面自己的页面则从网页会话的 `version` 读（`WebSession`，[`02-sessions.md`](02-sessions.md) §5）。`/ready` 不带跨源的响应头：宿主页面从自己的服务端读，或在浏览器里经只提供令牌 API 的别名主机读：别名主机也应答 `/ready`（[`01-origins.md`](01-origins.md) §1）。滚动升级期间各进程的版本可以不同：补丁落到更旧的进程上时，至多被拒（`validation_failed`，或 `unavailable`（`outdated`）），不会改错。
 - **组件的属性与事件**在 1.0 之前可以随 fixed 组的小版本改，写进 changeset，宿主升级时在编译期碰到；1.0 起按语义化版本。宿主页面在升级服务之前或同时升级组件包。
 - 查看界面的页面与链接的形式（`/artifacts/{id}`）、本人确认页的地址形式，也是宿主页面依赖的接口，改动同样写进 changeset。
