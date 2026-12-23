@@ -69,6 +69,9 @@ const NONE = {
   artifact: `ar_${"9".repeat(16)}`,
 };
 
+/** An entity's ID, of none: the slot's table keeps no state. */
+const ENTITY = `e_${"9".repeat(26)}`;
+
 let tasks = 0;
 async function call(who: Principal, operation: Operation, body: unknown): Promise<Loose> {
   try {
@@ -185,6 +188,7 @@ const PROBES: Readonly<Record<Operation, readonly Probe[]>> = {
       params: () => ({ include_profiles: true }),
       frozen: each("silent"),
     },
+    { by: "list with counts", params: () => ({ counts: true }), frozen: each("silent") },
     {
       by: "list of the slot, by name",
       params: () => ({ slot: "Pantry" }),
@@ -216,6 +220,20 @@ const PROBES: Readonly<Record<Operation, readonly Probe[]>> = {
       params: () => ({ table: "Pantry.jars" }),
       twin: () => ({ table: "Pantrx.jars" }),
       frozen: each("gone"),
+    },
+    {
+      by: "one row",
+      params: () => ({ table: "Pantry.jars", row: at.row }),
+      twin: () => ({ table: "Pantrx.jars", row: NONE.row }),
+      frozen: each("gone"),
+    },
+    {
+      by: "one entity",
+      params: () => ({ table: "Pantry.jars", entity: ENTITY }),
+      twin: () => ({ table: "Pantrx.jars", entity: ENTITY }),
+      frozen: each("gone"),
+      // The table keeps no state, which is told of it only while it is there.
+      control: (a) => expect(a).toMatchObject({ refused: "invalid_argument" }),
     },
     {
       by: "table without its slot",
