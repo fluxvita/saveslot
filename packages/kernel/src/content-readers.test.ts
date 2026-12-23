@@ -263,8 +263,8 @@ const ALLOWED: Record<string, { readonly why: string; readonly readers: Record<s
       readers: { entryFromLog: 1 },
     },
     "ops/restore-deletions.ts": {
-      why: "whether a deletion's positions still hold a body (heldIn, under positionsHeld and inside the trial transaction), for the check before the restore writes and the check after its step on deletions: pending blocks included on purpose, since a pending block still holds its content; addresses and whether a body is there, never the body",
-      readers: { heldIn: 1 },
+      why: "whether a deletion's positions still hold a body (heldIn, under positionsHeld and inside the trial transaction), for the check before the restore writes and the check after its step on deletions: pending blocks included on purpose, since a pending block still holds its content; addresses and whether a body is there, never the body. And a deletion.confirmed's own target (originOf: its origin, whether an erasure made it), metadata no deletion removes, read as stored",
+      readers: { heldIn: 1, originOf: 1 },
     },
     "ops/deletion.ts": {
       why: "a deletion's own event read back: metadata only (target, results/*/target); a replayed receipt's count of items put in effect: the candidate and target blocks of the items the deletion lists, and of items closed before it for another reason (their item.superseded target, metadata), read for their event numbers only, and the earlier restatements of those events for their status only, pending blocks included so the count is the first receipt's",

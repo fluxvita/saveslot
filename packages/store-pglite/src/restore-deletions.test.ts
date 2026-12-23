@@ -26,6 +26,7 @@ import {
   reconcileDeletionRegistry,
   reconcileLog,
   resolve,
+  restoreRowsOf,
   restoreTenant,
   revokeConnection,
   schemaDraft,
@@ -955,6 +956,57 @@ describe("an executed deletion the backup has not executed", () => {
           positions: workedOut(entry, events[0]?.seq),
         })),
       );
+      await replaysTheSame(store);
+      await quietOpen(store);
+    },
+    T,
+  );
+
+  it(
+    "a tombstone the log lacks: an erasure's second step only where the log's confirmation is one the restore made (restored_executed)",
+    async () => {
+      const lunch = await said("lunch was 45");
+      const before = await backup();
+      const pendingOne = await confirmed([lunch]);
+      const after = await backup();
+      const entry = await executed(pendingOne);
+      const left = {
+        deletion: entry.deletion,
+        registry: "executed",
+        log: "pending",
+        step: { kind: "tombstone" },
+      };
+      // The backup has live's own confirmation (`origin` `request`): a tombstone, no second step.
+      expect(await restoreRowsOf(await putBack(after), anchor, TENANT)).toEqual([left]);
+
+      // The backup has none: the restore makes it again, and is stopped before the tombstone.
+      const store = await putBack(before);
+      const stops = new Proxy(store, {
+        get(target, key) {
+          const v = Reflect.get(target, key) as unknown;
+          if (key === "write") {
+            return async (...args: Parameters<TenantStore["write"]>) => {
+              if ((await sourceState(target, lunch)) === "pending_deletion")
+                throw new Error("stopped before the tombstone");
+              return target.write(...args);
+            };
+          }
+          return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+        },
+      });
+      await expect(restore(stops)).rejects.toThrow("stopped before the tombstone");
+      expect(
+        (await deletionEvents(store, before)).map((e) => [e.type, e.target?.["origin"]]),
+      ).toEqual([["deletion.confirmed", "restored_executed"]]);
+      expect(await restoreRowsOf(store, anchor, TENANT)).toEqual([{ ...left, part: "tombstone" }]);
+
+      const r = await restore(store);
+      expect(r.resumed).toBe(true);
+      expect((await deletionEvents(store, before)).map((e) => e.type)).toEqual([
+        "deletion.confirmed",
+        "deletion.executed",
+      ]);
+      expect(await sourceState(store, lunch)).toBe("removed");
       await replaysTheSame(store);
       await quietOpen(store);
     },
