@@ -214,7 +214,8 @@ const holding = () => {
                   if (m === "execBounded")
                     return async (statements: readonly string[], ms: number) => {
                       o.bounds.push(ms);
-                      if (o.held)
+                      // The drop is held, not the lock on the slot's row before it.
+                      if (o.held && statements.some((x) => x.startsWith("DROP TABLE")))
                         throw Object.assign(new Error("canceling statement due to lock timeout"), {
                           sqlState: "55P03",
                         });
@@ -653,7 +654,7 @@ describe('due execution (03-deletion «Deleting a whole slot», "Due execution")
         failed: [],
       });
       expect(o.writes).toBe(1);
-      expect(o.bounds).toEqual([5_000]);
+      expect(o.bounds).toEqual([5_000, 5_000]);
     },
     T,
   );
@@ -675,7 +676,7 @@ describe("the drop not getting its lock (02-architecture «Dropping a table wait
         failed: [{ id: r.deletion.id, reason: "drop_waited" }],
       });
       // The tombstone's transaction rolled back whole: the log, the slot, its tables, the register.
-      expect(o.bounds).toEqual([5_000]);
+      expect(o.bounds).toEqual([5_000, 5_000]);
       expect(o.writes).toBe(1);
       expect(await lastSeq()).toBe(before);
       expect(await stateOf(r.deletion.id)).toBe("pending");

@@ -18,6 +18,7 @@ import {
   type ReadEntry,
   readBufferOf,
   removeSlot,
+  runDueDeletions,
   schemaDraft,
   sources,
   sql,
@@ -254,6 +255,106 @@ describe.skipIf(TEST_BACKEND !== "postgres")("the two at the same time, on two c
         expect(JSON.stringify([now.rows, now.last])).not.toContain(diary);
         expect(now.last).toHaveLength(1);
       } finally {
+        await other.close();
+      }
+    },
+    T,
+  );
+
+  // A process that stops while writing a record: its transaction stays open.
+  const stopped = async (entries: readonly ReadEntry[]) => {
+    const other = await secondConnection(s.dir);
+    let commit = () => {};
+    const held = new Promise<void>((r) => {
+      commit = r;
+    });
+    let written = () => {};
+    const wrote = new Promise<void>((r) => {
+      written = r;
+    });
+    const recording = other.write(async (tx) => {
+      await writeReads(tx, entries);
+      written();
+      await held;
+    });
+    await wrote;
+    return {
+      release: async () => {
+        commit();
+        await recording;
+      },
+      close: () => other.close(),
+    };
+  };
+  const spend = () =>
+    write(s.store, ctx(), {
+      sv: 1,
+      ops: [{ intent: "insert", table: "ledger.spend", set: { amount: "3" } }],
+    });
+
+  it(
+    "a record not committed for longer than the bound: the deletion is deferred, the tenant's writes go on, and the next run carries it out",
+    async () => {
+      const diary = await slotId("diary");
+      const other = await stopped(
+        await made(READS["a query of the slot"] as (typeof READS)[string]),
+      );
+      try {
+        const { binding } = await previewSlotDeletion(s.store, ctx(), { slot_id: diary });
+        const from = performance.now();
+        const deleting = confirmSlotDeletion(s.store, anchor, ctx(), {
+          binding,
+          handle: "dc_slot",
+          immediate: true,
+        } as never);
+        const receipt = await deleting;
+        expect(receipt.execution).toBe("deferred");
+        expect(performance.now() - from).toBeGreaterThan(4_000);
+        expect(performance.now() - from).toBeLessThan(15_000);
+        // Nothing changed, the record still not committed, and a write is not held up.
+        expect(await rows("SELECT id FROM slots WHERE id = $1", [diary])).toHaveLength(1);
+        const wrote = performance.now();
+        await spend();
+        expect(performance.now() - wrote).toBeLessThan(3_000);
+        await other.release();
+        const run = await runDueDeletions(s.store, anchor, {
+          tenant: TENANT as never,
+          now: ctx().now,
+        });
+        expect(run.executed.map((x) => x.id)).toEqual([receipt.deletion.id]);
+        expect(await rows("SELECT id FROM slots WHERE id = $1", [diary])).toEqual([]);
+        expect((await stored()).log).toEqual([]);
+      } finally {
+        await other.release();
+        await other.close();
+      }
+    },
+    T,
+  );
+
+  it(
+    "an empty slot's removal gives up at the bound too, changing nothing, and goes through afterwards",
+    async () => {
+      await schemaDraft(s.store, ctx(), {
+        document: {
+          slot: "spare",
+          base_version: null,
+          timezone: "UTC",
+          tables: [table("bits", "x")],
+        },
+      });
+      const spare = await slotId("spare");
+      const other = await stopped(await made((x) => query(x, ctx(), { table: "spare.bits" })));
+      try {
+        await expect(removeSlot(s.store, ctx(), { slot_id: spare } as never)).rejects.toMatchObject(
+          { sqlState: "55P03" },
+        );
+        await spend();
+        await other.release();
+        await removeSlot(s.store, ctx(), { slot_id: spare } as never);
+        expect(await rows("SELECT id FROM slots WHERE id = $1", [spare])).toEqual([]);
+      } finally {
+        await other.release();
         await other.close();
       }
     },
