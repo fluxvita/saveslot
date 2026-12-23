@@ -1,7 +1,7 @@
 // The deletions a whole slot's confirmation made up at a restore lists (03-deletion «Where the list
-// comes from», «An entry for a whole-slot deletion»): of those its register entry lists, the ones
-// the log side has at that moment, those the restore made up first among them; the entry's own list
-// stays whole. The due execution and the import's placeholder tombstone go by the event's list, so a
+// comes from», «An entry for a whole-slot deletion»): every other deletion of the slot the log side
+// has at that moment, those the restore made up first among them; the entry's own list keeps what it
+// had and gains what it lacked. The due execution and the import's placeholder tombstone go by the event's list, so a
 // deletion the restored log lacks (confirmed after the backup, of a source it does not hold; a
 // whole-slot deletion withdrawn after it) keeps neither from its end. Each history is restored, then
 // carried out when due, exported and imported both ways, and replayed. Fictional names.
@@ -211,6 +211,76 @@ describe("a whole-slot deletion withdrawn, listed by the later one", () => {
       await h.consistent();
       await importsBothWays(w2, { [w1]: "cancelled" });
       await carriedOut(w2, { [w1]: "cancelled" });
+    },
+    T,
+  );
+});
+
+describe("a deletion the log has and the register entry's list never had", () => {
+  // The whole slot confirmed on a log restored to before the other deletion: neither its event nor
+  // its entry lists it. A later restore, from a backup that has it, brings it back to the log.
+  /** After that restore: the event and the entry both list `d`; it all ends as it should. */
+  const ends = async (w: string, d: string, kind: "privacy" | "slot", state: string) => {
+    expect(await h.listOf(w)).toEqual([d]);
+    expect((await h.register())[w]?.deletions).toEqual([{ deletion: d, kind }]);
+    await h.consistent();
+    await carriedOut(w, { [d]: state });
+    expect(await h.logged()).toEqual({ [w]: "executed", [d]: state });
+    expect(await h.registered()).toEqual({ [w]: "executed", [d]: state });
+  };
+
+  it(
+    "a whole-slot deletion withdrawn",
+    async () => {
+      const b0 = await h.backup();
+      const w1 = (await h.whole("diary")).id;
+      const b1 = await h.backup();
+      await h.withdrawWhole(w1);
+      await h.restore(b0);
+      const w3 = (await h.whole("diary")).id;
+      expect(await h.listOf(w3)).toEqual([]);
+      await h.restore(b1);
+      await ends(w3, w1, "slot", "cancelled");
+    },
+    T,
+  );
+
+  it.each(["pending", "cancelled"] as const)(
+    "a privacy deletion, %s",
+    async (how) => {
+      const b0 = await h.backup();
+      await h.note("diary.notes", "walk", SAID);
+      const b1 = await h.backup();
+      const d = (await h.privacy(SAID)).id;
+      const b2 = await h.backup();
+      if (how === "cancelled") await h.withdraw(d);
+      await h.restore(b0);
+      const w3 = (await h.whole("diary")).id;
+      expect(await h.listOf(w3)).toEqual([]);
+      await h.restore(how === "cancelled" ? b2 : b1);
+      await ends(w3, d, "privacy", how === "cancelled" ? "cancelled" : "executed");
+    },
+    T,
+  );
+
+  it(
+    "a privacy deletion pending, the whole slot carried out at once: the tombstone the restore makes up lists it executed",
+    async () => {
+      const b0 = await h.backup();
+      await h.note("diary.notes", "walk", SAID);
+      const b1 = await h.backup();
+      const d = (await h.privacy(SAID)).id;
+      await h.restore(b0);
+      const w3 = (await h.whole("diary", { immediate: true })).id;
+      expect(await h.tombstoneOf(w3)).toEqual({});
+      await h.restore(b1);
+      expect(await h.listOf(w3)).toEqual([d]);
+      expect(await h.tombstoneOf(w3)).toEqual({ [d]: "executed" });
+      expect((await h.register())[w3]?.deletions).toEqual([{ deletion: d, kind: "privacy" }]);
+      expect(await h.logged()).toEqual({ [w3]: "executed", [d]: "executed" });
+      expect(await h.registered()).toEqual({ [w3]: "executed", [d]: "executed" });
+      expect(await h.holds(SAID)).toBe(false);
+      await h.consistent();
     },
     T,
   );

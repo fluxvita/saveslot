@@ -1459,7 +1459,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | `recreated/<k>` | 元 | 首次创建标记的变化：`{"event": <write.base 的 seq>, "created": <布尔>}` | — |
 | `superseded_items` | 元 | 因删除被取代的事项 ID 列表 | — |
 | `max_ids` | 元 | 只在整个 slot 的删除里有：这个 slot 用过的最大表 ID 与最大规则 ID，`{"table": "t12" \| null, "rule": "r3" \| null}`（写法同 §1.4；没用过的为 `null`）。"用过的"与分配编号同一个口径（§1.4）：这个 slot 每个版本的编译结果里出现过的都算，被拒、被取代、失败的草稿占过的也算 | — |
-| `deletions` | 元 | 只在整个 slot 的删除里有：确认时这个 slot 里的每一项别的删除，两种都列，含已撤回的（例如这个 slot 之前一次已被撤回的整个 slot 的删除）：`[{"deletion": "pi_…", "kind": "privacy" \| "slot"}]`，按各自确认事件的 `seq` 升序；没有时为空数组 | — |
+| `deletions` | 元 | 只在整个 slot 的删除里有：确认时这个 slot 里的每一项别的删除，两种都列，含已撤回的（例如这个 slot 之前一次已被撤回的整个 slot 的删除）：`[{"deletion": "pi_…", "kind": "privacy" \| "slot"}]`，按各自确认事件的 `seq` 升序；没有时为空数组。恢复流程重新生成的，列那一刻日志里有的 | — |
 
 `target`：
 
@@ -1611,7 +1611,7 @@ revert        {"before_op":20,"items":[{"event":22,"field":"f2"}]}
 | `positions` | 元 | 这次清空的内容块：`[{"seq": …, "path": …}]`。整个 slot 的删除为空数组 |
 | `confirmed` | 元 | 只在整个 slot 的删除里有：`{"seq": <这次删除的确认事件的 seq>, "due_at": <它的到期时刻>}` |
 | `max_ids` | 元 | 只在整个 slot 的删除里有：从确认事件抄来的 `max_ids`，形状相同 |
-| `deletions/<k>` | 元 | 只在整个 slot 的删除里有：确认事件的 `deletions` 里每一项一块，次序相同，`{"deletion": "pi_…", "kind": "privacy" \| "slot", "seq": <它的确认事件的 seq>, "due_at": <它的到期时刻>, "state": "executed" \| "cancelled"}`。`kind` 为 `slot` 的一项总是 `cancelled` |
+| `deletions/<k>` | 元 | 只在整个 slot 的删除里有：确认事件的 `deletions` 里每一项一块，次序相同（恢复流程补的照登记里的名单，可能更多，见 [`03-data-model/03-deletion.md`](03-data-model/03-deletion.md)「删除登记」），`{"deletion": "pi_…", "kind": "privacy" \| "slot", "seq": <它的确认事件的 seq>, "due_at": <它的到期时刻>, "state": "executed" \| "cancelled"}`。`kind` 为 `slot` 的一项总是 `cancelled` |
 
 - 墓碑里没有任何描述被删内容的文字，也没有由它算出的值。
 - `positions` 一般等于对应 `deletion.confirmed` 的 `positions`；块已被更早的墓碑清空的跳过，不重复列。

@@ -234,7 +234,7 @@ async function openItemsOf(tx: ReadTx, slot: string): Promise<{ item: string; ty
 }
 
 /** Every deletion confirmed in the slot, both kinds, by its confirmation: state and expiry. */
-async function deletionsOf(
+export async function deletionsOf(
   tx: ReadTx,
   slot: string,
 ): Promise<{ id: string; kind: string; state: string; dueAt: string }[]> {
