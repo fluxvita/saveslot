@@ -1224,8 +1224,11 @@ async function operate(o: RunOperation): Promise<unknown> {
             ctx.actor.startsWith("u_")
           ) {
             const kernel = o.slotDeletions ?? SLOT_DELETION_KERNEL;
-            if ((await kernel.kindOf(o.tenant, ctx, params["id"])) === "slot")
+            if ((await kernel.kindOf(o.tenant, ctx, params["id"])) === "slot") {
+              // `slots.deletion_status` is not in the web session's set (13-web-viewer/02-sessions §3).
+              if (o.web === true) throw outsideWebSet();
               return slotDeletionStatusCall({ kernel }, o.tenant, ctx, params["id"]);
+            }
           }
           if (o.onlyType !== undefined && typeof params["id"] === "string") {
             if ((await pendingItemType(store, ctx, params["id"])) !== o.onlyType)

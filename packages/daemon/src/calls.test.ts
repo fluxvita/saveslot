@@ -67,6 +67,8 @@ async function call(
     idempotencyKey?: string;
     /** The refusal whole: its code, message and detail. */
     whole?: boolean;
+    /** As `GET …/deletions/{id}` runs it: `pending` of this type only. */
+    onlyType?: string;
   } = {},
 ): Promise<Record<string, unknown>> {
   try {
@@ -90,6 +92,7 @@ async function call(
       call: c,
       warn: (e) => warnings.push(e),
       ...(o.web === true ? { web: true as const } : {}),
+      ...(o.onlyType !== undefined ? { onlyType: o.onlyType } : {}),
     })) as Record<string, unknown>;
   } catch (e) {
     if (e instanceof ContractError && o.whole === true)
@@ -1161,6 +1164,11 @@ describe("a whole slot's deletion, by the web viewer's session", () => {
     expect(
       await call(user, "delete", { confirm: handle }, { ...open, idempotencyKey: key }),
     ).toMatchObject({ replayed: true, seq: receipt["seq"] });
+    // Its status by its ID (GET …/deletions/{id}): the user session's; the web session is refused.
+    const status = { id: (receipt["deletion"] as { id: string }).id };
+    const byId = { onlyType: "deletion" };
+    expect(await call(user, "pending", status, byId)).toMatchObject({ kind: "slot" });
+    expect(await call(user, "pending", status, { ...web, ...byId })).toEqual(outside);
     // The web session, the same principal, the same request and key: refused, not replayed.
     expect(
       await call(user, "delete", { confirm: handle }, { ...web, ...open, idempotencyKey: key }),
