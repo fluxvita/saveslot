@@ -11,6 +11,6 @@ A whole slot can be deleted with everything recorded of it. `saveslot slot delet
 
 Read records written before 0.6.0 of a `pending` list or of `sources`, when a whole slot is deleted, stay, with the parts of that slot taken out: they hold no content of the slot; `task` is a label the caller gave itself and stays as it was. A restricted SQL read that also read other slots keeps its structural fingerprint as it was: it still holds the opaque IDs of the deleted slot and its tables, no names and no content (07-scope-v1 §7).
 
-Do not import into an older version a file exported with `--include-pending-deletion` while a whole slot's deletion was in its grace period: 0.5.3 accepts the file, fails with `internal`, and the home it was imported into does not open again. The home it was exported from is not affected. Cancel the deletion, or let it be carried out, before exporting for an older version.
+An export that holds a whole slot's deletion, whether pending, cancelled or carried out, says event format 4 in its manifest, so 0.4 and 0.5 refuse to import it, as written by a newer version, and the home it was to go into stays empty.
 
 A connection's slot range changed while one of its slots is being deleted takes that slot out for good: it no longer comes back when the deletion is cancelled. `saveslot connection slots` with a list of slots sends it also when it is the range as listed.

@@ -395,7 +395,7 @@ export const FORMAT_VERSIONS: { readonly [T in keyof EventHeaders]: readonly num
  * new `v` of a type) belongs to the version of the first release that reads it; a version is
  * settled with the release that introduces it and never changes afterwards (event-format.test.ts
  * guards each released one against a copy). The export manifest's `event_format` is the lowest
- * version covering its events (§8); an unknown type at a `v` above the highest version is written
+ * version covering its events, with one exception (§8); an unknown type at a `v` above the highest version is written
  * by a newer kernel (§1.6). Together the entries are FORMAT_VERSIONS, each pair once.
  */
 export const EVENT_FORMAT_VERSIONS: readonly Readonly<
