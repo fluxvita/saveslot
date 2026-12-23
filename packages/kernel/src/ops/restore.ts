@@ -207,8 +207,15 @@ async function runFlow(
   // registry's refusals are.
   const impossible = await o.store.read((tx) => impossibleConnections(tx, before.principals));
   if (impossible.length > 0) throw new ConnectionStateError(impossible);
+  // Whether a deletion is due yet is taken as of this restore's beginning, its event's time once the
+  // log has it, so that one taken up later does the same steps (03-deletion «Absent at restore»).
+  const begun =
+    before.restoreInProgress === undefined
+      ? undefined
+      : await restoredEventOf(o.store, before.restoreInProgress);
+  const asOf = begun?.at ?? o.now;
   // Step 4's rows no timeline leaves, refused before anything changes.
-  const stop = refusedRows(await restoreRowsOf(o.store, o.anchor, o.tenant, o.now));
+  const stop = refusedRows(await restoreRowsOf(o.store, o.anchor, o.tenant, asOf));
   if (stop !== undefined) {
     throw new RestoreError(
       stop.code,
@@ -219,7 +226,7 @@ async function runFlow(
       stop.kind,
     );
   }
-  const held = await heldBeforehand(o);
+  const held = await heldBeforehand({ ...o, asOf });
   if (held.length > 0) {
     throw new RestoreError(
       "positions_not_cleared",
@@ -231,7 +238,7 @@ async function runFlow(
   // refused, in other orders live could have had: a confirmation or withdrawal this version refuses
   // in every order tried stops the restore here, before anything is written, not halfway through
   // it. Step 4 then appends in the order found.
-  const trial = await trialDeletions(o);
+  const trial = await trialDeletions({ ...o, asOf });
   if (!trial.accepted) {
     const refused = trial.refused;
     const search = { tried: trial.tried, bound: trial.bound, limit: trial.limit };
@@ -331,6 +338,7 @@ async function runFlow(
     anchor: o.anchor,
     tenant: o.tenant,
     now: o.now,
+    asOf: event.at,
     restoreCount: event.restoreCount,
     order: trial.order,
   }).catch((e: unknown) => {

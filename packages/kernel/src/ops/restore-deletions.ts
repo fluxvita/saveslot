@@ -684,14 +684,17 @@ async function originOf(tx: ReadTx, seq: Seq): Promise<unknown> {
 
 /**
  * The registry's entries as the restore table takes them (03-deletion «Absent at restore», "A
- * further restore"): a privacy deletion an earlier restore marked, not due by `now` and not listed
- * by a whole slot's `executed` entry, was only written `executed`, never carried out, so it is
- * `pending`. The mark stays on it here; the step that writes the entry drops it.
+ * further restore"): a privacy deletion an earlier restore marked, not listed by a whole slot's
+ * `executed` entry, was only written `executed`, not carried out, so it is `pending` where it is not
+ * due by `asOf`, or where the restored log has it withdrawn (`withdrawn`). The mark stays on it here;
+ * the step that writes the entry drops it. `asOf`: when this restore began (`RestoreInput`'s flow
+ * takes it from its `tenant.restored`), so that one taken up later takes the entries the same.
  */
 async function restoreEntries(
   anchor: AnchorStore,
   tenant: TenantId,
-  now: Instant,
+  asOf: Instant,
+  withdrawn: ReadonlySet<string>,
 ): Promise<DeletionEntry[]> {
   const entries = (await anchor.read(tenant)).deletions;
   const withSlot = new Set<string>(
@@ -702,7 +705,7 @@ async function restoreEntries(
   return entries.map((e) =>
     e.state === "executed" &&
     e.absentAtRestore !== undefined &&
-    Date.parse(e.dueAt) > Date.parse(now) &&
+    (Date.parse(e.dueAt) > Date.parse(asOf) || withdrawn.has(e.deletion)) &&
     !withSlot.has(e.deletion)
       ? { ...e, state: "pending" }
       : e,
@@ -731,11 +734,12 @@ export async function restoreRowsOf(
   store: TenantStore,
   anchor: AnchorStore,
   tenant: TenantId,
-  now: Instant,
+  asOf: Instant,
 ): Promise<RestoreRow[]> {
-  const entries = await restoreEntries(anchor, tenant, now);
   return store.read(async (tx) => {
     const all = await loggedDeletions(tx);
+    const withdrawnInLog = new Set(all.filter((d) => d.state === "cancelled").map((d) => d.id));
+    const entries = await restoreEntries(anchor, tenant, asOf, withdrawnInLog);
     const logged = new Map(all.map((d) => [d.id, d.state]));
     const slotWide = new Set(all.filter((d) => d.kind === "slot").map((d) => d.id));
     const slotOfLog = await wholeSlotsOf(tx);
@@ -949,6 +953,8 @@ export async function reapplyDeletions(o: {
   readonly anchor: AnchorStore;
   readonly tenant: TenantId;
   readonly now: Instant;
+  /** When this restore began: what its rows are worked out as of (`restoreEntries`). */
+  readonly asOf: Instant;
   readonly restoreCount: number;
   /**
    * The order to append in, as the trial run found it (`trialDeletions`): the deletions of the
@@ -959,7 +965,7 @@ export async function reapplyDeletions(o: {
   // Carrying out a deletion again, or replaying, refreshes derived tables: their rules are
   // evaluated, and a host calls this without having opened the tenant to serve.
   await loadRsql();
-  const rows = inOrder(stepsOf(await restoreRowsOf(o.store, o.anchor, o.tenant, o.now)), o.order);
+  const rows = inOrder(stepsOf(await restoreRowsOf(o.store, o.anchor, o.tenant, o.asOf)), o.order);
   const refused = refusedRows(rows);
   if (refused !== undefined) throw refused;
   const out = {
@@ -973,9 +979,14 @@ export async function reapplyDeletions(o: {
   for (const row of rows) {
     // Listed by a whole slot's tombstone made here, which writes its entry.
     if (row.coveredBy !== undefined) continue;
-    const entry = (await restoreEntries(o.anchor, o.tenant, o.now)).find(
+    const stored = (await o.anchor.read(o.tenant)).deletions.find(
       (e) => e.deletion === row.deletion,
     );
+    // Taken `pending` by the row though marked `executed` (`restoreEntries`): written as that.
+    const entry =
+      stored?.absentAtRestore !== undefined && row.registry === "pending"
+        ? { ...stored, state: row.registry }
+        : stored;
     const step = row.step;
     if (row.slotId !== undefined && entry !== undefined && isSlotBackfill(step)) {
       const made = await reapplySlotDeletion(o, entry, step);
@@ -1320,11 +1331,13 @@ export async function trialDeletions(o: {
   readonly anchor: AnchorStore;
   readonly tenant: TenantId;
   readonly now: Instant;
+  /** When this restore began: what its rows are worked out as of (`restoreEntries`). */
+  readonly asOf: Instant;
 }): Promise<TrialOfDeletions> {
   // Carrying out a deletion again, or replaying, refreshes derived tables: their rules are
   // evaluated, and a host calls this without having opened the tenant to serve.
   await loadRsql();
-  const steps = stepsOf(await restoreRowsOf(o.store, o.anchor, o.tenant, o.now)).filter((r) =>
+  const steps = stepsOf(await restoreRowsOf(o.store, o.anchor, o.tenant, o.asOf)).filter((r) =>
     APPENDS.has(r.step.kind),
   );
   if (steps.length === 0) return { accepted: true, order: [] };
@@ -2110,9 +2123,9 @@ export async function heldBeforehand(o: {
   readonly store: TenantStore;
   readonly anchor: AnchorStore;
   readonly tenant: TenantId;
-  readonly now: Instant;
+  readonly asOf: Instant;
 }): Promise<DeletionId[]> {
-  const rows = await restoreRowsOf(o.store, o.anchor, o.tenant, o.now);
+  const rows = await restoreRowsOf(o.store, o.anchor, o.tenant, o.asOf);
   const willBe = new Set(
     rows
       .filter((r) => r.step.kind === "mark" && r.step.state === "executed")
@@ -2126,8 +2139,11 @@ export async function heldBeforehand(o: {
       )
       .map((r) => r.deletion as string),
   );
-  const entries = (await restoreEntries(o.anchor, o.tenant, o.now)).filter(
-    (e) => (e.state === "executed" || willBe.has(e.deletion)) && !carried.has(e.deletion),
+  const executed = new Set<string>(
+    rows.filter((r) => r.registry === "executed").map((r) => r.deletion),
+  );
+  const entries = (await o.anchor.read(o.tenant)).deletions.filter(
+    (e) => (executed.has(e.deletion) || willBe.has(e.deletion)) && !carried.has(e.deletion),
   );
   return positionsHeld(o.store, entries);
 }
