@@ -103,22 +103,6 @@ describe("an error's text (06 §6.3)", () => {
     expect(text(other)).not.toContain("placeholders of a deletion");
   });
 
-  it("an import refused for a whole slot's deletion this version cannot take: a later version can import it, with the confirmation's seq", () => {
-    const e = new ContractCallError(501, {
-      code: "not_in_this_version",
-      reason: "not_implemented",
-      message:
-        "the export holds a whole slot's deletion in its grace period, which this version can neither cancel nor carry out: export again once the deletion has been carried out or cancelled",
-      seq: 7,
-    });
-    expect(text(e).split("\n").at(-1)).toBe(
-      "  a later version of saveslot that takes a whole slot's deletion can import the file (this one confirmed at #7)",
-    );
-    // Not in this version for anything else (no seq): not this step.
-    const other = new ContractCallError(501, { code: "not_in_this_version", reason: "operation" });
-    expect(text(other)).not.toContain("whole slot");
-  });
-
   it("valid_at on a linked event table: refused as on a base one, request rejected (5), with the service's example", () => {
     // As the service gives it for `saveslot record read sleep --valid-at <moment>` (04-contract §4).
     const e = new ContractCallError(400, {

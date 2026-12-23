@@ -154,7 +154,7 @@ export function restoreStep(
 
 /**
  * One row of the restore table for a whole slot's deletion (03-deletion «An entry for a whole-slot
- * deletion»), while the anchor stores accept such entries (`restoreRowsOf`).
+ * deletion»; `restoreRowsOf`).
  *
  * A whole slot's entry lists no sources, so the rows a privacy deletion's decide by its sources in
  * the log are decided here by whether the restored log has the slot at all (`slotInLog`,
@@ -589,7 +589,7 @@ export interface RestoreRow {
   readonly log: LogDeletionState;
   readonly step: RestoreStep;
   /**
-   * A whole slot's deletion, while the anchor stores accept its entry: its slot (`sl_…`). Its step
+   * A whole slot's deletion: its slot (`sl_…`). Its step
    * is `slotRestoreStep`'s, made by `reapplySlotDeletion`.
    */
   readonly slotId?: string;
@@ -684,8 +684,7 @@ async function originOf(tx: ReadTx, seq: Seq): Promise<unknown> {
 
 /**
  * Every deletion's row of the restore table, the registry's entries in their order, then the log's
- * deletions the registry has no entry for. A whole slot's entry, while the anchor stores accept such
- * entries, takes its row from `slotRestoreStep`; then (03-deletion "Other deletions in the same
+ * deletions the registry has no entry for. A whole slot's entry takes its row from `slotRestoreStep`; then (03-deletion "Other deletions in the same
  * slot, and the order of the backfill"):
  *
  * - the privacy deletions a whole slot's tombstone or erasure here lists have no step of their own

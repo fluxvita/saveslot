@@ -18,9 +18,7 @@ import {
   eventsOf,
   executeDeletion,
   finishImport,
-  ImportNotInThisVersion,
   ImportRejected,
-  importContractError,
   importIntoStaging,
   type NewEvent,
   newImportId,
@@ -814,7 +812,7 @@ describe("a whole slot's deletion held as placeholders", () => {
 
 describe("an import holding a whole slot's deletion, into an empty tenant", () => {
   it(
-    "executed, a whole slot's entry accepted (as from the release that opens it): imported; the next opening adds its entry from the log, executed, with its slot and list",
+    "executed: imported; the next opening adds its entry from the log, executed, with its slot and list",
     async () => {
       const diary = await diaryId();
       const c = await confirmDiary();
