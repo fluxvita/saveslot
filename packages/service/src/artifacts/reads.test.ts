@@ -32,6 +32,7 @@ import {
   localUserContext,
   openLocalTenant,
 } from "../local-tenant.ts";
+import { runOperation } from "../operations.ts";
 import { BASELINE_PURPOSE, keyedHash, resultsValue } from "./hashes.ts";
 import { CheckIntervals } from "./interval.ts";
 import {
@@ -515,6 +516,36 @@ describe("artifact.get", () => {
       expect(
         ((await artifactGet(call({ artifact: R }))) as Record<string, Loose>)["artifact"]["id"],
       ).toBe(R);
+    },
+    T,
+  );
+
+  it(
+    "a principal of a kind this version does not know: held to its range as a connection is",
+    async () => {
+      const get = (actor: string, artifact: string) =>
+        runOperation({
+          tenant: served(),
+          cursors: keys,
+          operation: "artifact.get",
+          call: {
+            ctx: {
+              ...localUserContext(t, { now: NOW }),
+              actor: actor as never,
+              visibility: { kind: "scoped", slots: [{ slot: spare as never }] },
+            },
+            params: { artifact },
+            scopes: ["saveslot.read"],
+          },
+          warn: () => {},
+        });
+      const unknown = `mb_${"7".repeat(26)}`;
+      const nf = { code: "not_found", reason: "artifact" };
+      // Out of its range, and one whose slot was removed: only the user reads them.
+      for (const id of [A, R]) {
+        for (const actor of [unknown, laptop]) expect(await refusal(get(actor, id))).toEqual(nf);
+        expect(await get(t.user, id)).toMatchObject({ artifact: { id } });
+      }
     },
     T,
   );

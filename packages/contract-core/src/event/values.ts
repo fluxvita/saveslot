@@ -208,6 +208,17 @@ export function principalKind(id: string): PrincipalKind | undefined {
 }
 
 /**
+ * What is shown for principal `id` by its kind, every kind given: a kind added later does not
+ * compile until each place says what it shows. An ID of no known kind throws. For showing only:
+ * what a principal may do is judged by `isRestricted`, or by its being the user.
+ */
+export function byPrincipalKind<T>(id: string, shown: Readonly<Record<PrincipalKind, T>>): T {
+  const kind = principalKind(id);
+  if (kind === undefined) throw new Error("a principal of a kind this version does not know");
+  return shown[kind];
+}
+
+/**
  * Whether what is reserved for a user session is kept from `id`: every principal but the user and
  * `system`, one of a kind this version does not know included.
  */

@@ -5,6 +5,7 @@
 
 import {
   activity,
+  byPrincipalKind,
   type CallEffect,
   type ConnectionRecord,
   catalog,
@@ -40,6 +41,7 @@ import {
   policySet,
   previewDeletion,
   previewSlotDeletion,
+  principalKind,
   query,
   readsList,
   removeSlot,
@@ -252,15 +254,20 @@ async function catalogCaller(
   ctx: { readonly actor: string; readonly visibility: Visibility },
   scopes: readonly string[],
 ) {
-  const user = ctx.actor.startsWith("u_");
+  const { kind, named } = byPrincipalKind(ctx.actor, {
+    user: { kind: "user", named: false },
+    connection: { kind: "connection", named: true },
+    // Never a caller; shown as it was before the kinds were told apart here.
+    system: { kind: "connection", named: true },
+  } as const);
   const { name, live } = await store.read(async (tx) => ({
-    name: user
-      ? undefined
-      : (
+    name: named
+      ? (
           await tx.query<{ name: string | null }>("SELECT name FROM principals WHERE id = $1", [
             ctx.actor,
           ])
-        ).rows[0]?.name,
+        ).rows[0]?.name
+      : undefined,
     live: (
       await tx.query<{ id: string }>("SELECT id FROM slots WHERE frozen_by IS NULL ORDER BY id")
     ).rows.map((x) => x.id),
@@ -271,7 +278,7 @@ async function catalogCaller(
       : undefined;
   return {
     actor: ctx.actor,
-    kind: user ? ("user" as const) : ("connection" as const),
+    kind,
     ...(typeof name === "string" ? { name } : {}),
     scopes: [...scopes],
     slots: listed === undefined ? ("all" as const) : live.filter((id) => listed.has(id)),
@@ -1304,7 +1311,9 @@ async function operate(o: RunOperation): Promise<unknown> {
           const call = {
             tenant: o.tenant,
             ctx: task !== undefined ? { ...ctx, task } : ctx,
-            principal: ctx.actor.startsWith("u_") ? ("user" as const) : ("connection" as const),
+            // It decides which Artifacts are seen: whoever is not the user is held to its range.
+            principal:
+              principalKind(ctx.actor) === "user" ? ("user" as const) : ("connection" as const),
             cursors: o.cursors,
             params,
             warn: o.warn,

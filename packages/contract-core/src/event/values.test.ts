@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  byPrincipalKind,
   isCanonicalDecimal,
   isCanonicalInteger,
   isRawDecimal,
@@ -80,5 +81,9 @@ describe("the kind of a principal, from its ID", () => {
   ] as const)("%j: %s, restricted %s", (id, kind, restricted) => {
     expect(principalKind(id)).toBe(kind);
     expect(isRestricted(id)).toBe(restricted);
+    const shown = () =>
+      byPrincipalKind(id, { user: "user", connection: "connection", system: "system" });
+    if (kind === undefined) expect(shown).toThrow();
+    else expect(shown()).toBe(kind);
   });
 });
