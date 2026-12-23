@@ -365,9 +365,9 @@ describe("a whole slot's deletion that exists, asked about by a connection", () 
 });
 
 // `delete` with `immediate` (04-contract «delete»; 03-deletion «Deleting a whole slot», "Immediately"):
-// the switch on, the service hands it to the kernel's confirmation as it is (#168 step 5; the kernel
-// refuses it in this version, naming it); a value other than `true` refused by the service.
-describe("delete with immediate, the switch on: handed to the kernel", () => {
+// the service hands it to the kernel's confirmation as it is; a value other than `true` is refused by
+// the service.
+describe("delete with immediate: handed to the kernel", () => {
   it(
     "immediate: true reaches the kernel's confirmation, which carries it out at once; another value is malformed",
     async () => {

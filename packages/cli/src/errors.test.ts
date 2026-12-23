@@ -72,8 +72,6 @@ describe("an error's text (06 §6.3)", () => {
   });
 
   it("an import refused for placeholders without their content: export again with the pending content, the confirmation's seq", () => {
-    // Either a whole slot's deletion in its grace period or a privacy deletion the file later
-    // cancels: the same refusal to the CLI, so one next step true of both.
     const e = new ContractCallError(400, {
       code: "import_rejected",
       reason: "replay_failed",
@@ -86,18 +84,6 @@ describe("an error's text (06 §6.3)", () => {
       "  the file holds placeholders of a deletion (confirmed at #42) without the content they stand for: export again with --include-pending-deletion, and import that file",
     );
     expect(text(e)).not.toContain("whole slot");
-    // The other source: a whole slot's deletion in its grace period held as placeholders.
-    const whole = new ContractCallError(400, {
-      code: "import_rejected",
-      reason: "replay_failed",
-      message:
-        "the export holds a whole slot's deletion in its grace period as placeholders, which this version cannot import: export again once the deletion has been carried out, or export with the pending content included (include_pending_deletion; the CLI's --include-pending-deletion)",
-      seq: 9,
-      kind: "pending_deletion_placeholder",
-    });
-    expect(text(whole).split("\n").at(-1)).toBe(
-      "  the file holds placeholders of a deletion (confirmed at #9) without the content they stand for: export again with --include-pending-deletion, and import that file",
-    );
     // No seq in the refusal: the step without a confirmation.
     const noSeq = new ContractCallError(400, {
       code: "import_rejected",

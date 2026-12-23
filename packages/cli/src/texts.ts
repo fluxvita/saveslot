@@ -333,9 +333,8 @@ export const TEXTS = {
             ),
   /**
    * An import refused for placeholders whose content the file does not hold (`import_rejected`,
-   * `replay_failed`, `kind` `pending_deletion_placeholder`): a whole slot's deletion in its grace
-   * period, or a privacy deletion the file later cancels, alike to the CLI; its confirmation's `seq`
-   * when given.
+   * `replay_failed`, `kind` `pending_deletion_placeholder`): of a deletion the file later cancels;
+   * its confirmation's `seq` when given.
    */
   importPlaceholders: (seq: number | undefined): Static =>
     s(
