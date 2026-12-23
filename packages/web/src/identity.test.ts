@@ -142,18 +142,38 @@ describe("a session that is another user's after csrf_mismatch", () => {
     await c.readSession();
     now = session("u_1", "b");
     voided = true;
-    await c.activity({ after: "end", wait_ms: 25_000 });
+    await c.getActivity({ after: "end", wait_ms: 25_000 });
     now = undefined;
-    await expect(c.activity({ after: "end" })).rejects.toMatchObject({ status: 401 });
+    await expect(c.getActivity({ after: "end" })).rejects.toMatchObject({ status: 401 });
     // Another user's: told, and not a 401, which a page takes for a sign-out.
     const told: string[] = [];
     c.onUserChange = (x) => told.push(x.user.id);
     now = session("u_2", "c");
     voided = true;
-    await expect(c.activity({ after: "end" })).rejects.toMatchObject({
+    await expect(c.getActivity({ after: "end" })).rejects.toMatchObject({
       status: 403,
       code: "csrf_mismatch",
     });
     expect(told).toEqual(["u_2"]);
+  });
+
+  it("answered 401 while the session cannot be read (a 5xx): that error, not a sign-out", async () => {
+    let up = true;
+    const c = new WebClient({
+      fetch: async (input) => {
+        if (up) return new Response(JSON.stringify(session("u_1", "a")));
+        return String(input) === "/web/session"
+          ? new Response("", { status: 503 })
+          : new Response(JSON.stringify({ error: { code: "unauthenticated" } }), { status: 401 });
+      },
+    });
+    await c.readSession();
+    up = false;
+    let unread = 0;
+    c.onSessionUnread = () => {
+      unread += 1;
+    };
+    await expect(c.listArtifacts()).rejects.toMatchObject({ status: 503 });
+    expect(unread).toBe(1);
   });
 });

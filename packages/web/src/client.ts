@@ -359,28 +359,6 @@ export class WebClient {
     );
   }
 
-  /**
-   * `GET /web/activity` (`feed`, ascending): the operations after a position, the long poll when
-   * `wait_ms` is above 0 (05-surfaces section 14, "Positions and long polling of `activity`": a
-   * position is written `<seq>:<restore_count>`).
-   */
-  activity(q: {
-    after: ActivityPosition | "end";
-    wait_ms?: number;
-    limit?: number;
-    signal?: AbortSignal;
-  }) {
-    const { after, signal, ...rest } = q;
-    return this.#call<ActivityFeedResult>(
-      "GET",
-      `/web/activity${queryOf({
-        after: after === "end" ? "end" : `${after.seq}:${after.restore_count}`,
-        ...rest,
-      })}`,
-      signal !== undefined ? { signal } : {},
-    );
-  }
-
   /** `GET /web/slots` or `GET /web/slots/{slot}` (`catalog` at the `list` level). */
   listSlots(
     q: {
@@ -524,7 +502,10 @@ export class WebClient {
     );
   }
 
-  /** `GET /web/activity` (`activity` `feed`, with `wait_ms` capped at 30000). */
+  /**
+   * `GET /web/activity` (`activity` `feed`): the long poll when `wait_ms` is above 0, capped at
+   * 30000 (05-surfaces section 14, "Positions and long polling of `activity`").
+   */
   getActivity(
     q: {
       slot?: string;

@@ -24,6 +24,7 @@ import type { ActivityEntry } from "@fluxvita/saveslot-contract";
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright";
 import { build } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { MOCK_LEDGER_SLOT_ID, MOCK_TABLE_EXPENSES_ID } from "./mock/browsing-fixtures.ts";
 import {
   appendMockActivity,
   createMockStore,
@@ -1148,4 +1149,74 @@ describe("the activity hub in a browser", () => {
     },
     T,
   );
+
+  const TABLE_PAGE = `/slots/${MOCK_LEDGER_SLOT_ID}/tables/${MOCK_TABLE_EXPENSES_ID}`;
+  for (const [what, path, records] of [
+    ["a table's records", TABLE_PAGE, ".wv-records-table"],
+    ["a row", `${TABLE_PAGE}/rows/r_${"0".repeat(15)}1`, ".wv-schema-table"],
+  ] as const)
+    it(
+      `server mode: ${what}, its poll answered 401 or refused for another user's session: the page becomes theirs, with nothing of the user before`,
+      async (ctx) => {
+        if (skip) return ctx.skip();
+        for (const status of [401, 403]) {
+          const { page, name, change, end } = await replaced("/artifacts");
+          const tokens = new Set<string | undefined>();
+          page.on("request", (r) => {
+            const url = new URL(r.url());
+            if (url.pathname.startsWith("/web/") && url.pathname !== "/web/session")
+              tokens.add(r.headers()["x-csrf-token"]);
+          });
+          let answer = () => {};
+          const polled = new Promise<void>((r) => {
+            answer = r;
+          });
+          let polls = 0;
+          await page.route(/\/web\/activity\?.*wait_ms=[1-9]/, async (route) => {
+            if (polls++ > 0) return route.continue();
+            await polled;
+            if (status === 403) return route.continue();
+            await route.fulfill({
+              status,
+              contentType: "application/json",
+              body: JSON.stringify({ error: { code: "unauthenticated", reason: "invalid" } }),
+            });
+          });
+          await page.goto(`${origin}${path}`);
+          await page.locator(records).first().waitFor();
+          await until(
+            "the poll held",
+            () => polls,
+            (n) => n === 1,
+          );
+          expect([...tokens]).toEqual(["mock-csrf-token"]);
+          await change();
+          // The other user's readings are held: what is shown meanwhile is what was left.
+          let release = () => {};
+          const gate = new Promise<void>((r) => {
+            release = r;
+          });
+          await page.route(/\/web\/(slots|query|pending)\b/, async (route) => {
+            await gate;
+            await route.continue();
+          });
+          await page.evaluate(() => {
+            window.__signedOut = false;
+            new window.MutationObserver(() => {
+              if (document.querySelector(".wv-user-pill") === null) window.__signedOut = true;
+            }).observe(document.body, { childList: true, subtree: true });
+          });
+          tokens.clear();
+          answer();
+          await until("the other user's page", name, (n) => n === "blair");
+          expect(await page.locator(records).count()).toBe(0);
+          release();
+          await page.locator(records).first().waitFor();
+          expect(await page.evaluate(() => window.__signedOut)).toBe(false);
+          expect(tokens.has(`mock-csrf-token-${OTHER_USER}`)).toBe(true);
+          await end();
+        }
+      },
+      T,
+    );
 });

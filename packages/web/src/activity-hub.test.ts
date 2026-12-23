@@ -67,7 +67,7 @@ interface Call {
 function controlled() {
   const calls: Call[] = [];
   const source: ActivitySource = {
-    activity(q) {
+    getActivity(q) {
       return new Promise((resolve, reject) => {
         q.signal?.addEventListener("abort", () =>
           reject(new DOMException("aborted", "AbortError")),

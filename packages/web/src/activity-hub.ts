@@ -34,7 +34,7 @@ export interface ChannelLike {
 
 /** The part of the client the hub uses. */
 export interface ActivitySource {
-  activity(q: {
+  getActivity(q: {
     after: ActivityPosition | "end";
     wait_ms?: number;
     signal?: AbortSignal;
@@ -252,7 +252,7 @@ export class ActivityHub {
     if (first !== "timeout") return first;
     if (run.stopped) return undefined;
     try {
-      const r = await this.#source.activity({
+      const r = await this.#source.getActivity({
         after: "end",
         wait_ms: 0,
         signal: run.abort.signal,
@@ -344,7 +344,7 @@ export class ActivityHub {
     const overdue = new AbortController();
     const timer = setTimeout(() => overdue.abort(), wait + POLL_GRACE_MS);
     try {
-      return await this.#source.activity({
+      return await this.#source.getActivity({
         after: from ?? "end",
         wait_ms: wait,
         signal: AbortSignal.any([run.abort.signal, overdue.signal]),
