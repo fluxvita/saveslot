@@ -257,6 +257,88 @@ describe("the event format of an export with deletions by source data only", () 
   );
 });
 
+describe("an export continued around a whole slot's confirmation, the deletion pending", () => {
+  const lunch = (what: string) =>
+    write(live.store, ctx(), {
+      sv: 1,
+      ops: [{ intent: "insert", table: "home.lunches", set: { what } }],
+    });
+  const uptoOf = (lines: readonly string[]) => manifestOf(lines).upto as number;
+  const eventsOf = (lines: readonly string[]) =>
+    lines.slice(1).map((l) => JSON.parse(l).h as { seq: number; type: string });
+  const listedIn = (lines: readonly string[]) =>
+    ((manifestOf(lines).slot_deletions ?? []) as Any[]).map((d) => d.state);
+  /** The segments imported together: the slots there after. */
+  const imported = async (...segments: readonly (readonly string[])[]) => {
+    await target.reset();
+    const r = await importIntoStaging({
+      staging: target.store,
+      body: bodyOf(segments.flat(), 999),
+    });
+    expect(r.manifest.upto).toBe(uptoOf(segments.at(-1) as string[]));
+    const slots = await target.store.read((tx) =>
+      tx.query<{ name: string }>("SELECT name FROM slots ORDER BY name"),
+    );
+    return slots.rows.map((x) => x.name);
+  };
+
+  it(
+    "the confirmation the last event of the first segment: the next lists no deletion, and both are imported",
+    async () => {
+      await whole();
+      const first = await exported();
+      expect(eventsOf(first).at(-1)?.type).toBe("deletion.confirmed");
+      expect(listedIn(first)).toEqual(["pending"]);
+      await lunch("soup at noon");
+      const second = await exported({ afterSeq: uptoOf(first) });
+      expect(eventsOf(second)[0]?.seq).toBe(uptoOf(first) + 1);
+      expect(listedIn(second)).toEqual([]);
+      expect(await imported(first, second)).toEqual(["home"]);
+      // A third from the second's end, and one with no event.
+      await lunch("rice at one");
+      const third = await exported({ afterSeq: uptoOf(second) });
+      const none = await exported({ afterSeq: uptoOf(third) });
+      expect([listedIn(third), listedIn(none), eventsOf(none)]).toEqual([[], [], []]);
+      expect(await imported(first, second, third, none)).toEqual(["home"]);
+    },
+    T,
+  );
+
+  it(
+    "the confirmation the first event of the second segment: listed, and both are imported",
+    async () => {
+      const first = await exported();
+      await whole();
+      const second = await exported({ afterSeq: uptoOf(first) });
+      expect(eventsOf(second)[0]).toMatchObject({
+        seq: uptoOf(first) + 1,
+        type: "deletion.confirmed",
+      });
+      // The confirmation's own task, summary and request key are placeholders of it (§5.9).
+      expect(listedIn(second)).toEqual(["pending"]);
+      // The slot's content is in the first segment, taken before: not applied all the same.
+      expect(await imported(first, second)).toEqual(["home"]);
+    },
+    T,
+  );
+
+  it(
+    "the slot's last row the first event of the second segment: listed, and both are imported",
+    async () => {
+      const first = await exported();
+      await write(live.store, ctx(), {
+        sv: 1,
+        ops: [{ intent: "insert", table: "diary.notes", set: { what: "a walk" } }],
+      });
+      await whole();
+      const second = await exported({ afterSeq: uptoOf(first) });
+      expect(listedIn(second)).toEqual(["pending"]);
+      expect(await imported(first, second)).toEqual(["home"]);
+    },
+    T,
+  );
+});
+
 /** 0.5's kernel taking `FILE` into an empty storage: what it says, and the events left there. */
 const IMPORT = `
 import { readFileSync } from "node:fs";

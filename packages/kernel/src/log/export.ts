@@ -173,7 +173,8 @@ async function writesPlaceholder(
   after: Seq,
   upto: Seq,
 ): Promise<boolean> {
-  let at = { seq: after, path: "" };
+  // After the whole of event `after`, whose blocks the segment before this one holds.
+  let at = { seq: after + 1, path: "" };
   for (;;) {
     const r = await tx.query<{ seq: unknown; type: string; path: string }>(
       `SELECT c.seq, e.type, c.path FROM log_events e JOIN log_content c ON c.seq = e.seq
