@@ -2,7 +2,15 @@
 // ownership epoch and the storage format check (02-architecture §7, §8).
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -420,6 +428,76 @@ describe("opening", () => {
       expect(e?.code).toBe("format_too_old");
       expect(e?.message).toContain("initialize the store anew");
       expect(await codeOf(backend.open(ref(dir), {}))).toBe("format_too_old");
+    },
+    T,
+  );
+
+  // PostgreSQL makes `postmaster.pid`, then writes it; killed between the two, it leaves the file
+  // empty, and refuses to start on an empty one (#1467).
+  const lockFile = (dir: string) => join(dir, PGDATA_DIR, "postmaster.pid");
+  const withRow = (dir: string) =>
+    withStore(dir, (s) =>
+      s.write((tx) => tx.exec("CREATE TABLE kept (n int); INSERT INTO kept VALUES (1)")),
+    );
+
+  it(
+    "opens a storage whose postmaster.pid a killed start left empty, its data there, and tells of it",
+    async () => {
+      const dir = tenantDir();
+      await withRow(dir);
+      writeFileSync(lockFile(dir), "");
+      const events: unknown[] = [];
+      const s = await testBackend({
+        onEvent: (event, fields) => events.push([event, fields]),
+      }).open(ref(dir), {});
+      expect(await count(s, "kept")).toBe(1);
+      await s.close();
+      const removed = ["empty_lock_file_removed", { file: "postmaster.pid" }];
+      expect(events).toContainEqual(removed);
+      // Not told of when there was none.
+      events.length = 0;
+      await (
+        await testBackend({ onEvent: (event, fields) => events.push([event, fields]) }).open(
+          ref(dir),
+          {},
+        )
+      ).close();
+      expect(events).not.toContainEqual(removed);
+    },
+    T,
+  );
+
+  it(
+    "leaves a postmaster.pid with content to PostgreSQL: one it takes, one it refuses",
+    async () => {
+      const dir = tenantDir();
+      await withRow(dir);
+      const events: string[] = [];
+      const told = testBackend({ onEvent: (event) => events.push(event) });
+      // As a killed process leaves it: its process number first.
+      writeFileSync(lockFile(dir), "-42\n/pgdata\n1765000000\n5432\n\n\n");
+      const s = await told.open(ref(dir), {});
+      expect(await count(s, "kept")).toBe(1);
+      await s.close();
+      writeFileSync(lockFile(dir), "\n");
+      await expect(told.open(ref(dir), {})).rejects.toThrow();
+      expect(readFileSync(lockFile(dir), "utf8")).toBe("\n");
+      expect(events).not.toContain("empty_lock_file_removed");
+    },
+    T,
+  );
+
+  it(
+    "does not remove an empty postmaster.pid while another process holds the storage",
+    async () => {
+      const dir = tenantDir();
+      const child = spawnFixture(dir, "hold");
+      expect(await firstLine(child)).toMatchObject({ opened: true });
+      writeFileSync(lockFile(dir), "");
+      expect(await codeOf(backend.open(ref(dir), {}))).toBe("store_locked");
+      expect(readFileSync(lockFile(dir), "utf8")).toBe("");
+      child.stdin?.end();
+      await exited(child);
     },
     T,
   );

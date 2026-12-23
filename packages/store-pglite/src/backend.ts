@@ -12,7 +12,7 @@
 // `tx.exec` is one message to the worker's transaction session; when the callback returns the
 // store sends COMMIT, when it throws the store sends ROLLBACK and rethrows.
 
-import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import {
@@ -108,7 +108,8 @@ export interface PgliteBackendOptions {
   /**
    * Where the store reports what it does on its own, outside any call (never a path): a
    * checkpoint that failed (`checkpoint_failed`, the error's code), and the statistics gathered
-   * (`analyzed`, how long, at open or after a write) or not (`analyze_failed`, the code). The
+   * (`analyzed`, how long, at open or after a write) or not (`analyze_failed`, the code), and an
+   * empty `postmaster.pid` removed before PGlite starts (`empty_lock_file_removed`). The
    * service writes them to its log.
    */
   readonly onEvent?: (event: StoreEvent, fields: Readonly<Record<string, string | number>>) => void;
@@ -124,7 +125,8 @@ export type StoreEvent =
   | "upgrade_step"
   | "upgrade_backup"
   | "upgraded"
-  | "stray_files_not_compared";
+  | "stray_files_not_compared"
+  | "empty_lock_file_removed";
 
 /**
  * What a local store is, just before its format is upgraded (see `BeforeUpgrade`): its tenant
@@ -299,6 +301,8 @@ export class PgliteBackend implements StorageBackend {
         }
         if (!opts.create) throw new PgliteStoreError("store_not_found", `no storage at ${dir}`);
         await this.#create(worker, dir);
+      } else if (removeEmptyLockFile(pgdata)) {
+        this.#onEvent?.("empty_lock_file_removed", { file: POSTMASTER_PID });
       }
       const openParams = {
         pgdata,
@@ -423,6 +427,23 @@ export class PgliteBackend implements StorageBackend {
     renameSync(creating, join(dir, PGDATA_DIR));
     fsyncPath(dir);
   }
+}
+
+const POSTMASTER_PID = "postmaster.pid";
+
+/**
+ * Removes PostgreSQL's lock file from `pgdata` when it is empty, and says whether it did.
+ * PostgreSQL creates the file, then writes it; killed between the two, it leaves it empty, and
+ * refuses every start after on an empty one (02-architecture «An empty lock file left by a killed
+ * start»). Called with the tenant directory's lock held, so no other opener is between the two
+ * now. A file with content is PostgreSQL's to judge.
+ */
+function removeEmptyLockFile(pgdata: string): boolean {
+  const file = join(pgdata, POSTMASTER_PID);
+  const st = lstatSync(file, { throwIfNoEntry: false });
+  if (st === undefined || !st.isFile() || st.size !== 0) return false;
+  rmSync(file);
+  return true;
 }
 
 /**
