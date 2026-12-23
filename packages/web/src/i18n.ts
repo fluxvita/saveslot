@@ -118,6 +118,7 @@ export interface ViewerStrings extends UiStrings {
   listSubtitle: string;
   searchPlaceholder: string;
   allSlots: string;
+  artifactSources: string;
   emptyListTitle: string;
   emptyListDesc: string;
   emptySearchTitle: string;
@@ -301,6 +302,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     listSubtitle: "由 Agent 为你生成的实时数据视图，随数据写入自动更新。",
     searchPlaceholder: "搜索页面标题…",
     allSlots: "全部空间",
+    artifactSources: "数据来源",
     emptyListTitle: "还没有任何页面",
     emptyListDesc: "可以在对话中让你的 Agent 基于已有数据帮你创建一个可视化页面。",
     emptySearchTitle: "没有匹配的页面",
@@ -486,6 +488,7 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     listSubtitle: "Live views built by your agents, refreshed as your data changes.",
     searchPlaceholder: "Filter by title…",
     allSlots: "All slots",
+    artifactSources: "Sources",
     emptyListTitle: "No Artifacts yet",
     emptyListDesc: "Ask your agent to build a live page from your slot data.",
     emptySearchTitle: "No matching Artifacts",

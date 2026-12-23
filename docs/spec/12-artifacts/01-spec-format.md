@@ -75,7 +75,7 @@ interface ChoiceParam {
 }
 ```
 
-- **Dates are computed in the slot's time zone**: at evaluation, `today`, `this_week` and the like are turned into start and end dates (first and last day included) in the time zone of the slot the Artifact references; a week starts on Monday, the same as `date_trunc('week', …)` in restricted SQL. `this_week`, `this_month` and `this_year` are the whole calendar period that holds today (Monday to Sunday, the 1st to the last day of the month, January 1 to December 31), days after today included, as `last_week` and `last_month` are the whole period before; `today` and `yesterday` are one day, and `last_7_days`, `last_30_days` and `last_90_days` end today. For a range up to today, use a `last_…_days` preset.
+- **Dates are computed in the primary slot's time zone**: at evaluation, `today`, `this_week` and the like are turned into start and end dates (first and last day included) in the time zone of the slot the Artifact references; a week starts on Monday, the same as `date_trunc('week', …)` in restricted SQL. `this_week`, `this_month` and `this_year` are the whole calendar period that holds today (Monday to Sunday, the 1st to the last day of the month, January 1 to December 31), days after today included, as `last_week` and `last_month` are the whole period before; `today` and `yesterday` are one day, and `last_7_days`, `last_30_days` and `last_90_days` end today. For a range up to today, use a `last_…_days` preset.
 - **How values are written**: `integer` as a decimal string, `date` as `YYYY-MM-DD`, the same as the encoding of values in the contract.
 - **No multiple choice**: the number of selected items is not fixed, so it cannot be written as a fixed number of positional parameters, and restricted SQL takes no array parameters ([`11-restricted-sql.md`](../03-data-model/11-restricted-sql.md) "Statement shape").
 - **Options are static**: they are not taken from query results, so the value passed in can be checked before evaluation ([`03-evaluation.md`](03-evaluation.md) §3).
@@ -101,7 +101,7 @@ type QueryArg =
 ```
 
 - **The rules of the SQL are the rules of restricted SQL** (the `sql` setting, [`11-restricted-sql.md`](../03-data-model/11-restricted-sql.md)): names are resolved by name and bound again at each evaluation; `saveslot_today()` and `saveslot_now()` can be used; `NOW()` cannot. Artifacts have no SQL allowlist of their own.
-- **Only the referenced slot can be read**: at evaluation the visible range is narrowed to this one slot ([`03-evaluation.md`](03-evaluation.md) §2). A table of another slot is reported as not found, by the rules of restricted SQL.
+- **Only declared sources are readable**. A table outside this scope is reported as missing during evaluation.
 - **Parameters are passed only as positional parameters**, never spliced into the SQL text. Both `from` and `to` of `date_range` are `date`.
 - **Derived tables**: a measure that several Artifacts and several Agents will reuse is better made a derived table of the slot, with the query doing only the window, ordering and cutting; validation gives a hint when it finds a reusable aggregate (§6.2). What a derived table cannot do (details, joins across tables, measures that depend on "today") is queried from the base tables as usual.
 
@@ -174,7 +174,7 @@ A successful save may carry them; they do not stop the save. They are added to t
 - `spec_version` has only `1` for now. **Changes are additive only**: adding optional keys, block types and enumeration values does not raise `spec_version`; a renderer that meets an unrecognized block type preserves its `width`, `title` and `note`, shows "Update required (unknown block: `<type>`)" in its body, and renders the rest as usual.
 - Only an incompatible change (changing the meaning of a key, removing a key) raises `spec_version`; the server then accepts both the old and the new version, and saved revisions are not rewritten.
 - **An old process meeting a new form**: in server mode, processes of several versions may run at the same time. When a process finds, in a stored Spec, a block type, key or kind of parameter it does not know (saved by a newer version), it answers `update`, `restore`, `get` with an evaluation, `evaluate` and `health` on this Artifact with `unavailable` (`outdated`), not a validation error: the Spec is not wrong, this process is old.
-- When several slots can be referenced later: an optional table of slot aliases is added at the top level and an optional `slot` in `QueryDecl`; when it is not written, it still means the only referenced slot. This is additive and does not raise the version.
+- Multiple sources extend the creation parameters. The Spec remains at version 1.
 
 ## 8. Example
 
@@ -208,3 +208,7 @@ A successful save may carry them; they do not stop the save. They are added to t
 ```
 
 Three blocks, and each evaluation runs two queries; the line chart and the table share `daily`. Turning the line chart into a bar chart changes only `kind`, not the SQL.
+
+## Multiple slots
+
+On creation, `additional_slots` lists up to seven other distinct slots. The primary slot supplies the calendar. Every declared slot must be read and every direct table name qualified. The source set is immutable. Connections must see every source. A frozen or removed source suspends the entire page.

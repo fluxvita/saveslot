@@ -1106,6 +1106,10 @@ export const TOOLS: readonly Tool[] = [
     texts: TEXT.artifact_create,
     params: {
       slot: { schema: str, text: p("artifact_create", "slot"), required: true },
+      additional_slots: {
+        schema: { type: "array", items: str, minItems: 1, maxItems: 7 },
+        text: p("artifact_create", "additional_slots"),
+      },
       spec: { schema: str, text: p("artifact_create", "spec"), required: true },
       idempotency_key: { schema: str, text: p("artifact_create", "idempotency_key") },
       task: { schema: str, text: p("artifact_create", "task") },

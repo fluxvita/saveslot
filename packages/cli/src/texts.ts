@@ -162,7 +162,7 @@ export const TEXTS = {
       "  artifact get <ar_…> [--rev n] [--eval [--param name=value]…]",
       "                            its revisions and Spec; --eval: also its queries' results",
       "  artifact health <ar_…>    its health and each problem",
-      "  artifact create <slot> <file> [--note text]   a Spec's JSON, or artifact get --json's output",
+      "  artifact create <slot> <file> [--additional-slots a,b] [--note text]   a Spec's JSON, or artifact get --json's output",
       "  artifact update --id <ar_…> --base-rev <token> <file> | --patch <file> [--note text]",
       "  artifact restore --id <ar_…> --base-rev <token> --to <revision>   an old revision saved as a new one",
       "  artifact delete --id <ar_…> --base-rev <token> [--yes]   it and all its revisions; the slot's data is not touched",

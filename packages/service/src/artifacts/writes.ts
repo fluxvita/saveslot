@@ -51,8 +51,10 @@ import {
 import {
   type ArtifactCall,
   callerSees,
+  inRange,
   invalid,
-  liveSlot,
+  type liveSlot,
+  liveSources,
   missing,
   narrowed,
   notFound,
@@ -65,7 +67,13 @@ import {
   summaryOf,
 } from "./reads.ts";
 import type { ArtifactSetting } from "./setting.ts";
-import { readArtifact, readRevision, revToken, type StoredArtifact } from "./storage.ts";
+import {
+  type Bindings,
+  readArtifact,
+  readRevision,
+  revToken,
+  type StoredArtifact,
+} from "./storage.ts";
 
 const S = APP_SCHEMA;
 
@@ -276,7 +284,7 @@ async function replayed(c: ArtifactCall, s: ArtifactSetting, r: Recorded): Promi
   );
   // As any read of it: an Artifact a connection no longer sees (its slot frozen or removed since,
   // or out of its range) is not found, not handed back by the request sent again.
-  if (now !== undefined && !(await callerSees(c, now.slot))) throw notFound("artifact");
+  if (now !== undefined && !(await callerSees(c, now.sources))) throw notFound("artifact");
   const ref = { id: r.artifact, rev: r.rev, rev_token: r.revToken };
   if (r.revisionsDeleted !== null)
     return { artifact: ref, revisions: r.revisionsDeleted, replayed: true };
@@ -348,6 +356,9 @@ async function trial(
     readonly artifact: string;
     readonly rev: number;
     readonly slot: { slot: string; timezone: string };
+    readonly sources: string[];
+    readonly expected?: Bindings;
+    readonly changedQueries?: ReadonlySet<string>;
     readonly spec: ArtifactSpec;
   },
 ): Promise<Trial> {
@@ -375,7 +386,9 @@ async function trial(
   try {
     evaluated = await evaluateQueries({
       store: c.tenant.store,
-      ctx: { ...c.ctx, visibility: narrowed(c.ctx, o.slot.slot) },
+      ctx: { ...c.ctx, visibility: narrowed(c.ctx, o.sources) },
+      ...(o.sources.length > 1 ? { bindings: o.expected ?? null } : {}),
+      ...(o.changedQueries ? { changedQueries: o.changedQueries } : {}),
       spec: o.spec,
       params: params.params,
       origin: { artifact: o.artifact, rev: o.rev, trial: true },
@@ -403,6 +416,17 @@ async function trial(
   const first = evaluated.skipped[0];
   if (first !== undefined)
     details.push({ path: `/queries/${first}`, code: "trial_budget_exceeded" });
+  if (o.sources.length > 1 && !details.length) {
+    const used = new Set(
+      Object.values(evaluated.bindings)
+        .flat()
+        .map(([id]) => id),
+    );
+    if (o.sources.some((id) => !used.has(id))) {
+      await keep(0);
+      throw invalid("additional_slots");
+    }
+  }
   if (details.length === 0) details.push(...checkBindings(o.spec, evaluated.results));
   if (details.length > 0) {
     await keep(0);
@@ -459,14 +483,39 @@ function baselinesOf(
 const warningsOut = (w: readonly SpecWarning[]) =>
   w.length > 0 ? { warnings: w.map((x) => ({ ...x })) } : {};
 
+async function recheckSources(
+  tx: Parameters<typeof liveSlot>[0],
+  states: readonly { slot: string; sv: number }[],
+  kind: "slot" | "artifact",
+) {
+  const live = await liveSources(
+    tx,
+    states.map((s) => s.slot),
+  );
+  if (!live.length) throw notFound(kind);
+  if (live.some((s, i) => s.sv !== states[i]?.sv))
+    throw failed([{ code: "query_failed", path: "/queries", sql_reason: "unknown_name" }]);
+}
+
 // --- artifact.create ---------------------------------------------------------------------------
 
 export async function artifactCreate(c: ArtifactCall, x: WriteExtras = {}): Promise<unknown> {
   const s = settingOf(c.tenant);
   // Its form first: a request without a slot is none a request key could name.
   const want = slotGiven(c.params["slot"]);
+  const extra = c.params["additional_slots"];
+  if (
+    extra !== undefined &&
+    (!Array.isArray(extra) ||
+      !extra.length ||
+      extra.length > 7 ||
+      extra.some((v) => typeof v !== "string" || !v))
+  )
+    throw invalid("additional_slots");
+  const names: string[] = extra ? [...extra].sort() : [];
   const content = {
     op: "create",
+    ...(names.length ? { additional_slots: names } : {}),
     slot: want,
     spec: specText(c, x),
     note: c.params["note"] ?? null,
@@ -477,10 +526,16 @@ export async function artifactCreate(c: ArtifactCall, x: WriteExtras = {}): Prom
       withAppStorage(tx, s.role, (a) => recordOf(a, c.ctx, k)),
     );
     if (prior !== undefined) return replayed(c, s, prior);
-    const slot = await c.tenant.store.read(async (tx) =>
-      slotNamed(await visibleSlots(tx, c.ctx.visibility), want),
-    );
-    if (slot === undefined) throw notFound("slot");
+    const visible = await c.tenant.store.read((tx) => visibleSlots(tx, c.ctx.visibility));
+    const states = [want, ...names].map((name) => {
+      const state = slotNamed(visible, name);
+      if (!state || !inRange(c.ctx, state.slot)) throw notFound("slot");
+      return state;
+    });
+    const sources = states.map((v) => v.slot);
+    if (new Set(sources).size !== sources.length) throw invalid("additional_slots");
+    const slot = states[0];
+    if (!slot) throw notFound("slot");
     const text = content.spec;
     const spec = checked(text);
     const note = noteOf(c.params["note"]);
@@ -500,13 +555,13 @@ export async function artifactCreate(c: ArtifactCall, x: WriteExtras = {}): Prom
     const id = `ar_${randomCrockford(16)}`;
     // Before the trial run: what fails after it keeps its reads (with 0) in the `catch` below.
     const restores = await restoresOf(c);
-    const t = await trial(c, s, { artifact: id, rev: 1, slot, spec });
+    const t = await trial(c, s, { artifact: id, rev: 1, slot, sources, spec });
     try {
       await c.tenant.store.write(async (tx) => {
         if (await keyRecorded(tx, s, c, k)) throw new KeyTaken("the request key is recorded");
         // The slot again, in the transaction that saves: frozen or removed since the trial run, it
         // is not there, and nothing is saved on it (04-lifecycle §2, §3).
-        if ((await liveSlot(tx, slot.slot)) === undefined) throw notFound("slot");
+        await recheckSources(tx, states, "slot");
         return withAppStorage(tx, s.role, async (a) => {
           const n = Number(
             (await a.query<{ n: string }>(`SELECT count(*) AS n FROM ${S}.artifacts`)).rows[0]?.n ??
@@ -526,9 +581,11 @@ export async function artifactCreate(c: ArtifactCall, x: WriteExtras = {}): Prom
             c.ctx.actor,
             c.ctx.now,
           ]);
+          for (const source of sources.slice(1))
+            await a.query(`INSERT INTO ${S}.artifact_extra_slots VALUES ($1,$2)`, [id, source]);
           const baselines = baselinesOf(c, spec, t, undefined);
           await a.query(
-            `INSERT INTO ${S}.artifact_revisions VALUES ($1, 1, $2, $3::jsonb, $4, $5, $6)`,
+            `INSERT INTO ${S}.artifact_revisions VALUES ($1, 1, $2, $3::jsonb, $4, $5, $6,$7::jsonb)`,
             [
               id,
               text,
@@ -536,6 +593,7 @@ export async function artifactCreate(c: ArtifactCall, x: WriteExtras = {}): Prom
               c.ctx.actor,
               c.ctx.now,
               note,
+              sources.length > 1 ? JSON.stringify(t.evaluated.bindings) : null,
             ],
           );
           await record(a, c.ctx, k, { artifact: id, rev: 1, revToken: revToken(1, restores) });
@@ -568,6 +626,7 @@ async function revise(
   text: string,
   note: string | null,
   k: RequestKey,
+  restoreBindings?: Bindings | null,
 ): Promise<unknown> {
   if (found.slot === undefined) throw notFound("artifact");
   const restores = await restoresOf(c);
@@ -575,13 +634,28 @@ async function revise(
   const spec = checked(text);
   const before = { spec: checked(found.artifact.spec), baselines: found.artifact.baselines };
   const rev = found.artifact.rev + 1;
-  const t = await trial(c, s, { artifact: found.artifact.id, rev, slot: found.slot, spec });
+  const expected = restoreBindings === undefined ? found.artifact.bindings : restoreBindings;
+  const changedQueries = new Set<string>();
+  if (restoreBindings === undefined && found.artifact.sources.length > 1) {
+    for (const [name, query] of Object.entries(spec.queries)) {
+      if (before.spec.queries[name]?.sql !== query.sql) changedQueries.add(name);
+    }
+  }
+  const t = await trial(c, s, {
+    artifact: found.artifact.id,
+    rev,
+    slot: found.slot,
+    sources: found.artifact.sources,
+    expected: expected ?? {},
+    changedQueries,
+    spec,
+  });
   try {
     await c.tenant.store.write(async (tx) => {
       if (await keyRecorded(tx, s, c, k)) throw new KeyTaken("the request key is recorded");
       // The slot again, in the transaction that saves: frozen or removed since the trial run, the
       // Artifact is not there to change, and no revision is added (04-lifecycle §2, §3).
-      if ((await liveSlot(tx, found.artifact.slot)) === undefined) throw notFound("artifact");
+      await recheckSources(tx, found.states, "artifact");
       return withAppStorage(tx, s.role, async (a) => {
         const locked = await a.query<{ rev: number | string }>(
           `SELECT rev FROM ${S}.artifacts WHERE id = $1 FOR UPDATE`,
@@ -595,7 +669,7 @@ async function revise(
         }
         const baselines = baselinesOf(c, spec, t, before);
         await a.query(
-          `INSERT INTO ${S}.artifact_revisions VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7)`,
+          `INSERT INTO ${S}.artifact_revisions VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7,$8::jsonb)`,
           [
             found.artifact.id,
             rev,
@@ -604,6 +678,7 @@ async function revise(
             c.ctx.actor,
             c.ctx.now,
             note,
+            found.artifact.sources.length > 1 ? JSON.stringify(t.evaluated.bindings) : null,
           ],
         );
         await a.query(
@@ -757,7 +832,7 @@ export async function artifactRestore(c: ArtifactCall): Promise<unknown> {
           );
     if (old === undefined) throw notFound("revision");
     // The old revision's Spec, saved as a new revision: validated and tried against the schema now.
-    return revise(c, s, found, base, old.spec, null, k);
+    return revise(c, s, found, base, old.spec, null, k, old.bindings);
   });
 }
 
@@ -808,7 +883,7 @@ export async function artifactDelete(c: ArtifactCall): Promise<unknown> {
         // A connection: its slot again, in the transaction that deletes; frozen or removed since it
         // was read, the Artifact is one the connection no longer sees (04-contract §18
         // «Visibility»). The user session may delete it all the same.
-        if (c.principal === "connection" && (await liveSlot(tx, found.artifact.slot)) === undefined)
+        if (c.principal === "connection" && !(await liveSources(tx, found.artifact.sources)).length)
           throw notFound("artifact");
         return withAppStorage(tx, s.role, async (a) => {
           // ① The row's lock, base_rev checked under it.

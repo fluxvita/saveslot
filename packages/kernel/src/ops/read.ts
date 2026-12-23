@@ -61,6 +61,7 @@ import {
   type SlotPolicy,
   type SourcesResult,
   SQL_TIMEOUT_MS,
+  type SqlInput,
   type SqlNames,
   type SqlReadResult,
   sourcesInTx,
@@ -827,10 +828,8 @@ export async function sql(
      * knows what its origin says (a save's trial run: the revision made, or 0 when none was).
      */
     readonly deferKeep?: (entry: ReadEntry) => void;
-    /**
-     * Told the tables the statement read, as the analysis bound them (an Artifact's evaluation,
-     * 12-artifacts/03-evaluation «Results» `tables`); the result does not carry them.
-     */
+    readonly checkReferences?: SqlInput["checkReferences"];
+    /** The tables read, for an Artifact's evaluation (12-artifacts/03-evaluation «Results»). */
     readonly onTables?: (tables: readonly TableId[]) => void;
   } = {},
 ): Promise<SqlReadResult> {
@@ -842,6 +841,7 @@ export async function sql(
     now: ctx.now,
     visibility: ctx.visibility,
     read: newReadId(),
+    ...(options.checkReferences ? { checkReferences: options.checkReferences } : {}),
     ...(options.origin !== undefined ? { origin: options.origin } : {}),
     ...(sessionRoleOf(store) !== undefined ? { role: sessionRoleOf(store) as string } : {}),
   };

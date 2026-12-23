@@ -75,7 +75,7 @@ interface ChoiceParam {
 }
 ```
 
-- **日期按 slot 的时区计算**：`today`、`this_week` 等在求值时按 Artifact 引用的 slot 的时区换成起止日期（含首日、含末日）；周以周一为始，与受限 SQL 的 `date_trunc('week', …)` 一致。`this_week`、`this_month`、`this_year` 是含今天的整个日历周期（周一到周日、当月 1 日到月末、1 月 1 日到 12 月 31 日），今天之后的日子也在内，与 `last_week`、`last_month` 取上一个完整周期一致；`today`、`yesterday` 各是一天，`last_7_days`、`last_30_days`、`last_90_days` 都截止到今天。要「截止到今天」，用 `last_…_days`。
+- **日期按 slot 的时区计算**：`today`、`this_week` 等在求值时按 Artifact 主 slot 的时区换成起止日期（含首日、含末日）；周以周一为始，与受限 SQL 的 `date_trunc('week', …)` 一致。`this_week`、`this_month`、`this_year` 是含今天的整个日历周期（周一到周日、当月 1 日到月末、1 月 1 日到 12 月 31 日），今天之后的日子也在内，与 `last_week`、`last_month` 取上一个完整周期一致；`today`、`yesterday` 各是一天，`last_7_days`、`last_30_days`、`last_90_days` 都截止到今天。要「截止到今天」，用 `last_…_days`。
 - **值的写法**：`integer` 写成十进制字符串，`date` 写成 `YYYY-MM-DD`，与契约里值的编码一致。
 - **不做多选**：选中项个数不固定，写不成固定个数的位置参数，而受限 SQL 不收数组参数（[`11-restricted-sql.md`](../03-data-model/11-restricted-sql.md)「语句形状」）。
 - **选项是静态的**：不从查询结果里取，所以能在求值前核对传来的值（[`03-evaluation.md`](03-evaluation.md) §3）。
@@ -101,7 +101,7 @@ type QueryArg =
 ```
 
 - **SQL 的规则就是受限 SQL 的规则**（`sql` 的场合，[`11-restricted-sql.md`](../03-data-model/11-restricted-sql.md)）：按名字解析，每次求值重新绑定；可以用 `saveslot_today()`、`saveslot_now()`；不能用 `NOW()`。Artifact 不另设一套 SQL 白名单。
-- **只能读引用的 slot**：求值时可见范围收窄到这一个 slot（[`03-evaluation.md`](03-evaluation.md) §2）。写了别的 slot 的表，按受限 SQL 的规则报找不到这张表。
+- **只读声明的来源**。求值时收窄可见范围，范围外的表按找不到处理。
 - **参数只以位置参数传入**，不拼接进 SQL 文本。`date_range` 的 `from`、`to` 都是 `date`。
 - **派生表**：会被多个 Artifact、多个 Agent 复用的口径，建议做成 slot 的派生表，查询里只做窗口、排序、截取；校验时发现可复用的聚合会给提示（§6.2）。派生表做不了的（明细、跨表关联、依赖「今天」的口径）照常查基础表。
 
@@ -174,7 +174,7 @@ type QueryArg =
 - `spec_version` 现在只有 `1`。**只做加法**：加可选的键、加区块类型、加枚举值，不升 `spec_version`；渲染器遇到不认识的区块类型时保留它的 `width`、`title` 与 `note`，在正文处显示「这个区块需要更新（未知类型：`<type>`）」，其余照常。
 - 不兼容的改动（改键的含义、删键）才升 `spec_version`；服务端同时接受新旧两版，已保存的修订不改写。
 - **旧进程遇到新写法**：服务器模式下几个版本的进程可能同时运行。一个进程在存下的 Spec 里遇到它不认识的区块类型、键或参数种类（由更新的版本保存）时，对这个 Artifact 的 `update`、`restore`、附带求值的 `get`、`evaluate`、`health` 答 `unavailable`（`outdated`），不报校验错误：Spec 没有错，是这个进程旧了。
-- 后续引用多个 slot 时：在顶层加可选的 slot 别名表、在 `QueryDecl` 加可选的 `slot`；不写时仍指唯一引用的 slot。这是加法，不升版本。
+- 多来源只扩展创建参数，Spec 仍为版本 1。
 
 ## 8. 例子
 
@@ -208,3 +208,7 @@ type QueryArg =
 ```
 
 三个区块，每次求值执行两条查询；折线图与表格共用 `daily`。把折线图换成柱状图只改 `kind`，不动 SQL。
+
+## 多个 slot
+
+创建时 `additional_slots` 可列出至多七个不同的附加来源。主 slot 决定日历。每个声明的 slot 都须用到，直接表名都要带 slot 限定。来源集合不可变。连接必须能看到全部来源。任一来源冻结或被移除时整页暂停。

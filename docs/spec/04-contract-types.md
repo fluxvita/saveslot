@@ -3072,6 +3072,7 @@ The mechanism of Artifacts is in [`12-artifacts/`](12-artifacts/README.md), and 
 type ArtifactId = string;              // "ar_" + 16 characters, unique within the tenant
 
 interface ArtifactSummary {
+  sources?: {slot: SlotId; slot_name?: SlotName}[];
   id: ArtifactId;
   slot: SlotId;                        // the referenced slot; cannot be changed after creation
   slot_name?: SlotName;  // name of the referenced slot as of this read; filled in by the service when it reads, not stored. Absent when the slot has been removed (its name may now belong to another slot), and when it is deleted whole, once the deletion is confirmed (in the grace period and after execution; 12-artifacts/04-lifecycle §2); only a user session sees such Artifacts
@@ -3092,6 +3093,7 @@ interface ArtifactSummary {
 /** artifact.catalog: the block catalog. Reads no user data. */
 interface ArtifactCatalogParams extends CommonParams { block_type?: string }
 interface ArtifactCatalogResult extends CommonResult {
+  max_slots?: number;
   spec_version: 1;
   /** Without block_type: one line of description and the shape for each kind of block; with it: the JSON Schema and a minimal example of that kind of block. */
   blocks: Array<{ type: string; summary: string; shape: "scalar" | "series" | "rows" | "none";
@@ -3153,6 +3155,7 @@ interface ArtifactProblem { path: string; code: ValidationDetailCode | ErrorCode
 ```ts
 /** artifact.create */
 interface ArtifactCreateParams extends WriteCommonParams {
+  additional_slots?: (SlotName | SlotId)[];
   slot: SlotName | SlotId;             // when given by name, resolved to slot_id and stored as such
   spec: ArtifactSpec;                  // stored as text by the rules of 12-artifacts/01-spec-format §1
   note?: string;                       // a note on this revision, at most 200 characters; checked for untrusted boundary marks as the Spec is
@@ -3214,11 +3217,14 @@ A replay's receipt is rebuilt from the idempotency record and the current state:
 
 ```ts
 interface ArtifactEvaluation {
+  query_versions?: Record<QueryName, Record<SlotId, Sv>>;
+  source_versions?: Record<SlotId, Sv>;
+  query_sources?: Record<QueryName, {slot: SlotId; table: TableId}[]>;
   artifact: ArtifactId;
   rev: number;
   at: Instant;                                    // the evaluation instant
   params: Record<ParamName, ResolvedParam>;       // the parameters actually used
-  sv: Sv;                                         // the schema version of the referenced slot
+  sv: Sv;                                         // schema version of the primary slot when evaluation starts
   etag: string;                                   // 12-artifacts/03-evaluation §7
   queries: Record<QueryName, QueryOutcome>;
   tables?: TableId[];                             // the tables the queries that succeeded read: the table IDs the analysis bound, linked tables included, each once (12-artifacts/03-evaluation §5)

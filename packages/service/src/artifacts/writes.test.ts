@@ -1404,3 +1404,442 @@ describe("the task of an Artifact operation, given as a parameter", () => {
     T,
   );
 });
+
+describe("pages across slots", () => {
+  const board = {
+    ...SPEND,
+    queries: {
+      total: {
+        sql: "SELECT sum(a.amount) AS total FROM money.spend a JOIN exercise.sessions b ON a.day=b.day",
+      },
+    },
+    blocks: [SPEND.blocks[0]],
+  };
+  const make = () => call({ slot: "money", additional_slots: ["exercise"], spec: board });
+  let second: `sl_${string}`;
+  beforeAll(async () => {
+    const ctx = localUserContext(t, { now: NOW });
+    second = (
+      (await schemaDraft(t.store, ctx, {
+        document: {
+          slot: "exercise",
+          base_version: null,
+          timezone: "Asia/Shanghai",
+          tables: [
+            {
+              name: "sessions",
+              kind: "base",
+              description: "one per session",
+              time: { type: "none" },
+              fields: [{ name: "day", type: "date", description: "day" }],
+            },
+          ],
+        },
+      } as never)) as Loose
+    ).slot_id;
+    await write(t.store, ctx, {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: "exercise" }],
+      ops: [{ table: "exercise.sessions", intent: "insert", set: { day: "2026-12-10" } }],
+    } as never);
+  }, T);
+  function tracedReads() {
+    const counts = { statements: 0, evaluations: 0 };
+    const store = new Proxy(t.store, {
+      get(target, prop) {
+        if (prop === "read")
+          return async (f: Parameters<typeof t.store.read>[0]) => {
+            const result = (await target.read((tx) =>
+              f(
+                new Proxy(tx, {
+                  get(raw, key) {
+                    if (key === "query")
+                      return (...args: Parameters<typeof raw.query>) => {
+                        counts.statements++;
+                        return raw.query(...args);
+                      };
+                    return Reflect.get(raw, key, raw);
+                  },
+                }),
+              ),
+            )) as Loose;
+            if (result?.result?.sv && result.result.rows) counts.evaluations++;
+            return result;
+          };
+        const v = Reflect.get(target, prop, target);
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    });
+    return { counts, tenant: served({ store }) };
+  }
+
+  it(
+    "checks receipt visibility in a fixed number of statements across twenty pages",
+    async () => {
+      const { deletionArtifacts } = await import("./affected.ts");
+      const pages: Loose[] = [];
+      const ctx = { ...make().ctx, actor: "c_full" as const };
+      const measure = async (n: number) => {
+        while (pages.length < n) pages.push(((await artifactCreate(make())) as Loose).artifact);
+        const { counts, tenant } = tracedReads();
+        const items = await deletionArtifacts(
+          tenant,
+          second,
+          "deletion_preview",
+          () => {},
+          ctx as never,
+        );
+        expect(items).toEqual(
+          pages
+            .map(({ id }) => ({ id, title: board.title }))
+            .sort((a, b) => (a.id < b.id ? -1 : 1)),
+        );
+        return counts.statements;
+      };
+      try {
+        const one = await measure(1);
+        const twenty = await measure(20);
+        expect(twenty).toBe(one);
+      } finally {
+        for (const { id, rev_token } of pages)
+          await artifactDelete(call({ artifact: id, base_rev: rev_token }));
+      }
+    },
+    T,
+  );
+
+  it(
+    "skips unchanged owner results across slots and still evaluates for connections",
+    async () => {
+      const { artifactEvaluate } = await import("./reads.ts");
+      const { id, rev_token } = ((await artifactCreate(make())) as Loose).artifact;
+      try {
+        const read = { artifact: id };
+        const first = (await artifactEvaluate(call(read))) as Loose;
+        const { counts, tenant } = tracedReads();
+        const result = await artifactEvaluate(
+          call({ ...read, if_none_match: first.etag }, { tenant }),
+        );
+        expect(result).toMatchObject({ not_modified: true });
+        expect(counts.evaluations).toBe(0);
+        const connection = call({ ...read, if_none_match: first.etag });
+        await artifactEvaluate({
+          ...connection,
+          tenant: served({ store: tenant.store }),
+          principal: "connection",
+        });
+        expect(counts.evaluations).toBe(1);
+        await write(t.store, localUserContext(t, { now: NOW }), {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: "another day" }],
+          ops: [{ table: "exercise.sessions", intent: "insert", set: { day: "2026-12-11" } }],
+        } as never);
+        const after = await artifactEvaluate(
+          call({ ...read, if_none_match: first.etag }, { tenant: served({ store: tenant.store }) }),
+        );
+        expect(after).toHaveProperty("query_versions");
+        expect(counts.evaluations).toBe(2);
+      } finally {
+        await artifactDelete(call({ artifact: id, base_rev: rev_token }));
+      }
+    },
+    T,
+  );
+
+  it(
+    "evaluates an owner query that reads the clock even when both slots are unchanged",
+    async () => {
+      const spec = {
+        ...board,
+        queries: {
+          total: {
+            sql: "SELECT now() AS at_time, sum(a.amount) AS total FROM money.spend a JOIN exercise.sessions b ON a.day=b.day",
+          },
+        },
+      };
+      const { id, rev_token } = ((await artifactCreate(call({ ...make().params, spec }))) as Loose)
+        .artifact;
+      try {
+        const { artifactEvaluate } = await import("./reads.ts");
+        const first = (await artifactEvaluate(call({ artifact: id }))) as Loose;
+        const { counts, tenant } = tracedReads();
+        await artifactEvaluate(call({ artifact: id, if_none_match: first.etag }, { tenant }));
+        expect(counts.evaluations).toBe(1);
+      } finally {
+        await artifactDelete(call({ artifact: id, base_rev: rev_token }));
+      }
+    },
+    T,
+  );
+  it(
+    "keeps both sources, executes the join, checks every source on list, read, replay and restore",
+    async () => {
+      const request = make();
+      const result = (await artifactCreate(request)) as Loose;
+      const { id, rev_token } = result.artifact;
+      expect(result.artifact.sources.map((x: Loose) => x.slot)).toEqual([money, second]);
+      const read = call({ artifact: id, evaluate: true });
+      const e = ((await artifactGet(read)) as Loose).evaluation;
+      expect(e.queries.total.rows[0][0]).toEqual("12.5");
+      expect(Object.keys(e.source_versions)).toHaveLength(2);
+      expect(e.query_sources.total).toHaveLength(2);
+      const { artifactList, artifactEvaluate, artifactHealth } = await import("./reads.ts");
+      const list = call({ slot: second });
+      expect(((await artifactList(list)) as Loose).artifacts.map((a: Loose) => a.id)).toEqual([id]);
+      const limited = (c: ArtifactCall): ArtifactCall => ({
+        ...c,
+        principal: "connection",
+        ctx: { ...c.ctx, visibility: { kind: "scoped", slots: [{ slot: second }] } },
+      });
+      expect(await artifactList(limited(list))).toMatchObject({ total: 0, artifacts: [] });
+      for (const op of [artifactGet, artifactEvaluate, artifactHealth])
+        expect(await refusal(op(limited(read)))).toMatchObject({ code: "not_found" });
+      expect(await refusal(artifactCreate(limited(request)))).toMatchObject({ code: "not_found" });
+      const { deletionArtifacts } = await import("./affected.ts");
+      const scoped = { ...limited(read).ctx, actor: "c_scoped" as const };
+      expect(
+        await deletionArtifacts(served(), second, "deletion_preview", () => {}, scoped as never),
+      ).toEqual([]);
+      expect(
+        await deletionArtifacts(served(), second, "deletion_preview", () => {}, read.ctx),
+      ).toEqual([{ id, title: board.title }]);
+      const same = await artifactEvaluate(call({ artifact: id, if_none_match: e.etag }));
+      expect(same).toMatchObject({ not_modified: true });
+      const updated = (await artifactUpdate(
+        call({ artifact: id, base_rev: rev_token, spec: { ...board, title: "New" } }),
+      )) as Loose;
+      const restored = (await artifactRestore(
+        call({ artifact: id, base_rev: updated.artifact.rev_token, to_rev: 1 }),
+      )) as Loose;
+      expect(restored.artifact.sources).toEqual(result.artifact.sources);
+      expect(
+        ((await artifactGet(call({ artifact: id, evaluate: true, rev: 2 }))) as Loose).evaluation
+          .queries.total.status,
+      ).toBe("ok");
+      expect(
+        await refusal(
+          artifactDelete(limited(call({ artifact: id, base_rev: restored.artifact.rev_token }))),
+        ),
+      ).toMatchObject({ code: "not_found" });
+      await artifactDelete(call({ artifact: id, base_rev: restored.artifact.rev_token }));
+      expect(await count("artifact_extra_slots")).toBe(0);
+    },
+    T,
+  );
+  it(
+    "rejects duplicate, unused, invisible and unqualified sources",
+    async () => {
+      for (const extra of [["money"], ["exercise", "exercise"], [], ["exercise", "missing"]]) {
+        expect(
+          await refusal(artifactCreate(call({ ...make().params, additional_slots: extra }))),
+        ).toBeDefined();
+      }
+      for (const sql of [
+        "SELECT sum(amount) AS total FROM money.spend",
+        "SELECT sum(amount) AS total FROM spend JOIN exercise.sessions ON true",
+      ]) {
+        expect(
+          await refusal(
+            artifactCreate(
+              call({ ...make().params, spec: { ...board, queries: { total: { sql } } } }),
+            ),
+          ),
+        ).toBeDefined();
+      }
+    },
+    T,
+  );
+
+  it(
+    "suspends every query after removal and recreation of an additional source",
+    async () => {
+      const { removeSlot } = await import("@fluxvita/saveslot-kernel");
+      const { artifactList } = await import("./reads.ts");
+      const { slotRemovedArtifacts } = await import("./affected.ts");
+      const ctx = localUserContext(t, { now: NOW });
+      const createSpare = async () =>
+        (
+          (await schemaDraft(t.store, call({}).ctx, {
+            document: {
+              slot: "extra",
+              base_version: null,
+              timezone: "UTC",
+              tables: [
+                {
+                  name: "notes",
+                  kind: "base",
+                  description: "notes",
+                  time: { type: "none" },
+                  fields: [{ name: "note", type: "text", description: "note" }],
+                },
+              ],
+            },
+          } as never)) as Loose
+        ).slot_id;
+      const extra = await createSpare();
+      const spec = {
+        ...board,
+        queries: {
+          total: { sql: "SELECT sum(amount) AS total FROM money.spend" },
+          other: { sql: "SELECT count(*) AS n FROM extra.notes" },
+        },
+      };
+      const start = call({ slot: "money", additional_slots: ["extra"], spec });
+      const { id, rev_token } = ((await artifactCreate(start)) as Loose).artifact;
+      await removeSlot(t.store, ctx, { slot_id: extra } as never);
+      expect(await slotRemovedArtifacts(served(), extra, () => {}, ctx)).toEqual([
+        { id, title: spec.title },
+      ]);
+      expect(await createSpare()).not.toEqual(extra);
+      const read = call({ artifact: id, evaluate: true });
+      const owner = (await artifactGet(read)) as Loose;
+      expect(owner.artifact.health).toBe("source_removed");
+      expect(owner.evaluation.queries).toEqual({
+        total: { status: "source_removed" },
+        other: { status: "source_removed" },
+      });
+      expect(await refusal(artifactGet({ ...read, principal: "connection" }))).toMatchObject({
+        code: "not_found",
+      });
+      expect(
+        await artifactList({ ...call({ slot: money }), principal: "connection" }).then((r: Loose) =>
+          r.artifacts.map((x: Loose) => x.id),
+        ),
+      ).not.toContain(id);
+      await artifactDelete(call({ artifact: id, base_rev: rev_token }));
+    },
+    T,
+  );
+
+  it(
+    "refuses a different order of table identities in a saved binding",
+    async () => {
+      const { id, rev_token } = ((await artifactCreate(make())) as Loose).artifact;
+      await t.store.write((tx) =>
+        withAppStorage(tx, DEFAULT_APP_ROLE, async (a) => {
+          const result = await a.query<{ query_bindings: { total: string[][] } }>(
+            `SELECT query_bindings FROM ${S}.artifact_revisions WHERE artifact_id=$1 AND rev=1`,
+            [id],
+          );
+          const pairs = result.rows[0]?.query_bindings.total;
+          expect(pairs).toHaveLength(2);
+          await a.query(
+            `UPDATE ${S}.artifact_revisions SET query_bindings=$2 WHERE artifact_id=$1`,
+            [id, JSON.stringify({ total: pairs?.reverse() })],
+          );
+        }),
+      );
+      const ev = ((await artifactGet(call({ artifact: id, evaluate: true }))) as Loose).evaluation;
+      expect(ev.queries.total).toMatchObject({
+        status: "failed",
+        error: { reason: "unknown_name" },
+      });
+      expect(ev.query_sources).toEqual({});
+      expect(ev.query_versions).toEqual({});
+      expect(ev).not.toHaveProperty("source_versions");
+      expect(
+        await refusal(
+          artifactUpdate(
+            call({ artifact: id, base_rev: rev_token, spec: { ...board, title: "layout" } }),
+          ),
+        ),
+      ).toMatchObject({ code: "validation_failed" });
+      const added = {
+        ...board,
+        queries: {
+          ...board.queries,
+          other: { sql: "SELECT count(*) AS n FROM exercise.sessions" },
+        },
+      };
+      expect(
+        await refusal(artifactUpdate(call({ artifact: id, base_rev: rev_token, spec: added }))),
+      ).toMatchObject({ code: "validation_failed" });
+      await t.store.write((tx) =>
+        withAppStorage(tx, DEFAULT_APP_ROLE, async (a) => {
+          await a.query(`UPDATE ${S}.artifact_extra_slots SET slot_id=$2 WHERE artifact_id=$1`, [
+            id,
+            "sl_invalid",
+          ]);
+        }),
+      );
+      await expect(artifactGet(call({ artifact: id, evaluate: true }))).rejects.toThrow(
+        "inconsistent Artifact source bindings",
+      );
+      await t.store.write((tx) =>
+        withAppStorage(tx, DEFAULT_APP_ROLE, async (a) => {
+          await a.query(`UPDATE ${S}.artifact_extra_slots SET slot_id=$2 WHERE artifact_id=$1`, [
+            id,
+            second,
+          ]);
+        }),
+      );
+      await artifactDelete(call({ artifact: id, base_rev: rev_token }));
+    },
+    T,
+  );
+  it(
+    "a switch between queries changes the tag but gives no common schema version",
+    async () => {
+      const spec = {
+        ...board,
+        queries: { total: board.queries.total, second: board.queries.total },
+        blocks: [board.blocks[0], { ...board.blocks[0], id: "again", query: "second" }],
+      };
+      const res = (await artifactCreate(
+        call({ slot: "money", additional_slots: ["exercise"], spec }),
+      )) as Loose;
+      const { artifactEvaluate } = await import("./reads.ts");
+      const { catalog } = await import("@fluxvita/saveslot-kernel");
+      const context = () => localUserContext(t, { now: NOW });
+      const before = (await catalog(t.store, context(), {
+        level: "schema",
+        slot: "exercise",
+      })) as Loose;
+      const input = { artifact: res.artifact.id };
+      const first = (await artifactEvaluate(call(input))) as Loose;
+      let switched = false;
+      const actual: number[] = [];
+      const store = new Proxy(t.store, {
+        get(target, prop) {
+          if (prop === "read")
+            return async (f: Parameters<typeof t.store.read>[0]) => {
+              const ans = (await t.store.read(f)) as Loose;
+              if (ans?.result?.sv && ans.result.rows) {
+                actual.push(ans.result.sv.exercise);
+                if (!switched) {
+                  switched = true;
+                  const doc = structuredClone(before.document);
+                  doc.tables[0].description = "one workout";
+                  const change = await schemaDraft(t.store, context(), { document: doc });
+                  expect(change).toMatchObject({ outcome: "applied", sv: 2 });
+                }
+              }
+              return ans;
+            };
+          const v = Reflect.get(target, prop, target);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      const result = (await artifactEvaluate({
+        // Force an evaluation so a schema switch can occur between the two queries.
+        ...call(input, { tenant: served({ store }) }),
+        web: true,
+      })) as Loose;
+      expect(switched).toBe(true);
+      expect(actual).toEqual([1, 2]);
+      expect(result.queries).toEqual(first.queries);
+      expect(result.etag).not.toEqual(first.etag);
+      expect(result).not.toHaveProperty("source_versions");
+      expect(result.query_versions).toEqual({
+        total: { [money]: 1, [second]: 1 },
+        second: { [money]: 1, [second]: 2 },
+      });
+      const next = (await artifactEvaluate(
+        call({ ...input, if_none_match: result.etag }),
+      )) as Loose;
+      expect(next.source_versions).toEqual({ [money]: 1, [second]: 2 });
+      expect(next.etag).not.toEqual(result.etag);
+    },
+    T,
+  );
+});

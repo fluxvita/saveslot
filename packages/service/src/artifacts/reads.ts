@@ -59,6 +59,7 @@ import {
 } from "./hashes.ts";
 import type { ArtifactSetting } from "./setting.ts";
 import {
+  type Bindings,
   countArtifacts,
   countRevisions,
   listArtifacts,
@@ -73,6 +74,7 @@ import {
   writeHealth,
 } from "./storage.ts";
 
+type TableId = NonNullable<ArtifactEvaluation["tables"]>[number];
 type SlotId = `sl_${string}`;
 
 /** One call of an Artifact read. */
@@ -158,20 +160,64 @@ export function specOf(text: string): { source: Record<string, unknown>; spec: A
 }
 
 /** Whether the caller's range holds `slot` (not whether the slot is there). */
-function inRange(ctx: OpsContext, slot: string): boolean {
+export function inRange(ctx: OpsContext, slot: string): boolean {
   return ctx.visibility.kind === "all" || ctx.visibility.slots.some((s) => s.slot === slot);
 }
 
-/** The caller's visible range narrowed to `slot` (12-artifacts/03-evaluation §2). */
-export function narrowed(ctx: OpsContext, slot: string): OpsContext["visibility"] {
-  if (ctx.visibility.kind === "all") return { kind: "scoped", slots: [{ slot: slot as SlotId }] };
-  return { kind: "scoped", slots: ctx.visibility.slots.filter((s) => s.slot === slot) };
+/** The caller's visible range narrowed to the declared sources (12-artifacts/03-evaluation §2). */
+export function narrowed(ctx: OpsContext, sources: readonly string[]): OpsContext["visibility"] {
+  if (ctx.visibility.kind === "all")
+    return { kind: "scoped", slots: sources.map((slot) => ({ slot: slot as SlotId })) };
+  return { kind: "scoped", slots: ctx.visibility.slots.filter((x) => sources.includes(x.slot)) };
+}
+
+/** Read each source once, outside the application role. A missing or frozen source has no entry. */
+export async function liveSourceMap(
+  tx: Parameters<typeof slotState>[0],
+  sources: readonly string[],
+): Promise<Map<string, SlotState>> {
+  if (sources.length === 0) return new Map();
+  const r = await tx.query<{ id: SlotId; name: string; timezone: string; current_sv: unknown }>(
+    "SELECT id, name, timezone, current_sv FROM slots WHERE frozen_by IS NULL AND id = ANY($1)",
+    [[...new Set(sources)]] as never,
+  );
+  return new Map(
+    r.rows.map((row) => [
+      row.id,
+      {
+        slot: row.id,
+        name: row.name,
+        timezone: row.timezone,
+        sv: Number(row.current_sv),
+        frozen: false,
+      },
+    ]),
+  );
+}
+
+export async function liveSources(
+  tx: Parameters<typeof slotState>[0],
+  sources: readonly string[],
+): Promise<SlotState[]> {
+  if (sources.length === 1) {
+    const one = await liveSlot(tx, sources[0] as string);
+    return one ? [one] : [];
+  }
+  const byId = await liveSourceMap(tx, sources);
+  const states: SlotState[] = [];
+  for (const id of sources) {
+    const state = byId.get(id);
+    if (!state) return [];
+    states.push(state);
+  }
+  return states;
 }
 
 /** An Artifact as the caller may see it: its row, and its slot (undefined: removed, or frozen). */
 export interface Seen {
   readonly artifact: StoredArtifact;
   readonly slot: SlotState | undefined;
+  readonly states: SlotState[];
 }
 
 /**
@@ -190,10 +236,10 @@ export async function liveSlot(
  * Whether the caller may see an Artifact on `slot` (04-contract §18 «Visibility»): a connection only
  * while the slot is there and not frozen, and in its range; the user always.
  */
-export async function callerSees(c: ArtifactCall, slot: string): Promise<boolean> {
+export async function callerSees(c: ArtifactCall, sources: string[]): Promise<boolean> {
   if (c.principal !== "connection") return true;
-  if (!inRange(c.ctx, slot)) return false;
-  return (await c.tenant.store.read((tx) => liveSlot(tx, slot))) !== undefined;
+  if (!sources.every((id) => inRange(c.ctx, id))) return false;
+  return (await c.tenant.store.read((tx) => liveSources(tx, sources))).length > 0;
 }
 
 export async function seen(c: ArtifactCall, s: ArtifactSetting, id: unknown): Promise<Seen> {
@@ -203,14 +249,14 @@ export async function seen(c: ArtifactCall, s: ArtifactSetting, id: unknown): Pr
   if (!/^ar_[0-9A-Za-z]{16}$/.test(id)) throw notFound("artifact");
   const found = await c.tenant.store.read(async (tx) => {
     const artifact = await withAppStorage(tx, s.role, (a) => readArtifact(a, id));
-    return artifact === undefined
-      ? undefined
-      : { artifact, slot: await liveSlot(tx, artifact.slot) };
+    if (!artifact) return undefined;
+    const states = await liveSources(tx, artifact.sources);
+    return { artifact, states, slot: states[0] };
   });
   if (found === undefined) throw notFound("artifact");
   if (
     c.principal === "connection" &&
-    (found.slot === undefined || !inRange(c.ctx, found.artifact.slot))
+    (found.slot === undefined || !found.artifact.sources.every((id) => inRange(c.ctx, id)))
   )
     throw notFound("artifact");
   return found;
@@ -234,12 +280,27 @@ export async function summaryOf(
     actors?.get(a.updatedBy) ??
     (await c.tenant.store.read((tx) => actorsNow(tx, [a.updatedBy]))).get(a.updatedBy);
   // The slot's name now, not stored: it follows a rename, and a removed (or frozen) slot has none.
-  const name =
-    names !== undefined
-      ? names.get(a.slot)
-      : (await c.tenant.store.read((tx) => liveSlot(tx, a.slot)))?.name;
+  const resolved =
+    names ??
+    new Map(
+      (await c.tenant.store.read((tx) => liveSources(tx, a.sources))).map((x) => [
+        x.slot as string,
+        x.name,
+      ]),
+    );
+  const all = a.sources.every((id) => resolved.has(id));
+  if (!all && c.principal === "connection") throw notFound("artifact");
+  const name = all ? resolved.get(a.slot) : undefined;
   return {
     id: a.id,
+    ...(a.sources.length > 1
+      ? {
+          sources: a.sources.map((id) => ({
+            slot: id as SlotId,
+            ...(all ? { slot_name: resolved.get(id) as SlotName } : {}),
+          })),
+        }
+      : {}),
     slot: a.slot as SlotId,
     ...(name !== undefined ? { slot_name: name as SlotName } : {}),
     title: titleOf(a.spec),
@@ -247,7 +308,7 @@ export async function summaryOf(
     rev_token: revToken(a.rev, restores),
     updated_at: a.updatedAt,
     updated_by: who as Actor,
-    health: name === undefined ? "source_removed" : a.health,
+    health: !all ? "source_removed" : a.health,
     ...(s.link !== undefined ? { link: s.link(a.id) } : {}),
   };
 }
@@ -268,7 +329,7 @@ export function artifactCatalog(params: Readonly<Record<string, unknown>>): unkn
       param: "block_type",
       allowed_values: [...BLOCK_TYPES],
     });
-  return r;
+  return { ...r, max_slots: 8 };
 }
 
 // --- artifact.list -----------------------------------------------------------------------------
@@ -297,31 +358,34 @@ export async function artifactList(c: ArtifactCall): Promise<unknown> {
   const restores = await restoresOf(c);
   const rows = await c.tenant.store.read(async (tx) => {
     // The slots whose Artifacts the caller lists: a connection those it sees (not removed).
-    let slots: string[] | undefined =
-      c.principal === "connection"
-        ? (await visibleSlots(tx, c.ctx.visibility)).map((v) => v.slot)
-        : undefined;
+    let member: string | undefined;
+    const visible =
+      c.principal === "connection" || c.params["slot"] !== undefined
+        ? await visibleSlots(tx, c.ctx.visibility)
+        : [];
+    const slots = c.principal === "connection" ? visible.map((v) => v.slot) : undefined;
     if (c.params["slot"] !== undefined) {
       const want = slotGiven(c.params["slot"]);
-      const hit = slotNamed(await visibleSlots(tx, c.ctx.visibility), want);
+      const hit = slotNamed(visible, want);
       // A user session may name a removed slot by ID: its Artifacts are still listed.
       const id = hit?.slot ?? (c.principal === "user" && want.startsWith("sl_") ? want : undefined);
       if (id === undefined) throw notFound("slot");
-      slots = [id];
+      member = id;
     }
+    const filter = { ...(slots ? { slots } : {}), ...(member ? { member } : {}) };
     const { list, total } = await withAppStorage(tx, s.role, async (a) => ({
       list: await listArtifacts(a, {
-        ...(slots !== undefined ? { slots } : {}),
+        ...filter,
         ...(after !== undefined ? { after } : {}),
         limit: limit + 1,
       }),
-      total: await countArtifacts(a, slots !== undefined ? { slots } : {}),
+      total: await countArtifacts(a, filter),
     }));
-    const names = new Map<string, string>();
-    for (const id of new Set(list.map((x) => x.slot))) {
-      const state = await liveSlot(tx, id);
-      if (state !== undefined) names.set(id, state.name);
-    }
+    const states = await liveSourceMap(
+      tx,
+      list.flatMap((x) => x.sources),
+    );
+    const names = new Map([...states].map(([id, state]) => [id, state.name]));
     return {
       list,
       total,
@@ -389,6 +453,7 @@ async function evaluateAs(
   rev: number,
   spec: ArtifactSpec,
   given: unknown,
+  bindings: Bindings | null = found.artifact.bindings,
 ): Promise<{
   params: Record<string, ResolvedParam>;
   evaluated: Evaluated | undefined;
@@ -405,8 +470,9 @@ async function evaluateAs(
   if (slot === undefined) return { params: r.params, evaluated: undefined, removed: true };
   const evaluated = await evaluateQueries({
     store: c.tenant.store,
-    ctx: { ...c.ctx, visibility: narrowed(c.ctx, slot.slot) },
+    ctx: { ...c.ctx, visibility: narrowed(c.ctx, found.artifact.sources) },
     spec,
+    ...(found.artifact.sources.length > 1 ? { bindings: bindings ?? {} } : {}),
     params: r.params,
     origin: { artifact: found.artifact.id, rev },
     budgetMs: ARTIFACT_BUDGET_MS[s.mode],
@@ -466,7 +532,7 @@ async function blocksMeta(
   c: ArtifactCall,
   spec: ArtifactSpec,
   baselines: unknown,
-  slot: string,
+  sources: string[],
   e: Evaluated,
   defaults: boolean,
 ): Promise<ArtifactEvaluation["blocks_meta"]> {
@@ -490,7 +556,13 @@ async function blocksMeta(
     ) {
       // A baseline computed before a deletion executed on the slot counts as absent (04-lifecycle §4).
       if (deletedAt === null)
-        deletedAt = await lastExecutedDeletion(c.tenant.store, slot as SlotId);
+        deletedAt = Math.max(
+          ...(await Promise.all(
+            sources.map(
+              async (id) => (await lastExecutedDeletion(c.tenant.store, id as SlotId)) ?? 0,
+            ),
+          )),
+        );
       if (deletedAt === undefined || deletedAt <= base.seq)
         // A baseline whose key has been rotated out counts as absent: no stale.
         stale =
@@ -535,26 +607,30 @@ export function readsOnlyTheLog(
  * refuses; nor when a statement does not bind (its failure is the result's).
  */
 async function followsTheLog(c: ArtifactCall, found: Seen, spec: ArtifactSpec): Promise<boolean> {
-  const slot = found.slot;
-  if (slot === undefined) return false;
-  const ctx = { ...c.ctx, visibility: narrowed(c.ctx, slot.slot) };
-  const tables = await c.tenant.store.read(
-    async (tx) => (await visibleSlots(tx, ctx.visibility))[0]?.compiled.tables ?? [],
-  );
+  if (found.slot === undefined) return false;
+  const ctx = { ...c.ctx, visibility: narrowed(c.ctx, found.artifact.sources) };
+  const visible = await c.tenant.store.read((tx) => visibleSlots(tx, ctx.visibility));
+  const schemas = new Map(visible.map((v) => [v.slot, v]));
+  if (!found.states.every((state) => schemas.get(state.slot)?.sv === state.sv)) return false;
   for (const q of Object.values(spec.queries) as { sql: string; args?: unknown[] }[]) {
     try {
       const names = await analyzeSql(c.tenant.store, ctx, {
         sql: q.sql,
         paramCount: q.args?.length ?? 0,
       });
-      if (
-        names.usesNow ||
-        !readsOnlyTheLog(
-          tables,
-          names.tables.map((x) => x.table),
+      if (names.usesNow) return false;
+      // Different slots can use the same table ID.
+      for (const [id, refs] of Map.groupBy(names.tables, (x) => x.slot)) {
+        const schema = schemas.get(id);
+        if (
+          !schema ||
+          !readsOnlyTheLog(
+            schema.compiled.tables,
+            refs.map((x) => x.table),
+          )
         )
-      )
-        return false;
+          return false;
+      }
     } catch {
       return false;
     }
@@ -568,8 +644,8 @@ const logEndOf = (c: ArtifactCall): Promise<number> =>
 
 /**
  * What the owner's etag from the write position covers (12-artifacts/03-evaluation §7): the
- * revision, the parameters, the log's end, the restores, the day, and the referenced slot's
- * schema version. A change of schema alone (a display name, say) changes a query's column
+ * revision, the parameters, the log's end, the restores and each source's
+ * identity, time zone, local day and schema version. A change of schema alone (a display name, say) changes a query's column
  * definitions and not its rows: the version keeps "not modified" from being answered then, the
  * log's end aside.
  */
@@ -588,8 +664,7 @@ export function positionEtagValue(
     canonical(params),
     end,
     restores,
-    localDay(now, found.slot?.timezone ?? "UTC"),
-    found.slot?.sv ?? null,
+    found.states.map(({ slot, timezone, sv }) => [slot, timezone, localDay(now, timezone), sv]),
   ];
 }
 
@@ -630,7 +705,15 @@ const resultEtag = (
   id: string,
   rev: number,
   queries: Record<string, QueryOutcome>,
-) => keyedHash(c.cursors.derive(ETAG_PURPOSE), ["result", id, rev, queries]);
+  extra?: unknown,
+) =>
+  keyedHash(c.cursors.derive(ETAG_PURPOSE), [
+    "result",
+    id,
+    rev,
+    queries,
+    ...(extra ? [extra] : []),
+  ]);
 
 /**
  * Writes the health of revision `rev` when it is still the current one; a failure only logged. The
@@ -647,7 +730,7 @@ async function saveHealth(
 ): Promise<boolean | undefined> {
   try {
     return await c.tenant.store.write(async (tx) => {
-      const gone = (await liveSlot(tx, a.slot)) === undefined;
+      const gone = !(await liveSources(tx, a.sources)).length;
       await withAppStorage(tx, s.role, (x: AppTx) =>
         writeHealth(x, a.id, a.rev, gone ? "source_removed" : health),
       );
@@ -678,7 +761,20 @@ async function slotWent(
     health !== undefined ? await saveHealth(c, s, found.artifact, health) : undefined;
   if (found.slot === undefined) return false;
   if (seenGone !== undefined) return seenGone;
-  return (await c.tenant.store.read((tx) => liveSlot(tx, found.artifact.slot))) === undefined;
+  return !(await c.tenant.store.read((tx) => liveSources(tx, found.artifact.sources))).length;
+}
+
+function commonVersions(sources: readonly string[], versions: Evaluated["versions"]) {
+  const common = new Map<string, number>();
+  for (const read of Object.values(versions)) {
+    for (const [id, sv] of Object.entries(read)) {
+      if (common.has(id) && common.get(id) !== sv) return {};
+      common.set(id, sv);
+    }
+  }
+  return sources.every((id) => common.has(id))
+    ? { source_versions: Object.fromEntries(common) }
+    : {};
 }
 
 /** An evaluation of the current revision or `rev`, as `ArtifactEvaluation`, with what it found. */
@@ -686,18 +782,30 @@ async function evaluation(
   c: ArtifactCall,
   s: ArtifactSetting,
   found: Seen,
-  revision: { rev: number; spec: string; baselines: unknown },
+  revision: { rev: number; spec: string; baselines: unknown; bindings: Bindings | null },
   given: unknown,
   restores: number,
   pre?: Position,
 ): Promise<{ result: ArtifactEvaluation; health?: StoredHealth }> {
   const { spec } = specOf(revision.spec);
   // The owner's position, before the first query (a write after it moves the etag).
-  const position =
+  const start =
     c.principal === "user" && found.slot !== undefined
       ? (pre ?? (await positionOf(c, found, spec)))
       : undefined;
-  const r = await evaluateAs(c, s, found, revision.rev, spec, given);
+  const r = await evaluateAs(c, s, found, revision.rev, spec, given, revision.bindings);
+  // Only a complete read on the versions used to check dependencies can earn a position tag.
+  const summary =
+    found.states.length > 1 && r.evaluated
+      ? commonVersions(found.artifact.sources, r.evaluated.versions)
+      : undefined;
+  const position =
+    found.states.length <= 1 ||
+    (r.evaluated &&
+      Object.values(r.evaluated.queries).every((q) => q.status === "ok") &&
+      found.states.every(({ slot, sv }) => summary?.source_versions?.[slot] === sv))
+      ? start
+      : undefined;
   const defaults = atDefaults(spec, r.params);
   const queries: Record<string, QueryOutcome> =
     r.evaluated?.queries ??
@@ -707,17 +815,50 @@ async function evaluation(
   const etag =
     position?.follows === true
       ? positionEtag(c, found, revision.rev, r.params, restores, position.end)
-      : resultEtag(c, found.artifact.id, revision.rev, queries);
+      : resultEtag(
+          c,
+          found.artifact.id,
+          revision.rev,
+          queries,
+          found.states.length > 1
+            ? [
+                restores,
+                canonical(r.params),
+                found.states.map((x) => [x.slot, x.sv]),
+                r.evaluated?.bindings,
+                r.evaluated?.versions,
+              ]
+            : undefined,
+        );
   const meta =
     r.evaluated === undefined || found.slot === undefined
       ? undefined
-      : await blocksMeta(c, spec, revision.baselines, found.slot.slot, r.evaluated, defaults);
+      : await blocksMeta(
+          c,
+          spec,
+          revision.baselines,
+          found.artifact.sources,
+          r.evaluated,
+          defaults,
+        );
   const result: ArtifactEvaluation = {
     artifact: found.artifact.id,
     rev: revision.rev,
     at: c.ctx.now,
     params: r.params as ArtifactEvaluation["params"],
     sv: found.slot?.sv ?? 0,
+    ...(found.slot && found.states.length > 1 && r.evaluated
+      ? {
+          query_versions: r.evaluated.versions,
+          ...summary,
+          query_sources: Object.fromEntries(
+            Object.entries(r.evaluated.bindings).map(([name, refs]) => [
+              name,
+              refs.map(([slot, table]) => ({ slot: slot as SlotId, table: table as TableId })),
+            ]),
+          ),
+        }
+      : {}),
     etag,
     queries,
     ...(r.evaluated !== undefined && r.evaluated.tables.length > 0
@@ -966,7 +1107,7 @@ export async function artifactGet(c: ArtifactCall): Promise<unknown> {
   // moment later would get it, the evaluation, the health and the summary alike.
   let went = false;
   const gone: Seen = { ...found, slot: undefined };
-  const shownRevision = { rev: shown.rev, spec: shown.spec, baselines: shown.baselines };
+  const shownRevision = shown;
   const evaluate = (f: Seen) =>
     asQueryParams(c, () => evaluation(c, s, f, shownRevision, given, restores));
   if (c.params["evaluate"] === true) {
@@ -1000,7 +1141,9 @@ export async function artifactGet(c: ArtifactCall): Promise<unknown> {
     restores,
     actors,
     new Map(
-      !went && found.slot !== undefined ? [[found.slot.slot as string, found.slot.name]] : [],
+      !went && found.slot !== undefined
+        ? found.states.map((x) => [x.slot as string, x.name] as const)
+        : [],
     ),
   );
   // The revisions are the page: as many as the caller keeps, the earlier ones on the next page.

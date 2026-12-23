@@ -470,10 +470,11 @@ export const TOOL_TEXTS = {
     },
   },
   artifact_create: {
-    title: "Make a live board or report for this user",
+    title: "Create a live board",
     description: TOOL_DESCRIPTIONS.artifact_create,
     params: {
-      slot: ["Slot it reads."],
+      slot: ["Primary slot."],
+      additional_slots: ["Use all as slot.table."],
       spec: ["Spec as JSON text; structure: artifact_blocks."],
       idempotency_key: ARTIFACT_IDEMPOTENCY_KEY,
       task: TASK,

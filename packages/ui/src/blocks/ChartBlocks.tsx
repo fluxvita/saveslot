@@ -14,6 +14,7 @@ import {
   makeValueAxisFormatter,
   type ViewerLocale,
 } from "../i18n.ts";
+import { dailyRows } from "./date-axis.ts";
 import {
   buildEChartsTheme,
   computeCartesianYAxis,
@@ -206,7 +207,7 @@ function DonutBlockView({
 
 function CartesianChartBox({
   block,
-  rows,
+  rows: inputRows,
   colMap,
   mode,
   locale,
@@ -217,6 +218,13 @@ function CartesianChartBox({
   readonly mode: ThemeMode;
   readonly locale: ViewerLocale;
 }) {
+  const rows = useMemo(
+    () =>
+      (block.kind === "line" || block.kind === "area") && colMap.get(block.x)?.type === "date"
+        ? dailyRows(inputRows, block.x)
+        : inputRows,
+    [inputRows, block.x, block.kind, colMap],
+  );
   const ref = useRef<HTMLDivElement>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
   const lastSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
@@ -551,7 +559,7 @@ function CartesianChartBox({
       const yAxisFmt = makeValueAxisFormatter(axisMax, primaryColMeta, locale);
 
       const forceAllCats = !isTimeX && xLabels.length > 0 && xLabels.length <= 7;
-      const showDots = isLineOrArea && rows.length <= 60;
+      const showDots = isLineOrArea && (rows.length <= 60 || rows !== inputRows);
 
       const dataSeries: Record<string, unknown>[] = ySpecs.map((ys, idx) => {
         const seriesColor = paletteColor(mode, idx);
@@ -562,7 +570,7 @@ function CartesianChartBox({
           connectNulls: false,
           ...(isLineOrArea
             ? {
-                smooth: 0.18,
+                smooth: isTimeX ? false : 0.18,
                 symbol: "circle",
                 showSymbol: showDots,
                 showAllSymbol: showDots,
@@ -799,7 +807,7 @@ function CartesianChartBox({
     }
 
     chart.setOption(option, true);
-  }, [block, rows, colMap, isNarrow, mode, locale]);
+  }, [inputRows, block, rows, colMap, isNarrow, mode, locale]);
 
   const minHeight = isNarrow && block.y.length > 1 ? 255 : 228;
   return <div ref={ref} className="ss-chart-box" style={{ minHeight }} />;

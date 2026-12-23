@@ -416,3 +416,50 @@ describe("the Artifact tools over MCP", () => {
     T,
   );
 });
+
+it(
+  "carries additional slots from the MCP creation arguments through the list filter",
+  async () => {
+    const draft = await driver(session, "schema_draft", {
+      document: {
+        slot: "budget",
+        base_version: null,
+        timezone: "UTC",
+        tables: [
+          {
+            name: "limits",
+            kind: "base",
+            description: "daily limits",
+            time: { type: "none" },
+            fields: [{ name: "day", type: "date", description: "day" }],
+          },
+        ],
+      },
+    });
+    expect(draft).toHaveProperty("result");
+    const spec = {
+      spec_version: 1,
+      title: "Combined",
+      queries: {
+        notes: {
+          sql: "SELECT count(*) AS n FROM ledger.expenses e JOIN budget.limits b ON e.date=b.day",
+        },
+      },
+      blocks: [
+        { id: "count", type: "stats", query: "notes", items: [{ column: "n", label: "Notes" }] },
+      ],
+    };
+    const made = await call(session, "artifact_create", {
+      slot: "ledger",
+      additional_slots: ["budget"],
+      spec: JSON.stringify(spec),
+    });
+    expect(made.isError, made.text).toBe(false);
+    const list = await call(session, "artifact_list", { slot: "budget" });
+    expect(list.isError, list.text).toBe(false);
+    expect(list.text).toContain("Combined");
+    expect(list.text).toContain("ledger");
+    expect(list.text).toContain("budget");
+  },
+  T,
+);

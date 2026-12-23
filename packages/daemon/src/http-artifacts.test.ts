@@ -495,3 +495,54 @@ describe("the writes", () => {
     T,
   );
 });
+
+it(
+  "creates and reads a page with two sources through HTTP",
+  async () => {
+    const draft = await driver(session, "schema_draft", {
+      document: {
+        slot: "budget",
+        base_version: null,
+        timezone: "UTC",
+        tables: [
+          {
+            name: "limits",
+            kind: "base",
+            description: "one per day",
+            time: { type: "none" },
+            fields: [{ name: "day", type: "date", description: "day" }],
+          },
+        ],
+      },
+    });
+    expect(draft).toHaveProperty("result");
+    const body = JSON.stringify({
+      slot: "ledger",
+      additional_slots: ["budget"],
+      spec: {
+        spec_version: 1,
+        title: "Budget",
+        queries: {
+          notes: {
+            sql: "SELECT count(*) AS n FROM ledger.expenses e JOIN budget.limits b ON e.date=b.day",
+          },
+        },
+        blocks: SPEC.blocks,
+      },
+    });
+    const created = await http({ method: "POST", path: "/v1/artifacts", token: session, body });
+    expect(created.status).toBe(200);
+    const page = json(created).artifact;
+    expect(page.sources.map((s: Loose) => s.slot_name)).toEqual(["ledger", "budget"]);
+    const got = await http({
+      method: "GET",
+      path: `/v1/artifacts/${page.id}?evaluate=true`,
+      token: session,
+    });
+    expect(json(got).evaluation.query_sources.notes).toHaveLength(2);
+    expect(json(got).evaluation.query_versions.notes).toEqual(json(got).evaluation.source_versions);
+    expect(Object.keys(json(got).evaluation.query_versions.notes)).toHaveLength(2);
+    expect(json(got).evaluation.queries.notes.rows).toEqual([["0"]]);
+  },
+  T,
+);
