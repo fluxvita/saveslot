@@ -512,7 +512,8 @@ describe("each row of the table, restored from a backup", () => {
       expect(made[0]?.blocks).toMatchObject({
         target: { deletion: w, due_at: LATER, origin: "restored_executed", upto },
         max_ids: live1.blocks.max_ids,
-        deletions: [{ deletion: p, kind: "privacy" }],
+        // Not in the restored log: the tombstone lists it, the confirmation does not.
+        deletions: [],
       });
       expect(made.at(-1)?.blocks).toMatchObject({
         target: { deletion: w, reason: "restore_backfill", upto },
@@ -567,7 +568,8 @@ describe("each row of the table, restored from a backup", () => {
       expect(made[0]?.blocks).toMatchObject({
         target: { deletion: w, origin: "restored_executed", due_at: LATER, upto: seq },
         max_ids: { table: null, rule: null },
-        deletions: [{ deletion: p, kind: "privacy" }],
+        // Not in the restored log: the tombstone lists it, the confirmation does not.
+        deletions: [],
       });
       expect(made[0]?.blocks.superseded_items).toBeUndefined();
       expect(made[1]?.blocks).toMatchObject({

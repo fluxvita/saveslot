@@ -437,7 +437,7 @@ The status "intent" means: the register has been written, but it is not yet know
 
 ### Reconciliation in two directions
 
-**In normal operation, the log decides, and the register is corrected.** Every time a tenant is opened, every time before the expiry tasks are scanned, and every time before a deletion-related operation, saveslot compares the two sides: if the register is behind, it catches up; if the register says "intent" and the log has no such deletion, the transaction did not commit at the time, and the entry is removed.
+**In normal operation, the log decides, and the register is corrected.** Every time a tenant is opened, every time before the expiry tasks are scanned, and every time before a deletion is confirmed (not before one is cancelled), saveslot compares the two sides: if the register is behind, it catches up; if the register says "intent" and the log has no such deletion, the transaction did not commit at the time, and the entry is removed.
 
 By the order above, the register can only be one step ahead of the log. If a combination that cannot occur in normal operation shows up (for example, the register says "pending execution" while the log has no such deletion at all), the tenant's data has been replaced with older data without going through the restore procedure. In that case local mode automatically enters the restore procedure, and server mode refuses to serve and tells operations to follow the restore procedure (chapter 11).
 

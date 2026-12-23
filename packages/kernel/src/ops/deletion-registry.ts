@@ -1,5 +1,5 @@
-// The deletion registry reconciled with the log when a tenant opens (docs/zh-CN/spec/
-// 03-data-model/03-deletion.md «The deletion register: restoring a backup does not bring deletions back», the second table; 02-architecture
+// The deletion registry reconciled with the log when a tenant opens, before each confirmation of a
+// deletion and before the due-time scan (docs/zh-CN/spec/03-data-model/03-deletion.md «The deletion register: restoring a backup does not bring deletions back», the second table; 02-architecture
 // §4 `openTenant` step 4): the log is the truth, the registry is corrected by `reconcileDeletions`'
 // rules; a combination normal running cannot reach leaves the registry as it is and stops the
 // tenant, naming each such deletion with the registry's state and the log's.
@@ -9,11 +9,20 @@
 // deletion in the log is one whose transaction never committed, not one another process is about
 // to commit (03-deletion: the registry is written first, then the tenant's transaction).
 //
-// The connection state is corrected from the log in the same transaction (03-deletion «Connection state»,
-// `correctConnectionState`), for the same reason: a revocation or a change of range writes it
-// holding the lock, before its transaction commits.
+// One implementation for the three (`reconcileRegistryIn`): the opening in a transaction of its own
+// (`reconcileDeletionRegistry`), a confirmation in its own transaction, before it writes its entry
+// (`registerIntent`), so that no entry an earlier confirmation left uncommitted stands beside a
+// later one's; the scan compares first without the lock (`registryDiffers`) and takes it only when
+// there is something to correct (./maintenance.ts). A cancellation does not reconcile: it must not
+// fail for the anchor being out of reach or for another deletion's mismatch, and what it leaves is
+// settled by the next of the three.
+//
+// The connection state is corrected from the log at the opening only, in the same transaction
+// (03-deletion «Connection state», `correctConnectionState`), for the same reason: a revocation or
+// a change of range writes it holding the lock, before its transaction commits.
 
 import type { JsonValue, Seq } from "@fluxvita/saveslot-contract-core";
+import { readMetaBlocks } from "../log/log.ts";
 import type {
   AnchorStore,
   DeletionEntry,
@@ -21,8 +30,9 @@ import type {
   DeletionKind,
   TenantId,
 } from "../store/anchor.ts";
-import type { ReadTx, TenantStore } from "../store/ports.ts";
+import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
+import { WriteError } from "../write/errors.ts";
 import { correctConnectionState } from "./connection-state.ts";
 import {
   checkedAtRestore,
@@ -88,10 +98,14 @@ export async function loggedDeletions(tx: ReadTx): Promise<LoggedDeletion[]> {
 }
 
 /**
- * The restore counts of the log's `tenant.restored` events: an "absent at restore" mark holds while
+ * The restore counts of the log's `tenant.restored` events, read only when an entry has a mark: an "absent at restore" mark holds while
  * the log has the restore it names (03-deletion «Absent at restore»). Import events do not count.
  */
-async function restoreCountsInLog(tx: ReadTx): Promise<Set<number>> {
+async function restoreCountsInLog(
+  tx: ReadTx,
+  entries: readonly DeletionEntry[],
+): Promise<Set<number>> {
+  if (entries.every((e) => e.absentAtRestore === undefined)) return new Set();
   const r = await tx.query<{ header: string }>(
     "SELECT header FROM log_events WHERE type = 'tenant.restored'",
   );
@@ -106,9 +120,10 @@ async function restoreCountsInLog(tx: ReadTx): Promise<Set<number>> {
 /**
  * A registry entry made from the log, for a deletion the registry lacks (here, and at an import's
  * step ⑥): its sources and positions from its `deletion.confirmed` event (09 §5.9 `target`,
- * `positions`: metadata, never removed). A whole slot's entry takes its slot from the event's
- * header and its list from the event's `deletions`, copied, not worked out again (03-deletion
- * «Where the list comes from»).
+ * `positions`: metadata, never removed). A whole slot's entry takes its slot from the log too, and
+ * its list copied, not worked out again (03-deletion «Where the list comes from»): from the
+ * confirmation's `deletions`, or, once executed, from what the tombstone lists, which is more than
+ * the confirmation's where a restore made that tombstone up from the register.
  */
 export async function entryFromLog(
   tx: ReadTx,
@@ -135,19 +150,44 @@ export async function entryFromLog(
     positions: positions.map((p) => ({ seq: p.seq, path: p.path })),
   };
   if (d.kind !== "slot") return entry;
-  const slot = await tx.query<{ slot: string | null }>(
-    "SELECT slot FROM log_events WHERE seq = $1",
-    [d.confirmedSeq],
-  );
-  const list = (block("deletions") ?? []) as { deletion: string; kind: string }[];
+  // The deletions table has the slot of each: a whole slot's withdrawn and only listed by a later
+  // one's tombstone may have no confirmation of its own in the log.
+  const slot = (await wholeSlotsInLog(tx)).get(d.id) as string;
+  const list =
+    (state === "executed" ? await listOfTombstone(tx, slot, d.id) : undefined) ??
+    ((block("deletions") ?? []) as { deletion: string; kind: string }[]);
   return {
     ...entry,
-    slotId: slot.rows[0]?.slot as string,
+    slotId: slot,
     deletions: list.map((x) => ({
       deletion: x.deletion as DeletionId,
       kind: x.kind as DeletionEntry["kind"],
     })),
   };
+}
+
+/** The deletions the tombstone of whole slot deletion `id` of `slot` lists, in its order. */
+async function listOfTombstone(
+  tx: ReadTx,
+  slot: string,
+  id: string,
+): Promise<{ deletion: string; kind: string }[] | undefined> {
+  const r = await tx.query<{ seq: unknown }>(
+    "SELECT seq FROM log_events WHERE type = 'deletion.executed' AND slot = $1",
+    [slot],
+  );
+  const metas = await readMetaBlocks(
+    tx,
+    r.rows.map((x) => Number(x.seq) as Seq),
+  );
+  for (const m of metas.values()) {
+    if ((m.get("target") as { deletion?: unknown } | undefined)?.deletion !== id) continue;
+    return [...m.keys()]
+      .filter((p) => /^deletions\/\d+$/.test(p))
+      .sort((a, b) => Number(a.slice(10)) - Number(b.slice(10)))
+      .map((p) => m.get(p) as { deletion: string; kind: string });
+  }
+  return undefined;
 }
 
 /** The log's whole slots' deletions, by ID: their slots. */
@@ -158,11 +198,89 @@ async function wholeSlotsInLog(tx: ReadTx): Promise<Map<string, string>> {
   return new Map(r.rows.flatMap((x) => (x.slot_id === null ? [] : [[x.id, x.slot_id]])));
 }
 
+/** The registry against the log as `tx` reads it: what there is to correct, and what it read. */
+async function registryPlan(tx: ReadTx, entries: readonly DeletionEntry[]) {
+  const logged = await loggedDeletions(tx);
+  const restoreCounts = await restoreCountsInLog(tx, entries);
+  const log = logged.map((d): LogDeletion => ({ deletion: d.id as DeletionId, state: d.state }));
+  return { plan: reconcileDeletions(entries, log, restoreCounts), logged, restoreCounts };
+}
+
 /**
- * Reconciles the tenant's deletion registry with its log, in a write transaction of the tenant
- * (`openTenant` step 4): every correction `reconcileDeletions` gives is made, then the connection
- * state corrected; with any combination normal running cannot reach, none is, and the mismatches
- * are returned.
+ * Whether the registry's `entries` differ from the log in anything a reconciliation corrects; not
+ * when a combination normal running cannot reach stands in its way (nothing is corrected then).
+ * Read without the write lock, so a confirmation about to commit can look like one that never did:
+ * the answer only says whether to take the lock and work it out again there.
+ */
+export async function registryDiffers(
+  tx: ReadTx,
+  entries: readonly DeletionEntry[],
+): Promise<boolean> {
+  const { plan } = await registryPlan(tx, entries);
+  return !plan.needsRestore && plan.actions.length > 0;
+}
+
+/**
+ * Reconciles the tenant's deletion registry with its log, in write transaction `tx`, before it
+ * writes anything: every correction `reconcileDeletions` gives is made; with any combination normal
+ * running cannot reach, none is, and the mismatches are returned. What it corrects follows from the
+ * log committed before `tx`, so it stands whether or not `tx` commits.
+ */
+export async function reconcileRegistryIn(
+  tx: Tx,
+  anchor: AnchorStore,
+  tenant: TenantId,
+): Promise<
+  | { readonly kind: "agrees"; readonly corrected: readonly ReconcileAction[] }
+  | Extract<RegistryReconciled, { kind: "log_behind_registry" }>
+> {
+  const entries = (await anchor.read(tenant)).deletions;
+  const { plan, logged, restoreCounts } = await registryPlan(tx, entries);
+  if (plan.needsRestore) {
+    const entryOf = new Map(entries.map((e) => [e.deletion as string, e]));
+    const logOf = new Map(logged.map((d) => [d.id, d]));
+    const slotOf = await wholeSlotsInLog(tx);
+    const ids = [...new Set([...entryOf.keys(), ...logOf.keys()])].sort();
+    const mismatches = ids.flatMap((id): RegistryMismatch[] => {
+      const entry = entryOf.get(id);
+      const registry = entry?.state ?? "absent";
+      const state = logOf.get(id)?.state ?? "none";
+      if (
+        reconcileStep(registry, state, checkedAtRestore(entry, restoreCounts)).kind !== "impossible"
+      )
+        return [];
+      const kind = (entry?.kind ?? logOf.get(id)?.kind ?? "privacy") as DeletionKind;
+      const slotId = kind === "slot" ? (entry?.slotId ?? slotOf.get(id)) : undefined;
+      return [
+        {
+          deletion: id as DeletionId,
+          registry,
+          log: state,
+          kind,
+          ...(slotId !== undefined ? { slotId } : {}),
+        },
+      ];
+    });
+    return { kind: "log_behind_registry", mismatches };
+  }
+  for (const a of plan.actions) {
+    const step = a.step;
+    if (step.kind === "remove") {
+      await anchor.removeDeletion(tenant, a.deletion);
+    } else if (step.kind === "set_state") {
+      const entry = entries.find((e) => e.deletion === a.deletion) as DeletionEntry;
+      await anchor.putDeletion(tenant, { ...entry, state: step.to });
+    } else if (step.kind === "add") {
+      const d = logged.find((x) => x.id === a.deletion) as LoggedDeletion;
+      await anchor.putDeletion(tenant, await entryFromLog(tx, d, step.state));
+    }
+  }
+  return { kind: "agrees", corrected: plan.actions };
+}
+
+/**
+ * `reconcileRegistryIn` in a write transaction of its own, then the connection state corrected in
+ * the same one: the tenant's opening (`openTenant` step 4). With mismatches, neither is.
  */
 export async function reconcileDeletionRegistry(o: {
   readonly store: TenantStore;
@@ -170,55 +288,34 @@ export async function reconcileDeletionRegistry(o: {
   readonly tenant: TenantId;
 }): Promise<RegistryReconciled> {
   return o.store.write(async (tx) => {
-    const logged = await loggedDeletions(tx);
-    const entries = (await o.anchor.read(o.tenant)).deletions;
-    const log: LogDeletion[] = logged.map((d) => ({
-      deletion: d.id as DeletionId,
-      state: d.state,
-    }));
-    const restoreCounts = await restoreCountsInLog(tx);
-    const plan = reconcileDeletions(entries, log, restoreCounts);
-    if (plan.needsRestore) {
-      const entryOf = new Map(entries.map((e) => [e.deletion as string, e]));
-      const logOf = new Map(logged.map((d) => [d.id, d]));
-      const slotOf = await wholeSlotsInLog(tx);
-      const ids = [...new Set([...entryOf.keys(), ...logOf.keys()])].sort();
-      const mismatches = ids.flatMap((id): RegistryMismatch[] => {
-        const entry = entryOf.get(id);
-        const registry = entry?.state ?? "absent";
-        const state = logOf.get(id)?.state ?? "none";
-        if (
-          reconcileStep(registry, state, checkedAtRestore(entry, restoreCounts)).kind !==
-          "impossible"
-        )
-          return [];
-        const kind = (entry?.kind ?? logOf.get(id)?.kind ?? "privacy") as DeletionKind;
-        const slotId = kind === "slot" ? (entry?.slotId ?? slotOf.get(id)) : undefined;
-        return [
-          {
-            deletion: id as DeletionId,
-            registry,
-            log: state,
-            kind,
-            ...(slotId !== undefined ? { slotId } : {}),
-          },
-        ];
-      });
-      return { kind: "log_behind_registry", mismatches };
-    }
-    for (const a of plan.actions) {
-      const step = a.step;
-      if (step.kind === "remove") {
-        await o.anchor.removeDeletion(o.tenant, a.deletion);
-      } else if (step.kind === "set_state") {
-        const entry = entries.find((e) => e.deletion === a.deletion) as DeletionEntry;
-        await o.anchor.putDeletion(o.tenant, { ...entry, state: step.to });
-      } else if (step.kind === "add") {
-        const d = logged.find((x) => x.id === a.deletion) as LoggedDeletion;
-        await o.anchor.putDeletion(o.tenant, await entryFromLog(tx, d, step.state));
-      }
-    }
-    const connections = await correctConnectionState(tx, o.anchor, o.tenant);
-    return { kind: "agrees", corrected: plan.actions, connections };
+    const r = await reconcileRegistryIn(tx, o.anchor, o.tenant);
+    if (r.kind !== "agrees") return r;
+    return { ...r, connections: await correctConnectionState(tx, o.anchor, o.tenant) };
   });
+}
+
+/**
+ * A confirmation's register entry, `intent`, written in its transaction before its event (03-deletion
+ * «The deletion register: restoring a backup does not bring deletions back»): the registry
+ * reconciled first, in the same lock, so an entry an earlier confirmation left whose transaction
+ * never committed is removed rather than standing beside this one, where a restore would make both
+ * up. With a combination normal running cannot reach, the confirmation is refused (`internal`,
+ * `inconsistent`) and nothing written.
+ */
+export async function registerIntent(
+  tx: Tx,
+  anchor: AnchorStore,
+  tenant: TenantId,
+  entry: DeletionEntry,
+): Promise<void> {
+  const r = await reconcileRegistryIn(tx, anchor, tenant);
+  if (r.kind !== "agrees") {
+    const which = r.mismatches.map((m) => `${m.deletion} (${m.registry}, log ${m.log})`).join(", ");
+    throw new WriteError(
+      "internal",
+      `the deletion registry has what the log cannot have reached: ${which}`,
+      { reason: "inconsistent" },
+    );
+  }
+  await anchor.putDeletion(tenant, entry);
 }

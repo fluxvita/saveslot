@@ -8,26 +8,27 @@
 // for every caller alike: the tenant's opening (catching up what fell due while nothing ran), the
 // local service's timer, the server's scan. Each is checked again under the write lock (still
 // pending and due), so two callers reaching the same deletion carry it out once. Before it, the
-// registry entry is checked: the registry and the log must both say pending; an entry still
-// `intent` is a confirmation not yet past its move to pending, left alone unreported for
-// `INTENT_LIMIT_MS` after the confirmation; an entry saying otherwise is a combination
-// reconciliation on opening resolves or stops on, so it is left as it is and reported, once the
-// log, read again, still has the deletion pending (another process may have carried it out in
-// between). The other way round, a registry entry pending and due that the log does not have
-// pending (the registry's write after a tombstone failed, left to reconciliation; an entry a restore
-// left) has the run reconcile the registry (./deletion-registry.ts), and is reported when that does
-// not settle it: else the server's scan, which reads the registry, would find the tenant at every
-// run and nothing be done or told. A failure is reported and the rest go on: the deletion stays
-// pending, read as overdue, and the next run tries again: in this version at the next run, every
+// registry is reconciled with the log (./deletion-registry.ts) where it differs: compared without
+// the write lock, which is taken, and the comparison made again under it, only when there is
+// something to correct. An entry `intent` whose confirmation the log has pending is not such a
+// difference for `INTENT_LIMIT_MS` after the confirmation: the confirming process moves it to
+// pending right after its commit, and the deletion is left alone, unreported; past that the process
+// went down in between, and the run moves the entry and carries the deletion out if due. A
+// combination normal running cannot reach has nothing corrected: each deletion due whose entry and
+// log do not both say pending is reported (once the log, read again, still has it so: another
+// process may have carried it out in between), and so is a registry entry pending and due that the
+// log does not have pending: else the server's scan, which reads the registry, would find the tenant
+// at every run and nothing be done or told; the others are carried out. A failure is reported and
+// the rest go on: the deletion stays pending, read as overdue, and the next run tries again: in this version at the next run, every
 // minute, not with the back-off of the design (07-scope-v1 §7; 02-architecture «Physical erasure
 // on time»).
 
 import type { TenantId } from "@fluxvita/saveslot-contract-core";
-import type { AnchorStore } from "../store/anchor.ts";
+import type { AnchorStore, DeletionEntry } from "../store/anchor.ts";
 import type { ReadTx, TenantStore } from "../store/ports.ts";
 import { WriteError } from "../write/errors.ts";
 import { executeDeletion } from "./deletion-execute.ts";
-import { reconcileDeletionRegistry } from "./deletion-registry.ts";
+import { reconcileRegistryIn, registryDiffers } from "./deletion-registry.ts";
 import { executeSlotDeletion } from "./slot-deletion-execute.ts";
 
 /** A pending deletion due by "now", the earliest first. */
@@ -85,19 +86,28 @@ export async function runDueDeletions(
   anchor: AnchorStore,
   input: { readonly tenant: TenantId; readonly now: string },
 ): Promise<DueRun> {
-  const due = await store.read((tx) => dueDeletions(tx, input.now));
+  const at = Date.parse(input.now);
+  let registry = (await anchor.read(input.tenant)).deletions;
+  const { due, differs } = await store.read(async (tx) => {
+    const passing = await passingIntents(tx, registry, at);
+    return {
+      due: await dueDeletions(tx, input.now),
+      differs: await registryDiffers(
+        tx,
+        registry.map((e) => (passing.has(e.deletion) ? { ...e, state: "pending" as const } : e)),
+      ),
+    };
+  });
   const executed: { id: string; seq: number }[] = [];
   const failed: DueRun["failed"][number][] = [];
-  const at = Date.parse(input.now);
   const inLog = new Set(due.map((d) => d.id));
-  let registry = (await anchor.read(input.tenant)).deletions;
   const stray = registry.filter(
     (e) => e.state === "pending" && Date.parse(e.dueAt) <= at && !inLog.has(e.deletion),
   );
-  if (stray.length > 0) {
-    const r = await reconcileDeletionRegistry({ store, anchor, tenant: input.tenant }).catch(
-      (error: unknown) => ({ kind: "error" as const, error }),
-    );
+  if (differs || stray.length > 0) {
+    const r = await store
+      .write((tx) => reconcileRegistryIn(tx, anchor, input.tenant))
+      .catch((error: unknown) => ({ kind: "error" as const, error }));
     if (r.kind === "agrees") registry = (await anchor.read(input.tenant)).deletions;
     else
       for (const e of stray)
@@ -114,8 +124,8 @@ export async function runDueDeletions(
     // Its confirmation committed, its entry not yet moved to pending by the process that confirmed
     // it (it writes the move after its commit): an immediate deletion is due at that very instant.
     // Left alone and not reported for `INTENT_LIMIT_MS` after its confirmation (no overdue for what
-    // is only in passage); past that, the confirming process went down in between, and it is
-    // reported as any other mismatch until normal opening's reconciliation moves it.
+    // is only in passage); past that the reconciliation above moved it, or could not and it is
+    // reported as any other mismatch.
     if (state === "intent" && !(await intentStale(store, d.id, at))) continue;
     if (state !== "pending") {
       // Read again in the log: another process may have carried it out, and written its registry
@@ -143,7 +153,7 @@ export async function runDueDeletions(
 
 /**
  * How long after its confirmation a deletion's register entry may still be `intent` before the
- * due-time scan reports it (03-deletion «The deletion register: restoring a backup does not bring
+ * due-time scan moves it to `pending` itself (03-deletion «The deletion register: restoring a backup does not bring
  * deletions back»): 15 minutes. The move to `pending` follows the confirmation's commit at once, in
  * the same call, before anything else it does (an immediate deletion's execution, with its drop's
  * wait of at most 5 seconds, comes after it), so a live process takes milliseconds to seconds;
@@ -152,6 +162,22 @@ export async function runDueDeletions(
  * event's recorded instant (`at`) in the log: the register entry records no time of its own.
  */
 export const INTENT_LIMIT_MS = 15 * 60 * 1000;
+
+/** The deletions whose entry is `intent` in passage: confirmed in the log no more than the limit ago. */
+async function passingIntents(
+  tx: ReadTx,
+  entries: readonly DeletionEntry[],
+  at: number,
+): Promise<Set<string>> {
+  const intents = entries.filter((e) => e.state === "intent").map((e) => e.deletion);
+  if (intents.length === 0) return new Set();
+  const r = await tx.query<{ id: string; at: string }>(
+    `SELECT d.id, e.at FROM deletions d JOIN log_events e ON e.seq = d.confirmed_seq
+      WHERE d.id = ANY($1) AND d.state = 'pending'`,
+    [intents] as never,
+  );
+  return new Set(r.rows.filter((x) => at - Date.parse(x.at) <= INTENT_LIMIT_MS).map((x) => x.id));
+}
 
 /** Whether deletion `id`'s confirmation was recorded more than `INTENT_LIMIT_MS` before `at`. */
 async function intentStale(store: TenantStore, id: string, at: number): Promise<boolean> {

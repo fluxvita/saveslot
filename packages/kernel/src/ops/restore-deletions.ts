@@ -41,7 +41,13 @@ import type { Instant, Seq } from "@fluxvita/saveslot-contract-core";
 import { readMetaBlocks, readTail } from "../log/log.ts";
 import { isMetaBlock } from "../log/verify.ts";
 import { loadRsql } from "../rules/index.ts";
-import type { AnchorStore, DeletionEntry, DeletionId, TenantId } from "../store/anchor.ts";
+import type {
+  AnchorStore,
+  DeletionEntry,
+  DeletionId,
+  ListedDeletionRef,
+  TenantId,
+} from "../store/anchor.ts";
 import { slotDeletionEntriesAccepted } from "../store/anchor-slot-entries.ts";
 import type { ReadTx, TenantStore, Tx } from "../store/ports.ts";
 import { rawContentOf } from "../store/readable-content.ts";
@@ -53,7 +59,7 @@ import { type DeletionPlan, planDeletionOf } from "./deletion-plan.ts";
 import { entryFromLog, loggedDeletions } from "./deletion-registry.ts";
 import { randomCrockford } from "./ids.ts";
 import type { LogDeletionState, RegistryState, SettledState } from "./reconcile-deletions.ts";
-import { appendRestoredSlotConfirmation, SLOT_GRACE_MS } from "./slot-deletion.ts";
+import { appendRestoredSlotConfirmation, deletionsOf, SLOT_GRACE_MS } from "./slot-deletion.ts";
 import { appendRestoredSlotCancellation } from "./slot-deletion-cancel.ts";
 import { appendWholeSlotTombstone, type ListedInTombstone } from "./slot-deletion-execute.ts";
 
@@ -294,12 +300,12 @@ export interface SlotReapplied {
  * restatement): a confirmation at `v` = 2 of the same shape as a live one: it closes the slot's open
  * items as a live confirmation does (`superseded_items`), so a cancellation can restore them; its
  * `max_ids` worked out on the restored log by the function a live confirmation uses; its list
- * (`deletions`) taken from the register entry, not from the log; `upto` the operation's last event,
+ * (`deletions`) every other deletion of the slot the log has then (`withListOfLog`); `upto` the operation's last event,
  * as live: its own `seq` when it closes no item, as where the slot is not in the restored log
  * (`appendRestoredSlotConfirmation`). A tombstone at `v` = 2, `trigger: "restore_backfill"`,
  * `target.reason: "restore_backfill"`, its `upto` taken from the confirmation event in the log,
- * never from the register; it lists each deletion of the list as the register has it (ID and kind
- * from the list, confirmation `seq`, due time and state from that deletion's own entry). As a
+ * never from the register; it lists each deletion of the register entry's list
+ * (`tombstoneSlotAgain`). As a
  * privacy deletion's (02 §8), the register is written first for a confirmation (`intent` ×
  * none: the new due time and this restore's count, then the event; the entry `pending` after the
  * commit) and after the log for a tombstone; with `erase` and the slot absent from the restored
@@ -366,7 +372,7 @@ export async function reapplySlotDeletion(
         await notFrozenByAnother(tx, slotId, id);
         // The register first, with the seq the event gets (under this lock, the tail's next).
         const next: DeletionEntry = {
-          ...unmarked(entry),
+          ...unmarked(await withListOfLog(tx, entry)),
           dueAt,
           confirmedSeq: (((await readTail(tx))?.seq ?? 0) + 1) as Seq,
           ...(step.origin === "restored_unconfirmed" ? { confirmedAtRestore: o.restoreCount } : {}),
@@ -399,12 +405,13 @@ export async function reapplySlotDeletion(
         await notFrozenByAnother(tx, slotId, id);
         // The entry keeps its state and due time; it records the confirmation made now (02 §8, as
         // a privacy deletion's erasure), written before the events commit.
+        const whole = await withListOfLog(tx, entry);
         await o.anchor.putDeletion(o.tenant, {
-          ...unmarked(entry),
+          ...unmarked(whole),
           confirmedSeq: (((await readTail(tx))?.seq ?? 0) + 1) as Seq,
         });
-        await confirmSlotAgain(tx, entry, "restored_executed", o.now, o.now);
-        return tombstoneSlotAgain(tx, entry, all, o.now);
+        await confirmSlotAgain(tx, whole, "restored_executed", o.now, o.now);
+        return tombstoneSlotAgain(tx, whole, all, o.now);
       });
       if (done === undefined) return undefined;
       // Committed: the entry `executed` (an `intent` or `pending` one whose slot the restored log
@@ -421,8 +428,27 @@ export async function reapplySlotDeletion(
 }
 
 /**
- * A whole slot's confirmation made up in `tx` (`appendRestoredSlotConfirmation`), its list the
- * register entry's.
+ * Register entry `entry` of a whole slot's deletion, its list with what the log side has in `tx`
+ * added (03-deletion «Where the list comes from»): its own deletions in their order, then the slot's
+ * others the log has. One the entry lacks was not in the log when the slot was confirmed (restored
+ * to before it), and is now that a later restore put back a backup with it. Before the entry is
+ * written and its confirmation made up.
+ */
+async function withListOfLog(tx: ReadTx, entry: DeletionEntry): Promise<DeletionEntry> {
+  const own = entry.deletions ?? [];
+  const has = new Set<string>(own.map((d) => d.deletion));
+  const more = (await deletionsOf(tx, entry.slotId as string))
+    .filter((d) => !has.has(d.id) && d.id !== entry.deletion)
+    .map((d) => ({ deletion: d.id, kind: d.kind }) as ListedDeletionRef);
+  return more.length === 0 ? entry : { ...entry, deletions: [...own, ...more] };
+}
+
+/**
+ * A whole slot's confirmation made up in `tx` (`appendRestoredSlotConfirmation`). The event lists
+ * every other deletion of the slot the log side has now, as a live one does, the ones this restore
+ * made up before it among them. One of the entry's list the restored log lacks (marked "absent at restore") is left out: the due execution and an import's
+ * tombstone go by the event's list, and find each deletion it lists in the log. The entry keeps it,
+ * for a later restore from a backup whose log has it.
  */
 async function confirmSlotAgain(
   tx: Tx,
@@ -431,12 +457,14 @@ async function confirmSlotAgain(
   dueAt: string,
   now: Instant,
 ): Promise<Seq> {
+  const slot = entry.slotId as string;
+  const logged = await deletionsOf(tx, slot);
   const r = await appendRestoredSlotConfirmation(tx, {
     id: entry.deletion,
-    slot: entry.slotId as string,
+    slot,
     dueAt,
     origin,
-    list: entry.deletions ?? [],
+    list: logged.map((d) => ({ deletion: d.id, kind: d.kind }) as ListedDeletionRef),
     now,
   });
   return r.seq;
@@ -462,9 +490,10 @@ async function notFrozenByAnother(tx: ReadTx, slot: string, id: string): Promise
  * The tombstone of whole slot deletion `entry`, pending in the restored log, appended in `tx`
  * (`restore_backfill`; 09-event-format «Deleting a whole slot»): its `upto`, `max_ids` and
  * `confirmed` from its confirmation in the log, never from the register; one `deletions/<k>` for each
- * deletion the register entry lists, in its order, ID and kind from the list, confirmation `seq`,
- * due time and state from that deletion's own entry (`all`): `cancelled` as it is, any other state
- * `executed` (a privacy deletion carried out with the slot). A listed deletion the register lacks
+ * deletion the register entry lists, in its order, ID and kind from the list, state from that
+ * deletion's own entry (`all`): `cancelled` as it is, any other state `executed` (a privacy deletion
+ * carried out with the slot); confirmation `seq` and due time from the log where it has that
+ * deletion, else from the entry. A listed deletion the register lacks
  * is taken as the log has it; one neither has, or a whole slot's listed not `cancelled`, is a
  * combination no timeline leaves. Undefined when the log has the deletion no longer pending
  * (carried out since the rows were read).
@@ -514,8 +543,10 @@ async function tombstoneSlotAgain(
     return {
       deletion: d.deletion,
       kind: d.kind,
-      seq: e !== undefined ? e.confirmedSeq : Number(l?.confirmed_seq),
-      due_at: e !== undefined ? e.dueAt : (l?.due_at as string),
+      // The log's own where it has the deletion: a replay takes these from the tombstone, and its
+      // row in the live table keeps what its confirmation said.
+      seq: l !== undefined ? Number(l.confirmed_seq) : (e as DeletionEntry).confirmedSeq,
+      due_at: l !== undefined ? l.due_at : (e as DeletionEntry).dueAt,
       state: state === "cancelled" ? "cancelled" : "executed",
     };
   });
@@ -1746,13 +1777,14 @@ class TrialRun {
     if (step.kind !== "confirm" && step.kind !== "erase") return undefined;
     if ((await deletionRow(tx, row.deletion)) !== undefined) return undefined;
     await notFrozenByAnother(tx, slot, row.deletion);
+    const whole = await withListOfLog(tx, entry);
     if (step.kind === "confirm") {
       const dueAt = dueAtOf(entry, step.origin, this.now, undefined, SLOT_GRACE_MS);
-      await confirmSlotAgain(tx, entry, step.origin, dueAt, this.now);
+      await confirmSlotAgain(tx, whole, step.origin, dueAt, this.now);
       return undefined;
     }
-    await confirmSlotAgain(tx, entry, "restored_executed", this.now, this.now);
-    const done = await tombstoneSlotAgain(tx, entry, [...this.entries.values()], this.now);
+    await confirmSlotAgain(tx, whole, "restored_executed", this.now, this.now);
+    const done = await tombstoneSlotAgain(tx, whole, [...this.entries.values()], this.now);
     return done === undefined ? undefined : entry;
   }
 }

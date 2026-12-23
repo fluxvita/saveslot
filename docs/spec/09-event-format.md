@@ -1459,7 +1459,7 @@ A head event. A privacy deletion is confirmed and enters the grace period. It ca
 | `recreated/<k>` | metadata | a change of the first-creation mark: `{"event": <seq of the write.base>, "created": <boolean>}` | — |
 | `superseded_items` | metadata | the list of IDs of the items superseded by the deletion | — |
 | `max_ids` | metadata | only in a whole-slot deletion: the highest table ID and the highest rule ID this slot used, `{"table": "t12" \| null, "rule": "r3" \| null}` (written as in §1.4; `null` when none was used). "Used" has the same basis as number allocation (§1.4): every number that appears in the compiled result of any version of this slot counts, including those held by rejected, superseded and failed drafts | — |
-| `deletions` | metadata | only in a whole-slot deletion: every other deletion in this slot at confirmation, of both kinds, cancelled ones included (for example an earlier whole-slot deletion of this slot that was cancelled): `[{"deletion": "pi_…", "kind": "privacy" \| "slot"}]`, in ascending order of the `seq` of their confirmation events; an empty array when there are none | — |
+| `deletions` | metadata | only in a whole-slot deletion: every other deletion in this slot at confirmation, of both kinds, cancelled ones included (for example an earlier whole-slot deletion of this slot that was cancelled): `[{"deletion": "pi_…", "kind": "privacy" \| "slot"}]`, in ascending order of the `seq` of their confirmation events; an empty array when there are none. One the restore procedure regenerates lists those the log has at that moment | — |
 
 `target`:
 
@@ -1611,7 +1611,7 @@ A head event, `actor: "system"`. `trigger`: for expiry it is `deletion_expiry`, 
 | `positions` | metadata | the content blocks emptied this time: `[{"seq": …, "path": …}]`. An empty array for a whole-slot deletion |
 | `confirmed` | metadata | only in a whole-slot deletion: `{"seq": <the seq of this deletion's confirmation event>, "due_at": <its expiry time>}` |
 | `max_ids` | metadata | only in a whole-slot deletion: the `max_ids` copied from the confirmation event, of the same shape |
-| `deletions/<k>` | metadata | only in a whole-slot deletion: one block for each item in the confirmation event's `deletions`, in the same order, `{"deletion": "pi_…", "kind": "privacy" \| "slot", "seq": <the seq of its confirmation event>, "due_at": <its expiry time>, "state": "executed" \| "cancelled"}`. An item whose `kind` is `slot` is always `cancelled` |
+| `deletions/<k>` | metadata | only in a whole-slot deletion: one block for each item in the confirmation event's `deletions`, in the same order (one the restore procedure backfills follows the list in the register, which can have more, see [`03-data-model/03-deletion.md`](03-data-model/03-deletion.md) "The deletion register"), `{"deletion": "pi_…", "kind": "privacy" \| "slot", "seq": <the seq of its confirmation event>, "due_at": <its expiry time>, "state": "executed" \| "cancelled"}`. An item whose `kind` is `slot` is always `cancelled` |
 
 - The tombstone contains no text that describes the deleted content and no value computed from it.
 - `positions` is in general equal to the `positions` of the corresponding `deletion.confirmed`; blocks already emptied by an earlier tombstone are skipped and not listed again.

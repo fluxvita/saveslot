@@ -60,6 +60,7 @@ import { WriteError } from "../write/errors.ts";
 import { findRequest, type RequestKey, requestKeyOf } from "../write/request-key.ts";
 import type { OpsContext } from "./context.ts";
 import { CONFIRM_NOT_GIVEN } from "./deletion.ts";
+import { registerIntent } from "./deletion-registry.ts";
 import { deletionStatesOf, type PlaceState } from "./deletion-states.ts";
 import { randomCrockford } from "./ids.ts";
 import { residueStatus } from "./purge-residue.ts";
@@ -233,7 +234,7 @@ async function openItemsOf(tx: ReadTx, slot: string): Promise<{ item: string; ty
 }
 
 /** Every deletion confirmed in the slot, both kinds, by its confirmation: state and expiry. */
-async function deletionsOf(
+export async function deletionsOf(
   tx: ReadTx,
   slot: string,
 ): Promise<{ id: string; kind: string; state: string; dueAt: string }[]> {
@@ -755,9 +756,9 @@ export async function confirmSlotDeletion(
         slotId: b.slot,
         deletions: list,
       };
-      // The registry entry first (the register's table of actions), with the seq the event will get:
-      // under this lock it is the tail's next.
-      await anchor.putDeletion(ctx.tenant as TenantId, entry);
+      // The registry entry first (the register's table of actions), the registry reconciled before
+      // it, with the seq the event will get: under this lock it is the tail's next.
+      await registerIntent(tx, anchor, ctx.tenant as TenantId, entry);
       const seq = await appendSlotDeletion(tx, {
         id: b.deletion,
         slot: b.slot,
@@ -791,7 +792,7 @@ export async function confirmSlotDeletion(
     try {
       await anchor.putDeletion(ctx.tenant as TenantId, { ...registered, state: "pending" });
     } catch {
-      // Normal opening's reconciliation moves intent to pending.
+      // The next reconciliation moves intent to pending.
     }
     if (immediate) {
       return noteEffect(
