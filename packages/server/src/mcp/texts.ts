@@ -579,7 +579,7 @@ export const INSTRUCTIONS = {
     ],
     [
       {
-        text: "Connected sources: one fitting a slot goes in whole, two of a kind both under other names, in one draft; submit, then say what you added; unsure: ask.",
+        text: "Connected sources: to a slot they fit, add only tables needed, two of a kind under other names, in one draft; submit, then say what you added; unsure: ask.",
         needs: ["channel_list", "slot_change"],
         range: "all",
       },

@@ -385,20 +385,20 @@
       "reason": "schema",
       "details": [
         {
-          "path": "timezone",
+          "path": "document/timezone",
           "code": "timezone_unknown"
         },
         {
-          "path": "tables/0/description",
+          "path": "document/tables/0/description",
           "code": "description_missing"
         },
         {
-          "path": "tables/0/fields/0/unit",
+          "path": "document/tables/0/fields/0/unit",
           "code": "unit_unknown",
           "allowed_units": []
         },
         {
-          "path": "tables/0/time/field",
+          "path": "document/tables/0/time/field",
           "code": "unknown_reference"
         }
       ],
@@ -411,7 +411,7 @@
       "reason": "schema",
       "details": [
         {
-          "path": "tables/0/description",
+          "path": "document/tables/0/description",
           "code": "untrusted_marker"
         }
       ],
@@ -431,7 +431,7 @@
       "reason": "schema",
       "details": [
         {
-          "path": "tables/1/rule/sql",
+          "path": "document/tables/1/rule/sql",
           "code": "rule_sql_rejected",
           "line": 2,
           "sql_reason": "node",
@@ -447,7 +447,7 @@
       "reason": "schema",
       "details": [
         {
-          "path": "tables",
+          "path": "document/tables",
           "code": "out_of_bounds",
           "max": "100"
         }
@@ -461,7 +461,7 @@
       "reason": "schema",
       "details": [
         {
-          "path": "tables",
+          "path": "document/tables",
           "code": "out_of_bounds",
           "min": "1"
         }
@@ -477,9 +477,9 @@
         "time_dependency": "none"
       },
       "reason": "malformed",
-      "param": "tables/1/sql",
+      "param": "document/tables/1/sql",
       "code": "invalid_argument",
-      "message": "tables/1/sql: malformed"
+      "message": "document/tables/1/sql: malformed"
     }
   },
   "schema-draft-rule-not-an-object": {
@@ -489,9 +489,17 @@
         "time_dependency": "none"
       },
       "reason": "malformed",
-      "param": "tables/1/rule",
+      "param": "document/tables/1/rule",
       "code": "invalid_argument",
-      "message": "tables/1/rule: malformed"
+      "message": "document/tables/1/rule: malformed"
+    }
+  },
+  "schema-draft-aliases-not-a-list": {
+    "error": {
+      "reason": "malformed",
+      "param": "document/tables/0/fields/1/aliases",
+      "code": "invalid_argument",
+      "message": "document/tables/0/fields/1/aliases: malformed"
     }
   },
   "schema-draft-no-time-dependency": {
@@ -502,9 +510,9 @@
       },
       "allowed_values": ["none", "bucketed", "now"],
       "reason": "missing",
-      "param": "tables/1/rule/time_dependency",
+      "param": "document/tables/1/rule/time_dependency",
       "code": "invalid_argument",
-      "message": "tables/1/rule/time_dependency: missing"
+      "message": "document/tables/1/rule/time_dependency: missing"
     }
   },
   "schema-draft-bad-time-dependency": {
@@ -515,9 +523,9 @@
       },
       "allowed_values": ["none", "bucketed", "now"],
       "reason": "malformed",
-      "param": "tables/1/rule/time_dependency",
+      "param": "document/tables/1/rule/time_dependency",
       "code": "invalid_argument",
-      "message": "tables/1/rule/time_dependency: malformed"
+      "message": "document/tables/1/rule/time_dependency: malformed"
     }
   },
   "schema-draft-derived-field-type": {
@@ -525,12 +533,12 @@
       "reason": "schema",
       "details": [
         {
-          "path": "tables/1/fields/0/type",
+          "path": "document/tables/1/fields/0/type",
           "code": "key_not_applicable",
           "allowed_values": ["decimal"]
         },
         {
-          "path": "tables/1/fields/1/type",
+          "path": "document/tables/1/fields/1/type",
           "code": "key_not_applicable",
           "allowed_values": ["decimal"]
         }
@@ -544,7 +552,7 @@
       "reason": "schema",
       "details": [
         {
-          "path": "tables/0/fields/2/type",
+          "path": "document/tables/0/fields/2/type",
           "code": "unknown_type",
           "allowed_values": [
             "text",
@@ -568,7 +576,7 @@
       "reason": "schema",
       "details": [
         {
-          "path": "tables/0/time/field",
+          "path": "document/tables/0/time/field",
           "code": "key_not_applicable",
           "reason": "not_required"
         }
@@ -582,12 +590,12 @@
       "reason": "schema",
       "details": [
         {
-          "path": "tables/0/time/field",
+          "path": "document/tables/0/time/field",
           "code": "key_not_applicable",
           "allowed_values": ["date", "zoned_datetime"]
         },
         {
-          "path": "tables/0/time/field",
+          "path": "document/tables/0/time/field",
           "code": "key_not_applicable",
           "reason": "not_required"
         }
@@ -601,38 +609,38 @@
       "reason": "schema",
       "details": [
         {
-          "path": "tables/0/fields/3/aliases/0",
+          "path": "document/tables/0/fields/3/aliases/0",
           "code": "alias_invalid",
           "reason": "name"
         },
         {
-          "path": "tables/0/fields/3/aliases/1",
+          "path": "document/tables/0/fields/3/aliases/1",
           "code": "alias_invalid",
           "reason": "empty"
         },
         {
-          "path": "tables/0/fields/3/aliases/2",
+          "path": "document/tables/0/fields/3/aliases/2",
           "code": "alias_invalid",
           "reason": "surrounding_space"
         },
         {
-          "path": "tables/0/fields/3/aliases/3",
+          "path": "document/tables/0/fields/3/aliases/3",
           "code": "alias_invalid",
           "reason": "control"
         },
         {
-          "path": "tables/0/fields/3/aliases/4",
+          "path": "document/tables/0/fields/3/aliases/4",
           "code": "alias_invalid",
           "reason": "length",
           "max": "64"
         },
         {
-          "path": "tables/0/fields/3/aliases/6",
+          "path": "document/tables/0/fields/3/aliases/6",
           "code": "alias_invalid",
           "reason": "repeat"
         },
         {
-          "path": "tables/0/fields/3/aliases/8",
+          "path": "document/tables/0/fields/3/aliases/8",
           "code": "alias_invalid",
           "reason": "count",
           "max": "8"

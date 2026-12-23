@@ -50,7 +50,7 @@ describe("the tools' descriptions", () => {
   // slot-level aliases): refused as `malformed`, with nothing saying why.
   it("slot_create and the slot-document guide say a slot takes no aliases", () => {
     const d = composeDescription(TOOL_DESCRIPTIONS.slot_create as Description, ALL, "names");
-    expect(d).toContain("a slot takes no aliases (tables and fields do)");
+    expect(d).toContain("`aliases` goes on tables and fields only, never the slot");
     expect(SLOT_DOCUMENT_GUIDE).toContain(
       "At most 8 `aliases` on a table or field (a slot has none)",
     );

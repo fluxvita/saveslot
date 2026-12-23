@@ -333,6 +333,18 @@ export function describeError(
         )}`,
       );
     }
+    // Aliases not a list of strings in a schema document: the shape, as MCP says it (05 §7).
+    const param = Object.hasOwn(e.body, "param") ? e.body["param"] : undefined;
+    if (
+      e.code === "invalid_argument" &&
+      typeof param === "string" &&
+      /^tables\/[0-9]+\/(?:fields\/[0-9]+\/)?aliases(?:\/[0-9]+)?$/.test(param)
+    ) {
+      lines.push(t`  ${words(TEXTS.aliasesShape)}`);
+    }
+    if (e.code === "invalid_argument" && reason === "malformed" && param === "aliases") {
+      lines.push(t`  ${words(TEXTS.aliasesOnSlot)}`);
+    }
     const hint = o.nextStep === false ? undefined : nextStepOf(e, reason);
     if (hint !== undefined) lines.push(t`  ${words(hint)}`);
     return { lines, exit: exitOf(e.code, reason) };

@@ -46,7 +46,7 @@ export const SLOT_DOCUMENT_GUIDE: string = [
   "## Limits and words",
   "",
   "- At most 100 tables, 200 fields each.",
-  "- At most 8 `aliases` on a table or field (a slot has none), the user's words for it: they help matching, never replace names.",
+  '- At most 8 `aliases` on a table or field (a slot has none), the user\'s words for it, one list for every language: `["runs", "跑步"]`. They help matching, never replace names.',
   '- `label` on a table or field: its name for people, by language, `{"zh-CN": "跑步记录", "en": "Runs"}`, at most 4 languages of 40 characters (code points, after NFC); a linked table takes one on the table only. Not a name, and it helps no matching: put the user\'s word in `aliases` too. Hand it back as it is when you change the table: left out, it is removed.',
   "- Every agent of this user reads names, descriptions, aliases and labels: no private words in them.",
   "",

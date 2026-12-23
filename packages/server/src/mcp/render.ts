@@ -4703,6 +4703,9 @@ const ALIAS_RULES: ReadonlyMap<string, Part[]> = new Map([
   ],
 ]);
 
+/** A path in a schema document: the draft tools name its parts `document/<path>`. */
+const withinDocument = (path: unknown): string => String(path ?? "").replace(/^document\//, "");
+
 /**
  * What a schema draft's detail says of how to put it right, beyond its code (04-contract
  * «schema_draft»): the values the service allows, a time field that is not required; and, in our
@@ -4759,7 +4762,7 @@ function detailGuide(x: R): Line[] {
       )}. Copy each table's link exactly as channel_tables gives it.`,
     );
   }
-  const path = String(x["path"] ?? "");
+  const path = withinDocument(x["path"]);
   if (x["code"] === "key_not_applicable" && /^tables\/[0-9]+\/fields\/[0-9]+\/type$/.test(path)) {
     lines.push(t`    a derived table's fields take their types from the rule: leave type out`);
   }
@@ -4771,7 +4774,7 @@ function detailGuide(x: R): Line[] {
  * values the service gives: what a rule's SQL is, and that a rule has no other keys. Our own words.
  */
 function paramGuide(error: R): Line[] {
-  const param = String(error["param"] ?? "");
+  const param = withinDocument(error["param"]);
   if (/^tables\/[0-9]+\/(?:rule|sql|rule\/sql)$/.test(param)) {
     return [
       t`A derived table's rule is {sql, time_dependency}: sql is one SELECT over one base table of the slot, each column named by AS <field name>.`,
@@ -4780,6 +4783,19 @@ function paramGuide(error: R): Line[] {
   if (/^tables\/[0-9]+\/rule\/(?!time_dependency$)[^/]+$/.test(param)) {
     return [
       t`A derived table's rule takes only sql and time_dependency; the rows it groups by and the range it covers are in the SQL.`,
+    ];
+  }
+  // Aliases on the slot itself, which takes none (07 «Schema document format · Aliases»).
+  if (param === "aliases") {
+    return [
+      t`A slot takes no aliases: give them on a table or a field, as one list of strings for every language, ["runs", "跑步"].`,
+    ];
+  }
+  // Aliases not a list of strings (07 «Schema document format · Aliases»): the shape, and the rules
+  // on its values, which alias_invalid names one by one once the shape is right.
+  if (/^tables\/[0-9]+\/(?:fields\/[0-9]+\/)?aliases(?:\/[0-9]+)?$/.test(param)) {
+    return [
+      t`aliases is one list of strings for every language, as ["runs", "跑步"]: at most 8, each one line of at most 64 characters, none a name of its slot's tables or its table's fields.`,
     ];
   }
   return [];
