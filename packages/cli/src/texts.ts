@@ -613,6 +613,10 @@ export const TEXTS = {
   aliasesShape: s(
     'aliases is one list of strings for every language, as ["runs", "跑步"]: at most 8, each one line of at most 64 characters, none a name of its slot\'s tables or its table\'s fields.',
   ),
+  /** Aliases on the slot itself, where a schema document takes none, as MCP words it. */
+  aliasesOnSlot: s(
+    'A slot takes no aliases: give them on a table or a field, as one list of strings for every language, ["runs", "跑步"].',
+  ),
   /** The rule a display name breaks (`label_invalid`'s `reason`), as the MCP surface words it. */
   labelRule: {
     count: s("too many languages in one label (at most 4)"),

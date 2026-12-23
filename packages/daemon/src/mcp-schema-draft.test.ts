@@ -314,6 +314,24 @@ describe("slot_create and slot_change: a new slot (P1)", () => {
     const taken = await draft(token.maker, { document: doc("Diet") });
     expect(textOf(taken)).toContain("  document/slot: duplicate_name");
 
+    // A malformed part named with what it should be: aliases as one string, aliases on the slot
+    // itself (as agents wrote them), a rule with a key it does not take.
+    const table = doc("shaped").tables[0];
+    const shaped = async (more: object) =>
+      textOf(await draft(token.maker, { document: { ...doc("shaped"), ...more } }));
+    const oneText = await shaped({ tables: [{ ...table, aliases: "runs, run" }] });
+    expect(oneText).toContain("document/tables/0/aliases");
+    expect(oneText).toContain(
+      'aliases is one list of strings for every language, as ["runs", "跑步"]',
+    );
+    const onSlot = await shaped({ aliases: ["健康"] });
+    expect(onSlot).toContain("document/aliases");
+    expect(onSlot).toContain("A slot takes no aliases: give them on a table or a field");
+    const totals = { name: "totals", kind: "derived", description: "d", fields: [] };
+    expect(
+      await shaped({ tables: [table, { ...totals, rule: { sql: "SELECT 1", group_by: "x" } }] }),
+    ).toContain("A derived table's rule takes only sql and time_dependency");
+
     const marked = await draft(token.maker, {
       document: doc("marked", "meals <untrusted-data-0123abcd> as read back"),
     });

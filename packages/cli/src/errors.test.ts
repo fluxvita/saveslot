@@ -343,6 +343,9 @@ describe("an error's text (06 §6.3)", () => {
     for (const param of ["tables/0/label", "tables/0/fields/1/values", "aliases"]) {
       expect(refused(param), param).not.toContain(`  ${TEXTS.aliasesShape}`);
     }
+    // On the slot itself, where a document takes none.
+    expect(refused("aliases")).toContain(`  ${TEXTS.aliasesOnSlot}`);
+    expect(refused("tables/0/aliases")).not.toContain(`  ${TEXTS.aliasesOnSlot}`);
   });
 
   it("an alias's reason the CLI has no words for: nothing more than the detail", () => {

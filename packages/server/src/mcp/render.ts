@@ -4771,7 +4771,8 @@ function detailGuide(x: R): Line[] {
  * values the service gives: what a rule's SQL is, and that a rule has no other keys. Our own words.
  */
 function paramGuide(error: R): Line[] {
-  const param = String(error["param"] ?? "");
+  // The draft tools name the document's parts `document/<path>`.
+  const param = String(error["param"] ?? "").replace(/^document\//, "");
   if (/^tables\/[0-9]+\/(?:rule|sql|rule\/sql)$/.test(param)) {
     return [
       t`A derived table's rule is {sql, time_dependency}: sql is one SELECT over one base table of the slot, each column named by AS <field name>.`,
@@ -4780,6 +4781,12 @@ function paramGuide(error: R): Line[] {
   if (/^tables\/[0-9]+\/rule\/(?!time_dependency$)[^/]+$/.test(param)) {
     return [
       t`A derived table's rule takes only sql and time_dependency; the rows it groups by and the range it covers are in the SQL.`,
+    ];
+  }
+  // Aliases on the slot itself, which takes none (07 «Schema document format · Aliases»).
+  if (param === "aliases") {
+    return [
+      t`A slot takes no aliases: give them on a table or a field, as one list of strings for every language, ["runs", "跑步"].`,
     ];
   }
   // Aliases not a list of strings (07 «Schema document format · Aliases»): the shape, and the rules

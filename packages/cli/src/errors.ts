@@ -342,6 +342,9 @@ export function describeError(
     ) {
       lines.push(t`  ${words(TEXTS.aliasesShape)}`);
     }
+    if (e.code === "invalid_argument" && reason === "malformed" && param === "aliases") {
+      lines.push(t`  ${words(TEXTS.aliasesOnSlot)}`);
+    }
     const hint = o.nextStep === false ? undefined : nextStepOf(e, reason);
     if (hint !== undefined) lines.push(t`  ${words(hint)}`);
     return { lines, exit: exitOf(e.code, reason) };
