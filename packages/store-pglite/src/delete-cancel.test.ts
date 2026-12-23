@@ -658,6 +658,77 @@ describe("an item a cancellation put back, for the deletions and cancellations a
     T,
   );
 
+  // One deletion of two rows, each as `conflict` leaves it, with a later one on one of them or on
+  // both; the rows are gone through in the order of their IDs, so each part is played by either.
+  const twoRows = async () => {
+    const out: { row: string; words: (n: string) => string }[] = [];
+    for (const day of ["monday", "tuesday"]) {
+      const words = (n: string) => `${day} lunch at ${n}`;
+      const one = await w(
+        [{ intent: "insert", table: "lunches", set: { amount: "45" } }],
+        words("45"),
+      );
+      const row = one.ops[0].target.row as string;
+      const correct = (amount: string, ver?: string) =>
+        w(
+          [
+            {
+              intent: "correct",
+              table: "lunches",
+              row,
+              ...(ver !== undefined ? { ver } : {}),
+              set: { amount },
+            },
+          ],
+          words(amount),
+        );
+      await correct("35");
+      await correct("30", one.ops[0].ver);
+      out.push({ row, words });
+    }
+    return out.sort((a, b) => (a.row < b.row ? -1 : 1));
+  };
+
+  it.each([0, 1])(
+    "two rows, the one written on since at place %i by ID: refused for that write, no deletion named to cancel first",
+    async (written) => {
+      const rows = await twoRows();
+      const other = rows[1 - written] as (typeof rows)[number];
+      const b = rows[written] as (typeof rows)[number];
+      const d1 = await deleteWords(other.words("35"), b.words("35"));
+      await deleteWords(other.words("45"));
+      const now: Any = await query(s.store, ctx(), { table: "lunches" });
+      const ver = now.rows.find((x: Any) => x.row === b.row).ver;
+      await w(
+        [{ intent: "correct", table: "lunches", row: b.row, ver, set: { amount: "31" } }],
+        "make it 31",
+      );
+      const e = await thrown(() => cancel(d1.deletion.id));
+      expect([e?.detail?.kind, e?.detail?.deletions]).toEqual(["ops_after_deletion", undefined]);
+    },
+    T,
+  );
+
+  it.each([0, 1])(
+    "two rows, each with a later deletion, the last one's at place %i by ID: both named, the last first, and that way goes through",
+    async (last) => {
+      const rows = await twoRows();
+      const at = (i: number) => rows[i] as (typeof rows)[number];
+      const d1 = await deleteWords(at(0).words("35"), at(1).words("35"));
+      const d2 = await deleteWords(at(1 - last).words("45"));
+      const d3 = await deleteWords(at(last).words("45"));
+      const e = await thrown(() => cancel(d1.deletion.id));
+      expect([e?.detail?.kind, e?.detail?.deletions]).toEqual([
+        "items_restored",
+        [d3.deletion.id, d2.deletion.id],
+      ]);
+      for (const x of [d3, d2, d1]) await cancel(x.deletion.id);
+      expect((await openItems()).length).toBe(2);
+      await replaysTheSame();
+    },
+    T,
+  );
+
   it(
     "the row written after the refusal: refused for that write then, and no deletion named to cancel first",
     async () => {

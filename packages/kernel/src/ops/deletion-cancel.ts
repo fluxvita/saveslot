@@ -232,6 +232,10 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
   const restores = await restoreHistory(tx);
   const rows: CancelRow[] = [];
   const cancelledAt = cancellationsOf(prior);
+  // The first refusal cancelling later deletions may get around, with those of every row so
+  // refused: thrown only once no other row is refused for something that does not help.
+  let held: WriteError | undefined;
+  const laterOnRows = new Set<string>();
   for (const [id, tableId] of [...byRow].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     const table = compiled.tables.find((t) => t.id === tableId);
     if (table === undefined || table.kind !== "base") {
@@ -300,13 +304,14 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
     // and opens none (07-scope «Cancellations in this version»).
     const later = laterFirst(prior, d, withIt.touchedBy, events, logItems.orphans);
     if (result.items.unheld.length > 0) {
-      throw withLaterFirst(
-        refuse("cancellation_opens_item", "leaving a pending write in no open item", {
-          row: id,
-          members: result.items.unheld,
-        }),
-        later,
-      );
+      const e = refuse("cancellation_opens_item", "leaving a pending write in no open item", {
+        row: id,
+        members: result.items.unheld,
+      });
+      if (later.length === 0) throw e;
+      held ??= e;
+      for (const x of later) laterOnRows.add(x);
+      continue;
     }
     let items: CancellationItemsOut;
     try {
@@ -328,9 +333,21 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
         orphans: logItems.orphans,
       });
     } catch (e) {
-      throw withLaterFirst(e, later);
+      if (later.length === 0 || !laterMayHelp(e)) throw e;
+      held ??= e;
+      for (const x of later) laterOnRows.add(x);
+      continue;
     }
     rows.push({ table: { id: table.id, name: table.name }, id, isState, result, items });
+  }
+  if (held !== undefined) {
+    throw withLaterFirst(
+      held,
+      prior.deletions
+        .filter((x) => laterOnRows.has(x.id))
+        .sort((a, b) => b.seq - a.seq)
+        .map((x) => x.id),
+    );
   }
   return {
     slot: d.slot,
@@ -406,22 +423,20 @@ function leftUnheld(
     );
 }
 
-/**
- * A refusal that cancelling the row's later pending deletions first may get around, with these
- * named (`deletions`) and said; any other error as it is.
- */
-function withLaterFirst(e: unknown, later: readonly string[]): unknown {
-  if (!(e instanceof WriteError) || later.length === 0) return e;
-  if (!LATER_FIRST.has(String((e.detail as { kind?: unknown } | undefined)?.kind))) return e;
+/** Whether `e` is a refusal that cancelling the row's later pending deletions first may get around. */
+function laterMayHelp(e: unknown): e is WriteError {
+  const kind = e instanceof WriteError && (e.detail as { kind?: unknown } | undefined)?.kind;
+  return kind === "cancellation_opens_item" || kind === "items_restored";
+}
+
+/** The refusal `e` with the deletions to cancel first named (`deletions`) and said. */
+function withLaterFirst(e: WriteError, later: readonly string[]): WriteError {
   return new WriteError(
     e.code,
     `${e.message}. Later deletions of the same row are still pending: cancelling them first, in this order, and then this one may go through: ${later.join(", ")}. What they delete comes back: delete it again afterwards if it should still go`,
     { ...e.detail, deletions: later } as never,
   );
 }
-
-/** The refusals `withLaterFirst` speaks of. */
-const LATER_FIRST: ReadonlySet<string> = new Set(["cancellation_opens_item", "items_restored"]);
 
 /** Each deletion's cancellation event, by its ID. */
 function cancellationsOf(prior: PriorLog): Map<string, number> {
