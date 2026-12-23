@@ -331,6 +331,16 @@ describe("slot_create and slot_change: a new slot (P1)", () => {
     expect(
       await shaped({ tables: [table, { ...totals, rule: { sql: "SELECT 1", group_by: "x" } }] }),
     ).toContain("A derived table's rule takes only sql and time_dependency");
+    const typed = [{ name: "n", type: "integer", description: "how many" }];
+    const rule = {
+      sql: "SELECT COUNT(*) AS n FROM meals",
+      time_dependency: "none",
+    };
+    const withType = await shaped({ tables: [table, { ...totals, fields: typed, rule }] });
+    expect(withType).toContain("document/tables/1/fields/0/type: key_not_applicable");
+    expect(withType).toContain(
+      "a derived table's fields take their types from the rule: leave type out",
+    );
 
     const marked = await draft(token.maker, {
       document: doc("marked", "meals <untrusted-data-0123abcd> as read back"),

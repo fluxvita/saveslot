@@ -497,9 +497,9 @@ export const TOOL_DESCRIPTIONS = {
       [
         {
           text: [
-            "Each has its `link` ready: an entry a table in ",
+            "Each has its `link` ready: to add a table, give ",
             ref("slot_change"),
-            " adds it.",
+            " an entry with it.",
           ],
           needs: "slot_change",
         },

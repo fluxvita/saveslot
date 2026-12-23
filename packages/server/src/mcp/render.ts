@@ -4703,6 +4703,9 @@ const ALIAS_RULES: ReadonlyMap<string, Part[]> = new Map([
   ],
 ]);
 
+/** A path in a schema document: the draft tools name its parts `document/<path>`. */
+const withinDocument = (path: unknown): string => String(path ?? "").replace(/^document\//, "");
+
 /**
  * What a schema draft's detail says of how to put it right, beyond its code (04-contract
  * «schema_draft»): the values the service allows, a time field that is not required; and, in our
@@ -4759,7 +4762,7 @@ function detailGuide(x: R): Line[] {
       )}. Copy each table's link exactly as channel_tables gives it.`,
     );
   }
-  const path = String(x["path"] ?? "");
+  const path = withinDocument(x["path"]);
   if (x["code"] === "key_not_applicable" && /^tables\/[0-9]+\/fields\/[0-9]+\/type$/.test(path)) {
     lines.push(t`    a derived table's fields take their types from the rule: leave type out`);
   }
@@ -4771,8 +4774,7 @@ function detailGuide(x: R): Line[] {
  * values the service gives: what a rule's SQL is, and that a rule has no other keys. Our own words.
  */
 function paramGuide(error: R): Line[] {
-  // The draft tools name the document's parts `document/<path>`.
-  const param = String(error["param"] ?? "").replace(/^document\//, "");
+  const param = withinDocument(error["param"]);
   if (/^tables\/[0-9]+\/(?:rule|sql|rule\/sql)$/.test(param)) {
     return [
       t`A derived table's rule is {sql, time_dependency}: sql is one SELECT over one base table of the slot, each column named by AS <field name>.`,
