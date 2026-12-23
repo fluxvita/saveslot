@@ -2148,7 +2148,42 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  margin-top: 10px;
+  padding: 18px 22px 0;
+}
+
+.wv-modal-body .wv-banner,
+.wv-modal-answer .wv-banner {
+  margin-bottom: 0;
+}
+
+/* What the service answered: beside the buttons under a preview, else at the top. */
+.wv-modal-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 18px 22px 0;
+}
+
+.wv-modal-answer:empty {
+  display: none;
+}
+
+.wv-modal-answer:focus {
+  outline: 2px solid var(--ss-blue);
+  outline-offset: 2px;
+}
+
+.wv-modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 14px 22px 18px;
+}
+
+.wv-modal-body .wv-modal-actions {
+  padding-inline: 0;
 }
 
 .wv-source-drawer-actions {

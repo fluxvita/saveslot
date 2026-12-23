@@ -1219,4 +1219,142 @@ describe("the activity hub in a browser", () => {
       },
       T,
     );
+
+  /** The deletion dialog of the source of 64 rows, its preview read, and Confirm's requests. */
+  const deletionDialog = async (width: number, height: number) => {
+    Object.assign(scenario, { mode: "server", store: createMockStore() });
+    const context = await (browser as Browser).newContext({
+      locale: "en-US",
+      viewport: { width, height },
+    });
+    const page = await context.newPage();
+    const answers: { status: number; body: unknown }[] = [];
+    const sent: string[] = [];
+    await page.route(/\/web\/deletions$/, async (route) => {
+      sent.push(route.request().postDataJSON().confirm);
+      const a = answers.shift();
+      if (a === undefined) return route.continue();
+      await route.fulfill({
+        status: a.status,
+        contentType: "application/json",
+        body: JSON.stringify(a.body),
+      });
+    });
+    await page.goto(`${origin}${TABLE_PAGE}/rows/r_${"0".repeat(15)}1`);
+    await page.getByRole("tab", { name: "History" }).click();
+    await page.locator(".wv-tl-sources button, .wv-tl-sources a").first().click();
+    await page.getByRole("button", { name: "Delete source data" }).click();
+    const modal = page.locator(".wv-modal-wide");
+    await modal.locator(".wv-grace-box").waitFor();
+    const confirm = modal.locator(".wv-btn-danger");
+    /** Whether the whole element is inside the window. */
+    const inView = (selector: string) =>
+      modal.locator(selector).evaluate((e) => {
+        // biome-ignore lint/suspicious/noExplicitAny: a DOM element
+        const r = (e as any).getBoundingClientRect();
+        return r.height > 0 && r.top >= 0 && r.bottom <= window.innerHeight;
+      });
+    const end = async () => {
+      Object.assign(scenario, { mode: "local" });
+      await context.close();
+    };
+    return { page, modal, confirm, answers, sent, inView, end };
+  };
+
+  for (const [width, height] of [
+    [1440, 900],
+    [390, 844],
+  ] as const)
+    it(
+      `a deletion refused under a long preview: the answer is in view beside the buttons, at ${width} by ${height}`,
+      async (ctx) => {
+        if (skip) return ctx.skip();
+        const refused = {
+          error: {
+            code: "preview_outdated",
+            preview_refused: {
+              code: "not_found",
+              reason: "source",
+              param: "sources",
+              sources: [{ id: `s_${"3".repeat(16)}`, state: "unknown" }],
+            },
+          },
+        };
+        const expired = { error: { code: "handle_expired", reason: "expired" } };
+        const executed = {
+          error: { code: "handle_expired", reason: "executed", deletion: `pi_${"4".repeat(16)}` },
+        };
+        const unsupported = {
+          error: { code: "not_in_this_version", reason: "not_implemented", kind: "premise" },
+        };
+        for (const [status, body] of [
+          [409, refused],
+          [410, expired],
+          [410, executed],
+          [501, unsupported],
+          [500, { error: { code: "internal" } }],
+        ] as const) {
+          const { page, modal, confirm, answers, inView, end } = await deletionDialog(
+            width,
+            height,
+          );
+          // The dialog is in the middle, and its text does not touch its border.
+          const box = await modal.boundingBox();
+          const text = await modal.locator(".wv-grace-box").boundingBox();
+          if (box === null || text === null) throw new Error("the dialog has no box");
+          expect(Math.abs(box.x * 2 + box.width - width)).toBeLessThan(2);
+          expect(text.x - box.x).toBeGreaterThan(12);
+          // As long as it gets: every row shown.
+          const more = modal.locator(".wv-load-more button");
+          while ((await more.count()) > 0) await more.click();
+          answers.push({ status, body });
+          await confirm.click();
+          await modal.locator(".wv-modal-answer .wv-banner").waitFor();
+          expect(await inView(".wv-modal-answer .wv-banner"), JSON.stringify(body)).toBe(true);
+          expect(
+            await page.evaluate(() => document.activeElement?.className),
+            JSON.stringify(body),
+          ).toBe("wv-modal-answer");
+          await end();
+        }
+      },
+      T,
+    );
+
+  it(
+    "a deletion whose preview is outdated: nothing is sent until the box says the new one was read",
+    async (ctx) => {
+      if (skip) return ctx.skip();
+      const { modal, confirm, answers, sent, inView, end } = await deletionDialog(1440, 900);
+      // The mock's own answer to an outdated confirmation, with the one that replaces it.
+      const outdated = await handleMock(scenario, {
+        method: "POST",
+        url: "/web/deletions",
+        headers: { "x-csrf-token": "mock-csrf-token", "content-type": "application/json" },
+        body: JSON.stringify({ confirm: "dc_mock_outdated" }),
+      });
+      expect(outdated.status).toBe(409);
+      answers.push({ status: 409, body: outdated.body });
+      await confirm.click();
+      const box = modal.locator(".wv-reconfirm-box");
+      await box.waitFor();
+      expect(await inView(".wv-reconfirm-box")).toBe(true);
+      expect(await confirm.isDisabled()).toBe(true);
+      await confirm.click({ force: true });
+      // A press the page would act on although the button looks disabled.
+      await confirm.evaluate((b) => {
+        // biome-ignore lint/suspicious/noExplicitAny: a DOM element
+        (b as any).click();
+      });
+      await settle();
+      expect(sent).toHaveLength(1);
+      await box.locator("input").check();
+      await confirm.click();
+      await modal.getByRole("button", { name: "Cancel deletion" }).waitFor();
+      expect(sent).toHaveLength(2);
+      expect(sent[1]).toBe("dc_mock_refreshed_1");
+      await end();
+    },
+    T,
+  );
 });

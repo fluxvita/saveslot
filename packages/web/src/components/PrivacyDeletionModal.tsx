@@ -426,7 +426,8 @@ export function PrivacyDeletionModal({
   const [confirming, setConfirming] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [outdatedNotice, setOutdatedNotice] = useState(false);
-  const [outdatedVersion, setOutdatedVersion] = useState(0);
+  /** Counts the refusals of Confirm: each is shown beside the buttons and takes the focus. */
+  const [refusals, setRefusals] = useState(0);
   const [reviewAcknowledged, setReviewAcknowledged] = useState(false);
   const [refusedInfo, setRefusedInfo] = useState<PreviewRefusedInfo | null>(null);
   const [unsupportedInfo, setUnsupportedInfo] = useState<DeletionUnsupportedInfo | null>(null);
@@ -436,7 +437,7 @@ export function PrivacyDeletionModal({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const previewGateRef = useRef<RequestGate | null>(null);
   if (previewGateRef.current === null) previewGateRef.current = new RequestGate();
-  const outdatedBoxRef = useRef<HTMLDivElement | null>(null);
+  const answerRef = useRef<HTMLDivElement | null>(null);
 
   const scopeKey = sources.join(",");
   const sourcesRef = useRef(sources);
@@ -496,16 +497,16 @@ export function PrivacyDeletionModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
 
-  // After a 409 preview_outdated, bring the inline notice into view and move focus to it.
+  // What Confirm was answered is beside the buttons; bring it into view and move the focus to it.
   useEffect(() => {
-    if (!outdatedNotice || outdatedVersion === 0) return;
-    const node = outdatedBoxRef.current;
+    if (refusals === 0) return;
+    const node = answerRef.current;
     if (node === null) return;
     if (typeof node.scrollIntoView === "function") {
       node.scrollIntoView({ block: "nearest", behavior: "instant" });
     }
     node.focus();
-  }, [outdatedNotice, outdatedVersion]);
+  }, [refusals]);
 
   const hasCountdownTarget = preview !== null || receipt !== null;
 
@@ -538,6 +539,7 @@ export function PrivacyDeletionModal({
         onUnauthorized(err.login, err.reason);
         return;
       }
+      setRefusals((n) => n + 1);
       const updatedPreview = extractPreviewOutdated(err);
       if (updatedPreview !== undefined) {
         // Refresh preview with the new confirmation; require explicit review ack before confirming.
@@ -545,7 +547,6 @@ export function PrivacyDeletionModal({
         setVisibleRowLimit(INITIAL_VISIBLE_ROWS);
         setOutdatedNotice(true);
         setReviewAcknowledged(false);
-        setOutdatedVersion((v) => v + 1);
         return;
       }
       const refused = extractPreviewRefused(err);
@@ -627,9 +628,110 @@ export function PrivacyDeletionModal({
     !expiredNotice &&
     (!outdatedNotice || reviewAcknowledged);
 
+  // Beside the buttons under a preview, which can be long; at the top when there is none.
+  const notices = (
+    <>
+      {expiredNotice && (
+        <div className="wv-banner wv-banner-warn" role="alert">
+          <span>{s.privacyDeleteExpiredBanner}</span>
+          <button type="button" className="wv-btn wv-btn-sm" onClick={() => void loadPreview()}>
+            {s.privacyDeleteRefreshPreview}
+          </button>
+        </div>
+      )}
+
+      {executedDeletionId !== null && (
+        <div className="wv-banner wv-banner-neutral" role="status">
+          <span>{s.privacyDeleteExecutedBanner(executedDeletionId)}</span>
+          <a
+            className="wv-btn wv-btn-sm"
+            href={pendingItemPath(executedDeletionId)}
+            onClick={(e) => handleOpenPendingLink(e, executedDeletionId)}
+          >
+            {s.sourceViewPendingItem}
+          </a>
+        </div>
+      )}
+
+      {refusedInfo !== null && (
+        <div className="wv-banner wv-banner-bad" role="alert">
+          <div className="wv-produced-list">
+            <span>
+              {s.privacyDeleteRefusedBanner(refusedInfo.code, refusedInfo.reason, refusedInfo.kind)}
+            </span>
+            {refusedInfo.deletionIds.length > 0 && (
+              <div className="wv-inline-links">
+                <span className="wv-meta-k">{s.privacyDeleteRefusedDeletionsLabel}:</span>
+                {refusedInfo.deletionIds.map((delId) => (
+                  <a
+                    key={delId}
+                    className="wv-mark-chip is-warn num"
+                    href={pendingItemPath(delId)}
+                    onClick={(e) => handleOpenPendingLink(e, delId)}
+                  >
+                    {delId}
+                  </a>
+                ))}
+              </div>
+            )}
+            {refusedInfo.itemIds.length > 0 && (
+              <div className="wv-inline-links">
+                <span className="wv-meta-k">{s.privacyDeleteUnsupportedItemsLabel}:</span>
+                {refusedInfo.itemIds.map((itId) => (
+                  <a
+                    key={itId}
+                    className="wv-mark-chip is-warn num"
+                    href={pendingItemPath(itId)}
+                    onClick={(e) => handleOpenPendingLink(e, itId)}
+                  >
+                    {itId}
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {unsupportedInfo !== null && (
+        <div className="wv-banner wv-banner-warn" role="alert">
+          <div className="wv-produced-list">
+            <span>{s.privacyDeleteUnsupportedBanner(unsupportedInfo.kind)}</span>
+            {unsupportedInfo.itemIds.length > 0 && (
+              <div className="wv-inline-links">
+                <span className="wv-meta-k">{s.privacyDeleteUnsupportedItemsLabel}:</span>
+                {unsupportedInfo.itemIds.map((itId) => (
+                  <a
+                    key={itId}
+                    className="wv-mark-chip is-warn num"
+                    href={pendingItemPath(itId)}
+                    onClick={(e) => handleOpenPendingLink(e, itId)}
+                  >
+                    {itId}
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {error !== null && (
+        <div className="wv-banner wv-banner-bad" role="alert">
+          <span>{error}</span>
+          {preview === null && !loading && refusedInfo === null && unsupportedInfo === null && (
+            <button type="button" className="wv-btn wv-btn-sm" onClick={() => void loadPreview()}>
+              {s.retry}
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+
   const modalNode = (
     <div
-      className="wv-overlay"
+      className="wv-overlay wv-overlay-center"
       role="dialog"
       aria-modal="true"
       aria-label={s.privacyDeleteTitle}
@@ -648,105 +750,7 @@ export function PrivacyDeletionModal({
           </button>
         </div>
 
-        {expiredNotice && (
-          <div className="wv-banner wv-banner-warn" role="alert">
-            <span>{s.privacyDeleteExpiredBanner}</span>
-            <button type="button" className="wv-btn wv-btn-sm" onClick={() => void loadPreview()}>
-              {s.privacyDeleteRefreshPreview}
-            </button>
-          </div>
-        )}
-
-        {executedDeletionId !== null && (
-          <div className="wv-banner wv-banner-neutral" role="status">
-            <span>{s.privacyDeleteExecutedBanner(executedDeletionId)}</span>
-            <a
-              className="wv-btn wv-btn-sm"
-              href={pendingItemPath(executedDeletionId)}
-              onClick={(e) => handleOpenPendingLink(e, executedDeletionId)}
-            >
-              {s.sourceViewPendingItem}
-            </a>
-          </div>
-        )}
-
-        {refusedInfo !== null && (
-          <div className="wv-banner wv-banner-bad" role="alert">
-            <div className="wv-produced-list">
-              <span>
-                {s.privacyDeleteRefusedBanner(
-                  refusedInfo.code,
-                  refusedInfo.reason,
-                  refusedInfo.kind,
-                )}
-              </span>
-              {refusedInfo.deletionIds.length > 0 && (
-                <div className="wv-inline-links">
-                  <span className="wv-meta-k">{s.privacyDeleteRefusedDeletionsLabel}:</span>
-                  {refusedInfo.deletionIds.map((delId) => (
-                    <a
-                      key={delId}
-                      className="wv-mark-chip is-warn num"
-                      href={pendingItemPath(delId)}
-                      onClick={(e) => handleOpenPendingLink(e, delId)}
-                    >
-                      {delId}
-                    </a>
-                  ))}
-                </div>
-              )}
-              {refusedInfo.itemIds.length > 0 && (
-                <div className="wv-inline-links">
-                  <span className="wv-meta-k">{s.privacyDeleteUnsupportedItemsLabel}:</span>
-                  {refusedInfo.itemIds.map((itId) => (
-                    <a
-                      key={itId}
-                      className="wv-mark-chip is-warn num"
-                      href={pendingItemPath(itId)}
-                      onClick={(e) => handleOpenPendingLink(e, itId)}
-                    >
-                      {itId}
-                    </a>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {unsupportedInfo !== null && (
-          <div className="wv-banner wv-banner-warn" role="alert">
-            <div className="wv-produced-list">
-              <span>{s.privacyDeleteUnsupportedBanner(unsupportedInfo.kind)}</span>
-              {unsupportedInfo.itemIds.length > 0 && (
-                <div className="wv-inline-links">
-                  <span className="wv-meta-k">{s.privacyDeleteUnsupportedItemsLabel}:</span>
-                  {unsupportedInfo.itemIds.map((itId) => (
-                    <a
-                      key={itId}
-                      className="wv-mark-chip is-warn num"
-                      href={pendingItemPath(itId)}
-                      onClick={(e) => handleOpenPendingLink(e, itId)}
-                    >
-                      {itId}
-                    </a>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {error !== null && (
-          <div className="wv-banner wv-banner-bad" role="alert">
-            <span>{error}</span>
-            {preview === null && !loading && refusedInfo === null && unsupportedInfo === null && (
-              <button type="button" className="wv-btn wv-btn-sm" onClick={() => void loadPreview()}>
-                {s.retry}
-              </button>
-            )}
-          </div>
-        )}
+        {(preview === null || receipt !== null) && <div className="wv-modal-answer">{notices}</div>}
 
         {receipt !== null ? (
           <div className="wv-modal-body">
@@ -818,19 +822,22 @@ export function PrivacyDeletionModal({
               onOpenPendingItem={handleOpenPendingById}
             />
 
-            {outdatedNotice && refusedInfo === null && unsupportedInfo === null && (
-              <div ref={outdatedBoxRef} className="wv-reconfirm-box" role="alert" tabIndex={-1}>
-                <span>{s.privacyDeleteOutdatedBanner}</span>
-                <label className="wv-reconfirm-check">
-                  <input
-                    type="checkbox"
-                    checked={reviewAcknowledged}
-                    onChange={(e) => setReviewAcknowledged(e.target.checked)}
-                  />
-                  <span>{s.privacyDeleteReviewAck}</span>
-                </label>
-              </div>
-            )}
+            <div ref={answerRef} className="wv-modal-answer" tabIndex={-1}>
+              {notices}
+              {outdatedNotice && refusedInfo === null && unsupportedInfo === null && (
+                <div className="wv-reconfirm-box" role="alert">
+                  <span>{s.privacyDeleteOutdatedBanner}</span>
+                  <label className="wv-reconfirm-check">
+                    <input
+                      type="checkbox"
+                      checked={reviewAcknowledged}
+                      onChange={(e) => setReviewAcknowledged(e.target.checked)}
+                    />
+                    <span>{s.privacyDeleteReviewAck}</span>
+                  </label>
+                </div>
+              )}
+            </div>
 
             <div className="wv-modal-actions">
               <button type="button" className="wv-btn" disabled={confirming} onClick={onClose}>
