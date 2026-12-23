@@ -42,7 +42,6 @@ import { newNodeId, randomCrockford } from "./ids.ts";
 import {
   type DeletionsReapplied,
   heldBeforehand,
-  ORDERS_TRIED,
   RestoreDeletionsError,
   reapplyDeletions,
   refusedRows,
@@ -97,7 +96,8 @@ export class RestoreError extends Error {
   /**
    * For a refusal of step 4's trial run: how many orders the group of the deletion named tried past
    * its own registry's order, whether it stopped at its bound before trying every order it allows,
-   * and the bound (`ORDERS_TRIED`, for one group of steps). The refusal given (`deletions`, `kind`)
+   * and the bound for one group of steps (`ORDERS_TRIED`, twice where it took an erasure's steps
+   * apart). The refusal given (`deletions`, `kind`)
    * is that group's first, ordered alone; or the registry's order's, with the search off; or that
    * of the order merged from the groups' (`searchOrder`). For the merged order refused, `tried` is
    * the sum of every group's tries, which may exceed `limit` while `bound` is false.
@@ -235,7 +235,7 @@ export async function restoreTenant(o: RestoreInput): Promise<RestoreResult> {
   const trial = await trialDeletions(o);
   if (!trial.accepted) {
     const refused = trial.refused;
-    const search = { tried: trial.tried, bound: trial.bound, limit: ORDERS_TRIED };
+    const search = { tried: trial.tried, bound: trial.bound, limit: trial.limit };
     throw refused.kind === "registry_log_impossible"
       ? new RestoreError(
           "registry_log_impossible",
