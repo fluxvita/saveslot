@@ -4,6 +4,7 @@
 // Words: to a person, "connection instance" (the MCP texts tell the agent of "a connection"); in a
 // sentence, "the saveslot service", and "saveslot service:" only as the label of a status line.
 
+import { dirname } from "node:path";
 import type { HealthBody } from "@fluxvita/saveslot-server";
 import type {
   DeletionInProgress as DeletionInProgressText,
@@ -24,6 +25,45 @@ import type { ServerConfigProblem } from "./server-config.ts";
  */
 const UNKNOWN_OUTCOME =
   "whether the call was carried out is not known. Sending the same call again, as it was, is safe: a write already carried out is answered as a replay, not done twice. If the call had an idempotency_key, send it with that same value; do not make up a new one.";
+
+/** Why the backup before an upgrade was not made (02-architecture §8), as `start` learns it. */
+export interface BackupFailure {
+  /** As the service log's `backup=` has it: `no_space`, `backup_differs`, `link`, `copy_failed`. */
+  readonly why: string;
+  /** Where the backup goes, next to the home. */
+  readonly dir: string;
+  /** With `copy_failed`: the file system's error code. */
+  readonly code?: string;
+}
+
+const BACKUP_NO_SPACE =
+  "Free disk space on the disk of the home, and of the data directory when it is elsewhere: the backup takes about as much as the data directory, and the upgrade needs about three times as much again while it runs. Then run saveslot start again. Files a crash or a full disk left in the data directory may hold part of the space: saveslot doctor says so, and how to reclaim them.";
+
+/** The cause of a backup not made, and what to do; every cause when it is not known. */
+function backupCause(f: BackupFailure | undefined): string {
+  switch (f?.why) {
+    case "no_space":
+      return `There is not enough free disk space. ${BACKUP_NO_SPACE}`;
+    case "backup_differs":
+      return `There is a backup at ${f.dir} already, of other data than the store has now, and saveslot does not overwrite it. Move it to another place (do not delete it: it may be the only copy of what it holds), then run saveslot start again.`;
+    case "link":
+      return "There is a symbolic link in the data directory or in control/, and a backup copies only files and directories. Put the file or directory itself in the link's place, then run saveslot start again.";
+    case "copy_failed":
+      switch (f.code) {
+        case "ENOSPC":
+        case "EDQUOT":
+          return `The disk filled up while the backup was being copied (${f.code}). ${BACKUP_NO_SPACE}`;
+        case "EACCES":
+        case "EPERM":
+        case "EROFS":
+          return `saveslot has no permission for it (${f.code}). The backup goes to ${f.dir}: check that you can write in ${dirname(f.dir)}, and that you can read every file in the home and the data directory. Then run saveslot start again.`;
+        default:
+          return `Copying the data to ${f.dir} failed${f.code !== undefined ? ` (${f.code})` : ""}. Deal with that error, then run saveslot start again.`;
+      }
+    default:
+      return "The service log says why: backup=no_space (not enough free disk space: free some), backup=copy_failed (the copy failed, code= being the error: EACCES, a directory you cannot write in or a file you cannot read; ENOSPC, the disk is full), backup=link (a symbolic link in the data directory or control/: put the file or directory itself in its place), or backup=backup_differs (a backup of other data is already next to the home, <home>.format-<n>-backup: move it to another place, do not delete it). Deal with that, then run saveslot start again.";
+  }
+}
 
 /** The settings of the deployment's fingerprint, as a refusal names them (06-cli §4.1). */
 const FINGERPRINT_SETTING = {
@@ -322,9 +362,12 @@ export const TEXTS = {
   /** The upgrade goes on without the backup before it (02-architecture §8): said once. */
   upgradeBackupSkipped:
     "warning: the store is upgraded without a backup (upgrade.backup = false, or --no-upgrade-backup). Once upgraded, older versions of saveslot cannot open it, and there is no copy to go back to.",
-  /** The backup before an upgrade not made, or one in place of other data (02-architecture §8). */
-  startUpgradeBackupFailed:
-    "error: the saveslot service did not start (upgrade_failed): the backup before upgrading the store's storage format was not made, and nothing was upgraded. The service log (run/saveslot.log under the home) says why: backup=no_space (free disk space; with stray_files= in the log, files a crash or a full disk left in the data directory hold part of it: saveslot doctor says how to reclaim them), backup=copy_failed (the copy failed; the log's code= is the error, e.g. EACCES: a directory next to the home that is not writable, ENOSPC: the disk is full), backup=link (a symbolic link inside the data directory or control/: put the file or directory itself back in its place, or skip the backup), or backup=backup_differs (a backup is already next to the home, <home>.format-<n>-backup, of other data than the store now: move it away, or go back to it first). Then start again. To upgrade without a backup, start with --no-upgrade-backup.",
+  /**
+   * The backup before an upgrade not made (02-architecture §8): that nothing changed, why, and what
+   * to do. With the cause not known, each cause as the service log names it.
+   */
+  startUpgradeBackupFailed: (f?: BackupFailure) =>
+    `error: the saveslot service did not start (upgrade_failed): the backup made before the store's storage format is upgraded was not made. Nothing was upgraded, and your data was not changed. ${backupCause(f)} The service log is in run/saveslot.log under the home. To upgrade without a backup, run saveslot start --no-upgrade-backup; there is then no copy to go back to.`,
   /** An upgrade that failed (02-architecture §8): what is left, and what to do. */
   startUpgradeFailed: (step: string | undefined) =>
     `error: the saveslot service did not start (upgrade_failed): upgrading the store's storage format failed${step !== undefined ? ` at step ${step}` : ""}. That step was undone; the steps before it stay done. The service log (run/saveslot.log under the home) gives the database's error code when the database refused the step (53100: the disk is full): deal with that (free disk space), then start again, and the upgrade goes on from that step. With no error code there, the step failed in saveslot itself: this version cannot upgrade the store; report it, and keep using the version that wrote the store, or go back to the backup made before the upgrade.`,

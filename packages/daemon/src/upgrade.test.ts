@@ -182,6 +182,30 @@ describe("start", () => {
       text: TEXTS.startUpgradeFailed("5->6"),
       code: 5,
     });
+    // The backup before the first step: not a step that failed in the database.
+    const backup = h("upgrade_failed", { from: 7, to: 8, step: "backup" });
+    expect(failedStart(backup)).toEqual({ text: TEXTS.startUpgradeBackupFailed(), code: 5 });
+    const dir = "/home/ana/.saveslot.format-7-backup";
+    const said = (why: string, code?: string) => {
+      const f = failedStart(backup, { why, dir, ...(code !== undefined ? { code } : {}) });
+      expect(f.code).toBe(5);
+      expect(f.text).toContain("Nothing was upgraded, and your data was not changed.");
+      expect(f.text).toContain("run saveslot start again");
+      expect(f.text).not.toContain("cannot upgrade the store");
+      return f.text;
+    };
+    expect(said("no_space")).toContain("There is not enough free disk space.");
+    expect(said("copy_failed", "ENOSPC")).toContain("The disk filled up");
+    for (const code of ["EACCES", "EPERM", "EROFS"])
+      expect(said("copy_failed", code)).toContain(
+        `no permission for it (${code}). The backup goes to ${dir}: check that you can write in /home/ana,`,
+      );
+    expect(said("copy_failed", "EIO")).toContain(`Copying the data to ${dir} failed (EIO).`);
+    expect(said("backup_differs")).toContain(`There is a backup at ${dir} already`);
+    expect(said("backup_differs")).toContain("Move it to another place (do not delete it");
+    expect(said("link")).toContain("There is a symbolic link");
+    // A cause this version does not know: every cause, as the log names them.
+    expect(said("other")).toBe(TEXTS.startUpgradeBackupFailed());
     expect(failedStart(h("format_too_old")).code).toBe(5);
     expect(failedStart(h("format_too_new")).code).toBe(5);
     expect(failedStart(h("anchor_too_new"))).toEqual({ text: TEXTS.startAnchorTooNew, code: 5 });
@@ -210,8 +234,8 @@ describe("start", () => {
       upgrade: { from: 5, to: 7, step: s },
     });
 
-    it("upgrading for longer than the wait: waited on, each step told once; ready after", async () => {
-      body = upgrading("5->6");
+    it("upgrading for longer than the wait, the backup too: waited on, each step told once; ready after", async () => {
+      body = upgrading("backup");
       const told: (string | undefined)[] = [];
       const begun = Date.now();
       const waited = waitReady(socket, () => false, undefined, {
@@ -222,11 +246,13 @@ describe("start", () => {
       const pastWait = (n: number) => async () =>
         told.length === n && Date.now() - begun > 300 * n + 300 ? true : undefined;
       expect(await until(pastWait(1))).toBe(true);
-      body = upgrading("6->7");
+      body = upgrading("5->6");
       expect(await until(pastWait(2))).toBe(true);
+      body = upgrading("6->7");
+      expect(await until(pastWait(3))).toBe(true);
       body = { ...starting, state: "ready" };
       expect(await waited).toMatchObject({ state: "ready" });
-      expect(told).toEqual(["5->6", "6->7"]);
+      expect(told).toEqual(["backup", "5->6", "6->7"]);
     });
 
     it("starting without an upgrade for longer than the wait: the time is up", async () => {
@@ -235,10 +261,12 @@ describe("start", () => {
     });
 
     it("untilUpgrading (the MCP bridge's start): it ends at the upgrade", async () => {
-      body = upgrading("5->6");
-      expect(
-        await waitReady(socket, () => false, undefined, { waitMs: 300, untilUpgrading: true }),
-      ).toBe("upgrading");
+      for (const at of ["backup", "5->6"]) {
+        body = upgrading(at);
+        expect(
+          await waitReady(socket, () => false, undefined, { waitMs: 300, untilUpgrading: true }),
+        ).toBe("upgrading");
+      }
     });
   });
 });
