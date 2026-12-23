@@ -2,13 +2,12 @@
 // through a shape check in ./text.ts; a stored or caller-written string goes inside, always.
 
 import {
-  aliasesText,
   type CatalogList,
   type CatalogTables,
   type CommonResult,
-  commonValuesText,
   FIELD_TYPES,
   GRANULARITIES,
+  itemsText,
   NOTICE_CODES,
   type PageResult,
   REF_TARGETS,
@@ -110,7 +109,7 @@ function aliasesOf(aliases: readonly string[] | undefined): Line {
  */
 function aliasesTogether(aliases: readonly string[] | undefined): Line {
   if (aliases === undefined || aliases.length === 0) return [];
-  return t` · ${words(TEXTS.aliases)} ${untrusted(aliasesText(aliases))}`;
+  return t` · ${words(TEXTS.aliases)} ${untrusted(itemsText(aliases))}`;
 }
 
 /**
@@ -138,7 +137,7 @@ function hintsOf(h: CatalogList["slots"][number]["hints"]): Line {
   if (h === undefined) return [];
   const parts: Line[] = [];
   if (h.common !== undefined && h.common.length > 0)
-    parts.push(t`${words(TEXTS.hintsCommon)} ${untrusted(commonValuesText(h.common))}`);
+    parts.push(t`${words(TEXTS.hintsCommon)} ${untrusted(itemsText(h.common))}`);
   if (h.latest !== undefined) parts.push(t`${words(TEXTS.hintsLatest)} ${bizTime(h.latest)}`);
   if (ROWS_ABOUT.has(h.rows_about)) parts.push([words(TEXTS.hintsRows(h.rows_about))]);
   return join(parts, t` · `);

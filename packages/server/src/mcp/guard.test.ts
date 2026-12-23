@@ -380,7 +380,9 @@ const ERROR_NAMES: Readonly<Record<string, Readonly<Record<string, Scope>>>> = {
   "errors:error-insert-with-external-key": { record_upsert: "saveslot.write" },
   "errors:error-pending-deletion-target": { pending_resolve: "saveslot.write" },
   "errors:error-revoked": { record_undo: "saveslot.write" },
-  // A schema draft's refusals: only a credential with saveslot.schema submits one.
+  // A schema draft's, submitted or confirmed: only a credential with saveslot.schema does either.
+  "errors:error-draft-outdated": { slot_definition: "saveslot.schema" },
+  "errors:error-schema-document": { slot_definition: "saveslot.schema" },
   ...Object.fromEntries(
     [
       "alias-invalid",

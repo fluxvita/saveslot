@@ -17,14 +17,12 @@ import {
   type AffectedReason,
   ARTIFACT_BLOCK_TYPES,
   AUTO_APPLY_CLASSES,
-  aliasesText,
   CHANGE_CLASSES,
   DECISIONS as CONTRACT_DECISIONS,
   FIELD_TYPES as CONTRACT_FIELD_TYPES,
   GRANULARITIES as CONTRACT_GRANULARITIES,
   ITEM_TYPES as CONTRACT_ITEM_TYPES,
   SCOPES as CONTRACT_SCOPES,
-  commonValuesText,
   DELETION_ORIGINS,
   ERROR_REASONS,
   type ErrorCode,
@@ -33,6 +31,7 @@ import {
   HISTORY_MODES,
   ITEM_CREATED_REASONS,
   ITEM_STATUSES,
+  itemsText,
   LOOKUP_GROUP_BY,
   POLICY_SETTER_SHOWN,
   type PremiseReason,
@@ -873,7 +872,7 @@ function labelOf(v: unknown): Line {
  */
 function aliasesOf(v: unknown): Line {
   const aliases = arr(v);
-  return aliases.length > 0 ? t` · aliases: ${untrusted(aliasesText(aliases.map(String)))}` : [];
+  return aliases.length > 0 ? t` · aliases: ${untrusted(itemsText(aliases.map(String)))}` : [];
 }
 
 /** ` · aliases: …` of a table in slot_list (05 §6): each alias inside a boundary of its own. */
@@ -1246,7 +1245,7 @@ function hintsOf(x: unknown): Part[] {
   if (!isObj(x)) return [];
   const parts: Part[][] = [];
   const common = arr(x["common"]).map((v) => String(v));
-  if (common.length > 0) parts.push(t`common: ${untrusted(commonValuesText(common))}`);
+  if (common.length > 0) parts.push(t`common: ${untrusted(itemsText(common))}`);
   if (typeof x["latest"] === "string") parts.push(t`latest: ${time(x["latest"])}`);
   if (typeof x["rows_about"] === "string")
     parts.push(t`about ${ownWords(x["rows_about"], ROWS_ABOUT)} rows`);
