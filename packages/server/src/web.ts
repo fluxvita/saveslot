@@ -6,7 +6,7 @@
 //   with more than one cookie of that name, is refused (`unauthenticated`).
 // - Every non-GET request's `Origin` is the viewer origin (`origin_mismatch` otherwise), and every
 //   one but the redemption carries the session's CSRF token in `X-CSRF-Token` (`csrf_mismatch`):
-//   an HMAC of the session token, never stored.
+//   an HMAC of the session token, never stored. A GET that carries it is checked the same way.
 // - A 401 has no OAuth challenge; its body gives the login address, as `GET /web/session` does.
 // - `POST /web/logout` voids this session and ends the login it came from, by the session's own
 //   user and login (`endLoginById`), never by anything the request names.

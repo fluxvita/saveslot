@@ -537,6 +537,44 @@ describe("the web viewer's routes, server mode", () => {
   );
 
   it(
+    "a GET that carries X-CSRF-Token is answered for the session the token is of, and no other: 403 before anything is read; without the header, as before",
+    async () => {
+      const w = await signedIn();
+      const other = await signedIn();
+      expect(other.csrf).not.toBe(w.csrf);
+      const get = (path: string, csrf?: string) =>
+        send(s, {
+          path,
+          headers: { cookie: w.cookie, ...(csrf !== undefined ? { "x-csrf-token": csrf } : {}) },
+        });
+      for (const path of [
+        "/web/slots",
+        "/web/activity?after=end",
+        "/web/activity?after=end&wait_ms=20000",
+        "/web/session",
+      ]) {
+        records.length = 0;
+        for (const csrf of [other.csrf, "", "not-a-token"]) {
+          const r = await get(path, csrf);
+          expect([path, csrf, r.status, json(r).error.code]).toEqual([
+            path,
+            csrf,
+            403,
+            "csrf_mismatch",
+          ]);
+          expect(Object.keys(json(r))).toEqual(["error"]);
+        }
+        // Refused before it is a call of the tenant's: no call record.
+        expect(records.filter((r) => r["via"] === "session")).toEqual([]);
+        if (path.includes("wait_ms")) continue;
+        expect((await get(path, w.csrf)).status).toBe(200);
+        expect((await get(path)).status).toBe(200);
+      }
+    },
+    T,
+  );
+
+  it(
     "activity through /web (02-sessions «Refreshing with the data»): a long poll on the cookie, answered by the user session's write; the tables mode too",
     async () => {
       const w = await signedIn();

@@ -979,7 +979,10 @@ export function handleApi(api: Api, req: IncomingMessage, res: ServerResponse): 
           return;
         }
         const token = sent.token as string;
-        if (req.method !== "GET" && !csrfGood(req, viewer, token)) {
+        // A GET may come without the token; one that carries it is of the session it names, or
+        // refused before anything is read (02-sessions §2.2).
+        const checked = req.method !== "GET" || header(req, "x-csrf-token") !== undefined;
+        if (checked && !csrfGood(req, viewer, token)) {
           found.release?.();
           name = "web";
           finish(
