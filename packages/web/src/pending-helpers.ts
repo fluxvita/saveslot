@@ -3,6 +3,7 @@
 
 import type {
   Decision,
+  DeleteConfirm,
   DeletionPreviewResult,
   ItemBase,
   ItemDetail,
@@ -143,13 +144,38 @@ export function isUserSessionOnlyDecision(detail: ItemDetail, decision: Decision
 
 /**
  * Returns the decisions the viewer may submit directly for `detail`.
- * Strictly filters out `user_session_only` decisions, closed/blocked items, and expired/overdue deletions.
+ * Strictly filters out `user_session_only` decisions, closed/blocked items, and server-reported
+ * `overdue` deletions. Never disables `cancel` based on the local computer clock (the server's
+ * `item_closed` (`expired`) answer is authoritative).
  */
-export function viewerSubmittableDecisions(detail: ItemDetail, graceExpired = false): Decision[] {
+export function viewerSubmittableDecisions(detail: ItemDetail): Decision[] {
   if (detail.status !== "open") return [];
   if (detail.blocked !== undefined) return [];
-  if (detail.type === "deletion" && (detail.overdue === true || graceExpired)) return [];
+  if (detail.type === "deletion" && detail.overdue === true) return [];
   return detail.decisions.filter((d) => !isUserSessionOnlyDecision(detail, d));
+}
+
+/**
+ * Computes the selected conflict candidate after loading or refreshing an item detail.
+ * Whenever the item ID or `item_ver` changes, the selection is unconditionally cleared so a user
+ * can never submit a candidate whose values changed under the same index.
+ */
+export function nextSelectedCandidate(
+  prevDetail: PendingDetailResult | null,
+  nextDetail: PendingDetailResult,
+  prevSelected: number | undefined,
+): number | undefined {
+  if (nextDetail.type !== "conflict") return undefined;
+  if (
+    prevDetail !== null &&
+    (prevDetail.id !== nextDetail.id || prevDetail.item_ver !== nextDetail.item_ver)
+  ) {
+    return undefined;
+  }
+  if (prevSelected !== undefined && nextDetail.candidates.some((c) => c.index === prevSelected)) {
+    return prevSelected;
+  }
+  return undefined;
 }
 
 /** Appends incoming pending list items without duplicating existing IDs across cursor pages. */
@@ -214,13 +240,105 @@ export function extractItemClosedInfo(err: unknown): ItemClosedInfo | undefined 
   };
 }
 
-/** Extracts the refreshed privacy preview from a `preview_outdated` error. */
+/**
+ * Extracts the refreshed privacy preview from a `preview_outdated` error.
+ * Accepts `confirm` and `confirm_expires_at` either beside `preview` on the error body (where the
+ * real service places them) or nested inside `preview`.
+ */
 export function extractPreviewOutdated(err: unknown): DeletionPreviewResult | undefined {
   if (!(err instanceof WebError) || err.code !== "preview_outdated") return undefined;
-  const preview = err.body?.error["preview"];
-  if (!isObjectRecord(preview)) return undefined;
-  if (preview["kind"] !== "privacy" || typeof preview["confirm"] !== "string") return undefined;
-  return preview as unknown as DeletionPreviewResult;
+  const raw = err.body?.error;
+  const preview = raw?.["preview"];
+  if (!isObjectRecord(preview) || preview["kind"] !== "privacy") return undefined;
+  const confirm =
+    typeof raw?.["confirm"] === "string"
+      ? raw["confirm"]
+      : typeof preview["confirm"] === "string"
+        ? preview["confirm"]
+        : undefined;
+  if (confirm === undefined || confirm === "") return undefined;
+  const confirmExpiresAt =
+    typeof raw?.["confirm_expires_at"] === "string"
+      ? raw["confirm_expires_at"]
+      : typeof preview["confirm_expires_at"] === "string"
+        ? preview["confirm_expires_at"]
+        : "";
+  return {
+    ...(preview as unknown as DeletionPreviewResult),
+    confirm: confirm as DeleteConfirm,
+    confirm_expires_at: confirmExpiresAt,
+  };
+}
+
+export interface PreviewRefusedInfo {
+  readonly code: string;
+  readonly reason: string | undefined;
+  readonly kind: string | undefined;
+  readonly deletionIds: readonly string[];
+  readonly itemIds: readonly string[];
+}
+
+/**
+ * Extracts structured refusal details when `preview_outdated` carries `preview_refused` without a
+ * new `preview` (for example when a source was deleted elsewhere meanwhile).
+ */
+export function extractPreviewRefused(err: unknown): PreviewRefusedInfo | undefined {
+  if (!(err instanceof WebError) || err.code !== "preview_outdated") return undefined;
+  const raw = err.body?.error;
+  const refused = raw?.["preview_refused"];
+  if (!isObjectRecord(refused)) return undefined;
+  const code = typeof refused["code"] === "string" ? refused["code"] : "preview_refused";
+  const reason = typeof refused["reason"] === "string" ? refused["reason"] : undefined;
+  const kind = typeof refused["kind"] === "string" ? refused["kind"] : undefined;
+  const seenDeletions = new Set<string>();
+  const addDeletion = (val: unknown) => {
+    if (typeof val === "string" && val.trim() !== "") seenDeletions.add(val.trim());
+  };
+  addDeletion(refused["deletion"]);
+  if (Array.isArray(refused["deletions"])) {
+    for (const d of refused["deletions"]) addDeletion(d);
+  }
+  if (Array.isArray(refused["sources"])) {
+    for (const src of refused["sources"]) {
+      if (isObjectRecord(src)) addDeletion(src["deletion"]);
+    }
+  }
+  const seenItems = new Set<string>();
+  if (Array.isArray(refused["items"])) {
+    for (const it of refused["items"]) {
+      if (typeof it === "string" && it.trim() !== "") seenItems.add(it.trim());
+    }
+  }
+  return {
+    code,
+    reason,
+    kind,
+    deletionIds: [...seenDeletions],
+    itemIds: [...seenItems],
+  };
+}
+
+export interface DeletionUnsupportedInfo {
+  readonly kind: string | undefined;
+  readonly itemIds: readonly string[];
+}
+
+/**
+ * Extracts reader-friendly refusal details when privacy deletion returns `501 not_in_this_version`
+ * (`reason: "not_implemented"`), such as `kind: "premise"` or `kind: "pending_items_touched"`.
+ */
+export function extractDeletionUnsupported(err: unknown): DeletionUnsupportedInfo | undefined {
+  if (!(err instanceof WebError) || err.code !== "not_in_this_version") return undefined;
+  const raw = err.body?.error;
+  if (raw?.["reason"] !== undefined && raw["reason"] !== "not_implemented") return undefined;
+  const kind = typeof raw?.["kind"] === "string" ? raw["kind"] : undefined;
+  const seenItems = new Set<string>();
+  if (Array.isArray(raw?.["items"])) {
+    for (const it of raw["items"]) {
+      if (typeof it === "string" && it.trim() !== "") seenItems.add(it.trim());
+    }
+  }
+  return { kind, itemIds: [...seenItems] };
 }
 
 /** Extracts the already-created deletion item ID from a `handle_expired` (`executed`) error. */
@@ -309,7 +427,8 @@ export interface PendingDetailLoadHandlers {
 
 /**
  * Loads `GET /web/pending/{itemId}` under `gate`.
- * Only `404` maps to `NotFoundView`; `403` (`insufficient_scope`) surfaces as an error with Retry.
+ * Maps `404` and malformed item ID `400 invalid_argument` (`malformed`) to `NotFoundView`;
+ * `403` (`insufficient_scope`) surfaces as an error with Retry.
  */
 export async function runPendingDetailLoad(
   gate: RequestGate,
@@ -329,7 +448,11 @@ export async function runPendingDetailLoad(
       handlers.onUnauthorized(err.login, err.reason);
       return;
     }
-    if (err instanceof WebError && err.status === 404) {
+    if (
+      err instanceof WebError &&
+      (err.status === 404 ||
+        (err.status === 400 && err.code === "invalid_argument" && err.reason === "malformed"))
+    ) {
       handlers.onNotFound();
       return;
     }

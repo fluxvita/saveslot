@@ -1,9 +1,12 @@
 // Source-based privacy deletion modal (`kind: "privacy"` ONLY, docs/spec/13-web-viewer/05-browsing.md §6).
 // Never exposes whole-slot deletion (`kind: "slot"`) or `immediate` deletion.
-// Shows `deletion_preview` impact (affected sources, rows capped at 50 + `totals`, Artifacts,
-// live 1-second local countdown from `grace_until` alongside absolute deadline), confirms via
-// `POST /web/deletions` (`dc_...`), handles `preview_outdated` without auto-resubmitting, and
-// supports cancelling within the grace period (`resolve` `cancel`) with `item_closed` handling.
+// Never sends `limit` or `cursor` on `POST /web/deletions/preview` (this version does not page
+// previews; rendered rows are capped client-side instead).
+// Shows full `deletion_preview` impact in plain language (sources, affected rows, Artifacts,
+// `now_removes_others`, `now_effective`, `now_awaiting`, `group_keys_cleared`, live 1-second
+// informational countdown from `grace_until`), confirms via `POST /web/deletions`, guards against
+// accidental double-click after `409 preview_outdated` (and handles `preview_refused` and `501`
+// unsupported deletions), and keeps grace-period cancellation authoritative on the server.
 
 import type { DeleteResult, DeletionPreviewResult, SourceId } from "@fluxvita/saveslot-contract";
 import { type MouseEvent, useCallback, useEffect, useRef, useState } from "react";
@@ -12,15 +15,35 @@ import { type WebClient, WebError } from "../client.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
 import {
   computeGraceCountdown,
+  type DeletionUnsupportedInfo,
+  extractDeletionUnsupported,
   extractHandleExpiredDeletion,
   extractItemClosedInfo,
   extractPreviewOutdated,
+  extractPreviewRefused,
   formatGraceCountdown,
+  type PreviewRefusedInfo,
   runPrivacyDeletionPreviewLoad,
 } from "../pending-helpers.ts";
 import { formatTargetLabel } from "../record-format.ts";
 import { RequestGate } from "../request-gate.ts";
 import { artifactPath, pendingItemPath } from "../routes.ts";
+
+const INITIAL_VISIBLE_ROWS = 50;
+
+function rowResultLabel(
+  labels: ReturnType<typeof getStrings>["privacyDeleteRowResultLabels"],
+  result: string,
+): string {
+  return Object.hasOwn(labels, result) ? labels[result as keyof typeof labels] : result;
+}
+
+function notDeletedLabel(
+  labels: ReturnType<typeof getStrings>["privacyDeleteNotDeletedLabels"],
+  kind: string,
+): string {
+  return Object.hasOwn(labels, kind) ? labels[kind as keyof typeof labels] : kind;
+}
 
 /**
  * Pure presentational body for a privacy deletion preview (exported for SSR and CSP tests).
@@ -30,25 +53,47 @@ export function PrivacyDeletionPreviewBody({
   preview,
   locale,
   nowMs,
-  loadingMoreRows,
-  onLoadMoreRows,
+  visibleRowLimit = INITIAL_VISIBLE_ROWS,
+  onShowMoreRows,
+  onOpenPendingItem,
 }: {
   readonly sources: readonly SourceId[];
   readonly preview: DeletionPreviewResult;
   readonly locale: ViewerLocale;
   readonly nowMs: number;
-  readonly loadingMoreRows: boolean;
-  readonly onLoadMoreRows: () => void;
+  readonly visibleRowLimit?: number;
+  readonly onShowMoreRows?: (() => void) | undefined;
+  readonly onOpenPendingItem?: ((itemId: string) => void) | undefined;
 }) {
   const s = getStrings(locale);
   const countdown = computeGraceCountdown(preview.grace_until, nowMs);
   const formattedGraceUntil = formatInstantShort(preview.grace_until, locale, {
     includeYear: true,
   });
-  const formattedHandleExpires = formatInstantShort(preview.confirm_expires_at, locale, {
-    includeYear: true,
-  });
-  const isTruncated = preview.totals.rows > preview.rows.length;
+  const formattedPreviewExpires =
+    preview.confirm_expires_at !== ""
+      ? formatInstantShort(preview.confirm_expires_at, locale, { includeYear: true })
+      : undefined;
+
+  const shownRows = preview.rows.slice(0, visibleRowLimit);
+  const totalRows = Math.max(preview.totals.rows, preview.rows.length);
+  const isTruncated = totalRows > shownRows.length;
+  const remainingLocalRows = Math.max(0, preview.rows.length - shownRows.length);
+
+  const removesOthers = preview.now_removes_others ?? [];
+  const removesOthersTotal = preview.now_removes_others_total ?? removesOthers.length;
+  const nowEffective = preview.now_effective ?? [];
+  const nowEffectiveTotal = preview.now_effective_total;
+  const nowAwaiting = preview.now_awaiting ?? [];
+  const nowAwaitingTotal = preview.now_awaiting_total;
+  const groupKeysCleared = preview.group_keys_cleared ?? [];
+
+  const handlePendingLink = (e: MouseEvent<HTMLAnchorElement>, itemId: string) => {
+    if (onOpenPendingItem === undefined) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    onOpenPendingItem(itemId);
+  };
 
   return (
     <div className="wv-modal-body">
@@ -66,13 +111,69 @@ export function PrivacyDeletionPreviewBody({
         <div className="wv-grace-deadline num">
           {s.pendingDeletionAbsoluteDeadline(formattedGraceUntil)}
         </div>
-        <div className="wv-grace-deadline num">
-          {s.privacyDeleteHandleExpires(formattedHandleExpires)}
-        </div>
+        {formattedPreviewExpires !== undefined && (
+          <div className="wv-grace-deadline num">
+            {s.privacyDeleteHandleExpires(formattedPreviewExpires)}
+          </div>
+        )}
         {preview.local_deferred === true && (
           <div className="wv-rev-meta">{s.privacyDeleteLocalDeferred}</div>
         )}
       </div>
+
+      {removesOthersTotal > 0 && (
+        <section className="wv-impact-warn-card" aria-label={s.privacyDeleteRemovesOthersHeading}>
+          <div className="wv-section-head">
+            <h3>{s.privacyDeleteRemovesOthersHeading}</h3>
+            <span className="wv-section-count num">{removesOthersTotal}</span>
+          </div>
+          <p className="wv-hint-text">{s.privacyDeleteRemovesOthersNote}</p>
+          {removesOthersTotal > removesOthers.length && (
+            <div className="wv-banner wv-banner-warn" role="status">
+              <span>{s.pendingDeletionTruncated(removesOthers.length, removesOthersTotal)}</span>
+            </div>
+          )}
+          {removesOthers.length > 0 && (
+            <div className="wv-produced-list">
+              {removesOthers.map((entry) => (
+                <div
+                  key={`${entry.seq}-${entry.target.table}-${formatTargetLabel(entry.target, locale)}-${entry.item ?? ""}`}
+                  className="wv-rev-item"
+                >
+                  <div className="wv-rev-top">
+                    <span className="wv-mono-text num">
+                      {entry.target.table} · {formatTargetLabel(entry.target, locale)}
+                    </span>
+                    <span className="wv-mark-chip is-bad num">#{entry.seq}</span>
+                  </div>
+                  <div className="wv-rev-meta">
+                    {s.privacyDeleteRemovesOthersWriters(entry.writers.map((w) => w.name))}
+                    {entry.decision !== undefined
+                      ? ` · ${
+                          Object.hasOwn(s.pendingDecisionLabels, entry.decision)
+                            ? s.pendingDecisionLabels[entry.decision]
+                            : entry.decision
+                        }`
+                      : ""}
+                    {entry.item !== undefined && (
+                      <>
+                        {" · "}
+                        <a
+                          href={pendingItemPath(entry.item)}
+                          className="wv-row-link num"
+                          onClick={(e) => handlePendingLink(e, entry.item as string)}
+                        >
+                          {entry.item}
+                        </a>
+                      </>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       <section className="wv-source-section">
         <div className="wv-section-head">
@@ -95,11 +196,11 @@ export function PrivacyDeletionPreviewBody({
         </div>
         {isTruncated && (
           <div className="wv-banner wv-banner-neutral" role="status">
-            <span>{s.pendingDeletionTruncated(preview.rows.length, preview.totals.rows)}</span>
+            <span>{s.pendingDeletionTruncated(shownRows.length, totalRows)}</span>
           </div>
         )}
         <div className="wv-produced-list">
-          {preview.rows.map((row) => (
+          {shownRows.map((row) => (
             <div
               key={`${row.target.table}-${formatTargetLabel(row.target, locale)}-${row.result}`}
               className="wv-rev-item"
@@ -109,7 +210,7 @@ export function PrivacyDeletionPreviewBody({
                   {row.target.table} · {formatTargetLabel(row.target, locale)}
                 </span>
                 <span className={`wv-mark-chip ${row.result === "deleted" ? "is-bad" : "is-warn"}`}>
-                  {row.result}
+                  {rowResultLabel(s.privacyDeleteRowResultLabels, row.result)}
                 </span>
               </div>
               {row.cleared !== undefined && row.cleared.length > 0 && (
@@ -123,19 +224,124 @@ export function PrivacyDeletionPreviewBody({
             </div>
           ))}
         </div>
-        {preview.next_cursor !== undefined && (
+        {remainingLocalRows > 0 && onShowMoreRows !== undefined && (
           <div className="wv-load-more">
-            <button
-              type="button"
-              className="wv-btn wv-btn-sm"
-              disabled={loadingMoreRows}
-              onClick={onLoadMoreRows}
-            >
-              {loadingMoreRows ? s.loading : s.privacyDeleteLoadMoreRows}
+            <button type="button" className="wv-btn wv-btn-sm" onClick={onShowMoreRows}>
+              {s.privacyDeleteShowMoreRows(remainingLocalRows)}
             </button>
           </div>
         )}
       </section>
+
+      {nowEffectiveTotal > 0 && (
+        <section className="wv-source-section">
+          <div className="wv-section-head">
+            <h3>{s.privacyDeleteNowEffectiveHeading}</h3>
+            <span className="wv-section-count num">{nowEffectiveTotal}</span>
+          </div>
+          {nowEffectiveTotal > nowEffective.length && (
+            <div className="wv-banner wv-banner-neutral" role="status">
+              <span>{s.pendingDeletionTruncated(nowEffective.length, nowEffectiveTotal)}</span>
+            </div>
+          )}
+          {nowEffective.length > 0 && (
+            <div className="wv-produced-list">
+              {nowEffective.map((entry) => {
+                const fieldNames = Object.keys(entry.fields);
+                return (
+                  <div
+                    key={`${entry.seq}-${entry.target.table}-${formatTargetLabel(entry.target, locale)}-${entry.item}`}
+                    className="wv-rev-item"
+                  >
+                    <div className="wv-rev-top">
+                      <span className="wv-mono-text num">
+                        {entry.target.table} · {formatTargetLabel(entry.target, locale)}
+                      </span>
+                      <span className="wv-meta-chip num">
+                        #{entry.seq} · {s.privacyDeleteItemBecomes(entry.item_becomes)}
+                      </span>
+                    </div>
+                    <div className="wv-rev-meta">
+                      {fieldNames.length > 0 ? (
+                        <span className="wv-mono-text">{fieldNames.join(", ")} · </span>
+                      ) : null}
+                      <a
+                        href={pendingItemPath(entry.item)}
+                        className="wv-row-link num"
+                        onClick={(e) => handlePendingLink(e, entry.item)}
+                      >
+                        {entry.item}
+                      </a>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {nowAwaitingTotal > 0 && (
+        <section className="wv-source-section">
+          <div className="wv-section-head">
+            <h3>{s.privacyDeleteNowAwaitingHeading}</h3>
+            <span className="wv-section-count num">{nowAwaitingTotal}</span>
+          </div>
+          {nowAwaitingTotal > nowAwaiting.length && (
+            <div className="wv-banner wv-banner-neutral" role="status">
+              <span>{s.pendingDeletionTruncated(nowAwaiting.length, nowAwaitingTotal)}</span>
+            </div>
+          )}
+          {nowAwaiting.length > 0 && (
+            <div className="wv-produced-list">
+              {nowAwaiting.map((entry) => {
+                const fieldNames = Object.keys(entry.fields);
+                return (
+                  <div
+                    key={`${entry.seq}-${entry.target.table}-${formatTargetLabel(entry.target, locale)}-${entry.from_item}`}
+                    className="wv-rev-item"
+                  >
+                    <div className="wv-rev-top">
+                      <span className="wv-mono-text num">
+                        {entry.target.table} · {formatTargetLabel(entry.target, locale)}
+                      </span>
+                      <span className="wv-meta-chip num">#{entry.seq}</span>
+                    </div>
+                    <div className="wv-rev-meta">
+                      {fieldNames.length > 0 ? (
+                        <span className="wv-mono-text">{fieldNames.join(", ")} · </span>
+                      ) : null}
+                      <a
+                        href={pendingItemPath(entry.from_item)}
+                        className="wv-row-link num"
+                        onClick={(e) => handlePendingLink(e, entry.from_item)}
+                      >
+                        {entry.from_item}
+                      </a>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {groupKeysCleared.length > 0 && (
+        <section className="wv-source-section">
+          <div className="wv-section-head">
+            <h3>{s.privacyDeleteGroupKeysClearedHeading}</h3>
+            <span className="wv-section-count num">{groupKeysCleared.length}</span>
+          </div>
+          <div className="wv-produced-list">
+            {groupKeysCleared.map((grp) => (
+              <div key={grp.table} className="wv-rev-item num">
+                {s.privacyDeleteGroupKeysClearedRow(grp.table, grp.count)}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {preview.affected_artifacts !== undefined && preview.affected_artifacts.length > 0 && (
         <section className="wv-source-section">
@@ -152,29 +358,25 @@ export function PrivacyDeletionPreviewBody({
         </section>
       )}
 
-      {(preview.now_effective_total > 0 ||
-        preview.now_awaiting_total > 0 ||
-        preview.superseded_total > 0 ||
+      {(preview.superseded_total > 0 ||
         (preview.dangling_refs_total ?? 0) > 0 ||
         (preview.orphaned_sources_total ?? 0) > 0) && (
         <section className="wv-source-section">
           <h3>{s.privacyDeleteOtherEffects}</h3>
           <div className="wv-inline-links num">
-            {preview.now_effective_total > 0 && (
-              <span className="wv-meta-chip">now_effective: {preview.now_effective_total}</span>
-            )}
-            {preview.now_awaiting_total > 0 && (
-              <span className="wv-meta-chip">now_awaiting: {preview.now_awaiting_total}</span>
-            )}
             {preview.superseded_total > 0 && (
-              <span className="wv-meta-chip">superseded: {preview.superseded_total}</span>
+              <span className="wv-meta-chip">
+                {s.privacyDeleteSupersededCount(preview.superseded_total)}
+              </span>
             )}
             {(preview.dangling_refs_total ?? 0) > 0 && (
-              <span className="wv-meta-chip">dangling_refs: {preview.dangling_refs_total}</span>
+              <span className="wv-meta-chip">
+                {s.privacyDeleteDanglingRefsCount(preview.dangling_refs_total ?? 0)}
+              </span>
             )}
             {(preview.orphaned_sources_total ?? 0) > 0 && (
               <span className="wv-meta-chip">
-                orphaned_sources: {preview.orphaned_sources_total}
+                {s.privacyDeleteOrphanedSourcesCount(preview.orphaned_sources_total ?? 0)}
               </span>
             )}
           </div>
@@ -186,11 +388,8 @@ export function PrivacyDeletionPreviewBody({
           <h3>{s.privacyDeleteNotDeleted}</h3>
           <div className="wv-inline-links">
             {preview.not_deleted.map((nd) => (
-              <span
-                key={`${nd.kind}-${nd.sources?.join(",") ?? ""}`}
-                className="wv-meta-chip wv-mono-text"
-              >
-                {nd.kind}
+              <span key={`${nd.kind}-${nd.sources?.join(",") ?? ""}`} className="wv-meta-chip">
+                {notDeletedLabel(s.privacyDeleteNotDeletedLabels, nd.kind)}
               </span>
             ))}
           </div>
@@ -219,80 +418,68 @@ export function PrivacyDeletionModal({
 }) {
   const s = getStrings(locale);
   const [preview, setPreview] = useState<DeletionPreviewResult | null>(null);
+  const [visibleRowLimit, setVisibleRowLimit] = useState<number>(INITIAL_VISIBLE_ROWS);
   const [receipt, setReceipt] = useState<DeleteResult | null>(null);
   const [cancelled, setCancelled] = useState(false);
+  const [cancelClosed, setCancelClosed] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [outdatedNotice, setOutdatedNotice] = useState(false);
+  const [outdatedVersion, setOutdatedVersion] = useState(0);
+  const [reviewAcknowledged, setReviewAcknowledged] = useState(false);
+  const [refusedInfo, setRefusedInfo] = useState<PreviewRefusedInfo | null>(null);
+  const [unsupportedInfo, setUnsupportedInfo] = useState<DeletionUnsupportedInfo | null>(null);
   const [expiredNotice, setExpiredNotice] = useState(false);
   const [executedDeletionId, setExecutedDeletionId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const previewGateRef = useRef<RequestGate | null>(null);
   if (previewGateRef.current === null) previewGateRef.current = new RequestGate();
+  const outdatedBoxRef = useRef<HTMLDivElement | null>(null);
 
   const scopeKey = sources.join(",");
   const sourcesRef = useRef(sources);
   sourcesRef.current = sources;
 
-  const loadPreview = useCallback(
-    async (opts?: {
-      readonly confirm?: DeletionPreviewResult["confirm"];
-      readonly cursor?: string;
-    }) => {
-      const gate = previewGateRef.current;
-      if (gate === null) return;
-      const params =
-        opts?.confirm !== undefined
-          ? {
-              confirm: opts.confirm,
-              limit: 50,
-              ...(opts.cursor !== undefined ? { cursor: opts.cursor } : {}),
-            }
-          : { sources: sourcesRef.current, limit: 50 };
-      await runPrivacyDeletionPreviewLoad(gate, client, scopeKey, params, {
-        onStart: (append) => {
-          if (append) {
-            setLoadingMore(true);
-          } else {
-            setLoading(true);
-            setError(null);
-            setExpiredNotice(false);
-            setOutdatedNotice(false);
-            setExecutedDeletionId(null);
-          }
-        },
-        onSuccess: (res, append) => {
-          setPreview((prev) =>
-            append && prev !== null
-              ? {
-                  ...res,
-                  rows: [...prev.rows, ...res.rows],
-                }
-              : res,
-          );
-        },
-        onUnauthorized,
-        onError: (err) => {
-          if (err instanceof WebError && err.code === "handle_expired") {
-            setExpiredNotice(true);
-            return;
-          }
-          setError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
-        },
-        onFinally: (append) => {
-          if (append) {
-            setLoadingMore(false);
-          } else {
-            setLoading(false);
-          }
-        },
-      });
-    },
-    [client, onUnauthorized, scopeKey],
-  );
+  const loadPreview = useCallback(async () => {
+    const gate = previewGateRef.current;
+    if (gate === null) return;
+    // Never pass `limit` or `cursor`: this version does not page previews (04-contract).
+    const params = { sources: sourcesRef.current };
+    await runPrivacyDeletionPreviewLoad(gate, client, scopeKey, params, {
+      onStart: () => {
+        setLoading(true);
+        setError(null);
+        setExpiredNotice(false);
+        setOutdatedNotice(false);
+        setReviewAcknowledged(false);
+        setRefusedInfo(null);
+        setUnsupportedInfo(null);
+        setExecutedDeletionId(null);
+      },
+      onSuccess: (res) => {
+        setPreview(res);
+        setVisibleRowLimit(INITIAL_VISIBLE_ROWS);
+      },
+      onUnauthorized,
+      onError: (err) => {
+        const unsupported = extractDeletionUnsupported(err);
+        if (unsupported !== undefined) {
+          setUnsupportedInfo(unsupported);
+          return;
+        }
+        if (err instanceof WebError && err.code === "handle_expired") {
+          setExpiredNotice(true);
+          return;
+        }
+        setError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
+      },
+      onFinally: () => {
+        setLoading(false);
+      },
+    });
+  }, [client, onUnauthorized, scopeKey]);
 
   useEffect(() => {
     void loadPreview();
@@ -309,9 +496,20 @@ export function PrivacyDeletionModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
 
+  // After a 409 preview_outdated, bring the inline notice into view and move focus to it.
+  useEffect(() => {
+    if (!outdatedNotice || outdatedVersion === 0) return;
+    const node = outdatedBoxRef.current;
+    if (node === null) return;
+    if (typeof node.scrollIntoView === "function") {
+      node.scrollIntoView({ block: "nearest", behavior: "instant" });
+    }
+    node.focus();
+  }, [outdatedNotice, outdatedVersion]);
+
   const hasCountdownTarget = preview !== null || receipt !== null;
 
-  // 1-second local countdown for preview grace estimate and confirmed deletion grace period.
+  // 1-second informational countdown for preview grace estimate and confirmed deletion grace period.
   useEffect(() => {
     if (cancelled || !hasCountdownTarget) return;
     setNowMs(Date.now());
@@ -322,15 +520,18 @@ export function PrivacyDeletionModal({
   }, [cancelled, hasCountdownTarget]);
 
   const handleConfirm = async () => {
-    if (preview === null || confirming) return;
+    if (preview === null || confirming || refusedInfo !== null || unsupportedInfo !== null) return;
+    if (outdatedNotice && !reviewAcknowledged) return;
     setConfirming(true);
     setError(null);
-    setOutdatedNotice(false);
     setExpiredNotice(false);
     setExecutedDeletionId(null);
     try {
       const res = await client.confirmPrivacyDeletion(preview.confirm);
+      setOutdatedNotice(false);
+      setReviewAcknowledged(false);
       setReceipt(res);
+      setCancelClosed(false);
       onDeletionChanged?.();
     } catch (err: unknown) {
       if (err instanceof WebError && err.status === 401) {
@@ -339,9 +540,26 @@ export function PrivacyDeletionModal({
       }
       const updatedPreview = extractPreviewOutdated(err);
       if (updatedPreview !== undefined) {
-        // Refresh preview with the new `dc_` handle; NEVER auto-resubmit confirmation.
+        // Refresh preview with the new confirmation; require explicit review ack before confirming.
         setPreview(updatedPreview);
+        setVisibleRowLimit(INITIAL_VISIBLE_ROWS);
         setOutdatedNotice(true);
+        setReviewAcknowledged(false);
+        setOutdatedVersion((v) => v + 1);
+        return;
+      }
+      const refused = extractPreviewRefused(err);
+      if (refused !== undefined) {
+        setOutdatedNotice(false);
+        setReviewAcknowledged(false);
+        setRefusedInfo(refused);
+        return;
+      }
+      const unsupported = extractDeletionUnsupported(err);
+      if (unsupported !== undefined) {
+        setOutdatedNotice(false);
+        setReviewAcknowledged(false);
+        setUnsupportedInfo(unsupported);
         return;
       }
       if (err instanceof WebError && err.code === "handle_expired") {
@@ -361,10 +579,12 @@ export function PrivacyDeletionModal({
 
   const receiptCountdown =
     receipt !== null ? computeGraceCountdown(receipt.deletion.expires_at, nowMs) : undefined;
-  const receiptGraceExpired = receiptCountdown?.expired === true;
+  const receiptLocalClockPast = receiptCountdown?.expired === true;
 
   const handleCancelDeletion = async () => {
-    if (receipt === null || cancelling || receiptGraceExpired) return;
+    if (receipt === null || cancelling || cancelled || cancelClosed || receipt.replayed === true) {
+      return;
+    }
     setCancelling(true);
     setError(null);
     try {
@@ -378,6 +598,7 @@ export function PrivacyDeletionModal({
       }
       const closed = extractItemClosedInfo(err);
       if (closed !== undefined) {
+        setCancelClosed(true);
         setError(s.privacyDeleteGraceExpiredBanner);
         return;
       }
@@ -393,6 +614,18 @@ export function PrivacyDeletionModal({
     onClose();
     onOpenPendingItem(itemId);
   };
+
+  const handleOpenPendingById = (itemId: string) => {
+    onClose();
+    onOpenPendingItem(itemId);
+  };
+
+  const canConfirm =
+    preview !== null &&
+    refusedInfo === null &&
+    unsupportedInfo === null &&
+    !expiredNotice &&
+    (!outdatedNotice || reviewAcknowledged);
 
   const modalNode = (
     <div
@@ -414,12 +647,6 @@ export function PrivacyDeletionModal({
             {s.close}
           </button>
         </div>
-
-        {outdatedNotice && (
-          <div className="wv-banner wv-banner-warn" role="alert">
-            <span>{s.privacyDeleteOutdatedBanner}</span>
-          </div>
-        )}
 
         {expiredNotice && (
           <div className="wv-banner wv-banner-warn" role="alert">
@@ -443,9 +670,81 @@ export function PrivacyDeletionModal({
           </div>
         )}
 
+        {refusedInfo !== null && (
+          <div className="wv-banner wv-banner-bad" role="alert">
+            <div className="wv-produced-list">
+              <span>
+                {s.privacyDeleteRefusedBanner(
+                  refusedInfo.code,
+                  refusedInfo.reason,
+                  refusedInfo.kind,
+                )}
+              </span>
+              {refusedInfo.deletionIds.length > 0 && (
+                <div className="wv-inline-links">
+                  <span className="wv-meta-k">{s.privacyDeleteRefusedDeletionsLabel}:</span>
+                  {refusedInfo.deletionIds.map((delId) => (
+                    <a
+                      key={delId}
+                      className="wv-mark-chip is-warn num"
+                      href={pendingItemPath(delId)}
+                      onClick={(e) => handleOpenPendingLink(e, delId)}
+                    >
+                      {delId}
+                    </a>
+                  ))}
+                </div>
+              )}
+              {refusedInfo.itemIds.length > 0 && (
+                <div className="wv-inline-links">
+                  <span className="wv-meta-k">{s.privacyDeleteUnsupportedItemsLabel}:</span>
+                  {refusedInfo.itemIds.map((itId) => (
+                    <a
+                      key={itId}
+                      className="wv-mark-chip is-warn num"
+                      href={pendingItemPath(itId)}
+                      onClick={(e) => handleOpenPendingLink(e, itId)}
+                    >
+                      {itId}
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {unsupportedInfo !== null && (
+          <div className="wv-banner wv-banner-warn" role="alert">
+            <div className="wv-produced-list">
+              <span>{s.privacyDeleteUnsupportedBanner(unsupportedInfo.kind)}</span>
+              {unsupportedInfo.itemIds.length > 0 && (
+                <div className="wv-inline-links">
+                  <span className="wv-meta-k">{s.privacyDeleteUnsupportedItemsLabel}:</span>
+                  {unsupportedInfo.itemIds.map((itId) => (
+                    <a
+                      key={itId}
+                      className="wv-mark-chip is-warn num"
+                      href={pendingItemPath(itId)}
+                      onClick={(e) => handleOpenPendingLink(e, itId)}
+                    >
+                      {itId}
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {error !== null && (
           <div className="wv-banner wv-banner-bad" role="alert">
             <span>{error}</span>
+            {preview === null && !loading && refusedInfo === null && unsupportedInfo === null && (
+              <button type="button" className="wv-btn wv-btn-sm" onClick={() => void loadPreview()}>
+                {s.retry}
+              </button>
+            )}
           </div>
         )}
 
@@ -453,12 +752,18 @@ export function PrivacyDeletionModal({
           <div className="wv-modal-body">
             <p className="wv-hint-text">{s.privacyDeleteReceiptDesc(receipt.deletion.id)}</p>
 
+            {receipt.replayed === true && (
+              <div className="wv-banner wv-banner-neutral" role="status">
+                <span>{s.privacyDeleteReplayedBanner}</span>
+              </div>
+            )}
+
             {cancelled ? (
               <div className="wv-banner wv-banner-good" role="status">
                 <span>{s.privacyDeleteCancelledBanner}</span>
               </div>
-            ) : (
-              <div className={`wv-grace-box ${receiptGraceExpired ? "is-expired" : ""}`}>
+            ) : receipt.replayed !== true ? (
+              <div className={`wv-grace-box ${receiptLocalClockPast ? "is-expired" : ""}`}>
                 <span className="wv-meta-k">{s.pendingDeletionCountdownLabel}</span>
                 <div className="wv-grace-countdown num">
                   {receiptCountdown !== undefined
@@ -470,11 +775,11 @@ export function PrivacyDeletionModal({
                     formatInstantShort(receipt.deletion.expires_at, locale, { includeYear: true }),
                   )}
                 </div>
-                {receiptGraceExpired && (
-                  <div className="wv-filter-error">{s.privacyDeleteGraceExpiredBanner}</div>
+                {receiptLocalClockPast && !cancelClosed && (
+                  <div className="wv-rev-meta">{s.pendingDeletionGraceEndedNote}</div>
                 )}
               </div>
-            )}
+            ) : null}
 
             <div className="wv-modal-actions">
               <a
@@ -484,7 +789,7 @@ export function PrivacyDeletionModal({
               >
                 {s.sourceViewPendingItem}
               </a>
-              {!cancelled && !receiptGraceExpired && (
+              {!cancelled && !cancelClosed && receipt.replayed !== true && (
                 <button
                   type="button"
                   className="wv-btn wv-btn-danger"
@@ -508,29 +813,52 @@ export function PrivacyDeletionModal({
               preview={preview}
               locale={locale}
               nowMs={nowMs}
-              loadingMoreRows={loadingMore}
-              onLoadMoreRows={() =>
-                void loadPreview({
-                  confirm: preview.confirm,
-                  ...(preview.next_cursor !== undefined ? { cursor: preview.next_cursor } : {}),
-                })
-              }
+              visibleRowLimit={visibleRowLimit}
+              onShowMoreRows={() => setVisibleRowLimit((n) => n + INITIAL_VISIBLE_ROWS)}
+              onOpenPendingItem={handleOpenPendingById}
             />
+
+            {outdatedNotice && refusedInfo === null && unsupportedInfo === null && (
+              <div ref={outdatedBoxRef} className="wv-reconfirm-box" role="alert" tabIndex={-1}>
+                <span>{s.privacyDeleteOutdatedBanner}</span>
+                <label className="wv-reconfirm-check">
+                  <input
+                    type="checkbox"
+                    checked={reviewAcknowledged}
+                    onChange={(e) => setReviewAcknowledged(e.target.checked)}
+                  />
+                  <span>{s.privacyDeleteReviewAck}</span>
+                </label>
+              </div>
+            )}
+
             <div className="wv-modal-actions">
               <button type="button" className="wv-btn" disabled={confirming} onClick={onClose}>
                 {s.close}
               </button>
-              <button
-                type="button"
-                className="wv-btn wv-btn-danger"
-                disabled={confirming || expiredNotice}
-                onClick={() => void handleConfirm()}
-              >
-                {confirming ? s.privacyDeleteConfirming : s.privacyDeleteConfirmBtn}
-              </button>
+              {refusedInfo === null && unsupportedInfo === null && (
+                <button
+                  type="button"
+                  className="wv-btn wv-btn-danger"
+                  disabled={confirming || !canConfirm}
+                  onClick={() => void handleConfirm()}
+                >
+                  {confirming
+                    ? s.privacyDeleteConfirming
+                    : outdatedNotice
+                      ? s.privacyDeleteConfirmUpdatedBtn
+                      : s.privacyDeleteConfirmBtn}
+                </button>
+              )}
             </div>
           </>
-        ) : null}
+        ) : (
+          <div className="wv-modal-actions">
+            <button type="button" className="wv-btn" onClick={onClose}>
+              {s.close}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

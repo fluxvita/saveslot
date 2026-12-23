@@ -23,12 +23,15 @@ import {
   buildLocalResolveCommand,
   computeGraceCountdown,
   extractConfirmationMismatchCurrent,
+  extractDeletionUnsupported,
   extractHandleExpiredDeletion,
   extractItemClosedInfo,
   extractPreviewOutdated,
+  extractPreviewRefused,
   formatGraceCountdown,
   isSafeConfirmUrl,
   mergePendingListItems,
+  nextSelectedCandidate,
   runPendingDetailLoad,
   runPendingListLoad,
   runPrivacyDeletionPreviewLoad,
@@ -127,7 +130,7 @@ describe("grace-period countdown & local CLI command helpers", () => {
 });
 
 describe("viewer decision eligibility & error payload extractors", () => {
-  it("strips user_session_only decisions and disables closed, blocked, overdue, and grace-expired items", () => {
+  it("strips user_session_only decisions, disables closed/blocked/server-overdue items, and never hides cancel by local clock", () => {
     const userOnlyItem = mustDetail(MOCK_PENDING_2_ID);
     // Even if a mock/future payload listed `confirm` in `decisions`, `user_session_only` blocks it.
     const withLeakedConfirm: PendingDetailResult = {
@@ -140,12 +143,40 @@ describe("viewer decision eligibility & error payload extractors", () => {
     expect(viewerSubmittableDecisions(mustDetail(MOCK_PENDING_7_ID))).toEqual([]);
     expect(viewerSubmittableDecisions(mustDetail(MOCK_PENDING_8_ID))).toEqual([]);
 
+    // An open deletion offering `cancel` stays cancellable even if the local clock is ahead.
     const openDeletion = mustDetail(MOCK_PENDING_4_ID) as DeletionDetail;
-    expect(viewerSubmittableDecisions(openDeletion, false)).toEqual(["cancel"]);
-    expect(viewerSubmittableDecisions(openDeletion, true)).toEqual([]);
+    expect(viewerSubmittableDecisions(openDeletion)).toEqual(["cancel"]);
+    expect(
+      viewerSubmittableDecisions({
+        ...openDeletion,
+        expires_at: "2020-01-01T00:00:00.000Z",
+      }),
+    ).toEqual(["cancel"]);
   });
 
-  it("extracts structured payloads for confirmation_mismatch, item_closed, preview_outdated, and handle_expired", () => {
+  it("clears selected conflict candidate whenever item_ver or item ID changes even if the same index still exists", () => {
+    const conflict = mustDetail(MOCK_PENDING_1_ID);
+    // Same item and same item_ver preserves valid choice.
+    expect(nextSelectedCandidate(conflict, conflict, 0)).toBe(0);
+    // Updated item_ver unconditionally clears the selection even though index 0 is still present.
+    const updatedConflict: PendingDetailResult = {
+      ...conflict,
+      item_ver: "iv_conflict_2",
+    };
+    expect(nextSelectedCandidate(conflict, updatedConflict, 0)).toBeUndefined();
+    // Single-candidate conflict also clears on version change (never auto-selects stale index).
+    if (updatedConflict.type === "conflict" && updatedConflict.candidates[0] !== undefined) {
+      const singleCand: PendingDetailResult = {
+        ...updatedConflict,
+        candidates: [updatedConflict.candidates[0]],
+      };
+      expect(nextSelectedCandidate(conflict, singleCand, 0)).toBeUndefined();
+    }
+    // Non-conflict items always yield undefined.
+    expect(nextSelectedCandidate(conflict, mustDetail(MOCK_PENDING_2_ID), 0)).toBeUndefined();
+  });
+
+  it("extracts structured payloads for confirmation_mismatch, item_closed, preview_outdated (sibling & nested), preview_refused, and 501 unsupported deletion", () => {
     const current = mustDetail(MOCK_PENDING_1_ID);
     const mismatchErr = new WebError(409, {
       error: { code: "confirmation_mismatch", message: "changed", current },
@@ -167,18 +198,87 @@ describe("viewer decision eligibility & error payload extractors", () => {
       expiresAt: "2026-12-10T08:00:00.000Z",
     });
 
-    const outdatedErr = new WebError(409, {
+    // Real service shape: `confirm` and `confirm_expires_at` beside `preview`.
+    const siblingOutdatedErr = new WebError(409, {
+      error: {
+        code: "preview_outdated",
+        preview: { kind: "privacy", grace_until: "2026-12-29T00:00:00Z" },
+        confirm: "dc_sibling_1",
+        confirm_expires_at: "2026-12-22T12:10:00Z",
+      },
+    });
+    expect(extractPreviewOutdated(siblingOutdatedErr)).toMatchObject({
+      confirm: "dc_sibling_1",
+      confirm_expires_at: "2026-12-22T12:10:00Z",
+    });
+
+    // Backwards-compatible nested shape also works.
+    const nestedOutdatedErr = new WebError(409, {
       error: {
         code: "preview_outdated",
         preview: { kind: "privacy", confirm: "dc_new_1", grace_until: "2026-12-29T00:00:00Z" },
       },
     });
-    expect(extractPreviewOutdated(outdatedErr)?.confirm).toBe("dc_new_1");
+    expect(extractPreviewOutdated(nestedOutdatedErr)?.confirm).toBe("dc_new_1");
+
     // Whole-slot preview is never accepted by privacy extractor.
     const slotOutdatedErr = new WebError(409, {
-      error: { code: "preview_outdated", preview: { kind: "slot", confirm: "dc_slot_1" } },
+      error: {
+        code: "preview_outdated",
+        preview: { kind: "slot" },
+        confirm: "dc_slot_1",
+      },
     });
     expect(extractPreviewOutdated(slotOutdatedErr)).toBeUndefined();
+
+    // preview_refused without a new preview extracts reason and deletion links.
+    const refusedErr = new WebError(409, {
+      error: {
+        code: "preview_outdated",
+        preview_refused: {
+          code: "not_found",
+          reason: "source",
+          sources: [
+            { id: MOCK_SOURCE_RECEIPT_ID, state: "pending_deletion", deletion: MOCK_PENDING_4_ID },
+          ],
+        },
+      },
+    });
+    expect(extractPreviewOutdated(refusedErr)).toBeUndefined();
+    expect(extractPreviewRefused(refusedErr)).toEqual({
+      code: "not_found",
+      reason: "source",
+      kind: undefined,
+      deletionIds: [MOCK_PENDING_4_ID],
+      itemIds: [],
+    });
+
+    // 501 not_in_this_version (premise & pending_items_touched) extractor.
+    const premiseErr = new WebError(501, {
+      error: {
+        code: "not_in_this_version",
+        reason: "not_implemented",
+        kind: "premise",
+        row: "r_0000000000000001",
+      },
+    });
+    expect(extractDeletionUnsupported(premiseErr)).toEqual({
+      kind: "premise",
+      itemIds: [],
+    });
+
+    const flaggedErr = new WebError(501, {
+      error: {
+        code: "not_in_this_version",
+        reason: "not_implemented",
+        kind: "pending_items_touched",
+        items: [MOCK_PENDING_1_ID],
+      },
+    });
+    expect(extractDeletionUnsupported(flaggedErr)).toEqual({
+      kind: "pending_items_touched",
+      itemIds: [MOCK_PENDING_1_ID],
+    });
 
     const executedErr = new WebError(410, {
       error: { code: "handle_expired", reason: "executed", deletion: MOCK_PENDING_4_ID },
@@ -252,12 +352,18 @@ describe("RequestGate race and 403-vs-404 protection for pending & privacy loade
     expect(view.errors).toEqual([]);
   });
 
-  it("maps only 404 to NotFound and surfaces 403 insufficient_scope as an error on PendingDetail", async () => {
+  it("maps 404 and malformed item ID (400 malformed) to NotFound while surfacing 403 insufficient_scope as an error", async () => {
     const client = new WebClient({
       fetch: async (input) => {
         const url = String(input);
         if (url.endsWith("pi_missing")) {
           return jsonResponse({ error: { code: "not_found", message: "missing" } }, 404);
+        }
+        if (url.endsWith("bad-item-id")) {
+          return jsonResponse(
+            { error: { code: "invalid_argument", reason: "malformed", param: "id" } },
+            400,
+          );
         }
         return jsonResponse(
           { error: { code: "insufficient_scope", message: "user_session required" } },
@@ -283,6 +389,19 @@ describe("RequestGate race and 403-vs-404 protection for pending & privacy loade
     expect(notFoundCount).toBe(1);
     expect(errors).toEqual([]);
 
+    await runPendingDetailLoad(gate, client, "bad-item-id", {
+      onStart: () => {},
+      onSuccess: () => {},
+      onNotFound: () => {
+        notFoundCount += 1;
+      },
+      onUnauthorized: () => {},
+      onError: (m) => errors.push(m),
+      onFinally: () => {},
+    });
+    expect(notFoundCount).toBe(2);
+    expect(errors).toEqual([]);
+
     await runPendingDetailLoad(gate, client, "pi_forbidden", {
       onStart: () => {},
       onSuccess: () => {},
@@ -293,7 +412,7 @@ describe("RequestGate race and 403-vs-404 protection for pending & privacy loade
       onError: (m) => errors.push(m),
       onFinally: () => {},
     });
-    expect(notFoundCount).toBe(1);
+    expect(notFoundCount).toBe(2);
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain("insufficient_scope");
   });

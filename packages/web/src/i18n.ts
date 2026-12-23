@@ -1,7 +1,14 @@
 // The viewer's own texts (its shell, pages and drawers), over those of the Artifact components, whose
 // formatting it uses as they are. All formatted output is plain text (never HTML or Markdown).
 
-import type { Decision, ItemStatus, ItemType, WhereOp } from "@fluxvita/saveslot-contract";
+import type {
+  Decision,
+  DeletionRowResultCode,
+  ItemStatus,
+  ItemType,
+  NOT_DELETED_KINDS,
+  WhereOp,
+} from "@fluxvita/saveslot-contract";
 import {
   type UiStrings,
   getStrings as uiStrings,
@@ -269,12 +276,25 @@ export interface ViewerStrings extends UiStrings {
   pendingExecutedBanner: (reason: string, at: string, seq: number) => string;
   pendingSupersededBanner: (reason: string, at: string, by?: number) => string;
   pendingMismatchBanner: string;
+  pendingMismatchReviewAck: string;
+  pendingMismatchConfirmHint: string;
   pendingClosedErrorBanner: (detail: string) => string;
   pendingReadFirstBanner: string;
   pendingForbiddenBanner: string;
   pendingResolveSuccessBanner: (decision: string, itemVer: string) => string;
   pendingResolveSuccessCancelled: (rowsCount: number) => string;
   pendingResolveSuccessSchema: (sv: number) => string;
+  pendingResolveSchemaNotSwitched: (
+    state: string | undefined,
+    progress?: { readonly done: number; readonly total: number },
+  ) => string;
+  pendingResolveSchemaFailure: (
+    table: string,
+    field: string,
+    row: string,
+    reason: string,
+  ) => string;
+  pendingUnknownDecisionsHint: (decisions: readonly string[]) => string;
   pendingActionsHeading: string;
   pendingNoteLabel: string;
   pendingNotePlaceholder: string;
@@ -346,10 +366,17 @@ export interface ViewerStrings extends UiStrings {
   privacyDeleteOtherEffects: string;
   privacyDeleteNotDeleted: string;
   privacyDeleteConfirmBtn: string;
+  privacyDeleteConfirmUpdatedBtn: string;
   privacyDeleteConfirming: string;
   privacyDeleteOutdatedBanner: string;
+  privacyDeleteReviewAck: string;
+  privacyDeleteRefusedBanner: (code: string, reason?: string, kind?: string) => string;
+  privacyDeleteRefusedDeletionsLabel: string;
+  privacyDeleteUnsupportedBanner: (kind?: string) => string;
+  privacyDeleteUnsupportedItemsLabel: string;
   privacyDeleteExpiredBanner: string;
   privacyDeleteExecutedBanner: (itemId: string) => string;
+  privacyDeleteReplayedBanner: string;
   privacyDeleteRefreshPreview: string;
   privacyDeleteReceiptTitle: string;
   privacyDeleteReceiptDesc: (itemId: string) => string;
@@ -357,7 +384,20 @@ export interface ViewerStrings extends UiStrings {
   privacyDeleteCancelling: string;
   privacyDeleteCancelledBanner: string;
   privacyDeleteGraceExpiredBanner: string;
-  privacyDeleteLoadMoreRows: string;
+  privacyDeleteShowMoreRows: (remaining: number) => string;
+  privacyDeleteRowResultLabels: Record<DeletionRowResultCode, string>;
+  privacyDeleteNotDeletedLabels: Record<(typeof NOT_DELETED_KINDS)[number], string>;
+  privacyDeleteRemovesOthersHeading: string;
+  privacyDeleteRemovesOthersNote: string;
+  privacyDeleteRemovesOthersWriters: (writers: readonly string[]) => string;
+  privacyDeleteNowEffectiveHeading: string;
+  privacyDeleteItemBecomes: (becomes: "superseded" | "open") => string;
+  privacyDeleteNowAwaitingHeading: string;
+  privacyDeleteGroupKeysClearedHeading: string;
+  privacyDeleteGroupKeysClearedRow: (table: string, count: number) => string;
+  privacyDeleteSupersededCount: (n: number) => string;
+  privacyDeleteDanglingRefsCount: (n: number) => string;
+  privacyDeleteOrphanedSourcesCount: (n: number) => string;
 
   // Artifact List
   listHeading: string;
@@ -726,25 +766,39 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
       `该目标正受待执行删除影响，当前无法处理。最晚宽限期到期：${expiresAt}。`,
     pendingBlockedDeletionsLabel: "关联删除事项",
     pendingOverdueBanner: (expiresAt) =>
-      `宽限期已于 ${expiresAt} 结束，系统正在等待物理擦除，无法再撤回。`,
+      `宽限期已于 ${expiresAt} 结束，系统正在等待永久清除，无法再撤回。`,
     pendingResolvedBanner: (decision, actor, at, seq) =>
       `已于 ${at} 由 ${actor} 处理（决定：${decision}，操作 #${seq}）。`,
     pendingExecutedBanner: (reason, at, seq) =>
-      `已于 ${at} 执行物理删除（原因：${reason}，操作 #${seq}）。`,
+      `已于 ${at} 永久清除（原因：${reason}，操作 #${seq}）。`,
     pendingSupersededBanner: (reason, at, by) =>
       by !== undefined
         ? `已于 ${at} 失效（原因：${reason}，操作 #${by}）。`
         : `已于 ${at} 失效（原因：${reason}）。`,
     pendingMismatchBanner:
-      "事项内容在你读取后已发生变化。页面已刷新为最新详情与版本，系统不会自动重发——请核对后再次确认。",
+      "事项内容在你读取后已发生变化。页面已刷新为最新详情与版本，系统不会自动重发——请核对更新后的内容并勾选下方确认框后再提交。",
+    pendingMismatchReviewAck: "我已核对更新后的详情",
+    pendingMismatchConfirmHint: "请先核对上方更新后的详情并勾选确认框，再重新提交。",
     pendingClosedErrorBanner: (detail) => `该事项已关闭，无法提交决定：${detail}`,
     pendingReadFirstBanner: "当前网页会话不沿用历史已读记录，请刷新事项详情后再提交决定。",
     pendingForbiddenBanner:
-      "当前网页会话无权执行此决定（需要本人用户会话）。请按下方指引前往确认页或命令行完成。",
+      "此决定现需由本人用户会话执行，无法在网页查看器直接提交。已为你重新加载详情，请按下方指引前往确认页或使用命令行。",
     pendingResolveSuccessBanner: (decision, itemVer) =>
       `已提交决定「${decision}」（最新事项版本 ${itemVer}）。`,
     pendingResolveSuccessCancelled: (rowsCount) => `已撤回隐私删除，恢复 ${rowsCount} 条记录。`,
     pendingResolveSuccessSchema: (sv) => `结构变更已生效（当前结构版本 v${sv}）。`,
+    pendingResolveSchemaNotSwitched: (state, progress) => {
+      if (state === "failed") {
+        return "已确认结构变更，但数据迁移失败，结构尚未切换。";
+      }
+      const prog = progress !== undefined ? `（进度 ${progress.done}/${progress.total}）` : "";
+      const stateLabel = state === "building" ? "迁移构建中" : (state ?? "处理中");
+      return `已确认结构变更，但结构尚未切换（状态：${stateLabel}${prog}）。`;
+    },
+    pendingResolveSchemaFailure: (table, field, row, reason) =>
+      `迁移失败位置：${table}.${field}（记录 ${row}，原因：${reason}）`,
+    pendingUnknownDecisionsHint: (decisions) =>
+      `当前查看器版本暂不支持直接提交以下决定：${decisions.join("、")}。`,
     pendingActionsHeading: "人工处理",
     pendingNoteLabel: "备注（可选）",
     pendingNotePlaceholder: "填写处理说明…",
@@ -795,11 +849,12 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     pendingDeletionGraceHeading: "宽限期倒计时",
     pendingDeletionCountdownLabel: "剩余时间",
     pendingDeletionAbsoluteDeadline: (at) => `绝对到期时刻：${at}`,
-    pendingDeletionGraceEndedNote: "本地时钟已到达到期时刻，无法继续撤回。",
+    pendingDeletionGraceEndedNote:
+      "当前设备时钟已过到期时刻；若服务端宽限期尚未结束，仍可点击下方按钮尝试撤回。",
     pendingDeletionSourcesHeading: "待删源数据",
     pendingDeletionRowsHeading: "受影响记录",
     pendingDeletionTruncated: (shown, total) => `仅显示前 ${shown} 条（共 ${total} 条）`,
-    pendingDeletionStatesHeading: "擦除进度",
+    pendingDeletionStatesHeading: "清除进度",
     pendingDeletionUnmanagedBackup: "非 SaveSlot 托管备份",
     pendingDeletionDeferredNextStart: "若到期时服务未运行，将于下次启动时执行",
     pendingPartialDeletedNote: "部分字段值因待执行删除被隐藏，不会显示为 null。",
@@ -811,8 +866,8 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     privacyDeleteTotals: (sources, rows, derived) =>
       `将影响 ${sources} 条源数据 · ${rows} 条记录 · ${derived} 处派生`,
     privacyDeleteGraceNote: "若现在确认，宽限期将于以下时刻结束：",
-    privacyDeleteHandleExpires: (at) => `本次预览句柄有效至 ${at}`,
-    privacyDeleteLocalDeferred: "本地模式：若到期时服务未运行，物理擦除将顺延至下次启动。",
+    privacyDeleteHandleExpires: (at) => `本次预览有效至 ${at}`,
+    privacyDeleteLocalDeferred: "本地模式：若到期时服务未运行，永久清除将顺延至下次启动。",
     privacyDeleteAffectedSources: "待删除源数据",
     privacyDeleteAffectedRows: "受影响记录预览",
     privacyDeleteAffectedArtifacts: "引用此空间的页面（Artifacts）",
@@ -820,11 +875,41 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     privacyDeleteOtherEffects: "其他联动影响",
     privacyDeleteNotDeleted: "不在删除范围内",
     privacyDeleteConfirmBtn: "确认隐私删除",
+    privacyDeleteConfirmUpdatedBtn: "确认更新后的删除",
     privacyDeleteConfirming: "确认中…",
     privacyDeleteOutdatedBanner:
-      "自上次预览后数据已发生变化。下方已刷新为最新影响预览与新句柄，系统不会自动提交——请核对后再次确认。",
+      "自上次预览后数据已发生变化。上方已刷新为最新影响预览，系统不会自动提交——请核对变更并勾选下方确认框后再确认。",
+    privacyDeleteReviewAck: "我已核对更新后的删除影响",
+    privacyDeleteRefusedBanner: (code, reason, kind) => {
+      if (kind === "premise") {
+        return "当前版本暂不支持删除此源数据，因为它产生的记录正被另一条记录作为前提引用。";
+      }
+      if (kind === "pending_items_touched") {
+        return "当前版本暂不支持在受影响记录存在未处理异常项时删除此源数据。请先处理下方关联事项，再重新尝试删除。";
+      }
+      if (reason === "source") {
+        return "相关源数据已进入待删除状态或已被移除，无法继续执行本次删除。";
+      }
+      return `自预览后数据状态已发生变化，当前无法执行此删除（${reason ?? code}）。`;
+    },
+    privacyDeleteRefusedDeletionsLabel: "关联删除事项",
+    privacyDeleteUnsupportedBanner: (kind) => {
+      if (kind === "premise") {
+        return "当前版本暂不支持删除此源数据，因为它产生的记录正被另一条记录作为前提引用。";
+      }
+      if (kind === "pending_items_touched") {
+        return "当前版本暂不支持在受影响记录存在未处理异常项（如疑似重复标记）时删除此源数据。请先处理下方关联事项，再重新尝试删除。";
+      }
+      if (kind === "external_key") {
+        return "当前版本暂不支持删除包含外部键约束记录的源数据。";
+      }
+      return "当前版本的 SaveSlot 暂不支持删除此源数据。";
+    },
+    privacyDeleteUnsupportedItemsLabel: "需先处理的待确认事项",
     privacyDeleteExpiredBanner: "本次删除预览已过期，请刷新预览后重新确认。",
     privacyDeleteExecutedBanner: (itemId) => `该删除预览已确认执行（事项 ${itemId}）。`,
+    privacyDeleteReplayedBanner:
+      "该删除此前已确认提交。请打开下方删除事项查看最新状态；如仍在宽限期内，可在详情页撤回。",
     privacyDeleteRefreshPreview: "刷新预览",
     privacyDeleteReceiptTitle: "已进入删除宽限期",
     privacyDeleteReceiptDesc: (itemId) => `已创建删除事项 ${itemId}，宽限期内可随时撤回。`,
@@ -832,7 +917,34 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     privacyDeleteCancelling: "撤回中…",
     privacyDeleteCancelledBanner: "删除已撤回，数据已恢复。",
     privacyDeleteGraceExpiredBanner: "宽限期已过，无法再撤回该删除。",
-    privacyDeleteLoadMoreRows: "加载更多受影响记录",
+    privacyDeleteShowMoreRows: (remaining) => `展开更多受影响记录（剩余 ${remaining} 条）`,
+    privacyDeleteRowResultLabels: {
+      deleted: "整行删除",
+      kept_fields_cleared: "保留记录、清空部分字段",
+      fields_reverted: "回退为更早的值",
+      resegmented: "有效期分段已调整",
+      sources_changed: "源数据引用已更新",
+    },
+    privacyDeleteNotDeletedLabels: {
+      external_file: "SaveSlot 之外的外部文件",
+      schema_text: "表与字段的结构定义文本",
+      retained_metadata: "操作元数据（时间、操作者与记录存在标记）",
+      connection_names: "连接端名称",
+      operation_labels: "操作标签与任务名称",
+    },
+    privacyDeleteRemovesOthersHeading: "将移除其他写者写入的数据",
+    privacyDeleteRemovesOthersNote:
+      "删除这些源数据后，之前受限的撤回、撤销或裁决会随之生效，进而移除其他写者写入的数据。",
+    privacyDeleteRemovesOthersWriters: (writers) => `受影响写者：${writers.join("、")}`,
+    privacyDeleteNowEffectiveHeading: "将随之生效的待确认写入",
+    privacyDeleteItemBecomes: (becomes) =>
+      becomes === "superseded" ? "事项随之关闭" : "事项保持待处理",
+    privacyDeleteNowAwaitingHeading: "删除后需重新确认的写入",
+    privacyDeleteGroupKeysClearedHeading: "将清空的派生汇总分组",
+    privacyDeleteGroupKeysClearedRow: (table, count) => `${table}：清空 ${count} 个分组`,
+    privacyDeleteSupersededCount: (n) => `随之关闭的待确认事项：${n}`,
+    privacyDeleteDanglingRefsCount: (n) => `将失效的跨表引用：${n}`,
+    privacyDeleteOrphanedSourcesCount: (n) => `不再关联任何记录的源数据：${n}`,
 
     listHeading: "我的页面",
     listSubtitle: "由 Agent 为你生成的实时数据视图，随数据写入自动更新。",
@@ -1213,27 +1325,43 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
       `Target is affected by a pending deletion and cannot be resolved now. Latest grace deadline: ${expiresAt}.`,
     pendingBlockedDeletionsLabel: "Blocking deletions",
     pendingOverdueBanner: (expiresAt) =>
-      `Grace period ended at ${expiresAt}; awaiting physical erasure. Cancellation is no longer available.`,
+      `Grace period ended at ${expiresAt}; awaiting permanent removal. Cancellation is no longer available.`,
     pendingResolvedBanner: (decision, actor, at, seq) =>
       `Resolved at ${at} by ${actor} (decision: ${decision}, op #${seq}).`,
     pendingExecutedBanner: (reason, at, seq) =>
-      `Physically erased at ${at} (reason: ${reason}, op #${seq}).`,
+      `Permanently removed at ${at} (reason: ${reason}, op #${seq}).`,
     pendingSupersededBanner: (reason, at, by) =>
       by !== undefined
         ? `Superseded at ${at} (reason: ${reason}, op #${by}).`
         : `Superseded at ${at} (reason: ${reason}).`,
     pendingMismatchBanner:
-      "This item changed since you loaded it. Updated details and item version are shown below — nothing was resent automatically. Review and confirm again.",
+      "This item changed since you loaded it. Updated details and item version are shown above — nothing was resent automatically. Review the updated details and check the box below before submitting again.",
+    pendingMismatchReviewAck: "I have reviewed the updated details",
+    pendingMismatchConfirmHint:
+      "Check the box above after reviewing the updated details to re-enable the action buttons.",
     pendingClosedErrorBanner: (detail) => `This item is already closed: ${detail}`,
     pendingReadFirstBanner:
       "Web sessions do not fall back on earlier reads. Reload this item's details before submitting a decision.",
     pendingForbiddenBanner:
-      "This decision requires a user session and cannot be submitted from the web viewer. Use the confirmation page or CLI instructions below.",
+      "This decision now requires a user session and cannot be submitted from the web viewer. Details have been reloaded — use the confirmation page or CLI instructions below.",
     pendingResolveSuccessBanner: (decision, itemVer) =>
       `Submitted decision "${decision}" (new item version ${itemVer}).`,
     pendingResolveSuccessCancelled: (rowsCount) =>
       `Privacy deletion cancelled (${rowsCount} row(s) restored).`,
     pendingResolveSuccessSchema: (sv) => `Schema change switched to v${sv}.`,
+    pendingResolveSchemaNotSwitched: (state, progress) => {
+      if (state === "failed") {
+        return "Schema change was confirmed, but the migration failed and the schema has not switched.";
+      }
+      const prog = progress !== undefined ? ` (${progress.done}/${progress.total})` : "";
+      const stateLabel =
+        state === "building" ? "migration still building" : (state ?? "in progress");
+      return `Schema change was confirmed, but has not switched yet (${stateLabel}${prog}).`;
+    },
+    pendingResolveSchemaFailure: (table, field, row, reason) =>
+      `Migration failure at ${table}.${field} (row ${row}: ${reason})`,
+    pendingUnknownDecisionsHint: (decisions) =>
+      `Decisions not supported in this viewer version: ${decisions.join(", ")}.`,
     pendingActionsHeading: "Resolve item",
     pendingNoteLabel: "Note (optional)",
     pendingNotePlaceholder: "Add an optional note…",
@@ -1288,11 +1416,11 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     pendingDeletionCountdownLabel: "Time remaining",
     pendingDeletionAbsoluteDeadline: (at) => `Absolute deadline: ${at}`,
     pendingDeletionGraceEndedNote:
-      "The grace period deadline has passed on the local clock; cancellation is disabled.",
+      "Your device clock is past the deadline. If the service still has time left, you can still try cancelling below.",
     pendingDeletionSourcesHeading: "Sources to delete",
     pendingDeletionRowsHeading: "Affected rows",
     pendingDeletionTruncated: (shown, total) => `Showing first ${shown} of ${total}`,
-    pendingDeletionStatesHeading: "Erasure states",
+    pendingDeletionStatesHeading: "Removal progress",
     pendingDeletionUnmanagedBackup: "Unmanaged backups",
     pendingDeletionDeferredNextStart: "Deferred to next start if service is offline at expiry",
     pendingPartialDeletedNote:
@@ -1305,9 +1433,9 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     privacyDeleteTotals: (sources, rows, derived) =>
       `Affects ${sources} source(s) · ${rows} row(s) · ${derived} derived`,
     privacyDeleteGraceNote: "If confirmed now, the grace period ends at:",
-    privacyDeleteHandleExpires: (at) => `Preview confirmation handle valid until ${at}`,
+    privacyDeleteHandleExpires: (at) => `Preview valid until ${at}`,
     privacyDeleteLocalDeferred:
-      "Local mode: if SaveSlot is not running at expiry, physical erasure runs on next start.",
+      "Local mode: if SaveSlot is not running at expiry, permanent removal runs on next start.",
     privacyDeleteAffectedSources: "Sources included",
     privacyDeleteAffectedRows: "Affected rows preview",
     privacyDeleteAffectedArtifacts: "Artifacts reading this slot",
@@ -1316,13 +1444,43 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     privacyDeleteOtherEffects: "Additional effects",
     privacyDeleteNotDeleted: "Not deleted",
     privacyDeleteConfirmBtn: "Confirm privacy deletion",
+    privacyDeleteConfirmUpdatedBtn: "Confirm updated deletion",
     privacyDeleteConfirming: "Confirming…",
     privacyDeleteOutdatedBanner:
-      "Slot data changed since this preview was generated. Updated impact and a fresh confirmation handle are shown below — nothing was submitted automatically. Review and confirm again.",
+      "Slot data changed since this preview was generated. The updated impact is shown above — nothing was submitted automatically. Review the updated preview and check the box below before confirming.",
+    privacyDeleteReviewAck: "I have reviewed the updated deletion impact",
+    privacyDeleteRefusedBanner: (code, reason, kind) => {
+      if (kind === "premise") {
+        return "This source cannot be deleted in this version because a record it produced is referenced as a premise by another record.";
+      }
+      if (kind === "pending_items_touched") {
+        return "This source cannot be deleted in this version while an affected record has an open pending item. Resolve the linked item(s) first, then try deleting again.";
+      }
+      if (reason === "source") {
+        return "This deletion can no longer proceed because one or more sources are already pending deletion or removed.";
+      }
+      return `This deletion can no longer proceed because the data changed (${reason ?? code}).`;
+    },
+    privacyDeleteRefusedDeletionsLabel: "Related deletion items",
+    privacyDeleteUnsupportedBanner: (kind) => {
+      if (kind === "premise") {
+        return "This source cannot be deleted in this version because a record it produced is referenced as a premise by another record.";
+      }
+      if (kind === "pending_items_touched") {
+        return "This source cannot be deleted in this version while an affected record has an open pending item (such as a flagged duplicate). Resolve the linked item(s) first, then try deleting again.";
+      }
+      if (kind === "external_key") {
+        return "This source cannot be deleted in this version because it affects a table with an external key.";
+      }
+      return "Deleting this source is not supported in this version of SaveSlot.";
+    },
+    privacyDeleteUnsupportedItemsLabel: "Pending items to resolve first",
     privacyDeleteExpiredBanner:
-      "This deletion preview handle expired. Refresh the preview before confirming.",
+      "This deletion preview expired. Refresh the preview before confirming.",
     privacyDeleteExecutedBanner: (itemId) =>
       `This preview was already confirmed as deletion item ${itemId}.`,
+    privacyDeleteReplayedBanner:
+      "This confirmation was already processed earlier. Open the deletion item to check its current status or cancel if it is still within the grace period.",
     privacyDeleteRefreshPreview: "Refresh preview",
     privacyDeleteReceiptTitle: "Privacy deletion scheduled",
     privacyDeleteReceiptDesc: (itemId) =>
@@ -1332,7 +1490,34 @@ const STRINGS: Record<ViewerLocale, Omit<ViewerStrings, keyof UiStrings>> = {
     privacyDeleteCancelledBanner: "Deletion cancelled and affected data restored.",
     privacyDeleteGraceExpiredBanner:
       "The grace period has ended, so this deletion can no longer be cancelled.",
-    privacyDeleteLoadMoreRows: "Load more affected rows",
+    privacyDeleteShowMoreRows: (remaining) => `Show more rows (${remaining} remaining)`,
+    privacyDeleteRowResultLabels: {
+      deleted: "Row deleted",
+      kept_fields_cleared: "Kept, some fields cleared",
+      fields_reverted: "Reverted to earlier values",
+      resegmented: "Time ranges adjusted",
+      sources_changed: "Source links updated",
+    },
+    privacyDeleteNotDeletedLabels: {
+      external_file: "External files outside SaveSlot",
+      schema_text: "Table and field schema text",
+      retained_metadata: "Operation metadata (timestamps, actors, row existence)",
+      connection_names: "Connected client names",
+      operation_labels: "Operation labels and task names",
+    },
+    privacyDeleteRemovesOthersHeading: "Removes data written by other writers",
+    privacyDeleteRemovesOthersNote:
+      "Deleting these sources lets an earlier undo, revoke, or decision take effect and remove data written by another writer.",
+    privacyDeleteRemovesOthersWriters: (writers) => `Writers affected: ${writers.join(", ")}`,
+    privacyDeleteNowEffectiveHeading: "Pending writes that will now take effect",
+    privacyDeleteItemBecomes: (becomes) =>
+      becomes === "superseded" ? "Item closes" : "Item stays open",
+    privacyDeleteNowAwaitingHeading: "Writes needing confirmation after deletion",
+    privacyDeleteGroupKeysClearedHeading: "Derived summary groups cleared",
+    privacyDeleteGroupKeysClearedRow: (table, count) => `${table}: ${count} group(s) cleared`,
+    privacyDeleteSupersededCount: (n) => `Pending items closed: ${n}`,
+    privacyDeleteDanglingRefsCount: (n) => `References left pointing to deleted rows: ${n}`,
+    privacyDeleteOrphanedSourcesCount: (n) => `Sources left with no remaining rows: ${n}`,
 
     listHeading: "Artifacts",
     listSubtitle: "Live views built by your agents, refreshed as your data changes.",

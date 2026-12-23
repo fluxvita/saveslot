@@ -21,7 +21,7 @@ import type {
   Span,
   Values,
 } from "@fluxvita/saveslot-contract";
-import { type MouseEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type MouseEvent, type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { type WebClient, WebError } from "../client.ts";
 import { useActivityPoll } from "../hooks/useActivityPoll.ts";
 import { formatInstantShort, getStrings, type ViewerLocale } from "../i18n.ts";
@@ -32,6 +32,7 @@ import {
   extractItemClosedInfo,
   formatGraceCountdown,
   isSafeConfirmUrl,
+  nextSelectedCandidate,
   runPendingDetailLoad,
   viewerSubmittableDecisions,
 } from "../pending-helpers.ts";
@@ -211,6 +212,20 @@ function decisionButtonClass(decision: Decision): string {
     return "wv-btn wv-btn-danger";
   }
   return "wv-btn";
+}
+
+function isKnownDecision(
+  labels: ReturnType<typeof getStrings>["pendingDecisionLabels"],
+  decision: string,
+): decision is Decision {
+  return Object.hasOwn(labels, decision);
+}
+
+function decisionLabel(
+  labels: ReturnType<typeof getStrings>["pendingDecisionLabels"],
+  decision: string,
+): string {
+  return isKnownDecision(labels, decision) ? labels[decision] : decision;
 }
 
 function AwaitingSection({
@@ -574,7 +589,7 @@ function DeletionSection({
 }) {
   const s = getStrings(locale);
   const countdown = computeGraceCountdown(detail.expires_at, nowMs);
-  const isExpired = detail.overdue === true || countdown.expired;
+  const localClockPast = detail.overdue !== true && countdown.expired;
   const formattedDeadline = formatInstantShort(detail.expires_at, locale, { includeYear: true });
   const sources = detail.sources ?? [];
   const rows = detail.rows ?? [];
@@ -593,13 +608,15 @@ function DeletionSection({
               )}
             </span>
           </div>
-          <div className={`wv-grace-box ${isExpired ? "is-expired" : ""}`}>
+          <div
+            className={`wv-grace-box ${detail.overdue === true || localClockPast ? "is-expired" : ""}`}
+          >
             <span className="wv-meta-k">{s.pendingDeletionCountdownLabel}</span>
             <div className="wv-grace-countdown num">{formatGraceCountdown(countdown, locale)}</div>
             <div className="wv-grace-deadline num">
               {s.pendingDeletionAbsoluteDeadline(formattedDeadline)}
             </div>
-            {isExpired && <div className="wv-filter-error">{s.pendingDeletionGraceEndedNote}</div>}
+            {localClockPast && <div className="wv-rev-meta">{s.pendingDeletionGraceEndedNote}</div>}
           </div>
         </section>
       )}
@@ -695,6 +712,11 @@ export function PendingDetailContent({
   note,
   submitting,
   copiedCommand,
+  mismatchNotice = false,
+  reviewAcknowledged = false,
+  mismatchBoxRef,
+  rejectedDecisions,
+  onToggleReviewAck,
   onSelectCandidate,
   onNoteChange,
   onSubmitDecision,
@@ -709,6 +731,11 @@ export function PendingDetailContent({
   readonly note: string;
   readonly submitting: boolean;
   readonly copiedCommand: string | null;
+  readonly mismatchNotice?: boolean;
+  readonly reviewAcknowledged?: boolean;
+  readonly mismatchBoxRef?: RefObject<HTMLDivElement | null> | undefined;
+  readonly rejectedDecisions?: ReadonlySet<string> | undefined;
+  readonly onToggleReviewAck?: ((checked: boolean) => void) | undefined;
   readonly onSelectCandidate: (index: number) => void;
   readonly onNoteChange: (value: string) => void;
   readonly onSubmitDecision: (decision: Decision) => void;
@@ -716,14 +743,20 @@ export function PendingDetailContent({
   readonly onOpenPendingItem: (itemId: string) => void;
 }) {
   const s = getStrings(locale);
-  const deletionCountdown =
-    detail.type === "deletion" ? computeGraceCountdown(detail.expires_at, nowMs) : undefined;
-  const graceExpired =
-    detail.type === "deletion" && (detail.overdue === true || deletionCountdown?.expired === true);
-  const submittable = viewerSubmittableDecisions(detail, graceExpired);
+  // Keep cancel button available whenever the server reports the item open and offering `cancel`.
+  const allSubmittable = viewerSubmittableDecisions(detail).filter(
+    (d) => rejectedDecisions?.has(d) !== true,
+  );
+  const knownSubmittable = allSubmittable.filter((d) =>
+    isKnownDecision(s.pendingDecisionLabels, d),
+  );
+  const unknownDecisions = allSubmittable.filter(
+    (d) => !isKnownDecision(s.pendingDecisionLabels, d),
+  );
   const userOnly = detail.status === "open" ? (detail.user_session_only ?? []) : [];
   const showNoteInput =
-    detail.status === "open" && detail.type !== "deletion" && submittable.length > 0;
+    detail.status === "open" && detail.type !== "deletion" && knownSubmittable.length > 0;
+  const needsReviewAck = mismatchNotice && !reviewAcknowledged;
 
   const handlePendingLink = (e: MouseEvent<HTMLAnchorElement>, targetItemId: string) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
@@ -836,7 +869,7 @@ export function PendingDetailContent({
                   detail.resolution.seq,
                 )
               : s.pendingResolvedBanner(
-                  s.pendingDecisionLabels[detail.resolution.decision],
+                  decisionLabel(s.pendingDecisionLabels, detail.resolution.decision),
                   detail.resolution.actor.name,
                   formatInstantShort(detail.resolution.at, locale, { includeYear: true }),
                   detail.resolution.seq,
@@ -868,7 +901,7 @@ export function PendingDetailContent({
           detail={detail}
           locale={locale}
           selectedCandidate={selectedCandidate}
-          allowCandidateSelect={submittable.includes("take_candidate")}
+          allowCandidateSelect={knownSubmittable.includes("take_candidate")}
           onSelectCandidate={onSelectCandidate}
         />
       )}
@@ -887,7 +920,11 @@ export function PendingDetailContent({
           {userOnly.length > 0 && (
             <section className="wv-user-only-box" aria-label={s.pendingUserSessionOnlyTitle}>
               <h3>{s.pendingUserSessionOnlyTitle}</h3>
-              <p>{s.pendingUserSessionOnlyDesc(userOnly.map((d) => s.pendingDecisionLabels[d]))}</p>
+              <p>
+                {s.pendingUserSessionOnlyDesc(
+                  userOnly.map((d) => decisionLabel(s.pendingDecisionLabels, d)),
+                )}
+              </p>
               {sessionMode === "server" ? (
                 isSafeConfirmUrl(detail.confirm_url) ? (
                   <div className="wv-decision-bar">
@@ -925,6 +962,20 @@ export function PendingDetailContent({
             </section>
           )}
 
+          {mismatchNotice && (
+            <div ref={mismatchBoxRef} className="wv-reconfirm-box" role="alert" tabIndex={-1}>
+              <span>{s.pendingMismatchBanner}</span>
+              <label className="wv-reconfirm-check">
+                <input
+                  type="checkbox"
+                  checked={reviewAcknowledged}
+                  onChange={(e) => onToggleReviewAck?.(e.target.checked)}
+                />
+                <span>{s.pendingMismatchReviewAck}</span>
+              </label>
+            </div>
+          )}
+
           {showNoteInput && (
             <label className="wv-field">
               <span>{s.pendingNoteLabel}</span>
@@ -939,29 +990,45 @@ export function PendingDetailContent({
             </label>
           )}
 
-          {submittable.length > 0 ? (
-            <div className="wv-decision-bar">
-              {submittable.map((decision) => {
-                const needsCandidate =
-                  detail.type === "conflict" &&
-                  decision === "take_candidate" &&
-                  selectedCandidate === undefined;
-                return (
-                  <button
-                    key={decision}
-                    type="button"
-                    className={decisionButtonClass(decision)}
-                    disabled={submitting || needsCandidate}
-                    onClick={() => onSubmitDecision(decision)}
-                  >
-                    {submitting ? s.pendingSubmitting : s.pendingDecisionLabels[decision]}
-                  </button>
-                );
-              })}
-            </div>
-          ) : userOnly.length === 0 ? (
+          {knownSubmittable.length > 0 ? (
+            <>
+              <div className="wv-decision-bar">
+                {knownSubmittable.map((decision) => {
+                  const needsCandidate =
+                    detail.type === "conflict" &&
+                    decision === "take_candidate" &&
+                    selectedCandidate === undefined;
+                  return (
+                    <button
+                      key={decision}
+                      type="button"
+                      className={decisionButtonClass(decision)}
+                      disabled={submitting || needsCandidate || needsReviewAck}
+                      onClick={() => onSubmitDecision(decision)}
+                    >
+                      {submitting ? s.pendingSubmitting : s.pendingDecisionLabels[decision]}
+                    </button>
+                  );
+                })}
+              </div>
+              {needsReviewAck && <p className="wv-hint-text">{s.pendingMismatchConfirmHint}</p>}
+            </>
+          ) : userOnly.length === 0 && unknownDecisions.length === 0 ? (
             <p className="wv-hint-text">{s.pendingNoActionsAvailable}</p>
           ) : null}
+
+          {unknownDecisions.length > 0 && (
+            <div className="wv-unknown-decisions" role="note">
+              <span>{s.pendingUnknownDecisionsHint(unknownDecisions)}</span>
+              <div className="wv-inline-links">
+                {unknownDecisions.map((dec) => (
+                  <span key={dec} className="wv-meta-chip wv-mono-text">
+                    {dec}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
         </section>
       )}
     </div>
@@ -996,22 +1063,28 @@ export function PendingDetailPage({
   const [note, setNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [mismatchNotice, setMismatchNotice] = useState(false);
+  const [mismatchVersion, setMismatchVersion] = useState(0);
+  const [reviewAcknowledged, setReviewAcknowledged] = useState(false);
+  const [rejectedDecisions, setRejectedDecisions] = useState<ReadonlySet<string>>(() => new Set());
   const [actionError, setActionError] = useState<string | null>(null);
-  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<{
+    readonly tone: "good" | "warn" | "bad";
+    readonly text: string;
+  } | null>(null);
   const [copiedCommand, setCopiedCommand] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const detailGateRef = useRef<RequestGate | null>(null);
   if (detailGateRef.current === null) detailGateRef.current = new RequestGate();
+  const prevDetailRef = useRef<PendingDetailResult | null>(null);
+  const mismatchBoxRef = useRef<HTMLDivElement | null>(null);
 
   const applyDetail = useCallback((next: PendingDetailResult) => {
+    const prev = prevDetailRef.current;
+    prevDetailRef.current = next;
     setDetail(next);
-    if (next.type === "conflict") {
-      setSelectedCandidate((prev) => {
-        if (prev !== undefined && next.candidates.some((c) => c.index === prev)) return prev;
-        return next.candidates.length === 1 ? next.candidates[0]?.index : undefined;
-      });
-    } else {
-      setSelectedCandidate(undefined);
+    setSelectedCandidate((prevSel) => nextSelectedCandidate(prev, next, prevSel));
+    if (prev === null || prev.id !== next.id || prev.item_ver !== next.item_ver) {
+      setRejectedDecisions(new Set());
     }
   }, []);
 
@@ -1035,11 +1108,27 @@ export function PendingDetailPage({
   }, [applyDetail, client, itemId, onUnauthorized]);
 
   useEffect(() => {
+    setMismatchNotice(false);
+    setReviewAcknowledged(false);
+    setRejectedDecisions(new Set());
+    setActionError(null);
+    setActionNotice(null);
     void loadDetail();
     return () => {
       detailGateRef.current?.abort();
     };
   }, [loadDetail]);
+
+  // Bring the inline 409 notice into view and move focus to it so it cannot be missed.
+  useEffect(() => {
+    if (!mismatchNotice || mismatchVersion === 0) return;
+    const node = mismatchBoxRef.current;
+    if (node === null) return;
+    if (typeof node.scrollIntoView === "function") {
+      node.scrollIntoView({ block: "nearest", behavior: "instant" });
+    }
+    node.focus();
+  }, [mismatchNotice, mismatchVersion]);
 
   // Local 1-second timer for open privacy deletion grace periods.
   useEffect(() => {
@@ -1063,6 +1152,8 @@ export function PendingDetailPage({
   const handleManualRefresh = () => {
     activity.dismissAndAcknowledge();
     setMismatchNotice(false);
+    setReviewAcknowledged(false);
+    setRejectedDecisions(new Set());
     setActionError(null);
     void loadDetail();
   };
@@ -1080,10 +1171,10 @@ export function PendingDetailPage({
 
   const handleSubmitDecision = async (decision: Decision) => {
     if (detail === null || submitting) return;
+    if (mismatchNotice && !reviewAcknowledged) return;
     setSubmitting(true);
-    setMismatchNotice(false);
     setActionError(null);
-    setActionSuccess(null);
+    setActionNotice(null);
     try {
       const isDeletionCancel = detail.type === "deletion" && decision === "cancel";
       const result = await client.resolvePendingItem(detail.id, {
@@ -1096,16 +1187,48 @@ export function PendingDetailPage({
           : {}),
         ...(!isDeletionCancel && note.trim() !== "" ? { note: note.trim() } : {}),
       });
-      const parts = [
-        s.pendingResolveSuccessBanner(s.pendingDecisionLabels[result.decision], result.item_ver),
-      ];
+      setMismatchNotice(false);
+      setReviewAcknowledged(false);
+      let tone: "good" | "warn" | "bad" = "good";
+      const parts: string[] = [];
+      if (result.schema !== undefined) {
+        if (result.schema.switched) {
+          parts.push(
+            s.pendingResolveSuccessBanner(
+              decisionLabel(s.pendingDecisionLabels, result.decision),
+              result.item_ver,
+            ),
+          );
+          if (result.schema.sv !== undefined) {
+            parts.push(s.pendingResolveSuccessSchema(result.schema.sv));
+          }
+        } else {
+          const mig = result.schema.migration;
+          tone = mig?.state === "failed" || mig?.failure !== undefined ? "bad" : "warn";
+          parts.push(s.pendingResolveSchemaNotSwitched(mig?.state, mig?.progress));
+          if (mig?.failure !== undefined) {
+            parts.push(
+              s.pendingResolveSchemaFailure(
+                mig.failure.table,
+                mig.failure.field,
+                mig.failure.row,
+                mig.failure.reason,
+              ),
+            );
+          }
+        }
+      } else {
+        parts.push(
+          s.pendingResolveSuccessBanner(
+            decisionLabel(s.pendingDecisionLabels, result.decision),
+            result.item_ver,
+          ),
+        );
+      }
       if (result.cancelled !== undefined) {
         parts.push(s.pendingResolveSuccessCancelled(result.cancelled.rows.length));
       }
-      if (result.schema?.switched === true && result.schema.sv !== undefined) {
-        parts.push(s.pendingResolveSuccessSchema(result.schema.sv));
-      }
-      setActionSuccess(parts.join(" "));
+      setActionNotice({ tone, text: parts.join(" ") });
       setNote("");
       onPendingMutated?.();
       await loadDetail();
@@ -1116,13 +1239,17 @@ export function PendingDetailPage({
       }
       const updatedCurrent = extractConfirmationMismatchCurrent(err);
       if (updatedCurrent !== undefined) {
-        // Refresh UI to server's `current` and require a fresh human confirmation; NEVER auto-resend.
+        // Refresh UI to server's `current`, clear candidate choice, and require explicit review ack.
         applyDetail(updatedCurrent);
         setMismatchNotice(true);
+        setReviewAcknowledged(false);
+        setMismatchVersion((v) => v + 1);
         return;
       }
       const closedInfo = extractItemClosedInfo(err);
       if (closedInfo !== undefined) {
+        setMismatchNotice(false);
+        setReviewAcknowledged(false);
         const detailText =
           closedInfo.reason === "expired" && closedInfo.expiresAt !== undefined
             ? s.pendingOverdueBanner(
@@ -1144,7 +1271,12 @@ export function PendingDetailPage({
         return;
       }
       if (err instanceof WebError && err.status === 403 && err.code === "insufficient_scope") {
+        setMismatchNotice(false);
+        setReviewAcknowledged(false);
+        setRejectedDecisions((prev) => new Set([...prev, decision]));
         setActionError(s.pendingForbiddenBanner);
+        // Re-fetch details so updated `user_session_only` / `confirm_url` / CLI guidance appears.
+        await loadDetail();
         return;
       }
       setActionError(err instanceof WebError ? `${err.message} (${err.code})` : String(err));
@@ -1221,21 +1353,24 @@ export function PendingDetailPage({
         </div>
       )}
 
-      {mismatchNotice && (
-        <div className="wv-banner wv-banner-warn" role="alert">
-          <span>{s.pendingMismatchBanner}</span>
-        </div>
-      )}
-
       {actionError !== null && (
         <div className="wv-banner wv-banner-bad" role="alert">
           <span>{actionError}</span>
         </div>
       )}
 
-      {actionSuccess !== null && (
-        <div className="wv-banner wv-banner-good" role="status">
-          <span>{actionSuccess}</span>
+      {actionNotice !== null && (
+        <div
+          className={`wv-banner ${
+            actionNotice.tone === "bad"
+              ? "wv-banner-bad"
+              : actionNotice.tone === "warn"
+                ? "wv-banner-warn"
+                : "wv-banner-good"
+          }`}
+          role={actionNotice.tone === "good" ? "status" : "alert"}
+        >
+          <span>{actionNotice.text}</span>
         </div>
       )}
 
@@ -1251,6 +1386,11 @@ export function PendingDetailPage({
           note={note}
           submitting={submitting}
           copiedCommand={copiedCommand}
+          mismatchNotice={mismatchNotice}
+          reviewAcknowledged={reviewAcknowledged}
+          mismatchBoxRef={mismatchBoxRef}
+          rejectedDecisions={rejectedDecisions}
+          onToggleReviewAck={setReviewAcknowledged}
           onSelectCandidate={setSelectedCandidate}
           onNoteChange={setNote}
           onSubmitDecision={(dec) => void handleSubmitDecision(dec)}
