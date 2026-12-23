@@ -375,7 +375,7 @@
 
 **确认或拒绝**（`resolve`）：`item.resolved`（头）→ `schema.confirmed` 或 `schema.rejected` → 确认时接着是 `schema.switched`（不需要重建物理表；其后是填派生表的 `write.derived` 与至多一条 `premise.changed`，见本节末）或 `schema.migration_started`。草稿里凡按"从未被写入"编译的改动（`class` 因此记 `metadata`、可以不给 `migrate` 的那些），所在的表在确认时已被写入的，`resolve` 一律被拒（`draft_outdated`，`table_written`），不产生任何事件，事项保持未决。确认时不按写入过的表重新编译：`schema.compiled` 里记下的、确认方看到的判定就是要执行的判定。
 
-**迁移结束**（确认之后紧接着的构建与切换，或打开租户时接着做崩溃留下的，data-model「失败与崩溃」）：`schema.switched`（头，`actor: "system"`，`trigger: "migration"`）→ 填派生表的 `write.derived`（见下）→ 因切换被取代的事项各一条 `item.superseded` → `premise.changed`（见下）。失败则是 `schema.migration_failed`（头）。
+**迁移结束**（确认之后紧接着的构建与切换，或打开租户时接着做崩溃留下的，data-model「失败与崩溃」）：`schema.switched`（头，`actor: "system"`，`trigger: "migration"`）→ 填派生表的 `write.derived`（见下）→ 因切换被取代的事项各一条 `item.superseded` → `premise.changed`（见下）。失败则是 `schema.migration_failed`（头）。恢复流程也会写 `schema.migration_failed`（`build_failed`），不经构建：要重新生成某个 slot 整个 slot 的删除确认，而这个 slot 里还有进行中的迁移时，在同一个事务里、排在那条确认之前（data-model [`03-data-model/03-deletion.md`](03-data-model/03-deletion.md)「删除登记」）。
 
 **切换时的派生表**：任何一次切换（提交即自动生效的、确认的、迁移结束的）里，`schema.switched` 之后紧跟这次切换填派生表的 `write.derived`，排在因切换被取代的事项的 `item.superseded` 与 `premise.changed` 之前。规则版本变了的每张派生表（新加的、改了规则的、因依赖方重编而规则版本加 1 的、从未被写入的基础表改成的）按新规则在当前基础数据上求值，每个有行的分区一条；之后按派生依赖刷新读这些表的下游派生表，下游只为结果变了的分区记。次序先按派生依赖的拓扑序，同一张表内按 `partition_id`。`write.derived` 的 `actor` 是这次操作头事件的 `actor`（提交方、确认方，或迁移结束时的 `system`），`read_pos` 是 `schema.switched`。规则版本没变的派生表不记。建 slot 时基础表是空的，没有这些事件。读时计算的派生表（`time_dependency` 为 `now`）不填、不记。依据见 [`../process/decisions/derived-tables-on-an-existing-slot.md`](../process/decisions/derived-tables-on-an-existing-slot.md)。
 

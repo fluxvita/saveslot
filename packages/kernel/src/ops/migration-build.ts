@@ -209,6 +209,19 @@ async function migrationOf(tx: ReadTx, id: string): Promise<Migration | undefine
       };
 }
 
+/**
+ * Migration `id` if it is to be built or ended here: started, its slot not frozen by a whole slot's
+ * deletion. No path leaves a frozen slot with one (a confirmation is refused while it is in
+ * progress, and a restore ends it before it makes a confirmation up); were there one, nothing is
+ * written in the slot, whose blocks past the confirmation's `upto` no tombstone clears.
+ */
+async function openMigration(tx: ReadTx, id: string): Promise<Migration | undefined> {
+  const m = await migrationOf(tx, id);
+  if (m === undefined || m.state !== "started") return undefined;
+  const r = await tx.query("SELECT 1 FROM slots WHERE id = $1 AND frozen_by IS NOT NULL", [m.slot]);
+  return r.rows.length > 0 ? undefined : m;
+}
+
 /** How migration `id` stands, as its row has it. */
 async function standing(tx: ReadTx, id: string): Promise<MigrationStepResult> {
   const m = await migrationOf(tx, id);
@@ -254,8 +267,8 @@ async function buildAndSwitch(
   now: string,
   testing: MigrationStepTesting | undefined,
 ): Promise<MigrationStepResult> {
-  const m = await migrationOf(tx, id);
-  if (m === undefined || m.state !== "started") return standing(tx, id);
+  const m = await openMigration(tx, id);
+  if (m === undefined) return standing(tx, id);
   const from = await versionOf(tx, m.slot, m.from);
   const to = await versionOf(tx, m.slot, m.to);
   const written = await writtenTables(
@@ -413,15 +426,18 @@ async function buildAndSwitch(
   return { outcome: "switched", migration: m.id, to: m.to };
 }
 
-/** Records migration `id`'s failure in `tx`, if it is still started; how it stands either way. */
+/**
+ * Records migration `id`'s failure in `tx`, if it is still started and its slot not frozen; how it
+ * stands either way.
+ */
 async function recordFailure(
   tx: Tx,
   id: string,
   reason: FailReason,
   now: string,
 ): Promise<MigrationStepResult> {
-  const m = await migrationOf(tx, id);
-  if (m === undefined || m.state !== "started") return standing(tx, id);
+  const m = await openMigration(tx, id);
+  if (m === undefined) return standing(tx, id);
   const op = await appendOperation(tx, {
     actor: "system" as never,
     now: now as never,
@@ -437,6 +453,18 @@ async function recordFailure(
   await applyEvents(tx, eventsOf(op));
   await clearCount(tx, id);
   return { outcome: "failed", migration: id, to: m.to, reason };
+}
+
+/**
+ * Ends every migration of `slot` still started as failed (`build_failed`), in `tx`: a restore's,
+ * before it makes a whole slot's confirmation up (./restore-deletions.ts).
+ */
+export async function failMigrationsOf(tx: Tx, slot: string, now: string): Promise<void> {
+  const r = await tx.query<{ id: string }>(
+    "SELECT id FROM migrations WHERE slot_id = $1 AND state = 'started' ORDER BY id",
+    [slot],
+  );
+  for (const x of r.rows) await recordFailure(tx, x.id, "build_failed", now);
 }
 
 /**
@@ -497,13 +525,12 @@ const countKey = (id: string) => `migration_retry:${id}`;
 
 /**
  * One more build of migration `id`, counted before it starts: the count with it; `limit` when the
- * count had reached the limit already (no build then); `none` for a migration not started. Local
- * runtime state (`task_cursors`, 02-architecture §8), not in the log; lost, it starts again from
- * zero.
+ * count had reached the limit already (no build then); `none` for a migration not started, or in a
+ * frozen slot. Local runtime state (`task_cursors`, 02-architecture §8), not in the log; lost, it
+ * starts again from zero.
  */
 async function countBuild(tx: Tx, id: string): Promise<number | "limit" | "none"> {
-  const m = await migrationOf(tx, id);
-  if (m === undefined || m.state !== "started") return "none";
+  if ((await openMigration(tx, id)) === undefined) return "none";
   const was = await tx.query<{ cursor: string }>(
     "SELECT cursor FROM task_cursors WHERE task = $1",
     [countKey(id)],
