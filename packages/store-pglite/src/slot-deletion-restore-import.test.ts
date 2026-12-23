@@ -31,6 +31,7 @@ import {
   readTail,
   reconcileDeletionRegistry,
   reconcileLog,
+  restoreRowsOf,
   restoreTenant,
   schemaDraft,
   slotInRestoredLog,
@@ -585,6 +586,32 @@ describe("each row of the table, restored from a backup", () => {
       ]);
       await quietOpen(store);
       await replaysTheSame(store);
+    },
+    T,
+  );
+
+  it(
+    "a listed privacy deletion marked absent and not due: carried out with its slot, never pending again",
+    async () => {
+      await written();
+      const p = await privacy("a long walk by the river");
+      const b = await backup();
+      const w = await whole("diary");
+      await carryOutWhole(w);
+      // Marked by hand: carried out with the slot, before its own due time.
+      await anchor.putDeletion(TENANT as never, { ...(await entryOf(p)), absentAtRestore: 1 });
+      const store = await putBack(b);
+      const soon = now();
+      expect(Date.parse((await entryOf(p)).dueAt)).toBeGreaterThan(Date.parse(soon));
+      const row = (await restoreRowsOf(store, anchor, TENANT as never, soon as never)).find(
+        (x) => x.deletion === p,
+      );
+      expect(row).toMatchObject({ registry: "executed", log: "pending", coveredBy: w });
+      const r = await restore(store, anchor, soon);
+      expect(r.deletions).toMatchObject({ ...nothingElse, executed: [w, p] });
+      expect(await entryOf(p)).toMatchObject({ state: "executed" });
+      expect(await entryOf(p)).not.toHaveProperty("absentAtRestore");
+      await quietOpen(store);
     },
     T,
   );

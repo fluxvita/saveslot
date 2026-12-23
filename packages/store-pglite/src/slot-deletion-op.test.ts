@@ -1014,9 +1014,13 @@ describe("the restore flow and a whole slot's entry", () => {
           slotId: diary,
         },
       ];
-      expect(await restoreRowsOf(s.store, anchor, TENANT as never)).toEqual(absent("pending"));
+      expect(await restoreRowsOf(s.store, anchor, TENANT as never, ctx().now)).toEqual(
+        absent("pending"),
+      );
       await anchor.putDeletion(TENANT as never, { ...entry, state: "executed" });
-      expect(await restoreRowsOf(s.store, anchor, TENANT as never)).toEqual(absent("executed"));
+      expect(await restoreRowsOf(s.store, anchor, TENANT as never, ctx().now)).toEqual(
+        absent("executed"),
+      );
       // Then it holds the slot and its data: the confirmation made up, and the tombstone.
       await schemaDraft(s.store, ctx(), {
         document: { slot: "diary", base_version: null, timezone: "UTC", tables: [NOTES, MOODS] },
@@ -1024,7 +1028,7 @@ describe("the restore flow and a whole slot's entry", () => {
       await note("rain");
       const again = await slotId("diary");
       await anchor.putDeletion(TENANT as never, { ...entry, state: "executed", slotId: again });
-      expect(await restoreRowsOf(s.store, anchor, TENANT as never)).toEqual([
+      expect(await restoreRowsOf(s.store, anchor, TENANT as never, ctx().now)).toEqual([
         {
           deletion: entry.deletion,
           registry: "executed",
@@ -1049,7 +1053,7 @@ describe("the restore and a whole slot's deletion only the log has", () => {
       // The register lost it: the log has the deletion, the register does not.
       await anchor.removeDeletion(TENANT as never, r.deletion.id as never);
       const row = async () =>
-        (await restoreRowsOf(s.store, anchor, TENANT as never)).find(
+        (await restoreRowsOf(s.store, anchor, TENANT as never, ctx().now)).find(
           (x) => x.deletion === r.deletion.id,
         );
       expect(await row()).toMatchObject({ registry: "absent", step: { kind: "add" } });

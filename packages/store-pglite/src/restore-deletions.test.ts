@@ -29,16 +29,37 @@ import {
   restoreRowsOf,
   restoreTenant,
   revokeConnection,
+  runDueDeletions,
   schemaDraft,
   type TenantStore,
   write,
 } from "@fluxvita/saveslot-kernel";
 import { openFileAnchorStore } from "@fluxvita/saveslot-kernel/anchor-file";
 import { queryInTx } from "@fluxvita/saveslot-kernel/testing";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { rowVer, versionOps } from "../../kernel/src/store/version-ops.ts";
 import { insertRows } from "./testing/copy-log.fixture.ts";
 import { openReusable, type ReusableStore } from "./testing/reusable-store.fixture.ts";
+
+/** The moments a restore took its rows as of, in the order it did. */
+const judged = vi.hoisted(() => [] as string[]);
+vi.mock("../../kernel/src/ops/restore-deletions.ts", async (original) => {
+  const real = await original<typeof import("../../kernel/src/ops/restore-deletions.ts")>();
+  type Step = "restoreRowsOf" | "heldBeforehand" | "trialDeletions" | "reapplyDeletions";
+  const noted = <K extends Step>(k: K, asOf: (a: Parameters<(typeof real)[K]>) => string) => ({
+    [k]: (...a: Parameters<(typeof real)[K]>) => {
+      judged.push(asOf(a));
+      return (real[k] as (...x: unknown[]) => unknown)(...a);
+    },
+  });
+  return {
+    ...real,
+    ...noted("restoreRowsOf", (a) => a[3]),
+    ...noted("heldBeforehand", (a) => a[0].asOf),
+    ...noted("trialDeletions", (a) => a[0].asOf),
+    ...noted("reapplyDeletions", (a) => a[0].asOf),
+  };
+});
 
 const T = 60_000;
 const TENANT = `tn_${"5".repeat(26)}` as never;
@@ -984,7 +1005,7 @@ describe("an executed deletion the backup has not executed", () => {
         step: { kind: "tombstone" },
       };
       // The backup has live's own confirmation (`origin` `request`): a tombstone, no second step.
-      expect(await restoreRowsOf(await putBack(after), anchor, TENANT)).toEqual([left]);
+      expect(await restoreRowsOf(await putBack(after), anchor, TENANT, LATER)).toEqual([left]);
 
       // The backup has none: the restore makes it again, and is stopped before the tombstone.
       const store = await putBack(before);
@@ -1005,7 +1026,9 @@ describe("an executed deletion the backup has not executed", () => {
       expect(
         (await deletionEvents(store, before)).map((e) => [e.type, e.target?.["origin"]]),
       ).toEqual([["deletion.confirmed", "restored_executed"]]);
-      expect(await restoreRowsOf(store, anchor, TENANT)).toEqual([{ ...left, part: "tombstone" }]);
+      expect(await restoreRowsOf(store, anchor, TENANT, LATER)).toEqual([
+        { ...left, part: "tombstone" },
+      ]);
 
       const r = await restore(store);
       expect(r.resumed).toBe(true);
@@ -1351,6 +1374,345 @@ describe("re-entry: stopped at each point, the result is that of a run not stopp
       ]);
       expect(r.logEnd).toBe(r.restoredSeq);
       await quietOpen(store);
+    },
+    T,
+  );
+});
+
+// A deletion a restore marked "absent at restore" was only written `executed`: nothing was carried
+// out. Put back later on a log that has its source data, before it is due, it is `pending` again
+// (03-deletion «Absent at restore»).
+describe("a deletion marked absent at restore, not due yet, on a later restore", () => {
+  /** Before the deletions' due time, 2026-11-11T08:00. */
+  const SOON = "2026-11-10T09:00:00.000Z" as never;
+  const due = (store: TenantStore, now: string) =>
+    runDueDeletions(store, anchor, { tenant: TENANT, now });
+  const entryOf = async (d: DeletionEntry) =>
+    (await anchor.read(TENANT)).deletions.find((e) => e.deletion === d.deletion);
+
+  /** A pending deletion marked by a restore to a backup before its source data; backups after it. */
+  async function marked() {
+    await said("first");
+    const before = await backup();
+    const source = await said("lunch was 45");
+    const unconfirmed = await backup();
+    const entry = await confirmed([source]);
+    const pendingInLog = await backup();
+    const r = await restore(await putBack(before), anchor, SOON);
+    expect(r.deletions.marked).toEqual([entry.deletion]);
+    expect(await entryOf(entry)).toEqual({
+      ...entry,
+      state: "executed",
+      absentAtRestore: r.restoreCount,
+    });
+    return { entry, source, unconfirmed, pendingInLog };
+  }
+
+  /** Pending again: nothing before it is due, carried out once it is. */
+  async function waitsForItsTime(store: TenantStore, entry: DeletionEntry, source: string) {
+    const now = await entryOf(entry);
+    expect(now).toMatchObject({ state: "pending", dueAt: entry.dueAt });
+    expect(now).not.toHaveProperty("absentAtRestore");
+    expect(await lunches(store)).toEqual(["first"]);
+    await quietOpen(store);
+    await replaysTheSame(store);
+    expect((await due(store, SOON)).executed).toEqual([]);
+    expect(await sourceState(store, source)).toBe("pending_deletion");
+    expect((await due(store, LATER)).executed.map((x) => x.id)).toEqual([entry.deletion]);
+    expect(await entryOf(entry)).toMatchObject({ state: "executed", dueAt: entry.dueAt });
+  }
+
+  it(
+    "the log has its confirmation: pending again, no tombstone before it is due",
+    async () => {
+      const { entry, source, pendingInLog } = await marked();
+      const store = await putBack(pendingInLog);
+      const r = await restore(store, anchor, SOON);
+      expect(r.deletions).toMatchObject({ executed: [], confirmed: [], marked: [] });
+      expect(await deletionEvents(store, r.restoredSeq)).toEqual([]);
+      await waitsForItsTime(store, entry, source);
+    },
+    T,
+  );
+
+  it(
+    "the log has its source data alone: confirmed again, due when it was",
+    async () => {
+      const { entry, source, unconfirmed } = await marked();
+      const store = await putBack(unconfirmed);
+      const r = await restore(store, anchor, SOON);
+      expect(r.deletions).toMatchObject({ executed: [], confirmed: [entry.deletion] });
+      expect(await deletionEvents(store, r.restoredSeq)).toMatchObject([
+        {
+          type: "deletion.confirmed",
+          target: { deletion: entry.deletion, due_at: entry.dueAt, origin: "restored_pending" },
+        },
+      ]);
+      await waitsForItsTime(store, entry, source);
+    },
+    T,
+  );
+
+  it.each(["pendingInLog", "unconfirmed"] as const)(
+    "past its due time (%s): carried out at once, as before",
+    async (which) => {
+      const m = await marked();
+      const store = await putBack(m[which]);
+      const r = await restore(store, anchor, LATER);
+      expect(r.deletions).toMatchObject({ executed: [m.entry.deletion], confirmed: [] });
+      expect(await sourceState(store, m.source)).toBe("removed");
+      expect(await entryOf(m.entry)).toMatchObject({ state: "executed", dueAt: m.entry.dueAt });
+      await quietOpen(store);
+    },
+    T,
+  );
+
+  it.each(["pendingInLog", "unconfirmed"] as const)(
+    "stopped after its step (%s), run again on the same database: the same outcome",
+    async (which) => {
+      const m = await marked();
+      const store = await putBack(m[which]);
+      const stops = new Proxy(anchor, {
+        get: (t, k) => {
+          if (k === "endRestore")
+            return async () => {
+              throw new Error("stopped before the end");
+            };
+          const v = Reflect.get(t, k);
+          return typeof v === "function" ? v.bind(t) : v;
+        },
+      });
+      await expect(restore(store, stops, SOON)).rejects.toThrow("stopped before the end");
+      const before = await entryOf(m.entry);
+      const end = (await store.read((tx) => readTail(tx)))?.seq ?? 0;
+      const r = await restore(store, anchor, SOON);
+      expect(r.resumed).toBe(true);
+      expect(r.deletions).toMatchObject({ executed: [], confirmed: [], marked: [] });
+      expect(await deletionEvents(store, end)).toEqual([]);
+      expect(await entryOf(m.entry)).toEqual(before);
+      await waitsForItsTime(store, m.entry, m.source);
+    },
+    T,
+  );
+
+  it(
+    "withdrawn after the later restore: the content is back, the register and the log agree",
+    async () => {
+      const { entry, source, pendingInLog } = await marked();
+      const store = await putBack(pendingInLog);
+      await restore(store, anchor, SOON);
+      await cancelDeletion(store, anchor, ctx(), {
+        id: entry.deletion,
+        request: { content: `cancel ${entry.deletion}` },
+      });
+      expect((await lunches(store)).sort()).toEqual(["first", "lunch was 45"]);
+      expect(await sourceState(store, source)).toBe("present");
+      expect(await entryOf(entry)).toMatchObject({ state: "cancelled" });
+      await quietOpen(store);
+      expect((await due(store, LATER)).executed).toEqual([]);
+      await replaysTheSame(store);
+    },
+    T,
+  );
+
+  /** The restore stopped at its first write of a register entry: its event is in the log. */
+  const stopsAtFirstEntry = () =>
+    new Proxy(anchor, {
+      get: (t, k) => {
+        if (k === "putDeletion")
+          return async () => {
+            throw new Error("stopped at the first entry");
+          };
+        const v = Reflect.get(t, k);
+        return typeof v === "function" ? v.bind(t) : v;
+      },
+    });
+
+  it.each([
+    ["before it is due", SOON, false],
+    ["past its due time", LATER, false],
+    ["begun before it is due, stopped and taken up past it", SOON, true],
+  ] as const)(
+    "withdrawn in the log, the register behind it (%s): the log's withdrawal stands",
+    async (_, at, stopped) => {
+      await said("first");
+      const before = await backup();
+      const source = await said("lunch was 45");
+      const entry = await confirmed([source]);
+      await withdrawn(entry);
+      const withdrawal = await backup();
+      // The register's write of the withdrawal failed, which a normal opening would correct.
+      await anchor.putDeletion(TENANT, entry);
+      await restore(await putBack(before), anchor, SOON);
+      expect(await entryOf(entry)).toMatchObject({ state: "executed", absentAtRestore: 1 });
+
+      const store = await putBack(withdrawal);
+      if (stopped) {
+        await expect(restore(store, stopsAtFirstEntry(), at)).rejects.toThrow("first entry");
+        expect((await anchor.read(TENANT)).restoreInProgress).toBeDefined();
+      }
+      const r = await restore(store, anchor, stopped ? LATER : at);
+      expect(r.resumed).toBe(stopped);
+      expect(r.deletions).toMatchObject({ executed: [], corrected: [entry.deletion] });
+      const now = await entryOf(entry);
+      expect(now).toMatchObject({ state: "cancelled" });
+      expect(now).not.toHaveProperty("absentAtRestore");
+      expect((await lunches(store)).sort()).toEqual(["first", "lunch was 45"]);
+      expect((await due(store, LATER)).executed).toEqual([]);
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    T,
+  );
+
+  it(
+    "the clock behind the log's end: the checks before writing judge by the time the event gets",
+    async () => {
+      await said("first");
+      const before = await backup();
+      const source = await said("lunch was 45");
+      const entry = await confirmed([source]);
+      // Written past the due time, by a clock ahead of the one the restores run on.
+      await write(
+        live.store,
+        { ...ctx(), now: LATER },
+        {
+          sv: 1,
+          evidence: [{ kind: "user_message", text: "ahead" }],
+          ops: [{ table: "lunches", intent: "insert", set: { amount: "ahead" } }],
+        },
+      );
+      const ahead = await backup();
+      await restore(await putBack(before), anchor, SOON);
+      expect(await entryOf(entry)).toMatchObject({ state: "executed", absentAtRestore: 1 });
+      const store = await putBack(ahead);
+      judged.length = 0;
+      const r = await restore(store, anchor, SOON);
+      expect(judged).toEqual([LATER, LATER, LATER, LATER]);
+      expect(r.deletions).toMatchObject({ executed: [entry.deletion], confirmed: [] });
+      expect((await lunches(store)).sort()).toEqual(["ahead", "first"]);
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    T,
+  );
+
+  it(
+    "withdrawn, the register behind it, carried out on a backup before the withdrawal, marked, then the log with the withdrawal: it stands",
+    async () => {
+      await said("first");
+      const before = await backup();
+      const source = await said("lunch was 45");
+      const entry = await confirmed([source]);
+      const pendingInLog = await backup();
+      await withdrawn(entry);
+      const withdrawal = await backup();
+      await anchor.putDeletion(TENANT, entry);
+      const lost = await putBack(pendingInLog);
+      await restore(lost, anchor, SOON);
+      expect((await due(lost, LATER)).executed.map((x) => x.id)).toEqual([entry.deletion]);
+      await restore(await putBack(before), anchor, LATER);
+      expect(await entryOf(entry)).toMatchObject({ state: "executed", absentAtRestore: 2 });
+
+      const store = await putBack(withdrawal);
+      const r = await restore(store);
+      expect(r.deletions).toMatchObject({ executed: [], corrected: [entry.deletion] });
+      expect(await entryOf(entry)).toMatchObject({ state: "cancelled" });
+      expect((await lunches(store)).sort()).toEqual(["first", "lunch was 45"]);
+      await quietOpen(store);
+      await replaysTheSame(store);
+    },
+    T,
+  );
+
+  /**
+   * Two marked deletions on one row, the source that wrote it and the one that corrected it; the
+   * second due ten hours after the first. `both`: a backup with the row and neither deletion.
+   */
+  async function twoOnARow() {
+    await said("first");
+    const before = await backup();
+    const inserted = await said("lunch was 45");
+    const { row, ver } = (
+      (await query(live.store, ctx(), { table: "lunches" })) as unknown as {
+        rows: { row: string; ver: string; values: { amount: string } }[];
+      }
+    ).rows.find((x) => x.values.amount === "lunch was 45") as { row: string; ver: string };
+    await write(live.store, ctx(), {
+      sv: 1,
+      evidence: [{ kind: "user_message", text: "no, it was 54" }],
+      ops: [{ table: "lunches", intent: "update", row, ver, set: { amount: "54" } }],
+    } as never);
+    const corrected = await live.store.read(
+      async (tx) =>
+        (
+          await tx.query<{ source_id: string }>(
+            "SELECT source_id FROM sources WHERE kind = 'user_message' ORDER BY seq DESC LIMIT 1",
+          )
+        ).rows[0]?.source_id as string,
+    );
+    expect(corrected).not.toBe(inserted);
+    const both = await backup();
+    const one = await confirmed([inserted]);
+    const two = await confirmed([corrected]);
+    await restore(await putBack(before), anchor, SOON);
+    // The second confirmed later than the first: due ten hours after it.
+    const later = "2026-11-11T18:00:00.000Z";
+    await anchor.putDeletion(TENANT, {
+      ...((await entryOf(two)) as DeletionEntry),
+      dueAt: later as never,
+    });
+    return { one, two, later, both };
+  }
+  /** Between the two's due times. */
+  const BETWEEN = "2026-11-11T09:00:00.000Z" as never;
+
+  it(
+    "two on one row, stopped before either is due and taken up after the first is: taken as when it began",
+    async () => {
+      const { one, two, later, both } = await twoOnARow();
+      const store = await putBack(both);
+      await expect(restore(store, stopsAtFirstEntry(), SOON)).rejects.toThrow("first entry");
+      const r = await restore(store, anchor, BETWEEN);
+      expect(r.resumed).toBe(true);
+      expect(r.deletions).toMatchObject({
+        executed: [],
+        confirmed: [one.deletion, two.deletion],
+      });
+      expect(await lunches(store)).toEqual(["first"]);
+      // Overdue by now, the first is the due scan's, as any pending one; the second waits.
+      expect((await due(store, BETWEEN)).executed.map((x) => x.id)).toEqual([one.deletion]);
+      expect(await entryOf(two)).toMatchObject({ state: "pending", dueAt: later });
+      await quietOpen(store);
+      expect((await due(store, LATER)).executed.map((x) => x.id)).toEqual([two.deletion]);
+      await replaysTheSame(store);
+    },
+    T,
+  );
+
+  it.each([
+    ["in one run", false],
+    ["stopped after its first entry, taken up when both are due", true],
+  ] as const)(
+    "two on one row, one due when the restore begins and one not (%s): one carried out, one pending",
+    async (_, stopped) => {
+      const { one, two, later, both } = await twoOnARow();
+      const store = await putBack(both);
+      if (stopped) {
+        await expect(restore(store, stopsAtFirstEntry(), BETWEEN)).rejects.toThrow("first entry");
+      }
+      const r = await restore(store, anchor, stopped ? LATER : BETWEEN);
+      expect(r.resumed).toBe(stopped);
+      expect(r.deletions).toMatchObject({ executed: [one.deletion], confirmed: [two.deletion] });
+      expect(await lunches(store)).toEqual(["first"]);
+      expect(await entryOf(one)).toMatchObject({ state: "executed", dueAt: one.dueAt });
+      expect(await entryOf(two)).toMatchObject({ state: "pending", dueAt: later });
+      await quietOpen(store);
+      await replaysTheSame(store);
+      expect((await due(store, BETWEEN)).executed).toEqual([]);
+      expect((await due(store, LATER)).executed.map((x) => x.id)).toEqual([two.deletion]);
+      await quietOpen(store);
+      await replaysTheSame(store);
     },
     T,
   );

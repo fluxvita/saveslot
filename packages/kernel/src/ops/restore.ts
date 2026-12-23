@@ -25,7 +25,7 @@
 
 import type { Instant, NodeId, Seq, TenantId } from "@fluxvita/saveslot-contract-core";
 import { applyEvents, eventsOf } from "../apply/index.ts";
-import { appendOperation, forgetRestores, readTail } from "../log/index.ts";
+import { appendOperation, forgetRestores, readTail, recordedAt } from "../log/index.ts";
 import { loadRsql } from "../rules/index.ts";
 import type { AnchorStore, RestoreId } from "../store/anchor.ts";
 import type { TenantStore } from "../store/ports.ts";
@@ -200,15 +200,24 @@ async function runFlow(
   if (before.importInProgress !== undefined) {
     throw new RestoreError("import_in_progress", "an import is in progress; it re-enters first");
   }
-  if ((await o.store.read((tx) => readTail(tx))) === undefined) {
+  const tail = await o.store.read((tx) => readTail(tx));
+  if (tail === undefined) {
     throw new RestoreError("log_empty", "the storage has no log to restore into");
   }
   // A connection state normal running cannot leave: refused before anything changes, as the
   // registry's refusals are.
   const impossible = await o.store.read((tx) => impossibleConnections(tx, before.principals));
   if (impossible.length > 0) throw new ConnectionStateError(impossible);
+  // Whether a deletion is due yet is taken as of this restore's beginning, its event's time, or the
+  // time the event will get while the log has none, so that the checks before writing and a restore
+  // taken up later see the same steps (03-deletion «Absent at restore»).
+  const begun =
+    before.restoreInProgress === undefined
+      ? undefined
+      : await restoredEventOf(o.store, before.restoreInProgress);
+  const asOf = begun?.at ?? recordedAt(o.now, tail);
   // Step 4's rows no timeline leaves, refused before anything changes.
-  const stop = refusedRows(await restoreRowsOf(o.store, o.anchor, o.tenant));
+  const stop = refusedRows(await restoreRowsOf(o.store, o.anchor, o.tenant, asOf));
   if (stop !== undefined) {
     throw new RestoreError(
       stop.code,
@@ -219,7 +228,7 @@ async function runFlow(
       stop.kind,
     );
   }
-  const held = await heldBeforehand(o);
+  const held = await heldBeforehand({ ...o, asOf });
   if (held.length > 0) {
     throw new RestoreError(
       "positions_not_cleared",
@@ -231,7 +240,7 @@ async function runFlow(
   // refused, in other orders live could have had: a confirmation or withdrawal this version refuses
   // in every order tried stops the restore here, before anything is written, not halfway through
   // it. Step 4 then appends in the order found.
-  const trial = await trialDeletions(o);
+  const trial = await trialDeletions({ ...o, asOf });
   if (!trial.accepted) {
     const refused = trial.refused;
     const search = { tried: trial.tried, bound: trial.bound, limit: trial.limit };
@@ -331,6 +340,7 @@ async function runFlow(
     anchor: o.anchor,
     tenant: o.tenant,
     now: o.now,
+    asOf: event.at,
     restoreCount: event.restoreCount,
     order: trial.order,
   }).catch((e: unknown) => {
