@@ -311,6 +311,16 @@ export class CancelSuccessor {
     ).cancelled;
   }
 
+  /** The error a cancellation is refused with, or undefined when it goes through. */
+  async refused(id: string): Promise<Any> {
+    try {
+      await this.cancel(id);
+    } catch (e) {
+      return e;
+    }
+    return undefined;
+  }
+
   /** The refusal a cancellation gets: `[code, reason, kind]`, or undefined when it goes through. */
   async refusal(id: string, store: TenantStore = this.s.store): Promise<unknown[] | undefined> {
     try {

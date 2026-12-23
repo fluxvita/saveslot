@@ -233,10 +233,12 @@ async function history() {
       await cancel(id);
     } catch (e) {
       const x = e as Any;
+      named = x?.detail?.deletions;
       return [x?.code, x?.detail?.reason, x?.detail?.kind];
     }
     return undefined;
   };
+  let named: readonly string[] | undefined;
   return {
     d0,
     d1,
@@ -249,6 +251,8 @@ async function history() {
     carryOut,
     tail,
     refusal,
+    /** The deletions the last refusal named to cancel first. */
+    named: () => named,
   };
 }
 
@@ -269,6 +273,18 @@ describe("a cancellation bringing back an item whose entries other pending delet
       expect(await tail()).toBe(at);
       expect(await replays()).toEqual({ whole: [], batch1: [] });
       await carryOut(d3, d0);
+      expect(await replays()).toEqual({ whole: [], batch1: [] });
+    },
+    T,
+  );
+
+  it(
+    "D0, confirmed after D1, named by the refusal: cancelled first, D1's cancellation goes through",
+    async () => {
+      const { d0, d1, refusal, named } = await history();
+      await refusal(d1.id);
+      expect(named()).toEqual([d0.id]);
+      for (const id of [d0.id, d1.id]) expect(await refusal(id)).toBeUndefined();
       expect(await replays()).toEqual({ whole: [], batch1: [] });
     },
     T,

@@ -103,6 +103,62 @@ const count = (k: string) => {
   counts[k] = (counts[k] ?? 0) + 1;
 };
 
+describe("a refused cancellation naming the row's later pending deletions (07-scope-v1 «Cancellations in this version»)", () => {
+  it("cancelling these first, in the order given, the refused one goes through; none named once an earlier one was cancelled before a later one, or where a deletion of an earlier version left a write in no item", async () => {
+    const seen: Record<string, number> = {};
+    await fc.assert(
+      fc.asyncProperty(sample, async ({ two, old, others, order }) => {
+        await h.reset();
+        await h.history(two);
+        const ids = [old ? (await h.oldDeleteFive()).id : (await h.deleteSaid("five", "D1")).id];
+        for (const [i, t] of others.entries()) ids.push((await h.deleteSaid(t, `D${i + 2}`)).id);
+        const pendingNow = new Set(ids);
+        let outOfOrder = false;
+        const cancelled = (x: string) => {
+          pendingNow.delete(x);
+          outOfOrder ||= [...pendingNow].some((y) => ids.indexOf(y) > ids.indexOf(x));
+        };
+        const where = { two, old, others, order };
+        for (const k of order) {
+          const id = ids[k] as string;
+          if (!pendingNow.has(id)) continue;
+          const e = await h.refused(id);
+          if (e === undefined) {
+            cancelled(id);
+            continue;
+          }
+          const later = ids.filter((x, i) => i > k && pendingNow.has(x)).reverse();
+          const rest = outOfOrder ? [] : later;
+          const named = e.detail?.deletions;
+          const key = `${old ? "an earlier version's, " : ""}${e.detail?.kind}: ${named === undefined ? "none named" : "named"}`;
+          seen[key] = (seen[key] ?? 0) + 1;
+          expect({ where, k, named }).toEqual({
+            where,
+            k,
+            named: old || rest.length === 0 ? undefined : rest,
+          });
+          if (named === undefined) continue;
+          for (const x of [...rest, id]) {
+            const r = await h.refused(x);
+            expect({ where, k, x, refused: r?.detail?.kind }).toEqual({
+              where,
+              k,
+              x,
+              refused: undefined,
+            });
+            cancelled(x);
+          }
+        }
+        expect(await h.replaysTheSame()).toEqual([]);
+      }),
+      { numRuns: RUNS, ...(SEED !== undefined ? { seed: SEED } : {}) },
+    );
+    if (process.env["PROP_OUTCOMES"] !== undefined)
+      appendFileSync(process.env["PROP_OUTCOMES"], `${JSON.stringify({ seed: SEED, seen })}\n`);
+    expect(seen["items_restored: named"] ?? 0).toBeGreaterThan(0);
+  });
+});
+
 describe("cancellations in a random order and a restore from a random backup", () => {
   it("restores what live did, in the registry's order where that is accepted, with the same events, and is never refused", async () => {
     await fc.assert(

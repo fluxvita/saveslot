@@ -1284,6 +1284,20 @@ describe("saveslot deletion cancel", () => {
         5,
         ["error not_in_this_version (not_implemented): a row was written after the deletion"],
       ],
+      // The service's message as it is, the deletions to cancel first in it.
+      [
+        {
+          code: "not_in_this_version",
+          reason: "not_implemented",
+          kind: "cancellation_opens_item",
+          deletions: ["pi_D3X7T10N0000AAAA"],
+          message: "not implemented. Cancelling these first may go through: pi_D3X7T10N0000AAAA",
+        },
+        5,
+        [
+          "error not_in_this_version (not_implemented): not implemented. Cancelling these first may go through: pi_D3X7T10N0000AAAA",
+        ],
+      ],
     ];
     for (const [error, exit, first] of refusals) {
       answers = [[400, { error }]];

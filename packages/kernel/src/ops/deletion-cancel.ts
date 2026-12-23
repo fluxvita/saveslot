@@ -232,6 +232,10 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
   const restores = await restoreHistory(tx);
   const rows: CancelRow[] = [];
   const cancelledAt = cancellationsOf(prior);
+  // The first refusal cancelling later deletions may get around, with those of every row so
+  // refused: thrown only once no other row is refused for something that does not help.
+  let held: WriteError | undefined;
+  const laterOnRows = new Set<string>();
   for (const [id, tableId] of [...byRow].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     const table = compiled.tables.find((t) => t.id === tableId);
     if (table === undefined || table.kind !== "base") {
@@ -298,30 +302,52 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
     // A candidate or an awaiting write the cancellation's replay leaves in an item an earlier
     // cancellation superseded (the item layer's `unheld`): this version puts no such item back
     // and opens none (07-scope «Cancellations in this version»).
+    const later = laterFirst(prior, d, withIt.touchedBy, events, logItems.orphans);
     if (result.items.unheld.length > 0) {
-      throw refuse("cancellation_opens_item", "leaving a pending write in no open item", {
+      const e = refuse("cancellation_opens_item", "leaving a pending write in no open item", {
         row: id,
         members: result.items.unheld,
       });
+      if (later.length === 0) throw e;
+      held ??= e;
+      for (const x of later) laterOnRows.add(x);
+      continue;
     }
-    const items = cancellationItemEventsOf({
-      slot: d.slot,
-      events,
-      items: logItems.items,
-      layer: result.items,
-      after: result.replay.state,
-      self,
-      cancelled: d.confirmed,
-      opOf: (seq) => {
-        const e = events.find((x) => x.header.seq === seq);
-        return e === undefined ? undefined : (e.header.op ?? e.header.seq);
-      },
-      removes: replayOthers.confirms,
-      listed: worked.cancelling.listed,
-      lastOnRow: lastOnRow(prior, d, withIt.touchedBy),
-      orphans: logItems.orphans,
-    });
+    let items: CancellationItemsOut;
+    try {
+      items = cancellationItemEventsOf({
+        slot: d.slot,
+        events,
+        items: logItems.items,
+        layer: result.items,
+        after: result.replay.state,
+        self,
+        cancelled: d.confirmed,
+        opOf: (seq) => {
+          const e = events.find((x) => x.header.seq === seq);
+          return e === undefined ? undefined : (e.header.op ?? e.header.seq);
+        },
+        removes: replayOthers.confirms,
+        listed: worked.cancelling.listed,
+        lastOnRow: lastOnRow(prior, d, withIt.touchedBy),
+        orphans: logItems.orphans,
+      });
+    } catch (e) {
+      if (later.length === 0 || !laterMayHelp(e)) throw e;
+      held ??= e;
+      for (const x of later) laterOnRows.add(x);
+      continue;
+    }
     rows.push({ table: { id: table.id, name: table.name }, id, isState, result, items });
+  }
+  if (held !== undefined) {
+    throw withLaterFirst(
+      held,
+      prior.deletions
+        .filter((x) => laterOnRows.has(x.id))
+        .sort((a, b) => b.seq - a.seq)
+        .map((x) => x.id),
+    );
   }
   return {
     slot: d.slot,
@@ -332,6 +358,84 @@ export async function planCancellation(tx: ReadTx, d: DeletionRow): Promise<Canc
     restated: rows.flatMap((r) => r.result.replay.restated),
     self,
   };
+}
+
+/**
+ * The deletions of the row confirmed after `d` and still pending, the last confirmed first, when
+ * its cancellation is refused for the items it would have to put back or open: cancelled from the
+ * last back, the row goes through states the log had. None where that does not hold: a deletion of
+ * the row was cancelled while one confirmed after it, still pending now, was (two left may then each
+ * be refused for the other), or one left a write awaiting in no item (`leftUnheld`).
+ */
+function laterFirst(
+  prior: PriorLog,
+  d: { readonly id: string; readonly confirmed: Seq },
+  touchedBy: readonly Seq[],
+  events: readonly StoredEvent[],
+  orphans: ReadonlySet<string>,
+): readonly string[] {
+  const cancelledAt = cancellationsOf(prior);
+  const pending = prior.deletions.filter((x) => x.state === "pending" && touchedBy.includes(x.seq));
+  const outOfOrder = prior.deletions.some((c) => {
+    const at = cancelledAt.get(c.id);
+    if (c.state !== "cancelled" || at === undefined) return false;
+    if (!touchedBy.includes(c.seq) && !touchedBy.includes(at as Seq)) return false;
+    return pending.some((x) => c.seq < x.seq && x.seq < at);
+  });
+  if (outOfOrder || leftUnheld(prior, events, orphans)) return [];
+  return pending
+    .filter((x) => x.seq > d.confirmed)
+    .sort((a, b) => b.seq - a.seq)
+    .map((x) => x.id);
+}
+
+/**
+ * Whether a deletion of the row restated a candidate as awaiting and opened no item for it, as
+ * versions before each write had a successor of its own did (`orphans`, ./deletion-items.ts, are
+ * the (event, target)s this may be so for).
+ */
+function leftUnheld(
+  prior: PriorLog,
+  events: readonly StoredEvent[],
+  orphans: ReadonlySet<string>,
+): boolean {
+  if (orphans.size === 0) return false;
+  const opened = new Set(
+    events
+      .filter((e) => e.header.type === "item.created")
+      .map(
+        (e) =>
+          `${e.header.op} ${(e.blocks["target"] as { origin_event?: number } | undefined)?.origin_event}`,
+      ),
+  );
+  return prior.events
+    .filter((e) => e.header.type === "deletion.confirmed")
+    .some((e) =>
+      Object.entries(e.blocks).some(([path, b]) => {
+        if (!path.startsWith("restated/")) return false;
+        const x = b as { event: number; field?: string; status?: string };
+        return (
+          x.status === "awaiting" &&
+          orphans.has(`${x.event}/${x.field ?? "existence"}`) &&
+          !opened.has(`${e.header.op ?? e.header.seq} ${x.event}`)
+        );
+      }),
+    );
+}
+
+/** Whether `e` is a refusal that cancelling the row's later pending deletions first may get around. */
+function laterMayHelp(e: unknown): e is WriteError {
+  const kind = e instanceof WriteError && (e.detail as { kind?: unknown } | undefined)?.kind;
+  return kind === "cancellation_opens_item" || kind === "items_restored";
+}
+
+/** The refusal `e` with the deletions to cancel first named (`deletions`) and said. */
+function withLaterFirst(e: WriteError, later: readonly string[]): WriteError {
+  return new WriteError(
+    e.code,
+    `${e.message}. Later deletions of the same row are still pending: cancelling them first, in this order, and then this one may go through: ${later.join(", ")}. What they delete comes back: delete it again afterwards if it should still go`,
+    { ...e.detail, deletions: later } as never,
+  );
 }
 
 /** Each deletion's cancellation event, by its ID. */

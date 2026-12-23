@@ -119,6 +119,27 @@ describe("refusals as text: what the samples do not show", () => {
     expect(none).not.toContain("pending_resolve");
   });
 
+  // A cancellation refused that the row's later pending deletions stand in the way of
+  // (07-scope-v1 §7 «Cancellations in this version»): which to cancel first, only on the user's word.
+  it("a cancellation refused with the deletions to cancel first: which, in their order, and what comes back", () => {
+    const say = (deletions?: string[], kind = "cancellation_opens_item") =>
+      text({
+        code: "not_in_this_version",
+        reason: "not_implemented",
+        kind,
+        message: "m",
+        ...(deletions === undefined ? {} : { deletions }),
+      });
+    expect(say(["pi_D3X7T10N0000AAAA"]).split("\n").at(-1)).toBe(
+      "Nothing was cancelled. Tell the user: the same record has later deletions still in their grace period. Cancelling it first (pending_resolve pi_D3X7T10N0000AAAA cancel) and then this one again may go through. It brings back what that one removed, to be deleted again if it should still go: do it only if the user asks.",
+    );
+    expect(say(["pi_D3X7T10N0000BBBB", "pi_D3X7T10N0000AAAA"])).toContain(
+      "(pending_resolve pi_D3X7T10N0000BBBB cancel, then pending_resolve pi_D3X7T10N0000AAAA cancel)",
+    );
+    expect(say(["pi_D3X7T10N0000AAAA"], "items_restored")).toBe(say(["pi_D3X7T10N0000AAAA"]));
+    expect(say()).not.toContain("pending_resolve");
+  });
+
   it("revoked without the operation that revoked it: the general step", () => {
     const x = text({
       code: "revoked",
