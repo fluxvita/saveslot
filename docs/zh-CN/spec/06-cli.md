@@ -844,7 +844,7 @@ $ saveslot slot delete ledger
 - **确认要输入 slot 的名字**，不接受单键 `y`，也不接受 `delete`：删掉的是整个 slot，输入名字让人确认删的是哪一个。
 - `--now`：确认屏另写一句"不留宽限期，确认后立即执行，不能撤回"。回执写"已删除并执行完毕"，或"已确认，执行稍后由到期执行完成"（契约的 `execution`）。
 - 删除只能由用户会话确认：CLI 凭连接实例令牌运行（`SAVESLOT_TOKEN`）时契约报 `insufficient_scope`，照 6.3 展示。迁移进行中报 `migration_in_progress` 时写明等迁移做完或失败再删，退出码 5。
-- 已确认的句柄重发时（`replayed`），按回执的 `states` 写明删除现在的状态：还在宽限期，写怎么撤回；过了宽限期还没执行，写明已不能撤回；已执行；或其后已撤回，slot 与数据都在。
+- 已确认的句柄重发时（`replayed`），按回执的 `states` 写明删除现在的状态：还在宽限期，写怎么撤回；过了宽限期还没执行，写明已不能撤回；已执行；或其后已撤回，这项删除不删任何东西。
 - 撤回用 `saveslot deletion cancel <pi_…>`，按 ID 的种类分派（同 `deletion status`），整个 slot 的删除走 `slots.cancel_deletion`：两种 ID 长得一样，用户会话下 CLI 先问 `GET /v1/deletions/{id}`，整个 slot 的删除答复带 `kind: "slot"`；连接令牌撤回不了整个 slot 的删除，不先读，按隐私删除撤回；仍要一次 `y/N` 确认，确认屏写 slot 的名字与 ID。撤回之后一切回到确认之前，不重算任何东西。删除 ID 找不到时，`saveslot deletion list` 列出全部整个 slot 的删除；新建同名 slot 的报错（`name_pending_deletion`）里也有它。
 - 非交互式：`saveslot slot delete <slot> --preview --json` 取预览与 `dc_`，再 `saveslot deletion apply <dc_…> --yes [--now]`；`saveslot slot delete` 不收 `--yes`（第 4 节的全局参数一段：只有要确认的命令收它，这一条的确认只能是输入名字，或改走 `deletion apply`），给了是用法错误（退出码 2），不发请求。
 - `--json` 的形状：`saveslot slot delete --preview --json` 输出 `deletion_preview` 的结果 `SlotDeletionPreviewResult`（带 `dc_`）；`saveslot slot delete --json` 输出 `delete` 的回执 `SlotDeleteResult`，`saveslot deletion apply --json` 按 `dc_` 的种类输出 `DeleteResult` 或 `SlotDeleteResult`；`saveslot deletion list --json` 输出 `SlotsListDeletionsResult`；`saveslot deletion cancel --json` 对整个 slot 的删除输出 `SlotsCancelDeletionResult`。

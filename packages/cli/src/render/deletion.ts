@@ -706,7 +706,7 @@ export function slotDeleteReceipt(r: SlotDeleteResult): Line[] {
   if (again && states.length === 0)
     return [
       already,
-      t`It was cancelled since: the slot and its data are as they were before it: ${which} (${idOf(d["id"])})`,
+      t`It was cancelled since, and this deletion deletes nothing: ${which} (${idOf(d["id"])})`,
       ...warningsAndNotices(r as never),
     ];
   const out: Line[] =

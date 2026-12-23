@@ -1667,7 +1667,7 @@ describe("saveslot slot delete and deletion apply --now", () => {
       ],
       [store({ ...pending, overdue: true }), "it can no longer be cancelled", cancel],
       [store({ state: "physically_deleted" }), "Deleted and executed", cancel],
-      [[], "was cancelled since: the slot and its data are as they were before it", "Deleted"],
+      [[], "was cancelled since, and this deletion deletes nothing", "Deleted"],
     ] as const) {
       answers = [receipt({ replayed: true, states })];
       const r = await cli(["deletion", "apply", dc(1), "--yes"], asUser);
