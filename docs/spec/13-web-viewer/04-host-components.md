@@ -19,7 +19,7 @@ The rendering of Artifacts, and the display parts of data browsing, are a compon
 | `LayoutEditor` | The layout editor: changes the display part only, and produces a patch for `artifact.update` without submitting it (§3) |
 | The display components of data browsing | The record table with its data marks, a row's history, an item's detail; they come in a later version, with the data browsing pages |
 
-- These parts' texts follow the `locale` the host gives. The theme takes only the CSS custom properties the package's documentation lists: a host can change colours, font sizes and corner radii, not the structure.
+- These parts' texts follow the `locale` the host gives. The theme takes only the CSS custom properties the package's documentation lists: a host can change colours, fonts, corner radii and spacing, not the structure.
 - **Not covered**: fetching data and retrying, credentials and sessions, routing and navigation, the page's frame (top bar, side bar, title area), accounts and organizations, billing. These belong to the host page; the viewer does them in a layer of its own.
 - Confirmations, reverification and sign-in that the user must do in person are not in the package: they are top-level pages on the service origin, and a host page only links to them (a new tab or a full-page navigation), never embeds them or rebuilds them from components.
 
