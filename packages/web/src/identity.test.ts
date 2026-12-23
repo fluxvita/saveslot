@@ -41,44 +41,109 @@ describe("a session that is another user's after csrf_mismatch", () => {
     features: [],
     version: "0.0.0",
   });
+  /** A service whose cookie's session can be replaced: whoever asks is answered as `now`. */
   const client = (then: string) => {
     let now = session("u_1", "a");
     const sent: string[] = [];
     const c = new WebClient({
       fetch: async (input, init) => {
-        const method = init?.method ?? "GET";
-        sent.push(`${method} ${String(input)}`);
-        if (method === "GET") return new Response(JSON.stringify(now));
+        const url = String(input);
         const given = new Headers(init?.headers).get("x-csrf-token");
+        sent.push(`${init?.method ?? "GET"} ${url}`);
+        if (url === "/web/session") return new Response(JSON.stringify(now));
         return given === now.csrf
-          ? new Response("{}")
+          ? new Response(JSON.stringify({ of: now.user.id }))
           : new Response(JSON.stringify({ error: { code: "csrf_mismatch" } }), { status: 403 });
       },
     });
-    return { c, sent, change: () => (now = session(then, "b")) };
+    const of = (start: string) => sent.filter((r) => r.startsWith(start)).length;
+    return { c, of, change: (csrf = "b") => (now = session(then, csrf)) };
   };
 
-  it("the request is not sent again as that user, and the page is told", async () => {
-    const { c, sent, change } = client("u_2");
-    await c.readSession();
-    const told: string[] = [];
-    c.onUserChange = (s) => told.push(s.user.id);
-    change();
-    await expect(c.deleteArtifact("ar_1", "1.0")).rejects.toMatchObject({
-      code: "csrf_mismatch",
+  for (const [name, start, ask] of [
+    ["a write", "DELETE", (c: WebClient) => c.deleteArtifact("ar_1", "1.0")],
+    ["a reading", "GET /web/artifacts", (c: WebClient) => c.listArtifacts()],
+  ] as const) {
+    it(`${name} is not sent again as that user, and the page is told`, async () => {
+      const { c, of, change } = client("u_2");
+      await c.readSession();
+      const told: string[] = [];
+      c.onUserChange = (s) => told.push(s.user.id);
+      change();
+      await expect(ask(c)).rejects.toMatchObject({ code: "csrf_mismatch" });
+      expect(told).toEqual(["u_2"]);
+      expect(of(start)).toBe(1);
+      expect(c.session?.user.id).toBe("u_1");
     });
-    expect(told).toEqual(["u_2"]);
-    expect(sent.filter((r) => r.startsWith("DELETE"))).toHaveLength(1);
+
+    it(`${name}, the same user's new session: sent once more, and the next at once`, async () => {
+      const { c, of, change } = client("u_1");
+      await c.readSession();
+      c.onUserChange = () => {
+        throw new Error("not another user");
+      };
+      change();
+      await ask(c);
+      expect([of(start), of("GET /web/session")]).toEqual([2, 2]);
+      await ask(c);
+      expect([of(start), of("GET /web/session")]).toEqual([3, 2]);
+    });
+  }
+
+  it("a request refused after the session was read again for something else is not sent again", async () => {
+    // Read again after another tab said so, or for another request refused.
+    for (const reread of [
+      (c: WebClient) => c.readSession(),
+      (c: WebClient) => c.listArtifacts().catch(() => {}),
+    ]) {
+      const { c, of, change } = client("u_2");
+      await c.readSession();
+      change();
+      const write = c.deleteArtifact("ar_1", "1.0");
+      await reread(c);
+      await expect(write).rejects.toMatchObject({ code: "csrf_mismatch" });
+      await expect(c.deleteArtifact("ar_1", "1.0")).rejects.toMatchObject({
+        code: "csrf_mismatch",
+      });
+      expect(of("DELETE")).toBe(2);
+    }
   });
 
-  it("the same user's new session: sent once more, as before", async () => {
-    const { c, sent, change } = client("u_1");
+  it("refused each time (a session replaced again and again): sent twice, not more", async () => {
+    let asked = 0;
+    const c = new WebClient({
+      fetch: async (input) => {
+        if (String(input) === "/web/session")
+          return new Response(JSON.stringify(session("u_1", "a")));
+        asked += 1;
+        return new Response(JSON.stringify({ error: { code: "csrf_mismatch" } }), { status: 403 });
+      },
+    });
     await c.readSession();
-    c.onUserChange = () => {
-      throw new Error("not another user");
-    };
-    change();
-    await c.deleteArtifact("ar_1", "1.0");
-    expect(sent.filter((r) => r.startsWith("DELETE"))).toHaveLength(2);
+    await expect(c.listArtifacts()).rejects.toMatchObject({ code: "csrf_mismatch" });
+    expect(asked).toBe(2);
+  });
+
+  it("voided while it was answered (401): the same user's new session goes on; with none, 401", async () => {
+    let now: ReturnType<typeof session> | undefined = session("u_1", "a");
+    let voided = false;
+    const c = new WebClient({
+      fetch: async (input) => {
+        const none = new Response(JSON.stringify({ error: { code: "unauthenticated" } }), {
+          status: 401,
+        });
+        if (String(input) === "/web/session")
+          return now === undefined ? none : new Response(JSON.stringify(now));
+        if (now !== undefined && !voided) return new Response("{}");
+        voided = false;
+        return none;
+      },
+    });
+    await c.readSession();
+    now = session("u_1", "b");
+    voided = true;
+    await c.activity({ after: "end", wait_ms: 25_000 });
+    now = undefined;
+    await expect(c.activity({ after: "end" })).rejects.toMatchObject({ status: 401 });
   });
 });

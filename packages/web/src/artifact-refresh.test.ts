@@ -109,6 +109,31 @@ describe("RefreshScheduler", () => {
     expect(s.pending).toBe(false);
   });
 
+  it("a write to a table only the next evaluation reads, arrived while it was made, is not lost", async () => {
+    const s = opened([T_A]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    // In that evaluation: arrived before it was sent.
+    s.offer([entry("write", [T_B])]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const sent = Date.now();
+    await vi.advanceTimersByTimeAsync(500);
+    s.evaluated(sent);
+    s.setTarget(SLOT, [T_A, T_B]);
+    expect(s.pending).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    s.setTarget(SLOT, [T_A]);
+    const again = Date.now();
+    await vi.advanceTimersByTimeAsync(500);
+    s.offer([entry("write", [T_B])]);
+    expect(s.pending).toBe(false);
+    s.evaluated(again);
+    s.setTarget(SLOT, [T_A, T_B]);
+    expect(s.pending).toBe(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(calls).toEqual([151_500]);
+  });
+
   it("less than 30 seconds after the last evaluation, evaluates at the 30 seconds' mark", async () => {
     const s = opened();
     await vi.advanceTimersByTimeAsync(5_000);

@@ -68,6 +68,12 @@ export class RefreshScheduler {
   #tables: readonly string[] | undefined;
   /** Entries received before the Artifact's slot was known. */
   #early: ActivityEntry[] = [];
+  /**
+   * The slot's writes that did not concern the Artifact by the tables of its last evaluation: each
+   * table, and when it was last written. The next evaluation may read other tables (another
+   * revision), and is not to miss a write that arrived after it was sent.
+   */
+  readonly #others = new Map<string, number>();
   /** When the first and the last entry not yet evaluated for arrived; undefined: none. */
   #pending: { readonly since: number; readonly last: number } | undefined;
   /** When the last evaluation was sent, made or not: the 30 seconds and the hour run from it. */
@@ -101,8 +107,14 @@ export class RefreshScheduler {
 
   /** The Artifact's slot and the tables of its last evaluation (kept when it was not modified). */
   setTarget(slotId: string, tables: readonly string[] | undefined): void {
+    if (slotId !== this.#slotId) this.#others.clear();
     this.#slotId = slotId;
     this.#tables = tables;
+    for (const [table, at] of this.#others)
+      if (tables === undefined || tables.length === 0 || tables.includes(table)) {
+        this.#others.delete(table);
+        this.#mark(at);
+      }
     const early = this.#early;
     this.#early = [];
     if (early.length > 0) this.offer(early);
@@ -123,7 +135,10 @@ export class RefreshScheduler {
       this.#early.push(...entries);
       return;
     }
-    if (entries.some((e) => concernsArtifact(e, slotId, this.#tables))) this.#mark();
+    for (const e of entries)
+      if (concernsArtifact(e, slotId, this.#tables)) this.#mark();
+      else if (e.slot_id === slotId)
+        for (const t of e.tables) this.#others.set(t.table_id, this.#now());
   }
 
   /** What changed is not known (a restore, an import): evaluate again, under the same rules. */
@@ -165,11 +180,10 @@ export class RefreshScheduler {
     this.#timer = undefined;
   }
 
-  #mark(): void {
-    const now = this.#now();
-    const first = this.#pending === undefined;
-    this.#pending = { since: this.#pending?.since ?? now, last: now };
-    if (first) this.#reschedule();
+  #mark(at = this.#now()): void {
+    const p = this.#pending;
+    this.#pending = { since: Math.min(p?.since ?? at, at), last: Math.max(p?.last ?? at, at) };
+    if (p === undefined) this.#reschedule();
   }
 
   #waiting() {
@@ -183,6 +197,8 @@ export class RefreshScheduler {
   /** An evaluation sent at `at` was made: only entries that arrived since still wait. */
   #covered(at: number): void {
     this.#coveredTo = Math.max(this.#coveredTo, at);
+    for (const [table, when] of this.#others)
+      if (when < this.#coveredTo) this.#others.delete(table);
     if (this.#pending !== undefined && this.#pending.last < this.#coveredTo)
       this.#pending = undefined;
   }

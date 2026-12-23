@@ -793,4 +793,287 @@ describe("the activity hub in a browser", () => {
     },
     T,
   );
+
+  /** Server mode, the page alex's, the cookie then blair's: no page has said so. */
+  const replaced = async (path: string) => {
+    Object.assign(scenario, { mode: "server", store: createMockStore() });
+    Object.assign(other, { mode: "server", store: createMockStore() });
+    for (const a of other.store?.artifacts ?? []) a.summary.title = `Of blair: ${a.summary.title}`;
+    const context = await (browser as Browser).newContext();
+    const page = await context.newPage();
+    await page.goto(`${origin}${path}`);
+    await page.locator(".wv-user-pill").waitFor({ timeout: 30_000 });
+    const name = () => page.locator(".wv-user-pill").textContent();
+    const alex = await name();
+    const change = () => context.addCookies([{ name: "who", value: "B", url: origin }]);
+    const end = async () => {
+      Object.assign(other, { mode: "local" });
+      Object.assign(scenario, { mode: "local" });
+      await context.close();
+    };
+    return { context, page, name, alex, change, end };
+  };
+
+  it(
+    "server mode: a page that heard nothing of the other user shows nothing of theirs under its own user's name",
+    async (ctx) => {
+      if (skip) return ctx.skip();
+      const { page, name, alex, change, end } = await replaced(`/artifacts/${ARTIFACT}`);
+      await page.locator(".wv-detail-title").waitFor();
+      // Every title the page ever shows, with the name over it.
+      await page.evaluate(() => {
+        window.__seen = [];
+        new window.MutationObserver(() => {
+          const user = document.querySelector(".wv-user-pill")?.textContent;
+          for (const t of document.querySelectorAll(".wv-artifact-card-title"))
+            window.__seen.push([user, t.textContent]);
+        }).observe(document.body, { childList: true, subtree: true, characterData: true });
+      });
+      await change();
+      await page.locator(".wv-crumb-link").click();
+      await until("the other user's page", name, (n) => n === "blair");
+      await page.locator(".wv-artifact-card-title").first().waitFor();
+      const seen = (await page.evaluate(() => window.__seen)) as [string, string][];
+      expect(seen.some(([user]) => user === "blair")).toBe(true);
+      for (const [user, title] of seen)
+        expect([user, title.startsWith("Of blair")]).toEqual([user, user !== alex]);
+      await end();
+    },
+    T,
+  );
+
+  it(
+    "server mode: nothing of the user before stays while the other's is read: the open items' count, the list",
+    async (ctx) => {
+      if (skip) return ctx.skip();
+      const { page, name, change, end } = await replaced("/artifacts");
+      const cards = page.locator(".wv-artifact-card-title");
+      const badge = page.locator(".wv-nav-badge");
+      await cards.first().waitFor();
+      await badge.first().waitFor();
+      let release = () => {};
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      const held = new Set<string>();
+      await page.route(/\/web\/(artifacts|pending)\b/, async (route) => {
+        held.add(new URL(route.request().url()).pathname);
+        await gate;
+        await route.continue();
+      });
+      await change();
+      // Restored by the browser as it was left; the first reading of the session fails.
+      let failed = 0;
+      await page.route(/\/web\/session$/, async (route) => {
+        if (failed++ > 0) return route.continue();
+        await route.fulfill({ status: 503, body: "" });
+      });
+      await page.evaluate(() =>
+        window.dispatchEvent(new window.PageTransitionEvent("pageshow", { persisted: true })),
+      );
+      await until("the other user's page", name, (n) => n === "blair");
+      expect(failed).toBe(2);
+      await until(
+        "the other user's readings",
+        () => [...held].sort().join(),
+        (h) => h === "/web/artifacts,/web/pending",
+      );
+      expect([await cards.count(), await badge.count()]).toEqual([0, 0]);
+      release();
+      await cards.first().waitFor();
+      expect(await cards.first().textContent()).toContain("Of blair");
+      await badge.first().waitFor();
+      await end();
+    },
+    T,
+  );
+
+  it(
+    "a link's parameters stay when another page's evaluation arrives while the page opens",
+    async (ctx) => {
+      if (skip) return ctx.skip();
+      const { context, page } = await ready("server");
+      const spec = artifactIn(scenario).spec as { params: Record<string, { presets?: string[] }> };
+      const param = Object.entries(spec.params).find(([, p]) => p.presets !== undefined)?.[0];
+      const linked = await context.newPage();
+      let release = () => {};
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      let held = 0;
+      await linked.route(/\/evaluate$/, async (route) => {
+        held += 1;
+        await gate;
+        await route.continue();
+      });
+      await linked.goto(`${origin}/artifacts/${ARTIFACT}#p.${param}=last_month`);
+      await until(
+        "the link's evaluation held",
+        () => held,
+        (n) => n === 1,
+      );
+      const asked = evaluations.length;
+      await page
+        .getByRole("button", { name: /^(refresh|刷新)/i })
+        .first()
+        .click();
+      await until(
+        "the other page's evaluation",
+        () => evaluations.length,
+        (n) => n > asked,
+      );
+      await settle();
+      release();
+      await until(
+        "the link's evaluation",
+        () => bodies.filter((b) => b.includes("last_month")).length,
+        (n) => n >= 1,
+      );
+      await settle();
+      expect(await linked.locator("select.wv-param-select").first().inputValue()).toBe(
+        "last_month",
+      );
+      expect(bodies.filter((b) => b.includes("last_month"))).toHaveLength(1);
+      Object.assign(scenario, { mode: "local" });
+      await context.close();
+    },
+    T,
+  );
+
+  it(
+    "a restore at the same revision number: the Artifact restored is shown though a later evaluation arrived while it was read",
+    async (ctx) => {
+      if (skip) return ctx.skip();
+      const { context, page } = await ready();
+      const second = await openArtifact(context, []);
+      await context.clock.runFor(60_000);
+      let release = () => {};
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      let held = 0;
+      await page.route(readings, async (route) => {
+        held += 1;
+        const response = await route.fetch();
+        await gate;
+        await route.fulfill({ response });
+      });
+      const a = artifactIn(scenario);
+      rename(a, "As in the backup", 0);
+      if (a.evaluation !== undefined) a.evaluation.etag = "restored";
+      restoreMockActivity(scenario.store as NonNullable<MockScenario["store"]>);
+      await settle();
+      await context.clock.runFor(3_000);
+      await until(
+        "the reading held",
+        () => held,
+        (n) => n === 1,
+      );
+      await until(
+        "the second page's reading",
+        () => title(second),
+        (t) => t === "As in the backup",
+      );
+      await context.clock.runFor(1_000);
+      const asked = evaluations.length;
+      await second
+        .getByRole("button", { name: /^(refresh|刷新)/i })
+        .first()
+        .click();
+      await until(
+        "a later evaluation",
+        () => evaluations.length,
+        (n) => n > asked,
+      );
+      await settle();
+      release();
+      await until(
+        "the Artifact restored",
+        () => title(page),
+        (t) => t === "As in the backup",
+      );
+      await context.close();
+    },
+    T,
+  );
+
+  it(
+    "a restore while the Artifact is read: it is read again, at the same revision number",
+    async (ctx) => {
+      if (skip) return ctx.skip();
+      const { context, page } = await ready();
+      const appStore = scenario.store as NonNullable<MockScenario["store"]>;
+      let release = () => {};
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      let held = 0;
+      await page.route(readings, async (route) => {
+        held += 1;
+        const response = await route.fetch();
+        await gate;
+        await route.fulfill({ response });
+      });
+      const restore = async (name: string) => {
+        const a = artifactIn(scenario);
+        rename(a, name, 0);
+        if (a.evaluation !== undefined) a.evaluation.etag = name;
+        restoreMockActivity(appStore);
+        await settle();
+      };
+      await restore("As in the backup");
+      await context.clock.runFor(3_000);
+      await until(
+        "the reading held",
+        () => held,
+        (n) => n === 1,
+      );
+      await restore("As in another backup");
+      release();
+      await settle();
+      await context.clock.runFor(35_000);
+      await until(
+        "the last restore's",
+        () => title(page),
+        (t) => t === "As in another backup",
+      );
+      await context.close();
+    },
+    T,
+  );
+
+  it(
+    "server mode: an Artifact's page, a drawer open over it, keeps nothing of the user before",
+    async (ctx) => {
+      if (skip) return ctx.skip();
+      const { context, page, name, change, end } = await replaced(`/artifacts/${ARTIFACT}`);
+      await page.locator(".wv-detail-title").waitFor();
+      await page.locator(".wv-detail-actions .wv-btn-subtle").click();
+      await page.locator(".wv-drawer").waitFor();
+      let release = () => {};
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      let held = 0;
+      await page.route(readings, async (route) => {
+        held += 1;
+        await gate;
+        await route.continue();
+      });
+      await change();
+      await (await context.newPage()).goto(`${origin}/artifacts`);
+      await until("the other user's page", name, (n) => n === "blair");
+      await until(
+        "the other user's reading",
+        () => held,
+        (n) => n >= 1,
+      );
+      expect(await page.locator(".wv-detail-title, .wv-drawer").count()).toBe(0);
+      release();
+      await page.locator(".wv-detail-title").waitFor();
+      expect(await page.locator(".wv-drawer").count()).toBe(0);
+      await end();
+    },
+    T,
+  );
 });

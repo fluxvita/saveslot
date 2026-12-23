@@ -2,9 +2,11 @@
 // §5; 03-local-access.md §2): each /web path is `/web` followed by the /v1 path of the same
 // operation (05-surfaces §14 «Endpoints»), with the contract's parameters and results.
 //
-// Server mode: the session is the cookie; every non-GET request carries `X-CSRF-Token` from the
-// session, and on `csrf_mismatch` (another tab got a new session) the session is read again and
-// the request sent once more. Local mode: the short-lived token, kept in memory only, goes in
+// Server mode: the session is the cookie; every request but the session's own carries
+// `X-CSRF-Token` from the session, so that none is answered for another session than the page's. On
+// `csrf_mismatch` (another tab got a new session) the session is read again and, when it is the
+// same user's, the request sent once more. A client is one user's: another user's pages have
+// another client (`fresh`). Local mode: the short-lived token, kept in memory only, goes in
 // `X-Web-Session`; there is no cookie and no CSRF token.
 
 import type {
@@ -137,6 +139,7 @@ interface RedeemAnswer {
 
 /** The viewer's calls to `/web/…` (session, Artifacts, and browsing). */
 export class WebClient {
+  readonly #options: WebClientOptions;
   readonly #fetch: typeof fetch;
   readonly #base: string;
   #session: WebSession | undefined;
@@ -144,15 +147,26 @@ export class WebClient {
   #token: string | undefined;
 
   constructor(o: WebClientOptions = {}) {
+    this.#options = o;
     this.#fetch = o.fetch ?? ((input, init) => fetch(input, init));
     this.#base = o.base ?? "";
   }
 
   /**
-   * Called when the session read again after a `csrf_mismatch` is another user's: another tab
-   * signed in as someone else. The request is then not sent again as that user.
+   * Called when the session read again is another user's: another tab signed in as someone else.
+   * This client keeps the session it had, whose requests are refused from then on; the pages of
+   * the other user have a client of their own (`fresh`).
    */
   onUserChange: ((session: WebSession) => void) | undefined;
+
+  /** Another client of the same service, holding `session`, or none yet (its own is read then). */
+  fresh(session?: WebSession): WebClient {
+    const c = new WebClient(this.#options);
+    // Local mode: the token is this tab's, whichever session is read with it.
+    c.#token = this.#token;
+    c.#session = session;
+    return c;
+  }
 
   /** The session last read or obtained, if any. */
   get session(): WebSession | undefined {
@@ -174,8 +188,9 @@ export class WebClient {
     const headers: Record<string, string> = { accept: "application/json", ...o.headers };
     if (o.body !== undefined) headers["content-type"] = "application/json";
     if (this.#token !== undefined) headers["x-web-session"] = this.#token;
-    if (method !== "GET" && this.#session?.csrf !== undefined)
-      headers["x-csrf-token"] = this.#session.csrf;
+    const { csrf, mode, user } = this.#session ?? {};
+    const own = path === "/web/session";
+    if (csrf !== undefined && !own) headers["x-csrf-token"] = csrf;
     const res = await this.#fetch(`${this.#base}${path}`, {
       method,
       headers,
@@ -203,29 +218,35 @@ export class WebClient {
       errBody,
       parseRetryAfter(res.headers.get("retry-after"), errBody),
     );
-    // Another tab replaced the session: its current token, then once more (02-sessions §5).
-    // Never a redemption: a code is redeemed once, never retried.
-    if (
-      error.code === "csrf_mismatch" &&
-      o.retried !== true &&
-      o.once !== true &&
-      method !== "GET"
-    ) {
-      const before = this.#session?.user.id;
-      const now = await this.readSession();
-      if (before !== undefined && now.user.id !== before) {
-        this.onUserChange?.(now);
-        throw error;
+    // Another tab replaced the session, before the request (`csrf_mismatch`) or while it was
+    // answered (401: the session it was sent with is voided, a long poll's say): the session is
+    // read again, then once more (02-sessions §5), for the same user only. Never a redemption: a
+    // code is redeemed once, never retried.
+    const replaced = error.code === "csrf_mismatch" || (error.status === 401 && mode === "server");
+    if (replaced && !own && o.retried !== true && o.once !== true) {
+      let now: WebSession;
+      try {
+        now = await this.readSession();
+      } catch (e) {
+        // No session any more: what the request was answered, or that.
+        throw e instanceof WebError && e.status === 401 ? e : error;
       }
+      if (user !== undefined && now.user.id !== user.id) throw error;
       return this.#call<T>(method, path, { ...o, retried: true });
     }
     throw error;
   }
 
-  /** `GET /web/session`: the session, or a `WebError` 401 (`login` gives where to log in). */
+  /**
+   * `GET /web/session`: the session, or a `WebError` 401 (`login` gives where to log in). Another
+   * user's than the one held is told (`onUserChange`) and given, not taken.
+   */
   async readSession(): Promise<WebSession> {
-    this.#session = await this.#call<WebSession>("GET", "/web/session");
-    return this.#session;
+    const now = await this.#call<WebSession>("GET", "/web/session");
+    if (this.#session !== undefined && this.#session.user.id !== now.user.id)
+      this.onUserChange?.(now);
+    else this.#session = now;
+    return now;
   }
 
   /**
@@ -263,11 +284,20 @@ export class WebClient {
 
   getArtifact(
     id: string,
-    q: { rev?: number; evaluate?: boolean; check?: boolean; limit?: number; cursor?: string } = {},
+    q: {
+      rev?: number;
+      evaluate?: boolean;
+      check?: boolean;
+      limit?: number;
+      cursor?: string;
+      signal?: AbortSignal;
+    } = {},
   ) {
+    const { signal, ...rest } = q;
     return this.#call<ArtifactGetResult>(
       "GET",
-      `/web/artifacts/${encodeURIComponent(id)}${queryOf(q)}`,
+      `/web/artifacts/${encodeURIComponent(id)}${queryOf(rest)}`,
+      signal !== undefined ? { signal } : {},
     );
   }
 
@@ -324,7 +354,7 @@ export class WebClient {
   /**
    * `GET /web/activity` (`feed`, ascending): the operations after a position, the long poll when
    * `wait_ms` is above 0 (05-surfaces section 14, "Positions and long polling of `activity`": a
-   * position is written `<seq>:<restore_count>`). Being a `GET`, it carries no CSRF token.
+   * position is written `<seq>:<restore_count>`).
    */
   activity(q: {
     after: ActivityPosition | "end";

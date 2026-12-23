@@ -152,7 +152,7 @@ describe("WebClient, server mode", () => {
     expect(sent).toBe(1);
   });
 
-  it("sends the session's CSRF token with every non-GET request and none with a GET", async () => {
+  it("sends the session's CSRF token with every request, but the reading of the session", async () => {
     const m = mockFetch(scenarioFrom("server"));
     const c = new WebClient({ fetch: m.fetch });
     await c.readSession();
@@ -160,7 +160,7 @@ describe("WebClient, server mode", () => {
     await c.evaluateArtifact(SPENDING);
     expect(m.seen.map((r) => [r.method, r.headers["x-csrf-token"]])).toEqual([
       ["GET", undefined],
-      ["GET", undefined],
+      ["GET", "mock-csrf-token"],
       ["POST", "mock-csrf-token"],
     ]);
   });

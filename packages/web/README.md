@@ -18,7 +18,7 @@ Then open the address Vite prints. The dev server answers `/web/…` from a mock
 | `SAVESLOT_WEB_MOCK` | What the page meets |
 |---|---|
 | (unset), `local` | Local mode: open `/#code=anything` to redeem a code as `saveslot open` would; the short-lived token is kept in memory, so a reload signs out. Three Artifacts: one that evaluates, one whose query fails (`broken`), one whose slot was removed (`source_removed`) |
-| `server` | Server mode, signed in: the session carries a CSRF token, and every non-GET request must send it |
+| `server` | Server mode, signed in: the session carries a CSRF token; every non-GET request must send it, and a GET that sends it is checked by it |
 | `server,unauthenticated` | Server mode, signed out: `401` with `login`. "Sign in" goes through the whole sign-in (below): the mock plays the login entry `/oauth/web` and checks the `code_verifier` when the code is redeemed |
 | `unauthenticated` | Local mode, as above (a request without the token is `401` without `login`) |
 | `server,csrf_once` | The first non-GET request is refused with `csrf_mismatch`; the client reads the session again and sends it once more |
@@ -77,7 +77,7 @@ See [`visual-spec.md`](visual-spec.md) for the six-state visual matrix and [`doc
 | `activity` | `GET /web/activity` (`after` written `<seq>:<restore_count>` or `end`, `wait_ms`) | `ActivityFeedResult` |
 | `updateArtifact`, `restoreArtifact`, `deleteArtifact` | `PATCH`, `POST …/restore`, `DELETE` | `ArtifactWriteResult`, `ArtifactDeleteResult` |
 
-A refused call throws `WebError` with its status, `code` and `reason`; `csrf_mismatch` is retried once after reading the session again.
+A refused call throws `WebError` with its status, `code` and `reason`; `csrf_mismatch` is retried once after reading the session again, for the same user only. A client is one user's: another user's pages, and a session begun again, have a client of their own (`fresh`).
 
 ### Settled, and what may change
 
@@ -94,7 +94,7 @@ An open Artifact page refreshes from `activity` (02-sessions §3.1), in three pa
 
 - `src/activity-hub.ts`: the browser's one long poll. A Web Lock picks the page that polls; a `BroadcastChannel` carries its entries, its position and a restore to the other pages, and when it closes or its session ends another page takes over from the last position it sent. Both are named after the signed-in user. Where either is missing, each page polls on its own. `src/activity-hub.browser.test.ts` holds the takeover in Chromium.
 - `src/evaluation-share.ts`: one evaluation for the pages showing the same Artifact with the same parameters. A Web Lock picks the page that evaluates, and a `BroadcastChannel` gives its result, or its refusal, to the others, which count it as their own.
-- `src/identity.ts`: a page learns that another tab signed in as another user, and becomes that user's.
+- `src/identity.ts`: a page learns that another tab signed in as another user, and becomes that user's. What keeps it from showing that user's data before it has learnt it is the CSRF token the client sends with every request, a GET too.
 - `src/artifact-refresh.ts`: which entries concern an Artifact (its slot; the tables of its last evaluation, or any write of the slot when it named none; schema changes, slot changes and deletions there), and when the one evaluation they ask for is made (2 seconds after the first, 30 seconds after the last evaluation, after `retry_after`; nothing in the background or under a drawer; the hourly check only in the foreground).
 
 ## Layout

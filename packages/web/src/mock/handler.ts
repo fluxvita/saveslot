@@ -980,13 +980,19 @@ export async function handleMock(scenario: MockScenario, req: MockRequest): Prom
     return unauthenticated(scenario.mode);
   // A request with Authorization is refused on /web, always (02-sessions §3).
   if (req.headers["authorization"] !== undefined) return unauthenticated(scenario.mode);
+  // A GET is checked when it carries the token (02-sessions §2.2).
+  const csrf = req.headers["x-csrf-token"];
+  if (
+    scenario.mode === "server" &&
+    (method !== "GET" || csrf !== undefined) &&
+    csrf !== own(CSRF, scenario)
+  )
+    return error(403, "csrf_mismatch");
   if (path === "/web/session" && method === "GET") {
     return { status: 200, body: session(scenario) };
   }
 
   if (method !== "GET") {
-    if (scenario.mode === "server" && req.headers["x-csrf-token"] !== own(CSRF, scenario))
-      return error(403, "csrf_mismatch");
     if (scenario.state === "csrf_once" && scenario.csrfAnswered !== true) {
       scenario.csrfAnswered = true;
       return error(403, "csrf_mismatch");

@@ -1,7 +1,8 @@
 // Pages of one browser learning that another user signed in (docs/spec/13-web-viewer/02-sessions.md
 // §3.1). In server mode the session is the browser's cookie: when a tab signs in as someone else,
-// the requests of the tabs still open go out as that user. Each page says on a channel whose it is
-// when it opens; one of another user reads its session again.
+// the requests of the tabs still open are refused (`csrf_mismatch`). So that they need not make one
+// to learn it, each page says on a channel whose it is when it opens; one of another user reads
+// its session again.
 
 import type { ChannelLike } from "./activity-hub.ts";
 
