@@ -148,6 +148,11 @@ export interface TenantDeletionDeps {
    * ended, or refused as too many): expected, the step waits for the next round, not logged.
    */
   readonly outOfReach: (e: unknown) => boolean;
+  /**
+   * Whether an error is a connection that got no answer from the cell's server (not one the server
+   * refused, which says it is there): the scan then leaves the cell's other tenants to its next round.
+   */
+  readonly noAnswer: (e: unknown) => boolean;
   /** Tests only: the freeze's wait for the tenant's lock. */
   readonly freezeLockWaitMs?: number;
 }
@@ -293,6 +298,10 @@ export class TenantDeletions {
   readonly #d: TenantDeletionDeps;
   /** When each deletion was last logged overdue or unconfirmed, in this process. */
   readonly #logged = new Map<string, number>();
+  /** The cells whose server gave no answer in this round of the scan. */
+  readonly #silent = new Set<string>();
+  /** The tenants no answer was got for, in the order the next round takes them, after the others. */
+  #unanswered: readonly string[] = [];
   /** The unconfirmed deletions seen at the last scan, and why: logged from the next one on. */
   #seenUnconfirmed = new Map<string, UnconfirmedReason>();
 
@@ -388,6 +397,7 @@ export class TenantDeletions {
           return { kind: "missing" };
         }
       }
+      if (entry.ref.kind === "postgres" && this.#d.noAnswer(e)) this.#silent.add(entry.ref.cell);
       return { kind: "unreachable" };
     }
     return { kind: "open", store };
@@ -917,12 +927,19 @@ export class TenantDeletions {
         try {
           return await fn();
         } catch (e) {
+          if (name === "drop" && this.#d.noAnswer(e)) this.#silent.add(first.cell);
           if (this.#d.outOfReach(e) || expected?.(sqlStateOf(e)) === true) return "retry";
           throw new DeletionStepFailed(name, deletion, e);
         }
       };
       if (first.state === "deleting") {
-        const one = await step("purge", first.deletion as string, () => this.#stepOne(tenant));
+        // The tenant's database opened before ①'s transaction, which has the process's one control
+        // connection: a host that does not answer is waited for with nothing of it held.
+        const one = await step("purge", first.deletion as string, () =>
+          this.#withProbe(tenantEntry(first), async (p) =>
+            p.kind === "unreachable" ? ("retry" as const) : this.#stepOne(tenant, p),
+          ),
+        );
         if (one !== "purging") return one;
       } else if (first.state !== "purging") {
         return "not_due";
@@ -958,9 +975,13 @@ export class TenantDeletions {
     }
   }
 
-  /** ①: past it, a withdrawal is refused. */
+  /**
+   * ①: past it, a withdrawal is refused. `opened`, the tenant's storage as found before: open, its
+   * freeze is read through it under the row lock; not there, that is judged again under the lock.
+   */
   async #stepOne(
     tenant: TenantId,
+    opened: Probe,
   ): Promise<"purging" | "not_due" | "unconfirmed" | "retry" | "done"> {
     try {
       return await this.#d.db.write(async (tx) => {
@@ -978,17 +999,15 @@ export class TenantDeletions {
         const e = tenantEntry(row);
         const d = e.deletion;
         if (d === undefined) return "not_due";
-        const check = await this.#withProbe(
-          e,
-          async (p): Promise<"ok" | UnconfirmedReason | "retry"> => {
-            if (p.kind === "unreachable") return "retry";
-            if (d.noMeta) return p.kind === "open" ? "freeze_missing" : "ok";
-            if (p.kind === "missing") return "database_missing";
-            if (p.kind === "no_meta") return "freeze_missing";
-            return (await this.#freezeOf(p.store)) === d.id ? "ok" : "freeze_missing";
-          },
-          tx,
-        );
+        const judge = async (p: Probe): Promise<"ok" | UnconfirmedReason | "retry"> => {
+          if (p.kind === "unreachable") return "retry";
+          if (d.noMeta) return p.kind === "open" ? "freeze_missing" : "ok";
+          if (p.kind === "missing") return "database_missing";
+          if (p.kind === "no_meta") return "freeze_missing";
+          return (await this.#freezeOf(p.store)) === d.id ? "ok" : "freeze_missing";
+        };
+        const check =
+          opened.kind === "open" ? await judge(opened) : await this.#withProbe(e, judge, tx);
         if (check === "retry") throw new RetryLater();
         if (check !== "ok") {
           await tx.query(
@@ -1137,7 +1156,9 @@ export class TenantDeletions {
    * One scan of the directory (§7 «Background tasks»): the deletions due carried out, those `purging` gone on
    * with, the `withdrawal_pending` withdrawals finished; then what is overdue or unconfirmed told,
    * the first time and every 24 hours after, in this process. One deletion at a time. `report`
-   * gets what to log; a deletion's failure is reported (`failed`) and the scan goes on.
+   * gets what to log; a deletion's failure is reported (`failed`) and the scan goes on. Once a
+   * cell's server gave no answer, the round leaves the cell's other tenants to the next, which
+   * takes the tenant it got no answer for last: one that never answers does not keep the others.
    */
   async scan(
     report: (e: ScanEvent) => void,
@@ -1151,10 +1172,21 @@ export class TenantDeletions {
       );
       return { now, rows: r.rows };
     });
-    for (const row of rows.rows) {
+    this.#silent.clear();
+    const last = this.#unanswered;
+    const skipped: string[] = [];
+    const asked: string[] = [];
+    // Those with no answer the last time come after the others, the longest not asked first.
+    const place = (r: TenantRow) => last.indexOf(r.id);
+    for (const row of [...rows.rows].sort((a, b) => place(a) - place(b))) {
       const e = tenantEntry(row);
       const d = e.deletion;
       if (d === undefined) continue;
+      const cell = e.ref.kind === "postgres" ? e.ref.cell : "";
+      if (this.#silent.has(cell)) {
+        if (last.includes(e.id)) skipped.push(e.id);
+        continue;
+      }
       try {
         if (d.state === "purging" || (d.state === "deleting" && d.dueAt <= rows.now)) {
           const r = await this.carryOut(e.id);
@@ -1180,8 +1212,11 @@ export class TenantDeletions {
             ? err
             : new DeletionStepFailed(stepAt(d.state), d.id, err),
         );
+      } finally {
+        if (this.#silent.has(cell)) asked.push(e.id);
       }
     }
+    this.#unanswered = [...skipped, ...asked];
     // What is still overdue or unconfirmed after the work, read again.
     const after = await this.#d.db.read(async (tx) => {
       const now = await dbNow(tx);

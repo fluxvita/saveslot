@@ -50,9 +50,12 @@ afterAll(() => rmSync(root, { recursive: true, force: true }), T);
 /** Databases the test has made unreachable, or not there (3D000), by name. */
 const unreachable = new Set<string>();
 const missing = new Set<string>();
+/** Told of each opening, by the database's name. */
+let onOpen: (database: string) => void = () => {};
 const backend: StorageBackend = {
   open: async (ref: TenantRef, opts) => {
     if (ref.kind !== "postgres") throw new Error("a server tenant's storage is a database");
+    onOpen(ref.database);
     if (unreachable.has(ref.database)) {
       throw Object.assign(new Error("gone"), { code: "connection_failed" });
     }
@@ -131,6 +134,7 @@ function deletions(
     },
     discardStaging: async () => {},
     outOfReach: (e) => (e as { code?: unknown })?.code === "connection_failed",
+    noAnswer: (e) => (e as { code?: unknown })?.code === "connection_failed",
     freezeLockWaitMs: 2_000,
   };
   return new TenantDeletions(deps);
@@ -138,15 +142,17 @@ function deletions(
 
 let names = 0;
 /** A local account with its tenant, made as `server user add` makes them. */
-async function account(): Promise<{ name: string; tenant: TenantId; entry: TenantEntry }> {
+async function account(
+  cell = CELL,
+): Promise<{ name: string; tenant: TenantId; entry: TenantEntry }> {
   const name = `user${++names}`;
   const r = await addLocalUser(accounts, {
     control: cp,
     backend,
     name,
     password: "a long enough password",
-    cell: CELL,
-    cells: new Set([CELL]),
+    cell,
+    cells: new Set([cell]),
     now: NOW,
     holders,
   });
@@ -785,6 +791,52 @@ describe("carrying it out", () => {
         expect(await d.carryOut(a.tenant)).toMatchObject({ deletion: s.deletion });
       } finally {
         await control.write((tx) => tx.exec("DROP TABLE IF EXISTS unknown_child"));
+      }
+    },
+    T,
+  );
+
+  it(
+    "a cell that does not answer: asked once a round, its other tenants left to the next, which asks another first; other cells' go on; the control database not held meanwhile",
+    async () => {
+      const db = oneTransaction(control);
+      const d = deletions(undefined, db);
+      const here = [await account(), await account(), await account()];
+      const there = await account("cell_b");
+      for (const a of [...here, there]) await d.start({ tenant: a.tenant }, { graceS: 0 });
+      const names = here.map((a) => dbOf(a.entry));
+      const opened: string[] = [];
+      const heldBy: number[] = [];
+      onOpen = (database) => {
+        if (!names.includes(database)) return;
+        opened.push(database);
+        heldBy.push(db.open());
+      };
+      const round = async () => {
+        opened.length = 0;
+        await d.scan(
+          () => {},
+          (_, f) => {
+            throw f;
+          },
+        );
+        return [...opened];
+      };
+      for (const n of names) unreachable.add(n);
+      try {
+        const asked = [await round(), await round(), await round()];
+        expect(asked.map((x) => x.length)).toEqual([1, 1, 1]);
+        // One database that never answers does not keep the others from their turn.
+        expect(new Set(asked.flat())).toEqual(new Set(names));
+        expect(await rowOf(there.tenant)).toBeUndefined();
+        for (const a of here) expect(await rowOf(a.tenant)).toMatchObject({ state: "deleting" });
+        for (const n of names) unreachable.delete(n);
+        expect(await round()).toHaveLength(3);
+        for (const a of here) expect(await rowOf(a.tenant)).toBeUndefined();
+        expect(heldBy).toEqual(heldBy.map(() => 0));
+      } finally {
+        onOpen = () => {};
+        for (const n of names) unreachable.delete(n);
       }
     },
     T,

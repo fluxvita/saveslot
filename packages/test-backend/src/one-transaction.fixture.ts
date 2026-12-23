@@ -10,20 +10,25 @@ interface Db {
   write<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
 }
 
-/** `db`, a transaction begun inside one of its own refused; how many were is `nested()`. */
-export function oneTransaction(db: Db): Db & { nested(): number } {
+/** `db`, a transaction begun inside one of its own refused (`nested()`, how many were); `open()`, those open now. */
+export function oneTransaction(db: Db): Db & { nested(): number; open(): number } {
   const within = new AsyncLocalStorage<true>();
   let nested = 0;
+  let open = 0;
   const alone = <T>(run: () => Promise<T>): Promise<T> => {
     if (within.getStore() === true) {
       nested++;
       return Promise.reject(new Error("a control database transaction inside another"));
     }
-    return within.run(true, run);
+    open++;
+    return within.run(true, run).finally(() => {
+      open--;
+    });
   };
   return {
     read: (fn) => alone(() => db.read(fn)),
     write: (fn) => alone(() => db.write(fn)),
     nested: () => nested,
+    open: () => open,
   };
 }

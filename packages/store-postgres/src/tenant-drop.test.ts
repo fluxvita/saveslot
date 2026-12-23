@@ -8,6 +8,7 @@ import { PostgresStoreError } from "./errors.ts";
 import {
   dropTenantDatabases,
   instanceResidue,
+  noAnswer,
   outOfReach,
   tenantDatabases,
 } from "./tenant-drop.ts";
@@ -56,6 +57,19 @@ describe("outOfReach", () => {
       false,
     );
     expect(outOfReach(new Error("x"))).toBe(false);
+  });
+});
+
+describe("noAnswer", () => {
+  it("is a connection that got no answer; not one the server refused, nor one ended in use", () => {
+    expect(noAnswer(new Gone("timed out", undefined, undefined, false))).toBe(true);
+    expect(noAnswer(new PostgresStoreError("connection_failed", "x"))).toBe(true);
+    expect(noAnswer(new PostgresStoreError("connection_failed", "x", { sqlState: "53300" }))).toBe(
+      false,
+    );
+    expect(noAnswer(new Gone("no such database", "3D000", undefined, false))).toBe(false);
+    expect(noAnswer(new PostgresStoreError("connection_lost", "x"))).toBe(false);
+    expect(noAnswer(new Error("x"))).toBe(false);
   });
 });
 

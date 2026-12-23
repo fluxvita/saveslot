@@ -18,6 +18,7 @@ import {
 import {
   dropTenantDatabases,
   instanceResidue,
+  noAnswer,
   outOfReach,
   PostgresBackend,
 } from "@fluxvita/saveslot-store-postgres";
@@ -74,5 +75,6 @@ export function cellDeletions(o: {
       inFlight: "wait",
     }),
     outOfReach,
+    noAnswer,
   });
 }

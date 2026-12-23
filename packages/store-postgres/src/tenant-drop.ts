@@ -132,6 +132,11 @@ const CONNECTION_CODES: ReadonlySet<string> = new Set([
   "commit_unknown",
 ]);
 
+/** Whether an error is a connection the server never answered: could not be made, with no SQLSTATE. */
+export const noAnswer = (e: unknown): boolean =>
+  (e instanceof Gone || (e instanceof PostgresStoreError && e.code === "connection_failed")) &&
+  e.sqlState === undefined;
+
 /**
  * Whether an error is the database or the server out of reach: a connection that could not be
  * made or was ended (class 08, the shutdowns of class 57), or refused as too many (53300). A whole
