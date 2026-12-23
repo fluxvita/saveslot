@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { isCanonicalDecimal, isCanonicalInteger, isRawDecimal } from "./values.ts";
+import {
+  isCanonicalDecimal,
+  isCanonicalInteger,
+  isRawDecimal,
+  isRestricted,
+  principalKind,
+} from "./values.ts";
 
 // §1.2 / §1.3: canonical decimals for values saveslot computes or converts; raw decimals
 // for caller-given values, kept verbatim. A template literal type cannot tell "1.0" from "1", so
@@ -58,5 +64,21 @@ describe("decimal predicates", () => {
     for (const s of ["45", "5.5", "54", "32", "5000", "4000", "0"]) {
       expect(isCanonicalDecimal(s), s).toBe(true);
     }
+  });
+});
+
+describe("the kind of a principal, from its ID", () => {
+  const X = "0123456789ABCDEFGHJKMNPQRS";
+  it.each([
+    [`u_${X}`, "user", false],
+    [`ci_${X}`, "connection", true],
+    ["system", "system", false],
+    // A kind this version does not know, and what is no ID: restricted.
+    [`mb_${X}`, undefined, true],
+    ["u_", undefined, true],
+    ["", undefined, true],
+  ] as const)("%j: %s, restricted %s", (id, kind, restricted) => {
+    expect(principalKind(id)).toBe(kind);
+    expect(isRestricted(id)).toBe(restricted);
   });
 });

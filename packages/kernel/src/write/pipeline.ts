@@ -38,7 +38,7 @@ import {
   type FieldValue,
   type Instant,
   type ItemId,
-  isId,
+  isRestricted,
   type JsonValue,
   type OpNumber,
   type PartitionId,
@@ -1642,7 +1642,7 @@ async function markRemoves(tx: Tx, state: RowState, items: TrackedItem[]): Promi
   );
   for (const t of awaiting) {
     const p = by.get(t.origin);
-    if (p?.confirmsOthers === true && isId("connection", p.actor)) t.removes = true;
+    if (p?.confirmsOthers === true && isRestricted(p.actor)) t.removes = true;
   }
 }
 
@@ -1666,7 +1666,7 @@ export async function confirmIsUsersOnly(
   const r = state.records.find((x) => x.event === t.origin);
   if (r?.kind !== "undo" && r?.kind !== "revoke") return false;
   const p = (await proposalPolicies(tx, [t.origin])).get(t.origin);
-  if (p === undefined || !isId("connection", p.actor)) return false;
+  if (p === undefined || !isRestricted(p.actor)) return false;
   if (!p.confirmsOthers && !confirmsNow) return false;
   if (p.confirmsOthers && t.heldOnce === true) return true;
   return removesOthers(tx, state, { ...t, removes: true }, upTo, p.actor, p.actor, true);
@@ -3284,7 +3284,7 @@ async function writeIn(
     // when the request began, so a request cannot first overwrite another's values and then undo
     // or revoke them, and an undo of a revert counts the revert as the writer of what it registered.
     const removed =
-      slot.confirmsOthers && isId("connection", actor) && judgeInput.kind !== "write"
+      slot.confirmsOthers && isRestricted(actor) && judgeInput.kind !== "write"
         ? removedBy(work.state, judged.judgement, judgeInput)
         : undefined;
     const removes = removed?.removes;
