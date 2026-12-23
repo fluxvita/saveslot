@@ -756,10 +756,25 @@ export const TOOLS: readonly Tool[] = [
       cursor: "a preview has no page in this version (05 §3)",
     },
     // The kind follows from which is given (05 §2): `slot_id` a whole slot, `sources` otherwise.
-    toContract: (args) => ({
-      params: { ...args, kind: args["slot_id"] !== undefined ? "slot" : "privacy" },
-      paramOf: (q) => (q === "kind" ? (args["slot_id"] !== undefined ? "slot_id" : "sources") : q),
-    }),
+    // Exactly one of them; null, which a client filling optional parameters sends, is not given.
+    toContract: ({ sources, slot_id, ...rest }) => {
+      const [bySources, bySlot] = [sources ?? undefined, slot_id ?? undefined];
+      if (bySources !== undefined && bySlot !== undefined)
+        throw invalid("give exactly one of sources and slot_id", {
+          reason: "mutually_exclusive",
+          param: "slot_id",
+        });
+      const whole = bySlot !== undefined;
+      return {
+        params: {
+          ...rest,
+          ...(bySources !== undefined ? { sources: bySources } : {}),
+          ...(whole ? { slot_id: bySlot } : {}),
+          kind: whole ? "slot" : "privacy",
+        },
+        paramOf: (q) => (q === "kind" ? (whole ? "slot_id" : "sources") : q),
+      };
+    },
     annotations: read,
     examples: [{ sources: [`s_${"1".repeat(16)}`] }],
   },

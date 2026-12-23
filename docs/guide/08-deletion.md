@@ -513,7 +513,7 @@ The user no longer wants a slot: the ledger is no longer kept, a project has end
 
 **The flow is still preview, confirm, grace period, expiry**, with a few differences:
 
-- **Only the user can confirm**, with `saveslot slot delete <slot>` on the command line (typing the slot's name to confirm) or in the console. An Agent can preview but not confirm: a piece-by-piece deletion is bounded by the sentences it names, and a whole slot has no such bound.
+- **Only the user can confirm**, with `saveslot slot delete <slot>` on the command line (typing the slot's name to confirm), or in the deployer's console where there is one. An Agent can preview but not confirm: a piece-by-piece deletion is bounded by the sentences it names, and a whole slot has no such bound.
 - **The grace period is 7 days**, not 24 hours: the consequences are much larger, so the window to change one's mind is longer. "Immediately", with no grace period, can also be chosen.
 - **From the moment of confirmation, the slot does not exist for any Agent**: it cannot be read or written and does not appear in the catalog. Its name stays taken, and it still takes a place, because it may be cancelled at any time; when the user creates a slot of the same name, saveslot tells them the name is waiting for a deletion and when it is due.
 - **Cancelling** (`saveslot deletion cancel pi_…`) brings everything back to how it was before the confirmation: the same slot, the same tables and data, and the open items closed at confirmation open again. Nothing was physically deleted in the grace period, so there is nothing to restore.

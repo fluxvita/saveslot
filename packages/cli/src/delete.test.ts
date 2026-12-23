@@ -1652,6 +1652,32 @@ describe("saveslot slot delete and deletion apply --now", () => {
     );
   });
 
+  it("a confirmed handle sent again: what became of the deletion, by its states now", async () => {
+    signedIn();
+    const store = (more: object) => [
+      { place: "store", since: "2026-12-01T10:00:00.000Z", ...more },
+    ];
+    const pending = { state: "logically_deleted", due: "2026-12-08T10:00:00.000Z" };
+    const cancel = `saveslot deletion cancel ${DELETION}`;
+    for (const [states, said, not] of [
+      [
+        store(pending),
+        `can be cancelled until 2026-12-08T10:00:00.000Z: ${cancel}`,
+        "was cancelled",
+      ],
+      [store({ ...pending, overdue: true }), "it can no longer be cancelled", cancel],
+      [store({ state: "physically_deleted" }), "Deleted and executed", cancel],
+      [[], "was cancelled since: the slot and its data are as they were before it", "Deleted"],
+    ] as const) {
+      answers = [receipt({ replayed: true, states })];
+      const r = await cli(["deletion", "apply", dc(1), "--yes"], asUser);
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("confirmed already");
+      expect(r.out).toContain(said);
+      expect(r.out).not.toContain(not);
+    }
+  });
+
   it("another answer than its name, `delete` or `y` included: not done (8), nothing deleted", async () => {
     signedIn();
     for (const a of ["delete", "y", "Ledger", ""]) {
@@ -1707,7 +1733,7 @@ describe("saveslot slot delete and deletion apply --now", () => {
     expect(none.code).toBe(4);
   });
 
-  it("not in this version (the service's answer): exit 5, nothing deleted", async () => {
+  it("a service that answers `not_in_this_version` (an older one): exit 5, nothing deleted", async () => {
     signedIn();
     answers = [
       LIST,

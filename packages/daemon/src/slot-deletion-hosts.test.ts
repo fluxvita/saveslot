@@ -41,6 +41,7 @@ type Loose = ReturnType<typeof JSON.parse>;
 
 const T = 120_000;
 const DAY = 86_400_000;
+const HOUR = 3_600_000;
 const START = Date.parse("2026-12-01T09:00:00.000Z");
 const { root } = testRoot("ssd-hosts-", T);
 let n = 0;
@@ -252,7 +253,7 @@ async function filledOn(host: Host) {
       })
     ).slot_id as string;
   const diary = await slot("diary");
-  await slot("home");
+  const home = await slot("home");
   for (const name of ["diary", "home"])
     await user("write", {
       sv: 1,
@@ -273,8 +274,8 @@ async function filledOn(host: Host) {
   };
   const slots = async (who = p.session) =>
     (result(await http(who, "catalog", {})).slots as Loose[]).map((s) => s.slot);
-  const confirm = async (more: Record<string, unknown> = {}) => {
-    const v = await user("deletion_preview", { kind: "slot", slot_id: diary });
+  const confirm = async (more: Record<string, unknown> = {}, slot_id = diary) => {
+    const v = await user("deletion_preview", { kind: "slot", slot_id });
     return user("delete", { confirm: v.confirm, ...more });
   };
   /** `GET /v1/deletions/{id}`, the status by its ID. */
@@ -282,7 +283,7 @@ async function filledOn(host: Host) {
     const r = await httpRequest(p.at, { method: "GET", path: `/v1/deletions/${id}`, token });
     return { http: r.status, ...(JSON.parse(r.body) as Loose) };
   };
-  return { ...p, http, mcp, user, diary, desk, reads, slots, confirm, status };
+  return { ...p, http, mcp, user, diary, home, desk, reads, slots, confirm, status };
 }
 const ALL = [1, 1, 1];
 const GONE = ["unknown_table", "unknown_table", "unknown_table"];
@@ -350,14 +351,20 @@ describe.each(
       const t = await filled();
       const from = host.clock.ms;
       try {
+        // One confirmed an hour before: carried out by a scan, it shows that a scan ran and left
+        // the other, not due yet, alone.
+        const first = (await t.confirm({}, t.home)).deletion.id as string;
+        host.clock.ms = from + HOUR;
         const id = (await t.confirm()).deletion.id as string;
-        host.clock.ms = from + 7 * DAY - 1000;
-        await new Promise((r) => setTimeout(r, 300));
-        expect(await t.status(id)).toMatchObject({ state: "pending" });
+        const executed = (d: string) =>
+          expect
+            .poll(async () => (await t.status(d)).state, { timeout: 30_000, interval: 50 })
+            .toBe("executed");
         host.clock.ms = from + 7 * DAY + 1000;
-        await expect
-          .poll(async () => (await t.status(id)).state, { timeout: 30_000, interval: 50 })
-          .toBe("executed");
+        await executed(first);
+        expect(await t.status(id)).toMatchObject({ state: "pending" });
+        host.clock.ms = from + 7 * DAY + HOUR + 1000;
+        await executed(id);
         expect(await t.reads()).toEqual(GONE);
         expect(await t.status(id)).not.toHaveProperty("name");
         const again = await t.user("schema_draft", {

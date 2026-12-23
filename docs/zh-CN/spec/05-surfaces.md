@@ -433,7 +433,7 @@ s_0 用户原话 · 2026-11-09 20:03 · MacBook · Codex · 待删除（pi_4K…
 
 要写哪些内容见 data-model「预览与回执要写明的内容」。
 
-**整个 slot 的删除的预览**（`kind: "slot"`）：MCP 上只有预览，确认（`delete`）与撤回只给用户会话，连接实例调 `deletion_apply` 会得到 `insufficient_scope`。文本要讲清：要删的是哪个 slot（名字与 `slot_id`）与总量（表、行、源数据）；确认时将关闭的事项、各自照常到期的逐条删除、只限定到这个 slot 的连接实例有几个（不吊销；连接实例拿到的只有个数，不写别的连接实例的名字）；删除后留下的元数据与不会删除的东西；宽限期 7 天、期间这个 slot 对所有调用方不存在。**它必须写明这一步只能由用户自己在命令行（`saveslot slot delete <slot>`）或控制台里确认**，Agent 不能替他确认，所以不叫 Agent 去调 `deletion_apply`，也不给 `dc_` 当作下一步；并提示用户删除之前先导出（导出是整个租户的）。按删除整个 slot 的规模，这段文字要让 Agent 把它转给用户、不自行往下做。
+**整个 slot 的删除的预览**（`kind: "slot"`）：MCP 上只有预览，确认（`delete`）与撤回只给用户会话，连接实例调 `deletion_apply` 会得到 `insufficient_scope`。文本要讲清：要删的是哪个 slot（名字与 `slot_id`）与总量（表、行、源数据）；确认时将关闭的事项、各自照常到期的逐条删除、只限定到这个 slot 的连接实例有几个（不吊销；连接实例拿到的只有个数，不写别的连接实例的名字）；删除后留下的元数据与不会删除的东西；宽限期 7 天、期间这个 slot 对所有调用方不存在。**它必须写明这一步只能由用户自己在命令行（`saveslot slot delete <slot>`）里确认，部署方有控制台时也可以在那里**，Agent 不能替他确认，所以不叫 Agent 去调 `deletion_apply`，也不给 `dc_` 当作下一步；并提示用户删除之前先导出（导出是整个租户的）。按删除整个 slot 的规模，这段文字要让 Agent 把它转给用户、不自行往下做。
 
 **`pending_list`、`pending_show`**
 
@@ -852,7 +852,7 @@ Returns: <要点>
 - **`history_show`**、**`history_as_of`**、**`history_changes`**：`row`、`entity`、`entity_key` 给一个（`entity` 与 `entity_key` 只用于状态类表；`history_changes` 都不给就是整张表）。`history_as_of` 的 `as_of` 是记录时间上的一点（`#n`、时刻、`read:rd_…`、`task:<标识>`），**不是**业务日期。这三个工具的 `as_of`、`since`、`until` 与 `source_find` 的 `from` / `to` 里不带偏移的时刻（`2026-11-03T21:05:00`），和写入一样按 slot 时区读，结果写明这一点（`timezone_assumed`；落在被跳过或重复的本地时间上时，另有 `local_time_shifted` / `local_time_ambiguous`）；`source_find` 按它的 `slot` 指的那个 slot 的时区读，没给 `slot` 时报 `invalid_argument`，报错附一个带偏移的写法。参数说明写明这一点。`since: "#0"` 是从头起，`history_changes` 的参数说明写明。`history_changes` 的 `since: "my_last_read"` 只认同一任务下的读取：整张表的调用只认读过这张表的读取（只看过其中一行不算，翻页读到最后一页才算读完）；按一行或一个实体调用时，读过那一行也算；没读过时报 `read_first`。
 - **`source_find`**：`from` / `to` 是 saveslot 记下它的时刻，不是这句话里提到的日期。`q` 是子串匹配：用原话里会出现的词，不写成问句；不给 `q` 就是列出。
 - **`pending_list`**：默认只列未决的；要列出处理过的，带 `status: "resolved"` 或 `"all"`。**`pending_show`**：处理之前先看详情。
-- **`deletion_preview`**：`sources` 要删的源数据必须在同一个 slot。〔有 saveslot.delete〕传 `{kind: "slot", slot_id: "sl_…"}` 是预览删除整个 slot（连同它的全部数据），只给预览，确认只能由用户在命令行或控制台里做；只在用户明确要删掉整个 slot 时用。
+- **`deletion_preview`**：`sources` 要删的源数据必须在同一个 slot。〔有 saveslot.delete〕传 `{kind: "slot", slot_id: "sl_…"}` 是预览删除整个 slot（连同它的全部数据），只给预览，确认只能由用户在命令行里做，部署方有控制台时也可以在那里；`sources` 与 `slot_id` 恰好给一个（null 算没给），都给报 `mutually_exclusive`；只在用户明确要删掉整个 slot 时用。
 - **`record_write`**：
   - `ops`：按顺序执行；**不是全成或全不成**：报错时全部不生效；一个 op 里冲突或要等确认的那部分不生效，其余照常生效，回执逐字段写明。
   - `evidence`：用户说的话放原话，**不改写、不摘要**；工具结果、Agent 自己的推断、文件各用哪种段（文件的六个字段只属于 `file_ref`）；`stated_at` 只在用户的话里带着这个时间、或确实知道时才填，不知道就不填。

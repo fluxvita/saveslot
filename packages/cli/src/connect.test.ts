@@ -1937,7 +1937,10 @@ describe("connections slots: the range after the change worked out here, sent wh
 
   it("the same range as now: said, nothing sent, exit 0", async () => {
     serve([HEALTH]);
-    for (const args of [["health"], ["--add", "health"], ["--remove", "gym"]]) {
+    for (const args of [
+      ["--add", "health"],
+      ["--remove", "gym"],
+    ]) {
       const r = await cli(["connection", "slots", A, ...args, "--yes"]);
       expect(r.code).toBe(0);
       expect(r.out).toContain(TEXTS.slotsNoChange.toString());
@@ -1947,6 +1950,16 @@ describe("connections slots: the range after the change worked out here, sent wh
       TEXTS.slotsNoChange.toString(),
     );
     expect(sent()).toEqual([]);
+  });
+
+  // A slot in the grace period of its deletion is in the range and not listed: the whole range
+  // stated is sent, so that it leaves the range and does not come back with a cancellation.
+  it("a comma list that is the range as listed: sent without asking, said to be no change", async () => {
+    serve([HEALTH]);
+    const r = await cli(["connection", "slots", A, "health"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(TEXTS.slotsNoChange.toString());
+    expect(sent()).toEqual([[A, { slots: [HEALTH] }]]);
   });
 
   it("nothing left in the range: refused (2), told to revoke, nothing sent", async () => {

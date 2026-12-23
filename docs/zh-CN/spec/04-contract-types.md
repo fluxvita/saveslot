@@ -2346,7 +2346,7 @@ interface SlotDeleteResult extends CommonResult {
   affected_artifacts?: SlotDeletionPreviewResult["affected_artifacts"];
   not_deleted?: SlotDeletionPreviewResult["not_deleted"];
   local_deferred?: true;
-  /** 这次删除在每处的状态：重放的回执给现在的。 */
+  /** 这次删除在每处的状态：重放的回执给现在的（撤回之后一处都没有）。 */
   states: DeletionState[];
   retained_metadata: Array<"event_headers" | "row_existence" | "actors_and_intents">;
   replayed?: true;
@@ -2477,7 +2477,7 @@ type ConnectionsUpdateParams =
     //   空数组 → invalid_argument / empty_slots；列表里有不存在或不可见的 slot → not_found / slot；
     //   与当前范围相同 → 不记事件，返回当前结果。
     // "相同"：先从存下的范围里去掉已移除的 slot，再与按 ID 升序去重之后的新列表比；两边都是全部也算相同。
-    //   这就是 connections.list 列出的范围，CLI 按它比得出同样的结论。
+    //   在删除宽限期内的 slot 仍在存下的范围里，虽然 connections.list 不列它：新列表里没有它就是去掉它，撤回删除后它也不回来。
     // 从这个连接实例的下一个请求起生效（04-contract 第 12 节）。
 interface ConnectionsRevokeParams { id: ConnectionId }
 type ConnectionsUpdateResult = Connection;

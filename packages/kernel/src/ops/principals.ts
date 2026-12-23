@@ -322,10 +322,11 @@ export async function changeConnectionSlots(
       });
     }
     const slots = params.slots === "all" ? undefined : await slotsOf(tx, ctx, params.slots);
-    // "The same as now": the stored range without the slots removed since (as `connections.list`
-    // gives it), against the new one; both all is the same too (04-contract-types §8.1).
+    // "The same as now": the stored range without the slots removed since, against the new one; both
+    // all is the same too (04-contract-types §8.1). A slot frozen by its deletion, which
+    // `connections.list` leaves out, counts: taken out now, it is not back after a cancellation.
     const now = row.slots === null ? undefined : (JSON.parse(row.slots) as SlotId[]);
-    const kept = now === undefined ? undefined : await existing(tx, now);
+    const kept = now === undefined ? undefined : await notRemoved(tx, now);
     const same =
       kept === undefined || slots === undefined
         ? kept === slots
@@ -406,11 +407,11 @@ export function stateEntry(
   };
 }
 
-/** The slots of `ids` that are not removed, nor frozen by a whole slot's deletion, ascending. */
-async function existing(tx: ReadTx, ids: readonly SlotId[]): Promise<SlotId[]> {
+/** The slots of `ids` that are not removed, ascending; one frozen by a whole slot's deletion is not. */
+async function notRemoved(tx: ReadTx, ids: readonly SlotId[]): Promise<SlotId[]> {
   const out: SlotId[] = [];
   for (const id of [...ids].sort()) {
-    const r = await tx.query("SELECT 1 FROM slots WHERE id = $1 AND frozen_by IS NULL", [id]);
+    const r = await tx.query("SELECT 1 FROM slots WHERE id = $1", [id]);
     if (r.rows.length > 0) out.push(id);
   }
   return out;

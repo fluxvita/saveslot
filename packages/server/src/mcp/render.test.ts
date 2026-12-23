@@ -2820,6 +2820,12 @@ describe("a deletion as text (05 §6 deletion_preview, deletion_apply)", () => {
     }
   });
 
+  it("preview_outdated with no new preview: none is said to be above; to preview again", () => {
+    const text = renderError({ code: "preview_outdated", message: "m" });
+    expect(text).not.toContain("above");
+    expect(text).toContain("Preview it again with deletion_preview");
+  });
+
   it("what needs the user session, no item named: the user in person, not another connection", () => {
     const text = renderError({
       code: "insufficient_scope",

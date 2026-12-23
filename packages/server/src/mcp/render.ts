@@ -4032,7 +4032,7 @@ const SLOT_NOT_DELETED = textsBy({
 /**
  * The preview of a whole slot's deletion (05 §6 «The preview of a whole-slot deletion»): what goes,
  * what is closed and kept, when the grace period would end, and that only the user confirms it, in
- * the command line or the console; no handle offered, and nothing for the Agent to do but tell them.
+ * the command line or the deployer's console; no handle offered, and nothing for the Agent to do but tell them.
  */
 function slotDeletionPreview(r: R): Line[] {
   const slot = obj(r["slot"]);
@@ -4080,7 +4080,7 @@ function slotDeletionPreview(r: R): Line[] {
       t`When the saveslot service is not running at the end of the grace period, the deletion is carried out at its next start.`,
     );
   out.push(
-    t`Only the user can confirm this, in the command line (saveslot slot delete ${tableOf(slot["name"])}) or the console; you cannot confirm it for them. Tell the user what it would delete, and suggest they export first (saveslot export covers the whole tenant).`,
+    t`Only the user can confirm this, in the command line (saveslot slot delete ${tableOf(slot["name"])}), or in the deployer's console where there is one; you cannot confirm it for them. Tell the user what it would delete, and suggest they export first (saveslot export covers the whole tenant).`,
   );
   return out;
 }
@@ -4536,7 +4536,7 @@ const UTF8 = new TextEncoder();
 const SPEC_VERSION: number | undefined = blockCatalog()?.spec_version;
 
 /** Who confirms a whole slot's deletion, where a refusal carries its preview (05 §6). */
-const SLOT_DELETION_IN_PERSON = t`Only they can confirm it, in the command line (saveslot slot delete) or the console.`;
+const SLOT_DELETION_IN_PERSON = t`Only they can confirm it, in the command line (saveslot slot delete), or in the deployer's console where there is one.`;
 
 /** The next step by error code (05 §7): the contract's codes only, not every one has a step. */
 const NEXT: ReadonlyMap<string, () => Part[]> = new Map(
@@ -5188,6 +5188,9 @@ function ownNext(error: R): Part[] | undefined {
   // What only a user session may do: no other connection may either (05 §7).
   if (c === "insufficient_scope" && error["required_scope"] === "user_session")
     return t`This operation can only be done by the user in person on the command line (deleting a whole slot: saveslot slot delete with the slot's name). Tell them, and do not send it again.`;
+  // Refused with no new preview (its slot is not there for the caller now): none is above.
+  if (c === "preview_outdated" && !isObj(error["preview"]))
+    return t`What the deletion would do has changed since the preview: tell the user. Preview it again with deletion_preview before anything is confirmed.`;
   // A whole slot's deletion previewed anew: the user confirms it, not this connection (05 §6).
   if (c === "preview_outdated" && isObj(error["preview"]) && error["preview"]["kind"] === "slot")
     return t`What the deletion would do has changed since the preview (the new preview is above): tell the user the new range. ${SLOT_DELETION_IN_PERSON}`;

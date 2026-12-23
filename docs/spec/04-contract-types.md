@@ -2343,7 +2343,7 @@ interface SlotDeleteResult extends CommonResult {
   affected_artifacts?: SlotDeletionPreviewResult["affected_artifacts"];
   not_deleted?: SlotDeletionPreviewResult["not_deleted"];
   local_deferred?: true;
-  /** The deletion's state at each place: in a replayed receipt, its current one. */
+  /** The deletion's state at each place: in a replayed receipt, its current one (none once it is cancelled). */
   states: DeletionState[];
   retained_metadata: Array<"event_headers" | "row_existence" | "actors_and_intents">;
   replayed?: true;
@@ -2475,7 +2475,7 @@ type ConnectionsUpdateParams =
     //   an empty array → invalid_argument / empty_slots; a slot in the list that does not exist or is not visible → not_found / slot;
     //   the same as the current range → no event is recorded and the current result is returned.
     // "The same": first remove the removed slots from the stored range, then compare with the new list after sorting by ID ascending and deduplicating; both being all also counts as the same.
-    //   This is the range that connections.list lists, so the CLI reaches the same conclusion by comparing against it.
+    //   A slot in the grace period of its deletion is still in the stored range, though connections.list does not list it: a list without it takes it out, and it does not come back with a cancellation.
     // Takes effect from this connection's next request (04-contract section 12).
 interface ConnectionsRevokeParams { id: ConnectionId }
 type ConnectionsUpdateResult = Connection;

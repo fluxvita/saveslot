@@ -514,6 +514,25 @@ group("each tool's arguments as its operation takes them (05 §2)", () => {
     expect(to("record_write", plain)?.params).toBe(plain);
   });
 
+  it("deletion_preview: exactly one of sources and slot_id; null is not given", () => {
+    const [sources, slot_id] = [["s_1111111111111111"], "sl_1111111111111111"];
+    expect(to("deletion_preview", { sources, slot_id: null })?.params).toEqual({
+      kind: "privacy",
+      sources,
+    });
+    expect(to("deletion_preview", { sources: null, slot_id })?.params).toEqual({
+      kind: "slot",
+      slot_id,
+    });
+    for (const both of [slot_id, ""])
+      expect(() => to("deletion_preview", { sources, slot_id: both })).toThrow(
+        expect.objectContaining({
+          code: "invalid_argument",
+          detail: expect.objectContaining({ reason: "mutually_exclusive", param: "slot_id" }),
+        }),
+      );
+  });
+
   it("record_write: op_evidence goes into its op's evidence; nested evidence beside it is refused", () => {
     const said = { kind: "user_message", text: "lunch was 35" };
     const out = to("record_write", {
