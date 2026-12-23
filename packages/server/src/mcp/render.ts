@@ -5560,6 +5560,13 @@ function errorLines(error: R, now: Date, takes: Takes): Line[] {
       t`The slot's tables: ${join(slotTables.map(tableOf), t`, `)}. Give table as one of them.`,
     );
   }
+  // A slot's document over the budget, for a credential that can submit a draft: the document
+  // without its tables, on which a table is added (05 §3 «Result budget»).
+  if (c === "too_large" && error["read_whole"] === "slot" && isObj(error["whole_head"])) {
+    lines.push(t`The slot's document without its tables, as JSON:`, [
+      jsonBlock(error["whole_head"]),
+    ]);
+  }
   const why = c === "invalid_argument" ? said(REASON_NEXT, error["reason"]) : undefined;
   if (why !== undefined) lines.push(why);
   // One next step: a reason's own line is it, and the code's general one would contradict it
@@ -5650,6 +5657,8 @@ function ownNext(error: R, takes: Takes): Part[] | undefined {
   }
   if (c === "too_large" && typeof of === "string") {
     const w = error["read_whole"] === "slot" ? name(of) : id(of);
+    if (error["read_whole"] === "slot" && isObj(error["whole_head"]))
+      return t`It takes no parameter that asks for less. To add tables, no whole document is needed: write tables on the document above, listing only the tables to create, and give it to slot_change without the tags; the tables not listed stay as they are. To change an existing table, read the whole document on the command line (saveslot slot definition ${w}) or over HTTP (GET /v1/slots/${w}/schema).`;
     if (error["read_whole"] === "slot")
       return t`It takes no parameter that asks for less: read it whole on the command line (saveslot slot definition ${w}) or over HTTP (GET /v1/slots/${w}/schema).`;
     if (error["read_whole"] === "draft" && typeof error["whole_slot"] === "string")

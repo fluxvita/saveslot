@@ -320,14 +320,14 @@ function revisionsKept(tool: ToolName, r: R, budget: number, who?: RenderFor): n
 }
 
 /** A deletion preview (04-contract-types `DeletionPreviewResult`): its handle and totals. */
-const tooLarge = (tool: ToolName, r: R, page: boolean) => {
+const tooLarge = (tool: ToolName, r: R, page: boolean, who?: RenderFor) => {
   // A page of which not even the first entry fits: a smaller limit gives no smaller page (it takes
   // at least one), so it is not named (05 §3).
   const narrow = narrowBy(kindOf(tool), r, page).filter((n) => !(page && n === "limit"));
   return new ContractError("too_large", "the result is larger than a result may be", {
     reason: "result_budget",
     narrow_by: narrow,
-    ...(narrow.length === 0 ? readWhole(tool, r) : {}),
+    ...(narrow.length === 0 ? readWhole(tool, r, who) : {}),
   } as never);
 };
 
@@ -335,8 +335,11 @@ const tooLarge = (tool: ToolName, r: R, page: boolean) => {
  * Where a result with nothing to leave out is read whole, through the CLI or HTTP (05 §3): an
  * Artifact; a slot's document, one item's detail and one source, which take no parameter that
  * narrows them, by what to read (`whole_of`: the slot's name, the item's or the source's ID).
+ * A slot's document, for a credential that can submit a draft, also gives it without its `tables`
+ * (`whole_head`): on that one a table is added with slot_change, the tables not listed staying as
+ * they are (05 §3 «Result budget»).
  */
-function readWhole(tool: ToolName, r: R): R {
+function readWhole(tool: ToolName, r: R, who?: RenderFor): R {
   if (kindOf(tool) === "artifact_get") return { read_whole: "artifact" };
   const of = (kind: string, id: unknown) =>
     typeof id === "string" && id !== "" ? { read_whole: kind, whole_of: id } : {};
@@ -344,7 +347,12 @@ function readWhole(tool: ToolName, r: R): R {
   // path takes the slot in the query (05 §11), so the slot's name goes with it.
   if (tool === "slot_definition" && typeof r["draft"] === "string" && typeof r["slot"] === "string")
     return { ...of("draft", r["draft"]), whole_slot: r["slot"] };
-  if (tool === "slot_definition") return of("slot", r["slot"]);
+  if (tool === "slot_definition") {
+    const doc = r["document"];
+    if (who?.schema !== true || !isObj(doc)) return of("slot", r["slot"]);
+    const { tables: _, ...head } = doc;
+    return { ...of("slot", r["slot"]), whole_head: head };
+  }
   if (tool === "pending_show") return of("item", r["id"]);
   if (tool === "source_get") return of("source", r["id"]);
   // A history read of which one entry alone is past the budget: the same read, on the command line
@@ -581,7 +589,7 @@ export function budgetFor(tool: ToolName, budget: number, operation?: Operation,
     if (within(tool, result, budget, who)) return undefined;
     if (kindOf(tool) === "artifact_get") return revisionsKept(tool, result, budget, who);
     const list = listOf(tool, result);
-    if (list === undefined) throw tooLarge(tool, result, false);
+    if (list === undefined) throw tooLarge(tool, result, false, who);
     const n = sizeOf(tool, result, list);
     const total = typeof result["total"] === "number" ? result["total"] : n;
     // The most entries whose text, cut there, fits with room for the line giving the next
