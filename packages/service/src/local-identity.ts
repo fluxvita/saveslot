@@ -453,9 +453,9 @@ export class LocalIdentity implements IdentityProvider {
   /**
    * Signed in, on the way to the viewer: a page that moves on to `to`, its login entry on this
    * service, by a refresh, with a link for a browser that does not refresh. Not a redirect: the
-   * entry sends the browser on to the viewer's origin, and a browser checks every redirect after a
-   * form's answer against the form page's `form-action`, which names this service only; a refresh
-   * is not the form's navigation.
+   * entry sends the browser on to the viewer's origin, and some browsers check every redirect
+   * after a form's answer against the form page's `form-action`, which names this service only; a
+   * refresh is not the form's navigation.
    */
   #goOn(req: IdentityRequest, to: string, cookies: readonly SetCookie[]): IdentityResponse {
     const lang = pageLanguage(req.headers.get("accept-language"));

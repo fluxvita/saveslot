@@ -1,9 +1,9 @@
 // The first sign-in to the web viewer with a local account, in a real browser on two origins, the
 // service's and the viewer's (13-web-viewer/02-sessions §2.1; 05-surfaces «The login page of local
-// accounts»): the password form's answer leads on to the viewer. A browser checks every redirect
-// after a form's answer against the form page's `form-action`, which names this service only, so a
-// redirect that ends on the viewer's origin leaves the person on the password page; a test that
-// sends requests itself does not see it. Fictional names.
+// accounts»): the password form's answer leads on to the viewer. Chromium and WebKit check every
+// redirect after a form's answer against the form page's `form-action`, which names this service
+// only, so there a redirect that ends on the viewer's origin leaves the person on the password
+// page; a test that sends requests itself does not see it. Fictional names.
 // Runs where the browser is installed, as packages/ui's (guarantees.browser.test.ts).
 
 import { createHash, randomBytes } from "node:crypto";
