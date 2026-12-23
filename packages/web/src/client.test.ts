@@ -13,10 +13,14 @@ import {
   MOCK_PENDING_2_ID,
   MOCK_PENDING_4_ID,
   MOCK_PENDING_5_ID,
+  MOCK_PENDING_6_ID,
   MOCK_PENDING_7_ID,
   MOCK_PENDING_8_ID,
+  MOCK_PENDING_10_ID,
   MOCK_SOURCE_BULK_ID,
+  MOCK_SOURCE_FLAGGED_ID,
   MOCK_SOURCE_PENDING_DEL_ID,
+  MOCK_SOURCE_PREMISE_ID,
   MOCK_SOURCE_RECEIPT_ID,
   MOCK_SOURCE_REMOVED_ID,
   MOCK_TABLE_EXPENSES_ID,
@@ -30,6 +34,7 @@ import {
   type MockScenario,
   scenarioFrom,
 } from "./mock/handler.ts";
+import { extractPreviewOutdated, extractPreviewRefused } from "./pending-helpers.ts";
 import { challengeOf, newVerifier } from "./signin.ts";
 
 /** A `fetch` answering from the mock, and the requests it saw. */
@@ -733,10 +738,15 @@ describe("the 0.6.0 browsing operations through the client and the mock", () => 
     const serverClient = new WebClient({ fetch: sm.fetch });
     await serverClient.readSession();
 
-    // Pending list cursor pagination + value-free summary.
+    // Pending list cursor pagination + value-free summary + oldest-first ordering.
     const p1 = await serverClient.listPending({ status: "open", summary: true, limit: 3 });
     expect(p1.items).toHaveLength(3);
     expect(p1.next_cursor).toBe("cur_pending_3");
+    for (let i = 1; i < p1.items.length; i++) {
+      const prevAt = p1.items[i - 1]?.opened_at ?? "";
+      const curAt = p1.items[i]?.opened_at ?? "";
+      expect(prevAt <= curAt).toBe(true);
+    }
     const p2 = await serverClient.listPending({
       status: "open",
       summary: true,
@@ -744,6 +754,51 @@ describe("the 0.6.0 browsing operations through the client and the mock", () => 
       ...(p1.next_cursor !== undefined ? { cursor: p1.next_cursor } : {}),
     });
     expect(p2.items.length).toBeGreaterThan(0);
+
+    // Out-of-range status/type/limit return 400; unknown slot returns 404; malformed item ID returns 400.
+    const badStatus = await handleMock(serverScenario, {
+      method: "GET",
+      url: "/web/pending?status=bogus",
+      headers: {},
+      body: "",
+    });
+    expect(badStatus.status).toBe(400);
+
+    const badType = await handleMock(serverScenario, {
+      method: "GET",
+      url: "/web/pending?type=unknown_kind",
+      headers: {},
+      body: "",
+    });
+    expect(badType.status).toBe(400);
+
+    const badLimitZero = await handleMock(serverScenario, {
+      method: "GET",
+      url: "/web/pending?limit=0",
+      headers: {},
+      body: "",
+    });
+    expect(badLimitZero.status).toBe(400);
+
+    const badLimitHigh = await handleMock(serverScenario, {
+      method: "GET",
+      url: "/web/pending?limit=201",
+      headers: {},
+      body: "",
+    });
+    expect(badLimitHigh.status).toBe(400);
+
+    const unknownSlotPending = await serverClient
+      .listPending({ slot: "no_such_slot" })
+      .catch((x: unknown) => x);
+    expect(unknownSlotPending).toMatchObject({ status: 404, code: "not_found", reason: "slot" });
+
+    const badItemId = await serverClient.getPendingItem("not-a-valid-id").catch((x: unknown) => x);
+    expect(badItemId).toMatchObject({
+      status: 400,
+      code: "invalid_argument",
+      reason: "malformed",
+    });
 
     // Server mode returns confirm_url for user_session_only; local mode strips it.
     const serverUserOnly = await serverClient.getPendingItem(MOCK_PENDING_2_ID);
@@ -813,6 +868,18 @@ describe("the 0.6.0 browsing operations through the client and the mock", () => 
     expect(schemaResolved.status).toBe("resolved");
     expect(schemaResolved.schema).toEqual({ switched: true, sv: 5 });
 
+    // Schema change whose migration fails returns 200 with `switched: false` and `migration.state`.
+    const failedSchemaItem = await serverClient.getPendingItem(MOCK_PENDING_10_ID);
+    const failedSchemaResolved = await serverClient.resolvePendingItem(MOCK_PENDING_10_ID, {
+      decision: "confirm",
+      item_ver: failedSchemaItem.item_ver,
+    });
+    expect(failedSchemaResolved.status).toBe("resolved");
+    expect(failedSchemaResolved.schema).toMatchObject({
+      switched: false,
+      migration: { target_sv: 3, state: "failed" },
+    });
+
     // Conflict take_candidate carries candidate index and omits `id` from JSON body.
     const conflictResolved = await serverClient.resolvePendingItem(MOCK_PENDING_1_ID, {
       decision: "take_candidate",
@@ -828,22 +895,49 @@ describe("the 0.6.0 browsing operations through the client and the mock", () => 
     expect(lastResolveBody["id"]).toBeUndefined();
     expect(lastResolveBody["candidate"]).toBe(0);
 
-    // Privacy deletion preview (50-row truncation + cursor paging) and whole-slot 403 rejection.
+    // Privacy deletion preview refuses `limit` and `cursor` with 501, and returns full unpaged rows + effects.
+    const pagedLimitErr = await serverClient
+      .previewPrivacyDeletion({ sources: [MOCK_SOURCE_BULK_ID], limit: 50 })
+      .catch((x: unknown) => x);
+    expect(pagedLimitErr).toMatchObject({ status: 501, code: "not_in_this_version" });
+
+    const pagedCursorErr = await serverClient
+      .previewPrivacyDeletion({ sources: [MOCK_SOURCE_BULK_ID], cursor: "cur_del_50" })
+      .catch((x: unknown) => x);
+    expect(pagedCursorErr).toMatchObject({ status: 501, code: "not_in_this_version" });
+
+    // 501 unsupported deletion shapes: premise and pending_items_touched.
+    const premiseDelErr = await serverClient
+      .previewPrivacyDeletion({ sources: [MOCK_SOURCE_PREMISE_ID] })
+      .catch((x: unknown) => x);
+    expect(premiseDelErr).toMatchObject({
+      status: 501,
+      code: "not_in_this_version",
+      reason: "not_implemented",
+      body: { error: { kind: "premise" } },
+    });
+
+    const flaggedDelErr = await serverClient
+      .previewPrivacyDeletion({ sources: [MOCK_SOURCE_FLAGGED_ID] })
+      .catch((x: unknown) => x);
+    expect(flaggedDelErr).toMatchObject({
+      status: 501,
+      code: "not_in_this_version",
+      reason: "not_implemented",
+      body: { error: { kind: "pending_items_touched", items: [MOCK_PENDING_6_ID] } },
+    });
+
     const bulkPreview = await serverClient.previewPrivacyDeletion({
       sources: [MOCK_SOURCE_BULK_ID],
     });
     expect(bulkPreview.kind).toBe("privacy");
     expect(bulkPreview.grace_until).toBeTruthy();
-    expect(bulkPreview.rows).toHaveLength(50);
+    expect(bulkPreview.rows).toHaveLength(64);
     expect(bulkPreview.totals.rows).toBe(64);
-    expect(bulkPreview.next_cursor).toBe("cur_del_50");
-
-    const bulkPage2 = await serverClient.previewPrivacyDeletion({
-      confirm: bulkPreview.confirm,
-      ...(bulkPreview.next_cursor !== undefined ? { cursor: bulkPreview.next_cursor } : {}),
-    });
-    expect(bulkPage2.rows).toHaveLength(14);
-    expect(bulkPage2.next_cursor).toBeUndefined();
+    expect(bulkPreview.next_cursor).toBeUndefined();
+    expect(bulkPreview.now_removes_others?.length).toBeGreaterThan(0);
+    expect(bulkPreview.now_effective.length).toBeGreaterThan(0);
+    expect(bulkPreview.group_keys_cleared?.length).toBeGreaterThan(0);
 
     // Whole-slot deletion preview and immediate deletion are refused with 403 on /web.
     const slotDelAns = await handleMock(serverScenario, {
@@ -863,23 +957,43 @@ describe("the 0.6.0 browsing operations through the client and the mock", () => 
     });
     expect(immediateAns.status).toBe(403);
 
-    // preview_outdated & handle_expired error shapes.
+    // Unknown `dc_` returns 400 malformed (never fabricates a deletion).
+    const unknownConfirmErr = await serverClient
+      .confirmPrivacyDeletion("dc_unknown_never_issued")
+      .catch((x: unknown) => x);
+    expect(unknownConfirmErr).toMatchObject({
+      status: 400,
+      code: "invalid_argument",
+      reason: "malformed",
+    });
+
+    // preview_outdated carries `confirm` and `confirm_expires_at` beside `preview` (real server shape).
     const outdatedErr = await serverClient
       .confirmPrivacyDeletion("dc_mock_outdated")
       .catch((x: unknown) => x);
     expect(outdatedErr).toMatchObject({ status: 409, code: "preview_outdated" });
+    const outdatedBody = (outdatedErr as WebError).body?.error;
+    expect(outdatedBody?.["confirm"]).toBe("dc_mock_refreshed_1");
+    expect(
+      (outdatedBody?.["preview"] as Record<string, unknown> | undefined)?.["confirm"],
+    ).toBeUndefined();
+    expect(extractPreviewOutdated(outdatedErr)?.confirm).toBe("dc_mock_refreshed_1");
 
-    const executedErr = await serverClient
-      .confirmPrivacyDeletion("dc_mock_executed")
+    // preview_refused without a new preview surfaces refusal & linked deletion ID.
+    const refusedErr = await serverClient
+      .confirmPrivacyDeletion("dc_mock_refused")
       .catch((x: unknown) => x);
-    expect(executedErr).toMatchObject({ status: 410, code: "handle_expired", reason: "executed" });
+    expect(refusedErr).toMatchObject({ status: 409, code: "preview_outdated" });
+    expect(extractPreviewOutdated(refusedErr)).toBeUndefined();
+    expect(extractPreviewRefused(refusedErr)?.deletionIds).toEqual([MOCK_PENDING_4_ID]);
 
-    // Full interactive lifecycle: preview -> confirm (202) -> open pending detail -> cancel.
+    // Full interactive lifecycle: preview -> confirm (202) -> open pending detail -> cancel -> replay `dc_` (202 replayed: true).
     const receiptPreview = await serverClient.previewPrivacyDeletion({
       sources: [MOCK_SOURCE_RECEIPT_ID],
     });
     const receipt = await serverClient.confirmPrivacyDeletion(receiptPreview.confirm);
     expect(receipt.kind).toBe("privacy");
+    expect(receipt.replayed).toBeUndefined();
     expect(receipt.deletion.cancel_with.decision).toBe("cancel");
 
     const createdItem = await serverClient.getPendingItem(receipt.deletion.id);
@@ -891,6 +1005,21 @@ describe("the 0.6.0 browsing operations through the client and the mock", () => 
     });
     expect(cancelled.status).toBe("resolved");
     expect(cancelled.decision).toBe("cancel");
+
+    // Re-submitting an already-used `dc_` (even after cancellation) returns 202 with `replayed: true`.
+    const replayedReceipt = await serverClient.confirmPrivacyDeletion(receiptPreview.confirm);
+    expect(replayedReceipt.replayed).toBe(true);
+    expect(replayedReceipt.deletion.id).toBe(receipt.deletion.id);
+
+    // Re-previewing an already-used `dc_` returns 410 handle_expired (`executed`).
+    const repreviewExecuted = await serverClient
+      .previewPrivacyDeletion({ confirm: receiptPreview.confirm })
+      .catch((x: unknown) => x);
+    expect(repreviewExecuted).toMatchObject({
+      status: 410,
+      code: "handle_expired",
+      reason: "executed",
+    });
 
     // Existing open deletion item detail lists sources & capped 50/54 rows.
     const existingDel = await serverClient.getPendingItem(MOCK_PENDING_4_ID);

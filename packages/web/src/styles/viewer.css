@@ -2199,6 +2199,66 @@ textarea {
   word-break: break-word;
 }
 
+.wv-reconfirm-box {
+  background: var(--ss-warn-bg);
+  border: 1px solid var(--ss-warn);
+  border-radius: var(--ss-radius-inner);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--ss-ink);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.wv-reconfirm-box:focus {
+  outline: 2px solid var(--ss-blue);
+  outline-offset: 2px;
+}
+
+.wv-reconfirm-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ss-ink);
+  cursor: pointer;
+}
+
+.wv-reconfirm-check input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  flex: 0 0 auto;
+}
+
+.wv-unknown-decisions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--ss-ink-2);
+}
+
+.wv-impact-warn-card {
+  background: var(--ss-bad-bg);
+  border: 1px solid var(--ss-line-2);
+  border-radius: var(--ss-radius-inner);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wv-impact-warn-card h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ss-bad);
+}
+
 @media (max-width: 640px) {
   .wv-pending-row {
     flex-direction: column;

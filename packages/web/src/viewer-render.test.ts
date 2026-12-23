@@ -179,6 +179,10 @@ describe("Viewer React rendering contracts", () => {
     readonly note: string;
     readonly submitting: boolean;
     readonly copiedCommand: string | null;
+    readonly mismatchNotice?: boolean;
+    readonly reviewAcknowledged?: boolean;
+    readonly rejectedDecisions?: ReadonlySet<string> | undefined;
+    readonly onToggleReviewAck?: ((checked: boolean) => void) | undefined;
     readonly onSelectCandidate: (index: number) => void;
     readonly onNoteChange: (value: string) => void;
     readonly onSubmitDecision: (decision: Decision) => void;
@@ -190,8 +194,9 @@ describe("Viewer React rendering contracts", () => {
     readonly preview: DeletionPreviewResult;
     readonly locale: ViewerLocale;
     readonly nowMs: number;
-    readonly loadingMoreRows: boolean;
-    readonly onLoadMoreRows: () => void;
+    readonly visibleRowLimit?: number;
+    readonly onShowMoreRows?: (() => void) | undefined;
+    readonly onOpenPendingItem?: ((itemId: string) => void) | undefined;
   }>;
 
   beforeAll(async () => {
@@ -818,8 +823,8 @@ describe("Viewer React rendering contracts", () => {
     expect(delOpenHtml).toContain(">Cancel deletion<");
     expect(delOpenHtml).not.toContain("style=");
 
-    // Deletion once local clock passes expires_at transitions to expired & hides Cancel button.
-    const delExpiredHtml = renderToStaticMarkup(
+    // Deletion stays cancellable even when the local computer clock is past expires_at (server decides).
+    const delClockAheadHtml = renderToStaticMarkup(
       createElement(PendingDetailContent, {
         ...baseProps,
         nowMs: Date.parse("2026-12-28T08:00:01.000Z"),
@@ -828,11 +833,11 @@ describe("Viewer React rendering contracts", () => {
         locale: "en",
       }),
     );
-    expect(delExpiredHtml).toContain("Grace period ended");
-    expect(delExpiredHtml).not.toContain(">Cancel deletion<");
-    expect(delExpiredHtml).not.toContain("style=");
+    expect(delClockAheadHtml).toContain("Grace period ended");
+    expect(delClockAheadHtml).toContain(">Cancel deletion<");
+    expect(delClockAheadHtml).not.toContain("style=");
 
-    // Overdue deletion shows overdue banner and hides Cancel button.
+    // Server-reported overdue deletion shows overdue banner (without internal jargon) and hides Cancel button.
     const delOverdueHtml = renderToStaticMarkup(
       createElement(PendingDetailContent, {
         ...baseProps,
@@ -841,12 +846,45 @@ describe("Viewer React rendering contracts", () => {
         locale: "en",
       }),
     );
-    expect(delOverdueHtml).toContain("awaiting physical erasure");
+    expect(delOverdueHtml).toContain("awaiting permanent removal");
+    expect(delOverdueHtml).not.toContain("physical erasure");
     expect(delOverdueHtml).not.toContain(">Cancel deletion<");
     expect(delOverdueHtml).not.toContain("style=");
+
+    // After a 409 mismatch, inline notice + acknowledgment checkbox appear beside disabled submit buttons.
+    const mismatchHtml = renderToStaticMarkup(
+      createElement(PendingDetailContent, {
+        ...baseProps,
+        detail: mustDetail(MOCK_PENDING_1_ID),
+        sessionMode: "local",
+        locale: "en",
+        mismatchNotice: true,
+        reviewAcknowledged: false,
+      }),
+    );
+    expect(mismatchHtml).toContain("I have reviewed the updated details");
+    expect(mismatchHtml).toContain('type="checkbox"');
+    expect(mismatchHtml).toMatch(/<button[^>]*disabled=""[^>]*>Keep effective<\/button>/);
+
+    // Unknown decision from a newer service is rendered as plain text with NO clickable button.
+    const unknownDecisionItem: PendingDetailResult = {
+      ...mustDetail(MOCK_PENDING_1_ID),
+      decisions: ["keep_effective", "future_custom_action"] as Decision[],
+    };
+    const unknownHtml = renderToStaticMarkup(
+      createElement(PendingDetailContent, {
+        ...baseProps,
+        detail: unknownDecisionItem,
+        sessionMode: "local",
+        locale: "en",
+      }),
+    );
+    expect(unknownHtml).toContain("future_custom_action");
+    expect(unknownHtml).not.toMatch(/<button[^>]*>future_custom_action<\/button>/);
+    expect(unknownHtml).toContain(">Keep effective<");
   });
 
-  it("renders PrivacyDeletionPreviewBody with grace countdown, 50-row truncation, Artifacts, and zero inline styles", () => {
+  it("renders PrivacyDeletionPreviewBody with plain-language effects, client-side row cap, Artifacts, and zero inline styles", () => {
     const preview = buildMockPrivacyDeletionPreview([MOCK_SOURCE_BULK_ID], {
       confirm: "dc_mock_bulk",
       mode: "local",
@@ -857,15 +895,30 @@ describe("Viewer React rendering contracts", () => {
         preview,
         locale: "en",
         nowMs: Date.parse("2026-12-22T08:00:00.000Z"),
-        loadingMoreRows: false,
-        onLoadMoreRows: () => {},
+        visibleRowLimit: 50,
+        onShowMoreRows: () => {},
       }),
     );
     expect(enHtml).toContain("7d 0h 00m 00s");
     expect(enHtml).toContain("Showing first 50 of 64");
-    expect(enHtml).toContain("Load more affected rows");
+    expect(enHtml).toContain("Show more rows (14 remaining)");
     expect(enHtml).toContain("Monthly Spending");
     expect(enHtml).toContain("Whole-slot deletion is not available");
+    // Plain-language impact sections (`now_removes_others`, `now_effective`, `now_awaiting`, `group_keys_cleared`).
+    expect(enHtml).toContain("Removes data written by other writers");
+    expect(enHtml).toContain("Health sync connector");
+    expect(enHtml).toContain("Pending writes that will now take effect");
+    expect(enHtml).toContain("Writes needing confirmation after deletion");
+    expect(enHtml).toContain("Derived summary groups cleared");
+    expect(enHtml).toContain("ledger.monthly_summary: 3 group(s) cleared");
+    // Reader-friendly row result labels & zero internal jargon.
+    expect(enHtml).toContain("Time ranges adjusted");
+    expect(enHtml).toContain("Row deleted");
+    expect(enHtml).not.toContain(">resegmented<");
+    expect(enHtml).not.toContain("physical erasure");
+    expect(enHtml).not.toContain("confirmation handle");
+    expect(enHtml).not.toContain("now_effective:");
+    expect(enHtml).not.toContain("now_awaiting:");
     expect(enHtml).not.toContain("style=");
 
     const zhHtml = renderToStaticMarkup(
@@ -874,12 +927,14 @@ describe("Viewer React rendering contracts", () => {
         preview,
         locale: "zh-CN",
         nowMs: Date.parse("2026-12-22T08:00:00.000Z"),
-        loadingMoreRows: false,
-        onLoadMoreRows: () => {},
+        visibleRowLimit: 50,
+        onShowMoreRows: () => {},
       }),
     );
     expect(zhHtml).toContain("7天 0小时 00分 00秒");
     expect(zhHtml).toContain("仅显示前 50 条（共 64 条）");
+    expect(zhHtml).toContain("将移除其他写者写入的数据");
+    expect(zhHtml).toContain("将清空的派生汇总分组");
     expect(zhHtml).not.toContain("style=");
   });
 });
