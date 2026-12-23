@@ -24,3 +24,16 @@ export class OpsError<C extends OpsErrorCode = OpsErrorCode> extends Error {
     this.detail = detail;
   }
 }
+
+/**
+ * A refusal of the restore flow (./restore.ts). `beforeWriting` is set in one place, by
+ * `restoreTenant` as the refusal leaves it, whatever threw it: a refusal added later has it too.
+ */
+export abstract class RestoreRefusal extends Error {
+  /**
+   * Nothing of this restore was written: neither by this run nor, as the "restore in progress"
+   * marker tells, by an earlier one that stopped partway. False until the flow knows it: a refusal
+   * never says that nothing was changed when that is not known.
+   */
+  beforeWriting = false;
+}

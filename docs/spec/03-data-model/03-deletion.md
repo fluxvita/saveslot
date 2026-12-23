@@ -779,7 +779,7 @@ The state and slot range of a connection instance are only in the log (`principa
   | `active` | valid, same slot range | Nothing to do |
   | `active` | valid, different slot range | Append `principal.scope_changed`, with the slot range taken from the connection state, minus the slot IDs that do not appear in the restored log or have been removed; an empty result is written all the same: the connection instance can authenticate and sees no slot until the user changes its slot range |
   | `active` | disabled | Nothing to do (the log side is narrower) |
-  | `disabled` | valid | Cannot occur: disabling comes only from an import, and before an import the tenant has only the genesis event. When it occurs, the restore flow reports an error and stops before it begins, changing nothing (no restore event appended, no marker set) |
+  | `disabled` | valid | Cannot occur: disabling comes only from an import, and before an import the tenant has only the genesis event. When it occurs, the restore flow reports an error and stops before it begins, changing nothing (no restore event appended, no marker set; when it takes up a restore that stopped midway, what is already written stays) |
 
   In the first version the scopes do not change after issuance, so only the state and the slot range are compared.
 - **Re-entry**: putting back only compares, in one transaction. A crash before the commit means it is done again on re-entry; a crash after it means the comparison on re-entry is the same and nothing more is appended. A tenant with a restore in progress does not serve outside and its connection state is not changed, so every re-entry reads the same; the re-applied deletions therefore start from the same log each time.

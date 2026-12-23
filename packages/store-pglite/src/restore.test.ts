@@ -363,6 +363,73 @@ describe("restoreTenant", () => {
     T,
   );
 
+  it.each(["the marker alone", "the marker and the event"] as const)(
+    "a restore that stopped with %s written, run again and refused by a check: not said to be before writing",
+    async (stopped) => {
+      if (stopped === "the marker alone") {
+        await anchor.beginRestore(TENANT, RESTORE);
+      } else {
+        await expect(
+          restoreTenant(
+            input({
+              revokedCleanup: async () => {
+                throw new Error("crash in step 3");
+              },
+            }),
+          ),
+        ).rejects.toThrow("crash in step 3");
+      }
+      const events = stopped === "the marker alone" ? 0 : 1;
+      expect(await restoredEvents()).toHaveLength(events);
+      // Between the runs the registry comes to hold what a check refuses.
+      const entry: DeletionEntry = {
+        deletion: `pi_${"7".repeat(16)}`,
+        kind: "privacy",
+        state: "executed",
+        dueAt: "2026-11-13T00:00:00.000Z",
+        confirmedSeq: 9,
+        sources: [],
+        positions: [],
+      };
+      await store.write(async (tx) => {
+        await tx.query(
+          `INSERT INTO deletions (id, kind, state, due_at, confirmed_seq, slot_id)
+           VALUES ($1, 'slot', 'pending', $2, 9, $3)`,
+          [entry.deletion, entry.dueAt, SLOT],
+        );
+      });
+      await anchor.putDeletion(TENANT, entry);
+      const before = await anchor.read(TENANT);
+      const e = await restoreTenant(input({ ids: {} })).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(RestoreError);
+      expect(e).toMatchObject({
+        code: "deletion_backfill_not_implemented",
+        beforeWriting: false,
+      });
+      // This run changed nothing; the earlier run's writes are still there.
+      expect(await anchor.read(TENANT)).toEqual(before);
+      expect(before.restoreInProgress).toBe(RESTORE);
+      expect(await restoredEvents()).toHaveLength(events);
+    },
+    T,
+  );
+
+  it(
+    "a refusal once this run has written: not before writing, whatever threw it",
+    async () => {
+      const e = await restoreTenant(
+        input({
+          revokedCleanup: async () => {
+            throw new RestoreError("positions_not_cleared", "refused after step 2");
+          },
+        }),
+      ).catch((x: unknown) => x);
+      expect(e).toMatchObject({ code: "positions_not_cleared", beforeWriting: false });
+      expect(await restoredEvents()).toHaveLength(1);
+    },
+    T,
+  );
+
   it(
     "a restore that is done, asked again by its ID: answered as it is, the anchor untouched",
     async () => {

@@ -15,6 +15,7 @@ import {
   initLocalAccounts,
   type LocalAccounts,
   RestoreError,
+  type RestoreErrorCode,
   type ServerControlPlane,
   serverGeneration,
   type TenantId,
@@ -295,7 +296,7 @@ describe("saveslot server restore", () => {
     (code) => {
       const at = { tried: 8, bound: true, limit: 8 };
       const told = restoreRefusal(
-        new RestoreError(code, "refused", ["pi_0000000000000001"], "items_restored", true, at),
+        new RestoreError(code, "refused", ["pi_0000000000000001"], "items_restored", at),
       );
       expect(told).toContain("reached its bound");
       expect(told).toContain(
@@ -304,19 +305,58 @@ describe("saveslot server restore", () => {
       expect(told).toContain("pi_0000000000000001");
       for (const search of [undefined, { tried: 3, bound: false, limit: 8 }]) {
         const plain = restoreRefusal(
-          new RestoreError(
-            code,
-            "refused",
-            ["pi_0000000000000001"],
-            "items_restored",
-            true,
-            search,
-          ),
+          new RestoreError(code, "refused", ["pi_0000000000000001"], "items_restored", search),
         );
         expect(plain).not.toContain("bound");
       }
     },
   );
+
+  describe("whether anything was written, told by every refusal of the flow", () => {
+    const codes: Record<RestoreErrorCode, true> = {
+      deletion_again_not_implemented: true,
+      deletion_backfill_not_implemented: true,
+      registry_log_impossible: true,
+      positions_not_cleared: true,
+      log_empty: true,
+      import_in_progress: true,
+    };
+    const untouched = /nothing was (done|changed)/i;
+    const begun = "This restore has begun and is not finished";
+    const told = (code: RestoreErrorCode | "connections", beforeWriting: boolean) =>
+      code === "connections"
+        ? TEXTS.server.restoreConnectionStateImpossible(["ci_1"], beforeWriting)
+        : restoreRefusal(
+            Object.assign(new RestoreError(code, "refused", ["pi_0000000000000001"]), {
+              beforeWriting,
+            }),
+          );
+    // An import and a restore are never in progress together: `beginImport` refuses a tenant with
+    // the restore's marker, and the flow one with the import's before it sets its own.
+    const all = (Object.keys(codes) as RestoreErrorCode[]).filter(
+      (c) => c !== "import_in_progress",
+    );
+    it.each([...all, "connections"] as const)("%s", (code) => {
+      expect(told(code, true)).toMatch(untouched);
+      expect(told(code, true)).not.toContain(begun);
+      expect(told(code, false)).not.toMatch(untouched);
+      expect(told(code, false)).toContain(begun);
+      // What to do next, in both.
+      expect(told(code, false)).toMatch(/run this command again|report it/);
+    });
+    it("a restore begun goes on with the database it began on, then a report", () => {
+      const other = /newer backup|the database it had before/;
+      expect(told("deletion_again_not_implemented", true)).toMatch(other);
+      for (const code of [...all, "connections"] as const) {
+        expect(told(code, false)).not.toMatch(other);
+        expect(told(code, false)).toContain("put back the same backup the restore began on");
+        expect(told(code, true)).not.toContain("the restore began on");
+        if (code === "log_empty") continue;
+        expect(told(code, false)).toContain("Go on with the database this restore began on");
+        expect(told(code, false)).toContain("If it is refused again, report it");
+      }
+    });
+  });
 
   it("the deletions carried out again are listed under their own heading", () => {
     const tenant = "tn_00000000000000000000000001";
@@ -426,6 +466,43 @@ describe("saveslot server restore", () => {
   );
 
   it(
+    "a connection only the control database has disabled: 5, told by whether the restore has begun",
+    async () => {
+      const cp = c.cp as ServerControlPlane;
+      const { tenant } = await putBack(c);
+      const phone = `ci_${"5".repeat(16)}`;
+      const entry = await cp.tenant(tenant);
+      const store = await backend.open((entry as NonNullable<typeof entry>).ref, { create: false });
+      try {
+        await store.write((tx) =>
+          tx.query(
+            `INSERT INTO principals (id, kind, name, scopes, state, registered_seq)
+             VALUES ($1, 'connection', 'phone', '["saveslot.read"]', 'active', 1)`,
+            [phone],
+          ),
+        );
+      } finally {
+        await store.close();
+      }
+      await cp.anchors.putPrincipal(tenant, {
+        principal: phone,
+        state: "disabled",
+        scopes: ["saveslot.read"],
+      });
+      const first = await restore(["--tenant", tenant], { db: c.db });
+      expect(first.code).toBe(5);
+      expect(first.err).toContain(phone);
+      expect(first.err).toContain("Nothing was changed");
+      await cp.anchors.beginRestore(tenant, `rs_${"6".repeat(16)}`);
+      const again = await restore(["--tenant", tenant], { db: c.db });
+      expect(again.code).toBe(5);
+      expect(again.err).toContain("This restore has begun and is not finished");
+      expect(again.err).not.toMatch(/nothing was/i);
+    },
+    T,
+  );
+
+  it(
     "a tenant whose creation has not finished: 5, nothing opened",
     async () => {
       const cp = c.cp as ServerControlPlane;
@@ -455,7 +532,15 @@ describe("saveslot server restore", () => {
       const r = await restore(["--tenant", id], { db: c.db });
       expect(r.code).toBe(5);
       expect(r.err).toContain("has no log");
+      expect(r.err).toContain("Nothing was done");
       expect(await cp.anchors.read(id)).toMatchObject({ restoreCount: 0 });
+      // The same with a restore an earlier run began: 5 still, not said to be untouched.
+      await cp.anchors.beginRestore(id, `rs_${"7".repeat(16)}`);
+      const again = await restore(["--tenant", id], { db: c.db });
+      expect(again.code).toBe(5);
+      expect(again.err).toContain("This restore has begun and is not finished");
+      expect(again.err).toContain("run this command again");
+      expect(again.err).not.toMatch(/nothing was/i);
     },
     T,
   );
@@ -513,24 +598,25 @@ describe("saveslot server restore: a tenant's database put back without the loca
         const database = (entry.ref as { database: string }).database;
         let out = "";
         let err = "";
-        const run = serverCommand(["restore", "--tenant", tenant], {
-          out: (l) => {
-            out += `${l}\n`;
-          },
-          err: (l) => {
-            err += `${l}\n`;
-          },
-          env,
-          openControl: async () => c.db,
-          // As the PostgreSQL backend opens a database made by hand: refused at its open.
-          backend: {
-            open: async () => {
-              throw new PostgresStoreError(code, "the tenant's database is not as made");
+        const run = () =>
+          serverCommand(["restore", "--tenant", tenant], {
+            out: (l) => {
+              out += `${l}\n`;
             },
-          },
-          now: () => NOW,
-        });
-        await expect(run).resolves.toBe(5);
+            err: (l) => {
+              err += `${l}\n`;
+            },
+            env,
+            openControl: async () => c.db,
+            // As the PostgreSQL backend opens a database made by hand: refused at its open.
+            backend: {
+              open: async () => {
+                throw new PostgresStoreError(code, "the tenant's database is not as made");
+              },
+            },
+            now: () => NOW,
+          });
+        await expect(run()).resolves.toBe(5);
         expect(out).toBe("");
         expect(err).toContain(`the tenant's database ${database} is not UTF8`);
         expect(err).toContain(
@@ -538,8 +624,32 @@ describe("saveslot server restore: a tenant's database put back without the loca
         );
         expect(err).toContain("pg_restore --create");
         expect(err).toContain("nothing was done");
+        expect(err).toContain("put the backup back into it");
         expect(err).not.toMatch(/\n\s+at /);
         expect(await cp.anchors.read(tenant)).toMatchObject({ restoreCount: 0 });
+        // The same with a restore an earlier run began: not said to be untouched.
+        await cp.anchors.beginRestore(tenant, `rs_${"7".repeat(16)}`);
+        err = "";
+        await expect(run()).resolves.toBe(5);
+        expect(err).toContain("This restore has begun and is not finished");
+        expect(err).toContain("put back the same backup the restore began on, not another one");
+        expect(err).toContain("Then run this command again");
+        expect(err).not.toMatch(/nothing was/i);
+        // Whether one has begun cannot be read (an anchor a newer saveslot wrote): that error, and
+        // not a word on the restore.
+        err = "";
+        const unread = new Error("the anchor is of a newer format");
+        const read = c.db.read;
+        c.db.read = (f) =>
+          read((tx) =>
+            f({
+              ...tx,
+              query: (sql: string, params?: never) =>
+                /anchor/i.test(sql) ? Promise.reject(unread) : tx.query(sql, params),
+            } as never),
+          );
+        await expect(run()).rejects.toBe(unread);
+        expect(err).toBe("");
       },
       T,
     );

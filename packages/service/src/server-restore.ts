@@ -42,10 +42,21 @@ export class ServerRestoreError extends Error {
   readonly code: "unknown_tenant" | "tenant_not_active" | "database_locale";
   /** With `database_locale`: the tenant's database, put back without the encoding and locale. */
   readonly database?: string;
-  constructor(code: ServerRestoreError["code"], message: string, database?: string) {
+  /**
+   * With `database_locale`: an earlier run's restore is in progress on the tenant (its marker is
+   * set), or whether one is could not be read. The others are refused before a restore can begin.
+   */
+  readonly restoreBegun: boolean;
+  constructor(
+    code: ServerRestoreError["code"],
+    message: string,
+    database?: string,
+    restoreBegun = false,
+  ) {
     super(message);
     this.code = code;
     if (database !== undefined) this.database = database;
+    this.restoreBegun = restoreBegun;
   }
 }
 
@@ -92,13 +103,16 @@ export async function restoreTenantFromBackup(o: {
   }
   // A database put back without UTF8 and the builtin locale a tenant's is made with (a backup
   // restored into a database made by hand): refused, naming it, nothing done (02-architecture §8).
-  const store = await o.backend.open(entry.ref, { create: false }).catch((e: unknown) => {
+  const store = await o.backend.open(entry.ref, { create: false }).catch(async (e: unknown) => {
     const code = (e as { code?: unknown }).code;
     if ((code === "bad_collation" || code === "bad_encoding") && "database" in entry.ref) {
       throw new ServerRestoreError(
         "database_locale",
         "the tenant's database does not have the encoding and locale a tenant's is made with",
         entry.ref.database,
+        // Not read: its error goes out instead, since what to say here is not known, and the restore
+        // could not go on without the anchor either.
+        (await o.control.anchors.read(o.tenant)).restoreInProgress !== undefined,
       );
     }
     throw e;

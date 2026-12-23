@@ -185,7 +185,9 @@ async function restoreHeld(
     return 0;
   } catch (e) {
     if (e instanceof ServerRestoreError) {
-      io.err(TEXTS.server.restoreTenantRefused(e.code, e.database, config.cell.user));
+      io.err(
+        TEXTS.server.restoreTenantRefused(e.code, e.database, config.cell.user, e.restoreBegun),
+      );
       return e.code === "unknown_tenant" ? 4 : 5;
     }
     if (e instanceof RestoreError) {
@@ -193,7 +195,7 @@ async function restoreHeld(
       return 5;
     }
     if (e instanceof ConnectionStateError) {
-      io.err(TEXTS.server.restoreConnectionStateImpossible(e.connections));
+      io.err(TEXTS.server.restoreConnectionStateImpossible(e.connections, e.beforeWriting));
       return 5;
     }
     throw e;
