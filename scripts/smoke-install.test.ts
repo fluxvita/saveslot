@@ -343,7 +343,7 @@ describe("release set", () => {
       ),
     ).toEqual([`${ENTRY}: depends on ${CORE}, which is on a version line of its own`]);
     expect(OWN_LINE_DEPENDENCIES).toEqual({
-      "@fluxvita/saveslot-service": { "@fluxvita/saveslot-skills": "0.2.0" },
+      "@fluxvita/saveslot-service": { "@fluxvita/saveslot-skills": "0.3.0" },
     });
   });
 

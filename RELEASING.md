@@ -177,7 +177,7 @@ version does not.
 The fixed group depends on no such package, but for one edge, listed in `OWN_LINE_DEPENDENCIES`:
 `service` depends on `skills`, which it reads at run time to give agents the official skills
 (02-architecture §11). Each line of `skills` names the tools of one saveslot (0.1.x those of 0.4,
-0.2.x those of 0.5), and `service` depends on its line by `workspace:^`, published as `^<the
+0.2.x those of 0.5, 0.3.x those of 0.6), and `service` depends on its line by `workspace:^`, published as `^<the
 version of skills in the repository>`. So installing or upgrading saveslot takes the latest skills
 of that line, and a release of the line reaches users then, and a hosted service when it is
 deployed again. `releaseProblems` allows that edge only, and only as `workspace:^`;

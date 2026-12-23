@@ -31,7 +31,7 @@ names two tools for one job. Install the skills that match the saveslot the agen
 
 A host that upgrades its saveslot server to 0.5 or 0.6 upgrades this package with it.
 
-saveslot itself depends on the line that names its tools (saveslot 0.5 on `^0.2.0`) and serves
+saveslot itself depends on the line that names its tools (saveslot 0.5 on `^0.2.0`, 0.6 on `^0.3.0`) and serves
 those skills to agents: over MCP with `skill_read`, over HTTP at `/v1/skills`. A release on the
 line reaches users when they install or upgrade saveslot, and a hosted service when it is deployed
 again. When saveslot renames its tools again, or the skills' tables come to use what an older
