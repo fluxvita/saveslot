@@ -651,7 +651,7 @@ export class ServerControlPlane implements ServerControl {
    * server's scan opens them to carry it out), by the index of the entries' due times. One left
    * `intent` counts too: the process that confirmed it can be gone since its commit, and the scan is
    * what corrects the entry then (03-deletion "Before an expiry scan"). A tenant frozen by a whole
-   * tenant's deletion is left out: nothing of it runs (§7 «Background tasks»); withdrawn, the next
+   * tenant's deletion is left out: nothing of it runs (02-architecture §7 «Background tasks»); withdrawn, the next
    * scan finds its deletions again.
    */
   async tenantsWithDueDeletions(now: string): Promise<TenantId[]> {
