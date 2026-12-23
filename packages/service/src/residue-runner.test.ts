@@ -7,7 +7,7 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type PurgeOutcome, RETRY_MAX_MS, type TenantStore } from "@fluxvita/saveslot-kernel";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { TEST_BACKEND, testBackend } from "../../test-backend/src/index.fixture.ts";
 import { secondConnection } from "../../test-backend/src/second-connection.fixture.ts";
 import { controlResidueLock, ResidueRunner, residueContext } from "./residue-runner.ts";
@@ -357,6 +357,35 @@ describe("ResidueRunner", () => {
   );
 
   it(
+    "a tenant frozen for long: its retries back off, doubling, though this process takes the lock each time",
+    async () => {
+      const scheduled: { ms: number; run: () => void }[] = [];
+      const runner = new ResidueRunner({
+        open: async () => {
+          throw Object.assign(new Error("the tenant is being deleted"), {
+            code: "tenant_deleting",
+          });
+        },
+        ctxFor,
+        now: () => NOW,
+        warn: () => {},
+        tryLock: async () => async () => {},
+        schedule: (ms, run) => {
+          scheduled.push({ ms, run });
+          return { cancel() {} };
+        },
+      });
+      await runner.run(TENANT);
+      for (let i = 1; i < 4; i++) {
+        scheduled[i - 1]?.run();
+        await vi.waitFor(() => expect(scheduled).toHaveLength(i + 1));
+      }
+      expect(scheduled.map((x) => x.ms)).toEqual([60_000, 120_000, 240_000, 480_000]);
+    },
+    T,
+  );
+
+  it(
     "the tombstones of an immediate whole slot's deletion met by the freeze (afterTombstones): not run, nothing logged; withdrawn, the retry cleans up from them; deleted whole instead, the retry finds no tenant and leaves nothing",
     async () => {
       for (const end of ["withdrawn", "deleted"] as const) {
@@ -386,7 +415,11 @@ describe("ResidueRunner", () => {
         expect(runner.notDone(TENANT)).toBeUndefined();
         expect(scheduled.map((x) => x.ms)).toEqual([60_000]);
         state = end === "withdrawn" ? "active" : "gone";
-        expect(await runner.run(TENANT)).toEqual(
+        // The retry itself, as its timer fires it.
+        const ran = vi.spyOn(runner, "run");
+        scheduled[0]?.run();
+        expect(ran).toHaveBeenCalledTimes(1);
+        expect(await ran.mock.results[0]?.value).toEqual(
           end === "withdrawn"
             ? expect.objectContaining({ outcome: "done" })
             : { outcome: "nothing" },

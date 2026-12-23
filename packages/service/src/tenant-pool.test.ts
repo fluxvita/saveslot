@@ -1175,7 +1175,26 @@ describe("TenantPool and a migration left started", () => {
       expect(await q.use(e.id, migrations)).toEqual([{ state: "switched" }]);
       expect(await q.use(e.id, requests)).toEqual([]);
       expect(reopened).toEqual([`${e.id} withdrawn`]);
-      await q.closeAll();
+      // Opened before the freeze and closed in it, once the record has expired: kept there too.
+      let at = "2026-11-20T09:00:00.000Z";
+      const r = pool(60_000, { now: () => at });
+      await r.use(e.id, (t) =>
+        t.store.write((tx) =>
+          withAppStorage(tx, DEFAULT_APP_ROLE, (a) =>
+            a.query(
+              `INSERT INTO ${APP_SCHEMA}.artifact_requests VALUES ($1, $2, 'h', $3, $4, 1, '1.0', NULL)`,
+              [`u_${"1".repeat(26)}`, "r:k1", EXPIRED, `ar_${"B".repeat(16)}`],
+            ),
+          ),
+        ),
+      );
+      await freeze(true);
+      at = NOW;
+      await r.closeAll();
+      const s = pool();
+      expect(await s.use(e.id, requests)).toEqual(["r:k1"]);
+      await s.closeAll();
+      await freeze(false);
     },
     T,
   );

@@ -198,6 +198,7 @@ export class ResidueRunner {
         this.#forget(tenant);
         return { outcome: "nothing" };
       }
+      this.#lockDelay.delete(tenant);
       this.#logFailed(tenant, e);
       this.#failed(tenant, await this.#fromOf(tenant));
       return { outcome: "failed" };
@@ -217,7 +218,6 @@ export class ResidueRunner {
       this.#later(tenant);
       return { outcome: "busy" };
     }
-    this.#lockDelay.delete(tenant);
     this.#retries.get(tenant)?.cancel();
     this.#retries.delete(tenant);
     try {
@@ -230,6 +230,7 @@ export class ResidueRunner {
           signal: this.#stop.signal,
         }),
       );
+      this.#lockDelay.delete(tenant);
       if (r.outcome === "not_done") {
         this.#failDelay.delete(tenant);
         this.#from.set(tenant, r.fromSeq);

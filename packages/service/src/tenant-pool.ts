@@ -1211,7 +1211,10 @@ export class TenantPool {
         const current = now === undefined || openedRef === undefined || sameRef(now.ref, openedRef);
         const r = await closeLocalTenant({ ...t, user: t.owner }, this.#now(), {
           advanceHighWater: current,
-          ...(t.app !== undefined && !(t.app instanceof AppStorageUnavailable)
+          // Frozen by a whole tenant's deletion: no expired record is deleted (§7), here neither.
+          ...(t.app !== undefined &&
+          !(t.app instanceof AppStorageUnavailable) &&
+          !(now !== undefined && isFrozen(now))
             ? {
                 requests: {
                   role: this.options.appRole ?? DEFAULT_APP_ROLE,
