@@ -127,6 +127,37 @@ describe("issuing a connection in the server mode", () => {
     expect(await registered(connection.id)).toBe("active");
   });
 
+  it("to a tenant a whole tenant's deletion froze since the request was authenticated: nothing written, nothing registered", async () => {
+    const state = (to: string) =>
+      controlDb.write((tx) =>
+        tx.query("UPDATE tenants SET state = $2 WHERE id = $1", [TENANT, to]),
+      );
+    const { cp, hashes } = watched();
+    for (const frozen of ["deleting", "purging"]) {
+      await state(frozen);
+      try {
+        await expect(
+          issueServerConnection({
+            control: cp,
+            tenant: TENANT,
+            store,
+            ctx: ctx(),
+            params: { name: `too late, ${frozen}` },
+            via: "token",
+          }),
+        ).rejects.toMatchObject({ code: "tenant_frozen" });
+      } finally {
+        await state("active");
+      }
+    }
+    expect(hashes).toHaveLength(2);
+    for (const h of hashes) expect(await control.credential(h)).toBeUndefined();
+    const named = await store.read((tx) =>
+      tx.query("SELECT 1 FROM principals WHERE name LIKE 'too late%'"),
+    );
+    expect(named.rows).toEqual([]);
+  });
+
   it("interrupted after the hash, before the registration: the hash is there, the connection is not", async () => {
     // A process that stops there never cleans up: a control plane whose removal does nothing.
     const { cp: stopped, hashes } = watched({ removeCredentials: async () => 0 });

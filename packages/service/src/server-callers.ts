@@ -27,6 +27,7 @@ import {
   type RevokedOAuth,
   revokeServerConnection,
 } from "./server-connections.ts";
+import { ControlPlaneError } from "./server-control-plane.ts";
 import { type OpenTenant, type TenantPool, TenantPoolError } from "./tenant-pool.ts";
 import type { WebSessions } from "./web-sessions.ts";
 
@@ -175,6 +176,14 @@ function servedTenant(
           ctx,
           params,
           via: "token",
+        }).catch((e: unknown) => {
+          // Frozen by a whole tenant's deletion since the request was authenticated: as there.
+          if (e instanceof ControlPlaneError && e.code === "tenant_frozen") {
+            throw new ContractError("unauthenticated", "the account is disabled", {
+              reason: "account_disabled",
+            });
+          }
+          throw e;
         }),
       revoke: (ctx, id, after) =>
         revokeServerConnection({

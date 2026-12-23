@@ -5,6 +5,7 @@
 // does not serve now, or that the pool cannot lend now, is unavailable by its reason. Stand-ins for
 // authenticateServer and the pool; fictional IDs.
 
+import type { OpsContext } from "@fluxvita/saveslot-kernel";
 import { describe, expect, it } from "vitest";
 import type { Principal } from "./auth.ts";
 import { ContractError } from "./contract-error.ts";
@@ -17,6 +18,7 @@ import {
   serverCallers,
   serverUserCaller,
 } from "./server-callers.ts";
+import { ControlPlaneError } from "./server-control-plane.ts";
 import { type OpenTenant, type TenantPool, TenantPoolError } from "./tenant-pool.ts";
 
 const TENANT = `tn_${"8".repeat(26)}` as const;
@@ -232,6 +234,30 @@ describe("the server mode's callers", () => {
       expect(await outcome(callers.resolve("Bearer t"))).toBe(refused);
     },
   );
+
+  it("a connection issued to a tenant a whole tenant's deletion froze since the authentication: refused as a disabled account's", async () => {
+    const { p } = pool();
+    const callers = serverCallers({
+      control: {
+        putCredential: async () => {
+          throw new ControlPlaneError("tenant_frozen", "x");
+        },
+        removeCredentials: async () => 0,
+      } as unknown as ControlPlane,
+      appRole: ROLE,
+      pool: p,
+      identity,
+      now: () => "2026-11-21T08:00:00.000Z",
+      authenticate: async () => ({ tenant: TENANT, principal, release: () => {} }),
+    });
+    const caller = await callers.resolve("Bearer t");
+    if (!("principal" in caller)) throw new Error(caller.reason);
+    const issued = caller.use((t) => {
+      if (t.connections === undefined) throw new Error("no connections");
+      return t.connections.issue({} as OpsContext, { name: "too late" });
+    });
+    expect(await outcome(issued)).toEqual({ code: "unauthenticated", reason: "account_disabled" });
+  });
 
   it("a tenant a whole tenant's deletion refuses at the pool (tenant_deleting): unavailable, busy, retry_after 1", () => {
     expect(poolContractError(new TenantPoolError("tenant_deleting", "x"))).toMatchObject({

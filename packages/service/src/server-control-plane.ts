@@ -284,6 +284,8 @@ ${DELETION_TABLES}`;
  *   (an import whose hold was lost, and another's recorded since).
  * - `no_account`: a tenant registered for an owner whose account is not there (deleted meanwhile:
  *   a whole tenant's deletion, §5 «Creating a tenant»); nothing registered.
+ * - `tenant_frozen`: a credential for a tenant a whole tenant's deletion freezes (`deleting`,
+ *   `purging`); nothing written.
  */
 export type ControlPlaneErrorCode =
   | "control_not_initialized"
@@ -296,7 +298,8 @@ export type ControlPlaneErrorCode =
   | "invalid_database"
   | "no_staging"
   | "staging_replaced"
-  | "no_account";
+  | "no_account"
+  | "tenant_frozen";
 
 export class ControlPlaneError extends Error {
   override readonly name = "ControlPlaneError";
@@ -822,13 +825,23 @@ export class ServerControlPlane implements ServerControl {
       throw new ControlPlaneError("invalid_credential", "an expiry is a canonical instant");
     }
     try {
-      await this.#db.write((tx) =>
-        tx.query(
+      await this.#db.write(async (tx) => {
+        // Shared until the write commits, as `ownerFrozen`: a request authenticated before the
+        // tenant was frozen leaves no credential that a withdrawal would bring to life.
+        const t = await tx.query<{ state: string }>(
+          "SELECT state FROM tenants WHERE id = $1 FOR SHARE",
+          [e.tenant],
+        );
+        const state = t.rows[0]?.state;
+        if (state === "deleting" || state === "purging") {
+          throw new ControlPlaneError("tenant_frozen", "the tenant is being deleted");
+        }
+        await tx.query(
           `INSERT INTO credentials (hash, kind, principal, tenant, expires_at, grant_id)
              VALUES ($1, $2, $3, $4, $5, $6)`,
           [e.hash, e.kind, e.principal, e.tenant, e.expiresAt ?? null, e.grant ?? null],
-        ),
-      );
+        );
+      });
     } catch (err) {
       const state = sqlStateOf(err);
       if (state === "23505") {

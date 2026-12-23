@@ -1706,6 +1706,9 @@ describe("a user session issued by the local accounts", () => {
       expect(await p.currentUser(req)).toBeUndefined();
       expect(await sessionCode(issue(a.user, login))).toBe("account_inactive");
       expect(await sessionCode(refresh(a.user, granted))).toBe("account_inactive");
+      // Where the viewer's codes are issued and redeemed.
+      const inLogin = () => p.inLogin(a.user, login, NOW, async () => "sls_ran");
+      expect(await sessionCode(inLogin())).toBe("account_inactive");
       // The session's write refuses it of itself as well, whoever calls it.
       expect(
         await sessionCode(db.write((tx) => writeUserSession(tx, a.user, { expiresAt: LATER }))),
@@ -1720,6 +1723,7 @@ describe("a user session issued by the local accounts", () => {
       expect((await p.currentUser(req))?.user).toBe(a.user);
       expect(await signIn()).toBeDefined();
       expect(await issue(a.user, login)).toMatch(/^sls_/);
+      expect(await inLogin()).toBe("sls_ran");
       expect(await refresh(a.user, granted)).toMatch(/^sls_/);
     },
     T,

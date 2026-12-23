@@ -2523,6 +2523,27 @@ describe("inLogin", () => {
   );
 
   it(
+    "the user's tenant frozen by a whole tenant's deletion: account_inactive, nothing run; withdrawn: run",
+    async () => {
+      const u = await userWithLogin("active", later);
+      await db.write((tx) =>
+        tx.query(
+          "INSERT INTO tenants (id, owner, cell, database, state) VALUES ($1, $2, 'a', $3, 'active')",
+          [`tn_${randomCrockford(26)}`, u.user, `db_${randomCrockford(10).toLowerCase()}`],
+        ),
+      );
+      let ran = 0;
+      const run = () => code(provider().inLogin(u.user, u.login, NOW, async () => ++ran));
+      await freezeOwner(u.user, true);
+      expect(await run()).toBe("account_inactive");
+      expect(ran).toBe(0);
+      await freezeOwner(u.user, false);
+      expect(await run()).toBe("ran");
+    },
+    T,
+  );
+
+  it(
     "endLoginById: that login ended, by its ID, what it issued voided; another login of the user kept",
     async () => {
       const a = await userWithLogin("active", later);

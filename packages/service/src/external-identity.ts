@@ -730,6 +730,10 @@ export class ExternalIdentity implements IdentityProvider {
       if (state !== "active") {
         throw new UserSessionError("account_inactive", "the account is not active");
       }
+      // A tenant frozen by a whole tenant's deletion: nothing issued from a login (02-architecture §9).
+      if (await ownerFrozen(tx, user)) {
+        throw new UserSessionError("account_inactive", "the account's tenant is being deleted");
+      }
       const l = await tx.query<{ sid: string; name: string | null }>(
         `SELECT sid, name FROM external_logins WHERE id = $1 AND user_id = $2 AND expires_at > $3
            FOR SHARE`,
